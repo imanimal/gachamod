@@ -1,5 +1,6 @@
 // App-wide MODTOOLS layers: the .gachamod import window (app event open-pack), the share window (app events
-// export-mods, export-profile, export-pack), and the "tools" nav badge. Owner: MODTOOLS area.
+// export-mods, export-profile, export-pack), and the red count of new problems on Mods (toolsBadge.ts). Owner:
+// MODTOOLS area.
 import { useEffect, useRef, useState } from "react";
 import { held, inTauri } from "../../lib/tauri";
 import { emitApp, go, goIn, onApp, useGameId, useGames, useRoute } from "../../lib/store";
@@ -14,7 +15,7 @@ import { Badge, Button, Checkbox, Dialog, Progress, Segmented, Skeleton, TextFie
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { notesText, oxford } from "../../lib/notes";
-import { conflictKey, fileName, fixSeenKey, markModSeen, markProblemsSeen, markToolsSeen, setToolsCount } from "./toolsBadge";
+import { conflictKey, fileName, fixSeenKey, markModSeen, markProblemsSeen, setProblemsCount } from "./toolsBadge";
 import { useBrokenOn } from "../../lib/fixes";
 import { badgeKeys, loadLint, useIgnored, useLint } from "./problems";
 import "./modtools.css";
@@ -35,22 +36,21 @@ export function ModtoolsOverlays() {
     else if (e.type === "export-pack") setExportJob({ game: e.game, scope: e.scope, modIds: [], profileId: null });
   }), []);
 
-  // the tools badge: conflicts plus broken parts of mods that are on (not warnings, not ignored), once per game and
-  // after library changes
+  // the red count on Mods: conflicts plus broken parts of mods that are on (not warnings, not ignored), once per game
+  // and after library changes
   const lint = useLint(game);
   const ignored = useIgnored();
-  useEffect(() => { if (game && lint) setToolsCount(game, "problems", badgeKeys(lint, ignored, game)); }, [game, lint, ignored]);
+  useEffect(() => { if (game && lint) setProblemsCount(game, "problems", badgeKeys(lint, ignored, game)); }, [game, lint, ignored]);
   // and mods a game update broke that only a fixer or the author can repair (not the warnings gachamod fixes itself),
   // that are on and not set aside, while the warnings aren't muted
   const broken = useBrokenOn(game);
-  useEffect(() => { if (game && broken) setToolsCount(game, "fixes", broken.map(fixSeenKey)); }, [game, broken]);
-  // looking at a Tools page, Mods' Problems tab or a mod clears what it shows from the badge
-  const seenView = route.view === "tools" ? "tools" : route.view === "library" && route.tab === "problems" ? "tab:problems"
+  useEffect(() => { if (game && broken) setProblemsCount(game, "fixes", broken.map(fixSeenKey)); }, [game, broken]);
+  // looking at Mods' Problems tab or a mod clears what it shows from the count
+  const seenView = route.view === "library" && route.tab === "problems" ? "tab:problems"
     : "modId" in route && typeof route.modId === "string" ? route.modId : null;
   useEffect(() => {
     if (!game || !seenView) return;
-    if (seenView === "tools") markToolsSeen(game);
-    else if (seenView === "tab:problems") markProblemsSeen(game);
+    if (seenView === "tab:problems") markProblemsSeen(game);
     else markModSeen(game, seenView);
   }, [game, seenView]);
   useEffect(() => {
@@ -58,7 +58,7 @@ export function ModtoolsOverlays() {
     let live = true;
     let timer = 0;
     const count = () => {
-      modtools.conflicts(game).then((g) => { if (live) setToolsCount(game, "conflicts", g.filter((x) => !x.ignored).map(conflictKey)); }).catch(() => {});
+      modtools.conflicts(game).then((g) => { if (live) setProblemsCount(game, "conflicts", g.filter((x) => !x.ignored).map(conflictKey)); }).catch(() => {});
       void loadLint(game);
     };
     count();

@@ -7,7 +7,7 @@
 
 /* ── the tip: fine Figtree on charcoal, keys as small light caps ── */
 .splash[data-intro="ef"] .splash-tip { gap: 1.1rem; }
-.splash[data-intro="ef"] .splash-tip-i { width: 1.6rem; height: 1.6rem; stroke-width: 1.2; opacity: .6; }
+.splash[data-intro="ef"] .splash-tip-i { width: 1.6rem; height: 1.6rem; --i-add: 0px; opacity: .6; }
 .splash[data-intro="ef"] .splash-tip-t { font-family: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400;
   font-size: 1.08rem; line-height: 1.75; letter-spacing: .012em; opacity: .88; }
 .splash[data-intro="ef"] .splash-tip kbd { min-width: 1.7em; margin: 0 .16em; padding: .12em .5em .1em; border-radius: 2px; vertical-align: .08em;

@@ -2,7 +2,8 @@
 // a tip so it can be typed next time. Commands marked demo set up dummy data and only work in the browser demo; in the
 // installed app they say so instead of running.
 import { inTauri, demoEmit } from "../../lib/tauri";
-import { currentGame, allGames, go, setGame, type View } from "../../lib/store";
+import { currentGame, allGames, go, movedRoute, setGame, type View } from "../../lib/store";
+import { problemsRoute, type ProblemsSection } from "../../screens/library/problemsPlace";
 import { LANGS, lang, setLangChoice, tb, type Lang } from "../../lib/i18n";
 import { setModsFormat, type ModsFormat } from "../../lib/theme";
 import { toast } from "../../ui/toast";
@@ -19,7 +20,8 @@ export interface Command {
   run: (args: string[]) => void | Promise<void>;
 }
 
-const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "tools", "settings", "extensions"];
+const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "settings", "extensions"];
+const PROBLEM_LISTS: ProblemsSection[] = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
 const FORMATS: ModsFormat[] = ["cards", "chars", "panes", "rows"];
 const SCENARIO_KEYS = ["imm", "nrmm", "others", "running", "blockedSplit", "newChecks"] as const;
 const gameIds = () => allGames().map((g) => g.id);
@@ -74,10 +76,17 @@ export const COMMANDS: Command[] = [
         push(lvl, "backend", line);
       }
     } },
-  { name: "go", args: "<view> [section]", help: "Open a page: go tools others, go settings appearance", complete: (i) => (i === 0 ? VIEWS : []),
+  { name: "go", args: "<view> [section]", help: "Open a page: go settings others, go settings appearance", complete: (i) => (i === 0 ? VIEWS : []),
     run: ([v, section]) => {
+      const moved = v ? movedRoute(v, section) : null;
+      if (moved) { go(moved); return; }
       if (!VIEWS.includes(v as View)) { print(`Views: ${VIEWS.join(", ")}`, "warn"); return; }
       go(section ? { view: v as View, section } : (v as View));
+    } },
+  { name: "problems", args: "[list]", help: "Open Mods > Problems, at a list: problems fixes, problems conflicts", complete: (i) => (i === 0 ? PROBLEM_LISTS : []),
+    run: ([list]) => {
+      if (list && !PROBLEM_LISTS.includes(list as ProblemsSection)) { print(`Lists: ${PROBLEM_LISTS.join(", ")}`, "warn"); return; }
+      go(problemsRoute(list as ProblemsSection | undefined));
     } },
   { name: "game", args: "<id>", help: "Switch the current game", complete: () => gameIds(), run: ([id]) => { if (game(id)) print(`Game: ${id}`); } },
   { name: "games", help: "List the games and their Mods folders",
@@ -96,11 +105,11 @@ export const COMMANDS: Command[] = [
     } },
   { name: "reset", demo: true, help: "Put back every manager the demo moved mods out of, so the moves can run again",
     run: async () => { (await demoScenario()).resetMoves(); print("Every manager has its mods again"); } },
-  { name: "managers", args: "[game]", help: "Open Tools > Share and import, Mods from other managers (zzz and gi have the most in the demo)", complete: () => gameIds(),
+  { name: "managers", args: "[game]", help: "Open Settings > Mods, Mods from other managers (zzz and gi have the most in the demo)", complete: () => gameIds(),
     run: ([id]) => {
       if (id && !game(id)) return;
-      go({ view: "tools", section: "others" });
-      if (inTauri()) print("Opened Tools > Share and import. It lists the managers really on this PC; the dummy ones are only in the browser demo (npm run dev)", "warn");
+      go({ view: "settings", section: "others" });
+      if (inTauri()) print("Opened Settings > Mods. It lists the managers on this PC; the dummy ones are only in the browser demo (npm run dev)", "warn");
     } },
   { name: "firststart", args: "[fresh]", demo: true, help: "Start over as a first start; fresh also takes the mod loaders away (setup page)",
     complete: () => ["fresh"],

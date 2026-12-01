@@ -43,7 +43,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
   },
   {
     id: "icons", name: "Icons", parts: [
-      { sel: ".i", what: "every icon: an inline SVG path, fill none, stroke currentColor, stroke-width 1.7 (px at any size), 1.15em square. Restyle with color, stroke-width, fill" },
+      { sel: ".i", what: "every icon: SVG outline paths in currentColor, 1.15em. Restyle with color; --i-add: .8px thickens, --i-solid: 1 fills a play or heart" },
       { sel: ".btn > .i:first-child, .dialog-h h2 .i, .page-h h1 .i, .empty-i", what: "icons game themes set in a round or square puck" },
     ],
   },
@@ -123,7 +123,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".popover > .menu > .menu-i, hr; .danger", what: "menu from a button" },
       { sel: ".ctx > .menu > .menu-h, .menu-i (.menu-c, .menu-img, .menu-t, .menu-k, .menu-sub); .on", what: "right-click menu, also a .popover; .on has the submenu open" },
       { sel: ".apptip", what: "hover tip" },
-      { sel: ".toasts > .toast (.i, .tt, .toast-act, .toast-x, .t-life); .bad", what: "messages, bottom right; .t-life is the time bar" },
+      { sel: ".toasts > .toast (.i, .tt, .toast-act, .toast-link, .toast-x, .t-life); .bad", what: "messages, bottom right; .t-life is the time bar" },
       { sel: ".palette > .palette-in, .palette-list (.palette-sec > .palette-h, .palette-i); .on", what: "command palette; .on is the highlighted result" },
       { sel: ".dropzone > .dropzone-card", what: "while files are dragged in" },
     ],
@@ -150,7 +150,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".floatbar.mod-bulk", what: "actions for selected mods" },
       { sel: ".mod-drawer (.mod-drawer-hero > .mod-drawer-img, .mod-drawer-picact, .mod-drawer-badges)", what: "details drawer, picture first" },
       { sel: ".mod-drawer-fields (.mod-tag), .mod-drawer-sec (.panel), .mod-drawer-facts (.kv)", what: "tags, sections (parts, options, readme), facts" },
-      { sel: ".archive-grid > .tile.archive-card", what: "the Trash tab" },
+      { sel: ".tl-item.tile | .tl-item.tl-row", what: "Trash, Updates, Storage" },
     ],
   },
   {
@@ -181,9 +181,9 @@ export const THEME_ANATOMY: ThemeArea[] = [
     ],
   },
   {
-    id: "settings", name: "Settings and Tools", parts: [
-      { sel: ".pg > .pg-side (.pg-search, .pg-nav (.pg-group, .pg-nav-i)), .pg-stage (.pg-page); .on", what: "search field and page list left (.pg-nav-i.on is open), the page right" },
-      { sel: ".pg-page.pg-results > .pg-body (.pg-from, .panel, .pg-hit)", what: "search results in place of the page: where each page's panels live, the panels, matching settings lit" },
+    id: "settings", name: "Settings", parts: [
+      { sel: ".pg > .pg-search, .pg-side (.pg-nav (.pg-group, .pg-nav-i)), .pg-stage (.pg-page); .on", what: "search on top, page list left (.pg-nav-i.on is open), the page right" },
+      { sel: ".pg-results > .pg-body (.pg-from, .panel, .pg-hit, .pg-link, .pg-none)", what: "search results: the panels under where they live, matching settings lit, links to Problems lists, no results line" },
       { sel: ".pg-page > .pg-body > .panel", what: "a page's panels, kept frameless by the app; .panel-h still takes your style" },
       { sel: ".set-row", what: "a setting: label and .hint left, control right" },
       { sel: ".set-game > .gbadge, .set-game-main (.set-game-h, .set-folder); .shown", what: "a game and the folders" },

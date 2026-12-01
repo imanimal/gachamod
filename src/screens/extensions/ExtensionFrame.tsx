@@ -7,7 +7,7 @@ import { characters as charsApi, errorText, extensions as api, library, owned as
 import { setExtensionEnabled, usePageReloads } from "../../lib/extensions";
 import { accountState } from "../../lib/account";
 import { moveFocusFrom, setFrameNav } from "../../lib/gamepad";
-import { go, VIEWS, type Route, type View } from "../../lib/store";
+import { go, movedRoute, VIEWS, type Route, type View } from "../../lib/store";
 import { subscribeTheme, THEME_TOKENS } from "../../lib/theme";
 import { Button, Empty, Waiting } from "../../ui/kit";
 import { toast } from "../../ui/toast";
@@ -167,6 +167,9 @@ async function handle(ext: InstalledExt, game: GameId, method: string, params: u
       return shell.openUrl(url);
     }
     case "go": {
+      // a page that moved (Tools is in Settings now) opens where it lives
+      const moved = movedRoute(String(p.view));
+      if (moved) { go(moved); return null; }
       const view = p.view as View;
       if (!VIEWS.includes(view)) throw new Error(`There's no "${String(p.view)}" page`);
       const r: Route = { view };

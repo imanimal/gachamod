@@ -117,7 +117,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
             title={t("You turned off the warnings for this mod, so it shows no problems. Click to open the details, where Show problems again turns them back on")}>{t("Ignored")}</Badge>
         )}
         {mod.conflicts > 0 && !quiet && (
-          <Badge tone="bad" icon="warn" className="mb-cf" onClick={() => openDetails(mod, "conflicts")}
+          <Badge tone="bad" icon="conflict" className="mb-cf" onClick={() => openDetails(mod, "conflicts")}
             title={mod.conflicts === 1 ? t("Changes the same parts as another mod that is on. Click to pick which one wins") : t("Changes the same parts as {n} other mods that are on. Click to pick which one wins", { n: mod.conflicts })}>{t("Conflict")}</Badge>
         )}
         {mod.iniCount === 0 && !quiet && <Badge tone="warn" icon="warn" className="mb-ini" onClick={() => openDetails(mod, "files")} title={t("No .ini file found, so the game won't load it. Click to see the files")}>{t("No ini")}</Badge>}

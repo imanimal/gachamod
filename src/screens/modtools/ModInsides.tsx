@@ -264,11 +264,11 @@ function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onD
   };
   const off = (ids: string[], names: string[], tag: string) => act(tag, () => turnOff(mod.game, ids, names));
   return (
-    <Panel title={t("Conflicts")} icon="layers" className="mi-panel mi-conflicts" count={data.conflicts.length}
+    <Panel title={t("Conflicts")} icon="conflict" className="mi-panel mi-conflicts" count={data.conflicts.length}
       actions={<>
         {data.conflicts.length > 1 && (
           <Button size="sm" variant="ghost" icon="hide" busy={busy === "i:all"} disabled={!!busy}
-            title={t("Ignore the conflicts with all these mods. Tools, Conflicts lists ignored ones")}
+            title={t("Ignore the conflicts with all these mods. Mods › Problems lists ignored ones under Conflicts")}
             onClick={() => act("i:all", () => ignoreConflicts(mod.game, data.conflicts.map((c) => [mod.id, c.modId])))}>{t("Ignore all")}</Button>
         )}
         <Button size="sm" busy={busy === "all"} disabled={!!busy || !mod.enabled} icon="check"
@@ -287,7 +287,7 @@ function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onD
                     "Take the {n} shared parts out of {mod}, so {other} shows them and {mod} keeps the rest. Undo puts them back", { mod: mod.name, other: c.name })}
                   onClick={() => act(`d:${c.modId}`, () => dropShared(mod.game, mod.id, c.hashes!))}>{t("Remove from this mod")}</Button>
               )}
-              <IconButton icon="hide" size="sm" label={t("Ignore the conflict with {name}. Tools, Conflicts lists ignored ones", { name: c.name })} disabled={!!busy}
+              <IconButton icon="hide" size="sm" label={t("Ignore the conflict with {name}. Mods › Problems lists ignored ones under Conflicts", { name: c.name })} disabled={!!busy}
                 onClick={() => act(`i:${c.modId}`, () => ignoreConflict(mod.game, [mod.id, c.modId], [mod.name, c.name]))} />
               <IconButton icon="power" size="sm" label={t("Turn off {name}", { name: c.name })} disabled={!!busy} onClick={() => off([c.modId], [c.name], c.modId)} />
             </div>

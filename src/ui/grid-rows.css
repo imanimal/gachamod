@@ -1,0 +1,4 @@
+/* grid-rows.css: the Show more and Show less button under a grid that shows only its first rows (ui/GridRows.tsx).
+   It sits at the grid's left edge, under the first column. */
+
+.grid-more { display: flex; justify-content: flex-start; }

@@ -1,29 +1,28 @@
-// Settings and Tools as pages: the pages listed on the left (in groups when a screen has many), one page on the right,
-// which can hold a few panels that belong together. Scrolling past the end
-// of a page slides the next one up into view, as if they were one long page, and scrolling up past the top brings
-// back the one before. Ctrl+Page Down and Ctrl+Page Up turn pages from the keyboard, a controller's triggers and right
-// stick do it at the ends of a page, and the list works with all three. A page, or anything with an id on one (a
-// panel, a row), is a route: go({ view, section: "games" }) opens the page, section: "storage" or "set-trash-days"
-// also scrolls to that panel or row and flashes it. A page that renders nothing stays out of the list.
-// A search field sits above the list in both screens and finds pages, panels and single settings in Settings and Tools
-// alike (menuSearch.ts): while it has text the matching panels show in place of the page, wherever they normally live,
-// and clearing it brings the page back. Ctrl+F and / jump to it (lib/keys.ts), Escape clears it and then leaves it.
-// Owner: SETTINGS/AI area.
+// Settings as pages: the pages listed on the left in groups, one page on the right, which can hold a few panels that
+// belong together. Scrolling past the end of a page slides the next one up into view, as if they were one long page,
+// and scrolling up past the top brings back the one before. Ctrl+Page Down and Ctrl+Page Up turn pages from the
+// keyboard, a controller's triggers and right stick do it at the ends of a page, and the list works with all three. A
+// page, or anything with an id on one (a panel, a row), is a route: go({ view, section: "games" }) opens the page,
+// section: "storage" or "set-trash-days" also scrolls to that panel or row and flashes it. A page that renders nothing
+// stays out of the list.
+// Search comes first: a large field across the top of the content stays put while the page scrolls, and finds pages,
+// panels and single settings, and the lists on Mods' Problems tab (menuSearch.ts). While it has text the matching
+// panels show in place of the page, and clearing it brings the page back. The screen opens with the focus in it (not
+// when a route names a part to show, nor with a controller), typing anywhere outside a text field starts a search,
+// Ctrl+F and / jump to it (lib/keys.ts), and Escape clears it and then leaves it. Owner: SETTINGS/AI area.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../ui/Icon";
-import { Badge, SearchField } from "../../ui/kit";
+import { SearchField, behindLayer } from "../../ui/kit";
 import { consumeRoute, useRoute } from "../../lib/store";
 import { setShownPage } from "../../lib/here";
 import { glide, scrollToElement, wheelBox } from "../../lib/smoothScroll";
 import "./paged.css";
 import { t } from "../../lib/i18n";
-import type { Menu } from "./menuSearch";
 import { SearchResults } from "./SearchResults";
 
-/** A page: its route id, its name and icon in the list, the group it's listed under (none for a short list), a
- *  hover tip that lists what's on it, other words the search finds it by, and a count of new items on it to show in
- *  the list. */
-export interface PageInfo { id: string; label: string; icon: IconName; group?: string; tip?: string; keywords?: string; count?: number }
+/** A page: its route id, its name and icon in the list, the group it's listed under, a hover tip that lists what's on
+ *  it, and other words the search finds it by. */
+export interface PageInfo { id: string; label: string; icon: IconName; group?: string; tip?: string; keywords?: string }
 
 type Dir = 1 | -1;
 
@@ -44,6 +43,8 @@ const DWELL = 350;
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const isField = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+/** Somewhere a typed letter goes: a text field, a list to pick from or editable text (a switch or checkbox isn't). */
+const takesTyping = (el: Element | null) => isField(el) && !(el instanceof HTMLInputElement && ["checkbox", "radio", "button", "range"].includes(el.type));
 
 function atEdge(el: Element, dir: Dir): boolean {
   return dir > 0 ? el.scrollTop + el.clientHeight >= el.scrollHeight - 2 : el.scrollTop <= 1;
@@ -60,8 +61,8 @@ function innerScroll(target: EventTarget | null, page: Element, dir: Dir): boole
 }
 
 export function Paged({ name, label, pages, fallback, onShow, children }: {
-  /** Which screen this is, to remember its page and to put its own search results first. */
-  name: Menu;
+  /** Which screen this is, to remember its page. */
+  name: "settings";
   /** What the list of pages is called, for screen readers. */
   label: string;
   pages: PageInfo[];
@@ -205,6 +206,29 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
     return () => cancelAnimationFrame(raf);
   }, [route.section, pages, fallback, reveal]);
 
+  // the screen opens with the focus in its search, so typing finds a setting at once. Not when a route names a part
+  // to show (the effect above brings it into view), nor with a controller, where the focus stays in the page list
+  useEffect(() => {
+    if (route.section || document.documentElement.classList.contains("pad")) return;
+    field.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // type to search: a printable key pressed outside a text field goes into the search, and the focus with it. Not
+  // with a window or menu open, nor with Ctrl, Alt or the Windows key held. / and ? keep their own jobs (lib/keys.ts),
+  // and Space still presses what has the focus
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.key.length !== 1 || !e.key.trim() || e.key === "/" || e.key === "?") return;
+      const input = field.current?.querySelector("input");
+      if (!input || takesTyping(document.activeElement) || behindLayer(input) || document.querySelector(".ctx, .popover, .lightbox")) return;
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      setQuery((q) => q + e.key);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // the wheel, and a controller's triggers and right stick (lib/gamepad.ts sends "padscroll"), turn the page at its ends
   useEffect(() => {
     const st = stage.current;
@@ -329,12 +353,12 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
 
   return (
     <div className="pg">
+      <div ref={field} className="pg-search" onKeyDown={fieldKey}>
+        <SearchField value={query} onChange={setQuery} placeholder={t("Search settings")}
+          title={t("Search settings (Ctrl+F or /). Typing anywhere on this page starts a search, and Esc clears it")}
+          onDown={() => (searching ? found.current : els.current.get(current))?.querySelector<HTMLElement>(FOCUSABLE)?.focus()} />
+      </div>
       <div className="pg-side">
-        <div ref={field} className="pg-search" onKeyDown={fieldKey}>
-          <SearchField value={query} onChange={setQuery} placeholder={t("Search")}
-            title={t("Search settings and tools (Ctrl+F or /). Esc clears it")}
-            onDown={() => found.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()} />
-        </div>
         <nav ref={nav} className="pg-nav" aria-label={label} onKeyDown={navKey}>
           {groups.map(([g, ps]) => (
             <div key={g} className="pg-g" role={g ? "group" : undefined} aria-label={g || undefined}>
@@ -343,7 +367,6 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
                 <button key={p.id} type="button" data-to={p.id} className={`pg-nav-i${p.id === current && !searching ? " on" : ""}`}
                   aria-current={p.id === current && !searching ? "page" : undefined} title={p.tip} onClick={() => pick(p.id)}>
                   <Icon name={p.icon} /><span>{p.label}</span>
-                  {p.count ? <span style={{ marginLeft: "auto" }}><Badge tone="bad" title={t("{n} new since you last looked", { n: p.count })}>{p.count}</Badge></span> : null}
                 </button>
               ))}
             </div>
@@ -369,7 +392,7 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
         {/* after the pages, so a route's lookup by id finds the page's copy of a panel, not this one */}
         {searching && (
           <section ref={found} className="pg-page on pg-results" aria-label={t("Search results")} data-scroller="">
-            <SearchResults query={query} here={name} />
+            <SearchResults query={query} shown={shown.map((p) => p.id)} onPick={pick} />
           </section>
         )}
       </div>

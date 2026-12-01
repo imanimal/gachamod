@@ -1,5 +1,5 @@
-// A mod's name in a Tools list: click opens it in Mods, right-click (Shift+F10, the Menu key) gives the same mod
-// menu as everywhere else. Owner: TOOLS area.
+// A mod's name in a list in Mods > Problems or Settings (Find a hash): click opens it in Mods, right-click (Shift+F10,
+// the Menu key) gives the same mod menu as everywhere else. Owner: MODTOOLS area.
 import type { MouseEvent } from "react";
 import { errorText, library, type GameId, type ModEntry } from "../../lib/api";
 import { t } from "../../lib/i18n";

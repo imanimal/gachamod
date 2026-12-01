@@ -1,7 +1,7 @@
 // Right-click menus for GameBanana mods ("gbmod") and GameBanana members ("creator"), the same on every screen.
 // Registered once, when the app loads OnlineOverlays. Owner: BROWSE area.
-import type { GbCard } from "../../lib/gamebanana";
-import { creatorOf, hideMod, hiddenModsPref, nsfwPref, setNsfw, type NsfwMode } from "../../lib/prefs";
+import { imageToCover, type GbCard } from "../../lib/gamebanana";
+import { creatorOf, hideMod, hiddenModsPref, nsfwPref, setNsfw, type HiddenPic, type NsfwMode } from "../../lib/prefs";
 import { allGames, currentRoute, go, goIn } from "../../lib/store";
 import { onCharacterPage } from "../../lib/here";
 import { registerMenu, type MenuEntry } from "../../ui/ContextMenu";
@@ -11,6 +11,9 @@ import { libIndexNow, openGbMod, openWithFilters } from "./state";
 import { activeFor, openVariantPicker } from "./cardQueue";
 import { getQueue } from "./useQueue";
 import { t } from "../../lib/i18n";
+
+/** The small picture the list of hidden mods shows. */
+const hiddenPic = (card: GbCard): HiddenPic | null => { const src = imageToCover(card.image, 112, 70); return src ? { src, nsfw: card.nsfw } : null; };
 
 const NSFW: Array<[NsfwMode, string, string]> = [
   ["hide", t("Hide"), t("Mods for adults: leave them out of Browse, and blur the pictures of the ones you have")],
@@ -101,7 +104,7 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
     card.nsfw ? { label: t("Mods for adults"), icon: "eye", items: nsfwItems() } : null,
     hidden
       ? { label: t("Show in Browse again"), icon: "eye", onClick: () => hideMod(card.id, card.name, false) }
-      : { label: t("Not interested"), icon: "hide", title: t("Hide this mod from Browse (Undo in the toast)"), onClick: () => hideMod(card.id, card.name) },
+      : { label: t("Not interested"), icon: "hide", title: t("Hide this mod from Browse (Undo in the toast)"), onClick: () => hideMod(card.id, card.name, true, hiddenPic(card)) },
   ];
 }
 

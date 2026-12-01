@@ -41,7 +41,7 @@ export function useReloadWaiting(): GameState[] {
 }
 
 /** A game's "Reload when you go back": gachamod presses the reload key when the game is next in front after a change.
- *  The same setting in Settings, Mods and Tools, Files and logs. */
+ *  The same setting on Settings' Mods and In game pages and in Files and logs. */
 export const autoReloadPref = (game: GameId) =>
   pref<boolean>(`${game}.autoReload`, true, (r) => r !== "0", (v) => (v ? "1" : "0"));
 

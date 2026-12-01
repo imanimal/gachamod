@@ -8,7 +8,7 @@ import { cardHasWords, categories, filterHq, isAbort, kindCategory, listByCreato
 import { oxford } from "../../lib/notes";
 import { ideasTask, recommend, surpriseMe } from "../../lib/recommend";
 import { setNsfw, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
-import { go, useGames } from "../../lib/store";
+import { consumeRoute, go, useGames, useRoute } from "../../lib/store";
 import { Button, Chip, Empty, IconButton, Menu, SearchField, Segmented, Toggle, Waiting } from "../../ui/kit";
 import { openMenu } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
@@ -199,7 +199,17 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   const aiShow = useAiShow();
   // bumped to empty the search field when a filter change clears the search
   const [clearText, setClearText] = useState(0);
-  const [menu, setMenu] = useState<{ el: HTMLElement; kind: "sort" | "filters" } | null>(null);
+  // `hidden`: Filters opened on the list of mods you hid
+  const [menu, setMenu] = useState<{ el: HTMLElement; kind: "sort" | "filters"; hidden?: boolean } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  // the route's one-shot `filters` (an Undo toast's link): the full browser opens Filters, on the hidden mods if asked
+  const wantFilters = useRoute().filters;
+  useEffect(() => {
+    if (!full || !wantFilters) return;
+    const el = bar.current?.querySelector<HTMLElement>(".gbb-filters");
+    if (el) setMenu({ el, kind: "filters", hidden: wantFilters === "hidden" });
+    consumeRoute(["filters"]);
+  }, [full, wantFilters]);
   const savedSets = useSavedFilters(game);
   const savedNow = matching(savedSets, f);
   const [charsOpen, setCharsOpen] = useState(charsOpenAtStart);
@@ -386,7 +396,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
 
   return (
     <div className={`gbb${embedded ? " is-embedded" : ""}`}>
-      <div className="gbb-bar">
+      <div ref={bar} className="gbb-bar">
         <BrowseSearch search={f.search} set={set} clear={clearText} placeholder={t("Search {game} mods or creators", { game: gameShort(gs) })} firstCard={firstCard} />
         <Button className="gbb-sort" variant="secondary" icon="sort" iconRight="down" title={t("Sort")} onClick={(e) => setMenu(menu?.kind === "sort" ? null : { el: e.currentTarget, kind: "sort" })}>{sortLabel(f.sort)}</Button>
         <Chip on={f.hq} icon="quality" onClick={() => set({ hq: !f.hq })} title={hqTip}>{t("High quality")}</Chip>
@@ -474,7 +484,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
       {menu?.kind === "filters" && (
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("Filters")} width="24em">
           <FiltersPanel game={game} f={f} set={set} cats={fixedChar ? [] : cats ?? []} nsfw={nsfw} following={subIds.length > 0} banner={full}
-            hiddenCount={hidden.length} showHidden={showHidden} onShowHidden={setShowHidden}
+            hiddenCount={hidden.length} showHidden={showHidden} onShowHidden={setShowHidden} startOnHidden={menu.hidden}
             onFollowed={toggleFollowed} onClear={hidden_n || chips.length ? () => { clearAll(); } : null} onPick={() => setMenu(null)} />
         </Popover>
       )}
@@ -548,17 +558,35 @@ export function AdultSwitch({ value, size = "sm" }: { value: NsfwMode; size?: "s
 
 /** Everything past sort and High quality, in one popover: type, category, two switches, mods for adults and saved
  *  sets. Each pick applies at once and leaves it open, so several can be set in a row. */
-function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, onFollowed, onClear, onPick }: {
+function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick }: {
   game: GameId; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;
   /** Show the banner's switch (the full Browse page has the banner). */
   banner: boolean;
   /** Mods hidden with Not interested, and whether they show for now. */
   hiddenCount: number; showHidden: boolean; onShowHidden: (v: boolean) => void;
+  /** Open with the list of hidden mods showing and focus on its first mod (an Undo toast's link). */
+  startOnHidden?: boolean;
   onFollowed: () => void; onClear: (() => void) | null; onPick: () => void;
 }) {
-  const [listOpen, setListOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(!!startOnHidden);
+  const root = useRef<HTMLDivElement>(null);
+  // the popover puts focus on its first entry once it's placed; two frames later it moves to the hidden mods, so the
+  // keyboard and controller start there
+  useEffect(() => {
+    if (!startOnHidden) return;
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        const hid = root.current?.querySelector<HTMLElement>(".gbb-fp-hid");
+        const first = hid?.nextElementSibling?.querySelector<HTMLElement>(".gbb-saved-b") ?? hid;
+        if (!first) return;
+        first.scrollIntoView({ block: "nearest" });
+        first.focus({ preventScroll: true });
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [startOnHidden]);
   return (
-    <div className="gbb-fp">
+    <div ref={root} className="gbb-fp">
       <div className="gbb-fp-s" role="group" aria-label={t("Type")}>
         <span className="gbb-fp-h">{t("Type")}</span>
         <div className="gbb-fp-o">

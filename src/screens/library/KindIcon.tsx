@@ -1,5 +1,5 @@
-// Solid glyphs for the type tiles on the Mods roster (UI, Tools and fixes ...). The line icons in ui/icons.ts look thin
-// at tile size, so these use the fill set of Phosphor Icons 2.1.1 (https://phosphoricons.com).
+// Solid glyphs for the type tiles on the Mods roster (UI, Tools and fixes ...): the fill weight of the same Phosphor
+// Icons 2.1.1 glyphs (https://phosphoricons.com) that ui/icons.ts uses for these kinds (window, tool, sword, box).
 // Copyright (c) 2023 Phosphor Icons, MIT licence: https://github.com/phosphor-icons/core/blob/main/LICENSE
 // Owner: LIBRARY area.
 import type { LibKind } from "./kinds";

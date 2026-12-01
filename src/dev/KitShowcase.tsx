@@ -67,10 +67,9 @@ export function KitShowcase() {
   const [view, setView] = useState("library");
   const [viewKey, setViewKey] = useState(0);
   const nav: Array<{ id: string; label: string; icon: IconName; badge?: { count?: number; tone: string } }> = [
-    { id: "home", label: "Home", icon: "home" }, { id: "library", label: "Mods", icon: "mods", badge: { count: 3, tone: "accent" } },
+    { id: "home", label: "Home", icon: "home" }, { id: "library", label: "Mods", icon: "mods", badge: { count: 2, tone: "bad" } },
     { id: "characters", label: "Characters", icon: "characters" }, { id: "browse", label: "Browse", icon: "browse" },
     { id: "downloads", label: "Downloads", icon: "downloads", badge: { tone: "run" } }, { id: "profiles", label: "Profiles", icon: "profiles" },
-    { id: "tools", label: "Tools", icon: "tools", badge: { count: 2, tone: "bad" } },
   ];
   return (
     <div className="app">

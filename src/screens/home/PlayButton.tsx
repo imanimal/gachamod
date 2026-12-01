@@ -13,6 +13,7 @@ import { allGames, go, useGame } from "../../lib/store";
 import { showsPage } from "../../lib/here";
 import { HOLD, STUCK_MS } from "../../lib/activity";
 import { shuffleBeforePlay } from "../library/shuffle";
+import { openProblems } from "../library/problemsPlace";
 import { KICK_WARN, setKickFixDone } from "../../lib/kickFix";
 import { askKick } from "./KickWarning";
 import { gameName, gameShort } from "../../lib/games";
@@ -185,10 +186,10 @@ export function PlayButton({ big = false }: { big?: boolean }) {
     ...(game.xxmi ? [{ label: t("Open XXMI Launcher"), icon: "external" as const, onClick: () => {
       close(); xxmi.open().catch((e) => toast(errorText(e), true));
     } }] : []),
-    // on Settings' Launch page already: its counterpart, Tools
+    // on Settings' Launch page already: what else can keep mods from showing, Mods' Problems tab
     showsPage("settings", "launch")
-      ? { label: t("Tools"), icon: "tools" as const, hint: t("Problems, conflicts and the in-game menu"), onClick: () => { close(); go("tools"); } }
-      : { label: t("Launch options"), icon: "sliders" as const, onClick: () => { close(); go({ view: "settings", section: "launch" }); } },
+      ? { label: t("View problems"), icon: "warn" as const, hint: t("Broken mods, conflicts and key clashes in Mods › Problems"), onClick: () => { close(); openProblems(); } }
+      : { label: t("Launch options"), icon: "play" as const, onClick: () => { close(); go({ view: "settings", section: "launch" }); } },
   ];
 
   return (

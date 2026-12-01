@@ -1,0 +1,120 @@
+// @ts-expect-error The app's tsconfig loads browser types only, so Node's modules have none here
+import * as nodeFs from "node:fs";
+import { describe, expect, it } from "vitest";
+import { closestPages, matchMenus, type MatchMenu, type MatchRow } from "./searchMatch";
+
+const fs = nodeFs as unknown as { readFileSync(file: URL, encoding: "utf8"): string };
+
+// Reads the lists from the source rather than importing settingsSearch.ts, which pulls in the app's store and API.
+const src = fs.readFileSync(new URL("./settingsSearch.ts", import.meta.url), "utf8");
+const block = (from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+const move = /export const MOVE_KEYWORDS = "([^"]*)"/.exec(src)?.[1] ?? "";
+
+const pages = [...block("export const PAGES", "export const SECTIONS")
+  .matchAll(/\{ id: "([^"]+)", label: shown\(t\("([^"]+)"\)\), icon: "[^"]+", group: t\("[^"]+"\), tip: t\("[^"]*"\)(?:,\s*keywords: "([^"]*)")? \}/g)]
+  .map((m) => ({ id: m[1]!, label: m[2]!, keywords: m[3] ?? "" }));
+const panels = [...block("export const SECTIONS", "export const SETTINGS")
+  .matchAll(/\{ id: "([^"]+)", page: "([^"]+)", label: shown\(t\("([^"]+)"\)\), icon: "[^"]+", keywords: (?:"([^"]*)"|`\$\{MOVE_KEYWORDS\}([^`]*)`)/g)]
+  .map((m) => ({ id: m[1]!, page: m[2]!, label: m[3]!, keywords: m[4] ?? `${move}${m[5]}` }));
+const rows: MatchRow[] = [...block("export const SETTINGS", "export const PROBLEM_LISTS")
+  .matchAll(/^\s*\["(set-[a-z0-9-]+)", "([^"]+)", shown\(t\("([^"]+)"\)\), "([^"]*)"/gm)]
+  .map((m) => [m[1]!, m[2]!, m[3]!, m[4]!] as const);
+const lists = [...block("export const PROBLEM_LISTS", "async function")
+  .matchAll(/\{ id: "([^"]+)", label: shown\(t\("([^"]+)"\)\), icon: "[^"]+", tip: t\("[^"]*"\),\s*keywords: "([^"]*)"/g)]
+  .map((m) => ({ id: m[1]!, page: "problems", label: m[2]!, keywords: m[3]! }));
+
+const settings: MatchMenu = { id: "settings", where: "Settings", pages, panels, rows };
+const problems: MatchMenu = { id: "problems", where: "Problems", pages: [{ id: "problems", label: "Problems" }], panels: lists };
+const menus = [settings, problems];
+
+const find = (q: string) => matchMenus(q, menus);
+/** Every setting row lit for a search. */
+const litRows = (q: string) => find(q).flatMap((h) => h.rows);
+/** Every panel drawn for a search, as "menu:panel". */
+const drawn = (q: string) => find(q).flatMap((h) => h.panels.map((p) => `${h.menu}:${p}`));
+
+describe("settings search lists", () => {
+  it("reads the lists", () => {
+    expect(pages.length).toBeGreaterThanOrEqual(15);
+    expect(panels.length).toBeGreaterThan(30);
+    expect(rows.length).toBeGreaterThan(50);
+    expect(lists.map((l) => l.id)).toEqual(["problems", "fixes", "conflicts", "key-clashes"]);
+    expect(pages.map((p) => p.id)).toEqual(expect.arrayContaining(["mods", "ingame", "makers"]));
+  });
+
+  it("puts every panel on a page that exists", () => {
+    const ids = new Set(pages.map((p) => p.id));
+    expect(panels.filter((p) => !ids.has(p.page)).map((p) => p.id)).toEqual([]);
+  });
+});
+
+describe("settings search matching", () => {
+  it("forgives a typo", () => {
+    expect(litRows("lanuage")).toContain("set-lang");
+    expect(litRows("langauge")).toContain("set-lang");
+    expect(litRows("banenr")).toContain("set-browse-banner");
+    expect(litRows("trahs days")).toContain("set-trash-days");
+  });
+
+  it("takes the words in any order", () => {
+    expect(litRows("language change")).toContain("set-lang");
+    expect(litRows("change language")).toContain("set-lang");
+    expect(litRows("banner browse")).toContain("set-browse-banner");
+  });
+
+  it("doesn't draw every page for a short or loose search", () => {
+    expect(find("language").map((h) => h.page)).toEqual(["general"]);
+    expect(drawn("banner").length).toBeLessThanOrEqual(4);
+    expect(drawn("share").length).toBeLessThanOrEqual(4);
+    expect(drawn("tools").length).toBeLessThanOrEqual(8);
+    expect(drawn("a").length).toBeLessThanOrEqual(12);
+    expect(drawn("e").length).toBeLessThanOrEqual(12);
+  });
+
+  it("finds nothing for nonsense", () => {
+    expect(find("qwzx")).toEqual([]);
+    expect(find("qqqq")).toEqual([]);
+    expect(find("   ")).toEqual([]);
+  });
+
+  it("finds the pages that came from Tools", () => {
+    expect(find("mod makers")[0]?.page).toBe("makers");
+    expect(drawn("shader cache")).toContain("settings:dev");
+    expect(drawn("find a hash")).toContain("settings:hash");
+    expect(drawn("key list")).toContain("settings:keylist");
+    expect(drawn("switch skins in game")).toContain("settings:ingame");
+    expect(drawn("gachamod file")).toContain("settings:packs");
+    expect(drawn("share and import")).toContain("settings:packs");
+    expect(drawn("import from imm")).toContain("settings:others");
+    expect(find("tools").map((h) => h.page)).toEqual(expect.arrayContaining(["ingame", "makers"]));
+  });
+
+  it("finds the lists on Mods' Problems tab", () => {
+    expect(drawn("conflicts")).toContain("problems:conflicts");
+    expect(drawn("key clash")).toContain("problems:key-clashes");
+    expect(drawn("broken mods")).toEqual(expect.arrayContaining(["problems:problems", "problems:fixes"]));
+    expect(drawn("fixer")).toContain("problems:fixes");
+    expect(drawn("game update broke")).toContain("problems:fixes");
+  });
+
+  it("leaves out what `skip` names", () => {
+    expect(matchMenus("language", menus, (id) => id === "set-lang").flatMap((h) => h.rows)).not.toContain("set-lang");
+  });
+});
+
+describe("closest pages", () => {
+  it("offers the pages that look most like a search that found nothing", () => {
+    expect(closestPages("storaje", settings)).toContain("disk");
+    expect(closestPages("downlods", settings)[0]).toBe("downloads");
+  });
+
+  it("offers none when nothing is close", () => {
+    expect(closestPages("qwzx", settings)).toEqual([]);
+    expect(closestPages("qqqq", settings)).toEqual([]);
+    expect(closestPages("", settings)).toEqual([]);
+  });
+
+  it("offers at most two", () => {
+    expect(closestPages("mods games", settings).length).toBeLessThanOrEqual(2);
+  });
+});

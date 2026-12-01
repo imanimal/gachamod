@@ -93,7 +93,7 @@ export function setGame(id: GameId) {
   if (current.get() === id) return;
   const r = route.get();
   const keep: Route = { view: r.view };
-  if (r.view === "settings" || r.view === "tools") { if (r.section) keep.section = r.section; }
+  if (r.view === "settings" && r.section) keep.section = r.section;
   push({ game: id, route: keep });
 }
 
@@ -156,9 +156,9 @@ export function recountMods(game: GameId) {
 
 // ── pages, with back and forward ──
 
-export type View = "home" | "library" | "browse" | "downloads" | "profiles" | "tools" | "settings" | "extensions";
+export type View = "home" | "library" | "browse" | "downloads" | "profiles" | "settings" | "extensions";
 /** The views in the sidebar (and LB/RB order). Extensions is reached from Settings and search, so it isn't here. */
-export const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "tools", "settings"];
+export const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "settings"];
 
 /** A page. Optional fields are read by the target screen (docs/spec.md, "Navigation"). Every field is part of the
  *  page, so Back and Forward bring the same thing back (an open character, an open mod, a creator's page). */
@@ -174,12 +174,15 @@ export interface Route {
   kind?: string;
   /** library and browse: start with this search text. */
   search?: string;
-  /** library: start with this filter chip on ("updates", "favourites"). */
+  /** library: start with this filter chip on ("updates" or "favourites" in All mods, "hidden" on the roster). Read
+   *  once. */
   flag?: string;
+  /** browse: open Filters, "hidden" on the list of mods you hid. Read once. */
+  filters?: string;
   /** library, on a character's page: only mods for this official outfit (an id from lib/outfits.ts, "default" for
    *  the usual one). */
   outfit?: string;
-  /** settings and tools: scroll to the section with this id. */
+  /** settings: scroll to the section with this id; library on the Problems tab: the list. */
   section?: string;
   /** browse: this GameBanana member's page (creator id). */
   user?: number;
@@ -194,13 +197,28 @@ export interface Route {
 
 interface Entry { game: GameId | null; route: Route; scroll?: number }
 
+/** The lists on Mods' Problems tab, which were Tools' Problems and Conflicts pages. */
+const PROBLEM_LISTS = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
+
+/** Where a page that's gone lives now, for routes that can still come from outside the app's code: the last page
+ *  saved in localStorage, an extension, a link in an old .gachamod file or note. The roster was its own "characters"
+ *  page before it moved into Mods. Tools' problem lists are on Mods' Problems tab, and the rest of Tools is in Settings
+ *  under the same ids ("ingame", "keylist", "packs", "others", "makers", "dev", "migoto", "hash", "ai"). Null for a
+ *  page that's still there. */
+export function movedRoute(view: string, section?: string): Route | null {
+  if (view === "characters") return { view: "library", tab: "roster" };
+  if (view !== "tools") return null;
+  if (section && PROBLEM_LISTS.includes(section)) return { view: "library", tab: "problems", section };
+  return section ? { view: "settings", section } : { view: "settings" };
+}
+
 const LAST_VIEW = "gm.view";
 const firstRoute = (): Route => {
   if (MENU) return { view: "library" };
   try {
     const v = localStorage.getItem(LAST_VIEW);
-    // the roster was its own page before it moved into Mods
-    if (v === "characters") return { view: "library", tab: "roster" };
+    const moved = v ? movedRoute(v) : null;
+    if (moved) return moved;
     if (v && (VIEWS.includes(v as View) || v === "extensions")) return { view: v as View };
   } catch { /* storage unavailable */ }
   return { view: "home" };
@@ -217,7 +235,10 @@ const sameRoute = (a: Route, b: Route) => {
   const kb = Object.keys(b).filter((k) => b[k as keyof Route] !== undefined).sort();
   return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k as keyof Route] === b[k as keyof Route]);
 };
-const clean = (r: Route): Route => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined && v !== "")) as unknown as Route;
+const clean = (to: Route): Route => {
+  const r = movedRoute(to.view, to.section) ?? to;
+  return Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined && v !== "")) as unknown as Route;
+};
 
 function show() {
   const e = entries[at]!;
@@ -333,7 +354,7 @@ export function goIndex(index: number) {
   show();
 }
 
-// ── nav badges: each area sets its own count ("library": updates, "downloads": active, "tools": problems) ──
+// ── nav badges: each area sets its own count ("library": updates, "downloads": active) ──
 
 const badgeStore = store<Partial<Record<View, { count?: number; tone?: "accent" | "bad" | "run" }>>>({});
 export const useBadges = () => useSyncExternalStore(badgeStore.sub, badgeStore.get);

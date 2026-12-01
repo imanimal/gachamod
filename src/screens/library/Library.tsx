@@ -4,7 +4,7 @@
 // A character, or a type of mod without one, opens the screen for their mods (ModsScreen.tsx): its own top bar with a
 // button back to the roster, and the list of the others beside it. The route holds the page: tab "roster", "all",
 // "updates", "problems" or "archive", character (that character's mods), kind with tab "all" (mods without a character of that
-// type), modId (the details drawer).
+// type), modId (the details drawer), section with tab "problems" (a panel or list on it, problemsPlace.ts).
 // Owner: LIBRARY area (docs/spec.md, "Library").
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { library, settings, type GameId, type GameState, type ModEntry } from "../../lib/api";
@@ -17,7 +17,7 @@ import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
 import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
 import { Archive } from "./Archive";
 import { Problems, problemsTip } from "./Problems";
-import { useToolsCounts } from "../modtools/toolsBadge";
+import { useProblemsCount } from "../modtools/toolsBadge";
 import { updateCheck, useMods, type ModsError } from "./data";
 import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModDrawerHost } from "./ModDrawer";
@@ -138,11 +138,10 @@ export function Library() {
 /** The roster, All mods, Updates, Problems or Trash: a switch, always first in the header's action row (library.css
  *  gives that row its own line), so it stays in the same place on every page. Updates shows while any mod has one
  *  (`updates`), with the count, and stays while it is open. Problems and Trash are icons only, to keep the roster's
- *  header small. Picking the roster or All mods makes it the one Mods opens on. Problems shows the Tools badge's count:
- *  new broken things only, never warnings, and gone once the tab has been looked at. */
+ *  header small. Picking the roster or All mods makes it the one Mods opens on. Problems shows the red count Mods has
+ *  in the sidebar (modtools/toolsBadge.ts): new broken things only, never warnings, gone once the tab has been seen. */
 function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: number }) {
-  const counts = useToolsCounts();
-  const fresh = Object.values(counts).reduce((s, n) => s + n, 0);
+  const fresh = useProblemsCount();
   const noun = charNoun(game);
   return (
     <Segmented size="sm" label={t("Show")} value={tab}

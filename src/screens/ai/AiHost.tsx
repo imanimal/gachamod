@@ -17,6 +17,7 @@ import { toast } from "../../ui/toast";
 import { Icon } from "../../ui/Icon";
 import { CutOff, ReplyError, TASKS, parseReply, type Built, type Preview } from "./tasks";
 import { english, t, tn } from "../../lib/i18n";
+import { settingPlace } from "../../lib/where";
 import "./ai.css";
 
 export function AiHost() {
@@ -543,8 +544,9 @@ function AiIntro() {
       <span className="field-l">{t("Which one do you use?")}</span>
       <BotPicker value="" onPick={pick} />
       <div className="row ai-intro-a">
-        <Button size="sm" variant="ghost" onClick={() => void aiIntroPref.set("done")} title={t("Hide this for good. Settings, AI helper has it")}>{t("No thanks")}</Button>
-        <Button size="sm" variant="ghost" onClick={() => { void aiShowPref.set("off", t("Turned the AI helper off"), true); void aiIntroPref.set("done"); }}
+        <Button size="sm" variant="ghost" onClick={() => void aiIntroPref.set("done", t("Hid the chatbot intro"), true, undefined, settingPlace("set-ai-chatbot"))}
+          title={t("Hide this for good. Settings, AI helper has it")}>{t("No thanks")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => { void aiShowPref.set("off", t("Turned the AI helper off"), true, undefined, settingPlace("set-ai-show")); void aiIntroPref.set("done"); }}
           title={t("Hides every AI button and menu item. Turn it back on in Settings")}>{t("Turn AI off")}</Button>
       </div>
     </aside>

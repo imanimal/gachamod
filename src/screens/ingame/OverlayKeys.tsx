@@ -1,7 +1,7 @@
 // The Keys tab of the menu over the game (Overlay.tsx): the toggle keys of the mods showing now, grouped by
 // character (the ones played last first), with a search by character, mod or key. A click on a key rebinds it in the
-// mod's ini, with Undo (keys.rs through ui/KeyEditor.tsx). Mods the player left out aren't listed (Tools > Key list
-// in game). Owner: INGAME area.
+// mod's ini, with Undo (keys.rs through ui/KeyEditor.tsx). Mods the player left out aren't listed (Settings > In game
+// > Key list in game). Owner: INGAME area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, fileUrl, modKeys, type GameId, type KeyLine, type KeyList, type KeyRow, type ModKeyList } from "../../lib/api";
 import { t, tn } from "../../lib/i18n";
@@ -69,7 +69,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
 
   const empty = !list.settings.on ? (
     <div className="ov-empty"><p>{t("The key list is turned off for this game.")}</p>
-      <Button size="sm" icon="settings" onClick={onSettings} title={t("Opens Tools, Key list in game, in the main gachamod window")}>{t("Key list settings")}</Button></div>
+      <Button size="sm" icon="settings" onClick={onSettings} title={t("Opens Settings › In game in the main gachamod window")}>{t("Key list settings")}</Button></div>
   ) : !list.mods.length ? (
     <p className="muted ov-empty">{t("None of your mods for this game has keys.")}</p>
   ) : !showing.length ? (
@@ -77,7 +77,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
       <Button size="sm" icon="mods" onClick={onMine} title={t("Your characters and their mods (Tab switches)")}>{t("My mods")}</Button></div>
   ) : !listed.length ? (
     <div className="ov-empty"><p className="muted">{t("You left the mods showing now out of the list.")}</p>
-      <Button size="sm" icon="settings" onClick={onSettings} title={t("Choose which mods the key list shows. Opens Tools, Key list in game, in the main gachamod window")}>{t("Choose mods")}</Button></div>
+      <Button size="sm" icon="settings" onClick={onSettings} title={t("Choose which mods the key list shows. Opens Settings › In game in the main gachamod window")}>{t("Choose mods")}</Button></div>
   ) : null;
 
   return (
@@ -102,7 +102,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
           {hidden > 0 && !words && (
             <p className="muted ov-khidden">
               {tn(hidden, "{n} mod showing now isn't listed: you left it out.", "{n} mods showing now aren't listed: you left them out.")}
-              <Button size="sm" variant="ghost" onClick={onSettings} title={t("Choose which mods the key list shows. Opens Tools, Key list in game, in the main gachamod window")}>{t("Choose mods")}</Button>
+              <Button size="sm" variant="ghost" onClick={onSettings} title={t("Choose which mods the key list shows. Opens Settings › In game in the main gachamod window")}>{t("Choose mods")}</Button>
             </p>
           )}
         </>

@@ -40,7 +40,7 @@ export function pickTip(): Tip {
 /** The tip as DOM: an icon over a line of text, [keys] as <kbd> (a translation keeps the brackets). */
 export function tipNodes(tip: Tip): Node[] {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("viewBox", "0 0 256 256");
   svg.setAttribute("class", "splash-tip-i");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");

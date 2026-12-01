@@ -5,7 +5,7 @@
 .splash[data-intro="ww"] { --ww-gold: #e9d58a; --ww-line: #ceb99c; }
 
 .splash[data-intro="ww"] .splash-tip { gap: 1.05rem; }
-.splash[data-intro="ww"] .splash-tip-i { width: 1.55rem; height: 1.55rem; stroke-width: 1.2; opacity: .6; }
+.splash[data-intro="ww"] .splash-tip-i { width: 1.55rem; height: 1.55rem; --i-add: 0px; opacity: .6; }
 
 /* the words are cut out of a background so a bright band can cross them and take them away (ww.ts moves it from
    80% to 15%): gone on the left of the band, ink on the right */

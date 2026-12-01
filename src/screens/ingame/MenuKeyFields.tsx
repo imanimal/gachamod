@@ -1,4 +1,4 @@
-// The skin menu's keys, the same in Tools > Switch skins in game and Settings > Hotkeys: the key that opens it, the
+// The skin menu's keys, the same in Settings > In game > Switch skins in game and Settings > Hotkeys: the key that opens it, the
 // controller switch, the menu's own keys and the keys that can't be changed. Both read the one store in data.ts and
 // save with patchMenu, so a change in one shows in the other, with the same checks, messages and Undo. Owner: INGAME
 // area.

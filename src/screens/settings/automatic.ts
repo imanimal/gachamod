@@ -32,7 +32,7 @@ export const enableNewPref = flag("mods.enableNew", true);
 /** A download whose files gachamod couldn't place (no .ini, nothing that says where they go) goes in Mods as it came;
  *  this asks to look at them (App.tsx). Off, the Downloads row still says so. */
 export const reviewUnsurePref = flag("downloads.reviewUnsure", true);
-/** Look on GameBanana for new fixer tools (Tools > Fixes lists them; nothing is downloaded). */
+/** Look on GameBanana for new fixer tools (Mods > Problems > Fixes lists them; nothing is downloaded). */
 export const fixesAutoUpdatePref = flag("fixes.autoUpdate", true);
 
 /** Days removed mods keep their files in the app's trash (backend setting "trash.days", 0 to 3650, default 0).

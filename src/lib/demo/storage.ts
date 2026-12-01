@@ -38,15 +38,16 @@ let demoBackups: BackupEntry[] | null = null;
 function backupList(): BackupEntry[] {
   if (demoBackups) return demoBackups;
   const now = demoNow();
-  const mod = (id: string, game: string, label: string, ago: number, bytes: number, files: number): BackupEntry =>
-    ({ id, kind: "mod", game, modId: id, label, at: now - ago, bytes: Math.round(bytes), files, path: `${DATA}\\backups\\${id}` });
+  // each belongs to one of the demo's mods, so the list shows its name and picture
+  const mod = (id: string, game: string, label: string, ago: number, bytes: number, files: number, nth = 0): BackupEntry =>
+    ({ id, kind: "mod", game, modId: demoDb.mods.get(game)?.[nth]?.id ?? id, label, at: now - ago, bytes: Math.round(bytes), files, path: `${DATA}\\backups\\${id}` });
   const file = (id: string, kind: BackupEntry["kind"], ago: number, bytes: number): BackupEntry =>
     ({ id, kind, game: null, modId: null, label: null, at: now - ago, bytes: Math.round(bytes), files: 1, path: `${DATA}\\backups\\${id}` });
   demoBackups = [
     mod("1795050090115-59", "zzz", "Before switching Casual Velina in game", 3600, 85 * 1024, 2),
-    mod("1794902119116-9", "zzz", "Rebound F6 to F7 in Ellen Joe Maid", 2 * day, 12 * 1024, 1),
+    mod("1794902119116-9", "zzz", "Rebound F6 to F7 in Ellen Joe Maid", 2 * day, 12 * 1024, 1, 1),
     file("gachamod-2026-11-19.sqlite", "database", day, 5.6 * MB),
-    mod("1794739512091-0", "zzz", "Ran ZZZ Mod Fixer on Belle Schoolgirl", 5 * day, 264 * MB, 146),
+    mod("1794739512091-0", "zzz", "Ran ZZZ Mod Fixer on Belle Schoolgirl", 5 * day, 264 * MB, 146, 2),
     file("settings-2026-11-12-101010.000.json", "settings", 8 * day, 140 * 1024),
     mod("1794600000000-3", "gi", "Fixed hashes in Raiden Shogun Kimono for the new game version", 40 * day, 22 * MB, 4),
   ];
@@ -130,7 +131,12 @@ export function registerStorageDemo() {
       return report(!!full);
     },
     storage_cancel: () => { cancelled = true; },
-    backup_entries: async () => { await demoWait(300); return backupList(); },
+    backup_entries: async () => {
+      await demoWait(300);
+      // the mods are read first, so the backups can name them
+      if (!demoBackups) await Promise.all(["zzz", "gi"].map((game) => call<ModEntry[]>("library_list", { game }).catch(() => [])));
+      return backupList();
+    },
     backup_recycle: async ({ ids }) => {
       await demoWait(300);
       const gone = new Set(ids as string[]);

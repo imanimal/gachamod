@@ -1,4 +1,5 @@
-// The button that makes one fix from modtools.lint, in the Tools Problems panel and a mod's drawer. Owner: MODTOOLS area.
+// The button that makes one fix from modtools.lint, in the Problems panel (Mods > Problems) and a mod's drawer. Owner:
+// MODTOOLS area.
 import { useState } from "react";
 import type { GameId, ModProblems, ProblemFix } from "../../lib/api";
 import { t } from "../../lib/i18n";

@@ -1,4 +1,4 @@
-//! Tools › Storage: measuring disk space and the cleanups it offers (gacha-core storage.rs). Owner: SYSTEM area.
+//! Settings › Storage: measuring disk space and the cleanups it offers (gacha-core storage.rs). Owner: SYSTEM area.
 use crate::state::{blocking, AppState};
 use gacha_core::model::ModChange;
 use gacha_core::storage::{self, Options, Report};

@@ -1,5 +1,7 @@
 // Which widgets Home shows and in what order (setting "home.layout"). Ids the app doesn't know any more are dropped
-// and new ones are added at the end, so an old layout keeps working after an update. Owner: HOME/PROFILES area.
+// and new ones are added at the end, so an old layout keeps working after an update. A layout saved before version 2
+// has For you and From creators you follow moved to right after Play, once; the widgets it hid stay hidden.
+// Owner: HOME/PROFILES area.
 import { useSyncExternalStore } from "react";
 import { jsonPref } from "../../lib/prefs";
 import type { IconName } from "../../ui/Icon";
@@ -19,20 +21,30 @@ export const WIDGETS: Record<WidgetId, { title: string; icon: IconName; tip: str
   browser: { title: "GameBanana", icon: "browse", tip: t("A small mod browser. Expand opens Browse with the same filters") },
 };
 
-export const DEFAULT_ORDER: WidgetId[] = ["start", "updates", "subscribed", "hq", "foryou", "characters", "followed", "recent", "browser"];
+export const DEFAULT_ORDER: WidgetId[] = ["start", "foryou", "followed", "updates", "subscribed", "hq", "characters", "recent", "browser"];
 
-export interface HomeLayout { order: WidgetId[]; hidden: WidgetId[] }
-export const DEFAULT_LAYOUT: HomeLayout = { order: DEFAULT_ORDER, hidden: [] };
+/** The widgets Home leads with, right after Play: a larger heading and bigger cards, two rows to start. */
+export const FOCAL: WidgetId[] = ["foryou", "followed"];
+
+/** The layout's version. 2 put the FOCAL widgets right after Play. */
+const VERSION = 2;
+
+export interface HomeLayout { order: WidgetId[]; hidden: WidgetId[]; v?: number }
+export const DEFAULT_LAYOUT: HomeLayout = { order: DEFAULT_ORDER, hidden: [], v: VERSION };
 export const homeLayoutPref = jsonPref<HomeLayout>("home.layout", DEFAULT_LAYOUT);
 
 const known = (x: unknown): x is WidgetId => typeof x === "string" && x in WIDGETS;
 
-/** A saved layout made safe: known ids only, each once, every widget present. */
+/** A saved layout made safe: known ids only, each once, every widget present, and brought up to this version. */
 export function normalize(l: Partial<HomeLayout> | null | undefined): HomeLayout {
-  const order = [...new Set((Array.isArray(l?.order) ? l.order : []).filter(known))];
+  let order = [...new Set((Array.isArray(l?.order) ? l.order : []).filter(known))];
   for (const id of DEFAULT_ORDER) if (!order.includes(id)) order.push(id);
+  if ((typeof l?.v === "number" ? l.v : 1) < VERSION) {
+    order = order.filter((id) => !FOCAL.includes(id));
+    order.splice(order.indexOf("start") + 1, 0, ...FOCAL);
+  }
   const hidden = [...new Set((Array.isArray(l?.hidden) ? l.hidden : []).filter(known))];
-  return { order, hidden };
+  return { order, hidden, v: VERSION };
 }
 
 export function move(l: HomeLayout, id: WidgetId, by: -1 | 1): HomeLayout {

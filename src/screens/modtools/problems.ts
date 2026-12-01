@@ -1,5 +1,6 @@
-// Problems in mods (modtools.lint): one result per game that the Tools panel, the Tools page order and the nav badge
-// all read, the problems the user chose to ignore, and the one-click fixes. Owner: MODTOOLS area.
+// Problems in mods (modtools.lint): one result per game that the Problems panel in Mods > Problems, a mod's details
+// and the red count on Mods all read, the problems the user chose to ignore, and the one-click fixes. Owner: MODTOOLS
+// area.
 import { useMemo, useSyncExternalStore } from "react";
 import { errorKind, errorText, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
 import { bestFile, modPage, queueModFile } from "../../lib/gamebanana";
@@ -28,14 +29,15 @@ const modKey = (game: GameId, modId: string) => `${game}:${modId}`;
 const isIgnored = (ign: Ignored, game: GameId, modId: string, p: Problem) =>
   holdsNow(game)[modId]?.kind === "ignore" || !!ign[modKey(game, modId)]?.includes(problemKey(p));
 
-/** What Tools lists for a mod: warnings and worse, not ignored. Notes ("info") only show in the mod's drawer. */
+/** What the Problems panel lists for a mod: warnings and worse, not ignored. Notes ("info") only show in the mod's
+ *  drawer. */
 export const shownProblems = (ign: Ignored, game: GameId, m: ModProblems) =>
   m.problems.filter((p) => p.severity !== "info" && !isIgnored(ign, game, m.modId, p));
 /** Problems of a mod the user ignored (warnings and worse). */
 export const ignoredProblems = (ign: Ignored, game: GameId, m: ModProblems) =>
   m.problems.filter((p) => p.severity !== "info" && isIgnored(ign, game, m.modId, p));
 
-/** The nav badge's part: broken parts of mods that are on, not ignored, one key each (toolsBadge.ts). Warnings and
+/** The red count's part: broken parts of mods that are on, not ignored, one key each (toolsBadge.ts). Warnings and
  *  mods that are off don't count. */
 export const badgeKeys = (list: ModProblems[], ign: Ignored, game: GameId) =>
   list.flatMap((m) => (m.enabled ? shownProblems(ign, game, m).filter((p) => p.severity === "bad").map((p) => problemSeenKey(m.modId, problemKey(p))) : []));
@@ -87,7 +89,7 @@ export function useLint(game: GameId | null): ModProblems[] | null {
   return game && s.game === game ? s.list : null;
 }
 
-/** Scan `game`'s mods for problems. `loud`: say so when it fails (the Tools panel asked); the badge stays quiet. */
+/** Scan `game`'s mods for problems. `loud`: say so when it fails (the Problems panel asked); the count stays quiet. */
 export function loadLint(game: GameId, loud = false): Promise<void> {
   const busy = loading.get(game);
   if (busy) return busy;

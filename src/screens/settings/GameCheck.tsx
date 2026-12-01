@@ -23,11 +23,11 @@ export function GameCheckHost() {
   return open ? <Opened /> : null;
 }
 
-/** Closes the check and opens Tools, Switch skins in game, where the menu's settings are. */
-function OpenInGameTools() {
+/** Closes the check and opens Settings, In game, where the menu's settings are. */
+function OpenInGame() {
   return (
-    <Button size="sm" icon="swap" title={t("Closes the check and opens Tools, Switch skins in game")}
-      onClick={() => { closeGameCheck(); go({ view: "tools", section: "ingame" }); }}>{t("Switch skins in game")}</Button>
+    <Button size="sm" icon="swap" title={t("Closes the check and opens Settings › In game")}
+      onClick={() => { closeGameCheck(); go({ view: "settings", section: "ingame" }); }}>{t("Switch skins in game")}</Button>
   );
 }
 
@@ -189,7 +189,7 @@ function Start({ setup, info, hasGroup, game }: { setup: CheckSetup; info: LiveI
       <div className="check-need">
         <Icon name="swap" /><span>{t("No character switches in game yet. This keeps every character's skins loaded, so any one shows at once. Undo takes it back.")}</span>
         <Button size="sm" variant="primary" icon="swap" busy={busy} disabled={busy} onClick={() => void every()}
-          title={t("The same as the switch in Tools, Switch skins in game. The game reloads once to start it")}>{t("Switch every character in game")}</Button>
+          title={t("The same as the switch in Settings › In game. The game reloads once to start it")}>{t("Switch every character in game")}</Button>
       </div>
     ) : (
       <div className="check-need">
@@ -289,8 +289,8 @@ function MenuStep({ setup, answer }: { setup: CheckSetup; answer: Answer }) {
   useEvery(1000, () => { gameCheck.menu(setup.game, since).then((h) => { if (h) setHeard(h); }, () => {}); }, !heard && !off);
   if (off) {
     return <>
-      <p>{t("The menu while you play is off for {game}. Turn it on in Tools, Switch skins in game, or skip this step.", { game: gameName(setup) })}</p>
-      <OpenInGameTools />
+      <p>{t("The menu while you play is off for {game}. Turn it on in Settings › In game, or skip this step.", { game: gameName(setup) })}</p>
+      <OpenInGame />
     </>;
   }
   return <>
@@ -334,8 +334,8 @@ function PadStep({ setup, answer }: { setup: CheckSetup; answer: Answer }) {
   const on = setup.menuPad && setup.menuStyle !== "off";
   useEvery(1000, () => { gameCheck.menu(setup.game, since).then((h) => { if (h) setHeard(true); }, () => {}); }, on && !heard);
   if (!on) return <>
-    <p>{t("Opening the menu with a controller is off for {game}. Turn on \"Use a controller in the menu\" in Tools, Switch skins in game, or skip this step.", { game: gameName(setup) })}</p>
-    <OpenInGameTools />
+    <p>{t("Opening the menu with a controller is off for {game}. Turn on \"Use a controller in the menu\" in Settings › In game, or skip this step.", { game: gameName(setup) })}</p>
+    <OpenInGame />
   </>;
   return <>
     <p>{t("With a controller, press both sticks in while you play.")}</p>

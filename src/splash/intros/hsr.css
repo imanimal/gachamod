@@ -6,7 +6,7 @@
 .splash[data-intro="hsr"] .hsr-sky { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; pointer-events: none; }
 
 .splash[data-intro="hsr"] .splash-tip { gap: 1.3rem; max-width: min(42rem, 86vw); transform-origin: 50% 50%; will-change: transform, opacity; }
-.splash[data-intro="hsr"] .splash-tip-i { position: relative; width: 1.6rem; height: 1.6rem; stroke-width: 1.2; opacity: .66; }
+.splash[data-intro="hsr"] .splash-tip-i { position: relative; width: 1.6rem; height: 1.6rem; --i-add: 0px; opacity: .66; }
 .splash[data-intro="hsr"] .splash-tip-t { font-family: "Sofia Sans", "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-weight: 400; font-size: 1.16rem; line-height: 1.7; letter-spacing: .024em; opacity: .88; }
 .splash[data-intro="hsr"] .splash-tip kbd { min-width: 1.7em; margin: 0 .16em; padding: .1em .5em .08em; border-radius: 1.5px 6px 1.5px 1.5px; vertical-align: .08em;

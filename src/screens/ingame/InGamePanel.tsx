@@ -1,4 +1,4 @@
-// Tools > Switch skins in game: pick a character's skin while playing and it changes at once, without a reload
+// Settings > In game > Switch skins in game: pick a character's skin while playing and it changes at once, without a reload
 // (gacha-core live.rs, docs/ingame.md). One switch turns it on or off for every character; on by default in Zenless
 // Zone Zero and Genshin Impact. Every game has it with the menu over the game; the menu the game draws is a tester
 // option outside those two, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
@@ -147,7 +147,7 @@ function MenuOptions({ game, name, menu, blocked, drawn, checked }:
             title={t("Turns on tester options. It asks first and says what they risk")}>{t("Tester options")}</Button></p>
       )}
       <p className="hint live-keys">{t("The menu's Keys tab lists the toggle keys of the mods showing now. Click a key there to rebind it.")}
-        <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "tools", section: "keylist" })} title={t("Opens Key list in game: the key, where it shows and which mods it lists")}>{t("Key list settings")}</Button></p>
+        <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "settings", section: "keylist" })} title={t("Opens Key list in game: the key, where it shows and which mods it lists")}>{t("Key list settings")}</Button></p>
     </div>
   );
 }
@@ -181,7 +181,7 @@ function LiveRow({ game, g, busy, run }: { game: GameId; g: LiveGroup; busy: str
 function Chip({ m, on, busy, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; onPick: () => void; onStop: () => void }) {
   const src = fileUrl(m.preview);
   const menu = menuHandler(() => [
-    { label: t("Show in game"), icon: "check", disabled: on || busy, onClick: onPick },
+    { label: t("Show in game"), icon: "eye", disabled: on || busy, onClick: onPick },
     { label: t("View in Mods"), icon: "mods", onClick: () => go({ view: "library", modId: m.modId }) },
     { label: t("Stop switching this skin"), icon: "x", disabled: busy, title: t("Takes it out of the menu while you play"), onClick: onStop },
   ]);

@@ -21,7 +21,7 @@
   .mod-card-more { background: rgb(10 11 18 / .72); color: #fff; }
   .mod-card-more:hover:not(:disabled) { background: #e4e5e7; color: var(--ink); box-shadow: none; }
   .mod-card-fav { width: 1.25rem; height: 1.25rem; border-radius: 2px 7px 2px 2px; background: rgb(10 11 18 / .72); color: var(--gold); }
-  .mod-card-fav .i { fill: currentColor; width: .8rem; height: .8rem; }
+  .mod-card-fav .i { --i-solid: 1; width: .8rem; height: .8rem; }
   /* list rows are plates with the picture at the left end */
   .mod-grid.is-list { gap: 3px; }
   .mod-card.is-row { --text: #111113; --text-2: #35363b; --text-3: #6b6c73; --ctl-line: rgb(0 0 0 / .3); --track: rgb(0 0 0 / .17); --hover: rgb(0 0 0 / .07); --well: rgb(0 0 0 / .09);
@@ -167,7 +167,7 @@
   .player-swatch { border-color: var(--ctl-line); }
   .player-swatch.on { outline: 2px solid var(--text); }
 
-  /* ── settings and tools: rows are plates stacked 3 px apart ── */
+  /* ── settings: rows are plates stacked 3 px apart ── */
   .set-rows, .set-games, .tools-dev { gap: 3px; }
   :is(.set-rows, .set-games) + :is(.set-rows, .set-games) { margin-top: 3px; border-top: 0; }
   .set-row, .tools-dev-row, .set-game { padding: .5rem .9rem; border-bottom: 0; border-radius: var(--cut-sm); background: var(--row); --hit-x: 3px; --hit-r: var(--cut-sm); }
@@ -213,7 +213,6 @@
   .home-pchip.on { background: var(--ctl-on-bg); color: var(--ctl-on-fg); font-weight: 700; box-shadow: inset 0 0 0 3px var(--ctl-on-bg), inset 0 0 0 4px var(--p-color, var(--gold)); }
   .home-pchip.on .home-pchip-on { color: var(--ctl-on-fg); }
   .home-tile { border-radius: var(--cut); }
-  .home-all { border-radius: var(--cut); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--ctl-line); }
   .home-char { border-radius: var(--cut-sm); }
   .home-edit-bar { border-radius: var(--cut); }
 
@@ -243,7 +242,7 @@
   .gb-comments { border-top: 0; position: relative; }
   .gb-comments::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9px; color: var(--line-2); background: var(--dot-line); }
 
-  /* ── Settings and Tools pages: their panels have no fill, so the stars and orbits behind them are blurred ── */
+  /* ── Settings pages: their panels have no fill, so the stars and orbits behind them are blurred ── */
   .pg-page > .pg-body > .panel { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 }
 

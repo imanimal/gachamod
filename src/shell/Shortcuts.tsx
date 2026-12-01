@@ -1,5 +1,5 @@
-// The lists of keys, drawn from lib/keys.ts by the shortcuts sheet (? in App.tsx), Settings > Hotkeys and Tools >
-// Switch skins in game, so they always agree. Owner: SHELL area.
+// The lists of keys, drawn from lib/keys.ts by the shortcuts sheet (? in App.tsx), Settings > Hotkeys and Settings >
+// In game, so they always agree. Owner: SHELL area.
 import type { GameId } from "../lib/api";
 import { t } from "../lib/i18n";
 import { MOD_SHORTCUTS, OVERLAY_SHORTCUTS, PAD_SHORTCUTS, SHORTCUTS, gameShortcuts } from "../lib/keys";

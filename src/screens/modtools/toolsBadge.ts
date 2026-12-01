@@ -1,27 +1,22 @@
-// The "tools" nav badge: enabled-mod conflicts, problems and mods a game update broke, for the current game, that
-// haven't been looked at yet. The overlays and the Tools panels each report the part they loaded, as one key per
-// conflict, problem or broken mod. A Tools page marks only what it lists as seen (Mods' Problems tab lists all of
-// it), and so does the mod a key is about,
-// so the badge is only about what is new. A problem that can't be fixed doesn't sit there forever. The Tools page
-// list shows each page's own share of the count. Owner: MODTOOLS area.
+// The red count of new problems on Mods in the sidebar and on Mods' Problems tab: broken parts of mods that are on,
+// conflicts between mods that are on, and mods a game update broke that need a fixer or their author, for the current
+// game, that haven't been looked at yet. Warnings never count. ModtoolsOverlays.tsx and the panels each report the
+// part they loaded, as one key per problem, conflict or broken mod. Opening the Problems tab marks all of it as seen,
+// and a mod's details mark what is about that mod, so the count is only about what is new and a problem that can't be
+// fixed doesn't sit there forever. Also the actions the problem lists share. Owner: MODTOOLS area.
 import { useSyncExternalStore } from "react";
 import { backups, library, modtools, type ConflictGroup, type GameId } from "../../lib/api";
 import { oxford } from "../../lib/notes";
 import { jsonPref } from "../../lib/prefs";
-import { currentGame, currentRoute, emitApp, setBadge } from "../../lib/store";
+import { currentGame, currentRoute, emitApp } from "../../lib/store";
 import { record } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
 
 type Part = "conflicts" | "problems" | "fixes";
 const parts: Record<Part, string[]> = { conflicts: [], problems: [], fixes: [] };
-/** The Tools page each part is listed on. */
-const PART_PAGE: Record<Part, string> = { conflicts: "conflicts", problems: "problems", fixes: "problems" };
-const partOf = (k: string): Part => (k.startsWith("c|") ? "conflicts" : k.startsWith("f|") ? "fixes" : "problems");
 const allKeys = () => [...parts.conflicts, ...parts.problems, ...parts.fixes];
 let forGame: GameId | null = null;
-/** The Tools page showing now, or null when Tools isn't open. */
-let toolsPage: string | null = null;
-/** Keys already looked at, per game. */
+/** Keys already looked at, per game. The name is from when the count was on Tools. */
 const seenPref = jsonPref<Record<string, string[]>>("tools.seen", {});
 
 /** One conflict's key: the mods in it. */
@@ -31,23 +26,17 @@ export const problemSeenKey = (modId: string, id: string) => `p|${modId}|${id}`;
 /** A mod a game update broke. */
 export const fixSeenKey = (modId: string) => `f|${modId}`;
 
-// new items per Tools page, for the page list
-const NO_COUNTS: Record<string, number> = {};
-let pageCounts = NO_COUNTS;
+let fresh = 0;
 const subs = new Set<() => void>();
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-/** How many new items each Tools page has, by page id. */
-export const useToolsCounts = () => useSyncExternalStore(subscribe, () => pageCounts);
+/** How many new broken things the current game has: the red count on Mods and on its Problems tab. */
+export const useProblemsCount = () => useSyncExternalStore(subscribe, () => fresh);
 
 function show() {
   if (!forGame) return;
   const seen = new Set(seenPref.get()[forGame] ?? []);
-  const fresh = allKeys().filter((k) => !seen.has(k));
-  setBadge("tools", fresh.length ? { count: fresh.length, tone: "bad" } : null);
-  const next: Record<string, number> = {};
-  for (const k of fresh) { const pg = PART_PAGE[partOf(k)]; next[pg] = (next[pg] ?? 0) + 1; }
-  const same = Object.keys(next).length === Object.keys(pageCounts).length && Object.entries(next).every(([k, v]) => pageCounts[k] === v);
-  if (!same) { pageCounts = next; subs.forEach((f) => f()); }
+  const n = allKeys().filter((k) => !seen.has(k)).length;
+  if (n !== fresh) { fresh = n; subs.forEach((f) => f()); }
 }
 
 /** Save what has been looked at. Keys of things that are gone are dropped, so one that comes back counts again. */
@@ -60,23 +49,14 @@ function markSeen(game: GameId, pick: (key: string) => boolean) {
   void seenPref.set({ ...seenPref.get(), [game]: next }).then(show);
 }
 
-/** A Tools page is showing: what it lists has been seen. With no page given, the one showing now. */
-export const markToolsSeen = (game: GameId, page: string | null = toolsPage) => {
-  if (page) markSeen(game, (k) => PART_PAGE[partOf(k)] === page);
-};
-/** Tools shows this page now (null: Tools closed). Its items count as seen. */
-export function setToolsPage(game: GameId, page: string | null) {
-  toolsPage = page;
-  if (page) markToolsSeen(game, page);
-}
-/** Mods' Problems tab is showing. It lists everything the badge counts, so all of it has been seen. */
+/** Mods' Problems tab is showing. It lists everything the count has, so all of it has been seen. */
 export const markProblemsSeen = (game: GameId) => markSeen(game, () => true);
 /** A mod's details are open: its problems, conflicts and game update breakage have been seen. */
 export const markModSeen = (game: GameId, modId: string) =>
   markSeen(game, (k) => (k.startsWith("c|") ? k.slice(2).split("+").includes(modId) : k.split("|")[1] === modId));
 
 /** Report one part of the count. Results for a game that is no longer current are ignored. */
-export function setToolsCount(game: GameId, part: Part, keys: string[]) {
+export function setProblemsCount(game: GameId, part: Part, keys: string[]) {
   if (currentGame()?.id !== game) return;
   if (forGame !== game) { parts.conflicts = []; parts.problems = []; parts.fixes = []; forGame = game; }
   parts[part] = keys;
@@ -84,8 +64,7 @@ export function setToolsCount(game: GameId, part: Part, keys: string[]) {
     if (forGame !== game) return;
     const r = currentRoute();
     // looking at it right now
-    if (r.view === "tools") markToolsSeen(game);
-    else if (r.view === "library" && r.tab === "problems") markProblemsSeen(game);
+    if (r.view === "library" && r.tab === "problems") markProblemsSeen(game);
     else if ("modId" in r && typeof r.modId === "string") markModSeen(game, r.modId);
     show();
   });

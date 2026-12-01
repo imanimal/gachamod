@@ -1,9 +1,10 @@
-// Mods whose problems the user set aside, from the Mods list, a mod's details or Tools. "ignore" hides every warning
-// about the mod (a game update broke it, conflicts, no .ini, problems in its files) until the user takes it back;
+// Mods whose problems the user set aside, from the Mods list, a mod's details or Mods > Problems. "ignore" hides every
+// warning about the mod (a game update broke it, conflicts, no .ini, problems in its files) until the user takes it back;
 // its conflicts are ignored on both sides, so the other mod stops showing Conflict too. "update" hides the game
 // update warnings until the mod's files change through an update, so a new version that is still broken warns again.
-// A held mod loses its red marks, moves to Ignored or Muted in the problem lists (Mods > Problems and Tools) and stops
-// counting on the Tools badge. Owner: FIXES area.
+// A wait from Turn off and mute (Fixes in Mods > Problems) remembers that it turned the mod off, for Unmute to turn it
+// on again. A held mod loses its red marks, moves to Ignored or Muted in the problem lists (Mods > Problems) and leaves
+// the red count on Mods. Owner: FIXES area.
 import { library, modtools, type GameId, type ModEntry } from "./api";
 import { record } from "./history";
 import { jsonPref } from "./prefs";
@@ -19,6 +20,8 @@ export interface Hold {
   mark?: string;
   /** Mods it conflicted with that the hold ignored the conflict with, put back when it ends. */
   pairs?: string[];
+  /** The hold turned the mod off (Turn off and mute in the Fixes panel), so Unmute there turns it back on. */
+  off?: boolean;
 }
 type GameHolds = Record<string, Hold>;
 
@@ -65,8 +68,8 @@ async function write(game: GameId, change: Change) {
 
 
 /** Set these mods' problems aside. `label` false records no Undo step (the caller records its own); the returned
- *  pair undoes and redoes it. */
-export async function holdMods(game: GameId, mods: Array<{ id: string; name: string }>, kind: HoldKind, label: string | false = defaultLabel(mods, kind)) {
+ *  pair undoes and redoes it. `off`: the mods the caller turned off along with it. */
+export async function holdMods(game: GameId, mods: Array<{ id: string; name: string }>, kind: HoldKind, label: string | false = defaultLabel(mods, kind), off: string[] = []) {
   if (!mods.length) return null;
   await holdsPref.ready;
   // the full rows: their version now (to see an update arrive) and whether they conflict
@@ -80,7 +83,7 @@ export async function holdMods(game: GameId, mods: Array<{ id: string; name: str
     if (kind === "ignore" && m && m.conflicts > 0) {
       pairs = await modtools.inspect(game, m.id).then((d) => d.conflicts.map((c) => c.modId)).catch(() => undefined);
     }
-    change[ref.id] = { kind, at: now, mark: m ? modMark(m) : undefined, ...(pairs?.length ? { pairs } : {}) };
+    change[ref.id] = { kind, at: now, mark: m ? modMark(m) : undefined, ...(pairs?.length ? { pairs } : {}), ...(off.includes(ref.id) ? { off: true } : {}) };
   }
   const before: Change = Object.fromEntries(mods.map((m) => [m.id, holdsNow(game)[m.id] ?? null]));
   await write(game, change);
@@ -97,15 +100,18 @@ function defaultLabel(mods: Array<{ name: string }>, kind: HoldKind) {
 /** The toast's words for one mod: toasts name no mods (the undo list keeps the label). */
 const oneBrief = (kind: HoldKind) => (kind === "ignore" ? t("Ignoring the mod's problems") : t("Waiting for an update to the mod"));
 
-/** Show these mods' problems again. */
-export async function releaseMods(game: GameId, mods: Array<{ id: string; name: string }>) {
+/** Show these mods' problems again. `step` false records no Undo step (the caller records its own); the returned pair
+ *  undoes and redoes it. */
+export async function releaseMods(game: GameId, mods: Array<{ id: string; name: string }>, step = true) {
   await holdsPref.ready;
   const held = mods.filter((m) => holdsNow(game)[m.id]);
-  if (!held.length) return;
+  if (!held.length) return null;
   const before: Change = Object.fromEntries(held.map((m) => [m.id, holdsNow(game)[m.id]!]));
   const change: Change = Object.fromEntries(held.map((m) => [m.id, null]));
   await write(game, change);
-  record({ label: held.length === 1 ? t("Showing {name}'s problems again", { name: held[0]!.name }) : tn(held.length, "Showing {n} mod's problems again", "Showing {n} mods' problems again"), brief: held.length === 1 ? t("Showing the mod's problems again") : undefined, undo: () => write(game, before), redo: () => write(game, change) });
+  const op = { undo: () => write(game, before), redo: () => write(game, change) };
+  if (step) record({ label: held.length === 1 ? t("Showing {name}'s problems again", { name: held[0]!.name }) : tn(held.length, "Showing {n} mod's problems again", "Showing {n} mods' problems again"), brief: held.length === 1 ? t("Showing the mod's problems again") : undefined, ...op });
+  return op;
 }
 
 /** Keep the holds in step with the mod list: a wait without a version takes the one the mod has now, and a wait whose

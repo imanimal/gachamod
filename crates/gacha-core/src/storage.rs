@@ -106,7 +106,7 @@ pub struct DupGroup {
     pub bytes: u64,
 }
 
-/// Everything Tools › Storage shows. Mirrors `StorageReport`.
+/// Everything Settings › Storage shows. Mirrors `StorageReport`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {

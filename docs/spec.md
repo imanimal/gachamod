@@ -21,7 +21,7 @@ http://localhost:1420) so screens can be built without Tauri.
   ("Hid the mod from Browse"); a record's `brief` holds those words and its `label` keeps the names for the undo list.
 - Anything unclear gets a hover tip (`title`). Icon-only buttons always have one (`IconButton` takes `label`).
 - A right-click menu never offers the page that's already showing. That entry becomes its counterpart: Settings and
-  Tools, Mods and Browse, a character's Online tab and their mods in Browse, a profile's page and All profiles,
+  its search, Settings' Games and Launch pages, Mods and Browse, a character's Online tab and their mods in Browse, a profile's page and All profiles,
   Downloads and Browse, open details and the mod's page in Browse. Characters live in Mods, so on a character's page
   their menu has no "Open page". `lib/here.ts` says what's showing.
 - Every action works with mouse and keyboard. Lists and grids are reachable with Tab and arrow keys; the gamepad
@@ -29,7 +29,7 @@ http://localhost:1420) so screens can be built without Tauri.
 - Consistency: every screen starts with `PageHeader`, uses kit components and kit classes, and only theme tokens for
   colour (never a hex value in a screen's CSS). Screen CSS lives next to the screen (`screens/<area>/<name>.css`,
   imported by the screen) and only does layout.
-- Advanced options exist for tinkerers but sit out of the way (a "More" section, a Tools screen).
+- Advanced options exist for tinkerers but sit out of the way (a "More" section, Settings › For mod makers).
 - Nothing destructive happens to user files without a way back: removed mods keep a record (name, settings,
   GameBanana link) so they can be downloaded again. Their files are deleted at once unless "Keep removed mods' files"
   is on ("trash.days", default 0);
@@ -92,12 +92,15 @@ Cargo.toml dependencies: add a crate to `crates/gacha-core/Cargo.toml` with Edit
 - Navigation: `go({ view, modId?, character?, search?, section?, tab? })` from lib/store.ts. Library opens the drawer
   of `modId` (a library id); Browse opens GameBanana mod `modId` (a number). Characters live in Mods: `character` on
   "library" opens that character's page (`tab: "online"` its Online tab), and on "browse" it filters. Mods' `tab` is
-  "roster", "all", "problems" or "archive"; without one Mods opens on the roster or All mods, whichever was used last.
-  Settings and Tools scroll to the element with id `section`.
+  "roster", "all", "updates", "problems" or "archive"; without one Mods opens on the roster or All mods, whichever was
+  used last. Settings scrolls to the element with id `section`, and so does Mods' Problems tab
+  (`{ view: "library", tab: "problems", section }`, see Library).
 - Nav badges: `setBadge(view, { count, tone })`. LIBRARY sets "library" to the number of mods with updates. ONLINE
-  sets "downloads" (running: tone "run"; finished with failures: tone "bad"). MODTOOLS sets "tools" to the number of
-  enabled-mod conflicts plus broken problems in mods that are on (tone "bad"). Warnings, notes, mods that are off and
-  problems the user ignored don't count. Mods' Problems tab shows the same count.
+  sets "downloads" (running: tone "run"; finished with failures: tone "bad"). MODTOOLS keeps the number of new
+  enabled-mod conflicts, broken problems in mods that are on and mods a game update broke that need a fixer or their
+  author (`useProblemsCount` in modtools/toolsBadge.ts). Warnings, notes, mods that are off and problems the user
+  ignored don't count. The sidebar shows it in red on Mods in place of the update count while it isn't 0, and its
+  number opens the Problems tab, which shows the same count.
 - Current game: `useGame()`; switching games re-mounts the view (App keys `main.view` by game and view).
 - Settings: small strings via `settings.get/set` (UI) or `Db::setting` (Rust). Key names are dotted and per game when
   per game: `"<game>.oneSkin"`, `"ui.nsfw"`, `"player"` (JSON, from older versions; only extensions read it now), `"xxmi.root"`, `"<game>.launch"` (JSON).
@@ -297,10 +300,10 @@ UI:
   through history.record), badges (Update, Conflict, Keys), a "..." menu (Open folder, Move to character, Export as
   .gachamod: `emitApp({type:"export-mods"})`, Open on GameBanana, Remove). Multi-select with Ctrl/Shift click and a
   bulk bar (Turn on, Turn off, Export, Remove). A mod's menu and its details set its problems aside (`lib/holds.ts`,
-  setting "problems.held"): "Ignore problems" hides every warning (red marks, the Problems tab, Tools, the nav badge)
+  setting "problems.held"): "Ignore problems" hides every warning (red marks, the Problems tab, the red count on Mods)
   and ignores its conflicts on both sides until "Show problems again"; "Wait for an update" hides the game update
-  warning until the mod's file, version or install time changes, and its card says "Waiting for update". A mod set to "Ignore problems" shows an "Ignored" tag in the conflict spot of its card, which opens its details. Tools >
-  Fixes lists both under Muted, and its "Turn off and mute" waits for an update. "Rescan" button and an automatic scan when the screen opens if the
+  warning until the mod's file, version or install time changes, and its card says "Waiting for update". A mod set to "Ignore problems" shows an "Ignored" tag in the conflict spot of its card, which opens its details. Fixes in
+  Mods › Problems lists both under Muted, and its "Turn off and mute" waits for an update. "Rescan" button and an automatic scan when the screen opens if the
   last scan is over 30 seconds old; while Mods folders are watched, only the session's first visit scans. Empty state explains where mods come from (Browse, or drop an archive).
 - Mod drawer (`Drawer` from the kit) on card click: big preview, name (editable inline), character picker (combobox
   over characters), tags, notes, source link, version, size, folder path with Open, then `<ModInsides mod={mod} />`
@@ -312,11 +315,17 @@ UI:
   switch: its back button goes to the roster and Problems and Trash sit at the end of its controls.
   Mods opens on the roster or All mods, whichever was used last (setting "mods.start", `modsStartPref` in lib/prefs).
 - Problems (`screens/library/Problems.tsx`; the search finds it as "Problems", Mods › Problems): what's wrong with
-  the game's mods on one page. It shows the panels Tools has on its Problems and Conflicts pages (ProblemsPanel, FixesPanel,
-  ConflictsPanel), so both places share one state and each problem keeps its fix, Ignore and Keep this one buttons.
+  the game's mods on one scrolling page under the same header as Updates, in this order: Problems (ProblemsPanel),
+  Fixes (FixesPanel, with its Muted and Dismissed fixers lists), Conflicts (ConflictsPanel) and Key clashes
+  (KeyClashesPanel). Each problem keeps its fix, Ignore and Keep this one buttons. Every old Tools link to these lists
+  comes here: `{ view: "library", tab: "problems", section }` with `section` "problems", "fixes", "conflicts" or
+  "key-clashes" (a panel) or "fixes-muted" or "fixes-dismissed" (a folded list) scrolls there with lib/smoothScroll's
+  jump, opens the list and flashes it, then clears `section`. A list that isn't drawn yet gets its panel first, then
+  the list if it shows within a few seconds. `problemsPlace(section, name)` in library/problemsPlace.ts is the place
+  an Undo toast links to ("Mods › Problems › Muted"). Arrow keys move between the buttons, like a controller's d-pad.
   A mod's name opens its details over the tab (ModLink keeps the tab), so closing them goes back to the list.
-  Looking at the tab marks everything on the Tools badge as seen (`markProblemsSeen` in modtools/toolsBadge.ts), and
-  the tab shows that badge's count in red: new broken things only, never warnings. `screens/library/Archive.tsx` lists removed mods from `library.archive`. A
+  Looking at the tab marks everything in the red count as seen (`markProblemsSeen` in modtools/toolsBadge.ts), and
+  the tab shows that count in red: new broken things only, never warnings. `screens/library/Archive.tsx` lists removed mods from `library.archive`. A
   mod whose files are still on the PC says "Files on PC" with Put back and Delete; once "trash.days" passes it says
   "Record only" (name, settings, GameBanana link, no files) with Download again and Forget. A mod with files still here
   has "Open folder" in its menu (and its size opens the same folder). The page says plainly
@@ -512,7 +521,7 @@ Rust `ini.rs`:
     two inis change the same TextureOverride hash and match_first_index with no `match_priority` and at least one of
     them draws without an `if` (variants left on together draw over each other).
   - "warn" (Warning): a file that a used `[Resource]` needs is missing (authors often leave lines for textures they
-    didn't ship and the mod still shows fine, so it doesn't count on Tools), a missing file named like a remap
+    didn't ship and the mod still shows fine, so it doesn't count on Mods), a missing file named like a remap
     (`*RemapBlend.buf`, made by remap fix scripts for another model such as the Raiden boss), or
     `run = CommandListX` with no such section in the mod, a namespace the mod uses that nothing installed defines
     (`run = CommandList\RabbitFX\Run` with no RabbitFX in Core or Mods: "missing_library"), and a `[ShaderRegex*]`
@@ -532,7 +541,7 @@ Rust `ini.rs`:
   "off" (rename `ini` DISABLED_<name>). The loader and Mods folder come from the game's paths (lint, inspect), else
   from the first folder above the mod with a d3dx.ini.
   lint_fix applies one after taking a backup (backups.rs), so it can be undone.
-  "missing_orfix" (a "warn", so it never counts on the Tools badge, and the Tools > Problems fold with the warnings
+  "missing_orfix" (a "warn", so it never adds to the red count on Mods, and the fold with the warnings in Mods › Problems
   opens by itself when one of them has a fix): a Genshin character mod whose parts set their textures by slot while
   nothing in the mod calls ORFix. Outlines and reflections then draw in the wrong colors (green fur, yellow hair). A
   part is a `[TextureOverride*]` or `[CommandList*]` section that isn't a face (no "face" in the name) and binds `ps-t0`
@@ -737,21 +746,21 @@ UI:
   packs.plan, title, what goes in the file as a Segmented (Links only / Links + mods without one / Every mod's
   files) with a size estimate, include options and key changes toggle, "Copy links" for pasting in a chat, Save as
   via `dialogs.saveFile`, then a toast with "Show in folder").
-- `screens/modtools/ToolsPanels.tsx` panels for SYSTEM's Tools screen: ConflictsPanel (groups with mod names, "Keep
-  one" actions, followed by Key clashes: each clash with "Only while on screen" for mods it can fix and the key as a
+- `screens/modtools/ToolsPanels.tsx` panels for Mods' Problems tab and Settings: ConflictsPanel (groups with mod names,
+  "Keep one" actions), KeyClashesPanel (each clash with "Only while on screen" for mods it can fix and the key as a
   chip to rebind, plus "Toggles only while on screen for all mods", the AI helper for mods it couldn't do, and a
   list of the mods that have gachamod's check, each with "Take it out" (opens by itself after the all-mods action)),
   ProblemsPanel (ProblemsPanel.tsx: warnings and broken problems per mod, each fix as a button with Undo, "Download
   again" from GameBanana or "Find on GameBanana" for a missing file or broken part with no fix in the files (a quiet
   button when nothing is broken), "Ignore" per mod and
   "Ignore all" (saved in setting "problems.ignored", listed under Ignored with "Show again"), "Fix all" for fixes
-  that need no choice; Tools shows it first while something in it has a fix), HashLookupPanel (a field and results), PacksPanel (Share this game's library, Share
-  every game when more than one has mods, Import a .gachamod), MovePanel ("Mods from other managers", Tools > Share and import and Settings > Mods,
+  that need no choice), HashLookupPanel (a field and results), PacksPanel (Share this game's library, Share
+  every game when more than one has mods, Import a .gachamod), MovePanel ("Mods from other managers", at the top of Settings > Mods,
   section "others": a row per manager with mods for the current game. IMM and No Reload Mod Manager get "Move mods"
   with a Confirm, since they move folders; the rest from migrate.detect get "Bring in" (copy, one click, Undo in the
   toast) and "Move instead" with a Confirm when they keep mods outside Mods; a manager that is open shows "Check
   again"; "Choose a folder" and "Choose a backup file" pass `picked` for SkinSelectImpact and Fairy's Secret Folder).
-  The first start (Onboarding) names the managers found (lib/otherManagers.ts) and links there. Set the "tools" nav badge.
+  The first start (Onboarding) names the managers found (lib/otherManagers.ts) and links there.
 - Demo handlers with believable data for every command.
 
 ## Downloads and Browse (ONLINE)
@@ -866,12 +875,13 @@ copy when there is one, and the hand pick takes the front slide when it arrives.
 (`fun.motd`, `handPicksPref`; in Settings, Fun extras and in Online lookups) stops the picks read, and the banner
 then uses the TopSubs pick. Only people who can push to the repository can change the list, so the app needs no
 sign-in. Pref `browse.banner` (Settings, GameBanana, Browse; the
-Filters popover; the banner's Hide, with Undo) turns the banner off. A new source of slides is one more entry in
+Filters popover; the banner's Not interested, with Undo and a link to that setting) turns the banner off. A wheel notch or touchpad swipe over the banner moves one slide (lib/smoothScroll.ts wheelSteps). A new source of slides is one more entry in
 `SOURCES`.
 
 - One component, `GbBrowser { game, embedded?, onExpand?, character? }`, is the Browse page, the Home section
   (fixed height, Expand keeps the filters because they live in the per-game store) and the character page list
-  (character fixed). `GbStrip` is a single scrolling row (wheel, arrows, keyboard, controller) with "See all".
+  (character fixed). `GbStrip` is a Home section: a grid that wraps and shows its first rows with Show more under it
+  (`big` for the main sections: larger heading and cards, two rows), with "See all".
 - Sort, type, High quality, Following and Hide installed are remembered per game in localStorage
   `gm.browse.filters.<game>` (`useFilters`, `setFilters`). The character, category and search last only while the
   browser stays open: a browser that mounts fresh drops them (`beginVisit`) unless something opened it to show them
@@ -1039,17 +1049,26 @@ Rust:
 
 UI:
 - `screens/home/*` (HOME/PROFILES area). `Home.tsx` (view "home") is a stack of full-width widgets, in the order
-  and with the ones shown that the user set in Customise (setting "home.layout": `{ order, hidden }`, see
-  `layout.ts`; unknown ids are dropped and new ones added at the end):
+  and with the ones shown that the user set in Customise (setting "home.layout": `{ order, hidden, v }`, see
+  `layout.ts`; unknown ids are dropped and new ones added at the end; a layout saved before version 2 gets For you
+  and From creators you follow moved to right after Play once, keeping what it hid):
   - Play and profiles: the game's banner, name, loader status and "10 of 24 mods on", the big Play button, one chip
-    per profile (one click switches, right-click for the profile menu, + saves the mods on now as a new one) and
-    quick actions: Rescan, Check for updates, Open the Mods folder, Import .gachamod, Surprise me (dice, opens a
-    random "For you" pick) and Hide/Blur/Show for mods for adults.
-  - Updates (mods with a newer version, Update on each and Update all), New high-quality mods
-    (`GbStrip { hq: true, sort: "new" }`), For you (`GbStrip { sort: "foryou" }`), Your characters (portraits with
-    how many mods are on, click opens the character page), From creators you follow (`GbStrip { followed: true }`),
-    Recently installed, and GameBanana (`GbBrowser embedded`, Expand opens Browse).
-  - A widget with nothing to show (no updates, no follows yet) is left out. Customise (the button under the widgets,
+    per profile (one click switches, right-click for the profile menu, + saves the mods on now as a new one; the
+    chips that fit on one line show, the one that's on always among them, and a "+N" chip shows the rest on more
+    lines and puts them away again) and quick actions: Rescan, Check for updates, Open the Mods folder, Import
+    .gachamod, Surprise me (dice, opens a random "For you" pick) and Hide/Blur/Show for mods for adults.
+  - The main sections, right after Play: For you (`GbStrip { sort: "foryou" }`) and From creators you follow
+    (`GbStrip { followed: true }`), with a larger heading and bigger cards, two rows to start. With nobody followed
+    the second says how to follow a creator.
+  - Then Updates (mods with a newer version, Update on each, Update all in the header), Subscribed mods, New
+    high-quality mods (`GbStrip { hq: true, sort: "new" }`), Your characters (portraits with how many mods are on,
+    click opens the character page), Recently installed, and GameBanana (`GbBrowser embedded`, Expand opens Browse).
+  - Nothing on Home scrolls sideways and nothing on it is a scroll box of its own: the wheel always scrolls the page.
+    Each section is a grid that wraps and shows its first rows (`ui/GridRows.tsx`: two for the main sections, one
+    for the rest), with Show more under it adding two rows a click, then Show less. Home opens compact every time.
+    Arrow keys move between the items (Up and Down by a line, Down from the last line to Show more), and the
+    controller's D-pad walks them by position.
+  - A widget with nothing to show (no updates, no subscriptions yet) is left out. Customise (the button under the widgets,
     or "Customise Home" in search) shows every widget with Show/Hide and Move up/down (Alt+Up, Alt+Down); Done or
     Esc ends it, and all of it undoes as one step.
 - `screens/home/PlayButton.tsx`: the Play button in the sidebar and on Home (game running: "Running" with the time,
@@ -1062,8 +1081,8 @@ UI:
   Signed in, "Mods for adults" follows the content settings on the GameBanana account ("Match my GameBanana
   settings", setting `"gb.matchAdult"`, on by default; under Mods for adults and under GameBanana account;
   command `gb_content_settings`). docs/gb-account.md, "Content settings", has when it applies and how the ratings map.
-- `screens/tools/Tools.tsx` and `screens/settings/*`: owned by SETTINGS/AI now, see "Settings, Tools and the AI
-  helper" below.
+- `screens/settings/*` and what is left in `screens/tools/` (fixers, the Genshin warning): owned by SETTINGS/AI now,
+  see "Settings, Tools and the AI helper" below.
 - First start (`screens/settings/Onboarding.tsx`, `lib/setup.ts`), no window and no questions:
   - When XXMI Launcher already has a game with a Mods folder, the app opens on it. One toast says what was found and
     that usage counts and crash reports are sent ("Turn those off"); others offer loaders for other games on this PC
@@ -1274,32 +1293,39 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
 
 ### Settings
 
-- `Settings.tsx` (view "settings"): pages listed on the left in groups (`Paged.tsx`, shared with Tools). A page
+- `Settings.tsx` (view "settings"): pages listed on the left in groups (`Paged.tsx`). A page
   holds the panels that belong together, so the list stays short. The groups follow the usual desktop order (the
   app in general, what it manages, the services it connects to, then feedback and the version), and no page is a
   single tiny panel that belongs with another. Page ids, with their panel ids: General has "general" (general,
   graphics), "appearance" (appearance, layout, themes), "hotkeys" and "fun"; Games and mods has "games" (games,
-  xxmi), "launch" (launch, migoto, game-start), "mods" (mods, mod-folders, automatic, broken-mods, storage) and
-  "downloads" (installing) and "disk" (Storage: disk, disk-big, disk-dupes); Online has "gamebanana" (account, integrations, creators, adult), "ai" and "extensions";
+  xxmi), "launch" (launch, game-start), "mods" (others, packs, mods, mod-folders, automatic, broken-mods, storage),
+  "ingame" (In game: ingame, keylist, reload), "downloads" (installing), "disk" (Storage: disk, disk-big, disk-dupes)
+  and "makers" (For mod makers: dev, migoto, hash); Online has "gamebanana" (account, integrations, creators, adult), "ai" and "extensions";
   App has "feedback" (feedback, privacy, logs) and "about" (about, updates, transfer, repair). The pages are `PAGES`
   and the panels `SECTIONS` in `settingsSearch.ts`. Old page ids that are now panels ("account", "creators") still
   route, to the page that holds them.
-- Page names are a word or two: General, Appearance, Hotkeys, Fun, Games, Launch, Mods, Downloads, Storage, GameBanana, AI
-  helper, Extensions, Feedback and privacy, About and updates. Each page's hover tip lists everything on it, and its `keywords` keep the older long names
+- Page names are a word or two: General, Appearance, Hotkeys, Fun, Games, Launch, Mods, In game, Downloads, Storage,
+  For mod makers, GameBanana, AI helper, Extensions, Feedback and privacy, About and updates. Each page's hover tip lists everything on it, and its `keywords` keep the older long names
   ("Mods and downloads", "About and updates") so the search still finds them. A panel holds one kind of setting under
   a heading that names it: "Downloads and installing", "Mod update checks and rescans", "Mods a game update broke",
   "Trash and removed mods", "Hardware acceleration and rendering log", "gachamod updates", "Repair, reset or
   uninstall". A setting that fits no panel gets a new panel, not a row under a vague heading. The ids stay short and
   stable; only the names change.
-- A search field sits above the page list in Settings and in Tools ("Search settings and tools"). It searches both
-  menus at once: Settings' pages, panels and single settings (`settingsSearch.ts`) and Tools' pages and panels
-  (`tools/toolsSearch.ts`), with `scoreCommand` from the global search, so keywords and translated names both match
-  (`settings/menuSearch.ts`). While it has text, the page area shows the matching panels themselves, live, in the menu
-  the search ran in (`SearchResults.tsx`): a Settings panel found from Tools works right there. Each page's panels sit
-  under "In Settings, Appearance" with an Open button that goes to that page, and single settings that matched are lit.
-  With no match it says so and offers the global search with the same words. Ctrl+F and / focus the field, Escape
-  clears it and then leaves it for the page list, Arrow Down goes to the first result, and clearing it or picking a
-  page brings the page back. Each screen registers its panels by route id (`registerPanels`) for this.
+- A large search field runs across the top of Settings, above the page list and the page ("Search settings"). It
+  searches Settings' pages, panels and single settings (`settingsSearch.ts`) and the lists on Mods' Problems tab
+  (`PROBLEM_LISTS`: problems, fixes, conflicts, key clashes; only with a game). Matching is `searchMatch.ts`, with
+  `scoreCommand` from the global search: words in any order, one typo in a word of 4+ letters ("lanuage",
+  "banenr"), keywords and translated names. Only panels scoring at least half the best one stay, and at most 12
+  draw, so a loose search doesn't fill the page (tests in `searchMatch.test.ts`). While it has text, the page area
+  shows the matching panels themselves, live (`SearchResults.tsx`). Each page's panels sit under "Settings ›
+  Appearance" with an Open page button, and single settings that matched are lit. Problems lists show as links
+  under "Mods › Problems" that open the list there (`openProblems` in library/problemsPlace.ts). With no match it
+  says so in one line with the closest pages as buttons ("Closest:", pages whose words share the most letter
+  pairs with the search) and Search everything. Opening Settings focuses the field, except when the route names a
+  section or a controller is in use (`html.pad`). Ctrl+F and / focus it, typing a letter anywhere on the page
+  outside a field, menu or dialog starts a search, Escape clears it and then leaves it for the page, Arrow Down goes
+  to the first result, and clearing it or picking a page brings the page back. Settings registers its panels by
+  route id (`registerPanels` in menuSearch.ts) for this.
 - A panel on a page has no fill
   or theme frame, only a thin outline in the theme's line colour, so a short page isn't a card floating over an
   empty screen. New Eridu blurs its background lettering behind these panels (`themes/zzz-screens.css`).
@@ -1318,14 +1344,16 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   folders are under Games and their folders. Run as administrator is a panel on Launch options and a row under
   In-game profile hotkeys (one shared state in `Feedback.tsx`). The rendering log is under Log files and next to
   Hardware acceleration.
-- Settings hold settings and Tools holds tools. Launch options (`Launch.tsx`, page "launch") has the Launch options
-  and Mod maker switches panels, two views of one launch config per game (`useLaunch`) saved together 400 ms after
-  the last change; leaving the page sends an edit that is still waiting. They show the game picked in the sidebar,
+- Launch (`Launch.tsx`, page "launch") has the Launch options panel, and For mod makers (`ModMakers.tsx`, page
+  "makers") has Mod maker switches (`MigotoSection`), two views of one launch config per game (`useLaunch`) saved
+  together 400 ms after the last change; leaving the page sends an edit that is still waiting. They show the game picked in the sidebar,
   with a game picker when more than one game shows. Any setting XXMI Launcher owns (the backend's lock message says
   "in XXMI Launcher" or "Only XXMI Launcher") shows an "Open XXMI Launcher" button next to it. "Start with" is hidden
-  for community games. The 3DMigoto log, the shader cache and finding a hash stay in Tools › Mod makers, which also
-  shows a copy of Mod maker switches (`MigotoSection`, route { view: "tools", section: "migoto" }); copies hear each
-  other's saves, so they agree. View log on the Launch page opens Tools; Log settings in Tools goes to its copy.
+  for community games. For mod makers also has Files and logs (3DMigoto's log, the shader cache, frame dumps, saved
+  mod options; "dev") and Find a hash ("hash"). Log settings in Files and logs goes to Mod maker switches.
+- In game (`InGame.tsx`, page "ingame") has Switch skins in game (InGamePanel), Key list in game (KeyListPanel) and
+  Reloading mods in game ("reload": reload after every change, reload when you go back to the game, and the reload
+  key, a copy of the one under Hotkeys sharing one pref).
 - The developer console (`src/dev/console`) opens on the backquote key in the app and the demo. Developer console
   under Settings, Feedback and privacy, Log files ("ui.console", default on) turns the key off. Commands that set up
   dummy data say they only work in the browser demo when run in the app.
@@ -1411,21 +1439,18 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   Enter, Space or a controller button skips it; the Konami code's keys don't. Interface animations off: the tip, then a fade.
   "Play it" in Settings replays it. In dev, `?intro=<game>` picks one and `&hold=1` keeps the tip up.
 
-### Tools
+### Tools (gone)
 
-`Tools.tsx` (view "tools"): pages like Settings (`settings/Paged.tsx`), a short list with no groups: "problems"
-(Problems: problems, "fixes" from FIXES), "conflicts" (conflicts, "key-clashes"), "ingame" (In-game menu, from
-INGAME: ingame, "keylist"), "packs" (Share and import: packs, "imm"),
-"makers" (Mod makers: "dev", "hash") and "ai" (AI helper: the same panel as Settings › AI helper, left out while AI
-is off). The pages and
-panels with their search words are in `toolsSearch.ts`. Mods › Problems shows the problems, fixes and conflicts
-panels too (see Library). The panel ids still work as routes. A panel that renders
-nothing (IMM when it isn't installed) is left out. Tools has no settings pages: launch options and 3DMigoto's
-switches are in Settings › Launch (see Settings), and the search above the page list finds them from Tools too.
+There is no Tools screen any more. Its problem lists are on Mods' Problems tab (problems, fixes, conflicts,
+key-clashes) and the rest is in Settings under the same ids: In game (ingame, keylist), Mods (packs, others), For mod
+makers (dev, migoto, hash) and AI helper (ai). `movedRoute` in `lib/store.ts` sends an old route there: the last page
+saved in "gm.view", the extension API's `go`, the dev console's `go`, or a link in an old file or note. A sidebar
+order saved with "tools" in it drops it. Ctrl+6 is Settings now, and Ctrl+7 still opens it with no hint. The
+palette commands Clear shader cache, Import a .gachamod and Share are registered by Settings.
 
-Tools > Fixes lists the fixer programs downloaded for the game (`fixers_list`: tool, file, size, age) with a button
-that opens each folder and one that deletes it (`fixers_remove`; it is downloaded again when a mod needs it). Tools >
-Files and logs has Open buttons for the shader cache and the frame dumps' folder, and after a wipe of the saved mod
+Mods › Problems › Fixes lists the fixer programs downloaded for the game (`fixers_list`: tool, file, size, age) with a button
+that opens each folder and one that deletes it (`fixers_remove`; it is downloaded again when a mod needs it). Settings ›
+For mod makers › Files and logs has Open buttons for the shader cache and the frame dumps' folder, and after a wipe of the saved mod
 options it shows Show copy and Put back for `d3dx_user.ini.wiped.bak`.
 
 The "ingame" panel sets up which characters switch skins without a reload and how the skin menu opens while playing
@@ -1440,7 +1465,7 @@ window (`skinMenu.openInApp`, event `app-go`, handled in `App.tsx`).
 
 The key list (`crates/gacha-core/src/keylist.rs`, `lib/api/keylist.ts`, docs/ingame.md "The key list") shows each
 mod's toggle keys while playing: the Keys tab of the window over the game (F8 by default), where a click on a key
-rebinds it, or a panel the game draws in its top right corner (`live/menu.rs`). Its settings and the pick per mod are in the Key list panel on the same Tools page.
+rebinds it, or a panel the game draws in its top right corner (`live/menu.rs`). Its settings and the pick per mod are in the Key list panel on Settings › In game.
 
 Other apps' keys (`crates/gacha-core/src/otherkeys.rs`, `lib/api/otherkeys.ts`, `screens/ingame/otherKeys.ts`,
 docs/other-app-keys.md): recorders like Medal listen for keys in every app, so Medal's screenshot key F7 fires
@@ -1450,7 +1475,7 @@ panel (`KeyClashNote`). "Use F9" moves gachamod's key in every game that used th
 question. For Medal the note also has "Change Medal's key": Medal gets the free key and gachamod keeps its own. That
 writes one value in Medal's database, only while Medal is closed, after a copy of the database
 (`medal-<user id>.db.gachamod.bak` next to it). No other app's settings are written. The setting `otherKeys.ask` =
-`0` turns the toasts off. Under the key that opens the menu (`KeptKeys`, in Tools and Settings › Hotkeys) every kept
+`0` turns the toasts off. Under the key that opens the menu (`KeptKeys`, in Settings › In game and Settings › Hotkeys) every kept
 choice is listed with "Ask again" (`otherkeys_kept`), and the copy of Medal's settings is listed with its folder, size
 and "Show backup" (`otherkeys_copies`). The toast after changing Medal's key has the same button. In the menu over the
 game the tags in a mod's details are buttons that fill the search box, which also matches tags.
@@ -1674,9 +1699,9 @@ so push that copy to the public repo when the docs change.
   it), never a bare spinner. Network requests time out (30 seconds without an answer) so a dead connection becomes
   an error instead of a wait.
 - Help menu: Keyboard and controller shortcuts (?), Search anything, Report a problem (GitHub issues).
-- Sidebar views, Ctrl+1 to Ctrl+7 (`KEY_VIEWS` in `shell/names.ts`): Home, Browse, Mods, Downloads,
-  Profiles, Tools, Settings. Profiles has no view button: its list sits under the views, with "Manage profiles"
-  (Ctrl+6) in its header and "New profile" at the end. Views are off until a game has a Mods folder.
+- Sidebar views, Ctrl+1 to Ctrl+6 (`KEY_VIEWS` in `shell/names.ts`): Home, Browse, Mods, Downloads,
+  Profiles, Settings. Profiles has no view button: its list sits under the views, with "Manage profiles"
+  (Ctrl+5) in its header and "New profile" at the end. Views are off until a game has a Mods folder.
 - Pictures in lists load ahead of the scroll (`ui/LazyImg.tsx`): up to three screens ahead in the way the page last
   scrolled and one behind, closest first. At most 24 web pictures not on screen yet load at once, and 64 in all (16
   and 48 for local files). A load whose picture moves out of reach is cancelled. Mods and Browse draw their

@@ -300,7 +300,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
       {menu && (
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("File actions")} width="14em">
           <Menu items={menu.same ? [
-            { label: t("Reinstall"), icon: "refresh", hint: t("Download this file again and replace the installed copy"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.same!.id); } },
+            { label: t("Reinstall"), icon: "install", hint: t("Download this file again and replace the installed copy"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.same!.id); } },
             { label: t("Install alongside"), icon: "plus", hint: t("Add this file again as a second mod, keeping the installed one"), onClick: () => { const m = menu; setMenu(null); void install(m.file); } },
             "-",
             { label: t("Move to trash"), icon: "trash", danger: true, hint: t("Remove it from Mods. It stays in the trash, with Undo in the toast"), onClick: () => { const m = menu; setMenu(null); if (target) void trashMods(target.id, [m.same!]); } },
@@ -467,7 +467,7 @@ function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameSta
       return (
         <div className="row">
           <span className="hint">{t("Downloaded")}</span>
-          <IconButton icon="refresh" label={t("Download it again")} onClick={() => void downloadFixer(game.id, tool, f)} />
+          <IconButton icon="install" label={t("Download it again")} onClick={() => void downloadFixer(game.id, tool, f)} />
         </div>
       );
     }

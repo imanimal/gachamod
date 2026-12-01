@@ -12,7 +12,7 @@ import { charCount, charNoun } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { usePortrait, usePortraitBatch } from "../../lib/portraits";
 import { useNsfw } from "../../lib/prefs";
-import { emitApp, go } from "../../lib/store";
+import { consumeRoute, emitApp, go, useRoute } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { menuHandler } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
@@ -49,6 +49,13 @@ export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
   const view = rosterViewPref.use();
   const [search, setSearchState] = useState(() => searches.get(game) ?? "");
   const [showHidden, setShowHidden] = useState(false);
+  // the route's one-shot flag "hidden" (an Undo toast's link) turns the Hidden chip on
+  const flag = useRoute().flag;
+  useEffect(() => {
+    if (flag !== "hidden") return;
+    setShowHidden(true);
+    consumeRoute(["flag"]);
+  }, [flag]);
   const ref = useRef<HTMLDivElement>(null);
   const setSearch = (s: string) => { searches.set(game, s); setSearchState(s); };
   const setView = (p: Partial<typeof view>) => void rosterViewPref.set({ ...view, ...p });

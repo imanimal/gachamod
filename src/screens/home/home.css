@@ -34,13 +34,16 @@
 .side-me .player-av-ph { width: 55%; height: 55%; }
 
 /* home: a stack of full-width widgets (Home.tsx). The quick bar is the game's banner with Play, the profiles and the
-   quick actions; the rest are sideways rows that scroll. */
+   quick actions. Every other section is a grid that wraps and shows its first rows, with Show more under it
+   (ui/GridRows.tsx); nothing on Home scrolls sideways. A big section (For you, From creators you follow) has a larger
+   heading; its cards are sized in browse.css (.gb-strip.is-big). */
 .home { display: flex; flex-direction: column; gap: var(--s-4); }
 .home-w { min-width: 0; }
 .home-w:empty { display: none; }
-.home-section { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.home-section { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; scroll-margin-top: var(--s-3); }
 .home-section-h { display: flex; align-items: center; gap: var(--s-1); }
 .home-section-h .sub-h { margin: 0; display: flex; align-items: baseline; gap: var(--s-2); }
+.home-section.is-big .home-section-h .sub-h { font-family: var(--font-display); font-size: 1.3rem; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
 .home-n { font-size: var(--t-meta); font-weight: 600; color: var(--text-3); }
 .home-nothing { padding: var(--s-2) 0 var(--s-1); }
 .home-first { align-items: flex-start; gap: var(--s-2); padding: var(--s-4); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
@@ -59,19 +62,16 @@
 .home-quick-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-3); margin: var(--s-1) 0 0; color: var(--text-2); font-weight: 600; }
 .home-quick-count { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .home-quick-count:hover { color: var(--text); }
-.home-quick-bar { position: relative; display: flex; align-items: center; gap: var(--s-2) var(--s-4); flex-wrap: wrap; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
+.home-quick-bar { position: relative; display: flex; align-items: flex-start; gap: var(--s-2) var(--s-4); flex-wrap: wrap; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
   background: color-mix(in srgb, var(--bg) 88%, transparent); border-top: 1px solid var(--line); }
 .home-quick-acts { display: flex; align-items: center; gap: .15rem; margin-left: auto; flex-wrap: wrap; }
 .home-quick-acts .seg { margin-left: var(--s-2); }
 
-/* profile chips: one click switches */
-/* sideways rows get 5px of padding, room for the 4px focus ring, and a margin that keeps them where they were */
-.home-profiles-wrap { display: flex; align-items: center; gap: var(--s-1); flex: 1 1 20rem; min-width: 0; }
-.home-profiles-wrap.is-all { align-items: flex-start; }
-.home-profiles-wrap.is-all > .ibtn { margin-top: .2rem; }
-.home-profiles { display: flex; align-items: center; gap: var(--s-2); flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 5px 5px 7px; margin: -3px -3px -5px; }
-.home-profiles::-webkit-scrollbar { display: none; }
-.home-pchip { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; max-width: 14rem; height: 2.3rem; padding: 0 var(--s-3) 0 var(--s-1); border-radius: 999px;
+/* profile chips: one click switches. The chips that fit on one line show, then a +N chip that shows the rest on more
+   lines (Home.tsx measures them). The row's width comes from the bar, not from its chips, so measuring them never
+   changes it. */
+.home-profiles { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); flex: 1 1 20rem; min-width: 0; }
+.home-pchip { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; max-width: min(14rem, 100%); height: 2.3rem; padding: 0 var(--s-3) 0 var(--s-1); border-radius: 999px;
   background: var(--surface-2); color: var(--text-2); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
 .home-pchip:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
 .home-pchip.on { color: var(--text); background: color-mix(in srgb, var(--p-color, var(--accent)) 16%, var(--surface-2));
@@ -81,12 +81,15 @@
 .home-pchip-on { color: var(--p-color, var(--accent)); flex: none; }
 .home-pchip .spin { width: 1rem; height: 1rem; flex: none; }
 .home-pchip.add { width: 2.3rem; padding: 0; justify-content: center; color: var(--text-3); }
+.home-pchip.is-more { padding: 0 var(--s-3); font-variant-numeric: tabular-nums; }
 .home-pchip-skel { width: 10rem; height: 2.3rem; border-radius: 999px; }
 
-/* sideways rows */
-.home-row { display: flex; gap: var(--s-3); overflow-x: auto; scrollbar-width: none; padding: var(--s-1) 5px var(--s-2); margin-inline: calc(.2rem - 5px); scroll-padding-inline: 5px; }
-.home-row::-webkit-scrollbar { display: none; }
-.home-tile { position: relative; display: flex; flex-direction: column; flex: none; width: 11.5rem; gap: .1rem; padding-bottom: var(--s-2); text-align: left;
+/* a section's tiles: as many columns as fit, each list item fills its cell */
+.home-row { --home-min: 10.5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--home-min), 100%), 1fr)); gap: var(--s-3); }
+.home-row.is-chars { --home-min: 6.6rem; gap: var(--s-2); }
+.home-cell { display: flex; min-width: 0; }
+.home-cell > .home-item { flex: 1; min-width: 0; }
+.home-tile { position: relative; display: flex; flex-direction: column; min-width: 0; gap: .1rem; padding-bottom: var(--s-2); text-align: left;
   border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; color: inherit; }
 button.home-tile:hover, .home-tile-main:hover { background: var(--surface-2); }
 .home-tile.off { opacity: .6; }
@@ -100,11 +103,7 @@ button.home-tile:hover, .home-tile-main:hover { background: var(--surface-2); }
 .home-tile-name { font-weight: 650; }
 .home-tile-sub { font-size: var(--t-meta); }
 .home-tile-btn { margin: var(--s-1) var(--s-2) 0; }
-.home-all { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); flex: none; width: 8rem; border-radius: var(--radius);
-  color: var(--accent); font-weight: 650; box-shadow: inset 0 0 0 1px var(--line); }
-.home-all:hover:not(:disabled) { background: var(--surface-2); }
-.home-all .i { width: 1.5em; height: 1.5em; --i-sw: 1.5; }
-.home-char { display: flex; flex-direction: column; align-items: center; gap: var(--s-1); flex: none; width: 6.6rem; padding: var(--s-2) var(--s-1); border-radius: var(--radius); color: inherit; }
+.home-char { display: flex; flex-direction: column; align-items: center; gap: var(--s-1); padding: var(--s-2) var(--s-1); border-radius: var(--radius); color: inherit; }
 .home-char:hover { background: var(--surface-2); }
 .home-char-t { max-width: 100%; font-weight: 650; font-size: var(--t-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home-char-n { font-size: var(--t-meta); color: var(--text-3); }

@@ -1,10 +1,15 @@
-// Home: what people do most, in the fewest clicks. A stack of widgets the user can hide and reorder (Customise):
-// Play with the profiles and quick actions, updates, new high-quality mods, picks for you, followed creators, your
-// characters, recent installs and a small GameBanana browser. A widget with nothing to show is left out (in Customise
-// it says so instead). Owner: HOME/PROFILES area.
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+// Home: what people do most, in the fewest clicks. A stack of widgets the user can hide and reorder (Customise). Play
+// with the profiles and quick actions comes first, then the two main sections, For you and From creators you follow,
+// with larger headings and bigger cards. Below them: updates, subscribed mods, new high-quality mods, your characters,
+// recent installs and a small GameBanana browser. Each section is a grid that wraps and shows its first rows (two for
+// the main ones, one for the rest) with Show more under it (ui/GridRows.tsx), so nothing scrolls sideways and the
+// wheel always scrolls the page. The profile chips show what fits on one line and a +N chip for the rest. A widget
+// with nothing to show is left out (in Customise it says so instead), except From creators you follow, which says how
+// to follow someone. Owner: HOME/PROFILES area.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { dialogs, errorText, fileUrl, type GameState, type ModEntry, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
+import { place } from "../../lib/where";
 import { useCreators, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { useModSubs } from "../../lib/subscriptions";
 import { surpriseMe } from "../../lib/recommend";
@@ -23,9 +28,7 @@ import { checkModUpdates, openModsFolder, rescan } from "../../shell/commands";
 import { GbBrowser, AdultSwitch } from "../browse/GbBrowser";
 import { GbStrip } from "../browse/GbStrip";
 import { usePull } from "../browse/Pull";
-import { rowKeys, useSideScroll } from "../browse/sideScroll";
-import { SideRow } from "../../ui/SideRow";
-import { ShowAll, useRowOpen } from "../../ui/ShowAll";
+import { ShowMore, gridKeys, useGridRows } from "../../ui/GridRows";
 import { useCheckingUpdates, useMods, useScanning } from "../library/data";
 import { getUpdate, updateInQueue, useUpdating } from "../library/actions";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
@@ -96,7 +99,8 @@ function HomeFor({ game }: { game: GameState }) {
         const from = normalize(homeLayoutPref.get());
         const to = setShown(from, id, false);
         put(to);
-        record({ label: t("Hid {widget} from Home", { widget: titleOf(id) }), undo: async () => homeLayoutPref.set(from), redo: async () => homeLayoutPref.set(to) });
+        record({ label: t("Hid {widget} from Home", { widget: titleOf(id) }), undo: async () => homeLayoutPref.set(from), redo: async () => homeLayoutPref.set(to),
+          place: place(t("Home › Customise Home"), () => { go("home"); setHomeEditing(true); }, t("Show, hide and reorder what's on Home")) });
       } },
       // customising already: the way out of it
       editing
@@ -112,9 +116,10 @@ function HomeFor({ game }: { game: GameState }) {
       case "subscribed": return subscribed ? <GbStrip game={game.id} title={WIDGETS.subscribed.title} query={{ subscribed: true }} />
         : editing ? <Nothing title={WIDGETS.subscribed.title}>{t("Click the bell on a mod's page and gachamod tells you when it updates. Those mods show here.")}</Nothing> : null;
       case "hq": return <GbStrip game={game.id} title={WIDGETS.hq.title} query={{ hq: true, sort: "new" }} />;
-      case "foryou": return <GbStrip game={game.id} title={WIDGETS.foryou.title} query={{ sort: "foryou" }} />;
-      case "followed": return following ? <GbStrip game={game.id} title={WIDGETS.followed.title} query={{ followed: true }} />
-        : editing ? <Nothing title={WIDGETS.followed.title}>{t("Follow a creator (right-click their name) and their new mods show here.")}</Nothing> : null;
+      case "foryou": return <GbStrip game={game.id} title={WIDGETS.foryou.title} query={{ sort: "foryou" }} big />;
+      // a main section, so it says how to fill it while nobody is followed
+      case "followed": return following ? <GbStrip game={game.id} title={WIDGETS.followed.title} query={{ followed: true }} big />
+        : <Nothing title={WIDGETS.followed.title} big>{t("Follow a creator (right-click their name) and their new mods show here.")}</Nothing>;
       case "characters": return <Characters game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} />;
       case "recent": return <Recent game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} />;
       case "browser": return <section className="home-w-browser" aria-label="GameBanana"><GbBrowser game={game.id} embedded onExpand={() => go("browse")} /></section>;
@@ -171,11 +176,11 @@ function HomeFor({ game }: { game: GameState }) {
   );
 }
 
-/** What a widget says in Customise when it has nothing to show. */
-function Nothing({ title, children }: { title: string; children: ReactNode }) {
+/** What a widget says when it has nothing to show. `big` is a main section's larger heading. */
+function Nothing({ title, big, children }: { title: string; big?: boolean; children: ReactNode }) {
   return (
-    <section className="home-section">
-      <header className="home-section-h"><h3 className="sub-h">{title}</h3></header>
+    <section className={`home-section${big ? " is-big" : ""}`}>
+      <header className="home-section-h">{big ? <h2 className="sub-h">{title}</h2> : <h3 className="sub-h">{title}</h3>}</header>
       <p className="hint home-nothing">{children}</p>
     </section>
   );
@@ -249,25 +254,68 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
   );
 }
 
+/** The profile chips: the ones that fit on one line, then a +N chip that shows the rest on more lines (and puts them
+ *  away again), then the new-profile chip. The profile that's on always keeps its chip on the first line. */
 function ProfileRow({ game }: { game: GameState }) {
   const { list } = useProfiles(game.id);
   // a switch started anywhere (here, the sidebar, a menu, search) shows on its chip
   const sw = useSwitching();
   const busy = sw?.game === game.id ? sw.id : null;
-  const row = useRef<HTMLDivElement>(null);
-  const [all, toggleAll] = useRowOpen("home.profiles");
-  const scroll = useSideScroll(row, [list?.length, all]);
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  // the profiles whose chips fit on the first line; null while the chips are measured
+  const [fit, setFit] = useState<Set<Profile["id"]> | null>(null);
+  const [width, setWidth] = useState(0);
+  const all = list ?? [];
+  // what changes how wide the chips are
+  const sizes = `${all.map((p) => `${p.id}:${p.name}:${p.active ? 1 : 0}`).join("|")}|${busy ?? ""}`;
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    // a font that loads late changes how wide the chips are
+    void document.fonts?.ready.then(() => setFit(null));
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => { setFit(null); }, [sizes, width]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (fit !== null || open || !list || !el) return;
+    // every chip is drawn for this pass, so each can be measured
+    const w = (x: Element | null) => (x ? x.getBoundingClientRect().width : 0);
+    const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+    const room = el.clientWidth + 0.5;
+    const chip = new Map([...el.querySelectorAll<HTMLElement>(".home-pchip[data-pid]")].map((c) => [c.dataset.pid, w(c)]));
+    const add = w(el.querySelector(".home-pchip.add"));
+    const span = (p: Profile) => (chip.get(String(p.id)) ?? 0) + gap;
+    if (list.reduce((s, p) => s + span(p), add) <= room) { setFit(new Set(list.map((p) => p.id))); return; }
+    const on = list.find((p) => p.active);
+    let used = w(el.querySelector(".home-pchip.is-more")) + gap + add + (on ? span(on) : 0);
+    const keep = new Set(on ? [on.id] : []);
+    for (const p of list) {
+      if (p === on) continue;
+      if (used + span(p) > room) break;
+      used += span(p);
+      keep.add(p.id);
+    }
+    setFit(keep);
+  }, [fit, open, list]);
+
   const pick = (p: Profile) => {
     if (p.active) { go({ view: "profiles", profile: p.id }); return; }
     if (!sw) void switchTo(game.id, p, list);
   };
+  const measuring = fit === null && !open;
+  const shown = open || fit === null ? all : all.filter((p) => fit.has(p.id));
+  const rest = measuring ? all.length : all.length - shown.length;
+  const moreTip = tn(rest, "Show {n} more profile", "Show {n} more profiles");
   return (
-    <div className={`home-profiles-wrap${all ? " is-all" : ""}`}>
-    <SideRow scroll={scroll}>
-    <div ref={row} className={`home-profiles${all ? " is-all" : ""}`} role="group" aria-label={t("Profiles")} onKeyDown={(e) => rowKeys(e, ".home-pchip")}>
+    <div ref={box} className="home-profiles" role="group" aria-label={t("Profiles")} onKeyDown={(e) => gridKeys(e, ".home-pchip")}>
       {list === null && <Skeleton className="home-pchip-skel" />}
-      {(list ?? []).map((p) => (
-        <button key={p.id} type="button" className={`home-pchip${p.active ? " on" : ""}`} aria-pressed={p.active}
+      {shown.map((p) => (
+        <button key={p.id} type="button" data-pid={p.id} className={`home-pchip${p.active ? " on" : ""}`} aria-pressed={p.active}
           style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
           title={busy === p.id ? t("Switching to {profile}", { profile: p.name })
             : p.active ? (p.hotkey ? t("{profile} is on ({key} in game). Click to see the mods", { profile: p.name, key: p.hotkey }) : t("{profile} is on. Click to see the mods", { profile: p.name }))
@@ -278,43 +326,44 @@ function ProfileRow({ game }: { game: GameState }) {
           {busy === p.id ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="home-pchip-on" /> : null}
         </button>
       ))}
+      {open
+        ? <button type="button" className="home-pchip is-more" aria-expanded onClick={() => setOpen(false)}>{t("Show less")}</button>
+        : rest > 0 && (
+          <button type="button" className="home-pchip is-more" aria-expanded={false} onClick={() => setOpen(true)} title={moreTip} aria-label={moreTip}>
+            +{rest}
+          </button>
+        )}
       <button type="button" className="home-pchip add" onClick={() => void quickNewProfile(game.id)} onContextMenu={menuHandler(() => newProfileMenu(game.id))}
         title={t("Save the mods on now as a new profile. Right-click for one with no mods, or to pick the name and icon first")} aria-label={t("New profile")}>
         <Icon name="plus" />
       </button>
     </div>
-    </SideRow>
-    <ShowAll open={all} onToggle={toggleAll} fits={!scroll.left && !scroll.right} label={t("Show every profile ({n})", { n: list?.length ?? 0 })} />
-    </div>
   );
 }
 
-// ── a sideways row with its own header (updates, characters, recent installs) ──
+// ── a section of tiles with its own header (updates, characters, recent installs) ──
 
-/** The list item around a row's button. It keeps a box of its own so the row can measure it when paging. */
-const ITEM: CSSProperties = { display: "flex", flex: "none" };
-
-function Row({ id, title, count, all: allLabel, more, moreLabel, moreTip, children, deps }: {
-  /** Names the row for remembering whether it shows everything. */
-  id: string; title: string; count?: number;
-  /** The tip on the button that shows everything: "Show every update (12)". */
-  all: string;
-  more?: () => void; moreLabel?: string; moreTip?: string; children: ReactNode; deps: unknown[];
+/** One row of tiles that wraps, with Show more under it. Each item is a list item with a key; its button has the
+ *  class home-item, which the arrow keys move between. */
+function Row({ title, count, items, kind, actions, more, moreLabel, moreTip }: {
+  title: string; count?: number; items: ReactNode[];
+  /** "chars" lays out the smaller character tiles. */
+  kind?: "chars";
+  /** Buttons in the header, before the one that opens the full page. */
+  actions?: ReactNode;
+  more?: () => void; moreLabel?: string; moreTip?: string;
 }) {
-  const row = useRef<HTMLDivElement>(null);
-  const [all, toggleAll] = useRowOpen(`home.${id}`);
-  const scroll = useSideScroll(row, [...deps, all]);
+  const grid = useGridRows(1, items.length);
   return (
     <section className="home-section" aria-label={title}>
       <header className="home-section-h">
         <h3 className="sub-h">{title}{count !== undefined && <span className="home-n">{count}</span>}</h3>
         <span className="grow" />
-        <ShowAll open={all} onToggle={toggleAll} fits={!scroll.left && !scroll.right} label={allLabel} />
+        {actions}
         {more && <Button size="sm" variant="ghost" iconRight="chevron" onClick={more} title={moreTip}>{moreLabel ?? t("See all")}</Button>}
       </header>
-      <SideRow scroll={scroll}>
-        <div ref={row} className={`home-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".home-item")}>{children}</div>
-      </SideRow>
+      <div ref={grid.ref} className={`home-row${kind ? ` is-${kind}` : ""}`} role="list" onKeyDown={(e) => gridKeys(e, ".home-item")}>{items.slice(0, grid.limit)}</div>
+      <ShowMore grid={grid} items=".home-item" />
     </section>
   );
 }
@@ -356,9 +405,14 @@ function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; e
     try { for (const m of due) await getUpdate(game.id, m); } finally { setBusy(false); }
   };
   return (
-    <Row id="updates" title={WIDGETS.updates.title} count={list.length} all={t("Show every update ({n})", { n: list.length })} deps={[list.length]}
-      more={() => go({ view: "library", tab: "updates" })} moreLabel={t("View updates")} moreTip={t("Every mod with an update in one list, to pick which to update")}>
-      {list.map((m) => (
+    <Row title={WIDGETS.updates.title} count={list.length}
+      actions={(due.length > 1 || busy) && (
+        <Button size="sm" icon="downloads" busy={busy} onClick={() => void all()} title={t("Download every update listed here")}>
+          {busy ? t("Finding files") : t("Update all {n}", { n: due.length })}
+        </Button>
+      )}
+      more={() => go({ view: "library", tab: "updates" })} moreLabel={t("View updates")} moreTip={t("Every mod with an update in one list, to pick which to update")}
+      items={list.map((m) => (
         <div key={m.id} role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
           <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: m.id })} title={t("{mod}. Click for details", { mod: m.name })}>
             <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
@@ -366,15 +420,7 @@ function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; e
           </button>
           <UpdateTileButton game={game.id} mod={m} />
         </div>
-      ))}
-      {(due.length > 1 || busy) && (
-        <div role="listitem" style={ITEM}>
-          <button type="button" className="home-item home-all" disabled={busy} onClick={() => void all()} title={t("Download every update listed here")}>
-            <Icon name="downloads" /><span>{busy ? t("Finding files") : t("Update all {n}", { n: due.length })}</span>
-          </button>
-        </div>
-      )}
-    </Row>
+      ))} />
   );
 }
 
@@ -388,9 +434,9 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
   if (!loaded) return null;
   if (!withMods.length) return editing ? <Nothing title={title}>{t("{noun} you have mods for show here.", { noun })}</Nothing> : null;
   return (
-    <Row id="chars" title={title} count={withMods.length} all={t("Show every {noun} ({n})", { noun: charNoun(game.id, true).toLowerCase(), n: withMods.length })} deps={[withMods.length]} more={() => go({ view: "library", tab: "roster" })} moreLabel={t("All {noun}", { noun: noun.toLowerCase() })}>
-      {withMods.map((c) => (
-        <div key={c.name} role="listitem" style={ITEM}>
+    <Row title={title} count={withMods.length} kind="chars" more={() => go({ view: "library", tab: "roster" })} moreLabel={t("All {noun}", { noun: noun.toLowerCase() })}
+      items={withMods.map((c) => (
+        <div key={c.name} role="listitem" className="home-cell">
           <button type="button" className="home-item home-char" onClick={() => go({ view: "library", character: c.name })}
             title={tn(c.mods.length, "{name}: {n} mod, {on} on. Click for their mods", "{name}: {n} mods, {on} on. Click for their mods", { name: c.name, on: c.on })}
             onContextMenu={menuHandler(() => withoutKeys(menuFor("character", { game: game.id, name: c.name })))}>
@@ -399,8 +445,7 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
             <span className="home-char-n">{c.on ? t("{on} of {n} on", { on: c.on, n: c.mods.length }) : tn(c.mods.length, "{n} mod", "{n} mods")}</span>
           </button>
         </div>
-      ))}
-    </Row>
+      ))} />
   );
 }
 
@@ -418,9 +463,9 @@ function Recent({ game, mods, loaded, editing }: { game: GameState; mods: ModEnt
     );
   }
   return (
-    <Row id="recent" title={WIDGETS.recent.title} all={t("Show all {n} recent mods", { n: recent.length })} deps={[recent.length]} more={() => go("library")} moreLabel={t("All mods")}>
-      {recent.map((m) => (
-        <div key={m.id} role="listitem" style={ITEM}>
+    <Row title={WIDGETS.recent.title} more={() => go("library")} moreLabel={t("All mods")}
+      items={recent.map((m) => (
+        <div key={m.id} role="listitem" className="home-cell">
           <button type="button" className={`home-item home-tile${m.enabled ? "" : " off"}`} onClick={() => go({ view: "library", modId: m.id })}
             title={m.enabled ? m.name : t("{mod} (off)", { mod: m.name })} onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
             <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
@@ -428,7 +473,6 @@ function Recent({ game, mods, loaded, editing }: { game: GameState; mods: ModEnt
             <span className="hint home-tile-sub">{t("{character}, {when}", { character: m.character ?? t("No character"), when: timeAgo(m.installedAt) })}</span>
           </button>
         </div>
-      ))}
-    </Row>
+      ))} />
   );
 }

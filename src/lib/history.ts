@@ -3,10 +3,12 @@
 // for Ctrl+Z and the title bar's list when the control used still shows the change. Using Undo runs the inverse and
 // turns the toast into Redo. Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo (not while typing in a field,
 // where the keys keep their usual meaning). The list lives for the session; removed mods also stay in Recently
-// removed (the trash) for days, so a removal can be put back after a restart too.
+// removed (the trash) for days, so a removal can be put back after a restart too. An operation can name the place
+// where it's changed back later (lib/where.ts): its Undo toast ends with a link there, for once the toast is gone.
 import { useEffect, useState } from "react";
 import { retoast, toast } from "../ui/toast";
 import { t, tb } from "./i18n";
+import type { Place } from "./where";
 
 export interface Op {
   /** Past tense, sentence case: "Turned off 3 mods". The title bar's undo list shows it. */
@@ -15,6 +17,8 @@ export interface Op {
    *  Toasts never list names; the undo list keeps them. A label that names things needs one even when recorded
    *  quietly, since undoing and redoing toast `brief ?? label` ("Undone: hid the mod from Browse."). */
   brief?: string;
+  /** Where to change it back later (lib/where.ts): the Undo toast links to it. The Redo toast doesn't. */
+  place?: Place;
   undo: () => Promise<unknown>;
   redo: () => Promise<unknown>;
   at: number;
@@ -62,8 +66,10 @@ export function linkToast(e: Entry, id: number) { toastOf.set(e.id, id); }
 function show(e: Entry, text: string, label: "Undo" | "Redo", toastId?: number) {
   let id = toastId ?? toastOf.get(e.id) ?? 0;
   const action = { label: label === "Undo" ? t("Undo") : t("Redo"), run: () => void (label === "Undo" ? undo(e, id) : redo(e, id)) };
+  // where to change it back later goes with Undo; once undone, the change is gone and so is the link
+  const place = label === "Undo" ? e.place : undefined;
   // the toast's other buttons (View mod, a second Undo) belong to what it said before, so they go
-  if (!id || !retoast(id, text, action, false, null)) id = toast(text, false, action);
+  if (!id || !retoast(id, text, action, false, null, place)) id = toast(text, false, action, undefined, { place });
   toastOf.set(e.id, id);
 }
 function offerUndo(e: Entry, toastId?: number) { show(e, t("{label}.", { label: e.brief ?? e.label }), "Undo", toastId); }

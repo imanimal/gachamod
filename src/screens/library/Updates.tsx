@@ -5,23 +5,23 @@
 // update is in. Keys: arrows move between rows, Space selects, Enter opens the details, Ctrl+A selects all or none. On
 // a controller, A opens the details and X the mod's menu. The tab shows in the header's switch while any mod has an
 // update, and stays while it is open. Owner: LIBRARY area (docs/spec.md, "Library").
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { GameId, GameState, ModEntry } from "../../lib/api";
 import { newerFile, updatesAskedAt } from "../../lib/gamebanana";
 import { lang, t, tn } from "../../lib/i18n";
 import { withoutKeys } from "../../lib/menuHints";
 import { useNsfw } from "../../lib/prefs";
 import { go } from "../../lib/store";
-import { menuHandler, menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { menuFor, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
-import { Button, Checkbox, Empty, IconButton, PageHeader, Waiting, timeAgo } from "../../ui/kit";
+import { Button, Checkbox, Empty, IconButton, PageHeader, SearchField, Waiting, timeAgo } from "../../ui/kit";
 import { CharLink } from "../../ui/Links";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { checkForUpdates, getUpdate, openDetails, updateDue, updateInQueue, useUpdating } from "./actions";
-import { useCheckingUpdates } from "./data";
+import { searchWords, useCheckingUpdates } from "./data";
 import { getUpdates } from "./menus";
 import { KindLink } from "./ModCard";
-import { Preview } from "./Preview";
+import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "./ThumbList";
 
 /** The mods the tab lists: GameBanana has a newer version. */
 export const withUpdates = (mods: ModEntry[]) => mods.filter((m) => m.updateAvailable && !!m.source);
@@ -40,7 +40,12 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   const nsfw = useNsfw();
   const queued = useQueuedMods(gid);
   const checking = useCheckingUpdates(gid);
-  const list = useMemo(() => withUpdates(mods).sort(byName), [mods]);
+  const every_ = useMemo(() => withUpdates(mods).sort(byName), [mods]);
+  const [q, setQ] = useState("");
+  const [view, setView] = useListView("mods.updates");
+  // a search narrows the list, and Update selected and Update all act on what it shows
+  const words = searchWords(q);
+  const list = every_.filter((m) => matchesSearch(words, m.name, m.character));
   // every row starts selected, so only the ones taken off are kept (a row that comes later is selected too)
   const [off, setOff] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"picked" | "all" | null>(null);
@@ -59,34 +64,8 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   };
   const check = () => void checkForUpdates(gid, mods);
 
-  // a row that leaves (its update is in) hands focus to the row now in its place, so the arrows keep working
-  const listRef = useRef<HTMLDivElement>(null);
-  const lastFocus = useRef<{ id: string; at: number } | null>(null);
-  const rows = () => [...(listRef.current?.querySelectorAll<HTMLElement>(".upd-row") ?? [])];
-  useLayoutEffect(() => {
-    const f = lastFocus.current;
-    if (!f || list.some((m) => m.id === f.id)) return;
-    const a = document.activeElement;
-    if (a && a !== document.body) return;
-    const all = rows();
-    all[Math.min(f.at, all.length - 1)]?.focus();
-  }, [list]);
-
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const el = e.target as HTMLElement;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && (el as HTMLInputElement).type !== "checkbox") return;
-    if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); flipAll(); return; }
-    if (!el.classList.contains("upd-row")) return;
-    const all = rows();
-    const i = all.indexOf(el);
-    const m = list[i];
-    const move = (to: number) => { e.preventDefault(); all[Math.max(0, Math.min(all.length - 1, to))]?.focus(); };
-    if (e.key === "ArrowDown") move(i + 1);
-    else if (e.key === "ArrowUp") move(i - 1);
-    else if (e.key === "Home") move(0);
-    else if (e.key === "End") move(all.length - 1);
-    else if (e.key === " ") { e.preventDefault(); if (m && updateDue(m, queued)) flip(m.id); }
-    else if (e.key === "Enter") { e.preventDefault(); if (m) openDetails(m); }
+    if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); flipAll(); }
   };
 
   /** The mod's menu with selecting first. Enter opens the details here too, so that key hint stays. */
@@ -101,24 +80,50 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
     ];
   };
 
+  /** One mod with an update. A click on it (not on one of its buttons) opens the details, like Enter. */
+  const itemOf = (m: ModEntry): ThumbItem => {
+    const can = updateDue(m, queued), on = can && !off.has(m.id);
+    return {
+      key: m.id,
+      title: m.name,
+      tip: t("{mod}. Space selects it, Enter opens the details, arrow keys move between mods", { mod: m.name }),
+      on,
+      open: () => openDetails(m),
+      keys: (e) => { if (e.key !== " ") return false; e.preventDefault(); if (can) flip(m.id); return true; },
+      menu: () => menu(m),
+      lead: <Checkbox checked={on} disabled={!can} onChange={() => flip(m.id)}
+        title={can ? (on ? t("Selected. Click to leave it out of Update selected") : t("Click to include it in Update selected")) : t("The update is downloading already")} />,
+      picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+      sub: m.character ? <CharLink game={gid} name={m.character} /> : <KindLink mod={m} />,
+      meta: <Versions mod={m} />,
+      actions: <>
+        <UpdateButton game={gid} mod={m} />
+        <IconButton icon="browse" size="sm" label={t("Open mod page: the update posts, files and comments in Browse")}
+          onClick={() => go({ view: "browse", modId: m.source!.modId })} />
+      </>,
+    };
+  };
+
   const checkTip = t("Looks on GameBanana for newer versions of every mod from there");
   const header = (
     <PageHeader title={t("Mods")} icon="mods"
-      sub={failure ? undefined : list.length ? tn(list.length, "{n} mod has an update", "{n} mods have an update") : t("Mods with a newer version on GameBanana")}
+      sub={failure ? undefined : every_.length ? tn(every_.length, "{n} mod has an update", "{n} mods have an update") : t("Mods with a newer version on GameBanana")}
       actions={<>
         {tabs}
         {/* the empty page has the same button in the middle */}
-        {list.length > 0 && (
+        {every_.length > 0 && (
           <Button size="sm" variant="ghost" icon="refresh" busy={checking} onClick={check} title={checkTip}>
             {checking ? t("Checking for mod updates") : t("Check for updates")}
           </Button>
         )}
+        {every_.length > 0 && <SearchField value={q} onChange={setQ} placeholder={t("Search updates")} className="library-search" />}
+        {every_.length > 0 && <ViewSwitch value={view} onChange={setView} />}
       </>} />
   );
 
   if (failure) return <>{header}{failure}</>;
   if (!loaded && !mods.length) return <>{header}<Waiting what={t("Reading the Mods folder")} /></>;
-  if (!list.length) {
+  if (!every_.length) {
     return (
       <>
         {header}
@@ -133,7 +138,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   return (
     <>
       {header}
-      <div className="upd">
+      <div className={view === "grid" ? "upd is-grid" : "upd"}>
         <div className="mod-listbar upd-bar" role="toolbar" aria-label={t("Updates")}>
           <button type="button" role="checkbox" aria-checked={every ? true : picked.length ? "mixed" : false} disabled={!due.length}
             className={`check mod-listbar-all${picked.length ? " on" : ""}`}
@@ -154,51 +159,11 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
           )}
           {checkedText && <span className="hint mod-listbar-n">{checkedText}</span>}
         </div>
-        <div ref={listRef} className="upd-list" role="list" aria-label={t("Mods with an update")} onKeyDown={onKey}>
-          {list.map((m, i) => {
-            const can = updateDue(m, queued);
-            return (
-              <Row key={m.id} game={gid} mod={m} blur={m.nsfw && nsfw !== "show"} can={can} on={can && !off.has(m.id)}
-                onFlip={() => flip(m.id)} onFocus={() => { lastFocus.current = { id: m.id, at: i }; }} menu={() => menu(m)} />
-            );
-          })}
-        </div>
+        {list.length
+          ? <div onKeyDown={onKey}><ThumbList items={list.map(itemOf)} view={view} label={t("Mods with an update")} min="13rem" /></div>
+          : <p className="hint">{t("No mod matches the search.")}</p>}
       </div>
     </>
-  );
-}
-
-/** One mod with an update. A click on the row (not on one of its buttons) opens the details, like Enter. */
-function Row({ game, mod, blur, can, on, onFlip, onFocus, menu }: {
-  game: GameId; mod: ModEntry; blur: boolean;
-  /** The update can be got now (not downloading already), so the row can be selected. */
-  can: boolean; on: boolean;
-  onFlip: () => void; onFocus: () => void; menu: () => MenuEntry[];
-}) {
-  const open = (e: MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button, a, label, input, [role='link']")) return;
-    openDetails(mod);
-  };
-  return (
-    <div role="listitem" tabIndex={0} className={`upd-row${on ? " on" : ""}`} data-pad-x data-mod={mod.id}
-      title={t("{mod}. Space selects it, Enter opens the details, arrow keys move between mods", { mod: mod.name })}
-      onClick={open} onFocus={onFocus} onContextMenu={menuHandler(menu)}>
-      <Checkbox checked={on} disabled={!can} onChange={onFlip}
-        title={can ? (on ? t("Selected. Click to leave it out of Update selected") : t("Click to include it in Update selected")) : t("The update is downloading already")} />
-      <Preview className="upd-img" src={mod.preview} thumb={mod.thumb} blur={blur} icon="mods" />
-      <span className="upd-text">
-        <span className="upd-name" title={mod.name}>{mod.name}</span>
-        <span className="upd-char">{mod.character ? <CharLink game={game} name={mod.character} /> : <KindLink mod={mod} />}</span>
-      </span>
-      <Versions mod={mod} />
-      <span className="upd-a">
-        <UpdateButton game={game} mod={mod} />
-        <IconButton icon="browse" size="sm" label={t("Open mod page: the update posts, files and comments in Browse")}
-          onClick={() => go({ view: "browse", modId: mod.source!.modId })} />
-        <IconButton icon="more" size="sm" label={t("More actions (right-click or Shift+F10, X on a controller)")} data-pad-x-target
-          onClick={(e) => openMenu(e.currentTarget, menu())} />
-      </span>
-    </div>
   );
 }
 

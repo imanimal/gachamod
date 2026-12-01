@@ -104,7 +104,7 @@
 .check-box { flex: none; width: 1.2rem; height: 1.2rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--bg-2); box-shadow: inset 0 0 0 1.5px var(--line-3, var(--line-2));
   transition: background-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 .check:hover:not(.off) .check-box { box-shadow: inset 0 0 0 1.5px var(--text-2); }
-.check-box .i { width: .85rem; height: .85rem; stroke-width: 2.1; opacity: 0; transform: scale(.4); transition: transform var(--dur) var(--ease-spring), opacity var(--dur-fast) var(--ease); }
+.check-box .i { width: .85rem; height: .85rem; --i-add: 1.35px; opacity: 0; transform: scale(.4); transition: transform var(--dur) var(--ease-spring), opacity var(--dur-fast) var(--ease); }
 .check.on .check-box { background: var(--accent); box-shadow: none; color: var(--on-accent); }
 .check.on .check-box .i { opacity: 1; transform: none; }
 
@@ -233,7 +233,7 @@ html.pad .tab:focus { outline-offset: -3px; }
 .t-info { --tone: var(--info); --on-tone: var(--on-info, #fff); } .t-muted { --tone: var(--text-3); --on-tone: var(--bg); }
 .badge { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; height: 1.4rem; padding: 0 var(--s-2); border-radius: var(--radius-xs); font-size: var(--t-meta); font-weight: 700; letter-spacing: .01em; line-height: 1; white-space: nowrap;
   background: var(--surface-2); color: var(--text-2); }
-.badge .i { width: 1em; height: 1em; stroke-width: 1.4; }
+.badge .i { width: 1em; height: 1em; --i-add: .5px; }
 .badge[class*="t-"] { background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--tone); }
 .badge.t-accent { color: var(--accent-ink); }
 .badge.t-muted { background: var(--surface-2); color: var(--text-2); }
@@ -252,7 +252,7 @@ html.pad .tab:focus { outline-offset: -3px; }
 .skel.round { border-radius: 50%; }
 .empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s-2); padding: 3.2rem var(--s-4); color: var(--text-2); }
 .empty-i { display: grid; place-items: center; color: var(--text-3); }
-.empty-i .i { width: 2rem; height: 2rem; stroke-width: 1.5; }
+.empty-i .i { width: 2rem; height: 2rem; --i-add: 0px; }
 .empty h3 { color: var(--text); font-family: var(--font-display); font-size: 1.1rem; font-weight: 700; }
 .empty p { max-width: 28rem; }
 .empty-a { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-2); margin-top: var(--s-2); }
@@ -315,7 +315,7 @@ html.pad .tab:focus { outline-offset: -3px; }
 .menu-k { flex: none; margin-left: var(--s-4); padding: 0; background: none; box-shadow: none; color: var(--text-3); font-family: var(--font); font-size: var(--t-meta); font-weight: 600; }
 .menu-sub { flex: none; width: .95em; height: .95em; margin-right: -.2rem; color: var(--text-3); }
 .menu-c { flex: none; width: 1.05em; height: 1.05em; display: grid; place-items: center; color: var(--accent-ink); }
-.menu-c .i { width: 100%; height: 100%; stroke-width: 1.8; color: inherit; }
+.menu-c .i { width: 100%; height: 100%; --i-add: .8px; color: inherit; }
 .menu-ni { flex: none; width: 1.15em; }
 .menu-img { flex: none; width: 1.35em; height: 1.35em; border-radius: 50%; object-fit: cover; background: var(--img-bg); }
 .menu-h { padding: var(--s-2) var(--s-2) var(--s-1); color: var(--text-3); font-size: var(--t-meta); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -361,6 +361,11 @@ html.pad .tab:focus { outline-offset: -3px; }
 .toast-act { flex: none; font-weight: 750; color: var(--accent-ink); padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); }
 .toast-act:hover { background: var(--accent-soft); }
 .toast-act.toast-more { font-weight: 500; color: inherit; opacity: .8; }
+/* the place at the end of a toast's text ("Settings › GameBanana › Browse"), a link that opens it. Its focus ring is
+   drawn inside it, since the text's box clips anything past its edges */
+.toast-link { display: inline; padding: 0 3px; border-radius: 3px; color: var(--accent-ink); font: inherit; font-weight: 600; text-align: inherit; cursor: pointer; }
+.toast-link:hover, html:is(.kbd, .pad) .toast-link:focus { text-decoration: underline; text-underline-offset: 2px; }
+.toast-link:focus-visible, html.kbd .toast-link:focus { outline-offset: -2px; }
 .toast-x { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: var(--radius-sm); color: var(--text-3); }
 .toast-x:hover { background: var(--hover); color: var(--text); }
 .t-life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; opacity: .7; }

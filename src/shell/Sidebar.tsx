@@ -33,10 +33,11 @@ import { KEY_VIEWS, VIEW_INFO } from "./names";
 import { toggleSide, useSideCollapsed } from "./state";
 import { checkModUpdates, openModsFolder, rescan } from "./commands";
 import { checkingUpdates, scanningMods } from "../screens/library/data";
+import { useProblemsCount } from "../screens/modtools/toolsBadge";
 
 // Profiles has its own list under the views
 const NAV: View[] = KEY_VIEWS.filter((v) => v !== "profiles");
-/** The order the views were dragged into (empty: the first order). Ctrl+1 to Ctrl+8 stay with their views. */
+/** The order the views were dragged into (empty: the first order). Ctrl+1 to Ctrl+6 stay with their views. */
 const navOrder = jsonPref<View[]>("ui.navOrder", []);
 /** The saved order, with any view it doesn't name (one added later) at its usual place. */
 function orderNav(saved: View[]): View[] {
@@ -62,7 +63,7 @@ export function Sidebar() {
         {collapsed ? <MiniAccount /> : <AccountCard />}
         <button type="button" className="side-fold" onClick={toggleSide} aria-label={collapsed ? t("Expand the sidebar") : t("Collapse the sidebar")}
           title={collapsed ? t("Expand the sidebar (Ctrl+B)") : t("Collapse the sidebar (Ctrl+B)")}>
-          <Icon name={collapsed ? "expand" : "collapse"} />
+          <Icon name="sidebar" />
         </button>
       </div>
       <GameHeader />
@@ -171,12 +172,14 @@ function GameStrip({ others, next, more }: { others: GameState[]; next?: string;
 // ── views ──
 
 /** Right-click on a nav item: the everyday actions for that page, then moving it. */
-const navMenu = (v: View, move: () => MenuEntry[], updates = 0) => (e: ReactMouseEvent) => {
+const navMenu = (v: View, move: () => MenuEntry[], updates = 0, problems = 0) => (e: ReactMouseEvent) => {
   e.preventDefault(); e.stopPropagation();
   const at = { x: e.clientX, y: e.clientY };
   if (v === "library") {
     const g = currentGame();
     openMenu(at, [
+      g && problems > 0 && { label: t("View problems ({n})", { n: problems }), icon: "warn", title: t("Broken files, mods a game update broke, conflicts and key clashes"),
+        onClick: () => go({ view: "library", tab: "problems" }) },
       g && updates > 0 && { label: t("View updates ({n})", { n: updates }), icon: "update", title: t("Every mod with an update in one list, to pick which to update"),
         onClick: () => go({ view: "library", tab: "updates" }) },
       g && (checkingUpdates(g.id)
@@ -210,6 +213,7 @@ const navMenu = (v: View, move: () => MenuEntry[], updates = 0) => (e: ReactMous
 function Nav({ disabled }: { disabled: boolean }) {
   const route = useRoute();
   const badges = useBadges();
+  const problems = useProblemsCount();
   const dl = useDownloadsCounts();
   const game = useGame();
   const pages = extensionPages(useExtensions(), game?.id);
@@ -234,14 +238,17 @@ function Nav({ disabled }: { disabled: boolean }) {
   return (
     <nav className="side-nav" aria-label={t("Views")} ref={navRef}>
       {order.map((v) => {
-        const b = badges[v];
+        // on Mods the red count of new problems wins over the update count
+        const fresh = v === "library" ? problems : 0;
+        const b = fresh ? { count: fresh, tone: "bad" as const } : badges[v];
         const label = labelOf(v);
         const key = KEY_VIEWS.indexOf(v) + 1;
         const ring = (v === "browse" && ringBrowse) || (v === "downloads" && ringDownloads);
         const off = disabled && v !== "settings";
-        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : b?.count ? (v === "library" ? t("{n} with updates. Click the number to see them", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
-        // the number on Mods opens the Updates tab; the rest of the button opens Mods as usual
-        const updates = v === "library" ? b?.count ?? 0 : 0;
+        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : fresh ? tn(fresh, "{n} new problem. Click the number to see it", "{n} new problems. Click the number to see them")
+          : b?.count ? (v === "library" ? t("{n} with updates. Click the number to see them", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
+        // the number on Mods opens the Problems or Updates tab it counts; the rest of the button opens Mods as usual
+        const updates = v === "library" ? badges.library?.count ?? 0 : 0;
         // each part is a whole sentence of its own
         const tip = stops([t("{page} (Ctrl+{key})", { page: label, key }), count,
           ring ? (v === "browse" ? t("Find mods on GameBanana and install them in one click") : t("See how your downloads are going")) : ""]
@@ -250,8 +257,8 @@ function Nav({ disabled }: { disabled: boolean }) {
         const on = route.view === v || (v === "settings" && route.view === "extensions" && !route.ext);
         return (
           <button key={v} type="button" className={`nv${on ? " on" : ""}${ring ? " is-hint" : ""}`} aria-current={on ? "page" : undefined}
-            onClick={(e) => (updates && (e.target as Element).closest(".nv-b") ? go({ view: "library", tab: "updates" }) : go(v))}
-            title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates)} {...sort.item(v)}>
+            onClick={(e) => (!(e.target as Element).closest(".nv-b") ? go(v) : fresh ? go({ view: "library", tab: "problems" }) : updates ? go({ view: "library", tab: "updates" }) : go(v))}
+            title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates, fresh)} {...sort.item(v)}>
             <Icon name={VIEW_INFO[v].icon} /><span className="nv-t" title={label}>{label}</span>
             {b && <span className={`nv-b t-${b.tone ?? "accent"}`}>{b.count ? b.count : ""}</span>}
           </button>
@@ -306,7 +313,7 @@ function ProfileList({ game }: { game: GameState }) {
     <section className="side-prof" aria-label={t("Profiles")}>
       <div className="side-prof-h">
         <span className="side-h">{t("Profiles")}</span>
-        <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+6)")}><Icon name="sliders" /></button>
+        <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+5)")}><Icon name="sliders" /></button>
       </div>
       <div className="side-prof-list" role="list" ref={sort.ref}>
         {list === null && <span className="side-prof-wait" aria-hidden="true" />}

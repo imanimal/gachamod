@@ -93,7 +93,7 @@ export function reloadHealth(game: GameId, fresh = false): Promise<void> {
   return p;
 }
 
-/** Whether a check of the game's mods is running or waiting to run (Check again in Tools > Fixes). */
+/** Whether a check of the game's mods is running or waiting to run (Check again under Fixes in Mods > Problems). */
 export function useCheckingHealth(game: GameId): boolean {
   return useSyncExternalStore(subscribe, () => loading.has(game) || queued.has(game));
 }
@@ -113,8 +113,8 @@ onApp((e) => {
   timers.set(e.game, window.setTimeout(() => void reloadHealth(e.game, true), 700));
 });
 
-/** Off mutes the broken-mod warnings: mod cards and a mod's details stop showing them, and the Fixes panel (Tools >
- *  Problems and Mods > Problems) folds its list away. The Mute button in Tools > Fixes and Settings > Mods a game update broke share it. */
+/** Off mutes the broken-mod warnings: mod cards and a mod's details stop showing them, and the Fixes panel (Mods >
+ *  Problems) folds its list away. The Mute button there and Settings > Mods a game update broke share it. */
 export const fixWarningsPref = pref<boolean>("fixes.warn", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 // ── dead ends: broken mods no fix here will help ──
@@ -147,7 +147,7 @@ async function moveMutes() {
 export const autoMutePref = pref<boolean>("fixes.autoMute", false, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 
-/** Called after each check with the game's rows (Tools > Fixes turns dead ends off when autoMutePref is on). */
+/** Called after each check with the game's rows (tools/deadEnds.ts turns dead ends off when autoMutePref is on). */
 const healthListeners = new Set<(game: GameId, rows: ModHealthRow[]) => void>();
 export function onHealth(f: (game: GameId, rows: ModHealthRow[]) => void) { healthListeners.add(f); return () => { healthListeners.delete(f); }; }
 
@@ -165,7 +165,7 @@ export function useModHealth(game: GameId | null | undefined): Map<string, ModHe
   }, [map, holds, game]);
 }
 
-/** The mods a game update broke (and the ones gachamod fixed), with their names, for Tools > Fixes. null until the
+/** The mods a game update broke (and the ones gachamod fixed), with their names, for the Fixes panel. null until the
  *  first check is done. */
 export function useHealthRows(game: GameId): ModHealthRow[] | null {
   const rows = useSyncExternalStore(subscribe, () => (maps.has(game) ? lists.get(game) ?? NO_ROWS : null));
@@ -173,9 +173,9 @@ export function useHealthRows(game: GameId): ModHealthRow[] | null {
   return rows;
 }
 
-/** Mods a game update broke that are on and not set aside (holds.ts), for the Tools badge: only the ones Tools > Fixes
- *  draws as broken (they need a fixer or the author). Old hashes gachamod can swap itself show as a warning there, and
- *  a warning never adds to a badge. Empty while the warnings are muted, null until the first check is done. */
+/** Mods a game update broke that are on and not set aside (holds.ts), for the red count on Mods: only the ones the
+ *  Fixes panel draws as broken (they need a fixer or the author). Old hashes gachamod can swap itself show as a
+ *  warning there, and a warning never adds to a badge. Empty while the warnings are muted, null until the first check is done. */
 export function useBrokenOn(game: GameId | null | undefined): string[] | null {
   const warn = fixWarningsPref.use();
   const holds = useHolds(game);
@@ -209,7 +209,7 @@ function recordFixes(game: GameId, label: string, brief: string | undefined, cha
   return record({ label, brief, undo: flip, redo: flip }, true);
 }
 
-const VIEW_FIXES = { label: t("View in Fixes"), run: () => go({ view: "tools", section: "fixes" }) };
+const VIEW_FIXES = { label: t("View in Fixes"), run: () => go({ view: "library", tab: "problems", section: "fixes" }) };
 
 /** Why a fix run left mods alone, each reason once ("The mod's folder isn't there any more"). Only a single mod's
  *  toast shows it, so it names no mods. */
@@ -393,7 +393,7 @@ export async function removeFixer(game: GameId, f: FixerFile): Promise<void> {
   }
 }
 
-/** Download a tool's newest file (the one-click Download in Tools > Fixes). */
+/** Download a tool's newest file (the one-click Download in the Fixes panel). */
 export async function downloadNewestFixer(game: GameId, toolId: number): Promise<FixerFile | null> {
   const key = `tool:${toolId}`;
   if (fixerBusy.has(key)) return null;

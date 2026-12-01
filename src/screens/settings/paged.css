@@ -1,11 +1,15 @@
-/* Paged screens (Paged.tsx): Settings and Tools. A search field over the pages listed on the left in groups, one page
-   on the right that slides like a scroll when it changes, or the search's results in its place. Colours are theme
-   tokens only. Owner: SETTINGS/AI area. */
+/* The paged Settings screen (Paged.tsx): a large search field across the top of the content, the pages listed on the
+   left in groups, and one page under the search that slides like a scroll when it changes, or the search's results in
+   its place. The field sits outside the page that scrolls, so it stays put. Colours are theme tokens only.
+   Owner: SETTINGS/AI area. */
 .view > .page.pg-screen { height: 100%; min-height: 0; padding-bottom: 0; }
-.pg { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 17rem minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--s-5); }
+.pg { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 17rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "side search" "side stage"; gap: var(--s-4) var(--s-5); }
 
-.pg-side { min-height: 0; display: flex; flex-direction: column; gap: var(--s-3); }
-.pg-search .search { width: 100%; min-width: 0; }
+.pg-search { grid-area: search; width: 100%; max-width: 60rem; }
+.pg-search .search { width: 100%; min-width: 0; height: calc(2.9rem * var(--d, 1)); padding-inline: var(--s-3) var(--s-2); font-size: 1.05rem; }
+.pg-search .search > .i { width: 1.2rem; height: 1.2rem; }
+.pg-side { grid-area: side; min-height: 0; display: flex; flex-direction: column; }
 .pg-nav { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-1) 0 var(--s-6); overflow: hidden auto; scrollbar-width: thin; }
 .pg-g { display: flex; flex-direction: column; gap: 2px; }
 .pg-group { padding: 0 var(--s-3) var(--s-1); color: var(--text-3); font-size: var(--t-meta); font-weight: 650; }
@@ -24,7 +28,7 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
 /* The pages sit on top of each other. The stage reaches a little past the content on each side, so focus rings and
    theme frames near the edge aren't cut off. */
 .pg-stage { --pg-t: 460ms; --pg-ease: cubic-bezier(.3, .75, .2, 1);
-  position: relative; min-height: 0; overflow: clip; margin: -.5rem -.6rem 0; }
+  grid-area: stage; position: relative; min-height: 0; overflow: clip; margin: -.5rem -.6rem 0; }
 .pg-page { position: absolute; inset: 0; display: flex; flex-direction: column; padding: .5rem .6rem var(--s-6); overflow: hidden auto;
   scrollbar-gutter: stable; scroll-behavior: smooth; scroll-padding-block: .5rem; visibility: hidden; }
 .pg-page.on, .pg-page.out { visibility: visible; }
@@ -60,6 +64,21 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
 .pg-from { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); color: var(--text-2); font-size: var(--t-small); }
 .pg-results .pg-from:not(:first-child) { margin-top: var(--s-3); }
 .pg-results .pg-from:is(:last-child, :has(+ .pg-from)) { display: none; }
+/* lists on Mods' Problems tab: rows that open them there, outlined like a page's panels */
+.pg-links { display: flex; flex-direction: column; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--line); }
+.pg-link { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--inset-panel); text-align: left; color: var(--text);
+  transition: background var(--dur-fast) var(--ease); }
+.pg-link + .pg-link { border-top: 1px solid var(--line); }
+.pg-link:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+.pg-link:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.pg-link:only-child { border-radius: var(--radius); }
+.pg-link:hover { background: var(--hover); }
+.pg-link > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pg-link > .i { flex: none; color: var(--text-2); }
+.pg-link:focus-visible, html.kbd .pg-link:focus { outline-offset: -2px; }
+/* nothing found: one line, then the closest pages and the global search */
+.pg-none { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-2) 0; color: var(--text-2); }
+.pg-none > :first-child { color: var(--text); margin-right: var(--s-2); }
 .pg-results .sub-h { margin: var(--s-6) 0 var(--s-1); font-size: .95rem; }
 /* the light sits behind the row's text and stays inside its own row, 2px clear of the next one, so lit rows side by
    side never overlap. It reaches a little past a plain row's text; a theme whose rows are boxes keeps it inside the
@@ -68,10 +87,9 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
 .pg-hit::after { content: ""; position: absolute; inset: 2px var(--hit-x, calc(-1 * var(--s-2))); z-index: -1; border-radius: var(--hit-r, var(--radius-sm));
   background: var(--accent-soft); pointer-events: none; }
 
-/* a narrow window: the list runs across the top */
+/* a narrow window: the search on top, then the list running across */
 @container view (max-width: 46rem) {
-  .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--s-2); }
-  .pg-side { gap: var(--s-2); }
+  .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "search" "side" "stage"; gap: var(--s-2); }
   .pg-nav { flex-direction: row; gap: 2px; padding: 0 0 var(--s-1); overflow: auto hidden; }
   .pg-g { display: contents; }
   .pg-group { display: none; }

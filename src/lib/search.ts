@@ -48,7 +48,8 @@ export const commandSources = () => [...sources.entries()];
 const fold = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 /** Chinese and Japanese run words together without spaces, so a two-character word is worth looking for inside one. */
 const cjk = (s: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(s);
-const words = (s: string) => fold(s).split(" ").filter(Boolean);
+/** A text's words as the matching sees them: lower case, accents and punctuation gone. */
+export const words = (s: string) => fold(s).split(" ").filter(Boolean);
 
 function editWithin(a: string, b: string, max: number): boolean {
   if (Math.abs(a.length - b.length) > max) return false;

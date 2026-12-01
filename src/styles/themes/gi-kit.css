@@ -90,8 +90,8 @@
   .btn { height: 2.3rem; padding: 0 1.15rem; font-size: 1.02em; }
   .btn-sm { height: 1.95rem; padding: 0 .85rem; font-size: .93em; }
   .btn-lg { height: 2.85rem; padding: 0 1.5rem; font-size: 1.1em; }
-  .btn .i { stroke-width: 1.6; }
-  .btn > .i:first-child, .btn > .spin:first-child { box-sizing: content-box; width: 1.02em; height: 1.02em; padding: .4em; margin-left: -.86rem; border-radius: 50%; background: var(--cap); color: var(--yellow); stroke-width: 1.8; }
+  .btn .i { --i-add: .6px; }
+  .btn > .i:first-child, .btn > .spin:first-child { box-sizing: content-box; width: 1.02em; height: 1.02em; padding: .4em; margin-left: -.86rem; border-radius: 50%; background: var(--cap); color: var(--yellow); --i-add: .9px; }
   .btn > .spin:first-child { width: .8em; height: .8em; padding: 0; border-width: 2px; margin: 0 .2rem 0 -.5rem; border-color: rgb(255 204 50 / .3); border-top-color: var(--yellow); background: none; box-shadow: 0 0 0 .45em var(--cap); }
   .btn.btn-sm > .i:first-child { padding: .3em; margin-left: -.64rem; }
   .btn.btn-lg > .i:first-child { padding: .45em; margin-left: -1.15rem; }
@@ -108,7 +108,7 @@
   .btn:active:not(:disabled), .ibtn:active:not(:disabled) { transform: scale(.97); filter: sepia(.35) brightness(.97); }
   .btn:disabled, .ibtn:disabled { opacity: .45; filter: saturate(.4); }
   .ibtn { border-radius: 50%; }
-  .ibtn .i { stroke-width: 1.6; }
+  .ibtn .i { --i-add: .6px; }
   .ibtn.btn-ghost { color: var(--text-2); }
   .ibtn.btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .ibtn.on, .ibtn.on:hover:not(:disabled) { background: var(--b-fill); color: var(--b-ink); box-shadow: none; }
@@ -158,7 +158,7 @@
   .search { height: 2.3rem; border-radius: 999px; padding-left: .9rem; background: var(--f-bg); box-shadow: inset 0 0 0 1.5px var(--f-ring); color: var(--text-2); }
   .search:hover { box-shadow: inset 0 0 0 1.5px var(--text-2); }
   .search:focus-within { box-shadow: inset 0 0 0 1.5px var(--text), 0 0 10px rgb(255 255 255 / .2); color: var(--text); }
-  .search .i { stroke-width: 1.7; }
+  .search .i { --i-add: .7px; }
   .search-k, kbd, .kbd { border-radius: 5px; background: var(--b-fill); color: var(--b-ink); font-family: var(--font); font-weight: 700; box-shadow: none; }
   .search-x { border-radius: 50%; }
   .field-l { font-weight: 700; color: var(--title); font-size: .92em; }
@@ -171,7 +171,7 @@
   .select select:hover { box-shadow: 0 0 0 2px #fff, 0 0 10px rgb(255 255 255 / .3); }
   .select select:focus { box-shadow: 0 0 0 2px #fff; }
   .select select option { background: #3b4354; color: #ece5d8; }
-  .select .i { color: var(--b-ink); stroke-width: 2; }
+  .select .i { color: var(--b-ink); --i-add: 1px; }
   .hint { color: var(--text-3); font-weight: 500; }
 
   /* ── panel: cream over the sky, a title over a hairline with diamond ends ── */
@@ -180,7 +180,7 @@
   .panel-h { position: relative; min-height: 2.9rem; padding: .55rem .9rem .5rem 1.1rem; border-bottom: 0; }
   .panel-h::after { content: ""; position: absolute; left: .7rem; right: .7rem; bottom: 0; height: 10px; background: var(--rule-ink); pointer-events: none; }
   .panel-t { font-size: 1.1rem; font-weight: 700; color: var(--title); }
-  .panel-t .i { color: #b08d57; stroke-width: 1.6; }
+  .panel-t .i { color: #b08d57; --i-add: .6px; }
   .panel-n { background: var(--band); color: var(--ink); box-shadow: inset 0 0 0 1px var(--tan); font-weight: 700; }
   .panel-b { padding: .75rem 1.1rem 1rem; }
   .panel.flush .panel-b { padding: .5rem; }
@@ -241,7 +241,7 @@
   .dialog-h { position: relative; justify-content: center; padding: 1.05rem 3.2rem .7rem; }
   .dialog-h::after { content: ""; position: absolute; left: 1.4rem; right: 1.4rem; bottom: 0; height: 10px; background: var(--rule-ink); }
   .dialog-h h2 { flex: 0 1 auto; justify-content: center; text-align: center; font-size: 1.4rem; font-weight: 700; color: var(--ink); letter-spacing: 0; }
-  .dialog-h h2 .i { color: #b08d57; stroke-width: 2; }
+  .dialog-h h2 .i { color: #b08d57; --i-add: 1px; }
   .dialog-b { padding: .9rem 1.5rem 1rem; }
   .dialog-f { position: relative; justify-content: center; gap: .9rem; border-top: 0; background: none; padding: .9rem 1.5rem 1.15rem; }
   .dialog-f::before { content: ""; position: absolute; left: 1.4rem; right: 1.4rem; top: 0; height: 10px; background: var(--rule-ink); }
@@ -251,12 +251,12 @@
   /* close: a cream disc with a dark ring and cross */
   .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 2.25rem; height: 2.25rem; color: var(--ink); background: #eee5d8; box-shadow: inset 0 0 0 2.5px #eee5d8, inset 0 0 0 4.5px var(--ink), 0 1px 4px rgb(0 0 0 / .3); }
   .dialog-h > .ibtn:last-child { position: absolute; right: .7rem; top: .7rem; }
-  .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1.05rem; height: 1.05rem; stroke-width: 2.5; }
+  .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1.05rem; height: 1.05rem; --i-add: 1.6px; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2.5px #fff, inset 0 0 0 4.5px var(--ink), 0 0 12px rgb(255 255 255 / .5); }
   /* a sideways row's arrows (ui/SideRow.tsx): the same cream disc, smaller */
   .ibtn.ibtn.side-arrow { color: var(--ink); background: #eee5d8; box-shadow: inset 0 0 0 2px #eee5d8, inset 0 0 0 3.5px var(--ink), 0 1px 4px rgb(0 0 0 / .3); }
   .ibtn.ibtn.side-arrow:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 3.5px var(--ink), 0 0 12px rgb(255 255 255 / .5); }
-  .side-arrow .i { stroke-width: 2.4; }
+  .side-arrow .i { --i-add: 1.4px; }
 
   /* ── drawer: a navy side panel, gold title over a gold rule ── */
   .overlay-side { padding: 0; }
@@ -272,7 +272,7 @@
   .menu { gap: 1px; }
   .menu hr { border-top: 1px solid rgb(236 229 216 / .14); margin: .25rem .6rem; }
   .menu-i { padding: .45rem .85rem; border-radius: 1.2rem; color: var(--cream); font-weight: 700; }
-  .menu-i .i { color: #b9bdc7; stroke-width: 1.6; }
+  .menu-i .i { color: #b9bdc7; --i-add: .6px; }
   .menu-i:hover:not(:disabled) { background: #636c80; color: #fff; }
   .menu-i:hover:not(:disabled) .i { color: var(--yellow); }
   .menu-i.danger, .menu-i.danger .i { color: #ff9a87; }

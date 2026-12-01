@@ -40,7 +40,7 @@ export async function welcome(list: GameState[] = allGames()) {
   }
   void offerFormat(list);
   findOtherManagers(list).then((names) => {
-    if (names.length) toast(t("Found mods from {managers}", { managers: oxford(names) }), false, { label: t("Import mods"), run: () => go({ view: "tools", section: "others" }) });
+    if (names.length) toast(t("Found mods from {managers}", { managers: oxford(names) }), false, { label: t("Import mods"), run: () => go({ view: "settings", section: "others" }) });
   }).catch(() => {});
 }
 
@@ -213,7 +213,7 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
       {managers.length > 0 && (
         <div className="setup-note">
           <span>{t("Found mods from {managers}. gachamod can import them with their on or off state, options and presets.", { managers: oxford(managers) })}</span>
-          <Button size="sm" icon="swap" onClick={() => go({ view: "tools", section: "others" })} title={t("Opens Tools, Share and import, with a button for each manager")}>{t("Import mods")}</Button>
+          <Button size="sm" icon="swap" onClick={() => go({ view: "settings", section: "others" })} title={t("Opens Settings › Mods, with a button for each manager")}>{t("Import mods")}</Button>
         </div>
       )}
 

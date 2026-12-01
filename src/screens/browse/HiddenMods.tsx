@@ -1,14 +1,17 @@
-// The list of mods hidden with Not interested: what they are, Show again for one, Show all again for the lot.
-// It sits in Browse's Filters popover. Owner: BROWSE area.
-import { hideMod, showAllHiddenMods, useHiddenMods, useHiddenNames } from "../../lib/prefs";
+// The list of mods hidden with Not interested: what they are, with the small picture kept when each was hidden, Show
+// again for one and Show all again for the lot. It sits in Browse's Filters popover. Owner: BROWSE area.
+import { hideMod, showAllHiddenMods, useHiddenMods, useHiddenNames, useHiddenPics, useNsfw } from "../../lib/prefs";
 import { Button, IconButton } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
+import { LazyImg } from "../../ui/LazyImg";
 import { openGbMod } from "./state";
 import { t, tn } from "../../lib/i18n";
 
 export function HiddenMods({ onPick }: { onPick: () => void }) {
   const ids = useHiddenMods();
   const names = useHiddenNames();
+  const pics = useHiddenPics();
+  const nsfw = useNsfw();
   if (!ids.length) return <p className="hint">{t("No mods are hidden.")}</p>;
   return (
     <div className="gbb-saved">
@@ -17,10 +20,15 @@ export function HiddenMods({ onPick }: { onPick: () => void }) {
       <ul className="gbb-saved-l">
         {[...ids].reverse().map((id) => {
           const name = names[String(id)] ?? t("Mod {id}", { id });
+          const pic = pics[String(id)];
+          const shown = pic && !(pic.nsfw && nsfw === "hide");
           return (
             <li key={id} className="gbb-saved-i">
               <button type="button" className="gbb-saved-b" title={t("Open the mod's page")} onClick={() => { openGbMod(id); onPick(); }}>
-                <Icon name="hide" /><span>{name}</span>
+                {shown
+                  ? <span className={`gbb-hid-img${pic.nsfw && nsfw === "blur" ? " is-blurred" : ""}`}><LazyImg src={pic.src} alt="" decoding="async" draggable={false} /></span>
+                  : <span className="gbb-hid-img"><Icon name="hide" /></span>}
+                <span>{name}</span>
               </button>
               <IconButton size="sm" icon="eye" label={t("Show in Browse again")} onClick={() => hideMod(id, name, false)} />
             </li>

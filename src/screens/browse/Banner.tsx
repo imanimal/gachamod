@@ -1,22 +1,26 @@
 // The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): the mod of the day,
-// then mods trending on GameBanana, one wide slide at a time (bannerPicks.ts has the sources). The arrow keys, the
-// arrow buttons, the dots, the wheel, a mouse drag and touch move between slides, and it never moves by itself.
-// Enter or a click opens a slide's mod page, I (X on a controller) runs its main button, right-click gives the mod
-// menu. Hide turns it off, with Undo; Settings, GameBanana and Browse's Filters turn it back on. Owner: BROWSE area.
+// then mods trending on GameBanana, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
+// itself. A wheel gesture that starts over the banner turns one slide per notch or touchpad swipe, in a short glide
+// (wheelSteps in lib/smoothScroll.ts), and at the first or last slide goes on to the page; a page scrolled past it
+// keeps scrolling. The arrow keys, the arrow buttons, the dots, a mouse drag and touch move between slides too, and a
+// drag or flick always comes to rest on a whole slide. Enter or a click opens a slide's mod page, I (X on a
+// controller) runs its main button, right-click gives the mod menu with Hide banner at the end. Not interested turns
+// the banner off, with Undo and a link to the switch that brings it back (Settings, GameBanana, Browse; Browse's
+// Filters has it too). Owner: BROWSE area.
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, type GbCard } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
-import { glideTo } from "../../lib/smoothScroll";
+import { glideTarget, glideTo, wheelSteps } from "../../lib/smoothScroll";
+import { placeText, settingPlace } from "../../lib/where";
 import { Button, IconButton, Waiting, behindLayer, formatCount } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
 import { LazyImg } from "../../ui/LazyImg";
-import { menuFor, menuHandler } from "../../ui/ContextMenu";
+import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { bannerPref, useBannerSlides, type BannerContext, type BannerSlide } from "./bannerPicks";
 import { useQueueItem } from "./cardQueue";
 import { quickAction } from "./quickAction";
-import { useSideScroll } from "./sideScroll";
 import { openGbMod, useLibIndex, type LibIndex } from "./state";
 import { t, tn } from "../../lib/i18n";
 import "./banner.css";
@@ -48,20 +52,43 @@ export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
 
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
+/** Not interested: the banner goes, with Undo, and the toast links to the switch that brings it back. */
+const bannerPlace = () => settingPlace("set-browse-banner");
+const hideBanner = () => { void bannerPref.set(false, t("Hid the Browse banner"), true, undefined, bannerPlace()); };
+const hideTip = () => t("Hide the banner. Turn it back on in {place}", { place: placeText(bannerPlace()) });
+
+/** Where slide `i` starts in the track (the last one may start past the end of the scroll). */
+const leftOf = (el: HTMLElement, i: number) => Math.min((el.children[i] as HTMLElement).offsetLeft, el.scrollWidth - el.clientWidth);
+
 function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide[]; lib: LibIndex; nsfw: NsfwMode }) {
+  const box = useRef<HTMLElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const n = slides.length;
   const cur = Math.min(at, n - 1);
-  useSideScroll(track, [n]);
 
   /** Glide to slide `i`. */
   const show = useCallback((i: number) => {
     const el = track.current;
-    const s = el?.children[i] as HTMLElement | undefined;
-    if (el && s) glideTo(el, "x", Math.min(s.offsetLeft, el.scrollWidth - el.clientWidth));
+    if (el && el.children[i]) glideTo(el, "x", leftOf(el, i));
   }, []);
-  const step = (dir: -1 | 1) => show(Math.max(0, Math.min(n - 1, cur + dir)));
+  /** The slide the track rests on, or is gliding to, so quick steps each go one further. */
+  const target = useCallback((): number => {
+    const el = track.current;
+    if (!el) return 0;
+    const x = glideTarget(el, "x");
+    let best = 0;
+    for (let i = 1; i < el.children.length; i++) if (Math.abs(leftOf(el, i) - x) < Math.abs(leftOf(el, best) - x)) best = i;
+    return best;
+  }, []);
+  const step = useCallback((dir: -1 | 1) => show(Math.max(0, Math.min((track.current?.children.length ?? 1) - 1, target() + dir))), [show, target]);
+
+  // the wheel over the banner turns whole slides; at either end it goes on to the page
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    return wheelSteps(el, (dir) => { const i = target() + dir; return i >= 0 && i < (track.current?.children.length ?? 0); }, step);
+  }, [target, step]);
 
   useEffect(() => {
     const el = track.current;
@@ -70,8 +97,8 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     let prev = el.scrollLeft, heading = 0, still = 0;
     let drag: { id: number; x: number; left: number; moved: boolean } | null = null;
     let dragged = false;
-    // a scroll that stops between two slides goes on to the next one the way it was going, so the wheel, a flick and
-    // a drag each turn whole slides
+    // a drag or a touch flick that stops between two slides goes on to the next one the way it was going, so each
+    // turns whole slides
     const settle = () => {
       if (drag) return;
       const x = el.scrollLeft, max = el.scrollWidth - el.clientWidth;
@@ -153,10 +180,9 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     const i = s ? items().indexOf(s as HTMLElement) : -1;
     if (i >= 0) show(i);
   };
-  const hide = () => { void bannerPref.set(false, t("Hid the Browse banner"), true); };
 
   return (
-    <section className="gb-banner" aria-label={t("Mod of the day and trending mods")}>
+    <section ref={box} className="gb-banner" aria-label={t("Mod of the day and trending mods")}>
       <div ref={track} className="gb-banner-track" onKeyDown={onKey} onFocus={onFocus} onDragStart={(e) => e.preventDefault()}>
         {slides.map((s, i) => (
           <Slide key={s.card.id} game={game} slide={s} lib={lib} nsfw={nsfw} current={i === cur}
@@ -174,10 +200,10 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
         )}
         <span className="grow" />
         {n > 1 && <>
-          <IconButton size="sm" icon="left" label={t("Previous (Left arrow)")} disabled={cur === 0} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(-1)} />
-          <IconButton size="sm" icon="right" label={t("Next (Right arrow)")} disabled={cur >= n - 1} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(1)} />
+          <IconButton size="sm" icon="back" label={t("Previous (Left arrow)")} disabled={cur === 0} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(-1)} />
+          <IconButton size="sm" icon="chevron" label={t("Next (Right arrow)")} disabled={cur >= n - 1} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(1)} />
         </>}
-        <IconButton size="sm" icon="hide" label={t("Hide the banner. Ctrl+Z brings it back")} onClick={hide} />
+        <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
       </div>
     </section>
   );
@@ -204,9 +230,11 @@ function Slide({ game, slide, lib, nsfw, current, label }: { game: GameId; slide
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void run(); }
   };
+  // the mod's menu (its own Not interested hides the mod), then one for the banner, for keyboard and controller
+  const menu = (): MenuEntry[] => [...menuFor("gbmod", { game, card }), "-", { label: t("Hide banner"), icon: "hide", title: hideTip(), onClick: hideBanner }];
   return (
     <div className={`gb-banner-slide${blurred ? " is-nsfw" : ""}`} role="group" tabIndex={tab} data-pad-x aria-label={label}
-      title={card.name} onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(() => menuFor("gbmod", { game, card }))}>
+      title={card.name} onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(menu)}>
       <span className="gb-banner-img">
         {src && !broken
           ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />

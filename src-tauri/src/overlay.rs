@@ -215,7 +215,7 @@ pub fn overlay_game(st: tauri::State<'_, Showing>) -> Option<String> { st.0.lock
 /// The app's own window listens for this to show what the menu handed over.
 pub const GO: &str = "app-go";
 
-/// A page the menu doesn't have (Settings, Tools) or a job for the AI helper: gachamod's own window comes to the
+/// A page the menu doesn't have (Settings, Mods' Problems tab) or a job for the AI helper: gachamod's own window comes to the
 /// front with it, made again first when gachamod runs in the background (background.rs). The menu loses the keyboard
 /// to that window and closes.
 #[tauri::command]

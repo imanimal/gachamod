@@ -10,7 +10,7 @@
 .splash[data-intro="gi"] .splash-tip::before { content: ""; position: absolute; top: .05rem; left: calc(50% - 1.65rem); width: 3.3rem; height: 3.3rem;
   pointer-events: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='%23d3bc8e' stroke-linecap='round'%3E%3Ccircle cx='24' cy='24' r='19.5' stroke-opacity='.62' stroke-width='.8'/%3E%3Ccircle cx='24' cy='24' r='17.2' stroke-opacity='.22' stroke-width='.6'/%3E%3Cpath d='M24 1.2v3.2M24 43.6v3.2M1.2 24h3.2M43.6 24h3.2' stroke-opacity='.8' stroke-width='.8'/%3E%3C/svg%3E") center / contain no-repeat; }
-.splash[data-intro="gi"] .splash-tip-i { width: 1.5rem; height: 1.5rem; color: #d3bc8e; stroke-width: 1.15; opacity: .95; }
+.splash[data-intro="gi"] .splash-tip-i { width: 1.5rem; height: 1.5rem; color: #d3bc8e; --i-add: 0px; opacity: .95; }
 .splash[data-intro="gi"] .splash-tip-t { font-family: "Laila", "Manrope", "Segoe UI", system-ui, sans-serif; font-weight: 400; font-size: 1.14rem;
   line-height: 1.7; letter-spacing: .012em; color: #ece5d8; opacity: .9; }
 .splash[data-intro="gi"] .splash-tip kbd { min-width: 1.7em; margin: 0 .16em; padding: .12em .55em .02em; border-radius: 3px; vertical-align: .08em;

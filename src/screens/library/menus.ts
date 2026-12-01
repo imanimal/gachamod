@@ -6,6 +6,7 @@ import { trashDaysPref } from "../settings/automatic";
 import { fixingNow, type ModHealth } from "../../lib/fixes";
 import { charNoun } from "../../lib/games";
 import { holdMods, holdOn, holdsNow, releaseMods } from "../../lib/holds";
+import { unmute } from "../tools/deadEnds";
 import { portraitNow } from "../../lib/portraits";
 import { registerCommands, scoreCommand, type Command } from "../../lib/search";
 import { closeRoute, currentGame, currentRoute, go, onApp, patchRoute } from "../../lib/store";
@@ -37,7 +38,7 @@ export function noteLibrary(game: GameId, mods: ModEntry[] | null, health?: Map<
   if (health) lastHealth.set(game, health);
 }
 export const healthOf = (game: GameId, id: string) => lastHealth.get(game)?.get(id);
-/** A mod as the mod screens saw it last, for menus opened elsewhere (Tools rows). Undefined before they've loaded. */
+/** A mod as the mod screens saw it last, for menus opened elsewhere (the Problems tab's rows). Undefined before they've loaded. */
 export const knownMod = (game: GameId, id: string) => lastMods.get(game)?.find((m) => m.id === id);
 
 /** A hash swap fixes it, or a fixer gachamod gets and runs. */
@@ -174,9 +175,9 @@ registerMenu("mod", ({ game, mod, selection }) => {
       : { label: t("Close details"), icon: "x", onClick: () => closeRoute(["modId"]) }),
     !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside it that turn on and off by themselves"), onClick: () => openDetails(mod, "parts") },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
-    !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "warn", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
+    !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "conflict", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
     !many && outfitModsItem(game, mod),
-    !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "box", title: t("Turn the mod's model around, as the toggles are set now"), onClick: () => openDetails(mod, "model") },
+    !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "model", title: t("Turn the mod's model around, as the toggles are set now"), onClick: () => openDetails(mod, "model") },
     // mods being fixed already are left to that run
     broken.length > 0 && (broken.some((m) => !fixingNow(m.id))
       ? { label: t("Attempt fix for the game update"), icon: "wand", title: stops(reasons.slice(0, 3)) || t("A game update broke it. Swaps the outdated hashes, or runs the fixer it needs"), onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
@@ -186,12 +187,15 @@ registerMenu("mod", ({ game, mod, selection }) => {
         : t("Stops the game update warning until you install a newer version of it from the author. If that one is still broken, it warns again"),
       onClick: () => void holdMods(game, canWait, "update") },
     loud.length > 0 && { label: t("Ignore problems"), icon: "hide",
-      title: many ? t("Stops every warning about them: the red marks, the Problems tab and Tools. Conflicts are ignored on both sides. Show problems again brings them back")
-        : t("Stops every warning about it: the red marks, the Problems tab and Tools. Conflicts are ignored on both sides. Show problems again brings them back"),
+      title: many ? t("Stops every warning about them: the red marks and Mods › Problems. Conflicts are ignored on both sides. Show problems again brings them back")
+        : t("Stops every warning about it: the red marks and Mods › Problems. Conflicts are ignored on both sides. Show problems again brings them back"),
       onClick: () => void holdMods(game, loud, "ignore") },
-    heldList.length > 0 && { label: t("Show problems again"), icon: "eye",
-      title: heldList.every((m) => holds[m.id]?.kind === "update") ? t("Stop waiting for an update and warn about it again now") : t("Warn about the problems again"),
-      onClick: () => void releaseMods(game, heldList) },
+    // muted and turned off together: unmuting turns it back on too (tools/deadEnds.ts)
+    heldList.length > 0 && (!many && holds[mod.id]?.off && !mod.enabled
+      ? { label: t("Turn on and unmute"), icon: "eye", title: t("Turn this mod back on and warn about it again"), onClick: () => void unmute(game, { modId: mod.id, name: mod.name }) }
+      : { label: t("Show problems again"), icon: "eye",
+        title: heldList.every((m) => holds[m.id]?.kind === "update") ? t("Stop waiting for an update and warn about it again now") : t("Warn about the problems again"),
+        onClick: () => void releaseMods(game, heldList) }),
     list.some((m) => m.hasKeys) && { label: t("Toggles only while on screen"), icon: "keyboard", title: t("The mod's toggles only work while the character is on screen, so they stop taking keys meant for other mods"), onClick: () => void keysOnlyOnScreen(game, list.filter((m) => m.hasKeys)) },
     "-",
     !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => askLib({ kind: "rename", game, mod }) },
@@ -209,7 +213,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     due.length > 0 && { label: due.length === 1 ? t("Update") : t("Update ({n})", { n: due.length }), icon: "update",
       title: many && due.length === 1 ? t("Only {mod} has one", { mod: due[0]!.name }) : undefined, onClick: () => void getUpdates(game, due) },
     fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
-    fromGb.length > 0 && { label: t("Check for updates"), icon: "refresh", onClick: () => void checkForUpdates(game, fromGb) },
+    fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
     many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
     { label: t("Share as .gachamod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
     "-",

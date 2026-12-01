@@ -6,6 +6,9 @@ import { useEffect, useMemo, useState } from "react";
 import { characters as charactersApi, library, type Character, type GameId, type ModEntry } from "../../lib/api";
 import { characterList, useCharacterList } from "../../lib/gamebanana";
 import { jsonPref } from "../../lib/prefs";
+import { goIn } from "../../lib/store";
+import { place } from "../../lib/where";
+import { charNoun } from "../../lib/games";
 import { useOwned } from "./owned";
 import { t } from "../../lib/i18n";
 
@@ -38,10 +41,14 @@ export function setCharHidden(game: GameId, name: string, hidden: boolean) {
   const set = new Set(all[game] ?? []);
   if (hidden) set.add(norm(name)); else set.delete(norm(name));
   all[game] = [...set];
-  // hiding takes it off the roster, so that toasts with Undo; showing it again puts it back in view
+  // hiding takes it off the roster, so that toasts with Undo and a link to the roster with the hidden ones showing;
+  // showing it again puts it back in view
   void hiddenCharsPref.set(all, hidden ? t("Hid {name} from the roster", { name }) : t("Showing {name} in the roster again", { name }),
-    hidden ? t("Hid the character from the roster") : undefined);
+    hidden ? t("Hid the character from the roster") : undefined, undefined, hidden ? hiddenPlace(game) : undefined);
 }
+/** "Mods › Agents › Hidden": the roster with its Hidden chip on (the route's flag "hidden", read by RosterView.tsx). */
+const hiddenPlace = (game: GameId) => place(t("Mods › {noun} › Hidden", { noun: charNoun(game) }),
+  () => goIn(game, { view: "library", tab: "roster", flag: "hidden" }), t("Opens the roster with the ones you hid showing"));
 
 // ── the backend's list, kept for the session so the roster draws at once when you come back to it ──
 

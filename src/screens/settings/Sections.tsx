@@ -4,8 +4,9 @@
 import { useState } from "react";
 import { errorText, library, type GameState } from "../../lib/api";
 import { autoReloadPref } from "../../lib/reload";
-import { creatorStylesPref, uberstylesPref, pref, reloadAfterChangePref, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
+import { creatorStylesPref, uberstylesPref, pref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
 import { go, useGame, useGames } from "../../lib/store";
+import { openProblems } from "../library/problemsPlace";
 import { Avatar, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle } from "../../ui/kit";
 import { nsfwTip } from "../browse/menus";
 import { CreatorLink } from "../../ui/Links";
@@ -51,7 +52,7 @@ function ShuffleRow() {
   );
 }
 
-/** "Reload the game after each change". Also in Tools, Files and logs and Tools, Switch skins in game. */
+/** "Reload the game after each change". Also in Settings' In game page and Files and logs, and Switch skins in game. */
 export function ReloadAfterChangeSwitch({ size, label }: { size?: "sm"; label?: string }) {
   const on = reloadAfterChangePref.use();
   return <Toggle size={size} label={label} checked={on} title={label ? t("Brings the game to the front and presses the game's reload key after every change you make in gachamod") : undefined}
@@ -190,25 +191,25 @@ export function AutomaticSection() {
   );
 }
 
-/** Fixers and warnings for mods a game update broke. Tools > Fixes shows the same two. */
+/** Fixers and warnings for mods a game update broke. Fixes on Mods' Problems tab shows the same two. */
 export function BrokenModsSection() {
   return (
     <Panel title={t("Mods a game update broke")} icon="wand" id="broken-mods">
       <div className="set-rows">
-        <SetRow id="set-fix-updates" label={t("Look for new mod fixers")} tip={t("When a game update breaks mods, people post fixer tools on GameBanana. Tools > Fixes checks for new ones (at most once an hour) and lists them. Nothing is downloaded")}
+        <SetRow id="set-fix-updates" label={t("Look for new mod fixers")} tip={t("When a game update breaks mods, people post fixer tools on GameBanana. Fixes in Mods › Problems checks for new ones (at most once an hour) and lists them. Nothing is downloaded")}
           hint={t("Fixer tools that people post on GameBanana after a game update")}>
           <Switch p={fixesAutoUpdatePref} on={t("Looking for new mod fixers")} off={t("Stopped looking for new mod fixers")} />
         </SetRow>
-        <SetRow id="set-fix-warn" label={t("Warn about broken mods")} hint={t("On mod cards, in a mod's details and in Tools > Fixes")}
-          tip={t("Same as Mute in Tools > Fixes. Off hides the warnings, and nothing changes in the mods")}>
+        <SetRow id="set-fix-warn" label={t("Warn about broken mods")} hint={t("On mod cards, in a mod's details and in Mods › Problems")}
+          tip={t("Same as Mute in Mods › Problems › Fixes. Off hides the warnings, and nothing changes in the mods")}>
           <Switch p={fixWarningsPref} on={t("Showing the broken mod warnings")} off={t("Muted the broken mod warnings")} />
         </SetRow>
         <SetRow id="set-fix-automute" label={t("Turn off mods that need their author")} hint={t("Mods no fix here can repair go off and stop warning, without asking")}
-          tip={t("Same as Always turn off and mute mods that need their author in Tools > Fixes. Undo turns them back on, and Muted in Tools > Fixes lists them")}>
+          tip={t("Same as Always turn off and mute mods that need their author in Mods › Problems › Fixes. Undo turns them back on, and Muted there lists them")}>
           <Switch p={autoMutePref} on={t("Turning off mods that need their author")} off={t("Listing mods that need their author again")} />
         </SetRow>
-        <SetRow label={t("Fixes in Tools")} hint={t("The fixers, the broken mods and the muted ones")}>
-          <Button size="sm" icon="tools" onClick={() => go({ view: "tools", section: "fixes" })} title={t("Opens Tools > Fixes")}>{t("Open Fixes")}</Button>
+        <SetRow label={t("Fixes")} hint={t("The fixers, the broken mods and the muted ones, in Mods › Problems")}>
+          <Button size="sm" icon="wand" onClick={() => openProblems("fixes")} title={t("Opens Mods › Problems › Fixes")}>{t("Open Fixes")}</Button>
         </SetRow>
       </div>
     </Panel>
@@ -286,7 +287,9 @@ const LISTS: Array<{ flag: CreatorFlag; title: string; remove: string; tip: stri
 export function CreatorsSection() {
   const all = useCreators();
   const list = Object.values(all);
-  const any = LISTS.some((l) => list.some((c) => c[l.flag]));
+  // the last ones you stopped following, newest first (lib/prefs.ts keeps 20), to follow again
+  const left = list.filter((c) => c.unfollowed && !c.sub && !c.blocked).sort((a, b) => (b.unfollowed ?? 0) - (a.unfollowed ?? 0));
+  const any = left.length > 0 || LISTS.some((l) => list.some((c) => c[l.flag]));
   return (
     <Panel title={t("Creators")} icon="user" id="creators">
       <div className="set-rows">
@@ -312,6 +315,21 @@ export function CreatorsSection() {
           </div>
         );
       })}
+      {left.length > 0 && (
+        <div className="set-creators" id="set-creators-unfollowed">
+          <h3 className="sub-h" title={t("Creators you stopped following, newest first")}>{t("Stopped following")} <span className="muted">{left.length}</span></h3>
+          <div className="set-creator-list">
+            {left.map((c) => (
+              <div key={c.id} className="set-creator">
+                <Avatar src={c.avatar} name={c.name} size={28} />
+                <CreatorLink id={c.id} name={c.name} className="grow" />
+                <Button size="sm" icon="feed" title={t("Their new mods show on Home")} onClick={() => setCreatorFlag(c, "sub", true, true)}>{t("Follow again")}</Button>
+                <IconButton size="sm" icon="x" label={t("{action}: {creator}", { action: t("Remove from this list"), creator: c.name })} onClick={() => forgetUnfollowed(c)} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </Panel>
   );
 }

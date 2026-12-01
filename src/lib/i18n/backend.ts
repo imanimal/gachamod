@@ -327,7 +327,7 @@ export const BACKEND: string[] = [
   "{missed} of {mod}'s key changes didn't fit this version of it",
 
   // library.rs, library/parts.rs
-  "IMM manages this mod. Move your mods out of IMM first (Tools, Share and import).",
+  "IMM manages this mod. Move your mods out of IMM first (Settings, Mods).",
   "Windows wouldn't let gachamod rename {folder}. Close any window showing that folder and try again.",
   "The local database is stuck after an earlier error. Restart gachamod",
   "That mod isn't in the library anymore. Rescan to refresh the list",
@@ -711,8 +711,8 @@ export const BACKEND: string[] = [
   "The mod was split, but the rescan failed: {e}",
   "{name} isn't a merged mod",
   "Split {name} into {n} mods",
-  "No Reload Mod Manager manages it. Move your mods out of it first (Tools, Share and import)",
-  "No Reload Mod Manager picks which mod of this group shows. Move your mods out of it first (Tools, Share and import).",
+  "No Reload Mod Manager manages it. Move your mods out of it first (Settings, Mods)",
+  "No Reload Mod Manager picks which mod of this group shows. Move your mods out of it first (Settings, Mods).",
   "{name} stays in No Reload Mod Manager's folder: {ini} has no copy from before No Reload Mod Manager changed it",
   "Couldn't put back {name}'s files: {e}",
   "Couldn't clear No Reload Mod Manager's folder {folder}: {e}",

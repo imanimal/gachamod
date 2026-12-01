@@ -1,43 +1,22 @@
-// Tools, one page at a time like Settings (settings/Paged.tsx): problems and fixes after a game update, conflicts and
-// key clashes, switching skins in game, sharing or moving mods, and the mod maker tools (files and logs, 3DMigoto's
-// switches, finding a hash), and the AI helper. The switches are a copy of the panel on Settings' Launch page
-// (settings/Launch.tsx) with the same config, and the AI helper is the same panel as Settings' (settings/AiSection.tsx),
-// left out here while AI is off; the rest of the launch options stay in Settings, and the search at the top of the
-// page list finds them from here too. The pages and panels with their search words
-// are in toolsSearch.ts. Owner: SETTINGS/AI area; MODTOOLS, FIXES and INGAME own their panels. Every page and panel is
-// a route: go({ view: "tools", section: "fixes" }) or section: "dev".
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, PageHeader, Panel, Toggle, formatBytes } from "../../ui/kit";
+// Settings › For mod makers, for the game picked in the sidebar: Files and logs (the loader folder and d3dx.ini,
+// reloading mods, the shader cache, frame dumps, wiping saved mod options and the 3DMigoto log, here), Mod maker
+// switches (MigotoSection in Launch.tsx, 3DMigoto's switches from the game's launch config) and Find a hash (modtools
+// HashLookupPanel). Owner: SETTINGS/AI area; MODTOOLS owns Find a hash.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge, Button, Panel, Toggle, formatBytes } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { dev, dialogs, errorText, shell, type DevStatus, type GameState } from "../../lib/api";
-import { allGames, currentGame, emitApp, go, useGame } from "../../lib/store";
+import { dev, errorText, shell, type DevStatus, type GameState } from "../../lib/api";
+import { currentGame, go, useGame } from "../../lib/store";
 import { record } from "../../lib/history";
-import { registerCommands, type Command } from "../../lib/search";
-import { FixesPanel } from "./FixesPanel";
-import { InGamePanel } from "../ingame/InGamePanel";
-import { KeyListPanel } from "../ingame/KeyListPanel";
-import { Paged } from "../settings/Paged";
-import { ReloadAfterChangeSwitch } from "../settings/Sections";
+import { registerCommands } from "../../lib/search";
 import { autoReloadPref } from "../../lib/reload";
 import { reloadShortcutPref } from "../../lib/prefs";
-import { registerPanels } from "../settings/menuSearch";
-import { MOVE_KEYWORDS, TOOL_PAGES, toolsPageOf, toolsWhere } from "./toolsSearch";
-import { ConflictsPanel, HashLookupPanel, KeyClashesPanel, PacksPanel, ProblemsPanel } from "../modtools/ToolsPanels";
-import { MovePanel } from "../modtools/MovePanel";
-import { MigotoSection } from "../settings/Launch";
-import { AiSection } from "../settings/AiSection";
-import { useAiShow } from "../../lib/ai";
-import { setToolsPage, useToolsCounts } from "../modtools/toolsBadge";
+import { ReloadAfterChangeSwitch } from "./Sections";
+import { MigotoSection } from "./Launch";
+import { settingsWhere } from "./settingsSearch";
 import { t, tn } from "../../lib/i18n";
 import { gameName, gameShort } from "../../lib/games";
-import "./tools.css";
-
-async function importPack() {
-  try {
-    const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: ["gachamod"] });
-    if (files?.[0]) emitApp({ type: "open-pack", path: files[0] });
-  } catch (e) { toast(errorText(e), true); }
-}
+import "../tools/tools.css";
 
 async function clearShaderCache(g: GameState) {
   if (g.running) { toast(t("Close the game first. It rebuilds the shader cache on the next start")); return; }
@@ -45,75 +24,24 @@ async function clearShaderCache(g: GameState) {
   catch (e) { toast(errorText(e), true); }
 }
 
-// Tools sections in the global search
-registerCommands("tools", () => {
+registerCommands("settings.makers", () => {
   const g = currentGame();
   if (!g) return [];
-  const all: Command[] = [
-    { id: "tools:fixes", title: t("Fix mods after a game update"), section: "Pages", icon: "wand", where: toolsWhere("problems"), keywords: "fixer fixes broken mods hash game update patch repair",
-      run: () => go({ view: "tools", section: "fixes" }) },
-    { id: "tools:conflicts", title: t("Conflicts"), section: "Pages", icon: "layers", where: toolsWhere("conflicts"), keywords: "conflict conflicting overlap same parts model clash two mods",
-      run: () => go({ view: "tools", section: "conflicts" }) },
-    { id: "tools:key-clashes", title: t("Key clashes"), section: "Pages", icon: "keyboard", where: toolsWhere("conflicts"), keywords: "key clash conflict conflicting same key toggles hotkeys keybinds",
-      run: () => go({ view: "tools", section: "key-clashes" }) },
-    { id: "tools:ingame", title: t("In-game menu"), section: "Pages", icon: "gamepad", where: toolsWhere("ingame"),
-      keywords: "in game overlay switch mods without reload f10 toggle menu key keys f7 rebind shortcut",
-      run: () => go({ view: "tools", section: "ingame" }) },
-    { id: "tools:keylist", title: t("Key list in game"), section: "Pages", icon: "keyboard", where: toolsWhere("ingame"), keywords: "mod keys toggles hotkeys help f8 in game overlay cheat sheet",
-      run: () => go({ view: "tools", section: "keylist" }) },
-    { id: "tools:dev", title: t("Shader cache and logs"), section: "Pages", icon: "bug", where: toolsWhere("makers"), keywords: "shader cache clear frame dumps log d3dx ini d3dx_user wipe reload",
-      run: () => go({ view: "tools", section: "dev" }) },
-    { id: "tools:hash", title: t("Find a hash"), section: "Pages", icon: "search", where: toolsWhere("makers"), keywords: "hash lookup search which mod uses texture buffer ib vb",
-      run: () => go({ view: "tools", section: "hash" }) },
-    { id: "tools:clear-cache", title: t("Clear shader cache"), section: "Actions", icon: "trash", where: toolsWhere("makers"), keywords: "shader cache clear delete wipe rebuild free space",
-      run: () => void clearShaderCache(g) },
-    { id: "tools:import-pack", title: t("Import a .gachamod"), section: "Actions", icon: "import", where: toolsWhere("packs"), keywords: "import open gachamod pack file shared friend add mods profiles",
-      run: () => void importPack() },
-    { id: "tools:others", title: t("Mods from other managers"), section: "Pages", icon: "swap", where: toolsWhere("packs"),
-      keywords: MOVE_KEYWORDS, run: () => go({ view: "tools", section: "others" }) },
-    ...(g.modCount > 0 ? [{ id: "tools:share", title: t("Share {game} library", { game: gameShort(g) }), section: "Actions", icon: "share" as const, hint: ".gachamod", where: toolsWhere("packs"),
-      keywords: "export share send friend backup gachamod pack links library mods profiles", run: () => emitApp({ type: "export-pack", game: g.id, scope: "game" }) }] : []),
-    ...(allGames().filter((x) => x.modsDir && x.modCount > 0).length > 1 ? [{ id: "tools:share-all", title: t("Share every game"), section: "Actions", icon: "share" as const,
-      hint: ".gachamod", where: toolsWhere("packs"), keywords: "export share send friend backup gachamod pack links all games library", run: () => emitApp({ type: "export-pack", game: g.id, scope: "all" }) }] : []),
-  ];
-  return all;
+  return [{ id: "act:clear-cache", title: t("Clear shader cache"), section: "Actions", icon: "trash", where: settingsWhere("dev"),
+    keywords: "shader cache clear delete wipe rebuild free space", run: () => void clearShaderCache(g) }];
 });
 
-export function Tools() {
+/** Files and logs, for the game picked in the sidebar. */
+export function FilesAndLogsSection() {
   const game = useGame();
-  if (!game) return null;
-  return <ToolsPages game={game} />;
+  return game ? <DevSection key={game.id} game={game} /> : null;
 }
 
-function ToolsPages({ game }: { game: GameState }) {
-  // each page shows how many new items it has; the one showing marks its own as seen
-  const counts = useToolsCounts();
-  const pages = useMemo(() => TOOL_PAGES.map((p) => (counts[p.id] ? { ...p, count: counts[p.id] } : p)), [counts]);
-  const onShow = useCallback((id: string | null) => setToolsPage(game.id, id), [game.id]);
-  return (
-    <div className="page tools pg-screen">
-      <PageHeader title={t("Tools")} icon="tools" sub={t("Mod fixes, conflicts, skin switching and mod maker tools for {game}", { game: gameName(game) })} />
-      <Paged name="tools" label={t("Tools pages")} pages={pages} fallback={toolsPageOf} onShow={onShow}>
-        {{
-          problems: <><ProblemsPanel /><FixesPanel game={game.id} /></>,
-          conflicts: <><ConflictsPanel /><KeyClashesPanel /></>,
-          ingame: <><InGamePanel game={game.id} /><KeyListPanel game={game.id} /></>,
-          packs: <><PacksPanel /><MovePanel /></>,
-          makers: <><DevSection game={game} /><MigotoSection game={game} /><HashLookupPanel /></>,
-          ai: <ToolsAi />,
-        }}
-      </Paged>
-    </div>
-  );
+/** Mod maker switches, for the game picked in the sidebar. */
+export function MakerSwitchesSection() {
+  const game = useGame();
+  return game ? <MigotoSection game={game} /> : null;
 }
-
-/** Settings' AI helper panel. With AI off it renders nothing, so the page leaves the list (Settings keeps it, to turn
- *  AI back on). */
-function ToolsAi() {
-  return useAiShow() === "off" ? null : <AiSection />;
-}
-
-// ── dev ──
 
 /** The switch for reloads when you go back to the game: the same setting as Settings, Mods (a per-game row there). */
 function AutoReload({ game }: { game: GameState }) {
@@ -213,7 +141,7 @@ function DevSection({ game }: { game: GameState }) {
             <div className="row"><b className="grow">{t("3DMigoto log")}</b>{st?.log.bytes ? <Badge>{formatBytes(st.log.bytes)}</Badge> : null}
               <Button size="sm" variant="ghost" icon="refresh" onClick={loadLog} title={t("Read the log again")}>{t("Refresh")}</Button>
               <Button size="sm" variant="ghost" icon="external" disabled={!st?.log.bytes} onClick={() => open(st?.log.path)} title={t("Open the log file")}>{t("Open")}</Button>
-              <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "tools", section: "migoto" })}
+              <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "migoto" })}
                 title={t("Goes to Mod maker switches below: the log level, hunting mode and the rest of 3DMigoto's switches")}>{t("Log settings")}</Button>
             </div>
             <pre className="tools-log-text selectable">{log === null ? "…" : log || t("No log yet. Pick a log level in Log settings, then start the game.")}</pre>
@@ -222,23 +150,3 @@ function DevSection({ game }: { game: GameState }) {
     </Panel>
   );
 }
-
-// Tools' panels for the search at the top of Settings and Tools (settings/menuSearch.ts), each for the current game
-const forGame = (draw: (g: GameState) => ReactNode) => function ToolPanel() {
-  const g = useGame();
-  return g ? <>{draw(g)}</> : null;
-};
-registerPanels("tools", {
-  problems: ProblemsPanel,
-  fixes: forGame((g) => <FixesPanel game={g.id} />),
-  conflicts: ConflictsPanel,
-  "key-clashes": KeyClashesPanel,
-  ingame: forGame((g) => <InGamePanel game={g.id} />),
-  keylist: forGame((g) => <KeyListPanel game={g.id} />),
-  packs: PacksPanel,
-  others: MovePanel,
-  dev: forGame((g) => <DevSection game={g} />),
-  migoto: forGame((g) => <MigotoSection game={g} />),
-  hash: HashLookupPanel,
-  ai: ToolsAi,
-});

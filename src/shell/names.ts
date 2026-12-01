@@ -17,21 +17,20 @@ export const VIEW_INFO: Record<View, { label: string; icon: IconName }> = {
   browse: { label: t("Browse"), icon: "browse" },
   downloads: { label: t("Downloads"), icon: "downloads" },
   profiles: { label: t("Profiles"), icon: "profiles" },
-  tools: { label: t("Tools"), icon: "tools" },
   settings: { label: t("Settings"), icon: "settings" },
   extensions: { label: t("Extensions"), icon: "puzzle" },
 };
 
-/** Ctrl+1 … Ctrl+7, in this order. The sidebar lists the same views but Profiles, which has its own list there. */
-export const KEY_VIEWS: View[] = ["home", "browse", "library", "downloads", "profiles", "tools", "settings"];
+/** Ctrl+1 … Ctrl+6, in this order. The sidebar lists the same views but Profiles, which has its own list there. */
+export const KEY_VIEWS: View[] = ["home", "browse", "library", "downloads", "profiles", "settings"];
 
 /** A view's label ("Mods"). */
 export function viewLabel(view: View, _game?: GameId | null): string {
   return VIEW_INFO[view].label;
 }
 
-/** Settings' and Tools' pages and panels by route section, with the names settings/settingsSearch.ts and
- *  tools/toolsSearch.ts give them. Where a page and a panel share an id, the page's name wins. */
+/** Settings' pages and panels by route section, with the names settings/settingsSearch.ts gives them, and the lists on
+ *  Mods' Problems tab. Where a page and a panel share an id, the page's name wins. */
 const SECTIONS: Record<string, string> = {
   general: t("General"), gamebanana: "GameBanana",
   games: t("Games"), "game-start": t("Run as administrator"), xxmi: "XXMI Launcher", migoto: t("Mod maker switches"),
@@ -43,10 +42,10 @@ const SECTIONS: Record<string, string> = {
   feedback: t("Feedback and privacy"), privacy: t("Usage counts and crash reports"), logs: t("Log files"),
   about: t("About and updates"), updates: t("gachamod updates"), transfer: t("Back up or move your settings"), repair: t("Repair, reset or uninstall"),
   launch: t("Launch"), problems: t("Problems"), fixes: t("Fixes"), conflicts: t("Conflicts"), "key-clashes": t("Key clashes"),
-  ingame: t("In-game menu"), keylist: t("Key list in game"), packs: t("Share and import"), others: t("Mods from other managers"),
-  makers: t("Mod makers"), hash: t("Find a hash"),
+  ingame: t("In game"), keylist: t("Key list in game"), reload: t("Reloading mods in game"), packs: t(".gachamod files"),
+  others: t("Mods from other managers"), makers: t("For mod makers"), hash: t("Find a hash"),
   disk: t("Storage"), "disk-big": t("Biggest mods"), "disk-dupes": t("Mods installed twice"),
-  history: t("History"), dev: t("Dev tools"), extensions: t("Extensions"),
+  history: t("History"), dev: t("Files and logs"), extensions: t("Extensions"),
 };
 /** "set-trash-days" (one setting in Settings) reads "Trash days". */
 const sectionLabel = (id: string) => SECTIONS[id] ?? cap(id.replace(/^set-/, "").replace(/-/g, " "));
@@ -116,17 +115,21 @@ export function subCrumbs(route: Route, game: GameId | null): Crumb[] {
     const e = extensionsNow().find((x) => x.id === route.ext);
     out.push({ label: e?.manifest?.page?.title ?? e?.manifest?.name ?? t("Extension"), route: r });
   }
-  if (route.section) {
+  const section = () => {
+    if (!route.section) return;
     r = { ...r, section: route.section };
     const label = route.view === "extensions" ? (route.section === "themes" ? t("Themes") : t("Extensions")) : sectionLabel(route.section);
     out.push({ label, route: r });
-  }
-  if (route.tab) {
+  };
+  const tab = () => {
+    if (!route.tab) return;
     r = { ...r, tab: route.tab };
     const e = route.tab.startsWith("ext:") ? extensionsNow().find((x) => `ext:${x.id}` === route.tab) : undefined;
     const mods = route.view === "library" ? (route.tab === "roster" ? charNoun(game) : route.tab === "all" ? t("All mods") : null) : null;
     out.push({ label: e?.manifest?.characterTab?.title ?? mods ?? TABS[route.tab] ?? cap(route.tab), route: r });
-  }
+  };
+  // on Mods the section is a list on a tab (Mods, Problems, Fixes); elsewhere a tab is inside a section
+  if (route.view === "library") { tab(); section(); } else { section(); tab(); }
   if (route.modId !== undefined && route.modId !== "") {
     r = { ...r, modId: route.modId };
     out.push({ label: modName(game, route.modId) ?? (typeof route.modId === "number" ? t("Mod") : t("Mod details")), route: r });

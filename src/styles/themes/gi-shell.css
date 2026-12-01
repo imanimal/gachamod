@@ -59,7 +59,7 @@
   .nv { flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .35rem .3rem .3rem; border-radius: 3px; text-align: center;
     color: var(--cream); font-weight: 700; font-size: .9em; background: var(--weave-l), #4f596b; box-shadow: inset 0 0 0 2px #5c6578, 0 1px 2px rgb(40 30 10 / .25); }
   .nv::before { display: none; }
-  .nv .i { width: 1.6rem; height: 1.6rem; color: var(--cream); stroke-width: 1.7; }
+  .nv .i { width: 1.6rem; height: 1.6rem; color: var(--cream); --i-add: .3px; }
   .nv-t { flex: none; max-width: 100%; }
   .nv:hover:not(:disabled) { background: var(--weave-l), #5a6478; color: #fff; box-shadow: inset 0 0 0 2px #6c768a, 0 0 0 1.5px #fff, 0 0 10px rgb(80 70 50 / .3); }
   .nv:hover:not(:disabled) .i { color: #fff; }
@@ -78,7 +78,7 @@
   /* rows (the default): slate ink rows, the open one a slate pill */
   &:not([data-nav="grid"]) .nv-b { position: static; }
   &:not([data-nav="grid"]) .nv { min-height: 0; flex-direction: row; justify-content: flex-start; text-align: left; border-radius: 1.2rem; padding: 0 .8rem; background: transparent; color: var(--ink); box-shadow: none; animation: none; }
-  &:not([data-nav="grid"]) .nv .i { width: 1.2rem; height: 1.2rem; color: var(--ink); stroke-width: 1.4; }
+  &:not([data-nav="grid"]) .nv .i { width: 1.2rem; height: 1.2rem; color: var(--ink); --i-add: .35px; }
   &:not([data-nav="grid"]) .nv:hover:not(:disabled) { background: rgb(59 66 85 / .08); color: var(--ink); box-shadow: none; }
   &:not([data-nav="grid"]) .nv:hover:not(:disabled) .i { color: var(--ink); }
   &:not([data-nav="grid"]) .nv.on, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled) { background: var(--slate-btn); color: var(--cream); box-shadow: 0 1px 3px rgb(40 30 10 / .25); }
@@ -110,14 +110,14 @@
   /* ── the Play key: a pill with a capped play icon (slate on the cream, cream on the hero) ── */
   .play { gap: .35rem; }
   .play-btn.btn { height: 2.9rem; font-size: 1.12em; font-weight: 700; padding: 0 1.2rem; }
-  .play-btn.btn-primary > .i:first-child { width: 1em; height: 1em; padding: .42em; margin-left: -.9rem; fill: var(--yellow); stroke: var(--yellow); }
+  .play-btn.btn-primary > .i:first-child { width: 1em; height: 1em; padding: .42em; margin-left: -.9rem; --i-solid: 1; color: var(--yellow); }
   .play-btn.btn-primary::after { display: none; }
   .play-btn.btn-primary { box-shadow: 0 2px 6px rgb(40 30 10 / .3); }
   .play:has(.play-more) .play-btn.btn { border-radius: 999px; }
   .play .play-more { width: 2.9rem; height: 2.9rem; border-radius: 50%; }
   .play.running .play-btn:disabled { opacity: 1; filter: none; color: var(--b-fill); background: color-mix(in srgb, var(--b-fill) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--lime); }
   .side .play.running .play-btn:disabled { color: #4f7f16; }
-  .play.running .play-btn > .i:first-child { color: var(--lime); stroke: var(--lime); fill: none; }
+  .play.running .play-btn > .i:first-child { color: var(--lime); --i-solid: 0; }
   .play.running .play-more { background: var(--b-fill); color: var(--b-ink); box-shadow: none; }
   .play.starting .play-btn { opacity: 1; background: linear-gradient(90deg, var(--b-fill) 30%, color-mix(in srgb, var(--b-fill) 70%, var(--gold)) 50%, var(--b-fill) 70%); background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
   .play-btn.play-setup { font-size: 1em; }
@@ -132,7 +132,7 @@
   .page-h-row { align-items: center; gap: .7rem; }
   .page-h-t { display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
   .page-h h1 { font-size: 1.45rem; font-weight: 700; color: var(--gold); letter-spacing: 0; gap: .6rem; line-height: 1.1; align-self: center; }
-  .page-h h1 .i { width: 1.9rem; height: 1.9rem; padding: 0; background: none; box-shadow: none; color: var(--gold); stroke-width: 1.8; }
+  .page-h h1 .i { width: 1.9rem; height: 1.9rem; padding: 0; background: none; box-shadow: none; color: var(--gold); --i-add: .15px; }
   .page-h-sub { margin: 0; color: var(--text-2); font-weight: 600; font-size: .9em; }
   .page-h-ghost { display: none; }
   .nogame h1 { font-weight: 700; color: var(--gold); }

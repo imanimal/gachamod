@@ -174,7 +174,7 @@ pub fn is_imm_rel(rel: &str) -> bool {
 }
 
 fn imm_error() -> Error {
-    Error::Conflict("IMM manages this mod. Move your mods out of IMM first (Tools, Share and import).".into())
+    Error::Conflict("IMM manages this mod. Move your mods out of IMM first (Settings, Mods).".into())
 }
 
 fn name_of(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }

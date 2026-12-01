@@ -1,4 +1,4 @@
-/* Tools screen layout, and the launch options in Settings (settings/Launch.tsx) and the Genshin warning, which share these rules. Colours are theme tokens only. Owner: SETTINGS/AI area. */
+/* Settings' launch options and mod maker switches (settings/Launch.tsx), Files and logs (settings/ModMakers.tsx), the fixer list and the Genshin warning. The tools- names are from the Tools screen they were on. Colours are theme tokens only. Owner: SETTINGS/AI area. */
 .tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--s-4) var(--s-5); }
 .tools-hooks { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: var(--s-4) var(--s-5); margin: var(--s-5) 0; }
 .tools-hook { display: flex; flex-direction: column; gap: var(--s-2); }

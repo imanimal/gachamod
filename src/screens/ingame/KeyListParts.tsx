@@ -1,6 +1,6 @@
 // The key list's shared parts (lib/api/keylist.ts): loading it for a game, the note beside a key, search and grouping
-// by character. Used by the Keys tab of the menu over the game (OverlayKeys.tsx) and by Tools > Key list in game
-// (KeyListPanel.tsx). Owner: INGAME area.
+// by character. Used by the Keys tab of the menu over the game (OverlayKeys.tsx) and by Settings > In game > Key list
+// in game (KeyListPanel.tsx). Owner: INGAME area.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, keyList, library, type GameId, type KeyList, type KeyListSettings, type KeyRow, type ModKeyList } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -20,7 +20,7 @@ function keyListChange(before: KeyListSettings, next: KeyListSettings): string {
 }
 
 /** Save the key list's settings with an Undo step, without a toast: the switch, choice or key field shows the new
- *  state. Tools > Key list in game and Settings > Hotkeys both save here; `settle` gets what the backend kept. */
+ *  state. Settings' Key list in game and Hotkeys both save here; `settle` gets what the backend kept. */
 export async function saveKeyList(game: GameId, before: KeyListSettings, next: KeyListSettings, settle: (s: KeyListSettings) => void) {
   try {
     settle(await keyList.set(game, next));

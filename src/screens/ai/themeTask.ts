@@ -78,7 +78,7 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
     "Reference files come with this request: gachamod's own stylesheets and the screen showing now. Read the ones you need before writing CSS, and take selectors from them instead of guessing:",
     "- styles/base.css: the token names and text defaults. styles/themes/default.css: the Default look's token values, dark and light.",
     "- styles/kit.css: every kit part (buttons, fields, chips, toggles, panels, dialogs, menus, toasts) as the Default look draws it. styles/shell.css: the title bar, sidebar, page header and command palette.",
-    "- screens/<screen>/<screen>.css: each screen's own layout (library is the Mods screen, browse is GameBanana, settings is Settings and Tools).",
+    "- screens/<screen>/<screen>.css: each screen's own layout (library is the Mods screen, browse is GameBanana, settings is Settings).",
     "- styles/themes/<game>*.css: the built-in game themes (zzz, gi, hsr, ww, ef, each split into kit, shell and screens files). They are complete examples of the depth asked for here: read one or two before you start.",
     "- app/screen.html: the HTML of the screen showing now, to see how the classes nest.",
     showing ? "- app/current-theme.json: the custom theme showing now. If the description asks to change it, start from it and keep what the description doesn't mention." : "",
@@ -109,7 +109,7 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
       "- Effects follow the description: gradients, textures, glows and patterns when the look calls for them, flat colour when it doesn't. One accent colour for state (picked, on, the main button). No purple unless asked.",
       "- Nesting, ::before and ::after, @keyframes, @font-face, @media, @supports and @container all work. No @import. url() only takes data: images and fonts; inline SVG works as url(\"data:image/svg+xml,...\") with # written as %23.",
       `- Fonts on hand: ${fonts ? `${fonts}, and ` : ""}Windows fonts like Segoe UI Variable, Bahnschrift, Georgia and Cascadia Mono.`,
-      "- Icons are inline SVG drawn with currentColor: colour them with color, thicken them with stroke-width.",
+      "- Icons are inline SVG drawn with currentColor: colour them with color, thicken them with --i-add (px, like --i-add: .8px), not stroke-width.",
       "- Keep every state clear: :hover, :active, :disabled, .on (picked), and a visible :focus-visible ring on anything you can press (people use the keyboard and game controllers).",
       "- Motion is short (80 to 300 ms). Under :root[data-motion=\"reduced\"] stop every animation and transition you add, and stop moving backgrounds under :root[data-motion-bg=\"off\"].",
       "- Keep the layout working: don't hide or move controls, and don't change the shell's grid, sizes or positions beyond padding, borders, corners and gaps. The layout field moves the sidebar and sets density.",
@@ -183,7 +183,7 @@ const AREA_NAMES: Record<string, string> = {
   sidebar: t("Sidebar"), header: t("Page header"), buttons: t("Buttons"), fields: t("Fields"), pickers: t("Pickers"),
   boxes: t("Boxes"), overlays: t("Overlays"), feedback: t("Feedback"), library: t("Mods screen"),
   browse: t("Browse screen"), characters: t("Characters screen"), downloads: t("Downloads screen"),
-  settings: t("Settings and Tools"), home: t("Home and Profiles"), deco: t("Decoration (hidden until a theme gives it display)"),
+  settings: t("Settings"), home: t("Home and Profiles"), deco: t("Decoration (hidden until a theme gives it display)"),
 };
 
 /** Which areas of the parts map a stylesheet touches (it names one of their classes), and which it leaves alone. */

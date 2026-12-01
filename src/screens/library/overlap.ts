@@ -9,6 +9,7 @@ import { record } from "../../lib/history";
 import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { liveCharacterOf } from "../ingame/data";
 import { t, tn } from "../../lib/i18n";
+import { settingPlace } from "../../lib/where";
 
 /** The user's answer. `turnOffOthers` goes to library.setEnabled; `parent` makes the mod a sub-mod of that one. */
 export interface OnChoice { turnOffOthers?: boolean; parent?: string }
@@ -46,8 +47,9 @@ async function stopAsking(game: GameId, rule: "auto" | "0") {
   await settings.set(key, rule).catch(() => {});
   record({
     label: rule === "auto"
-      ? t("Turning on a mod turns off the other ones of the same character without asking now. Settings changes it back")
-      : t("Mods of one character turn on together without asking now. Settings changes it back"),
+      ? t("Turning on a mod now turns off the character's other mods without asking")
+      : t("Mods of one character now turn on together without asking"),
+    place: settingPlace("set-pergame"),
     undo: async () => { await settings.set(key, before ?? "ask"); },
     redo: async () => { await settings.set(key, rule); },
   });

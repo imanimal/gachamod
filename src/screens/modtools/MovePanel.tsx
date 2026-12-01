@@ -1,6 +1,5 @@
-// "Mods from other managers", in Tools > Share and import and at the top of Settings > Mods: every other mod manager
-// found for the current game, each with one button that brings its mods, on/off state, presets and details into
-// gachamod. Both copies call the same backend, so they always agree. Owner: MODTOOLS area.
+// "Mods from other managers", at the top of Settings > Mods: every other mod manager found for the current game, each
+// with one button that brings its mods, on/off state, presets and details into gachamod. Owner: MODTOOLS area.
 // IMM and No Reload Mod Manager rewrite or hide mods, so taking over moves them (after a question). The rest keep
 // mods gachamod can already see, or a folder outside Mods: those are copied in by default (one click, Undo in the
 // toast and in the Undo history, Ctrl+Z), and moving instead is an option.

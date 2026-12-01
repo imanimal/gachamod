@@ -1,5 +1,5 @@
-// MODTOOLS panels for the Tools screen: conflicts, key clashes, problems, hash lookup, packs.
-// Owner: MODTOOLS area. SYSTEM's Tools screen renders them.
+// MODTOOLS panels: conflicts and key clashes for Mods' Problems tab (library/Problems.tsx, which also shows the
+// Problems panel exported here), and hash lookup and .gachamod files for Settings. Owner: MODTOOLS area.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { inTauri } from "../../lib/tauri";
 import { currentGame, emitApp, onApp, useGame, useGames } from "../../lib/store";
@@ -16,7 +16,7 @@ import { KeyChip, keysChanged, onKeysChanged, recordBackups, recordEdit } from "
 import { toast } from "../../ui/toast";
 import { oxford } from "../../lib/notes";
 import { jsonPref } from "../../lib/prefs";
-import { conflictKey, dropShared, ignoreConflict, ignoreConflicts, setToolsCount, turnOff } from "./toolsBadge";
+import { conflictKey, dropShared, ignoreConflict, ignoreConflicts, setProblemsCount, turnOff } from "./toolsBadge";
 import { SharedParts } from "./ModInsides";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
@@ -75,7 +75,7 @@ export function ConflictsPanel() {
   const live = useMounted();
   const shown = list?.filter((g) => !g.ignored) ?? null;
   const ignored = list?.filter((g) => g.ignored) ?? [];
-  useEffect(() => { if (game && shown) setToolsCount(game, "conflicts", shown.map(conflictKey)); }, [game, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (game && shown) setProblemsCount(game, "conflicts", shown.map(conflictKey)); }, [game, list]); // eslint-disable-line react-hooks/exhaustive-deps
   // Undo and changes made elsewhere (a mod's details) show here too
   useEffect(() => onApp((e) => { if (e.type === "library-refresh" && e.game === game) reload(); }), [game, reload]);
 
@@ -95,7 +95,7 @@ export function ConflictsPanel() {
   const names = (g: ConflictGroup) => g.mods.map((m) => m.name);
 
   return (
-    <Panel id="conflicts" title={t("Conflicts")} icon="layers" className="tp tp-conflicts" count={shown ? shown.length : undefined}
+    <Panel id="conflicts" title={t("Conflicts")} icon="conflict" className="tp tp-conflicts" count={shown ? shown.length : undefined}
       actions={<>
         {shown && shown.length > 1 && (
           <Button size="sm" variant="ghost" icon="hide" busy={busy === "i:all"} disabled={!!busy}

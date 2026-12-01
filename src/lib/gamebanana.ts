@@ -524,7 +524,7 @@ const WINDOW_DAYS: Partial<Record<GbSort, number>> = { week: 7, month: 30 };
 /** A tool on GameBanana (a fixer, a script). */
 export interface GbTool { id: number; name: string; url: string; added: number; submitter: string | null }
 
-/** A game's newest tools on GameBanana (Tools > Fixes looks for new fixers here). Kept for an hour. */
+/** A game's newest tools on GameBanana (Fixes in Mods > Problems looks for new fixers here). Kept for an hour. */
 export function gameTools(gbGameId: number): Promise<GbTool[]> {
   return cached(`tools:${gbGameId}`, 3_600_000, async () => {
     const body = obj(await getJson(`${GB}/Tool/Index?_nPage=1&_nPerpage=50&_aFilters[Generic_Game]=${gbGameId}&_sSort=Generic_Newest`));

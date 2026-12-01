@@ -1,5 +1,7 @@
 // Browse's panel in Settings, GameBanana: the banner at the top of Browse. The same switch sits in Browse's Filters,
-// and the banner's own Hide turns it off. Owner: BROWSE area.
+// and the banner's own Not interested turns it off, with a toast that links back to this row (lib/where.ts,
+// where.browseBanner, has the row's id and the way here; keep it in step when the row or panel moves). The switches
+// change it quietly, since they show the new state themselves. Owner: BROWSE area.
 import { Panel, Toggle } from "../../ui/kit";
 import { SetRow } from "../settings/parts";
 import { bannerPref } from "./bannerPicks";

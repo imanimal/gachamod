@@ -6,6 +6,7 @@ import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
 import { fixLabel, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
+import { unmute } from "../tools/deadEnds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
 import { ModStats } from "../browse/ModStats";
 import { openGbMod } from "../browse/state";
@@ -13,6 +14,7 @@ import { nsfwLabel, setNsfw, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { trashDaysPref } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
 import { closeRoute, go, useRoute } from "../../lib/store";
+import { openProblems } from "./problemsPlace";
 import { inTauri } from "../../lib/tauri";
 import { jumpToElement } from "../../lib/smoothScroll";
 import { Button, Drawer, IconButton, Row, Segmented, Spinner, TextField, Toggle, formatBytes, timeAgo } from "../../ui/kit";
@@ -202,7 +204,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <Preview className="mod-drawer-img" src={mod.preview} blur={blurred} icon="mods" alt={mod.name} />
         <div className="mod-drawer-picact">
           {!blurred && mod.iniCount > 0 && (
-            <Button size="sm" className="on-img" icon="box" onClick={() => setModel(true)}
+            <Button size="sm" className="on-img" icon="model" onClick={() => setModel(true)}
               title={t("Turn the mod's model around, as the toggles are set now")}>{t("View in 3D")}</Button>
           )}
           {!mod.preview && mod.source && (
@@ -296,11 +298,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
                 <Button size="sm" icon="search" onClick={() => go({ view: "browse", search: mod.name })}
                   title={t("Search GameBanana for a newer version of this mod")}>{t("Search GameBanana")}</Button>
               )}
-              <Button size="sm" variant="ghost" icon="tools" onClick={() => go({ view: "tools", section: "fixes" })} title={t("Open the mod fixers in Tools")}>{t("Mod fixers")}</Button>
+              <Button size="sm" variant="ghost" icon="wand" onClick={() => openProblems("fixes")} title={t("Open Fixes in Mods › Problems")}>{t("Mod fixers")}</Button>
               <Button size="sm" variant="ghost" icon="bell-off" onClick={() => void holdMods(game, [mod], "update")}
                 title={t("Stops this warning until you install a newer version from the author. If that one is still broken, it warns again")}>{t("Wait for an update")}</Button>
               <Button size="sm" variant="ghost" icon="hide" onClick={() => void holdMods(game, [mod], "ignore")}
-                title={t("Stops every warning about this mod: the red marks, the Problems tab and Tools. Conflicts with it are ignored too")}>{t("Ignore problems")}</Button>
+                title={t("Stops every warning about this mod: the red marks and Mods › Problems. Conflicts with it are ignored too")}>{t("Ignore problems")}</Button>
             </span>
           </div>
         </div>
@@ -315,15 +317,19 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             <strong>{hold.kind === "update" ? t("Waiting for an update from the author") : t("Ignoring this mod's problems")}</strong>
             <span>{hold.kind === "update"
               ? t("The game update warning is hidden until you install a newer version. If that one is still broken, it warns again.")
-              : t("No red marks and nothing in Problems or Tools for this mod.")}</span>
+              : t("No red marks and nothing in Mods › Problems for this mod.")}</span>
             <span className="mod-drawer-health-a">
               {hold.kind === "update" && mod.source && (<>
                 <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
                 <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
                   title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
               </>)}
-              <Button size="sm" variant="ghost" icon="eye" onClick={() => void releaseMods(game, [mod])}
-                title={hold.kind === "update" ? t("Stop waiting and show the warning again now") : t("Warn about the problems again")}>{t("Show problems again")}</Button>
+              {/* muted and turned off together: Unmute turns it back on too (tools/deadEnds.ts) */}
+              {hold.off && !mod.enabled
+                ? <Button size="sm" variant="ghost" icon="eye" onClick={() => void unmute(game, { modId: mod.id, name: mod.name })}
+                    title={t("Turn this mod back on and warn about it again")}>{t("Turn on and unmute")}</Button>
+                : <Button size="sm" variant="ghost" icon="eye" onClick={() => void releaseMods(game, [mod])}
+                    title={hold.kind === "update" ? t("Stop waiting and show the warning again now") : t("Warn about the problems again")}>{t("Show problems again")}</Button>}
             </span>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { checkUpdates } from "../lib/gamebanana";
 import { charNoun, gameName, gameShort } from "../lib/games";
 import { english, t, tn } from "../lib/i18n";
 import { record, redo, undo } from "../lib/history";
+import { settingPlace } from "../lib/where";
 import { nsfwPref, setNsfw, type NsfwMode } from "../lib/prefs";
 import { allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
 import { registerCommands, type Command } from "../lib/search";
@@ -66,7 +67,7 @@ export function focusGame(id: GameId | null, say = false) {
   setOnlyGame(id);
   if (id) setGame(id);
   record({ label: g ? t("Showed only {game}", { game: gameShort(g) }) : t("Showed all games again"), brief: g ? t("Showed only this game") : undefined,
-    undo: async () => setOnlyGame(before), redo: async () => setOnlyGame(id) }, !(g && say));
+    undo: async () => setOnlyGame(before), redo: async () => setOnlyGame(id), place: g ? settingPlace("set-only-game") : undefined }, !(g && say));
 }
 
 /** Hide a game from the sidebar (with Undo). Its mods and settings stay. */
@@ -76,7 +77,7 @@ export async function hideGame(id: GameId) {
   const set = async (shown: boolean) => { setGames(await gamesApi.setShown(id, shown)); };
   try {
     await set(false);
-    record({ label: t("Hid {game}", { game: gameName(g) }), brief: t("Hid the game"), undo: () => set(true), redo: () => set(false) });
+    record({ label: t("Hid {game}", { game: gameName(g) }), brief: t("Hid the game"), undo: () => set(true), redo: () => set(false), place: settingPlace("games") });
   } catch (e) { toast(errorText(e), true); }
 }
 
@@ -97,9 +98,9 @@ registerMenu("game", ({ id }) => {
     scanningMods(id)
       ? { label: t("Reading the Mods folder"), icon: "refresh", disabled: true }
       : { label: t("Rescan mods"), icon: "refresh", title: t("Reads the Mods folder again, then checks every mod for updates on GameBanana"), disabled: !g.modsDir, onClick: () => void rescan(g) },
-    // on Settings' Games page already, Tools is the place left to go for this game
+    // on Settings' Games page already: its counterpart, the game's launch options
     cur && showsPage("settings", "games")
-      ? { label: t("Tools"), icon: "tools", keys: "Ctrl+6", onClick: () => go("tools") }
+      ? { label: t("Launch options"), icon: "sliders", onClick: () => go({ view: "settings", section: "launch" }) }
       : { label: t("Game settings"), icon: "settings", onClick: () => { setGame(id); go({ view: "settings", section: "games" }); } },
     { label: t("Reload the icon"), icon: "image", title: t("After setting the game folder, the icon comes from the game itself"), onClick: () => refreshGameIcon(id) },
     "-",
@@ -124,8 +125,7 @@ const PAGES: Array<{ route: Route; title: (g: GameId | null) => string; keywords
   { route: { view: "browse" }, title: () => t("Browse GameBanana"), keywords: "browse gamebanana online find new mods download discover store shop", icon: "browse", hint: "Ctrl+2" },
   { route: { view: "downloads" }, title: () => t("Downloads"), keywords: "queue downloading progress installs transfers", icon: "downloads", hint: "Ctrl+4" },
   { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "presets loadouts sets outfits teams switch save", icon: "profiles", hint: "Ctrl+5" },
-  { route: { view: "tools" }, title: () => t("Tools"), keywords: "utilities fixes conflicts share shader cache logs dev", icon: "tools", hint: "Ctrl+6" },
-  { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup", icon: "settings", hint: "Ctrl+7" },
+  { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup tools utilities", icon: "settings", hint: "Ctrl+6" },
   { route: { view: "library", tab: "updates" }, title: () => t("Mod updates"), keywords: "updates update new version newer outdated update all selected gamebanana", icon: "update", where: t("Mods › Updates") },
   { route: { view: "library", tab: "problems" }, title: () => t("Problems"), keywords: "problems broken conflicts conflicting missing files no ini errors not showing game update fix", icon: "warn", where: t("Mods › Problems") },
   { route: { view: "library", tab: "archive" }, title: () => t("Trash"), keywords: "removed deleted trash bin recycle restore redownload archive history", icon: "trash", where: t("Mods › Trash") },

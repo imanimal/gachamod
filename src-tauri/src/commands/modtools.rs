@@ -76,7 +76,7 @@ pub async fn merged_split(st: State<'_, AppState>, game: String, id: String) -> 
     blocking(move || merged::split(&db, &game, &id)).await
 }
 
-/// The fix data and fixers known for a game (Tools > Fixes).
+/// The fix data and fixers known for a game (Mods > Problems > Fixes).
 #[tauri::command]
 pub async fn fixes_info(game: String) -> Result<FixInfo> {
     blocking(move || Ok(fixes::info(&game))).await
@@ -96,7 +96,7 @@ pub async fn fixes_apply(st: State<'_, AppState>, game: String, ids: Vec<String>
     blocking(move || fixes::fix(&db, &game, &ids)).await
 }
 
-/// Fixers downloaded for a game (Tools > Fixes).
+/// Fixers downloaded for a game (Mods > Problems > Fixes).
 #[tauri::command]
 pub async fn fixers_list(st: State<'_, AppState>, game: String) -> Result<Vec<FixerFile>> {
     let data = st.data_dir.clone();

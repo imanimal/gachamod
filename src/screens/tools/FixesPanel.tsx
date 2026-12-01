@@ -1,6 +1,8 @@
-// Tools > Fixes: which installed mods a game update broke, one click to fix them, the fixers gachamod takes its data
-// from, and new fixers posted on GameBanana. Owner: FIXES area.
-import { useEffect, useRef, useState } from "react";
+// The Fixes panel on Mods' Problems tab (library/Problems.tsx): which installed mods a game update broke, one click to
+// fix them, the fixers gachamod takes its data from, and new fixers posted on GameBanana, with the ones dismissed listed
+// under Dismissed fixers. The Muted and Dismissed fixers lists carry their ids ("fixes-muted", "fixes-dismissed"), so a
+// route to the tab with that section opens them; Undo toasts link there (library/problemsPlace.ts). Owner: FIXES area.
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, fixes, shell, type FixInfo, type FixerFile, type GameId, type ModHealthRow } from "../../lib/api";
 import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthRows } from "../../lib/fixes";
 import { useHolds } from "../../lib/holds";
@@ -11,15 +13,19 @@ import { go, useGames } from "../../lib/store";
 import { Badge, Button, Checkbox, Panel, Skeleton, formatBytes, timeAgo } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { fixesAutoUpdatePref } from "../settings/automatic";
-import { muteDeadEnds, unmute } from "./deadEnds";
+import { muteDeadEnds, unmute, unmuteTurnsOn } from "./deadEnds";
+import { problemsPlace } from "../library/problemsPlace";
 import "../modtools/modtools.css";
 import { ModLink } from "../modtools/ModLink";
 import { sentences, stops, t, tb, tn } from "../../lib/i18n";
 
 /** Words that make a GameBanana tool a fixer (docs/fixers.md). */
 const FIXER = /fix|hash|remap|repair|update|convert/i;
-/** Per game, the newest tool date (unix seconds) the user has seen. */
+/** Per game, the date (unix seconds) a tool must be newer than to count as new. Until the first Dismiss it's 30 days
+ *  back from today; that Dismiss keeps it there, so what it dismissed stays under Dismissed fixers. */
 const seenPref = jsonPref<Record<string, number>>("fixes.seenTools", {});
+/** Per game, the GameBanana ids of the new fixers the user dismissed. */
+const dismissedPref = jsonPref<Record<string, number[]>>("fixes.dismissedTools", {});
 
 export function FixesPanel({ game }: { game: GameId }) {
   const rows = useHealthRows(game);
@@ -46,7 +52,7 @@ export function FixesPanel({ game }: { game: GameId }) {
   // failed on, or one whose model changed, is tried from its own row
   const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)];
   const all = [...broken, ...stuck].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
-  // shared with the fix buttons everywhere else, so it stays right after leaving Tools and coming back
+  // shared with the fix buttons everywhere else, so it stays right after leaving the tab and coming back
   const fixing = waiting || all.some((r) => fixerBusy.has(`mod:${r.modId}`));
   const quiet = all.filter((r) => holds[r.modId]);
   // dead ends (the model changed, no fixer, or the fixer already failed) get one line and one button, not a row each
@@ -98,7 +104,7 @@ export function FixesPanel({ game }: { game: GameId }) {
           <div className="row">
             <span className="grow">{dead.length === 1 ? t("{mod} needs an update from the author", { mod: dead[0]!.name }) : tn(dead.length, "{n} mod needs an update from their author", "{n} mods need an update from their author")}</span>
             <Button size="sm" icon="bell-off" busy={busy === "mute"} disabled={!!busy}
-              title={t("Turns them off and stops warning about them. Undo turns them back on. A newer version from the author shows up again if it's still broken")}
+              title={t("Turns them off and stops warning about them. Undo or Unmute turns them back on. A newer version from the author shows up again if it's still broken")}
               onClick={() => void run("mute", () => muteDeadEnds(game, dead))}>{dead.some((r) => r.enabled) ? t("Turn off and mute") : t("Mute")}</Button>
           </div>
           <Checkbox checked={autoMute} label={t("Always turn off and mute mods that need their author")}
@@ -113,17 +119,22 @@ export function FixesPanel({ game }: { game: GameId }) {
         </div>
       )}
       {quiet.length > 0 && (
-        <details className="tp-ignored">
+        <details className="tp-ignored" id="fixes-muted">
           <summary className="hint">{t("Muted ({n})", { n: quiet.length })}</summary>
           <ul className="tp-list">
-            {quiet.map((r) => (
-              <li key={r.modId} className="tp-ignored-mod row">
-                <ModLink game={game} modId={r.modId} name={r.name} className="grow" />
-                {!r.enabled && <Badge tone="muted" title={t("This mod is off")}>{t("Off")}</Badge>}
-                <span className="hint">{holds[r.modId]?.kind === "update" ? t("Until it's updated") : t("Ignored")}</span>
-                <Button size="sm" variant="ghost" icon="bell" title={t("Warn about this mod again. It stays on or off as it is")} onClick={() => void unmute(game, r)}>{t("Unmute")}</Button>
-              </li>
-            ))}
+            {quiet.map((r) => {
+              const on = unmuteTurnsOn(holds[r.modId], r);
+              return (
+                <li key={r.modId} className="tp-ignored-mod row">
+                  <ModLink game={game} modId={r.modId} name={r.name} className="grow" />
+                  {!r.enabled && <Badge tone="muted" title={t("This mod is off")}>{t("Off")}</Badge>}
+                  <span className="hint">{holds[r.modId]?.kind === "update" ? t("Until it's updated") : t("Ignored")}</span>
+                  <Button size="sm" variant="ghost" icon="bell" busy={busy === `unmute:${r.modId}`} disabled={!!busy}
+                    title={on ? t("Turn this mod back on and warn about it again") : t("Warn about this mod again. It stays on or off as it is")}
+                    onClick={() => void run(`unmute:${r.modId}`, () => unmute(game, r))}>{on ? t("Turn on and unmute") : t("Unmute")}</Button>
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}
@@ -259,10 +270,12 @@ function DeadRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy: 
   );
 }
 
-/** New fixer tools for the game on GameBanana, until dismissed. Off with Settings > Mods a game update broke > Look for new mod fixers. */
+/** New fixer tools for the game on GameBanana, until dismissed, then under Dismissed fixers, where Show as new puts one
+ *  back. Off with Settings > Mods a game update broke > Look for new mod fixers. */
 function NewFixers({ game }: { game: GameId }) {
   const on = fixesAutoUpdatePref.use();
   const seen = seenPref.use();
+  const dismissedAll = dismissedPref.use();
   const gbId = useGames().find((g) => g.id === game)?.gamebananaId ?? null;
   const [tools, setTools] = useState<GbTool[] | null>(null);
   useEffect(() => {
@@ -272,29 +285,58 @@ function NewFixers({ game }: { game: GameId }) {
     return () => { live = false; };
   }, [on, gbId]);
   if (!on || !tools) return null;
-  // the first time, only the last 30 days count as new
+  // until the first Dismiss, only the last 30 days count as new
   const since = seen[game] ?? Math.floor(Date.now() / 1000) - 30 * 86_400;
-  const fresh = tools.filter((x) => x.added > since);
-  if (!fresh.length) return null;
-  const dismiss = () => void seenPref.set({ ...seen, [game]: Math.max(...tools.map((x) => x.added)) }, t("Dismissed the new fixers"), true);
-  return (
-    <div className="fx-new" role="status">
-      <div className="row">
-        <strong className="grow">{fresh.length === 1 ? t("A new fixer on GameBanana") : tn(fresh.length, "{n} new fixer on GameBanana", "{n} new fixers on GameBanana")}</strong>
-        <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "set-fix-updates" })}
-          title={t("Opens Settings, Look for new mod fixers, where this check can be turned off")}>{t("Settings")}</Button>
-        <Button size="sm" variant="ghost" icon="check" onClick={dismiss} title={t("Stop listing these. Newer ones still show up")}>{t("Dismiss")}</Button>
+  const gone = dismissedAll[game] ?? [];
+  const recent = tools.filter((x) => x.added > since);
+  const fresh = recent.filter((x) => !gone.includes(x.id));
+  const dismissed = recent.filter((x) => gone.includes(x.id));
+  if (!fresh.length && !dismissed.length) return null;
+  const dismiss = () => {
+    if (seen[game] === undefined) void seenPref.set({ ...seen, [game]: since });
+    void dismissedPref.set({ ...dismissedAll, [game]: [...gone, ...fresh.map((x) => x.id)] }, t("Dismissed the new fixers"), true, undefined,
+      problemsPlace("fixes-dismissed", t("Dismissed fixers")));
+  };
+  const showAsNew = (tool: GbTool) => void dismissedPref.set({ ...dismissedAll, [game]: gone.filter((id) => id !== tool.id) },
+    t("Showing {tool} as new again", { tool: tool.name }), undefined, t("Showing the fixer as new again"));
+  return (<>
+    {fresh.length > 0 && (
+      <div className="fx-new" role="status">
+        <div className="row">
+          <strong className="grow">{fresh.length === 1 ? t("A new fixer on GameBanana") : tn(fresh.length, "{n} new fixer on GameBanana", "{n} new fixers on GameBanana")}</strong>
+          <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "set-fix-updates" })}
+            title={t("Opens Settings, Look for new mod fixers, where this check can be turned off")}>{t("Settings")}</Button>
+          <Button size="sm" variant="ghost" icon="check" onClick={dismiss} title={t("Stop listing these here. They move to Dismissed fixers, and newer ones still show up")}>{t("Dismiss")}</Button>
+        </div>
+        <ul className="tp-list">
+          {fresh.slice(0, 6).map((tool) => <FixerRow key={tool.id} game={game} tool={tool} />)}
+        </ul>
       </div>
-      <ul className="tp-list">
-        {fresh.slice(0, 6).map((tool) => (
-          <li key={tool.id} className="row fx-new-item">
-            <button type="button" className="tp-link grow" title={t("Open the page")} onClick={() => openGbTool(tool.id)}>{tool.name}</button>
-            <span className="hint">{[tool.submitter, timeAgo(tool.added)].filter(Boolean).join(", ")}</span>
-            <GetFixer game={game} toolId={tool.id} />
-          </li>
-        ))}
-      </ul>
-    </div>
+    )}
+    {dismissed.length > 0 && (
+      <details className="tp-ignored" id="fixes-dismissed">
+        <summary className="hint">{t("Dismissed fixers ({n})", { n: dismissed.length })}</summary>
+        <ul className="tp-list">
+          {dismissed.map((tool) => (
+            <FixerRow key={tool.id} game={game} tool={tool}>
+              <Button size="sm" variant="ghost" icon="eye" title={t("List it with the new fixers again")} onClick={() => showAsNew(tool)}>{t("Show as new")}</Button>
+            </FixerRow>
+          ))}
+        </ul>
+      </details>
+    )}
+  </>);
+}
+
+/** A fixer on GameBanana: its page, who posted it and when, a download, and `children` after. */
+function FixerRow({ game, tool, children }: { game: GameId; tool: GbTool; children?: ReactNode }) {
+  return (
+    <li className="row fx-new-item">
+      <button type="button" className="tp-link grow" title={t("Open the page")} onClick={() => openGbTool(tool.id)}>{tool.name}</button>
+      <span className="hint">{[tool.submitter, timeAgo(tool.added)].filter(Boolean).join(", ")}</span>
+      <GetFixer game={game} toolId={tool.id} />
+      {children}
+    </li>
   );
 }
 

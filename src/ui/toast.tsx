@@ -3,21 +3,26 @@
 // buttons has keyboard or controller focus (F6 or the controller's View + Y reach the newest one, lib/keys.ts).
 // A toast is never taller than three lines of text: past that, the chevron beside Dismiss opens the rest in place,
 // in a box that scrolls, with the raw part of a backend error (a path, Windows' own words) under it and a Copy button.
+// A toast can end its text with a place (lib/where.ts) as a link, "Settings › GameBanana › Browse", that opens it:
+// an Undo toast says where to change the thing back once the Undo is gone. The link is a button like the others for
+// Tab, F6 and the controller, and it counts toward the three lines.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { english, t, tb } from "../lib/i18n";
 import { onCallDone } from "../lib/tauri";
 import type { ApiError } from "../lib/api/types";
+import type { Place } from "../lib/where";
 
 export interface ToastAction { label: string; run: () => void | Promise<void> }
 /** `keep`: newer toasts never push it out (a one-time offer); it still times out. `onEnd` runs once when it leaves
  *  for any reason: used, dismissed, timed out or pushed out. `detail`: text kept behind the toast's expand, under the
- *  message (a path, an error code, what can cause it). */
-export interface ToastOpts { keep?: boolean; onEnd?: () => void; detail?: string }
+ *  message (a path, an error code, what can cause it). `place`: where the thing it talks about lives, shown as a link
+ *  at the end of the text. */
+export interface ToastOpts { keep?: boolean; onEnd?: () => void; detail?: string; place?: Place }
 /** A toast's tone: true for a failure, "info" for news that isn't a confirmation (a new version, Starting). */
 export type ToastTone = boolean | "info";
 /** `run` counts restarts of the time bar (a retoast). */
-type Toast = { id: number; text: string; detail?: string; bad?: boolean; info?: boolean; action?: ToastAction; more?: ToastAction; ms: number; run: number; keep?: boolean; leaving?: boolean };
+type Toast = { id: number; text: string; detail?: string; place?: Place; bad?: boolean; info?: boolean; action?: ToastAction; more?: ToastAction; ms: number; run: number; keep?: boolean; leaving?: boolean };
 let next = 1;
 const MAX = 4;
 const subs = new Set<(t: Toast) => void>();
@@ -74,30 +79,33 @@ function words(text: string, detail?: string): { text: string; en: string; detai
 export function toast(text: string, tone: ToastTone = false, action?: ToastAction, more?: ToastAction, opts?: ToastOpts): number {
   const bad = tone === true, info = tone === "info";
   const w = words(text, opts?.detail);
+  const place = opts?.place;
   shown.forEach((f) => f(w.text, w.en, bad, action?.label));
-  action ??= helpers.find((h) => h.test(w.en))?.action;
+  // a toast that links to its place already says where to go, so it takes no button from its words (lib/places.ts)
+  if (!place) action ??= helpers.find((h) => h.test(w.en))?.action;
   // the same message while it still shows (a retry, a key held down): restart that one, with this toast's buttons
   if (!opts?.keep && !opts?.onEnd) {
     for (const [id, t] of texts) {
-      if (t === w.text && live.has(id)) { change(id, w.text, w.detail, action, bad, more ?? null); return id; }
+      if (t === w.text && live.has(id)) { change(id, w.text, w.detail, action, bad, more ?? null, place); return id; }
     }
   }
-  const t: Toast = { id: next++, text: w.text, detail: w.detail, bad, info, action, more, ms: lifetime(action, bad), run: 0, keep: opts?.keep };
+  const t: Toast = { id: next++, text: w.text, detail: w.detail, place, bad, info, action, more, ms: lifetime(action, bad), run: 0, keep: opts?.keep };
   texts.set(t.id, w.text);
   if (opts?.onEnd) ends.set(t.id, opts.onEnd);
   subs.forEach((s) => s(t));
   return t.id;
 }
-function change(id: number, text: string, detail: string | undefined, action?: ToastAction, bad = false, more?: ToastAction | null) {
+function change(id: number, text: string, detail: string | undefined, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place) {
   texts.set(id, text);
-  updates.forEach((u) => u(id, { text, detail, action, bad, ms: lifetime(action, bad), ...(more !== undefined ? { more: more ?? undefined } : {}) }));
+  updates.forEach((u) => u(id, { text, detail, place, action, bad, ms: lifetime(action, bad), ...(more !== undefined ? { more: more ?? undefined } : {}) }));
 }
 /** Change a toast in place (an Undo that became a Redo, a count going up) and restart its timer. `more` replaces
- *  the second button when given, null takes it away, and leaving it out keeps it. False when it has gone. */
-export function retoast(id: number, text: string, action?: ToastAction, bad = false, more?: ToastAction | null): boolean {
+ *  the second button when given, null takes it away, and leaving it out keeps it. `place` is the link at the end of
+ *  the new text: left out, the toast has none. False when it has gone. */
+export function retoast(id: number, text: string, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place): boolean {
   if (!live.has(id)) return false;
   const w = words(text);
-  change(id, w.text, w.detail, action, bad, more);
+  change(id, w.text, w.detail, action, bad, more, place);
   return true;
 }
 /** Take a toast away now (its button did what it offered). */
@@ -192,9 +200,10 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
   const [cut, setCut] = useState(false);
   const [copied, setCopied] = useState(false);
   const acts = !!(item.action || item.more);
+  const where = item.place?.text ?? "";
   // what the layout was worked out for: new words or buttons start it again
   const laid = useRef("");
-  const shape = `${item.text}\n${item.action?.label ?? ""}\n${item.more?.label ?? ""}`;
+  const shape = `${item.text}\n${where}\n${item.action?.label ?? ""}\n${item.more?.label ?? ""}`;
 
   // new words close it again
   const words = useRef(item.text);
@@ -235,7 +244,8 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
     if (!now) tt.current?.scrollTo({ top: 0 });
   };
   const copy = () => {
-    const text = item.detail ? `${item.text}\n${item.detail}` : item.text;
+    const said = where ? `${item.text} ${where}` : item.text;
+    const text = item.detail ? `${said}\n${item.detail}` : said;
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -253,6 +263,7 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
       {/* open, the text scrolls inside its box, so it takes focus for the arrow keys */}
       <span ref={tt} className="tt" key={item.text} tabIndex={open ? 0 : undefined}>
         {item.text}
+        {item.place && <>{" "}<button type="button" className="toast-link" title={item.place.tip} onClick={item.place.open}>{where}</button></>}
         {item.detail && <span className="tt-detail">{item.detail}</span>}
       </span>
       {acts && (

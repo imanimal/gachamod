@@ -1,7 +1,8 @@
-// One scrolling row of GameBanana mods ("New high-quality mods", "From creators you follow"): the wheel, the arrow
-// buttons, arrow keys and a controller's D-pad scroll it. "See all" opens Browse with the same filters.
+// A section of GameBanana mods on Home ("For you", "New high-quality mods"). The mods sit in a grid that wraps and
+// shows its first rows (one, or two for a big section), with Show more under it (ui/GridRows.tsx); nothing scrolls
+// sideways. Arrow keys and a controller's D-pad move between the cards. "See all" opens Browse with the same filters.
 // Owner: BROWSE area.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { errorText, type GameId } from "../../lib/api";
 import { filterHq, isAbort, listByCreators, listMods, modCards, useCharacterListOrNull, type GbCard, type GbSort } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, useNsfw } from "../../lib/prefs";
@@ -9,14 +10,12 @@ import { recommend } from "../../lib/recommend";
 import { isNew, useModSubs } from "../../lib/subscriptions";
 import { go, useGames } from "../../lib/store";
 import { Button, Waiting } from "../../ui/kit";
-import { SideRow } from "../../ui/SideRow";
+import { ShowMore, gridKeys, useGridRows } from "../../ui/GridRows";
 import { CardSkeleton, ModCard } from "./ModCard";
-import { rowKeys, useSideScroll } from "./sideScroll";
-import { ShowAll, useRowOpen } from "../../ui/ShowAll";
 import { openWithFilters, useLibIndex } from "./state";
 import "./browse.css";
 import "./gb-inline.css";
-import { english, t, tn, tx } from "../../lib/i18n";
+import { t, tn, tx } from "../../lib/i18n";
 
 export interface GbStripQuery {
   /** "foryou": mods that suit the library (lib/recommend.ts). */
@@ -31,9 +30,11 @@ export interface GbStripQuery {
 }
 
 const SORT: Record<NonNullable<GbStripQuery["sort"]>, GbSort | "foryou"> = { new: "newest", updated: "updated", popular: "popular", liked: "likes", foryou: "foryou" };
-const COUNT = 16;
+/** How many mods a section loads: enough for Show more to go on for a while in a big one. */
+const MANY = 60, SOME = 24;
 
-export function GbStrip({ game, title, query, more }: { game: GameId; title: string; query: GbStripQuery; more?: () => void }) {
+/** `big` is a main section: a larger heading and bigger cards, two rows to start. */
+export function GbStrip({ game, title, query, more, big }: { game: GameId; title: string; query: GbStripQuery; more?: () => void; big?: boolean }) {
   const gs = useGames().find((g) => g.id === game);
   // null while the character list loads (a few seconds at most); then a name it lacks is searched for instead
   const chars = useCharacterListOrNull(game);
@@ -45,6 +46,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const sort = SORT[query.sort ?? "new"];
+  const want = big ? MANY : SOME;
   const charId = query.character ? chars?.find((c) => c.name.toLowerCase() === query.character!.toLowerCase())?.id ?? null : null;
   const waitChars = !!query.character && chars === null;
   const subIds = useMemo(() => Object.values(creators).filter((c) => (c.sub || c.prio) && !c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
@@ -66,7 +68,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
       if (query.subscribed) {
         out = (await modCards(mine.map((s) => s.id), signal)).filter((m) => !m.game || m.game.id === gs.gamebananaId);
       } else if (sort === "foryou") {
-        out = await recommend(game, { limit: COUNT * 2, signal });
+        out = await recommend(game, { limit: want, signal });
         if (query.character) out = out.filter((m) => m.character?.toLowerCase() === query.character!.toLowerCase());
         if (query.followed) out = out.filter((m) => m.submitter && subIds.includes(m.submitter.id));
         if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
@@ -75,7 +77,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
         out = (await listByCreators(subIds, base)).items;
         if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
       } else {
-        for (let p = 1; p <= (query.hq ? 4 : 2) && out.length < COUNT * 1.5; p++) {
+        for (let p = 1; p <= (query.hq ? 4 : 2) && out.length < want; p++) {
           const r = await listMods({ ...base, page: p, perPage: 40 });
           out.push(...(query.hq ? await filterHq(r.items, gs.gamebananaId, prio, signal) : r.items));
           if (r.complete) break;
@@ -85,7 +87,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
     })().catch((e) => { if (!signal.aborted && !isAbort(e)) setError(errorText(e)); });
     return () => c.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gs?.gamebananaId, sort, charId, query.character, query.followed, query.hq, query.subscribed, subKey, modKey, waitChars, attempt]);
+  }, [gs?.gamebananaId, sort, charId, query.character, query.followed, query.hq, query.subscribed, subKey, modKey, waitChars, attempt, want]);
 
   // what the settings leave out, counted by reason
   const out = { blocked: 0, hid: 0, adults: 0 };
@@ -95,7 +97,9 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
     if (nsfw === "hide" && m.nsfw) { out.adults++; return false; }
     return true;
   });
-  const shown = kept.slice(0, COUNT);
+  // every subscribed mod shows; the other sections stop at what they loaded for
+  const shown = query.subscribed ? kept : kept.slice(0, want);
+  const grid = useGridRows(big ? 2 : 1, shown.length);
   const leftOut = out.blocked + out.hid + out.adults;
   const why = leftOut > 0 && (
     <>
@@ -107,9 +111,6 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
       ].filter(Boolean).flatMap((x, i) => (i ? [", ", x] : [x]))}
     </>
   );
-  const row = useRef<HTMLDivElement>(null);
-  const [all, toggleAll] = useRowOpen(`strip.${english(title)}`);
-  const scroll = useSideScroll(row, [shown.length, all, !!error]);
   if (!gs) return null;
 
   const seeAll = more ?? (() => {
@@ -118,11 +119,10 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
   });
 
   return (
-    <section className="gb-strip" aria-label={title}>
+    <section className={`gb-strip${big ? " is-big" : ""}`} aria-label={title}>
       <header className="gb-strip-h">
-        <h3 className="sub-h">{title}</h3>
+        {big ? <h2 className="sub-h">{title}</h2> : <h3 className="sub-h">{title}</h3>}
         <span className="grow" />
-        <ShowAll open={all} onToggle={toggleAll} fits={!items || (!scroll.left && !scroll.right)} label={t("Show all {n} here", { n: shown.length })} />
         {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={t("Open these in Browse")}>{t("See all")}</Button>}
       </header>
       {error ? (
@@ -134,14 +134,15 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
         </div>
       ) : !items ? (
         <Waiting what={t("Asking GameBanana for mods")}>
-          <div className="gb-strip-row" aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <CardSkeleton key={i} />)}</div>
+          <div ref={grid.ref} className="cards gb-grid gb-strip-grid" aria-hidden="true">{Array.from({ length: grid.limit }, (_, i) => <CardSkeleton key={i} />)}</div>
         </Waiting>
       ) : (
-        <SideRow scroll={scroll}>
-          <div ref={row} className={`gb-strip-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".gb-card")}>
-            {shown.map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
+        <>
+          <div ref={grid.ref} className="cards gb-grid gb-strip-grid" onKeyDown={(e) => gridKeys(e, ".gb-card")}>
+            {shown.slice(0, grid.limit).map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
           </div>
-        </SideRow>
+          <ShowMore grid={grid} items=".gb-card" />
+        </>
       )}
       {why && !error && shown.length > 0 && <div className="gb-strip-msg hint">{why}</div>}
     </section>

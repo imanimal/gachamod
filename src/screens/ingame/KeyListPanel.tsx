@@ -1,4 +1,4 @@
-// Tools > Key list in game: the toggle keys of the mods showing now, shown while playing for mods that don't show
+// Settings > In game > Key list in game: the toggle keys of the mods showing now, shown while playing for mods that don't show
 // their own key help (gacha-core keylist.rs, docs/ingame.md). One switch, where it shows, its key, and which mods it
 // lists. Owner: INGAME area.
 import { useMemo, useState } from "react";
@@ -103,7 +103,7 @@ export function KeyListPanel({ game }: { game: GameId }) {
         {!list.available && (
           <div className="kl-off">
             <p className="hint">{t("The key list opens from the menu while you play, which needs Switch skins in game turned on.")}</p>
-            <Button size="sm" icon="swap" onClick={() => go({ view: "tools", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button>
+            <Button size="sm" icon="swap" onClick={() => go({ view: "settings", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button>
           </div>
         )}
       </div>

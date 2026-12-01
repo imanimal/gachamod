@@ -25,7 +25,7 @@
 .pick-i { gap: var(--s-2); }
 .pick-box { flex: none; width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--bg-2);
   box-shadow: inset 0 0 0 1.5px var(--line-3, var(--line-2)); }
-.pick-box .i { width: .8rem; height: .8rem; stroke-width: 2.1; }
+.pick-box .i { width: .8rem; height: .8rem; --i-add: 1.4px; }
 .pick-i.on .pick-box { background: var(--accent); box-shadow: none; }
 .pick-i.on .pick-box .i { color: var(--on-accent); }
 .pick-img { flex: none; width: 1.6rem; height: 1.6rem; display: grid; place-items: center; }
@@ -167,7 +167,7 @@
 .mod-parts-list { display: flex; flex-direction: column; gap: var(--s-2); }
 .mod-drawer-sec { display: flex; flex-direction: column; gap: var(--stack-gap); margin-top: var(--s-5); scroll-margin-top: 1rem; }
 
-/* the Problems tab: Tools' panels in one column, as wide as a Tools page */
+/* the Problems tab (Problems.tsx): the problem panels in one column */
 .lib-problems { display: flex; flex-direction: column; gap: var(--stack-gap, var(--s-4)); width: 100%; max-width: 60rem; }
 /* the count of new problems on the tab, beside its name */
 .lib-tab-n { margin-left: var(--s-1); }
@@ -178,34 +178,18 @@
 .archive-top { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .archive-hint { flex: 1 1 22rem; max-width: 48rem; margin-right: var(--s-2); }
 .archive-grid { --tile-min: 13.5rem; }
-.archive-img { position: absolute; inset: 0; }
-.archive-card .tile-sub .qlink { text-decoration: none; }
-.archive-a { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+.archive-list :is(.tile-sub, .tl-sub) .qlink { text-decoration: none; }
 
-/* the Updates tab (Updates.tsx): the row of Select all and the update buttons, then one row per mod with a box, the
-   picture, name and character, the copy you have against the newer file, and the buttons */
+/* the Updates tab (Updates.tsx): the row of Select all and the update buttons, then the mods (ThumbList), each with
+   the copy you have against the newer file */
 .upd { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; max-width: 64rem; }
-.upd-list { display: flex; flex-direction: column; }
-.upd-row { display: flex; align-items: center; gap: var(--s-3); min-width: 0; padding: var(--s-2); border-radius: var(--radius-sm); cursor: pointer; }
-.upd-row + .upd-row { box-shadow: inset 0 1px 0 var(--line); }
-.upd-row:hover { background: var(--hover); }
-.upd-row > .check { flex: none; padding: var(--s-1); }
-.upd-img { flex: none; width: 4.6rem; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); }
-.upd-text { flex: 1 1 10rem; min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); line-height: 1.3; }
-.upd-name { font-weight: 600; overflow-wrap: anywhere; }
-.upd-char { color: var(--text-2); font-size: var(--t-small); }
+.upd.is-grid { max-width: none; }
+.tile-meta .upd-ver { flex-wrap: wrap; white-space: normal; }
 .upd-ver { flex: none; display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .upd-ver > .i { width: .9em; height: .9em; color: var(--text-3); }
 .upd-mine { display: inline-flex; gap: var(--s-2); }
 .upd-v { color: var(--text); }
 .upd-new { color: var(--accent-ink); font-weight: 600; }
-.upd-a { flex: none; display: flex; align-items: center; gap: var(--s-1); }
-/* a narrow window: the dates and buttons go under the name, lined up with it */
-@container view (max-width: 48rem) {
-  .upd-row { flex-wrap: wrap; row-gap: var(--s-2); }
-  .upd-ver { order: 1; margin-left: calc(4.6rem + 1.2rem + var(--s-1) * 2 + var(--s-3) * 2); }
-  .upd-a { order: 2; margin-left: auto; }
-}
 
 /* small windows from the menus (LibDialogs.tsx) */
 .lib-ask { display: flex; flex-direction: column; gap: var(--s-3); }
@@ -283,7 +267,7 @@
 :where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-b { padding: var(--s-3) var(--s-4) var(--s-5); }
 :where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-f { padding-inline: var(--s-4); }
 .mod-pane.is-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-5); text-align: center; color: var(--text-3); }
-.mod-pane.is-empty .i { width: 2rem; height: 2rem; --i-sw: 1.7; }
+.mod-pane.is-empty .i { width: 2rem; height: 2rem; --i-add: 0px; }
 .mod-pane.is-empty .hint { max-width: 18rem; }
 
 /* a narrow window: the list keeps only the pictures and icons (each keeps its name as its tip) */

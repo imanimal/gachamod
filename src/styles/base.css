@@ -114,7 +114,14 @@ html[data-motion-scroll="off"] * { scroll-behavior: auto !important; }
 /* without hardware acceleration (lib/idle.ts sets html[data-gpu="off"]) nothing blurs, in any theme */
 [data-gpu="off"] * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 
-.i { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: var(--i-sw, 1.35); stroke-linecap: round; stroke-linejoin: round; }
+/* icons (ui/Icon.tsx): Phosphor outlines, filled shapes. The stroke only thickens them a little (--i-add, px) so small
+   ones keep the weight of the text beside them. --i-solid: 1 swaps in the solid glyph where an icon has one. Paint sits
+   on the path, so an old custom theme's fill or stroke-width on .i can't hide or bloat it. */
+.i { width: 1.15em; height: 1.15em; flex: none; }
+.i > path { fill: currentColor; stroke: currentColor; stroke-width: var(--i-add, .35px); stroke-linejoin: round; }
+.i.fill { --i-solid: 1; }
+.i.has-solid > .i-o { opacity: calc(1 - var(--i-solid, 0)); }
+.i.has-solid > .i-f { opacity: var(--i-solid, 0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--text-3); }
 .mono { font-family: var(--font-mono); }

@@ -1,4 +1,4 @@
-// Live switching state for the Tools panel and the mod drawer: one store per game, reloaded when the library
+// Live switching state for Settings > In game and the mod drawer: one store per game, reloaded when the library
 // changes, and the actions with their Undo. Owner: INGAME area.
 import { useEffect, useSyncExternalStore } from "react";
 import { errorText, games, library, live, settings, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type MenuSettings } from "../../lib/api";
@@ -267,7 +267,7 @@ export const newSkinTip = (character: string) =>
 const nameOf = (g: LiveGroup, slot: number) => g.mods.find((m) => m.slot === slot)?.name ?? t("that mod");
 
 /** Show a group's slot (0: none). Sent to the game when it runs. Undo picks the one before. `say`: toast it with Undo,
- *  for a pick made where the group's other skins aren't on screen (a mod's details); Tools shows every chip. */
+ *  for a pick made where the group's other skins aren't on screen (a mod's details); Settings > In game shows every chip. */
 export async function pickLive(game: GameId, g: LiveGroup, slot: number, say = false) {
   const before = g.active;
   const put = async (s: number) => {

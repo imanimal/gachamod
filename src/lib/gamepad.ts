@@ -92,7 +92,7 @@ export function installGamepad(opts: {
     // the layer on top scrolls (a mod's page, a window), else the screen. The menu over a game has lists of its own
     const layers = document.querySelectorAll<HTMLElement>(".lightbox, .drawer-b, .dialog-b, .ov-detail");
     let el = layers[layers.length - 1] ?? document.querySelector<HTMLElement>(".app .view, .ov-scroll");
-    // a screen of pages (Settings, Tools) scrolls the page showing, and turns to the next one at its end
+    // a screen of pages (Settings) scrolls the page showing, and turns to the next one at its end
     if (el?.matches(".app .view")) el = el.querySelector<HTMLElement>("[data-scroller]") ?? el;
     if (el?.dispatchEvent(new CustomEvent("padscroll", { detail: amount, bubbles: true, cancelable: true }))) {
       if (jump) glide(el, "y", amount); else el.scrollBy({ top: amount, behavior: "instant" });

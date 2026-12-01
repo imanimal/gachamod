@@ -1,5 +1,5 @@
 // Settings (global), for changing one thing fast: one page at a time, picked from a list in groups on the left
-// (Paged.tsx), every setting in the search above that list and in the global search (settingsSearch.ts), every change
+// (Paged.tsx), every setting in the search across the top and in the global search (settingsSearch.ts), every change
 // saved at once. A page, a panel on one or a single setting is a route: go({ view: "settings", section: "mods" }),
 // "storage" or "set-trash-days". Page names are a word or two ("Mods") with a tip listing what is on them. Panel names
 // say what is in them ("Downloads and installing"): a panel holds one kind of setting, and a new kind gets its own
@@ -36,6 +36,9 @@ import { AdminRow, FeedbackSection, LogsSection, PrivacySection } from "./Feedba
 import { OnlineLookupsSection } from "./OnlineLookups";
 import { Installing, SetupError } from "./Onboarding";
 import { MovePanel } from "../modtools/MovePanel";
+import { HashLookupPanel, PacksPanel } from "../modtools/ToolsPanels";
+import { InGameSection, KeyListSection, ReloadSection } from "./InGame";
+import { FilesAndLogsSection, MakerSwitchesSection } from "./ModMakers";
 import { BackupsPanel, BiggestModsPanel, DuplicatesPanel, StoragePage, StoragePanel, storageShown } from "./Storage";
 import { canInstallLoader, getReady, installLoaders, pickModsFolder, recheck, useSetup } from "../../lib/setup";
 
@@ -43,14 +46,16 @@ export { SetRow, openXxmi, useSetting };
 
 export const XXMI_RELEASES = "https://github.com/SpectrumQT/XXMI-Launcher/releases";
 
-// Settings' panels for the search at the top of Settings and Tools (menuSearch.ts), by the ids in settingsSearch.ts
-registerPanels("settings", {
+// Settings' panels for the search at the top of Settings (menuSearch.ts), by the ids in settingsSearch.ts
+registerPanels({
   general: GeneralSection, "desktop-shortcuts": DesktopShortcutsSection, background: BackgroundSection,
   games: GamesSection, xxmi: XxmiSection,
-  launch: LaunchSections, migoto: LaunchSections, "game-start": GameStartSection,
-  others: MovePanel, mods: ModsSection, adult: AdultSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
+  launch: LaunchSections, "game-start": GameStartSection,
+  others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
   automatic: AutomaticSection, "broken-mods": BrokenModsSection, storage: StorageSection,
+  ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection,
   disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-backups": BackupsPanel,
+  dev: FilesAndLogsSection, migoto: MakerSwitchesSection, hash: HashLookupPanel,
   creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, shortcuts: ShortcutsSection,
   appearance: AppearanceSection, layout: LayoutSection, themes: CustomThemesSection, graphics: GraphicsSection,
   fun: FunSection,
@@ -73,9 +78,11 @@ export function Settings() {
           fun: <FunSection />,
           games: <><GamesSection /><XxmiSection /></>,
           launch: <><LaunchSections /><GameStartSection /></>,
-          mods: <><MovePanel /><ModsSection /><ModFoldersSection /><AutomaticSection /><BrokenModsSection /><StorageSection /></>,
+          mods: <><MovePanel /><PacksPanel /><ModsSection /><ModFoldersSection /><AutomaticSection /><BrokenModsSection /><StorageSection /></>,
+          ingame: <><InGameSection /><KeyListSection /><ReloadSection /></>,
           downloads: <InstallingSection />,
           disk: <StoragePage />,
+          makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
           gamebanana: <><AccountSection /><IntegrationsSection /><CreatorsSection /><AdultSection /><BrowseSection /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
@@ -434,7 +441,8 @@ function AboutSection() {
         </div>
       </div>
       <p className="hint set-note">{t("Mods and previews come from GameBanana. XXMI Launcher and the model importers are separate projects by other authors.")}{" "}
-        {t("Fonts: {fonts}, under the SIL Open Font License.", { fonts: oxford(["Manrope", "Rubik", "Anton", "JetBrains Mono"]) })}</p>
+        {t("Fonts: {fonts}, under the SIL Open Font License.", { fonts: oxford(["Manrope", "Rubik", "Anton", "JetBrains Mono"]) })}{" "}
+        {t("Icons: {name}, under the MIT License.", { name: "Phosphor Icons" })}</p>
     </Panel>
   );
 }

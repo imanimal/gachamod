@@ -7,8 +7,8 @@ import { stops, t } from "./i18n";
 import { reloadShortcutPref } from "./prefs";
 import { isReloadKey, reloadInGame } from "./reload";
 
-// The Ctrl+1 ... 7 line lists the pages in sidebar order. It's read each time the list draws.
-const viewKeys = ["Ctrl+1 … Ctrl+7", ""] as [string, string];
+// The Ctrl+1 ... 6 line lists the pages in sidebar order. It's read each time the list draws.
+const viewKeys = ["Ctrl+1 … Ctrl+6", ""] as [string, string];
 Object.defineProperty(viewKeys, 1, {
   enumerable: true,
   get: () => KEY_VIEWS.map((v) => viewLabel(v, currentGame()?.id)).join(", "),
@@ -73,8 +73,8 @@ export const PAD_SHORTCUTS: Array<[string, string]> = [
 /** The game's reload key, which XXMI sets. */
 export const reloadShortcut = (key: string): [string, string] => [key, t("Reload mods in the game. XXMI sets this key")];
 
-/** Keys while a game runs, with the keys this game uses: the player picks the first two (Settings > Hotkeys, Tools >
- *  Switch skins in game) and XXMI sets the reload key. A key left out is off in that game. */
+/** Keys while a game runs, with the keys this game uses: the player picks the first two (Settings > Hotkeys, Settings >
+ *  In game) and XXMI sets the reload key. A key left out is off in that game. */
 export const gameShortcuts = (k: { menu?: string; list?: string; reload: string }): Array<[string, string]> => [
   ...(k.menu ? [[k.menu, t("Open or close the skin menu")] as [string, string]] : []),
   ...(k.list ? [[k.list, t("Show the key list: the toggle keys of the mods showing now")] as [string, string]] : []),
@@ -177,7 +177,8 @@ export function installKeys(opts: KeyActions): () => void {
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
-      const v = opts.views[Number(e.key) - 1];
+      // Ctrl+7 was Settings until Tools moved into it, so it still opens Settings (no hint shows it)
+      const v = opts.views[Number(e.key) - 1] ?? (e.key === "7" ? "settings" : undefined);
       if (v) { e.preventDefault(); opts.go(v); }
       return;
     }

@@ -27,8 +27,8 @@ export function InGameOptions({ game, modId }: { game: GameId; modId: string }) 
           <Button size="sm" variant={showing ? "secondary" : "primary"} icon={showing ? "check" : "swap"} disabled={busy || showing} busy={busy}
             title={info.running ? t("Sends it to the game, which comes to the front for a moment") : t("Shows next time you start the game")}
             onClick={() => void run(() => pickLive(game, g, me.slot, true))}>{showing ? t("Showing") : t("Show in game")}</Button>
-          <Button size="sm" variant="ghost" icon="tools" onClick={() => go({ view: "tools", section: "ingame" })}
-            title={t("All live characters in Tools")}>{t("View live skins")}</Button>
+          <Button size="sm" variant="ghost" icon="settings" onClick={() => go({ view: "settings", section: "ingame" })}
+            title={t("Opens Settings › In game, with every live character")}>{t("View live skins")}</Button>
           <span className="grow" />
           <Button size="sm" variant="ghost" icon="x" disabled={busy} onClick={() => void run(() => stopLive(game, [modId], me.name))}
             title={showing ? t("It stays on and always shows") : t("It's turned off")}>{t("Stop switching")}</Button>
@@ -36,7 +36,7 @@ export function InGameOptions({ game, modId }: { game: GameId; modId: string }) 
       </Panel>
     );
   }
-  // with the switch in Tools off, nothing switches in game, so there's nothing to offer one mod at a time
+  // with the switch in Settings, In game off, nothing switches in game, so there's nothing to offer one mod at a time
   const ready = info.ready.find((r) => r.mods.some((m) => m.modId === modId));
   if (!ready || !info.all) return null;
   const grouped = info.groups.find((x) => x.character.toLowerCase() === ready.character.toLowerCase());

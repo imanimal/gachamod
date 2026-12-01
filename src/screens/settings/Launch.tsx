@@ -1,9 +1,10 @@
 // Settings › Launch options: how each game starts (XXMI or its exe, arguments, window, priority, commands before and
-// after, XXMI's own switches for the game) and 3DMigoto's switches for mod makers. Both panels show one config per game
-// (launch.rs), read when the page opens and again when the window gets focus, saved 400 ms after the last change with a
-// small "Saved". They show the game picked in the sidebar until another is picked here. Tools › Mod makers shows a copy
-// of the switches (MigotoSection); every copy hears the others' saves, so they agree. Routes: go({ view: "settings",
-// section: "launch" }) or section: "migoto", and go({ view: "tools", section: "migoto" }). Owner: SETTINGS/AI area.
+// after, XXMI's own switches for the game), and 3DMigoto's switches for mod makers (MigotoSection, on Settings › For
+// mod makers). Both panels show one config per game (launch.rs), read when the page opens and again when the window
+// gets focus, saved 400 ms after the last change with a small "Saved". Launch options show the game picked in the
+// sidebar until another is picked in the panel; the switches always show the game picked in the sidebar. Each panel
+// hears the other's saves, so they agree. Routes: go({ view: "settings", section: "launch" }) or section: "migoto".
+// Owner: SETTINGS/AI area.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Panel, Segmented, Select, TextField, Toggle, Waiting } from "../../ui/kit";
 import { toast } from "../../ui/toast";
@@ -82,7 +83,7 @@ registerCommands("settings.launch", () => {
   return list;
 });
 
-/** Both panels for one game, with a game picker when more than one shows in the sidebar. */
+/** Launch options for one game, with a game picker when more than one shows in the sidebar. */
 export function LaunchSections() {
   const current = useGame();
   const list = useGames().filter((g) => g.shown || g.id === current?.id);
@@ -109,19 +110,19 @@ export function LaunchSections() {
 
 function GameLaunch({ game, picker }: { game: GameState; picker: ReactNode }) {
   const l = useLaunch(game.id);
-  return <><LaunchPanel game={game} l={l} picker={picker} /><MigotoPanel l={l} picker={picker} /></>;
+  return <LaunchPanel game={game} l={l} picker={picker} />;
 }
 
-/** The mod maker switches by themselves, for Tools › Mod makers: the same panel and config, for one game. */
+/** The mod maker switches, for Settings › For mod makers: the same config as Launch options, for one game. */
 export function MigotoSection({ game }: { game: GameState }) {
   return <MigotoFor key={game.id} game={game.id} />;
 }
 function MigotoFor({ game }: { game: GameId }) {
   const l = useLaunch(game);
-  return <MigotoPanel l={l} picker={null} inTools />;
+  return <MigotoPanel l={l} />;
 }
 
-/** A save, told to the other copies of the same game's config (Settings' Launch page and Tools' switches). */
+/** A save, told to the other panels showing the same game's config (Launch options and Mod maker switches). */
 const SAVED_EVENT = "gm-launch-saved";
 type SavedDetail = { game: GameId; cfg: LaunchConfig; from: object };
 
@@ -367,18 +368,18 @@ function KickFix({ name, children }: { name: string; children?: ReactNode }) {
 }
 
 /** 3DMigoto's switches for making mods: hunting mode, dumping shaders, warnings and logging. The shader cache, the log
- *  itself and looking up a hash are in Tools › Mod makers, next to its copy of this panel (`inTools`). */
-function MigotoPanel({ l, picker, inTools }: { l: Launch; picker: ReactNode; inTools?: boolean }) {
+ *  itself and looking up a hash are next to it on Settings › For mod makers. */
+function MigotoPanel({ l }: { l: Launch }) {
   const { cfg, update } = l;
-  if (l.loadError) return <Panel title={t("Mod maker switches")} icon="code" id="migoto" actions={picker}><LoadError text={l.loadError} /></Panel>;
-  if (!cfg) return <Panel title={t("Mod maker switches")} icon="code" id="migoto" actions={picker}><Waiting what={t("Reading 3DMigoto's settings")} /></Panel>;
+  if (l.loadError) return <Panel title={t("Mod maker switches")} icon="code" id="migoto"><LoadError text={l.loadError} /></Panel>;
+  if (!cfg) return <Panel title={t("Mod maker switches")} icon="code" id="migoto"><Waiting what={t("Reading 3DMigoto's settings")} /></Panel>;
 
   const lock = (k: string) => lockNote(cfg.locked[k]);
   const setMig = (patch: Partial<MigotoConfig>) => update({ migoto: { ...cfg.migoto, ...patch } });
   const migLock = (k: string) => lock("migoto") ?? lock(`migoto.${k}`);
 
   return (
-    <Panel title={t("Mod maker switches")} icon="code" id="migoto" actions={<>{picker}<SavedTag at={l.savedAt} /></>}>
+    <Panel title={t("Mod maker switches")} icon="code" id="migoto" actions={<SavedTag at={l.savedAt} />}>
       <Blocked l={l} />
       {lock("migoto") && <p className="hint">{lock("migoto")}</p>}
       <div className="tools-switches">
@@ -400,13 +401,6 @@ function MigotoPanel({ l, picker, inTools }: { l: Launch; picker: ReactNode; inT
           <Select label={t("Log")} value={cfg.migoto.logLevel || "DISABLED"} onChange={(v) => setMig({ logLevel: v })}
             options={LOG_LEVELS.map((lv) => ({ value: lv, label: LOG_LABEL[lv] ?? lv }))} hint={t("What goes in d3d11_log.txt. Warnings logs mod errors, Info adds DirectX calls, Debug adds much more")} />
         </div>
-      )}
-      {!inTools && (
-        <p className="hint row">
-          <span>{t("The log, the shader cache and 3DMigoto's files are in Tools.")}</span>
-          <Button size="sm" variant="ghost" icon="tools" onClick={() => go({ view: "tools", section: "dev" })}
-            title={t("Opens Tools, Mod makers, with the log, the shader cache and d3dx.ini of the game picked in the sidebar")}>{t("View log")}</Button>
-        </p>
       )}
     </Panel>
   );

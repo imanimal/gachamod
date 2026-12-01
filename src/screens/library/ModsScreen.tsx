@@ -28,7 +28,7 @@ import { toggleOwned } from "../characters/owned";
 import type { RosterChar } from "../characters/roster";
 import { rememberOpened } from "../characters/RosterView";
 import { ExtensionFrame, NeedsNote } from "../extensions/ExtensionFrame";
-import { useToolsCounts } from "../modtools/toolsBadge";
+import { useProblemsCount } from "../modtools/toolsBadge";
 import { changeStates } from "./data";
 import { moveInGrid } from "./gridNav";
 import { LIB_KINDS, type LibKind } from "./kinds";
@@ -38,6 +38,7 @@ import { ModTools, NoMatch } from "./ModTools";
 import { OutfitChips } from "./OutfitTag";
 import { USUAL_LOOK } from "../../lib/outfits";
 import { problemsTip } from "./Problems";
+import { openProblems } from "./problemsPlace";
 import { SideSearch, matcher, upToField, useNarrow } from "./SideSearch";
 
 /** What the screen shows: one type of mod without a character, or one character's. */
@@ -277,11 +278,10 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   );
 }
 
-/** Problems, with the count of new broken things (never warnings) the Tools badge has, gone once they were looked at. */
+/** Problems, with the red count of new broken things (never warnings) Mods has in the sidebar, gone once seen. */
 function ProblemsKey() {
-  const counts = useToolsCounts();
-  const fresh = Object.values(counts).reduce((s, n) => s + n, 0);
-  const open = () => go({ view: "library", tab: "problems" });
+  const fresh = useProblemsCount();
+  const open = () => openProblems();
   return fresh > 0
     ? <Button size="sm" variant="ghost" icon="warn" onClick={open} title={t("Problems: {tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh })}>
         <Badge tone="bad">{fresh}</Badge>

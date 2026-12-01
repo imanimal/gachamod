@@ -7,18 +7,21 @@
 // make again has a Clear, and the author's copies of changed mod files can be cleared after a question.
 // Owner: SYSTEM area.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Badge, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
+import { Badge, Button, Confirm, IconButton, Panel, SearchField, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
+import { Icon, type IconName } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { Preview, useNsfwMode } from "../library/Preview";
+import { useNsfwMode } from "../library/Preview";
+import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
 import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
 import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
 import { pref } from "../../lib/prefs";
 import { SetRow } from "./parts";
 import { held } from "../../lib/tauri";
 import { allGames, emitApp, go, goIn, useGames } from "../../lib/store";
+import { openProblems } from "../library/problemsPlace";
 import { record } from "../../lib/history";
 import { registerCommands } from "../../lib/search";
-import { onPublish, publish, removeMods } from "../library/data";
+import { onPublish, publish, removeMods, searchWords } from "../library/data";
 import { gameName, gameShort } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
 import "./storage.css";
@@ -482,7 +485,7 @@ function tipsFor(r: StorageReport): Tip[] {
     for (const o of g.items.filter((i) => i.key === "others" && i.bytes >= 500 * MB)) {
       out.push({ id: `others:${g.game}:${o.name ?? ""}`, bytes: o.bytes,
         text: t("{manager} still keeps {size} of {game} mods outside the Mods folder. gachamod doesn't list them.", { manager: o.name ?? t("Another mod manager"), size: formatBytes(o.bytes), game: name }),
-        action: { label: t("Move them in"), title: t("Opens Tools, Share and import: Mods from other managers"), run: () => goIn(g.game, { view: "tools", section: "others" }) } });
+        action: { label: t("Move them in"), title: t("Opens Settings › Mods › Mods from other managers"), run: () => goIn(g.game, { view: "settings", section: "others" }) } });
     }
   }
   return out;
@@ -570,7 +573,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
       {clear("log", game, true, running ? t("Close the game first") : t("Deletes the log. The game starts a new one"), t("Deleting the log"), undefined, t("Clear"), running)}
       <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "settings", section: "migoto" })} title={t("Opens Settings, Mod maker switches, where the log level is")}>{t("Log settings")}</Button>
     </> : null;
-    case "live-menu": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "tools", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button> : null;
+    case "live-menu": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "settings", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button> : null;
     case "originals": return <>
       {clear("originals-gone", game, false, t("Deletes the copies of mods that are no longer installed or in the trash"), t("Deleting the copies of mods that are gone"),
         t("No removed mod has copies here"), t("Clear unused"), jobsNow.has(clearKey("originals", game)))}
@@ -593,7 +596,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
         t("No old logs to clear. The logs in use stay"), t("Clear old"))}
       <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "logs" })} title={t("Opens Settings, Feedback, privacy and logs: Log files")}>{t("Log settings")}</Button>
     </>;
-    case "fixers": return <Button size="sm" variant="ghost" onClick={() => go({ view: "tools", section: "fixes" })} title={t("Opens Tools > Fixes")}>{t("Open Fixes")}</Button>;
+    case "fixers": return <Button size="sm" variant="ghost" onClick={() => openProblems("fixes")} title={t("Opens Mods › Problems › Fixes")}>{t("Open Fixes")}</Button>;
     case "ai": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-ai-key" })} title={t("Opens Settings, AI helper: the Gemini key")}>{t("AI helper settings")}</Button>;
     case "login": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "account" })} title={t("Opens Settings, GameBanana: signing out deletes the sign-in")}>{t("GameBanana settings")}</Button>;
     case "setup": return clear("setup", null, false, t("Deletes files left by an XXMI Launcher install that stopped part way"), t("Deleting the files the XXMI Launcher install left"),
@@ -613,7 +616,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
     case "webview": return <JobButton job={clearKey("webview", null)} label={t("Clear")} title={t("Deletes the window's cached pictures and pages the next time gachamod starts. Saved settings stay")}
       doing={t("Clearing")} doingTitle={t("Measuring the window's cache")} onClick={() => void clearWindowCache()} />;
     case "browser-cache": return <Button size="sm" variant="ghost" onClick={clearBrowserCache} title={t("Deletes the saved portraits, icons, creator stats and recent searches. They load again when needed")}>{t("Clear")}</Button>;
-    case "others": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "tools", section: "others" })} title={t("Opens Tools, Share and import: Mods from other managers")}>{t("Move them in")}</Button> : null;
+    case "others": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "settings", section: "others" })} title={t("Opens Settings › Mods › Mods from other managers")}>{t("Move them in")}</Button> : null;
     default: return null;
   }
 }
@@ -775,43 +778,57 @@ function Measuring({ title, icon, id }: { title: string; icon: "sort" | "layers"
   return <Panel title={title} icon={icon} id={id}><Waiting what={stepText(step)}><Button size="sm" onClick={skip} title={t("Stop measuring and show what's measured so far")}>{t("Skip")}</Button></Waiting></Panel>;
 }
 
+/** The search box over a list, shown once the list is long enough to need one (or while it holds a search). */
+function ListSearch({ count, value, onChange, placeholder }: { count: number; value: string; onChange: (v: string) => void; placeholder: string }) {
+  if (count <= SEARCH_FROM && !value) return null;
+  return <div className="tl-bar"><SearchField value={value} onChange={onChange} placeholder={placeholder} /></div>;
+}
+const SEARCH_FROM = 5;
+
+const sizeMeta = (bytes: number, files?: number) => (
+  <><span className="st-size">{formatBytes(bytes)}</span>{!!files && <span>{tn(files, "{n} file", "{n} files")}</span>}</>
+);
+
 export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
   const { report } = useReport(onPage);
   const sc = useScope();
   const nsfw = useNsfwMode();
   const [which, setWhich] = useState<"all" | "off">("all");
-  const [shown, setShown] = useState(10);
+  const [q, setQ] = useState("");
+  const [view, setView] = useListView("storage.biggest");
   if (!report) return <Measuring title={t("Biggest mods")} icon="sort" id="disk-big" />;
-  const list = report.mods.filter((m) => (sc === "all" || m.game === sc) && (which === "all" || !m.enabled));
+  const mine = report.mods.filter((m) => (sc === "all" || m.game === sc) && (which === "all" || !m.enabled));
+  const words = searchWords(q);
+  const items: ThumbItem[] = mine.filter((m) => matchesSearch(words, m.name, m.character, nameOf(m.game), shortOf(m.game))).map((m) => ({
+    key: `${m.game}:${m.id}`,
+    title: m.name,
+    sub: [m.character ?? "", sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ") || undefined,
+    meta: sizeMeta(m.bytes, m.files),
+    picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+    badge: m.enabled ? undefined : <Badge>{t("Off")}</Badge>,
+    off: !m.enabled,
+    open: () => openMod(m),
+    tip: t("{mod}. Enter opens it in Mods, arrow keys move between mods", { mod: m.name }),
+    actions: <>
+      <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />
+      <IconButton size="sm" icon="trash" label={t("Move to trash")} onClick={() => void trashMod(m)} />
+    </>,
+  }));
   return (
     <Panel title={t("Biggest mods")} icon="sort" id="disk-big"
-      actions={<Segmented size="sm" value={which} onChange={(v) => { setWhich(v); setShown(10); }} label={t("Which mods")} options={[
-        { value: "all", label: t("All"), title: t("Every mod, biggest first") },
-        { value: "off", label: t("Off"), title: t("Mods that are turned off. The game skips them, but they still take space") },
-      ]} />}>
-      {!list.length
+      actions={<>
+        <Segmented size="sm" value={which} onChange={setWhich} label={t("Which mods")} options={[
+          { value: "all", label: t("All"), title: t("Every mod, biggest first") },
+          { value: "off", label: t("Off"), title: t("Mods that are turned off. The game skips them, but they still take space") },
+        ]} />
+        <ViewSwitch value={view} onChange={setView} />
+      </>}>
+      <ListSearch count={mine.length} value={q} onChange={setQ} placeholder={t("Search mods")} />
+      {!mine.length
         ? <p className="hint">{which === "off" ? t("No mod is turned off.") : t("No mods yet.")}</p>
-        : <>
-          <ul className="st-mods">
-            {list.slice(0, shown).map((m) => (
-              <li key={m.id} className="st-mod">
-                <button type="button" className="st-mod-b" onClick={() => openMod(m)} title={t("Open {name} in Mods", { name: m.name })}>
-                  <Preview className="st-thumb" src={m.preview} thumb={m.thumb} blur={m.nsfw && nsfw !== "show"} icon="mods" />
-                  <span className="st-mod-t"><b>{m.name}</b>
-                    <span className="hint">{[m.character ?? "", sc === "all" ? shortOf(m.game) : "", tn(m.files, "{n} file", "{n} files")].filter(Boolean).join(" · ")}</span>
-                  </span>
-                </button>
-                {!m.enabled && <Badge>{t("Off")}</Badge>}
-                <span className="st-size">{formatBytes(m.bytes)}</span>
-                <span className="st-acts">
-                  <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />
-                  <IconButton size="sm" icon="trash" label={t("Move to trash")} onClick={() => void trashMod(m)} />
-                </span>
-              </li>
-            ))}
-          </ul>
-          {list.length > shown && <Button size="sm" variant="ghost" className="st-more" onClick={() => setShown(shown + 20)}>{tn(Math.min(20, list.length - shown), "Show {n} more", "Show {n} more")}</Button>}
-        </>}
+        : !items.length
+          ? <p className="hint">{t("No mod matches the search.")}</p>
+          : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${sc}:${which}:${q}`} min="12rem" />}
     </Panel>
   );
 }
@@ -821,11 +838,30 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
 export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
   const { report, measuring } = useReport(onPage);
   const sc = useScope();
+  const nsfw = useNsfwMode();
   const [busy, setBusy] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [view, setView] = useListView("storage.copies");
   if (!report) return <Measuring title={t("Mods installed twice")} icon="layers" id="disk-dupes" />;
   const mods = new Map(report.mods.map((m) => [m.id, m]));
-  const groups = report.duplicates.filter((d) => (sc === "all" || d.game === sc) && mods.has(d.keep) && d.remove.some((id) => mods.has(id)))
+  const all = report.duplicates.filter((d) => (sc === "all" || d.game === sc) && mods.has(d.keep) && d.remove.some((id) => mods.has(id)))
     .map((d) => ({ ...d, remove: d.remove.filter((id) => mods.has(id)) }));
+  const words = searchWords(q);
+  const groups = all.filter((d) => [d.keep, ...d.remove].some((id) => { const m = mods.get(id)!; return matchesSearch(words, m.name, m.character, nameOf(m.game)); }));
+  const copies = (d: StorageDuplicate): ThumbItem[] => [d.keep, ...d.remove].map((id) => {
+    const m = mods.get(id)!;
+    return {
+      key: id,
+      title: m.name,
+      sub: [m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].join(" · "),
+      picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+      badge: id === d.keep ? <Badge tone="ok">{t("Stays")}</Badge> : <Badge>{t("Goes to trash")}</Badge>,
+      off: !m.enabled,
+      open: () => openMod(m),
+      tip: t("{mod}. Enter opens it in Mods, arrow keys move between mods", { mod: m.name }),
+      actions: <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />,
+    };
+  });
   const same = groups.filter((d) => d.kind === "same");
   const run = async (key: string, list: StorageDuplicate[]) => { setBusy(key); try { await removeCopies(list); } finally { setBusy(null); } };
   const keepLabel = (d: StorageDuplicate) => {
@@ -834,56 +870,68 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
     return newest ? t("Keep newest") : t("Keep the one on");
   };
   return (
-    <Panel title={t("Mods installed twice")} icon="layers" id="disk-dupes" count={groups.length || undefined}
-      actions={same.length > 1 ? <Button size="sm" busy={busy === "all"} onClick={() => void run("all", same)}
-        title={t("Keeps one copy of each mod with the same files and moves the others to the trash. Undo puts them back")}>{t("Keep one of each")}</Button> : undefined}>
-      {!groups.length
+    <Panel title={t("Mods installed twice")} icon="layers" id="disk-dupes" count={all.length || undefined}
+      actions={<>
+        {all.length > 0 && <ViewSwitch value={view} onChange={setView} />}
+        {same.length > 1 && <Button size="sm" busy={busy === "all"} onClick={() => void run("all", same)}
+          title={t("Keeps one copy of each mod with the same files and moves the others to the trash. Undo puts them back")}>{t("Keep one of each")}</Button>}
+      </>}>
+      <ListSearch count={all.length} value={q} onChange={setQ} placeholder={t("Search mods")} />
+      {!all.length
         ? <p className="hint">{report.complete ? t("No mod is installed twice.") : measuring ? t("Copies are compared once the rest is measured.") : t("Copies weren't compared. Measure again to look for them.")}</p>
-        : <ul className="st-dupes">
-          {groups.map((d) => {
-            const key = `${d.game}:${d.keep}`;
-            return (
-              <li key={key} className="st-dupe">
-                <div className="st-dupe-h">
-                  <span className="hint">{d.kind === "same"
-                    ? t("Same files, {size} to free", { size: formatBytes(d.bytes) })
-                    : t("Same GameBanana download, but the files differ now. One may have been edited or fixed since. {size} to free", { size: formatBytes(d.bytes) })}{sc === "all" ? ` · ${shortOf(d.game)}` : ""}</span>
-                  <Button size="sm" busy={busy === key} onClick={() => void run(key, [d])} title={t("Moves the other copies to the trash. Undo puts them back")}>{keepLabel(d)}</Button>
-                </div>
-                <ul className="st-dupe-l">
-                  {[d.keep, ...d.remove].map((id) => {
-                    const m = mods.get(id)!;
-                    return (
-                      <li key={id}>
-                        <button type="button" className="st-link" onClick={() => openMod(m)} title={t("Open {name} in Mods", { name: m.name })}>{m.name}</button>
-                        <span className="hint">{[m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].join(" · ")}</span>
-                        {id === d.keep ? <Badge tone="ok">{t("Stays")}</Badge> : <Badge>{t("Goes to trash")}</Badge>}
-                        <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            );
-          })}
-        </ul>}
+        : !groups.length
+          ? <p className="hint">{t("No mod matches the search.")}</p>
+          : <ul className="st-dupes">
+            {groups.map((d) => {
+              const key = `${d.game}:${d.keep}`;
+              return (
+                <li key={key} className="st-dupe">
+                  <div className="st-dupe-h">
+                    <span className="hint">{d.kind === "same"
+                      ? t("Same files, {size} to free", { size: formatBytes(d.bytes) })
+                      : t("Same GameBanana download, but the files differ now. One may have been edited or fixed since. {size} to free", { size: formatBytes(d.bytes) })}{sc === "all" ? ` · ${shortOf(d.game)}` : ""}</span>
+                    <Button size="sm" busy={busy === key} onClick={() => void run(key, [d])} title={t("Moves the other copies to the trash. Undo puts them back")}>{keepLabel(d)}</Button>
+                  </div>
+                  <ThumbList items={copies(d)} view={view} label={t("Copies of {mod}", { mod: mods.get(d.keep)!.name })} min="11rem" />
+                </li>
+              );
+            })}
+          </ul>}
     </Panel>
   );
 }
 
 // ── backups ──
 
-interface Bk { list: BackupEntry[] | null; loading: boolean }
-let bk: Bk = { list: null, loading: false };
+/** The mod a backup belongs to, for its name and picture. `removed`: it's in Mods › Trash now. */
+interface BkMod { id: string; game: GameId; name: string; character: string | null; preview: string | null; thumb: string | null; nsfw: boolean; removed: boolean }
+interface Bk { list: BackupEntry[] | null; loading: boolean; mods: Map<string, BkMod> }
+let bk: Bk = { list: null, loading: false, mods: new Map() };
 const bkSubs = new Set<() => void>();
 const setBk = (p: Partial<Bk>) => { bk = { ...bk, ...p }; bkSubs.forEach((f) => f()); };
 const useBackups = () => useSyncExternalStore((f) => { bkSubs.add(f); return () => bkSubs.delete(f); }, () => bk);
+const bkKey = (game: string, modId: string) => `${game}:${modId}`;
+
+/** The mods that mod backups belong to, from each game's library and trash. A game that can't be read is left out. */
+async function backupMods(list: BackupEntry[]): Promise<Map<string, BkMod>> {
+  const out = new Map<string, BkMod>();
+  const games = [...new Set(list.filter((e) => e.kind === "mod" && e.game && e.modId).map((e) => e.game as GameId))];
+  await Promise.all(games.map(async (game) => {
+    const [mods, gone] = await Promise.all([library.list(game).catch(() => []), library.archive(game).catch(() => [])]);
+    for (const m of gone) out.set(bkKey(game, m.modId), { id: m.modId, game, name: m.name, character: m.character, preview: m.preview, thumb: null, nsfw: m.nsfw, removed: true });
+    for (const m of mods) out.set(bkKey(game, m.id), { id: m.id, game, name: m.name, character: m.character, preview: m.preview, thumb: m.thumb ?? null, nsfw: m.nsfw, removed: false });
+  }));
+  return out;
+}
 
 /** Read what's in the backups folder. It runs with each measure, and after a restore. */
 async function loadBackups() {
   if (bk.loading) return;
   setBk({ loading: true });
-  try { setBk({ list: await backups.entries() }); }
+  try {
+    const list = await backups.entries();
+    setBk({ list, mods: await backupMods(list) });
+  }
   catch (e) { toast(errorText(e), true); setBk({ list: bk.list ?? [] }); }
   finally { setBk({ loading: false }); }
 }
@@ -948,12 +996,16 @@ type BkSort = "newest" | "biggest";
 type BkAge = "7" | "30" | "all";
 let lastBkSort: BkSort = "newest";
 
+const BK_ICON: Record<BackupEntry["kind"], IconName> = { mod: "mods", database: "database", settings: "settings", reset: "history", other: "file" };
+
 export function BackupsPanel({ onPage }: { onPage?: boolean }) {
-  const { list } = useBackups();
+  const { list, mods } = useBackups();
   const sc = useScope();
+  const nsfw = useNsfwMode();
   const [sort, setSortState] = useState<BkSort>(lastBkSort);
-  const setSort = (s: BkSort) => { lastBkSort = s; setSortState(s); setShown(15); };
-  const [shown, setShown] = useState(15);
+  const setSort = (s: BkSort) => { lastBkSort = s; setSortState(s); };
+  const [q, setQ] = useState("");
+  const [view, setView] = useListView("storage.backups");
   const [age, setAge] = useState<BkAge>("30");
   const [busy, setBusy] = useState<string | null>(null);
   // a panel drawn by itself (a search result) reads the folder the first time it shows; the page's own waits for a measure
@@ -963,11 +1015,35 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
     const l = (list ?? []).filter((e) => sc === "all" || e.game === sc);
     return sort === "biggest" ? [...l].sort((a, b) => b.bytes - a.bytes) : l;
   }, [list, sc, sort]);
+  const modOf = (e: BackupEntry) => (e.kind === "mod" && e.game && e.modId ? mods.get(bkKey(e.game, e.modId)) : undefined);
+  const words = searchWords(q);
+  const found = mine.filter((e) => { const m = modOf(e); return matchesSearch(words, backupTitle(e), m?.name, m?.character, e.game ? nameOf(e.game as GameId) : null); });
   const cut = age === "all" ? Infinity : Date.now() / 1000 - Number(age) * 86_400;
   const old = mine.filter((e) => e.at < cut);
   const oldBytes = old.reduce((s, e) => s + e.bytes, 0);
   const folder = list?.[0]?.path.replace(/[\\/][^\\/]*$/, "");
   const run = async (key: string, f: () => Promise<void>) => { setBusy(key); try { await f(); } finally { setBusy(null); } };
+
+  const items: ThumbItem[] = found.map((e) => {
+    const m = modOf(e);
+    const game = sc === "all" && e.game ? shortOf(e.game as GameId) : "";
+    return {
+      key: e.id,
+      // a mod's backup is named after the mod, with the change under it; one of a mod that's gone says what changed
+      title: m ? m.name : backupTitle(e),
+      sub: [m ? backupTitle(e) : "", m?.removed ? t("Removed mod") : "", game].filter(Boolean).join(" · ") || undefined,
+      meta: <>{sizeMeta(e.bytes, e.kind === "mod" ? e.files : 0)}<span title={new Date(e.at * 1000).toLocaleString()}><Icon name="clock" />{timeAgo(e.at)}</span></>,
+      picture: m ? { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" } : { src: null, icon: BK_ICON[e.kind] },
+      open: m && !m.removed ? () => openMod(m) : undefined,
+      tip: m && !m.removed ? t("{tip}. Enter opens the mod in Mods", { tip: backupTip(e) }) : backupTip(e),
+      actions: <>
+        {e.kind === "mod" && <Button size="sm" variant="ghost" busy={busy === `r:${e.id}`} onClick={() => void run(`r:${e.id}`, () => restoreBackup(e))}
+          title={t("Puts the mod's files back as they were before this change. Undo brings the change back")}>{t("Restore")}</Button>}
+        <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(e.path)} />
+        <IconButton size="sm" icon="trash" label={t("Move to Recycle Bin")} disabled={busy === `d:${e.id}`} onClick={() => void run(`d:${e.id}`, () => recycleBackups([e]))} />
+      </>,
+    };
+  });
 
   return (
     <Panel title={t("Backups")} icon="history" id="disk-backups"
@@ -976,32 +1052,19 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
           { value: "newest", label: t("Newest"), title: t("Newest first") },
           { value: "biggest", label: t("Biggest"), title: t("Biggest first") },
         ]} />
+        <ViewSwitch value={view} onChange={setView} />
         {folder && <IconButton size="sm" icon="folder" label={t("Open the backups folder")} onClick={() => shell.openPath(folder).catch((e) => toast(errorText(e), true))} />}
       </>}>
       <p className="hint st-bk-intro">{t("Before gachamod changes a mod's files (a fix, a key change, an in-game switch), it copies them here so the change can be undone. It also keeps daily copies of the database.")}</p>
+      <ListSearch count={mine.length} value={q} onChange={setQ} placeholder={t("Search backups")} />
       {!list
         ? <Waiting what={t("Reading backups")} />
         : !mine.length
           ? <p className="hint">{t("No backups.")}</p>
           : <>
-            <ul className="st-bks">
-              {mine.slice(0, shown).map((e) => (
-                <li key={e.id} className="st-bk">
-                  <span className="st-bk-t" title={backupTip(e)}>
-                    <b>{backupTitle(e)}</b>
-                    <span className="hint">{[sc === "all" && e.game ? shortOf(e.game as GameId) : "", e.kind === "mod" && e.files ? tn(e.files, "{n} file", "{n} files") : "", timeAgo(e.at)].filter(Boolean).join(" · ")}</span>
-                  </span>
-                  <span className="st-size">{formatBytes(e.bytes)}</span>
-                  <span className="st-acts">
-                    {e.kind === "mod" && <Button size="sm" variant="ghost" busy={busy === `r:${e.id}`} onClick={() => void run(`r:${e.id}`, () => restoreBackup(e))}
-                      title={t("Puts the mod's files back as they were before this change. Undo brings the change back")}>{t("Restore")}</Button>}
-                    <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(e.path)} />
-                    <IconButton size="sm" icon="trash" label={t("Move to Recycle Bin")} disabled={busy === `d:${e.id}`} onClick={() => void run(`d:${e.id}`, () => recycleBackups([e]))} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {mine.length > shown && <Button size="sm" variant="ghost" className="st-more" onClick={() => setShown(shown + 30)}>{tn(Math.min(30, mine.length - shown), "Show {n} more", "Show {n} more")}</Button>}
+            {items.length
+              ? <ThumbList items={items} view={view} label={t("Backups")} page={15} reset={`${sc}:${sort}:${q}`} min="12rem" />
+              : <p className="hint">{t("No backup matches the search.")}</p>}
             <div className="st-bk-clear">
               <Select value={age} onChange={setAge} title={t("Which backups to move to the Recycle Bin")} options={[
                 { value: "7", label: t("Older than a week") },

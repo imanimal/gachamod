@@ -1,17 +1,24 @@
 // Settings' pages, panels and single settings, with the words people use for them ("trash", "recycle bin" and "disk
-// space" all find how long removed mods keep their files). The global search lists the panels and settings, and
-// picking one opens Settings at it; the search at the top of Settings and Tools (menuSearch.ts) uses all three. AI
-// jobs show only when AI is on. Owner: SETTINGS/AI area.
+// space" all find how long removed mods keep their files), and the lists on Mods' Problems tab, which the search finds
+// too. The global search lists the panels, settings and lists, and picking one opens it; the search at the top of
+// Settings (menuSearch.ts) uses them all. AI jobs show only when AI is on. Owner: SETTINGS/AI area.
 import type { IconName } from "../../ui/Icon";
 import type { PageInfo } from "./Paged";
 import { aiShown, askAi } from "../../lib/ai";
 import { ideasTask } from "../../lib/recommend";
 import { registerCommands, type Command } from "../../lib/search";
-import { currentGame, go } from "../../lib/store";
+import { allGames, currentGame, emitApp, go } from "../../lib/store";
+import { openProblems, type ProblemsSection } from "../library/problemsPlace";
+import { dialogs, errorText } from "../../lib/api";
+import { toast } from "../../ui/toast";
 import { openXxmi } from "./parts";
 import { openFeedback, openGameCheck } from "../../lib/feedback";
 import { english, t } from "../../lib/i18n";
-import { MOVE_KEYWORDS } from "../tools/toolsSearch";
+import { gameShort } from "../../lib/games";
+import { nameSettingRows } from "../../lib/where";
+
+/** Search words for "Mods from other managers": the names people know their old manager by. */
+export const MOVE_KEYWORDS = "other mod manager move switch from import migrate take over imm integrated mod manager no reload nrmm jasm ssi skinselectimpact xxmm xx mod manager zzz mod manager peaky gimm gmm wzmm emmm fairy's secret folder flairx wuwa mod manager hestia presets";
 
 // Labels show in the user's language, and the search still finds them by their English names: shown() keeps each
 // label's English (english() has it right after t()), and the commands carry it in their keywords.
@@ -37,13 +44,17 @@ export const PAGES: PageInfo[] = [
     keywords: "fun extras easter eggs toys" },
   { id: "games", label: shown(t("Games")), icon: "controller", group: t("Games and mods"), tip: t("Game folders, one-game mode and XXMI Launcher"),
     keywords: "games and mod loaders game list paths locations" },
-  { id: "launch", label: shown(t("Launch")), icon: "play", group: t("Games and mods"), tip: t("How each game starts: XXMI or the exe, arguments, window mode, commands before and after, 3DMigoto's switches for mod makers and running as administrator"),
+  { id: "launch", label: shown(t("Launch")), icon: "play", group: t("Games and mods"), tip: t("How each game starts: XXMI or the exe, arguments, window mode, commands before and after, and running as administrator"),
     keywords: "launch options start starting run play command line" },
-  { id: "mods", label: shown(t("Mods")), icon: "mods", group: t("Games and mods"), tip: t("Mods from other managers, turning mods on, Mods folders, mod update checks, broken mods and the trash") },
+  { id: "mods", label: shown(t("Mods")), icon: "mods", group: t("Games and mods"), tip: t("Mods from other managers, .gachamod files, turning mods on, Mods folders, mod update checks, broken mods and the trash") },
+  { id: "ingame", label: shown(t("In game")), icon: "gamepad", group: t("Games and mods"), tip: t("The skin menu over the game, the key list and reloading mods while you play"),
+    keywords: "in-game menu overlay switch skins while you play skin key list reload tools utilities" },
   { id: "downloads", label: shown(t("Downloads")), icon: "downloads", group: t("Games and mods"), tip: t("Archives, slow downloads, files gachamod can't place and which parts of an archive install"),
     keywords: "downloads and installing installs installer installation" },
   { id: "disk", label: shown(t("Storage")), icon: "box", group: t("Games and mods"), tip: t("What takes disk space, by game, category or character, the biggest mods, mods installed twice and backups"),
     keywords: "disk space storage size cleanup clean duplicates big biggest usage used backups thumbnails cache originals extension data window cache clear free space" },
+  { id: "makers", label: shown(t("For mod makers")), icon: "code", group: t("Games and mods"), tip: t("3DMigoto's files, log and shader cache, the switches for making mods, and looking up a hash"),
+    keywords: "mod makers modding developer dev tools utilities 3dmigoto shaders hashes" },
   { id: "gamebanana", label: shown(t("GameBanana")), icon: "web", group: t("Online"), tip: t("Your GameBanana account, 1-click installs, creators you follow or block, mods for adults and the Browse banner"),
     keywords: "gamebanana account creators gb banana website site" },
   { id: "ai", label: shown(t("AI helper")), icon: "ai", group: t("Online"), tip: t("Which chatbot helps, what it may do, and whether the buttons show"),
@@ -72,19 +83,25 @@ export const SECTIONS: SectionInfo[] = [
   { id: "games", page: "games", label: shown(t("Games and their folders")), icon: "controller", keywords: "game folders paths add show hide detect one mode path install location directory exe" },
   { id: "xxmi", page: "games", label: shown(t("XXMI Launcher")), icon: "package", keywords: "xxmi launcher importer gimi srmi zzmi wwmi himi efmi version folder mod loader 3dmigoto update install" },
   { id: "launch", page: "launch", label: shown(t("Launch options")), icon: "play", keywords: "launch start arguments args window mode borderless fullscreen priority commands before after exe xxmi fps limit hdr graphics reshade close when the game starts unlocker unlock 120 steam restart restarting closes steam launch options localconfig keep fps cap limit warn warning kick frame rate framerate refresh lod bias fov mesh wounded effect dynamic character resolution quality client resource textures ray tracing illegal tool detected d3d11 dll cpu windowed full screen command line path force raise high precision ultra camera distance gachamod" },
-  { id: "migoto", page: "launch", label: shown(t("Mod maker switches")), icon: "code", keywords: "hunting mode dump shaders hide warnings log level calls debug logging enforce rendering 3dmigoto d3dx mod makers numpad shader hashes frame analysis" },
   { id: "game-start", page: "launch", label: shown(t("Run as administrator")), icon: "shield", keywords: "admin administrator elevated uac keys run as elevation privileges permissions rights" },
   { id: "others", page: "mods", label: shown(t("Mods from other managers")), icon: "swap", keywords: `${MOVE_KEYWORDS} another bring in transfer` },
+  { id: "packs", page: "mods", label: shown(t(".gachamod files")), icon: "package", keywords: "share and import export send friend backup gachamod pack file links library profiles" },
   { id: "mods", page: "mods", label: shown(t("Turning mods on and reloading the game")), icon: "mods", keywords: "new mods enable one skin shuffle reload f10 turning on activate auto rules per character keep key refresh" },
   { id: "mod-folders", page: "mods", label: shown(t("Mods folders")), icon: "folder", keywords: "mods folder path location directory where live detect find change pick set mod move relocate" },
   { id: "automatic", page: "mods", label: shown(t("Mod update checks and rescans")), icon: "refresh", keywords: "auto automatic background checks turn off disable mod updates rescan scan watch update scans" },
   { id: "broken-mods", page: "mods", label: shown(t("Mods a game update broke")), icon: "wand", keywords: "fixer fixes hash broken game update patch warning mute outdated broke after new version" },
   { id: "storage", page: "mods", label: shown(t("Trash and removed mods")), icon: "archive", keywords: "trash disk space removed files storage recycle bin deleted retention restore put back" },
+  { id: "ingame", page: "ingame", label: shown(t("Switch skins in game")), icon: "swap", keywords: "in game overlay switch mods skins without reload f10 toggle menu key keys f7 rebind shortcut live skin while you play over the drawn by exclusive fullscreen controller gamepad close after picking picked right away auto save medal obs steam recorder another app uses this characters" },
+  { id: "keylist", page: "ingame", label: shown(t("Key list in game")), icon: "keyboard", keywords: "mod keys toggles hotkeys help f8 in game overlay cheat sheet key list where it shows menu mods position corner" },
+  { id: "reload", page: "ingame", label: shown(t("Reloading mods in game")), icon: "refresh", keywords: "reload f10 refresh key shortcut hotkey after each every change when you go back switch back alt tab auto automatically load changes apply front focus" },
   { id: "installing", page: "downloads", label: shown(t("Downloads and installing")), icon: "downloads", keywords: "download archive zip 7z rar keep delete slow server install parts variants toggles new mods installs installer extract unzip unpack" },
   { id: "disk", page: "disk", label: shown(t("Disk space")), icon: "box", keywords: "disk space storage size cleanup clean free up drive full trash downloads archives backups shader cache by game by character category thumbnails pictures cache originals original files extension data window cache webview icons profile pictures in-game menu pictures clear" },
   { id: "disk-big", page: "disk", label: shown(t("Biggest mods")), icon: "sort", keywords: "big biggest largest heavy mods size sort off unused" },
   { id: "disk-dupes", page: "disk", label: shown(t("Mods installed twice")), icon: "layers", keywords: "duplicates duplicate copies twice same mod clean" },
   { id: "disk-backups", page: "disk", label: shown(t("Backups")), icon: "history", keywords: "backups backup undo restore copies originals before fix rebind database settings reset old clear recycle bin" },
+  { id: "dev", page: "makers", label: shown(t("Files and logs")), icon: "bug", keywords: "shader cache clear frame dumps frameanalysis log d3dx ini d3dx_user wipe reload loader folder shaderfixes 3dmigoto saved options" },
+  { id: "migoto", page: "makers", label: shown(t("Mod maker switches")), icon: "code", keywords: "hunting mode dump shaders hide warnings log level calls debug logging enforce rendering 3dmigoto d3dx mod makers numpad shader hashes frame analysis" },
+  { id: "hash", page: "makers", label: shown(t("Find a hash")), icon: "search", keywords: "hash lookup search which mod uses texture buffer ib vb" },
   { id: "account", page: "gamebanana", label: shown(t("GameBanana account")), icon: "user", keywords: "login log in sign gamebanana gb account signin signup register out logout connect" },
   { id: "integrations", page: "gamebanana", label: shown(t("1-click installs and .gachamod files")), icon: "link", keywords: "gachamod links protocol url .gachamod file association default app 1-click one click install" },
   { id: "creators", page: "gamebanana", label: shown(t("Creators")), icon: "user", keywords: "authors modders followed favourite favorite blocked prioritized whitelist blacklist artists follow favourites favorites block priority" },
@@ -168,6 +185,7 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-creators-fav", "creators", shown(t("Favourite creators")), "favorite favourites starred authors fav fave", "star"],
   ["set-creators-prio", "creators", shown(t("Prioritized creators")), "priority whitelist first top authors", "crown"],
   ["set-creators-blocked", "creators", shown(t("Blocked creators")), "block blacklist mute hide authors ban banned ignore", "block"],
+  ["set-creators-unfollowed", "creators", shown(t("Creators you stopped following")), "unfollow unfollowed unsubscribe stopped following follow again past former authors list recent", "feed"],
   ["set-feedback", "feedback", shown(t("Send feedback")), "feedback bug report problem suggestion idea contact developer message send a suggest feature request", "help"],
   ["set-tester", "feedback", shown(t("Tester options")), "tester testing experimental beta menu the game draws inside exclusive fullscreen switch skins live wuthering waves endfield", "check"],
   ["set-gamecheck", "feedback", shown(t("Check this game")), "test testing tester check game report works switching skins menu genshin star rail wuthering waves endfield", "check"],
@@ -197,6 +215,29 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-reload-key", "shortcuts", shown(t("Reload mods in game")), "reload f10 shortcut key bind rebind hotkey refresh game front focus load changes apply", "refresh"],
 ];
 
+/** A list on Mods' Problems tab: its id (the route's section there), name, a line saying what it lists, and words. */
+export interface ProblemList { id: ProblemsSection; label: string; icon: IconName; tip: string; keywords: string }
+
+/** The lists on Mods' Problems tab, which the search at the top of Settings finds too. A hit there opens the list in
+ *  Mods (library/problemsPlace.ts) rather than drawing it in Settings. */
+export const PROBLEM_LISTS: ProblemList[] = [
+  { id: "problems", label: shown(t("Problems")), icon: "warn", tip: t("What stops a mod from showing right in game"),
+    keywords: "problems issues broken mods mod not showing wrong missing files no ini errors health check ignored" },
+  { id: "fixes", label: shown(t("Fixes")), icon: "wand", tip: t("Fixers for mods a game update broke"),
+    keywords: "fix fixer fixes broken mods hash game update patch repair outdated need their author muted" },
+  { id: "conflicts", label: shown(t("Conflicts")), icon: "conflict", tip: t("Mods that are on and change the same parts of a model"),
+    keywords: "conflict conflicts conflicting overlap same parts model clash two mods" },
+  { id: "key-clashes", label: shown(t("Key clashes")), icon: "keyboard", tip: t("Mods that are on and use the same keys"),
+    keywords: "key clash clashes conflict conflicting same key toggles hotkeys keybinds" },
+];
+
+async function importPack() {
+  try {
+    const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: ["gachamod"] });
+    if (files?.[0]) emitApp({ type: "open-pack", path: files[0] });
+  } catch (e) { toast(errorText(e), true); }
+}
+
 /** The page a panel or a setting row is on, to open it when the panel or row isn't shown (AI turned off, an empty list). */
 export const sectionOf = (id: string): string | undefined => {
   const section = SETTINGS.find((s) => s[0] === id)?.[1] ?? id;
@@ -211,6 +252,9 @@ export function settingsWhere(panel: string): string {
   if (!sec || !page) return t("Settings");
   return sec.label === page.label ? t("Settings › {page}", { page: page.label }) : t("Settings › {page} › {panel}", { page: page.label, panel: sec.label });
 }
+
+// an Undo toast's link to a setting row (lib/where.ts settingPlace) is named by the row's panel and page
+nameSettingRows((row) => settingsWhere(SETTINGS.find((s) => s[0] === row)?.[1] ?? row));
 
 registerCommands("settings", () => {
   const list: Command[] = SECTIONS.map((s) => {
@@ -238,6 +282,24 @@ registerCommands("settings", () => {
   list.push({ id: "act:xxmi", title: shown(t("Open XXMI Launcher")), section: "Actions", icon: "external", keywords: "xxmi launcher open start run", run: openXxmi });
 
   const g = currentGame();
+  if (g) {
+    // the Problems tab itself is one of the shell's pages; these are the lists on it
+    for (const p of PROBLEM_LISTS) {
+      if (p.id === "problems") continue;
+      list.push({ id: `problems:${p.id}`, title: p.label, section: "Pages", icon: p.icon, keywords: p.keywords, where: t("Mods › Problems"), run: () => openProblems(p.id) });
+    }
+    const packs = settingsWhere("packs");
+    list.push({ id: "act:import-pack", title: shown(t("Import a .gachamod")), section: "Actions", icon: "import", where: packs,
+      keywords: "import open gachamod pack file shared friend add mods profiles", run: () => void importPack() });
+    if (g.modCount > 0) {
+      list.push({ id: "act:share", title: t("Share {game} library", { game: gameShort(g) }), section: "Actions", icon: "share", hint: ".gachamod", where: packs,
+        keywords: "export share send friend backup gachamod pack links library mods profiles", run: () => emitApp({ type: "export-pack", game: g.id, scope: "game" }) });
+    }
+    if (allGames().filter((x) => x.modsDir && x.modCount > 0).length > 1) {
+      list.push({ id: "act:share-all", title: shown(t("Share every game")), section: "Actions", icon: "share", hint: ".gachamod", where: packs,
+        keywords: "export share send friend backup gachamod pack links all games library", run: () => emitApp({ type: "export-pack", game: g.id, scope: "all" }) });
+    }
+  }
   if (aiShown("useful")) {
     list.push({ id: "ai:theme", title: shown(t("Make a theme with your chatbot")), section: "Actions", icon: "ai", keywords: "ai chatbot theme generate custom colours chatgpt claude",
       run: () => askAi({ kind: "theme", game: g?.id }) });

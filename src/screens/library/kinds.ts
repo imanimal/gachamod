@@ -9,7 +9,7 @@ import { t } from "../../lib/i18n";
 export type LibKind = "ui" | "tool" | "weapon" | "other";
 
 export const LIB_KINDS: Array<{ value: LibKind; label: string; icon: IconName; title: string }> = [
-  { value: "ui", label: t("UI"), icon: "layout", title: t("Menus, icons, the HUD and loading screens") },
+  { value: "ui", label: t("UI"), icon: "window", title: t("Menus, icons, the HUD and loading screens") },
   { value: "tool", label: t("Tools and fixes"), icon: "tool", title: t("Shader and effect libraries like RabbitFX and ORFix, removers, camera mods and other fixes") },
   { value: "weapon", label: t("Weapons"), icon: "sword", title: t("Weapon models") },
   { value: "other", label: t("Other"), icon: "box", title: t("Mods without a character that aren't UI, tools or weapons, like NPCs, pets and objects") },

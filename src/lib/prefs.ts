@@ -5,15 +5,18 @@ import { useSyncExternalStore } from "react";
 import { settings } from "./api";
 import { record } from "./history";
 import { t } from "./i18n";
+import { go } from "./store";
+import { place, settingPlace, type Place } from "./where";
 
-interface Pref<T> {
+export interface Pref<T> {
   get: () => T;
   use: () => T;
   /** Set and save. `label` records an undo step for Ctrl+Z and the title bar's undo list ("Blocked Somebody"), without
    *  a toast: the control that changed it shows the new state. `say` adds a toast with Undo, for a change that reaches
    *  past what's on screen: true shows the label, a string shows those words instead (no names in toasts). `brief`
-   *  is the name-free words for Undo and Redo when the label names things and `say` isn't a string. */
-  set: (v: T, label?: string, say?: true | string, brief?: string) => Promise<void>;
+   *  is the name-free words for Undo and Redo when the label names things and `say` isn't a string. `place` is where
+   *  the setting lives (lib/where.ts): the Undo toast links to it, so people know where to change it back later. */
+  set: (v: T, label?: string, say?: true | string, brief?: string, place?: Place) => Promise<void>;
   /** Resolves once the saved value has been read. */
   ready: Promise<void>;
 }
@@ -40,10 +43,10 @@ export function pref<T>(key: string, fallback: T, parse: (raw: string) => T | un
     get: () => { void load(); return value; },
     use: () => useSyncExternalStore(sub, () => value),
     get ready() { return load(); },
-    set: async (v, label, say, brief) => {
+    set: async (v, label, say, brief, place) => {
       const before = value;
       await save(v);
-      if (label) record({ label, brief: typeof say === "string" ? say : brief, undo: () => save(before), redo: () => save(v) }, !say);
+      if (label) record({ label, brief: typeof say === "string" ? say : brief, place, undo: () => save(before), redo: () => save(v) }, !say);
     },
   };
   all.set(key, p as Pref<unknown>);
@@ -83,6 +86,8 @@ export interface CreatorFlags extends CreatorRef {
   at?: number;
   /** Newest mod time already seen (unix s), for the "new from creators you follow" count. */
   seen?: number;
+  /** When you stopped following them (unix ms), for Settings' Stopped following list. Following again clears it. */
+  unfollowed?: number;
 }
 export type CreatorFlag = "sub" | "fav" | "prio" | "blocked";
 const FLAG_WORDS: Record<CreatorFlag, [(name: string) => string, (name: string) => string]> = {
@@ -144,23 +149,46 @@ export const reloadShortcutPref = pref<string>("keys.reloadInGame", "F10", (r) =
 let remoteFollow: ((id: number, on: boolean) => Promise<void>) | null = null;
 export function setRemoteFollow(f: typeof remoteFollow) { remoteFollow = f; }
 
+/** How many creators Settings' Stopped following list keeps, newest first. */
+const UNFOLLOWED_KEEP = 20;
+// an entry with nothing left to remember goes
+const emptyFlags = (c: CreatorFlags) => !c.sub && !c.fav && !c.prio && !c.blocked && c.seen === undefined && !c.unfollowed;
+/** Take a creator off the Stopped following list in `list` (changed in place). */
+function dropUnfollowed(list: Record<string, CreatorFlags>, id: number) {
+  const c = list[String(id)];
+  if (!c?.unfollowed) return;
+  const rest = { ...c };
+  delete rest.unfollowed;
+  if (emptyFlags(rest)) delete list[String(id)]; else list[String(id)] = rest;
+}
+
 /** Turn one flag on or off for a creator, with Undo. Blocking also stops following and prioritizing. The button that
  *  did it shows the new state, so only changes that reach further toast: blocking (their mods vanish), a follow that
- *  goes to GameBanana too, and `say` for a control that goes away (a row in a list). */
+ *  goes to GameBanana too, and `say` for a control that goes away (a row in a list). Stopping following puts them on
+ *  Settings' Stopped following list. The Undo toast for blocking or stopping following links to that list. */
 export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, say = false) {
   const before = creatorsPref.get();
   const list = { ...before };
   const old = list[String(c.id)];
   const next: CreatorFlags = { ...(old ?? {}), id: c.id, name: c.name || old?.name || t("Member {id}", { id: String(c.id) }), avatar: c.avatar ?? old?.avatar ?? null, [flag]: on, at: Date.now() };
-  if (flag === "blocked" && on) { next.sub = false; next.prio = false; next.fav = false; }
+  const blocking = flag === "blocked" && on;
+  const unfollowing = flag === "sub" && !on && !!old?.sub;
+  if (blocking) { next.sub = false; next.prio = false; next.fav = false; }
   if (flag !== "blocked" && on) next.blocked = false;
   if (flag === "prio" && on) next.sub = true;
-  if (!next.sub && !next.fav && !next.prio && !next.blocked && next.seen === undefined) delete list[String(c.id)];
+  if (unfollowing) next.unfollowed = Date.now();
+  if (next.sub) delete next.unfollowed;
+  if (emptyFlags(next)) delete list[String(c.id)];
   else list[String(c.id)] = next;
+  if (unfollowing) {
+    const gone = Object.values(list).filter((x) => x.unfollowed && !x.sub).sort((a, b) => b.unfollowed! - a.unfollowed!);
+    for (const x of gone.slice(UNFOLLOWED_KEEP)) dropUnfollowed(list, x.id);
+  }
   const [yes, no] = FLAG_WORDS[flag];
   const label = (on ? yes : no)(next.name);
   const brief = FLAG_BRIEF[flag][on ? 0 : 1];
-  const blocking = flag === "blocked" && on;
+  // where to change it back once the toast is gone
+  const where = blocking ? settingPlace("set-creators-blocked") : unfollowing ? settingPlace("set-creators-unfollowed") : undefined;
   const subBefore = !!old?.sub, subAfter = !!list[String(c.id)]?.sub;
   const rf = remoteFollow;
   if (rf && subBefore !== subAfter) {
@@ -168,10 +196,19 @@ export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, sa
     const put = async (v: Record<string, CreatorFlags>, sub: boolean) => { await creatorsPref.set(v); await rf(c.id, sub); };
     void put(list, subAfter);
     const gb = blocking ? t("Blocked the creator and unfollowed them on GameBanana") : subAfter ? t("Followed the creator on GameBanana too") : t("Unfollowed the creator on GameBanana too");
-    record({ label: t("{label}, on GameBanana too", { label }), brief: gb, undo: () => put(before, subBefore), redo: () => put(list, subAfter) });
+    record({ label: t("{label}, on GameBanana too", { label }), brief: gb, place: where, undo: () => put(before, subBefore), redo: () => put(list, subAfter) });
     return;
   }
-  void creatorsPref.set(list, label, blocking || say ? brief : undefined, brief);
+  void creatorsPref.set(list, label, blocking || say ? brief : undefined, brief, where);
+}
+
+/** Take a creator off Settings' Stopped following list, with Undo. */
+export function forgetUnfollowed(c: CreatorRef) {
+  const list = { ...creatorsPref.get() };
+  const old = list[String(c.id)];
+  if (!old?.unfollowed) return;
+  dropUnfollowed(list, c.id);
+  void creatorsPref.set(list, t("Removed {name} from Stopped following", { name: old.name }), t("Removed the creator from the list"));
 }
 
 /** Note the newest mod time seen for followed creators (no undo). */
@@ -192,9 +229,13 @@ export const useHiddenMods = () => hiddenModsPref.use();
 /** Names of the hidden mods by id, so the hidden list can say what they are. Mods hidden before names were kept have none. */
 export const hiddenNamesPref = jsonPref<Record<string, string>>("browse.hidden.names", {});
 export const useHiddenNames = () => hiddenNamesPref.use();
-export async function hideMod(id: number, name: string, hide = true) {
+/** A small copy of each hidden mod's picture by id, and whether it's for adults, so the hidden list can show it. */
+export interface HiddenPic { src: string; nsfw: boolean }
+export const hiddenPicsPref = jsonPref<Record<string, HiddenPic>>("browse.hidden.pics", {});
+export const useHiddenPics = () => hiddenPicsPref.use();
+export async function hideMod(id: number, name: string, hide = true, pic?: HiddenPic | null) {
   // the saved lists may still be loading, and setting one before then would replace what was saved
-  await Promise.all([hiddenModsPref.ready, hiddenNamesPref.ready]);
+  await Promise.all([hiddenModsPref.ready, hiddenNamesPref.ready, hiddenPicsPref.ready]);
   const now = new Set(hiddenModsPref.get());
   if (hide) now.add(id); else now.delete(id);
   // names stay when a mod is shown again, so Undo keeps them; they are pruned the next time something is hidden
@@ -203,11 +244,17 @@ export async function hideMod(id: number, name: string, hide = true) {
     for (const [k, v] of Object.entries(hiddenNamesPref.get())) if (now.has(Number(k))) names[k] = v;
     names[String(id)] = name;
     void hiddenNamesPref.set(names);
+    const pics: Record<string, HiddenPic> = {};
+    for (const [k, v] of Object.entries(hiddenPicsPref.get())) if (now.has(Number(k))) pics[k] = v;
+    if (pic) pics[String(id)] = pic;
+    void hiddenPicsPref.set(pics);
   }
-  // hiding takes the card away, so it toasts with Undo; showing again is plain
+  // hiding takes the card away, so it toasts with Undo and a link to the list of hidden mods; showing again is plain
   void hiddenModsPref.set([...now], hide ? t("Hid {name} from Browse", { name }) : t("Showing {name} in Browse again", { name }), hide || undefined,
-    hide ? t("Hid the mod from Browse") : t("Showing the mod in Browse again"));
+    hide ? t("Hid the mod from Browse") : t("Showing the mod in Browse again"), hide ? hiddenModsPlace() : undefined);
 }
+/** Browse's Filters, open on the list of mods you hid (the route's `filters`, read by screens/browse/GbBrowser.tsx). */
+const hiddenModsPlace = () => place(t("Browse › Filters › Hidden mods"), () => go({ view: "browse", filters: "hidden" }), t("Opens the list of mods you hid"));
 /** Show every hidden mod in Browse again (Undo in the toast). */
 export function showAllHiddenMods() {
   if (!hiddenModsPref.get().length) return;

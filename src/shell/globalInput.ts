@@ -1,5 +1,5 @@
 // App-wide input: the right-click menu for anything without its own (copy and paste in fields, copy and search
-// for selected text, else Back, Forward, Search, Undo, Redo, Settings or Tools in Settings), the mouse's side buttons for Back and
+// for selected text, else Back, Forward, Search, Undo, Redo, and Settings, or its search when Settings is open), the mouse's side buttons for Back and
 // Forward (WebView2 would otherwise run its own history and leave the app), and keys pressed in a text field staying
 // with that field until they're let go. Owner: SHELL area.
 import { canRedo, canUndo, redo, undo } from "../lib/history";
@@ -7,6 +7,7 @@ import { back, currentRoute, forward, go, recentPages } from "../lib/store";
 import { openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { toast } from "../ui/toast";
 import { openPalette, toggleHelp } from "./state";
+import { focusSearch } from "../lib/keys";
 import { t } from "../lib/i18n";
 
 
@@ -40,7 +41,7 @@ function fieldItems(f: Field): MenuEntry[] {
   ];
 }
 
-/** The page menu. What's already open offers its counterpart: Tools in Settings, the shortcuts in the search. */
+/** The page menu. What's already open offers its counterpart: the settings search in Settings, the shortcuts in the search. */
 function pageItems(inSearch: boolean): MenuEntry[] {
   return [
     { label: t("Back"), icon: "left", keys: "Alt+Left", disabled: !recentPages(-1, 1).length, onClick: () => back() },
@@ -53,8 +54,8 @@ function pageItems(inSearch: boolean): MenuEntry[] {
     { label: t("Redo"), icon: "redo", keys: "Ctrl+Y", disabled: !canRedo(), onClick: () => void redo() },
     "-",
     currentRoute().view === "settings"
-      ? { label: t("Tools"), icon: "tools", keys: "Ctrl+6", onClick: () => go("tools") }
-      : { label: t("Settings"), icon: "settings", keys: "Ctrl+7", onClick: () => go("settings") },
+      ? { label: t("Search settings"), icon: "search", keys: "Ctrl+F", onClick: () => { focusSearch(); } }
+      : { label: t("Settings"), icon: "settings", keys: "Ctrl+6", onClick: () => go("settings") },
   ];
 }
 

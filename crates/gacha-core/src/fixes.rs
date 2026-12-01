@@ -87,7 +87,7 @@ pub struct Tried {
     pub changed: u32,
 }
 
-/// What the fix data holds for a game, for Tools > Fixes.
+/// What the fix data holds for a game, for Mods > Problems > Fixes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FixInfo {

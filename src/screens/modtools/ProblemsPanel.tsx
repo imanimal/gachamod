@@ -1,4 +1,4 @@
-// The Problems panel on the Tools screen: broken parts of mods and warnings, each with its fix when gachamod has one,
+// The Problems panel on Mods' Problems tab: broken parts of mods and warnings, each with its fix when gachamod has one,
 // and a way to ignore the rest. Owner: MODTOOLS area.
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "../../lib/store";
@@ -46,7 +46,7 @@ export function ProblemsPanel() {
   // warnings alone (a texture the .ini names but the mod doesn't ship) rarely show in game: folded away, not counted
   const brokenRows = listed.filter((r) => r.shown.some((p) => p.severity === "bad"));
   const warnRows = listed.filter((r) => !brokenRows.includes(r));
-  // mods that are off don't count, the same as on the Tools badge (problems.ts badgeKeys)
+  // mods that are off don't count, the same as in the red count on Mods (problems.ts badgeKeys)
   const badCount = brokenRows.reduce((s, r) => s + (r.m.enabled ? r.shown.filter((p) => p.severity === "bad").length : 0), 0);
   const auto = list ? autoFixes(list, ign, game).length : 0;
 
@@ -58,7 +58,7 @@ export function ProblemsPanel() {
             onClick={() => void run("all", () => fixAll(game, list!, ign))}>{t("Fix all")}</Button>
         )}
         {total > 0 && (
-          <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Hide everything listed here. It stops counting on Tools and moves to Ignored")}
+          <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Hide everything listed here. It stops counting on Mods and moves to Ignored")}
             onClick={() => ignoreAll(game, list!)}>{t("Ignore all")}</Button>
         )}
         <Button size="sm" variant="ghost" icon="refresh" busy={checking} onClick={check} disabled={!list} title={t("Look for problems in every mod again")}>{t("Check again")}</Button>
@@ -116,7 +116,7 @@ function ModRow({ game, m, shown, busy, run }: {
     <li className="tp-problem">
       <div className="tp-problem-h row">
         <ModLink game={game} modId={m.modId} name={m.name} className="grow" />
-        {!m.enabled && <Badge tone="muted" title={t("This mod is off, so the problems don't count on Tools")}>{t("Off")}</Badge>}
+        {!m.enabled && <Badge tone="muted" title={t("This mod is off, so the problems don't count on Mods")}>{t("Off")}</Badge>}
         {download && (q
           ? <Button size="sm" variant="ghost" icon={q.icon} title={q.title} onClick={q.run}>{q.label}</Button>
           : m.source
@@ -125,7 +125,7 @@ function ModRow({ game, m, shown, busy, run }: {
               onClick={() => void run(`dl${m.modId}`, () => downloadAgain(game, m))}>{busy === `dl${m.modId}` ? t("Finding file") : t("Download again")}</Button>
           : <Button size="sm" variant="ghost" icon="search" title={t("This mod isn't linked to GameBanana. Search for it there by name")}
               onClick={() => findOnline(m)}>{t("Find on GameBanana")}</Button>)}
-        <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Stop listing these problems. They stop counting on Tools and move to Ignored")}
+        <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Stop listing these problems. They stop counting on Mods and move to Ignored")}
           onClick={() => ignore(game, m, shown)}>{t("Ignore")}</Button>
       </div>
       <ul className="tp-problem-items">

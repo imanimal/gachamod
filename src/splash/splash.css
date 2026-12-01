@@ -6,12 +6,12 @@
   background: var(--splash-bg, #0c0e13); color: var(--splash-ink, #e6e8ef); cursor: default; user-select: none; -webkit-user-select: none;
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-kerning: normal; }
 
-/* the tip: .splash-tip-i (a 24px line icon) over .splash-tip-t (text with <kbd>s). [data-wait] until its fonts load */
+/* the tip: .splash-tip-i (a 24px outline icon) over .splash-tip-t (text with <kbd>s). [data-wait] until its fonts load */
 .splash-tip { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 1.15rem;
   max-width: min(34rem, 84vw); padding: 0 1rem; text-align: center; transition: opacity .28s ease-out; }
 .splash-tip[data-wait] { opacity: 0; transition: none; }
-.splash-tip-i { width: 1.75rem; height: 1.75rem; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round;
-  opacity: .5; }
+.splash-tip-i { width: 1.75rem; height: 1.75rem; opacity: .5; }
+.splash-tip-i > path { fill: currentColor; stroke: currentColor; stroke-width: var(--i-add, 0); stroke-linejoin: round; }
 .splash-tip-t { font-family: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400; font-size: 1.06rem;
   line-height: 1.65; letter-spacing: .005em; text-wrap: balance; opacity: .78; }
 .splash-tip kbd { display: inline-block; min-width: 1.55em; margin: 0 .12em; padding: .02em .42em; border-radius: 5px; vertical-align: .06em; text-align: center;

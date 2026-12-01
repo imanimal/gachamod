@@ -38,7 +38,6 @@ import { Downloads } from "./screens/downloads/Downloads";
 import { OnlineOverlays } from "./screens/browse/OnlineOverlays";
 import { Profiles } from "./screens/profiles/Profiles";
 import { NewProfileHost } from "./screens/profiles/ProfileEditor";
-import { Tools } from "./screens/tools/Tools";
 import { Settings } from "./screens/settings/Settings";
 import { Extensions } from "./screens/extensions/Extensions";
 import { FormatIntro, SetupPage, setupDone, welcome } from "./screens/settings/Onboarding";
@@ -55,6 +54,7 @@ import { installModSubWatch } from "./lib/subscriptions";
 import { followGame, isPlayLink, quickstart } from "./screens/home/quickstart";
 import { splashReady } from "./splash/splash";
 import { t } from "./lib/i18n";
+import { settingPlace } from "./lib/where";
 
 
 export function App() {
@@ -190,7 +190,7 @@ export function App() {
             if (!reviewUnsurePref.get()) return;
             toast(t("gachamod wasn't sure where some of this mod's files go. Check the folder against the mod's install steps"), false,
               { label: t("Review files"), run: () => { shellApi.openPath(review).catch((e) => toast(errorText(e), true)); } },
-              { label: t("Don't show again"), run: () => void reviewUnsurePref.set(false, t("Stopped asking about files gachamod can't place"), true) });
+              { label: t("Don't show again"), run: () => void reviewUnsurePref.set(false, t("Stopped asking about files gachamod can't place"), true, undefined, settingPlace("set-review-unsure")) });
           });
         }
         if (o && p.installed?.length) { void afterInstall(p.text, o.game, p.installed); return; }
@@ -250,7 +250,7 @@ export function App() {
       palette: (typed) => openPalette(typed, !!typed), sidebar: toggleSide, menu: menuForFocus,
     });
     const offPad = installGamepad({
-      // the sidebar's order, the same as Ctrl+1 to Ctrl+7
+      // the sidebar's order, the same as Ctrl+1 to Ctrl+6
       nextView: (d) => { const cur = KEY_VIEWS.indexOf(routeRef.current); go(KEY_VIEWS[cur < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (cur + d + KEY_VIEWS.length) % KEY_VIEWS.length]!); },
       nextGame, back: () => back(), play, menu: menuForFocus, palette: () => openPalette(),
     });
@@ -300,7 +300,6 @@ export function App() {
     : view === "browse" ? <Browse />
     : view === "downloads" ? <Downloads />
     : view === "profiles" ? <Profiles />
-    : view === "tools" ? <Tools />
     : view === "extensions" ? <Extensions />
     : <Settings />;
 

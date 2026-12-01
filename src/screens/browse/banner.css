@@ -1,9 +1,10 @@
 /* The banner at the top of Browse's main listing (Banner.tsx): one wide slide at a time, picture on the left and the
    mod on the right, flat in the Default look. Game themes can style .gb-banner and its parts. */
 .gb-banner { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; container-type: inline-size; }
-/* the slides scroll sideways with no scroll bar: the wheel (sideScroll.ts), a mouse drag (Banner.tsx), touch, the
-   arrow keys and the buttons below move them. Whole slides show, so the row has no fade at its ends */
-.gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow-x: auto; scrollbar-width: none; --side-fade: 0px; }
+/* the slides sit in a row that scrolls sideways with no scroll bar, a whole slide at a time: the wheel steps them
+   (lib/smoothScroll.ts wheelSteps), and a mouse drag, touch, the arrow keys and the buttons below move them
+   (Banner.tsx). It never moves up or down, and the browser never shifts it to keep something in view */
+.gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow: auto hidden; overflow-anchor: none; scrollbar-width: none; }
 .gb-banner-track::-webkit-scrollbar { display: none; }
 .gb-banner-track.is-dragging { cursor: grabbing; user-select: none; }
 .gb-banner-slide { flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(15rem, 1fr); height: clamp(13rem, 24vw, 20rem);

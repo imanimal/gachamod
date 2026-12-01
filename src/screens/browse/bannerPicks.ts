@@ -15,7 +15,8 @@ import bundledPicks from "../../../curated/picks.json";
 import { t } from "../../lib/i18n";
 
 const onOff = (r: string) => (r === "1" ? true : r === "0" ? false : undefined);
-/** Whether the banner shows on Browse's main listing (Settings, GameBanana, Browse; Browse's Filters; its own Hide). */
+/** Whether the banner shows on Browse's main listing (Settings, GameBanana, Browse; Browse's Filters; its own Not
+ *  interested turns it off). */
 export const bannerPref = pref<boolean>("browse.banner", true, onOff, (v) => (v ? "1" : "0"));
 /** Whether the mod of the day comes from the hand-picked list, read from GitHub once a day (Settings, Fun extras and
  *  Online lookups). Off, nothing is read and GameBanana's pick shows. The key is the one the old gift button used. */

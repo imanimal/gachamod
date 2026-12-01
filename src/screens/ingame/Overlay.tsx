@@ -11,7 +11,7 @@
 // more mods as the list scrolls, a mod's page with its files, and creators' pages.
 // Downloads: the app's Downloads screen.
 // The window has pages of its own (lib/store.ts), so the app's parts work here as they are: a tab is a view, a mod's
-// page is a route. A page only the app has (Settings, Tools) opens in gachamod's own window.
+// page is a route. A page only the app has (Settings) opens in gachamod's own window.
 // In a browser, #overlay shows it with the demo data. Owner: INGAME area.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { app as appApi, errorText, fileUrl, library, skinMenu, type GameId, type GameState, type LiveGroup, type LiveInfo, type ModEntry } from "../../lib/api";
@@ -155,7 +155,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const tabList = keysOn ? TABS : TABS.filter((x) => x !== "keys");
   const tabsRef = useRef(tabList);
   tabsRef.current = tabList;
-  // the menu's keys as the player picked them (Tools, Switch skins in game, Menu keys)
+  // the menu's keys as the player picked them (Settings, In game, Switch skins in game)
   const bindsRef = useRef(info?.menu.binds);
   bindsRef.current = info?.menu.binds;
   const route = useRoute();
@@ -193,7 +193,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
     go({ view: VIEW_OF[next] });
   }, []);
   const openKeySettings = useCallback(() => {
-    skinMenu.openInApp(game, { view: "tools", section: "keylist" }).catch((e) => toast(errorText(e), true));
+    skinMenu.openInApp(game, { view: "settings", section: "keylist" }).catch((e) => toast(errorText(e), true));
   }, [game]);
   /** A mod's Toggles tag: its keys on the Keys tab, or the key list's settings while the key list is off. */
   const keysOf = (m: ModEntry) => {
@@ -496,7 +496,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
     !m.enabled && !!m.character && { label: t("Turn on with others"), icon: "layers", keys: "Shift+Enter",
       title: t("Turns it on and keeps {character}'s other mods on, for mods that go together like a hair recolour and an outfit", { character: m.character }),
       onClick: () => void turn(m, true, true) },
-    m.enabled && { label: t("Turn off"), icon: "block", keys: "Enter", onClick: () => void turn(m, false) },
+    m.enabled && { label: t("Turn off"), icon: "power", keys: "Enter", onClick: () => void turn(m, false) },
     { label: t("Details"), icon: "info", keys: "I", onClick: () => setDetail({ mod: m }) },
     m.hasKeys && { label: t("Show keys"), icon: "keyboard", onClick: () => keysOf(m) },
   ];
@@ -504,7 +504,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const modOf = (id: string) => mods?.find((m) => m.id === id) ?? null;
   /** Right-click menu of a live skin. */
   const skinMenuOf = (w: Who, slot: number, full: ModEntry | null): MenuEntry[] => [
-    { label: t("Show in game"), icon: "play", keys: "Enter", onClick: () => void pick(w, slot) },
+    { label: t("Show in game"), icon: "eye", keys: "Enter", onClick: () => void pick(w, slot) },
     !!full && !!w.showing && w.group?.active !== slot && { label: t("Show next to {name}", { name: w.showing }), icon: "layers", keys: "Shift+Enter",
       title: t("Turns it on next to {name} instead of replacing it. It stops switching in game, and the game shows it after it reloads mods", { name: w.showing }),
       onClick: () => void beside(full!, w.showing!) },
@@ -649,7 +649,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
 
         {detail && tab === "mine" && (
           <aside className="ov-detail" aria-label={t("Details")}>
-            <IconButton icon="x" label={t("Back")} title={t("Back (Esc)")} className="ov-detail-x" onClick={() => setDetail(null)} />
+            <IconButton icon="x" label={t("Close")} title={t("Close (Esc)")} className="ov-detail-x" onClick={() => setDetail(null)} />
             <ModDetail game={game} m={detail.mod} group={everyone.find((w) => w.group?.mods.some((x) => x.modId === detail.mod.id)) ?? null} busy={!!busy}
               onShow={(w, slot) => void pick(w, slot)} onTurn={(on) => void turn(detail.mod, on)} onKeys={() => keysOf(detail.mod)}
               onTag={(tag) => { setQ(tag); setDetail(null); }} />
