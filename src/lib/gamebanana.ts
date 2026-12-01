@@ -100,8 +100,9 @@ export interface GbUpdate { id: number; name: string; version: string | null; ad
 
 /** "popular" and "downloads" are most downloaded of all time; "week" and "month" are the most liked mods added in
  *  the last 7 or 30 days (gathered from the newest pages, GameBanana has no such sort). "relevance" is the best match
- *  for a search (most downloaded without one). */
-export type GbSort = "relevance" | "popular" | "newest" | "updated" | "downloads" | "likes" | "views" | "week" | "month";
+ *  for a search (most downloaded without one). "ripe" is the Ripe tab of a game's page on GameBanana: new and
+ *  recently updated mods, the ones getting attention first (latest changed first for a category, member or search). */
+export type GbSort = "relevance" | "ripe" | "popular" | "newest" | "updated" | "downloads" | "likes" | "views" | "week" | "month";
 
 export interface ListQuery {
   /** 0 lists every game (a creator's mods everywhere). */
@@ -514,8 +515,10 @@ const INDEX_SORT: Record<GbSort, string> = {
   relevance: "Generic_MostDownloaded", popular: "Generic_MostDownloaded", downloads: "Generic_MostDownloaded", newest: "Generic_Newest",
   updated: "Generic_LatestUpdated", likes: "Generic_MostLiked", views: "Generic_MostViewed",
   week: "Generic_Newest", month: "Generic_Newest",
+  // the Ripe feed can't be narrowed to a category or a member: those lists go by the latest added or changed
+  ripe: "Generic_LatestModified",
 };
-const SEARCH_ORDER: Partial<Record<GbSort, string>> = { popular: "popularity", downloads: "popularity", newest: "date", updated: "udate", week: "date", month: "date", likes: "popularity", views: "popularity" };
+const SEARCH_ORDER: Partial<Record<GbSort, string>> = { popular: "popularity", downloads: "popularity", newest: "date", updated: "udate", ripe: "udate", week: "date", month: "date", likes: "popularity", views: "popularity" };
 const WINDOW_DAYS: Partial<Record<GbSort, number>> = { week: 7, month: 30 };
 
 /** A tool on GameBanana (a fixer, a script). */
@@ -537,9 +540,46 @@ export function gameTools(gbGameId: number): Promise<GbTool[]> {
 /** Likes, plus views and comments in like-sized units (a mod gets roughly one like per 80 to 100 views). */
 export const attention = (c: Pick<GbCard, "likes" | "views" | "comments">) => c.likes + c.views / 100 + (c.comments ?? 0) / 2;
 
+/** The Ripe feed's pages hold 15 records whatever is asked for. */
+const FEED_PER = 15;
+
+/** One page of a game's Ripe feed (Game/<id>/Subfeed, sort "default"): as many feed pages as fill `perPage`. */
+async function ripePage(q: ListQuery, page: number): Promise<ListResult> {
+  const per = Math.ceil(Math.min(50, Math.max(1, q.perPage ?? 30)) / FEED_PER);
+  const first = (page - 1) * per + 1;
+  const parts = await Promise.all(Array.from({ length: per }, (_, i) => feedPage(q.gbGameId, first + i, q.signal)));
+  const seen = new Set<number>();
+  // the feed moves while it's read, so a mod can come round on the next page too
+  const items = parts.flatMap((p) => p.items).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  const total = Math.max(0, ...parts.map((p) => p.total));
+  return { items, total, complete: parts.some((p) => p.complete) || page * per * FEED_PER >= total };
+}
+
+/** One page of the feed. It also lists requests, questions and works in progress: only mods are asked for. */
+function feedPage(gbGameId: number, page: number, signal?: AbortSignal): Promise<ListResult> {
+  const url = `${GB}/Game/${gbGameId}/Subfeed?_nPage=${page}&_sSort=default&_csvModelInclusions=Mod`;
+  return cached(`list:${url}`, MIN5, async () => {
+    const charCat = charCatForGb(gbGameId);
+    const [raw, chars] = await Promise.all([getJson(url, signal), charsQuiet(charCat)]);
+    const o = obj(raw);
+    const meta = obj(o?._aMetadata);
+    const records = arr(o?._aRecords);
+    const items: GbCard[] = [];
+    for (const r of records) {
+      const c = parseCard(r, chars);
+      if (!c) continue;
+      items.push(c);
+      if (charCat && c.category && !c.character && catIdFromUrl(obj(obj(r)?._aRootCategory)?._sProfileUrl) === charCat) noteCharCategory(charCat, c.category);
+    }
+    const total = num(meta?._nRecordCount) ?? items.length;
+    return { items, total, complete: meta?._bIsComplete === true || records.length === 0 || page * FEED_PER >= total } satisfies ListResult;
+  });
+}
+
 /** One page straight from GameBanana (no week/month gathering). */
 async function rawPage(q: ListQuery, sort: GbSort, page: number): Promise<ListResult> {
   const search = q.search?.trim() ?? "";
+  if (sort === "ripe" && !search && q.gbGameId && !q.categoryId && !q.submitterId) return ripePage(q, page);
   let url: string;
   let perPage: number;
   if (search) {
@@ -610,6 +650,7 @@ export async function listMods(q: ListQuery): Promise<ListResult> {
 const SORT_CMP: Partial<Record<GbSort, (a: GbCard, b: GbCard) => number>> = {
   newest: (a, b) => b.added - a.added,
   updated: (a, b) => b.updated - a.updated,
+  ripe: (a, b) => Math.max(b.added, b.updated) - Math.max(a.added, a.updated),
   likes: (a, b) => b.likes - a.likes,
   views: (a, b) => b.views - a.views,
 };
@@ -1065,6 +1106,65 @@ export async function modCards(ids: number[], signal?: AbortSignal): Promise<GbC
   return want.map((id) => byId.get(id)).filter((c): c is GbCard => !!c);
 }
 
+// ── a game's top mods ──
+
+/** The spans GameBanana ranks a game's top mods over (Game/<id>/TopSubs), shortest first. */
+export type GbTopPeriod = "today" | "week" | "month" | "3month" | "6month" | "year" | "alltime";
+const TOP_PERIODS: readonly GbTopPeriod[] = ["today", "week", "month", "3month", "6month", "year", "alltime"];
+/** A top mod and the span it tops: "today" is among the most liked mods added today. */
+export interface GbTop { period: GbTopPeriod; card: GbCard }
+
+const TOP_FRESH = 30 * 60_000;
+const topKey = (gbGameId: number) => `gm.gb.top.${gbGameId}`;
+
+/** A TopSubs record as a card. It has no views, dates or exact category: topMods fills those from Mod/Multi. */
+function parseTop(raw: unknown): GbTop | null {
+  const o = obj(raw);
+  const id = num(o?._idRow), name = str(o?._sName), period = str(o?._sPeriod) as GbTopPeriod | null;
+  if (!o || id === null || !name || o._sModelName !== "Mod" || !period || !TOP_PERIODS.includes(period)) return null;
+  const big = https(str(o._sImageUrl)), small = https(str(o._sThumbnailUrl));
+  const visibility = str(o._sInitialVisibility);
+  const root = parseCategory(o._aRootCategory);
+  return {
+    period,
+    card: {
+      id, name, url: str(o._sProfileUrl) ?? `https://gamebanana.com/mods/${id}`,
+      image: big || small ? { full: (big ?? small)!, s800: big ?? undefined, s220: small ?? undefined } : null,
+      submitter: parseUser(o._aSubmitter), category: root, character: null,
+      likes: num(o._nLikeCount) ?? 0, views: 0, downloads: null, added: 0, updated: 0,
+      nsfw: visibility === "warn" || visibility === "hide", version: null, comments: num(o._nPostCount) ?? 0,
+      kind: kindOf({ name, root: root?.name ?? null, category: null, isCharacter: false }),
+    },
+  };
+}
+
+/** A game's top mods as last kept (up to a day old), to draw at once while topMods asks again. */
+export function keptTopMods(gbGameId: number): GbTop[] | null {
+  return storeGet<GbTop[]>("local", topKey(gbGameId), 86_400_000);
+}
+
+/** A game's most liked mods added today, this week, this month and so on, three a span (Game/<id>/TopSubs), mods
+ *  only. The cards come from Mod/Multi (TopSubs has no views, dates or exact category), with TopSubs' own fields
+ *  when that fails, and the adult mark from either. Kept half an hour. */
+export function topMods(gbGameId: number, signal?: AbortSignal): Promise<GbTop[]> {
+  const kept = storeGet<GbTop[]>("local", topKey(gbGameId), TOP_FRESH);
+  if (kept) return Promise.resolve(kept);
+  return cached(`top:${gbGameId}`, TOP_FRESH, async () => {
+    const tops = arr(await getJson(`${GB}/Game/${gbGameId}/TopSubs`, signal)).map(parseTop).filter((x): x is GbTop => !!x);
+    let full = new Map<number, GbCard>();
+    try { full = new Map((await modCards(tops.map((x) => x.card.id), signal)).map((c) => [c.id, c])); } catch (e) {
+      if (isAbort(e)) throw e;
+      console.warn("GameBanana top mods:", e);
+    }
+    const out = tops.map((x): GbTop => {
+      const c = full.get(x.card.id);
+      return c ? { period: x.period, card: { ...c, nsfw: c.nsfw || x.card.nsfw } } : x;
+    });
+    storeSet("local", topKey(gbGameId), out);
+    return out;
+  });
+}
+
 /** A member's profile (Member/<id>/ProfilePage). */
 export async function memberProfile(id: number, signal?: AbortSignal): Promise<GbMember | null> {
   if (!Number.isFinite(id) || id <= 0) return null;
@@ -1405,13 +1505,38 @@ export async function filterHq(cards: GbCard[], gbGameId: number, prio: Set<numb
 
 // ── updates ──
 
-interface RemoteFiles { at: number; files: Array<{ id: number; added: number; archived: boolean }> }
+interface RemoteFiles { at: number; files: Array<{ id: number; added: number; archived: boolean; name?: string; description?: string }> }
 const remoteFiles = new Map<number, RemoteFiles>();
 
-/** True when a non-archived file was added more than a minute after the installed copy. */
+/** True when a non-archived file was added more than a minute after the installed copy. A Blender or other source
+ *  file added later is no update. */
 export function hasNewerFile(mod: ModEntry, files: RemoteFiles["files"]): boolean {
   const base = mod.source?.remoteUpdated || mod.installedAt || 0;
-  return files.some((f) => !f.archived && f.id !== mod.source?.fileId && f.added > base + 60);
+  return files.some((f) => !f.archived && f.id !== mod.source?.fileId && f.added > base + 60 && !isSourceFile({ name: f.name ?? "", description: f.description ?? "" }));
+}
+
+/** The newest file the update check found for a mod (`added` in seconds), as GameBanana listed it when last asked
+ *  this session (`at`, in ms). Null when this session hasn't asked about the mod or it has no newer file. */
+export function newerFile(mod: ModEntry): { name: string | null; added: number; at: number } | null {
+  const c = mod.source ? remoteFiles.get(mod.source.modId) : undefined;
+  if (!c) return null;
+  const base = mod.source?.remoteUpdated || mod.installedAt || 0;
+  let best: RemoteFiles["files"][number] | null = null;
+  for (const f of c.files) {
+    if (f.archived || f.id === mod.source?.fileId || f.added <= base + 60 || isSourceFile({ name: f.name ?? "", description: f.description ?? "" })) continue;
+    if (!best || f.added > best.added) best = f;
+  }
+  return best ? { name: best.name ?? null, added: best.added, at: c.at } : null;
+}
+
+/** When GameBanana was last asked about any of these mods' files this session (ms), or null. */
+export function updatesAskedAt(mods: ModEntry[]): number | null {
+  let at: number | null = null;
+  for (const m of mods) {
+    const c = m.source ? remoteFiles.get(m.source.modId) : undefined;
+    if (c && (at === null || c.at > at)) at = c.at;
+  }
+  return at;
 }
 
 /** Library ids of mods that have a newer file on GameBanana than the one installed. */
@@ -1429,7 +1554,7 @@ export async function checkUpdates(mods: ModEntry[]): Promise<string[]> {
           const id = num(o?._idRow);
           if (!o || id === null) continue;
           const files = arr(o._aFiles).map((f) => parseFile(f, false)).filter((f): f is GbFile => !!f)
-            .map((f) => ({ id: f.id, added: f.added, archived: f.archived }));
+            .map((f) => ({ id: f.id, added: f.added, archived: f.archived, name: f.name, description: f.description }));
           remoteFiles.set(id, { at: now, files });
         }
       } catch (e) {
@@ -1446,11 +1571,14 @@ export async function checkUpdates(mods: ModEntry[]): Promise<string[]> {
 
 // ── queueing ──
 
-/** The request queueModFile sends (exported for tests and the demo). */
-export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: string): QueueRequest {
+/** The request queueModFile sends (exported for tests and the demo). `alternates`: the mod's other files, tried in
+ *  turn when `file` has no mod in it. */
+export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: string, alternates: GbFile[] = []): QueueRequest {
   const first = mod.images[0] ?? mod.image;
   return {
     game, gbModId: mod.id, fileId: file.id, url: file.downloadUrl, fileName: file.name, size: file.size, md5: file.md5,
+    alternates: alternates.filter((f) => f.id !== file.id).slice(0, MAX_ALTERNATES)
+      .map((f) => ({ fileId: f.id, url: f.downloadUrl, fileName: f.name, size: f.size, md5: f.md5, added: f.added || null })),
     thumb: imageAt(first, 220) ?? null,
     meta: {
       name: mod.name,
@@ -1465,26 +1593,56 @@ export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: 
   };
 }
 
-/** Queue one file of a mod for download and install. `replaces`: library id of the mod it updates. */
-export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string): Promise<QueueItem | null> {
-  const snap = await queue.add(buildRequest(game, mod, file, replaces));
+/** Queue one file of a mod for download and install. `replaces`: library id of the mod it updates. `picked`: the
+ *  file came from bestFile, so the mod's other files are tried when it has no mod in it. A file the user picked
+ *  from the list is never swapped for another. */
+export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string, picked = false): Promise<QueueItem | null> {
+  const snap = await queue.add(buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : []));
   noteUsage("download queued", { game, kind: replaces ? "update" : "new" });
   doneHint("install");
   const mine = snap.items.filter((i) => i.req.game === game && i.req.fileId === file.id);
   return mine.find((i) => i.state !== "done" && i.state !== "failed" && i.state !== "cancelled") ?? mine[mine.length - 1] ?? null;
 }
 
-/** The file to install by default: the newest one that isn't archived. */
-export function newestFile(mod: GbMod): GbFile | null {
-  return mod.files.filter((f) => !f.archived).sort((a, b) => b.added - a.added)[0] ?? null;
+/** How many other files a download picked by gachamod may try after the first has no mod in it. */
+const MAX_ALTERNATES = 3;
+
+const SOURCE_WORDS = new Set(["blend", "blender", "blends", "blendfile", "blendfiles", "source", "sources", "src", "psd", "fbx", "obj"]);
+
+/** A file for editing the mod rather than playing it: a Blender file, models or image sources. Mod pages often
+ *  list one next to the mod, like "enhanced_xingqiu_blend.7z" described "Blend File". Read from the file's name and
+ *  the start of its description; the archive itself is checked again once it is unpacked. */
+export function isSourceFile(f: Pick<GbFile, "name" | "description">): boolean {
+  const stem = f.name.toLowerCase().replace(/\.(zip|rar|7z|tar|gz)$/g, "");
+  if (stem.split(/[^a-z0-9]+/).some((w) => SOURCE_WORDS.has(w))) return true;
+  const d = f.description.trim().toLowerCase();
+  return /^(the\s+)?(blend(er)?(\s+(files?|sources?))?|(source|project|model)\s+files?)\b/.test(d) || /\.blend\b/.test(d);
 }
 
-/** Fetch a mod by id and queue its newest file (used by Update badges in the library). */
+/** The files to install, best first: mod files before Blender and other source files, each newest first. Archived
+ *  files are left out. */
+export function installOrder(mod: GbMod): GbFile[] {
+  const current = mod.files.filter((f) => !f.archived).sort((a, b) => b.added - a.added);
+  return [...current.filter((f) => !isSourceFile(f)), ...current.filter((f) => isSourceFile(f))];
+}
+
+/** A tool's newest file that isn't archived. A tool's files are scripts, so its source files are what to take. */
+export function newestFile(tool: GbMod): GbFile | null {
+  return tool.files.filter((f) => !f.archived).sort((a, b) => b.added - a.added)[0] ?? null;
+}
+
+/** The file to install by default: the newest mod file that isn't archived, passing over Blender and other source
+ *  files while there is anything else. */
+export function bestFile(mod: GbMod): GbFile | null {
+  return installOrder(mod)[0] ?? null;
+}
+
+/** Fetch a mod by id and queue its best file (used by Update badges in the library). */
 export async function queueLatest(game: GameId, modId: number, replaces?: string): Promise<QueueItem | null> {
   const mod = await modPage(modId);
   if (!mod) return null;
-  const file = newestFile(mod);
-  return file ? queueModFile(game, mod, file, replaces) : null;
+  const file = bestFile(mod);
+  return file ? queueModFile(game, mod, file, replaces, true) : null;
 }
 
 // ── links ──
@@ -1679,4 +1837,17 @@ export function imageAt(img: GbImage | null | undefined, width: number): string 
   if (width <= 530 && img.s530) return img.s530;
   if (width <= 800 && img.s800) return img.s800;
   return img.full;
+}
+
+/** The smallest copy that fills a box `w` by `h` device pixels with object-fit: cover without looking soft. A picture
+ *  wider than the box is drawn at the box's height, so it needs more width than the box has. Never the full picture
+ *  when a copy exists: without an 800 copy that is often 2000 px wide and several hundred KB. */
+export function imageToCover(img: GbImage | null | undefined, w: number, h: number): string | undefined {
+  if (!img) return undefined;
+  const ratio = img.width && img.height ? img.width / img.height : 16 / 9;
+  // stretching by up to 15% doesn't show
+  const need = Math.max(w, h * ratio) / 1.15;
+  const copies: [number, string | undefined][] = [[100, img.s100], [220, img.s220], [530, img.s530], [800, img.s800]];
+  for (const [size, url] of copies) if (url && size >= need) return url;
+  return img.s800 ?? img.s530 ?? img.s220 ?? img.full;
 }

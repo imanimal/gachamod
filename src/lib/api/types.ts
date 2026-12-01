@@ -2,7 +2,9 @@
 // Change a shape only together with its Rust twin (docs/spec.md, "Shared contract").
 import { tb } from "../i18n";
 
-export interface ApiError { kind: string; message: string }
+/** `brief` and `detail` come when `message` has a raw part (an OS error, a path): a toast shows `brief` and keeps
+ *  `detail` behind its expand (ui/toast.tsx), while `message` stays whole for the log. */
+export interface ApiError { kind: string; message: string; brief?: string; detail?: string }
 /** An error's message as the backend wrote it, in English. For code that goes by the words. */
 export const errorEnglish = (e: unknown): string =>
   typeof e === "object" && e && "message" in e ? String((e as ApiError).message) : String(e);
@@ -90,6 +92,11 @@ export interface ModEntry {
   /** The mod this one is a sub-mod of: an add-on that goes with it. It never counts as clashing with it, turns off
    *  with it, and turning it on turns the parent on too. */
   parent?: string | null;
+  /** The official outfit the mod needs equipped in game (an id from crates/gacha-core/data/characters/outfits.json,
+   *  see lib/outfits.ts), null for the character's usual look or when unsure. */
+  outfit?: string | null;
+  /** The user picked `outfit` (or the usual look) from the mod's menu. */
+  outfitSet?: boolean;
 }
 
 export interface ModChange { changed: ModEntry[]; removed: string[]; notes: string[] }
@@ -156,6 +163,8 @@ export const EVENTS = {
   queueProgress: "queue-progress",
   variantsNeeded: "variants-needed",
   gameState: "game-state",
+  reloadWaiting: "reload-waiting",
+  thumbsMade: "thumbs-made",
   deepLink: "deep-link",
   openFile: "open-file",
   toast: "toast",

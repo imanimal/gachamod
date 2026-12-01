@@ -2,7 +2,7 @@
 // area. Settings.tsx shows it after Custom themes.
 import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_EXT_SOURCE } from "../../lib/api/extensions";
-import { extraSources, linkFolder, listedPackages, setExtraSources, sharePackage, updateFor, useExtensions, useRepos } from "../../lib/extensions";
+import { extraSources, linkFolder, listedPackages, setExtraSources, sharePackage, updateFor, useExtJobs, useExtensions, useRepos } from "../../lib/extensions";
 import { go } from "../../lib/store";
 import { shell } from "../../lib/api";
 import { Button, IconButton, Panel, TextField } from "../../ui/kit";
@@ -15,6 +15,7 @@ import { t } from "../../lib/i18n";
 export function ExtensionsSection() {
   const list = useExtensions();
   const { repos } = useRepos();
+  const { zipping } = useExtJobs();
   const listed = useMemo(() => listedPackages(repos), [repos]);
   const n = list?.length ?? 0;
   const updates = (list ?? []).filter((e) => updateFor(e, listed)).length;
@@ -35,7 +36,8 @@ export function ExtensionsSection() {
           <span className="set-btns">
             <Button variant="ghost" icon="help" onClick={() => void shell.openUrl(DOCS_URL)}>{t("How to")}</Button>
             <Button variant="ghost" icon="link" onClick={() => void linkFolder()} title={t("Uses the folder where it is")}>{t("Link a folder")}</Button>
-            <Button variant="ghost" icon="upload" onClick={() => void sharePackage(repos)} title={t("Zips a package folder and opens the page where you send it in")}>{t("Share")}</Button>
+            <Button variant="ghost" icon="upload" busy={zipping} onClick={() => void sharePackage(repos)}
+              title={zipping ? t("Zipping the package folder") : t("Zips a package folder and opens the page where you send it in")}>{zipping ? t("Zipping") : t("Share")}</Button>
           </span>
         </SetRow>
       </div>

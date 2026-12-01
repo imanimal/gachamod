@@ -23,6 +23,7 @@ import { HotkeysSection, MenuKeysSection, ShortcutsSection } from "./HotkeysSect
 import { TransferSection, UpdateRow } from "./SettingsTransfer";
 import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection, LayoutSection } from "./Appearance";
 import { AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsSection, StorageSection } from "./Sections";
+import { BrowseSection } from "../browse/BrowseSettings";
 import { AiSection } from "./AiSection";
 import { LaunchSections } from "./Launch";
 import { ExtensionsSection } from "../extensions/ExtensionsSection";
@@ -53,7 +54,7 @@ registerPanels("settings", {
   creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, shortcuts: ShortcutsSection,
   appearance: AppearanceSection, layout: LayoutSection, themes: CustomThemesSection, graphics: GraphicsSection,
   fun: FunSection,
-  account: AccountSection, integrations: IntegrationsSection, ai: AiSection,
+  account: AccountSection, integrations: IntegrationsSection, ai: AiSection, browse: BrowseSection,
   extensions: ExtensionsSection,
   feedback: FeedbackSection, privacy: PrivacySection, lookups: OnlineLookupsSection, logs: LogsSection,
   about: AboutSection, updates: UpdatesSection, transfer: TransferSection, repair: RepairSection,
@@ -75,7 +76,7 @@ export function Settings() {
           mods: <><MovePanel /><ModsSection /><ModFoldersSection /><AutomaticSection /><BrokenModsSection /><StorageSection /></>,
           downloads: <InstallingSection />,
           disk: <StoragePage />,
-          gamebanana: <><AccountSection /><IntegrationsSection /><CreatorsSection /><AdultSection /></>,
+          gamebanana: <><AccountSection /><IntegrationsSection /><CreatorsSection /><AdultSection /><BrowseSection /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
           feedback: <><FeedbackSection /><PrivacySection /><OnlineLookupsSection /><LogsSection /></>,

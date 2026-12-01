@@ -52,8 +52,13 @@ CREATE TABLE IF NOT EXISTS profile_vars (
 pub fn migrate(db: &Db) -> Result<()> {
     // in-game hotkey per profile, like "Ctrl+Alt+1" (hotkeys.rs)
     if !db.has_column("profiles", "hotkey")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN hotkey TEXT", [])?; }
+    // place in the game's list after the user reordered it; NULL keeps creation order, after the placed ones
+    if !db.has_column("profiles", "sort")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN sort INTEGER", [])?; }
     Ok(())
 }
+
+/// How a game's profiles are listed: the user's order first, then the rest (and new ones) by creation.
+const ORDER: &str = "sort IS NULL, sort, created_at, id";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,11 +150,36 @@ pub fn list(db: &Db, game: &str) -> Result<Vec<Profile>> {
         db.conn.execute("UPDATE profiles SET active = 1 WHERE id = (SELECT MIN(id) FROM profiles WHERE game = ?1)", [game])?;
     }
     let ps = {
-        let mut st = db.conn.prepare(&format!("SELECT {COLS} FROM profiles WHERE game = ?1 ORDER BY created_at, id"))?;
+        let mut st = db.conn.prepare(&format!("SELECT {COLS} FROM profiles WHERE game = ?1 ORDER BY {ORDER}"))?;
         let v = st.query_map([game], read_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
         v
     };
     ps.into_iter().map(|p| with_count(db, p)).collect()
+}
+
+/// The ids of a game's profiles in list order.
+fn ordered_ids(db: &Db, game: &str) -> Result<Vec<i64>> {
+    let mut st = db.conn.prepare(&format!("SELECT id FROM profiles WHERE game = ?1 ORDER BY {ORDER}"))?;
+    let v = st.query_map([game], |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+/// Put a game's profiles in the order of `ids`. Its profiles missing from `ids` follow in their current order;
+/// ids of other games and unknown ids are skipped. Returns the list.
+pub fn reorder(db: &Db, game: &str, ids: &[i64]) -> Result<Vec<Profile>> {
+    games::require_def(game)?;
+    list(db, game)?;
+    let current = ordered_ids(db, game)?;
+    let mut order: Vec<i64> = Vec::with_capacity(current.len());
+    for id in ids.iter().chain(&current) {
+        if current.contains(id) && !order.contains(id) { order.push(*id); }
+    }
+    let tx = db.conn.unchecked_transaction()?;
+    for (i, id) in order.iter().enumerate() {
+        tx.execute("UPDATE profiles SET sort = ?1 WHERE id = ?2", params![i as i64, id])?;
+    }
+    tx.commit()?;
+    list(db, game)
 }
 
 /// A new profile. `copy_from`: another profile's id to copy, or None to start from what is on now.
@@ -214,11 +244,7 @@ pub fn update(db: &Db, id: i64, patch: &ProfilePatch) -> Result<Profile> {
 /// profile of a game can't be deleted.
 pub fn delete(db: &Db, id: i64) -> Result<()> {
     let p = get(db, id)?;
-    let ids: Vec<i64> = {
-        let mut st = db.conn.prepare("SELECT id FROM profiles WHERE game = ?1 ORDER BY created_at, id")?;
-        let v = st.query_map([&p.game], |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
-        v
-    };
+    let ids = ordered_ids(db, &p.game)?;
     if ids.len() <= 1 { return Err(Error::Conflict("This is the only profile. Make another one first, then delete this one".into())); }
     let tx = db.conn.unchecked_transaction()?;
     if p.active {
@@ -352,6 +378,9 @@ pub struct ProfileSnapshot {
     pub profile: Profile,
     pub mods: Vec<SnapshotMod>,
     pub vars: Vec<SnapshotVar>,
+    /// Its place in the game's list (None: never reordered).
+    #[serde(default)]
+    pub sort: Option<i64>,
 }
 
 /// A profile with all its rows, including those of removed mods (they come back with a reinstall).
@@ -369,11 +398,12 @@ pub fn snapshot(db: &Db, id: i64) -> Result<ProfileSnapshot> {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         v
     };
-    Ok(ProfileSnapshot { profile, mods, vars })
+    let sort = db.conn.query_row("SELECT sort FROM profiles WHERE id = ?1", [id], |r| r.get(0))?;
+    Ok(ProfileSnapshot { profile, mods, vars, sort })
 }
 
 /// Put a profile back from a snapshot: the same id when it is free, its name (numbered when another profile took it),
-/// look, hotkey, mods with their on/off flags and saved values. A profile that was active is marked active again
+/// look, hotkey, place in the list, mods with their on/off flags and saved values. A profile that was active is marked active again
 /// without changing any files (deleting it didn't change them either). Returns the profile.
 pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     let s = &snap.profile;
@@ -384,11 +414,11 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     let (created, updated) = (if s.created_at > 0 { s.created_at } else { t }, if s.updated_at > 0 { s.updated_at } else { t });
     let tx = db.conn.unchecked_transaction()?;
     if id_free {
-        tx.execute("INSERT INTO profiles (id, game, name, icon, color, banner, description, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
-            params![s.id, s.game, name, s.icon, s.color, s.banner, s.description, created, updated])?;
+        tx.execute("INSERT INTO profiles (id, game, name, icon, color, banner, description, active, created_at, updated_at, sort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10)",
+            params![s.id, s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort])?;
     } else {
-        tx.execute("INSERT INTO profiles (game, name, icon, color, banner, description, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
-            params![s.game, name, s.icon, s.color, s.banner, s.description, created, updated])?;
+        tx.execute("INSERT INTO profiles (game, name, icon, color, banner, description, active, created_at, updated_at, sort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
+            params![s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort])?;
     }
     let id = tx.last_insert_rowid();
     // rows a deleted profile left behind under a reused id are not this one's
@@ -430,4 +460,42 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
         tx.commit()?;
     }
     Ok(SwitchReport { profile: get(db, id)?, change, vars_pending: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(ps: &[Profile]) -> Vec<i64> { ps.iter().map(|p| p.id).collect() }
+
+    #[test]
+    fn profiles_keep_the_users_order() {
+        let db = Db::memory().unwrap();
+        let game = games::GAMES[0].id;
+        let a = list(&db, game).unwrap()[0].id;
+        let b = create(&db, game, "B", None).unwrap().id;
+        let c = create(&db, game, "C", None).unwrap().id;
+        assert_eq!(ids(&list(&db, game).unwrap()), vec![a, b, c]);
+
+        assert_eq!(ids(&reorder(&db, game, &[c, a, b]).unwrap()), vec![c, a, b]);
+        assert_eq!(ids(&list(&db, game).unwrap()), vec![c, a, b]);
+
+        // a new profile lands last
+        let d = create(&db, game, "D", None).unwrap().id;
+        assert_eq!(ids(&list(&db, game).unwrap()), vec![c, a, b, d]);
+
+        // missing ids follow in their order; unknown ids and other games' ids are skipped
+        let other = games::GAMES[1].id;
+        let x = list(&db, other).unwrap()[0].id;
+        assert_eq!(ids(&reorder(&db, game, &[d, 9999, x, b, d]).unwrap()), vec![d, b, c, a]);
+        assert_eq!(ids(&list(&db, other).unwrap()), vec![x]);
+
+        // undo of a delete puts the profile back in its place
+        let snap = snapshot(&db, b).unwrap();
+        assert_eq!(snap.sort, Some(1));
+        delete(&db, b).unwrap();
+        assert_eq!(ids(&list(&db, game).unwrap()), vec![d, c, a]);
+        assert_eq!(restore(&db, &snap).unwrap().id, b);
+        assert_eq!(ids(&list(&db, game).unwrap()), vec![d, b, c, a]);
+    }
 }

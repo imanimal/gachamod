@@ -6,7 +6,7 @@ import { go } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { t } from "../../lib/i18n";
 
-/** Queue a mod's newest file. `replaces`: the library id it updates. `say`: a toast with Show, for places that don't
+/** Queue a mod's best file (lib/gamebanana.ts bestFile). `replaces`: the library id it updates. `say`: a toast with Show, for places that don't
  *  show the download (a Browse card and the mod page draw it themselves, so they pass false). */
 export async function installLatest(game: GameId, modId: number, replaces?: string, archived?: boolean, say = true) {
   try {

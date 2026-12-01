@@ -15,6 +15,7 @@ import { LazyImg } from "../../ui/LazyImg";
 import { go, reloadKeyOf, useGames } from "../../lib/store";
 import { openGameCheck } from "../../lib/feedback";
 import { AdminRow } from "../settings/Feedback";
+import { ReloadAfterChangeSwitch } from "../settings/Sections";
 import { menuHandler } from "../../ui/ContextMenu";
 import { gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
@@ -43,10 +44,11 @@ export function InGamePanel({ game }: { game: GameId }) {
       {info && (
         <div className="live-all">
           <Toggle checked={on} disabled={!!busy} onChange={(v) => void run("all", () => setAll(game, v))} label={t("Pick skins with {key} while you play", { key: info.menu.key })}
-            hint={on ? t("Every character's mods stay loaded, so the skin you pick shows at once, without pressing {key}. New mods join by themselves. With many mods the game takes longer to load them.", { key: reloadKeyOf(game) })
+            hint={on ? t("Every character's mods stay loaded, so a skin you pick shows without pressing {key}: at once from the menu in the game, and when you go back to the game for one picked in gachamod. New mods join by themselves. With many mods the game takes longer to load them.", { key: reloadKeyOf(game) })
               : t("Off: {key} does nothing in the game, and each character shows one skin until you change it in Mods.", { key: info.menu.key })} />
         </div>
       )}
+      {on && <div className="live-all"><ReloadAfterChangeSwitch size="sm" label={t("Reload the game after each change")} /></div>}
       {on && info?.blocked && <Blocked game={game} menu={info.menu} drawn={info.allowed} />}
       {on && <KeyClashNote game={game} />}
       {on && info && <MenuOptions game={game} name={name} menu={info.menu} blocked={info.blocked} drawn={info.allowed} checked={info.checked} />}

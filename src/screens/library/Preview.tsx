@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { fileUrl } from "../../lib/api";
 import { useNsfw } from "../../lib/prefs";
+import { useMadeThumb } from "../../lib/thumbs";
 import { Icon, type IconName } from "../../ui/Icon";
 import { LazyImg } from "../../ui/LazyImg";
 
@@ -17,10 +18,12 @@ const versions = new Map<string, number>();
 export function previewChanged(path: string | null | undefined) { if (path) versions.set(path, (versions.get(path) ?? 0) + 1); }
 
 /** `thumb` is the mod's small copy of `src` (ModEntry.thumb), shown instead of it on cards and lists; when it fails to
- *  load, the full picture shows. `portrait` and `label` fill the box when the mod has no picture: the character's
- *  portrait over its name. */
-export function Preview({ src, thumb, className, blur, icon = "image", alt = "", portrait, label }:
+ *  load, the full picture shows. A card whose `thumb` is null switches to one as soon as the backend has made it.
+ *  `portrait` and `label` fill the box when the mod has no picture: the character's portrait over its name. */
+export function Preview({ src, thumb: listed, className, blur, icon = "image", alt = "", portrait, label }:
   { src: string | null | undefined; thumb?: string | null; className?: string; blur?: boolean; icon?: IconName; alt?: string; portrait?: string | null; label?: string | null }) {
+  const made = useMadeThumb(listed === null ? src : null);
+  const thumb = listed ?? made;
   const [thumbBroken, setThumbBroken] = useState(false);
   useEffect(() => { setThumbBroken(false); }, [thumb]);
   const useThumb = !!src && !!thumb && !thumbBroken;

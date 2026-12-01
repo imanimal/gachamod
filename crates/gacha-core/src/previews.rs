@@ -207,7 +207,7 @@ pub fn thumb_now(cache: &Path, preview: &str) -> Option<PathBuf> {
 /// Make a thumbnail: JPEG, or PNG when the picture has see-through parts. A picture that is already small or can't
 /// be read gets a `.none` marker so it isn't tried again.
 fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
-    use image::{imageops::FilterType, ImageReader};
+    use image::ImageReader;
     let key = thumb_key(preview)?;
     std::fs::create_dir_all(cache).ok()?;
     let made = (|| {
@@ -215,7 +215,8 @@ fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
         if w.min(h) <= THUMB_SIDE * 5 / 4 { return None; }
         let img = ImageReader::open(preview).ok()?.with_guessed_format().ok()?.decode().ok()?;
         let k = THUMB_SIDE as f64 / w.min(h) as f64;
-        let small = img.resize_exact(((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1), FilterType::Triangle);
+        // averages each block of pixels: several times faster than a filter on a 4K picture, and as sharp this small
+        let small = img.thumbnail_exact(((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
         let clear = small.color().has_alpha() && small.to_rgba8().pixels().any(|p| p[3] < 255);
         let ext = if clear { "png" } else { "jpg" };
         let out = cache.join(format!("{key}.{ext}"));
@@ -236,27 +237,97 @@ fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
     made
 }
 
-/// Pictures waiting for a thumbnail, and whether a thread is working through them.
-static PENDING: std::sync::Mutex<(Vec<(PathBuf, String)>, bool)> = std::sync::Mutex::new((Vec::new(), false));
+/// Pictures waiting for a thumbnail in the order the scan found them, the threads working through them, and the
+/// thumbnails made since the hook last heard.
+struct Work {
+    queue: std::collections::VecDeque<(PathBuf, String)>,
+    queued: HashSet<String>,
+    threads: usize,
+    made: Vec<(String, String)>,
+    told: Option<std::time::Instant>,
+}
 
-/// Make these pictures' thumbnails on a background thread, one at a time. The next scan picks them up.
+static WORK: std::sync::LazyLock<std::sync::Mutex<Work>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(Work {
+    queue: Default::default(), queued: HashSet::new(), threads: 0, made: Vec::new(), told: None,
+}));
+
+type ThumbsHook = Box<dyn Fn(Vec<(String, String)>) + Send + Sync>;
+static ON_THUMBS: std::sync::OnceLock<ThumbsHook> = std::sync::OnceLock::new();
+
+/// Hear about thumbnails `make_thumbs_later` made, as (preview, thumbnail) path pairs, a few at a time, so cards
+/// shown before they existed can switch to them without another scan.
+pub fn on_thumbs(f: impl Fn(Vec<(String, String)>) + Send + Sync + 'static) { let _ = ON_THUMBS.set(Box::new(f)); }
+
+fn tell(made: Vec<(String, String)>) {
+    if made.is_empty() { return; }
+    if let Some(f) = ON_THUMBS.get() { f(made); }
+}
+
+/// Threads making thumbnails at once: half the cores, at most 4.
+fn threads_wanted() -> usize { std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 4)).unwrap_or(2) }
+
+/// Below normal priority, so a game running next to the app doesn't feel the thumbnails being made.
+#[cfg(windows)]
+fn lower_priority() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    // SAFETY: the pseudo handle of the calling thread is always valid
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+}
+#[cfg(not(windows))]
+fn lower_priority() {}
+
+/// Make these pictures' thumbnails on background threads, several at once. Each one made is passed to the
+/// `on_thumbs` hook, and the next scan picks them up too.
 pub fn make_thumbs_later(cache: &Path, previews: Vec<String>) {
     if previews.is_empty() { return; }
-    let Ok(mut q) = PENDING.lock() else { return };
+    let Ok(mut w) = WORK.lock() else { return };
     for p in previews {
-        if !q.0.iter().any(|(_, x)| *x == p) { q.0.push((cache.to_path_buf(), p)); }
+        if w.queued.insert(p.clone()) { w.queue.push_back((cache.to_path_buf(), p)); }
     }
-    if q.1 { return; }
-    q.1 = true;
-    drop(q);
-    let spawned = std::thread::Builder::new().name("thumbs".into()).spawn(|| loop {
-        let next = match PENDING.lock() {
-            Ok(mut q) => match q.0.pop() { Some(x) => x, None => { q.1 = false; return; } },
-            Err(_) => return,
+    let spawn = threads_wanted().min(w.queue.len()).saturating_sub(w.threads);
+    w.threads += spawn;
+    drop(w);
+    for _ in 0..spawn {
+        if std::thread::Builder::new().name("thumbs".into()).spawn(thumb_worker).is_err() {
+            if let Ok(mut w) = WORK.lock() { w.threads -= 1; }
+        }
+    }
+}
+
+fn thumb_worker() {
+    lower_priority();
+    loop {
+        let next = {
+            let Ok(mut w) = WORK.lock() else { return };
+            match w.queue.pop_front() {
+                Some(x) => { w.queued.remove(&x.1); x }
+                None => {
+                    // the last ones made go out as this thread ends, so none wait for a batch that never fills
+                    w.threads -= 1;
+                    let rest = std::mem::take(&mut w.made);
+                    drop(w);
+                    tell(rest);
+                    return;
+                }
+            }
         };
-        if find_thumb(&next.0, &next.1) == Thumb::ToMake { let _ = make_thumb(&next.0, &next.1); }
-    });
-    if spawned.is_err() { if let Ok(mut q) = PENDING.lock() { q.1 = false; } }
+        let thumb = match find_thumb(&next.0, &next.1) {
+            Thumb::ToMake => make_thumb(&next.0, &next.1),
+            Thumb::Ready(p) => Some(p),
+            Thumb::NotNeeded => None,
+        };
+        let Some(thumb) = thumb else { continue };
+        let batch = {
+            let Ok(mut w) = WORK.lock() else { return };
+            w.made.push((next.1, thumb.to_string_lossy().into_owned()));
+            // a few at a time: each batch makes every card check for its thumbnail
+            if w.told.map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(250)) {
+                w.told = Some(std::time::Instant::now());
+                std::mem::take(&mut w.made)
+            } else { Vec::new() }
+        };
+        tell(batch);
+    }
 }
 
 #[cfg(test)]
@@ -283,6 +354,27 @@ mod tests {
         assert_eq!(thumb_now(&cache, &small), None);
         assert_eq!(find_thumb(&cache, &small), Thumb::NotNeeded);
         assert_eq!(find_thumb(&cache, "https://example.com/a.png"), Thumb::NotNeeded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thumbnails_made_later_reach_the_hook() {
+        let dir = std::env::temp_dir().join(format!("gachamod-test-later-{}-{}", std::process::id(), crate::library::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pics: Vec<String> = (0..3u8).map(|i| {
+            let p = dir.join(format!("shot{i}.png"));
+            image::RgbImage::from_pixel(1000, 700, image::Rgb([i * 50, 0, 0])).save(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        }).collect();
+        let (tx, rx) = std::sync::mpsc::channel::<(String, String)>();
+        let tx = std::sync::Mutex::new(tx);
+        on_thumbs(move |made| { if let Ok(tx) = tx.lock() { for m in made { let _ = tx.send(m); } } });
+        make_thumbs_later(&dir.join("cache"), pics.clone());
+        let mut got = HashSet::new();
+        while got.len() < pics.len() {
+            let (preview, thumb) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("every thumbnail is told");
+            if pics.contains(&preview) { assert!(Path::new(&thumb).is_file()); got.insert(preview); }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

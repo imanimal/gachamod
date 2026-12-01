@@ -5,6 +5,7 @@ import { registerDemo } from "../tauri";
 import type { Character, ForeignImport, ForeignInfo, ModChange, ModEntry, OwnedImport, Profile, ProfilePatch } from "../api/types";
 import type { ArchiveEntry, CharacterRef, MetaPatch, ModPart, ProfileSnapshot, SwitchReport, TrashEntry } from "../api/library";
 import { demoDb, demoId, demoNow, demoWait } from "./db";
+import { USUAL_LOOK, outfitFromNames, outfitsOf } from "../outfits";
 
 const SS = "https://images.gamebanana.com/img/ss/mods/";
 const ICO = "https://images.gamebanana.com/img/ico/ModCategory/";
@@ -31,12 +32,14 @@ const ZZZ: Seed[] = [
   [609502, "Miasmic Hunter Yanagi", "Yanagi Tsukishiro", "Lagspike", "530-90_6884fb618e446.jpg", "", 1753543721, 1753633352],
   [575138, "Astra's Miku cosplay", "Astra Yao", "iiPegon", "530-90_67ae7a7a03a57.jpg", "1.2", 1739488549, 1739572266],
   [571459, "Casual Astra", "Astra Yao", "jussiemeow", "530-90_67960e8259f0e.jpg", "", 1737887417, 1737892079],
+  [655623, "Poofier Chandelier Astra", "Astra Yao", "emsterchu", "530-90_699d20daf210f.jpg", "", 1771905291, 1771905291],
   [578089, "Evelyn short formal dress", "Evelyn Chevalier", "DaisyMeow", "530-90_67c050674874a.jpg", "", 1740657040, 1741012955],
   [576030, "Sanguine Evelyn", "Evelyn Chevalier", "Ceeji", "530-90_67b26d6aaa2af.jpg", "", 1739747123, 1739747123],
   [534637, "Belle High Waisted", "Belle", "makosato", "530-90_6a4f2febf3dbc.jpg", "8", 1723360809, 1783866381],
   [568855, "Belle Schoolgirl", "Belle", "Desu4Ever", "530-90_678635341beda.jpg", "1.3", 1736847995, 1737646584],
   [540496, "Nicole High Waisted", "Nicole Demara", "makosato", "530-90_68d63656ed112.jpg", "2", 1725629636, 1758869317],
   [547826, "Nicole NEPS", "Nicole Demara", "ArcDestiny", "530-90_6795da449fdb1.jpg", "1.5", 1728626281, 1737873734],
+  [605063, "Nicole Cunning Cutie RECOLORED", "Nicole Demara", "Jagomatic", "530-90_6869643d471b2.jpg", "", 1751741057, 1751741057],
 ];
 
 const GI: Seed[] = [
@@ -96,6 +99,21 @@ const tidy = (s: string) => s.replace(/[<>:"/\\|?*]/g, "").trim();
 const hexId = (n: number) => n.toString(16).padStart(32, "0");
 const stripOff = (folder: string) => folder.replace(/^disabled[\s_-]*/i, "");
 
+// the outfit each mod needs: the user's pick from the mod's menu wins, else the mod's name (the real app reads the
+// mod's ini hashes first, see crates/gacha-core/src/outfits.rs)
+const outfitPicks = new Map<string, string>();
+function demoOutfit(game: string, m: ModEntry) {
+  const list = outfitsOf(game, m.character);
+  const pick = outfitPicks.get(m.id);
+  if (pick && (pick === USUAL_LOOK || list.some((o) => o.id === pick))) {
+    m.outfit = pick === USUAL_LOOK ? null : pick;
+    m.outfitSet = true;
+    return;
+  }
+  m.outfit = list.length ? outfitFromNames(list, [m.name, m.folder])?.id ?? null : null;
+  m.outfitSet = false;
+}
+
 function seedMods(game: string, seeds: Seed[]): ModEntry[] {
   const modsDir = demoDb.games.find((g) => g.id === game)?.modsDir ?? "C:\\Users\\Player\\Mods";
   return seeds.map(([gbId, name, character, submitter, file, version, added, updated], i) => {
@@ -136,6 +154,8 @@ const chars = (list: CharSeed[]): Character[] =>
 
 // profile rows: profile id -> mod id -> on
 const members = new Map<number, Map<string, boolean>>();
+/** A profile snapshot with its place in the game's list, like the backend's. */
+type Snapshot = ProfileSnapshot & { sort?: number | null };
 let nextProfile = 1;
 let nextTrash = 1;
 const trash: Array<TrashEntry & { mod: ModEntry }> = [];
@@ -340,6 +360,7 @@ export function registerLibraryDemo() {
     setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE)]);
     setMods("gi", seedMods("gi", GI));
     setMods("ww", seedMods("ww", WW));
+    for (const game of ["zzz", "gi", "ww"]) for (const m of mods(game)) demoOutfit(game, m);
     for (const [game, list] of Object.entries(REMOVED)) {
       for (const [gbId, days, where] of list) {
         const m = mods(game).find((x) => x.source?.modId === gbId);
@@ -433,6 +454,8 @@ export function registerLibraryDemo() {
       if (p.favorite !== undefined) m.favorite = p.favorite;
       if (p.nsfw !== undefined) m.nsfw = p.nsfw;
       if (p.version !== undefined) m.version = text(p.version);
+      if (p.outfit !== undefined) { if (p.outfit) outfitPicks.set(m.id, p.outfit); else outfitPicks.delete(m.id); }
+      if (p.outfit !== undefined || p.character !== undefined || p.name !== undefined) demoOutfit(String(game), m);
       if (p.parent !== undefined) {
         const all = mods(String(game));
         const pick = p.parent ? all.find((x) => x.id === p.parent) : undefined;
@@ -560,6 +583,16 @@ export function registerLibraryDemo() {
     },
 
     profiles_list: ({ game }) => profilesOf(String(game)).map(stamp),
+    profiles_reorder: ({ game, ids }) => {
+      const list = profilesOf(String(game));
+      const placed: Profile[] = [];
+      for (const id of (ids as number[] | undefined) ?? []) {
+        const p = list.find((x) => x.id === Number(id));
+        if (p && !placed.includes(p)) placed.push(p);
+      }
+      list.splice(0, list.length, ...placed, ...list.filter((p) => !placed.includes(p)));
+      return list.map(stamp);
+    },
     profile_create: ({ game, name, copyFrom }) => {
       const g = String(game);
       const list = profilesOf(g);
@@ -626,12 +659,13 @@ export function registerLibraryDemo() {
       capture(p);
       return stamp(p);
     },
-    profile_snapshot: ({ id }): ProfileSnapshot => {
+    profile_snapshot: ({ id }): Snapshot => {
       const p = findProfile(Number(id));
-      return { profile: stamp(p), mods: [...(members.get(p.id) ?? [])].map(([modId, enabled]) => ({ modId, enabled })), vars: [] };
+      const sort = profilesOf(p.game).indexOf(p);
+      return { profile: stamp(p), mods: [...(members.get(p.id) ?? [])].map(([modId, enabled]) => ({ modId, enabled })), vars: [], sort };
     },
     profile_restore: ({ snapshot }) => {
-      const snap = snapshot as ProfileSnapshot;
+      const snap = snapshot as Snapshot;
       const s = snap.profile;
       const list = profilesOf(s.game);
       const taken = [...demoDb.profiles.values()].flat().some((x) => x.id === s.id);
@@ -640,8 +674,8 @@ export function registerLibraryDemo() {
       const p: Profile = { ...s, id, name: freeName(s.game, s.name), active: false, modCount: 0 };
       if (s.active) { for (const x of list) x.active = false; p.active = true; }
       members.set(id, new Map(snap.mods.map((m) => [m.modId, m.enabled])));
-      list.push(p);
-      list.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+      // back in its place in the list
+      list.splice(typeof snap.sort === "number" ? Math.min(snap.sort, list.length) : list.length, 0, p);
       return stamp(p);
     },
     profile_set_mods: async ({ profileId, modIds, enabled }): Promise<SwitchReport> => {

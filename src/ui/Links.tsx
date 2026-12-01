@@ -1,12 +1,13 @@
-// Names that go somewhere: a character's name opens that character's page, a creator's name opens their page in
-// Browse. Right-click gives the same menu the thing has everywhere (ui/ContextMenu.tsx registry). Use these wherever
+// Names that go somewhere: a character's name opens that character's page, a creator's or mod's name opens its page
+// in Browse. Right-click gives the same menu the thing has everywhere (ui/ContextMenu.tsx registry). Use these wherever
 // the UI writes a character, creator or category name. They stop the click, so they work inside clickable cards; pass
 // tabIndex={-1} there so the card stays one Tab stop. Owner: skeleton.
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { GameId } from "../lib/api";
 import type { GbCategoryRef, GbNameStyle } from "../lib/gamebanana";
 import { openWithFilters } from "../screens/browse/state";
-import { go } from "../lib/store";
+import { openExternal } from "../screens/browse/actions";
+import { currentGame, go, setGame } from "../lib/store";
 import { useCreatorStyles } from "../lib/prefs";
 import { useTheme } from "../lib/theme";
 import { nameStyleProps } from "../lib/nameStyle";
@@ -18,13 +19,17 @@ import "./name-style.css";
 
 const stop = (e: MouseEvent | KeyboardEvent) => { e.stopPropagation(); };
 
-/** A character's name: click opens their page (Characters), right-click their menu. */
+/** A character's name: click opens their page in Mods (switching to their game first), right-click their menu. */
 export function CharLink({ game, name, icon, children, className, portrait, tabIndex = 0 }:
   { game: GameId; name: string; icon?: string | null; children?: ReactNode; className?: string; portrait?: boolean; tabIndex?: number }) {
+  const open = (e: MouseEvent | KeyboardEvent) => {
+    stop(e); e.preventDefault();
+    if (currentGame()?.id !== game) setGame(game);
+    go({ view: "library", character: name });
+  };
   return (
     <span role="link" tabIndex={tabIndex} className={`qlink qlink-char${className ? ` ${className}` : ""}`} title={t("Open {name}'s page", { name })}
-      onClick={(e) => { stop(e); e.preventDefault(); go({ view: "characters", character: name }); }}
-      onKeyDown={(e) => { if (e.key === "Enter") { stop(e); e.preventDefault(); go({ view: "characters", character: name }); } }}
+      onClick={open} onKeyDown={(e) => { if (e.key === "Enter") open(e); }}
       onMouseDown={stop} onContextMenu={menuHandler(() => menuFor("character", { game, name }))}>
       {portrait && <Portrait game={game} name={name} icon={icon} size="1.2em" className="qlink-img" />}
       {children ?? name}
@@ -56,6 +61,25 @@ export function CreatorLink({ id, name, avatar, modId, children, className, tabI
       {avatar && <LazyImg className="qlink-img" src={avatar} alt="" />}
       {avatar && shown && hoverAvatar && <LazyImg className="qlink-img qlink-hov" src={hoverAvatar} alt="" />}
       {upic ? <img className="gb-upic" src={upic} alt={name} loading="lazy" decoding="async" onError={() => setUpicBroken(upic)} /> : children ?? name}
+    </span>
+  );
+}
+
+/** A GameBanana mod's name: click opens its page in Browse (files, Install and Update), right-click also offers the
+ *  website. */
+export function ModPageLink({ modId, url, name, className, tabIndex = 0 }:
+  { modId: number; url?: string | null; name: string; className?: string; tabIndex?: number }) {
+  const open = () => go({ view: "browse", modId });
+  return (
+    <span role="link" tabIndex={tabIndex} className={`qlink qlink-mod${className ? ` ${className}` : ""}`}
+      title={url ? t("Open the mod's page. Right-click to open it on the GameBanana website") : t("Open the mod's page")}
+      onClick={(e) => { stop(e); e.preventDefault(); open(); }}
+      onKeyDown={(e) => { if (e.key === "Enter") { stop(e); e.preventDefault(); open(); } }}
+      onMouseDown={stop} onContextMenu={menuHandler(() => [
+        { label: t("View in Browse"), icon: "browse", onClick: open },
+        ...(url ? [{ label: t("Open on GameBanana"), icon: "external" as const, onClick: () => openExternal(url) }] : []),
+      ])}>
+      {name}
     </span>
   );
 }

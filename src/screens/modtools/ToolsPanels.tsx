@@ -35,26 +35,29 @@ function useMounted() {
 }
 
 /** Load a list for the current game; Todo (a part not built yet) quietly gives an empty list. */
-function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; reload: () => void } {
+/** `loading` is true until the latest load (the first, or one asked for by `reload`) answers. */
+function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; loading: boolean; reload: () => void } {
   const game = useGame()?.id ?? null;
-  const [state, setState] = useState<{ game: string | null; list: T[] | null }>({ game: null, list: null });
   const [tick, setTick] = useState(0);
+  // the load that answered last, so a reload still running shows while the old list stays up
+  const [state, setState] = useState<{ game: string | null; list: T[] | null; tick: number }>({ game: null, list: null, tick: -1 });
   const loadRef = useRef(load);
   loadRef.current = load;
   useEffect(() => {
     if (!game) return;
     let live = true;
     loadRef.current(game)
-      .then((list) => { if (live) setState({ game, list }); })
+      .then((list) => { if (live) setState({ game, list, tick }); })
       .catch((e) => {
         if (!live) return;
         if (errorKind(e) !== "todo") toast(errorText(e), true);
-        setState({ game, list: [] });
+        setState({ game, list: [], tick });
       });
     return () => { live = false; };
   }, [game, tick]);
   const reload = useCallback(() => setTick((n) => n + 1), []);
-  return { game, list: state.game === game ? state.list : null, reload };
+  const mine = state.game === game;
+  return { game, list: mine ? state.list : null, loading: !!game && (!mine || state.tick !== tick), reload };
 }
 
 /** "Couldn't read it" -> "couldn't read it", for a reason after a colon. */
@@ -67,7 +70,7 @@ const Loading = ({ what }: { what: string }) => <Waiting what={what} className="
 // ── conflicts ──
 
 export function ConflictsPanel() {
-  const { game, list, reload } = useGameList<ConflictGroup>(modtools.conflicts);
+  const { game, list, loading, reload } = useGameList<ConflictGroup>(modtools.conflicts);
   const [busy, setBusy] = useState<string | null>(null);
   const live = useMounted();
   const shown = list?.filter((g) => !g.ignored) ?? null;
@@ -99,7 +102,8 @@ export function ConflictsPanel() {
             title={t("Stop listing every conflict here. Nothing in the mods changes, and they move to Ignored below")}
             onClick={() => game && act("i:all", () => ignoreConflicts(game, shown.map(ids)))}>{t("Ignore all")}</Button>
         )}
-        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} disabled={!list} title={t("Look for conflicts again")}>{t("Check again")}</Button>
+        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} disabled={!list}
+          title={loading ? t("Looking for mods that clash") : t("Look for conflicts again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
       <p className="hint tp-intro">{t("Mods that are on and change the same parts of a model. Only one of them shows in game. Keep one, take the shared parts out of one so each shows the rest, or ignore it.")}</p>
       {!shown ? <Loading what={t("Looking for mods that clash")} /> : shown.length === 0 ? (
@@ -183,7 +187,7 @@ function ignoreClashes(game: string, list: KeyClash[]) {
 }
 
 export function KeyClashesPanel() {
-  const { game, list, reload } = useGameList<KeyClash>(modKeys.clashes);
+  const { game, list, loading, reload } = useGameList<KeyClash>(modKeys.clashes);
   const gated = useGameList<OnScreenMod>(modKeys.onScreenMods);
   const reloadGated = gated.reload;
   const [gatedOpen, setGatedOpen] = useState(false);
@@ -234,7 +238,8 @@ export function KeyClashesPanel() {
             title={t("Stop listing every clash here. Nothing in the mods changes, and they move to Ignored below")}
             onClick={() => game && ignoreClashes(game, shown)}>{t("Ignore all")}</Button>
         )}
-        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} disabled={!list} title={t("Look for key clashes again")}>{t("Check again")}</Button>
+        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} disabled={!list}
+          title={loading ? t("Reading mod keys") : t("Look for key clashes again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
       <p className="hint tp-intro">{t("Keys that two mods that are on both use, at times when both can react. Mods for different characters only clash when one of them takes keys while the character isn't on screen.")}</p>
       {!shown ? <Loading what={t("Reading mod keys")} /> : shown.length === 0 ? (

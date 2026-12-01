@@ -4,8 +4,8 @@
 import { useEffect, useState } from "react";
 import { library, profiles, type GameId } from "../lib/api";
 import { extensionsNow } from "../lib/extensions";
-import { modPage } from "../lib/gamebanana";
 import { charNoun } from "../lib/games";
+import { modPage } from "../lib/gamebanana";
 import { t } from "../lib/i18n";
 import { creatorOf } from "../lib/prefs";
 import type { Route, View } from "../lib/store";
@@ -14,7 +14,6 @@ import type { IconName } from "../ui/Icon";
 export const VIEW_INFO: Record<View, { label: string; icon: IconName }> = {
   home: { label: t("Home"), icon: "home" },
   library: { label: t("Mods"), icon: "mods" },
-  characters: { label: t("Characters"), icon: "characters" },
   browse: { label: t("Browse"), icon: "browse" },
   downloads: { label: t("Downloads"), icon: "downloads" },
   profiles: { label: t("Profiles"), icon: "profiles" },
@@ -23,12 +22,12 @@ export const VIEW_INFO: Record<View, { label: string; icon: IconName }> = {
   extensions: { label: t("Extensions"), icon: "puzzle" },
 };
 
-/** Ctrl+1 … Ctrl+8, in this order. The sidebar lists the same views but Profiles, which has its own list there. */
-export const KEY_VIEWS: View[] = ["home", "browse", "library", "characters", "downloads", "profiles", "tools", "settings"];
+/** Ctrl+1 … Ctrl+7, in this order. The sidebar lists the same views but Profiles, which has its own list there. */
+export const KEY_VIEWS: View[] = ["home", "browse", "library", "downloads", "profiles", "tools", "settings"];
 
-/** A view's label in a game ("Agents" for Characters in Zenless Zone Zero). */
-export function viewLabel(view: View, game?: GameId | null): string {
-  return view === "characters" ? charNoun(game) : VIEW_INFO[view].label;
+/** A view's label ("Mods"). */
+export function viewLabel(view: View, _game?: GameId | null): string {
+  return VIEW_INFO[view].label;
 }
 
 /** Settings' and Tools' pages and panels by route section, with the names settings/settingsSearch.ts and
@@ -102,7 +101,7 @@ export function subCrumbs(route: Route, game: GameId | null): Crumb[] {
   let r: Route = { view: route.view };
   if (route.character) {
     r = { ...r, character: route.character };
-    out.push({ label: route.character, route: r, title: route.view === "characters" ? undefined : t("Only {name}", { name: route.character }) });
+    out.push({ label: route.character, route: r });
   }
   if (route.user) {
     r = { ...r, user: route.user };
@@ -125,7 +124,8 @@ export function subCrumbs(route: Route, game: GameId | null): Crumb[] {
   if (route.tab) {
     r = { ...r, tab: route.tab };
     const e = route.tab.startsWith("ext:") ? extensionsNow().find((x) => `ext:${x.id}` === route.tab) : undefined;
-    out.push({ label: e?.manifest?.characterTab?.title ?? TABS[route.tab] ?? cap(route.tab), route: r });
+    const mods = route.view === "library" ? (route.tab === "roster" ? charNoun(game) : route.tab === "all" ? t("All mods") : null) : null;
+    out.push({ label: e?.manifest?.characterTab?.title ?? mods ?? TABS[route.tab] ?? cap(route.tab), route: r });
   }
   if (route.modId !== undefined && route.modId !== "") {
     r = { ...r, modId: route.modId };

@@ -1,27 +1,31 @@
 // Installed mods as a grid or list, used by Mods and by each character's page. Click opens the details; Ctrl+click,
-// Shift+click and Shift+arrows select; a bar at the bottom acts on the selection. Keys: arrows move, Enter opens,
+// Shift+click and Shift+arrows select; a bar at the bottom acts on the selection. With `bar` (All mods) a row over the
+// list holds Select all, Turn all on and off, and the selection's actions; the bar at the bottom then shows only while
+// that row is scrolled away. Keys: arrows move, Enter opens,
 // Space turns on or off (Shift+Space or Shift+click on the switch keeps the character's other mods on), Ctrl+Space selects, Ctrl+A selects all, F2 renames, Delete moves to the trash, Esc clears
 // the selection. On a controller, X (or the right stick pressed in) opens the focused mod's menu, which can select
 // too. Every change records Undo. Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { type GameId, type ModEntry } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { useModHealth } from "../../lib/fixes";
+import { useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdOn, settleHolds, useHolds } from "../../lib/holds";
 import { usePortraitBatch, usePortraitsVersion, portraitNow } from "../../lib/portraits";
 import { useNsfw } from "../../lib/prefs";
 import { useTrashDays, useUnsourced } from "../settings/automatic";
 import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Skeleton, Waiting, behindLayer } from "../../ui/kit";
 import {
-  failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, setFavourite, setParent, trashMods, warmProfiles,
+  failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, setFavourite, setParent, trashMods, updateDue, warmProfiles,
 } from "./actions";
+import { useQueuedMods } from "../browse/cardQueue";
 import { anchorFor, askOverlap } from "./overlap";
 import { toggleMods } from "./data";
 import { askLib } from "./LibDialogs";
 import { getUpdates, isBroken, noteLibrary, profileItems } from "./menus";
 import { ModCard } from "./ModCard";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { useModsFormat } from "../../lib/theme";
 
 export interface ModGridProps {
@@ -39,6 +43,8 @@ export interface ModGridProps {
   showCharacter?: boolean;
   /** Shown when there is nothing to show. */
   empty?: ReactNode;
+  /** A row over the list with Select all, Turn all on and off, and what to do with the selection (All mods). */
+  bar?: boolean;
 }
 
 /** Cards drawn at first and added each time the end of the grid comes near. */
@@ -52,13 +58,15 @@ function scroller(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loading, icons, showCharacter = true, empty }: ModGridProps) {
+export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loading, icons, showCharacter = true, empty, bar }: ModGridProps) {
   // the Compact list layout (Settings, Appearance) shows every grid as dense rows, whatever the page asked for
   const dense = useModsFormat() === "rows";
   const view = dense ? "list" : asked;
   const nsfw = useNsfw();
   const health = useModHealth(game);
+  const fixerBusy = useFixerBusy();
   const holds = useHolds(game);
+  const queued = useQueuedMods(game);
   const aiShow = useAiShow();
   const trashDays = useTrashDays();
   const unsourced = useUnsourced();
@@ -66,7 +74,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  const shown = useMemo(() => (nsfw === "hide" ? mods.filter((m) => !m.nsfw) : mods), [mods, nsfw]);
+  // every mod given shows: "Mods for adults: hidden" only keeps them out of Browse, and the cards blur their pictures
+  const shown = mods;
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const allRef = useRef(all);
@@ -100,9 +109,10 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     const el = sentinel.current;
     if (!more || !el) return;
     if (typeof IntersectionObserver === "undefined") { setLimit(Infinity); return; }
-    // observed again after each batch, so a tall window keeps filling until the end is out of reach
+    // observed again after each batch, so a tall window keeps filling until the end is out of reach. Three screens
+    // ahead, so the cards are there for their pictures to load that far ahead (ui/LazyImg.tsx).
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((l) => l + BATCH); },
-      { root: scroller(el), rootMargin: "800px 0px" });
+      { root: scroller(el), rootMargin: "300% 0px" });
     io.observe(el);
     return () => io.disconnect();
   }, [more, limit, loading]);
@@ -110,6 +120,22 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const picked = useMemo(() => shown.filter((m) => selected.has(m.id)), [shown, selected]);
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
+
+  // the row over the list: while it is in sight the selection's actions are there, and the bar at the bottom only
+  // shows once it is scrolled away (or under a theme's header that stays at the top)
+  const barRef = useRef<HTMLDivElement>(null);
+  const [barSeen, setBarSeen] = useState(true);
+  const hasRow = !!bar && !loading && shown.length > 0;
+  useEffect(() => {
+    const el = barRef.current;
+    if (!hasRow || !el || typeof IntersectionObserver === "undefined") { setBarSeen(hasRow); return; }
+    const root = scroller(el);
+    const head = root?.querySelector<HTMLElement>(".page-h");
+    const cover = head && getComputedStyle(head).position === "sticky" ? head.offsetHeight : 0;
+    const io = new IntersectionObserver(([e]) => setBarSeen(!!e?.isIntersecting), { root, rootMargin: `-${cover}px 0px 0px 0px` });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasRow]);
 
   // ── actions ──
 
@@ -297,10 +323,81 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   if (!shown.length) return <>{empty}</>;
 
   const broken = picked.filter((m) => isBroken(health.get(m.id)));
-  const due = picked.filter((m) => m.updateAvailable && m.source);
+  // mods being fixed already are left to that run: the button fixes the rest, and reads Fixing while none are left
+  const toFix = broken.filter((m) => !fixerBusy.has(`mod:${m.id}`));
+  // updates the queue is getting already don't count again
+  const due = picked.filter((m) => updateDue(m, queued));
   const allFav = picked.length > 0 && picked.every((m) => m.favorite);
+  const actions = (
+    <>
+      <Button size="sm" icon="power" onClick={() => void toggle(picked, true)}>{t("Turn on")}</Button>
+      <Button size="sm" icon="power" variant="ghost" onClick={() => void toggle(picked, false)}>{t("Turn off")}</Button>
+      <Button size="sm" variant="ghost" icon="profiles" iconRight="down" title={t("Add them to a profile, or take them out")}
+        onClick={(e) => openMenu(e.currentTarget, profileItems(game, picked))}>{t("Profile")}</Button>
+      <Button size="sm" variant="ghost" icon="characters" onClick={() => askLib({ kind: "character", game, mods: picked })} title={t("Set which character these mods are for")}>{t("Character")}</Button>
+      <Button size="sm" variant="ghost" icon="tag" onClick={() => askLib({ kind: "tags", game, mods: picked })} title={t("Add or remove tags on these mods")}>{t("Tags")}</Button>
+      <IconButton size="sm" icon="star" on={allFav} label={allFav ? t("Remove from favourites") : t("Add to favourites")} onClick={() => void setFavourite(game, picked, !allFav)} />
+      {broken.length > 0 && (
+        <Button size="sm" variant="ghost" icon="wand" busy={!toFix.length} title={t("A game update broke these. Swaps their outdated hashes, or runs the fixer they need. A backup is kept and Undo puts them back")} onClick={() => void fixForUpdate(game, toFix)}>
+          {!toFix.length ? t("Fixing") : toFix.length === picked.length ? t("Attempt fix") : t("Attempt fix on {n}", { n: toFix.length })}
+        </Button>
+      )}
+      {due.length > 0 && (
+        <Button size="sm" variant="ghost" icon="downloads" title={due.length === 1 ? t("Download the newest version of {mod}", { mod: due[0]!.name }) : t("Download the newest version of each")}
+          onClick={() => void getUpdates(game, due)}>{due.length === picked.length ? t("Update") : t("Update {n}", { n: due.length })}</Button>
+      )}
+      {picked.some((m) => m.hasKeys) && (
+        <IconButton size="sm" icon="keyboard" label={t("Toggles only while on screen: their toggles only work while their character is on screen")}
+          onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
+      )}
+      {/* sharing is in the menu already; the AI helper joins it, so the bar fits a small window */}
+      <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [
+        ...menuFor("mod", { game, mod: picked[0]!, selection: picked }),
+        aiShown("useful", aiShow) && "-",
+        aiShown("useful", aiShow) && { label: t("Ask the AI helper"), icon: "ai", title: t("Rename, tag or sort these"), onClick: () => askAi({ kind: "mods", game, modIds: picked.map((m) => m.id) }) },
+      ])} />
+      {trashDays > 0
+        ? <Button size="sm" variant="danger" icon="trash" title={t("Move to trash (Delete). Undo puts them back")} onClick={() => void trash(picked)}>{t("Trash")}</Button>
+        : <Button size="sm" variant="danger" icon="trash" title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin")} onClick={() => void trash(picked)}>{t("Delete")}</Button>}
+      <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setSelected(new Set())} />
+    </>
+  );
+
+  // the row over the list (All mods)
+  const total = all.length;
+  const every = picked.length === shown.length;
+  const offShown = shown.filter((m) => !m.enabled), onShown = shown.filter((m) => m.enabled);
+  const row = hasRow && (
+    <div ref={barRef} className="mod-listbar" role="toolbar" aria-label={t("The list")}>
+      <button type="button" role="checkbox" aria-checked={every ? true : picked.length ? "mixed" : false}
+        className={`check mod-listbar-all${picked.length ? " on" : ""}`}
+        title={every ? t("Clear the selection (Esc)") : t("Select every mod shown (Ctrl+A)")}
+        onClick={() => setSelected(every ? new Set() : new Set(shown.map((m) => m.id)))}>
+        <span className="check-box" aria-hidden="true"><Icon name={picked.length && !every ? "minus" : "check"} /></span>
+        <span className="check-t">{picked.length ? t("{n} selected", { n: picked.length }) : t("Select all")}</span>
+      </button>
+      {picked.length > 0 ? actions : <>
+        {offShown.length > 0 && (
+          <Button size="sm" variant="ghost" icon="power" onClick={() => void toggle(shown, true)}
+            title={tn(offShown.length, "Turn on the {n} mod shown that is off. Undo turns it off again", "Turn on the {n} mods shown that are off. Undo turns them off again")}>
+            {t("Turn all on")}
+          </Button>
+        )}
+        {onShown.length > 0 && (
+          <Button size="sm" variant="ghost" icon="power" onClick={() => void toggle(shown, false)}
+            title={tn(onShown.length, "Turn off the {n} mod shown that is on. Undo turns it on again", "Turn off the {n} mods shown that are on. Undo turns them on again")}>
+            {t("Turn all off")}
+          </Button>
+        )}
+      </>}
+      <span className="hint mod-listbar-n">
+        {shown.length < total ? t("{n} of {total} mods", { n: shown.length, total }) : tn(total, "{n} mod", "{n} mods")}
+      </span>
+    </div>
+  );
   return (
     <div className="mod-grid-wrap">
+      {row}
       <div ref={gridRef} className={`mod-grid ${view === "list" ? "is-list" : "cards"}${dense ? " is-dense" : ""}`} onKeyDown={onKey} onContextMenu={onContextMenu}
         onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
         {(more ? shown.slice(0, limit) : shown).map((m, i) => (
@@ -312,39 +409,10 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       </div>
       {more && <div ref={sentinel} className="mod-grid-more" style={{ height: 1 }} aria-hidden="true" />}
 
-      {picked.length > 0 && (
+      {picked.length > 0 && !(hasRow && barSeen) && (
         <div className="floatbar mod-bulk" role="toolbar" aria-label={t("Selected mods")}>
           <span className="floatbar-n">{t("{n} selected", { n: picked.length })}</span>
-          <Button size="sm" icon="power" onClick={() => void toggle(picked, true)}>{t("Turn on")}</Button>
-          <Button size="sm" icon="power" variant="ghost" onClick={() => void toggle(picked, false)}>{t("Turn off")}</Button>
-          <Button size="sm" variant="ghost" icon="profiles" iconRight="down" title={t("Add them to a profile, or take them out")}
-            onClick={(e) => openMenu(e.currentTarget, profileItems(game, picked))}>{t("Profile")}</Button>
-          <Button size="sm" variant="ghost" icon="characters" onClick={() => askLib({ kind: "character", game, mods: picked })} title={t("Set which character these mods are for")}>{t("Character")}</Button>
-          <Button size="sm" variant="ghost" icon="tag" onClick={() => askLib({ kind: "tags", game, mods: picked })} title={t("Add or remove tags on these mods")}>{t("Tags")}</Button>
-          <IconButton size="sm" icon="star" on={allFav} label={allFav ? t("Remove from favourites") : t("Add to favourites")} onClick={() => void setFavourite(game, picked, !allFav)} />
-          {broken.length > 0 && (
-            <Button size="sm" variant="ghost" icon="wand" title={t("A game update broke these. Swaps their outdated hashes, or runs the fixer they need. A backup is kept and Undo puts them back")} onClick={() => void fixForUpdate(game, broken)}>
-              {broken.length === picked.length ? t("Attempt fix") : t("Attempt fix on {n}", { n: broken.length })}
-            </Button>
-          )}
-          {due.length > 0 && (
-            <Button size="sm" variant="ghost" icon="downloads" title={due.length === 1 ? t("Download the newest version of {mod}", { mod: due[0]!.name }) : t("Download the newest version of each")}
-              onClick={() => void getUpdates(game, due)}>{due.length === picked.length ? t("Update") : t("Update {n}", { n: due.length })}</Button>
-          )}
-          {picked.some((m) => m.hasKeys) && (
-            <IconButton size="sm" icon="keyboard" label={t("Toggles only while on screen: their toggles only work while their character is on screen")}
-              onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
-          )}
-          {/* sharing is in the menu already; the AI helper joins it, so the bar fits a small window */}
-          <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [
-            ...menuFor("mod", { game, mod: picked[0]!, selection: picked }),
-            aiShown("useful", aiShow) && "-",
-            aiShown("useful", aiShow) && { label: t("Ask the AI helper"), icon: "ai", title: t("Rename, tag or sort these"), onClick: () => askAi({ kind: "mods", game, modIds: picked.map((m) => m.id) }) },
-          ])} />
-          {trashDays > 0
-            ? <Button size="sm" variant="danger" icon="trash" title={t("Move to trash (Delete). Undo puts them back")} onClick={() => void trash(picked)}>{t("Trash")}</Button>
-            : <Button size="sm" variant="danger" icon="trash" title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin")} onClick={() => void trash(picked)}>{t("Delete")}</Button>}
-          <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setSelected(new Set())} />
+          {actions}
         </div>
       )}
     </div>

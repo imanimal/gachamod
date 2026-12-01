@@ -8,9 +8,10 @@
 //! the store) and an IGNORE folder; the links folder holds `.USER_PREFS\<Category>\<mod>.ini`, the option values IMM
 //! sets at load. None of those are mods.
 //!
-//! Detection only reads. The move builds its whole plan first and refuses before touching anything when a target
-//! folder exists. IMM's enabled mods are links (symlinks or junctions) to the store: only the links themselves are
-//! removed, never what they point to.
+//! Detection only reads. The move builds its whole plan first; a mod whose folder name is taken in Mods (on or off)
+//! gets " (2)". IMM's enabled mods are links (symlinks or junctions) to the store: a mod is on when a link points at
+//! its folder. Only the links themselves are removed, never what they point to, each just before its mod moves, and
+//! a link comes back when its mod couldn't move. Links to folders outside the store stay, so those mods still load.
 
 use crate::aliases::Matcher;
 use crate::db::Db;
@@ -104,23 +105,55 @@ fn restore_points(store: &Path) -> usize {
         .sum()
 }
 
-/// IMM's links folder: the keys of linked (enabled) mods, the links themselves, and real folders someone put there.
-struct Links { enabled: HashSet<String>, links: Vec<PathBuf>, real: Vec<(String, PathBuf)> }
+/// One of IMM's links (a symlink or junction) in its links folder.
+#[derive(Debug, Clone)]
+struct Link {
+    path: PathBuf,
+    /// Its path from Mods ("DO NOT MODIFY (Managed by IMM)/Ellen Joe/Bunny"): d3dx_user.ini keeps values under it.
+    rel: String,
+    /// "category/mod" as the link is named, lowercased.
+    key: String,
+    /// The folder it points at, resolved; None when that folder is gone.
+    target: Option<PathBuf>,
+}
+
+/// IMM's links folder: its links to the mods that are on, and real folders someone put there.
+struct Links { links: Vec<Link>, real: Vec<(String, PathBuf)> }
 
 fn read_links(dir: &Path) -> Links {
-    let mut l = Links { enabled: HashSet::new(), links: Vec::new(), real: Vec::new() };
+    let mut l = Links { links: Vec::new(), real: Vec::new() };
+    let link = |p: PathBuf, key: String| Link {
+        rel: format!("{LINKS}/{key}"), key: norm_key(&key), target: fs::canonicalize(&p).ok().filter(|t| t.is_dir()), path: p,
+    };
     for c in children(dir) {
         if imm_own(&name_of(&c)) { continue; }
-        if is_link(&c) { l.enabled.insert(name_of(&c).to_lowercase()); l.links.push(c); continue; }
+        if is_link(&c) { l.links.push(link(c.clone(), name_of(&c))); continue; }
         if !is_real_dir(&c) { continue; }
         if looks_like_mod(&c) { l.real.push((name_of(&c), c)); continue; }
         for g in children(&c) {
             if name_of(&g).starts_with('.') { continue; }
             let key = format!("{}/{}", name_of(&c), name_of(&g));
-            if is_link(&g) { l.enabled.insert(key.to_lowercase()); l.links.push(g); } else if is_real_dir(&g) { l.real.push((key, g)); }
+            if is_link(&g) { l.links.push(link(g, key)); } else if is_real_dir(&g) { l.real.push((key, g)); }
         }
     }
     l
+}
+
+impl Links {
+    /// The link that turns a mod in the store on: one pointing at its folder (or a folder above it), else a broken
+    /// one with its name. Returns the link's index and the mod's path from Mods through it.
+    fn of(&self, key: &str, dir: &Path) -> Option<(usize, String)> {
+        let real = fs::canonicalize(dir).ok();
+        let by_target = real.as_ref().and_then(|r| self.links.iter().enumerate().find_map(|(i, l)| {
+            let rest = r.strip_prefix(l.target.as_ref()?).ok()?;
+            let rest: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            Some((i, if rest.is_empty() { l.rel.clone() } else { format!("{}/{}", l.rel, rest.join("/")) }))
+        }));
+        by_target.or_else(|| {
+            let k = norm_key(key);
+            self.links.iter().position(|l| l.target.is_none() && l.key == k).map(|i| (i, self.links[i].rel.clone()))
+        })
+    }
 }
 
 // ── IMM's config ──
@@ -273,7 +306,8 @@ fn count(mods_dir: &Path, cfg: &Config) -> (u32, u32, u32) {
     let store = store_mods(&mods_dir.join(STORE));
     let links = read_links(&mods_dir.join(LINKS));
     let with_source = store.iter().filter(|(k, _)| cfg.mods.get(&norm_key(k)).is_some_and(|m| m.source.is_some())).count();
-    ((store.len() + links.real.len()) as u32, (links.enabled.len() + links.real.len()) as u32, with_source as u32)
+    let on = store.iter().filter(|(k, d)| links.of(k, d).is_some()).count();
+    ((store.len() + links.real.len()) as u32, (on + links.real.len()) as u32, with_source as u32)
 }
 
 pub fn detect(db: &Db) -> Result<ImmInfo> { Ok(detect_in(db, imm_dir().as_deref())) }
@@ -297,7 +331,11 @@ fn detect_in(db: &Db, dir: Option<&Path>) -> ImmInfo {
 
 /// One folder to move.
 struct Step {
-    from: PathBuf, to: PathBuf, to_rel: String, link_rel: Option<String>,
+    from: PathBuf, to: PathBuf, to_rel: String,
+    /// The mod's path from Mods through IMM's link, where d3dx_user.ini keeps its values while it is on.
+    link_rel: Option<String>,
+    /// The link that turns it on (an index into `Links::links`), removed just before the move.
+    link: Option<usize>,
     /// IMM's key, lowercased ("category/mod").
     key: String,
     enabled: bool,
@@ -341,15 +379,32 @@ fn prune_empty(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
+/// Names already used in `parent`, on or off ("Bunny" stands for "Bunny" and "DISABLED Bunny"), lowercased.
+fn names_in(parent: &Path) -> HashSet<String> {
+    children(parent).iter().map(|c| library::display_folder(&name_of(c)).to_lowercase()).collect()
+}
+
 fn plan(mods_dir: &Path, cfg: &Config, prefs: &HashMap<String, Vec<Pref>>, m: &Matcher) -> Result<(Vec<Step>, Links)> {
     let links = read_links(&mods_dir.join(LINKS));
+    let store = store_mods(&mods_dir.join(STORE));
     let mut steps = Vec::new();
-    let mut add = |key: &str, from: PathBuf, enabled: bool, linked: bool| {
+    // per folder in Mods: the names there and the ones this move gives out, so a mod never lands next to another
+    // of the same name (the two would swap places when one is turned on). A mod without a category never takes a
+    // category's name.
+    let mut used: HashMap<String, HashSet<String>> = HashMap::new();
+    let root = used.entry(String::new()).or_insert_with(|| names_in(mods_dir));
+    for (k, _) in store.iter().chain(&links.real) { if let Some((g, _)) = k.split_once('/') { root.insert(g.to_lowercase()); } }
+    let mut add = |key: &str, from: PathBuf, enabled: bool, link: Option<usize>, link_rel: Option<String>| {
         let parts: Vec<&str> = key.split('/').collect();
         let (group, raw) = if parts.len() == 2 { (Some(parts[0].to_string()), parts[1]) } else { (None, parts[0]) };
         let name = library::display_folder(raw).to_string();
         let name = if name.is_empty() { raw.to_string() } else { name };
-        let folder = if enabled { name.clone() } else { format!("{DISABLED_PREFIX}{name}") };
+        let parent = match &group { Some(c) => mods_dir.join(c), None => mods_dir.to_path_buf() };
+        let names = used.entry(group.as_deref().unwrap_or("").to_lowercase()).or_insert_with(|| names_in(&parent));
+        let free = std::iter::once(name.clone()).chain((2..1000).map(|i| format!("{name} ({i})")))
+            .find(|n| !names.contains(&n.to_lowercase())).unwrap_or_else(|| format!("{name} ({})", library::new_id()));
+        names.insert(free.to_lowercase());
+        let folder = if enabled { free } else { format!("{DISABLED_PREFIX}{free}") };
         let to_rel = match &group { Some(c) => format!("{c}/{folder}"), None => folder.clone() };
         let norm = norm_key(key);
         let mut info = cfg.mods.get(&norm).cloned().unwrap_or_default();
@@ -360,29 +415,18 @@ fn plan(mods_dir: &Path, cfg: &Config, prefs: &HashMap<String, Vec<Pref>>, m: &M
         }
         info.prefs = all;
         steps.push(Step {
-            to: mods_dir.join(&to_rel), from, to_rel,
-            link_rel: (enabled && linked).then(|| format!("{LINKS}/{key}")),
+            to: mods_dir.join(&to_rel), from, to_rel, link_rel, link,
             key: norm, enabled,
             character: group.as_deref().and_then(|g| m.exact(g).or_else(|| m.best(&[g]))),
             name, info,
         });
     };
-    for (key, from) in store_mods(&mods_dir.join(STORE)) {
-        let on = links.enabled.contains(&key.to_lowercase());
-        add(&key, from, on, on);
+    for (key, from) in store {
+        let (link, rel) = links.of(&key, &from).unzip();
+        add(&key, from, link.is_some(), link, rel);
     }
-    for (key, from) in &links.real { add(key, from.clone(), true, true); }
-    // refuse before touching anything when a target is taken
-    let mut seen = HashSet::new();
-    let mut taken: Vec<String> = Vec::new();
-    for s in &steps {
-        if s.to.exists() || !seen.insert(s.to_rel.to_lowercase()) { taken.push(s.to_rel.clone()); }
-    }
-    if !taken.is_empty() {
-        let shown = taken.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-        let more = if taken.len() > 5 { format!(" and {} more", taken.len() - 5) } else { String::new() };
-        return Err(Error::Conflict(format!("These folders are already in Mods: {shown}{more}. Rename or move them, then try again")));
-    }
+    // a real folder in the links folder loads from there: its values are kept under that path
+    for (key, from) in &links.real { add(key, from.clone(), true, None, Some(format!("{LINKS}/{key}"))); }
     Ok((steps, links))
 }
 
@@ -412,13 +456,41 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, cfg: &Config, m: &Matc
     let (steps, links) = plan(mods_dir, cfg, &prefs, m)?;
     let mut out = Outcome { restore_points: restore_points(&mods_dir.join(STORE)), ..Default::default() };
     if steps.is_empty() { out.notes.push("IMM has no mods for this game".into()); return Ok(out); }
-    // the links first, so nothing points at folders that are about to move
-    for l in &links.links {
-        if let Err(e) = remove_link(l) { out.notes.push(format!("Couldn't remove IMM's link {}: {}", name_of(l), crate::error::io_text(&e))); }
-    }
+    // each link goes just before its mod moves (a link to a category before the first of its mods), and comes back
+    // when the move fails, so a mod that stays in IMM's store still loads
+    let mut gone: HashSet<usize> = HashSet::new();
+    let mut stuck: HashSet<usize> = HashSet::new();
     for s in &steps {
-        if let Some(parent) = s.to.parent() { fs::create_dir_all(parent)?; }
-        if let Err(e) = crate::pack::move_dir(&s.from, &s.to) { out.notes.push(format!("Couldn't move {}: {e}", s.name)); continue; }
+        if let Some(i) = s.link {
+            if stuck.contains(&i) { out.notes.push(format!("Left {} in IMM's folder, since its link couldn't be removed", s.name)); continue; }
+            if !gone.contains(&i) {
+                if let Err(e) = remove_link(&links.links[i].path) {
+                    out.notes.push(format!("Couldn't remove IMM's link {}: {}", name_of(&links.links[i].path), crate::error::io_text(&e)));
+                    out.notes.push(format!("Left {} in IMM's folder, since its link couldn't be removed", s.name));
+                    stuck.insert(i);
+                    continue;
+                }
+                gone.insert(i);
+            }
+        }
+        let moved = match s.to.parent() {
+            Some(parent) => fs::create_dir_all(parent).map_err(Error::from).and_then(|_| crate::pack::move_dir(&s.from, &s.to)),
+            None => Err(Error::Invalid("no folder above it".into())),
+        };
+        if let Err(e) = moved {
+            out.notes.push(format!("Couldn't move {}: {e}", s.name));
+            if let Some(i) = s.link {
+                let l = &links.links[i];
+                if let Some(target) = &l.target {
+                    // mklink /J doesn't take a \\?\ path
+                    let raw = target.to_string_lossy();
+                    let target = match raw.strip_prefix(r"\\?\") { Some(r) if !r.starts_with("UNC\\") => PathBuf::from(r), _ => target.clone() };
+                    if !is_link(&l.path) && !crate::migrate::make_link(&target, &l.path) { out.notes.push(format!("Couldn't link {} into IMM's folder again", s.name)); }
+                }
+                gone.remove(&i);
+            }
+            continue;
+        }
         if let (Some(imp), Some(from_rel)) = (importer_dir, &s.link_rel) {
             if let Err(e) = ini::move_user_vars(imp, from_rel, &s.to_rel) { out.notes.push(format!("Couldn't keep {}'s options: {e}", s.name)); }
         }
@@ -456,6 +528,13 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, cfg: &Config, m: &Matc
             Err(e) => out.notes.push(format!("Moved {}, but couldn't write the details: {e}", s.name)),
         }
     }
+    // links that point nowhere go; links to folders that aren't mods in IMM's store keep loading them, so they stay
+    let used: HashSet<usize> = steps.iter().filter_map(|s| s.link).collect();
+    let mut kept = 0;
+    for (_, l) in links.links.iter().enumerate().filter(|(i, _)| !used.contains(i)) {
+        if l.target.is_some() { kept += 1; } else { let _ = remove_link(&l.path); }
+    }
+    if kept > 0 { out.notes.push(format!("Left {} in IMM's folder: they point outside its store, so those mods still load from there", plural(kept, "link", "links"))); }
     if is_real_dir(&prefs_dir) { out.prefs_dir = Some(prefs_dir); }
     prune_empty(&mods_dir.join(STORE));
     prune_empty(&mods_dir.join(LINKS));
@@ -485,6 +564,9 @@ fn make_profiles(db: &Db, game: &str, presets: &[Preset], moved: &[Moved], notes
     let mut made = Vec::new();
     for p in presets {
         let on: HashSet<&str> = p.mods.iter().filter_map(|k| by_key.get(k.as_str()).copied()).collect();
+        // a preset can name mods IMM no longer has, or ones that couldn't move
+        let missing = p.mods.iter().filter(|k| !by_key.contains_key(k.as_str())).count();
+        if on.is_empty() && missing > 0 { notes.push(format!("Skipped the preset {}: none of its mods are here", p.name)); continue; }
         let states: HashMap<String, bool> = moved.iter().map(|m| (m.id.clone(), on.contains(m.id.as_str()))).collect();
         let existing = match crate::profiles::list(db, game) {
             Ok(l) => l,
@@ -496,6 +578,7 @@ fn make_profiles(db: &Db, game: &str, presets: &[Preset], moved: &[Moved], notes
             Err(e) => { notes.push(format!("Couldn't make the profile {name}: {e}")); continue; }
         };
         made.push(prof.id);
+        if missing > 0 { notes.push(format!("{}: {} not found", prof.name, plural(missing, "mod was", "mods were"))); }
         let Some(raw) = &p.hotkey else { continue };
         match imm_hotkey(raw) {
             None => notes.push(format!("{} has no hotkey: gachamod can't use IMM's {raw}", prof.name)),
@@ -779,16 +862,134 @@ mod tests {
         assert_eq!(imm_time(Some(&serde_json::json!(0))), None);
     }
 
+    /// A name already in Mods, on or off, gets a number: two folders that differ only by DISABLED would swap places
+    /// when one is turned on. The mod that was there is left alone.
     #[test]
-    fn refuses_when_a_target_exists() {
+    fn a_taken_name_gets_a_number() {
         let imp = temp("clash");
         let mods = imp.join("Mods");
         mod_at(&mods.join(STORE).join("Ellen Joe/Bunny"));
+        mod_at(&mods.join(STORE).join("Ellen Joe/Maid"));
+        // a mod someone put straight into IMM's links folder, named like a category
+        mod_at(&mods.join(LINKS).join("Ellen Joe"));
         mod_at(&mods.join("Ellen Joe/DISABLED Bunny"));
-        let err = move_out(&mods, None, &Config::default(), &no_roster()).err().unwrap();
-        assert!(matches!(&err, Error::Conflict(m) if m.contains("Ellen Joe/DISABLED Bunny")), "{err}");
-        // nothing moved
-        assert!(mods.join(STORE).join("Ellen Joe/Bunny/mod.ini").is_file());
+        mod_at(&mods.join("Ellen Joe/maid"));
+        fs::write(mods.join("Ellen Joe/maid/mod.ini"), "[TextureOverrideMine]\nhash = 87654321\n").unwrap();
+        let out = move_out(&mods, None, &Config::default(), &no_roster()).unwrap();
+        assert_eq!(out.moved.len(), 3, "{:?}", out.notes);
+        assert!(mods.join("Ellen Joe/DISABLED Bunny (2)/mod.ini").is_file());
+        assert!(mods.join("Ellen Joe/DISABLED Maid (2)/mod.ini").is_file());
+        assert_eq!(fs::read_to_string(mods.join("Ellen Joe/maid/mod.ini")).unwrap(), "[TextureOverrideMine]\nhash = 87654321\n");
+        // a mod without a category never takes a category's name (this one loaded, so it stays on)
+        assert!(mods.join("Ellen Joe (2)/mod.ini").is_file(), "{:?}", out.notes);
+        assert_eq!(library::read_sidecar(&mods.join("Ellen Joe/DISABLED Bunny (2)")).unwrap().name, "Bunny");
+        assert!(!mods.join(STORE).exists());
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// A mod is on when a link points at it, whatever the link is called, and its saved values move from the link's
+    /// path. A link that points nowhere goes; one to a folder outside IMM's store stays, so that mod still loads.
+    #[test]
+    fn links_count_by_where_they_point() {
+        let imp = temp("targets");
+        let mods = imp.join("Mods");
+        let store = mods.join(STORE);
+        mod_at(&store.join("Ellen Joe/Coca Cola"));
+        mod_at(&store.join("Ellen Joe/Bunny"));
+        let elsewhere = imp.join("Elsewhere/Jane Gym");
+        mod_at(&elsewhere);
+        let gone = imp.join("Gone");
+        mod_at(&gone);
+        let links = mods.join(LINKS);
+        fs::create_dir_all(links.join("Ellen Joe")).unwrap();
+        if !link_dir(&store.join("Ellen Joe/Coca Cola"), &links.join("Ellen Joe/Coca")) { fs::remove_dir_all(&imp).unwrap(); return; }
+        assert!(link_dir(&elsewhere, &links.join("Jane Gym")));
+        assert!(link_dir(&gone, &links.join("Ellen Joe/Old")));
+        fs::remove_dir_all(&gone).unwrap();
+        fs::write(imp.join("d3dx_user.ini"), format!("[Constants]\r\n$\\mods\\{}\\ellen joe\\coca\\mod.ini\\swapvar = 3\r\n", LINKS.to_lowercase())).unwrap();
+        let db = Db::memory().unwrap();
+        crate::games::save_paths(&db, "zzz", &crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into()), ..Default::default() }).unwrap();
+        let info = detect_in(&db, None);
+        assert_eq!((info.games[0].mods, info.games[0].enabled), (2, 1));
+
+        let out = move_out(&mods, Some(&imp), &Config::default(), &no_roster()).unwrap();
+        assert_eq!(out.moved.len(), 2, "{:?}", out.notes);
+        assert!(mods.join("Ellen Joe/Coca Cola/mod.ini").is_file(), "{:?}", out.notes);
+        assert!(mods.join("Ellen Joe/DISABLED Bunny/mod.ini").is_file());
+        assert_eq!(crate::ini::user_vars(&imp, "Ellen Joe/Coca Cola").unwrap()[0].value, "3");
+        assert!(is_link(&links.join("Jane Gym")) && elsewhere.join("mod.ini").is_file(), "a link to a folder outside the store stays");
+        assert!(!is_link(&links.join("Ellen Joe/Old")), "a link that points nowhere goes");
+        assert!(out.notes.iter().any(|n| n.contains("Left 1 link")), "{:?}", out.notes);
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// A mod that can't move stays in IMM's store with its link back, so it still loads.
+    #[test]
+    fn a_mod_that_cant_move_keeps_its_link() {
+        let imp = temp("stuck");
+        let mods = imp.join("Mods");
+        let store = mods.join(STORE);
+        mod_at(&store.join("Ellen Joe/Coca Cola"));
+        mod_at(&store.join("Jane/Gym"));
+        fs::create_dir_all(mods.join(LINKS).join("Ellen Joe")).unwrap();
+        if !link_dir(&store.join("Ellen Joe/Coca Cola"), &mods.join(LINKS).join("Ellen Joe/Coca Cola")) { fs::remove_dir_all(&imp).unwrap(); return; }
+        // a file where its category folder would go
+        fs::write(mods.join("Ellen Joe"), "not a folder").unwrap();
+        let out = move_out(&mods, None, &Config::default(), &no_roster()).unwrap();
+        assert_eq!(out.moved.len(), 1, "{:?}", out.notes);
+        assert!(out.notes.iter().any(|n| n.starts_with("Couldn't move Coca Cola")), "{:?}", out.notes);
+        assert!(is_link(&mods.join(LINKS).join("Ellen Joe/Coca Cola")));
+        assert!(mods.join(LINKS).join("Ellen Joe/Coca Cola/mod.ini").is_file());
+        assert!(mods.join("Jane/DISABLED Gym/mod.ini").is_file());
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// Names in any script: keys, links, IMM's saved values and presets still find their mods.
+    #[test]
+    fn non_ascii_names() {
+        let imp = temp("names");
+        let mods = imp.join("Mods");
+        let store = mods.join(STORE);
+        mod_at(&store.join("エレン/バニー"));
+        mod_at(&store.join("Ärger/Öl Kleid"));
+        let links = mods.join(LINKS);
+        fs::create_dir_all(links.join("エレン")).unwrap();
+        let linked = link_dir(&store.join("エレン/バニー"), &links.join("エレン/バニー"));
+        let prefs = links.join(".USER_PREFS/エレン");
+        fs::create_dir_all(&prefs).unwrap();
+        fs::write(prefs.join("バニー.ini"), format!("[constants]\n$\\mods\\{}\\エレン\\バニー\\mod.ini\\swapvar=2\n", LINKS.to_lowercase())).unwrap();
+        let db = shared_with(&imp);
+        let cfg = config(&imp, r#"{"data":{"エレン\\バニー":{"source":"https://gamebanana.com/mods/77","tags":["かわいい"]},"ärger\\öl kleid":{"note":"für später"}},
+            "presets":[{"name":"夜","data":["エレン\\バニー","ÄRGER/ÖL KLEID"]}]}"#);
+        let r = takeover_in(&db, "zzz", &cfg, &|p| Ok(fs::remove_dir_all(p)?)).unwrap();
+        assert_eq!(r.added.len(), 2, "{:?}", r.notes);
+        let bunny = mods.join(if linked { "エレン/バニー" } else { "エレン/DISABLED バニー" });
+        let sc = library::read_sidecar(&bunny).unwrap();
+        assert_eq!((sc.name.as_str(), sc.source.map(|s| s.mod_id), sc.tags), ("バニー", Some(77), vec!["かわいい".to_string()]));
+        assert_eq!(library::read_sidecar(&mods.join("Ärger/DISABLED Öl Kleid")).unwrap().notes.as_deref(), Some("für später"));
+        if linked { assert_eq!(crate::ini::user_vars(&imp, "エレン/バニー").unwrap()[0].value, "2"); }
+        let d = db.lock().unwrap();
+        let night = crate::profiles::list(&d, "zzz").unwrap().into_iter().find(|p| p.name == "夜").expect("the preset's profile");
+        assert_eq!(crate::profiles::members(&d, night.id).unwrap().len(), 2, "{:?}", r.notes);
+        drop(d);
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    #[test]
+    fn presets_with_missing_mods() {
+        let imp = temp("missing");
+        let mods = imp.join("Mods");
+        mod_at(&mods.join(STORE).join("Ellen Joe/Bunny"));
+        let db = shared_with(&imp);
+        let cfg = config(&imp, r#"{"presets":[{"name":"Old","data":["Gone/A","Gone/B"]},{"name":"Half","data":["Ellen Joe\\Bunny","Gone/A"]},{"name":"Empty","data":[]}]}"#);
+        let r = takeover_in(&db, "zzz", &cfg, &|p| Ok(fs::remove_dir_all(p)?)).unwrap();
+        assert_eq!(r.profiles.len(), 2, "{:?}", r.notes);
+        assert!(r.notes.iter().any(|n| n == "Skipped the preset Old: none of its mods are here"), "{:?}", r.notes);
+        assert!(r.notes.iter().any(|n| n == "Half: 1 mod was not found"), "{:?}", r.notes);
+        let d = db.lock().unwrap();
+        let names: Vec<String> = crate::profiles::list(&d, "zzz").unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["Default", "Half", "Empty"]);
+        drop(d);
         fs::remove_dir_all(&imp).unwrap();
     }
 

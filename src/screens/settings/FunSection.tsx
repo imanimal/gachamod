@@ -1,10 +1,10 @@
-// Settings > Fun extras: chill mode, the pull button (in Surprise me's place), seasonal touches (ui/Seasonal.tsx), the year card and (while
-// animal has it on) mod of the day. Everything here is off until turned on, except the mod of the day button.
-// Owner: SETTINGS/AI area.
+// Settings > Fun extras: chill mode, the pull button (in Surprise me's place), seasonal touches (ui/Seasonal.tsx), where
+// the mod of the day in Browse's banner comes from, and the year card. Everything here is off until turned on, except
+// the hand-picked mod of the day. Owner: SETTINGS/AI area.
 import { useEffect, useState } from "react";
 import { errorText, library, type ModEntry } from "../../lib/api";
 import { chillPref, PULL_PITY, pullPref, pullsSince, pullWord, seasonPref, type SeasonPick } from "../../lib/fun";
-import { motdPref, useMotdOn } from "../../lib/motd";
+import { handPicksPref } from "../browse/bannerPicks";
 import { clearPlayed, playedAll, playedIn, playtimePref, restorePlayed } from "../../lib/playtime";
 import { go, useGame, useGames } from "../../lib/store";
 import { Button, Dialog, Panel, Segmented, Select, Toggle, Waiting } from "../../ui/kit";
@@ -25,8 +25,7 @@ export function FunSection() {
   const pulls = pullsSince.use();
   const word = pullWord(useGame()?.id);
   const season = seasonPref.use();
-  const motd = motdPref.use();
-  const motdOn = useMotdOn();
+  const motd = handPicksPref.use();
   const [year, setYear] = useState(false);
   return (
     <Panel title={t("Fun extras")} icon="sparkle" id="fun">
@@ -51,11 +50,10 @@ export function FunSection() {
             }} options={SEASONS} />
           </span>
         </SetRow>
-        {motdOn && (
-          <SetRow id="set-motd" label={t("Mod of the day")} hint={t("A mod picked by animal, behind the gift button at the top of Browse")}>
-            <Toggle checked={motd} onChange={(v) => void motdPref.set(v, v ? t("Showing mod of the day") : t("Hiding mod of the day"))} />
-          </SetRow>
-        )}
+        <SetRow id="set-motd" label={t("Mod of the day")}
+          hint={t("Reads the mods the developer picks, once a day, for the Mod of the day in Browse's banner. Off, the banner shows a pick from GameBanana's most liked mods instead")}>
+          <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by the developer") : t("Mod of the day: picked from GameBanana"))} />
+        </SetRow>
         <SetRow id="set-year" label={t("Your {year} in mods", { year: String(new Date().getFullYear()) })} hint={t("What you installed, who you installed it for and how long you played")}>
           <Button size="sm" icon="calendar" onClick={() => setYear(true)}>{t("See your year")}</Button>
         </SetRow>

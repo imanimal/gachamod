@@ -25,8 +25,11 @@ pub enum Opened {
 fn opened_from_args<I: IntoIterator<Item = String>>(args: I) -> Vec<Opened> {
     args.into_iter().skip(1).filter_map(|a| {
         let lower = a.to_ascii_lowercase();
+        // gachamod's own links first: a 1-click link can end in the archive's name ("gachamod:https://.../x.zip") or
+        // come percent-encoded (no "://" left in it)
+        if lower.starts_with("gachamod:") { Some(Opened::Link { url: a }) }
         // a pack opens its importer; an archive (Open with, or a path on the command line) installs into the current game
-        if [".gachamod", ".zip", ".7z", ".rar"].iter().any(|x| lower.ends_with(x)) { Some(Opened::File { path: a }) }
+        else if [".gachamod", ".zip", ".7z", ".rar"].iter().any(|x| lower.ends_with(x)) { Some(Opened::File { path: a }) }
         else if lower.contains("://") && !lower.starts_with("http") { Some(Opened::Link { url: a }) }
         else { None }
     }).collect()
@@ -237,6 +240,12 @@ pub fn run() {
             // main thread)
             let live_db = app.state::<state::AppState>().db.clone();
             std::thread::spawn(move || { if let Ok(d) = live_db.lock() { gacha_core::live::on_start(&d); } });
+            // SYSTEM: the window shows which running games have changes waiting for a reload
+            let waiting = app.handle().clone();
+            gacha_core::devtools::on_waiting(move |g, w| { let _ = waiting.emit(events::RELOAD_WAITING, serde_json::json!({ "game": g, "waiting": w })); });
+            // LIBRARY: cards shown before their thumbnail existed switch to it as it's made
+            let thumbs = app.handle().clone();
+            gacha_core::previews::on_thumbs(move |made| { let _ = thumbs.emit(events::THUMBS_MADE, made); });
             // SYSTEM: game start/stop events and automatic F10 reloads; links and .gachamod files nobody else holds
             let handle = app.handle().clone();
             let notes = app.handle().clone();
@@ -321,6 +330,7 @@ pub fn run() {
             commands::library::mod_custom_preview,
             commands::library::mod_clear_preview,
             commands::profiles::profiles_list,
+            commands::profiles::profiles_reorder,
             commands::profiles::profile_create,
             commands::profiles::profile_update,
             commands::profiles::profile_delete,
@@ -455,6 +465,7 @@ pub fn run() {
             commands::system::dev_clear_shader_cache,
             commands::system::dev_clear_frame_dumps,
             commands::system::dev_reload,
+            commands::system::dev_reload_waiting,
             commands::system::dev_wipe_user_config,
             commands::system::dev_unwipe_user_config,
             commands::storage::storage_measure,
@@ -541,7 +552,27 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::browser_args;
+    use super::{browser_args, opened_from_args, Opened};
+
+    fn kinds(args: &[&str]) -> Vec<String> {
+        let all = std::iter::once("gachamod.exe").chain(args.iter().copied()).map(String::from);
+        opened_from_args(all).into_iter().map(|o| match o {
+            Opened::Link { url } => format!("link {url}"),
+            Opened::File { path } => format!("file {path}"),
+            Opened::Go { game, .. } => format!("go {game}"),
+        }).collect()
+    }
+
+    #[test]
+    fn links_and_files_from_the_command_line() {
+        assert_eq!(kinds(&["gachamod:https://gamebanana.com/mmdl/1857996,Mod,527935"]), vec!["link gachamod:https://gamebanana.com/mmdl/1857996,Mod,527935"]);
+        // a 1-click link straight to an archive is still a link, not a file on this PC
+        assert_eq!(kinds(&["gachamod:https://files.gamebanana.com/mods/coca_cola.zip"]), vec!["link gachamod:https://files.gamebanana.com/mods/coca_cola.zip"]);
+        assert_eq!(kinds(&["GACHAMOD:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1%2CMod%2C2"]), vec!["link GACHAMOD:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1%2CMod%2C2"]);
+        assert_eq!(kinds(&["gachamod://play/zzz"]), vec!["link gachamod://play/zzz"]);
+        assert_eq!(kinds(&[r"D:\Downloads\Ellen Maid.zip", r"C:\Shared\Team.gachamod"]), vec![r"file D:\Downloads\Ellen Maid.zip", r"file C:\Shared\Team.gachamod"]);
+        assert!(kinds(&["--disable-gpu", "https://gamebanana.com/mods/1", r"C:\notes.txt"]).is_empty());
+    }
 
     #[test]
     fn webview2_logs_only_when_asked() {

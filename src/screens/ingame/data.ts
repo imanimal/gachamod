@@ -11,6 +11,7 @@ import { sayF10Note } from "../../lib/elevation";
 import { held } from "../../lib/tauri";
 import { heldOf, modifierOf, tokenOf } from "../modtools/keyNames";
 import { askTesterRisks } from "./TesterConfirm";
+import { reloadAfterChangePref } from "../../lib/prefs";
 
 const infos = new Map<GameId, LiveInfo | null>();
 /** Why the game's live info couldn't be read, for the panel's "Try again". */
@@ -287,7 +288,11 @@ export async function pickLive(game: GameId, g: LiveGroup, slot: number, say = f
     if (p.send && picked) markShown(game, picked.modId);
     if (before === slot) { if (raw && !f10) toast(raw); return; }
     const what = slot === 0 ? t("none of {character}'s live skins", { character: g.character }) : nameOf(g, slot);
+    // a pick made in gachamod's window waits for the game to be in front again, unless "Reload the game after each
+    // change" brings it forward now
+    const now = reloadAfterChangePref.get();
     const label = p.reload ? t("Turned on {what}. It shows after the game reloads", { what })
+      : p.send && !now ? t("Picked {what}. It switches when you go back to the game", { what })
       : p.send ? (fresh ? t("Switched to {what} in game. If {character} looks wrong, switch to another character and back", { what, character: g.character })
         : t("Switched to {what} in game", { what }))
       : t("Picked {what} for the next start", { what });
@@ -295,8 +300,9 @@ export async function pickLive(game: GameId, g: LiveGroup, slot: number, say = f
     // running game
     const note = raw && !f10 ? tb(raw) : null;
     const tip = !p.send ? null : p.reload ? t("Turned on the skin. It shows after the game reloads")
-      : fresh ? t("Switched the skin in game. If the character looks wrong, switch to another character and back") : null;
-    const said = say ? (!p.send ? t("Picked the skin for the next start") : t("Switched the skin in game")) : null;
+      : fresh && now ? t("Switched the skin in game. If the character looks wrong, switch to another character and back") : null;
+    const said = say ? (!p.send ? t("Picked the skin for the next start") : now ? t("Switched the skin in game")
+      : t("Picked the skin. It switches when you go back to the game")) : null;
     // with a note the pick hasn't reached the game yet: the toast says what was done, then the note
     const lead = tip ?? said ?? t("Picked the skin");
     record({

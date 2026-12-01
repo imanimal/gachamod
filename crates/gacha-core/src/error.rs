@@ -43,6 +43,10 @@ pub enum Error {
     Invalid(String),
     #[error("{0}")]
     Conflict(String),
+    /// A plain sentence with the raw text behind it (an OS error, a path, an exit code). The full text goes to the log;
+    /// a toast shows `message` and keeps `detail` behind its expand. Made with `Error::detailed`.
+    #[error("{message} ({detail})")]
+    Detailed { kind: &'static str, message: String, detail: String },
     /// A stub the skeleton left for an area that is not built yet.
     #[error("Not built yet: {0}")]
     Todo(&'static str),
@@ -63,7 +67,31 @@ impl Error {
             Error::Archive(_) => "archive",
             Error::Invalid(_) => "invalid",
             Error::Conflict(_) => "conflict",
+            Error::Detailed { kind, .. } => kind,
             Error::Todo(_) => "todo",
+        }
+    }
+
+    /// `base`'s sentence and kind, with `detail` (the raw text) kept apart from it.
+    pub fn detailed(base: Error, detail: impl std::fmt::Display) -> Error {
+        Error::Detailed { kind: base.kind(), message: base.to_string(), detail: detail.to_string() }
+    }
+
+    /// The sentence a toast shows and the raw text it keeps behind its expand, when the full message has a raw part.
+    pub fn parts(&self) -> Option<(String, String)> {
+        match self {
+            Error::Detailed { message, detail, .. } => Some((message.clone(), detail.clone())),
+            Error::Unreachable { detail, .. } => Some((self.to_string(), detail.clone())),
+            Error::Decode(raw) => Some(("Unexpected answer from the server".into(), raw.clone())),
+            Error::Io(e) => Some(io_parts(e)),
+            Error::IoAt { path, source } => {
+                if source.kind() == std::io::ErrorKind::NotFound || matches!(source.raw_os_error(), Some(2 | 3)) {
+                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    return Some((format!("{name} isn't there anymore. It may have been moved or deleted"), path.display().to_string()));
+                }
+                Some((io_parts(source).0, format!("{}\n{source}", path.display())))
+            }
+            _ => None,
         }
     }
 
@@ -101,6 +129,17 @@ pub(crate) fn io_text(e: &std::io::Error) -> String {
     }
 }
 
+/// A file error as a sentence without Windows' own words, and those words. Windows' text that `io_text` keeps whole
+/// becomes a general sentence here, so the raw text only shows behind a toast's expand.
+fn io_parts(e: &std::io::Error) -> (String, String) {
+    let raw = e.to_string();
+    let text = io_text(e);
+    let brief = if e.kind() == std::io::ErrorKind::InvalidFilename { "A file name isn't allowed on Windows".into() }
+        else if text == raw { "Windows couldn't read or write a file".into() }
+        else { text };
+    (brief, raw)
+}
+
 /// `io_text` with the file or folder named.
 fn io_text_at(path: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind as K;
@@ -120,13 +159,19 @@ impl From<serde_json::Error> for Error {
     fn from(e: serde_json::Error) -> Self { Error::Decode(e.to_string()) }
 }
 
-/// Sent to the UI as `{ kind, message }`.
+/// Sent to the UI as `{ kind, message }`, plus `brief` and `detail` when the message has a raw part (`parts`): the
+/// toast shows `brief` and keeps `detail` behind its expand, while `message` stays whole for the log.
 impl Serialize for Error {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("Error", 2)?;
+        let parts = self.parts();
+        let mut st = s.serialize_struct("Error", if parts.is_some() { 4 } else { 2 })?;
         st.serialize_field("kind", self.kind())?;
         st.serialize_field("message", &self.to_string())?;
+        if let Some((brief, detail)) = parts {
+            st.serialize_field("brief", &brief)?;
+            st.serialize_field("detail", &detail)?;
+        }
         st.end()
     }
 }
@@ -140,6 +185,26 @@ mod tests {
         let e = std::fs::read("no-such-folder/none.txt").at("no-such-folder/none.txt").unwrap_err();
         assert_eq!(e.kind(), "io");
         assert!(e.to_string().starts_with("no-such-folder/none.txt isn't there"), "{e}");
+    }
+
+    #[test]
+    fn raw_text_stays_out_of_the_brief() {
+        let e = std::fs::read("no-such-folder/none.txt").at("no-such-folder/none.txt").unwrap_err();
+        let (brief, detail) = e.parts().unwrap();
+        assert_eq!(brief, "none.txt isn't there anymore. It may have been moved or deleted");
+        assert_eq!(detail, "no-such-folder/none.txt");
+
+        let e = Error::detailed(Error::NotSetUp("Windows couldn't find Wuthering Waves.exe".into()), r"D:\Games\Wuthering Waves.exe");
+        assert_eq!(e.kind(), "not_set_up");
+        assert_eq!(e.to_string(), r"Windows couldn't find Wuthering Waves.exe (D:\Games\Wuthering Waves.exe)");
+        let json = serde_json::to_value(&e).unwrap();
+        assert_eq!(json["brief"], "Windows couldn't find Wuthering Waves.exe");
+        assert_eq!(json["detail"], r"D:\Games\Wuthering Waves.exe");
+
+        // Windows' own words that io_text keeps whole get a plain sentence
+        let e = Error::Io(std::io::Error::other("The directory is not empty. (os error 145)"));
+        assert_eq!(e.parts().unwrap().0, "Windows couldn't read or write a file");
+        assert!(serde_json::to_value(Error::Invalid("x".into())).unwrap().get("detail").is_none());
     }
 
     #[test]

@@ -22,15 +22,35 @@ import { installRenderWatch } from "./lib/renderWatch";
 import { inTauri, isMenuWindow } from "./lib/tauri";
 import { startSplash } from "./splash/splash";
 import { adoptSavedChoice, lang, t } from "./lib/i18n";
+import { about, settings, type GameId } from "./lib/api";
+import { allGames, setGame, setOnlyGame } from "./lib/store";
 
 const root = () => document.getElementById("root")!;
+
+/** A fresh install from a game's own setup (gachamod-setup-zzz.exe) shows that game's look from its opening screen on.
+ *  At the first start in this window (nothing kept yet) one-game mode for the game the setup named goes on before
+ *  anything shows, and index.html's pre-paint runs again for it. App does the same when the setup's note is still
+ *  there later. Waits 800 ms at most; a later answer still turns the mode on. */
+async function adoptSetupGame() {
+  try { if (localStorage.getItem("gm.game") || localStorage.getItem("gm.onlyGame")) return; } catch { return; }
+  const asked: Promise<[string | null, GameId | null]> = Promise.all([settings.get("onboarded").catch(() => null), about.setupGame().catch(() => null)]);
+  const take = ([onboarded, named]: [string | null, GameId | null], late: boolean) => {
+    if (!named || onboarded === "1") return;
+    setOnlyGame(named);
+    if (!late) (window as Window & { gmPaint?: () => void }).gmPaint?.();
+    else if (allGames().some((g) => g.id === named && g.shown)) setGame(named);
+  };
+  const early = await Promise.race([asked, new Promise<null>((res) => setTimeout(() => res(null), 800))]);
+  if (early) take(early, false);
+  else void asked.then((a) => take(a, true));
+}
 
 async function boot() {
   // outside Tauri (npm run dev in a browser) the demo backend answers every call; a Tauri release build leaves it out
   if (!(import.meta.env.PROD && import.meta.env.TAURI_ENV_PLATFORM) && !inTauri()) (await import("./lib/demo")).installDemo();
   // the page's language picks the right Chinese or Japanese glyphs and the system font for scripts Manrope lacks
   document.documentElement.lang = lang;
-  void import("./lib/api").then(({ settings }) => settings.get("ui.lang")).then(adoptSavedChoice).catch(() => {});
+  void settings.get("ui.lang").then(adoptSavedChoice).catch(() => {});
   installTips();
   installIdle();
 
@@ -49,6 +69,7 @@ async function boot() {
   }
   // dev builds and the browser demo: the console on ~ (src/dev/console)
   void import("./dev/console/Console").then((c) => c.mountConsole()).catch(() => {});
+  await adoptSetupGame();
   const splash = startSplash();
   installTelemetry("main");
   installRenderWatch("main");

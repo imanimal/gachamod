@@ -17,7 +17,9 @@ import { FixesPanel } from "./FixesPanel";
 import { InGamePanel } from "../ingame/InGamePanel";
 import { KeyListPanel } from "../ingame/KeyListPanel";
 import { Paged } from "../settings/Paged";
-import { useSetting } from "../settings/parts";
+import { ReloadAfterChangeSwitch } from "../settings/Sections";
+import { autoReloadPref } from "../../lib/reload";
+import { reloadShortcutPref } from "../../lib/prefs";
 import { registerPanels } from "../settings/menuSearch";
 import { MOVE_KEYWORDS, TOOL_PAGES, toolsPageOf, toolsWhere } from "./toolsSearch";
 import { ConflictsPanel, HashLookupPanel, KeyClashesPanel, PacksPanel, ProblemsPanel } from "../modtools/ToolsPanels";
@@ -113,10 +115,12 @@ function ToolsAi() {
 
 // ── dev ──
 
-/** The switch for automatic reloads: the same setting as Settings, Mods (a per-game row there), so they agree. */
+/** The switch for reloads when you go back to the game: the same setting as Settings, Mods (a per-game row there). */
 function AutoReload({ game }: { game: GameState }) {
-  const [auto, setAuto] = useSetting(`${game.id}.autoReload`, "1");
-  return <Toggle size="sm" label={t("Automatic")} checked={auto !== "0"} onChange={(v) => setAuto(v ? "1" : "0")}
+  const auto = autoReloadPref(game.id);
+  const on = auto.use();
+  return <Toggle size="sm" label={t("When you go back")} checked={on}
+    onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))}
     title={t("Presses the reload key for you when you switch back to {game} after a change, so 3DMigoto loads the mods again", { game: gameName(game) })} />;
 }
 
@@ -124,6 +128,7 @@ function DevSection({ game }: { game: GameState }) {
   const [st, setSt] = useState<DevStatus | null>(null);
   const [log, setLog] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const reloadKey = reloadShortcutPref.use();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -170,10 +175,16 @@ function DevSection({ game }: { game: GameState }) {
           </div>
           <div className="tools-dev">
             <div className="tools-dev-row">
-              <span><b>{t("Reload mods in game")}</b><span className="hint">{t("Brings {game} to the front and presses {key}, the reload key in d3dx.ini. With Automatic on it also presses {key} by itself when you switch back to the game after a mod changed", { game: gameShort(game), key: game.reloadKey || "F10" })}</span></span>
+              <span><b>{t("Reload mods in game")}</b><span className="hint">{t("Brings {game} to the front and presses {key}, the reload key in d3dx.ini. With When you go back on it also presses {key} by itself when you switch back to the game after a mod changed", { game: gameShort(game), key: game.reloadKey || "F10" })}</span></span>
               <AutoReload key={game.id} game={game} />
-              <Button icon="refresh" busy={busy === "reload"} disabled={!game.running} title={game.running ? t("Press {key} in the game", { key: game.reloadKey || "F10" }) : t("{game} isn't running", { game: gameName(game) })}
+              <Button icon="refresh" busy={busy === "reload"} disabled={!game.running}
+                title={!game.running ? t("{game} isn't running", { game: gameName(game) }) : reloadKey ? t("Bring the game to the front and press {key} ({shortcut})", { key: game.reloadKey || "F10", shortcut: reloadKey })
+                  : t("Bring the game to the front and press {key}", { key: game.reloadKey || "F10" })}
                 onClick={() => void run("reload", () => dev.reload(game.id))}>{t("Reload")}</Button>
+            </div>
+            <div className="tools-dev-row">
+              <span><b>{t("Reload the game after each change")}</b><span className="hint">{t("Brings the running game to the front and presses the game's reload key after every change you make in gachamod. The same setting as Settings, Mods")}</span></span>
+              <ReloadAfterChangeSwitch size="sm" />
             </div>
             <div className="tools-dev-row">
               <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. It rebuilds on the next start", "{size}, {n} files. It rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : "…"}</span></span>

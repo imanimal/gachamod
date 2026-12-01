@@ -1,5 +1,5 @@
 // What's on screen now, for menus. An entry that would open the page already showing offers its counterpart instead:
-// Settings and Tools for each other, Mods and Browse for each other, a character's page and their mods in Mods
+// Settings and Tools for each other, Mods and Browse for each other, a character's Online tab and their mods in Browse
 // (docs/spec.md, "Product rules"). Owner: skeleton.
 import { currentRoute } from "./store";
 
@@ -18,5 +18,5 @@ export const showsPage = (screen: Paged, page: string) => currentRoute().view ==
 /** Whether this character's page is open, on any of its tabs. */
 export function onCharacterPage(name: string): boolean {
   const r = currentRoute();
-  return r.view === "characters" && !!r.character && r.character.toLowerCase() === name.toLowerCase();
+  return r.view === "library" && !!r.character && r.character.toLowerCase() === name.toLowerCase();
 }

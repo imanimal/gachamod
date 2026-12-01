@@ -341,7 +341,7 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
         #[cfg(windows)]
         { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
     }
-    let mut child = cmd.spawn().map_err(|e| Error::Invalid(format!("{tool} didn't start: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| Error::detailed(Error::Invalid(format!("{tool} didn't start")), e))?;
     if let Some(mut input) = child.stdin.take() {
         let answers = format!("{}\n{}", cwd.display(), "\n".repeat(30));
         // dropping it at the end closes the input, so a question after these gets "end of input"
@@ -420,7 +420,7 @@ fn settle(shared: &crate::db::Shared, game: &str, r: Readied, after: &Snapshot, 
 fn launch_window(main: &Path, cwd: &Path, tool: &str, watch: &Path) -> Result<()> {
     use std::sync::atomic::Ordering;
     let mut child = std::process::Command::new(main).current_dir(cwd).spawn()
-        .map_err(|e| Error::Invalid(format!("{tool} didn't start: {e}")))?;
+        .map_err(|e| Error::detailed(Error::Invalid(format!("{tool} didn't start")), e))?;
     STOP_WAITING.store(false, Ordering::Relaxed);
     let start = std::time::Instant::now();
     let mut last = snapshot(watch);

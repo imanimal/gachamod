@@ -204,6 +204,19 @@ function recordInstall(r: ExtInstallResult, label: string, brief: string) {
   linkToast(entry, tid);
 }
 
+// ── what's running ──
+
+/** Packages installing or updating now (`now`) and waiting their turn in "Update all" (`queued`), by id, whether
+ *  "Update all" runs, and whether a package from a file installs (`fromFile`) or one is zipped to share (`zipping`).
+ *  Kept here, so every card and button shows it, a second click can't start one twice, and it lasts when a page
+ *  draws again. */
+export interface ExtJobs { now: ReadonlySet<string>; queued: ReadonlySet<string>; all: boolean; fromFile: boolean; zipping: boolean }
+const jobs = store<ExtJobs>({ now: new Set(), queued: new Set(), all: false, fromFile: false, zipping: false });
+const setJobs = (p: Partial<ExtJobs>) => jobs.set({ ...jobs.get(), ...p });
+const without = (s: ReadonlySet<string>, ids: string[]) => new Set([...s].filter((x) => !ids.includes(x)));
+export const useExtJobs = () => useSyncExternalStore(jobs.sub, jobs.get);
+const isRunning = (id: string) => jobs.get().now.has(id) || jobs.get().queued.has(id);
+
 /** Install or update a listed package and say what changed. Null when it failed (the error is toasted). */
 async function installOne(p: Listed): Promise<{ r: ExtInstallResult; verb: string; brief: string } | null> {
   const had = installed.get()?.find((e) => e.id === p.id);
@@ -221,21 +234,34 @@ async function installOne(p: Listed): Promise<{ r: ExtInstallResult; verb: strin
   } catch (e) { toast(errorText(e), true); return null; }
 }
 
-/** Install or update a listed package. */
+/** Install or update a listed package. Does nothing while that package is already installing or waiting. */
 export async function installListed(p: Listed): Promise<boolean> {
-  const done = await installOne(p);
-  if (done) recordInstall(done.r, done.verb, done.brief);
-  return !!done;
+  if (isRunning(p.id)) return false;
+  setJobs({ now: new Set([...jobs.get().now, p.id]) });
+  try {
+    const done = await installOne(p);
+    if (done) recordInstall(done.r, done.verb, done.brief);
+    return !!done;
+  } finally { setJobs({ now: without(jobs.get().now, [p.id]) }); }
 }
 
-/** "Update all": update these packages as one Undo step, with one toast that counts them. Resolves to how many
- *  updated. */
+/** "Update all": update these packages as one Undo step, with one toast that counts them. Packages already updating
+ *  are left to finish by themselves. Resolves to how many updated. */
 export async function updatePackages(list: Listed[]): Promise<number> {
+  if (jobs.get().all) return 0;
+  const todo = list.filter((p) => !isRunning(p.id));
+  const ids = todo.map((p) => p.id);
+  setJobs({ all: true, queued: new Set([...jobs.get().queued, ...ids]) });
   const steps: Step[] = [];
-  for (const p of list) {
-    const done = await installOne(p);
-    if (done) steps.push(installStep(done.r));
-  }
+  try {
+    for (const p of todo) {
+      setJobs({ queued: without(jobs.get().queued, [p.id]), now: new Set([...jobs.get().now, p.id]) });
+      try {
+        const done = await installOne(p);
+        if (done) steps.push(installStep(done.r));
+      } finally { setJobs({ now: without(jobs.get().now, [p.id]) }); }
+    }
+  } finally { setJobs({ all: false, queued: without(jobs.get().queued, ids) }); }
   if (steps.length) {
     record({
       label: tn(steps.length, "Updated {n} package", "Updated {n} packages"),
@@ -248,14 +274,18 @@ export async function updatePackages(list: Listed[]): Promise<number> {
 
 /** Install a package .zip, or a copy of a package folder (`folder`). */
 export async function installFromDisk(folder = false) {
+  if (jobs.get().fromFile) return;
   const picked = folder ? await dialogs.pickFolder(t("Pick the package folder (the one with extension.json)"))
     : (await dialogs.pickFiles({ title: t("Pick a package"), extensions: ["zip"] }))?.[0];
   if (!picked) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Installing from a file works in the app"), true); return; }
+  if (jobs.get().fromFile) return;
+  setJobs({ fromFile: true });
   try {
     const r = await api.installFile(picked);
     await after(r.extension.id);
     recordInstall(r, t("Installed {name}", { name: extName(r.extension) }), isTheme(r.extension) ? t("Installed the theme") : t("Installed the extension"));
   } catch (e) { toast(errorText(e), true); }
+  finally { setJobs({ fromFile: false }); }
 }
 
 /** For making a package: use a folder where it is, so edits show after a reload. */
@@ -315,12 +345,15 @@ function shared(p: Packed, repos: ExtRepo[] | null) {
 
 /** Zip a package folder for the repo and open the page to send it in. */
 export async function sharePackage(repos: ExtRepo[] | null) {
+  if (jobs.get().zipping) return;
   const folder = await dialogs.pickFolder(t("Pick the package folder (the one with extension.json)"));
   if (!folder) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Making a package works in the app"), true); return; }
   const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? "package";
   const out = await dialogs.saveFile({ title: t("Save the package"), defaultPath: `${name}.zip`, extensions: ["zip"] });
-  if (!out) return;
+  if (!out || jobs.get().zipping) return;
+  setJobs({ zipping: true });
   try { shared(await api.packFolder(folder, out), repos); } catch (e) { toast(errorText(e), true); }
+  finally { setJobs({ zipping: false }); }
 }
 
 /** Package one custom theme for the repo and open the page to send it in. The author is the GameBanana name when

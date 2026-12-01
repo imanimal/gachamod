@@ -4,14 +4,19 @@
 import { KEY_VIEWS, viewLabel } from "../shell/names";
 import { currentGame } from "./store";
 import { stops, t } from "./i18n";
+import { reloadShortcutPref } from "./prefs";
+import { isReloadKey, reloadInGame } from "./reload";
 
-// The Ctrl+1 ... 8 line names the fourth page as the current game does (Resonators in WuWa, Agents in ZZZ). It's
-// read each time the list draws, so it follows game switches.
-const viewKeys = ["Ctrl+1 … Ctrl+8", ""] as [string, string];
+// The Ctrl+1 ... 7 line lists the pages in sidebar order. It's read each time the list draws.
+const viewKeys = ["Ctrl+1 … Ctrl+7", ""] as [string, string];
 Object.defineProperty(viewKeys, 1, {
   enumerable: true,
   get: () => KEY_VIEWS.map((v) => viewLabel(v, currentGame()?.id)).join(", "),
 });
+
+// The reload line shows the key picked in Settings, Hotkeys. It's read each time the list draws.
+const reloadKeys = ["", t("Reload mods in the running game: brings the game to the front and presses the reload key in game")] as [string, string];
+Object.defineProperty(reloadKeys, 0, { enumerable: true, get: () => reloadShortcutPref.get() || t("No key") });
 
 export const SHORTCUTS: Array<[string, string]> = [
   [t("Ctrl+K, or start typing"), t("Search everything: pages, mods, characters, settings, actions")],
@@ -21,6 +26,7 @@ export const SHORTCUTS: Array<[string, string]> = [
   ["Alt+Left, Alt+Right", t("Back, forward (mouse buttons 4 and 5 too)")],
   ["Ctrl+Tab, Ctrl+Shift+Tab", t("Next or previous game")],
   ["Ctrl+Enter", t("Play the current game")],
+  reloadKeys,
   ["Ctrl+B", t("Fold the sidebar to icons, or unfold it")],
   ["F6, Shift+F6", t("Move between the page, messages, title bar and sidebar")],
   [t("Shift+F10, Menu key"), t("The focused thing's right-click menu")],
@@ -57,6 +63,7 @@ export const PAD_SHORTCUTS: Array<[string, string]> = [
   ["LB, RB", t("Previous, next view")],
   ["View + LB, View + RB", t("Previous, next game")],
   ["View + Y", t("The newest message's button")],
+  ["View + X", t("Reload mods in the running game")],
   [t("LT, RT, right stick"), t("Scroll")],
   [t("View (tap)"), t("Back")],
   [t("Right stick press"), t("The focused thing's menu")],
@@ -193,6 +200,8 @@ export function installKeys(opts: KeyActions): () => void {
     }
     if (e.key === "BrowserBack") { e.preventDefault(); opts.back(); return; }
     if (e.key === "BrowserForward") { e.preventDefault(); opts.forward(); return; }
+    // the key picked in Settings, Hotkeys (F10 unless changed): reload mods in the running game. Never while typing
+    if (!inField && isReloadKey(e)) { e.preventDefault(); void reloadInGame(); return; }
     if (inField || ctrl || e.altKey) return;
     if (e.key === "/") { if (focusSearch()) e.preventDefault(); return; }
     // the shortcuts list opens over the screen, not over a window or menu that is already open

@@ -827,6 +827,11 @@ With gachamod and the game both running as administrator, the game borderless at
 - A pick from the app (`live::pick`), from the library's on and off (`set_enabled`) and from the menu window changes the
   skin through the key channel, also when the app's idea of what shows was behind.
 - The app's F10 reloads the game, by hand (`dev_reload`) and by itself after a change while the game is in front.
+- Still to check in a real game, since changes stopped bringing the game forward (devtools.rs `after_change`): a pick
+  or toggle made in gachamod's window while the game runs leaves gachamod in front; going back to the game keys the
+  held pick in within a second, without a reload; F10 pressed in gachamod's window (WebView2) reaches the shortcut and
+  doesn't open the window's system menu; Reload in game in the title bar and View + X bring the game forward and
+  reload; with "Reload the game after each change" on, the game comes forward after a toggle and after an install.
 - F7 opens gachamod's window over the game, and the number 1 with no group closes and opens the drawn menu.
 - Every character made all seven characters with mods live, turned on the two mods that were off, and the game reloaded.
 

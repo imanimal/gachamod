@@ -125,13 +125,14 @@ pub async fn keylist_choose_many(app: tauri::AppHandle, st: State<'_, AppState>,
     }).await
 }
 
-/// Pick what a character shows. While the game runs the pick is sent to it (the database isn't held meanwhile).
+/// Pick what a character shows (from gachamod's window). While the game runs the pick is sent to it when it's in front,
+/// or once the player goes back to it (the database isn't held meanwhile).
 #[tauri::command]
 pub async fn live_pick(st: State<'_, AppState>, game: String, group: u32, slot: u32) -> Result<Picked> {
     let db = st.db.clone();
     blocking(move || {
         let mut picked = live::pick(&*lock(&db)?, &game, group, slot)?;
-        picked.note = live::flush_sends(&db).into_iter().next();
+        picked.note = gacha_core::devtools::after_change(&db).into_iter().next();
         Ok(picked)
     }).await
 }

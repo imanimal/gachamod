@@ -1,0 +1,39 @@
+/* The banner at the top of Browse's main listing (Banner.tsx): one wide slide at a time, picture on the left and the
+   mod on the right, flat in the Default look. Game themes can style .gb-banner and its parts. */
+.gb-banner { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; container-type: inline-size; }
+/* the slides scroll sideways with no scroll bar: the wheel (sideScroll.ts), a mouse drag (Banner.tsx), touch, the
+   arrow keys and the buttons below move them. Whole slides show, so the row has no fade at its ends */
+.gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow-x: auto; scrollbar-width: none; --side-fade: 0px; }
+.gb-banner-track::-webkit-scrollbar { display: none; }
+.gb-banner-track.is-dragging { cursor: grabbing; user-select: none; }
+.gb-banner-slide { flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(15rem, 1fr); height: clamp(13rem, 24vw, 20rem);
+  min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease); }
+.gb-banner-slide:hover { border-color: var(--line-3); }
+.gb-banner-slide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.gb-banner-img { position: relative; display: block; min-height: 0; background: var(--img-bg); overflow: hidden; }
+.gb-banner-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gb-banner-slide.is-nsfw .gb-banner-img img { filter: blur(1.4rem) saturate(.8); transform: scale(1.1); }
+.gb-banner-info { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-2); min-width: 0; padding: var(--s-4); }
+.gb-banner-tag { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--accent-ink); font-size: var(--t-small); font-weight: 600; }
+.gb-banner-t { max-width: 100%; font-family: var(--font-display); font-size: var(--t-title); font-weight: 650; line-height: 1.2; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.gb-banner-c { max-width: 100%; color: var(--accent-ink); font-size: var(--t-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gb-banner-c.is-cat { color: var(--text-2); }
+.gb-banner-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem var(--s-3); max-width: 100%; min-width: 0; color: var(--text-3); font-size: var(--t-meta); }
+.gb-banner-by { min-width: 0; max-width: 100%; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-banner-a { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: auto; padding-top: var(--s-2); }
+.gb-banner-nav { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
+.gb-banner-dots { display: flex; flex-wrap: wrap; min-width: 0; }
+.gb-banner-dot { display: grid; place-items: center; width: 1.75rem; height: 1.5rem; padding: 0; border-radius: var(--radius-xs); }
+.gb-banner-dot::before { content: ""; width: 1.2rem; height: .3rem; border-radius: var(--radius-pill); background: var(--line-2); transition: background-color var(--dur-fast) var(--ease); }
+.gb-banner-dot:hover::before { background: var(--text-3); }
+.gb-banner-dot.on::before { background: var(--accent); }
+.gb-banner-skel { display: block; height: clamp(13rem, 24vw, 20rem); border-radius: var(--radius); }
+
+/* a narrow window: the picture on top, the mod under it */
+@container (max-width: 40rem) {
+  .gb-banner-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 10rem auto; height: auto; }
+  .gb-banner-info { padding: var(--s-3); }
+  .gb-banner-t { font-size: 1.1rem; -webkit-line-clamp: 2; }
+}

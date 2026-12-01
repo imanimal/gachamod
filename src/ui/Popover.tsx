@@ -1,6 +1,7 @@
 // A menu that floats by the button that opened it, above everything in the window: it is placed in the shell itself,
 // so a card's rounded corners or a drawer's scrolling never clip it. It opens below the button, or
-// above when there is more room there, stays inside the window, and closes on a click outside or Escape.
+// above when there is more room there, stays inside the window, and closes on a click outside or Escape. With `stay`
+// it keeps the spot it opened at while the button or the page behind it moves (a filter that changes the page).
 // From the keyboard: focus moves to the checked entry (or the first) when it opens, Up and Down move between entries,
 // Tab goes round inside it, and focus goes back to the button when it closes.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -11,7 +12,7 @@ const ENTRIES = 'button:not(:disabled), [href], input:not(:disabled), select:not
 const typing = (el: Element | null) => !!el && ((el as HTMLElement).isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT"
   || (el.tagName === "INPUT" && !["checkbox", "radio", "button"].includes((el as HTMLInputElement).type)));
 
-export function Popover({ anchor, onClose, children, width = "21em", label, labelledBy, align = "end", role = "dialog" }: {
+export function Popover({ anchor, onClose, children, width = "21em", label, labelledBy, align = "end", role = "dialog", stay }: {
   anchor: HTMLElement | null; onClose: () => void; children: ReactNode; width?: string;
   /** Its accessible name, like "Sort" or "Start options". */
   label?: string;
@@ -22,18 +23,27 @@ export function Popover({ anchor, onClose, children, width = "21em", label, labe
   /** "menu" only when its children are the menu entries themselves (role menuitem or menuitemradio). A kit Menu
    *  inside carries its own menu role, so that Popover stays a dialog. */
   role?: "dialog" | "menu";
+  /** Keep the side and spot it opened at while the button moves or its own height changes: what is picked inside
+   *  changes the page behind it (the button's label, the row it sits in), and the menu must not jump. A change of the
+   *  window's size places it again. */
+  stay?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  // with `stay`: the button's box and the side picked when it opened
+  const held = useRef<{ a: { left: number; right: number; top: number; bottom: number }; down: boolean } | null>(null);
   useLayoutEffect(() => {
+    held.current = null;
     const place = () => {
       const el = ref.current;
       if (!anchor || !el || !anchor.isConnected) return;
-      const a = anchor.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+      const live = anchor.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+      const a = (stay && held.current?.a) || { left: live.left, right: live.right, top: live.top, bottom: live.bottom };
       const w = el.offsetWidth, h = el.scrollHeight;
       const left = Math.max(pad, Math.min(align === "start" ? a.left : a.right - w, vw - w - pad));
       const below = vh - a.bottom - pad - 6, above = a.top - pad - 6;
-      const down = below >= Math.min(h, 360) || below >= above;
+      const down = stay && held.current ? held.current.down : below >= Math.min(h, 360) || below >= above;
+      if (stay && !held.current) held.current = { a, down };
       const maxHeight = Math.max(160, down ? below : above);
       const top = down ? a.bottom + 6 : Math.max(pad, a.top - 6 - Math.min(h, maxHeight));
       setPos((p) => p && p.left === left && p.top === top && p.maxHeight === maxHeight ? p : { left, top, maxHeight });
@@ -41,15 +51,16 @@ export function Popover({ anchor, onClose, children, width = "21em", label, labe
     place();
     const ro = new ResizeObserver(place);
     if (ref.current) ro.observe(ref.current);
-    window.addEventListener("resize", place);
+    const resize = () => { held.current = null; place(); };
+    window.addEventListener("resize", resize);
     window.addEventListener("scroll", place, true);
     // a dialog that is still sliding in moves the button: place again once it settles
     window.addEventListener("animationend", place, true);
     return () => {
       ro.disconnect();
-      window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); window.removeEventListener("animationend", place, true);
+      window.removeEventListener("resize", resize); window.removeEventListener("scroll", place, true); window.removeEventListener("animationend", place, true);
     };
-  }, [anchor, align]);
+  }, [anchor, align, stay]);
   useEffect(() => {
     const me = ref.current;
     // a popover opened from inside this one (a Select's menu) is placed after it in the shell

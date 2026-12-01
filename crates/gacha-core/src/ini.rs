@@ -974,16 +974,16 @@ pub(crate) fn oxford<S: AsRef<str>>(names: &[S], max: usize) -> String {
 
 fn name_list(names: &[&str]) -> String { oxford(names, 3) }
 
-/// Missing files of one kind from one ini, as one problem: "x.ini lists 3 files from ./Covered that aren't in the
+/// Missing files of one kind from one ini, as one problem: "x.ini needs 3 files from ./Covered that aren't in the
 /// mod folder: a.dds, b.dds, and c.dds". The folder is said once when they all share it.
-fn missing_group(ini: &str, files: &[String], verb: &str, tail_one: &str, tail_many: &str) -> String {
-    if let [f] = files { return format!("{ini} {verb} {f}, which isn't in the mod folder{tail_one}"); }
+fn missing_group(ini: &str, files: &[String], tail_one: &str, tail_many: &str) -> String {
+    if let [f] = files { return format!("{ini} needs {f}, which isn't in the mod folder{tail_one}"); }
     let dir_of = |f: &str| f.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
     let first = dir_of(&files[0]);
     let same_dir = !first.is_empty() && files.iter().all(|f| dir_of(f) == first);
     let names: Vec<String> = files.iter().map(|f| if same_dir { f.rsplit('/').next().unwrap_or(f).to_string() } else { f.clone() }).collect();
     let from = if same_dir { format!(" from {first}") } else { String::new() };
-    format!("{ini} {verb} {} files{from} that aren't in the mod folder: {}{tail_many}", files.len(), oxford(&names, 12))
+    format!("{ini} needs {} files{from} that aren't in the mod folder: {}{tail_many}", files.len(), oxford(&names, 12))
 }
 
 /// Sections the importer defines for every mod (ZZMI's `Core/ZZMI/main.ini` has `[CommandListSkinTexture]`),
@@ -1398,16 +1398,18 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
         if ini.sections.iter().all(|s| s.lines.is_empty()) { empty.push(&m.rel); continue; }
         loads = true;
         let base = m.abs.parent().unwrap_or(dir);
-        let mut missing: Vec<(String, &str)> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
         let mut no_key: Vec<String> = Vec::new();
         let mut no_run: Vec<String> = Vec::new();
         for s in &ini.sections {
-            if s.lower.starts_with("resource") {
+            // 3DMigoto loads a resource's file the first time a command uses it, so the file of a [Resource] nothing
+            // names doesn't matter. Exporters leave these for parts drawn as part of another (a dress in the body)
+            if s.lower.starts_with("resource") && used.contains(s.lower.as_str()) {
                 for f in s.get("filename") {
                     let f = f.trim().trim_matches('"');
                     if f.is_empty() { continue; }
                     let ok = if Path::new(f).is_absolute() { Path::new(f).exists() } else { exists_ci(base, f) };
-                    if !ok && !missing.iter().any(|(x, _)| x.eq_ignore_ascii_case(f)) { missing.push((f.to_string(), s.lower.as_str())); }
+                    if !ok && !missing.iter().any(|x| x.eq_ignore_ascii_case(f)) { missing.push(f.to_string()); }
                 }
             }
             if s.lower.starts_with("key") && !s.get("key").any(|k| !k.trim().is_empty()) {
@@ -1425,38 +1427,35 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
         }
         // one problem per kind of missing file, except ones with a fix of their own. A missing file is at most a
         // warning: authors often leave lines for textures they didn't ship and the mod still shows fine
-        let mut groups: BTreeMap<u8, Vec<String>> = BTreeMap::new();
-        for (f, section) in &missing {
+        let mut groups: BTreeMap<bool, Vec<String>> = BTreeMap::new();
+        for f in &missing {
             let shown_f = f.replace('\\', "/");
             let name = Path::new(&shown_f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let kind: u8 = if !used.contains(*section) { 2 } else if name.to_lowercase().contains("remap") { 1 } else { 0 };
-            if kind < 2 {
-                let index = files.get_or_insert_with(|| files_by_name(dir));
-                let found = index.get(&name.to_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
-                if let Some(to) = pick_copy(f, found).and_then(|c| path_from(base, &c, f)) {
-                    let (severity, detail) = if kind == 1 {
-                        ("warn", format!("{} needs {shown_f}, which isn't in the mod folder. Only the remap for another model of the character (a skin, or the Raiden boss) uses it", m.rel))
-                    } else {
-                        ("warn", format!("{} needs {shown_f}, which isn't in the mod folder", m.rel))
-                    };
-                    let mut p = problem("missing_file", severity, Some(&m.rel), detail);
-                    p.fix = Some(ProblemFix { kind: "point".into(), ini: Some(m.rel.clone()), from: Some(f.clone()), to: Some(to), inis: vec![] });
-                    out.push(p);
-                    continue;
-                }
+            let remap = name.to_lowercase().contains("remap");
+            let index = files.get_or_insert_with(|| files_by_name(dir));
+            let found = index.get(&name.to_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(to) = pick_copy(f, found).and_then(|c| path_from(base, &c, f)) {
+                let detail = if remap {
+                    format!("{} needs {shown_f}, which isn't in the mod folder. Only the remap for another model of the character (a skin, or the Raiden boss) uses it", m.rel)
+                } else {
+                    format!("{} needs {shown_f}, which isn't in the mod folder", m.rel)
+                };
+                let mut p = problem("missing_file", "warn", Some(&m.rel), detail);
+                p.fix = Some(ProblemFix { kind: "point".into(), ini: Some(m.rel.clone()), from: Some(f.clone()), to: Some(to), inis: vec![] });
+                out.push(p);
+                continue;
             }
-            groups.entry(kind).or_default().push(shown_f);
+            groups.entry(remap).or_default().push(shown_f);
         }
-        for (kind, list) in groups {
-            let (severity, detail) = match kind {
-                2 => ("info", missing_group(&m.rel, &list, "lists",
-                    ". Nothing uses it, so the game never loads it", ". Nothing uses them, so the game never loads them")),
-                1 => ("warn", missing_group(&m.rel, &list, "needs",
+        for (remap, list) in groups {
+            let detail = if remap {
+                missing_group(&m.rel, &list,
                     ". Only the remap for another model of the character (a skin, or the Raiden boss) uses it",
-                    ". Only the remap for another model of the character (a skin, or the Raiden boss) uses them")),
-                _ => ("warn", missing_group(&m.rel, &list, "needs", "", "")),
+                    ". Only the remap for another model of the character (a skin, or the Raiden boss) uses them")
+            } else {
+                missing_group(&m.rel, &list, "", "")
             };
-            out.push(problem("missing_file", severity, Some(&m.rel), detail));
+            out.push(problem("missing_file", "warn", Some(&m.rel), detail));
         }
         if !no_key.is_empty() {
             out.push(problem("no_key", "info", Some(&m.rel), if no_key.len() == 1 {
@@ -1529,7 +1528,7 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             }
             if hits == 0 { return Err(changed()); }
             let label = format!("{ini} now uses {}", to.replace('\\', "/").trim_start_matches("./"));
-            let b = crate::backups::take(db, game, &m.id, &dir, std::slice::from_ref(&ini), &label)?;
+            let b = crate::backups::take_fix(db, game, &m.id, &dir, std::slice::from_ref(&ini), &label)?;
             std::fs::write(&ini_abs, doc.to_bytes())?;
             b
         }
@@ -1552,7 +1551,7 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             let files: Vec<String> = moves.iter().flat_map(|(_, _, a, b)| [a.clone(), b.clone()]).collect();
             let off = if moves.len() == 1 { moves[0].2.clone() } else { format!("{} others", moves.len()) };
             let label = if off_one { format!("Turned off {ini}") } else { format!("Kept {ini} on and turned off {off}") };
-            let b = crate::backups::take(db, game, &m.id, &dir, &files, &label)?;
+            let b = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
             for (from, to, ..) in &moves { rename_retry(from, to)?; }
             b
         }
@@ -1562,7 +1561,7 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             if edits.is_empty() { return Err(changed()); }
             let files: Vec<String> = edits.iter().map(|e| e.rel.clone()).collect();
             let label = if let [one] = files.as_slice() { format!("Added the ORFix call to {one}") } else { format!("Added the ORFix call to {} inis", files.len()) };
-            let b = crate::backups::take(db, game, &m.id, &dir, &files, &label)?;
+            let b = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
             write_orfix_edits(&edits)?;
             b
         }
@@ -1827,7 +1826,7 @@ pub fn drop_overrides(db: &Db, game: &str, id: &str, hashes: &[String]) -> Resul
     if edits.is_empty() { return Err(Error::Invalid(format!("{} no longer changes those parts. Check again", m.name))); }
     let files: Vec<String> = edits.iter().map(|(_, rel, _)| rel.clone()).collect();
     let label = format!("Took {} out of {}", if sections == 1 { "1 shared part".to_string() } else { format!("{sections} shared parts") }, m.name);
-    let backup = crate::backups::take(db, game, &m.id, &dir, &files, &label)?;
+    let backup = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
     for (path, _, bytes) in &edits { std::fs::write(path, bytes)?; }
     if m.loaded() { crate::devtools::mark_changed(game); }
     library::recount_conflicts(db, game);
@@ -1964,7 +1963,7 @@ mod tests {
     const MOD_INI: &str = "; a comment\r\nnamespace = ignored\r\n[Constants]\r\nglobal persist $swapvar = 0\r\npersist global $jacket = 1\r\nglobal $active\r\nglobal persist $hat\r\n\
         [Present]\r\npost $active = 0\r\n# not a comment = 1\r\n[KeySwap]\r\ncondition = $active == 1\r\nkey = VK_DOWN\r\nkey = XB_A\r\nback = VK_UP\r\ntype = cycle\r\n$swapvar = 0,1,2,\r\n\
         [keyjacket]\r\nkey = ctrl alt j\r\ntype = toggle\r\n$jacket = 0\r\n[KeyBroken]\r\ntype = cycle\r\n[TextureOverrideBody]\r\nhash = 0xABCDEF12\r\nrun = CommandListBody\r\n\
-        [ShaderOverrideX]\r\nhash = 1234\r\n[CommandListBody]\r\n[TextureOverrideFace]\r\nhash = 11112222\r\nrun = CommandListGone\r\n[ResourceBody]\r\nfilename = Textures\\Body.dds\r\n[ResourceFace]\r\nfilename = face.dds\r\n";
+        [ShaderOverrideX]\r\nhash = 1234\r\n[CommandListBody]\r\n[TextureOverrideFace]\r\nhash = 11112222\r\nrun = CommandListGone\r\nps-t0 = ResourceFace\r\n[ResourceBody]\r\nfilename = Textures\\Body.dds\r\n[ResourceFace]\r\nfilename = face.dds\r\n";
 
     fn write_mod(dir: &Path) {
         fs::create_dir_all(dir.join("textures")).unwrap();
@@ -2077,13 +2076,12 @@ mod tests {
         // a part that draws with it is a warning (mods often still show fine), with nothing to point it to
         assert_eq!(of("Body.ib").severity, "warn");
         assert!(of("Body.ib").fix.is_none());
-        // nothing names [ResourceDressIB], so 3DMigoto never loads it
-        assert_eq!(of("Dress.ib").severity, "info");
+        // nothing names [ResourceDressIB], so 3DMigoto never loads it and its missing file isn't a problem
+        assert!(!ps.iter().any(|p| p.detail.contains("Dress.ib")), "{ps:?}");
         // a boss or skin remap: a warning, pointed to the folder whose name is closest ("Regular" -> "RegularRaiden")
         let remap = of("RemapBlend");
         assert_eq!(remap.severity, "warn");
         assert_eq!(remap.fix.as_ref().and_then(|f| f.to.as_deref()), Some(r".\RegularRaiden\RaidenShogunRemapBlend.buf"));
-        assert_eq!(ps.last().map(|p| p.severity.as_str()), Some("info"), "worst first");
 
         // a file one folder up is found from a variant folder
         let v = temp("up");
@@ -2099,7 +2097,10 @@ mod tests {
     #[test]
     fn missing_files_of_one_kind_are_one_problem() {
         let d = temp("grouped");
-        let mut ini = String::new();
+        let mut ini = String::from("[TextureOverrideHair]\nhash = 1234abcd\n");
+        for (i, n) in ["Diffuse", "NormalMap", "LightMap", "MaterialMap"].iter().enumerate() {
+            ini.push_str(&format!("ps-t{i} = ResourceHair{n}\n"));
+        }
         for n in ["Diffuse", "NormalMap", "LightMap", "MaterialMap"] {
             ini.push_str(&format!("[ResourceHair{n}]\nfilename = ./Covered/Hair{n}.dds\n"));
         }
@@ -2108,8 +2109,8 @@ mod tests {
         let ps = lint_dir(&d);
         let missing: Vec<&Problem> = ps.iter().filter(|p| p.kind == "missing_file").collect();
         assert_eq!(missing.len(), 1, "{ps:?}");
-        assert_eq!(missing[0].detail, "mod.ini lists 4 files from ./Covered that aren't in the mod folder: HairDiffuse.dds, \
-            HairNormalMap.dds, HairLightMap.dds, and HairMaterialMap.dds. Nothing uses them, so the game never loads them");
+        assert_eq!(missing[0].detail, "mod.ini needs 4 files from ./Covered that aren't in the mod folder: HairDiffuse.dds, \
+            HairNormalMap.dds, HairLightMap.dds, and HairMaterialMap.dds");
         let keys: Vec<&Problem> = ps.iter().filter(|p| p.kind == "no_key").collect();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].detail, "[KeyA] and [KeyB] in mod.ini have no key line, so they do nothing");

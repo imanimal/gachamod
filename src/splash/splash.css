@@ -18,8 +18,8 @@
   font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 400; font-size: .8em; line-height: 1.5; letter-spacing: 0;
   color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
 
-/* the plain one follows the scheme */
-html[data-scheme="light"] .splash[data-intro="plain"] { --splash-bg: #f3f4f7; --splash-ink: #1d2030; }
+/* the plain one is the theme's own background and text, so it fades into any theme without a change of colour */
+.splash[data-intro="plain"] { --splash-bg: var(--bg, #0c0e13); --splash-ink: var(--text, #e6e8ef); }
 
 /* nothing behind it takes the pointer while it shows */
 html[data-splash] .app { pointer-events: none; }

@@ -21,7 +21,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
       title: sw && sw.id !== p.id ? t("Switching to {name} first", { name: sw.name }) : undefined, onClick: () => void switchTo(game, p, list) },
     // on the profile's page already: the list of every profile
     currentRoute().view === "profiles" && currentRoute().profile === p.id
-      ? { label: t("All profiles"), icon: "profiles", keys: "Ctrl+6", onClick: () => go("profiles") }
+      ? { label: t("All profiles"), icon: "profiles", keys: "Ctrl+5", onClick: () => go("profiles") }
       : { label: t("View mods"), icon: "mods", title: t("See the mods in this profile, and add or take out mods"), onClick: () => go({ view: "profiles", profile: p.id }) },
     "-",
     { label: t("Edit"), icon: "edit", title: t("Name, icon, colour, banner and hotkey"), onClick: () => requestEdit(p.id) },

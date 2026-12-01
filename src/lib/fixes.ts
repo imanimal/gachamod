@@ -40,8 +40,9 @@ const short = fixerName;
 /** What a mod most likely needs when a fixer didn't repair it. */
 const NEEDS = t("It likely needs an update from the author, or a fix posted for this mod");
 
-/** The fix button's words. Nothing is promised, and after a run that didn't help it is a retry. */
-export const fixLabel = (h: Tried) => (h.tried ? t("Try again") : t("Attempt fix"));
+/** The fix button's words. Nothing is promised, and after a run that didn't help it is a retry. `busy`: the mod is
+ *  being fixed now. */
+export const fixLabel = (h: Tried, busy?: boolean) => (busy ? t("Fixing") : h.tried ? t("Try again") : t("Attempt fix"));
 
 /** A mod that is still broken after a fixer ran on it: what the fixer did, and what the mod likely needs. */
 export function triedNote(h: Tried): string | null {
@@ -86,9 +87,15 @@ export function reloadHealth(game: GameId, fresh = false): Promise<void> {
     maps.set(game, new Map(rows.map((r) => [r.modId, { status: r.status, reasons: r.reasons.map((x) => tb(x)), since: r.since, tool: r.tool, swaps: r.swaps, needsAuthor: r.needsAuthor, tried: r.tried }])));
     notify();
     healthListeners.forEach((f) => f(game, rows));
-  }).catch((e) => { checkFailed.set(game, e); }).finally(() => loading.delete(game));
+  }).catch((e) => { checkFailed.set(game, e); }).finally(() => { loading.delete(game); notify(); });
   loading.set(game, p);
+  notify();
   return p;
+}
+
+/** Whether a check of the game's mods is running or waiting to run (Check again in Tools > Fixes). */
+export function useCheckingHealth(game: GameId): boolean {
+  return useSyncExternalStore(subscribe, () => loading.has(game) || queued.has(game));
 }
 
 /** Check again because someone asked: a check that fails says so, since an unchanged list would read as "all fine". */
@@ -221,17 +228,25 @@ export async function fixMods(game: GameId, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   if (!maps.has(game)) await reloadHealth(game);
   const health = healthNow(game);
-  // a mod whose fixer is running already (asked twice) is left to that run
+  // a mod being fixed already (asked twice) is left to that run
   const asked = ids.length;
   ids = ids.filter((id) => !fixerBusy.has(`mod:${id}`));
-  if (!ids.length) { toast(asked === 1 ? t("A fixer is already running on that mod") : t("A fixer is already running on those mods")); return 0; }
+  if (!ids.length) { toast(asked === 1 ? t("That mod is being fixed already") : t("Those mods are being fixed already")); return 0; }
   const needFixer = ids.filter((id) => health.get(id)?.status === "unfixable" && health.get(id)?.tool);
   const swap = ids.filter((id) => !needFixer.includes(id));
   const out: FixOutcome = { changed: [], notes: [], errors: [], untouched: 0 };
-  if (swap.length) await swapHashes(game, swap, out);
-  if (needFixer.length) await runFixers(game, needFixer.map((id) => ({ modId: id, tool: health.get(id)!.tool! })), out);
-  if (out.changed.length) emitApp({ type: "library-refresh", game });
-  await reloadHealth(game, true);
+  // every mod in the run reads as being fixed (useFixerBusy's "mod:<id>") until the check after it, so its fix button
+  // can't start it again meanwhile. `held` gains the mods a fixer's window goes through too
+  const held = [...ids];
+  setBusyMods(held, true);
+  try {
+    if (swap.length) await swapHashes(game, swap, out);
+    if (needFixer.length) await runFixers(game, needFixer.map((id) => ({ modId: id, tool: health.get(id)!.tool! })), out, held);
+    if (out.changed.length) emitApp({ type: "library-refresh", game });
+    await reloadHealth(game, true);
+  } finally {
+    setBusyMods(held, false);
+  }
   const after = healthNow(game);
   const still = (id: string) => ["broken", "unfixable"].includes(after.get(id)?.status ?? "");
   const changed = out.changed.map((c) => c.b);
@@ -305,11 +320,19 @@ async function swapHashes(game: GameId, ids: string[], out: FixOutcome) {
 const NO_FILES: FixerFile[] = [];
 const fixerLists = new Map<GameId, FixerFile[]>();
 const fixerLoading = new Set<GameId>();
-/** "tool:<id>" and "file:<id>" while a download runs, "remove:<id>" while one is deleted. */
+/** "tool:<id>" and "file:<id>" while a download runs, "remove:<id>" while one is deleted, "mod:<id>" while a mod is
+ *  being fixed (hash swap or fixer), "waiting" while a fixer's window is watched. */
 let fixerBusy: ReadonlySet<string> = new Set();
 const setBusy = (key: string, on: boolean) => {
   const next = new Set(fixerBusy);
   if (on) next.add(key); else next.delete(key);
+  fixerBusy = next;
+  notify();
+};
+const setBusyMods = (ids: string[], on: boolean) => {
+  if (!ids.length) return;
+  const next = new Set(fixerBusy);
+  for (const id of ids) { if (on) next.add(`mod:${id}`); else next.delete(`mod:${id}`); }
   fixerBusy = next;
   notify();
 };
@@ -327,10 +350,13 @@ export function useFixerFiles(game: GameId | null | undefined): FixerFile[] {
   return list;
 }
 
-/** Downloads running now ("tool:<id>", "file:<id>"). */
+/** Downloads and fixes running now ("tool:<id>", "file:<id>", "mod:<id>", "waiting"). */
 export function useFixerBusy(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => fixerBusy);
 }
+
+/** Whether a mod is being fixed now, for menus built outside React's tree. */
+export const fixingNow = (modId: string) => fixerBusy.has(`mod:${modId}`);
 
 /** Download one file of a GameBanana tool into the fixers folder, and say so in a toast. */
 export async function downloadFixer(game: GameId, tool: { id: number; name: string }, file: GbFile): Promise<FixerFile | null> {
@@ -411,39 +437,35 @@ async function getFixer(game: GameId, tool: ToolLink): Promise<FixerFile> {
 /** A fixer's window is being watched (useFixerBusy has "waiting"): stop, and go by what it changed so far. */
 export const stopWaiting = () => { void fixersApi.stopWaiting().catch(() => {}); };
 
-/** Run the fixer each mod needs on it, adding what happened to `out`. */
-async function runFixers(game: GameId, rows: Array<{ modId: string; tool: ToolLink }>, out: FixOutcome) {
+/** Run the fixer each mod needs on it, adding what happened to `out`. The mods asked about are marked busy by
+ *  fixMods; others a fixer's window goes through are marked here and added to `held`, which fixMods clears. */
+async function runFixers(game: GameId, rows: Array<{ modId: string; tool: ToolLink }>, out: FixOutcome, held: string[]) {
   const byTool = new Map<string, { tool: ToolLink; ids: string[] }>();
   for (const r of rows) byTool.set(r.tool.url, { tool: r.tool, ids: [...(byTool.get(r.tool.url)?.ids ?? []), r.modId] });
   /** `quiet`: a mod nobody asked about that the fixer's one run covered too. Its result shows on the mod, not in a toast. */
   const done: Array<{ run: FixerRun; tool: string; quiet?: boolean }> = [];
   const named = short;
   for (const { tool, ids } of byTool.values()) {
-    ids.forEach((id) => setBusy(`mod:${id}`, true));
-    try {
-      let f: FixerFile;
-      try { f = await getFixer(game, tool); } catch (e) { out.errors.push(t("Couldn't get {name}: {error}", { name: tool.name, error: errorText(e) })); out.untouched += ids.length; continue; }
-      if (f.window) {
-        // it opens its own window and goes through the whole Mods folder there: one run covers every mod that
-        // needs it, so the window doesn't come back for each of them
-        const rest = [...healthNow(game)].filter(([id, h]) => h.status === "unfixable" && h.tool?.url === tool.url && !ids.includes(id) && !fixerBusy.has(`mod:${id}`)).map(([id]) => id);
-        rest.forEach((id) => setBusy(`mod:${id}`, true));
-        setBusy("waiting", true);
-        toast(t("The fixer is open in a separate window. Run it there. gachamod sees what it changes, so the window can stay open"), false, { label: t("Stop waiting"), run: stopWaiting });
-        try {
-          const runs = await fixersApi.runAll(game, f.fileId, [...ids, ...rest]);
-          for (const run of runs) done.push({ run, tool: named(f.tool), quiet: !ids.includes(run.modId) });
-        } catch (e) { out.errors.push(errorText(e)); }
-        finally { setBusy("waiting", false); rest.forEach((id) => setBusy(`mod:${id}`, false)); }
-        continue;
-      }
-      for (const id of ids) {
-        try { done.push({ run: await fixersApi.run(game, f.fileId, id), tool: named(f.tool) }); }
-        catch (e) { out.errors.push(errorText(e)); out.untouched++; }
-        finally { setBusy(`mod:${id}`, false); }
-      }
-    } finally {
-      ids.forEach((id) => setBusy(`mod:${id}`, false));
+    let f: FixerFile;
+    try { f = await getFixer(game, tool); } catch (e) { out.errors.push(t("Couldn't get {name}: {error}", { name: tool.name, error: errorText(e) })); out.untouched += ids.length; continue; }
+    if (f.window) {
+      // it opens its own window and goes through the whole Mods folder there: one run covers every mod that
+      // needs it, so the window doesn't come back for each of them
+      const rest = [...healthNow(game)].filter(([id, h]) => h.status === "unfixable" && h.tool?.url === tool.url && !ids.includes(id) && !fixerBusy.has(`mod:${id}`)).map(([id]) => id);
+      setBusyMods(rest, true);
+      held.push(...rest);
+      setBusy("waiting", true);
+      toast(t("The fixer is open in a separate window. Run it there. gachamod sees what it changes, so the window can stay open"), false, { label: t("Stop waiting"), run: stopWaiting });
+      try {
+        const runs = await fixersApi.runAll(game, f.fileId, [...ids, ...rest]);
+        for (const run of runs) done.push({ run, tool: named(f.tool), quiet: !ids.includes(run.modId) });
+      } catch (e) { out.errors.push(errorText(e)); }
+      finally { setBusy("waiting", false); }
+      continue;
+    }
+    for (const id of ids) {
+      try { done.push({ run: await fixersApi.run(game, f.fileId, id), tool: named(f.tool) }); }
+      catch (e) { out.errors.push(errorText(e)); out.untouched++; }
     }
   }
   for (const { run: r, tool, quiet } of done) {

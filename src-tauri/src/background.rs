@@ -92,9 +92,11 @@ pub fn idle(app: &AppHandle) -> bool {
 
 // ── starting ──
 
-/// `gachamod://play`, `gachamod://play/zzz` (the same links screens/home/quickstart.ts takes).
+/// `gachamod://play`, `gachamod://play/zzz`, and the same through the desktop quickstarts' own scheme
+/// (`quickstart.gachamod://play`, gacha-core shortcuts.rs). The same links screens/home/quickstart.ts takes.
 fn is_play_link(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
+    let u = u.strip_prefix("quickstart.").unwrap_or(&u);
     let Some(rest) = u.strip_prefix("gachamod://play") else { return false };
     if rest.is_empty() { return true; }
     rest.strip_prefix('/').is_some_and(|id| id.trim_end_matches('/').chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
@@ -358,6 +360,9 @@ mod tests {
         assert!(is_play_link("gachamod://play/"));
         assert!(is_play_link("GACHAMOD://play/zzz"));
         assert!(is_play_link("gachamod://play/zzz/"));
+        assert!(is_play_link("quickstart.gachamod://play"));
+        assert!(is_play_link("quickstart.gachamod://play/zzz"));
+        assert!(!is_play_link("quickstart.gachamod://mod/123"));
         assert!(!is_play_link("gachamod://play/zzz/x"));
         assert!(!is_play_link("gachamod://playlist"));
         assert!(!is_play_link("gachamod://mod/123"));

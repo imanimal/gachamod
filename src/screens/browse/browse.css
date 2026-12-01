@@ -38,7 +38,6 @@
 .gb-chars-list::-webkit-scrollbar { display: none; }
 .gb-chars.is-open { align-items: flex-start; }
 .gb-chars.is-open .gb-chars-list { flex-wrap: wrap; overflow: visible; }
-.gb-chars-arrow:disabled { opacity: .25; }
 .gb-ch { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--s-2); width: 4.1rem; padding: var(--s-1) .1rem; border-radius: var(--radius-sm); color: var(--text-2); }
 .gb-ch:hover { background: var(--hover); color: var(--text); }
 .gb-ch.on { background: var(--accent-soft); color: var(--text); }
@@ -149,7 +148,6 @@
 .gb-gallery-main:hover .gb-nsfw-show, html:is(.kbd, .pad) .gb-gallery-main:focus-visible .gb-nsfw-show { background: var(--surface) !important; }
 .gb-nsfw-cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); color: var(--text); font-weight: 600; }
 .gb-gallery-thumbs-wrap { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
-.gb-gallery-thumbs-wrap > .gb-gallery-thumbs { flex: 1; min-width: 0; }
 .gb-gallery-thumbs-wrap.is-all { align-items: flex-start; }
 .gb-gallery-thumbs { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: thin; padding: 6px; margin: -6px -6px calc(.2rem - 6px); }
 .gb-thumb { flex: none; width: 5.5rem; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); overflow: hidden; background: var(--img-bg); opacity: .65; outline-offset: 1px; }

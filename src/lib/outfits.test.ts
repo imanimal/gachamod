@@ -1,0 +1,54 @@
+// Tests for reading an official outfit from a mod's name (the same cases as outfits.rs, so Browse and the library
+// agree), and for looking outfits up.
+import { describe, expect, it } from "vitest";
+import { findOutfit, modOutfit, outfitFromName, outfitFromNames, outfitsOf, words } from "./outfits";
+
+const id = (game: string, ch: string, name: string) => outfitFromName(game, ch, name)?.id ?? null;
+
+describe("outfits", () => {
+  it("splits names like people write them", () => {
+    expect(words("JeanSea_Bikini")).toEqual(["jean", "sea", "bikini"]);
+    expect(words("Gunnhildr's Legacy")).toEqual(["gunnhildrs", "legacy"]);
+    expect(words("AstraChandelier-v2")).toEqual(["astra", "chandelier", "v2"]);
+  });
+
+  it("finds an outfit in a name", () => {
+    expect(id("gi", "Jean", "Jean Sea Breeze Dandelion Bikini")).toBe("sea-breeze-dandelion");
+    expect(id("gi", "Jean", "JeanSea")).toBe("sea-breeze-dandelion");
+    expect(id("gi", "Jean", "jeanseabreezedandelion_v2")).toBe("sea-breeze-dandelion");
+    expect(id("gi", "Jean", "Gunnhildrs Legacy Recolor")).toBe("gunnhildrs-legacy");
+    expect(id("gi", "Keqing", "Opulent Keqing Qipao")).toBe("opulent-splendor");
+    expect(id("gi", "Hu Tao", "Hu Tao Cherries Snow Laden Edit")).toBe("cherries-snow-laden");
+    expect(id("zzz", "Ellen Joe", "Ellen On Campus Gym")).toBe("on-campus");
+    expect(id("zzz", "Luciana de Montefio", "Lucy Princess on Holiday Recolor")).toBe("princess-on-holiday");
+    expect(id("zzz", "Aria", "Aria KFC Retexture")).toBe("cuteness-loading");
+    expect(id("ww", "Changli", "Changli Laurel Nymph Black")).toBe("laurel-nymph");
+    expect(id("ww", "Rover Female", "Perpetual Spark Rover recolor")).toBe("perpetual-spark");
+    expect(id("gi", "Jean", "Lisa over Jean Sea Breeze")).toBe("sea-breeze-dandelion");
+  });
+
+  it("says nothing when unsure", () => {
+    for (const n of ["Jean Bikini", "Jean Summer Dress", "Jean Breeze", "Seaside Jean", "Jean Legacy"]) expect(id("gi", "Jean", n)).toBeNull();
+    expect(id("gi", "Lisa", "Lisa Sea Breeze Dandelion")).toBeNull();
+    expect(id("gi", "Barbara", "Barbara Summer Bikini")).toBeNull();
+    expect(id("zzz", "Belle", "Belle Summer Bikini")).toBeNull();
+    expect(id("zzz", "Sunna", "Sunna Maid")).toBeNull();
+    expect(id("gi", "Jean", "Sea Breeze Dandelion for default Jean")).toBeNull();
+    expect(id("gi", "Jean", "Jean Sea Breeze to Base")).toBeNull();
+    expect(id("gi", "Jean", "Sea Breeze Dandelion over Jean")).toBeNull();
+    expect(id("gi", "Jean", "Jean Sea Breeze and Gunnhildr's Legacy pack")).toBeNull();
+    expect(outfitFromNames(outfitsOf("gi", "Jean"), ["Jean Sea Breeze", "JeanCN"])).toBeNull();
+    expect(id("gi", "Raiden Shogun", "Raiden Sea Breeze")).toBeNull();
+    expect(outfitFromName("gi", null, "Jean Sea Breeze")).toBeNull();
+  });
+
+  it("looks outfits up", () => {
+    expect(outfitsOf("gi", "jean").map((o) => o.id)).toEqual(["sea-breeze-dandelion", "gunnhildrs-legacy"]);
+    expect(outfitsOf("gi", "Raiden Shogun")).toEqual([]);
+    expect(findOutfit("gi", "Jean", "default")).toBeNull();
+    // an id the character doesn't have still names something when another character has it
+    expect(findOutfit("gi", "Traveler", "as-heaven-and-earth-are-made-anew")?.name).toBe("As Heaven and Earth Are Made Anew");
+    expect(modOutfit({ game: "zzz", character: "Ellen Joe", outfit: "on-campus" })?.name).toBe("On Campus");
+    expect(modOutfit({ game: "zzz", character: "Ellen Joe", outfit: null })).toBeNull();
+  });
+});

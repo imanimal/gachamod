@@ -11,7 +11,7 @@ A game update changes buffer and texture hashes, and sometimes buffer layouts. T
 ```
 
 - `versions[]` is a list of blocks `{version, source, hashes[], rules[]}`. The same version can appear more than once (one block per source, and rule-only blocks).
-- `hashes[]` entry: `old`, `new` (8 lowercase hex), `character`, `part`, `kind` (`ib|draw|position|texcoord|blend|texture|main|other`), optional `from` (version the old hash belonged to), `also` (other characters with the same pair), `current` (the new hash is in the live 3.3 table, ZZZ only), `note`.
+- `hashes[]` entry: `old`, `new` (8 lowercase hex), `character`, `part`, `kind` (`ib|draw|position|texcoord|blend|texture|main|other`), optional `from` (version the old hash belonged to), `also` (other characters with the same pair), `current` (the new hash is in the live 3.3 table, ZZZ only), `unconfirmed` (kept as a record, never swapped or shown as broken), `note`.
 - Pairs chain (a to b to c). Loops exist: a hash can come back in a later version. Resolve with a visited set.
 - Blocks are listed oldest version first. A chain only moves to a block later in the list, so a block in the wrong place (or one with no version) sends chains to an outdated hash. A test checks the order.
 - The same old hash can map to different new hashes for different characters (shared textures). Match on character and part, not on the hash alone.
@@ -171,6 +171,8 @@ A rule's `trigger_hash` says which mods need it. `blend_hash` only names the buf
 ## Detecting broken installed mods
 
 A mod is confirmed broken when an active `hash =` value is an `old` hash in our data, is not also a current hash of its game, and the mod's character matches the entry. The current set: all hashes of the hefeng tables (ZZZ), every `new` value and `textures` key of the WW config, the latest assets `hash.json` (HSR, GI). Without the current set, a loop (a hash that came back) would flag a good mod. Two different old hashes can be valid for different characters, so also compare the character.
+
+A wrong pair is worse than a missing one: it calls a working mod broken, and its swap can stop the mod loading. GI 5.2 showed this. The assets commit 4fb2b1f7 (2024-12-14) re-dumped every character and wrote some folders' hashes into others (Xingqiu got Bamboo Rain's, Kuki Shinobu Xilonen's, Tartaglia Kachina's, Sigewinne Aether's). Diffing it made 84 pairs, and only GaMing's blend pair was a change in the game. They were removed, along with Tighnari's 4.5 pairs. The rest of the GI data was checked against the community fix scripts for 5.2 and 5.7: 227 pairs match, and none left contradicts them. Two kinds of pair are marked `unconfirmed`: a pair whose version was guessed from a commit date (`version from date` in its note) and that no fix script has, and a texture whose new hash is another slot's old hash in the same update (the dump moved its slots, like Faruzan's Diffuse in 3.7). Tests in `fixes.rs` keep both out.
 
 ## Conflicts
 

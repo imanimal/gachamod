@@ -1,70 +1,48 @@
-// Mods: the current game's library (Installed), what's wrong with it (Problems, Problems.tsx) and the mods removed from
-// it (Trash). Installed has one row of search, All/On/Off, sort and layout, then one scrolling row of filters: Updates
-// and Favourites when there are any, then types and characters. Then the shared mod grid with selection and its bulk
-// bar. Only sort and layout are kept; the filters reset when the page is left, so Mods always opens on every mod. The
-// route holds the page: tab "problems" or "archive", character (only that character's mods), kind (only mods without
-// a character of that type), modId (the details drawer). Owner: LIBRARY area (docs/spec.md, "Library").
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { errorText, library, settings, type GameState, type ModEntry } from "../../lib/api";
+// Mods: the current game's library. Five pages share one header and its switch: the roster of characters
+// (characters/RosterView.tsx), All mods (AllMods.tsx, every mod, filtered by any number of characters at once),
+// Updates (Updates.tsx, shown while any mod has one), Problems (Problems.tsx) and Trash (Archive.tsx). Mods opens on the roster or All mods, whichever was picked last.
+// A character, or a type of mod without one, opens the screen for their mods (ModsScreen.tsx): its own top bar with a
+// button back to the roster, and the list of the others beside it. The route holds the page: tab "roster", "all",
+// "updates", "problems" or "archive", character (that character's mods), kind with tab "all" (mods without a character of that
+// type), modId (the details drawer).
+// Owner: LIBRARY area (docs/spec.md, "Library").
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { library, settings, type GameId, type GameState, type ModEntry } from "../../lib/api";
 import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
 import { checkUpdates } from "../../lib/gamebanana";
-import { usePortraitBatch, portraitNow, usePortraitsVersion } from "../../lib/portraits";
-import { useNsfw } from "../../lib/prefs";
-import { consumeRoute, go, patchRoute, recountMods, useGame, useRoute } from "../../lib/store";
-import { openPalette } from "../../shell/state";
-import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
-import { withoutKeys } from "../../lib/menuHints";
-import { Badge, Button, Chip, Empty, IconButton, PageHeader, Segmented, Select, SearchField, formatBytes } from "../../ui/kit";
-import { toast } from "../../ui/toast";
-import { shuffleOutfits, shuffleWhenPref, type ShuffleWhen } from "./shuffle";
-import { useBackendRoster } from "../characters/roster";
-import { reveal, rowKeys, useRovingTab, useSideScroll } from "../browse/sideScroll";
-import { ShowAll, useRowOpen } from "../../ui/ShowAll";
+import { modsStartPref } from "../../lib/prefs";
+import { currentRoute, patchRoute, recountMods, replaceRoute, useGame, useRoute, type Route } from "../../lib/store";
+import { Badge, Button, Empty, Segmented } from "../../ui/kit";
+import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
+import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
 import { Archive } from "./Archive";
 import { Problems, problemsTip } from "./Problems";
 import { useToolsCounts } from "../modtools/toolsBadge";
-import { useMods, type ModsError } from "./data";
-import { LIB_KINDS, libKind, type LibKind } from "./kinds";
+import { updateCheck, useMods, type ModsError } from "./data";
+import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModDrawerHost } from "./ModDrawer";
-import { ModGrid } from "./ModGrid";
-import { SideSearch, matcher, upToField, useNarrow } from "./SideSearch";
-import { getUpdates } from "./menus";
-import { moveInGrid } from "./gridNav";
+import { ModsScreen, type Group } from "./ModsScreen";
+import { AllMods } from "./AllMods";
+import { Updates, withUpdates } from "./Updates";
+import { forgetFilters } from "./modFilters";
+import { noteLibrary } from "./menus";
 import { useModsFormat } from "../../lib/theme";
 import "./library.css";
 import { t, tn } from "../../lib/i18n";
 import { charNoun, gameName, gameShort } from "../../lib/games";
 
-type Show = "all" | "on" | "off";
-type Flag = "updates" | "favourites";
-type Sort = "added" | "name" | "character" | "size";
-interface Prefs { sort: Sort; view: "grid" | "list" }
-const DEFAULT_PREFS: Prefs = { sort: "added", view: "grid" };
 const UPDATE_EVERY = 30 * 60 * 1000;
 
-// right-click on Shuffle: when it shuffles by itself, the same choice as in Settings. The menu closes and the button
-// doesn't show the choice, so it toasts with Undo
-const SHUFFLE_WHEN: Array<[ShuffleWhen, string, string]> = [
-  ["off", t("Only when I click Shuffle"), t("Stopped shuffling outfits")],
-  ["play", t("At each Play"), t("Shuffling outfits at each Play")],
-  ["day", t("Once a day"), t("Shuffling outfits once a day")],
-];
-const shuffleMenu = (): MenuEntry[] => {
-  const cur = shuffleWhenPref.get();
-  return [
-    { header: t("Shuffle outfits") },
-    ...SHUFFLE_WHEN.map(([v, label, done]): MenuEntry => ({ label, checked: cur === v, onClick: () => void shuffleWhenPref.set(v, done, true) })),
-    "-",
-    { label: t("Shuffle settings"), icon: "settings", onClick: () => go({ view: "settings", section: "set-shuffle" }) },
-  ];
-};
+type LibTab = "roster" | "all" | "updates" | "problems" | "archive";
+const LIB_TABS: LibTab[] = ["roster", "all", "updates", "problems", "archive"];
 
-function loadPrefs(game: string): Prefs {
-  try {
-    const saved = JSON.parse(localStorage.getItem(`gm.lib.${game}`) ?? "{}") as Partial<Prefs>;
-    return { sort: saved.sort ?? DEFAULT_PREFS.sort, view: saved.view ?? DEFAULT_PREFS.view };
-  }
-  catch { return DEFAULT_PREFS; }
+// which of the roster and All mods Mods opens on: the one picked last, saved in the app's settings (lib/prefs)
+let startRead = false;
+
+/** The page a Mods route shows. A search, filter or type to show needs All mods; otherwise the one picked last. */
+function libTab(r: Route): LibTab {
+  if (LIB_TABS.includes(r.tab as LibTab)) return r.tab as LibTab;
+  return r.kind || r.flag || r.search ? "all" : modsStartPref.get();
 }
 
 export function Library() {
@@ -72,93 +50,38 @@ export function Library() {
   const gid = game.id;
   const route = useRoute();
   const { mods, setMods, loaded, error, scanning, rescan } = useMods(gid, { showsErrors: true });
-  const tab: LibTab = route.tab === "archive" || route.tab === "problems" ? route.tab : "installed";
+  modsStartPref.use();
+  const tab = libTab(route);
+  const character = route.character ?? null;
+  // a Mods route without a tab gets the one it shows, before any part of the page reads the route (a search to fill
+  // in), so the page stays put when that part clears what it used. The saved pick is read first, so the first visit
+  // doesn't lock in the default
+  useLayoutEffect(() => {
+    let live = true;
+    const lock = () => {
+      startRead = true;
+      const r = currentRoute();
+      if (live && r.view === "library" && !r.character && !r.tab) replaceRoute({ ...r, tab: libTab(r) });
+    };
+    if (startRead) lock(); else void modsStartPref.ready.then(lock);
+    return () => { live = false; };
+  }, [route]);
+  // leaving Mods resets the search and filters
+  useEffect(() => () => forgetFilters(), []);
   // the Mods folder came back (found by the setup watch, picked in Settings): read it again by itself
   const found = !!game.modsDir && !game.modsMissing;
   const notSetUp = error?.kind === "not_set_up";
   useEffect(() => { if (found && notSetUp) void rescan(true); }, [found, notSetUp, game.modsDir, rescan]);
-  // the layout picked in Settings, Appearance: a list of characters on the left (chars), and the details docked on
-  // the right (panes). Trash keeps its own page
-  const format = useModsFormat();
-  const side = tab === "installed" && (format === "chars" || format === "panes");
-  const docked = side && format === "panes";
-  return (
-    <div className={`page library${side ? " has-side" : ""}${docked ? " has-pane" : ""}`}>
-      {tab === "installed"
-        ? <Installed gid={gid} game={game} mods={mods} setMods={setMods} loaded={loaded} error={error} scanning={scanning} rescan={rescan} side={side} />
-        : tab === "problems"
-          ? <Problems game={gid} tabs={<LibTabs tab={tab} />} />
-          : <Archive game={gid} tabs={<LibTabs tab={tab} />} />}
-      <ModDrawerHost game={gid} mods={mods} loaded={loaded} docked={docked} />
-    </div>
-  );
-}
+  const failure = useFailure(game, mods, error, scanning, rescan);
 
-type LibTab = "installed" | "problems" | "archive";
-
-/** Installed, Problems or Trash: a switch, always first in the header's action row (library.css gives that row its own
- *  line), so it stays in the same place on every page. Problems shows the Tools badge's count: new broken things only,
- *  never warnings, and gone once the tab has been looked at. */
-function LibTabs({ tab }: { tab: LibTab }) {
-  const counts = useToolsCounts();
-  const fresh = Object.values(counts).reduce((s, n) => s + n, 0);
-  return (
-    <Segmented size="sm" label={t("Show")} value={tab} onChange={(v) => patchRoute({ tab: v === "installed" ? undefined : v, modId: undefined, character: undefined, kind: undefined })}
-      options={[
-        { value: "installed", label: t("Installed"), icon: "mods", title: t("Mods in the Mods folder") },
-        { value: "problems", icon: "warn", title: fresh ? t("{tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh }) : problemsTip(),
-          label: <>{t("Problems")}{fresh > 0 && <Badge tone="bad" className="lib-tab-n">{fresh}</Badge>}</> },
-        { value: "archive", label: t("Trash"), icon: "trash", title: t("Mods you removed, to put back or download again") },
-      ]} />
-  );
-}
-
-function Installed({ gid, game, mods, setMods, loaded, error, scanning, rescan, side }: {
-  gid: string; game: GameState; mods: ModEntry[]; setMods: ReturnType<typeof useMods>["setMods"]; loaded: boolean; error: ModsError | null;
-  scanning: boolean; rescan: (quiet?: boolean) => Promise<void>;
-  /** Types and characters go in a list down the left instead of a row of chips in the header. */
-  side: boolean;
-}) {
-  const name = gameName(game), short = gameShort(game);
-  const route = useRoute();
-  const setup = useSetup();
-  const nsfw = useNsfw();
-  const format = useModsFormat();
-  const roster = useBackendRoster(gid);
-  usePortraitsVersion();
-  const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(gid));
-  const [show, setShow] = useState<Show>("all");
-  const [flag, setFlag] = useState<Flag | null>(null);
-  const [search, setSearch] = useState(() => route.search ?? "");
-  // the box updates at once; the list follows when the typing lets it
-  const dSearch = useDeferredValue(search);
+  // update check: on open and every 30 minutes while Mods is open
   const modsRef = useRef(mods);
   modsRef.current = mods;
-  const character = route.character ?? null;
-  const kind = LIB_KINDS.some((k) => k.value === route.kind) ? route.kind as LibKind : null;
-
-  useEffect(() => { setPrefsState(loadPrefs(gid)); }, [gid]);
-  const setPrefs = useCallback((p: Partial<Prefs>) => {
-    setPrefsState((old) => {
-      const next = { ...old, ...p };
-      try { localStorage.setItem(`gm.lib.${gid}`, JSON.stringify(next)); } catch { /* storage unavailable */ }
-      return next;
-    });
-  }, [gid]);
-
-  // a route's search fills the box once
-  useEffect(() => { if (route.search) { setSearch(route.search); consumeRoute(["search"]); } }, [route.search]);
-  // and a route's filter chip ("View updates" on the update check's toast)
-  useEffect(() => {
-    const f = route.flag;
-    if (f === "updates" || f === "favourites") { setFlag(f); consumeRoute(["flag"]); }
-  }, [route.flag]);
-
-  // update check: on open and every 30 minutes while open
   useEffect(() => {
     if (!loaded) return;
     let live = true;
-    const run = async () => {
+    // joins a check started by hand (Check for updates, Rescan) instead of running a second one beside it
+    const run = () => updateCheck(gid, async () => {
       try {
         if ((await settings.get("updates.check")) === "0") return;
         const ids = await checkUpdates(modsRef.current);
@@ -169,93 +92,88 @@ function Installed({ gid, game, mods, setMods, loaded, error, scanning, rescan, 
         setMods((l) => l.map((m) => (m.updateAvailable === want.has(m.id) ? m : { ...m, updateAvailable: want.has(m.id) })));
         recountMods(gid);
       } catch { /* offline: try again next time */ }
-    };
+    });
     void run();
     const timer = window.setInterval(() => void run(), UPDATE_EVERY);
     return () => { live = false; window.clearInterval(timer); };
   }, [loaded, gid, setMods]);
 
-  // ── what is shown ──
+  const roster = useRoster(gid, mods);
+  const rosterView = rosterViewPref.use();
+  const order = useMemo(() => (roster ? rosterOrder(roster, rosterView) : []), [roster, rosterView]);
+  const characters = !!character || tab === "roster";
+  useEffect(() => { if (loaded && characters) noteLibrary(gid, mods); }, [gid, mods, loaded, characters]);
+  const ref = useRef<HTMLDivElement>(null);
+  const drop = useOwnedDrop(gid, ref, characters);
 
-  const icons = useMemo(() => new Map((roster ?? []).map((c) => [c.name.toLowerCase(), c.icon])), [roster]);
-  // the filters count only the mods they can show: mods for adults are left out while they are hidden
-  const visible = useMemo(() => (nsfw === "hide" ? mods.filter((m) => !m.nsfw) : mods), [mods, nsfw]);
-  const charRow = useMemo(() => {
-    const counts = new Map<string, { name: string; n: number }>();
-    for (const m of visible) {
-      if (!m.character) continue;
-      const k = m.character.toLowerCase();
-      const c = counts.get(k) ?? { name: m.character, n: 0 };
-      c.n++;
-      counts.set(k, c);
-    }
-    return [...counts.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
-  }, [visible]);
-  usePortraitBatch(gid, charRow.map((c) => c.name));
-  // mods without a character by type, and how many of each type there are
-  const kinds = useMemo(() => new Map(visible.filter((m) => !m.character).map((m) => [m.id, libKind(m)])), [visible]);
-  const kindRow = useMemo(() => LIB_KINDS.map((k) => ({ ...k, n: [...kinds.values()].filter((v) => v === k.value).length })).filter((k) => k.n > 0), [kinds]);
+  // a character or a type: its own screen. The layout picked in Settings, Appearance puts its list on the left (chars)
+  // and the details docked on the right (panes, in All mods too); the roster, Problems and Trash keep their pages
+  const group: Group | null = character ? { kind: "char", name: character }
+    : tab === "all" && LIB_KINDS.some((k) => k.value === route.kind) ? { kind: "type", type: route.kind as LibKind } : null;
+  const all = !group && tab === "all";
+  const format = useModsFormat();
+  const side = !!group && (format === "chars" || format === "panes");
+  const docked = format === "panes" && (group ? !(character && route.tab) : all);
+  const updates = useMemo(() => withUpdates(mods).length, [mods]);
+  const tabs = <LibTabs tab={tab} game={gid} updates={updates} />;
+  return (
+    <div ref={ref} className={`page library${characters ? " characters" : ""}${side ? " has-side" : ""}${docked ? " has-pane" : ""}${drop.over ? " is-drop" : ""}`} {...drop.props}>
+      {group
+        ? <ModsScreen game={game} group={group} roster={roster} order={order} mods={mods} setMods={setMods} loaded={loaded} failure={failure} scanning={scanning} rescan={rescan} />
+        : all
+          ? <AllMods game={game} roster={roster} mods={mods} setMods={setMods} loaded={loaded} failure={failure} scanning={scanning} rescan={rescan} tabs={tabs} docked={docked} />
+          : tab === "updates"
+            ? <Updates game={game} mods={mods} loaded={loaded} failure={failure} tabs={tabs} />
+          : tab === "roster"
+            ? <Roster game={gid} roster={roster} mods={mods} loading={!loaded && !mods.length} ready={loaded && !!game.modsDir} notice={failure} tabs={tabs} />
+            : tab === "problems"
+              ? <Problems game={gid} tabs={tabs} />
+              : <Archive game={gid} tabs={tabs} />}
+      <ModDrawerHost game={gid} mods={mods} loaded={loaded} docked={docked} />
+      {drop.over && <OwnedDropNote game={gid} />}
+    </div>
+  );
+}
 
-  const counts = useMemo(() => ({
-    all: visible.length, on: visible.filter((m) => m.enabled).length, off: visible.filter((m) => !m.enabled).length,
-    updates: visible.filter((m) => m.updateAvailable).length, favourites: visible.filter((m) => m.favorite).length,
-  }), [visible]);
-  const onTotal = useMemo(() => mods.filter((m) => m.enabled).length, [mods]);
+/** The roster, All mods, Updates, Problems or Trash: a switch, always first in the header's action row (library.css
+ *  gives that row its own line), so it stays in the same place on every page. Updates shows while any mod has one
+ *  (`updates`), with the count, and stays while it is open. Problems and Trash are icons only, to keep the roster's
+ *  header small. Picking the roster or All mods makes it the one Mods opens on. Problems shows the Tools badge's count:
+ *  new broken things only, never warnings, and gone once the tab has been looked at. */
+function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: number }) {
+  const counts = useToolsCounts();
+  const fresh = Object.values(counts).reduce((s, n) => s + n, 0);
+  const noun = charNoun(game);
+  return (
+    <Segmented size="sm" label={t("Show")} value={tab}
+      onChange={(v) => { if (v === "roster" || v === "all") void modsStartPref.set(v); patchRoute({ tab: v, modId: undefined, character: undefined, kind: undefined }); }}
+      options={[
+        { value: "roster", label: noun, icon: "characters", title: t("Every {noun} with their mods and the skin each one wears", { noun: noun.toLowerCase() }) },
+        { value: "all", label: t("All mods"), icon: "mods", title: t("Every mod in one list. Filter by several {noun} at once, sort, and change many together", { noun: noun.toLowerCase() }) },
+        ...(updates > 0 || tab === "updates" ? [{ value: "updates" as const, icon: "update" as const,
+          label: <>{t("Updates")}{updates > 0 && <Badge tone="accent" className="lib-tab-n">{updates}</Badge>}</>,
+          title: updates ? tn(updates, "{n} mod has a newer version on GameBanana. Pick which to update", "{n} mods have a newer version on GameBanana. Pick which to update") : t("Mods with a newer version on GameBanana") }] : []),
+        { value: "problems", icon: "warn", label: fresh > 0 ? <Badge tone="bad" className="lib-tab-n">{fresh}</Badge> : "",
+          title: fresh ? t("Problems: {tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh }) : t("Problems: {tip}", { tip: problemsTip() }) },
+        { value: "archive", label: "", icon: "trash", title: t("Trash: mods you removed, to put back or download again") },
+      ]} />
+  );
+}
 
-  const shown = useMemo(() => {
-    const words = dSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const ch = character?.toLowerCase();
-    const out = mods.filter((m) => {
-      if (m.nsfw && nsfw === "hide") return false;
-      if (show === "on" && !m.enabled) return false;
-      if (show === "off" && m.enabled) return false;
-      switch (flag) {
-        case "updates": if (!m.updateAvailable) return false; break;
-        case "favourites": if (!m.favorite) return false; break;
-        default: break;
-      }
-      if (ch && m.character?.toLowerCase() !== ch) return false;
-      if (kind && kinds.get(m.id) !== kind) return false;
-      if (!words.length) return true;
-      const hay = [m.name, m.character ?? "", m.tags.join(" "), m.source?.submitter ?? "", m.folder].join(" ").toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-    const byName = (a: ModEntry, b: ModEntry) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
-    out.sort(
-      prefs.sort === "name" ? byName
-      : prefs.sort === "character" ? (a, b) => (a.character ?? "￿").localeCompare(b.character ?? "￿") || byName(a, b)
-      : prefs.sort === "size" ? (a, b) => b.sizeBytes - a.sizeBytes || byName(a, b)
-      : (a, b) => b.installedAt - a.installedAt || byName(a, b));
-    return out;
-  }, [mods, prefs, show, flag, dSearch, nsfw, character, kind, kinds]);
-
-  const filtersOn = show !== "all" || !!flag || !!character || !!kind || !!search.trim();
-  const size = useMemo(() => mods.reduce((n, m) => n + m.sizeBytes, 0), [mods]);
-  const setCharacter = (c: string | null) => patchRoute({ character: c ?? undefined, kind: undefined });
-  const setKind = (k: LibKind | null) => patchRoute({ kind: k ?? undefined, character: undefined });
-
-  // shown only while there is something to show (or it is the filter that is on)
-  const flagChips = ([
-    { id: "updates", label: t("Updates"), icon: "update", title: t("Mods with a newer version on GameBanana") },
-    { id: "favourites", label: t("Favourites"), icon: "star", title: t("Mods you starred") },
-  ] as const).filter((f) => counts[f.id] > 0 || flag === f.id);
-  const [updating, setUpdating] = useState(false);
-  const updateAll = async () => {
-    setUpdating(true);
-    try { await getUpdates(gid, visible.filter((m) => m.updateAvailable)); } finally { setUpdating(false); }
-  };
-  const clearFilters = () => { setSearch(""); setShow("all"); setFlag(null); setCharacter(null); };
-
-  // the folder is missing, or nothing could be read and there is no list to fall back on
-  // the game's own state counts too, so a folder that went missing hides the old cards before any scan runs
+/** Why Mods can't list the game's mods (the folder is missing, or nothing could be read and there is no list to fall
+ *  back on), with what fixes it. Null while there's nothing wrong. The game's own state counts too, so a folder that
+ *  went missing hides the old cards before any scan runs. */
+function useFailure(game: GameState, mods: ModEntry[], error: ModsError | null, scanning: boolean, rescan: (quiet?: boolean) => Promise<void>): ReactNode | null {
+  const setup = useSetup();
+  const gid = game.id, name = gameName(game), short = gameShort(game);
   const gameSaysMissing = !game.modsDir || !!game.modsMissing;
   const notSetUp = error?.kind === "not_set_up" || gameSaysMissing;
-  const failed = notSetUp || (!!error && !mods.length);
+  if (!notSetUp && !(error && !mods.length)) return null;
   const missingText = error?.kind === "not_set_up" ? error.text : game.modsDir
     ? t("{game} has no Mods folder there anymore. Pick it again, or install the mod loader again if it was removed", { game: name })
     : t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: name });
   const loader = canInstallLoader(game);
-  const failure = !failed ? null : notSetUp ? (
+  return notSetUp ? (
     <Empty icon="folder" title={game.modsDir ? t("Mods folder not found") : t("No Mods folder yet")}
       actions={<>
         <Button variant="primary" icon={loader ? "install" : "search"} busy={setup.running}
@@ -273,154 +191,5 @@ function Installed({ gid, game, mods, setMods, loaded, error, scanning, rescan, 
       actions={<Button icon="refresh" busy={scanning} onClick={() => void rescan(true)} title={t("Reads the Mods folder again")}>{t("Try again")}</Button>}>
       {error?.text}
     </Empty>
-  );
-
-  // the flag, type and character chips: a row under the header, or the list down the left (side), which the field over
-  // it narrows to the names typed
-  const sideRef = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(sideRef, side);
-  const [find, setFind] = useState("");
-  const fits = side && !narrow ? matcher(find) : null;
-  const chipCount = flagChips.length + kindRow.length + charRow.length;
-  const chipDeps = [flagChips.length, kindRow.length, charRow.length, character, kind, flag];
-  const chipsOf = (fl: typeof flagChips, kr: typeof kindRow, cr: typeof charRow) => (
-    <>
-        {fl.map((f) => (
-          <Chip key={f.id} className="char-chip flag-chip" icon={f.icon} count={counts[f.id]} on={flag === f.id}
-            title={flag === f.id ? t("{tip}. Click again for every mod", { tip: f.title }) : f.title}
-            onClick={() => setFlag(flag === f.id ? null : f.id)}>{f.label}</Chip>
-        ))}
-        {flag === "updates" && counts.updates > 0 && fl.some((f) => f.id === "updates") && (
-          <Button size="sm" icon="downloads" className="lib-update-all" busy={updating} onClick={() => void updateAll()}
-            title={t("Download the newest version of every mod with an update")}>{t("Update all ({n})", { n: counts.updates })}</Button>
-        )}
-        {fl.length > 0 && kr.length + cr.length > 0 && <span className="library-chars-sep" aria-hidden="true" />}
-        {kr.map((k) => (
-          <Chip key={k.value} className="char-chip kind-chip" icon={k.icon} count={k.n} on={kind === k.value}
-            title={kind === k.value ? t("{tip}. Click again for every mod", { tip: k.title }) : k.title}
-            onClick={() => setKind(kind === k.value ? null : k.value)}>{k.label}</Chip>
-        ))}
-        {kr.length > 0 && cr.length > 0 && <span className="library-chars-sep" aria-hidden="true" />}
-        {cr.map((c) => (
-          <Chip key={c.name} className="char-chip" img={portraitNow(gid, c.name, icons.get(c.name.toLowerCase()) ?? null)} icon="user" count={c.n}
-            on={character?.toLowerCase() === c.name.toLowerCase()} title={t("Only {name}'s mods. Right-click for more", { name: c.name })}
-            onClick={() => setCharacter(character?.toLowerCase() === c.name.toLowerCase() ? null : c.name)}
-            onContextMenu={menuHandler(() => withoutKeys(menuFor("character", { game: gid, name: c.name })))}>
-            {c.name}
-          </Chip>
-        ))}
-    </>
-  );
-  const sideFlags = fits ? flagChips.filter((f) => fits(f.label)) : flagChips;
-  const sideKinds = fits ? kindRow.filter((k) => fits(k.label)) : kindRow;
-  const sideChars = fits ? charRow.filter((c) => fits(c.name)) : charRow;
-  const sideCount = sideFlags.length + sideKinds.length + sideChars.length;
-
-  return (
-    <>
-      <PageHeader title={t("Mods")} icon="mods"
-        sub={failed ? undefined : loaded ? tn(mods.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: onTotal, size: formatBytes(size) }) : t("Reading the Mods folder")}
-        actions={<>
-          <LibTabs tab="installed" />
-          <SearchField value={search} onChange={setSearch} placeholder={t("Search mods")} className="library-search"
-            title={t("Finds mods by name, character, tag or creator. Arrow down or Enter goes to the first match")}
-            onEnter={() => document.querySelector<HTMLElement>(".library .mod-grid .mod-card-hit")?.focus()} />
-          <Segmented size="sm" label={t("Show")} value={show} onChange={setShow}
-            options={[
-              { value: "all", label: t("All"), title: t("Every mod") },
-              { value: "on", label: t("On"), title: t("Mods that are on ({n})", { n: counts.on }) },
-              { value: "off", label: t("Off"), title: t("Mods that are off ({n})", { n: counts.off }) },
-            ]} />
-          <Select<Sort> value={prefs.sort} onChange={(v) => setPrefs({ sort: v })} title={t("Sort mods")}
-            options={[{ value: "added", label: t("Recently added") }, { value: "name", label: t("Name") }, { value: "character", label: t("Character") }, { value: "size", label: t("Size") }]} />
-          {format !== "rows" && <Segmented size="sm" label={t("Layout")} value={prefs.view} onChange={(v) => setPrefs({ view: v })}
-            options={[{ value: "grid", label: "", icon: "grid", title: t("Grid") }, { value: "list", label: "", icon: "list", title: t("List") }]} />}
-          <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} disabled={scanning} onClick={() => void rescan()}
-            label={scanning ? t("Reading the Mods folder") : t("Rescan: read the Mods folder again for changes made outside gachamod, then check every mod for updates on GameBanana")} />
-          <IconButton icon="dice" label={t("Shuffle outfits: one random mod on for each character with two or more. Undo puts them back. Right-click to shuffle at each Play")}
-            onClick={() => void shuffleOutfits(gid).catch((e) => toast(errorText(e), true))} onContextMenu={menuHandler(shuffleMenu)} />
-        </>}>
-        {!side && chipCount > 0 && <CharRow count={chipCount} deps={chipDeps}>{chipsOf(flagChips, kindRow, charRow)}</CharRow>}
-      </PageHeader>
-
-      {side && (
-        <LibSide sideRef={sideRef} deps={[...chipDeps, find]} find={narrow || !chipCount ? null : find} onFind={setFind} noun={charNoun(gid).toLowerCase()}>
-          <Chip className="char-chip all-chip" icon="mods" count={counts.all} on={!flag && !character && !kind}
-            title={t("Every mod, with no type, character or filter picked")} onClick={() => { setFlag(null); setCharacter(null); }}>{t("All mods")}</Chip>
-          {sideCount > 0 && <span className="library-chars-sep" aria-hidden="true" />}
-          {chipsOf(sideFlags, sideKinds, sideChars)}
-          {fits && !sideCount && chipCount > 0 && <p className="hint lib-side-none">{t("Nothing matches")}</p>}
-        </LibSide>
-      )}
-      <Body side={side}>{failed ? failure : <ModGrid game={gid} mods={shown} all={mods} setMods={setMods} view={prefs.view} loading={!loaded} icons={icons}
-        empty={!mods.length ? (
-          <Empty icon="mods" title={t("No mods yet")}
-            actions={<>
-              <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
-              <Button icon="refresh" busy={scanning} onClick={() => void rescan()} title={t("Reads the Mods folder again, for mods put there outside gachamod")}>{t("Rescan")}</Button>
-            </>}>
-            {t("Get mods from Browse, or drop a .zip, .7z or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: name })}
-          </Empty>
-        ) : (
-          <Empty icon="search" title={t("Nothing matches")}
-            actions={<>
-              {filtersOn && <Button onClick={clearFilters}>{t("Clear filters")}</Button>}
-              {nsfw === "hide" && mods.some((m) => m.nsfw) && <Button icon="eye" onClick={() => go({ view: "settings", section: "set-nsfw" })} title={t("Settings, GameBanana")}>{t("Mods for adults")}</Button>}
-              {search.trim() && <Button variant="ghost" icon="search" onClick={() => openPalette(search.trim())} title={t("Search pages, settings, GameBanana and the rest (Ctrl+K)")}>{t("Search everywhere")}</Button>}
-            </>}>
-            {nsfw === "hide" && mods.some((m) => m.nsfw) ? t("Mods for adults are hidden.") : t("Try another search or filter.")}
-          </Empty>
-        )} />}</Body>
-    </>
-  );
-}
-
-/** The mods beside the list of characters scroll by themselves (library.css); otherwise nothing wraps them. */
-function Body({ side, children }: { side: boolean; children: ReactNode }) {
-  return side ? <div className="lib-main">{children}</div> : <>{children}</>;
-}
-
-/** The types and characters as a list down the left (the Character list and Three panes layouts), with a field over
- *  it that narrows it (`find`, null where the window is too narrow for it). Up and down move in the list, and it is one
- *  Tab stop like the row of chips. */
-function LibSide({ sideRef, deps, find, onFind, noun, children }: {
-  sideRef: RefObject<HTMLDivElement | null>; deps: unknown[]; find: string | null; onFind: (v: string) => void; noun: string; children: ReactNode;
-}) {
-  const ref = useRef<HTMLElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  useRovingTab(ref, ".chip");
-  useEffect(() => { ref.current?.querySelector<HTMLElement>(".chip.on")?.scrollIntoView({ block: "nearest" }); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <div ref={sideRef} className="lib-side">
-      {find !== null && <SideSearch ref={field} value={find} onChange={onFind} list={ref} selector=".chip" pinned=".all-chip" placeholder={t("Search {noun}", { noun })} />}
-      <nav ref={ref} className="lib-side-list" aria-label={t("Types and characters")}
-        onKeyDown={(e) => { if (!upToField(e, ref.current, ".chip", field.current)) moveInGrid(e, ref.current, ".chip"); }}>
-        {children}
-      </nav>
-    </div>
-  );
-}
-
-/** The row of type and character chips. It scrolls sideways with the mouse wheel, the arrow buttons (shown when it
- *  doesn't fit) and the arrow keys, and keeps the picked chip in view. */
-function CharRow({ deps, count, children }: { deps: unknown[]; count: number; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [all, toggleAll] = useRowOpen("library.chips");
-  const { left, right, page } = useSideScroll(ref, [...deps, all]);
-  useRovingTab(ref, ".chip");
-  useEffect(() => {
-    const el = ref.current, on = el?.querySelector<HTMLElement>(".chip.on");
-    if (el && on) reveal(el, on, "center");
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  const arrows = left || right;
-  return (
-    <div className={`library-chars-wrap${all ? " is-all" : ""}`}>
-      {arrows && <IconButton size="sm" icon="left" label={t("Scroll left")} disabled={!left} onClick={() => page(-1)} />}
-      <div ref={ref} className={`library-chars${all ? " is-all" : ""}`} role="toolbar" aria-label={t("Types and characters")} onKeyDown={(e) => rowKeys(e, ".chip")}>
-        {children}
-      </div>
-      {arrows && <IconButton size="sm" icon="right" label={t("Scroll right")} disabled={!right} onClick={() => page(1)} />}
-      <ShowAll open={all} onToggle={toggleAll} fits={!arrows} label={t("Show every type and character ({n})", { n: count })} />
-    </div>
   );
 }

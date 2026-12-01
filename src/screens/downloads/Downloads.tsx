@@ -4,7 +4,7 @@
 // right-click menu. Rows are memo components: a progress event redraws only the row that moved.
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse").
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Badge, Button, Empty, IconButton, PageHeader, Progress, Spinner, Toggle, formatBytes, timeAgo } from "../../ui/kit";
+import { Badge, Button, Empty, IconButton, PageHeader, Panel, Progress, Spinner, Toggle, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
@@ -12,7 +12,7 @@ import { retoast, toast } from "../../ui/toast";
 import { about, dialogs, errorText, fileUrl, installs, queue, shell, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
 import { go, patchRoute, setGame, useGame, useGames, useRoute } from "../../lib/store";
 import { useQueueState } from "../browse/useQueue";
-import { openVariantPicker } from "../browse/cardQueue";
+import { openVariantPicker, useQueueStep } from "../browse/cardQueue";
 import { copyText, openExternal } from "../browse/actions";
 import { EnableNewSwitch } from "../settings/Sections";
 import { keepArchivesPref, otherServersPref } from "../settings/automatic";
@@ -260,6 +260,8 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
   const failed = i.state === "failed" || i.state === "cancelled";
   const fixable = failed ? nf : null;
   const gb = i.req.gbModId > 0;
+  // a removed mod being installed again has its own row above, so Reinstall doesn't queue it twice
+  const reinstalling = !!useQueueStep(i.req.game, removed && gb ? i.req.gbModId : 0);
   const file = fileOf(i);
   const openPage = () => c.openPage(i);
   // the .part stays, so Undo (or Retry) carries on where it stopped
@@ -283,7 +285,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       i.state === "needsChoice" && { label: t("Pick mods to install"), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
       i.state === "done" && mods[0] && { label: t("Show in Mods"), icon: "mods", keys: "Enter", onClick: () => c.showInMods(i.req.game, mods[0]!.id) },
       removed && { label: t("View trash"), icon: "trash", keys: "Enter", title: t("Open Mods, Trash, to put it back"), onClick: () => c.showTrash(i.req.game) },
-      removed && canReinstall && { label: t("Reinstall"), icon: "install", onClick: () => reinstall(i) },
+      removed && canReinstall && !reinstalling && { label: t("Reinstall"), icon: "install", onClick: () => reinstall(i) },
       failed && fixable && { label: canInstallLoader(fixable) ? t("Install mod loader") : t("Find Mods folder"), icon: canInstallLoader(fixable) ? "install" : "search", keys: "Enter", onClick: () => fixFolder(i) },
       failed && fixable && { label: t("Pick folder"), icon: "folder", onClick: () => void pickModsFolder(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); }) },
       failed && !fixable && { label: t("Retry"), icon: "refresh", keys: "Enter", onClick: () => act(() => queue.retry(i.id)) },
@@ -316,11 +318,14 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
           {gb && !other
             ? <button type="button" className="dl-t dl-t-link" tabIndex={-1} title={t("{file}. Open the GameBanana page", { file: i.req.fileName })} onClick={openPage}>{name}</button>
             : <span className="dl-t" title={i.req.fileName}>{name}</span>}
-          {i.req.meta.character && (other ? <span className="dl-c">{i.req.meta.character}</span> : <CharLink game={i.req.game} name={i.req.meta.character} className="dl-c" />)}
+          {i.req.meta.character && <CharLink game={i.req.game} name={i.req.meta.character} className="dl-c" />}
           {other && !all && <Badge title={t("Installs into {game}. Click to switch to it", { game: short })} onClick={() => setGame(i.req.game)}>{short}</Badge>}
           {i.req.meta.replaces && (
-            <Badge tone="accent" icon="update" title={t("Updates a mod you have. Click to open it in Mods")}
-              onClick={() => c.showInMods(i.req.game, i.req.meta.replaces!)}>{t("Update")}</Badge>
+            <span className="dl-upd" title={t("Updates a mod you have")}><Icon name="update" />{t("Update")}</span>
+          )}
+          {!!i.skipped?.length && (
+            <Badge tone="muted" title={t("{files} had no mod in it, so gachamod took the mod's next file. Click to open the GameBanana page", { files: i.skipped.join(", ") })}
+              onClick={gb ? openPage : undefined}>{tn(i.skipped.length, "Skipped {n} file", "Skipped {n} files")}</Badge>
           )}
           {i.state === "done" && i.unsure && (
             <Badge tone="warn" icon="warn" title={t("{note}. Click to see the files", { note: tb(i.unsure) })}
@@ -355,7 +360,9 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
             title={other ? t("Switch to {game} and open it in Mods (Enter)", { game: short }) : t("Open it in Mods (Enter)")}>{t("Show in Mods")}</Button>
         )}
         {removed && <Button size="sm" icon="trash" onClick={() => c.showTrash(i.req.game)} title={t("Open Mods, Trash, where you can put it back (Enter)")}>{t("View trash")}</Button>}
-        {removed && canReinstall && <Button size="sm" icon="install" onClick={() => reinstall(i)} title={gb ? t("Download it from GameBanana and install it again") : t("Install it again from the same file")}>{t("Reinstall")}</Button>}
+        {removed && canReinstall && (reinstalling
+          ? <Button size="sm" icon="install" disabled title={t("Installing the mod again. The new download is in the list above")}>{t("Reinstalling")}</Button>
+          : <Button size="sm" icon="install" onClick={() => reinstall(i)} title={gb ? t("Download it from GameBanana and install it again") : t("Install it again from the same file")}>{t("Reinstall")}</Button>)}
         {failed && (fixable
           ? <>
               <Button size="sm" variant="primary" icon={canInstallLoader(fixable) ? "install" : "search"} busy={setupRunning}
@@ -556,16 +563,10 @@ export function Downloads() {
       ) : (
         <>
           {active.length > 0 && (
-            <section className="dl-sec" aria-label={t("In progress, {n}", { n: active.length })}>
-              <h2 className="dl-sec-h">{t("In progress")} <span className="dl-sec-n">{active.length}</span></h2>
-              {grouped(activeGroups, row)}
-            </section>
+            <Panel title={t("In progress")} icon="downloads" count={active.length} className="dl-sec">{grouped(activeGroups, row)}</Panel>
           )}
           {done.length > 0 && (
-            <section className="dl-sec" aria-label={t("Finished, {n}", { n: done.length })}>
-              <h2 className="dl-sec-h">{t("Finished")} <span className="dl-sec-n">{done.length}</span></h2>
-              {grouped(doneGroups, batchRows)}
-            </section>
+            <Panel title={t("Finished")} icon="check" count={done.length} className="dl-sec">{grouped(doneGroups, batchRows)}</Panel>
           )}
           {!all && elsewhere > 0 && (
             <p className="hint dl-elsewhere">{failedElsewhere

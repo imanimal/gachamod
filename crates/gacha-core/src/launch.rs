@@ -481,18 +481,20 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     }
     let game_dir = paths.game_dir.map(PathBuf::from)
         .ok_or_else(|| Error::NotSetUp(format!("{}'s game folder isn't set. Pick it in Settings", g.name)))?;
+    // the folders and exes go behind the toast's expand (Error::detailed), so the message itself stays one short line
     if !game_dir.exists() {
-        return Err(Error::NotSetUp(format!("{}'s game folder is gone ({}). Pick it again in Settings", g.name, game_dir.display())));
+        return Err(Error::detailed(Error::NotSetUp(format!("{}'s game folder is gone. Pick it again in Settings", g.name)), game_dir.display()));
     }
     let exe = match cfg.custom_exe.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(c) => {
             let p = PathBuf::from(c.trim());
             let p = if p.is_absolute() { p } else { game_dir.join(p) };
-            if !p.is_file() { return Err(Error::Invalid(format!("The custom exe isn't there: {}", p.display()))); }
+            if !p.is_file() { return Err(Error::detailed(Error::Invalid("The Different exe in Launch options isn't there anymore".into()), p.display())); }
             p
         }
-        None => game_exe(g, &game_dir).ok_or_else(|| Error::NotSetUp(format!(
-            "Couldn't find {} in {}. Pick the game folder again in Settings", g.exe_names.first().copied().unwrap_or("the game's exe"), game_dir.display())))?,
+        None => game_exe(g, &game_dir).ok_or_else(|| Error::detailed(Error::NotSetUp(format!(
+            "Couldn't find {} in the game folder. Pick the game folder again in Settings", g.exe_names.first().copied().unwrap_or("the game's exe"))),
+            game_dir.display()))?,
     };
     let pre_launch = (cfg.pre_launch.enabled && !cfg.pre_launch.command.trim().is_empty() && !cfg.locked.contains_key("preLaunch"))
         .then(|| (cfg.pre_launch.clone(), game_dir.clone()));
@@ -585,7 +587,7 @@ pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Start
     }
     if let Plan::Xxmi { to_steam, held, .. } = plan {
         if *held {
-            return Some(format!("{} only starts from Steam, and Play leaves Steam and XXMI Launcher as they are, so XXMI Launcher may not start it. Turn on Restart Steam when Play needs it in Settings, Launch options", g.name));
+            return Some(format!("{} only starts from Steam, so XXMI Launcher may not start it. Turn on Restart Steam when Play needs it in Launch options", g.name));
         }
         let switched = format!("XXMI Launcher now starts {} through Steam, since the Steam copy only starts from there", g.name);
         match (*to_steam, started.steam_restarted) {
@@ -602,8 +604,9 @@ pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Start
         return open.then(|| format!("{name} is still running, so it can load mods into {}. Close it to play without mods", g.name));
     }
     if vanilla || g.xxmi || !matches!(plan, Plan::Direct { loader: None, .. }) { return None; }
-    let dir = games::importer_dir(db, game).ok().map_or_else(|| "the mod loader's folder".to_string(), |d| d.display().to_string());
-    Some(format!("Started {} without a mod loader. gachamod found no loader exe in {dir}, so start yours first if mods don't show", g.name))
+    let dir = games::importer_dir(db, game).ok().map_or_else(|| "(no loader folder set)".to_string(), |d| d.display().to_string());
+    crate::logs::info(format!("Started {} without a mod loader: no loader exe in {dir}", g.name));
+    Some(format!("Started {} without a mod loader. Start yours first, or set the loader folder in Settings", g.name))
 }
 
 /// The first of the game's exe names that exists in its folder.
@@ -631,14 +634,15 @@ fn run_hook(h: &Hook, dir: &Path) -> Result<()> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| Error::Invalid(format!("The pre-launch command didn't start: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| Error::detailed(Error::Invalid("The pre-launch command didn't start".into()), e))?;
     if h.wait { let _ = child.wait(); }
     Ok(())
 }
 
 /// Start an exe the way Explorer does, so one that needs admin shows the usual prompt instead of failing.
 pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
-    if !file.is_file() { return Err(Error::NotSetUp(format!("{} isn't there anymore", file.display()))); }
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !file.is_file() { return Err(Error::detailed(Error::NotSetUp(format!("{name} isn't there anymore")), file.display())); }
     #[cfg(windows)]
     {
         // in a job that ends everything in it when gachamod closes, Explorer starts it so the game outlives gachamod
@@ -650,13 +654,13 @@ pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
         // SAFETY: every pointer is a NUL-terminated UTF-16 buffer that lives until the call returns.
         let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), f.as_ptr(), p.as_ptr(), d.as_ptr(), SW_SHOWNORMAL) } as isize;
         if r > 32 { return Ok(()); }
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        return Err(match r {
+        let at = format!("{} (Windows error {r})", file.display());
+        return Err(Error::detailed(match r {
             2 | 3 => Error::NotSetUp(format!("Windows couldn't find {name}")),
             5 => Error::Invalid(format!("Windows didn't start {name}. If an admin prompt came up, allow it and try again")),
             8 => Error::Invalid("Windows is out of memory. Close some programs, then try again".into()),
-            _ => Error::Invalid(format!("Windows couldn't start {name} (code {r})")),
-        });
+            _ => Error::Invalid(format!("Windows couldn't start {name}")),
+        }, at));
     }
     #[cfg(not(windows))]
     {

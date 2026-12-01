@@ -116,7 +116,10 @@ struct RawBlock { version: String, hashes: Vec<RawPair>, rules: Vec<Value> }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct RawPair { old: String, new: String, character: String, part: String, kind: String, also: Vec<String>, current: bool }
+/// `unconfirmed`: a pair nothing backs up (its version was guessed from a commit date and no fixer script has it, or a
+/// texture slot moved). It stays in the data as a record but is never swapped or counted as broken, since a wrong
+/// swap stops a mod loading.
+struct RawPair { old: String, new: String, character: String, part: String, kind: String, also: Vec<String>, current: bool, unconfirmed: bool }
 
 /// One `old -> new` pair. `rank` orders the versions: chains only move to later ones, so a hash that came back in a
 /// later version can't loop.
@@ -175,7 +178,7 @@ impl Index {
             let rank = ranks.iter().position(|v| *v == b.version).unwrap_or(0);
             for p in b.hashes {
                 let (Some(old), Some(new)) = (hex8(&p.old), hex8(&p.new)) else { continue };
-                if old == new { continue; }
+                if old == new || p.unconfirmed { continue; }
                 if p.current { idx.current.insert(new.clone()); }
                 idx.pairs += 1;
                 idx.steps.entry(old).or_default().push(Step {
@@ -459,7 +462,7 @@ fn fix_dir(db: &Db, game: &str, m: &ModEntry, c: &Check) -> Result<Option<Backup
     let files: Vec<String> = docs.iter().map(|(r, ..)| r.clone()).collect();
     let n = c.swaps.len();
     let label = format!("Fixed {} for the game update ({})", m.name, if n == 1 { "1 hash".into() } else { format!("{n} hashes") });
-    let b = backups::take(db, game, &m.id, &dir, &files, &label)?;
+    let b = backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
     for (_, abs, doc) in &docs {
         if let Err(e) = std::fs::write(abs, doc.to_bytes()) {
             // a file that can't be written (the game has it open): put the ones already changed back, so the mod
@@ -670,6 +673,77 @@ mod tests {
         let (c, dir) = belle("[TextureOverrideBelleBodyPosition]\nhash = 5838ad30\n");
         assert!(!c.needs_author && c.needs.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn gi_check(character: &str, ini: &str) -> Check {
+        let dir = std::env::temp_dir().join(format!("gachamod-fixes-{}", crate::library::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.ini"), ini).unwrap();
+        let mt = Matcher::new("gi", &[character.to_string()]);
+        let mut who = Who::new(&mt);
+        let c = check_dir(Index::get("gi").unwrap(), &dir, Some(character), &mut who);
+        let _ = std::fs::remove_dir_all(&dir);
+        c
+    }
+
+    /// A Xingqiu mod made for 5.2 and later was shown as "a game update broke this mod", and the swap it offered
+    /// stopped the mod loading. The 5.2 pairs behind it came from an asset re-dump that wrote other characters' hashes
+    /// into his folder.
+    #[test]
+    fn a_current_xingqiu_mod_is_not_flagged() {
+        let ini = "[TextureOverrideXingqiuA]\nhash = 25aed172\n[TextureOverrideXingqiuB]\nhash = 82c97b1c\n\
+                   [TextureOverrideXingqiuC]\nhash = 702fc085\n[TextureOverrideXingqiuD]\nhash = 4c25bd5f\n\
+                   [TextureOverrideXingqiuE]\nhash = 8f0e9948\n";
+        let c = gi_check("Xingqiu", ini);
+        assert!(c.swaps.is_empty(), "{:?}", c.swaps);
+        let m = ModEntry { id: "x".into(), ..Default::default() };
+        assert!(!matches!(health_of(&m, &c, false, &HashMap::new()), Some(h) if h.status == "broken"));
+    }
+
+    /// Hashes that mods for the current game use, and that the 5.2 fix scripts keep as they are. The re-dump pairs
+    /// made each of them an old hash.
+    #[test]
+    fn hashes_the_game_draws_now_are_never_old() {
+        let gi = Index::get("gi").unwrap();
+        for h in ["25aed172", "93bb2522", "c77e380b", "a4571ede", "888c4b7c", "d2bfc751", "531187c9"] {
+            assert!(!gi.steps.contains_key(h), "{h} is still drawn by the game, but the data would swap it");
+        }
+    }
+
+    /// Pairs marked `unconfirmed` (Faruzan's 3.7 textures, say: the version was guessed from a commit date and no fix
+    /// script has them) stay in the data but are never swapped.
+    #[test]
+    fn unconfirmed_pairs_are_never_swapped() {
+        let mut seen = 0;
+        for (g, text) in DATA {
+            let raw: RawFile = serde_json::from_str(text).unwrap();
+            let idx = Index::get(g).unwrap();
+            let pairs: Vec<&RawPair> = raw.versions.iter().flat_map(|b| &b.hashes).collect();
+            for p in pairs.iter().filter(|p| p.unconfirmed) {
+                seen += 1;
+                let backed = pairs.iter().any(|q| !q.unconfirmed && q.old == p.old && q.new == p.new);
+                let used = idx.steps.get(&p.old).is_some_and(|s| s.iter().any(|s| s.new == p.new));
+                assert!(backed || !used, "{g}.json: {} {} -> {} is unconfirmed but still swapped", p.character, p.old, p.new);
+            }
+        }
+        assert!(seen > 0);
+    }
+
+    /// A texture whose new hash is another slot's old hash in the same update comes from a dump that moved its slots
+    /// (Faruzan's Diffuse "new" was her LightMap "old"). Following it puts the wrong texture in a slot, so a pair like
+    /// that must be marked `unconfirmed`.
+    #[test]
+    fn no_texture_moves_into_another_slot() {
+        for (g, text) in DATA {
+            let raw: RawFile = serde_json::from_str(text).unwrap();
+            for b in &raw.versions {
+                let used: Vec<&RawPair> = b.hashes.iter().filter(|p| !p.unconfirmed).collect();
+                for p in used.iter().filter(|p| p.kind == "texture") {
+                    let moved = used.iter().any(|q| q.character == p.character && q.old == p.new);
+                    assert!(!moved, "{g}.json {}: {} {} goes to {}, another slot's old hash", b.version, p.character, p.part, p.new);
+                }
+            }
+        }
     }
 
     #[test]

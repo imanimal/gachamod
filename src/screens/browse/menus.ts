@@ -6,12 +6,14 @@ import { allGames, currentRoute, go, goIn } from "../../lib/store";
 import { onCharacterPage } from "../../lib/here";
 import { registerMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { copyText, flagCreator, installLatest, openCreator, openExternal, wantFiles, withCreator } from "./actions";
-import { setOn } from "../library/actions";
+import { gbOutfitItem, setOn } from "../library/actions";
 import { libIndexNow, openGbMod, openWithFilters } from "./state";
+import { activeFor, openVariantPicker } from "./cardQueue";
+import { getQueue } from "./useQueue";
 import { t } from "../../lib/i18n";
 
 const NSFW: Array<[NsfwMode, string, string]> = [
-  ["hide", t("Hide"), t("Mods for adults: leave them out")],
+  ["hide", t("Hide"), t("Mods for adults: leave them out of Browse, and blur the pictures of the ones you have")],
   ["blur", t("Blur"), t("Mods for adults: blur their pictures until opened")],
   ["show", t("Show"), t("Mods for adults: show their pictures unblurred")],
 ];
@@ -66,25 +68,31 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
   const on = !!inst?.some((m) => m.enabled);
   // the card or the mod page the menu came from shows the download, so no toast for it
   const latest = (replaces?: string, archived = false) => void installLatest(game, card.id, replaces, archived, false);
+  // already in the download queue: it isn't offered again, the menu says where it is instead
+  const q = foreign ? undefined : activeFor(getQueue().items, game, card.id);
   return [
     foreign || !inst?.[0] ? null : on
       ? { label: t("Turn off"), icon: "power", onClick: () => void setOn(game, inst.filter((m) => m.enabled), false) }
       : { label: t("Turn on"), icon: "power", onClick: () => void setOn(game, [inst[0]!], true) },
-    foreign ? null : upd ? { label: t("Update"), icon: "update", title: t("Download the newest file. Options, tags and on/off state stay"), onClick: () => latest(upd.id) }
+    foreign ? null
+      : q?.state === "needsChoice" ? { label: t("Pick parts"), icon: "layers", title: t("The file holds several mods. Pick which to install"), onClick: () => openVariantPicker(q.id) }
+      : q ? { label: t("Show in Downloads"), icon: "downloads", title: q.state === "installing" ? t("Installing it now") : q.state === "waiting" ? t("Waiting for the downloads before it") : t("Downloading it now"), onClick: () => go("downloads") }
+      : upd ? { label: t("Update"), icon: "update", title: t("Download the newest file. Options, tags and on/off state stay"), onClick: () => latest(upd.id) }
       : inst?.[0] ? null
       : arch ? { label: t("Reinstall"), icon: "install", title: t("Download it again. Your settings for it come back"), onClick: () => latest(undefined, true) }
       : { label: t("Install latest"), icon: "install", title: t("Download and install the newest file"), onClick: () => latest() },
     foreign || !inst?.[0] ? null : { label: t("Show in Mods"), icon: "mods", onClick: () => goIn(game, { view: "library", modId: inst[0]!.id }) },
-    foreign || upd || !inst?.[0] ? null : { label: t("Install again"), icon: "refresh", title: t("Download the newest file and replace the installed copy"), onClick: () => latest(inst[0]!.id) },
+    foreign || upd || q || !inst?.[0] ? null : { label: t("Install again"), icon: "refresh", title: t("Download the newest file and replace the installed copy"), onClick: () => latest(inst[0]!.id) },
     foreign || inDrawer ? null : { label: t("Choose a file"), icon: "file", onClick: () => { wantFiles(); openGbMod(card.id); } },
     inDrawer ? null : { label: t("Open details"), icon: "info", onClick: () => openGbMod(card.id) },
     "-",
     // on the character's page already (its Online tab lists these): their mods in Browse
     card.character && onCharacterPage(card.character)
       ? { label: t("View in Browse"), icon: "browse", title: t("Opens Browse with only {name}'s mods", { name: card.character }), onClick: () => go({ view: "browse", character: card.character! }) }
-    : card.character ? { label: t("{name}'s page", { name: card.character }), icon: "characters", onClick: () => go({ view: "characters", character: card.character! }) }
+    : card.character ? { label: t("{name}'s page", { name: card.character }), icon: "characters", onClick: () => go({ view: "library", character: card.character! }) }
       : card.category ? { label: t("Browse {name} mods", { name: card.category.name }), icon: "browse", onClick: () => { openWithFilters(game, { category: card.category!, character: null }); go({ view: "browse" }); } }
       : null,
+    foreign ? null : gbOutfitItem(game, card.character, card.name),
     c ? { label: c.name, img: c.avatar, icon: "user", items: creatorItems({ ...c, modId: card.id }) } : null,
     "-",
     inDrawer ? null : { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(card.url) },

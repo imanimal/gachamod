@@ -131,6 +131,15 @@ export const quickstartOpensPref = boolPref("quickstart.open", false);
  *  "app.background"). Unset shows as on: the first close asks (shell/CloseAsk.tsx), and quickstart stays. */
 export const backgroundPref = boolPref("app.background", true);
 
+// ── reloading mods in a running game (lib/reload.ts) ──
+
+/** "Reload the game after each change": brings the game to the front and presses the game's reload key after every change.
+ *  Off, changes wait until the player goes back to the game or presses the reload shortcut (gacha-core devtools.rs
+ *  reads "reload.afterChange"). */
+export const reloadAfterChangePref = boolPref("reload.afterChange", false);
+/** The app's "Reload mods in game" shortcut, like "F10" or "Ctrl+Alt+R". Empty: no shortcut. */
+export const reloadShortcutPref = pref<string>("keys.reloadInGame", "F10", (r) => r, (v) => v);
+
 /** Set by lib/account.ts while the user is signed in to GameBanana: following a creator follows them there too. */
 let remoteFollow: ((id: number, on: boolean) => Promise<void>) | null = null;
 export function setRemoteFollow(f: typeof remoteFollow) { remoteFollow = f; }
@@ -218,3 +227,10 @@ export function setCustomPortrait(game: string, name: string, src: string | null
   void portraitPref.set(list, src ? t("New picture for {name}", { name }) : t("{name}'s picture is back to the default", { name }), src ? undefined : true,
     src ? t("Changed the character's picture") : t("Put the default picture back"));
 }
+
+// ── which page Mods opens on: the characters or All mods, the one picked last ──
+
+export type ModsStart = "roster" | "all";
+// before this was a setting it was kept in the browser's storage: carry that choice over
+const legacyStart = (): ModsStart => { try { return localStorage.getItem("gm.mods.start") === "all" ? "all" : "roster"; } catch { return "roster"; } };
+export const modsStartPref = pref<ModsStart>("mods.start", legacyStart(), (r) => (r === "roster" || r === "all" ? r : undefined), (v) => v);

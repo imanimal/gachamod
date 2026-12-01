@@ -22,6 +22,8 @@ import { toast } from "../../ui/toast";
 import { publish } from "./data";
 import { moveInGrid } from "./gridNav";
 import { Preview } from "./Preview";
+import { updateInQueue } from "./actions";
+import { useQueuedMods } from "../browse/cardQueue";
 
 const FORGET_AFTER = 7000;
 
@@ -47,6 +49,9 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const [items, setItems] = useState<ArchiveEntry[] | null>(null);
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  // removed mods whose download is in the queue: they say so instead of offering Download again
+  const queued = useQueuedMods(game);
+  const stepOf = (e: ArchiveEntry) => (e.trashId === null && e.source ? queued.get(e.source.modId) : undefined);
   const [ask, setAsk] = useState<ArchiveEntry | null>(null);
   const [askAll, setAskAll] = useState(false);
   const [choose, setChoose] = useState<{ list: ArchiveEntry[]; all: boolean } | null>(null);
@@ -148,11 +153,12 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
 
   const showFiles = (e: ArchiveEntry) => { if (e.path) shell.openPath(e.path).catch((err) => toast(errorText(err), true)); };
 
-  const menu = (e: ArchiveEntry): MenuEntry[] => [
+  const menu = (e: ArchiveEntry, s = stepOf(e), q = s && updateInQueue(s)): MenuEntry[] => [
     { header: e.name },
-    { label: e.trashId !== null ? t("Put back") : t("Download again"), icon: "undo", disabled: e.trashId === null && !e.source, onClick: () => void reinstall(e) },
+    q ? { label: q.label, icon: q.icon, title: q.title, onClick: q.run }
+      : { label: e.trashId !== null ? t("Put back") : t("Download again"), icon: "undo", disabled: e.trashId === null && !e.source, onClick: () => void reinstall(e) },
     e.trashId !== null && !!e.path && { label: t("Open folder"), icon: "folder", title: t("Shows the removed mod's files in File Explorer"), onClick: () => showFiles(e) },
-    !!e.character && { label: t("Open {name}'s page", { name: e.character! }), icon: "characters", onClick: () => go({ view: "characters", character: e.character! }) },
+    !!e.character && { label: t("Open {name}'s page", { name: e.character! }), icon: "characters", onClick: () => go({ view: "library", character: e.character! }) },
     e.source && { label: t("View on GameBanana"), icon: "browse", onClick: () => go({ view: "browse", modId: e.source!.modId }) },
     "-",
     e.trashId !== null
@@ -162,7 +168,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
 
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = (items ?? []).filter((e) => {
-    if (leaving.has(e.key) || (e.nsfw && nsfw === "hide")) return false;
+    if (leaving.has(e.key)) return false;
     const hay = `${e.name} ${e.character ?? ""} ${e.tags.join(" ")} ${e.source?.submitter ?? ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
@@ -196,6 +202,8 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
         <div ref={grid} className="tiles archive-grid" onKeyDown={(k) => moveInGrid(k, grid.current, ".archive-card")}>
           {shown.map((e) => {
             const files = e.trashId !== null;
+            const queuedStep = stepOf(e);
+            const step = queuedStep && updateInQueue(queuedStep);
             // what the Files on PC or Record only tag means, also on the tile so keyboard and controller users see it
             const kept = !files
               ? t("The mod's files were deleted from your PC. Only the name, settings and GameBanana link are kept, so Download again gets it back with the settings")
@@ -208,7 +216,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
                 onKeyDown={(k) => { if (k.key === "Enter" && k.target === k.currentTarget && (files || e.source)) { k.preventDefault(); void reinstall(e); } }}
                 onContextMenu={menuHandler(() => menu(e))}>
                 <div className="tile-img">
-                  <Preview className="archive-img" src={e.preview} icon="archive" alt={e.name} blur={e.nsfw && nsfw === "blur"} />
+                  <Preview className="archive-img" src={e.preview} icon="archive" alt={e.name} blur={e.nsfw && nsfw !== "show"} />
                   <span className="tile-tr">
                     <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}>
                       <Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Record only")}
@@ -229,9 +237,11 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
                     {e.hasOptions && <span title={t("The mod's option values are saved")}><Icon name="sliders" /></span>}
                   </span>
                   <span className="archive-a">
-                    <Button size="sm" variant="primary" icon={files ? "undo" : "downloads"} busy={busy === e.key} disabled={!files && !e.source}
-                      title={files ? t("Puts the files back in the Mods folder") : e.source ? t("Downloads it from GameBanana again, with the settings") : t("The files were deleted and the mod has no GameBanana link")}
-                      onClick={() => void reinstall(e)}>{files ? t("Put back") : t("Download again")}</Button>
+                    {step
+                      ? <Button size="sm" icon={step.icon} title={step.title} onClick={step.run}>{step.label}</Button>
+                      : <Button size="sm" variant="primary" icon={files ? "undo" : "downloads"} busy={busy === e.key} disabled={!files && !e.source}
+                          title={files ? t("Puts the files back in the Mods folder") : e.source ? t("Downloads it from GameBanana again, with the settings") : t("The files were deleted and the mod has no GameBanana link")}
+                          onClick={() => void reinstall(e)}>{busy === e.key && !files ? t("Finding file") : files ? t("Put back") : t("Download again")}</Button>}
                     {files
                       ? <Button size="sm" variant="ghost" onClick={() => forget(e)} title={deleteTip(e)}>{t("Delete")}</Button>
                       : <Button size="sm" variant="ghost" onClick={() => forget(e)} title={t("Deletes this record and the saved settings")}>{t("Forget")}</Button>}

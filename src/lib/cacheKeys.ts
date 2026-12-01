@@ -1,6 +1,6 @@
 // What the window keeps in its saved page data (localStorage) that gachamod can load again: character portraits, game
 // icons, GameBanana lookups (creator stats, character lists, the quality bar), key descriptions, the character sync
-// time, the message of the day and the palette's recent picks. Settings > Storage shows the size and clears it
+// time, the hand-picked mods for the mod of the day and the palette's recent picks. Settings > Storage shows the size and clears it
 // (screens/settings/Storage.tsx). Theme, layout, saved filters and other choices are not here and are never touched.
 // Owner: SYSTEM area.
 
@@ -11,7 +11,7 @@ export const CACHE_KEY_PREFIXES = [
   "gm.gb.", // GameBanana lookups: members, records, characters, games, the quality bar (lib/gamebanana.ts)
   "gm.charsync.", // when each game's characters were last read (lib/warmup.ts)
   "gm.desckeys.", // key descriptions read from a mod's page (ui/KeyEditor.tsx)
-  "gm.motd", // the message of the day (lib/motd.ts)
+  "gm.motd", // the hand-picked mods and today's pick for the banner's mod of the day (screens/browse/bannerPicks.ts)
   "gm.palette.recent", // the palette's recent picks (lib/search.ts)
 ] as const;
 

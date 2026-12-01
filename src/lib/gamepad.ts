@@ -5,6 +5,7 @@
 //   Y                     find (the screen's search, else the command palette)    LB, RB   previous, next view
 //   LT, RT, right stick   scroll         View (Back) tapped   back a page      Menu (Start)   go to Play
 //   View held with LB or RB   previous, next game        View held with Y   the newest message's button
+//   View held with X   reload mods in the running game (lib/reload.ts)
 //   right stick pressed in (R3)   the focused thing's right-click menu
 //   both sticks pressed in (L3+R3)   back to the last theme, the way out of one that breaks the app
 // Owner: SHELL area.
@@ -13,6 +14,7 @@
 import { focusSearch, focusToast, topLayer } from "./keys";
 import { konamiPress } from "./fun";
 import { glide } from "./smoothScroll";
+import { reloadInGame } from "./reload";
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [role="button"], iframe[data-ext]';
 
@@ -118,13 +120,14 @@ export function installGamepad(opts: {
       else if (el && el !== document.body) el.click(); else moveFocus(0, 1);
     });
     press("b", now, b(1), () => { if (document.querySelector(".lightbox, .overlay, .popover")) key("Escape"); else opts.back(); });
-    press("x", now, b(2), () => (document.activeElement?.closest("[data-pad-x]")?.querySelector("[data-pad-x-target]") as HTMLElement | null)?.click());
     if (b(8)) { if (!viewDown) { viewDown = true; viewUsed = false; konamiPress("view"); } }
     else if (viewDown) {
       viewDown = false;
       if (!viewUsed) { if (document.querySelector(".lightbox, .overlay, .popover")) key("Escape"); else opts.back(); }
     }
     const shifted = (fn: () => void, alone: () => void) => () => { if (viewDown) { viewUsed = true; fn(); } else alone(); };
+    press("x", now, b(2), shifted(() => void reloadInGame(),
+      () => (document.activeElement?.closest("[data-pad-x]")?.querySelector("[data-pad-x-target]") as HTMLElement | null)?.click()));
     press("y", now, b(3), shifted(() => { focusToast(); }, () => { if (!focusSearch()) opts.palette(); }));
     press("lb", now, b(4), shifted(() => opts.nextGame?.(-1), () => opts.nextView(-1)));
     press("rb", now, b(5), shifted(() => opts.nextGame?.(1), () => opts.nextView(1)));

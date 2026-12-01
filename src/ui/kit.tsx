@@ -237,17 +237,46 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
     // height so the mods stay put, and the header only folds when that move still leaves it well past the unfold
     // line. Otherwise fold and unfold would trigger each other and throw the page back to the top.
     let need = 60; // scroll needed before folding: 60 plus the height the fold takes, learned on each fold
+    let moving: Animation[] = [];
+    const parts = (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)];
     const set = (v: boolean) => {
+      for (const a of moving) a.cancel();
+      moving = [];
       const h = el.offsetHeight;
       const s = view.scrollTop;
+      // where the controls were, so unfolding can carry them from there
+      const controls = parts(":scope > .page-h-row > .page-h-a, :scope > .page-h-more");
+      const top = el.getBoundingClientRect().top;
+      const was = controls.map((c) => c.getBoundingClientRect());
       const anchor = view.style.overflowAnchor;
       view.style.overflowAnchor = "none";
       el.classList.toggle("is-stuck", v);
       const lost = v ? h - el.offsetHeight : el.offsetHeight - h;
       need = 60 + Math.max(0, lost);
       if (v && s - lost < 60) el.classList.remove("is-stuck"); // not far enough yet, leave the page as it was
-      else { on = v; view.scrollTop = v ? s - lost : s + lost; }
+      else {
+        // at once: the view scrolls smoothly by default, which would slide the mods by the height the header changed
+        on = v; view.scrollTo({ top: v ? s - lost : s + lost, behavior: "instant" });
+        if (!v) unfold(lost, top, controls, was);
+      }
       view.style.overflowAnchor = anchor;
+    };
+    // Unfolding slides the header down from its folded height and fades the title in, instead of popping in. The
+    // layout is final at once (the page under it doesn't move); only the header's picture moves.
+    const unfold = (grew: number, top: number, controls: HTMLElement[], was: DOMRect[]) => {
+      if (typeof el.animate !== "function" || document.documentElement.dataset.motion === "reduced" || grew < 1) return;
+      const opts: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" };
+      moving.push(el.animate([{ translate: `0 ${-grew}px` }, { translate: "0 0" }], opts));
+      // a control that moved more than the header did (beside the title now) glides from where it was
+      const at = el.getBoundingClientRect().top;
+      controls.forEach((c, i) => {
+        const r = c.getBoundingClientRect(), w = was[i]!;
+        const dx = w.left - r.left, dy = w.top - top - (r.top - at - grew);
+        if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) moving.push(c.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], opts));
+      });
+      for (const p of parts(":scope > .page-h-row > .page-h-t, :scope > .page-h-ghost")) {
+        moving.push(p.animate({ opacity: [0, Number(getComputedStyle(p).opacity)] }, opts));
+      }
     };
     const check = () => {
       const sticky = getComputedStyle(el).position === "sticky";
@@ -256,7 +285,7 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
     };
     check();
     view.addEventListener("scroll", check, { passive: true });
-    return () => view.removeEventListener("scroll", check);
+    return () => { view.removeEventListener("scroll", check); for (const a of moving) a.cancel(); };
   }, []);
   return (
     <header ref={ref} className="page-h">

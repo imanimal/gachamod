@@ -3,7 +3,8 @@
 // Owner: SETTINGS/AI area.
 import { useState } from "react";
 import { errorText, library, type GameState } from "../../lib/api";
-import { creatorStylesPref, uberstylesPref, pref, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
+import { autoReloadPref } from "../../lib/reload";
+import { creatorStylesPref, uberstylesPref, pref, reloadAfterChangePref, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
 import { go, useGame, useGames } from "../../lib/store";
 import { Avatar, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle } from "../../ui/kit";
 import { nsfwTip } from "../browse/menus";
@@ -50,6 +51,13 @@ function ShuffleRow() {
   );
 }
 
+/** "Reload the game after each change". Also in Tools, Files and logs and Tools, Switch skins in game. */
+export function ReloadAfterChangeSwitch({ size, label }: { size?: "sm"; label?: string }) {
+  const on = reloadAfterChangePref.use();
+  return <Toggle size={size} label={label} checked={on} title={label ? t("Brings the game to the front and presses the game's reload key after every change you make in gachamod") : undefined}
+    onChange={(v) => void reloadAfterChangePref.set(v, v ? t("The game reloads after each change") : t("Changes wait until you go back to the game"))} />;
+}
+
 /** Also on the Downloads page, where installs happen. */
 export function EnableNewSwitch({ size, label }: { size?: "sm"; label?: string }) {
   const on = enableNewPref.use();
@@ -66,12 +74,17 @@ export function ModsSection() {
           <EnableNewSwitch />
         </SetRow>
         <ShuffleRow />
+        <SetRow id="set-reload-after" label={t("Reload the game after each change")}
+          hint={t("Brings the running game to the front and presses the game's reload key after every change you make here")}
+          tip={t("Off, gachamod stays in front and the title bar shows Reload in game while the game has changes to load. The Reload mods in game shortcut is in Settings, Hotkeys")}>
+          <ReloadAfterChangeSwitch />
+        </SetRow>
       </div>
       {shown.length > 0 && (
         <div className="set-pergame" id="set-pergame">
           <div className="set-pergame-h"><span />
             <span title={t("What happens when you turn on a mod and the character already has another one on. Sub-mods never count. A mod that just installed only follows Keep: otherwise the other skin goes off, and Ctrl+Z puts it back")}>{t("Another skin already on")}</span>
-            <span title={t("Presses the game's reload key for you when you switch back to it after a change, so 3DMigoto loads the mods again. The key is F10 unless the game's d3dx.ini sets another")}>{t("Reload in game")}</span>
+            <span title={t("When you switch back to the game after a change, gachamod presses the game's reload key there, so 3DMigoto loads the mods again. The key is F10 unless the game's d3dx.ini sets another")}>{t("Reload when you go back")}</span>
           </div>
           {shown.map((g) => <PerGame key={g.id} game={g} />)}
         </div>
@@ -80,13 +93,13 @@ export function ModsSection() {
   );
 }
 
-/** Hide, blur or show mods marked for adults, everywhere in the app. */
+/** Hide, blur or show mods marked for adults. Hide applies to Browse; mods you have always show, blurred. */
 export function AdultSection() {
   const nsfw = useNsfw();
   return (
     <Panel title={t("Mods for adults")} icon="eye" id="adult">
       <div className="set-rows">
-        <SetRow id="set-nsfw" label={t("Mods marked for adults")} hint={t("Marked NSFW on GameBanana or by you. Hide leaves them out, Blur blurs their pictures until opened")}>
+        <SetRow id="set-nsfw" label={t("Mods marked for adults")} hint={t("Marked NSFW on GameBanana or by you. Hide leaves them out of Browse, and mods you already have still show with blurred pictures. Blur blurs their pictures until opened")}>
           <Segmented value={nsfw} onChange={setNsfw} label={t("Mods for adults")}
             options={[{ value: "hide", label: t("Hide"), title: nsfwTip("hide") }, { value: "blur", label: t("Blur"), title: nsfwTip("blur") }, { value: "show", label: t("Show"), title: nsfwTip("show") }]} />
         </SetRow>
@@ -105,12 +118,14 @@ const ONE_SKIN: Array<{ value: string; label: string; title: string }> = [
 function PerGame({ game }: { game: GameState }) {
   // "1" is what older versions saved for the switch that was here: it asks now too
   const [one, setOne] = useSetting(`${game.id}.oneSkin`, "ask");
-  const [auto, setAuto] = useSetting(`${game.id}.autoReload`, "1");
+  const auto = autoReloadPref(game.id);
+  const on = auto.use();
   return (
     <div className="set-pergame-r">
       <span className="row"><GameBadge game={game} size={24} />{gameName(game)}</span>
       <Segmented size="sm" label={t("{game}: another skin already on", { game: gameName(game) })} value={one === "auto" || one === "0" ? one : "ask"} onChange={setOne} options={ONE_SKIN} />
-      <Toggle size="sm" ariaLabel={t("{game}: reload in game", { game: gameName(game) })} checked={auto !== "0"} onChange={(v) => setAuto(v ? "1" : "0")} />
+      <Toggle size="sm" ariaLabel={t("{game}: reload when you go back", { game: gameName(game) })} checked={on}
+        onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
     </div>
   );
 }

@@ -10,7 +10,9 @@ import { toast } from "../../ui/toast";
 import { saved } from "../../ui/motion";
 import { dropShared, ignoreConflict, ignoreConflicts, turnOff } from "./toolsBadge";
 import { FixButton } from "./FixButton";
-import { onKeysChanged } from "../../ui/KeyEditor";
+import { keysChanged, onKeysChanged } from "../../ui/KeyEditor";
+import { Icon } from "../../ui/Icon";
+import { ModChanges } from "../library/ModChanges";
 import "./modtools.css";
 
 const varKey = (v: { ini: string; var: string }) => `${v.ini}|${v.var}`;
@@ -21,7 +23,13 @@ export const severityHint = (s: string) => (s === "bad"
   ? t("Part of the mod won't show, or shows wrong, in game")
   : s === "warn" ? t("The mod works, but this part may not, or only in some cases") : t("Doesn't change how the mod looks in game"));
 
-export function ModInsides({ mod }: { mod: ModEntry }) {
+/** A problem gachamod is sure of: a red one, or a missing ORFix call. That one stays a warning so old mods don't fill
+ *  the badges, but its check is exact (textures set by slot, no call anywhere in the mod) and the mod draws wrong
+ *  colors in game. The mod's details show these at the top, not down in Problems. */
+export const certain = (p: Problem) => p.severity === "bad" || p.kind === "missing_orfix";
+
+/** `onCertain` gets the problems gachamod is sure of each time the mod is read, and Problems leaves them out. */
+export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (problems: Problem[]) => void }) {
   const game = useGame();
   const running = !!game?.running;
   const [data, setData] = useState<ModInspect | null>(null);
@@ -43,6 +51,7 @@ export function ModInsides({ mod }: { mod: ModEntry }) {
   useEffect(() => onKeysChanged((g, id) => { if (g === mod.game && id === mod.id) setReload((n) => n + 1); }), [mod.game, mod.id]);
 
   const shown = data && data.modId === mod.id ? data : null;
+  useEffect(() => { onCertain?.(shown?.problems.filter(certain) ?? []); }, [shown, onCertain]);
   if (failed) return <p className="mi mi-failed muted">{failed}</p>;
   if (!shown) {
     return (
@@ -53,6 +62,7 @@ export function ModInsides({ mod }: { mod: ModEntry }) {
   }
 
   const options = shown.vars.filter((v) => v.persist);
+  const rest = onCertain ? shown.problems.filter((p) => !certain(p)) : shown.problems;
   return (
     <div className="mi">
       {shown.keys.length === 0 && options.length === 0 && (
@@ -63,7 +73,8 @@ export function ModInsides({ mod }: { mod: ModEntry }) {
           onSaved={(v, value) => setData((d) => d && d.modId === mod.id ? { ...d, vars: d.vars.map((x) => varKey(x) === varKey(v) ? { ...x, current: value } : x) } : d)} />
       )}
       {shown.merged && <Merged mod={mod} info={shown.merged} running={running} />}
-      {shown.problems.length > 0 && <Problems mod={mod} problems={shown.problems} onFixed={() => setReload((n) => n + 1)} />}
+      {rest.length > 0 && <Problems mod={mod} problems={rest} onFixed={() => setReload((n) => n + 1)} />}
+      <ModChanges mod={mod} tick={reload} onChanged={() => setReload((n) => n + 1)} />
       {shown.conflicts.length > 0 && (
         <Conflicts mod={mod} data={shown} onDone={() => { emitApp({ type: "library-refresh", game: mod.game }); setReload((n) => n + 1); }} />
       )}
@@ -196,6 +207,32 @@ function Problems({ mod, problems, onFixed }: { mod: ModEntry; problems: Problem
         ))}
       </ul>
     </Panel>
+  );
+}
+
+/** The problems gachamod is sure of, at the top of a mod's details, each with its fix. */
+export function TopProblems({ mod, problems }: { mod: ModEntry; problems: Problem[] }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const run = async (key: string, job: () => Promise<unknown>) => {
+    setBusy(key);
+    try { await job(); } finally { if (live.current) setBusy(null); }
+  };
+  const m = { modId: mod.id, name: mod.name, enabled: mod.enabled, source: mod.source, problems };
+  return (
+    <div className={`note ${problems.some((p) => p.severity === "bad") ? "t-bad" : "t-warn"} mod-drawer-health`} role="status">
+      <Icon name="warn" />
+      <div className="mod-drawer-health-t">
+        <strong>{tn(problems.length, "This mod has a problem", "This mod has {n} problems")}</strong>
+        {problems.map((p, i) => (
+          <span key={`${p.kind}-${i}`} className="mod-drawer-problem">
+            <span>{tb(p.detail)}</span>
+            {p.fix && <FixButton game={mod.game} m={m} fix={p.fix} busyKey={`top${i}`} busy={busy} run={run} onDone={() => keysChanged(mod.game, mod.id)} />}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 

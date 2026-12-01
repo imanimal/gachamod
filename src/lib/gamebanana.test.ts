@@ -1,7 +1,8 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, borrowedRecord, buildRequest, characterList, gbLinkTarget, hasNewerFile, hqScore, hqShape, kindOf, listByCreators, listMods, modPage, nameClose, onCharacters, parseGbLink } from "./gamebanana";
+import { HQ_PASS, bestFile, borrowedRecord, buildRequest, characterList, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, onCharacters, parseGbLink, topMods } from "./gamebanana";
 import type { ModEntry } from "./api";
+import type { GbFile, GbMod } from "./gamebanana";
 
 describe("nameClose", () => {
   it("matches a creator's name loosely", () => {
@@ -124,6 +125,38 @@ describe("hasNewerFile", () => {
     expect(hasNewerFile(mod(500, 1), [{ id: 2, added: 900, archived: true }])).toBe(false);
     expect(hasNewerFile(mod(null, null), [{ id: 2, added: 1100, archived: false }])).toBe(true);
     expect(hasNewerFile(mod(500, 2), [{ id: 2, added: 900, archived: false }])).toBe(false);
+  });
+  it("doesn't count a Blender file added later", () => {
+    expect(hasNewerFile(mod(500, 1), [{ id: 2, added: 9000, archived: false, name: "enhanced_xingqiu_blend.7z", description: "Blend File" }])).toBe(false);
+  });
+});
+
+describe("picking the file to install", () => {
+  const file = (id: number, name: string, description: string, added: number, archived = false): GbFile =>
+    ({ id, name, description, added, size: 1, downloads: 0, md5: null, downloadUrl: `https://gamebanana.com/dl/${id}`, analysis: "clean", archived });
+  const page = (files: GbFile[]) => ({ files } as unknown as GbMod);
+
+  it("knows Blender and other source files by name or description", () => {
+    expect(isSourceFile({ name: "enhanced_xingqiu_blend.7z", description: "" })).toBe(true);
+    expect(isSourceFile({ name: "xingqiu.7z", description: "Blend File" })).toBe(true);
+    expect(isSourceFile({ name: "Furina Source Files.zip", description: "" })).toBe(true);
+    expect(isSourceFile({ name: "x.zip", description: "Includes the .blend for editing" })).toBe(true);
+    expect(isSourceFile({ name: "enhanced_outfit_v111_raziel_.7z", description: "Fixed forgotten VG" })).toBe(false);
+    expect(isSourceFile({ name: "BlendedHair.zip", description: "Model fix for 5.2" })).toBe(false);
+    expect(isSourceFile({ name: "x.zip", description: "Source: my twitter" })).toBe(false);
+  });
+
+  it("takes the newest mod file over a newer Blender file, and offers the rest after it", () => {
+    const outfit = file(1, "enhanced_outfit_v111_raziel_.7z", "Fixed forgotten VG", 100);
+    const blend = file(2, "enhanced_xingqiu_blend.7z", "Blend File", 200);
+    const old = file(3, "enhanced_outfit_v100.7z", "", 50, true);
+    const m = { ...page([blend, outfit, old]), id: 9, name: "Enhanced Xingqiu", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
+    expect(bestFile(m)?.id).toBe(1);
+    const req = buildRequest("gi", m, outfit, undefined, [outfit, blend]);
+    expect(req.alternates?.map((a) => a.fileId)).toEqual([2]);
+    expect(buildRequest("gi", m, outfit).alternates).toEqual([]);
+    // only a Blender file: it is still the one to take
+    expect(bestFile(page([blend]))?.id).toBe(2);
   });
 });
 
@@ -277,5 +310,66 @@ describe("the character list", () => {
     expect(f.mock.calls.some(([u]) => /Mod\/Categories\?_idCategoryRow=30305/.test(String(u)))).toBe(true);
     expect(heard).toEqual(["zzz"]);
     expect((await characterList("zzz")).map((c) => c.name)).toContain("Somebody New");
+  });
+});
+
+describe("the Ripe sort", () => {
+  it("reads enough feed pages to fill a page of the list, mods only", async () => {
+    const feed = (p: number) => ({ _aMetadata: { _nRecordCount: 100, _bIsComplete: false },
+      _aRecords: [rec(p * 10 + 1, 1, 5), rec(p * 10 + 2, 2, 5), { _idRow: p * 10 + 3, _sModelName: "Request", _sName: "a request" }] });
+    const f = stubFetch([]);
+    f.mockImplementation(async (url: string) => {
+      const m = /Game\/4545\/Subfeed\?_nPage=(\d+)&_sSort=default&_csvModelInclusions=Mod/.exec(url);
+      const body = m ? feed(Number(m[1])) : [];
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    // 30 a page is two feed pages of 15, so the list's second page is feed pages 3 and 4
+    const r = await listMods({ gbGameId: 4545, page: 2, perPage: 30, sort: "ripe" });
+    expect(r.items.map((c) => c.id)).toEqual([31, 32, 41, 42]);
+    expect(r.total).toBe(100);
+    expect(r.complete).toBe(false);
+  });
+  it("goes by the latest changed in a category, where the feed can't go", async () => {
+    const f = stubFetch([[/Mod\/Index.*_sSort=Generic_LatestModified.*Generic_Category\]=77/, { _aMetadata: { _bIsComplete: true }, _aRecords: [rec(51, 1, 1)] }]]);
+    const r = await listMods({ gbGameId: 4545, page: 1, perPage: 30, sort: "ripe", categoryId: 77 });
+    expect(r.items.map((c) => c.id)).toEqual([51]);
+    expect(f.mock.calls.some(([u]) => /Subfeed/.test(String(u)))).toBe(false);
+  });
+});
+
+describe("topMods", () => {
+  it("keeps mods only and fills their cards from Mod/Multi", async () => {
+    const tops = [
+      { _idRow: 61, _sModelName: "Mod", _sName: "top today", _sPeriod: "today", _sImageUrl: "https://images.gamebanana.com/img/ss/mods/800-90_t.jpg",
+        _sInitialVisibility: "hide", _nLikeCount: 9, _aSubmitter: { _idRow: 3, _sName: "maker" } },
+      { _idRow: 62, _sModelName: "Wip", _sName: "a work in progress", _sPeriod: "week" },
+      { _idRow: 63, _sModelName: "Mod", _sName: "top this week", _sPeriod: "week", _nLikeCount: 4 },
+      { _idRow: 64, _sModelName: "Mod", _sName: "an unknown span", _sPeriod: "decade" },
+    ];
+    stubFetch([[/Game\/4646\/TopSubs/, tops], [/Mod\/Multi\?_csvRowIds=61,63&/, [{ ...rec(61, 0.2, 9), _nViewCount: 700 }]]]);
+    const r = await topMods(4646);
+    expect(r.map((x) => [x.period, x.card.id])).toEqual([["today", 61], ["week", 63]]);
+    // 61 came back from Mod/Multi and keeps TopSubs' adult mark; 63 didn't and keeps what TopSubs said
+    expect(r[0]!.card.views).toBe(700);
+    expect(r[0]!.card.nsfw).toBe(true);
+    expect(r[1]!.card.likes).toBe(4);
+    expect(r[1]!.card.image).toBeNull();
+  });
+});
+
+describe("imageToCover", () => {
+  const base = "https://images.gamebanana.com/img/ss/mods/";
+  const wide = { full: `${base}a.jpg`, s100: `${base}100-90_a.jpg`, s220: `${base}220-90_a.jpg`, s530: `${base}530-90_a.jpg`, width: 530, height: 265 };
+  it("picks the smallest copy that covers the box", () => {
+    // a 2:1 picture in a 16:11 box is drawn at the box's height: 200 px wide needs about 275
+    expect(imageToCover({ ...wide, width: 530, height: 400 }, 200, 137)).toBe(wide.s220);
+    expect(imageToCover(wide, 200, 137)).toBe(wide.s530);
+    expect(imageToCover(wide, 80, 50)).toBe(wide.s100);
+  });
+  it("never falls back to the full picture when a copy exists", () => {
+    expect(imageToCover(wide, 1600, 1100)).toBe(wide.s530);
+    expect(imageToCover({ ...wide, s800: `${base}800-90_a.jpg` }, 1600, 1100)).toBe(`${base}800-90_a.jpg`);
+    expect(imageToCover({ full: `${base}b.jpg` }, 300, 200)).toBe(`${base}b.jpg`);
+    expect(imageToCover(null, 300, 200)).toBeUndefined();
   });
 });

@@ -969,7 +969,7 @@ fn link_request(game: &str, pm: &PackedMod, setup: ModSetup, replaces: Option<St
             name: Some(pm.name()), character: sc.character.clone(), category: None, source: Some(src), version: sc.version.clone(), nsfw: sc.nsfw,
             preview_url: sc.preview.clone().filter(|p| p.starts_with("https://")), replaces, setups: vec![setup],
         },
-        thumb: None, local_path: None,
+        thumb: None, local_path: None, alternates: Vec::new(),
     })
 }
 
@@ -1135,7 +1135,7 @@ fn make_profile(db: &Shared, z: &mut zip::ZipArchive<File>, names: &[(usize, Str
             id: 0, game: part.game.clone(), name: base, icon: pp.icon.clone(), color: pp.color.clone(), banner, description: pp.description.clone(),
             active: false, mod_count: 0, created_at: now, updated_at: now, hotkey: None,
         },
-        mods, vars,
+        mods, vars, sort: None,
     };
     Ok(profiles::restore(&lock(db), &snap)?.id)
 }

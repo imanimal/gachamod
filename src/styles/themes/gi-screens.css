@@ -69,7 +69,9 @@
   .portrait-n { padding: 0 .45rem; height: 1.6rem; line-height: 1.6rem; background: none; color: var(--ink); text-shadow: none; font-size: .84em; }
   .portrait.dim .portrait-n { color: #6b7080; }
   .portrait-c { top: 0; right: 0; height: 1.35rem; border-radius: 0 3px 0 .55rem; background: var(--lime); color: #263011; box-shadow: none; }
-  .roster-tile-initials { inset: 0 0 1.6rem; color: rgb(255 255 255 / .7); }
+  /* .portrait-img already stops above the name strip, so these fill it */
+  .roster-tile-initials { inset: 0; color: rgb(255 255 255 / .7); }
+  .roster-kind .roster-tile-initials { color: var(--cream); }
   .pchip-img { box-shadow: 0 0 0 1.5px var(--line-2); }
   .pchip-n { background: var(--slate-btn); color: var(--cream); box-shadow: 0 0 0 2px var(--bg); }
   .pchip.on .pchip-n { background: var(--lime); color: #263011; }

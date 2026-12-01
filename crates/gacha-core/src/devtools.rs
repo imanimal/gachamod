@@ -2,9 +2,11 @@
 //! in game. Owner: SYSTEM area (docs/spec.md, "Tools").
 //!
 //! Reloading: 3DMigoto has no way to be told from outside that files changed. It reloads on its reload key (d3dx.ini
-//! `reload_config`, F10 as the loaders ship it) and only reads keys while the game window is in front, so gachamod
-//! presses that key for the player: on request (`reload_in_game`), or by itself when the game comes back to the front
-//! after a change (`watch`).
+//! `reload_config`, F10 as the loaders ship it) and only reads keys while the game window is in front. A change made
+//! in gachamod's window never takes the game's window: it waits (`waiting_games`, which the window shows) until the
+//! player goes back to the game, where the watcher (`watch`) presses the key for them, or asks for a reload
+//! (`reload_in_game`: a button, the "Reload mods in game" shortcut). With "Reload the game after each change" on
+//! (`AFTER_CHANGE`) the game comes to the front after each change instead.
 
 use crate::db::{Db, Shared};
 use crate::error::{Error, Result};
@@ -177,17 +179,79 @@ pub fn without_mod_values(text: &str) -> String {
 
 // ── reloading mods in game ──
 
+/// The setting "Reload the game after each change": "1" brings the game to the front and presses its reload key after
+/// each change. Off (the default) a change waits until the player goes back to the game or asks for a reload.
+pub const AFTER_CHANGE: &str = "reload.afterChange";
+
+/// "Reload the game after each change" is on.
+pub fn after_change_on(db: &Db) -> bool { db.setting(AFTER_CHANGE).ok().flatten().as_deref() == Some("1") }
+
+/// After a change made in gachamod's window, once the database is free: live picks go to a game that is in front, and
+/// wait for the others (`live::hold_sends`) unless "Reload the game after each change" brings the game forward. The
+/// notes are for the caller's message.
+pub fn after_change(db: &Shared) -> Vec<String> {
+    let bring = db.lock().map(|d| after_change_on(&d)).unwrap_or(false);
+    if bring { crate::live::flush_sends(db) } else { crate::live::hold_sends(db) }
+}
+
 static PENDING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 fn with_pending<T>(f: impl FnOnce(&mut HashSet<String>) -> T) -> Option<T> {
     PENDING.lock().ok().map(|mut g| f(g.get_or_insert_with(HashSet::new)))
 }
 
-/// Note that a game's mod files changed (a toggle, an install, an option). While the game runs and the setting
-/// "<game>.autoReload" is on (default), the watcher started by `watch` sends F10 the next time the game window comes
-/// to the front, so the change shows without the player pressing anything. Cheap; call it after every change.
+/// Games where "Reload the game after each change" already tried to bring the game forward for the changes waiting
+/// now, so a refusal from Windows isn't tried again every moment. A new change clears it.
+static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn tried(game: &str) -> bool { TRIED.lock().map(|t| t.iter().any(|g| g == game)).unwrap_or(true) }
+
+/// Note that a game's mod files changed (a toggle, an install, an option). While the game runs the change waits for
+/// it to reload mods: the watcher started by `watch` presses the reload key the next time the game window is in
+/// front (unless "<game>.autoReload" is "0"), or brings it forward with "Reload the game after each change" on.
+/// Cheap; call it after every change.
 pub fn mark_changed(game: &str) {
     with_pending(|p| { p.insert(game.to_string()); });
+    if let Ok(mut t) = TRIED.lock() { t.retain(|g| g != game); }
+    tell_waiting(game);
+}
+
+/// The changed files of a game were loaded, or the game closed.
+fn clear_changed(game: &str) {
+    with_pending(|p| { p.remove(game); });
+    tell_waiting(game);
+}
+
+type WaitingHook = Box<dyn Fn(&str, bool) + Send + Sync>;
+static ON_WAITING: std::sync::OnceLock<WaitingHook> = std::sync::OnceLock::new();
+/// Games the window was last told have changes waiting.
+static TOLD_WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Call `f(game, waiting)` whenever a game's changes start or stop waiting for it to load them. Set once, by the app.
+pub fn on_waiting(f: impl Fn(&str, bool) + Send + Sync + 'static) { let _ = ON_WAITING.set(Box::new(f)); }
+
+/// The game hasn't loaded every change: changed files, or live picks held back (`live::held`).
+fn has_waiting(game: &str) -> bool { with_pending(|p| p.contains(game)).unwrap_or(false) || crate::live::held(game) }
+
+/// Tell the window when a game's waiting changes come or go (live.rs calls it after holding picks or keying them in).
+pub(crate) fn tell_waiting(game: &str) {
+    let now = has_waiting(game);
+    let Ok(mut told) = TOLD_WAITING.lock() else { return };
+    if told.iter().any(|g| g == game) == now { return; }
+    if now { told.push(game.to_string()); } else { told.retain(|g| g != game); }
+    drop(told);
+    if let Some(f) = ON_WAITING.get() { f(game, now); }
+}
+
+/// The running games with changes waiting for them to load (the window shows these).
+pub fn waiting_games() -> Vec<String> {
+    crate::launch::running_in(&crate::launch::processes()).into_iter().filter(|g| has_waiting(g)).map(String::from).collect()
+}
+
+/// The game's window is in front.
+pub(crate) fn in_front(game: &str) -> bool {
+    let pids = crate::launch::game_pids(&crate::launch::processes(), game);
+    !pids.is_empty() && win::foreground_in(&pids)
 }
 
 /// Automatic reloads stay rare: at most one every 10 seconds and three a minute for each game. A change made meanwhile
@@ -198,7 +262,8 @@ fn may_press(times: &mut Vec<Instant>, now: Instant) -> bool {
     times.len() < 3 && !times.last().is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_secs(10))
 }
 
-/// Start the background watcher (called once from the app's setup): automatic reloads, `on_state(game, running)`
+/// Start the background watcher (called once from the app's setup): changes waiting for a running game go in once it
+/// is in front (held live picks by keys, changed files by its reload key), `on_note` says what can't, `on_state(game, running)`
 /// whenever a game starts or stops, and `on_saved(game)` when a running game with live characters saves its values
 /// (picks made in its own menu are in them).
 pub fn watch(
@@ -219,7 +284,8 @@ pub fn watch(
                 let at = std::fs::metadata(user).and_then(|m| m.modified()).ok();
                 if saved_at.insert(g, at).is_some_and(|before| before != at) { on_saved(g); }
             }
-            let pending: Vec<String> = with_pending(|p| p.iter().cloned().collect()).unwrap_or_default();
+            let mut pending: Vec<String> = with_pending(|p| p.iter().cloned().collect()).unwrap_or_default();
+            for g in crate::live::held_games() { if !pending.contains(&g) { pending.push(g); } }
             let state_due = last_state.elapsed() >= Duration::from_secs(3);
             if pending.is_empty() && !state_due { continue; }
             let procs = crate::launch::processes();
@@ -237,29 +303,45 @@ pub fn watch(
             }
             for game in pending {
                 let pids = crate::launch::game_pids(&procs, &game);
-                if pids.is_empty() {
-                    with_pending(|p| { p.remove(&game); });
+                // closed, or GACHAMOD_NO_RELOAD=1 (test runs beside a real game, no keys): held picks go where the
+                // game loads them, and changed files load at its next start
+                if pids.is_empty() || std::env::var_os("GACHAMOD_NO_RELOAD").is_some() {
+                    if crate::live::held(&game) { crate::live::send_held(&db, &game); }
+                    clear_changed(&game);
                     continue;
                 }
-                let auto = db.lock().ok().and_then(|d| d.setting(&format!("{game}.autoReload")).ok().flatten());
-                // GACHAMOD_NO_RELOAD=1: never press keys (test runs beside a real game)
-                if auto.as_deref() == Some("0") || std::env::var_os("GACHAMOD_NO_RELOAD").is_some() { with_pending(|p| { p.remove(&game); }); continue; }
-                // a game that runs as administrator never sees keys from an app that doesn't: say so once
+                let (auto, after) = db.lock().map(|d| (d.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() != Some("0"), after_change_on(&d)))
+                    .unwrap_or((true, false));
+                // a game that runs as administrator never sees keys from an app that doesn't: say so once. Held picks
+                // wait for the player's own press, and the window stops showing changes once the game is in front
                 if !self_elevated() && pids.iter().any(|p| win::elevated(Some(*p))) {
                     if let Some(n) = db.lock().ok().and_then(|d| f10_note(&d, &game)) { on_note(&game, n); }
-                    with_pending(|p| { p.remove(&game); });
+                    if crate::live::held(&game) { crate::live::send_held(&db, &game); }
+                    if win::foreground_in(&pids) { clear_changed(&game); }
                     continue;
                 }
-                if !win::foreground_in(&pids) { continue; }
+                if !win::foreground_in(&pids) {
+                    // "Reload the game after each change": bring it forward, once for the changes waiting now
+                    if !after || tried(&game) { continue; }
+                    if let Ok(mut t) = TRIED.lock() { t.push(game.clone()); }
+                    if let Err(e) = focus(&game, "carry on") { on_note(&game, e.to_string()); continue; }
+                }
+                let picks = crate::live::held(&game);
+                let files = with_pending(|p| p.contains(&game)).unwrap_or(false);
+                // with automatic reloads off the player presses the key: the window stops showing the change here
+                if files && !(auto || after) { clear_changed(&game); }
                 let times = pressed.entry(game.clone()).or_default();
-                if !may_press(times, Instant::now()) { continue; }
-                let key = db.lock().ok().map(|d| reload_key(&d, &game)).unwrap_or_default();
-                // let the window settle after coming to the front, then press the reload key
+                let press = files && (auto || after) && may_press(times, Instant::now());
+                if !picks && !press { continue; }
+                // let the window settle after coming to the front, then key in held picks and press the reload key
                 std::thread::sleep(Duration::from_millis(300));
-                if win::foreground_in(&pids) {
+                if !win::foreground_in(&pids) { continue; }
+                if picks { crate::live::send_held(&db, &game); }
+                if press {
+                    let key = db.lock().ok().map(|d| reload_key(&d, &game)).unwrap_or_default();
                     win::press(key.code, &key.held);
                     times.push(Instant::now());
-                    with_pending(|p| { p.remove(&game); });
+                    clear_changed(&game);
                 }
             }
         }
@@ -475,12 +557,18 @@ pub fn put_cursor(at: (i32, i32)) { win::put_cursor(at.0, at.1) }
 /// buttons that open the skin menu. False for no buttons, and for one XInput doesn't report (the guide button).
 pub fn pad_down(buttons: &[String]) -> bool { win::pad_down(buttons) }
 
-/// Bring the game window forward and press its reload key (`reload_key`) so changed mods load without a restart.
-pub fn reload_in_game(game: &str, key: &ReloadKey) -> Result<()> {
+/// "Reload mods in game" (a button, the shortcut, the palette): bring the game window forward, key in the live picks
+/// held back for it, and press its reload key (`reload_key`) so changed mods load without a restart. With only held
+/// picks waiting the keys are enough, and the game doesn't reload.
+pub fn reload_in_game(db: &Shared, game: &str) -> Result<()> {
     if keys_blocked(game) { return Err(Error::Invalid(blocked_text(game))); }
+    let key = db.lock().ok().map(|d| reload_key(&d, game)).unwrap_or_default();
     focus(game, &format!("press {}", key.name))?;
-    win::press(key.code, &key.held);
-    with_pending(|p| { p.remove(game); });
+    let picks = crate::live::held(game);
+    if picks { crate::live::send_held(db, game); }
+    // a pick that couldn't be keyed in waits for this load too (it marks the files changed)
+    if !picks || with_pending(|p| p.contains(game)).unwrap_or(false) { win::press(key.code, &key.held); }
+    clear_changed(game);
     Ok(())
 }
 

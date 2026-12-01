@@ -1,7 +1,7 @@
 // Profiles for the screens that show them (Profiles, Home, the sidebar): the list, a bus so they stay in step, the
 // last list per game (for menus and search, which are built at once), the game's character portraits for
 // "char:<Name>" icons, and switching with Undo. Owner: HOME/PROFILES area.
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { characters, errorText, library, profiles, settings, type Character, type GameId, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
@@ -77,6 +77,30 @@ export function useProfiles(game: GameId | undefined) {
   // a new game's list replaces the old one only when it arrives
   useEffect(() => { setList(null); setError(null); }, [game]);
   return { list, reload, error };
+}
+
+/** A loaded profile list in the order the user drags it into, and `move` that saves a new order (with Undo, no
+ *  toast: the list shows it). A dragged order shows at once; the saved list takes over when it comes back in that
+ *  order. */
+export function useProfileOrder(game: GameId, loaded: Profile[] | null) {
+  const [order, setOrder] = useState<number[] | null>(null);
+  useEffect(() => { setOrder(null); }, [game]);
+  const list = useMemo(() => {
+    if (!loaded || !order) return loaded;
+    const at = (p: Profile) => { const i = order.indexOf(p.id); return i < 0 ? order.length : i; };
+    return [...loaded].sort((a, b) => at(a) - at(b));
+  }, [loaded, order]);
+  useEffect(() => { if (order && loaded && loaded.map((p) => p.id).join() === order.join()) setOrder(null); }, [loaded, order]);
+  const save = async (ids: number[]) => {
+    setOrder(ids);
+    try { await profiles.reorder(game, ids); profilesChanged(game); } catch (e) { setOrder(null); toast(errorText(e), true); throw e; }
+  };
+  const move = (next: number[], id: number) => {
+    const before = (list ?? []).map((p) => p.id);
+    const name = list?.find((p) => p.id === id)?.name ?? "";
+    void save(next).then(() => record({ label: t("Moved {name}", { name }), brief: t("Moved a profile"), undo: () => save(before), redo: () => save(next) }, true)).catch(() => {});
+  };
+  return { list, move };
 }
 
 // character portraits per game, loaded once per session

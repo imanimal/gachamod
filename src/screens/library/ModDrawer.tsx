@@ -3,7 +3,7 @@
 // character, tags and notes (every edit with Undo), its parts, keys and in-game options, then the files.
 // Owner: LIBRARY area.
 import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { dialogs, errorKind, errorText, library, type GameId, type ModEntry } from "../../lib/api";
+import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
 import { fixLabel, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
@@ -20,21 +20,24 @@ import { nsfwTip } from "../browse/menus";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
 import { KeyEditor } from "../../ui/KeyEditor";
-import { CharLink, CreatorLink } from "../../ui/Links";
+import { CharLink, CreatorLink, ModPageLink } from "../../ui/Links";
 import { toast } from "../../ui/toast";
 import { record } from "../../lib/history";
 import { InGameOptions } from "../ingame/InGameOptions";
-import { ModInsides } from "../modtools/ModInsides";
+import { ModInsides, TopProblems } from "../modtools/ModInsides";
 import { characterNames } from "../characters/roster";
 import {
   addTag, fixForUpdate, getUpdate, openDetails, openFolder, openOnGb, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
   clearDrawerSection, drawerSectionFor, ownPreview, previewSaved, resetPreview, setFavourite, setOn, setParent, trashMods,
+  updateInQueue, useUpdating,
 } from "./actions";
+import { useQueueStep } from "../browse/cardQueue";
 import { publish } from "./data";
 import { libraryTags } from "./LibDialogs";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
 import { Preview } from "./Preview";
+import { OutfitField, OutfitTag } from "./OutfitTag";
 
 // three.js is large: the 3D view loads the first time it opens. lazy keeps a failed load, so a failed load is
 // forgotten and Try again makes a new lazy component that loads it again
@@ -105,6 +108,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const nsfw = useNsfw();
   const health = useModHealth(game).get(mod.id);
   const hold = holdOn(useHolds(game), mod);
+  // the problems gachamod is sure of, read with the rest of the mod down in its insides and shown at the top
+  const [sure, setSure] = useState<Problem[]>([]);
   const [name, setName] = useState(mod.name);
   const [character, setChar] = useState(mod.character ?? "");
   const [notes, setNotes] = useState(mod.notes ?? "");
@@ -170,7 +175,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const broken = health && (health.status === "broken" || health.status === "unfixable");
   const fixerBusy = useFixerBusy();
   return (
-    <Drawer className={docked ? "mod-drawer mod-pane" : "mod-drawer"} docked={docked} title={mod.name} onClose={onClose}
+    <Drawer className={docked ? "mod-drawer mod-pane" : "mod-drawer"} docked={docked} onClose={onClose}
+      title={mod.source?.site === "gamebanana" && mod.source.modId > 0 ? <ModPageLink modId={mod.source.modId} url={mod.source.url} name={mod.name} /> : mod.name}
       actions={<Toggle checked={mod.enabled} onChange={(v, shift) => void setOn(game, [mod], v, mods, undefined, shift)} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name}
         title={mod.enabled || !mod.character ? undefined : t("Shift+click keeps {name}'s other mods on too", { name: mod.character })} />}
       footer={<>
@@ -215,7 +221,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         {blurred && <Button size="sm" className="mod-drawer-reveal on-img" icon="eye" onClick={() => setReveal(true)} title={t("The picture is blurred because the mod is marked for adults")}>{t("Show")}</Button>}
         {mod.updateAvailable && mod.source && (
           <div className="mod-drawer-badges">
-            <Button size="sm" variant="primary" icon="update" onClick={() => void getUpdate(game, mod)} title={t("Download the newest version from GameBanana")}>{t("Update")}</Button>
+            <UpdateButton game={game} mod={mod} primary title={t("Download the newest version from GameBanana")} />
           </div>
         )}
       </div>
@@ -223,6 +229,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
 
       <p className="mod-drawer-who">
         {mod.character ? <CharLink game={game} name={mod.character} portrait /> : <KindLink mod={mod} />}
+        <OutfitTag game={game} mod={mod} />
         {mod.source?.submitter && t("by {creator}").split("{creator}").map((part, i) => (
           <Fragment key={i}>{i > 0 && <CreatorLink name={mod.source!.submitter!} modId={mod.source!.modId} />}{part.trim() && <span className="hint">{part.trim()}</span>}</Fragment>
         ))}
@@ -264,8 +271,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             {triedNote(health) && <span>{stops([triedNote(health)!], true)}</span>}
             <span className="mod-drawer-health-a">
               {health.status === "broken" && (
-                <Button size="sm" variant="primary" icon="wand" onClick={() => void fixForUpdate(game, [mod])}
-                  title={t("Rewrites the .ini with the new hashes. A backup is kept and Undo puts it back")}>{fixLabel(health)}</Button>
+                <Button size="sm" variant="primary" icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
+                  title={t("Rewrites the .ini with the new hashes. A backup is kept and Undo puts it back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
               {health.status === "unfixable" && health.tool && (
                 <Button size="sm" variant={health.tried || health.needsAuthor ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
@@ -274,15 +281,14 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
                     health.tried && t("It gets the fixer's newest version first."),
                     health.needsAuthor && t("It may not help: the game changed the model, which a fixer can't redo."),
                     t("A backup is kept and Undo puts it back"),
-                  ].filter((x): x is string => !!x))}>{fixLabel(health)}</Button>
+                  ].filter((x): x is string => !!x))}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
               {fixerBusy.has("waiting") && fixerBusy.has(`mod:${mod.id}`) && (
                 <Button size="sm" variant="ghost" onClick={stopWaiting}
                   title={t("The fixer is open in a separate window. gachamod carries on by itself a few seconds after the fixer stops changing files. This carries on now, with what it changed so far")}>{t("Stop waiting")}</Button>
               )}
               {(health.tried || health.needsAuthor) && mod.source && (<>
-                <Button size="sm" icon="downloads" onClick={() => void getUpdate(game, mod)}
-                  title={t("Looks on GameBanana for a newer file of this mod and downloads it")}>{t("Update")}</Button>
+                <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
                 <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
                   title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
               </>)}
@@ -300,6 +306,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         </div>
       )}
 
+      {!hold && sure.length > 0 && <TopProblems mod={mod} problems={sure} />}
+
       {hold && (
         <div className="note mod-drawer-health" role="status">
           <Icon name={hold.kind === "update" ? "bell-off" : "hide"} />
@@ -310,8 +318,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
               : t("No red marks and nothing in Problems or Tools for this mod.")}</span>
             <span className="mod-drawer-health-a">
               {hold.kind === "update" && mod.source && (<>
-                <Button size="sm" icon="downloads" onClick={() => void getUpdate(game, mod)}
-                  title={t("Looks on GameBanana for a newer file of this mod and downloads it")}>{t("Update")}</Button>
+                <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
                 <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
                   title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
               </>)}
@@ -330,8 +337,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
       )}
 
       <div className="mod-drawer-fields">
-        <TextField label={t("Name")} value={name} onChange={setName}
-          onBlur={() => { if (name.trim() && name.trim() !== mod.name) void renameMod(game, mod, name); else setName(mod.name); }} />
+        {/* Enter saves the name the way leaving the field does */}
+        <div style={{ display: "contents" }} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); e.target.blur(); } }}>
+          <TextField label={t("Name")} value={name} onChange={setName}
+            onBlur={() => { if (name.trim() && name.trim() !== mod.name) void renameMod(game, mod, name); else setName(mod.name); }} />
+        </div>
         <label className="field mod-drawer-char">
           <span className="field-l">{t("Character")}</span>
           <input list={listId} value={character} placeholder={t("Who it is for")} spellCheck={false}
@@ -339,6 +349,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
           <datalist id={listId}>{names.map((n) => <option key={n} value={n} />)}</datalist>
         </label>
+        <OutfitField game={game} mod={mod} />
 
         <div className="field mod-drawer-tags">
           <span className="field-l">{t("Tags")}</span>
@@ -365,7 +376,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
 
         <div className="mod-drawer-flags">
           <Toggle checked={mod.favorite} onChange={(v) => void setFavourite(game, [mod], v)} label={t("Favourite")} />
-          <span title={t("Marks it for adults, so it's hidden, blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
+          <span title={t("Marks it for adults, so the picture is blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
         </div>
       </div>
 
@@ -373,7 +384,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <ModParts game={game} mod={mod} />
         <KeyEditor game={game} modId={mod.id} />
         <InGameOptions game={game} modId={mod.id} />
-        <ModInsides mod={mod} />
+        <ModInsides mod={mod} onCertain={setSure} />
       </section>
 
       <div className="mod-drawer-facts">
@@ -390,6 +401,21 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         </Row>
       </div>
     </Drawer>
+  );
+}
+
+/** An Update button, or once the update is on its way, what the download queue is doing with it (Downloading opens
+ *  Downloads, Pick parts opens the picker), so it never offers the same update twice. */
+function UpdateButton({ game, mod, primary, title }: { game: GameId; mod: ModEntry; primary?: boolean; title: string }) {
+  const step = useQueueStep(game, mod.source?.modId ?? 0);
+  const finding = useUpdating(mod.id);
+  if (step) {
+    const q = updateInQueue(step);
+    return <Button size="sm" icon={q.icon} onClick={q.run} title={q.title}>{q.label}</Button>;
+  }
+  return (
+    <Button size="sm" variant={primary ? "primary" : "secondary"} icon={primary ? "update" : "downloads"} busy={finding}
+      onClick={() => void getUpdate(game, mod)} title={finding ? t("Finding the newer file on GameBanana") : title}>{finding ? t("Finding file") : t("Update")}</Button>
   );
 }
 

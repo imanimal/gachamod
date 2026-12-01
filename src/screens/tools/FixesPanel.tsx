@@ -2,7 +2,7 @@
 // from, and new fixers posted on GameBanana. Owner: FIXES area.
 import { useEffect, useRef, useState } from "react";
 import { errorText, fixes, shell, type FixInfo, type FixerFile, type GameId, type ModHealthRow } from "../../lib/api";
-import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, removeFixer, stopWaiting, triedNote, useFixerBusy, useFixerFiles, useHealthRows } from "../../lib/fixes";
+import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthRows } from "../../lib/fixes";
 import { useHolds } from "../../lib/holds";
 import { gameTools, gbToolId, type GbTool } from "../../lib/gamebanana";
 import { openGbTool } from "../browse/state";
@@ -25,7 +25,9 @@ export function FixesPanel({ game }: { game: GameId }) {
   const rows = useHealthRows(game);
   const [info, setInfo] = useState<FixInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const waiting = useFixerBusy().has("waiting");
+  const fixerBusy = useFixerBusy();
+  const waiting = fixerBusy.has("waiting");
+  const checking = useCheckingHealth(game);
   const warn = fixWarningsPref.use();
   const holds = useHolds(game);
   const autoMute = autoMutePref.use();
@@ -44,6 +46,8 @@ export function FixesPanel({ game }: { game: GameId }) {
   // failed on, or one whose model changed, is tried from its own row
   const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)];
   const all = [...broken, ...stuck].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
+  // shared with the fix buttons everywhere else, so it stays right after leaving Tools and coming back
+  const fixing = waiting || all.some((r) => fixerBusy.has(`mod:${r.modId}`));
   const quiet = all.filter((r) => holds[r.modId]);
   // dead ends (the model changed, no fixer, or the fixer already failed) get one line and one button, not a row each
   const dead = all.filter((r) => isDeadEnd(r) && !quiet.includes(r));
@@ -63,12 +67,12 @@ export function FixesPanel({ game }: { game: GameId }) {
             title={t("The fixer is open in a separate window. gachamod carries on by itself a few seconds after the fixer stops changing files. This carries on now, with what it changed so far")}>{t("Stop waiting")}</Button>
         )}
         {warn && !noData && fixable.length > 0 && (
-          <Button size="sm" variant="primary" icon="wand" busy={busy === "all"} disabled={!!busy}
+          <Button size="sm" variant="primary" icon="wand" busy={fixing} disabled={!!busy}
             title={t("Outdated hashes are swapped, and a mod that needs more gets the fixer run on it. A fix isn't certain: a mod the fixer can't repair says so afterwards. Each gets a backup, and Undo puts it back")}
-            onClick={() => void run("all", () => fixMods(game, fixable.map((r) => r.modId)))}>{tn(fixable.length, "Attempt fix on {n} mod", "Attempt fix on {n} mods")}</Button>
+            onClick={() => void fixMods(game, fixable.map((r) => r.modId))}>{fixing ? t("Fixing") : tn(fixable.length, "Attempt fix on {n} mod", "Attempt fix on {n} mods")}</Button>
         )}
-        {warn && !noData && <Button size="sm" variant="ghost" icon="refresh" busy={busy === "check"} disabled={!!busy} title={t("Check every mod again")}
-          onClick={() => void run("check", () => checkHealth(game))}>{t("Check again")}</Button>}
+        {warn && !noData && <Button size="sm" variant="ghost" icon="refresh" busy={checking} disabled={!!busy} title={t("Check every mod again")}
+          onClick={() => void checkHealth(game)}>{checking ? t("Checking") : t("Check again")}</Button>}
       </>}>
       {noData ? (
         <p className="hint tp-intro">{t("gachamod has no hash fixes for this game, so it can't tell which mods a game update broke.")}</p>
@@ -208,7 +212,7 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
             title={r.status === "broken"
               ? tn(r.swaps, "Swaps {n} outdated hash. A backup is kept and Undo puts it back", "Swaps {n} outdated hashes. A backup is kept and Undo puts it back")
               : toolTip}
-            onClick={fix}>{fixLabel(r)}</Button>
+            onClick={fix}>{fixLabel(r, fixerBusy.has(`mod:${r.modId}`))}</Button>
         )}
       </div>
       <ul className="tp-problem-items">
@@ -221,7 +225,7 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
                 title={r.status === "broken" ? t("Click to swap in the new hashes")
                   : author ? (can ? t("A fixer can't redo a changed model, so the mod needs an update from the author. Click to try the fixer anyway") : t("A fixer can't redo a changed model, so the mod needs an update from the author"))
                   : t("{tool} handles this kind of change. Click to get it and run it on this mod", { tool: r.tool!.name })}
-                onClick={busy || !can ? undefined : fix}>
+                onClick={busy || !can || fixerBusy.has(`mod:${r.modId}`) ? undefined : fix}>
                 {r.status === "broken" ? t("Outdated hashes") : author ? t("Needs an update") : t("Needs {tool}", { tool: fixerName(r.tool!.name) })}
               </Badge>
               <span className="grow tp-problem-t">{tb(reason)}</span>
@@ -249,7 +253,7 @@ function DeadRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy: 
       {r.tool && (
         <Button size="sm" variant="ghost" icon="wand" busy={busy === r.modId || fixerBusy.has(`mod:${r.modId}`)} disabled={!!busy}
           title={t("Gets the newest {tool} and runs it on this mod. It may not help. A backup is kept and Undo puts it back", { tool: r.tool.name })}
-          onClick={() => void run(r.modId, () => fixMods(game, [r.modId]))}>{fixLabel(r)}</Button>
+          onClick={() => void run(r.modId, () => fixMods(game, [r.modId]))}>{fixLabel(r, fixerBusy.has(`mod:${r.modId}`))}</Button>
       )}
     </li>
   );

@@ -1,8 +1,9 @@
 // Settings, Feedback and privacy, Online lookups: the requests gachamod makes by itself to sites other than
-// GameBanana's mod lists (App Store icons, game wiki portraits, the daily character list, extension lists, mod of the
-// day), each with a switch, who is asked and what is sent. Every one is on until turned off. The same switches show
-// where they are used (Extensions, Fun extras) and share one state. Owner: SETTINGS/AI area.
-import { motdPref } from "../../lib/motd";
+// GameBanana's mod lists (App Store icons, game wiki portraits, the daily character list, extension lists, the
+// hand-picked mods for the mod of the day), each with a switch, who is asked and what is sent. Every one is on until
+// turned off. The same switches show where they are used (Extensions, Fun extras) and share one state.
+// Owner: SETTINGS/AI area.
+import { handPicksPref } from "../browse/bannerPicks";
 import { onlineCharactersPref, onlineExtensionsPref, onlinePicturesPref } from "../../lib/prefs";
 import { go } from "../../lib/store";
 import { t } from "../../lib/i18n";
@@ -12,7 +13,7 @@ import { SetRow } from "./parts";
 export function OnlineLookupsSection() {
   const pictures = onlinePicturesPref.use();
   const characters = onlineCharactersPref.use();
-  const motd = motdPref.use();
+  const motd = handPicksPref.use();
   return (
     <Panel title={t("Online lookups")} icon="web" id="lookups">
       <div className="set-rows">
@@ -29,8 +30,8 @@ export function OnlineLookupsSection() {
         </SetRow>
         <ExtensionListsRow id="set-lookups-extensions" />
         <SetRow id="set-lookups-motd" label={t("Mod of the day")}
-          hint={t("Reads a small list from GitHub (raw.githubusercontent.com) every 12 hours. Nothing is sent but the request. Off: the gift button in Browse stays hidden")}>
-          <Toggle checked={motd} onChange={(v) => void motdPref.set(v, v ? t("Showing mod of the day") : t("Hiding mod of the day"))} />
+          hint={t("Reads the list of mods the developer picks from GitHub (raw.githubusercontent.com) once a day, for the Mod of the day in Browse's banner. Nothing is sent but the request. Off: nothing is read and the banner shows a pick from GameBanana instead")}>
+          <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by the developer") : t("Mod of the day: picked from GameBanana"))} />
         </SetRow>
         <div className="set-note row">
           <span className="hint">{t("Checks for new versions of gachamod and your mods have their own switches")}</span>

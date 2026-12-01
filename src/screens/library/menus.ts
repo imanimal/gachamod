@@ -3,12 +3,12 @@
 // Owner: LIBRARY area.
 import { errorText, library, settings, type GameId, type ModEntry } from "../../lib/api";
 import { trashDaysPref } from "../settings/automatic";
-import type { ModHealth } from "../../lib/fixes";
+import { fixingNow, type ModHealth } from "../../lib/fixes";
 import { charNoun } from "../../lib/games";
 import { holdMods, holdOn, holdsNow, releaseMods } from "../../lib/holds";
 import { portraitNow } from "../../lib/portraits";
 import { registerCommands, scoreCommand, type Command } from "../../lib/search";
-import { closeRoute, currentGame, currentRoute, go, onApp } from "../../lib/store";
+import { closeRoute, currentGame, currentRoute, go, onApp, patchRoute } from "../../lib/store";
 import { onCharacterPage } from "../../lib/here";
 import { held } from "../../lib/tauri";
 import { menuFor, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
@@ -16,8 +16,10 @@ import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
   cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails,
-  openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setOn, setParent, trashMods, warmProfiles,
+  openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
+  warmProfiles,
 } from "./actions";
+import { queuedNow } from "../browse/cardQueue";
 import { askLib } from "./LibDialogs";
 import { overlappingAll } from "./overlap";
 import { liveCharacterOf, liveShownInstead } from "../ingame/data";
@@ -25,6 +27,7 @@ import { changeStates, onPublish } from "./data";
 import { toast } from "../../ui/toast";
 import { queueLatest } from "../../lib/gamebanana";
 import { stops, t, tn } from "../../lib/i18n";
+import { USUAL_LOOK, modOutfit, outfitsOf } from "../../lib/outfits";
 
 // what the mod screens saw last, so menus opened anywhere know a mod's health and a character's mods
 const lastHealth = new Map<GameId, Map<string, ModHealth>>();
@@ -40,9 +43,10 @@ export const knownMod = (game: GameId, id: string) => lastMods.get(game)?.find((
 /** A hash swap fixes it, or a fixer gachamod gets and runs. */
 export const isBroken = (h: ModHealth | undefined) => h?.status === "broken" || (h?.status === "unfixable" && !!h.tool);
 
-/** Download the update of each of these mods that has one, with one toast for all of them. */
+/** Download the update of each of these mods that has one and isn't downloading yet, with one toast for all of them. */
 export async function getUpdates(game: GameId, list: ModEntry[]) {
-  const due = list.filter((m) => m.updateAvailable && m.source);
+  const queued = queuedNow(game);
+  const due = list.filter((m) => updateDue(m, queued));
   if (due.length === 1) return getUpdate(game, due[0]!);
   if (!due.length) return;
   const missed: string[] = [];
@@ -80,6 +84,39 @@ function subModItem(game: GameId, mod: ModEntry): MenuEntry {
   };
 }
 
+/** "Outfit": which official outfit the mods are for, when they share a character that has some. The pick wins over
+ *  what gachamod found; "Find it again" forgets it. */
+function outfitItem(game: GameId, list: ModEntry[]): MenuEntry {
+  const ch = list[0]?.character;
+  if (!ch || list.some((m) => m.character?.toLowerCase() !== ch.toLowerCase())) return false;
+  const outfits = outfitsOf(game, ch);
+  if (!outfits.length) return false;
+  const now = (m: ModEntry) => modOutfit(m)?.id ?? USUAL_LOOK;
+  const one = list.every((m) => now(m) === now(list[0]!)) ? now(list[0]!) : null;
+  return {
+    label: t("Outfit"), icon: "shirt",
+    title: t("The in-game outfit the mod replaces. A mod for one of {name}'s other outfits only shows while {name} wears it", { name: ch }),
+    items: [
+      { label: t("Usual outfit"), checked: one === USUAL_LOOK, title: t("The outfit every player has"), onClick: () => void setOutfit(game, list, USUAL_LOOK) },
+      ...outfits.map((o) => ({ label: o.name, checked: one === o.id, onClick: () => void setOutfit(game, list, o.id) })),
+      list.some((m) => m.outfitSet) && "-",
+      list.some((m) => m.outfitSet) && { label: t("Find it again"), icon: "refresh", title: t("Forget your pick and let gachamod tell from the mod's files and name"), onClick: () => void setOutfit(game, list, "") },
+    ],
+  };
+}
+
+/** The Needs tag's entry: the character's mods for that outfit, or every outfit again when those are showing. */
+function outfitModsItem(game: GameId, mod: ModEntry): MenuEntry {
+  const o = modOutfit(mod);
+  if (!o || !mod.character) return false;
+  const r = currentRoute();
+  if (onCharacterPage(mod.character) && r.outfit === o.id) {
+    return { label: t("Show every outfit"), icon: "shirt", title: t("Show {name}'s mods for every outfit again", { name: mod.character }), onClick: () => patchRoute({ outfit: undefined }) };
+  }
+  return { label: t("View {outfit} mods", { outfit: o.name }), icon: "shirt", title: t("{name}'s mods that only show while {name} wears {outfit}", { name: mod.character, outfit: o.name }),
+    onClick: () => showOutfitMods(game, mod.character!, o.id) };
+}
+
 export function profileItems(game: GameId, list: ModEntry[]): MenuEntry[] {
   const c = cachedProfiles(game);
   if (!c) return [{ label: t("Loading profiles"), disabled: true }];
@@ -104,7 +141,9 @@ registerMenu("mod", ({ game, mod, selection }) => {
   const allFav = list.every((m) => m.favorite);
   const broken = list.filter((m) => isBroken(healthOf(game, m.id)));
   const fromGb = list.filter((m) => m.source);
-  const due = fromGb.filter((m) => m.updateAvailable);
+  const queued = queuedNow(game);
+  const due = fromGb.filter((m) => updateDue(m, queued));
+  const fetching = fromGb.filter((m) => m.updateAvailable && queued.has(m.source!.modId)).length;
   const reasons = [...new Set(broken.flatMap((m) => healthOf(game, m.id)?.reasons ?? []))];
   // problems the user can set aside, and mods whose problems were set aside already (lib/holds)
   const holds = holdsNow(game);
@@ -136,8 +175,12 @@ registerMenu("mod", ({ game, mod, selection }) => {
     !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside it that turn on and off by themselves"), onClick: () => openDetails(mod, "parts") },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
     !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "warn", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
+    !many && outfitModsItem(game, mod),
     !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "box", title: t("Turn the mod's model around, as the toggles are set now"), onClick: () => openDetails(mod, "model") },
-    broken.length > 0 && { label: t("Attempt fix for the game update"), icon: "wand", title: stops(reasons.slice(0, 3)) || t("A game update broke it. Swaps the outdated hashes, or runs the fixer it needs"), onClick: () => void fixForUpdate(game, broken) },
+    // mods being fixed already are left to that run
+    broken.length > 0 && (broken.some((m) => !fixingNow(m.id))
+      ? { label: t("Attempt fix for the game update"), icon: "wand", title: stops(reasons.slice(0, 3)) || t("A game update broke it. Swaps the outdated hashes, or runs the fixer it needs"), onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
+      : { label: t("Fixing for the game update"), icon: "wand", disabled: true }),
     canWait.length > 0 && { label: t("Wait for an update"), icon: "bell-off",
       title: many ? t("Stops the game update warning until you install a newer version of them from their author. If that one is still broken, it warns again")
         : t("Stops the game update warning until you install a newer version of it from the author. If that one is still broken, it warns again"),
@@ -153,6 +196,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     "-",
     !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => askLib({ kind: "rename", game, mod }) },
     { label: t("Set character"), icon: "characters", onClick: () => askLib({ kind: "character", game, mods: list }) },
+    outfitItem(game, list),
     { label: t("Tags"), icon: "tag", onClick: () => askLib({ kind: "tags", game, mods: list }) },
     { label: t("Favourite"), icon: "star", checked: allFav, onClick: () => void setFavourite(game, list, !allFav) },
     { label: t("Profiles"), icon: "profiles", items: profileItems(game, list) },
@@ -164,6 +208,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
     due.length > 0 && { label: due.length === 1 ? t("Update") : t("Update ({n})", { n: due.length }), icon: "update",
       title: many && due.length === 1 ? t("Only {mod} has one", { mod: due[0]!.name }) : undefined, onClick: () => void getUpdates(game, due) },
+    fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
     fromGb.length > 0 && { label: t("Check for updates"), icon: "refresh", onClick: () => void checkForUpdates(game, fromGb) },
     many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
     { label: t("Share as .gachamod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
@@ -205,23 +250,21 @@ export function characterMenu(game: GameId, name: string, roster = false): MenuE
     } catch (e) { toast(errorText(e), true); }
   };
   const outfits = mods.filter((m) => !m.parent).sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
-  // on the character's page already: their mods in Mods, and from the Online tab, in Browse
+  // on the character's page already: no Open page, and from the Online tab, their mods in Browse
   const here = onCharacterPage(name);
   return [
     { header: name },
-    here
-      ? { label: t("View in Mods"), icon: "mods", title: t("Opens Mods with only {name}'s mods", { name }), onClick: () => go({ view: "library", character: name }) }
-      : { label: t("Open page"), icon: "characters", onClick: () => go({ view: "characters", character: name }) },
+    !here && { label: t("Open page"), icon: "characters", onClick: () => go({ view: "library", character: name }) },
     here && currentRoute().tab === "online"
       ? { label: t("View in Browse"), icon: "browse", title: t("Opens Browse with only {name}'s mods", { name }), onClick: () => go({ view: "browse", character: name }) }
-      : { label: t("Find mods online"), icon: "browse", onClick: () => go({ view: "characters", character: name, tab: "online" }) },
+      : { label: t("Find mods online"), icon: "browse", onClick: () => go({ view: "library", character: name, tab: "online" }) },
     "-",
     { label: t("Wear"), icon: "layers", disabled: known && !outfits.length, title: known && !outfits.length ? t("No mods for {name} yet", { name }) : t("Pick the mod {name} wears. The others turn off", { name }),
       items: outfits.slice(0, 40).map((m) => ({ label: m.name, checked: m.enabled, onClick: () => void wear(m.id) })) },
     togetherOk.get(game) && { label: t("Turn on all mods"), icon: "power", disabled: known && (!mods.length || mods.every((m) => m.enabled)), onClick: () => void forAll(true) },
     { label: t("Default outfit"), icon: "undo", disabled: known && !mods.some((m) => m.enabled), title: t("Turns off every mod for {name}", { name }), onClick: () => void forAll(false) },
     "-",
-    { label: t("Owned"), keys: "O", checked: isOwned(game, name), title: t("Owned ones show under Owned on the {page} page", { page: charNoun(game) }), onClick: () => void toggleOwned(game, name, roster && !!rosterViewPref.get().owned && isOwned(game, name)) },
+    { label: t("Owned"), keys: "O", checked: isOwned(game, name), title: t("Owned ones show under Owned in Mods"), onClick: () => void toggleOwned(game, name, roster && !!rosterViewPref.get().owned && isOwned(game, name)) },
     { label: t("Set a picture"), icon: "image", title: t("A file, a link or one of {name}'s mod previews", { name }), onClick: () => askLib({ kind: "portrait", game, name }) },
     hidden
       ? { label: t("Show in the roster"), icon: "eye", onClick: () => setCharHidden(game, name, false) }
@@ -285,10 +328,8 @@ registerCommands("library.characters", async (query) => {
     const img = portraitNow(g.id, c.name, c.icon);
     // the character page goes before "<name> mods online" even with no mods
     out.push({ id: `char:${g.id}:${c.name}`, title: c.name, section: "Characters", img, icon: "characters",
-      keywords: `${one} ${many} character page skins outfits`, hint: n ? tn(n, "{n} mod", "{n} mods") : undefined, priority: n ? 4 : 1,
-      run: () => go({ view: "characters", character: c.name }), menu: () => menuFor("character", { game: g.id, name: c.name }) });
-    if (n) out.push({ id: `charmods:${g.id}:${c.name}`, title: t("{name}'s mods", { name: c.name }), section: "Mods", img, icon: "mods",
-      keywords: `${one} installed mods skins my`, hint: `${n}`, where: t("Mods"), priority: 5, run: () => go({ view: "library", character: c.name }) });
+      keywords: `${one} ${many} character page installed mods skins outfits my`, hint: n ? tn(n, "{n} mod", "{n} mods") : undefined, priority: n ? 4 : 1,
+      run: () => go({ view: "library", character: c.name }), menu: () => menuFor("character", { game: g.id, name: c.name }) });
   }
   return out;
 });

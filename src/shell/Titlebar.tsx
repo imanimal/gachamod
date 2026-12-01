@@ -1,7 +1,8 @@
 // The title bar: Back and Forward (right-click lists recent pages), a breadcrumb you can click (game, view, then the
 // open character, mod, creator or section; the chevrons between them open a menu), the search box in the middle
 // (it opens the palette, and grows in when the app opens to show it's there), Undo and Redo (right-click lists the
-// history), what gachamod is waiting on (shell/Activity.tsx), Help (shortcuts, feedback) and the window keys. The empty parts drag the window. Owner: SHELL area.
+// history), Reload in game while a running game hasn't loaded changes (shell/ReloadWaiting.tsx), what gachamod is
+// waiting on (shell/Activity.tsx), Help (shortcuts, feedback) and the window keys. The empty parts drag the window. Owner: SHELL area.
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "../ui/Icon";
 import { menuFor, menuIsOpen, openMenu, type MenuEntry } from "../ui/ContextMenu";
@@ -15,6 +16,7 @@ import { openPalette, toggleHelp, useSearchIntro } from "./state";
 import { openKofi } from "../lib/support";
 import { openFeedback, openGameCheck } from "../lib/feedback";
 import { Activity } from "./Activity";
+import { ReloadWaiting } from "./ReloadWaiting";
 import { t } from "../lib/i18n";
 import { gameName, gameShort } from "../lib/games";
 
@@ -142,6 +144,7 @@ export function Titlebar() {
       </button>
 
       <div className="tb-side tb-r" data-tauri-drag-region>
+        <ReloadWaiting />
         <Activity />
         <span className="tb-nav">
           <button type="button" className="tb-k" disabled={!hist.canUndo} aria-label={t("Undo")}

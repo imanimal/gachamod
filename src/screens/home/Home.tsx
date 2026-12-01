@@ -24,9 +24,11 @@ import { GbBrowser, AdultSwitch } from "../browse/GbBrowser";
 import { GbStrip } from "../browse/GbStrip";
 import { usePull } from "../browse/Pull";
 import { rowKeys, useSideScroll } from "../browse/sideScroll";
+import { SideRow } from "../../ui/SideRow";
 import { ShowAll, useRowOpen } from "../../ui/ShowAll";
-import { useMods } from "../library/data";
-import { getUpdate } from "../library/actions";
+import { useCheckingUpdates, useMods, useScanning } from "../library/data";
+import { getUpdate, updateInQueue, useUpdating } from "../library/actions";
+import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { useRoster } from "../characters/roster";
 import { quickNewProfile, switchTo } from "../profiles/actions";
 import { useProfiles, useSwitching } from "../profiles/data";
@@ -187,6 +189,8 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
   const [bannerOk, setBannerOk] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const pull = usePull(game);
+  const scanning = useScanning(game.id);
+  const checking = useCheckingUpdates(game.id);
 
   useEffect(() => {
     let live = true;
@@ -229,8 +233,10 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
       <div className="home-quick-bar">
         <ProfileRow game={game} />
         <div className="home-quick-acts" role="toolbar" aria-label={t("Quick actions")}>
-          <IconButton icon="refresh" label={t("Rescan")} title={t("Reads the Mods folder again, then checks every mod for updates on GameBanana")} disabled={!game.modsDir || busy === "scan"} onClick={() => void job("scan", () => rescan(game))()} />
-          <IconButton icon="update" label={t("Check for updates")} title={t("Check your mods for updates on GameBanana")} disabled={busy === "upd"} onClick={() => void job("upd", () => checkModUpdates(game))()} />
+          <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} label={scanning ? t("Reading the Mods folder") : t("Rescan")}
+            title={scanning ? t("Reading the Mods folder") : t("Reads the Mods folder again, then checks every mod for updates on GameBanana")} disabled={!game.modsDir || scanning} onClick={() => void rescan(game)} />
+          <IconButton icon="update" className={checking ? "lib-scanning" : undefined} label={checking ? t("Checking for mod updates") : t("Check for updates")}
+            title={checking ? t("Checking for mod updates") : t("Check your mods for updates on GameBanana")} disabled={checking} onClick={() => void checkModUpdates(game)} />
           <IconButton icon="folder" label={t("Open the Mods folder")} title={game.modsDir ? t("Open the Mods folder ({path})", { path: game.modsDir }) : t("No Mods folder yet")} disabled={!game.modsDir} onClick={() => openModsFolder(game)} />
           <IconButton icon="import" label={t("Import .gachamod")} title={t("Add mods from a .gachamod file")} onClick={() => void job("imp", importPack)()} />
           {pull.on
@@ -250,13 +256,14 @@ function ProfileRow({ game }: { game: GameState }) {
   const busy = sw?.game === game.id ? sw.id : null;
   const row = useRef<HTMLDivElement>(null);
   const [all, toggleAll] = useRowOpen("home.profiles");
-  const { left, right } = useSideScroll(row, [list?.length, all]);
+  const scroll = useSideScroll(row, [list?.length, all]);
   const pick = (p: Profile) => {
     if (p.active) { go({ view: "profiles", profile: p.id }); return; }
     if (!sw) void switchTo(game.id, p, list);
   };
   return (
     <div className={`home-profiles-wrap${all ? " is-all" : ""}`}>
+    <SideRow scroll={scroll}>
     <div ref={row} className={`home-profiles${all ? " is-all" : ""}`} role="group" aria-label={t("Profiles")} onKeyDown={(e) => rowKeys(e, ".home-pchip")}>
       {list === null && <Skeleton className="home-pchip-skel" />}
       {(list ?? []).map((p) => (
@@ -276,7 +283,8 @@ function ProfileRow({ game }: { game: GameState }) {
         <Icon name="plus" />
       </button>
     </div>
-    <ShowAll open={all} onToggle={toggleAll} fits={!left && !right} label={t("Show every profile ({n})", { n: list?.length ?? 0 })} />
+    </SideRow>
+    <ShowAll open={all} onToggle={toggleAll} fits={!scroll.left && !scroll.right} label={t("Show every profile ({n})", { n: list?.length ?? 0 })} />
     </div>
   );
 }
@@ -295,20 +303,18 @@ function Row({ id, title, count, all: allLabel, more, moreLabel, moreTip, childr
 }) {
   const row = useRef<HTMLDivElement>(null);
   const [all, toggleAll] = useRowOpen(`home.${id}`);
-  const { left, right, page } = useSideScroll(row, [...deps, all]);
+  const scroll = useSideScroll(row, [...deps, all]);
   return (
     <section className="home-section" aria-label={title}>
       <header className="home-section-h">
         <h3 className="sub-h">{title}{count !== undefined && <span className="home-n">{count}</span>}</h3>
         <span className="grow" />
-        {(left || right) && <>
-          <IconButton size="sm" icon="left" label={t("Scroll left")} disabled={!left} onClick={() => page(-1)} />
-          <IconButton size="sm" icon="right" label={t("Scroll right")} disabled={!right} onClick={() => page(1)} />
-        </>}
-        <ShowAll open={all} onToggle={toggleAll} fits={!left && !right} label={allLabel} />
+        <ShowAll open={all} onToggle={toggleAll} fits={!scroll.left && !scroll.right} label={allLabel} />
         {more && <Button size="sm" variant="ghost" iconRight="chevron" onClick={more} title={moreTip}>{moreLabel ?? t("See all")}</Button>}
       </header>
-      <div ref={row} className={`home-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".home-item")}>{children}</div>
+      <SideRow scroll={scroll}>
+        <div ref={row} className={`home-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".home-item")}>{children}</div>
+      </SideRow>
     </section>
   );
 }
@@ -317,37 +323,54 @@ function ModThumb({ src, adult, mode }: { src?: string | null; adult: boolean; m
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   return (
-    <span className={`home-tile-img${adult && mode === "blur" ? " nsfw-blur" : ""}`}>
+    <span className={`home-tile-img${adult && mode !== "show" ? " nsfw-blur" : ""}`}>
       {src && !broken ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} /> : <Icon name="image" className="thumb-ph" />}
     </span>
+  );
+}
+
+/** A tile's Update button, or what the download queue is doing with that update once it's going. */
+function UpdateTileButton({ game, mod }: { game: GameState["id"]; mod: ModEntry }) {
+  const step = useQueueStep(game, mod.source?.modId ?? 0);
+  const finding = useUpdating(mod.id);
+  if (step) {
+    const q = updateInQueue(step);
+    return <Button size="sm" variant="ghost" icon={q.icon} className="home-tile-btn" onClick={q.run} title={q.title}>{q.label}</Button>;
+  }
+  return (
+    <Button size="sm" icon="downloads" className="home-tile-btn" busy={finding} onClick={() => void getUpdate(game, mod)}
+      title={finding ? t("Finding the newer file on GameBanana") : t("Download the newest version")}>{finding ? t("Finding file") : t("Update")}</Button>
   );
 }
 
 function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; editing: boolean }) {
   const nsfw = useNsfw();
   const [busy, setBusy] = useState(false);
-  const list = mods.filter((m) => m.updateAvailable && m.source && !(m.nsfw && nsfw === "hide"));
+  const queued = useQueuedMods(game.id);
+  const list = mods.filter((m) => m.updateAvailable && m.source);
+  // the ones the download queue isn't getting already
+  const due = list.filter((m) => !queued.has(m.source!.modId));
   if (!list.length) return editing ? <Nothing title={WIDGETS.updates.title}>{t("Every mod is up to date. Mods with a newer version show here.")}</Nothing> : null;
   const all = async () => {
     setBusy(true);
-    try { for (const m of list) await getUpdate(game.id, m); } finally { setBusy(false); }
+    try { for (const m of due) await getUpdate(game.id, m); } finally { setBusy(false); }
   };
   return (
     <Row id="updates" title={WIDGETS.updates.title} count={list.length} all={t("Show every update ({n})", { n: list.length })} deps={[list.length]}
-      more={() => go("library")} moreLabel={t("Open Mods")}>
+      more={() => go({ view: "library", tab: "updates" })} moreLabel={t("View updates")} moreTip={t("Every mod with an update in one list, to pick which to update")}>
       {list.map((m) => (
         <div key={m.id} role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
           <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: m.id })} title={t("{mod}. Click for details", { mod: m.name })}>
-            <ModThumb src={fileUrl(m.preview)} adult={m.nsfw} mode={nsfw} />
+            <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
             <span className="home-tile-name">{m.name}</span>
           </button>
-          <Button size="sm" icon="downloads" className="home-tile-btn" onClick={() => void getUpdate(game.id, m)} title={t("Download the newest version")}>{t("Update")}</Button>
+          <UpdateTileButton game={game.id} mod={m} />
         </div>
       ))}
-      {list.length > 1 && (
+      {(due.length > 1 || busy) && (
         <div role="listitem" style={ITEM}>
           <button type="button" className="home-item home-all" disabled={busy} onClick={() => void all()} title={t("Download every update listed here")}>
-            <Icon name="downloads" /><span>{t("Update all {n}", { n: list.length })}</span>
+            <Icon name="downloads" /><span>{busy ? t("Finding files") : t("Update all {n}", { n: due.length })}</span>
           </button>
         </div>
       )}
@@ -365,10 +388,10 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
   if (!loaded) return null;
   if (!withMods.length) return editing ? <Nothing title={title}>{t("{noun} you have mods for show here.", { noun })}</Nothing> : null;
   return (
-    <Row id="chars" title={title} count={withMods.length} all={t("Show every {noun} ({n})", { noun: charNoun(game.id, true).toLowerCase(), n: withMods.length })} deps={[withMods.length]} more={() => go("characters")} moreLabel={t("All {noun}", { noun: noun.toLowerCase() })}>
+    <Row id="chars" title={title} count={withMods.length} all={t("Show every {noun} ({n})", { noun: charNoun(game.id, true).toLowerCase(), n: withMods.length })} deps={[withMods.length]} more={() => go({ view: "library", tab: "roster" })} moreLabel={t("All {noun}", { noun: noun.toLowerCase() })}>
       {withMods.map((c) => (
         <div key={c.name} role="listitem" style={ITEM}>
-          <button type="button" className="home-item home-char" onClick={() => go({ view: "characters", character: c.name })}
+          <button type="button" className="home-item home-char" onClick={() => go({ view: "library", character: c.name })}
             title={tn(c.mods.length, "{name}: {n} mod, {on} on. Click for their mods", "{name}: {n} mods, {on} on. Click for their mods", { name: c.name, on: c.on })}
             onContextMenu={menuHandler(() => withoutKeys(menuFor("character", { game: game.id, name: c.name })))}>
             <Portrait game={game.id} name={c.name} icon={c.icon} size={64} />
@@ -383,7 +406,7 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
 
 function Recent({ game, mods, loaded, editing }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean }) {
   const nsfw = useNsfw();
-  const recent = [...mods].sort((a, b) => b.installedAt - a.installedAt).filter((m) => !(m.nsfw && nsfw === "hide")).slice(0, 16);
+  const recent = [...mods].sort((a, b) => b.installedAt - a.installedAt).slice(0, 16);
   if (!loaded) return null;
   if (!recent.length) {
     return editing ? <Nothing title={WIDGETS.recent.title}>{t("Mods you install show here.")}</Nothing> : mods.length ? null : (
@@ -400,7 +423,7 @@ function Recent({ game, mods, loaded, editing }: { game: GameState; mods: ModEnt
         <div key={m.id} role="listitem" style={ITEM}>
           <button type="button" className={`home-item home-tile${m.enabled ? "" : " off"}`} onClick={() => go({ view: "library", modId: m.id })}
             title={m.enabled ? m.name : t("{mod} (off)", { mod: m.name })} onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
-            <ModThumb src={fileUrl(m.preview)} adult={m.nsfw} mode={nsfw} />
+            <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
             <span className="home-tile-name">{m.name}</span>
             <span className="hint home-tile-sub">{t("{character}, {when}", { character: m.character ?? t("No character"), when: timeAgo(m.installedAt) })}</span>
           </button>

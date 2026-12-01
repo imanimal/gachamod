@@ -67,7 +67,8 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit }: {
   const ready = loaded && !!inIds;
   const isIn = useCallback((m: ModEntry) => !!inIds?.has(m.id), [inIds]);
 
-  const visible = useMemo(() => (nsfw === "hide" ? mods.filter((m) => !m.nsfw) : mods), [mods, nsfw]);
+  // every installed mod shows; the cards blur the pictures of mods for adults unless the setting is Show
+  const visible = mods;
   const inCount = useMemo(() => visible.filter(isIn).length, [visible, isIn]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();

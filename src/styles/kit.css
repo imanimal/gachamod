@@ -120,6 +120,8 @@
 .chip-img { width: 1.55rem; height: 1.55rem; flex: none; border-radius: 50%; margin-left: calc(var(--s-1) - var(--s-3)); object-fit: cover; background: var(--img-bg); box-shadow: 0 0 0 1.5px var(--surface); }
 .chip.on .chip-img { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--on-accent) 40%, transparent); }
 .chip-n { font-size: var(--t-meta); font-weight: 700; padding: .1rem .42rem; border-radius: 99px; line-height: 1.1; background: color-mix(in srgb, currentColor 14%, transparent); font-variant-numeric: tabular-nums; }
+/* .news: the count is something waiting on the user (updates), drawn in the theme's colour like the sidebar badge */
+.chip.news:not(.on) .chip-n { background: var(--accent); color: var(--on-accent); }
 /* --seg-r is the radius of a bar's ends: the full pill of one row of options. A theme with pill ends uses it instead of
    999px, because 999px on a bar that has wrapped to two rows makes a tall capsule whose curve cuts through the options */
 .seg { --seg-r: calc(19px * var(--d, 1)); }
@@ -319,8 +321,14 @@ html.pad .tab:focus { outline-offset: -3px; }
 .menu-h { padding: var(--s-2) var(--s-2) var(--s-1); color: var(--text-3); font-size: var(--t-meta); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-h:first-child { padding-top: var(--s-1); }
 /* inline links to a thing's page (ui/Links.tsx): a character, a creator, a category */
-.qlink { display: inline; padding: 0; color: inherit; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 2px; text-decoration-thickness: 1px; cursor: pointer; border-radius: 3px; transition: color var(--dur-fast) var(--ease), text-decoration-color var(--dur-fast) var(--ease); }
-.qlink:where(:not(.badge)):hover { color: var(--accent-ink); text-decoration-color: currentColor; }
+.qlink { display: inline; padding: 0; color: inherit; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 2px; text-decoration-thickness: 1px; cursor: pointer; border-radius: 3px; transition: color var(--dur-fast) var(--ease), text-decoration-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.qlink:where(:not(.badge)):hover { color: var(--accent-ink); }
+/* Hover on any link, in every look: a solid underline and a wash of the link's own color. A place that colors its
+   links itself (a card's character line, a creator's name) beats the color above, and a GameBanana name picture has
+   no underline, so the wash is what always shows. Keyboard and controller focus get the same. */
+:is(.qlink:where(:not(.badge)), .link-btn):hover, html:is(.kbd, .pad) :is(.qlink:where(:not(.badge)), .link-btn):focus {
+  text-decoration-line: underline !important; text-decoration-color: currentColor !important;
+  border-radius: 3px; background-color: color-mix(in srgb, currentColor 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); }
 .qlink-img { display: inline-block; width: 1.15em; height: 1.15em; margin: 0 .3em -.2em 0; border-radius: 50%; object-fit: cover; vertical-align: baseline; background: var(--img-bg); }
 /* a tag that is also a link (a character tag in a mod's details) keeps the tag's shape; its picture loses the avatar ring */
 .badge.qlink { display: inline-flex; padding: 0 var(--s-2); text-decoration: none; }
@@ -331,10 +339,22 @@ html.pad .tab:focus { outline-offset: -3px; }
 .toast { pointer-events: auto; position: relative; overflow: hidden; display: flex; align-items: center; gap: var(--s-3); max-width: 30rem; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-radius: var(--radius);
   background: var(--surface-2); box-shadow: var(--shadow-lg), inset 0 0 0 1px var(--line-2); animation: toastIn var(--dur-slow) var(--ease-out); }
 .toast.gone { animation: toastOut 200ms ease-in forwards; }
-/* never a wall of text: past three lines the rest is in the hover tip */
-.toast .tt { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-/* a long message shows whole while pointed at or focused (the toast waits meanwhile) */
-.toast:hover .tt, html:is(.kbd, .pad) .toast:focus-within .tt { -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+/* never a wall of text: past three lines the chevron beside Dismiss (.toast-fold) opens the rest */
+.toast .tt { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.toast .tt-detail { display: none; }
+/* the buttons sit in the row, or on a row of their own under the text when they'd squeeze it (data-stack, set by
+   ui/toast.tsx), right-aligned */
+.toast-acts { display: contents; }
+.toast[data-stack] { flex-wrap: wrap; }
+.toast[data-stack] > .toast-acts { order: 1; display: flex; flex: 1 0 100%; justify-content: flex-end; gap: var(--s-2); }
+/* opened: the whole text in a box that scrolls past about ten lines, the raw detail under it. unfold() in
+   ui/toast.tsx sets data-open and slides the height; the text grows upward and the icon and buttons on its row keep
+   their distance from the row's bottom (--below), so the chevron under the pointer stays under it */
+.toast[data-open] .tt { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: min(14em, 45vh); overflow-y: auto; overscroll-behavior: contain; user-select: text; }
+.toast[data-open] .tt-detail { display: block; margin-top: var(--s-1); font-family: var(--font-mono); font-size: var(--t-meta); font-weight: 400; white-space: pre-wrap; opacity: .78; }
+.toast[data-open] > :is(.i, .toast-x), .toast[data-open]:not([data-stack]) > .toast-acts > * { align-self: flex-end; margin-bottom: var(--below, 0px); }
+.toast-fold > .i { transform: rotate(90deg); transition: transform var(--dur) var(--ease); }
+.toast-fold[aria-expanded="true"] > .i { transform: rotate(-90deg); }
 .toast > .i { color: var(--ok); }
 .toast.bad > .i { color: var(--bad); }
 .toast.info > .i { color: var(--info); }
@@ -539,6 +559,27 @@ button.gallery-main { cursor: zoom-in; }
 /* a row that scrolls sideways (browse/sideScroll.ts) never moves up or down, and the browser never shifts it to keep
    something in place when items change size: it rests where the wheel or arrows put it */
 [data-side-scroll] { overflow-y: hidden; overflow-anchor: none; }
+/* an end with more past it fades out (data-more-l, data-more-r), and ui/SideRow.tsx puts a small round arrow in the
+   fade. The lengths are registered so the fade grows and shrinks instead of jumping, and so sideScroll.ts reads
+   --side-fade in px to keep paged items clear of it */
+@property --side-fade { syntax: "<length>"; inherits: true; initial-value: 48px; }
+@property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+[data-side-scroll] { transition: --fade-l var(--dur) var(--ease), --fade-r var(--dur) var(--ease); }
+[data-side-scroll][data-more-l] { --fade-l: var(--side-fade); }
+[data-side-scroll][data-more-r] { --fade-r: var(--side-fade); }
+[data-side-scroll]:is([data-more-l], [data-more-r]) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+/* the frame takes the row's place in its parent: one column the row fills, and room to lay the arrows over it */
+.side-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-width: 0; }
+.ibtn.ibtn.side-arrow { position: absolute; z-index: 2; top: 50%; translate: 0 -50%; width: auto; height: 1.75rem; border-radius: 50%;
+  transition: opacity var(--dur) var(--ease), background-color var(--dur) var(--ease), color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur-fast) var(--ease), filter var(--dur) var(--ease); }
+.side-arrow.is-l { left: .35rem; }
+.side-arrow.is-r { right: .35rem; }
+.side-arrow .i { width: 1rem; height: 1rem; }
+.side-row > .ibtn.side-arrow:not(.is-on) { opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity var(--dur) var(--ease), visibility 0s var(--dur); }
 /* a sideways row laid out in full (ui/ShowAll.tsx) wraps onto more lines; a scrolled page header keeps it on one */
 [data-side-scroll].is-all { flex-wrap: wrap; overflow: visible; }
 .page-h.is-stuck [data-side-scroll].is-all { flex-wrap: nowrap; overflow: auto hidden; }

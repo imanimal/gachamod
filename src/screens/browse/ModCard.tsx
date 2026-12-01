@@ -4,7 +4,7 @@
 // variant picker). Right-click gives the gbmod menu. Used by the browser, the strips and creator pages. Owner: BROWSE area.
 import { memo, useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
-import { imageAt, type GbCard } from "../../lib/gamebanana";
+import { imageAt, imageToCover, type GbCard } from "../../lib/gamebanana";
 import type { NsfwMode } from "../../lib/prefs";
 import { Badge, IconButton, behindLayer, formatBytes, formatCount, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -12,11 +12,15 @@ import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
 import { menuFor, menuHandler } from "../../ui/ContextMenu";
 import { go, goIn } from "../../lib/store";
 import { hintClass } from "../../shell/hints";
-import { installLatest } from "./actions";
+import { quickAction } from "./quickAction";
 import { openGbMod, type LibIndex } from "./state";
 import { LazyImg } from "../../ui/LazyImg";
 import { openVariantPicker, useQueueItem } from "./cardQueue";
+import { GbOutfitTag } from "../library/OutfitTag";
 import { t, tn } from "../../lib/i18n";
+
+/** The picture box's height over its width (.gb-card-img, browse.css). */
+const BOX_RATIO = 11 / 16;
 
 export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noInstall, hint, className }: {
   game: GameId; mod: GbCard; lib: LibIndex; nsfw: NsfwMode; prio?: boolean;
@@ -38,13 +42,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const q = useQueueItem(game, mod.id);
   const showInMods = (id: string) => goIn(game, { view: "library", modId: id });
 
-  const quick = noInstall ? null
-    : q?.state === "needsChoice" ? { icon: "layers" as const, label: t("Pick the parts to install (I)"), run: () => openVariantPicker(q.id) }
-    : q ? { icon: "downloads" as const, label: t("Show in Downloads (I)"), run: () => go("downloads") }
-    : upd ? { icon: "update" as const, label: t("Update to the newest file (I)"), run: () => installLatest(game, mod.id, upd.id, false, false) }
-    : inst ? { icon: "mods" as const, label: t("Show in Mods (I)"), run: () => showInMods(inst[0]!.id) }
-    : arch ? { icon: "install" as const, label: t("Reinstall. Your settings for it come back (I)"), run: () => installLatest(game, mod.id, undefined, true, false) }
-    : { icon: "install" as const, label: t("Install the newest file (I)"), run: () => installLatest(game, mod.id, undefined, false, false) };
+  const quick = noInstall ? null : quickAction(game, mod.id, lib, q);
   const runQuick = async () => {
     if (!quick || busy) return;
     setBusy(true);
@@ -64,7 +62,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
       onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(() => menuFor("gbmod", { game, card: mod }))}>
       <span className="gb-card-img">
         {src && !broken
-          ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
+          ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
         {mod.nsfw && nsfw === "blur" && <span className="gb-nsfw-badge" title={t("Marked for adults on GameBanana")}>18+</span>}
         {mod.nsfw && nsfw === "show" && <span className="gb-nsfw-mark" title={t("Marked for adults on GameBanana")}>18+</span>}
@@ -98,6 +96,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
         {mod.character
           ? <CharLink game={game} name={mod.character} className="gb-card-c" tabIndex={-1} />
           : mod.category && <CategoryLink game={game} category={mod.category} className="gb-card-c is-cat" tabIndex={-1} />}
+        {!noInstall && <GbOutfitTag game={game} character={mod.character} name={mod.name} />}
         <span className="gb-card-meta">
           {mod.submitter && <CreatorLink id={mod.submitter.id} name={mod.submitter.name} avatar={mod.submitter.avatar} modId={mod.id} className="gb-card-by" tabIndex={-1}
             style={mod.submitter.style} hoverAvatar={mod.submitter.hoverAvatar} />}

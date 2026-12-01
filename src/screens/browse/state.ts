@@ -34,6 +34,7 @@ export interface BrowseFilters {
 
 export const SORTS: Array<{ value: BrowseSort; label: string; title: string }> = [
   { value: "relevance", label: t("Relevance"), title: t("Best match for the search first") },
+  { value: "ripe", label: t("Ripe"), title: t("New and just updated mods that people are looking at, like the Ripe tab on GameBanana") },
   { value: "foryou", label: t("For you"), title: t("Mods you don't have that fit the characters and creators in your library") },
   { value: "newest", label: t("New"), title: t("Newest first") },
   { value: "updated", label: t("Updated"), title: t("Recently updated mods") },
@@ -59,8 +60,9 @@ export const kindTitle = (k: { value: GbKind; title: string }, game: GameId) =>
   k.value === "other" && game === "zzz" ? t("NPCs, Bangboo, objects and the rest") : k.title;
 export const kindLabel = (k: GbKind | null) => (k ? KINDS.find((x) => x.value === k)?.label ?? t("All types") : t("All types"));
 
-/** What a visit starts with: newest mods first, nothing filtered. */
-export const DEFAULTS: BrowseFilters = { sort: "newest", kind: null, category: null, character: null, hq: false, hideInstalled: false, followed: false, search: "" };
+/** What a visit starts with: GameBanana's Ripe feed (new and just updated mods getting attention), nothing filtered.
+ *  A sort picked during a visit or put back by a saved set stays. */
+export const DEFAULTS: BrowseFilters = { sort: "ripe", kind: null, category: null, character: null, hq: false, hideInstalled: false, followed: false, search: "" };
 const filters = new Map<GameId, BrowseFilters>();
 const filterSubs = new Set<() => void>();
 /** The sort from before a search switched to Relevance, put back when the search is cleared. */

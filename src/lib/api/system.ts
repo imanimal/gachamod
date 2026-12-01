@@ -98,7 +98,11 @@ export const dev = {
   logTail: (game: GameId, lines = 400) => call<string>("dev_log_tail", { game, lines }),
   clearShaderCache: (game: GameId) => call<number>("dev_clear_shader_cache", { game }),
   clearFrameDumps: (game: GameId) => call<number>("dev_clear_frame_dumps", { game }),
+  /** Bring the game to the front and load the changes waiting for it (its reload key, or the keys for held live picks). */
   reload: (game: GameId) => call<void>("dev_reload", { game }),
+  /** The running games with changes they haven't loaded yet. */
+  reloadWaiting: () => call<GameId[]>("dev_reload_waiting"),
+  onReloadWaiting: (cb: (p: { game: GameId; waiting: boolean }) => void) => listen<{ game: GameId; waiting: boolean }>(EVENTS.reloadWaiting, cb),
   /** False when there was nothing to clear. */
   wipeUserConfig: (game: GameId) => call<boolean>("dev_wipe_user_config", { game }),
   /** Put back the d3dx_user.ini the last wipe kept a copy of. */

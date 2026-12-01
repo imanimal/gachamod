@@ -68,6 +68,8 @@
   .portrait-n { font-weight: 800; font-style: italic; text-shadow: 0 1.5px 0 #000; background: linear-gradient(0deg, rgb(0 0 0 / .9), rgb(0 0 0 / 0)); }
   .portrait-c { border-radius: 6px; transform: skewX(-8deg); background: var(--yellow); color: #0a0a0a; box-shadow: 0 0 0 2px var(--ink); }
   .roster-tile-initials { font-style: italic; font-weight: 900; }
+  /* type tiles (UI, Tools and fixes, Other): the icon in the text colour, like the names, not the orange accent */
+  .roster-kind .roster-tile-initials { color: var(--text); }
 
   /* ── browse ── */
   .gb-card-img { border-radius: 8px; box-shadow: 0 0 0 2px var(--ink); background: var(--dots), #0d0d0d; }

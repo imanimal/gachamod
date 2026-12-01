@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorText, type GameState, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
 import { downloadFixer, useFixerBusy, useFixerFiles } from "../../lib/fixes";
-import { gbLinkTarget, imageAt, isAbort, isNotFound, modPage, modUpdates, newestFile, queueModFile, sanitizeHtml, toolPage, type GbFile, type GbImage, type GbMod, type GbUpdate } from "../../lib/gamebanana";
+import { gbLinkTarget, imageAt, isAbort, isNotFound, modPage, modUpdates, bestFile, isSourceFile, newestFile, queueModFile, sanitizeHtml, toolPage, type GbFile, type GbImage, type GbMod, type GbUpdate } from "../../lib/gamebanana";
 import { detectKeybinds } from "../../lib/keybinds";
 import { likeMod, useAccount, useLiked } from "../../lib/account";
 import { markSeen } from "../../lib/subscriptions";
@@ -30,8 +30,10 @@ import { openGbMod, openGbTool, useLibIndex } from "./state";
 import { useQueue } from "./useQueue";
 import { openVariantPicker, useQueueItem } from "./cardQueue";
 import { setOn, trashMods } from "../library/actions";
+import { GbOutfitTag } from "../library/OutfitTag";
 import { reveal, rowKeys, useSideScroll } from "./sideScroll";
 import { ShowAll, useRowOpen } from "../../ui/ShowAll";
+import { SideRow } from "../../ui/SideRow";
 import { LazyImg } from "../../ui/LazyImg";
 import { hintClass, useHint } from "../../shell/hints";
 import { gameShort } from "../../lib/games";
@@ -134,17 +136,17 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const switches = target && target.id !== here.id ? gameShort(target) : null;
   const openInMods = switches ? t("Open it in Mods (switches to {game})", { game: switches }) : t("Open it in Mods");
 
-  // the newest file's action stays in the footer, picked the same way as a Browse card's quick button
+  // the best file's action stays in the footer, picked the same way as a Browse card's quick button
   const queued = useQueueItem(target?.id ?? here.id, tool ? -1 : modId);
-  const newest = mod && !tool && target ? newestFile(mod) : null;
+  const newest = mod && !tool && target ? bestFile(mod) : null;
   const upd = installed.find((m) => m.updateAvailable);
   const foot = !newest ? null
     : queued?.state === "needsChoice" ? { icon: "layers" as const, label: t("Pick parts"), tip: t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
     : queued ? { icon: "downloads" as const, label: t("Show in Downloads"), tip: queueLabel(queued), run: () => go("downloads") }
-    : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id) }
+    : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
     : installed.length ? { icon: "mods" as const, label: t("Show in Mods"), tip: openInMods, run: () => showInMods() }
-    : archived ? { icon: "install" as const, label: t("Reinstall"), tip: t("Download {file} again. Your settings for it come back", { file: newest.name }), run: () => install(newest) }
-    : { icon: "install" as const, label: t("Install"), tip: t("Download {file} and add it to Mods", { file: newest.name }), run: () => install(newest) };
+    : archived ? { icon: "install" as const, label: t("Reinstall"), tip: t("Download {file} again. Your settings for it come back", { file: newest.name }), run: () => install(newest, undefined, true) }
+    : { icon: "install" as const, label: t("Install"), tip: t("Download {file} and add it to Mods", { file: newest.name }), run: () => install(newest, undefined, true) };
   const runFoot = async () => {
     if (!foot || footBusy) return;
     setFootBusy(true);
@@ -159,10 +161,10 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   }), []);
   const onPlain = useMemo(() => descHandler(), []);
 
-  const install = async (file: GbFile, replaces?: string) => {
+  const install = async (file: GbFile, replaces?: string, picked = false) => {
     if (!mod || !target) return;
     // the footer button and the file's row show the download, so it needs no toast
-    try { await queueModFile(target.id, mod, file, replaces); }
+    try { await queueModFile(target.id, mod, file, replaces, picked); }
     catch (e) { toast(errorText(e), true); }
   };
 
@@ -220,6 +222,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
           <div className="gb-mod-tags">
             {mod.character && target && <CharLink game={target.id} name={mod.character} className="badge t-accent gb-tag-char" portrait />}
             {mod.character && !target && <Badge tone="accent" icon="characters">{mod.character}</Badge>}
+            {target && !tool && <GbOutfitTag game={target.id} character={mod.character} name={mod.name} />}
             {mod.category && mod.category.name !== mod.character && (target && !tool
               ? <CategoryLink game={target.id} category={mod.category} className="badge" />
               : <Badge>{mod.category.name}</Badge>)}
@@ -336,6 +339,7 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
       </button>
       {mod.images.length > 1 && (
         <div className={`gb-gallery-thumbs-wrap${all ? " is-all" : ""}`}>
+        <SideRow scroll={edges}>
         <div ref={thumbs} className={`gb-gallery-thumbs${all ? " is-all" : ""}`} role="listbox" aria-label={t("Pictures")} onKeyDown={(e) => rowKeys(e, ".gb-thumb")}>
           {mod.images.map((m, i) => (
             <button key={`${m.full}-${i}`} type="button" role="option" aria-selected={i === shown} className={`gb-thumb${i === shown ? " on" : ""}`}
@@ -344,6 +348,7 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
             </button>
           ))}
         </div>
+        </SideRow>
         <ShowAll open={all} onToggle={toggleAll} fits={!edges.left && !edges.right} label={t("Show all {n} pictures", { n: mod.images.length })} />
         </div>
       )}
@@ -361,7 +366,8 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
   /** Each file's button, in place of Install (a tool's Download). */
   actionFor?: (f: GbFile, newest: boolean) => ReactNode;
 }) {
-  const newest = newestFile(mod);
+  // a tool's files are scripts, not mods
+  const newest = mod.tool ? newestFile(mod) : bestFile(mod);
   const installHint = useHint("install");
   const current = mod.files.filter((f) => !f.archived);
   const old = mod.files.filter((f) => f.archived);
@@ -394,7 +400,8 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
         </div>
       );
     } else if (base) {
-      const isNewer = f.added > baseTime && (f.added - baseTime >= 86400 || (!!baseFile && fileStem(f.name) === fileStem(baseFile.name)));
+      // a Blender or other source file is never an update, however new
+      const isNewer = !isSourceFile(f) && f.added > baseTime && (f.added - baseTime >= 86400 || (!!baseFile && fileStem(f.name) === fileStem(baseFile.name)));
       action = (
         <div className="row">
           <Button variant={f === newest && isNewer ? "primary" : "secondary"} icon={isNewer ? "update" : "swap"}
@@ -421,6 +428,7 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
             <span>{tn(f.downloads, "{n} download", "{n} downloads")}</span>
             {scan && <Badge tone={scan === "pending" ? "info" : "warn"} title={t("GameBanana's file check")}>{scan === "pending" ? t("Being checked") : t("Check: {result}", { result: scan })}</Badge>}
             {f.warnings?.map((w) => <Badge key={w} tone="muted" title={t("Flagged by GameBanana's file check")}>{w}</Badge>)}
+            {!mod.tool && isSourceFile(f) && <Badge tone="muted" title={t("Files for editing the mod in Blender or another program. The game doesn't load them")}>{t("Source files")}</Badge>}
           </div>
           {f.description && <p className="gb-file-desc">{f.description}</p>}
         </div>

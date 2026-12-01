@@ -96,6 +96,9 @@ pub struct MetaPatch {
     pub version: Option<String>,
     /// Make it a sub-mod of this mod (an id), or "" to make it a mod of its own again.
     pub parent: Option<String>,
+    /// The official outfit it is for (an id from outfits.json), "default" for the usual look, or "" to let gachamod
+    /// find it again.
+    pub outfit: Option<String>,
 }
 
 /// A character name with its GameBanana category and icon, as the UI found it in GameBanana's category tree.
@@ -413,7 +416,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         m.best(&parts).or_else(|| m.best(&[display_folder(&folder)]))
     });
     let name = if sc.name.trim().is_empty() { display_folder(&folder).to_string() } else { sc.name.clone() };
-    ModEntry {
+    let mut e = ModEntry {
         id: sc.id.clone(),
         game: game.into(),
         name,
@@ -442,14 +445,19 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         update_available: false,
         parts: parts_in(&dir).len() as u32,
         parent: sc.parent.clone().filter(|p| !p.is_empty() && *p != sc.id),
-    }
+        outfit: None,
+        outfit_set: false,
+    };
+    // the official outfit it needs equipped (outfits.rs)
+    (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &qf.hashes);
+    e
 }
 
 /// Where mod card thumbnails are kept (previews::find_thumb).
 fn thumbs_dir(db: &Db) -> PathBuf { crate::pack::data_dir_of(db).join("cache").join("thumbs") }
 
-/// Fill each entry's `thumb` from the cache. Ones not made yet are made right away (`now`, for one mod) or on a
-/// background thread, ready for the next scan.
+/// Fill each entry's `thumb` from the cache. Ones not made yet are made right away (`now`, for one mod) or on
+/// background threads, which tell the UI as each is made (previews::on_thumbs).
 fn attach_thumbs(cache: &Path, entries: &mut [ModEntry], now: bool) {
     use previews::Thumb;
     let mut later = Vec::new();
@@ -1198,6 +1206,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
         };
         sc.off_with_parent = false;
     }
+    if let Some(o) = &patch.outfit { sc.outfit = text(o); }
     if dir.is_dir() { write_sidecar(&dir, &sc)?; }
     e.name = sc.name.clone();
     e.character = sc.character.clone();
@@ -1207,6 +1216,9 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     e.nsfw = sc.nsfw;
     e.version = sc.version.clone();
     e.parent = sc.parent.clone();
+    if patch.outfit.is_some() || patch.character.is_some() || patch.name.is_some() {
+        (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &ini::quick_facts(&dir).hashes);
+    }
     save_row(db, &e)?;
     Ok(e)
 }

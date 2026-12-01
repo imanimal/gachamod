@@ -1,0 +1,342 @@
+//! Official in-game outfits, and which one a mod needs. Owner: LIBRARY area (docs/spec.md, "Characters").
+//!
+//! A mod made for an outfit replaces that outfit's model, so it only shows while the player has that outfit
+//! equipped. `data/characters/outfits.json` lists the outfits per game and character; `outfit-hashes.json` lists the
+//! hashes only one look of a character uses (built from model importer asset repos and fixer data, see
+//! docs/research.md section 5).
+//!
+//! Finding a mod's outfit, most certain first:
+//! 1. The user's pick (`Sidecar::outfit`, "default" for the usual look) wins.
+//! 2. The mod's ini hashes: hashes of one outfit only and none of the usual look's mean that outfit. Hashes of the
+//!    usual look only, or of both, mean nothing is shown, whatever the name says ("Sea Breeze for default Jean").
+//! 3. With no known hash, the names (the mod's name, its folders, the archive's name): an outfit's name or other
+//!    name found as whole words. "Lisa over Jean Sea Breeze" counts only what comes after "over"; a name that says
+//!    "default" or "base", or names two outfits, says nothing.
+//!
+//! Unsure means nothing: most mods are for the usual look, and a wrong outfit is worse than none.
+
+use crate::aliases::{norm, tokens};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+const OUTFITS: &str = include_str!("../data/characters/outfits.json");
+const HASHES: &str = include_str!("../data/characters/outfit-hashes.json");
+
+/// The value a sidecar keeps when the user said a mod is for the usual look.
+pub const DEFAULT: &str = "default";
+
+/// One official outfit.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Outfit {
+    pub id: String,
+    pub name: String,
+    pub since: Option<String>,
+    pub aka: Vec<String>,
+}
+
+/// A character's outfits.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Wardrobe {
+    pub character: String,
+    pub outfits: Vec<Outfit>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct File { games: HashMap<String, Vec<Wardrobe>> }
+
+/// Where a hash points: a character (index into the game's list) and an outfit (None: the usual look).
+type Owner = (usize, Option<usize>);
+
+struct Game {
+    list: Vec<Wardrobe>,
+    /// normalised character name or other name -> index into `list`
+    by_name: HashMap<String, usize>,
+    hashes: HashMap<String, Owner>,
+}
+
+fn games() -> &'static HashMap<String, Game> {
+    static ALL: OnceLock<HashMap<String, Game>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let file: File = serde_json::from_str(OUTFITS).unwrap_or_default();
+        let hashes: HashMap<String, serde_json::Value> = serde_json::from_str(HASHES).unwrap_or_default();
+        file.games.into_iter().map(|(g, list)| {
+            let mut by_name = HashMap::new();
+            let table = crate::aliases::table(&g);
+            for (i, w) in list.iter().enumerate() {
+                by_name.insert(norm(&w.character), i);
+                // the alias table's other names for the character ("Lucy" for Luciana de Montefio)
+                if let Some(e) = table.characters.iter().find(|e| norm(&e.name) == norm(&w.character)) {
+                    for a in &e.aka { by_name.entry(norm(a)).or_insert(i); }
+                }
+            }
+            let mut index: HashMap<String, Owner> = HashMap::new();
+            if let Some(chars) = hashes.get(&g).and_then(|v| v.as_object()) {
+                for (ch, looks) in chars {
+                    let Some(&ci) = by_name.get(&norm(ch)) else { continue };
+                    let Some(looks) = looks.as_object() else { continue };
+                    for (look, list_v) in looks {
+                        let oi = if look == DEFAULT { None } else {
+                            match list[ci].outfits.iter().position(|o| &o.id == look) { Some(i) => Some(i), None => continue }
+                        };
+                        for h in list_v.as_array().into_iter().flatten().filter_map(|h| h.as_str()) {
+                            index.insert(h.to_ascii_lowercase(), (ci, oi));
+                        }
+                    }
+                }
+            }
+            (g, Game { list, by_name, hashes: index })
+        }).collect()
+    })
+}
+
+/// The outfits of a character (empty when the game or the character has none). Any name the alias table knows
+/// works ("Lucy", "Luciana de Montefio").
+pub fn of(game: &str, character: &str) -> &'static [Outfit] {
+    wardrobe(game, character).map(|(g, i)| g.list[i].outfits.as_slice()).unwrap_or(&[])
+}
+
+/// The game's data and the character's place in its list.
+fn wardrobe(game: &str, character: &str) -> Option<(&'static Game, usize)> {
+    let g = games().get(game)?;
+    let i = *g.by_name.get(&norm(character))?;
+    Some((g, i))
+}
+
+/// Every game's outfit lists, for the UI.
+pub fn all() -> HashMap<String, Vec<Wardrobe>> {
+    games().iter().map(|(g, d)| (g.clone(), d.list.clone())).collect()
+}
+
+/// What a mod's hashes say.
+#[derive(Debug, PartialEq)]
+enum ByHash { Nothing, Usual, Outfit(usize), Several }
+
+fn by_hash(g: &Game, ci: usize, hashes: &[String]) -> ByHash {
+    let mut looks: HashSet<Option<usize>> = HashSet::new();
+    for h in hashes {
+        if let Some(&(c, o)) = g.hashes.get(&h.trim().trim_start_matches("0x").to_ascii_lowercase()) {
+            if c == ci { looks.insert(o); }
+        }
+    }
+    match looks.len() {
+        0 => ByHash::Nothing,
+        1 => match looks.into_iter().next().flatten() { Some(o) => ByHash::Outfit(o), None => ByHash::Usual },
+        _ => ByHash::Several,
+    }
+}
+
+/// Words that put what follows over what came before: in "Lisa over Jean Sea Breeze" the mod is for Jean's outfit.
+const SEPARATORS: &[&str] = &["over", "on", "as", "to", "for", "into", "replace", "replaces", "replacing"];
+/// Words that say a mod moved an outfit's look onto the usual one, or is for the usual one.
+const USUAL: &[&str] = &["default", "base", "original", "vanilla"];
+
+/// Words without apostrophes, so "Gunnhildr's" and "Gunnhildrs" are the same word.
+fn words(s: &str) -> Vec<String> { tokens(&s.replace(['\'', '\u{2019}'], "")) }
+
+/// The outfit the names point at, if exactly one.
+fn by_name(outfits: &[Outfit], hints: &[&str]) -> Option<usize> {
+    let phrases: Vec<(usize, Vec<String>, String)> = outfits.iter().enumerate()
+        .flat_map(|(i, o)| std::iter::once(&o.name).chain(o.aka.iter()).map(move |p| (i, p)))
+        .map(|(i, p)| (i, words(p), norm(&p.replace(['\'', '\u{2019}'], ""))))
+        .filter(|(_, w, _)| !w.is_empty())
+        .collect();
+    let mut found: HashSet<usize> = HashSet::new();
+    for hint in hints {
+        let toks = words(hint);
+        if toks.is_empty() { continue; }
+        if toks.iter().any(|t| USUAL.contains(&t.as_str())) { return None; }
+        // (outfit, first word, past the last word)
+        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+        for (i, w, _) in &phrases {
+            if w.len() > toks.len() { continue; }
+            for s in 0..=toks.len() - w.len() {
+                if toks[s..s + w.len()] == w[..] { hits.push((*i, s, s + w.len())); }
+            }
+        }
+        let covered = |j: usize| hits.iter().any(|&(_, s, e)| j >= s && j < e);
+        let last_sep = (0..toks.len()).filter(|&j| SEPARATORS.contains(&toks[j].as_str()) && !covered(j)).max();
+        match last_sep {
+            Some(sep) => found.extend(hits.iter().filter(|&&(_, s, _)| s > sep).map(|&(i, _, _)| i)),
+            None => {
+                found.extend(hits.iter().map(|&(i, _, _)| i));
+                // a long name run together with others ("jeanseabreezedandelion")
+                let hn = norm(&hint.replace(['\'', '\u{2019}'], ""));
+                for (i, _, n) in &phrases {
+                    if n.len() >= 8 && hn.contains(n.as_str()) { found.insert(*i); }
+                }
+            }
+        }
+    }
+    if found.len() == 1 { found.into_iter().next() } else { None }
+}
+
+/// `for_mod` for a library entry: its name, its folders from Mods down and its archive's name are the hints.
+pub fn for_entry(e: &crate::model::ModEntry, picked: Option<&str>, hashes: &[String]) -> (Option<String>, bool) {
+    let Some(ch) = e.character.as_deref() else { return (None, false) };
+    if of(&e.game, ch).is_empty() { return (None, false); }
+    let mut hints: Vec<&str> = vec![e.name.as_str()];
+    hints.extend(e.rel_path.split('/').map(crate::library::display_folder));
+    if let Some(f) = e.source.as_ref().and_then(|s| s.file_name.as_deref()) { hints.push(f); }
+    for_mod(&e.game, Some(ch), picked, hashes, &hints)
+}
+
+/// The outfit a mod needs (an id from outfits.json), or None for the usual look or when unsure. `picked` is the
+/// sidecar's `outfit`; `hashes` the mod's ini hashes (`ini::quick_facts`); `hints` its name, folder names and
+/// archive name. Returns the outfit and whether the user picked it.
+pub fn for_mod(game: &str, character: Option<&str>, picked: Option<&str>, hashes: &[String], hints: &[&str]) -> (Option<String>, bool) {
+    let Some((g, ci)) = character.and_then(|c| wardrobe(game, c)) else { return (None, false) };
+    let w = &g.list[ci];
+    if let Some(p) = picked.map(str::trim).filter(|p| !p.is_empty()) {
+        if p == DEFAULT { return (None, true); }
+        if w.outfits.iter().any(|o| o.id == p) { return (Some(p.to_string()), true); }
+        // an outfit of another character (the mod moved): find it again
+    }
+    let found = match by_hash(g, ci, hashes) {
+        ByHash::Outfit(o) => Some(o),
+        ByHash::Usual | ByHash::Several => None,
+        ByHash::Nothing => by_name(&w.outfits, hints),
+    };
+    (found.map(|o| w.outfits[o].id.clone()), false)
+}
+
+/// The outfit the name of a GameBanana mod points at (no hashes there), for Browse.
+pub fn by_mod_name(game: &str, character: &str, name: &str) -> Option<String> {
+    let (g, ci) = wardrobe(game, character)?;
+    let w = &g.list[ci];
+    by_name(&w.outfits, &[name]).map(|o| w.outfits[o].id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(list: &[&str]) -> Vec<String> { list.iter().map(|s| s.to_string()).collect() }
+    fn hashes_of(game: &str, character: &str, look: &str) -> Vec<String> {
+        let v: serde_json::Value = serde_json::from_str(HASHES).unwrap();
+        v[game][character][look].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
+    }
+    fn name(game: &str, ch: &str, hints: &[&str]) -> Option<String> { for_mod(game, Some(ch), None, &[], hints).0 }
+
+    #[test]
+    fn data_reads_and_ids_are_unique() {
+        let all = all();
+        for g in ["gi", "hsr", "zzz", "ww"] {
+            let list = &all[g];
+            assert!(!list.is_empty(), "{g}");
+            for w in list {
+                let mut ids = HashSet::new();
+                for o in &w.outfits {
+                    assert!(!o.id.is_empty() && !o.name.trim().is_empty(), "{g} {}", w.character);
+                    assert!(o.id != DEFAULT, "{g} {}: \"default\" is reserved", w.character);
+                    assert!(ids.insert(o.id.clone()), "{g} {}: {} twice", w.character, o.id);
+                }
+                // every character is one the alias table knows, or GameBanana's roster name
+                assert!(!of(g, &w.character).is_empty());
+            }
+        }
+        // the hash file names only characters and outfits outfits.json has
+        let v: serde_json::Value = serde_json::from_str(HASHES).unwrap();
+        for g in ["gi", "hsr", "zzz", "ww"] {
+            for (ch, looks) in v[g].as_object().unwrap() {
+                let list = of(g, ch);
+                assert!(!list.is_empty(), "{g}: {ch} has hashes but no outfits");
+                for look in looks.as_object().unwrap().keys() {
+                    assert!(look == DEFAULT || list.iter().any(|o| &o.id == look), "{g} {ch}: unknown outfit {look}");
+                }
+            }
+        }
+        // no hash points at two looks
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for g in ["gi", "hsr", "zzz", "ww"] {
+            for (ch, looks) in v[g].as_object().unwrap() {
+                for (look, list) in looks.as_object().unwrap() {
+                    for x in list.as_array().unwrap() {
+                        let k = format!("{g}:{}", x.as_str().unwrap());
+                        if let Some(o) = seen.insert(k.clone(), format!("{ch}/{look}")) { panic!("{k} is both {o} and {ch}/{look}"); }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_names_find_the_character() {
+        assert_eq!(of("zzz", "Lucy").len(), 1);
+        assert_eq!(of("zzz", "luciana_de_montefio").len(), 1);
+        assert_eq!(of("gi", "Ayaka").first().map(|o| o.id.as_str()), Some("springbloom-missive"));
+        assert!(of("gi", "Raiden Shogun").is_empty());
+        assert!(of("nope", "Jean").is_empty());
+    }
+
+    #[test]
+    fn names_point_at_an_outfit() {
+        assert_eq!(name("gi", "Jean", &["Jean Sea Breeze Dandelion Bikini"]).as_deref(), Some("sea-breeze-dandelion"));
+        assert_eq!(name("gi", "Jean", &["JeanSea"]).as_deref(), Some("sea-breeze-dandelion"));
+        assert_eq!(name("gi", "Jean", &["jeanseabreezedandelion_v2"]).as_deref(), Some("sea-breeze-dandelion"));
+        assert_eq!(name("gi", "Jean", &["Gunnhildrs Legacy Recolor"]).as_deref(), Some("gunnhildrs-legacy"));
+        assert_eq!(name("gi", "Jean", &["JeanCN Swimsuit"]).as_deref(), Some("gunnhildrs-legacy"));
+        assert_eq!(name("gi", "Keqing", &["Opulent Keqing Qipao"]).as_deref(), Some("opulent-splendor"));
+        assert_eq!(name("gi", "Hu Tao", &["Hu Tao Cherries Snow Laden Edit"]).as_deref(), Some("cherries-snow-laden"));
+        assert_eq!(name("zzz", "Ellen Joe", &["Ellen On Campus Gym"]).as_deref(), Some("on-campus"));
+        assert_eq!(name("zzz", "Luciana de Montefio", &["Lucy Princess on Holiday Recolor"]).as_deref(), Some("princess-on-holiday"));
+        assert_eq!(name("zzz", "Astra Yao", &["AstraChandelier_Black"]).as_deref(), Some("chandelier"));
+        assert_eq!(name("zzz", "Aria", &["Aria KFC Retexture"]).as_deref(), Some("cuteness-loading"));
+        assert_eq!(name("ww", "Changli", &["Changli Laurel Nymph Black"]).as_deref(), Some("laurel-nymph"));
+        // the folder can say it when the name doesn't
+        assert_eq!(name("gi", "Jean", &["Jean", "Bikini v2", "JeanSea Bikini.zip"]).as_deref(), Some("sea-breeze-dandelion"));
+    }
+
+    #[test]
+    fn unsure_names_say_nothing() {
+        // the usual look, everyday words, other characters' outfits
+        for n in ["Jean Bikini", "Jean Summer Dress", "Jean Breeze", "Seaside Jean", "Jean Legacy"] { assert_eq!(name("gi", "Jean", &[n]), None, "{n}"); }
+        assert_eq!(name("gi", "Lisa", &["Lisa Sea Breeze Dandelion"]), None);
+        assert_eq!(name("gi", "Barbara", &["Barbara Summer Bikini"]), None);
+        assert_eq!(name("zzz", "Belle", &["Belle Summer Bikini"]), None);
+        assert_eq!(name("zzz", "Sunna", &["Sunna Maid"]), None);
+        // the look moved onto the usual outfit
+        assert_eq!(name("gi", "Jean", &["Sea Breeze Dandelion for default Jean"]), None);
+        assert_eq!(name("gi", "Jean", &["Jean Sea Breeze to Base"]), None);
+        assert_eq!(name("gi", "Jean", &["Sea Breeze Dandelion over Jean"]), None);
+        // what follows "over" counts
+        assert_eq!(name("gi", "Jean", &["Lisa over Jean Sea Breeze"]).as_deref(), Some("sea-breeze-dandelion"));
+        // two outfits named: unsure
+        assert_eq!(name("gi", "Jean", &["Jean Sea Breeze and Gunnhildr's Legacy pack"]), None);
+        assert_eq!(name("gi", "Jean", &["Jean Sea Breeze", "JeanCN"]), None);
+        // no character, or one without outfits
+        assert_eq!(for_mod("gi", None, None, &[], &["Jean Sea Breeze"]).0, None);
+        assert_eq!(name("gi", "Raiden Shogun", &["Raiden Sea Breeze"]), None);
+    }
+
+    #[test]
+    fn hashes_win_over_names() {
+        let sea = hashes_of("gi", "Jean", "sea-breeze-dandelion");
+        let usual = hashes_of("gi", "Jean", "default");
+        // the outfit's model, whatever the name says
+        assert_eq!(for_mod("gi", Some("Jean"), None, &sea[..2], &["Jean Bikini"]).0.as_deref(), Some("sea-breeze-dandelion"));
+        // the usual model: nothing, even with the outfit in the name (a port onto the usual look)
+        assert_eq!(for_mod("gi", Some("Jean"), None, &usual[..2], &["Jean Sea Breeze Dandelion"]).0, None);
+        // both models: works either way, nothing shown
+        let both: Vec<String> = sea[..1].iter().chain(usual[..1].iter()).cloned().collect();
+        assert_eq!(for_mod("gi", Some("Jean"), None, &both, &["Jean Sea Breeze"]).0, None);
+        // another character's hashes don't count; unknown hashes fall back to the name
+        let ellen = hashes_of("zzz", "Ellen Joe", "on-campus");
+        assert_eq!(for_mod("gi", Some("Jean"), None, &ellen, &["Jean Sea Breeze"]).0.as_deref(), Some("sea-breeze-dandelion"));
+        assert_eq!(for_mod("zzz", Some("Ellen Joe"), None, &h(&["0x", &ellen[0].to_uppercase()]), &["Ellen"]).0.as_deref(), Some("on-campus"));
+        assert_eq!(for_mod("gi", Some("Jean"), None, &h(&["12345678"]), &["Jean"]).0, None);
+    }
+
+    #[test]
+    fn the_users_pick_wins() {
+        let sea = hashes_of("gi", "Jean", "sea-breeze-dandelion");
+        assert_eq!(for_mod("gi", Some("Jean"), Some("default"), &sea, &[]), (None, true));
+        assert_eq!(for_mod("gi", Some("Jean"), Some("gunnhildrs-legacy"), &sea, &[]), (Some("gunnhildrs-legacy".into()), true));
+        // a pick that doesn't fit the character anymore is dropped
+        assert_eq!(for_mod("gi", Some("Jean"), Some("opulent-splendor"), &sea, &[]), (Some("sea-breeze-dandelion".into()), false));
+        assert_eq!(by_mod_name("ww", "Rover Female", "Perpetual Spark Rover recolor").as_deref(), Some("perpetual-spark"));
+    }
+}

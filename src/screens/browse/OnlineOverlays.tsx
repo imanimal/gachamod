@@ -6,15 +6,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Checkbox, Dialog, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { errorText, fileUrl, installs, queue, type Candidate, type QueueItem } from "../../lib/api";
+import { errorText, fileUrl, installs, library, queue, type Candidate, type QueueItem } from "../../lib/api";
 import { held } from "../../lib/tauri";
 import { fileIdFromLink, modPage, parseGbLink, queueModFile } from "../../lib/gamebanana";
-import { closeRoute, currentGame, emitApp, go, onApp, setBadge, setGame, useGame, useGames, useRoute } from "../../lib/store";
+import { linkGame, planLink, toolIdFromLink } from "../../lib/gbLinks";
+import { canInstallLoader, getReady } from "../../lib/setup";
+import { gameShort } from "../../lib/games";
+import { allGames, closeRoute, currentGame, emitApp, go, onApp, setBadge, setGame, useGame, useGames, useRoute } from "../../lib/store";
 import { record, undo as undoStep } from "../../lib/history";
 import { registerBrowseCommands } from "./commands";
 import { registerBrowseMenus } from "./menus";
 import { ModDrawer } from "./ModDrawer";
-import { closeGbTool, gbModOfRoute } from "./state";
+import { closeGbTool, gbModOfRoute, openGbTool } from "./state";
 import { useQueue } from "./useQueue";
 import { setDownloadsCounts } from "./downloadsTip";
 import { PICK_EVENT, openVariantPicker } from "./cardQueue";
@@ -174,7 +177,10 @@ function BrowseCommands() {
 async function openLink(url: string, games: ReturnType<typeof useGames>) {
   const link = parseGbLink(url);
   if (!link) {
-    if (fileIdFromLink(url)) toast(t("That's a link to a file without a mod page. Open the mod's page on GameBanana and copy that link instead"), true);
+    // a tool's link (a fixer) opens the tool's page, where it downloads
+    const tool = toolIdFromLink(url);
+    if (tool) openGbTool(tool);
+    else if (fileIdFromLink(url)) toast(t("That's a link to a file without a mod page. Open the mod's page on GameBanana and copy that link instead"), true);
     else toast(t("That isn't a GameBanana mod link"), true);
     return;
   }
@@ -182,21 +188,39 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
   try {
     const mod = await modPage(link.modId);
     if (!mod) { toast(t("GameBanana didn't send that mod's page"), true); return; }
-    // the mod's own game, when it isn't the one on screen
-    const target = mod.game ? games.find((g) => g.gamebananaId === mod.game!.id) : here;
-    if (mod.game && !target) { toast(t("That mod is for a game that isn't set up here"), true); return; }
-    const game = target ?? here;
-    if (!game) { toast(t("Set up a game first, then open the link again"), true); return; }
-    if (link.fileId) {
-      const file = mod.files.find((f) => f.id === link.fileId);
-      if (!file) { toast(t("That file isn't on the mod's page anymore"), true); return; }
-      await queueModFile(game.id, mod, file);
-      toast(game.id !== here?.id ? t("Downloading the mod for another game") : t("Downloading the mod"),
-        false, { label: t("Show"), run: () => go("downloads") });
+    // the mod's own game, when it isn't the one on screen (lib/gbLinks.ts)
+    const where = linkGame(mod, games, here);
+    if (where.kind === "other") {
+      toast(where.name ? t("That mod is for {game}, which isn't set up in gachamod", { game: where.name }) : t("That mod is for a game that isn't set up here"), true);
       return;
     }
-    if (game.id !== here?.id) setGame(game.id);
-    go({ view: "browse", modId: link.modId });
+    if (where.kind === "none") { toast(t("Set up a game first, then open the link again"), true); return; }
+    const game = where.game;
+    const into = (route: Parameters<typeof go>[0]) => { if (currentGame()?.id !== game.id) setGame(game.id); go(route); };
+    const lib = link.fileId ? await library.list(game.id).catch(() => []) : [];
+    const plan = planLink(link, mod, game, lib);
+    if (plan.kind === "page") { into({ view: "browse", modId: link.modId }); return; }
+    if (plan.kind === "gone") {
+      toast(t("That file isn't on the mod's page anymore"), true, { label: t("View mod"), run: () => into({ view: "browse", modId: link.modId }) });
+      return;
+    }
+    if (plan.kind === "setup") {
+      // nothing downloads into nowhere: set the game up, then the same link goes on
+      toast(t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: gameShort(game) }), true, {
+        label: canInstallLoader(game) ? t("Install mod loader") : t("Find Mods folder"),
+        run: () => void getReady(game.id).then((ok) => { if (ok) void openLink(url, allGames()); }),
+      });
+      return;
+    }
+    if (plan.kind === "installed") {
+      const have = plan.mod;
+      toast(t("{name} is already in Mods", { name: have.name }), false, { label: t("Show in Mods"), run: () => into({ view: "library", modId: have.id }) });
+      return;
+    }
+    await queueModFile(game.id, mod, plan.file, plan.replaces?.id);
+    toast(plan.replaces ? t("Updating {name}", { name: plan.replaces.name })
+      : game.id !== here?.id ? t("Downloading the mod for another game") : t("Downloading the mod"),
+    false, { label: t("Show"), run: () => go("downloads") });
   } catch (e) {
     if (link.fileId) toast(errorText(e), true);
     else go({ view: "browse", modId: link.modId });

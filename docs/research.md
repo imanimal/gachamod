@@ -149,7 +149,13 @@ Response (trimmed):
 ```
 Index records have no `_nDownloadCount` and no numeric category id; parse the id from `_aSubCategory._sProfileUrl` (`/mods/cats/<id>`). `_sInitialVisibility` is `show` / `warn` / `hide` (hide = NSFW-rated).
 
-Game feed (what IMM uses for its home page): `GET /apiv11/Game/19567/Subfeed?_sSort=new&_nPage=1&_csvModelInclusions=Mod`, `_sSort` in `default`/`new`/`updated`, 15 per page. Tools for a game: `GET /apiv11/Tool/Index?_nPage=1&_nPerpage=50&_aFilters[Generic_Game]=23012`. Game lookup by name: `GET /apiv11/Util/Game/NameMatch?_sName=Punishing`.
+Game feed (what IMM uses for its home page): `GET /apiv11/Game/19567/Subfeed?_sSort=new&_nPage=1&_csvModelInclusions=Mod`, `_sSort` in `default`/`new`/`updated`, 15 per page.
+
+Checked 2026-11-28: `_sSort=default` is the Ripe tab of a game's page, `new` and `updated` the other two. Ripe mixes new mods with recently updated ones, roughly by latest activity with popular ones pulled forward (ZZZ's first page: a 3-day-old featured mod updated 8 hours ago, UI mods first posted 30 to 100 days ago and updated that day, then mods added in the last few hours). Page 30 was about 38 days back. Without `_csvModelInclusions=Mod` the feed also has `Request`, `Question`, `Wip` and `Concept` records (ZZZ: 10665 records, 6056 with Mod only). `_nPerpage` is ignored (always 15) and so is `_aFilters[Generic_Category]`, so Ripe can't be narrowed to a category or a member; `Mod/Index` with `Generic_LatestModified` is the nearest list for those. Records have the Mod/Index shape, but `_aSubCategory` is missing when a mod sits in a root category. Search has no Ripe order; `udate` comes closest.
+
+Top mods: `GET /apiv11/Game/19567/TopSubs` returns a plain array of 21 records, 3 per `_sPeriod` (`today`, `week`, `month`, `3month`, `6month`, `year`, `alltime`), the most liked submissions added in that span. Each has `_idRow`, `_sModelName` (also `Wip`), `_sName`, `_sProfileUrl`, `_sImageUrl` (800 wide), `_sThumbnailUrl` (220), `_sInitialVisibility`, `_sPeriod`, `_aSubmitter`, `_nLikeCount`, `_nPostCount` and `_aRootCategory`, but no views, dates or exact category. `Mod/Multi` fills those in, though it refuses `_sInitialVisibility` (`UNKNOWN_PROPERTY`), so the adult mark comes from TopSubs.
+
+Tools for a game: `GET /apiv11/Tool/Index?_nPage=1&_nPerpage=50&_aFilters[Generic_Game]=23012`. Game lookup by name: `GET /apiv11/Util/Game/NameMatch?_sName=Punishing`.
 
 ### 2.2 Text search within a game
 
@@ -258,6 +264,8 @@ GameBanana also has a newer "Remote Install" flow in its frontend (`Download.js`
 
 - Mod screenshots: `_sBaseUrl` + `/` + file, e.g. `https://images.gamebanana.com/img/ss/mods/64243ee03d888.jpg` (full).
 - Sizes: `100-90_<file>`, `220-90_<file>`, `530-90_<file>`, `800-90_<file>` (keys `_sFile100/220/530/800` with `_w/_h` values). Only the first image usually has all sizes; the rest often only have `_sFile100`.
+- Checked 2026-12-01 on the 150 newest GI mods: a 220 copy averages 17 KB and a 530 copy 66 KB. 58 of the 150 first images had no 800 copy (`800-90_<file>` answers 404); their full picture was 1231 to 2200 px wide and 290 to 620 KB, so cards should stop at the 530 copy then.
+- The image host's limits, measured 2026-12-01 (nothing is published): nginx on GameBanana's own servers, not behind Cloudflare, separate from the API. HTTP/2 with up to 100 streams per connection. No rate-limit headers. 100 requests at once on one connection, twice in a row, all came back 200 (100 530 copies, 6.6 MB, in 1.3 s; 100 220 copies in 0.75 s), with no 429. Responses carry `Last-Modified`, `ETag` and `Access-Control-Allow-Origin: *` but no `Cache-Control` or `Expires`, so the webview keeps a picture by its age. The app loads up to 64 at once (24 for pictures not on screen yet), three screens ahead (src/ui/LazyImg.tsx).
 - Tools use `/img/ss/tools`. Category icons are `https://images.gamebanana.com/img/ico/ModCategory/<file>` (useful as character portraits). Game icons/banners are `/img/ico/games/`, `/img/banners/games/`.
 - Embeddable banners: `https://gamebanana.com/mods/embeddables/<id>` with variants listed in `_aEmbeddables._aVariants`.
 
@@ -378,3 +386,61 @@ Each line is `<lowercased namespaced name> = <value printed with %.9g>`. The fil
   - Auto reload (F10 injection, above), NSFW filter for online browsing, auto-launch game via XXMI, settings import/export, self-updater, tutorials.
   - "Edit mod config / edit mod info" tutorials exist; whether it edits KeySwap variables in d3dx_user.ini is UNCONFIRMED.
 - Other managers listed for these games on GB: JASM+ (zurce/JASM, WinUI 3, GI/HSR/WW/ZZZ/EF, 1-click `jasm-plus:`), Fairy's Secret Folder (ZZZ, 1-click, in-game menu), XX Mod Manager (18601), No Reload Mod Manager (19862/19863/19876/21978), FlairX Mod Manager (20491), EMMM.V2, ARG Mod Manager, Mod Manager Pro, ModDeck (EF in-game overlay).
+
+---
+
+## 5. Official outfits (lists checked 2026-11-30, hashes built 2026-12-01)
+
+A mod made for an alternate outfit only shows while the character wears that outfit in game. gachamod keeps each
+game's official outfits in `crates/gacha-core/data/characters/outfits.json` and the ini hashes that tell them apart
+in `outfit-hashes.json` next to it (outfits.rs reads both; `src/lib/outfits.ts` reads the list for Browse).
+
+### The lists
+
+English names as the games spell them, with the version each came in. Sources, read through each wiki's `api.php`
+(`action=parse`), since the pages refuse plain fetches:
+- Genshin: genshin-impact.fandom.com/wiki/Character_Outfit, checked against game8.co's outfit list (archive 332838).
+  30 outfits on 29 characters. Traveler's As Heaven and Earth Are Made Anew is listed for Aether and for Lumine.
+  Night Hunt in Snow (7.0) is left out: it's only worn in the shooter sections, so no mod targets it.
+- Star Rail: honkai-star-rail.fandom.com/wiki/Outfits. 10 outfits; Trailblazer's two are listed for Stelle and for
+  Caelus.
+- Zenless: zenless-zone-zero.fandom.com/wiki/Agent_Outfit. 32 outfits on 23 agents (Belle and Wise have three each).
+  Robin's Cosmic Beat and Sunbringer's Moonlit Promenade come with 3.4 on 2026-12-02 and aren't in the list yet.
+- Wuthering Waves: wutheringwaves.fandom.com/wiki/Outfit. 10 outfits; Perpetual Spark is listed for both Rovers.
+
+`aka` holds what modders call an outfit when it isn't the official name ("Jean Sea", "Jean CN", "Opulent", "KFC" for
+the ZZZ fast food collab).
+
+### The hashes
+
+`node scripts/outfit-hashes.mjs` builds `outfit-hashes.json` from:
+- The model importer dumps, `PlayerCharacterData/<Folder>/hash.json` in SilentNightSound/GI-Model-Importer-Assets,
+  leotorrez/SR-Model-Importer-Assets and Satan1c/ZZ-Model-Importer-Assets. Every vb, ib and texture hash of each
+  component counts. Each look names its folders in `models` in outfits.json (JeanSea, FischlHighness ...).
+- Moonholder/Wuwa_Mod_Fixer `config.json`: main hashes old and new, texture hashes and the textures derived from
+  them, under labels like `ZaniSkin1_Interface` and `FRoverSkin1`.
+- The old and new hashes in `data/fixes/<game>.json` whose `character` names a look.
+
+Every other folder in the dumps is read too, so a hash that another character or look also uses is dropped. Only
+hashes that exactly one look uses are kept: 398 for Genshin (16 characters), 116 for Star Rail (March 7th and
+Firefly), 1418 for Zenless (21 agents) and 1153 for Wuthering Waves (9 resonators).
+
+Known problems in the sources:
+- GI-Model-Importer-Assets on `main` has wrong copies: Xingqiu's hash.json is XingqiuBamboo's, JeanCN's is Jean's, and
+  JeanSea was deleted. The script takes those three from commit c573deb4.
+- PhoenixDaydream and PhoenixIllness share their index buffers, so Phoenix's two outfits have no hashes.
+- The Genshin dumps stop around 4.3, and the games re-hash characters in updates. Outfits with no dump (the newer
+  Genshin and Star Rail ones, Severian, Mornye, Hiyuki) are told by name only.
+
+### How a mod's outfit is found
+
+1. The outfit the user picked in the mod's menu or details (the sidecar's `outfit`; `default` means the usual one).
+2. The mod's ini hashes. Hashes of exactly one outfit, and none of the usual look or another outfit, give that
+   outfit. Hashes of the usual look, or of two outfits, give nothing, and the name isn't asked.
+3. When no hash is known: the mod's name, its folders and the downloaded file's name. The outfit's name or an `aka`
+   must appear as whole words ("Nicole Cunning Cutie recolor"); a name of eight or more letters also counts inside a
+   run-together word ("JeanSeaBreezeDandelion"). Words before "over", "on", "as", "to", "for", "into" or "replace"
+   name the look a mod puts on, so they don't count. "Default", "base", "original" or "vanilla" in the name means the
+   usual outfit. Two outfits named means nothing.
+
+An unsure match shows nothing. Unit tests in outfits.rs and `src/lib/outfits.test.ts` cover these cases.

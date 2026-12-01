@@ -98,7 +98,7 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, sc: &Shortcut) {
             let r = profiles::activate(&d, id);
             drop(d);
             // live skins switch at once: the game is in front, so the taps reach it
-            let missed = gacha_core::live::flush_sends(&db);
+            let missed = gacha_core::devtools::after_change(&db);
             match r {
                 Ok(r) => {
                     let _ = app.emit(events::LIBRARY_CHANGED, serde_json::json!({ "game": game }));

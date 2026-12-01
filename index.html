@@ -13,9 +13,12 @@
       html { background: #0c0e13; }
       html[data-scheme="light"] { background: #f3f4f7; }
       html[data-theme="zzz"]:not([data-scheme="light"]) { background: #000; }
-      /* the opening screen's colour (each must match its intro's bg in src/splash/intros) */
-      html[data-splash="plain"] { background: #0c0e13; }
-      html[data-splash="plain"][data-scheme="light"] { background: #f3f4f7; }
+      /* the opening screen's colour from the first frame until its intro plays (base.css paints body in the theme's
+         colour, which would show first). Each must match its intro's bg in src/splash/intros; the plain one is the
+         theme's own background */
+      html[data-splash]:not([data-splash="play"]):not([data-splash="out"]) body { background: none; }
+      html[data-splash="plain"] { background: var(--bg, #0c0e13); }
+      html[data-splash="plain"][data-scheme="light"] { background: var(--bg, #f3f4f7); }
       html[data-splash="zzz"] { background: #000; }
       html[data-splash="gi"] { background: #0d1328; }
       html[data-splash="hsr"] { background: #090b18; }
@@ -23,28 +26,51 @@
       html[data-splash="ef"] { background: #1b1b1b; }
     </style>
     <script>
-      // Apply the last game's theme before first paint (lib/theme.ts does the same once the game list loads).
-      (function () {
+      // The look on <html> before the first paint: what lib/theme.ts last applied for the game this window opens on
+      // (localStorage "gm.paint"), else the same look worked out from the saved picks. main.tsx runs it again when a
+      // game's own setup names the game at the first start.
+      window.gmPaint = function () {
         var r = document.documentElement;
         var g = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
-        var game = g("gm.game") || "";
-        var pick = g("gm.theme." + game);
-        // nothing picked: the game's own theme (games.rs: these five have one, the rest use Default)
-        var theme = pick && pick !== "auto" ? pick : /^(zzz|gi|hsr|ww|ef)$/.test(game) ? game : "default";
-        var p = null;
-        try { p = JSON.parse(g("gm.paint") || "null"); } catch (e) { /* no saved colours yet */ }
-        var custom = p && p.game === game && p.custom && theme.indexOf("custom:") === 0 ? p.custom : null;
-        if (theme.indexOf("custom:") === 0) theme = custom && custom.base ? custom.base : "default";
-        // all themes dark or light (gm.schemeMode), else each theme keeps its own choice; Teyvat and Talos-II are light
-        // by default, the rest dark
+        var json = function (k) { try { var v = JSON.parse(g(k) || "null"); return v && typeof v === "object" ? v : null; } catch (e) { return null; } };
+        var flag = function (n, on) { if (on) r.setAttribute(n, ""); else r.removeAttribute(n); };
+        // the menu shown over a running game is a window of its own (src-tauri overlay.rs) with its own last look
+        var meta = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata;
+        var menu = location.hash === "#overlay" || !!(meta && meta.currentWindow && meta.currentWindow.label === "overlay");
+        var p = menu ? json("gm.paint.menu") || json("gm.paint") : json("gm.paint");
+        // the game it opens on, as lib/store.ts picks it: one-game mode's game, else the last one
+        var game = (menu && p && p.game) || g("gm.onlyGame") || g("gm.game") || "";
+        var last = p && p.game === game ? p : null;
         var mode = g("gm.schemeMode");
-        var c = (custom && custom.scheme) || (mode === "dark" || mode === "light" || mode === "system" ? mode : null) || g("gm.scheme." + theme) || (theme === "default" ? g("gm.scheme") : null) || (theme === "gi" || theme === "ef" || theme === "clay" ? "light" : "dark");
-        var s = c === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : c;
+        var all = mode === "dark" || mode === "light" || mode === "system";
+        var theme, c, accent, full, custom = null;
+        if (last && typeof last.theme === "string") {
+          // as it was last applied; a scheme that follows Windows is looked up again
+          theme = last.theme;
+          c = last.choice === "system" ? "system" : last.scheme;
+          accent = last.accent;
+          full = !!last.full;
+          if (last.custom && typeof last.custom.css === "string") custom = last.custom;
+        } else {
+          // the game's pick, else its own theme (games.rs: these five have one, the rest use Default). A custom theme
+          // needs its saved CSS; without it the game's own theme shows until lib/theme.ts reads the list
+          var pick = g("gm.theme." + game);
+          if (last && last.custom && typeof last.custom.css === "string" && pick === last.custom.id) custom = last.custom;
+          theme = custom && custom.base ? custom.base : pick && pick !== "auto" && pick.indexOf("custom:") !== 0 ? pick : /^(zzz|gi|hsr|ww|ef)$/.test(game) ? game : "default";
+          // all themes dark or light (gm.schemeMode), else each theme keeps its own choice; Teyvat, Talos-II and the
+          // hidden theme are light by default, the rest dark
+          c = (custom && custom.scheme) || (all ? mode : null) || g("gm.scheme." + theme) || (theme === "default" ? g("gm.scheme") : null) || (theme === "gi" || theme === "ef" || theme === "clay" ? "light" : "dark");
+          accent = g("gm.accent." + theme);
+          full = all && !custom;
+        }
+        var s = c === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : c === "light" ? "light" : "dark";
         r.setAttribute("data-theme", theme);
         r.setAttribute("data-scheme", s);
-        if (!custom && (mode === "dark" || mode === "light" || mode === "system")) r.setAttribute("data-full", "");
         r.setAttribute("data-game", game);
-        r.setAttribute("data-accent", g("gm.accent." + theme) || "");
+        r.setAttribute("data-accent", accent || "");
+        flag("data-accent-faint", last && last.faint);
+        flag("data-full", full);
+        if (last && last.vars) for (var k in last.vars) r.style.setProperty(k, last.vars[k]);
         // the animation switches (lib/theme.ts motionPick): the first start follows Windows
         var mo = g("gm.motion");
         if (mo !== "0" && mo !== "1") mo = matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : "1";
@@ -57,30 +83,32 @@
         // or the kit page. ?intro=<id> shows one (for working on it)
         var ask = /[?&]intro=(\w+)/.exec(location.search);
         var want = g("gm.intro");
-        var meta = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata;
-        var menu = location.hash === "#overlay" || location.hash === "#kit" || !!(meta && meta.currentWindow && meta.currentWindow.label === "overlay");
-        if (!menu && (ask || want !== "0")) {
-          var own = ask ? ask[1] : want && want !== "theme" ? want : theme;
-          r.setAttribute("data-splash", /^(zzz|gi|hsr|ww|ef)$/.test(own) ? own : "plain");
-        }
-        if (p && p.game === game && p.vars) for (var k in p.vars) r.style.setProperty(k, p.vars[k]);
+        var own = ask ? ask[1] : want && want !== "theme" ? want : theme;
+        if (!menu && location.hash !== "#kit" && (ask || want !== "0")) r.setAttribute("data-splash", /^(zzz|gi|hsr|ww|ef)$/.test(own) ? own : "plain");
+        else r.removeAttribute("data-splash");
         // the layout picked in Settings (a custom theme's own layout below wins)
-        var mine = null;
-        try { mine = JSON.parse(g("gm.layout") || "null"); } catch (e) { /* not set */ }
-        ["density", "sidebar", "nav", "format"].forEach(function (n) { if (mine && typeof mine[n] === "string") r.setAttribute("data-" + n, mine[n]); });
+        var mine = json("gm.layout");
+        ["density", "sidebar", "nav", "buttons", "format"].forEach(function (n) { if (mine && typeof mine[n] === "string") r.setAttribute("data-" + n, mine[n]); });
+        var st = document.getElementById("gm-custom-theme");
         if (custom) {
           // a custom theme: its checked CSS and layout, as lib/theme.ts last applied them
           r.setAttribute("data-custom", custom.id);
           var lay = custom.layout || {};
-          for (var n in lay) r.setAttribute("data-" + n, lay[n]);
-          var st = document.createElement("style");
-          st.id = "gm-custom-theme";
-          var nonce = document.querySelector("style[nonce]");
-          if (nonce && nonce.nonce) st.nonce = nonce.nonce;
-          st.textContent = custom.css || "";
-          document.head.appendChild(st);
+          for (var n in lay) if (typeof lay[n] === "string") r.setAttribute("data-" + n, lay[n]);
+          if (!st) {
+            st = document.createElement("style");
+            st.id = "gm-custom-theme";
+            var nonce = document.querySelector("style[nonce]");
+            if (nonce && nonce.nonce) st.nonce = nonce.nonce;
+            document.head.appendChild(st);
+          }
+          st.textContent = custom.css;
+        } else {
+          r.removeAttribute("data-custom");
+          if (st) st.remove();
         }
-      })();
+      };
+      window.gmPaint();
     </script>
   </head>
   <body>

@@ -14,6 +14,8 @@ import { openMenu } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Popover } from "../../ui/Popover";
 import { toast } from "../../ui/toast";
+import { Banner } from "./Banner";
+import { BannerSwitch } from "./BrowseSettings";
 import { CharRow, charsOpenAtStart } from "./CharRow";
 import { HiddenMods } from "./HiddenMods";
 import { usePull } from "./Pull";
@@ -294,9 +296,10 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
     const el = sentinel.current;
     if (!el || embedded) return;
     // observing again after every change reports whether the end is still near. The root is the box that scrolls
-    // (the screen's own, or the embedded list): with the window as root, that box clips the margin away.
+    // (the screen's own, or the embedded list): with the window as root, that box clips the margin away. Three
+    // screens ahead, so the cards are there for their pictures to load that far ahead (ui/LazyImg.tsx).
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNearEnd((n) => n + 1); },
-      { root: scroller(el), rootMargin: "1200px 0px" });
+      { root: scroller(el), rootMargin: "300% 0px" });
     io.observe(el);
     return () => io.disconnect();
   }, [embedded, items.length, ready.length, pages.loading]);
@@ -425,6 +428,11 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
         </div>
       )}
 
+      {/* the main listing only: a search or a filter hides it */}
+      {full && !search && !character && !f.category && !f.kind && !f.followed && !f.hq && !f.hideInstalled && !showHidden && (
+        <Banner game={game} gbId={gs.gamebananaId} />
+      )}
+
       <div>
         {pages.error && !items.length && !pinned.length ? (
           <Empty icon="warn" title={t("Couldn't load GameBanana")} actions={<Button icon="refresh" onClick={pages.retry}>{t("Try again")}</Button>}>{pages.error}</Empty>
@@ -465,7 +473,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
 
       {menu?.kind === "filters" && (
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("Filters")} width="24em">
-          <FiltersPanel game={game} f={f} set={set} cats={fixedChar ? [] : cats ?? []} nsfw={nsfw} following={subIds.length > 0}
+          <FiltersPanel game={game} f={f} set={set} cats={fixedChar ? [] : cats ?? []} nsfw={nsfw} following={subIds.length > 0} banner={full}
             hiddenCount={hidden.length} showHidden={showHidden} onShowHidden={setShowHidden}
             onFollowed={toggleFollowed} onClear={hidden_n || chips.length ? () => { clearAll(); } : null} onPick={() => setMenu(null)} />
         </Popover>
@@ -540,8 +548,10 @@ export function AdultSwitch({ value, size = "sm" }: { value: NsfwMode; size?: "s
 
 /** Everything past sort and High quality, in one popover: type, category, two switches, mods for adults and saved
  *  sets. Each pick applies at once and leaves it open, so several can be set in a row. */
-function FiltersPanel({ game, f, set, cats, nsfw, following, hiddenCount, showHidden, onShowHidden, onFollowed, onClear, onPick }: {
+function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, onFollowed, onClear, onPick }: {
   game: GameId; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;
+  /** Show the banner's switch (the full Browse page has the banner). */
+  banner: boolean;
   /** Mods hidden with Not interested, and whether they show for now. */
   hiddenCount: number; showHidden: boolean; onShowHidden: (v: boolean) => void;
   onFollowed: () => void; onClear: (() => void) | null; onPick: () => void;
@@ -572,6 +582,7 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, hiddenCount, showHi
         <Toggle size="sm" checked={f.followed} onChange={onFollowed} label={t("Only creators you follow")}
           hint={following ? undefined : t("Right-click a creator's name and pick Follow")} />
         <Toggle size="sm" checked={f.hideInstalled} onChange={(v) => set({ hideInstalled: v })} label={t("Hide mods you have")} />
+        {banner && <BannerSwitch size="sm" label={t("Show the banner")} hint={t("The mod of the day and trending mods, above the list when nothing is searched or filtered")} />}
         {(hiddenCount > 0 || showHidden) && (
           <Toggle size="sm" checked={showHidden} onChange={onShowHidden} label={t("Show mods you hid ({n})", { n: hiddenCount })}
             hint={t("Mods you picked Not interested on. Right-click one and pick Show in Browse again to keep it")} />

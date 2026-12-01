@@ -135,6 +135,7 @@
   .chip.on .chip-img { box-shadow: 0 0 0 1.5px var(--b-ink); }
   .chip-n { font-weight: 700; background: rgb(0 0 0 / .28); color: inherit; }
   .chip.on .chip-n { background: var(--b-ink); color: var(--b-fill); }
+  .chip.news:not(.on) .chip-n { background: var(--b-fill); color: var(--b-ink); }
   /* radius of one row of options (option height + the 3px padding, halved): a one-row bar is a full pill, a wrapped bar keeps these corners */
   .seg { --seg-r: calc(.925rem + 3px); }
   .seg-sm { --seg-r: calc(.775rem + 3px); }
@@ -252,6 +253,10 @@
   .dialog-h > .ibtn:last-child { position: absolute; right: .7rem; top: .7rem; }
   .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1.05rem; height: 1.05rem; stroke-width: 2.5; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2.5px #fff, inset 0 0 0 4.5px var(--ink), 0 0 12px rgb(255 255 255 / .5); }
+  /* a sideways row's arrows (ui/SideRow.tsx): the same cream disc, smaller */
+  .ibtn.ibtn.side-arrow { color: var(--ink); background: #eee5d8; box-shadow: inset 0 0 0 2px #eee5d8, inset 0 0 0 3.5px var(--ink), 0 1px 4px rgb(0 0 0 / .3); }
+  .ibtn.ibtn.side-arrow:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 3.5px var(--ink), 0 0 12px rgb(255 255 255 / .5); }
+  .side-arrow .i { stroke-width: 2.4; }
 
   /* ── drawer: a navy side panel, gold title over a gold rule ── */
   .overlay-side { padding: 0; }

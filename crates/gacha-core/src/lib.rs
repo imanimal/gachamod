@@ -37,6 +37,7 @@ pub mod model;
 pub mod nrmm;
 pub mod originals;
 pub mod otherkeys;
+pub mod outfits;
 pub mod owned;
 pub mod pack;
 pub mod platform;

@@ -16,6 +16,13 @@ pub async fn profiles_list(st: State<'_, AppState>, game: String) -> Result<Vec<
     blocking(move || profiles::list(&*lock(&db)?, &game)).await
 }
 
+/// Put a game's profiles in the order of `ids`; returns the list.
+#[tauri::command]
+pub async fn profiles_reorder(st: State<'_, AppState>, game: String, ids: Vec<i64>) -> Result<Vec<Profile>> {
+    let db = st.db.clone();
+    blocking(move || profiles::reorder(&*lock(&db)?, &game, &ids)).await
+}
+
 #[tauri::command]
 pub async fn profile_create(st: State<'_, AppState>, game: String, name: String, copy_from: Option<i64>) -> Result<Profile> {
     let db = st.db.clone();
@@ -39,8 +46,8 @@ pub async fn profile_activate(st: State<'_, AppState>, id: i64) -> Result<Switch
     let db = st.db.clone();
     blocking(move || {
         let mut r = profiles::activate(&*lock(&db)?, id)?;
-        // live skins switch in the running game once the database is free
-        r.change.notes.extend(gacha_core::live::flush_sends(&db));
+        // live skins switch in the running game once the database is free, when it's in front
+        r.change.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
     }).await
 }
@@ -76,7 +83,7 @@ pub async fn profile_set_mods(st: State<'_, AppState>, profile_id: i64, mod_ids:
     let db = st.db.clone();
     blocking(move || {
         let mut r = profiles::set_mods(&*lock(&db)?, profile_id, &mod_ids, enabled)?;
-        r.change.notes.extend(gacha_core::live::flush_sends(&db));
+        r.change.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
     }).await
 }

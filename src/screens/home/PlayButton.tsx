@@ -8,7 +8,7 @@ import { Popover } from "../../ui/Popover";
 import { menuHandler } from "../../ui/ContextMenu";
 import { canInstallLoader, installLoaders, useSetup } from "../../lib/setup";
 import { toast } from "../../ui/toast";
-import { app as appApi, errorText, games, settings, xxmi, type GameState } from "../../lib/api";
+import { app as appApi, errorText, games, launchConfig, settings, xxmi, type GameState } from "../../lib/api";
 import { allGames, go, useGame } from "../../lib/store";
 import { showsPage } from "../../lib/here";
 import { HOLD, STUCK_MS } from "../../lib/activity";
@@ -76,11 +76,7 @@ export async function play(game: GameState, vanilla = false, needsYou?: () => vo
     if (starting.get(game.id) !== stamp) return;
     starting.delete(game.id);
     changed();
-    const again = { label: t("Try again"), run: () => { const g = allGames().find((x) => x.id === game.id); if (g) void play(g, vanilla); } };
-    needsYou?.();
-    toast(t("{game} didn't start. A launcher window waiting for an answer can hold it, so check the taskbar", { game: gameName(game) }), true,
-      game.xxmi ? { label: t("Open XXMI Launcher"), run: () => { xxmi.open().catch((e) => toast(errorText(e), true)); } } : again,
-      game.xxmi ? again : undefined);
+    void gaveUp(game, vanilla, needsYou);
   }, GIVE_UP_MS);
   try {
     if (!vanilla) await shuffleBeforePlay(game.id);
@@ -98,6 +94,24 @@ export async function play(game: GameState, vanilla = false, needsYou?: () => vo
     needsYou?.();
     toast(errorText(e), true);
   }
+}
+
+/** The game still isn't running a minute after Play: say so in one line, with what can hold it behind the toast's
+ *  expand. A start through XXMI Launcher says whether XXMI Launcher is still open (maybe asking something) or closed. */
+async function gaveUp(game: GameState, vanilla: boolean, needsYou?: () => void) {
+  const again = { label: t("Try again"), run: () => { const g = allGames().find((x) => x.id === game.id); if (g) void play(g, vanilla); } };
+  const cfg = game.xxmi && !vanilla ? await launchConfig.get(game.id).catch(() => null) : null;
+  const viaXxmi = !!cfg?.xxmiAvailable && cfg.via === "xxmi";
+  const open = viaXxmi ? (await xxmi.status().catch(() => null))?.running : undefined;
+  const name = gameName(game);
+  const text = open === true ? t("{game} didn't start. XXMI Launcher is still open and may be waiting for an answer", { game: name })
+    : open === false ? t("{game} didn't start, and XXMI Launcher has closed", { game: name })
+    : t("{game} didn't start. A launcher may be waiting for an answer", { game: name });
+  const detail = t("Nothing ran the game within a minute of pressing Play. A window waiting for an answer (an update, a login, an error) can hold it, so check the taskbar for one. Try again starts it once more.");
+  needsYou?.();
+  toast(text, true,
+    viaXxmi ? { label: t("Open XXMI Launcher"), run: () => { xxmi.open().catch((e) => toast(errorText(e), true)); } } : again,
+    viaXxmi ? again : undefined, { detail });
 }
 
 export function PlayButton({ big = false }: { big?: boolean }) {

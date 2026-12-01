@@ -104,6 +104,10 @@ pub struct Sidecar {
     /// A sub-mod that was on when its parent was turned off, so turning the parent on brings it back.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub off_with_parent: bool,
+    /// The official outfit the user said this mod is for (an id from data/characters/outfits.json), or "default"
+    /// for the character's usual look. Wins over what outfits.rs finds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outfit: Option<String>,
 }
 
 pub const SIDECAR_FILE: &str = ".gachamod.json";
@@ -163,6 +167,13 @@ pub struct ModEntry {
     /// The mod this one is a sub-mod of (Sidecar::parent).
     #[serde(default)]
     pub parent: Option<String>,
+    /// The official outfit the mod needs equipped in game (an id from data/characters/outfits.json), None for the
+    /// character's usual look or when unsure (outfits.rs).
+    #[serde(default)]
+    pub outfit: Option<String>,
+    /// The user picked `outfit` (or picked the usual look), so it isn't a guess.
+    #[serde(default)]
+    pub outfit_set: bool,
 }
 
 impl ModEntry {
@@ -250,4 +261,9 @@ pub mod events {
     pub const APP_LOG: &str = "app-log";
     /// `{ text, bad }`: a quiet note for a toast from background work.
     pub const TOAST: &str = "toast";
+    /// `{ game, waiting }`: a game's changes started or stopped waiting for it to load them (devtools::on_waiting).
+    pub const RELOAD_WAITING: &str = "reload-waiting";
+    /// `[[preview, thumbnail], ...]`: card thumbnails made in the background since the list was read
+    /// (previews::on_thumbs).
+    pub const THUMBS_MADE: &str = "thumbs-made";
 }

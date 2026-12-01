@@ -7,7 +7,7 @@
 // make again has a Clear, and the author's copies of changed mod files can be cleared after a question.
 // Owner: SYSTEM area.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Badge, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo } from "../../ui/kit";
+import { Badge, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { Preview, useNsfwMode } from "../library/Preview";
 import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
@@ -238,42 +238,68 @@ const reveal = (p: string | null | undefined) => { if (p) shell.revealPath(p).ca
 
 // ── actions ──
 
+// The cleanups running now, by job ("archives:gi", "clear:thumbs:"). Their buttons stay busy until each ends, even
+// when a panel draws again, and a second click doesn't start one twice.
+let jobs: ReadonlySet<string> = new Set();
+const jobSubs = new Set<() => void>();
+const setJobs = (next: ReadonlySet<string>) => { jobs = next; jobSubs.forEach((f) => f()); };
+const useJobs = () => useSyncExternalStore((f) => { jobSubs.add(f); return () => jobSubs.delete(f); }, () => jobs);
+async function job(key: string, run: () => Promise<void>) {
+  if (jobs.has(key)) return;
+  setJobs(new Set([...jobs, key]));
+  try { await run(); } finally { setJobs(new Set([...jobs].filter((k) => k !== key))); }
+}
+type Job = string | ((running: ReadonlySet<string>) => boolean);
+const clearKey = (kind: StorageClearKind, game: GameId | null) => `clear:${kind}:${game ?? ""}`;
+/** Moving every game's archives covers each game's, and the other way round. */
+const archivesBusy = (game: GameId | null) => (running: ReadonlySet<string>) =>
+  running.has("archives:all") || (game ? running.has(`archives:${game}`) : [...running].some((k) => k.startsWith("archives:")));
+
 async function recycleArchives(game: GameId | null) {
-  try {
-    const b = await storage.recycleArchives(game);
-    if (b) toast(t("Moved {size} of archives to the Recycle Bin", { size: formatBytes(b) }));
-    else toast(t("No archive to move. Downloads in progress keep theirs"), false, { label: t("Downloads"), run: () => go("downloads") });
-    patchReport((r) => ({ ...r, games: r.games.map((g) => (game && g.game !== game ? g : { ...g, items: g.items.filter((i) => i.key !== "archives") })) }));
-  } catch (e) { toast(errorText(e), true); }
+  if (archivesBusy(game)(jobs)) return;
+  await job(`archives:${game ?? "all"}`, async () => {
+    try {
+      const b = await storage.recycleArchives(game);
+      if (b) toast(t("Moved {size} of archives to the Recycle Bin", { size: formatBytes(b) }));
+      else toast(t("No archive to move. Downloads in progress keep theirs"), false, { label: t("Downloads"), run: () => go("downloads") });
+      patchReport((r) => ({ ...r, games: r.games.map((g) => (game && g.game !== game ? g : { ...g, items: g.items.filter((i) => i.key !== "archives") })) }));
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 async function clearCache(game: GameId) {
   const g = allGames().find((x) => x.id === game);
   if (g?.running) { toast(t("Close the game first")); return; }
-  try {
-    const b = await dev.clearShaderCache(game);
-    toast(b ? t("Freed {size}", { size: formatBytes(b) }) : t("The shader cache is already empty"));
-    dropItem(game, "shader-cache");
-  } catch (e) { toast(errorText(e), true); }
+  await job(`shader:${game}`, async () => {
+    try {
+      const b = await dev.clearShaderCache(game);
+      toast(b ? t("Freed {size}", { size: formatBytes(b) }) : t("The shader cache is already empty"));
+      dropItem(game, "shader-cache");
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 async function clearDumps(game: GameId) {
-  try {
-    const b = await dev.clearFrameDumps(game);
-    toast(b ? t("Moved {size} of frame dumps to the Recycle Bin", { size: formatBytes(b) }) : t("There are no frame dumps to move"));
-    dropItem(game, "frame-dumps");
-  } catch (e) { toast(errorText(e), true); }
+  await job(`dumps:${game}`, async () => {
+    try {
+      const b = await dev.clearFrameDumps(game);
+      toast(b ? t("Moved {size} of frame dumps to the Recycle Bin", { size: formatBytes(b) }) : t("There are no frame dumps to move"));
+      dropItem(game, "frame-dumps");
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 async function purgeOverdue() {
-  try {
-    const n = await library.trashPurge(null);
-    if (n) toast(tn(n, "Deleted the files of {n} removed mod. Mods, Trash keeps the record", "Deleted the files of {n} removed mods. Mods, Trash keeps their records"), false,
-      { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) });
-    else toast(t("Nothing in the trash was older than the set days"), false,
-      { label: t("Trash settings"), run: () => go({ view: "settings", section: "set-trash-days" }) });
-    patchReport((r) => ({ ...r, trashOverdue: 0 }));
-  } catch (e) { toast(errorText(e), true); }
+  await job("purge", async () => {
+    try {
+      const n = await library.trashPurge(null);
+      if (n) toast(tn(n, "Deleted the files of {n} removed mod. Mods, Trash keeps the record", "Deleted the files of {n} removed mods. Mods, Trash keeps their records"), false,
+        { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) });
+      else toast(t("Nothing in the trash was older than the set days"), false,
+        { label: t("Trash settings"), run: () => go({ view: "settings", section: "set-trash-days" }) });
+      patchReport((r) => ({ ...r, trashOverdue: 0 }));
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 function dropItem(game: GameId, key: string) {
@@ -292,34 +318,40 @@ function shrinkItem(game: GameId | null, key: string, freed: number, all: boolea
 
 /** Delete something gachamod can make again, or an unused copy. `all`: the whole row goes (not just part of it). */
 async function clearStored(kind: StorageClearKind, game: GameId | null, key: string, all: boolean, none = t("Nothing to clear")) {
-  try {
-    const freed = await storage.clear(kind, game);
-    if (!freed) { toast(none); return; }
-    toast(t("Freed {size}", { size: formatBytes(freed) }));
-    shrinkItem(game, key, freed, all);
-    // a clear with no game can reach several games' folders, so the sizes are measured again
-    if (!game && kind.startsWith("originals")) void measure();
-  } catch (e) { toast(errorText(e), true); }
+  await job(clearKey(kind, game), async () => {
+    try {
+      const freed = await storage.clear(kind, game);
+      if (!freed) { toast(none); return; }
+      toast(t("Freed {size}", { size: formatBytes(freed) }));
+      shrinkItem(game, key, freed, all);
+      // a clear with no game can reach several games' folders, so the sizes are measured again
+      if (!game && kind.startsWith("originals")) void measure();
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 /** What No Reload Mod Manager made, kept after a takeover, goes to the Recycle Bin. */
 async function recycleNrmm() {
-  try {
-    const b = await storage.clear("nrmm-trash", null);
-    if (!b) { toast(t("Nothing to move")); return; }
-    toast(t("Moved {size} to the Recycle Bin", { size: formatBytes(b) }));
-    shrinkItem(null, "nrmm-trash", b, true);
-  } catch (e) { toast(errorText(e), true); }
+  await job(clearKey("nrmm-trash", null), async () => {
+    try {
+      const b = await storage.clear("nrmm-trash", null);
+      if (!b) { toast(t("Nothing to move")); return; }
+      toast(t("Moved {size} to the Recycle Bin", { size: formatBytes(b) }));
+      shrinkItem(null, "nrmm-trash", b, true);
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 /** The window's cache is deleted at the next start, since the window holds its files open until then. */
 async function clearWindowCache() {
-  try {
-    const freed = await storage.clear("webview", null);
-    if (!freed) { toast(t("The window has no cache to clear")); return; }
-    toast(t("{size} of the window's cache is deleted when gachamod restarts", { size: formatBytes(freed) }), false,
-      { label: t("Restart"), run: () => void about.relaunch().catch((e) => toast(errorText(e), true)) });
-  } catch (e) { toast(errorText(e), true); }
+  await job(clearKey("webview", null), async () => {
+    try {
+      const freed = await storage.clear("webview", null);
+      if (!freed) { toast(t("The window has no cache to clear")); return; }
+      toast(t("{size} of the window's cache is deleted when gachamod restarts", { size: formatBytes(freed) }), false,
+        { label: t("Restart"), run: () => void about.relaunch().catch((e) => toast(errorText(e), true)) });
+    } catch (e) { toast(errorText(e), true); }
+  });
 }
 
 function clearBrowserCache() {
@@ -328,11 +360,20 @@ function clearBrowserCache() {
   toast(freed ? t("Freed {size}", { size: formatBytes(freed) }) : t("Nothing to clear"));
 }
 
+/** A cleanup's button. While its job runs it's busy and says what it's doing (`doing`, `doingTitle`). */
+function JobButton({ job: which, label, title, doing, doingTitle, onClick, disabled, variant = "ghost" }:
+  { job?: Job; label: string; title: string; doing?: string; doingTitle?: string; onClick: () => void; disabled?: boolean; variant?: ButtonVariant }) {
+  const running = useJobs();
+  const on = !!which && (typeof which === "string" ? running.has(which) : which(running));
+  return <Button size="sm" variant={variant} busy={on} disabled={disabled} onClick={onClick} title={on ? doingTitle ?? title : title}>{on ? doing ?? label : label}</Button>;
+}
+
 /** A Clear that asks first, for copies that can't be made again. */
-function ClearAsk({ label, title, heading, what, onYes }: { label: string; title: string; heading: string; what: string; onYes: () => Promise<void> }) {
+function ClearAsk({ label, title, heading, what, onYes, job: which, doingTitle, disabled }:
+  { label: string; title: string; heading: string; what: string; onYes: () => Promise<void>; job: string; doingTitle: string; disabled?: boolean }) {
   const [ask, setAsk] = useState(false);
   return <>
-    <Button size="sm" variant="ghost" onClick={() => setAsk(true)} title={title}>{label}</Button>
+    <JobButton job={which} label={label} title={title} doing={t("Clearing")} doingTitle={doingTitle} disabled={disabled} onClick={() => setAsk(true)} />
     {ask && <Confirm title={heading} yes={label} danger onYes={onYes} onClose={() => setAsk(false)}><p>{what}</p></Confirm>}
   </>;
 }
@@ -392,7 +433,7 @@ function readDismissed(): Record<string, number> {
   try { return JSON.parse(localStorage.getItem(TIPS_KEY) ?? "{}") as Record<string, number>; } catch { return {}; }
 }
 
-interface Tip { id: string; bytes: number; text: string; action?: { label: string; title: string; run: () => void }; more?: { label: string; title: string; run: () => void } }
+interface Tip { id: string; bytes: number; text: string; action?: { label: string; title: string; run: () => void; job?: Job; doing?: string; doingTitle?: string }; more?: { label: string; title: string; run: () => void } }
 
 function tipsFor(r: StorageReport): Tip[] {
   if (!r.complete) return [];
@@ -404,7 +445,8 @@ function tipsFor(r: StorageReport): Tip[] {
     out.push({
       id: "archives", bytes: archives,
       text: t("Downloaded archives take {size}. The mods are installed, so they're only needed to install again without downloading.", { size: formatBytes(archives) }),
-      action: { label: t("Move to Recycle Bin"), title: t("Moves the kept archives to the Recycle Bin. Downloads in progress keep theirs"), run: () => void recycleArchives(null) },
+      action: { label: t("Move to Recycle Bin"), title: t("Moves the kept archives to the Recycle Bin. Downloads in progress keep theirs"), run: () => void recycleArchives(null),
+        job: archivesBusy(null), doing: t("Moving"), doingTitle: t("Moving the archives to the Recycle Bin") },
       more: r.keepArchives ? { label: t("Archive setting"), title: t("Opens Settings, Downloads: Delete downloaded archives"), run: () => go({ view: "settings", section: "set-archives" }) } : undefined,
     });
   }
@@ -412,7 +454,8 @@ function tipsFor(r: StorageReport): Tip[] {
     out.push({
       id: "trash", bytes: r.trashOverdue,
       text: t("{size} in the trash is past the days you set and wasn't deleted. A file was probably open at the time.", { size: formatBytes(r.trashOverdue) }),
-      action: { label: t("Delete now"), title: t("Deletes those files as your trash setting says. Mods, Trash keeps each mod's record and GameBanana link"), run: () => void purgeOverdue() },
+      action: { label: t("Delete now"), title: t("Deletes those files as your trash setting says. Mods, Trash keeps each mod's record and GameBanana link"), run: () => void purgeOverdue(),
+        job: "purge", doing: t("Deleting"), doingTitle: t("Deleting the trash files past the set days") },
       more: { label: t("Trash settings"), title: t("Opens Settings, Mods: Trash and removed mods"), run: () => go({ view: "settings", section: "storage" }) },
     });
   }
@@ -422,12 +465,14 @@ function tipsFor(r: StorageReport): Tip[] {
     const cache = get("shader-cache");
     if (cache && cache.bytes >= GB) {
       out.push({ id: `cache:${g.game}`, bytes: cache.bytes, text: t("{game} shader cache is {size}. It rebuilds on the next start, which then takes a little longer.", { game: name, size: formatBytes(cache.bytes) }),
-        action: { label: t("Clear"), title: t("Deletes the shader cache. The game rebuilds it on the next start"), run: () => void clearCache(g.game) } });
+        action: { label: t("Clear"), title: t("Deletes the shader cache. The game rebuilds it on the next start"), run: () => void clearCache(g.game),
+          job: `shader:${g.game}`, doing: t("Clearing"), doingTitle: t("Deleting the shader cache") } });
     }
     const dumps = get("frame-dumps");
     if (dumps && dumps.bytes >= 200 * MB) {
       out.push({ id: `dumps:${g.game}`, bytes: dumps.bytes, text: t("Frame dumps in the {game} loader folder take {size}. They're only needed while making a mod.", { game: name, size: formatBytes(dumps.bytes) }),
-        action: { label: t("Move to Recycle Bin"), title: t("Moves the FrameAnalysis folders to the Recycle Bin"), run: () => void clearDumps(g.game) } });
+        action: { label: t("Move to Recycle Bin"), title: t("Moves the FrameAnalysis folders to the Recycle Bin"), run: () => void clearDumps(g.game),
+          job: `dumps:${g.game}`, doing: t("Moving"), doingTitle: t("Moving the frame dumps to the Recycle Bin") } });
     }
     const log = get("log");
     if (log && log.bytes >= 100 * MB) {
@@ -478,7 +523,8 @@ function Tips({ report }: { report: StorageReport }) {
       {tips.map((tip) => (
         <li key={tip.id} className="st-tip">
           <span className="st-tip-t">{tip.text}</span>
-          {tip.action && <Button size="sm" onClick={tip.action.run} title={tip.action.title}>{tip.action.label}</Button>}
+          {tip.action && <JobButton variant="secondary" job={tip.action.job} label={tip.action.label} title={tip.action.title} doing={tip.action.doing}
+            doingTitle={tip.action.doingTitle} onClick={tip.action.run} />}
           {tip.more && <Button size="sm" variant="ghost" onClick={tip.more.run} title={tip.more.title}>{tip.more.label}</Button>}
           <IconButton size="sm" icon="x" label={t("Hide this suggestion")} onClick={() => hide(tip)} />
         </li>
@@ -501,60 +547,71 @@ function Bar({ value, max }: { value: number; max: number }) {
 /** The actions a single item offers, beside "Show in Explorer". */
 function ItemActions({ game, item }: { game: GameId | null; item: StorageItem }) {
   const running = !!game && !!allGames().find((g) => g.id === game)?.running;
+  const jobsNow = useJobs();
+  /** A Clear for something gachamod can make again. */
+  const clear = (kind: StorageClearKind, g: GameId | null, all: boolean, title: string, doingTitle: string, none?: string, label = t("Clear"), disabled?: boolean) => (
+    <JobButton job={clearKey(kind, g)} label={label} title={title} doing={t("Clearing")} doingTitle={doingTitle} disabled={disabled}
+      onClick={() => void clearStored(kind, g, item.key, all, none)} />
+  );
   switch (item.key) {
     case "trash": return <>
       {game && <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "library", tab: "archive" })} title={t("Opens Mods > Trash")}>{t("View trash")}</Button>}
       <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "storage" })} title={t("Opens Settings, Mods: Trash and removed mods")}>{t("Trash settings")}</Button>
     </>;
-    case "archives": return <Button size="sm" variant="ghost" onClick={() => void recycleArchives(game)} title={t("Moves the kept archives to the Recycle Bin. Downloads in progress keep theirs")}>{t("Move to Recycle Bin")}</Button>;
+    case "archives": return <JobButton job={archivesBusy(game)} label={t("Move to Recycle Bin")} title={t("Moves the kept archives to the Recycle Bin. Downloads in progress keep theirs")}
+      doing={t("Moving")} doingTitle={t("Moving the archives to the Recycle Bin")} onClick={() => void recycleArchives(game)} />;
     case "parts": return <Button size="sm" variant="ghost" onClick={() => go("downloads")} title={t("Opens Downloads, where Retry picks them up")}>{t("Downloads")}</Button>;
     case "backups": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "disk-backups" })} title={t("Shows each backup: what it is, when it was made and the size")}>{t("View backups")}</Button>;
-    case "shader-cache": return game ? <Button size="sm" variant="ghost" disabled={running} onClick={() => void clearCache(game)} title={running ? t("Close the game first") : t("Deletes the shader cache. The game rebuilds it on the next start")}>{t("Clear")}</Button> : null;
-    case "frame-dumps": return game ? <Button size="sm" variant="ghost" onClick={() => void clearDumps(game)} title={t("Moves the FrameAnalysis folders to the Recycle Bin")}>{t("Move to Recycle Bin")}</Button> : null;
+    case "shader-cache": return game ? <JobButton job={`shader:${game}`} label={t("Clear")} disabled={running} onClick={() => void clearCache(game)}
+      title={running ? t("Close the game first") : t("Deletes the shader cache. The game rebuilds it on the next start")} doing={t("Clearing")} doingTitle={t("Deleting the shader cache")} /> : null;
+    case "frame-dumps": return game ? <JobButton job={`dumps:${game}`} label={t("Move to Recycle Bin")} title={t("Moves the FrameAnalysis folders to the Recycle Bin")}
+      doing={t("Moving")} doingTitle={t("Moving the frame dumps to the Recycle Bin")} onClick={() => void clearDumps(game)} /> : null;
     case "log": return game ? <>
-      <Button size="sm" variant="ghost" disabled={running} onClick={() => void clearStored("log", game, "log", true)} title={running ? t("Close the game first") : t("Deletes the log. The game starts a new one")}>{t("Clear")}</Button>
+      {clear("log", game, true, running ? t("Close the game first") : t("Deletes the log. The game starts a new one"), t("Deleting the log"), undefined, t("Clear"), running)}
       <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "settings", section: "migoto" })} title={t("Opens Settings, Mod maker switches, where the log level is")}>{t("Log settings")}</Button>
     </> : null;
     case "live-menu": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "tools", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button> : null;
     case "originals": return <>
-      <Button size="sm" variant="ghost" onClick={() => void clearStored("originals-gone", game, "originals", false, t("No removed mod has copies here"))}
-        title={t("Deletes the copies of mods that are no longer installed or in the trash")}>{t("Clear unused")}</Button>
+      {clear("originals-gone", game, false, t("Deletes the copies of mods that are no longer installed or in the trash"), t("Deleting the copies of mods that are gone"),
+        t("No removed mod has copies here"), t("Clear unused"), jobsNow.has(clearKey("originals", game)))}
       {game && <ClearAsk label={t("Clear all")} title={t("Deletes every original copy, after asking")} heading={t("Delete the original mod files?")}
         what={t("Put back original files can't bring the author's version back for these mods afterwards. A copy is kept again the next time gachamod changes a file.")}
+        job={clearKey("originals", game)} doingTitle={t("Deleting every original copy")} disabled={jobsNow.has(clearKey("originals-gone", game))}
         onYes={() => clearStored("originals", game, "originals", true)} />}
     </>;
-    case "thumbs": return <Button size="sm" variant="ghost" onClick={() => void clearStored("thumbs", null, "thumbs", true)} title={t("Deletes the thumbnails. They're made again when a mod shows")}>{t("Clear")}</Button>;
-    case "cache": return <Button size="sm" variant="ghost" onClick={() => void clearStored("cache", null, "cache", true)} title={t("Deletes the pictures taken out of .gachamod files. They're taken out again when a file is opened")}>{t("Clear")}</Button>;
-    case "staging": return <Button size="sm" variant="ghost" onClick={() => void clearStored("staging", null, "staging", false, t("Nothing to clear. Installs in progress keep their files"))}
-      title={t("Deletes files left from unpacking downloads. Installs in progress keep theirs")}>{t("Clear")}</Button>;
-    case "icons": return <Button size="sm" variant="ghost" onClick={() => void clearStored("icons", null, "icons", true)} title={t("Deletes the saved game icons. They're taken from the games again when needed. Desktop quickstart shortcuts keep their icons")}>{t("Clear")}</Button>;
-    case "media": return <Button size="sm" variant="ghost" onClick={() => void clearStored("media-unused", null, "media", false, t("Every picture here is used by a profile"))}
-      title={t("Deletes the pictures no profile uses")}>{t("Clear unused")}</Button>;
+    case "thumbs": return clear("thumbs", null, true, t("Deletes the thumbnails. They're made again when a mod shows"), t("Deleting the thumbnails"));
+    case "cache": return clear("cache", null, true, t("Deletes the pictures taken out of .gachamod files. They're taken out again when a file is opened"), t("Deleting the pictures taken out of .gachamod files"));
+    case "staging": return clear("staging", null, false, t("Deletes files left from unpacking downloads. Installs in progress keep theirs"), t("Deleting the files left from unpacking"),
+      t("Nothing to clear. Installs in progress keep their files"));
+    case "icons": return clear("icons", null, true, t("Deletes the saved game icons. They're taken from the games again when needed. Desktop quickstart shortcuts keep their icons"), t("Deleting the saved game icons"));
+    case "media": return clear("media-unused", null, false, t("Deletes the pictures no profile uses"), t("Deleting the pictures no profile uses"), t("Every picture here is used by a profile"), t("Clear unused"));
     case "extensions":
     case "extensions-trash": return <Button size="sm" variant="ghost" onClick={() => go({ view: "extensions" })} title={t("Opens Extensions")}>{t("View extensions")}</Button>;
     case "database": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "disk-backups" })} title={t("Shows the daily copies of the database, with the size of each")}>{t("View backups")}</Button>;
     case "logs": return <>
-      <Button size="sm" variant="ghost" onClick={() => void clearStored("logs-old", null, "logs", false, t("No old logs to clear. The logs in use stay"))}
-        title={t("Deletes the old log, crash files already sent and rendering incident files. The logs in use stay")}>{t("Clear old")}</Button>
+      {clear("logs-old", null, false, t("Deletes the old log, crash files already sent and rendering incident files. The logs in use stay"), t("Deleting the old logs"),
+        t("No old logs to clear. The logs in use stay"), t("Clear old"))}
       <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "logs" })} title={t("Opens Settings, Feedback, privacy and logs: Log files")}>{t("Log settings")}</Button>
     </>;
     case "fixers": return <Button size="sm" variant="ghost" onClick={() => go({ view: "tools", section: "fixes" })} title={t("Opens Tools > Fixes")}>{t("Open Fixes")}</Button>;
     case "ai": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-ai-key" })} title={t("Opens Settings, AI helper: the Gemini key")}>{t("AI helper settings")}</Button>;
     case "login": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "account" })} title={t("Opens Settings, GameBanana: signing out deletes the sign-in")}>{t("GameBanana settings")}</Button>;
-    case "setup": return <Button size="sm" variant="ghost" onClick={() => void clearStored("setup", null, "setup", false, t("Nothing to clear. An install in progress keeps the files"))}
-      title={t("Deletes files left by an XXMI Launcher install that stopped part way")}>{t("Clear")}</Button>;
-    case "nrmm-trash": return <Button size="sm" variant="ghost" onClick={() => void recycleNrmm()}
-      title={t("Moves the leftovers to the Recycle Bin, where Windows can still put them back")}>{t("Move to Recycle Bin")}</Button>;
+    case "setup": return clear("setup", null, false, t("Deletes files left by an XXMI Launcher install that stopped part way"), t("Deleting the files the XXMI Launcher install left"),
+      t("Nothing to clear. An install in progress keeps the files"));
+    case "nrmm-trash": return <JobButton job={clearKey("nrmm-trash", null)} label={t("Move to Recycle Bin")} title={t("Moves the leftovers to the Recycle Bin, where Windows can still put them back")}
+      doing={t("Moving")} doingTitle={t("Moving the leftovers to the Recycle Bin")} onClick={() => void recycleNrmm()} />;
     case "xxmi": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "xxmi" })} title={t("Opens Settings, Games: XXMI Launcher, where it can be uninstalled")}>{t("XXMI Launcher settings")}</Button>;
     case "extension-data": return <>
       <Button size="sm" variant="ghost" onClick={() => go({ view: "extensions" })} title={t("Opens Extensions")}>{t("View extensions")}</Button>
-      <Button size="sm" variant="ghost" onClick={() => void clearStored("extension-data-gone", null, "extension-data", false, t("No removed extension has saved data"))}
-        title={t("Deletes the saved data of extensions that are no longer installed")}>{t("Clear unused")}</Button>
+      {clear("extension-data-gone", null, false, t("Deletes the saved data of extensions that are no longer installed"), t("Deleting the saved data of removed extensions"),
+        t("No removed extension has saved data"), t("Clear unused"), jobsNow.has(clearKey("extension-data", null)))}
       <ClearAsk label={t("Clear all")} title={t("Deletes what every extension saved, after asking")} heading={t("Delete what extensions saved?")}
-        what={t("Extensions lose their saved settings and start fresh.")} onYes={() => clearStored("extension-data", null, "extension-data", true)} />
+        what={t("Extensions lose their saved settings and start fresh.")} job={clearKey("extension-data", null)} doingTitle={t("Deleting what every extension saved")}
+        disabled={jobsNow.has(clearKey("extension-data-gone", null))} onYes={() => clearStored("extension-data", null, "extension-data", true)} />
     </>;
     case "archive": return <Button size="sm" variant="ghost" onClick={() => go({ view: "library", tab: "archive" })} title={t("Opens Mods > Trash")}>{t("View trash")}</Button>;
-    case "webview": return <Button size="sm" variant="ghost" onClick={() => void clearWindowCache()} title={t("Deletes the window's cached pictures and pages the next time gachamod starts. Saved settings stay")}>{t("Clear")}</Button>;
+    case "webview": return <JobButton job={clearKey("webview", null)} label={t("Clear")} title={t("Deletes the window's cached pictures and pages the next time gachamod starts. Saved settings stay")}
+      doing={t("Clearing")} doingTitle={t("Measuring the window's cache")} onClick={() => void clearWindowCache()} />;
     case "browser-cache": return <Button size="sm" variant="ghost" onClick={clearBrowserCache} title={t("Deletes the saved portraits, icons, creator stats and recent searches. They load again when needed")}>{t("Clear")}</Button>;
     case "others": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "tools", section: "others" })} title={t("Opens Tools, Share and import: Mods from other managers")}>{t("Move them in")}</Button> : null;
     default: return null;
@@ -739,7 +796,7 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
             {list.slice(0, shown).map((m) => (
               <li key={m.id} className="st-mod">
                 <button type="button" className="st-mod-b" onClick={() => openMod(m)} title={t("Open {name} in Mods", { name: m.name })}>
-                  <Preview className="st-thumb" src={m.nsfw && nsfw === "hide" ? null : m.preview} thumb={m.thumb} blur={m.nsfw && nsfw === "blur"} icon="mods" />
+                  <Preview className="st-thumb" src={m.preview} thumb={m.thumb} blur={m.nsfw && nsfw !== "show"} icon="mods" />
                   <span className="st-mod-t"><b>{m.name}</b>
                     <span className="hint">{[m.character ?? "", sc === "all" ? shortOf(m.game) : "", tn(m.files, "{n} file", "{n} files")].filter(Boolean).join(" · ")}</span>
                   </span>

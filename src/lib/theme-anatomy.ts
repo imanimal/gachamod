@@ -101,6 +101,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".check > .check-box (.i), .check-t; .on, .off", what: "checkbox" },
       { sel: ".swatch; .on", what: "round colour button, --c is the colour" },
       { sel: ".pchips .pchip (.pchip-img, .pchip-t, .pchip-n); .on", what: "row of round character pictures" },
+      { sel: ".side-row > .ibtn.btn-secondary.side-arrow; .is-l, .is-r, .is-on", what: "frame of a row that scrolls sideways, with a small arrow at each end, shown (.is-on) while there is more that way. The row fades out at that end ([data-more-l], [data-more-r], --side-fade)" },
     ],
   },
   {
@@ -139,7 +140,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
   },
   {
     id: "library", name: "Mods screen", parts: [
-      { sel: ".library-chars > .chip.char-chip, .library-chars-sep", what: "type and character chips under the header" },
+      { sel: ".mods-tools, .pick-chip, .mods-tools-end", what: "filters; .pick-chip picks characters in All mods" },
       { sel: ".mod-grid; .cards, .is-list", what: "mods as cards or a list" },
       { sel: ".mod-card.card > .mod-card-hit (.mod-card-img), .mod-card-body (.mod-card-name, .mod-card-char, .mod-card-meta), .mod-card-badges, .mod-card-foot", what: "one mod; .mod-card-hit holds the picture and the ::after covers the card to open it" },
       { sel: ".mod-card-badges > .mod-card-health, .mod-card-fav, .badge", what: "tags on the picture" },
@@ -166,10 +167,10 @@ export const THEME_ANATOMY: ThemeArea[] = [
     ],
   },
   {
-    id: "characters", name: "Characters screen", parts: [
+    id: "characters", name: "Characters in Mods", parts: [
       { sel: ".roster > .portrait.roster-tile > .portrait-bg, .portrait-img, .roster-owned, .portrait-c, .portrait-n; .dim", what: "grid: worn skin faint behind, portrait, owned mark, mod count, name; .dim has no mods" },
-      { sel: ".char-hero > .char-hero-pic, .char-hero-t (.char-hero-back, .char-hero-name, .char-hero-a), .char-hero-nav", what: "a character's page header" },
-      { sel: ".char-strip-wrap > .pchips.char-strip", what: "row of other characters" },
+      { sel: ".char-hero > .char-hero-pic | .char-hero-icon, .char-hero-t (.char-hero-back, .char-hero-name, .char-hero-a), .char-hero-nav", what: "mods screen top bar; the icon is for All mods or a type" },
+      { sel: ".char-strip-wrap > .side-row > .pchips.char-strip (.pchip, .pchip-icon, .library-chars-sep)", what: "types and characters" },
     ],
   },
   {

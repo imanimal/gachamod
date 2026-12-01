@@ -19,6 +19,7 @@ import { installGamepad, moveFocus } from "../../lib/gamepad";
 import { installUndoKeys } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
 import "../../lib/places";
+import { modOutfit } from "../../lib/outfits";
 import { pref, useNsfw } from "../../lib/prefs";
 import { back, consumeRoute, currentGame, currentRoute, go, onApp, refreshGames, reloadKeyOf, replaceRoute, setGame, useBadges, useGameId, useGames, useRoute, type Route, type View } from "../../lib/store";
 import { held, listen } from "../../lib/tauri";
@@ -312,16 +313,15 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
       const m = mods.find((x) => x.id === id);
       const w = m && everyone.find((x) => x.mods.some((y) => y.id === id) || x.group?.mods.some((y) => y.modId === id));
       if (m) { setQ(""); setSel(w?.name ?? null); setDetail({ mod: m }); }
-      consumeRoute(["modId"]);
+      consumeRoute(["modId", "character"]);
       return;
     }
-    if (route.view === "characters") {
+    if (route.view === "library" && route.character) {
       if (loading) return;
       const name = route.character;
-      const w = name ? everyone.find((x) => x.name.toLowerCase() === name.toLowerCase()) : null;
+      const w = everyone.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (w) { setQ(""); setDetail(null); setSel(w.name); replaceRoute({ view: "library" }); }
-      else if (name) { openWithFilters(game, { character: name }); replaceRoute({ view: "browse" }); }
-      else replaceRoute({ view: "library" });
+      else { openWithFilters(game, { character: name }); replaceRoute({ view: "browse" }); }
       return;
     }
     if (tabOf(route)) return;
@@ -604,7 +604,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                         const fresh = !!info && isNewSkin(game, info, who.group!, m.modId);
                         return (
                           <Tile key={m.modId} i={i + 1} on={who.group!.active === m.slot} busy={busy === `${who.name}-${m.slot}`} name={m.name} src={fileUrl(m.preview)} blur={full?.nsfw}
-                            fresh={fresh} onHint={tipFor(who.name, fresh)} shift={!!full && !!who.showing && who.group!.active !== m.slot}
+                            outfit={tileOutfit(full)} fresh={fresh} onHint={tipFor(who.name, fresh)} shift={!!full && !!who.showing && who.group!.active !== m.slot}
                             title={who.group!.active === m.slot ? t("{name} is showing", { name: m.name }) : !m.enabled ? t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })
                               : who.showing && full ? t("Show {name}. Shift+click or Shift+Enter shows it next to {showing} instead, and it stops switching in game", { name: m.name, showing: who.showing })
                               : t("Show {name}", { name: m.name })}
@@ -622,7 +622,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                     <div className="ov-grid">
                       {who.mods.filter((m) => !words || who.name.toLowerCase().includes(words) || m.name.toLowerCase().includes(words)).map((m, i) => (
                         <Tile key={m.id} i={i} on={m.enabled} check shift={!m.enabled && !!m.character} busy={busy === m.id} name={m.name} src={fileUrl(m.preview)} blur={m.nsfw}
-                          title={m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
+                          outfit={tileOutfit(m)} title={m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
                             : m.character ? t("Turn on {name} and {character}'s other mods off. Shift+click keeps them on", { name: m.name, character: m.character })
                             : t("{name} is off. Click to turn it on", { name: m.name })}
                           onPick={(shift) => void turn(m, !m.enabled, shift)} onMore={() => setDetail({ mod: m })} menu={() => modMenu(m)} />
@@ -684,10 +684,17 @@ function whoTip(w: Who): string {
 
 /** `onPick` gets whether Shift was held. `menu`: its right-click menu. `fresh`: a skin not shown in game yet, marked
  *  New; `onHint` hears when it has the pointer or the focus, so the menu can say what to do if it looks wrong. */
-function Tile({ i, on, check, busy, name, src, icon = "mods", blur, fresh, shift, title, onPick, onMore, onHint, menu }: {
+function tileOutfit(m: ModEntry | null | undefined) {
+  const o = m ? modOutfit(m) : null;
+  return o && m?.character ? { character: m.character, name: o.name } : null;
+}
+
+function Tile({ i, on, check, busy, name, src, icon = "mods", blur, fresh, shift, title, onPick, onMore, onHint, menu, outfit }: {
   i: number; on: boolean; check?: boolean;
   /** Shift+Enter does something different here (turns it on next to the others). */
   shift?: boolean; busy?: boolean; name: string; src?: string; icon?: "mods" | "block"; blur?: boolean; fresh?: boolean; title: string;
+  /** The official outfit the mod needs (lib/outfits.ts), after its name. */
+  outfit?: { character: string; name: string } | null;
   onPick: (shift: boolean) => void; onMore?: () => void; onHint?: (on: boolean) => void; menu?: () => MenuEntry[];
 }) {
   const nsfw = useNsfw();
@@ -698,7 +705,8 @@ function Tile({ i, on, check, busy, name, src, icon = "mods", blur, fresh, shift
         onFocus={() => onHint?.(true)} onBlur={() => onHint?.(false)} onMouseEnter={() => onHint?.(true)} onMouseLeave={() => onHint?.(false)}
         onKeyDown={(e) => { if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); onPick(true); } }}>
         <span className={`ov-pic${blur && nsfw !== "show" ? " blur" : ""}`}>{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name={icon} />}</span>
-        <span className="ov-label"><span className="ov-t">{name}</span>{fresh && <span className="ov-new">{t("New")}</span>}{on && <span className="ov-check"><Icon name="check" /></span>}</span>
+        <span className="ov-label"><span className="ov-t">{name}{outfit && <span className="ov-outfit"
+          title={t("Made for {name}'s {outfit} outfit, so it only shows while {name} wears that outfit in game", { name: outfit.character, outfit: outfit.name })}> · {outfit.name}</span>}</span>{fresh && <span className="ov-new">{t("New")}</span>}{on && <span className="ov-check"><Icon name="check" /></span>}</span>
       </button>
       {onMore && <IconButton size="sm" icon="info" label={t("Details of {name}", { name })} title={t("Details (I)")} className="ov-more" onClick={onMore} />}
     </div>

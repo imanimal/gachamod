@@ -18,12 +18,15 @@ import { refreshGameIcon } from "../ui/GameBadge";
 import { sideCollapsed, toggleHelp, toggleSide } from "./state";
 import { openActivity } from "./Activity";
 import { shuffleOutfits } from "../screens/library/shuffle";
+import { checkingUpdates, scanMods, scanningMods, updateCheck } from "../screens/library/data";
 
 // ── actions shared by the palette, the game menu and the sidebar ──
 
 export async function rescan(game: GameState) {
+  // a read already running is waited for, and whoever started it says what it found
+  if (scanningMods(game.id)) { toast(t("Reading the Mods folder")); await scanMods(game.id).catch(() => {}); return; }
   try {
-    const l = await library.scan(game.id);
+    const l = await scanMods(game.id);
     emitApp({ type: "library-refresh", game: game.id });
     toast(tn(l.length, "Found {n} mod", "Found {n} mods"));
   } catch (e) { toast(errorText(e), true); return; }
@@ -32,16 +35,20 @@ export async function rescan(game: GameState) {
 }
 
 export async function checkModUpdates(game: GameState, quiet = false) {
-  // one toast that turns into the result
-  const id = quiet ? null : toast(t("Checking for mod updates"));
-  const say = (text: string, action?: ToastAction, bad = false) => { if (id === null || !retoast(id, text, action, bad)) toast(text, bad, action); };
-  try {
-    const ids = await checkUpdates(await library.list(game.id));
-    await library.markUpdates(game.id, ids);
-    emitApp({ type: "library-refresh", game: game.id });
-    say(ids.length ? tn(ids.length, "{n} mod has an update", "{n} mods have an update") : t("Every mod is up to date"),
-      ids.length ? { label: t("View updates"), run: () => { setGame(game.id); go({ view: "library", flag: "updates" }); } } : undefined);
-  } catch (e) { say(errorText(e), undefined, true); }
+  // one check per game at a time: asking while one runs waits for it, and that one says the result
+  if (!quiet && checkingUpdates(game.id)) toast(t("Checking for mod updates"));
+  return updateCheck(game.id, async () => {
+    // one toast that turns into the result
+    const id = quiet ? null : toast(t("Checking for mod updates"));
+    const say = (text: string, action?: ToastAction, bad = false) => { if (id === null || !retoast(id, text, action, bad)) toast(text, bad, action); };
+    try {
+      const ids = await checkUpdates(await library.list(game.id));
+      await library.markUpdates(game.id, ids);
+      emitApp({ type: "library-refresh", game: game.id });
+      say(ids.length ? tn(ids.length, "{n} mod has an update", "{n} mods have an update") : t("Every mod is up to date"),
+        ids.length ? { label: t("View updates"), run: () => { setGame(game.id); go({ view: "library", tab: "updates" }); } } : undefined);
+    } catch (e) { say(errorText(e), undefined, true); }
+  });
 }
 
 export function openModsFolder(game: GameState) {
@@ -87,10 +94,12 @@ registerMenu("game", ({ id }) => {
     { label: t("Play without mods"), icon: "play", title: t("Starts the game with no mods"), disabled: g.running || !g.gameDir, onClick: () => void play(g, true) },
     "-",
     { label: t("Open Mods folder"), icon: "folder", disabled: !g.modsDir, title: g.modsDir ?? undefined, onClick: () => openModsFolder(g) },
-    { label: t("Rescan mods"), icon: "refresh", title: t("Reads the Mods folder again, then checks every mod for updates on GameBanana"), disabled: !g.modsDir, onClick: () => void rescan(g) },
+    scanningMods(id)
+      ? { label: t("Reading the Mods folder"), icon: "refresh", disabled: true }
+      : { label: t("Rescan mods"), icon: "refresh", title: t("Reads the Mods folder again, then checks every mod for updates on GameBanana"), disabled: !g.modsDir, onClick: () => void rescan(g) },
     // on Settings' Games page already, Tools is the place left to go for this game
     cur && showsPage("settings", "games")
-      ? { label: t("Tools"), icon: "tools", keys: "Ctrl+7", onClick: () => go("tools") }
+      ? { label: t("Tools"), icon: "tools", keys: "Ctrl+6", onClick: () => go("tools") }
       : { label: t("Game settings"), icon: "settings", onClick: () => { setGame(id); go({ view: "settings", section: "games" }); } },
     { label: t("Reload the icon"), icon: "image", title: t("After setting the game folder, the icon comes from the game itself"), onClick: () => refreshGameIcon(id) },
     "-",
@@ -110,12 +119,14 @@ const findable = (title: string, keywords: string) => (english(title) === title 
 const PAGES: Array<{ route: Route; title: (g: GameId | null) => string; keywords: string; icon: Command["icon"]; hint?: string; where?: string }> = [
   { route: { view: "home" }, title: () => t("Home"), keywords: "start main dashboard overview front", icon: "home", hint: "Ctrl+1" },
   { route: { view: "library" }, title: () => t("Mods"), keywords: "library installed my mods list manage enable disable toggle", icon: "mods", hint: "Ctrl+3" },
-  { route: { view: "characters" }, title: (g) => charNoun(g), keywords: "characters agents resonators roster heroes cast skins", icon: "characters", hint: "Ctrl+4" },
+  { route: { view: "library", tab: "roster" }, title: (g) => charNoun(g), keywords: "characters agents resonators roster heroes cast skins", icon: "characters", where: t("Mods") },
+  { route: { view: "library", tab: "all" }, title: () => t("All mods"), keywords: "all mods list every installed flat", icon: "mods", where: t("Mods") },
   { route: { view: "browse" }, title: () => t("Browse GameBanana"), keywords: "browse gamebanana online find new mods download discover store shop", icon: "browse", hint: "Ctrl+2" },
-  { route: { view: "downloads" }, title: () => t("Downloads"), keywords: "queue downloading progress installs transfers", icon: "downloads", hint: "Ctrl+5" },
-  { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "presets loadouts sets outfits teams switch save", icon: "profiles", hint: "Ctrl+6" },
-  { route: { view: "tools" }, title: () => t("Tools"), keywords: "utilities fixes conflicts share shader cache logs dev", icon: "tools", hint: "Ctrl+7" },
-  { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup", icon: "settings", hint: "Ctrl+8" },
+  { route: { view: "downloads" }, title: () => t("Downloads"), keywords: "queue downloading progress installs transfers", icon: "downloads", hint: "Ctrl+4" },
+  { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "presets loadouts sets outfits teams switch save", icon: "profiles", hint: "Ctrl+5" },
+  { route: { view: "tools" }, title: () => t("Tools"), keywords: "utilities fixes conflicts share shader cache logs dev", icon: "tools", hint: "Ctrl+6" },
+  { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup", icon: "settings", hint: "Ctrl+7" },
+  { route: { view: "library", tab: "updates" }, title: () => t("Mod updates"), keywords: "updates update new version newer outdated update all selected gamebanana", icon: "update", where: t("Mods › Updates") },
   { route: { view: "library", tab: "problems" }, title: () => t("Problems"), keywords: "problems broken conflicts conflicting missing files no ini errors not showing game update fix", icon: "warn", where: t("Mods › Problems") },
   { route: { view: "library", tab: "archive" }, title: () => t("Trash"), keywords: "removed deleted trash bin recycle restore redownload archive history", icon: "trash", where: t("Mods › Trash") },
   { route: { view: "settings", section: "games" }, title: () => t("Game folders"), keywords: "paths folders setup add game xxmi location directory", icon: "folder", where: t("Settings › Games") },
@@ -157,8 +168,10 @@ registerCommands("shell.actions", () => {
       { id: "act:play", title: t("Play {game}", { game: gameName(g) }), section: "Actions", icon: "play", keywords: "start launch run game", hint: "Ctrl+Enter", priority: 6, run: () => void play(g) },
       { id: "act:vanilla", title: t("Play without mods"), section: "Actions", icon: "play", keywords: "vanilla clean start launch no mods", run: () => void play(g, true) },
       { id: "act:shuffle", title: t("Shuffle outfits"), section: "Actions", icon: "dice", keywords: "random randomize randomise outfits skins surprise mix", run: () => void shuffleOutfits(g.id).catch((e) => toast(errorText(e), true)) },
-      { id: "act:rescan", title: t("Rescan mods"), section: "Actions", icon: "refresh", keywords: "refresh reload scan look again find new check updates force", priority: 10, run: () => void rescan(g) },
-      { id: "act:updates", title: t("Check mods for updates"), section: "Actions", icon: "update", keywords: "update outdated new version gamebanana", priority: 10, run: () => void checkModUpdates(g) },
+      { id: "act:rescan", title: t("Rescan mods"), section: "Actions", icon: "refresh", keywords: "refresh reload scan look again find new check updates force", priority: 10,
+        hint: scanningMods(g.id) ? t("Reading the Mods folder") : undefined, run: () => void rescan(g) },
+      { id: "act:updates", title: t("Check mods for updates"), section: "Actions", icon: "update", keywords: "update outdated new version gamebanana", priority: 10,
+        hint: checkingUpdates(g.id) ? t("Checking for mod updates") : undefined, run: () => void checkModUpdates(g) },
       { id: "act:folder", title: t("Open the Mods folder"), section: "Actions", icon: "folder", keywords: "explorer files directory location show in folder", run: () => openModsFolder(g) },
     );
   }

@@ -1,6 +1,7 @@
-// What the download queue is doing with one GameBanana mod, for its Browse card: the shared queue store (useQueue.ts),
-// and the event that opens the variant picker (OnlineOverlays hears it). Owner: BROWSE area.
-import { useSyncExternalStore } from "react";
+// What the download queue is doing with one GameBanana mod, for its Browse card and for a Mods card's update: the
+// shared queue store (useQueue.ts), and the event that opens the variant picker (OnlineOverlays hears it).
+// Owner: BROWSE area.
+import { useMemo, useSyncExternalStore } from "react";
 import type { GameId, QueueItem } from "../../lib/api";
 import { getQueue, subscribeQueue } from "./useQueue";
 
@@ -25,4 +26,47 @@ export function activeFor(list: QueueItem[], game: GameId, modId: number): Queue
 export function useQueueItem(game: GameId, modId: number): QueueItem | undefined {
   // a progress event replaces only the item that moved, so only that mod's card redraws
   return useSyncExternalStore(subscribeQueue, () => activeFor(getQueue().items, game, modId));
+}
+
+/** A queue item's id and state, without its byte counts. */
+export interface QueueStep { id: number; state: QueueItem["state"] }
+
+/** What the queue is doing with this mod, if anything (0 asks about none). Only a change of state redraws, not
+ *  every few bytes of a download. */
+export function useQueueStep(game: GameId, modId: number): QueueStep | undefined {
+  const key = useSyncExternalStore(subscribeQueue, () => {
+    const q = modId ? activeFor(getQueue().items, game, modId) : undefined;
+    return q ? `${q.state}:${q.id}` : "";
+  });
+  return useMemo(() => {
+    if (!key) return undefined;
+    const [state, id] = key.split(":");
+    return { state: state as QueueItem["state"], id: Number(id) };
+  }, [key]);
+}
+
+/** The GameBanana mods the queue is still getting for a game with each one's step, as "12:downloading:7,40:waiting:9":
+ *  a string, so a download's progress redraws nothing. */
+function goingKey(game: GameId): string {
+  const best = new Map<number, QueueItem>();
+  for (const i of getQueue().items) {
+    const r = RANK[i.state];
+    if (i.req.game !== game || !r) continue;
+    const b = best.get(i.req.gbModId);
+    if (!b || r > (RANK[b.state] ?? 0)) best.set(i.req.gbModId, i);
+  }
+  return [...best].sort((a, b) => a[0] - b[0]).map(([m, i]) => `${m}:${i.state}:${i.id}`).join(",");
+}
+const toMap = (key: string): ReadonlyMap<number, QueueStep> => new Map(!key ? [] : key.split(",").map((part) => {
+  const [m, state, id] = part.split(":");
+  return [Number(m), { state: state as QueueItem["state"], id: Number(id) }] as const;
+}));
+
+/** The GameBanana mods the queue is getting for a game right now (waiting, downloading, installing or waiting for a
+ *  pick), with what it's doing. Right while something on screen uses the queue (useQueuedMods, useQueue). */
+export const queuedNow = (game: GameId): ReadonlyMap<number, QueueStep> => toMap(goingKey(game));
+
+export function useQueuedMods(game: GameId): ReadonlyMap<number, QueueStep> {
+  const key = useSyncExternalStore(subscribeQueue, () => goingKey(game));
+  return useMemo(() => toMap(key), [key]);
 }

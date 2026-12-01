@@ -1,26 +1,29 @@
 // The sidebar: the GameBanana account, the current game (with a row of the other games when two or more are shown), big
 // view buttons, the game's profiles one click away, and Play at the bottom. Browse and Downloads carry the soft
 // first-time rings (hints.ts). Folds to an icon rail with Ctrl+B or its
-// button (remembered). When the window is short the profile list scrolls and the rest stays.
+// button (remembered). When the window is short the profile list scrolls and the rest stays. The views and the
+// profiles can be dragged into another order, or moved with Alt+Up and Alt+Down (ui/dragSort.ts).
 // Layout attributes on <html> (set by lib/theme.ts): data-density, data-sidebar, data-nav.
 // Owner: SHELL area.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { errorText, queue, type GameState, type Profile } from "../lib/api";
-import { charNoun, gameName, gameShort } from "../lib/games";
+import { gameName, gameShort } from "../lib/games";
 import { stops, t, tn } from "../lib/i18n";
 import { extensionPages, useExtensions } from "../lib/extensions";
 import { allGames, currentGame, currentRoute, go, setGame, useBadges, useDailyGames, useGame, useGames, useRoute, useShownGames, type View } from "../lib/store";
 import { showsPage } from "../lib/here";
+import { jsonPref } from "../lib/prefs";
 import { Icon } from "../ui/Icon";
 import { GameBadge, gameIconNow } from "../ui/GameBadge";
 import { menuFor, openMenu, type MenuEntry } from "../ui/ContextMenu";
+import { moveMenu, useDragSort } from "../ui/dragSort";
 import { withoutKeys } from "../lib/menuHints";
 import { SideDeco } from "../ui/Deco";
 import { toast } from "../ui/toast";
 import { PlayButton } from "../screens/home/PlayButton";
 import { extIcon } from "../screens/extensions/Extensions";
 import { quickNewProfile, switchTo } from "../screens/profiles/actions";
-import { useProfiles, useSwitching } from "../screens/profiles/data";
+import { useProfileOrder, useProfiles, useSwitching } from "../screens/profiles/data";
 import { newProfileMenu } from "../screens/profiles/menus";
 import { ProfileThumb } from "../screens/profiles/ProfileThumb";
 import { downloadsTipText, useDownloadsCounts } from "../screens/browse/downloadsTip";
@@ -29,9 +32,22 @@ import { useHint } from "./hints";
 import { KEY_VIEWS, VIEW_INFO } from "./names";
 import { toggleSide, useSideCollapsed } from "./state";
 import { checkModUpdates, openModsFolder, rescan } from "./commands";
+import { checkingUpdates, scanningMods } from "../screens/library/data";
 
 // Profiles has its own list under the views
 const NAV: View[] = KEY_VIEWS.filter((v) => v !== "profiles");
+/** The order the views were dragged into (empty: the first order). Ctrl+1 to Ctrl+8 stay with their views. */
+const navOrder = jsonPref<View[]>("ui.navOrder", []);
+/** The saved order, with any view it doesn't name (one added later) at its usual place. */
+function orderNav(saved: View[]): View[] {
+  const out = (Array.isArray(saved) ? saved : []).filter((v, i, a) => NAV.includes(v) && a.indexOf(v) === i);
+  NAV.forEach((v, i) => {
+    if (out.includes(v)) return;
+    const prev = NAV.slice(0, i).reverse().find((p) => out.includes(p));
+    out.splice(prev ? out.indexOf(prev) + 1 : 0, 0, v);
+  });
+  return out;
+}
 
 const below = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.bottom + 4 }; };
 const beside = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.right + 6, y: r.top }; };
@@ -154,23 +170,29 @@ function GameStrip({ others, next, more }: { others: GameState[]; next?: string;
 
 // ── views ──
 
-/** Right-click on a nav item: the everyday actions for that page. Others get the page menu. */
-const navMenu = (v: View) => {
-  if (v !== "library" && v !== "downloads") return undefined;
-  return (e: ReactMouseEvent) => {
-    e.preventDefault(); e.stopPropagation();
-    const at = { x: e.clientX, y: e.clientY };
-    if (v === "library") {
-      const g = currentGame();
-      if (!g) return;
-      openMenu(at, [
-        { label: t("Check for updates"), icon: "update", onClick: () => void checkModUpdates(g) },
-        { label: t("Rescan mods"), icon: "refresh", title: t("Reads the Mods folder again, then checks every mod for updates on GameBanana"), disabled: !g.modsDir, onClick: () => void rescan(g) },
-        { label: t("Open Mods folder"), icon: "folder", disabled: !g.modsDir, title: g.modsDir ?? undefined, onClick: () => openModsFolder(g) },
-      ]);
-      return;
-    }
-    void queue.get().then((s) => {
+/** Right-click on a nav item: the everyday actions for that page, then moving it. */
+const navMenu = (v: View, move: () => MenuEntry[], updates = 0) => (e: ReactMouseEvent) => {
+  e.preventDefault(); e.stopPropagation();
+  const at = { x: e.clientX, y: e.clientY };
+  if (v === "library") {
+    const g = currentGame();
+    openMenu(at, [
+      g && updates > 0 && { label: t("View updates ({n})", { n: updates }), icon: "update", title: t("Every mod with an update in one list, to pick which to update"),
+        onClick: () => go({ view: "library", tab: "updates" }) },
+      g && (checkingUpdates(g.id)
+        ? { label: t("Checking for mod updates"), icon: "update", disabled: true }
+        : { label: t("Check for updates"), icon: "update", onClick: () => void checkModUpdates(g) }),
+      g && (scanningMods(g.id)
+        ? { label: t("Reading the Mods folder"), icon: "refresh", disabled: true }
+        : { label: t("Rescan mods"), icon: "refresh", title: t("Reads the Mods folder again, then checks every mod for updates on GameBanana"), disabled: !g.modsDir, onClick: () => void rescan(g) }),
+      g && { label: t("Open Mods folder"), icon: "folder", disabled: !g.modsDir, title: g.modsDir ?? undefined, onClick: () => openModsFolder(g) },
+      g && "-",
+      ...move(),
+    ]);
+    return;
+  }
+  if (v !== "downloads") { openMenu(at, move()); return; }
+  void queue.get().then((s) => {
       const failed = s.items.filter((i) => i.state === "failed" && allGames().find((g) => g.id === i.req.game)?.modsDir);
       openMenu(at, [
         // in Downloads already: Browse, where downloads come from
@@ -179,9 +201,10 @@ const navMenu = (v: View) => {
           : { label: t("Open Downloads"), icon: "downloads", keys: `Ctrl+${KEY_VIEWS.indexOf("downloads") + 1}`, onClick: () => go("downloads") },
         failed.length > 0 && { label: t("Retry failed ({n})", { n: failed.length }), icon: "refresh", title: t("Try every failed download again"),
           onClick: () => void Promise.all(failed.map((i) => queue.retry(i.id))).catch((err) => toast(errorText(err), true)) },
+        "-",
+        ...move(),
       ]);
-    }).catch((err) => toast(errorText(err), true));
-  };
+  }).catch((err) => toast(errorText(err), true));
 };
 
 function Nav({ disabled }: { disabled: boolean }) {
@@ -192,8 +215,15 @@ function Nav({ disabled }: { disabled: boolean }) {
   const pages = extensionPages(useExtensions(), game?.id);
   const ringBrowse = useHint("browse") && !disabled && route.view !== "browse";
   const ringDownloads = useHint("downloads") && !!badges.downloads?.count && route.view !== "downloads";
+  const order = orderNav(navOrder.use());
+  const custom = order.some((v, i) => v !== NAV[i]);
+  const labelOf = (v: View) => VIEW_INFO[v].label;
+  const sort = useDragSort<View, HTMLElement>(order, (next, v) => void navOrder.set(next, t("Moved {page} in the sidebar", { page: labelOf(v) })), disabled);
+  const move = (v: View) => (): MenuEntry[] => [...moveMenu(sort, v),
+    custom && { label: t("First order"), icon: "undo", title: t("Puts the sidebar pages back in the order gachamod started with"),
+      onClick: () => void navOrder.set([], t("Put the sidebar pages back in their first order")) }];
   // a hinted view looks like the selected one, faded: take the theme's own selection colour from the selected button
-  const navRef = useRef<HTMLElement>(null);
+  const navRef = sort.ref;
   useLayoutEffect(() => {
     const nav = navRef.current;
     const on = nav?.querySelector<HTMLElement>(".nv.on");
@@ -203,13 +233,15 @@ function Nav({ disabled }: { disabled: boolean }) {
   });
   return (
     <nav className="side-nav" aria-label={t("Views")} ref={navRef}>
-      {NAV.map((v) => {
+      {order.map((v) => {
         const b = badges[v];
-        const label = v === "characters" ? charNoun(game?.id) : VIEW_INFO[v].label;
+        const label = labelOf(v);
         const key = KEY_VIEWS.indexOf(v) + 1;
         const ring = (v === "browse" && ringBrowse) || (v === "downloads" && ringDownloads);
         const off = disabled && v !== "settings";
-        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : b?.count ? (v === "library" ? t("{n} with updates", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
+        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : b?.count ? (v === "library" ? t("{n} with updates. Click the number to see them", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
+        // the number on Mods opens the Updates tab; the rest of the button opens Mods as usual
+        const updates = v === "library" ? b?.count ?? 0 : 0;
         // each part is a whole sentence of its own
         const tip = stops([t("{page} (Ctrl+{key})", { page: label, key }), count,
           ring ? (v === "browse" ? t("Find mods on GameBanana and install them in one click") : t("See how your downloads are going")) : ""]
@@ -218,7 +250,8 @@ function Nav({ disabled }: { disabled: boolean }) {
         const on = route.view === v || (v === "settings" && route.view === "extensions" && !route.ext);
         return (
           <button key={v} type="button" className={`nv${on ? " on" : ""}${ring ? " is-hint" : ""}`} aria-current={on ? "page" : undefined}
-            onClick={() => go(v)} title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v)}>
+            onClick={(e) => (updates && (e.target as Element).closest(".nv-b") ? go({ view: "library", tab: "updates" }) : go(v))}
+            title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates)} {...sort.item(v)}>
             <Icon name={VIEW_INFO[v].icon} /><span className="nv-t" title={label}>{label}</span>
             {b && <span className={`nv-b t-${b.tone ?? "accent"}`}>{b.count ? b.count : ""}</span>}
           </button>
@@ -241,7 +274,8 @@ function Nav({ disabled }: { disabled: boolean }) {
 // ── profiles ──
 
 function ProfileList({ game }: { game: GameState }) {
-  const { list } = useProfiles(game.id);
+  const { list, move } = useProfileOrder(game.id, useProfiles(game.id).list);
+  const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null);
   const collapsed = useSideCollapsed();
   // a switch started anywhere (this list, Home, a menu, search) shows here
   const sw = useSwitching();
@@ -264,7 +298,8 @@ function ProfileList({ game }: { game: GameState }) {
         : { label: t("Manage profiles"), icon: "profiles", onClick: () => go("profiles") },
     ];
     e.preventDefault(); e.stopPropagation();
-    openMenu({ x: e.clientX, y: e.clientY }, items.length ? items : fallback);
+    const many = (list?.length ?? 0) > 1;
+    openMenu({ x: e.clientX, y: e.clientY }, [...(items.length ? items : fallback), many && "-", ...(many ? moveMenu(sort, p.id) : [])]);
   };
 
   return (
@@ -273,7 +308,7 @@ function ProfileList({ game }: { game: GameState }) {
         <span className="side-h">{t("Profiles")}</span>
         <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+6)")}><Icon name="sliders" /></button>
       </div>
-      <div className="side-prof-list" role="list">
+      <div className="side-prof-list" role="list" ref={sort.ref}>
         {list === null && <span className="side-prof-wait" aria-hidden="true" />}
         {(list ?? []).map((p) => (
           // the list item adds no box, so the button stays the list's flex item
@@ -283,7 +318,7 @@ function ProfileList({ game }: { game: GameState }) {
               title={busy === p.id ? t("Switching to {name}", { name: p.name })
                 : p.active ? (p.hotkey ? t("{name} is on ({key} in game). Click to see the mods", { name: p.name, key: p.hotkey }) : t("{name} is on. Click to see the mods", { name: p.name }))
                 : p.hotkey ? t("Switch to {name} ({key} in game)", { name: p.name, key: p.hotkey }) : t("Switch to {name}", { name: p.name })}
-              onClick={() => void pick(p)} onContextMenu={ctx(p)}>
+              onClick={() => void pick(p)} onContextMenu={ctx(p)} {...sort.item(p.id)}>
               <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={collapsed ? 34 : 28} />
               <span className="side-p-t" title={p.name}>{p.name}</span>
               {busy === p.id ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="side-p-on" /> : p.hotkey ? <kbd className="side-p-k">{p.hotkey}</kbd> : null}

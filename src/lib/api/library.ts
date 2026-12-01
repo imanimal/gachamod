@@ -12,6 +12,9 @@ export interface MetaPatch {
   version?: string;
   /** Make it a sub-mod of this mod (an id), or "" to make it a mod of its own again. */
   parent?: string;
+  /** The official outfit it is for (an id from lib/outfits.ts), "default" for the usual look, or "" to let gachamod
+   *  find it again. */
+  outfit?: string;
 }
 
 /** A folder inside a mod with its own inis. `folder` is its name now (with DISABLED when off). */
@@ -64,7 +67,7 @@ export interface ArchiveEntry {
 }
 
 /** Everything about a profile, to put it back after a delete (Undo). */
-export interface ProfileSnapshot { profile: Profile; mods: Array<{ modId: string; enabled: boolean }>; vars: Array<{ modId: string; ini: string; var: string; value: string }> }
+export interface ProfileSnapshot { profile: Profile; mods: Array<{ modId: string; enabled: boolean }>; vars: Array<{ modId: string; ini: string; var: string; value: string }>; sort?: number | null }
 
 export const library = {
   scan: (game: GameId) => call<ModEntry[]>("library_scan", { game }),
@@ -108,6 +111,8 @@ export const library = {
    *  `recycle`, the files of mods with no GameBanana link go to the Recycle Bin instead of being deleted. */
   archiveForget: (keys: string[], recycle = false) => call<number>("archive_forget", { keys, recycle }),
   onChanged: (cb: (p: { game: GameId }) => void) => listen<{ game: GameId }>(EVENTS.libraryChanged, cb),
+  /** Card thumbnails made in the background since the list was read, as [preview, thumbnail] path pairs. */
+  onThumbs: (cb: (made: [string, string][]) => void) => listen<[string, string][]>(EVENTS.thumbsMade, cb),
 };
 
 export const characters = {
@@ -145,6 +150,8 @@ export const profiles = {
   create: (game: GameId, name: string, copyFrom: number | null) => call<Profile>("profile_create", { game, name, copyFrom }),
   update: (id: number, patch: ProfilePatch) => call<Profile>("profile_update", { id, patch }),
   remove: (id: number) => call<void>("profile_delete", { id }),
+  /** Put a game's profiles in this order (ids left out follow in their old order). Returns the new list. */
+  reorder: (game: GameId, ids: number[]) => call<Profile[]>("profiles_reorder", { game, ids }),
   activate: (id: number) => call<SwitchReport>("profile_activate", { id }),
   capture: (id: number) => call<Profile>("profile_capture", { id }),
   /** Library ids of the mods that are on in a profile. */

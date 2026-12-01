@@ -1,18 +1,20 @@
 // Profiles: saved loadouts for the current game (which mods are on and their options). A card is a mural of the
 // profile's mods; clicking it opens the profile's page (its mods, to add or take out), and its Switch button switches.
 // Make one from the mods on now or empty, duplicate, rename (F2), edit, set a
-// hotkey, delete (Del) with Undo. Right-click shows the same menu as everywhere else. Owner: HOME/PROFILES area.
+// hotkey, delete (Del) with Undo, drag a card (or Alt+Up and Alt+Down) to put it in another place. Right-click shows the
+// same menu as everywhere else, plus Move up and Move down. Owner: HOME/PROFILES area.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { GameId, Profile } from "../../lib/api";
 import { go, useGame, useRoute } from "../../lib/store";
 import { useHistory } from "../../lib/history";
 import { english, t, tn } from "../../lib/i18n";
 import { Badge, Button, Empty, IconButton, PageHeader, Skeleton, timeAgo, Waiting } from "../../ui/kit";
-import { menuFor, menuHandler, openMenu } from "../../ui/ContextMenu";
+import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { moveMenu, useDragSort, type DragSort } from "../../ui/dragSort";
 import { moveInGrid } from "../library/gridNav";
 import { Preview } from "../library/Preview";
 import { deleteProfile, renameProfile, startNewProfile, switchTo, takeEditRequest, useEditRequest, type EditFocus } from "./actions";
-import { openHotkeySettings, useCharacters, useHotkeysOn, useProfiles, useSwitching } from "./data";
+import { openHotkeySettings, useCharacters, useHotkeysOn, useProfileOrder, useProfiles, useSwitching } from "./data";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfilePage } from "./ProfilePage";
@@ -27,13 +29,15 @@ const seenNames = new Map<number, string>();
 export function Profiles() {
   const game = useGame()!;
   const gid = game.id;
-  const { list, reload, error } = useProfiles(gid);
+  const { list: loaded, reload, error } = useProfiles(gid);
+  const { list, move } = useProfileOrder(gid, loaded);
   const chars = useCharacters(gid);
   const history = useHistory();
   useEffect(() => { list?.forEach((p) => seenNames.set(p.id, p.name)); }, [list]);
   const [editing, setEditing] = useState<{ p: Profile; focus?: "name" | "hotkey" | "icon" | "banner" } | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
+  const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null || renaming !== null);
+  const gridRef = sort.ref;
   const request = useEditRequest();
   const route = useRoute();
   const page = route.profile !== undefined && list ? list.find((p) => p.id === route.profile) ?? null : undefined;
@@ -132,7 +136,7 @@ export function Profiles() {
       ) : (
         <div ref={gridRef} className="profile-grid">
           {list.map((p) => (
-            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} held={!!sw} renaming={renaming === p.id}
+            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} held={!!sw} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
               onPick={() => pick(p)} onOpen={() => go({ view: "profiles", profile: p.id })} onKey={(e) => onCardKey(e, p)}
               onRenamed={() => setRenaming(null)} onEdit={(f) => open(p, f)} />
           ))}
@@ -144,8 +148,10 @@ export function Profiles() {
   );
 }
 
-function ProfileCard({ game, p, chars, busy, held, renaming, onPick, onOpen, onKey, onRenamed, onEdit }: {
+function ProfileCard({ game, p, chars, busy, held, renaming, sort, onPick, onOpen, onKey, onRenamed, onEdit }: {
   game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean; held: boolean; renaming: boolean;
+  /** The grid's dragging, when there are cards to move between. */
+  sort: DragSort<number, HTMLDivElement> | null;
   onPick: () => void; onOpen: () => void; onKey: (e: KeyboardEvent) => void; onRenamed: () => void; onEdit: (focus?: EditFocus) => void;
 }) {
   const [name, setName] = useState(p.name);
@@ -153,7 +159,7 @@ function ProfileCard({ game, p, chars, busy, held, renaming, onPick, onOpen, onK
   const mainRef = useRef<HTMLButtonElement>(null);
   const ended = useRef(false);
   useEffect(() => { if (renaming) { setName(p.name); ended.current = false; } }, [renaming, p.name]);
-  const menu = () => menuFor("profile", { game, id: p.id });
+  const menu = (): MenuEntry[] => [...menuFor("profile", { game, id: p.id }), ...(sort ? ["-" as const, ...moveMenu(sort, p.id)] : [])];
 
   const finish = (save: boolean) => {
     // Enter or Esc ends it; the blur that follows must not save again
@@ -188,7 +194,7 @@ function ProfileCard({ game, p, chars, busy, held, renaming, onPick, onOpen, onK
 
   return (
     <article className={`card profile-card${p.active ? " is-active sel" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
-      onContextMenu={menuHandler(menu)}>
+      onContextMenu={menuHandler(menu)} {...sort?.item(p.id)}>
       {renaming
         ? <div className="profile-card-main">{body}</div>
         : <button ref={mainRef} type="button" className="profile-card-main" onClick={onOpen} onKeyDown={onKey}

@@ -177,7 +177,7 @@ pub fn export(db: &Db, with_profiles: bool, ui: &BTreeMap<String, String>) -> Re
 
 fn export_profiles(db: &Db) -> Result<Vec<ProfileOut>> {
     let rows: Vec<(i64, String, String, Option<String>, Option<String>, Option<String>, Option<String>, bool)> = {
-        let mut st = db.conn.prepare("SELECT id, game, name, icon, color, banner, description, active FROM profiles ORDER BY game, created_at, id")?;
+        let mut st = db.conn.prepare("SELECT id, game, name, icon, color, banner, description, active FROM profiles ORDER BY game, sort IS NULL, sort, created_at, id")?;
         let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get::<_, i64>(7)? != 0)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         v

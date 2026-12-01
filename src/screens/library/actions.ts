@@ -7,16 +7,20 @@ import type { MetaPatch } from "../../lib/api/library";
 import { checkUpdates, modPage, queueLatest } from "../../lib/gamebanana";
 import { fixMods } from "../../lib/fixes";
 import { record } from "../../lib/history";
-import { currentRoute, emitApp, go, replaceRoute } from "../../lib/store";
+import { currentGame, currentRoute, emitApp, go, goIn, patchRoute, replaceRoute } from "../../lib/store";
+import { onCharacterPage } from "../../lib/here";
+import { USUAL_LOOK, outfitFromName } from "../../lib/outfits";
 import { layoutPick } from "../../lib/theme";
 import { useSyncExternalStore } from "react";
 import { retoast, toast } from "../../ui/toast";
 import { profilesChanged } from "../profiles/data";
-import { changeStates, publish, removeMods, toggleMods } from "./data";
+import { changeStates, checkingUpdates, publish, removeMods, toggleMods, updateCheck } from "./data";
 import { previewChanged } from "./Preview";
 import { askOverlap } from "./overlap";
 import { notesText } from "../../lib/notes";
 import { english, t, tn } from "../../lib/i18n";
+import type { IconName } from "../../ui/Icon";
+import { openVariantPicker, queuedNow, type QueueStep } from "../browse/cardQueue";
 
 /** "Ellen hoodie" or "3 mods". */
 export const modsName = (list: ModEntry[]) => (list.length === 1 ? list[0]!.name : tn(list.length, "{n} mod", "{n} mods"));
@@ -92,6 +96,8 @@ function oldValues(m: ModEntry, p: MetaPatch): MetaPatch {
   if (p.favorite !== undefined) o.favorite = m.favorite;
   if (p.nsfw !== undefined) o.nsfw = m.nsfw;
   if (p.version !== undefined) o.version = m.version ?? "";
+  // the user's pick, or "" when gachamod found it
+  if (p.outfit !== undefined) o.outfit = m.outfitSet ? m.outfit ?? USUAL_LOOK : "";
   return o;
 }
 
@@ -164,6 +170,29 @@ export function setFavourite(game: GameId, list: ModEntry[], on: boolean, say?: 
     on ? t("Added {mods} to favourites", { mods: modsName(list) }) : t("Removed {mods} from favourites", { mods: modsName(list) }), say);
 }
 
+/** The official outfit some mods are for: an outfit id, USUAL_LOOK for the character's usual outfit, or "" to let
+ *  gachamod find it again from the files and names. The tag and the menu's check show it, so there's no toast. */
+export function setOutfit(game: GameId, list: ModEntry[], outfit: string) {
+  const same = (m: ModEntry) => (outfit === "" ? !m.outfitSet : !!m.outfitSet && (m.outfit ?? USUAL_LOOK) === outfit);
+  return patchMods(game, list, (m) => (same(m) ? null : { outfit }),
+    outfit === "" ? t("Let gachamod find the outfit of {mods}", { mods: modsName(list) }) : t("Set the outfit of {mods}", { mods: modsName(list) }));
+}
+
+/** A character's page in Mods with only the mods for one official outfit (USUAL_LOOK: the usual one). */
+export function showOutfitMods(game: GameId, character: string, outfit: string) {
+  if (currentGame()?.id === game && onCharacterPage(character)) patchRoute({ outfit, tab: undefined, modId: undefined });
+  else goIn(game, { view: "library", character, outfit });
+}
+
+/** Browse's menu entry for a GameBanana mod whose name says which outfit it is for (the card's Needs tag): your mods
+ *  for that outfit. Null when the name is unclear. */
+export function gbOutfitItem(game: GameId, character: string | null | undefined, name: string) {
+  const o = outfitFromName(game, character, name);
+  if (!o || !character) return null;
+  return { label: t("View {outfit} mods", { outfit: o.name }), icon: "shirt" as const,
+    title: t("Your mods for {name}'s {outfit} outfit", { name: character, outfit: o.name }), onClick: () => showOutfitMods(game, character, o.id) };
+}
+
 export function setAdult(game: GameId, list: ModEntry[], on: boolean) {
   return patchMods(game, list, (m) => (m.nsfw === on ? null : { nsfw: on }),
     on ? t("Marked {mods} as for adults", { mods: modsName(list) }) : t("Marked {mods} as fine for everyone", { mods: modsName(list) }));
@@ -203,7 +232,7 @@ export function openDetails(m: Pick<ModEntry, "id">, section?: DrawerSection) {
   // with the details docked beside the mods (Three panes), picking another mod swaps it in place, so Back leaves the page
   // instead of stepping through every mod looked at
   if (r.modId && r.view !== "profiles" && layoutPick().format === "panes") replaceRoute({ ...r, modId: m.id });
-  else if (r.view === "library" || (r.view === "characters" && r.character) || (r.view === "profiles" && r.profile !== undefined)) go({ ...r, modId: m.id });
+  else if (r.view === "library" || (r.view === "profiles" && r.profile !== undefined)) go({ ...r, modId: m.id });
   else go({ view: "library", modId: m.id });
 }
 /** A part of the drawer to scroll to when it opens: its parts, toggles, conflicts, files and size, or its 3D view. It stays until
@@ -264,27 +293,31 @@ export async function resetPreview(game: GameId, m: ModEntry) {
 export async function checkForUpdates(game: GameId, list: ModEntry[]) {
   const withSource = list.filter((m) => m.source);
   if (!withSource.length) { toast(t("Only mods from GameBanana can be checked")); return; }
-  const waitText = withSource.length === 1 ? t("Checking the mod on GameBanana") : tn(withSource.length, "Checking {n} mod on GameBanana", "Checking {n} mods on GameBanana");
-  let waitId = toast(waitText);
-  // keep the wait showing until the answer comes (a toast times out by itself)
-  const hold = window.setInterval(() => { if (!retoast(waitId, waitText)) waitId = toast(waitText); }, 4000);
-  const say = (text: string, action?: Parameters<typeof toast>[2]) => { if (!retoast(waitId, text, action)) toast(text, false, action); };
-  try {
-    const found = new Set(await checkUpdates(withSource));
-    const all = await library.list(game);
-    const asked = new Set(withSource.map((m) => m.id));
-    const marks = all.filter((m) => (asked.has(m.id) ? found.has(m.id) : m.updateAvailable)).map((m) => m.id);
-    await library.markUpdates(game, marks);
-    emitApp({ type: "library-refresh", game });
-    const hits = withSource.filter((m) => found.has(m.id));
-    window.clearInterval(hold);
-    if (!hits.length) say(withSource.length === 1 ? t("The mod is up to date") : t("They're all up to date"));
-    else say(withSource.length === 1 ? t("The mod has an update") : tn(hits.length, "{n} mod has an update", "{n} mods have an update"),
-      { label: t("Get it"), run: () => void Promise.all(hits.map((m) => getUpdate(game, m))) });
-  } catch (e) {
-    window.clearInterval(hold);
-    if (!retoast(waitId, errorText(e), undefined, true)) fail(e);
-  }
+  // one check per game at a time: asking while one runs waits for it, and that one says the result
+  if (checkingUpdates(game)) toast(t("Checking for mod updates"));
+  return updateCheck(game, async () => {
+    const waitText = withSource.length === 1 ? t("Checking the mod on GameBanana") : tn(withSource.length, "Checking {n} mod on GameBanana", "Checking {n} mods on GameBanana");
+    let waitId = toast(waitText);
+    // keep the wait showing until the answer comes (a toast times out by itself)
+    const hold = window.setInterval(() => { if (!retoast(waitId, waitText)) waitId = toast(waitText); }, 4000);
+    const say = (text: string, action?: Parameters<typeof toast>[2]) => { if (!retoast(waitId, text, action)) toast(text, false, action); };
+    try {
+      const found = new Set(await checkUpdates(withSource));
+      const all = await library.list(game);
+      const asked = new Set(withSource.map((m) => m.id));
+      const marks = all.filter((m) => (asked.has(m.id) ? found.has(m.id) : m.updateAvailable)).map((m) => m.id);
+      await library.markUpdates(game, marks);
+      emitApp({ type: "library-refresh", game });
+      const hits = withSource.filter((m) => found.has(m.id));
+      window.clearInterval(hold);
+      if (!hits.length) say(withSource.length === 1 ? t("The mod is up to date") : t("They're all up to date"));
+      else say(withSource.length === 1 ? t("The mod has an update") : tn(hits.length, "{n} mod has an update", "{n} mods have an update"),
+        { label: t("Get it"), run: () => void Promise.all(hits.map((m) => getUpdate(game, m))) });
+    } catch (e) {
+      window.clearInterval(hold);
+      if (!retoast(waitId, errorText(e), undefined, true)) fail(e);
+    }
+  });
 }
 
 // mods whose update is being looked up on GameBanana, so their Update badge shows it's busy
@@ -299,8 +332,23 @@ export function useUpdating(id: string): boolean {
   return useSyncExternalStore((f) => { updatingSubs.add(f); return () => { updatingSubs.delete(f); }; }, () => updating.has(id));
 }
 
+/** A mod whose update is there to get: GameBanana has a newer file and the download queue isn't getting it already. */
+export const updateDue = (m: ModEntry, queued: ReadonlyMap<number, unknown>) => m.updateAvailable && !!m.source && !queued.has(m.source.modId);
+
+/** What stands in for a mod's Update (or Download again) button while the queue gets it: "Downloading" opens
+ *  Downloads, "Pick parts" opens the picker when the file holds several mods. */
+export function updateInQueue(q: QueueStep): { icon: IconName; label: string; title: string; run: () => void } {
+  if (q.state === "needsChoice") {
+    return { icon: "layers", label: t("Pick parts"), title: t("The file holds several mods. Click to pick which to install"), run: () => openVariantPicker(q.id) };
+  }
+  const [label, title] = q.state === "installing" ? [t("Installing"), t("Installing it now. Click to see it in Downloads")]
+    : q.state === "waiting" ? [t("Queued"), t("Waiting for the downloads before it. Click to see it in Downloads")]
+    : [t("Downloading"), t("Downloading it now. Click to see it in Downloads")];
+  return { icon: "downloads", label, title, run: () => go("downloads") };
+}
+
 export async function getUpdate(game: GameId, m: ModEntry) {
-  if (!m.source || updating.has(m.id)) return;
+  if (!m.source || updating.has(m.id) || queuedNow(game).has(m.source.modId)) return;
   setUpdating(m.id, true);
   try {
     const item = await queueLatest(game, m.source.modId, m.id);

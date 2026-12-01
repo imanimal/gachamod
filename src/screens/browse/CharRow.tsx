@@ -6,6 +6,7 @@ import { charNoun } from "../../lib/games";
 import type { GbCategoryRef } from "../../lib/gamebanana";
 import { usePortraitBatch } from "../../lib/portraits";
 import { IconButton } from "../../ui/kit";
+import { SideRow } from "../../ui/SideRow";
 import { Icon } from "../../ui/Icon";
 import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { Portrait } from "../../ui/Portrait";
@@ -19,7 +20,7 @@ export function CharRow({ game, chars, value, onChange, expanded, onExpanded }: 
   expanded: boolean; onExpanded: (v: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { left, right, page } = useSideScroll(ref, [chars.length, expanded]);
+  const scroll = useSideScroll(ref, [chars.length, expanded]);
   usePortraitBatch(game, chars.map((c) => c.name));
   // one Tab stop for the whole row; the arrow keys move inside it
   useRovingTab(ref, ".gb-ch");
@@ -41,7 +42,7 @@ export function CharRow({ game, chars, value, onChange, expanded, onExpanded }: 
   const want = value?.toLowerCase();
   return (
     <div className={`gb-chars${expanded ? " is-open" : ""}`}>
-      {!expanded && <IconButton className="gb-chars-arrow" size="sm" icon="left" label={t("Scroll left")} disabled={!left} onClick={() => page(-1)} />}
+      <SideRow scroll={scroll}>
       <div ref={ref} className="gb-chars-list" role="toolbar" aria-label={noun} onKeyDown={(e) => rowKeys(e, ".gb-ch")}>
         <button type="button" className={`gb-ch gb-ch-all${!value ? " on" : ""}`} aria-pressed={!value} title={t("Every {noun}", { noun: charNoun(game, true).toLowerCase() })} onClick={() => onChange(null)}>
           <span className="gb-ch-img"><Icon name="characters" /></span>
@@ -58,7 +59,7 @@ export function CharRow({ game, chars, value, onChange, expanded, onExpanded }: 
           );
         })}
       </div>
-      {!expanded && <IconButton className="gb-chars-arrow" size="sm" icon="right" label={t("Scroll right")} disabled={!right} onClick={() => page(1)} />}
+      </SideRow>
       <IconButton className="gb-chars-more" size="sm" icon={expanded ? "collapse" : "grid"} on={expanded}
         label={expanded ? t("Show {noun} in one row", { noun: noun.toLowerCase() }) : t("Show every {noun} ({n})", { noun: charNoun(game, true).toLowerCase(), n: chars.length })}
         onClick={() => { onExpanded(!expanded); try { localStorage.setItem(EXPAND_KEY, expanded ? "0" : "1"); } catch { /* storage off */ } }} />

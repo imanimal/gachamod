@@ -17,6 +17,7 @@ import { KeyClashNote } from "../ingame/KeyClash";
 import { saveKeyList, useKeyList } from "../ingame/KeyListParts";
 import { MenuKeyFields } from "../ingame/MenuKeyFields";
 import { ShortcutGroups } from "../../shell/Shortcuts";
+import { reloadShortcutPref } from "../../lib/prefs";
 
 const KEYS = { on: "hotkeys.enabled", next: "hotkeys.next", prev: "hotkeys.prev" } as const;
 
@@ -128,11 +129,17 @@ function MenuKeysPanel({ game, name }: { game: GameId; name: string }) {
   );
 }
 
-/** The app's keys, as the ? sheet lists them. None of them can be changed. */
+/** The app's keys, as the ? sheet lists them. Only Reload mods in game can be changed. */
 export function ShortcutsSection() {
+  const reload = reloadShortcutPref.use();
   return (
     <Panel title={t("App shortcuts")} icon="keyboard" id="shortcuts">
-      <p className="hint">{t("These work in gachamod's window and stay the same. Press ? on any page to see them.")}</p>
+      <div className="set-hotkeys" id="set-reload-key">
+        <HotkeyField label={t("Reload mods in game")} value={reload} bareF reloadKey="" reset="F10"
+          onChange={(v) => void reloadShortcutPref.set(v, v ? t("Reload mods in game: {key}", { key: v }) : t("Reload mods in game has no key"))}
+          hint={t("Works in gachamod's window: brings the running game to the front and presses the game's reload key. View + X does it on a controller")} />
+      </div>
+      <p className="hint">{t("These work in gachamod's window. Press ? on any page to see them.")}</p>
       <ShortcutGroups />
     </Panel>
   );

@@ -1051,7 +1051,8 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
     let groups = store.groups.iter().map(|g| LiveGroup {
         group: g.n, character: g.character.clone(), active: g.active,
         mods: g.slots.iter().map(|s| live_mod(by_id.get(s.mod_id.as_str()).copied(), &s.mod_id, s.slot)).collect(),
-        waiting: running && store.waiting.contains(&g.n),
+        // picks held for the player's return to the game aren't stuck: they go in by keys then
+        waiting: running && store.waiting.contains(&g.n) && !sends(|q| q.iter().any(|(gm, n, _)| gm == game && *n == g.n)),
     }).collect();
     let mut by_char: HashMap<String, (String, Vec<&ModEntry>)> = HashMap::new();
     for m in &mods {
@@ -1514,25 +1515,57 @@ fn queue_send(game: &str, group: u32, slot: u32) {
     });
 }
 
-/// Tap in every pick made while the game ran. Call it after the database lock is released (it takes the lock
+/// Tap in every pick made while the game ran, bringing the game to the front first: a pick in the menu over the game,
+/// or with "Reload the game after each change" on. Call it after the database lock is released (it takes the lock
 /// again after the taps). A pick that couldn't be tapped in waits in live.ini for the game's next load, and the
 /// watcher presses F10 the next time the game is in front when it can (`defer`). Returns the one line that tells
 /// the player to press F10 themselves, the first time that happens after gachamod starts.
-pub fn flush_sends(db: &crate::db::Shared) -> Vec<String> {
+pub fn flush_sends(db: &crate::db::Shared) -> Vec<String> { flush(db, None, true) }
+
+/// After a change made in gachamod's window (`devtools::after_change`): picks for a game that is in front go in now,
+/// and the others wait without taking the game's window (`held`) until the player goes back to the game, where the
+/// watcher keys them in, or asks for a reload. live.ini asks for them at the game's next load too, so the player's own
+/// press of the reload key brings them in as well.
+pub fn hold_sends(db: &crate::db::Shared) -> Vec<String> { flush(db, None, false) }
+
+/// Key in the picks held for one game: it is in front, or the player asked for a reload.
+pub(crate) fn send_held(db: &crate::db::Shared, game: &str) -> Vec<String> { flush(db, Some(game), true) }
+
+/// Picks for this game wait to be keyed in.
+pub(crate) fn held(game: &str) -> bool { sends(|q| q.iter().any(|(g, ..)| g == game)) }
+
+/// The games with picks waiting to be keyed in.
+pub(crate) fn held_games() -> Vec<String> {
+    sends(|q| q.iter().fold(Vec::new(), |mut v: Vec<String>, (g, ..)| { if !v.contains(g) { v.push(g.clone()); } v }))
+}
+
+/// `only`: one game's picks. `bring`: bring the game to the front for them; otherwise a game that isn't in front keeps
+/// its picks for later.
+fn flush(db: &crate::db::Shared, only: Option<&str>, bring: bool) -> Vec<String> {
     let _one = TAPPING.lock().unwrap_or_else(|e| e.into_inner());
-    let q = sends(|q| q.clone());
+    let q: Vec<(String, u32, u32)> = sends(|q| q.iter().filter(|(g, ..)| only.is_none_or(|o| g == o)).cloned().collect());
     if q.is_empty() { return Vec::new(); }
-    let (mut got, mut missed): (HashMap<String, Vec<u32>>, HashMap<String, Vec<u32>>) = (HashMap::new(), HashMap::new());
-    for (game, group, slot) in &q {
-        let tapped = crate::launch::running(game) && send(game, *group, *slot).is_ok();
+    type ByGame = HashMap<String, Vec<u32>>;
+    let (mut got, mut missed, mut kept): (ByGame, ByGame, ByGame) = (HashMap::new(), HashMap::new(), HashMap::new());
+    let mut finished = Vec::new();
+    for e in &q {
+        let (game, group, slot) = e;
+        let running = crate::launch::running(game);
+        if running && !bring && !crate::devtools::in_front(game) {
+            kept.entry(game.clone()).or_default().push(*group);
+            continue;
+        }
+        let tapped = running && send(game, *group, *slot).is_ok();
         // a save the game makes from now on has the pick in it
         if tapped { note_sent(game); }
         (if tapped { &mut got } else { &mut missed }).entry(game.clone()).or_default().push(*group);
+        finished.push(e.clone());
     }
     // these are done (a newer pick made meanwhile stays for its own flush), once the database says where they went
-    let done = || sends(|s| s.retain(|e| !q.contains(e)));
+    let done = || sends(|s| s.retain(|e| !finished.contains(e)));
     let Ok(d) = db.lock() else { done(); return Vec::new() };
     for (game, groups) in &got { delivered(&d, game, groups); }
+    for (game, groups) in &kept { ask_at_load(&d, game, groups); }
     let mut notes = Vec::new();
     for (game, groups) in &missed {
         defer(&d, game, groups);
@@ -1544,7 +1577,25 @@ pub fn flush_sends(db: &crate::db::Shared) -> Vec<String> {
         }
     }
     done();
+    drop(d);
+    let mut games: Vec<&str> = q.iter().map(|(g, ..)| g.as_str()).collect();
+    games.sort_unstable();
+    games.dedup();
+    for g in games { crate::devtools::tell_waiting(g); }
     notes
+}
+
+/// Held picks: live.ini asks for them at the game's next load, so the player's own press of the reload key takes them
+/// too. Unlike `defer` the game's files don't count as changed: the picks go in by keys once it is in front.
+fn ask_at_load(db: &Db, game: &str, groups: &[u32]) {
+    let mut store = load(db, game);
+    for n in groups {
+        if store.groups.iter().any(|g| g.n == *n) && !store.waiting.contains(n) { store.waiting.push(*n); }
+    }
+    if store.waiting.is_empty() { return; }
+    // a new number: a load since the last one may have taken an older pick of the same group
+    store.ask += 1;
+    if save(db, game, &store).is_ok() { let _ = write_live_ini(db, game, &store); }
 }
 
 /// "Ellen Joe's skin changes after the game reloads its mods. Press F10 in the game".

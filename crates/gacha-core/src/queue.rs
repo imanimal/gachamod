@@ -42,6 +42,23 @@ pub struct QueueRequest {
     pub thumb: Option<String>,
     /// An archive or folder on this PC to install instead of downloading. Folders are copied, never moved.
     pub local_path: Option<String>,
+    /// Other files of the same mod, best first, tried in turn when this one has no mod in it (a Blender file the
+    /// newest-first pick chose). Only set when gachamod picked the file itself, never for a file the user picked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<AltFile>,
+}
+
+/// Another file of the same GameBanana mod (`QueueRequest::alternates`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AltFile {
+    pub file_id: u64,
+    pub url: String,
+    pub file_name: String,
+    pub size: u64,
+    pub md5: Option<String>,
+    /// When the file was added on GameBanana (unix seconds).
+    pub added: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -87,6 +104,9 @@ pub struct QueueItem {
     /// What the install is doing while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<crate::install::InstallProgress>,
+    /// Files passed over because they had no mod in them, by name ("enhanced_xingqiu_blend.7z").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }
 
 impl QueueItem {
@@ -94,6 +114,30 @@ impl QueueItem {
     pub fn ready_to_install(&self) -> bool {
         self.req.local_path.is_some() || self.archive.as_deref().is_some_and(|a| std::path::Path::new(a).is_file())
     }
+    /// Move on to the next alternate file after the current one turned out to hold no mod: the request now points at
+    /// it and the item waits to download it. False when there is no other file to try.
+    pub fn try_next_file(&mut self) -> bool {
+        if self.req.alternates.is_empty() { return false; }
+        let next = self.req.alternates.remove(0);
+        self.skipped.push(std::mem::take(&mut self.req.file_name));
+        self.req.file_id = next.file_id;
+        self.req.url = next.url;
+        self.req.file_name = next.file_name;
+        self.req.size = next.size;
+        self.req.md5 = next.md5;
+        if let Some(src) = self.req.meta.source.as_mut() {
+            src.file_id = Some(next.file_id);
+            src.file_name = Some(self.req.file_name.clone());
+            if next.added.is_some() { src.remote_updated = next.added; }
+        }
+        self.archive = None;
+        self.staging = None;
+        self.choose.clear();
+        self.progress = None;
+        self.state = ItemState::Waiting;
+        true
+    }
+
     /// The name shown in toasts.
     pub fn name(&self) -> String {
         self.req.meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
@@ -191,7 +235,7 @@ impl Queue {
         if self.next_id == 0 { self.next_id = 1; }
         let item = QueueItem {
             id: self.next_id, req, state: ItemState::Waiting, added_at: crate::db::now(), finished_at: None,
-            archive: None, staging: None, choose: Vec::new(), progress: None, unsure: None,
+            archive: None, staging: None, choose: Vec::new(), progress: None, unsure: None, skipped: Vec::new(),
         };
         self.next_id += 1;
         self.items.push(item.clone());
@@ -300,5 +344,29 @@ mod tests {
         delete_item(&db, c.id).unwrap();
         assert_eq!(Queue::load(&db).unwrap().items.len(), 2);
         assert_eq!(back.snapshot().summary.waiting, 2);
+    }
+
+    #[test]
+    fn a_file_with_no_mod_moves_on_to_the_next() {
+        let mut r = req(1);
+        r.file_name = "xingqiu_blend.7z".into();
+        r.meta.source = Some(crate::model::ModSource { site: "gamebanana".into(), mod_id: 5, file_id: Some(1), file_name: Some("xingqiu_blend.7z".into()), ..Default::default() });
+        r.alternates = vec![AltFile { file_id: 2, url: "https://gamebanana.com/dl/2".into(), file_name: "outfit_v111.7z".into(), size: 20, md5: Some("def".into()), added: Some(99) }];
+        let mut q = Queue::default();
+        let a = q.add(r);
+        let i = q.get_mut(a.id).unwrap();
+        i.archive = Some("Z:/downloads/1-xingqiu_blend.7z".into());
+        i.state = ItemState::Installing;
+        assert!(i.try_next_file());
+        assert_eq!((i.req.file_id, i.req.file_name.as_str(), i.req.size), (2, "outfit_v111.7z", 20));
+        assert_eq!(i.req.meta.source.as_ref().unwrap().file_id, Some(2));
+        assert_eq!(i.req.meta.source.as_ref().unwrap().remote_updated, Some(99));
+        assert_eq!(i.skipped, vec!["xingqiu_blend.7z".to_string()]);
+        assert!(i.archive.is_none() && i.state == ItemState::Waiting);
+        assert!(!i.try_next_file(), "nothing left to try");
+
+        let json = serde_json::to_value(&*i).unwrap();
+        assert!(json["req"].get("alternates").is_none());
+        assert_eq!(json["skipped"][0], "xingqiu_blend.7z");
     }
 }

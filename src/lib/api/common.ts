@@ -91,7 +91,11 @@ export function fileUrl(pathOrUrl: string | null | undefined): string | undefine
 }
 
 /** A copy of a mod's files taken right before the app changed them (crates/gacha-core/src/backups.rs). */
-export interface Backup { id: string; game: string; modId: string; modDir: string; files: string[]; created: string[]; label: string; at: number }
+export interface Backup { id: string; game: string; modId: string; modDir: string; files: string[]; created: string[]; label: string; at: number;
+  /** Taken before a fix (hash swap, ORFix call, fixer run), as opposed to gachamod's own edits like in-game switching. */
+  fix?: boolean;
+  /** The mod's files are as they were before this change. Only from backups.list for one mod. */
+  undone?: boolean }
 
 /** Undo for file changes: every command that edits a mod's files returns the Backup it took; restoring it puts the
  *  files back and returns a backup of the changed state, which restores the change again (redo). */

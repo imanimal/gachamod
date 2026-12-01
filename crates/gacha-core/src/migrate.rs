@@ -213,6 +213,34 @@ fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 
+/// A JSON object's entries in the file's order (serde_json's own map sorts its keys): the order a manager kept
+/// presets in, for objects keyed by preset name or id.
+#[derive(Debug, Default)]
+struct InOrder(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for InOrder {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> serde::de::Visitor<'de> for Entries {
+            type Value = InOrder;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a JSON object") }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> std::result::Result<InOrder, A::Error> {
+                let mut v = Vec::new();
+                while let Some(e) = m.next_entry::<String, Value>()? { v.push(e); }
+                Ok(InOrder(v))
+            }
+        }
+        d.deserialize_map(Entries)
+    }
+}
+
+/// A JSON file read as `T` (InOrder, or a struct holding one).
+fn read_as<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
+    if fs::metadata(p).ok()?.len() > MAX_JSON { return None; }
+    let text = crate::ini::decode(&fs::read(p).ok()?);
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
 /// A string field (any case of the key). A field holding JSON text (electron-store, JASM's settings) stays a string.
 fn text(v: &Value, keys: &[&str]) -> Option<String> {
     let o = v.as_object()?;
@@ -372,6 +400,8 @@ fn jasm(env: &Env) -> Vec<Source> {
         let vals = values_from_pairs(get(&cfg, "Preferences"));
         if !vals.is_empty() { s.values.push((vec![Ref::Path(d.clone())], vals)); }
     }
+    // in JASM's order (each file's Index), files without one after the rest by name
+    let mut found: Vec<(i64, Preset)> = Vec::new();
     for f in files_with_ext(&dir.join("Presets"), "json") {
         let Some(v) = read_json(&f) else { continue };
         let entries = get(&v, "Mods").and_then(|m| m.as_array()).map(|a| a.iter().map(|m| {
@@ -380,8 +410,11 @@ fn jasm(env: &Env) -> Vec<Source> {
             if let Some(p) = text(m, &["FullPath"]) { refs.push(Ref::Path(PathBuf::from(&p))); refs.push(Ref::Name(name_of(Path::new(&p)))); }
             Entry { refs, values: values_from_pairs(get(m, "Preferences")) }
         }).filter(|e| !e.refs.is_empty()).collect()).unwrap_or_default();
-        s.presets.push(Preset { name: stem(&f), entries });
+        let index = get(&v, "Index").and_then(Value::as_i64).unwrap_or(i64::MAX);
+        found.push((index, Preset { name: stem(&f), entries }));
     }
+    found.sort_by_key(|(i, _)| *i);
+    s.presets = found.into_iter().map(|(_, p)| p).collect();
     vec![s]
 }
 
@@ -447,7 +480,8 @@ fn peaky(env: &Env) -> Vec<Source> {
     if let Some(lib) = text(&v, &["libraryPath"]).map(PathBuf::from).filter(|p| p.is_dir()) {
         let backup = fs::read_dir(&lib).into_iter().flatten().flatten().map(|e| e.path())
             .filter(|p| p.is_file() && name_of(p).to_ascii_lowercase().starts_with("presets_backup_")).max();
-        if let Some(obj) = backup.and_then(|b| read_json(&b)).and_then(|b| b.as_object().cloned()) {
+        // in the file's order, which is the order Peaky listed them in
+        if let Some(InOrder(obj)) = backup.and_then(|b| read_as::<InOrder>(&b)) {
             for (name, mods) in obj {
                 s.presets.push(Preset { name, entries: strings(Some(&mods)).into_iter().map(|n| Entry { refs: vec![Ref::Name(n)], ..Default::default() }).collect() });
             }
@@ -719,7 +753,11 @@ fn wuwamoma(env: &Env) -> Vec<Source> {
     for d in real_subdirs(&env.mods) {
         if let Some(id) = read_json(&d.join("mod.json")).and_then(|m| text(&m, &["id"])) { s.inside += 1; s.ids.insert(id.to_lowercase(), d); }
     }
-    for p in presets.values() {
+    // in the file's order
+    #[derive(Deserialize)]
+    struct File { #[serde(alias = "Presets")] presets: InOrder }
+    let ordered = read_as::<File>(&file).map(|f| f.presets.0).unwrap_or_else(|| presets.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    for (_, p) in &ordered {
         let Some(name) = text(p, &["name"]) else { continue };
         s.presets.push(Preset { name, entries: strings(get(p, "enabled_mods")).into_iter().map(|i| Entry { refs: vec![Ref::Id(i)], ..Default::default() }).collect() });
     }
@@ -871,7 +909,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 fn remove_link(p: &Path) -> std::io::Result<()> { fs::remove_dir(p).or_else(|_| fs::remove_file(p)) }
 
 /// A directory link: a symlink when Windows allows it, else a junction (what the other managers make).
-fn make_link(target: &Path, link: &Path) -> bool {
+pub(crate) fn make_link(target: &Path, link: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1034,7 +1072,7 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     }
 
     // presets become profiles
-    let taken: HashSet<String> = profiles::list(&d, game)?.into_iter().map(|p| p.name.to_lowercase()).collect();
+    let mut taken: HashSet<String> = profiles::list(&d, game)?.into_iter().map(|p| p.name.to_lowercase()).collect();
     for p in &src.presets {
         let mut on: Vec<String> = Vec::new();
         let mut vals: Vec<(String, Vec<VarValue>)> = Vec::new();
@@ -1050,10 +1088,11 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
         }
         if on.is_empty() && !p.entries.is_empty() { out.notes.push(format!("Skipped the preset {}: none of the preset's mods are here", p.name)); continue; }
         let name = if taken.contains(&p.name.trim().to_lowercase()) { format!("{} ({})", p.name.trim(), src.name) } else { p.name.trim().to_string() };
-        match make_profile(&d, game, &name, &on, &vals) {
-            Ok(id) => { out.undo.profiles.push(id); out.profiles.push(name.clone()); }
+        // the name it got (" (2)" when two presets share one), for the message and the next clash check
+        let name = match make_profile(&d, game, &name, &on, &vals) {
+            Ok((id, got)) => { out.undo.profiles.push(id); out.profiles.push(got.clone()); taken.insert(got.to_lowercase()); got }
             Err(e) => { out.notes.push(format!("Couldn't make the profile {name}: {e}")); continue; }
-        }
+        };
         if missing > 0 { out.notes.push(format!("{name}: {missing} {} not found", if missing == 1 { "mod was" } else { "mods were" })); }
     }
     drop(d);
@@ -1077,7 +1116,8 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
 fn plural(n: u32) -> &'static str { if n == 1 { "mod" } else { "mods" } }
 
 /// A profile with exactly these mods on (and these option values), not active.
-fn make_profile(db: &Db, game: &str, name: &str, on: &[String], vals: &[(String, Vec<VarValue>)]) -> Result<i64> {
+/// Returns its id and the name it got.
+fn make_profile(db: &Db, game: &str, name: &str, on: &[String], vals: &[(String, Vec<VarValue>)]) -> Result<(i64, String)> {
     let p = profiles::create(db, game, name, None)?;
     let tx = db.conn.unchecked_transaction()?;
     tx.execute("UPDATE profile_mods SET enabled = 0 WHERE profile_id = ?1", [p.id])?;
@@ -1091,7 +1131,7 @@ fn make_profile(db: &Db, game: &str, name: &str, on: &[String], vals: &[(String,
         }
     }
     tx.commit()?;
-    Ok(p.id)
+    Ok((p.id, p.name))
 }
 
 /// Take an import back: profiles deleted, details and on/off states put back, copies to the app's trash, moved
@@ -1471,5 +1511,87 @@ mod tests {
         assert_eq!(norm_rel("Ellen/DISABLED_Maid"), "ellen/maid");
         assert_eq!(pkey(Path::new("\\\\?\\C:\\Mods\\")), "c:\\mods");
         assert!(under("c:\\mods\\a", "c:\\mods") && !under("c:\\modsx", "c:\\mods"));
+    }
+
+    /// Presets come in the manager's order, names that clash get the manager's name (and a number when even that is
+    /// taken), the message names what each profile is really called, and missing mods are counted.
+    #[test]
+    fn preset_order_names_and_missing_mods() {
+        let root = temp("order");
+        let (db, env) = setup("zzz", &root);
+        let lib = root.join("PeakyLib");
+        mod_at(&lib.join("Miyabi Snow"));
+        mod_at(&lib.join("Burnice Swim"));
+        mod_at(&lib.join("雅 雪"));
+        json(&root.join("Roaming/peakymodmanager-v3/config.json"), serde_json::json!({"libraryPath": lib, "targetPath": env.mods}));
+        // written by hand: the order in the file is the order Peaky showed
+        fs::write(lib.join("Presets_Backup_2025-02-01-10-00-00.json"), r#"{
+            "Zeta": ["Miyabi Snow"],
+            "Alpha": ["Burnice Swim", "Gone Mod"],
+            "Nothing": ["Gone"],
+            "夜": ["雅 雪", "miyabi snow"],
+            "zeta": ["Burnice Swim"],
+            "Duo": ["Miyabi Snow", "Burnice Swim"]
+        }"#).unwrap();
+        {
+            let d = db.lock().unwrap();
+            profiles::create(&d, "zzz", "Alpha", None).unwrap();
+            profiles::create(&d, "zzz", "Duo", None).unwrap();
+            profiles::create(&d, "zzz", "Duo (Peaky Mod Manager)", None).unwrap();
+        }
+        let src = read_all(&env).into_iter().find(|s| s.id == "peaky").unwrap();
+        let names: Vec<&str> = src.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Zeta", "Alpha", "Nothing", "夜", "zeta", "Duo"]);
+        let res = run(&db, &env, src, Mode::Copy).unwrap();
+        assert_eq!(res.profiles, vec!["Zeta", "Alpha (Peaky Mod Manager)", "夜", "zeta (Peaky Mod Manager)", "Duo (Peaky Mod Manager) (2)"], "{:?}", res.notes);
+        assert!(res.notes.iter().any(|n| n == "Skipped the preset Nothing: none of the preset's mods are here"), "{:?}", res.notes);
+        assert!(res.notes.iter().any(|n| n == "Alpha (Peaky Mod Manager): 1 mod was not found"), "{:?}", res.notes);
+        assert_eq!(profile_mods(&db, "zzz", "夜"), vec!["DISABLED Miyabi Snow", "DISABLED 雅 雪"]);
+        // the copies came in off, and the manager's folder still has everything
+        assert!(env.mods.join("DISABLED 雅 雪/mod.ini").is_file() && lib.join("雅 雪/mod.ini").is_file());
+        let order: Vec<String> = profiles::list(&db.lock().unwrap(), "zzz").unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(order[..4], ["Default", "Alpha", "Duo", "Duo (Peaky Mod Manager)"]);
+        assert_eq!(order[4..], ["Zeta", "Alpha (Peaky Mod Manager)", "夜", "zeta (Peaky Mod Manager)", "Duo (Peaky Mod Manager) (2)"]);
+
+        // Undo takes every profile and copy back out
+        undo(&db, &root.join("data"), &res.undo).unwrap();
+        assert_eq!(profiles::list(&db.lock().unwrap(), "zzz").unwrap().len(), 4);
+        assert!(!env.mods.join("DISABLED 雅 雪").exists() && lib.join("雅 雪/mod.ini").is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn jasm_and_wuwa_preset_order() {
+        let root = temp("jasmorder");
+        let (_db, env) = setup("ww", &root);
+        let app = root.join("Local/JASM/ApplicationData_WuWa");
+        json(&app.join("Presets/Boss.json"), serde_json::json!({"Index": 0, "Mods": []}));
+        json(&app.join("Presets/Abyss.json"), serde_json::json!({"Index": 1, "Mods": []}));
+        json(&app.join("Presets/Älteres.json"), serde_json::json!({"Mods": []}));
+        let all = read_all(&env);
+        let names: Vec<&str> = find(&all, "jasm").presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Boss", "Abyss", "Älteres"]);
+
+        fs::write(env.mods.join("presets.json"), r#"{"presets": {"z9": {"name": "One", "enabled_mods": []}, "a1": {"name": "Two", "enabled_mods": []}}}"#).unwrap();
+        let all = read_all(&env);
+        let names: Vec<&str> = find(&all, "wuwamoma").presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["One", "Two"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// XX Mod Manager's older presets are plain arrays of folder names.
+    #[test]
+    fn xxmm_older_presets() {
+        let root = temp("xxold");
+        let (db, env) = setup("zzz", &root);
+        let lib = root.join("XXSource");
+        mod_at(&lib.join("Ellen Maid"));
+        json(&root.join("Roaming/XX Mod Manager/config.json"), serde_json::json!({"modSourcePath": lib, "modTargetPath": env.mods, "presetPath": root.join("XXPresets")}));
+        json(&root.join("XXPresets/Old.json"), serde_json::json!(["Ellen Maid"]));
+        let src = read_all(&env).into_iter().find(|s| s.id == "xxmm").unwrap();
+        let res = run(&db, &env, src, Mode::Copy).unwrap();
+        assert_eq!(res.profiles, vec!["Old"], "{:?}", res.notes);
+        assert_eq!(profile_mods(&db, "zzz", "Old"), vec!["DISABLED Ellen Maid"]);
+        fs::remove_dir_all(&root).unwrap();
     }
 }

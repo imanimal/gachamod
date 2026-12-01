@@ -111,6 +111,13 @@ fn readable(e: &Error) -> String {
     }
 }
 
+/// What an install run ended with.
+enum Installed {
+    Placed(PathBuf, install::InstallOutcome),
+    /// The file gachamod picked had no mod in it (a Blender file) and the mod has other files to try.
+    NoMod,
+}
+
 struct Runner {
     app: AppHandle,
     data: PathBuf,
@@ -354,14 +361,22 @@ impl Runner {
         let result = self.clone().install(&item).await;
         self.installing.store(false, Ordering::SeqCst);
         match result {
-            Ok((staging, o)) if o.needs_choice.is_some() => {
+            Ok(Installed::NoMod) => {
+                // the next file downloads from here; the one with no mod in it isn't worth keeping
+                let installing = |i: &QueueItem| i.state == ItemState::Installing;
+                if self.update_if(id, installing, |i| { i.try_next_file(); }).is_some() && !keep_archives(&self.db) {
+                    if let Some(a) = &item.archive { let _ = std::fs::remove_file(a); }
+                }
+                self.emit();
+            }
+            Ok(Installed::Placed(staging, o)) if o.needs_choice.is_some() => {
                 let candidates = o.needs_choice.unwrap_or_default();
                 let s = staging.to_string_lossy().into_owned();
                 self.update(id, |i| { i.staging = Some(s.clone()); i.choose.clear(); i.state = ItemState::NeedsChoice { candidates: candidates.clone() }; });
                 self.emit();
                 let _ = self.app.emit(events::VARIANTS_NEEDED, serde_json::json!({ "id": id, "game": item.req.game, "name": item.name(), "candidates": candidates }));
             }
-            Ok((_, o)) => {
+            Ok(Installed::Placed(_, o)) => {
                 let ids: Vec<String> = o.installed.iter().map(|m| m.id.clone()).collect();
                 let archive = item.archive.clone();
                 let keep = keep_archives(&self.db);
@@ -383,6 +398,7 @@ impl Runner {
                 let character = if o.bundle { None } else { character };
                 let mut text = match character { Some(c) => format!("{verb} {what} for {c}"), None => format!("{verb} {what}") };
                 if !o.notes.is_empty() { text = format!("{text}. {}", o.notes.join(". ")); }
+                if !item.skipped.is_empty() { text = format!("{text}. Skipped {}, which had no mod in it", item.skipped.join(", ")); }
                 // the toast opens the mod; a new one (not an update) is turned on by the UI first (library/afterInstall.ts)
                 let open = o.installed.first().map(|m| serde_json::json!({ "game": item.req.game, "modId": m.id }));
                 let fresh: Vec<&String> = if item.req.meta.replaces.is_none() { ids.iter().collect() } else { Vec::new() };
@@ -416,7 +432,7 @@ impl Runner {
         }
     }
 
-    async fn install(self: Arc<Self>, item: &QueueItem) -> gacha_core::Result<(PathBuf, install::InstallOutcome)> {
+    async fn install(self: Arc<Self>, item: &QueueItem) -> gacha_core::Result<Installed> {
         let last = Arc::new(Mutex::new(install::InstallProgress::default()));
         let kept = item.staging.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
         let staging = match kept {
@@ -428,6 +444,15 @@ impl Runner {
                 let report = self.reporter(item.id, last.clone());
                 let staging = tauri::async_runtime::spawn_blocking(move || install::with_progress(Default::default(), report, || install::stage_any(&data, Path::new(&src)))).await
                     .unwrap_or_else(|e| Err(Error::Invalid(e.to_string())))?;
+                // a file gachamod picked itself that turns out to be a Blender file or the like: try the mod's next one
+                if !item.req.alternates.is_empty() {
+                    let s = staging.clone();
+                    let has = tauri::async_runtime::spawn_blocking(move || install::holds_a_mod(&s)).await.unwrap_or(true);
+                    if !has {
+                        remove_staging_later(Some(staging.to_string_lossy().into_owned()));
+                        return Ok(Installed::NoMod);
+                    }
+                }
                 if let Some(url) = item.req.meta.preview_url.as_deref().filter(|u| u.starts_with("https://")) {
                     let step = install::InstallProgress { step: "Getting the preview picture".into(), ..lk(&last).clone() };
                     self.update_if(item.id, |i| i.state == ItemState::Installing, |i| i.progress = Some(step));
@@ -448,6 +473,6 @@ impl Runner {
             }
         })).await
             .unwrap_or_else(|e| Err(Error::Invalid(e.to_string())))?;
-        Ok((staging, outcome))
+        Ok(Installed::Placed(staging, outcome))
     }
 }

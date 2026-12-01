@@ -7,23 +7,46 @@
 /* in a small window the search shrinks first, so the other controls stay on one line */
 .library > .page-h .library-search { flex: 1 1 14rem; min-width: 7rem; }
 .library > .page-h .page-h-a > :not(.library-search) { flex: none; }
-.library-chars { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; width: 100%; }
-/* types (UI, Tools and fixes ...) then characters, in one row that scrolls sideways (Library.tsx CharRow) */
-.library-chars-wrap { display: flex; align-items: center; gap: var(--s-1); width: 100%; min-width: 0; }
-.library-chars-wrap > .ibtn:disabled { opacity: .25; }
-/* laid out in full (ui/ShowAll.tsx): the buttons stay by the first line */
-.page-h:not(.is-stuck) .library-chars-wrap.is-all { align-items: flex-start; }
-.page-h:not(.is-stuck) .library-chars-wrap.is-all > .ibtn { margin-top: .2rem; }
-/* 5px of padding is room for a chip's ring and the 4px focus ring at either end; the margin keeps the header's height */
-.library-chars { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; padding: 5px; margin-block: calc(.2rem - 5px); scrollbar-width: none; scroll-padding-inline: 2rem; }
-.library-chars::-webkit-scrollbar { display: none; }
-.library-chars .char-chip { flex: none; }
+/* the line between the types and the characters in the mods screen's list */
 .library-chars-sep { flex: none; align-self: stretch; width: 1px; margin: var(--s-1); background: var(--line); }
+
+/* All mods' filter (AllMods.tsx): the chip names what is picked, its list ticks any number of types and characters */
+/* it grows and shrinks to what is picked (AllMods.tsx animates the width); what doesn't fit yet is cut off meanwhile */
+.pick-chip { max-width: 16rem; overflow: hidden; }
+.pick-chip > .i:last-child { width: .85em; height: .85em; opacity: .7; }
+.pick-chip .pick-t, .pick-chip .pick-more { animation: pick-in 220ms cubic-bezier(.2, 0, 0, 1); }
+.pick-more { flex: none; }
+@keyframes pick-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .pick-chip .pick-t, .pick-chip .pick-more { animation: none; } }
+.pick { display: flex; flex-direction: column; gap: var(--s-2); }
+.pick > .search { width: 100%; min-width: 0; }
+.pick-clear { align-self: flex-start; }
+.pick-list { max-height: min(22rem, 55vh); overflow: hidden auto; scrollbar-width: thin; }
+.pick-i { gap: var(--s-2); }
+.pick-box { flex: none; width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--bg-2);
+  box-shadow: inset 0 0 0 1.5px var(--line-3, var(--line-2)); }
+.pick-box .i { width: .8rem; height: .8rem; stroke-width: 2.1; }
+.pick-i.on .pick-box { background: var(--accent); box-shadow: none; }
+.pick-i.on .pick-box .i { color: var(--on-accent); }
+.pick-img { flex: none; width: 1.6rem; height: 1.6rem; display: grid; place-items: center; }
+.pick-img > .i { width: 1.1rem; height: 1.1rem; }
+.pick-n { flex: none; color: var(--text-3); font-size: var(--t-meta); font-variant-numeric: tabular-nums; }
+/* a theme that fills the row under the pointer (Zenless): the count and the box keep their contrast */
+.pick-i:hover .pick-n, html:is(.kbd, .pad) .pick-i:focus .pick-n { color: inherit; opacity: .75; }
+.pick-i.on:hover .pick-box, html:is(.kbd, .pad) .pick-i.on:focus .pick-box { box-shadow: inset 0 0 0 1.5px currentColor; }
+.pick-none { margin: 0; padding: var(--s-2) var(--s-3); }
 
 
 /* the shared grid (ModGrid): the bulk bar floats at the bottom of the view while there is a selection */
 .mod-grid-wrap { display: flex; flex-direction: column; gap: var(--s-3); min-height: 100%; }
 .mod-bulk { flex-wrap: wrap; justify-content: center; max-width: 100%; gap: var(--s-1); }
+/* All mods: the row over the list (ModGrid's bar). Select all, Turn all on and off, or the selection's actions, and
+   how many mods show on the right */
+.mod-listbar { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; min-height: 2.4rem; padding: 0 var(--s-1) var(--s-2); border-bottom: 1px solid var(--line); }
+.mod-listbar-all { gap: var(--s-2); margin-right: var(--s-2); padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mod-listbar-all:hover { background: var(--hover); }
+.mod-listbar-all .check-box .i { transition: none; }
+.mod-listbar-n { margin-left: auto; padding-left: var(--s-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* the grid: kit .cards gives the columns */
 .mod-grid { --card-min: 11.2rem; }
@@ -128,6 +151,17 @@
 .mod-drawer-health { margin-bottom: var(--s-4); }
 .mod-drawer-health-t { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 .mod-drawer-health-a { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
+.mod-drawer-problem { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-2); min-width: 0; overflow-wrap: anywhere; }
+/* each change gachamod made to the files, with Undo or Redo */
+.mod-fixes > summary { cursor: pointer; list-style: none; border-bottom: 0; }
+.mod-fixes > summary::-webkit-details-marker { display: none; }
+.mod-fixes[open] > summary { border-bottom: 1px solid var(--line); }
+.mod-fixes-chev { margin-left: auto; color: var(--text-2); transition: transform var(--dur-fast) var(--ease); }
+.mod-fixes[open] .mod-fixes-chev { transform: rotate(90deg); }
+.mod-fixes-list { list-style: none; margin: 0; }
+.mod-fixes-list li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); }
+.mod-fixes-t { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.mod-fixes-list li.is-undone .mod-fixes-t { color: var(--text-2); }
 .mod-drawer-adult { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-4); }
 .mod-drawer-sec:empty { display: none; }
 .mod-parts-list { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -147,6 +181,31 @@
 .archive-img { position: absolute; inset: 0; }
 .archive-card .tile-sub .qlink { text-decoration: none; }
 .archive-a { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+
+/* the Updates tab (Updates.tsx): the row of Select all and the update buttons, then one row per mod with a box, the
+   picture, name and character, the copy you have against the newer file, and the buttons */
+.upd { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; max-width: 64rem; }
+.upd-list { display: flex; flex-direction: column; }
+.upd-row { display: flex; align-items: center; gap: var(--s-3); min-width: 0; padding: var(--s-2); border-radius: var(--radius-sm); cursor: pointer; }
+.upd-row + .upd-row { box-shadow: inset 0 1px 0 var(--line); }
+.upd-row:hover { background: var(--hover); }
+.upd-row > .check { flex: none; padding: var(--s-1); }
+.upd-img { flex: none; width: 4.6rem; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); }
+.upd-text { flex: 1 1 10rem; min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); line-height: 1.3; }
+.upd-name { font-weight: 600; overflow-wrap: anywhere; }
+.upd-char { color: var(--text-2); font-size: var(--t-small); }
+.upd-ver { flex: none; display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.upd-ver > .i { width: .9em; height: .9em; color: var(--text-3); }
+.upd-mine { display: inline-flex; gap: var(--s-2); }
+.upd-v { color: var(--text); }
+.upd-new { color: var(--accent-ink); font-weight: 600; }
+.upd-a { flex: none; display: flex; align-items: center; gap: var(--s-1); }
+/* a narrow window: the dates and buttons go under the name, lined up with it */
+@container view (max-width: 48rem) {
+  .upd-row { flex-wrap: wrap; row-gap: var(--s-2); }
+  .upd-ver { order: 1; margin-left: calc(4.6rem + 1.2rem + var(--s-1) * 2 + var(--s-3) * 2); }
+  .upd-a { order: 2; margin-left: auto; }
+}
 
 /* small windows from the menus (LibDialogs.tsx) */
 .lib-ask { display: flex; flex-direction: column; gap: var(--s-3); }
@@ -185,36 +244,27 @@
 .lib-scanning .i { animation: spin 1s linear infinite; }
 
 /* ── the Mods layouts (Settings, Appearance; lib/theme.ts ModsFormat) ──
-   Character list and Three panes (.has-side, and .has-pane for the docked details): Mods and a character's page fill
-   the view, the header on top, then panes that each scroll by themselves. Used by characters.css's page too */
-.page.has-side { display: grid; grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas: "head head" "side main"; height: 100%; min-height: 0; padding-bottom: var(--s-4); }
+   Character list and Three panes (.has-side for the list, .has-pane for the docked details): a character's screen and
+   All mods fill the view, the header or top bar (characters.css .char-hero) above, then panes that each scroll by
+   themselves. All mods has no list, so in Three panes it is the mods and the details */
+.page:is(.has-side, .has-pane) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; padding-bottom: var(--s-4); }
+.page.has-side { grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr); grid-template-areas: "head head" "side main"; }
 .page.has-side.has-pane { grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr) clamp(20rem, 30%, 28rem); grid-template-areas: "head head head" "side main pane"; }
-.page.has-side > .page-h, .page.has-side > .char-hero { grid-area: head; margin-bottom: 0; }
-.page.has-side > .lib-side, .page.has-side > .char-strip-wrap { grid-area: side; }
-.page.has-side > .lib-main { grid-area: main; }
-.page.has-side > .mod-pane { grid-area: pane; }
-/* 4px of room inside each scrolling pane for focus rings and card shadows */
-.lib-side-list, .lib-main { min-height: 0; overflow: hidden auto; padding: 4px; margin: -4px; scroll-padding-block: 4px; }
+.page.has-pane:not(.has-side) { grid-template-columns: minmax(0, 1fr) clamp(20rem, 30%, 28rem); grid-template-areas: "head head" "main pane"; }
+.page:is(.has-side, .has-pane) > :is(.char-hero, .page-h) { grid-area: head; margin-bottom: 0; }
+.page.has-side > .char-strip-wrap { grid-area: side; }
+.page:is(.has-side, .has-pane) > .lib-main { grid-area: main; }
+.page:is(.has-side, .has-pane) > .mod-pane { grid-area: pane; }
+/* 4px of room inside the scrolling pane for focus rings and card shadows */
+.lib-main { min-height: 0; overflow: hidden auto; padding: 4px; margin: -4px; scroll-padding-block: 4px; }
 .lib-main > .mod-grid-wrap { min-height: 100%; }
 
-/* the list of types and characters: a field that narrows it (SideSearch.tsx), then the same chips as the row, one per
-   line, spaced like the other lists down the left */
-.lib-side { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; min-height: 0; }
-.lib-side-list { flex: 1; display: flex; flex-direction: column; gap: var(--s-2); scrollbar-width: thin; }
-.lib-side .lib-side-search, .page.has-side .char-strip-wrap .lib-side-search { flex: none; width: 100%; min-width: 0; }
-.lib-side-none { padding: var(--s-2) var(--s-3); }
-.lib-side .chip { flex: none; width: 100%; height: auto; min-height: calc(2.2rem * var(--d, 1)); padding: var(--s-2) var(--s-3); justify-content: flex-start; }
-.lib-side .chip-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.lib-side .library-chars-sep { flex: none; align-self: stretch; width: auto; height: 1px; margin: var(--s-1) var(--s-3); }
-.lib-side .lib-update-all { align-self: flex-start; margin: 0 0 var(--s-1) var(--s-3); }
-/* Default draws it as a plain list: rows without a frame, the picked one in the accent's soft fill */
-:where(:root:not([data-theme]), [data-theme="default"]) .lib-side .chip { border-radius: var(--radius-sm); background: none; box-shadow: none; }
-:where(:root:not([data-theme]), [data-theme="default"]) .lib-side .chip:hover { background: var(--hover); }
-:where(:root:not([data-theme]), [data-theme="default"]) .lib-side .chip.on { background: var(--accent-soft); color: var(--text); }
-
-/* a character's page: the strip of the others becomes the list down the left */
+/* the list down the left: a field that narrows it (SideSearch.tsx), then All mods, the types and the characters, one
+   per line */
 .page.has-side > .char-strip-wrap { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); min-width: 0; min-height: 0; margin: 0; }
+.page.has-side > .char-strip-wrap > .side-row { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.page.has-side .char-strip-wrap .lib-side-search { flex: none; width: 100%; min-width: 0; }
+.lib-side-none { padding: var(--s-2) var(--s-3); }
 .page.has-side .char-strip, .page.has-side .char-strip[data-side-scroll] { flex: 1; min-height: 0; flex-direction: column; flex-wrap: nowrap; gap: var(--s-2);
   overflow: hidden auto; padding: 4px; margin: -4px; scrollbar-width: thin; }
 .page.has-side .char-strip-item { display: block; }
@@ -240,12 +290,9 @@
 @container view (max-width: 62rem) {
   .page.has-side { grid-template-columns: 3.6rem minmax(0, 1fr); }
   .page.has-side.has-pane { grid-template-columns: 3.6rem minmax(0, 1fr) minmax(18rem, 40%); }
+  .page.has-pane:not(.has-side) { grid-template-columns: minmax(0, 1fr) minmax(18rem, 40%); }
   .page.has-side .lib-side-search { display: none; }
-  .lib-side .chip { justify-content: center; padding-inline: 0; }
-  .lib-side .chip-t, .lib-side .chip-n, .page.has-side .char-strip .pchip-t, .page.has-side .char-strip .pchip-n { display: none; }
-  .lib-side .chip-img { margin: 0; }
-  .lib-side .lib-update-all { align-self: center; margin-inline: 0; padding-inline: .6em; gap: 0; }
-  .lib-side .lib-update-all .btn-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .page.has-side .char-strip .pchip-t, .page.has-side .char-strip .pchip-n { display: none; }
   .page.has-side .char-strip .pchip { justify-content: center; padding-inline: 0; }
 }
 
@@ -258,7 +305,7 @@
 .mod-grid.is-list.is-dense:not(.is-loading) { --dense-char: fit-content(10rem); --dense-size: auto;
   display: grid; column-gap: 0; align-content: start;
   grid-template-columns: [sw] auto [pic] auto [name] minmax(5rem, 1fr) [char] var(--dense-char) [size] var(--dense-size)
-    var(--s-2) [b-start hp] auto [fav] auto [upd] auto [cf] auto [ini] auto [parts] auto [sub] auto [keys] auto [live] auto [b-end more] auto; }
+    var(--s-2) [b-start hp] auto [fav] auto [upd] auto [cf] auto [ini] auto [parts] auto [sub] auto [outfit] auto [keys] auto [live] auto [b-end more] auto; }
 .mod-grid.is-dense .mod-card.is-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: 100%; align-items: center;
   gap: 0; height: calc(2.5rem * var(--d, 1)); content-visibility: visible; contain-intrinsic-size: none; }
 .mod-grid.is-dense .mod-card.is-row :is(.mod-card-body, .mod-card-foot) { display: contents; }
@@ -279,6 +326,7 @@
 .mod-grid.is-dense .mod-card-badges > .mb-ini { grid-column: ini; }
 .mod-grid.is-dense .mod-card-badges > .mb-parts { grid-column: parts; }
 .mod-grid.is-dense .mod-card-badges > .mb-sub { grid-column: sub; }
+.mod-grid.is-dense .mod-card-badges > .mb-outfit { grid-column: outfit; white-space: nowrap; height: 1.4rem; padding-block: 0; }
 .mod-grid.is-dense .mod-card-badges > .mb-keys { grid-column: keys; }
 .mod-grid.is-dense .mod-card-badges > .mb-live { grid-column: live; }
 .mod-grid.is-dense .mod-card.is-row .mod-card-more { grid-column: more; position: relative; inset: auto; opacity: 1; height: calc(1.6rem * var(--d, 1)); margin: 0 var(--s-2); }

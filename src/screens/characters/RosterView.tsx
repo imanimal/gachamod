@@ -1,90 +1,51 @@
-// Characters (Agents in ZZZ ...): the roster with sharp portraits, each tile showing how many mods the character has
-// and, behind it, the skin it wears now. Clicking one opens its page (CharacterPage.tsx). The roster grows on its own
-// from GameBanana's character list, from the mods you install and from the characters you mark as owned (by hand, or
-// imported from an optimizer export dropped on the page). "Only with mods", "Owned" and the sort are remembered.
-// Owner: LIBRARY area (docs/spec.md, "Characters").
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { dialogs, fileUrl, type GameId } from "../../lib/api";
+// The roster in Mods: a tile per character (Agents in ZZZ ...) with a sharp portrait, how many mods they have and,
+// behind it, the skin they wear now. Clicking one opens their mods (library/ModsScreen.tsx). Before the characters come
+// tiles for the mods without one (UI, Tools and fixes ...), which open the same screen for that type. The roster grows on
+// its own from GameBanana's character list, the mods you install and the characters you mark as owned (by hand, or
+// imported from an optimizer export dropped on the page). "Only with mods", "Owned" and the sort are remembered. The
+// search finds characters by name and by their mods; when no tile is left, it offers the matching mods in All mods.
+// The page stays as bare as the roster always was: anything new goes to All mods, not here.
+// Owner: LIBRARY area (docs/spec.md, "Library").
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { dialogs, fileUrl, type GameId, type ModEntry } from "../../lib/api";
 import { charCount, charNoun } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { usePortrait, usePortraitBatch } from "../../lib/portraits";
 import { useNsfw } from "../../lib/prefs";
-import { emitApp, go, useGame, useRoute } from "../../lib/store";
+import { emitApp, go } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { menuHandler } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
 import { Button, Chip, Empty, IconButton, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
+import { LazyImg } from "../../ui/LazyImg";
 import { Popover } from "../../ui/Popover";
-import { useMods } from "../library/data";
+import { modMatches, searchWords } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
-import { ModDrawerHost } from "../library/ModDrawer";
-import { characterMenu, noteLibrary } from "../library/menus";
-import { CharacterPage } from "./CharacterPage";
+import { KindIcon } from "../library/KindIcon";
+import { LIB_KINDS, libKind } from "../library/kinds";
+import { characterMenu } from "../library/menus";
 import { byUid, dismissForeign, forgetUid, forgetUnrecognised, importForeign, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useForeign, useOwned, useUnrecognised,
   type OwnedSource } from "./owned";
-import { rosterOrder, rosterViewPref, useRoster, type RosterChar, type RosterSort } from "./roster";
-import "../library/library.css";
+import { rosterOrder, rosterViewPref, type RosterChar, type RosterSort } from "./roster";
 import "./characters.css";
-import { LazyImg } from "../../ui/LazyImg";
-import { useModsFormat } from "../../lib/theme";
-
-export function Characters() {
-  const game = useGame()!;
-  const gid = game.id;
-  const route = useRoute();
-  const { mods, setMods, loaded } = useMods(gid);
-  const roster = useRoster(gid, mods);
-  const view = rosterViewPref.use();
-  const order = useMemo(() => (roster ? rosterOrder(roster, view) : []), [roster, view]);
-  const ref = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false);
-  // a character's page in the Character list and Three panes layouts: the others down the left, and in Three panes the
-  // mod's details docked on the right while its mods show (CharacterPage.tsx)
-  const format = useModsFormat();
-  const side = !!route.character && (format === "chars" || format === "panes");
-  const docked = side && format === "panes" && !route.tab;
-  useEffect(() => { if (loaded) noteLibrary(gid, mods); }, [gid, mods, loaded]);
-  // the last character page you were on gets focus back on the roster
-  useEffect(() => { if (route.character) opened.set(gid, route.character); }, [gid, route.character]);
-
-  // an export dropped anywhere on the view marks its characters as owned (Tauri gives paths)
-  useEffect(() => addDropTarget({
-    el: () => ref.current,
-    accepts: (paths) => paths.length === 1 && looksLikeExport(paths[0]!),
-    onOver: setOver,
-    onDrop: (paths) => void importOwned(gid, { path: paths[0]! }),
-  }), [gid]);
-  // in a plain browser (the demo) the file's text comes with the drop
-  const dropProps = inTauri() ? {} : {
-    onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } },
-    onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); },
-    onDrop: (e: DragEvent) => {
-      const f = e.dataTransfer.files[0];
-      setOver(false);
-      if (!f || !looksLikeExport(f.name)) return;
-      e.preventDefault();
-      void f.text().then((text) => importOwned(gid, { text }));
-    },
-  };
-
-  return (
-    <div ref={ref} className={`page characters${side ? " has-side" : ""}${docked ? " has-pane" : ""}${over ? " is-drop" : ""}`} {...dropProps}>
-      {route.character
-        ? <CharacterPage game={gid} name={route.character} roster={roster} order={order} mods={mods} setMods={setMods} loaded={loaded} />
-        : <Roster game={gid} roster={roster} loading={!loaded && !mods.length} ready={loaded && !!game.modsDir} />}
-      <ModDrawerHost game={gid} mods={mods} loaded={loaded} docked={docked} />
-      {over && <div className="char-drop" aria-hidden="true"><Icon name="import" /><strong>{t("Drop to mark these {noun} as owned", { noun: charNoun(gid).toLowerCase() })}</strong></div>}
-    </div>
-  );
-}
 
 // the search box keeps its text when you come back from a character's page
 const searches = new Map<GameId, string>();
 // and focus goes back to the tile you opened
 const opened = new Map<GameId, string>();
+/** A character's page says it was open, so the roster gives its tile focus back. */
+export const rememberOpened = (game: GameId, name: string) => { opened.set(game, name); };
 
-function Roster({ game, roster, loading, ready }: { game: GameId; roster: RosterChar[] | null; loading: boolean; ready: boolean }) {
+type KindTileData = (typeof LIB_KINDS)[number] & { mods: ModEntry[] };
+
+export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
+  game: GameId; roster: RosterChar[] | null; mods: ModEntry[]; loading: boolean; ready: boolean;
+  /** Shown over the tiles: the Mods folder is missing, or couldn't be read. */
+  notice?: ReactNode;
+  /** The Mods page switch, first in the header. */
+  tabs: ReactNode;
+}) {
   const view = rosterViewPref.use();
   const [search, setSearchState] = useState(() => searches.get(game) ?? "");
   const [showHidden, setShowHidden] = useState(false);
@@ -96,11 +57,25 @@ function Roster({ game, roster, loading, ready }: { game: GameId; roster: Roster
   const hiddenCount = roster?.filter((c) => c.hidden).length ?? 0;
   const withMods = roster?.filter((c) => c.mods.length > 0).length ?? 0;
   const ownedCount = roster?.filter((c) => c.owned).length ?? 0;
-  const q = search.trim().toLowerCase();
+  const words = useMemo(() => searchWords(search), [search]);
+  const named = (name: string) => { const n = name.toLowerCase(); return words.every((w) => n.includes(w)); };
+  // mods for adults are listed like the rest whatever "Mods for adults" says: it only hides them in Browse, and here
+  // it blurs their pictures
+  const visible = mods;
+  // a character stays when the search names them or any of their mods
   const shown = useMemo(() => {
     const list = roster ? rosterOrder(roster, view, showHidden) : [];
-    return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
-  }, [roster, view, showHidden, q]);
+    return words.length ? list.filter((c) => named(c.name) || c.mods.some((m) => modMatches(m, words))) : list;
+  }, [roster, view, showHidden, words]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the mods without a character, by type; left out while only owned characters show
+  const kinds = useMemo<KindTileData[]>(() => {
+    if (view.owned) return [];
+    const by = new Map<string, ModEntry[]>();
+    for (const m of visible) if (!m.character) { const k = libKind(m); by.set(k, [...(by.get(k) ?? []), m]); }
+    return LIB_KINDS.map((k) => ({ ...k, mods: by.get(k.value) ?? [] }))
+      .filter((k) => k.mods.length && (!words.length || named(k.label) || k.mods.some((m) => modMatches(m, words))));
+  }, [visible, view.owned, words]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hits = useMemo(() => (words.length ? visible.filter((m) => modMatches(m, words)).length : 0), [visible, words]);
   usePortraitBatch(game, shown.map((c) => c.name));
   useEffect(() => {
     const want = opened.get(game), a = document.activeElement;
@@ -114,11 +89,15 @@ function Roster({ game, roster, loading, ready }: { game: GameId; roster: Roster
   const sub = roster === null ? t("Loading the roster")
     : ownedCount ? t("{n} of {total} have mods installed, you own {owned}", { n: withMods, total: roster.length, owned: ownedCount })
     : t("{n} of {total} have mods installed", { n: withMods, total: roster.length });
+  const q = search.trim();
   return (
     <>
-      <PageHeader title={noun} icon="characters" sub={sub}
+      <PageHeader title={t("Mods")} icon="mods" sub={sub}
         actions={<>
-          <SearchField value={search} onChange={setSearch} placeholder={t("Search {noun}", { noun: noun.toLowerCase() })} />
+          {tabs}
+          <SearchField value={search} onChange={setSearch} className="library-search" placeholder={t("Search {noun} or mods", { noun: noun.toLowerCase() })}
+            title={t("Finds {noun} by name, and by their mods' names, tags and creators. Enter goes to the first one", { noun: noun.toLowerCase() })}
+            onEnter={() => ref.current?.querySelector<HTMLElement>(".roster-tile")?.focus()} />
           <Toggle checked={view.onlyWithMods} onChange={(v) => setView({ onlyWithMods: v })} label={t("Only with mods")}
             title={t("Leave out {noun} with no mods installed", { noun: noun.toLowerCase() })} />
           <Chip on={!!view.owned} icon={view.owned ? "check" : undefined} count={ownedCount} onClick={() => setView({ owned: !view.owned })}
@@ -132,6 +111,7 @@ function Roster({ game, roster, loading, ready }: { game: GameId; roster: Roster
           <ImportOwned game={game} />
         </>} />
 
+      {notice}
       <Unrecognised game={game} />
       {ready && <OtherManagers game={game} />}
 
@@ -139,18 +119,23 @@ function Roster({ game, roster, loading, ready }: { game: GameId; roster: Roster
         <Waiting what={roster === null ? t("Reading the character list") : t("Reading your mods")}>
           <div className="portraits roster">{Array.from({ length: 14 }, (_, i) => <Skeleton key={i} className="roster-skel" />)}</div>
         </Waiting>
-      ) : !shown.length ? (
+      ) : !shown.length && !kinds.length ? (
         view.owned && !q && !ownedCount ? (
           <Empty icon="characters" title={t("No owned {noun} yet", { noun: noun.toLowerCase() })} actions={<ImportOwned game={game} primary />}>
             {t("Import them from an optimizer or scanner export (drop the file here), or press O on one to mark it.")}
           </Empty>
         ) : (
-          <Empty icon="characters" title={q ? t("No {noun} by that name", { noun: one }) : view.onlyWithMods ? t("No {noun} with mods yet", { noun: noun.toLowerCase() }) : t("No {noun} yet", { noun: noun.toLowerCase() })}>
+          <Empty icon="characters" title={q ? t("No {noun} by that name", { noun: one }) : view.onlyWithMods ? t("No {noun} with mods yet", { noun: noun.toLowerCase() }) : t("No {noun} yet", { noun: noun.toLowerCase() })}
+            actions={hits > 0 && (
+              <Button variant="primary" icon="mods" onClick={() => go({ view: "library", tab: "all", search: q })}
+                title={t("Opens All mods with this search")}>{tn(hits, "Show {n} matching mod", "Show {n} matching mods")}</Button>
+            )}>
             {q ? t("Try part of the name, like \"ell\".") : view.onlyWithMods ? t("Turn off \"Only with mods\" to see everyone.") : t("They come from GameBanana's list for this game and from the mods you have.")}
           </Empty>
         )
       ) : (
         <div ref={ref} className="portraits roster" role="group" aria-label={noun} onKeyDown={(e) => moveInGrid(e, ref.current, ".portrait")}>
+          {kinds.map((k) => <KindTile key={k.value} k={k} />)}
           {shown.map((c) => <Tile key={c.name} game={game} c={c} />)}
         </div>
       )}
@@ -176,9 +161,9 @@ function Tile({ game, c }: { game: GameId; c: RosterChar }) {
   return (
     <button type="button" className={`portrait roster-tile${n ? "" : " dim"}${c.hidden ? " is-hidden" : ""}${c.owned ? " is-owned" : ""}`}
       title={c.owned ? t("{name}: {mods}, owned. Press O to mark as not owned", { name: c.name, mods }) : t("{name}: {mods}. Press O to mark as owned", { name: c.name, mods })}
-      data-name={c.name} onClick={() => go({ view: "characters", character: c.name })} onKeyDown={onKey}
+      data-name={c.name} onClick={() => go({ view: "library", character: c.name })} onKeyDown={onKey}
       onContextMenu={menuHandler(() => characterMenu(game, c.name, true))}>
-      {wearing && <span className="portrait-bg"><LazyImg src={fileUrl(wearing.preview)} alt="" decoding="async" /></span>}
+      {wearing && <span className="portrait-bg"><LazyImg src={fileUrl(wearing.thumb ?? wearing.preview)} alt="" decoding="async" /></span>}
       <span className={`portrait-img${p.sharp ? "" : " is-soft"}`}>
         {p.src && !broken
           ? <LazyImg src={p.src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} style={p.style} />
@@ -188,6 +173,58 @@ function Tile({ game, c }: { game: GameId; c: RosterChar }) {
       {n > 0 && <span className="portrait-c">{n}</span>}
       <span className="portrait-n">{c.name}</span>
     </button>
+  );
+}
+
+/** A type of mod without a character (UI, Weapons ...): its icon, and behind it a mod of that type that's on. */
+function KindTile({ k }: { k: KindTileData }) {
+  const nsfw = useNsfw();
+  const showing = k.mods.find((m) => m.enabled && m.preview && !(m.nsfw && nsfw !== "show"));
+  const n = k.mods.length, on = k.mods.filter((m) => m.enabled).length;
+  const mods = on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on }) : tn(n, "{n} mod", "{n} mods");
+  return (
+    <button type="button" className="portrait roster-tile roster-kind" data-kind={k.value}
+      title={t("{name}: {mods}. {what}", { name: k.label, mods, what: k.title })}
+      onClick={() => go({ view: "library", tab: "all", kind: k.value })}>
+      {showing && <span className="portrait-bg"><LazyImg src={fileUrl(showing.thumb ?? showing.preview)} alt="" decoding="async" /></span>}
+      <span className="portrait-img is-soft"><span className="roster-tile-initials"><KindIcon kind={k.value} /></span></span>
+      <span className="portrait-c">{n}</span>
+      <span className="portrait-n">{k.label}</span>
+    </button>
+  );
+}
+
+/** Dropping an export anywhere on the page marks its characters as owned. Tauri gives paths; in a plain browser (the
+ *  demo) the file's text comes with the drop. */
+export function useOwnedDrop(game: GameId, page: RefObject<HTMLElement | null>, on: boolean) {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!on) { setOver(false); return; }
+    return addDropTarget({
+      el: () => page.current,
+      accepts: (paths) => paths.length === 1 && looksLikeExport(paths[0]!),
+      onOver: setOver,
+      onDrop: (paths) => void importOwned(game, { path: paths[0]! }),
+    });
+  }, [game, on, page]);
+  const props = !on || inTauri() ? {} : {
+    onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } },
+    onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); },
+    onDrop: (e: DragEvent) => {
+      const f = e.dataTransfer.files[0];
+      setOver(false);
+      if (!f || !looksLikeExport(f.name)) return;
+      e.preventDefault();
+      void f.text().then((text) => importOwned(game, { text }));
+    },
+  };
+  return { over: on && over, props };
+}
+
+/** What shows over the page while an export is dragged onto it. */
+export function OwnedDropNote({ game }: { game: GameId }) {
+  return (
+    <div className="char-drop" aria-hidden="true"><Icon name="import" /><strong>{t("Drop to mark these {noun} as owned", { noun: charNoun(game).toLowerCase() })}</strong></div>
   );
 }
 

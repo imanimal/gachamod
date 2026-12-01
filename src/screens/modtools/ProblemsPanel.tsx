@@ -13,6 +13,8 @@ import {
 } from "./problems";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
+import { updateInQueue } from "../library/actions";
+import { useQueueStep } from "../browse/cardQueue";
 
 const rank = (s: string) => (s === "bad" ? 0 : s === "warn" ? 1 : 2);
 
@@ -107,15 +109,20 @@ function ModRow({ game, m, shown, busy, run }: {
 }) {
   const download = needsDownload(shown);
   const broken = shown.some((p) => p.severity === "bad");
+  // once the download is in the queue, the button says what it's doing instead of offering it again
+  const step = useQueueStep(game, download && m.source ? m.source.modId : 0);
+  const q = step && updateInQueue(step);
   return (
     <li className="tp-problem">
       <div className="tp-problem-h row">
         <ModLink game={game} modId={m.modId} name={m.name} className="grow" />
         {!m.enabled && <Badge tone="muted" title={t("This mod is off, so the problems don't count on Tools")}>{t("Off")}</Badge>}
-        {download && (m.source
+        {download && (q
+          ? <Button size="sm" variant="ghost" icon={q.icon} title={q.title} onClick={q.run}>{q.label}</Button>
+          : m.source
           ? <Button size="sm" variant={broken ? undefined : "ghost"} icon="install" busy={busy === `dl${m.modId}`} disabled={!!busy}
               title={t("Download this mod from GameBanana again, which can bring back a missing file. The mod's settings stay")}
-              onClick={() => void run(`dl${m.modId}`, () => downloadAgain(game, m))}>{t("Download again")}</Button>
+              onClick={() => void run(`dl${m.modId}`, () => downloadAgain(game, m))}>{busy === `dl${m.modId}` ? t("Finding file") : t("Download again")}</Button>
           : <Button size="sm" variant="ghost" icon="search" title={t("This mod isn't linked to GameBanana. Search for it there by name")}
               onClick={() => findOnline(m)}>{t("Find on GameBanana")}</Button>)}
         <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Stop listing these problems. They stop counting on Tools and move to Ignored")}

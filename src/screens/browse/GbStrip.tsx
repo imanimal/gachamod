@@ -8,7 +8,8 @@ import { useCreators, useHiddenMods, useNsfw } from "../../lib/prefs";
 import { recommend } from "../../lib/recommend";
 import { isNew, useModSubs } from "../../lib/subscriptions";
 import { go, useGames } from "../../lib/store";
-import { Button, IconButton, Waiting } from "../../ui/kit";
+import { Button, Waiting } from "../../ui/kit";
+import { SideRow } from "../../ui/SideRow";
 import { CardSkeleton, ModCard } from "./ModCard";
 import { rowKeys, useSideScroll } from "./sideScroll";
 import { ShowAll, useRowOpen } from "../../ui/ShowAll";
@@ -108,7 +109,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
   );
   const row = useRef<HTMLDivElement>(null);
   const [all, toggleAll] = useRowOpen(`strip.${english(title)}`);
-  const { left, right, page } = useSideScroll(row, [shown.length, all, !!error]);
+  const scroll = useSideScroll(row, [shown.length, all, !!error]);
   if (!gs) return null;
 
   const seeAll = more ?? (() => {
@@ -121,11 +122,7 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
       <header className="gb-strip-h">
         <h3 className="sub-h">{title}</h3>
         <span className="grow" />
-        {!all && <>
-          <IconButton size="sm" icon="left" label={t("Scroll left")} disabled={!left} onClick={() => page(-1)} />
-          <IconButton size="sm" icon="right" label={t("Scroll right")} disabled={!right} onClick={() => page(1)} />
-        </>}
-        <ShowAll open={all} onToggle={toggleAll} fits={!items || (!left && !right)} label={t("Show all {n} here", { n: shown.length })} />
+        <ShowAll open={all} onToggle={toggleAll} fits={!items || (!scroll.left && !scroll.right)} label={t("Show all {n} here", { n: shown.length })} />
         {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={t("Open these in Browse")}>{t("See all")}</Button>}
       </header>
       {error ? (
@@ -140,9 +137,11 @@ export function GbStrip({ game, title, query, more }: { game: GameId; title: str
           <div className="gb-strip-row" aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <CardSkeleton key={i} />)}</div>
         </Waiting>
       ) : (
-        <div ref={row} className={`gb-strip-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".gb-card")}>
-          {shown.map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
-        </div>
+        <SideRow scroll={scroll}>
+          <div ref={row} className={`gb-strip-row${all ? " is-all" : ""}`} role="list" onKeyDown={(e) => rowKeys(e, ".gb-card")}>
+            {shown.map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
+          </div>
+        </SideRow>
       )}
       {why && !error && shown.length > 0 && <div className="gb-strip-msg hint">{why}</div>}
     </section>

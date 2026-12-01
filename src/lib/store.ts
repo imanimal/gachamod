@@ -103,7 +103,9 @@ export function setGames(list: GameState[]) {
   gameList.set(list);
   const id = current.get();
   if (!id || !list.some((g) => g.id === id && g.shown)) {
-    const first = list.find((g) => g.id === only.get() && g.shown) ?? list.find((g) => g.shown) ?? list[0];
+    // one-game mode opens on its game even before detection marks it shown (a per-game setup's first start)
+    const first = list.find((g) => g.id === only.get() && g.shown) ?? list.find((g) => g.id === only.get())
+      ?? list.find((g) => g.shown) ?? list[0];
     if (first) {
       writeGame(first.id);
       const e = entries[at];
@@ -154,9 +156,9 @@ export function recountMods(game: GameId) {
 
 // ── pages, with back and forward ──
 
-export type View = "home" | "library" | "characters" | "browse" | "downloads" | "profiles" | "tools" | "settings" | "extensions";
+export type View = "home" | "library" | "browse" | "downloads" | "profiles" | "tools" | "settings" | "extensions";
 /** The views in the sidebar (and LB/RB order). Extensions is reached from Settings and search, so it isn't here. */
-export const VIEWS: View[] = ["home", "browse", "characters", "library", "profiles", "downloads", "tools", "settings"];
+export const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "tools", "settings"];
 
 /** A page. Optional fields are read by the target screen (docs/spec.md, "Navigation"). Every field is part of the
  *  page, so Back and Forward bring the same thing back (an open character, an open mod, a creator's page). */
@@ -166,7 +168,7 @@ export interface Route {
   modId?: string | number;
   /** Any view: this GameBanana tool's page (a fixer, a script), opened over the page. */
   toolId?: number;
-  /** characters: this character's page. library and browse: only this character. */
+  /** library: this character's page. browse: only this character. */
   character?: string;
   /** library: only mods without a character of this type ("ui", "tool", "weapon", "other"; library/kinds.ts). */
   kind?: string;
@@ -174,14 +176,17 @@ export interface Route {
   search?: string;
   /** library: start with this filter chip on ("updates", "favourites"). */
   flag?: string;
+  /** library, on a character's page: only mods for this official outfit (an id from lib/outfits.ts, "default" for
+   *  the usual one). */
+  outfit?: string;
   /** settings and tools: scroll to the section with this id. */
   section?: string;
   /** browse: this GameBanana member's page (creator id). */
   user?: number;
   /** profiles: this profile's page, with its mods. */
   profile?: number;
-  /** A tab on the page ("problems" or "archive" in Mods, "online" or "ext:<extension id>" on a character's page, "all" in
-   *  Downloads, "installed" in Extensions). */
+  /** A tab on the page ("roster", "all", "updates", "problems" or "archive" in Mods, "online" or "ext:<extension id>" on a
+   *  character's page, "all" in Downloads, "installed" in Extensions). */
   tab?: string;
   /** extensions: this extension's own page. */
   ext?: string;
@@ -192,7 +197,12 @@ interface Entry { game: GameId | null; route: Route; scroll?: number }
 const LAST_VIEW = "gm.view";
 const firstRoute = (): Route => {
   if (MENU) return { view: "library" };
-  try { const v = localStorage.getItem(LAST_VIEW) as View | null; if (v && (VIEWS.includes(v) || v === "extensions")) return { view: v }; } catch { /* storage unavailable */ }
+  try {
+    const v = localStorage.getItem(LAST_VIEW);
+    // the roster was its own page before it moved into Mods
+    if (v === "characters") return { view: "library", tab: "roster" };
+    if (v && (VIEWS.includes(v as View) || v === "extensions")) return { view: v as View };
+  } catch { /* storage unavailable */ }
   return { view: "home" };
 };
 const entries: Entry[] = [{ game: current.get(), route: firstRoute() }];
@@ -278,6 +288,12 @@ export function forward() {
   restoring = entries[at]!.scroll;
   show();
   return true;
+}
+
+/** The page one step back in the history, when it's in the same game. */
+export function previousRoute(): Route | null {
+  const p = entries[at - 1];
+  return p && p.game === current.get() ? p.route : null;
 }
 
 /** Leave a part of the page (close a drawer, leave a character's page): Back when the step before is the same page

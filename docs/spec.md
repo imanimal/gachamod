@@ -21,8 +21,9 @@ http://localhost:1420) so screens can be built without Tauri.
   ("Hid the mod from Browse"); a record's `brief` holds those words and its `label` keeps the names for the undo list.
 - Anything unclear gets a hover tip (`title`). Icon-only buttons always have one (`IconButton` takes `label`).
 - A right-click menu never offers the page that's already showing. That entry becomes its counterpart: Settings and
-  Tools, Mods and Browse, a character's page and their mods in Mods, a profile's page and All profiles, Downloads and
-  Browse, open details and the mod's page in Browse. `lib/here.ts` says what's showing.
+  Tools, Mods and Browse, a character's Online tab and their mods in Browse, a profile's page and All profiles,
+  Downloads and Browse, open details and the mod's page in Browse. Characters live in Mods, so on a character's page
+  their menu has no "Open page". `lib/here.ts` says what's showing.
 - Every action works with mouse and keyboard. Lists and grids are reachable with Tab and arrow keys; the gamepad
   helper moves focus between focusable elements, so use real `<button>`s.
 - Consistency: every screen starts with `PageHeader`, uses kit components and kit classes, and only theme tokens for
@@ -71,6 +72,12 @@ Cargo.toml dependencies: add a crate to `crates/gacha-core/Cargo.toml` with Edit
   with the same field names in `src/lib/api/*.ts`. Change both together.
 - Errors: `gacha_core::Error` serialises as `{ kind, message }`. The UI shows `errorText(e)` in a toast. Messages are
   written for players ("Close the game first, then try again"), never raw debug text.
+  A raw part (an OS error, a path, an exit code) goes apart from the sentence: `Error::detailed(base, raw)`, and file
+  errors on their own (`Error::parts`). Those errors also send `brief` (the sentence) and `detail` (the raw part); a
+  toast of the message shows `brief` and keeps `detail` behind its expand, and `message` stays whole for the log.
+- Toasts are at most three lines of text. A longer one, or one with a detail, gets a chevron beside Dismiss that
+  opens the rest in place (a box that scrolls past about ten lines, with Copy). Buttons that would squeeze the text
+  go on a row of their own under it.
 - Commands run blocking work through `state::blocking`. Long file work (scan, install, pack import/export, IMM move)
   takes `&db::Shared` and locks only around row reads and writes, never during big copies.
 - Events (model.rs `events`): `library-changed {game}`, `queue` (QueueSnapshot, on state changes only),
@@ -82,9 +89,11 @@ Cargo.toml dependencies: add a crate to `crates/gacha-core/Cargo.toml` with Edit
   share window), `open-gb-link {url}` (ONLINE
   opens that GameBanana mod in Browse, or queues the file for gachamod:// links), `library-refresh {game}` (LIBRARY
   reloads its list; ONLINE and MODTOOLS emit it after they add mods).
-- Navigation: `go({ view, modId?, character?, search?, section? })` from lib/store.ts. Library opens the drawer of
-  `modId` (a library id); Browse opens GameBanana mod `modId` (a number); `character` filters both; Settings and
-  Tools scroll to the element with id `section`.
+- Navigation: `go({ view, modId?, character?, search?, section?, tab? })` from lib/store.ts. Library opens the drawer
+  of `modId` (a library id); Browse opens GameBanana mod `modId` (a number). Characters live in Mods: `character` on
+  "library" opens that character's page (`tab: "online"` its Online tab), and on "browse" it filters. Mods' `tab` is
+  "roster", "all", "problems" or "archive"; without one Mods opens on the roster or All mods, whichever was used last.
+  Settings and Tools scroll to the element with id `section`.
 - Nav badges: `setBadge(view, { count, tone })`. LIBRARY sets "library" to the number of mods with updates. ONLINE
   sets "downloads" (running: tone "run"; finished with failures: tone "bad"). MODTOOLS sets "tools" to the number of
   enabled-mod conflicts plus broken problems in mods that are on (tone "bad"). Warnings, notes, mods that are off and
@@ -166,7 +175,7 @@ folders first, so only the one picked comes on.
 
 Folders another manager set up come in with what it knew (managers.rs). A new folder is adopted with that manager's
 name, character, GameBanana link, author, version, tags, notes, picture, favourite and NSFW flags; a known mod only
-gets the gaps filled (Characters view: "Bring them in", with Undo). Files read, never changed:
+gets the gaps filled (the roster in Mods: "Bring them in", with Undo). Files read, never changed:
 - JASM and JASM+: `.JASM_ModConfig.json` and `.JASM_Cover.<ext>` (`Mods/<category>/<character>/<mod>`), including
   the date added, the skin it replaces, and JASM+ variants and add-ons (read, not yet turned into parts).
 - SkinSelectImpact: `SSI.txt` (link and notes), older `SkinSelectImpact.txt` and `Url.txt`, `preview.png`; the
@@ -191,12 +200,13 @@ mod (their details are in their own databases).
 Mods layouts (layout pref "format" in `gm.layout`, `lib/theme.ts` `ModsFormat`; picked in Settings, Appearance,
 Mods layout, on the setup page and on a first-start card, `screens/settings/FormatPicker.tsx`). Custom themes can't
 set it. Every layout has the same features, keys and controller moves:
-- Cards ("cards", default): the chip row over the grid, details in a drawer. Closest to SkinSelectImpact.
-- Character list ("chars"): the same chips as a list down the left (with "All mods"), the mods beside it; a character's
-  page puts its strip of the others there. A field over the list narrows it as you type (`library/SideSearch.tsx`;
-  a plain text field, so "/" and Ctrl+F stay with the page's search). Like JASM and ARG Mod Manager.
+- Cards ("cards", default): a character's screen lists the types and characters as a row of round chips under the
+  top bar, details in a drawer. Closest to SkinSelectImpact.
+- Character list ("chars"): the same list down the left, the mods beside it. A field over the list narrows it as you
+  type (`library/SideSearch.tsx`; a plain text field, so "/" and Ctrl+F stay with the mods search). Like JASM and ARG
+  Mod Manager.
 - Three panes ("panes"): the list, the mods, and the details docked on the right (kit `Drawer docked`), with a hint
-  while no mod is picked. Picking another mod replaces the route instead of pushing one. Like Integrated Mod Manager
+  while no mod is picked. All mods has no list, so it is the mods and the details. Picking another mod replaces the route instead of pushing one. Like Integrated Mod Manager
   and XX Mod Manager.
 - Compact list ("rows"): every grid as rows of one height, switch first, then picture, name, character, size, each kind
   of badge and the "..." key in columns shared by every row (a CSS subgrid). The grid/list switch on Mods hides (the
@@ -253,13 +263,37 @@ Rust: `library.rs` and `profiles.rs` as stubbed. Notes:
   active. Mods added while a profile is active join it as they are (new installs are off).
 
 UI:
-- `screens/library/Library.tsx` (view "library", label "Mods"): header with search, filter chips (All, On, Off,
-  Updates, Favourites), a chip row that scrolls sideways (wheel, arrow buttons, arrow keys): types for mods
-  without a character (UI, Tools and fixes, Weapons, Other, from `libKind` in library/kinds.ts: group folder and tags
-  first, then the name, with RabbitFX, ORFix and similar libraries always tools; route `kind`), then characters with
-  portraits (from characters.list), sort (Recently added, Name,
-  Character, Size), grid/list toggle (remember in localStorage). Mod cards: preview image (blur when nsfw and setting
-  "ui.nsfw" is "blur"; hidden when "hide"), name, character (or the type, a link to that type's chip), a Toggle that turns the mod on/off immediately (with Undo
+- `screens/library/Library.tsx` (view "library", label "Mods") picks the page: the roster, All mods, Problems and
+  Trash share one header with the switch, or a character or a type opens its own screen.
+  - The mod controls (`screens/library/ModTools.tsx`, their state in `modFilters.ts`, the same on both): search, All / On / Off, Updates and
+    Favourites (shown when they have a count), Update all (while Updates is picked), sort (Recently added, Name,
+    Character, Size), grid/list, then Rescan and Shuffle at the end. Search, On / Off, the flag and All mods' picks
+    are kept per game until Mods is left; sort and grid/list are remembered per game in localStorage.
+  - All mods (`screens/library/AllMods.tsx`, `tab` "all"): every mod, under the same header as the roster, with the
+    mod controls in its action row. Beside the search, the "Agents" filter (named with `charNoun`) opens a list of the
+    types and characters that have mods, with a search field; ticking any number of them shows only their mods, and
+    the counts, the subtitle and Update all follow. The chip names the picks ("Ellen Joe +2") and grows or shrinks to
+    them with a short animation; the list stays where it opened while picks change the page behind it (Popover
+    `stay`). "Show every mod" in the list and Clear filters take them off. Updates and Favourites show while any mod
+    has one, so picking doesn't make them come and go.
+    A row over the list (ModGrid `bar`): a Select all box (Ctrl+A; a dash while only some are selected), Turn all on
+    and Turn all off for the mods shown, and "12 of 46 mods" on the right. With a selection the row holds its actions
+    (Turn on, Turn off, Profile, Character, Tags, favourite, fix, update, more, Trash); the bar at the bottom with the
+    same actions shows only while the row is scrolled out of sight.
+  - A character's or a type's screen (`screens/library/ModsScreen.tsx`): its own top bar with a back button. Opened
+    from All mods (a card's character link) it says "All mods" and goes back there; otherwise it is named after the
+    roster ("Agents") and goes there, making it the page Mods opens on. Then the character's portrait or the
+    type's icon, the name with a count line, and previous / next ([ and ]). A character also gets Installed / Online /
+    extension tabs, Default outfit and Mark as owned. Under them, on a line of their own, the mod controls, with
+    Problems (red count for new broken things) and Trash after Shuffle. Then the list of the others: the types for
+    mods without a character (UI, Tools and fixes, Weapons, Other, from `libKind` in library/kinds.ts: group folder
+    and tags first, then the name, with RabbitFX, ORFix and similar libraries always tools; route `kind` with `tab`
+    "all"), then the characters with portraits (from characters.list). Picking one replaces the route, so Back still
+    goes to the roster. A row that scrolls sideways (wheel, arrow buttons, arrow keys, "Show all") in Cards and
+    Compact list, down the left in Character list and Three panes.
+  Mod cards: preview image (blurred when nsfw and setting
+  "ui.nsfw" is "blur" or "hide"; "hide" only keeps mods for adults out of Browse, so installed ones always show in
+  Mods, the roster, profiles, Home, Storage, Trash and the in-game panel), name, character (or the type, a link to that type's chip), a Toggle that turns the mod on/off immediately (with Undo
   through history.record), badges (Update, Conflict, Keys), a "..." menu (Open folder, Move to character, Export as
   .gachamod: `emitApp({type:"export-mods"})`, Open on GameBanana, Remove). Multi-select with Ctrl/Shift click and a
   bulk bar (Turn on, Turn off, Export, Remove). A mod's menu and its details set its problems aside (`lib/holds.ts`,
@@ -271,8 +305,12 @@ UI:
 - Mod drawer (`Drawer` from the kit) on card click: big preview, name (editable inline), character picker (combobox
   over characters), tags, notes, source link, version, size, folder path with Open, then `<ModInsides mod={mod} />`
   from `screens/modtools/ModInsides.tsx` (MODTOOLS fills it), then Remove. Opens directly for `route.modId`.
-- Installed, Problems and Trash (`route.tab` "problems", "archive"): a three-option switch, first in the header's
-  action row, which always has its own line under the title, so the switch stays in the same place on every page.
+- The roster, All mods, Updates, Problems and Trash (`route.tab` "roster", "all", "updates", "problems", "archive"): a
+  switch, first in the header's action row (Updates shows, with a count, while any mod has an update or the tab is open), which always has its own line under the title, so switching only changes what is
+  under it. The roster's option is labelled with the game's character noun ("Agents" in Zenless Zone Zero); Problems
+  and Trash are icons only (with their names in the hover tip) to keep the header small. A character's screen has no
+  switch: its back button goes to the roster and Problems and Trash sit at the end of its controls.
+  Mods opens on the roster or All mods, whichever was used last (setting "mods.start", `modsStartPref` in lib/prefs).
 - Problems (`screens/library/Problems.tsx`; the search finds it as "Problems", Mods › Problems): what's wrong with
   the game's mods on one page. It shows the panels Tools has on its Problems and Conflicts pages (ProblemsPanel, FixesPanel,
   ConflictsPanel), so both places share one state and each problem keeps its fix, Ignore and Keep this one buttons.
@@ -284,17 +322,43 @@ UI:
   has "Open folder" in its menu (and its size opens the same folder). The page says plainly
   that the files are what goes after the set days, and the record stays.
 - Update check: on open (and every 30 min while open) call `checkUpdates(mods)` from lib/gamebanana.ts (ONLINE
-  provides it; until then it returns []), then `library.markUpdates`. An Update badge's button queues the newest file
-  with `meta.replaces` set (ONLINE's `queueModFile` helper in lib/gamebanana.ts, see ONLINE).
-- `screens/characters/Characters.tsx` (view "characters"): a roster grid of character portraits (GameBanana icons
-  via characters.list; characters with mods first). Each tile shows the active skin's preview behind the portrait,
-  a count, and a tick when the character is owned. Selecting a character opens its page (`CharacterPage.tsx`). On
-  first open, if characters are empty, fetch the list with `characterList(game)` from lib/gamebanana.ts and call
-  `characters.sync`.
+  provides it; until then it returns []), then `library.markUpdates`. An Update badge's button queues the best file
+  (`bestFile`, below) with `meta.replaces` set (ONLINE's `queueModFile` helper in lib/gamebanana.ts, see ONLINE). A
+  Blender or other source file added later is not an update.
+- Updates (`screens/library/Updates.tsx`, `tab` "updates"; the search finds it as "Mod updates", Mods › Updates):
+  every mod with an update, one row each: a box (all start selected), picture (blurred like the cards), name,
+  character, the version and file date you have against the newer file's date (`newerFile` in lib/gamebanana.ts,
+  from the last check this session), Update (or what the queue is doing with it), Open mod page (Browse) and the mod's
+  menu. Over the list: Select all, "Update selected (n)", "Update all (n)", Downloading n updates while any are going,
+  and when GameBanana was last asked. Rows leave as the new copies replace the old ones. Keys: arrows, Space selects,
+  Enter opens the details, Ctrl+A selects all or none; a row's click opens the details. Every place that says there
+  are updates opens it: the number on the sidebar's Mods button (its right-click menu has View updates), Home's
+  Updates header, the update check's toast ("View updates", also `lib/places.ts` for any "3 mods have an update").
+  The Updates chip stays in All mods as a filter. No "skip this version": the library has nowhere to keep one.
+- Picking a mod's file (`bestFile` in lib/gamebanana.ts): the newest non-archived file, passing over source files
+  (`isSourceFile`: a name word like "blend", "source", "psd", or a description starting "Blend File", "Source
+  files") while there is anything else. A file gachamod picks itself carries the mod's other files as
+  `QueueRequest.alternates`, best first, at most 3. When the unpacked archive has no mod in it (no mod .ini, shader
+  fixes or BufferValues: `install::holds_a_mod`), the runner moves the item to the next file, downloads that and
+  lists the skipped name on the item (`skipped`, a "Skipped 1 file" tag in Downloads, a line in the done toast). A
+  file the user picked from the list never changes. An archive of only editing files (.blend, .fbx, .psd ...) fails
+  with a message instead of landing in Mods as it came.
+- Mod details "File changes": each backup of the mod's files taken since its current files were installed (hash
+  fix, fixer run, ORFix call, key rebind), newest 3 first, with Undo, or "Undone" and Redo. `backups.list` for one
+  mod says which are undone (the files match the copy). The mod's name in the details title opens its page in
+  Browse; right-click offers the website.
+- `screens/characters/RosterView.tsx` (Mods, `tab` "roster"): a grid of character portraits (GameBanana icons via
+  characters.list; characters with mods first). Each tile shows the active skin's preview behind the portrait, a
+  count, and a tick when the character is owned. Selecting a character opens their screen (route
+  `{ view: "library", character }`). Tiles for mods without a character (UI, Tools and fixes, Weapons, Other, from
+  `LIB_KINDS` in library/kinds.ts) each open that type's screen. The roster's search also keeps characters whose
+  mods match by name, tag or creator; when no tile is left, the empty page offers "Show 4 matching mods" in All mods.
+  The roster stays as bare as it is: new controls go to All mods. On first open, if characters are empty,
+  fetch the list with `characterList(game)` from lib/gamebanana.ts and call `characters.sync`.
   - Owned characters (`owned.ts`): the "Owned" chip shows only them (remembered in the "characters.view" setting),
     even without mods. O on a tile or a character's page, the "Owned" item of the character menu (the controller's
     right stick press opens it) and the page's "Mark as owned" button flip it, each with Undo.
-  - "Import owned" (or dropping a .json, .txt or .csv anywhere on the view) reads an export or a pasted list and ends
+  - "Import owned" (or dropping a .json, .txt or .csv anywhere on the roster) reads an export or a pasted list and ends
     in one toast, "Marked 47 characters as owned", with Undo. A file that belongs to another game goes to that game
     ("... in Star Rail"). Names that matched nothing sit behind a small "3 not recognised" link.
   - When another mod manager left names, characters or links that known mods lack, a quiet row offers "Bring them
@@ -335,8 +399,10 @@ Otherwise none, and the UI offers GameBanana's picture.
 - Thumbnails (`previews.rs`): a local preview gets a copy 400 px on its shorter side (JPEG, or PNG when it has
   see-through parts) in `<data>/cache/thumbs`, named from the picture's file name, size and modified time, so a
   renamed or turned-off mod keeps it and a changed picture gets a new one. Remote pictures, GIFs and ones already
-  that small get none. A scan fills `ModEntry.thumb` from the cache and makes missing ones on a background thread
-  (the next scan picks them up); a single-mod change makes it right away.
+  that small get none. A scan fills `ModEntry.thumb` from the cache and makes missing ones on background threads
+  (half the cores, at most 4, below normal priority). Each one made goes out in the `thumbs-made` event, so a card
+  showing the full picture switches to it (`lib/thumbs.ts`); the next scan picks them up too. A single-mod change
+  makes it right away.
 - Install from GameBanana: the runner's downloaded picture becomes `preview.<ext>` whenever the mod has no
   `preview.*` of its own (other images don't count). If the download failed, the sidecar keeps `preview_url`.
 - `mod_fetch_preview(game, id, url)` downloads an https picture (Content-Type png, jpeg, webp or gif, at most 25 MB)
@@ -371,10 +437,13 @@ PrivateExtractIconsW, reads it as a 32-bit BI_RGB DIB (old icons without alpha u
 ### Profile edits
 
 - `profile_members(id)`: ids of mods that are on in a profile.
-- `profile_snapshot(id)` -> `{ profile, mods: [{ modId, enabled }], vars: [{ modId, ini, var, value }] }` (rows of
-  removed mods included). `profile_restore(snapshot)` recreates it with the same id when free, a numbered name when
-  another profile took the name, its hotkey, rows and values; a profile that was active is marked active again
-  without touching files.
+- `profile_snapshot(id)` -> `{ profile, mods: [{ modId, enabled }], vars: [{ modId, ini, var, value }], sort }` (rows
+  of removed mods included). `profile_restore(snapshot)` recreates it with the same id when free, a numbered name when
+  another profile took the name, its hotkey, rows, values and place in the list; a profile that was active is marked
+  active again without touching files.
+- `profiles_reorder(game, ids)` -> the new list: the sidebar and Profiles page drag profiles into this order (column
+  `profiles.sort`). Ids left out follow in their old order; a new profile goes last. The in-game next and previous
+  hotkeys and a settings export follow it.
 - `profile_set_mods(profileId, modIds, enabled)`: on the active profile a normal toggle (one skin per character,
   files renamed); on another profile only its rows change. Returns a SwitchReport (`varsPending` false).
 
@@ -411,6 +480,15 @@ Owned characters (owned.rs, table `owned_characters`) are kept per game. Imports
 A format that names its game sends the characters there; otherwise the current game, or the game that matches when
 the current one matches nothing.
 
+Official outfits (outfits.rs, `data/characters/outfits.json` and `outfit-hashes.json`, `src/lib/outfits.ts`): a mod
+for an alternate outfit only shows while the character wears it, so `ModEntry.outfit` holds the outfit id a mod needs
+(null for the usual outfit) and `outfitSet` says the user picked it. The pick is the sidecar's `outfit` ("default" for
+the usual one), set with `MetaPatch.outfit` ("" finds it again). Without a pick, the mod's ini hashes decide, then its
+names; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.tsx): a "Needs <outfit>" tag on mod
+cards, in details and on Browse cards whose name names an outfit, which opens the character's page narrowed to that
+outfit (`route.outfit`); outfit chips on the character's page; an Outfit submenu in the mod menu and an Outfit field
+in details; the outfit after the mod's name in the F7 window.
+
 ## Mod internals, .gachamod and IMM (MODTOOLS)
 
 Rust `ini.rs`:
@@ -443,9 +521,11 @@ Rust `ini.rs`:
     ORFix ("missing_orfix", Genshin only: see below).
   - "bad" also: an ini whose `namespace` is one the loader already loads from `Core\<importer>\Libraries`
     (ORFix, RabbitFX, SlotFix): "duplicate_library", fixed by "off".
-  - "info" (Note): a missing file whose `[Resource]` nothing names (3DMigoto loads a resource's file the first time
-    a command uses it, so it never loads), an empty ini next to inis that load, an ini over 16 MB gachamod didn't
-    read, a `[Key]` with no key line.
+  - "info" (Note): an empty ini next to inis that load, an ini over 16 MB gachamod didn't read, a `[Key]` with no
+    key line.
+  - Not a problem: a missing file whose `[Resource]` nothing names. 3DMigoto loads a resource's file the first time
+    a command uses it, so it never loads, and exporters leave these for parts drawn inside another (a dress drawn
+    with the body's .ib).
   A problem carries a fix when one is certain: "point" (the same file name is elsewhere in the mod: the one whose
   folder name starts like the wanted folder, the only one, or any when all copies are identical; the `filename =`
   lines change to its path from the ini's folder), "keep" (rename the other overlapping inis DISABLED_<name>) and
@@ -522,6 +602,11 @@ that are off), then sent to the Recycle Bin. Each IMM preset becomes a profile (
 mods on and the other moved mods off, and its hotkey when hotkeys::normalize takes it and no profile of the game
 has it. IMM's `<mod>\DISABLED_IMM_INI_BACKUP\default\...` copies go to originals::adopt, so "Put back original
 files" undoes IMM's key edits too (only put back uses them). Refuse while IMM runs ("integrated-mod-manager.exe").
+A mod is on when a link in IMM's links folder points at it or at a folder above it, whatever the link is called. A
+name already taken in Mods, on or off (`Bunny` against `DISABLED Bunny`), gets " (2)". Each link is removed just
+before its mod moves and made again when the move fails; links to folders outside IMM's store stay, so those mods
+keep loading, and the notes say so. A preset notes how many of its mods weren't found, and one with none of them here
+is skipped.
 `nrmm.rs` ("Moving from No Reload Mod Manager"): `nrmm_detect` lists each game whose Mods folder has `_MANAGED_`
 (groups, mods, how many show) and whether NRMM's settings file is there (%APPDATA%\com.aglg\No Reload Mod
 Manager\shared_preferences.json). `nrmm_takeover` refuses while No_Reload_Mod_Manager.exe or the game runs, then for
@@ -552,7 +637,8 @@ place. `import(game, manager, {mode, picked})` refuses while that manager or the
    nothing (or just the folder name). Option values JASM kept for mods that are off become their kept values.
 4. Turns off mods the manager had off without renaming them (GB Mod Manager).
 5. Makes a profile from each preset with exactly its mods on (and its option values, from JASM). A name already taken
-   gets " (<Manager>)". A preset whose mods are all missing is skipped with a note.
+   gets " (<Manager>)". A preset whose mods are all missing is skipped with a note. Profiles come in the manager's
+   order (JASM's `Index`, file order for Peaky and WuWa Mod Manager), and the message names each one as it was made.
 
 `mode` is "copy" (default) or "move". Copy leaves the manager working: its links in Mods stay and are adopted (the
 files stay in its folder; turning one off in gachamod renames the link), and only the mods it has off are copied in,
@@ -733,11 +819,15 @@ Another server that fails, can't resume or gives another size sends it back to t
 "downloads.otherServers" "0" turns this off. Each move is logged.
 `install_local`: archives (zip/7z/rar) and folders; for a folder, copy it (don't move the user's folder).
 gachamod:// links (deep-link event -> app event open-gb-link): `gachamod:https://gamebanana.com/mmdl/<fileId>,Mod,
-<modId>` queues that file at once; `gachamod://mod/<modId>` opens it in Browse.
+<modId>` queues that file at once; `gachamod://mod/<modId>` opens it in Browse. The link goes to the mod's own game
+(lib/gbLinks.ts). A file already in Mods says so with Show in Mods instead of installing a second copy; the newest file
+of a mod with an update replaces the old copy. A game without a Mods folder asks to install the loader or find the
+folder first, then carries on. Tool links open the tool's page, a file that's gone opens the mod. A link that starts
+gachamod waits until the page listens for it (App.tsx), and `gachamod:<archive URL>` is a link, not a file.
 
 UI:
 - `screens/browse/Browse.tsx` (view "browse"): GameBanana for the current game. Top: search field, sort Segmented
-  (Popular, New, Updated, Most liked), character chip strip with portraits (characterList), category menu, NSFW
+  (Ripe by default, New, Updated, Most liked and the rest below), character chip strip with portraits (characterList), category menu, NSFW
   setting (Hide, Blur, Show; setting "ui.nsfw", default "blur"). A masonry or uniform grid of large preview cards
   (image, name, character, submitter avatar, likes, views, date, "Installed" or "Update" badge by matching
   source.modId against the library list) with infinite scroll: 50 mods a page, cards shown 36 at a time (18 on
@@ -746,7 +836,8 @@ UI:
   Clicking opens the mod page in a wide Drawer: image gallery with a lightbox (arrow keys), title, submitter, stats
   (the heart likes, the bell subscribes, the gift thanks the creator, downloads goes to the files, comments to the
   comments; signed out they start signing in to GameBanana), description (sanitised HTML), files list each with size, date, download count, analysis status and an Install
-  button (primary on the newest file; "Update" when this mod is installed with an older file; "Reinstall" when same),
+  button (primary on the best file; "Update" when this mod is installed with an older file, never on a source file,
+  which carries a "Source files" tag; "Reinstall" when same),
   "Open on GameBanana". Opening `route.modId` opens that page; `route.character` preselects the character chip.
 - `screens/downloads/Downloads.tsx` (view "downloads"): active items with thumbnail, name, progress bar, speed and
   time left, cancel; finished items with "Show in Mods" (go library with modId), retry for failures, "Clear
@@ -761,12 +852,22 @@ UI:
 
 ### Browse in detail (current build)
 
-Mod of the day: picks live in `curated/mod-of-the-day.json` on the main branch (`{ enabled, picks: [{ date, game,
-modId, name?, note? }] }`). `node scripts/motd.mjs <link> <game> [date] [note]` adds one, `on` / `off` switches the
-feature; commit and push to publish. Only people who can push to the repository can change it, so the app needs no
-sign-in or machine check. The app reads the file at most every 12 hours. While `enabled` is false nothing shows;
-when true, Browse's header gets a gift button for the current game's pick (today's, or the latest within three
-days), and Settings, Fun extras gets a switch to hide it (which also stops the reads).
+The banner (`screens/browse/Banner.tsx`, sources in `bannerPicks.ts`) sits above the full Browse grid when nothing is
+searched or filtered: the mod of the day first, then GameBanana's top mods added today and this week
+(`topMods`, Game/TopSubs filled in from Mod/Multi), one wide slide at a time with the picture, name, character,
+creator, likes, the card's main button (`quickAction`, I or X on a controller) and View details. Arrow keys, the
+arrow buttons, the dots, the wheel, a mouse drag and touch move whole slides; it never moves by itself. The mod of the
+day comes from the hand-picked list `curated/picks.json` (docs/picks.md), read from GitHub's `animal/game-themes`
+branch at most once a day (`PICKS_BRANCH`), with the built-in copy until then; the day picks it and it goes round the
+list. A game with no pick it can show gets one from TopSubs' month, 3-month, 6-month and year spans instead (one
+not installed and not blurred where there is one), kept for the day in `gm.gb.daypick.<game>`. Neither read holds
+Browse up: the banner waits only for TopSubs ("Asking GameBanana for trending mods"), drawing at once from the kept
+copy when there is one, and the hand pick takes the front slide when it arrives. The Mod of the day switch
+(`fun.motd`, `handPicksPref`; in Settings, Fun extras and in Online lookups) stops the picks read, and the banner
+then uses the TopSubs pick. Only people who can push to the repository can change the list, so the app needs no
+sign-in. Pref `browse.banner` (Settings, GameBanana, Browse; the
+Filters popover; the banner's Hide, with Undo) turns the banner off. A new source of slides is one more entry in
+`SOURCES`.
 
 - One component, `GbBrowser { game, embedded?, onExpand?, character? }`, is the Browse page, the Home section
   (fixed height, Expand keeps the filters because they live in the per-game store) and the character page list
@@ -774,8 +875,10 @@ days), and Settings, Fun extras gets a switch to hide it (which also stops the r
 - Sort, type, High quality, Following and Hide installed are remembered per game in localStorage
   `gm.browse.filters.<game>` (`useFilters`, `setFilters`). The character, category and search last only while the
   browser stays open: a browser that mounts fresh drops them (`beginVisit`) unless something opened it to show them
-  (`openWithFilters`: a category link, See all, Expand). Mods hidden with Not interested (`browse.hidden`, names in `browse.hidden.names`) are listed under Filters, View hidden mods, with Show again for one or all. Home strips and creator pages say how many mods they left out (hidden, blocked creator, for adults), and a creator page can show the hidden ones. A saved filter set keeps them on purpose. Sorts: For you, New, Updated, Popular this week, Popular this month, Most downloaded, Most
-  liked, Most viewed, and Relevance while searching: a new search switches to it (For you would only search its own
+  (`openWithFilters`: a category link, See all, Expand). Mods hidden with Not interested (`browse.hidden`, names in `browse.hidden.names`) are listed under Filters, View hidden mods, with Show again for one or all. Home strips and creator pages say how many mods they left out (hidden, blocked creator, for adults), and a creator page can show the hidden ones. A saved filter set keeps them on purpose. Sorts: Ripe (the default), For you, New, Updated, Popular this week, Popular this month, Most downloaded, Most
+  liked, Most viewed, and Relevance while searching. Ripe is GameBanana's Ripe feed (Game/Subfeed, sort "default",
+  mods only, 15 a feed page, so a page of 50 reads four); with a category, character, type or creators it lists the
+  latest added or changed instead (Mod/Index `Generic_LatestModified`), and a search uses `udate`. A new search switches to Relevance (For you would only search its own
   picks) and clearing the search puts the earlier sort back. Week and month are worked out here from the newest pages (up to 10) ranked by likes + views/100 +
   comments/2, because Game/TopSubs only gives three. Picking a character clears the category and the other way
   round. Active filters show as chips you can remove one by one or with "Clear all".
@@ -919,7 +1022,12 @@ Rust:
   crates) or the Toolhelp API through `windows-sys` if you add it; must take under 150 ms.
 - `devtools.rs`: per its doc. reload_in_game: find the game's window (EnumWindows by process id or title), bring it
   forward, send F10 down/up with SendInput or keybd_event (add `windows-sys` with the needed features if you must),
-  refuse with a clear message if the window isn't found.
+  refuse with a clear message if the window isn't found. A change made in gachamod's window never brings the game
+  forward by default: changed files and live picks wait (`waiting_games`, event `reload-waiting`, the title bar's
+  Reload in game button) until the player goes back to the game, where the watcher keys in the picks and presses the
+  reload key (per game `<game>.autoReload`), or asks for it: `dev_reload`, the app shortcut `keys.reloadInGame` (F10
+  in gachamod's window), View + X, the palette. `reload.afterChange` ("Reload the game after each change", off) brings
+  the game forward after each change instead. The F7 menu over the game still brings the game forward for its picks.
 - `platform.rs`: `gachamod` URL scheme (HKCU\Software\Classes\gachamod: default "URL:gachamod", "URL Protocol" "",
   shell\open\command `"<exe>" "%1"`), `.gachamod` file association (HKCU\Software\Classes\.gachamod -> gachamod.pack,
   with an icon from the exe and open command). Both are on by default: register_free on every start (dev builds too)
@@ -1034,22 +1142,28 @@ UI:
   (`devtools::hand_to_elevated_copy`), since Windows hides that copy from the single-instance check.
 - Desktop shortcuts (`shortcuts.rs`, `screens/settings/DesktopShortcuts.tsx`): gachamod's (`gachamod.lnk`, the exe's
   icon) and quickstart's (`gachamod quickstart.lnk`, `quickstart.ico` next to the exe, from
-  `src-tauri/icons/quickstart.ico`), which runs `gachamod.exe gachamod://play`. The UI takes that link
+  `src-tauri/icons/quickstart.ico`), which opens `quickstart.gachamod://play` with explorer.exe. That scheme
+  (HKCU\Software\Classes\quickstart.gachamod, written with each quickstart and by `hooks.nsh`) runs
+  `gachamod.exe "quickstart.gachamod://play"`, which counts as `gachamod://play`. A shortcut straight to gachamod.exe
+  would carry Windows' administrator shield over the badge while the Always switch is on; through Explorer it has none
+  and still starts gachamod as administrator. A quickstart falls back to gachamod.exe itself when the scheme can't be
+  written. The UI takes that link
   (`screens/home/quickstart.ts`): once the games are read it plays the game gachamod last had open, as Play does
   (`gachamod://play/zzz` plays that game) without showing gachamod's window (see Running in the background below).
   Its icon is the last game's icon cut to gachamod's rounded tile, with a round quickstart badge (purple, play mark,
   speed lines from 48 px) in a notch in the bottom right corner, drawn per size by `shortcuts/icon.rs` into
   `<data>/icons/quickstart-<game>-<drawing>-<time>.ico` from `games::icon` (the plain `quickstart.ico` until a game's
   icon is known). The UI calls `shortcuts_follow` on every game switch: it keeps the game in setting
-  `quickstart.game` and writes a quickstart shortcut again only when its icon or file changed (`quickstart.iconStamp`,
-  `quickstart.iconStamp.<game>`), so a new drawing reaches shortcuts made before. Each shown game can also have a
+  `quickstart.game` and writes a quickstart shortcut again only when its icon, its file or the scheme's command
+  changed (`quickstart.iconStamp`, `quickstart.iconStamp.<game>`), so a new drawing reaches shortcuts made before and
+  quickstarts made before the scheme move to it. Each shown game can also have a
   quickstart of its own ("Zenless Zone Zero quickstart.lnk", `gachamod://play/zzz`, the same icon). Settings, General, Desktop shortcuts has
   Open gachamod with quickstart (`quickstart.open`, off) to show the window too, and After playing (Stay in the tray
   or Quit gachamod), a second place for `app.background`. Setup asks for both and `hooks.nsh` makes quickstart's
   (`quickstartShortcut`); Settings, General has Desktop shortcuts with Add to desktop, Recreate and Remove, which write
   the same registry values so a repair agrees. The games' own quickstarts are Settings only; uninstall takes away the
-  ones that open that copy. No shortcut carries its own administrator flag: the exe's RUNASADMIN covers them all, so
-  the Always switch decides for all of them.
+  ones that open that copy, and the scheme when it does. No shortcut carries its own administrator flag: the exe's
+  RUNASADMIN covers them all, so the Always switch decides for all of them.
 - Running in the background (`src-tauri/src/background.rs`, `shell/CloseAsk.tsx`, Settings, General, Running in the
   background): gachamod can run with no window, only a tray icon (click: open gachamod; menu: Open gachamod,
   Quickstart, Quit gachamod, in the UI's language from setting `tray.labels`). The main window is destroyed then, so
@@ -1283,7 +1397,7 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
     the most of them and hours played (`lib/playtime.ts` counts from game start to close, "stats.played").
     A "Count play time" row beside it turns the counting off ("stats.playtime", on by default), says what is kept so far and
     resets it with an Undo toast.
-  - Mod of the day (`lib/motd.ts`): see Browse.
+  - Mod of the day (`screens/browse/bannerPicks.ts`): where the banner's mod of the day comes from; see Browse.
 - The Konami code (arrows, B, A; keyboard or controller) reveals a hidden theme, Clay ("fun.hiddenTheme"), and
   offers to use it. Hidden themes (`ThemeInfo.hidden`) stay out of Appearance until found. On the keyboard, B and A
   that continue the code don't start a search.
@@ -1560,11 +1674,14 @@ so push that copy to the public repo when the docs change.
   it), never a bare spinner. Network requests time out (30 seconds without an answer) so a dead connection becomes
   an error instead of a wait.
 - Help menu: Keyboard and controller shortcuts (?), Search anything, Report a problem (GitHub issues).
-- Sidebar views, Ctrl+1 to Ctrl+8 (`KEY_VIEWS` in `shell/names.ts`): Home, Browse, Mods, Characters, Downloads,
+- Sidebar views, Ctrl+1 to Ctrl+7 (`KEY_VIEWS` in `shell/names.ts`): Home, Browse, Mods, Downloads,
   Profiles, Tools, Settings. Profiles has no view button: its list sits under the views, with "Manage profiles"
   (Ctrl+6) in its header and "New profile" at the end. Views are off until a game has a Mods folder.
-- Pictures in lists load only once on screen (`ui/LazyImg.tsx`, 48 px early), not the browser's lazy loading, which
-  starts more than a screen ahead.
+- Pictures in lists load ahead of the scroll (`ui/LazyImg.tsx`): up to three screens ahead in the way the page last
+  scrolled and one behind, closest first. At most 24 web pictures not on screen yet load at once, and 64 in all (16
+  and 48 for local files). A load whose picture moves out of reach is cancelled. Mods and Browse draw their
+  cards three screens ahead for this. GameBanana cards take the smallest copy that covers the card at the screen's
+  pixel density (`imageToCover`); the 800 copy is for the drawer.
 - Game switcher in the sidebar: the shown games' icons on one row; when they don't fit, the last slot is "+N",
   which opens the switch menu.
 - Wheel scrolling (`lib/smoothScroll.ts`), the same in every scrolling box of every screen: a wheel gesture stays

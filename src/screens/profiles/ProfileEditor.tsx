@@ -292,7 +292,7 @@ function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
           ) : query ? <p className="hint">{t("No {noun} by that name.", { noun: charNoun(game, true).toLowerCase() })}</p> : (
             <div className="banner-link">
               <span className="hint">{t("No portraits yet. Opening {page} once loads them.", { page: charNoun(game) })}</span>
-              <Button size="sm" icon="characters" onClick={() => go({ view: "characters" })}
+              <Button size="sm" icon="characters" onClick={() => go({ view: "library", tab: "roster" })}
                 title={t("Goes to {page}, which loads the portraits", { page: charNoun(game) })}>{t("Open {page}", { page: charNoun(game) })}</Button>
             </div>
           )}

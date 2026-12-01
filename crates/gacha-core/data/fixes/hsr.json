@@ -47,7 +47,7 @@
         {"old":"c6ca85f2","new":"0fb34dc9","character":"Asta","part":"Head Diffuse[0]","kind":"texture","note":"assets 028648bf 2023-10-10"},
         {"old":"fb02a838","new":"4643efe8","character":"Asta","part":"Head Diffuse[1]","kind":"texture","note":"assets 028648bf 2023-10-10"},
         {"old":"a5b5a9da","new":"4643efe8","character":"Asta","part":"Head Shadow[0]","kind":"texture","note":"assets 028648bf 2023-10-10"},
-        {"old":"c6ca85f2","new":"a5b5a9da","character":"Asta","part":"Head Shadow[1]","kind":"texture","note":"assets 028648bf 2023-10-10"},
+        {"old":"c6ca85f2","new":"a5b5a9da","character":"Asta","part":"Head Shadow[1]","kind":"texture","unconfirmed":true,"note":"assets 028648bf 2023-10-10"},
         {"old":"ea8c1a34","new":"74d8fa7a","character":"Bailu","part":"Body LightMap[0]","kind":"texture","note":"assets 028648bf 2023-10-10"},
         {"old":"67993efb","new":"bdab2370","character":"Bailu","part":"Body LightMap[1]","kind":"texture","note":"assets 028648bf 2023-10-10"},
         {"old":"c2fb684f","new":"d1df61ab","character":"Bailu","part":"Hair Diffuse[0]","kind":"texture","note":"assets 028648bf 2023-10-10"},

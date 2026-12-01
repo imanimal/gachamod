@@ -25,7 +25,13 @@ export interface QueueRequest {
   meta: InstallMeta; thumb?: string | null;
   /** An archive or folder on this PC to install instead of downloading (folders are copied). */
   localPath?: string | null;
+  /** The mod's other files, best first, tried in turn when this one has no mod in it. Only for a file gachamod
+   *  picked itself (lib/gamebanana.ts bestFile). */
+  alternates?: AltFile[];
 }
+
+/** Another file of the same GameBanana mod (QueueRequest.alternates). `added` is in seconds. */
+export interface AltFile { fileId: number; url: string; fileName: string; size: number; md5?: string | null; added?: number | null }
 
 export type ItemState =
   | { state: "waiting" }
@@ -48,6 +54,8 @@ export type QueueItem = {
   choose?: string[];
   /** What an install is doing right now. */
   progress?: InstallProgress | null;
+  /** Files passed over because they had no mod in them ("enhanced_xingqiu_blend.7z"). */
+  skipped?: string[];
 } & ItemState;
 
 /** An install's current step ("Unpacking Lucia-Velvet v1.0.zip"), how far along it is (`done` of `total`, 0 total

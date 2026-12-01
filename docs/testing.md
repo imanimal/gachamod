@@ -163,6 +163,27 @@ Built with `cargo check`, `tsc` and the demo only. With an installer from `npm r
   reads well at small desktop icon sizes, and starts that game whichever game was open.
 - Uninstall takes both shortcuts, the games' own quickstarts and `quickstart.ico` away, and the folder goes.
 
+### Still to check: quickstart without the administrator shield
+
+Quickstarts now open `quickstart.gachamod://play` through explorer.exe instead of gachamod.exe, so the shield Windows
+draws for "Run this program as an administrator" stays off them. Built with `cargo check`, the tests and `tsc` only.
+With Always as administrator on (Settings, Games):
+
+- After the first start on this version, the old quickstart turns into the new one by itself: Properties shows
+  `explorer.exe quickstart.gachamod://play` as the target, and `HKCU\Software\Classes\quickstart.gachamod` opens this
+  gachamod.exe. gachamod's own `gachamod.lnk` keeps its shield.
+- No shield on the quickstart or a game's own quickstart, at the desktop's small, medium and large icon sizes and in
+  Explorer's details view. The badge shows bottom right and the shortcut arrow bottom left.
+- Double-clicking it with gachamod closed: Windows asks for administrator once, no File Explorer window opens, the game
+  starts with mods, F7 opens the menu over a game that runs as administrator (Zenless Zone Zero), and F10 reloads
+  without the "runs as administrator" note. Again with gachamod open in the tray: the game starts and no second copy
+  stays running.
+- Saying No to Windows' prompt starts nothing and shows no error.
+- With Always off, the quickstart still starts the game, without a prompt.
+- A fresh install with the Quickstart box on makes the new shortcut and the scheme before gachamod first starts.
+  Uninstall takes the quickstarts and the scheme away; with a second copy (a build) holding the scheme, uninstall
+  leaves both.
+
 ### Still to check: the AI helper answering in the app
 
 Claude Code was run with the helper's flags and streamed an answer. The rest were built from their docs.
@@ -222,3 +243,49 @@ Claude Code was run with the helper's flags and streamed an answer. The rest wer
   backup is made, and after a restart the effect shows. Restoring the backup removes them again.
 - Install a download with a `BufferValues` folder (LeoTools' FixDash.ini): it lands in `Mods/BufferValues` and fixes
   the mods it's meant for. Only LeoTools documents that folder, so check it loads from there.
+
+### Still to check: 1-click links and moving from other managers
+
+The readers and the link handling are covered by unit tests on folders built to match each manager's docs and
+issues. None of these formats was checked against the managers' source or a file a user made, so check each one with
+a real install, on a copy of the Mods folder, before telling people it works.
+
+- 1-click links: install from GameBanana's 1-click button for gachamod with gachamod closed and with it open. Note the
+  exact text the browser hands over (`gachamod:https://gamebanana.com/mmdl/<file>,Mod,<mod>`, percent-encoded, a
+  trailing slash, an archive URL) and that the mod lands in its own game. Click the same file again: "already in
+  Mods", no second copy. Click the newest file of a mod with an update: the old copy is replaced. A game with no Mods
+  folder asks first and the download carries on after. A tool's 1-click opens its page.
+- Dragging a link onto the window does nothing, since the window only gets file paths from a drop. Pasting it works.
+- Integrated Mod Manager, per game: the store and links folder names, whether links are symlinks or junctions, what
+  they're called (the mod's name or its category), the `config<CODE>.json` shape (`data`, `presets` with `name`,
+  `data`, `hotkey`), the hotkey format and `.USER_PREFS\<Category>\<mod>.ini`. Move a library with mods on and off, a
+  mod named like one already in Mods, a Japanese mod name and a preset with a deleted mod, then check every mod loads
+  in game, the presets became profiles, and IMM's folders are empty apart from restore points and `IGNORE`.
+- JASM: presets come in the order JASM lists them (its `Index` field), and option values come over.
+- Peaky Mod Manager: `Presets_Backup_<date>.json` keeps the order Peaky shows presets in.
+- WuWa Mod Manager: `presets.json` keeps the order the app shows.
+- SkinSelectImpact: no preset file has been seen at all; the reader guesses where the name sits.
+- XX Mod Manager (both the newer `{name, modIds}` presets and the older arrays), WZMM, GMM, GIMM, HoyoModManagerGo,
+  EMMM, Fairy's Secret Folder backups, GB Mod Manager and ZZZ ModManager: one real library each, Copy and then Move,
+  then Undo. Every mod and preset comes over, nothing is left behind in the manager's folder after Move, and Undo
+  puts it all back.
+- XXMI Launcher keeps no profiles or presets, so there is nothing to bring over from it.
+
+### Still to check: official outfits
+
+Outfit detection (outfits.rs, docs/research.md section 5) has unit tests on made-up hashes and names only. Check it
+against mods people actually use:
+- One current GameBanana mod per hashed outfit (Jean's Sea Breeze Dandelion and Gunnhildr's Legacy, Xingqiu's Bamboo
+  Rain, a ZZZ agent outfit, Zani's and the Rovers' Wuthering Waves outfits): its card says "Needs <outfit>", and a mod
+  for the same character's usual outfit says nothing. The Genshin dumps stop around 4.3, so a mod remade after a later
+  re-hash may show nothing.
+- Xingqiu, JeanCN and JeanSea hashes come from an older commit of GI-Model-Importer-Assets (main has wrong copies).
+  Check a Bamboo Rain mod and a plain Xingqiu mod both land right.
+- Wuthering Waves: the fixer's `Skin1` labels were read as the one outfit each character has. If a second outfit
+  comes out for a character, the labels need checking again.
+- Name-only outfits (Phoenix, Severian, Mornye, Hiyuki, the newer Genshin and Star Rail ones): a mod named after
+  the outfit gets the tag, and one with the outfit name after "over" or "on" doesn't.
+- In game: turn on a mod tagged for an outfit, put the outfit on in game, and the mod shows; switch back and it
+  doesn't. That's what the tag's hover tip promises.
+- Not in the list yet: ZZZ 3.4's Robin (Cosmic Beat) and Sunbringer (Moonlit Promenade), out on 2026-12-02. Genshin's
+  Night Hunt in Snow is left out on purpose (only worn in the shooter sections).

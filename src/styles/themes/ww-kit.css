@@ -98,6 +98,8 @@
   .ibtn.btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .ibtn.on, .ibtn.on:hover:not(:disabled) { color: var(--gold-ink); background: none; box-shadow: inset 0 -2px 0 var(--gold-line); }
   .ibtn .i { stroke-width: 1.6; }
+  /* a sideways row's arrows (ui/SideRow.tsx) keep the squared keys, not the kit's round ones */
+  .ibtn.ibtn.side-arrow { border-radius: var(--radius-xs); }
   /* on paper every key is black, the quiet ones too; the main one carries a gold line */
   :is(.dialog-f, .dl-item, .gb-file, .trash-item) .btn-ghost { color: #fff; background: var(--key-lines) -4px 50% / auto 100% no-repeat, var(--key); }
   :is(.dialog-f, .dl-item, .gb-file, .trash-item) .btn-ghost:hover:not(:disabled) { color: #fff; background: var(--key-lines) 8px 50% / auto 100% no-repeat, var(--key-hi); }

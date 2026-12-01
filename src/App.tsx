@@ -33,7 +33,6 @@ import "./shell/commands";
 import { AiHost } from "./screens/ai/AiHost";
 import { Home } from "./screens/home/Home";
 import { Library } from "./screens/library/Library";
-import { Characters } from "./screens/characters/Characters";
 import { Browse } from "./screens/browse/Browse";
 import { Downloads } from "./screens/downloads/Downloads";
 import { OnlineOverlays } from "./screens/browse/OnlineOverlays";
@@ -74,6 +73,10 @@ export function App() {
   const ready = games.some((g) => g.modsDir);
   const sawSetup = useRef(false);
   const viewRef = useRef<HTMLElement>(null);
+  // the overlays that take links and files (OnlineOverlays, ModtoolsOverlays) mount once the games are read: what the
+  // app was started with waits for them, or a 1-click link that started gachamod would go to no one
+  const overlaysUp = useRef<{ promise: Promise<void>; done: () => void } | null>(null);
+  if (!overlaysUp.current) { let done = () => {}; const promise = new Promise<void>((r) => { done = r; }); overlaysUp.current = { promise, done }; }
 
   // games: the saved list at once, then a detection pass on first start and whenever nothing is ready. No window:
   // a game that's ready opens straight away (welcome() says what was found), otherwise the setup page shows
@@ -100,6 +103,9 @@ export function App() {
   // a later read that worked (Look again, the setup page's own checks) sets a new list: nothing is failing any more,
   // even when that list is empty
   useEffect(() => { setStartError(null); }, [games]);
+  // children's effects run first, so the overlays are listening by now (a failed start lets them through too)
+  const overlaysShown = games.length > 0;
+  useEffect(() => { if (overlaysShown || startError !== null) overlaysUp.current?.done(); }, [overlaysShown, startError]);
   // the opening screen plays once the games are read and the first screen is drawn (splash/splash.ts)
   useEffect(() => { if (loaded) splashReady(); }, [loaded]);
   // the setup page made a game ready: that was the first start
@@ -173,7 +179,7 @@ export function App() {
       // the menu over a game handed a page or an AI job to this window, which is in front now (overlay.rs)
       appApi.onGo(goTo),
     ];
-    void Promise.allSettled(listening).then(() => appApi.startupOpened()).then((list) => list.forEach(open)).catch(() => {});
+    void Promise.allSettled([...listening, overlaysUp.current!.promise]).then(() => appApi.startupOpened()).then((list) => list.forEach(open)).catch(() => {});
     const offs = [
       ...listening.map(held),
       held(appApi.onToast((p) => {
@@ -244,7 +250,7 @@ export function App() {
       palette: (typed) => openPalette(typed, !!typed), sidebar: toggleSide, menu: menuForFocus,
     });
     const offPad = installGamepad({
-      // the sidebar's order, the same as Ctrl+1 to Ctrl+8
+      // the sidebar's order, the same as Ctrl+1 to Ctrl+7
       nextView: (d) => { const cur = KEY_VIEWS.indexOf(routeRef.current); go(KEY_VIEWS[cur < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (cur + d + KEY_VIEWS.length) % KEY_VIEWS.length]!); },
       nextGame, back: () => back(), play, menu: menuForFocus, palette: () => openPalette(),
     });
@@ -291,7 +297,6 @@ export function App() {
     : !ready && view !== "settings" && view !== "extensions" ? <SetupPage looking={!looked} error={startError} retry={start} />
     : view === "home" ? <Home />
     : view === "library" ? <Library />
-    : view === "characters" ? <Characters />
     : view === "browse" ? <Browse />
     : view === "downloads" ? <Downloads />
     : view === "profiles" ? <Profiles />

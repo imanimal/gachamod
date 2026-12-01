@@ -2,7 +2,7 @@
 // all read, the problems the user chose to ignore, and the one-click fixes. Owner: MODTOOLS area.
 import { useMemo, useSyncExternalStore } from "react";
 import { errorKind, errorText, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
-import { modPage, newestFile, queueModFile } from "../../lib/gamebanana";
+import { bestFile, modPage, queueModFile } from "../../lib/gamebanana";
 import { holdsNow, holdsPref, releaseMods } from "../../lib/holds";
 import { jsonPref } from "../../lib/prefs";
 import { emitApp, go } from "../../lib/store";
@@ -167,9 +167,10 @@ export async function downloadAgain(game: GameId, m: ModProblems) {
   try {
     const mod = await modPage(s.modId);
     if (!mod) { toast(t("Couldn't find the mod on GameBanana"), true); return; }
-    const file = mod.files.find((f) => f.id === s.fileId) ?? newestFile(mod);
+    const same = mod.files.find((f) => f.id === s.fileId);
+    const file = same ?? bestFile(mod);
     if (!file) { toast(t("The mod has no file to download on GameBanana"), true); return; }
-    await queueModFile(game, mod, file, m.modId);
+    await queueModFile(game, mod, file, m.modId, !same);
     toast(t("Downloading the mod again"), false, { label: t("Show"), run: () => go("downloads") });
   } catch (e) { toast(errorText(e), true); }
 }

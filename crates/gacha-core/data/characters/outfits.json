@@ -1,0 +1,245 @@
+{
+  "about": "Official in-game outfits per game and character (not the default look). A mod made for an outfit replaces that outfit's model, so it only shows while the outfit is equipped in game. character: GameBanana's category name (as in <game>.json). id: stable, stored in a mod's sidecar when the user picks an outfit. name: the outfit's English name in game. aka: other ways mod names write it; each is matched as whole words in a mod's name once the mod's character is known (spacing, case and punctuation ignored). models: the outfit's folder in the model importer asset repo or its label in a fixer's data; outfit-hashes.json is built from them, and \"models\" on the character names the default look's. Sources and dates: docs/research.md, section 5.",
+  "checked": "2026-11-30",
+  "games": {
+    "gi": [
+      { "character": "Jean", "models": ["Jean"], "outfits": [
+        { "id": "sea-breeze-dandelion", "name": "Sea Breeze Dandelion", "since": "1.6", "aka": ["Sea Breeze", "Jean Sea"], "models": ["JeanSea"] },
+        { "id": "gunnhildrs-legacy", "name": "Gunnhildr's Legacy", "since": "2.4", "aka": ["Jean CN"], "models": ["JeanCN"] }
+      ] },
+      { "character": "Barbara", "models": ["Barbara"], "outfits": [
+        { "id": "summertime-sparkle", "name": "Summertime Sparkle", "since": "1.6", "aka": ["Summertime"], "models": ["BarbaraSummertime"] }
+      ] },
+      { "character": "Amber", "models": ["Amber"], "outfits": [
+        { "id": "100-outrider", "name": "100% Outrider", "since": "2.4", "aka": ["Amber CN"], "models": ["AmberCN"] }
+      ] },
+      { "character": "Mona", "models": ["Mona"], "outfits": [
+        { "id": "pact-of-stars-and-moon", "name": "Pact of Stars and Moon", "since": "2.4", "aka": ["Mona CN"], "models": ["MonaCN"] }
+      ] },
+      { "character": "Rosaria", "models": ["Rosaria"], "outfits": [
+        { "id": "to-the-churchs-free-spirit", "name": "To the Church's Free Spirit", "since": "2.4", "aka": ["Church's Free Spirit", "Rosaria CN"], "models": ["RosariaCN"] }
+      ] },
+      { "character": "Ningguang", "models": ["Ningguang"], "outfits": [
+        { "id": "orchids-evening-gown", "name": "Orchid's Evening Gown", "since": "2.4", "aka": ["Ningguang Orchid"], "models": ["NingguangOrchid"] }
+      ] },
+      { "character": "Keqing", "models": ["Keqing"], "outfits": [
+        { "id": "opulent-splendor", "name": "Opulent Splendor", "since": "2.4", "aka": ["Opulent"], "models": ["KeqingOpulent"] }
+      ] },
+      { "character": "Fischl", "models": ["Fischl"], "outfits": [
+        { "id": "ein-immernachtstraum", "name": "Ein Immernachtstraum", "since": "2.8", "aka": ["Immernachtstraum"], "models": ["FischlHighness"] }
+      ] },
+      { "character": "Diluc", "models": ["Diluc"], "outfits": [
+        { "id": "red-dead-of-night", "name": "Red Dead of Night", "since": "2.8", "aka": ["Red Dead", "Diluc Flamme"], "models": ["DilucFlamme"] }
+      ] },
+      { "character": "Kamisato Ayaka", "models": ["KamisatoAyaka", "Ayaka"], "outfits": [
+        { "id": "springbloom-missive", "name": "Springbloom Missive", "since": "3.4", "aka": ["Springbloom", "Spring Bloom"], "models": ["AyakaSpringbloom"] }
+      ] },
+      { "character": "Lisa", "models": ["Lisa"], "outfits": [
+        { "id": "a-sobriquet-under-shade", "name": "A Sobriquet Under Shade", "since": "3.4", "aka": ["Sobriquet", "Lisa Student"], "models": ["LisaStudent"] }
+      ] },
+      { "character": "Klee", "models": ["Klee"], "outfits": [
+        { "id": "blossoming-starlight", "name": "Blossoming Starlight", "since": "3.8", "aka": [], "models": ["KleeBlossomingStarlight"] }
+      ] },
+      { "character": "Kaeya", "models": ["Kaeya"], "outfits": [
+        { "id": "sailwind-shadow", "name": "Sailwind Shadow", "since": "3.8", "aka": ["Sailwind"], "models": ["KaeyaSailwind"] }
+      ] },
+      { "character": "Ganyu", "models": ["Ganyu"], "outfits": [
+        { "id": "twilight-blossom", "name": "Twilight Blossom", "since": "4.4", "aka": ["Ganyu Twilight"], "models": ["GanyuTwilight"] }
+      ] },
+      { "character": "Xingqiu", "models": ["Xingqiu"], "outfits": [
+        { "id": "bamboo-rain", "name": "Bamboo Rain", "since": "4.4", "aka": [], "models": ["XingqiuBamboo"] }
+      ] },
+      { "character": "Shenhe", "models": ["Shenhe"], "outfits": [
+        { "id": "frostflower-dew", "name": "Frostflower Dew", "since": "4.4", "aka": ["Frostflower"], "models": ["ShenheFrostFlower"] }
+      ] },
+      { "character": "Nilou", "outfits": [
+        { "id": "breeze-of-sabaa", "name": "Breeze of Sabaa", "since": "4.8", "aka": ["Sabaa"] }
+      ] },
+      { "character": "Kirara", "outfits": [
+        { "id": "phantom-in-boots", "name": "Phantom in Boots", "since": "4.8", "aka": ["Kirara Boots"] }
+      ] },
+      { "character": "Hu Tao", "outfits": [
+        { "id": "cherries-snow-laden", "name": "Cherries Snow-Laden", "since": "5.3", "aka": ["Snow-Laden"] }
+      ] },
+      { "character": "Xiangling", "outfits": [
+        { "id": "new-years-cheer", "name": "New Year's Cheer", "since": "5.3", "aka": [] }
+      ] },
+      { "character": "Yelan", "outfits": [
+        { "id": "tranquil-banquet", "name": "Tranquil Banquet", "since": "5.8", "aka": ["Yelan Tranquil"] }
+      ] },
+      { "character": "Bennett", "outfits": [
+        { "id": "adventures-in-blazing-hue", "name": "Adventures in Blazing Hue", "since": "5.8", "aka": ["Blazing Hue"] }
+      ] },
+      { "character": "Durin", "outfits": [
+        { "id": "toward-the-distant-horizon", "name": "Toward the Distant Horizon", "since": "6.2", "aka": ["Distant Horizon"] }
+      ] },
+      { "character": "Aether", "outfits": [
+        { "id": "as-heaven-and-earth-are-made-anew", "name": "As Heaven and Earth Are Made Anew", "since": "6.3", "aka": ["Heaven and Earth"] }
+      ] },
+      { "character": "Lumine", "outfits": [
+        { "id": "as-heaven-and-earth-are-made-anew", "name": "As Heaven and Earth Are Made Anew", "since": "6.3", "aka": ["Heaven and Earth"] }
+      ] },
+      { "character": "Neuvillette", "outfits": [
+        { "id": "melusent-gift", "name": "Melusent Gift", "since": "6.3", "aka": [] }
+      ] },
+      { "character": "Yaoyao", "outfits": [
+        { "id": "rainlit-bamboo-reverie", "name": "Rainlit Bamboo Reverie", "since": "6.3", "aka": ["Rainlit Bamboo"] }
+      ] },
+      { "character": "Citlali", "outfits": [
+        { "id": "whispers-of-stars-and-smoke", "name": "Whispers of Stars and Smoke", "since": "6.7", "aka": ["Stars and Smoke"] }
+      ] },
+      { "character": "Charlotte", "outfits": [
+        { "id": "hurlock-variations", "name": "Hurlock Variations", "since": "6.7", "aka": ["Hurlock"] }
+      ] }
+    ],
+    "hsr": [
+      { "character": "March 7th", "models": ["March7thPreservation", "March7thHunt", "March7th"], "outfits": [
+        { "id": "nascent-spring", "name": "Nascent Spring", "since": "3.0", "aka": [], "models": ["March7thPreservationSpring"] }
+      ] },
+      { "character": "Firefly", "models": ["Firefly"], "outfits": [
+        { "id": "spring-missive", "name": "Spring Missive", "since": "3.4", "aka": ["Firefly Spring"], "models": ["FireflySpring"] }
+      ] },
+      { "character": "Ruan Mei", "outfits": [
+        { "id": "plumblossom-letter", "name": "Plumblossom Letter", "since": "4.0", "aka": ["Plumblossom"] }
+      ] },
+      { "character": "Castorice", "outfits": [
+        { "id": "gossamer-flutter", "name": "Gossamer Flutter", "since": "4.2", "aka": [] }
+      ] },
+      { "character": "Sparxie", "outfits": [
+        { "id": "candy-coated-waves", "name": "Candy-Coated Waves", "since": "4.4", "aka": ["Candy-Coated"] }
+      ] },
+      { "character": "Hyacine", "outfits": [
+        { "id": "warm-cotton-skies", "name": "Warm Cotton Skies", "since": "4.6", "aka": [] }
+      ] },
+      { "character": "Evanescia", "outfits": [
+        { "id": "lunar-blossoming", "name": "Lunar Blossoming", "since": "4.6", "aka": [] }
+      ] },
+      { "character": "Aha", "outfits": [
+        { "id": "star-lotto", "name": "Star Lotto", "since": "4.7", "aka": [] }
+      ] },
+      { "character": "Stelle", "outfits": [
+        { "id": "vim-and-vigor", "name": "Vim and Vigor", "since": "4.0", "aka": [] },
+        { "id": "yellow-purple-style", "name": "Yellow-Purple Style", "since": "4.7", "aka": [] }
+      ] },
+      { "character": "Caelus", "outfits": [
+        { "id": "vim-and-vigor", "name": "Vim and Vigor", "since": "4.0", "aka": [] },
+        { "id": "yellow-purple-style", "name": "Yellow-Purple Style", "since": "4.7", "aka": [] }
+      ] }
+    ],
+    "zzz": [
+      { "character": "Nicole Demara", "models": ["Nicole"], "outfits": [
+        { "id": "cunning-cutie", "name": "Cunning Cutie", "since": "1.5", "aka": ["Nicole Cutie"], "models": ["NicoleCutie", "Nicole Cutie"] }
+      ] },
+      { "character": "Ellen Joe", "models": ["Ellen"], "outfits": [
+        { "id": "on-campus", "name": "On Campus", "since": "1.5", "aka": ["Ellen Campus"], "models": ["EllenCampus", "Ellen Campus"] }
+      ] },
+      { "character": "Astra Yao", "models": ["Astra", "Astra Yao"], "outfits": [
+        { "id": "chandelier", "name": "Chandelier", "since": "1.5", "aka": [], "models": ["AstraChandelier", "Astra Yao Chandelier"] }
+      ] },
+      { "character": "Yixuan", "models": ["Yixuan"], "outfits": [
+        { "id": "trails-of-ink", "name": "Trails of Ink", "since": "2.0", "aka": [], "models": ["YixuanTrailsOfInk", "Yixuan Trails Of Ink"] }
+      ] },
+      { "character": "Belle", "models": ["Belle"], "outfits": [
+        { "id": "delicate-sunlight", "name": "Delicate Sunlight", "since": "2.0", "aka": [], "models": ["BelleSunlight", "Belle Delicate Sunlight"] },
+        { "id": "summer-skies", "name": "Summer Skies", "since": "2.1", "aka": [], "models": ["BelleSummer", "Belle Summer Skies", "Belle Swimwear"] },
+        { "id": "brilliance-of-stars", "name": "Brilliance of Stars", "since": "3.0", "aka": [], "models": ["BelleBrilliance", "Belle Brilliance Of Stars", "Belle School Uniform"] }
+      ] },
+      { "character": "Wise", "models": ["Wise"], "outfits": [
+        { "id": "soaring-crane", "name": "Soaring Crane", "since": "2.0", "aka": ["Wise Crane"], "models": ["WiseCrane", "Wise Soaring Crane"] },
+        { "id": "peaceful-waves", "name": "Peaceful Waves", "since": "2.1", "aka": [], "models": ["WiseSummer", "Wise Peaceful Waves"] },
+        { "id": "oath-of-skies", "name": "Oath of Skies", "since": "3.0", "aka": [], "models": ["WiseSkies"] }
+      ] },
+      { "character": "Yuzuha Ukinami", "models": ["Yuzuha"], "outfits": [
+        { "id": "tanuki-in-broad-daylight", "name": "Tanuki in Broad Daylight", "since": "2.1", "aka": ["Broad Daylight"], "models": ["YuzuhaSummer", "Yuzuha Tanuki In Broad Daylight"] }
+      ] },
+      { "character": "Alice Thymefield", "models": ["Alice"], "outfits": [
+        { "id": "sea-of-thyme", "name": "Sea of Thyme", "since": "2.1", "aka": ["Sea of Time"], "models": ["AliceSummer", "Alice Sea Of Time"] }
+      ] },
+      { "character": "Vivian Banshee", "models": ["Vivian"], "outfits": [
+        { "id": "iris-of-the-shore", "name": "Iris of the Shore", "since": "2.3", "aka": [], "models": ["VivianSummer", "Vivian Iris Of The Shore"] }
+      ] },
+      { "character": "Komano Manato", "models": ["Manato"], "outfits": [
+        { "id": "white-heart-silhouette", "name": "White Heart Silhouette", "since": "2.3", "aka": [], "models": ["ManatoWhite"] }
+      ] },
+      { "character": "Ye Shunguang", "models": ["YeShunguang", "Ye Shunguang"], "outfits": [
+        { "id": "touch-of-dawnlight", "name": "Touch of Dawnlight", "since": "2.5", "aka": ["Dawnlight"], "models": ["YeShunguangDawnlight"] }
+      ] },
+      { "character": "Jane Doe", "models": ["Jane", "Jane Doe"], "outfits": [
+        { "id": "nocturne-of-light", "name": "Nocturne of Light", "since": "2.5", "aka": [], "models": ["JaneSummer"] }
+      ] },
+      { "character": "Sunna", "models": ["Sunna"], "outfits": [
+        { "id": "afternoon-tea-break", "name": "Afternoon Tea Break", "since": "2.6", "aka": [], "models": ["SunnaMaid", "Sunna Afternoon Tea Break"] },
+        { "id": "delusions-in-business", "name": "Delusions in Business", "since": "3.2", "aka": ["KFC"], "models": ["SunnaKfc", "Chinatsu Cheer"] }
+      ] },
+      { "character": "Aria", "models": ["Aria", "AriaRobot", "Aria Agent"], "outfits": [
+        { "id": "discordant-note", "name": "Discordant Note", "since": "2.6", "aka": ["Aria Discordant"], "models": ["AriaDiscordant", "AriaRobotDiscordant", "Aria Discordant Note"] },
+        { "id": "cuteness-loading", "name": "Cuteness Loading", "since": "3.2", "aka": ["KFC"], "models": ["AriaKfc"] }
+      ] },
+      { "character": "Pan Yinhu", "models": ["PanYinhu", "Pan Yinhu"], "outfits": [
+        { "id": "culinary-jewel", "name": "Culinary Jewel", "since": "2.6", "aka": [], "models": ["PanYinhuJewel"] }
+      ] },
+      { "character": "Nangong Yu", "models": ["NangongYu", "Nangong Yu"], "outfits": [
+        { "id": "rhapsodys-muse", "name": "Rhapsody's Muse", "since": "2.7", "aka": [], "models": ["NangongYuRapsody"] },
+        { "id": "heartfelt-support", "name": "Heartfelt Support", "since": "3.2", "aka": ["KFC"], "models": ["NangongYuKfc", "Nanyu Cheer"] }
+      ] },
+      { "character": "Hoshimi Miyabi", "models": ["Miyabi"], "outfits": [
+        { "id": "dignified-blossom", "name": "Dignified Blossom", "since": "2.8", "aka": [], "models": ["MiyabiBlossom", "Miyabi Dignified Blossom"] }
+      ] },
+      { "character": "Velina Airgid", "models": ["Velina"], "outfits": [
+        { "id": "shade-of-leisure", "name": "Shade of Leisure", "since": "3.0", "aka": [], "models": ["VelinaLeisure"] }
+      ] },
+      { "character": "Remielle Dan", "models": ["Remielle"], "outfits": [
+        { "id": "moonlight-whispers", "name": "Moonlight Whispers", "since": "3.1", "aka": [], "models": ["RemielleMoonlight", "Remielle Moonlight Whispers"] },
+        { "id": "seashade-pas-seul", "name": "Seashade Pas Seul", "since": "3.1", "aka": ["Seashade"], "models": ["RemielleSummer", "Remielle Seashade Pas Seul"] }
+      ] },
+      { "character": "Sigrid de L'Azur", "models": ["Sigrid"], "outfits": [
+        { "id": "majestic-wavechaser", "name": "Majestic Wavechaser", "since": "3.1", "aka": ["Wavechaser"], "models": ["SigridSummer", "Sigrid Majestic Wavechaser"] }
+      ] },
+      { "character": "Luciana de Montefio", "models": ["Lucy"], "outfits": [
+        { "id": "princess-on-holiday", "name": "Princess on Holiday", "since": "3.1", "aka": [], "models": ["LucySummer", "Lucy Princess On Holiday"] }
+      ] },
+      { "character": "Phoenix Reffaella", "outfits": [
+        { "id": "daydream-complex", "name": "Daydream Complex", "since": "3.3", "aka": [] },
+        { "id": "the-illness-called-life", "name": "The Illness Called Life", "since": "3.3", "aka": ["Illness Called Life"] }
+      ] },
+      { "character": "Severian Lowell", "outfits": [
+        { "id": "solemnly-impeccable", "name": "Solemnly Impeccable", "since": "3.3", "aka": [] }
+      ] }
+    ],
+    "ww": [
+      { "character": "Jinhsi", "models": ["Jinhsi"], "outfits": [
+        { "id": "peach-blossom", "name": "Peach Blossom", "since": "2.0", "aka": [], "models": ["JinhsiPeachBlossom"] }
+      ] },
+      { "character": "Sanhua", "models": ["Sanhua"], "outfits": [
+        { "id": "exorcistic-adjuration", "name": "Exorcistic Adjuration", "since": "2.0", "aka": ["Exorcistic"], "models": ["SanhuaExorcistic"] }
+      ] },
+      { "character": "Changli", "models": ["Changli"], "outfits": [
+        { "id": "laurel-nymph", "name": "Laurel Nymph", "since": "2.4", "aka": [], "models": ["ChangliLaurelNymph"] }
+      ] },
+      { "character": "Carlotta", "models": ["Carlotta", "CarlottaHair", "CarlottaHairCrystal"], "outfits": [
+        { "id": "splashing-summer", "name": "Splashing Summer", "since": "2.4", "aka": [], "models": ["CarlottaSplashingSummer", "CarlottaSplashingSummerHair"] }
+      ] },
+      { "character": "Zani", "models": ["Zani_Interface", "Zani_Liberupper", "Zani_Lower", "Zani_Upper", "Zani_Shield"], "outfits": [
+        { "id": "downtown-repose", "name": "Downtown Repose", "since": "2.8", "aka": [], "models": ["ZaniSkin1_Interface"] }
+      ] },
+      { "character": "Rover Female", "models": ["RoverFemale"], "outfits": [
+        { "id": "perpetual-spark", "name": "Perpetual Spark", "since": "3.1", "aka": [], "models": ["FRoverSkin1"] }
+      ] },
+      { "character": "Rover Male", "models": ["RoverMale"], "outfits": [
+        { "id": "perpetual-spark", "name": "Perpetual Spark", "since": "3.1", "aka": [], "models": ["MRoverSkin1"] }
+      ] },
+      { "character": "Mornye", "outfits": [
+        { "id": "plush-dream", "name": "Plush Dream", "since": "3.3", "aka": [] }
+      ] },
+      { "character": "Chisa", "models": ["Chisa"], "outfits": [
+        { "id": "peach-parfait", "name": "Peach Parfait", "since": "3.5", "aka": [], "models": ["ChisaSkin1"] }
+      ] },
+      { "character": "Lynae", "models": ["Lynae"], "outfits": [
+        { "id": "peppermint", "name": "Peppermint", "since": "3.5", "aka": [], "models": ["LynaeSkin1"] }
+      ] },
+      { "character": "Hiyuki", "models": ["Hiyuki"], "outfits": [
+        { "id": "lune-noire", "name": "Lune Noire", "since": "3.8", "aka": [] }
+      ] }
+    ]
+  }
+}

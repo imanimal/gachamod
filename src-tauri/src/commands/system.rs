@@ -230,13 +230,17 @@ pub async fn dev_clear_frame_dumps(st: State<'_, AppState>, game: String) -> Res
     blocking(move || devtools::clear_frame_dumps_in(&importer(&db, &game)?)).await
 }
 
+/// "Reload mods in game": brings the game forward and loads the changes waiting for it.
 #[tauri::command]
 pub async fn dev_reload(st: State<'_, AppState>, game: String) -> Result<()> {
     let db = st.db.clone();
-    blocking(move || {
-        let key = devtools::reload_key(&*lock(&db)?, &game);
-        devtools::reload_in_game(&game, &key)
-    }).await
+    blocking(move || devtools::reload_in_game(&db, &game)).await
+}
+
+/// The running games with changes they haven't loaded yet.
+#[tauri::command]
+pub async fn dev_reload_waiting() -> Result<Vec<String>> {
+    blocking(|| Ok(devtools::waiting_games())).await
 }
 
 #[tauri::command]

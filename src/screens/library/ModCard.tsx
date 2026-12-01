@@ -10,8 +10,10 @@ import { Badge, IconButton, Toggle, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { useLiveCharacter, useLiveWaiting } from "../ingame/data";
-import { openDetails, setFavourite, useUpdating } from "./actions";
+import { openDetails, setFavourite, updateInQueue, useUpdating } from "./actions";
+import { useQueueStep } from "../browse/cardQueue";
 import { Preview, type NsfwMode } from "./Preview";
+import { OutfitTag } from "./OutfitTag";
 import { stops, t, tn } from "../../lib/i18n";
 
 export interface ModCardProps {
@@ -66,6 +68,8 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
   const live = useLiveCharacter(game, mod.id);
   const waiting = useLiveWaiting(game, mod.id);
   const updating = useUpdating(mod.id);
+  const step = useQueueStep(game, mod.updateAvailable && mod.source ? mod.source.modId : 0);
+  const inQueue = step && updateInQueue(step);
   return (
     <div className={cls} data-pad-x data-mod={mod.id}>
       {/* the button holds the picture; its ::after covers the whole card, so a click anywhere opens it. The text sits
@@ -73,7 +77,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
       <button type="button" className="mod-card-hit" data-idx={index} aria-pressed={selected} aria-label={mod.name}
         title={tip ?? (mod.enabled ? t("{mod}. Enter opens the details, Space turns it off, Ctrl+click or Ctrl+Space selects", { mod: mod.name }) : t("{mod}. Enter opens the details, Space turns it on, Ctrl+click or Ctrl+Space selects", { mod: mod.name }))}
         onClick={(e) => onOpen(mod, e)}>
-        <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={mod.nsfw && nsfw === "blur"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
+        <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={mod.nsfw && nsfw !== "show"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
       </button>
       <span className="mod-card-body">
         <span className="mod-card-name">{mod.name}</span>
@@ -100,7 +104,10 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
           <Badge tone="muted" icon="bell-off" className="mb-upd" onClick={() => openDetails(mod)}
             title={t("A game update broke it, and you're waiting for the author to post an update. The warnings show again once you install a newer version. Click for details")}>{t("Waiting for update")}</Badge>
         )}
-        {mod.updateAvailable && mod.source && (
+        {mod.updateAvailable && mod.source && inQueue && (
+          <Badge tone="muted" icon={inQueue.icon} className="mb-upd" title={inQueue.title} onClick={inQueue.run}>{inQueue.label}</Badge>
+        )}
+        {mod.updateAvailable && mod.source && !inQueue && (
           <button type="button" className="badge t-accent mod-card-update mb-upd" aria-busy={updating} disabled={updating}
             title={updating ? t("Finding the newer file on GameBanana") : t("A newer version is on GameBanana. Click to download it")}
             onClick={() => onUpdate(mod)}><Icon name={updating ? "clock" : "update"} />{updating ? t("Finding file") : t("Update")}</button>
@@ -117,9 +124,10 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         {(mod.parts ?? 0) > 0 && <Badge tone="muted" icon="layers" className="mb-parts" onClick={() => openDetails(mod, "parts")} title={t("Folders inside it that turn on and off by themselves. Click to switch them")}>{tn(mod.parts ?? 0, "{n} part", "{n} parts")}</Badge>}
         {mod.parent && parentName && <Badge tone="muted" icon="link" className="mb-sub" onClick={() => openDetails({ id: mod.parent! })}
           title={t("A sub-mod of {mod}: it turns off with it and never counts as another skin. Click to open {mod}", { mod: parentName })}>{t("Sub-mod")}</Badge>}
+        <OutfitTag game={game} mod={mod} />
         {mod.hasKeys && <Badge tone="muted" icon="key" className="mb-keys" onClick={() => openDetails(mod, "keys")} title={t("Has toggles or options. Click to see them")}>{t("Toggles")}</Badge>}
         {live && !waiting && <Badge tone="muted" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
-          title={t("Turning it on switches {name}'s skin in game at once, without {key}. Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Live")}</Badge>}
+          title={t("Turning it on switches {name}'s skin in game without {key}, as soon as the game is in front. Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Live")}</Badge>}
         {live && waiting && <Badge tone="warn" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
           title={t("gachamod couldn't switch {name}'s skin in game, so it changes after the game reloads mods ({key}). Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Next reload")}</Badge>}
       </span>

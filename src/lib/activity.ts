@@ -90,6 +90,8 @@ const EXACT: Record<string, Desc> = {
   games_detect: [t("Looking for games and XXMI Launcher"), HOLD.detect],
   games_list: [t("Reading your games"), HOLD.db],
   report_reset_id: [t("Resetting the install id"), HOLD.db],
+  dev_reload: [t("Bringing the game to the front to reload mods"), t("This waits for Windows to bring the game's window to the front. A game that is still starting or loading can be slow to answer.")],
+  dev_reload_waiting: [t("Checking which games wait for a reload"), HOLD.db],
   dev_wipe_user_config: [t("Resetting saved mod options"), HOLD.disk],
   dev_unwipe_user_config: [t("Putting back saved mod options"), HOLD.disk],
   game: [t("Reading this game's setup"), HOLD.db],

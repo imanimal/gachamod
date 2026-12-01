@@ -73,7 +73,7 @@ pub fn forget_install(dir: &Path) {
     let opens_here = |key: &str| hkcu().open_subkey_with_flags(format!(r"Software\Classes\{key}\shell\open\command"), KEY_READ).ok()
         .and_then(|k| k.get_value::<String, _>("").ok())
         .is_some_and(|v| v.to_ascii_lowercase().contains(&exe.to_string_lossy().to_ascii_lowercase()));
-    for key in ["gachamod", "gachamod.pack"] { if opens_here(key) { let _ = hkcu().delete_subkey_all(format!(r"Software\Classes\{key}")); } }
+    for key in ["gachamod", "gachamod.pack", "quickstart.gachamod"] { if opens_here(key) { let _ = hkcu().delete_subkey_all(format!(r"Software\Classes\{key}")); } }
     let desk = desktop();
     for lnk in [roaming_appdata().join(r"Microsoft\Windows\Start Menu\Programs\gachamod.lnk"), desk.join("gachamod.lnk"), desk.join("gachamod quickstart.lnk")] {
         let _ = std::fs::remove_file(lnk);

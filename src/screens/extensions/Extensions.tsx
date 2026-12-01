@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { fileUrl, shell, type ExtPermissions, type InstalledExt } from "../../lib/api";
 import { extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
-  setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtensions, useRepos, type Listed } from "../../lib/extensions";
+  setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
 import { go, patchRoute, useGame, useGames, useRoute } from "../../lib/store";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon, type IconName } from "../../ui/Icon";
@@ -39,12 +39,7 @@ function Catalog() {
   const auto = onlineExtensionsPref.use();
   const listed = useMemo(() => listedPackages(repos), [repos]);
   const updates = (list ?? []).flatMap((e) => updateFor(e, listed) ?? []);
-  const [updatingAll, setUpdatingAll] = useState(false);
-  const updateAll = async () => {
-    setUpdatingAll(true);
-    // one Undo step and one toast for the lot
-    try { await updatePackages(updates); } finally { setUpdatingAll(false); }
-  };
+  const jobs = useExtJobs();
 
   const match = (name: string, author: string, desc: string, k: string) =>
     (kind === "all" || k === kind) && (!q.trim() || `${name} ${author} ${desc}`.toLowerCase().includes(q.trim().toLowerCase()));
@@ -52,11 +47,11 @@ function Catalog() {
   const shownInstalled = (list ?? []).filter((e) => match(extName(e), e.manifest?.author ?? "", e.manifest?.description ?? "", e.kind));
 
   const more = (el: Element) => openMenu(el, [
-    { label: t("Install a package folder"), icon: "folder", title: t("Copies a folder that has extension.json in it"), onClick: () => void installFromDisk(true) },
+    { label: t("Install a package folder"), icon: "folder", title: t("Copies a folder that has extension.json in it"), disabled: jobs.fromFile, onClick: () => void installFromDisk(true) },
     "-",
     { header: t("Making one") },
     { label: t("Link a folder"), icon: "link", title: t("Uses the folder where it is, so your edits show when you open the page again"), onClick: () => void linkFolder() },
-    { label: t("Share a package"), icon: "upload", title: t("Zips a package folder and opens the page where you send it in"), onClick: () => void sharePackage(repos) },
+    { label: t("Share a package"), icon: "upload", title: t("Zips a package folder and opens the page where you send it in"), disabled: jobs.zipping, onClick: () => void sharePackage(repos) },
     { label: t("How to make one"), icon: "help", onClick: () => void shell.openUrl(DOCS_URL) },
     "-",
     { label: t("Extension lists"), icon: "settings", title: t("Add other repos in Settings"), onClick: () => go({ view: "settings", section: "set-ext-sources" }) },
@@ -68,7 +63,8 @@ function Catalog() {
       <PageHeader title={t("Extensions")} icon="puzzle" sub={t("Themes and extensions people made for gachamod")}
         actions={<>
           <IconButton icon="refresh" label={t("Check the lists again")} onClick={() => void loadRepos(true)} disabled={loading} />
-          <Button icon="import" onClick={() => void installFromDisk(false)} title={t("Install a package .zip someone sent you")}>{t("Install from file")}</Button>
+          <Button icon="import" busy={jobs.fromFile} onClick={() => void installFromDisk(false)}
+            title={jobs.fromFile ? t("Installing the package") : t("Install a package .zip someone sent you")}>{jobs.fromFile ? t("Installing") : t("Install from file")}</Button>
           <IconButton icon="more" label={t("More: install a folder, make and share a package")} onClick={(e) => more(e.currentTarget)} />
         </>}>
         <div className="ext-bar">
@@ -79,9 +75,11 @@ function Catalog() {
           <Segmented size="sm" label={t("Show")} value={kind} onChange={(v) => patchRoute({ section: v === "theme" ? "themes" : v === "extension" ? "extensions" : undefined })}
             options={[{ value: "all", label: t("All") }, { value: "theme", label: t("Themes") }, { value: "extension", label: t("Extensions") }]} />
           <SearchField value={q} onChange={setQ} placeholder={t("Search extensions")} className="ext-search" />
-          {tab === "installed" && updates.length > 1 && (
-            <Button variant="primary" size="sm" icon="update" busy={updatingAll} onClick={() => void updateAll()}
-              title={t("One Undo puts them all back")}>{t("Update all ({n})", { n: updates.length })}</Button>
+          {tab === "installed" && (updates.length > 1 || jobs.all) && (
+            // one Undo step and one toast for the lot
+            <Button variant="primary" size="sm" icon="update" busy={jobs.all} onClick={() => void updatePackages(updates)}
+              title={jobs.all ? t("Updating them one at a time. One Undo puts them all back") : t("One Undo puts them all back")}>
+              {jobs.all ? t("Updating") : t("Update all ({n})", { n: updates.length })}</Button>
           )}
         </div>
       </PageHeader>
@@ -167,10 +165,17 @@ function ExtIcon({ src, kind }: { src: string | null | undefined; kind: string }
   );
 }
 
+/** An Update button's words while it runs: updating now, or waiting its turn in Update all. */
+const updating = (jobs: ExtJobs, id: string, version: string) => (jobs.queued.has(id)
+  ? { label: t("Queued"), title: t("Waits for the updates before it") }
+  : { label: t("Updating"), title: t("Updating to {version}", { version }) });
+
 function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
-  const [busy, setBusy] = useState(false);
-  const run = async () => { setBusy(true); try { await installListed(p); } finally { setBusy(false); } };
+  const jobs = useExtJobs();
+  const busy = jobs.now.has(p.id) || jobs.queued.has(p.id);
+  const run = () => void installListed(p);
   const newer = have?.manifest && updateFor(have, [p]);
+  const doing = updating(jobs, p.id, p.version);
   const menu = (): MenuEntry[] => [
     !have && { label: t("Install"), icon: "install", disabled: busy, onClick: () => void run() },
     !!newer && { label: t("Update to {version}", { version: p.version }), icon: "update", disabled: busy, onClick: () => void run() },
@@ -188,8 +193,10 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
             <Badge tone={p.kind === "theme" ? "info" : "muted"}>{p.kind === "theme" ? t("Theme") : t("Extension")}</Badge>
           </div>
           <div className="ext-act">
-            {!have ? <Button variant="primary" icon="install" busy={busy} onClick={() => void run()} title={t("{size}. You can undo it", { size: formatBytes(p.size) })}>{t("Install")}</Button>
-              : newer ? <Button variant="primary" icon="update" busy={busy} onClick={() => void run()} title={t("From {old} to {new}", { old: have.manifest!.version, new: p.version })}>{t("Update")}</Button>
+            {!have ? <Button variant="primary" icon="install" busy={busy} onClick={run}
+              title={busy ? t("Installing {name}", { name: p.name }) : t("{size}. You can undo it", { size: formatBytes(p.size) })}>{busy ? t("Installing") : t("Install")}</Button>
+              : newer ? <Button variant="primary" icon="update" busy={busy} onClick={run}
+                title={busy ? doing.title : t("From {old} to {new}", { old: have.manifest!.version, new: p.version })}>{busy ? doing.label : t("Update")}</Button>
               : <Badge tone="ok" icon="check" onClick={() => patchRoute({ tab: "installed" })} title={t("Installed. Click to see it under Installed")}>{t("Installed")}</Badge>}
             {p.homepage && <IconButton icon="external" label={t("Open the homepage")} onClick={() => void shell.openUrl(p.homepage!)} size="sm" />}
           </div>
@@ -210,10 +217,11 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
 }
 
 function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }) {
-  const [busy, setBusy] = useState(false);
+  const jobs = useExtJobs();
+  const busy = jobs.now.has(e.id) || jobs.queued.has(e.id);
   const m = e.manifest;
   const name = extName(e);
-  const run = async () => { if (!update) return; setBusy(true); try { await installListed(update); } finally { setBusy(false); } };
+  const run = () => { if (update) void installListed(update); };
   const menu: MenuEntry[] = [
     !!update && { label: t("Update to {version}", { version: update.version }), icon: "update", disabled: busy, onClick: () => void run() },
     !!m && { label: e.enabled ? t("Turn off {name}", { name }) : t("Turn on {name}", { name }), icon: "power", onClick: () => void setExtensionEnabled(e, !e.enabled) },
@@ -235,7 +243,8 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
             {e.linked && <Badge tone="info" icon="link" onClick={() => void shell.openPath(e.dir)} title={t("Used from {folder}. Click to open the folder", { folder: e.dir })}>{t("Linked folder")}</Badge>}
           </div>
           <div className="ext-act">
-            {update && <Button variant="primary" size="sm" icon="update" busy={busy} onClick={() => void run()} title={t("From {old} to {new}", { old: m?.version ?? "", new: update.version })}>{t("Update")}</Button>}
+            {update && <Button variant="primary" size="sm" icon="update" busy={busy} onClick={run}
+              title={busy ? updating(jobs, e.id, update.version).title : t("From {old} to {new}", { old: m?.version ?? "", new: update.version })}>{busy ? updating(jobs, e.id, update.version).label : t("Update")}</Button>}
             {m && <span title={e.enabled ? t("Turn {name} off", { name }) : t("Turn {name} on", { name })}><Toggle size="sm" checked={e.enabled} onChange={(v) => void setExtensionEnabled(e, v)} label={e.enabled ? t("On") : t("Off")} /></span>}
             <IconButton icon="more" size="sm" label={t("More (or right-click): open folder, remove")} onClick={(ev) => openMenu(ev.currentTarget, menu)} />
           </div>
@@ -245,7 +254,7 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
         {m?.description && <p className="ext-desc">{m.description}</p>}
         {m && (
           <div className="ext-where">
-            {m.characterTab && <Badge tone="muted" icon="characters" onClick={() => go({ view: "characters" })} title={t("A tab on each character's page. Click to go to Characters")}>{t("Tab: {title}", { title: m.characterTab.title })}</Badge>}
+            {m.characterTab && <Badge tone="muted" icon="characters" onClick={() => go({ view: "library", tab: "roster" })} title={t("A tab on each character's page. Click to go to Mods")}>{t("Tab: {title}", { title: m.characterTab.title })}</Badge>}
             {m.page && <Badge tone="muted" icon={extIcon(m.page.icon)} onClick={() => go({ view: "extensions", ext: e.id })} title={e.enabled ? t("Has a page, also in the sidebar. Click to open it") : t("Turn it on to open the page")}>{t("Page: {title}", { title: m.page.title })}</Badge>}
             {m.themes.length > 0 && <Badge tone="muted" icon="palette" onClick={() => go({ view: "settings", section: "themes" })} title={t("Listed under Custom themes, where you pick one for a game")}>{tn(m.themes.length, "{n} theme", "{n} themes")}</Badge>}
           </div>

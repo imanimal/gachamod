@@ -36,6 +36,14 @@ pub struct Backup {
     /// yet. One left like this by a run that never finished (the app was closed) is trimmed when backups are listed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// Taken before a fix (a hash swap, an ORFix call, a fixer run). The mod's details list these with Undo, since a
+    /// fix can break a mod; the edits gachamod makes for itself (in-game switching, key changes) aren't listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix: bool,
+    /// The mod's files are as they were before this change, so it is undone. Only filled in by `list` for one mod,
+    /// never saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// Open backups a change in this run of the app is still working on.
@@ -72,7 +80,7 @@ fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[Strin
     std::fs::create_dir_all(&dir)?;
     let mut b = Backup {
         id, game: game.into(), mod_id: mod_id.into(), mod_dir: mod_dir.to_string_lossy().into_owned(),
-        files: vec![], created: vec![], label: label.into(), at: now(), open: false,
+        files: vec![], created: vec![], label: label.into(), at: now(), open: false, fix: false, undone: false,
     };
     for rel in files {
         let rel = rel.replace('\\', "/");
@@ -90,11 +98,20 @@ fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[Strin
     Ok(b)
 }
 
-/// Copy every one of `files` before a change that may touch any of them (a fixer). `keep_only` trims it afterwards
-/// to the files that did change.
+/// `take` before a fix, which the mod's details then list with Undo.
+pub fn take_fix(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str) -> Result<Backup> {
+    let mut b = take(db, game, mod_id, mod_dir, files, label)?;
+    b.fix = true;
+    std::fs::write(root(db).join(&b.id).join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
+    Ok(b)
+}
+
+/// Copy every one of `files` before a change that may touch any of them (a fixer, so it counts as a fix). `keep_only`
+/// trims it afterwards to the files that did change.
 pub fn take_open(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str) -> Result<Backup> {
     let mut b = take(db, game, mod_id, mod_dir, files, label)?;
     b.open = true;
+    b.fix = true;
     active().insert(b.id.clone());
     std::fs::write(root(db).join(&b.id).join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
     Ok(b)
@@ -189,15 +206,16 @@ pub fn keep_only(db: &Db, mut b: Backup, changed: &[String], created: &[String])
     Ok(Some(b))
 }
 
-/// Backups, newest first, optionally for one game or one mod.
+/// Backups, newest first, optionally for one game or one mod. For one mod, each says whether it is undone.
 pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Backup>> {
     let root = root(db);
     let mut out = vec![];
     let Ok(rd) = std::fs::read_dir(&root) else { return Ok(out) };
     for e in rd.flatten() {
         let Some(id) = e.file_name().to_str().map(String::from) else { continue };
-        let Ok(b) = read_manifest(&root, &id) else { continue };
+        let Ok(mut b) = read_manifest(&root, &id) else { continue };
         if game.is_some_and(|g| g != b.game) || mod_id.is_some_and(|m| m != b.mod_id) { continue; }
+        b.fix |= fix_label(&b.label);
         // left open by a run that never finished: trim it now (one a run is still working on is left out)
         if b.open {
             if active().contains(&b.id) { continue; }
@@ -207,7 +225,25 @@ pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Bac
         out.push(b);
     }
     out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
+    if mod_id.is_some() {
+        for b in &mut out {
+            let dir = crate::library::mod_path(db, &b.game, &b.mod_id).ok().filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(&b.mod_dir));
+            b.undone = is_undone(&root.join(&b.id), &dir, b);
+        }
+    }
     Ok(out)
+}
+
+/// A fix taken before backups said so, known by its label (the labels `take_fix` callers use).
+fn fix_label(l: &str) -> bool {
+    l.starts_with("Fixed ") && l.contains(" for the game update") || l.starts_with("Added the ORFix call")
+        || l.starts_with("Ran ") && l.contains(" on ")
+}
+
+/// The files in `mod_dir` match the backup's copies and the files the change made are gone.
+fn is_undone(copies: &Path, mod_dir: &Path, b: &Backup) -> bool {
+    if b.files.is_empty() && b.created.is_empty() { return false; }
+    differing(copies, mod_dir, &b.files).is_empty() && b.created.iter().all(|c| inside(mod_dir, c).is_ok_and(|p| !p.exists()))
 }
 
 /// Remove backups older than `days`. Returns how many went.
@@ -333,6 +369,19 @@ mod tests {
         p
     }
 
+    /// Installing and turning on a mod sets up in-game switching, which takes backups too. Those aren't fixes, and
+    /// listing them under the mod's fixes showed two "changes" on a mod nobody had changed.
+    #[test]
+    fn only_fixes_count_as_fixes() {
+        assert!(fix_label("Fixed Enhanced Xingqiu for the game update (5 hashes)"));
+        assert!(fix_label("Added the ORFix call to Xingqiu.ini"));
+        assert!(fix_label("Ran ZZZ Mod Fixer on Ellen"));
+        assert!(!fix_label("Before switching Enhanced Xingqiu in game"));
+        assert!(!fix_label("Before switching Enhanced Xingqiu in game again"));
+        assert!(!fix_label("Rebound F6 to F7"));
+        assert!(!fix_label("Before undoing: Added the ORFix call to Xingqiu.ini"));
+    }
+
     #[test]
     fn take_and_restore_round_trip() {
         let base = temp("rt");
@@ -354,6 +403,24 @@ mod tests {
         restore_in(&root, &before.id, None).unwrap();
         assert_eq!(std::fs::read_to_string(m.join("a.ini")).unwrap(), "new a");
         assert_eq!(std::fs::read_to_string(m.join("new.ini")).unwrap(), "made");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_knows_when_its_change_is_undone() {
+        let base = temp("undone");
+        let (root, m) = (base.join("backups"), base.join("mod"));
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("a.ini"), "old a").unwrap();
+        let b = take_in(&root, "zzz", "7", &m, &["a.ini".into(), "new.ini".into()], "Fix").unwrap();
+        std::fs::write(m.join("a.ini"), "new a").unwrap();
+        std::fs::write(m.join("new.ini"), "made").unwrap();
+        assert!(!is_undone(&root.join(&b.id), &m, &b));
+        let before = restore_in(&root, &b.id, None).unwrap();
+        assert!(is_undone(&root.join(&b.id), &m, &b));
+        assert!(!is_undone(&root.join(&before.id), &m, &before), "the redo copy isn't in effect");
+        restore_in(&root, &before.id, None).unwrap();
+        assert!(!is_undone(&root.join(&b.id), &m, &b));
         let _ = std::fs::remove_dir_all(base);
     }
 

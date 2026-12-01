@@ -12,22 +12,61 @@ import { about, type GameState } from "./api";
 import { jsonPref } from "./prefs";
 import { t } from "./i18n";
 import { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, rgb, THEMES, type Scheme, type SchemeChoice } from "./theme-info";
+import { isMenuWindow } from "./tauri";
 export { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, THEMES } from "./theme-info";
 export type { AccentInfo, Scheme, SchemeChoice, ThemeInfo } from "./theme-info";
 
 const K = {
-  mode: "gm.schemeMode", scheme: "gm.scheme", schemeOf: (t: string) => `gm.scheme.${t}`, paint: "gm.paint", layout: "gm.layout",
+  mode: "gm.schemeMode", scheme: "gm.scheme", schemeOf: (t: string) => `gm.scheme.${t}`, paint: "gm.paint", menuPaint: "gm.paint.menu", layout: "gm.layout",
   motion: "gm.motion", motionScroll: "gm.motion.scroll", motionBg: "gm.motion.bg", perGame: (g: string) => `gm.theme.${g}`, accent: (t: string) => `gm.accent.${t}`,
 };
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
+/** The menu over a running game: its own look record, and it never changes the look gachamod setup wears. */
+const MENU = isMenuWindow();
+
+/** What index.html's pre-paint script reads to give the first frame the look last applied: localStorage "gm.paint"
+    (the menu over a game keeps its own, "gm.paint.menu"). Everything here is as applied, not as picked. */
+interface Paint {
+  game: string; theme: string; scheme: Scheme; choice: SchemeChoice; accent: string; faint: boolean; full: boolean;
+  vars: Record<string, string>;
+  custom: PaintedCustom | null;
+}
+/** A custom theme as last applied: `css` is the whole stylesheet put in the page (tokens and scoped CSS). */
+interface PaintedCustom { id: string; base: string; scheme: SchemeChoice; css: string; layout: LayoutPrefs }
+function readPaint(): Partial<Paint> | null {
+  try {
+    const v: unknown = JSON.parse(read(MENU ? K.menuPaint : K.paint) ?? "null");
+    return v && typeof v === "object" ? (v as Partial<Paint>) : null;
+  } catch { return null; }
+}
+const isChoice = (v: unknown): v is SchemeChoice => v === "dark" || v === "light" || v === "system";
 
 /** The three animation switches in Settings, Appearance. `ui`: transitions, page turns, popovers and the rest of the
  *  interface (html[data-motion] full or reduced). `scroll`: smooth wheel and jump scrolling (html[data-motion-scroll]).
  *  `bg`: the moving backgrounds and ambient effects game themes draw, and seasonal touches (html[data-motion-bg]). */
 export interface MotionPrefs { ui: boolean; scroll: boolean; bg: boolean }
 export interface ThemeState { id: string; scheme: Scheme; choice: SchemeChoice; mode: SchemeMode; accent: string; motion: MotionPrefs; custom: string | null }
-let state: ThemeState = { id: "default", scheme: "dark", choice: "dark", mode: "game", accent: BRAND_ACCENT, motion: { ui: true, scroll: true, bg: true }, custom: null };
+
+/** The look the pre-paint script put on <html>, so useTheme() matches the screen from the first render on. */
+function paintedState(): ThemeState {
+  const none: ThemeState = { id: "default", scheme: "dark", choice: "dark", mode: "game", accent: BRAND_ACCENT, motion: { ui: true, scroll: true, bg: true }, custom: null };
+  if (typeof document === "undefined") return none;
+  const r = document.documentElement;
+  const id = THEMES.some((th) => th.id === r.dataset.theme) ? r.dataset.theme! : "default";
+  const p = readPaint();
+  const accent = r.style.getPropertyValue("--game-accent").trim();
+  return {
+    id, scheme: r.dataset.scheme === "light" ? "light" : "dark", choice: p?.theme === id && isChoice(p.choice) ? p.choice : schemeChoiceFor(id),
+    mode: schemeMode(), accent: rgb(accent) ? accent : BRAND_ACCENT,
+    motion: { ui: r.dataset.motion !== "reduced", scroll: r.dataset.motionScroll !== "off", bg: r.dataset.motionBg !== "off" },
+    custom: r.dataset.custom ?? null,
+  };
+}
+let state: ThemeState = paintedState();
+/** True until the first game's look is applied. Each window renders once before its game list is read (no game yet);
+    applyGameTheme leaves the pre-paint look alone for that, instead of showing Default for a moment. */
+let booting = typeof document !== "undefined";
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 export const subscribeTheme = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
@@ -38,15 +77,15 @@ export const useTheme = () => useSyncExternalStore(subscribeTheme, themeState);
 export function themeFor(game: Pick<GameState, "id" | "theme"> | null): string {
   if (!game) return "default";
   const pick = read(K.perGame(game.id));
-  if (pick && pick !== "auto" && (THEMES.some((th) => th.id === pick) || findCustom(pick))) return pick;
+  if (pick && pick !== "auto" && (THEMES.some((th) => th.id === pick) || findCustom(pick) || paintedCustom(game.id, pick))) return pick;
   return game.theme || "default";
 }
 export const themePick = (gameId: string): string => read(K.perGame(gameId)) ?? "auto";
-export function setThemePick(game: GameState, id: string) { write(K.perGame(game.id), id === "auto" ? null : id); applyGameTheme(game); }
+export function setThemePick(game: GameState, id: string) { write(K.perGame(game.id), id === "auto" ? null : id); paint(game); }
 /** Set several games' picks at once ({ gameId: themeId or "auto" }), then apply the one on screen. */
 export function setThemePicks(picks: Record<string, string>, current: GameState | null) {
   for (const [g, id] of Object.entries(picks)) write(K.perGame(g), id === "auto" ? null : id);
-  applyGameTheme(current);
+  paint(current);
 }
 
 /** A colour picked with the colour picker instead of one of a theme's accents ("#3fa7d6"). */
@@ -61,7 +100,7 @@ export function accentPick(themeId: string): string {
   return list.find((a) => a.id === pick)?.id ?? list[0]?.id ?? "";
 }
 /** Pick an accent id, or any "#rrggbb" colour. */
-export function setAccentPick(themeId: string, accent: string, game: GameState | null) { write(K.accent(themeId), accent); applyGameTheme(game); }
+export function setAccentPick(themeId: string, accent: string, game: GameState | null) { write(K.accent(themeId), accent); paint(game); }
 
 /** A token's colour on screen now as #rrggbb ("#808080" when it can't be read), for colour pickers and checks. */
 export function tokenHex(token: string): string {
@@ -107,7 +146,7 @@ export function schemeMode(): SchemeMode {
   const v = read(K.mode);
   return v === "dark" || v === "light" || v === "system" ? v : "game";
 }
-export function setSchemeMode(mode: SchemeMode, game: GameState | null) { write(K.mode, mode === "game" ? null : mode); applyGameTheme(game); }
+export function setSchemeMode(mode: SchemeMode, game: GameState | null) { write(K.mode, mode === "game" ? null : mode); paint(game); }
 
 /** A theme's own scheme choice, ignoring the all-themes mode: the user's pick for it, else its native scheme. The old
     global pick still counts for the Default theme. */
@@ -161,12 +200,21 @@ export function motionPick(): MotionPrefs {
 /** Apply a game's theme to <html>: data-theme, data-scheme, data-game, the data-motion attributes, the accent variables, and a
     custom theme's tokens, CSS and layout when the game uses one. */
 export function applyGameTheme(game: GameState | null) {
+  if (!game && booting) { lastGame = null; watchCustom(); return; }
+  paint(game);
+}
+
+/** applyGameTheme without waiting for the first game: what the settings use, since the user asked for it. */
+function paint(game: GameState | null) {
+  booting = false;
   lastGame = game;
   watchCustom();
   const pickId = themeFor(game);
   const custom = findCustom(pickId);
-  const info = THEMES.find((th) => th.id === (custom ? custom.base : pickId)) ?? THEMES[0]!;
-  const choice = custom ? custom.scheme : schemeChoiceFor(info.id);
+  // the saved custom themes aren't read yet: the one the last start painted stays as it was
+  const held = custom ? null : paintedCustom(game?.id ?? "", pickId);
+  const info = THEMES.find((th) => th.id === (custom?.base ?? held?.base ?? pickId)) ?? THEMES[0]!;
+  const choice = custom?.scheme ?? held?.scheme ?? schemeChoiceFor(info.id);
   const want = resolve(choice);
   const scheme = info.schemes.includes(want) ? want : info.native;
   const r = document.documentElement;
@@ -175,7 +223,8 @@ export function applyGameTheme(game: GameState | null) {
   r.dataset.game = game?.id ?? "";
   const pickVars = applyAccent(r, info.id);
   // every theme dark or light (not each its game's own): themes whose own look mixes the two go all one way
-  if (!custom && schemeMode() !== "game") r.dataset.full = ""; else delete r.dataset.full;
+  const full = !custom && !held && schemeMode() !== "game";
+  if (full) r.dataset.full = ""; else delete r.dataset.full;
   const accent = rgb(game?.accent ?? "") ? game!.accent : BRAND_ACCENT;
   const gameVars = { "--game-accent": accent, "--game-on-accent": onColor(accent), "--game-accent-dk": darkShade(accent) };
   for (const [k, v] of Object.entries(gameVars)) r.style.setProperty(k, v);
@@ -184,17 +233,23 @@ export function applyGameTheme(game: GameState | null) {
   r.dataset.motion = motion.ui ? "full" : "reduced";
   r.dataset.motionScroll = motion.scroll ? "on" : "off";
   r.dataset.motionBg = motion.bg ? "on" : "off";
-  const css = injectCustom(custom);
-  // the pre-paint script in index.html reads this to colour the first frame
-  write(K.paint, JSON.stringify({ game: game?.id ?? "", vars, custom: custom ? { id: custom.id, base: custom.base, scheme: custom.scheme, css, layout: custom.layout } : null }));
+  const on = custom ? { id: custom.id, css: customCss(custom), layout: custom.layout } : held;
+  injectCustom(on);
+  const css = on?.css ?? "";
+  // the pre-paint script in index.html gives the next start's first frame this look
+  const look: Paint = {
+    game: game?.id ?? "", theme: info.id, scheme, choice, accent: r.dataset.accent ?? "", faint: r.dataset.accentFaint !== undefined, full, vars,
+    custom: on ? { id: on.id, base: info.id, scheme: choice, css, layout: on.layout } : null,
+  };
+  write(MENU ? K.menuPaint : K.paint, JSON.stringify(look));
   const layout = Object.fromEntries(Object.entries(layoutPick()).filter(([k, v]) => LAYOUT_DEFAULTS[k as keyof LayoutPrefs] !== v));
-  saveLook({
-    theme: info.id, scheme, accent: accentPick(info.id), full: !custom && schemeMode() !== "game", motion: motion.ui ? "full" : "reduced",
+  if (!MENU) saveLook({
+    theme: info.id, scheme, accent: accentPick(info.id), full, motion: motion.ui ? "full" : "reduced",
     motionScroll: motion.scroll ? "on" : "off", motionBg: motion.bg ? "on" : "off", vars, layout,
-    custom: custom ? { id: custom.id, css, layout: custom.layout } : null,
+    custom: on ? { id: on.id, css, layout: on.layout } : null,
     game: game ? { id: game.id, name: game.name, short: game.short, importer: game.importer, accent } : null,
   });
-  state = { id: info.id, scheme, choice, mode: schemeMode(), accent, motion, custom: custom?.id ?? null };
+  state = { id: info.id, scheme, choice, mode: schemeMode(), accent, motion, custom: on?.id ?? null };
   emit();
 }
 
@@ -222,12 +277,12 @@ export function setScheme(choice: SchemeChoice, game: GameState | null) {
     customCache = null;
     void customThemesPref.set(list).then(() => { customCache = null; });
   } else write(K.schemeOf(pickId), choice);
-  applyGameTheme(game);
+  paint(game);
 }
 /** Turn one animation switch on or off. */
 export function setMotion(which: keyof MotionPrefs, on: boolean, game: GameState | null) {
   write(which === "ui" ? K.motion : which === "scroll" ? K.motionScroll : K.motionBg, on ? "1" : "0");
-  applyGameTheme(game);
+  paint(game);
 }
 
 /** Follow the system's light/dark switch while the current theme's choice is "system". */
@@ -295,7 +350,7 @@ export function setLayout(patch: LayoutPrefs, game: GameState | null) {
     customCache = null;
     void customThemesPref.set(list).then(() => { customCache = null; applyGameTheme(lastGame); });
   }
-  applyGameTheme(game);
+  paint(game);
 }
 
 /** Set data-density, data-sidebar, data-nav, data-buttons and data-format on <html> (null clears them,
@@ -387,18 +442,29 @@ export const CUSTOM_CSS_MAX = 160_000;
 /** The user's custom themes. Pick one for a game with setThemePick(game, theme.id). */
 export const customThemesPref = jsonPref<CustomTheme[]>("ui.customThemes", []);
 let customCache: CustomTheme[] | null = null;
+/** The saved custom themes have been read (they load after the first paint). */
+let customRead = false;
 let lastGame: GameState | null = null;
 let watching = false;
 function watchCustom() {
   if (watching) return;
   watching = true;
   // the saved list loads after the first paint; apply again once it is in
-  void customThemesPref.ready.then(() => { customCache = null; applyGameTheme(lastGame); });
+  void customThemesPref.ready.then(() => { customCache = null; customRead = true; applyGameTheme(lastGame); });
 }
 function findCustom(id: string): CustomTheme | null {
   if (!id.startsWith("custom:")) return null;
   customCache ??= customThemesPref.get().map((th) => validateCustomTheme(th).theme).filter((th): th is CustomTheme => !!th);
   return customCache.find((th) => th.id === id) ?? null;
+}
+/** Until the saved custom themes are read: the custom theme the last start painted for this game, when it is the one
+    picked (index.html has already put its CSS in the page). */
+function paintedCustom(gameId: string, id: string): PaintedCustom | null {
+  if (customRead || !id.startsWith("custom:")) return null;
+  const p = readPaint();
+  const c = p?.game === gameId ? p.custom : null;
+  if (!c || c.id !== id || typeof c.css !== "string" || !THEMES.some((th) => th.id === c.base)) return null;
+  return { id: c.id, base: c.base, scheme: isChoice(c.scheme) ? c.scheme : "dark", css: c.css, layout: c.layout && typeof c.layout === "object" ? c.layout : {} };
 }
 
 // never allowed in a token value or custom CSS: other files, scripts, old IE tricks, closing the style tag
@@ -579,31 +645,33 @@ export function scopeCss(css: string): string {
 }
 
 const STYLE_ID = "gm-custom-theme";
-/** Put a custom theme's tokens and CSS into the page and set its layout; null takes them out. Returns the CSS used. */
-function injectCustom(theme: CustomTheme | null): string {
+/** A custom theme's stylesheet: its tokens on the root, then its own CSS scoped to it. */
+function customCss(theme: CustomTheme): string {
+  const decl = Object.entries(theme.tokens).map(([k, v]) => `  ${k}: ${v};`).join("\n");
+  return `:root:root[data-custom="${theme.id}"] {\n${decl}\n}\n${scopeCss(theme.css ?? "")}`;
+}
+/** Put a custom theme's stylesheet (customCss) into the page and set its layout; null takes it out. */
+function injectCustom(on: { id: string; css: string; layout: LayoutPrefs } | null) {
   const r = document.documentElement;
   let el = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
-  if (!theme) {
+  if (!on) {
     el?.remove();
     delete r.dataset.custom;
     applyLayout(layoutPick());
-    return "";
+    return;
   }
-  const decl = Object.entries(theme.tokens).map(([k, v]) => `  ${k}: ${v};`).join("\n");
-  const css = `:root:root[data-custom="${theme.id}"] {\n${decl}\n}\n${scopeCss(theme.css ?? "")}`;
   el ??= newStyle(STYLE_ID);
-  el.textContent = css;
+  if (el.textContent !== on.css) el.textContent = on.css;
   document.head.appendChild(el); // last in <head>, after the theme files
-  r.dataset.custom = theme.id;
-  applyLayout({ ...layoutPick(), ...theme.layout });
-  return css;
+  r.dataset.custom = on.id;
+  applyLayout({ ...layoutPick(), ...on.layout });
 }
 
 /** Show a custom theme now (validated first), e.g. a preview while editing; null goes back to the game's own theme.
     Returns the problems found. To keep it: customThemesPref.set([...list, theme]) and setThemePick(game, theme.id). */
 export function applyCustomTheme(input: CustomTheme | null): string[] {
   customCache = null;
-  if (!input) { applyGameTheme(lastGame); return []; }
+  if (!input) { paint(lastGame); return []; }
   const { theme, problems } = validateCustomTheme(input);
   if (!theme) return problems;
   const info = THEMES.find((th) => th.id === theme.base) ?? THEMES[0]!;
@@ -613,7 +681,7 @@ export function applyCustomTheme(input: CustomTheme | null): string[] {
   r.dataset.theme = info.id;
   r.dataset.scheme = scheme;
   applyAccent(r, info.id);
-  injectCustom(theme);
+  injectCustom({ id: theme.id, css: customCss(theme), layout: theme.layout });
   state = { ...state, id: info.id, scheme, choice: theme.scheme, custom: theme.id };
   emit();
   return problems;

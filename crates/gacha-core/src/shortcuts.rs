@@ -5,6 +5,8 @@
 //! gachamod setup asks for the
 //! first two and the installer makes them (src-tauri/windows/hooks.nsh); Settings makes them all again. They all open
 //! gachamod.exe, so "always as administrator" (devtools::set_always_admin) covers them without a flag of their own.
+//! Quickstarts open it through Explorer and their own link scheme (`SCHEME`), so Windows draws no administrator shield
+//! over the quickstart badge.
 //! Owner: SYSTEM area.
 use crate::db::Db;
 use crate::games::{self, GameDef};
@@ -16,6 +18,14 @@ mod icon;
 
 /// What the quickstart shortcut hands gachamod.exe. A game's own quickstart adds the game: gachamod://play/zzz.
 pub const PLAY_LINK: &str = "gachamod://play";
+/// The link scheme quickstarts go through. Windows draws its administrator shield over any shortcut to gachamod.exe
+/// while "always as administrator" is on, right where the quickstart badge is. A shortcut to explorer.exe with
+/// `quickstart.gachamod://play` has no shield, and Explorer opens the link through the shell, which starts gachamod.exe
+/// as administrator just as a shortcut to it does (the same Windows prompt). The scheme is a quickstart's own, so
+/// turning off GameBanana's 1-click links (`gachamod:`) or another copy taking them never breaks one. Its links hold
+/// the play link (`via_scheme`), which gachamod setup looks for in a game's quickstart.
+const SCHEME: &str = "quickstart.gachamod";
+const SCHEME_KEY: &str = "Software\\Classes\\quickstart.gachamod";
 /// The quickstart shortcut's icon. The installer puts it next to gachamod.exe; a build or a copy without it gets it
 /// written there (or into gachamod's data folder) when the shortcut is made.
 const QUICKSTART_ICO: &[u8] = include_bytes!("../../../src-tauri/icons/quickstart.ico");
@@ -76,12 +86,54 @@ fn exe() -> Result<(PathBuf, PathBuf)> {
     Ok((exe, dir))
 }
 
-fn put(lnk: &Path, args: &str, icon: &Path, about: &str) -> Result<()> {
-    let (exe, dir) = exe()?;
-    write_link(lnk, &exe, args, &dir, icon, about)
+/// Write a shortcut that runs `program args` in gachamod's folder.
+fn put(lnk: &Path, program: &Path, args: &str, icon: &Path, about: &str) -> Result<()> {
+    write_link(lnk, program, args, &exe()?.1, icon, about)
         .map_err(|e| Error::Invalid(format!("Windows couldn't make the shortcut on the desktop ({e})")))?;
     shell_updated(lnk);
     Ok(())
+}
+
+/// A quickstart for `link` (gachamod://play, gachamod://play/zzz): Explorer opening it through `SCHEME`, or
+/// gachamod.exe with the link itself when the scheme can't be set.
+fn put_quickstart(lnk: &Path, link: &str, icon: &Path, about: &str) -> Result<()> {
+    let exe = exe()?.0;
+    match explorer() {
+        Some(explorer) if set_scheme(&exe) => put(lnk, &explorer, &via_scheme(link), icon, about),
+        _ => {
+            crate::logs::warn("The quickstart scheme couldn't be set, so the quickstart opens gachamod.exe itself");
+            put(lnk, &exe, link, icon, about)
+        }
+    }
+}
+
+/// A play link through the quickstart scheme: quickstart.gachamod://play/zzz.
+fn via_scheme(link: &str) -> String { format!("{SCHEME}{}", link.strip_prefix("gachamod").unwrap_or(link)) }
+
+/// Explorer, which opens a quickstart's link the way a clicked link opens.
+fn explorer() -> Option<PathBuf> {
+    let dir = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir"))?;
+    let p = PathBuf::from(dir).join("explorer.exe");
+    p.is_file().then_some(p)
+}
+
+/// Point the quickstart scheme at this gachamod.exe. False when Windows didn't take it.
+fn set_scheme(exe: &Path) -> bool {
+    let exe = exe.to_string_lossy();
+    let set = |key: &str, name: &str, value: &str| crate::devtools::win::set_reg_value(key, name, Some(value));
+    set(SCHEME_KEY, "", "URL:gachamod quickstart")
+        && set(SCHEME_KEY, "URL Protocol", "")
+        && set(&format!("{SCHEME_KEY}\\DefaultIcon"), "", &format!("\"{exe}\",0"))
+        && set(&format!("{SCHEME_KEY}\\shell\\open\\command"), "", &format!("\"{exe}\" \"%1\""))
+}
+
+/// The quickstart scheme's command while the gachamod.exe it opens is there, else nothing. Part of the stamp, so the
+/// quickstarts are written again when the scheme went missing or its copy moved, and not when another copy (a build)
+/// only looks.
+fn scheme_now() -> String {
+    crate::devtools::win::reg_value(&format!("{SCHEME_KEY}\\shell\\open\\command"), "")
+        .filter(|c| crate::platform::command_exe(c).is_some_and(|e| Path::new(&e).is_file()))
+        .unwrap_or_default()
 }
 
 /// Make (or make again, over a broken one) a shortcut on the desktop to this gachamod.exe. `data_dir` holds the
@@ -89,7 +141,7 @@ fn put(lnk: &Path, args: &str, icon: &Path, about: &str) -> Result<()> {
 pub fn create(kind: Kind, db: &Db, data_dir: &Path) -> Result<State> {
     let lnk = desk()?.join(kind.file_name());
     match kind {
-        Kind::App => put(&lnk, "", &exe()?.0, "Mod manager for 3DMigoto model importer games")?,
+        Kind::App => { let exe = exe()?.0; put(&lnk, &exe, "", &exe, "Mod manager for 3DMigoto model importer games")? }
         Kind::Quickstart => put_last_game(&lnk, db, data_dir)?,
     }
     set_pref(kind, true);
@@ -112,7 +164,7 @@ pub fn create_game(game: &str, db: &Db, data_dir: &Path) -> Result<State> {
 
 fn put_game(g: &GameDef, lnk: &Path, db: &Db, data_dir: &Path) -> Result<()> {
     let icon = match game_icon(db, data_dir, g.id)? { Some(p) => p, None => plain_icon(data_dir)? };
-    put(lnk, &format!("{PLAY_LINK}/{}", g.id), &icon, &format!("Starts {} with mods", g.name))?;
+    put_quickstart(lnk, &format!("{PLAY_LINK}/{}", g.id), &icon, &format!("Starts {} with mods", g.name))?;
     db.set_setting(&format!("{LAST_STAMP}.{}", g.id), &stamp(&icon, lnk))
 }
 
@@ -149,7 +201,7 @@ pub fn follow(game: &str, db: &Db, data_dir: &Path) -> Result<()> {
 
 fn put_last_game(lnk: &Path, db: &Db, data_dir: &Path) -> Result<()> {
     let icon = last_game_icon(db, data_dir)?;
-    put(lnk, PLAY_LINK, &icon, "Starts the game gachamod last had open, with mods")?;
+    put_quickstart(lnk, PLAY_LINK, &icon, "Starts the game gachamod last had open, with mods")?;
     db.set_setting(LAST_STAMP, &stamp(&icon, lnk))
 }
 
@@ -161,10 +213,12 @@ fn last_game_icon(db: &Db, data_dir: &Path) -> Result<PathBuf> {
     plain_icon(data_dir)
 }
 
+/// What a quickstart was written with: its icon, the scheme it goes through and the file's time. Quickstarts made
+/// before the scheme have a stamp without it, so they're written again through it.
 fn stamp(icon: &Path, lnk: &Path) -> String {
     let at = std::fs::metadata(lnk).and_then(|m| m.modified()).ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
-    format!("{}|{at}", icon.display())
+    format!("{}|{}|{at}", icon.display(), scheme_now())
 }
 
 fn gone(lnk: &Path) -> Result<()> {
@@ -306,6 +360,14 @@ mod tests {
         let gf2 = games::def("gf2").unwrap();
         assert_eq!(game_file_name(gf2), "Girls' Frontline 2 Exilium quickstart.lnk");
         assert_eq!(game_file_name(games::def("zzz").unwrap()), "Zenless Zone Zero quickstart.lnk");
+    }
+
+    #[test]
+    fn scheme_links_hold_the_play_link() {
+        assert_eq!(via_scheme(PLAY_LINK), "quickstart.gachamod://play");
+        // gachamod setup finds a game's quickstart by this
+        assert!(via_scheme(&format!("{PLAY_LINK}/zzz")).contains("gachamod://play/zzz"));
+        assert!(SCHEME_KEY.ends_with(SCHEME));
     }
 
     #[test]

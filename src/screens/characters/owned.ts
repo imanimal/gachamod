@@ -2,12 +2,14 @@
 // scanner exports, a pasted list, gachamod's own file or the player's public profile (by UID), and saved as gachamod's
 // own file. Also the "other managers" import for the Mods folder. Owner: LIBRARY area.
 import { useEffect, useSyncExternalStore } from "react";
-import { dialogs, errorText, otherManagers, owned as ownedApi, settings, type ForeignInfo, type GameId, type OwnedImport } from "../../lib/api";
+import { dialogs, errorText, library, otherManagers, owned as ownedApi, settings, type ForeignImport, type ForeignInfo, type GameId, type ModEntry, type OwnedImport } from "../../lib/api";
 import { charCount, charNoun } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
-import { record } from "../../lib/history";
+import { linkToast, record, undo, type Op } from "../../lib/history";
+import { currentGame, go, setGame } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
-import { toast } from "../../ui/toast";
+import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { toast, type ToastAction } from "../../ui/toast";
 import { notesText } from "../../lib/notes";
 
 // lowercased name -> name, per game
@@ -56,18 +58,49 @@ async function change(game: GameId, names: string[], on: boolean): Promise<strin
 
 const count = (game: GameId, n: number) => charCount(game, n);
 
+/** Up to this many things changed at once are named in a toast ("Ellen, Lycaon and Rina"); more are counted, and the
+ *  toast gets a button that lists them. */
+const NAMED = 3;
+
+/** "Ellen", "Ellen and Lycaon", "Ellen, Lycaon and Rina". */
+const andList = (names: string[]) =>
+  names.length > 1 ? t("{names} and {last}", { names: names.slice(0, -1).join(", "), last: names[names.length - 1]! }) : names[0] ?? "";
+
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+
+/** The pressed toast button, to open its list there (the middle of the bottom edge when it can't tell). */
+function toastSpot(): Element | { x: number; y: number } {
+  const a = document.activeElement;
+  return a instanceof HTMLElement && a.closest(".toast") ? a : { x: window.innerWidth / 2, y: window.innerHeight - 24 };
+}
+
+/** A toast button that lists what changed, each entry opening its page. */
+const listAction = (label: string, items: MenuEntry[]): ToastAction => ({ label, run: () => openMenu(toastSpot(), items) });
+
+/** Record a step and toast it with `view` first and Undo second. Undo works from anywhere as usual (linkToast). */
+function recordWithView(op: Omit<Op, "at">, view: ToastAction | null) {
+  const entry = record(op, !!view);
+  if (!view) return;
+  let tid = 0;
+  tid = toast(t("{label}.", { label: op.brief ?? op.label }), false, view, { label: t("Undo"), run: () => { void undo(entry, tid); } });
+  linkToast(entry, tid);
+}
+
+/** Open a game's page, switching to the game first when another one is showing. */
+function openIn(game: GameId, route: Parameters<typeof go>[0]) {
+  if (currentGame()?.id !== game) setGame(game);
+  go(route);
+}
+
 /** Mark characters as owned or not, with Undo. The Owned button, menu check or tile mark shows it, so no toast unless
  *  `say`: the caller's tile leaves the roster (it shows only owned ones). */
 export async function setOwned(game: GameId, names: string[], on: boolean, say = false) {
   try {
     const changed = await change(game, names, on);
     if (!changed.length) return;
-    const one = changed.length === 1;
-    const what = one ? changed[0]! : count(game, changed.length);
+    const what = changed.length <= NAMED ? andList(changed) : count(game, changed.length);
     record({
       label: on ? t("Marked {what} as owned", { what }) : t("Marked {what} as not owned", { what }),
-      // one names the character: the toast doesn't (several are counted, so the label says it)
-      brief: one ? (on ? t("Marked the character as owned") : t("Marked the character as not owned")) : undefined,
       undo: () => change(game, changed, !on),
       redo: () => change(game, changed, on),
     }, !say);
@@ -124,11 +157,15 @@ export async function importOwned(game: GameId, from: OwnedSource): Promise<Owne
     toast(more(r.already === 1 ? t("That one was already marked as owned") : t("All {n} were already marked as owned", { n: r.already })));
     return r;
   }
-  record({
-    label: more(t("Marked {what} as owned", { what: count(r.game, r.added.length) })),
+  const named = r.added.length <= NAMED;
+  const what = named ? andList(r.added) : count(r.game, r.added.length);
+  const view = named ? null : listAction(t("View {nouns}", { nouns: charNoun(r.game).toLowerCase() }),
+    [...r.added].sort(byName).map((name) => ({ label: name, onClick: () => openIn(r.game, { view: "library", character: name }) })));
+  recordWithView({
+    label: more(t("Marked {what} as owned", { what })),
     undo: () => change(r.game, r.added, false),
     redo: () => change(r.game, r.added, true),
-  });
+  }, view);
   return r;
 }
 
@@ -173,23 +210,41 @@ export function useForeign(game: GameId, enabled: boolean): ForeignInfo | null {
 
 export function dismissForeign(game: GameId) { foreign.set(game, { managers: [], fillable: 0 }); emit(); }
 
-/** Bring in names, characters, links and pictures other managers saved, with Undo. */
+/** The mods an import of other managers' details changed, read from the library before and after it: the ones it kept
+ *  a copy of for Undo, new ones (folders it brought in) and any whose details differ. Null when a list couldn't be
+ *  read or the count doesn't match what the import says, so the toast counts instead of naming the wrong mods. */
+function foreignChanged(before: ModEntry[] | null, after: ModEntry[] | null, r: ForeignImport): ModEntry[] | null {
+  if (!before || !after) return null;
+  const was = new Map(before.map((m) => [m.id, m]));
+  const kept = new Set(r.undo.map((u) => (u.sidecar as { id?: unknown } | null)?.id).filter((x): x is string => typeof x === "string"));
+  const details = (m: ModEntry) => JSON.stringify([m.name, m.character, m.source?.modId ?? null, m.preview, m.tags, m.version, m.nsfw, m.favorite, m.installedAt]);
+  const out = after.filter((m) => { const old = was.get(m.id); return kept.has(m.id) || !old || details(old) !== details(m); });
+  return out.length === r.changed ? out.sort((a, b) => byName(a.name, b.name)) : null;
+}
+
+/** Bring in names, characters, links and pictures other managers saved, with Undo. The toast names the mods (a few)
+ *  or counts them, and View mod or View mods opens them. */
 export async function importForeign(game: GameId, onDone?: () => void) {
   try {
+    const before = await library.list(game).catch(() => null);
     const r = await otherManagers.import(game);
     foreign.set(game, { managers: [], fillable: 0 });
     emit();
     onDone?.();
     if (r.notes.length) toast(notesText(r.notes), true);
     if (!r.changed) { toast(t("Nothing new to bring in")); return; }
-    const mods = tn(r.changed, "{n} mod", "{n} mods");
-    const who = r.managers.length > 1 ? t("{names} and {last}", { names: r.managers.slice(0, -1).join(", "), last: r.managers[r.managers.length - 1]! }) : r.managers[0];
-    record({
+    const list = before ? foreignChanged(before, await library.list(game).catch(() => null), r) : null;
+    const mods = list && list.length <= NAMED ? andList(list.map((m) => m.name)) : tn(r.changed, "{n} mod", "{n} mods");
+    const who = andList(r.managers);
+    const open = (m: ModEntry) => openIn(game, { view: "library", modId: m.id });
+    const view = !list?.length ? null
+      : list.length === 1 ? { label: t("View mod"), run: () => open(list[0]!) }
+      : listAction(t("View mods"), list.map((m) => ({ label: m.name, icon: "mods" as const, title: m.character ?? undefined, onClick: () => open(m) })));
+    recordWithView({
       label: who ? t("Brought in details for {mods} from {who}", { mods, who }) : t("Brought in details for {mods}", { mods }),
-      brief: t("Brought in details for {mods}", { mods }),
       undo: async () => { await otherManagers.undo(game, r.undo); onDone?.(); },
       redo: async () => { await otherManagers.import(game); onDone?.(); },
-    });
+    }, view);
   } catch (e) { toast(errorText(e), true); }
 }
 

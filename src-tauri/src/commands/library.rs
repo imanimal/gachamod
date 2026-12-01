@@ -42,8 +42,8 @@ pub async fn mods_set_enabled(st: State<'_, AppState>, game: String, ids: Vec<St
     let db = st.db.clone();
     blocking(move || {
         let mut c = library::set_enabled_with(&*lock(&db)?, &game, &ids, on, turn_off_others)?;
-        // live skins switch in the running game once the database is free
-        c.notes.extend(gacha_core::live::flush_sends(&db));
+        // live skins switch in the running game once the database is free, when it's in front
+        c.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(c)
     }).await
 }

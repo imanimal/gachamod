@@ -53,9 +53,19 @@ in a release.
   Don't copy GPL files or code: gachamod is CC BY-ND, and GPL material can't go into it. CC BY-NC-ND fixers can't be
   copied either: only link them in `tool`, and gachamod downloads and runs the author's own file.
 - Run into the same old hash going to two different new hashes? Add it to `conflicts[]` with what was chosen.
+- Check every pair from an asset dump before adding it. Compare it with the fixer scripts for that version when
+  there are any. Leave it out if the new hash belonged to another character's folder before the commit, if the old
+  hash is still used by mods made after the update, or if a fixer maps the old hash somewhere else. Mark it
+  `unconfirmed: true` if its version is a guess and nothing backs it, or if a texture's new hash is another slot's
+  old hash. A wrong pair calls a working mod broken and its swap can stop the mod loading (GI 5.2, fixers.md).
 
 New characters in the update go in `crates/gacha-core/data/characters/<game>.json` (name as GameBanana spells it,
 plus `aka`).
+
+New official outfits go in `crates/gacha-core/data/characters/outfits.json` (`id`, the English `name`, `since`, and
+`aka` for what modders call it). Once the asset repos have a dump of the outfit, add its folder to `models` and
+run `node scripts/outfit-hashes.mjs` (delete `target/outfit-hashes` first so it fetches again); new fix pairs that
+name an outfit feed it too. `cargo test -p gacha-core` checks the ids. docs/research.md, section 5, has the sources.
 
 ## 4. Check it
 

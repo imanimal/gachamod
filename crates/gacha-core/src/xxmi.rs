@@ -84,7 +84,7 @@ fn read_config(path: &Path) -> Result<Value> {
     }
     let text = std::fs::read_to_string(path)?;
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| Error::Invalid(format!("XXMI Launcher's settings file couldn't be read ({e}). Open XXMI Launcher once to repair it")))?;
+        .map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read. Open XXMI Launcher once to repair it".into()), e))?;
     if let Ok(mut c) = CACHE.lock() { *c = Some((path.to_path_buf(), mtime, v.clone())); }
     Ok(v)
 }
@@ -302,7 +302,7 @@ pub fn write_patch(path: &Path, code: &str, patch: &Value) -> Result<()> {
 pub fn set_paths_text(text: &str, sets: &[(Vec<&str>, Value)]) -> Result<String> {
     let bom = text.starts_with('\u{feff}');
     let body = text.trim_start_matches('\u{feff}');
-    let mut doc = ojson::parse(body).map_err(|e| Error::Invalid(format!("XXMI Launcher's settings file couldn't be read ({e})")))?;
+    let mut doc = ojson::parse(body).map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e))?;
     let style = ojson::Style::detect(body);
     for (path, v) in sets { doc.set(path, v, style.ascii); }
     let mut out = String::with_capacity(text.len() + 64);
@@ -326,7 +326,7 @@ pub fn write_paths(path: &Path, sets: &[(Vec<&str>, Value)]) -> Result<()> {
 pub fn patch_text(text: &str, code: &str, patch: &Value) -> Result<String> {
     let bom = text.starts_with('\u{feff}');
     let body = text.trim_start_matches('\u{feff}');
-    let mut doc = ojson::parse(body).map_err(|e| Error::Invalid(format!("XXMI Launcher's settings file couldn't be read ({e})")))?;
+    let mut doc = ojson::parse(body).map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e))?;
     let style = ojson::Style::detect(body);
     let Some(obj) = patch.as_object() else { return Err(Error::Invalid("Nothing to change".into())) };
     for (block, fields) in obj {

@@ -1,6 +1,9 @@
 // A row that scrolls sideways: the mouse wheel scrolls it, its arrow buttons move it a screenful of whole items at a
 // time, and it says whether there is more to the left or right for those arrows. Owner: BROWSE area.
 //
+// An end with more past it fades out: the row carries data-more-l and data-more-r for that (kit.css), and ui/SideRow.tsx
+// puts the arrows in the fade. Paging and reveal() keep items clear of the fade, so the one in focus is never under it.
+//
 // The wheel is handled for every scrolling box at once in lib/smoothScroll.ts: it turns an up-and-down wheel into
 // left and right on rows marked data-side-scroll (set here), and keeps a gesture on the box it started on, so
 // scrolling the page past a row never hands the wheel to the row.
@@ -25,6 +28,9 @@ export function useSideScroll(ref: RefObject<HTMLElement | null>, deps: unknown[
     if (!el) return;
     const left = el.scrollLeft > EDGE;
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - EDGE;
+    // set right away, not on the next render, so the fade follows the scroll exactly
+    el.toggleAttribute("data-more-l", left);
+    el.toggleAttribute("data-more-r", right);
     setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
   }, [ref]);
 
@@ -79,19 +85,29 @@ function span(row: HTMLElement, item: Element) {
   return { left, right: left + r.width, width: r.width };
 }
 
+/** How wide the fade is at an end with more past it (--side-fade in kit.css, a registered length, so it reads in px). */
+function fadeOf(row: HTMLElement): number {
+  return parseFloat(getComputedStyle(row).getPropertyValue("--side-fade")) || 0;
+}
+
 function pageStop(row: HTMLElement, dir: -1 | 1): number {
-  const at = glideTarget(row, "x"), w = row.clientWidth;
+  const at = glideTarget(row, "x"), w = row.clientWidth, max = row.scrollWidth - w;
   const cs = getComputedStyle(row);
+  const fade = fadeOf(row);
   const padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+  // what covers each side: the padding, or the fade while there is more past that end
+  const coverL = Math.max(padL, fade), coverR = Math.max(padR, fade);
+  const nowR = at < max - EDGE ? coverR : padR, nowL = at > EDGE ? coverL : padL;
   // separators and other slivers don't count as items
   const items = [...row.children].map((c) => span(row, c)).filter((s) => s.width > 8);
   if (dir > 0) {
-    const cut = items.find((s) => s.right > at + w - padR + 0.5);
-    const to = cut ? cut.left - padL : at + w;
+    // the first item the right side covers comes to the left, clear of the fade the left side will then have
+    const cut = items.find((s) => s.right > at + w - nowR + 0.5);
+    const to = cut ? cut.left - coverL : at + w;
     return to > at + 1 ? to : at + w * 0.8;
   }
-  const cut = [...items].reverse().find((s) => s.left < at + padL - 0.5);
-  const to = cut ? cut.right + padR - w : at - w;
+  const cut = [...items].reverse().find((s) => s.left < at + nowL - 0.5);
+  const to = cut ? cut.right + coverR - w : at - w;
   return to < at - 1 ? to : at - w * 0.8;
 }
 
@@ -102,7 +118,8 @@ export function reveal(row: HTMLElement, item: Element, how: "nearest" | "center
   const at = glideTarget(row, "x"), w = row.clientWidth;
   if (row.scrollWidth - w < 1) return;
   const s = span(row, item);
-  const room = Math.min(32, Math.max(0, (w - s.width) / 2));
+  // clear of the fade, with a little of the next item showing past it
+  const room = Math.min(Math.max(32, fadeOf(row) + 8), Math.max(0, (w - s.width) / 2));
   const out = s.left < at + room || s.right > at + w - room;
   if (!out) return;
   if (how === "center") glideTo(row, "x", s.left - (w - s.width) / 2);

@@ -1,0 +1,7 @@
+/* The official outfit a mod needs (OutfitTag.tsx), on mod cards and in mod details, in Mods and in Browse. */
+
+/* a long outfit name wraps onto a second line instead of running off the card */
+.badge.outfit-tag { white-space: normal; height: auto; min-height: 1.4rem; padding-block: .2rem; line-height: 1.2; text-align: start; flex: 0 1 auto; min-width: 0; }
+
+/* a Browse card stacks its lines, so the tag keeps its own width under the character */
+.gb-card-b > .badge.outfit-tag { align-self: flex-start; max-width: 100%; }

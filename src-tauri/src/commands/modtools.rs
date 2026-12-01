@@ -174,7 +174,7 @@ pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: S
     let mut r = blocking(move || {
         let mut r = pack::import(&db, std::path::Path::new(&path), &opts, &|done, total| { let _ = a.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); })?;
         // a profile it switched to may have picked live skins
-        r.notes.extend(gacha_core::live::flush_sends(&db));
+        r.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
     }).await?;
     let mut reqs = std::mem::take(&mut r.downloads);

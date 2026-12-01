@@ -97,12 +97,14 @@
   .side-game-cur:hover { background: #fff; }
   .side-g .gbadge { border-radius: 50%; }
 
-  /* a small emblem with the game's name over Play, shown only when there is room left */
-  .side-deco { margin-top: auto; max-height: 2.4rem; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: .45rem; padding: .2rem 0; color: var(--tan-ink); }
-  .side-deco::before { content: ""; flex: none; width: 1.9rem; height: 1.9rem; opacity: .8;
-    background: var(--star) 50% 50% / .6rem no-repeat,
-      radial-gradient(circle, transparent 0 44%, #d2c4aa 45% 46.5%, transparent 47.5% 60%, #dacdb6 61% 62%, transparent 63% 68%, #cfc1a6 69% 70.5%, transparent 71.5%),
-      conic-gradient(from 45deg, transparent 0 8%, rgb(207 193 166 / .55) 8% 9%, transparent 9% 33%, rgb(207 193 166 / .55) 33% 34%, transparent 34% 58%, rgb(207 193 166 / .55) 58% 59%, transparent 59% 83%, rgb(207 193 166 / .55) 83% 84%, transparent 84%); border-radius: 50%; }
+  /* a small compass over Play, shown only when there is room left: the ring turns slowly around a still star. Both
+     are full-size images stacked in one grid cell, so the star sits on the ring's exact centre at any size. */
+  .side-deco { margin-top: auto; max-height: 2.4rem; overflow: hidden; display: grid; place-items: center; padding: .2rem 0; }
+  .side-deco::before, .side-deco::after { content: ""; grid-area: 1 / 1; width: 1.9rem; height: 1.9rem; opacity: .8; }
+  .side-deco::before { animation: giTurn 60s linear infinite;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='%23cfc1a6'%3E%3Ccircle cx='24' cy='24' r='23' stroke-width='1.2'/%3E%3Ccircle cx='24' cy='24' r='20.2' stroke-width='.9' stroke-dasharray='1.3 2.67'/%3E%3Ccircle cx='24' cy='24' r='15.5' stroke-width='1.1'/%3E%3Cpath d='M24 8.5V1M24 39.5V47M8.5 24H1M39.5 24H47'/%3E%3Cpath d='M38.3 8.3l1.4 1.4-1.4 1.4-1.4-1.4zM38.3 36.9l1.4 1.4-1.4 1.4-1.4-1.4zM9.7 36.9l1.4 1.4-1.4 1.4-1.4-1.4zM9.7 8.3l1.4 1.4-1.4 1.4-1.4-1.4z' fill='%23cfc1a6' stroke='none'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .side-deco::after {
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-26 -26 76 76'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z' fill='%23d3bc8e'/%3E%3C/svg%3E") center / contain no-repeat; }
   .side-deco-m, .side-deco .glyphs { display: none; }
 
   /* ── the Play key: a pill with a capped play icon (slate on the cream, cream on the hero) ── */
@@ -174,9 +176,10 @@
 }
 
 /* nobody looking (lib/idle.ts: the window is in the background or a game runs): the sky holds still */
-[data-theme="gi"][data-idle] :is(.backdrop-row, .bd-b) { animation-play-state: paused; }
+[data-theme="gi"][data-idle] :is(.backdrop-row, .bd-b), [data-theme="gi"][data-idle] .side-deco::before { animation-play-state: paused; }
 
 @keyframes giDrift { to { transform: translateX(-50%); } }
+@keyframes giTurn { to { transform: rotate(1turn); } }
 @keyframes giTwinkle { 0%, 100% { opacity: .55; transform: scale(1); } 50% { opacity: .12; transform: scale(.7); } }
 @keyframes giView { from { opacity: 0; transform: translateY(5px); } }
 @keyframes giGlow { from { box-shadow: inset 0 0 0 1.5px var(--acc), 0 0 0 2px #fff, 0 0 22px 6px rgb(255 255 255 / .7); } }

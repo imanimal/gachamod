@@ -522,6 +522,17 @@ const FIXED_PLACES: &[FixedPlace] = &[
 /// Loader files a mod can't replace from inside Mods. gachamod never swaps them itself.
 const LOADER_FILES: &[&str] = &["d3d11.dll", "d3dx.ini", "d3dx_user.ini", "d3dcompiler_47.dll", "nvapi64.dll"];
 
+/// Files for making a mod rather than playing it: Blender scenes, 3D models and image editor projects. Mod pages
+/// often list them as a separate download ("enhanced_xingqiu_blend.7z").
+const EDITING_EXT: &[&str] = &["blend", "blend1", "fbx", "obj", "mtl", "dae", "glb", "gltf", "psd", "xcf", "kra", "spp", "sbsar", "ma", "mb", "max"];
+
+/// Unpacked files that hold something to install: a mod's .ini, or shader fixes and other files with a fixed place.
+/// A Blender file, textures or a readme alone don't. The queue tries the mod's next file when this is false.
+pub fn holds_a_mod(staging: &Path) -> bool {
+    all_files(staging).iter().any(|f| is_mod_ini(f) || is_shader_name(&name_of(f)))
+        || FIXED_PLACES.iter().any(|p| !fixed_files(staging, p.folder).0.is_empty())
+}
+
 /// The first `place` call: files with a fixed place go there, then the mods. Files nothing says where to put go in
 /// Mods as they came, marked so the library lists them, and the outcome says so (`unsure`).
 fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta) -> Result<InstallOutcome> {
@@ -551,6 +562,9 @@ fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         let left: Vec<PathBuf> = all_files(staging).into_iter().filter(|f| !is_side_file(staging, f)).collect();
         if left.is_empty() && shown.is_some() {
             return Ok(InstallOutcome { notes, shader_fixes: shown, ..Default::default() });
+        }
+        if !left.is_empty() && left.iter().all(|f| EDITING_EXT.contains(&ext_of(f).as_str())) {
+            return Err(Error::Invalid("It only has files for editing the mod (like a .blend file), nothing the game loads. Install another file from the mod's GameBanana page".into()));
         }
         if !left.is_empty() {
             let kids = child_dirs(staging);
@@ -1330,6 +1344,36 @@ mod tests {
         assert_eq!(o.installed.len(), 1);
         assert!(o.unsure.as_deref().is_some_and(|u| u.contains("d3d11.dll")));
         assert!(Path::new(&o.installed[0].path).join("d3d11.dll").is_file());
+    }
+
+    #[test]
+    fn a_blender_file_is_no_mod() {
+        let t = Tmp::new("blend");
+        let mods = t.0.join("Mods");
+        let data = t.0.join("data");
+        let db = test_db(&mods);
+        let meta = InstallMeta { name: Some("Enhanced Xingqiu".into()), ..Default::default() };
+
+        let staging = new_staging(&data).unwrap();
+        fs::create_dir_all(staging.join("Xingqiu/textures")).unwrap();
+        fs::write(staging.join("Xingqiu/Xingqiu.blend"), "x").unwrap();
+        fs::write(staging.join("Xingqiu/textures/body.png"), "x").unwrap();
+        fs::write(staging.join("Xingqiu/readme.txt"), "x").unwrap();
+        assert!(!holds_a_mod(&staging));
+        let e = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap_err();
+        assert!(e.to_string().contains("files for editing the mod"), "{e}");
+        assert!(fs::read_dir(&mods).unwrap().next().is_none(), "nothing lands in Mods");
+
+        let staging = new_staging(&data).unwrap();
+        fs::create_dir_all(staging.join("Xingqiu")).unwrap();
+        fs::write(staging.join("Xingqiu/Xingqiu.blend"), "x").unwrap();
+        fs::write(staging.join("Xingqiu/Xingqiu.ini"), "[TextureOverrideXingqiu]").unwrap();
+        assert!(holds_a_mod(&staging), "a .blend next to an ini is still a mod");
+
+        let staging = new_staging(&data).unwrap();
+        fs::create_dir_all(staging.join("ShaderFixes")).unwrap();
+        fs::write(staging.join("ShaderFixes/001acf466fe5dd61-ps_replace.txt"), "a").unwrap();
+        assert!(holds_a_mod(&staging), "shader fixes have their own place");
     }
 
     #[test]

@@ -19,7 +19,7 @@ export interface Command {
   run: (args: string[]) => void | Promise<void>;
 }
 
-const VIEWS: View[] = ["home", "browse", "characters", "library", "profiles", "downloads", "tools", "settings", "extensions"];
+const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "tools", "settings", "extensions"];
 const FORMATS: ModsFormat[] = ["cards", "chars", "panes", "rows"];
 const SCENARIO_KEYS = ["imm", "nrmm", "others", "running", "blockedSplit", "newChecks"] as const;
 const gameIds = () => allGames().map((g) => g.id);

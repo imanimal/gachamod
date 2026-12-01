@@ -21,7 +21,7 @@ export interface IntroCtx {
 
 export interface Intro {
   /** The hold screen's solid colour and the tip's colour. index.html paints `bg` before any script runs, so the two
-      must match. Left out: the plain colours of the current scheme. */
+      must match. Left out: the theme's own background and text colours. */
   bg?: string;
   ink?: string;
   /** Add static pieces to the stage for the hold screen (called once, before the app renders). Optional. */

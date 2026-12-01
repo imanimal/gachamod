@@ -197,7 +197,7 @@ pub async fn app_update_install(app: AppHandle) -> Result<()> {
     // on Windows this starts the installer and ends the process
     if let Err(e) = u.install(&bytes) {
         *up.ready.lock().unwrap() = Some((u, bytes));
-        return Err(Error::Invalid(format!("The installer didn't start: {e}")));
+        return Err(Error::detailed(Error::Invalid("The installer didn't start".into()), e));
     }
     app.restart()
 }
