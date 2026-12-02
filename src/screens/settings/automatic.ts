@@ -21,8 +21,8 @@ export const watchModsPref = flag("library.watch", true);
 /** Keep the downloaded .zip/.7z after installing (the downloader reads "downloads.keep"). Off deletes them. */
 export const keepArchivesPref = flag("downloads.keep", false);
 /** An archive that holds several mods installs all of them as one mod without asking (the downloader reads
- *  "downloads.allParts"). Off shows the picker. */
-export const installAllPartsPref = flag("downloads.allParts", false);
+ *  "downloads.allParts", on unless it is "0"). Off shows the picker. */
+export const installAllPartsPref = flag("downloads.allParts", true);
 /** A GameBanana download under 1 MB/s for 8 seconds carries on from another of GameBanana's file servers (the
  *  downloader reads "downloads.otherServers"). Off, it stays on the server GameBanana picked. */
 export const otherServersPref = flag("downloads.otherServers", true);

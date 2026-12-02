@@ -97,7 +97,7 @@ function install(id: number) {
     let keys = chosen.get(id);
     if (!keys && Math.random() < 0.25) {
       const candidates = variants(cur);
-      if (demoDb.settings.get("downloads.allParts") === "1") keys = candidates.map((c) => c.key);
+      if (demoDb.settings.get("downloads.allParts") !== "0") keys = candidates.map((c) => c.key);
     }
     if (!keys && Math.random() < 0.25) {
       const candidates = variants(cur);

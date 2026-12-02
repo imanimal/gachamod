@@ -37,9 +37,9 @@ pub fn keep_archives(db: &Shared) -> bool {
     lk(db).setting("downloads.keep").ok().flatten().is_some_and(|v| v == "1")
 }
 
-/// "downloads.allParts" is "1": an archive with several mods installs all of them without asking.
+/// An archive with several mods installs all of them without asking, unless "downloads.allParts" is "0".
 pub fn install_all_parts(db: &Shared) -> bool {
-    lk(db).setting("downloads.allParts").ok().flatten().is_some_and(|v| v == "1")
+    lk(db).setting("downloads.allParts").ok().flatten().map_or(true, |v| v != "0")
 }
 
 /// "downloads.otherServers" is not "0": a slow GameBanana download carries on from another of its file servers.

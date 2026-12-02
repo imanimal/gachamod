@@ -873,8 +873,8 @@ is downloaded to `preview.jpg` (best effort, short timeout); register with libra
 second, all running items together): `[{id, received, total}]` for downloads and `[{id, progress}]` for install
 steps, and the UI patches those rows, cancel and retry (cancel keeps the .part file and retry resumes
 from it, and the Downloads page offers Undo after a cancel; removing or clearing the row deletes it, and at start .part files no row points at are deleted), NeedsChoice when
-an archive holds several candidates (emit variants-needed; `queue_choose` installs the picked keys; setting
-"downloads.allParts" "1" installs every key without asking). Several picked keys install as one mod whose parts are
+an archive holds several candidates (emit variants-needed; `queue_choose` installs the picked keys; every key
+installs without asking unless setting "downloads.allParts" is "0", which asks with the picker). Several picked keys install as one mod whose parts are
 the picked folders (`library::parts`, `set_part` renames a part's folder with DISABLED); a part that overrides a hash
 an earlier part does starts off. `library::merge` combines existing mods the same way, and the first scan of each
 game merges mods an older version installed one per folder from the same archive (setting "<game>.partsMerged"). Emits
