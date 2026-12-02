@@ -1,16 +1,21 @@
 // Settings > AI helper: how much AI shows (off hides every AI element in the app), which chatbot the helper uses (its
-// CLI on this PC when there is one, or Gemini with a free key, answering in the app, else its website), and the jobs it
-// does, each one click away. With an answer in the app, the model and how long it thinks (the helper window shows the
-// same choice). Owner: SETTINGS/AI area.
-import { AI_SHOW_LABEL, CLI_NAME, aiCliPref, aiHideAdultPref, aiShowPref, askAi, botOrder, botTool, chatbotOf, chatbotPref, chatbotTip, chatbotUrlPref, cliPlan, foundCli, foundClis, installedChatbots, pickBot, useAiShow, useGeminiKey, type AiShow, type ChatbotId, type CliId } from "../../lib/ai";
+// CLI on this PC when there is one, or the user's API key for it, answering in the app, else its website), the API
+// keys, and the jobs it does, each one click away. With an answer in the app, the model and how long it thinks (the
+// helper window shows the same choice). Owner: SETTINGS/AI area.
+import { AI_SHOW_LABEL, CLI_INSTALL, CLI_NAME, aiClaudeCodePref, aiCliPref, allowedClis, aiHideAdultPref, aiShowPref, askAi, botOrder, botTool, chatbotOf, chatbotPref, chatbotTip, chatbotUrlPref, cliPlan, foundCli, foundClis, installedChatbots, isKeyTool, pickBot, useAiKeys, useAiShow, type AiShow, type ChatbotId, type CliId, type KeyProvider } from "../../lib/ai";
 import { useEffect, useState } from "react";
+import { shell } from "../../lib/api";
 import { currentGame } from "../../lib/store";
 import { Button, Chip, Panel, Segmented, TextField, Toggle } from "../../ui/kit";
 import { SetRow } from "./parts";
 import { toast } from "../../ui/toast";
 import { t } from "../../lib/i18n";
-import { GeminiKey } from "../ai/GeminiKey";
+import { ApiKey } from "../ai/ApiKey";
 import { RunOptions } from "../ai/RunOptions";
+
+const KEY_TITLE: Record<KeyProvider, () => string> = {
+  gemini: () => t("Free Gemini key"), claude: () => t("Claude API key"), openai: () => t("OpenAI API key"),
+};
 
 export function AiSection() {
   const show = useAiShow();
@@ -18,7 +23,8 @@ export function AiSection() {
   const url = chatbotUrlPref.use();
   const hideAdult = aiHideAdultPref.use();
   const useCli = aiCliPref.use();
-  const hasKey = useGeminiKey();
+  const claudeCode = aiClaudeCodePref.use();
+  const keys = useAiKeys();
   const [draft, setDraft] = useState(url);
   const [installed, setInstalled] = useState<ChatbotId[]>([]);
   // null until the first look is done
@@ -37,12 +43,21 @@ export function AiSection() {
     else { setDraft(url); toast(t("A chatbot's web address starts with https://"), true); }
   };
   const found = clis ?? [];
-  const bot = pickBot(saved, found, installed, hasKey);
+  // what may answer: Claude Code only once it's turned on
+  const usable = allowedClis(found, claudeCode);
+  const bot = pickBot(saved, usable, installed, keys);
   const info = chatbotOf(bot);
-  const tool = botTool(info, found, hasKey, useCli);
-  const order = botOrder(found, installed, hasKey);
-  // the picked chatbot's CLI is on this PC, so asking it can be turned off
+  const tool = botTool(info, usable, keys, useCli, claudeCode);
+  const order = botOrder(usable, installed, keys);
+  // the picked chatbot's CLI is on this PC, so asking it can be turned on or off
   const localCli = foundCli(info, found);
+  const cliOn = localCli === "claude" ? claudeCode : useCli;
+  const hasBotKey = !!info?.key && keys.includes(info.key);
+  // the picked chatbot's key (Gemini's free one for a chatbot without a key), then any other saved key, so it can be
+  // removed
+  const shownKeys = [...new Set<KeyProvider>([info?.key ?? "gemini", ...keys])];
+  // Claude Code is never suggested: it runs at the user's own risk, so the Claude key below is the way offered
+  const installCli = info?.clis?.find((c) => c !== "claude");
 
   return (
     <Panel title={t("AI helper")} icon="ai" id="ai">
@@ -55,14 +70,16 @@ export function AiSection() {
           <div className="set-row set-row-col" id="set-ai-chatbot">
             <span><b>{t("Your chatbot")}</b><span className="hint">{tool === "gemini-api"
               ? t("Gemini answers in gachamod with your free key. Nothing to copy or paste")
+              : isKeyTool(tool)
+              ? t("{name} answers in gachamod with your API key, billed to that account. Nothing to copy or paste", { name: CLI_NAME[tool] })
               : tool
               ? t("{name} runs on this PC with {plan}, and the answer shows in gachamod. Nothing to copy or paste", { name: CLI_NAME[tool], plan: cliPlan(tool) })
-              : clis === null && info?.clis && useCli
-              ? t("Looking for {name} on this PC", { name: CLI_NAME[info.clis[0]!] })
+              : clis === null && installCli && useCli
+              ? t("Looking for {name} on this PC", { name: CLI_NAME[installCli] })
               : t("The helper writes the prompt and opens the website. You paste the answer back. No account or key")}</span></span>
             <div className="set-ai-bots">
               {order.map((b) => (
-                <Chip key={b.id} on={bot === b.id} onClick={() => void chatbotPref.set(b.id)} title={chatbotTip(b, installed.includes(b.id), botTool(b, found, hasKey, useCli))}>{b.name}</Chip>
+                <Chip key={b.id} on={bot === b.id} onClick={() => void chatbotPref.set(b.id)} title={chatbotTip(b, installed.includes(b.id), botTool(b, usable, keys, useCli, claudeCode))}>{b.name}</Chip>
               ))}
             </div>
             {bot === "other" && (
@@ -70,14 +87,18 @@ export function AiSection() {
                 onChange={setDraft} onBlur={saveUrl}
                 hint={t("Leave empty to only copy the prompt. An address without https:// gets it added")} />
             )}
-            {clis !== null && !tool && (info?.clis ? !localCli : found.length === 0) && (
+            {clis !== null && !tool && (info?.clis ? !!installCli && !localCli : usable.length === 0) && (
               <div className="set-ai-cli">
-                <span className="hint">{info?.clis
-                  ? t("With {name} on this PC, gachamod asks it directly and the answer shows here.", { name: CLI_NAME[info.clis[0]!] })
-                  : t("Claude, ChatGPT and Gemini can answer right here when Claude Code, Codex or Antigravity is on this PC.")}</span>
+                <span className="hint">{installCli
+                  ? t("Install {name} and gachamod asks it for you, so the answer shows here.", { name: CLI_NAME[installCli] })
+                  : t("ChatGPT and Gemini can answer right here once you install Codex or Antigravity CLI.")}</span>
                 <div className="row">
+                  {installCli && (
+                    <Button size="sm" icon="external" onClick={() => void shell.openUrl(CLI_INSTALL[installCli])}
+                      title={t("Opens the install steps for {name} in your browser", { name: CLI_NAME[installCli] })}>{t("Get {name}", { name: CLI_NAME[installCli] })}</Button>
+                  )}
                   <Button size="sm" variant="ghost" icon="refresh" busy={looking} onClick={look}
-                    title={t("Looks for Claude Code, Codex, Antigravity and Gemini CLI again")}>{t("Look again")}</Button>
+                    title={t("Looks for Claude Code, Codex, Antigravity CLI and Gemini CLI again")}>{t("Look again")}</Button>
                 </div>
               </div>
             )}
@@ -85,20 +106,31 @@ export function AiSection() {
         )}
         {show !== "off" && localCli && info && (
           <SetRow id="set-ai-usecli" label={t("Ask {name} on this PC", { name: CLI_NAME[localCli] })}
-            hint={useCli ? t("Turn it off to use the {name} website instead", { name: info.name }) : t("The {name} website opens instead, and you paste the answer back", { name: info.name })}>
-            <Toggle checked={useCli} onChange={(v) => void aiCliPref.set(v)} ariaLabel={t("Ask {name} on this PC", { name: CLI_NAME[localCli] })} />
+            hint={[
+              localCli === "claude" ? t("At your own risk: Anthropic's terms don't clearly allow other apps to run Claude Code on your plan.") : "",
+              hasBotKey
+                ? (cliOn ? t("Turn it off to ask with your API key instead") : t("Your API key answers instead"))
+                : (cliOn ? t("Turn it off to use the {name} website instead", { name: info.name }) : t("The {name} website opens instead, and you paste the answer back", { name: info.name })),
+            ].filter(Boolean).join(" ")}>
+            <Toggle checked={cliOn} onChange={(v) => void (localCli === "claude" ? aiClaudeCodePref : aiCliPref).set(v)} ariaLabel={t("Ask {name} on this PC", { name: CLI_NAME[localCli] })} />
           </SetRow>
         )}
         {show !== "off" && tool && (
           <div className="set-row set-row-col" id="set-ai-model">
-            <span><b>{t("Model and thinking")}</b><span className="hint">{t("For {name}. A stronger model or longer thinking gives better themes and uses your limit faster", { name: CLI_NAME[tool] })}</span></span>
+            <span><b>{t("Model and thinking")}</b><span className="hint">{isKeyTool(tool) && tool !== "gemini-api"
+              ? t("For {name}. A stronger model or longer thinking gives better themes and costs more per request", { name: CLI_NAME[tool] })
+              : t("For {name}. A stronger model or longer thinking gives better themes and uses your limit faster", { name: CLI_NAME[tool] })}</span></span>
             <RunOptions key={tool} tool={tool} />
           </div>
         )}
         {show !== "off" && (
           <div className="set-row set-row-col" id="set-ai-key">
-            <span><b>{t("Free Gemini key")}</b></span>
-            <GeminiKey />
+            {shownKeys.map((p) => (
+              <div key={p} className="set-ai-keyblock">
+                <span><b>{KEY_TITLE[p]()}</b></span>
+                <ApiKey provider={p} />
+              </div>
+            ))}
           </div>
         )}
         {show !== "off" && (

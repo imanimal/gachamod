@@ -3,7 +3,8 @@
 // already uses, at no cost to anyone but the user's own plan: the app writes the prompt with everything the chatbot
 // needs. When the picked chatbot's CLI is on this PC (Claude Code for Claude, Codex for ChatGPT, Antigravity or Gemini
 // CLI for Gemini) it asks it directly and the answer streams into the window, on the plan the user signed in with.
-// Gemini also answers in the app with a free key from Google AI Studio the user pasted once. Otherwise, or with the
+// Claude, ChatGPT and Gemini also answer in the app with the user's own API key, pasted once (Gemini's is free, the
+// others are billed to the user's account). Otherwise, or with the
 // CLI turned off (`aiCliPref`), it copies the prompt and opens the chatbot's website (with the prompt already in
 // the box where the site allows it), and the user pastes the answer back. Either way the app checks the answer, shows
 // what would change and applies it with Undo. Nothing is sent anywhere without the user clicking. How much of this shows is the user's call: off (no AI element anywhere), useful (default: only entry
@@ -32,18 +33,48 @@ export type ChatbotId = "chatgpt" | "claude" | "gemini" | "copilot" | "grok" | "
 /** A chat CLI the helper can run on this PC. "agy" is Antigravity CLI, Google's free one since Gemini CLI's free tier
  *  ended (June 2026). */
 export type CliId = "claude" | "codex" | "agy" | "gemini";
-/** What answers in the app: a chat CLI on this PC, or Gemini with the user's free key. */
-export type AppTool = CliId | "gemini-api";
-export const CLI_NAME: Record<AppTool, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", "gemini-api": "Gemini" };
+/** A provider the user can paste an API key for. */
+export type KeyProvider = "gemini" | "claude" | "openai";
+/** Asking a provider's API with the user's key. */
+export type KeyTool = "gemini-api" | "claude-api" | "openai-api";
+/** What answers in the app: a chat CLI on this PC, or a provider's API with the user's key. */
+export type AppTool = CliId | KeyTool;
+export const CLI_NAME: Record<AppTool, string> = {
+  claude: "Claude Code", codex: "Codex", agy: "Antigravity CLI", gemini: "Gemini CLI", "gemini-api": "Gemini", "claude-api": "Claude", "openai-api": "OpenAI",
+};
 const isCli = (x: string): x is CliId => x === "claude" || x === "codex" || x === "agy" || x === "gemini";
+export const isKeyTool = (x: AppTool | undefined): x is KeyTool => x === "gemini-api" || x === "claude-api" || x === "openai-api";
+
+/** Where each CLI's official install steps are. */
+export const CLI_INSTALL: Record<CliId, string> = {
+  claude: "https://code.claude.com/docs/en/setup",
+  codex: "https://developers.openai.com/codex/cli/",
+  agy: "https://antigravity.google/docs/getting-started",
+  gemini: "https://www.geminicli.com/docs/get-started/installation",
+};
+
+/** Each provider's key: what asks with it, where to make one, and where to add credit when it's billed. */
+export const KEYS: Record<KeyProvider, { tool: KeyTool; name: string; url: string; billing?: string }> = {
+  gemini: { tool: "gemini-api", name: "Gemini", url: "https://aistudio.google.com/app/apikey" },
+  claude: { tool: "claude-api", name: "Claude", url: "https://platform.claude.com/settings/keys", billing: "https://platform.claude.com/settings/billing" },
+  openai: { tool: "openai-api", name: "OpenAI", url: "https://platform.openai.com/api-keys", billing: "https://platform.openai.com/settings/organization/billing/overview" },
+};
+/** The provider whose key a tool asks with. */
+export const keyOf = (tool: KeyTool): KeyProvider => (tool === "claude-api" ? "claude" : tool === "openai-api" ? "openai" : "gemini");
 /** Ids saved while each CLI was a chatbot of its own, read as the chatbot it belongs to. */
 const CLI_IDS: Record<string, ChatbotId> = { "claude-code": "claude", codex: "chatgpt", "gemini-cli": "gemini" };
 export const chatbotPref = pref<ChatbotId | "">("ai.chatbot", "", (r) => {
   const id: string = CLI_IDS[r] ?? r;
   return CHATBOTS.some((c) => c.id === id) || id === "" ? (id as ChatbotId | "") : undefined;
 }, (v) => v);
-/** Ask the chatbot's CLI when it's on this PC (on by default). Off opens the website even then. */
+/** Ask the chatbot's CLI when it's on this PC (on by default). Off opens the website even then. Claude Code has its
+ *  own switch below. */
 export const aiCliPref = pref<boolean>("ai.useCli", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
+/** Ask Claude Code when it's on this PC (off by default). Anthropic's terms don't clearly allow another app to run it on
+ *  the user's plan, so the user turns it on at their own risk. */
+export const aiClaudeCodePref = pref<boolean>("ai.claudeCode", false, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
+/** The CLIs found on this PC that gachamod may ask: Claude Code only once it's turned on. */
+export const allowedClis = (found: CliId[], claudeCode = aiClaudeCodePref.get()): CliId[] => (claudeCode ? found : found.filter((c) => c !== "claude"));
 /** The web address of the user's own chatbot when they picked "other" (empty: just copy the prompt). */
 export const chatbotUrlPref = pref<string>("ai.chatbotUrl", "", (r) => (r === "" || /^https?:\/\//i.test(r) ? r : undefined), (v) => v);
 /** Keep adult mods' names, folders and tags out of prompts (on by default). */
@@ -83,12 +114,14 @@ export interface Chatbot {
   prefill?: (prompt: string) => string;
   /** Its chat CLIs on the same plan, the first one on this PC used. The app asks it and the answer shows in the window. */
   clis?: CliId[];
+  /** The provider whose API key makes it answer in the window. */
+  key?: KeyProvider;
 }
 
 export const CHATBOTS: Chatbot[] = [
-  { id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com/", prefill: (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`, clis: ["codex"] },
-  { id: "claude", name: "Claude", url: "https://claude.ai/new", prefill: (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`, clis: ["claude"] },
-  { id: "gemini", name: "Gemini", url: "https://gemini.google.com/app", clis: ["agy", "gemini"] },
+  { id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com/", prefill: (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`, clis: ["codex"], key: "openai" },
+  { id: "claude", name: "Claude", url: "https://claude.ai/new", prefill: (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`, clis: ["claude"], key: "claude" },
+  { id: "gemini", name: "Gemini", url: "https://gemini.google.com/app", clis: ["agy", "gemini"], key: "gemini" },
   { id: "copilot", name: "Copilot", url: "https://copilot.microsoft.com/" },
   { id: "grok", name: "Grok", url: "https://grok.com/", prefill: (q) => `https://grok.com/?q=${encodeURIComponent(q)}` },
   { id: "other", name: t("Other"), url: "" },
@@ -99,6 +132,7 @@ export const chatbotOf = (id: ChatbotId | "" | null | undefined): Chatbot | unde
  *  typed in for you. */
 export function chatbotTip(bot: Chatbot, installed: boolean, tool?: AppTool): string {
   if (tool === "gemini-api") return t("Asks Gemini with your free key. The answer shows here, with nothing to copy or paste");
+  if (isKeyTool(tool)) return t("Asks {name} with your API key, billed to that account. The answer shows here, with nothing to copy or paste", { name: CLI_NAME[tool] });
   if (tool) return t("Runs {name} on this PC with {plan}. The answer shows here, with nothing to copy or paste", { name: CLI_NAME[tool], plan: cliPlan(tool) });
   if (bot.id === "other") return t("Any other chatbot. The prompt is copied for you to paste");
   const site = new URL(bot.url).host;
@@ -135,52 +169,62 @@ export function foundClis(fresh = false): Promise<CliId[]> {
   return clis;
 }
 
-// ── the free Gemini key: saved by the backend (encrypted, never sent back here); this only knows whether there is one ──
+// ── API keys: saved by the backend (encrypted, never sent back here); this only knows which providers have one ──
 
-let keySaved: boolean | null = null;
-let keyAsked = false;
+const NO_KEYS: KeyProvider[] = [];
+let keysSaved: KeyProvider[] | null = null;
+let keysAsked = false;
 const keySubs = new Set<() => void>();
-const keyIs = (v: boolean) => { keySaved = v; keySubs.forEach((f) => f()); };
-/** Whether a free Gemini key is saved. False until the backend says. */
-export function useGeminiKey(): boolean {
+const keysAre = (v: KeyProvider[]) => { keysSaved = v; keySubs.forEach((f) => f()); };
+const isProvider = (x: string): x is KeyProvider => x === "gemini" || x === "claude" || x === "openai";
+/** The providers with a saved API key. Empty until the backend says. */
+export function useAiKeys(): KeyProvider[] {
   useEffect(() => {
-    if (keyAsked) return;
-    keyAsked = true;
-    void call<boolean>("ai_key_status").then(keyIs).catch(() => keyIs(false));
+    if (keysAsked) return;
+    keysAsked = true;
+    void call<string[]>("ai_keys").then((l) => keysAre(l.filter(isProvider))).catch(() => keysAre([]));
   }, []);
-  return useSyncExternalStore((f) => { keySubs.add(f); return () => { keySubs.delete(f); }; }, () => keySaved ?? false);
+  return useSyncExternalStore((f) => { keySubs.add(f); return () => { keySubs.delete(f); }; }, () => keysSaved ?? NO_KEYS);
 }
-/** Checks a pasted key with Google and saves it. Throws Google's reason when it isn't accepted. */
-export async function saveGeminiKey(key: string) { await call<void>("ai_key_set", { key }); keyIs(true); }
-export async function removeGeminiKey() { await call<void>("ai_key_remove"); keyIs(false); }
-export const GEMINI_KEY_URL = "https://aistudio.google.com/app/apikey";
+/** Checks a pasted key with its provider and saves it. Throws the provider's reason when it isn't accepted. */
+export async function saveAiKey(provider: KeyProvider, key: string) {
+  await call<void>("ai_key_set", { provider, key });
+  keysAre([...new Set([...(keysSaved ?? []), provider])]);
+}
+export async function removeAiKey(provider: KeyProvider) {
+  await call<void>("ai_key_remove", { provider });
+  keysAre((keysSaved ?? []).filter((p) => p !== provider));
+}
 
 /** The plan something answers on, for tips: "your Claude plan". */
 export const cliPlan = (tool: AppTool) => (tool === "claude" ? t("your Claude plan") : tool === "codex" ? t("your ChatGPT plan")
-  : tool === "agy" ? t("your Google account") : tool === "gemini" ? t("your Gemini Code Assist plan") : t("your free Gemini key"));
+  : tool === "agy" ? t("your Google account") : tool === "gemini" ? t("your Gemini Code Assist plan")
+  : tool === "claude-api" ? t("your Claude API key") : tool === "openai-api" ? t("your OpenAI API key") : t("your free Gemini key"));
 
 /** The first of a chatbot's CLIs that's on this PC. */
 export const foundCli = (bot: Chatbot | undefined, found: CliId[]): CliId | undefined => bot?.clis?.find((c) => found.includes(c));
+/** Whether a chatbot's API key is saved. */
+const keySaved = (bot: Chatbot | undefined, keys: readonly KeyProvider[]) => !!bot?.key && keys.includes(bot.key);
 
 /** The chatbots in the order they're offered: ones that answer in the app, then ones with an app on this PC, then the
  *  rest, Other last. */
-export function botOrder(found: CliId[], installed: ChatbotId[], hasKey = false): Chatbot[] {
-  const rank = (b: Chatbot) => (foundCli(b, found) || (hasKey && b.id === "gemini") ? 0 : installed.includes(b.id) ? 1 : 2);
+export function botOrder(found: CliId[], installed: ChatbotId[], keys: readonly KeyProvider[] = NO_KEYS): Chatbot[] {
+  const rank = (b: Chatbot) => (foundCli(b, found) || keySaved(b, keys) ? 0 : installed.includes(b.id) ? 1 : 2);
   return [...CHATBOTS].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The chatbot the helper uses: the saved one, else one whose CLI is on this PC, else Gemini with a saved key, else one
+/** The chatbot the helper uses: the saved one, else one whose CLI is on this PC, else one with a saved key, else one
  *  with an app on this PC, else none (the user picks). */
-export function pickBot(saved: ChatbotId | "", found: CliId[], installed: ChatbotId[], hasKey = false): ChatbotId | "" {
+export function pickBot(saved: ChatbotId | "", found: CliId[], installed: ChatbotId[], keys: readonly KeyProvider[] = NO_KEYS): ChatbotId | "" {
   if (chatbotOf(saved)) return saved;
-  return CHATBOTS.find((b) => foundCli(b, found))?.id ?? (hasKey ? "gemini" : installed[0] ?? "");
+  return (CHATBOTS.find((b) => foundCli(b, found)) ?? CHATBOTS.find((b) => keySaved(b, keys)))?.id ?? installed[0] ?? "";
 }
 
-/** What answers in the app for a chatbot: its CLI when it's on this PC and asking it isn't turned off, else Gemini's
- *  free key when one is saved. Undefined: the website. */
-export function botTool(bot: Chatbot | undefined, found: CliId[], hasKey: boolean, useCli: boolean = aiCliPref.get()): AppTool | undefined {
-  const cli = useCli ? foundCli(bot, found) : undefined;
-  return cli ?? (hasKey && bot?.id === "gemini" ? "gemini-api" : undefined);
+/** What answers in the app for a chatbot: its CLI when it's on this PC and allowed (Claude Code by its own switch, the
+ *  others unless asking them is turned off), else its API key when one is saved. Undefined: the website. */
+export function botTool(bot: Chatbot | undefined, found: CliId[], keys: readonly KeyProvider[], useCli: boolean = aiCliPref.get(), claudeCode: boolean = aiClaudeCodePref.get()): AppTool | undefined {
+  const cli = foundCli(bot, allowedClis(found, claudeCode).filter((c) => c === "claude" || useCli));
+  return cli ?? (bot?.key && keySaved(bot, keys) ? KEYS[bot.key].tool : undefined);
 }
 
 /** A model a tool answering in the app offers. `value` is its name on the command line (or Google's), "" the tool's
@@ -206,6 +250,17 @@ export const MODELS: Record<AppTool, ModelChoice[]> = {
     { value: "gemini-flash-lite-latest", label: "Flash-Lite", title: t("Faster and lighter than Flash. Fine for renames and tags") },
     { value: "gemini-pro-latest", label: "Pro", title: t("Google's strongest model. A free key gets few requests a day with it, or none") },
   ],
+  "claude-api": [
+    { value: "", label: "Opus", title: t("Claude Opus, the default here. Best at themes and odd inis") },
+    { value: "claude-sonnet-5-5", label: "Sonnet", title: t("About half the price of Opus. Good at themes and long lists") },
+    { value: "claude-haiku-5-5", label: "Haiku", title: t("The fastest and by far the cheapest. Fine for renames and tags, weaker at themes") },
+    { value: "claude-fable-5-2", label: "Fable", title: t("Claude's most capable model, at twice the price of Opus") },
+  ],
+  "openai-api": [
+    { value: "", label: "Terra", title: t("GPT-6.1 Terra, the default here. Fast, and fine for renames, tags and themes") },
+    { value: "gpt-6-luna", label: "Luna", title: t("About a tenth of Terra's price. Fine for renames and tags, weaker at themes") },
+    { value: "gpt-6.2-sol", label: "Sol", title: t("OpenAI's everyday model, at twice Terra's price. Better at hard themes and odd inis") },
+  ],
 };
 /** Tools that take a model name typed in, for models not in the list above. */
 export const typesModel = (tool: AppTool) => tool !== "agy";
@@ -217,6 +272,8 @@ export const EFFORTS: Record<AppTool, string[]> = {
   agy: [],
   gemini: [],
   "gemini-api": ["minimal", "low", "medium", "high"],
+  "claude-api": ["low", "medium", "high", "xhigh", "max"],
+  "openai-api": ["low", "medium", "high", "xhigh", "max"],
 };
 export const EFFORT_LABEL: Record<string, string> = {
   "": t("Default"), minimal: t("Minimal"), low: t("Low"), medium: t("Medium"), high: t("High"), xhigh: t("Extra high"), max: t("Max"),
@@ -227,8 +284,8 @@ export const EFFORT_TIP: Record<string, string> = {
   low: t("Thinks a little. Quick answers"),
   medium: t("Thinks some. A balance of speed and care"),
   high: t("Thinks it through. Slower, and better at themes and odd inis"),
-  xhigh: t("Thinks longer still. Slow, and uses your plan's limit faster"),
-  max: t("Thinks as long as it needs. The slowest, and uses your plan's limit fastest"),
+  xhigh: t("Thinks longer still. Slow, and uses your limit or credit faster"),
+  max: t("Thinks as long as it needs. The slowest, and uses your limit or credit fastest"),
 };
 
 /** The model and thinking level picked for each tool, shared by the helper window and Settings. */
@@ -273,8 +330,9 @@ export interface CliUsage {
 export interface CliReply {
   text: string;
   /** Null when it answered; else "signin", "limit", "outdated", "node", "timeout", "stopped", "missing" or "failed",
-   *  and for the Gemini key "key" (rejected), "blocked" (Gemini refused) or "busy" (Google overloaded). */
-  problem: "signin" | "limit" | "outdated" | "node" | "timeout" | "stopped" | "missing" | "failed" | "key" | "blocked" | "busy" | null;
+   *  and with an API key "key" (rejected), "blocked" (the model refused), "busy" (the provider is overloaded) or
+   *  "credit" (the account has no credit left). */
+  problem: "signin" | "limit" | "outdated" | "node" | "timeout" | "stopped" | "missing" | "failed" | "key" | "blocked" | "busy" | "credit" | null;
   /** The CLI's own words for a failure. */
   error: string | null;
   /** When a usage limit resets, in Unix seconds. */
@@ -327,13 +385,17 @@ export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: st
       const at = r.resetsAt ? new Date(r.resetsAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
       return { text: at ? t("{name} hit the usage limit. It resets at {time}.", { name, time: at }) : t("{name} hit the usage limit.", { name }), hint: t("Pick another chatbot above to keep going.") };
     }
-    case "key": return { text: t("Google didn't accept the Gemini key."), hint: t("Remove it and paste a new one from Google AI Studio.") };
+    case "key":
+      return tool === "claude-api" ? { text: t("Anthropic didn't accept the Claude key."), hint: t("Paste a new one from the Claude Console.") }
+        : tool === "openai-api" ? { text: t("OpenAI didn't accept the key."), hint: t("Paste a new one from OpenAI's API keys page.") }
+        : { text: t("Google didn't accept the Gemini key."), hint: t("Remove it and paste a new one from Google AI Studio.") };
+    case "credit": return { text: t("The {name} key's account has no credit left.", { name }), hint: t("Add credit to the account, or pick another chatbot above.") };
     case "blocked":
       return {
-        text: t("Gemini refused this request."),
+        text: t("{name} refused this request.", { name }),
         hint: aiHideAdultPref.get() ? t("Try fewer mods at once, or pick another chatbot above.") : t("Turn on \"Hide adult mods from the chatbot\" and ask again."),
       };
-    case "busy": return { text: t("Gemini is overloaded right now. Ask again in a minute.") };
+    case "busy": return { text: t("{name} is overloaded right now. Ask again in a minute.", { name }) };
     case "outdated": return { text: t("This version of {name} doesn't know an option gachamod uses. Update it, then ask again.", { name }) };
     case "node": return { text: t("{name} needs Node.js, which isn't installed on this PC.", { name }) };
     case "timeout": return { text: t("{name} didn't answer in 10 minutes.", { name }) };

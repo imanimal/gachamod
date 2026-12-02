@@ -1618,27 +1618,50 @@ Claude, Gemini, Copilot, Grok or another one with an optional web address), copi
 
 A chat CLI on this PC skips the copying. Each one belongs to a chatbot on the same plan: Claude Code to Claude, Codex to
 ChatGPT, Antigravity (`agy`) and then Gemini CLI to Gemini (`ai_clis`, found on PATH and in the usual install folders,
-including `%LOCALAPPDATA%\agy\bin`). gachamod never installs one. Picking that chatbot asks its CLI whenever it's
-found; "Ask Claude Code on this PC" in Settings (`aiCliPref`, on by default, shown only when the CLI is found) turns
-that off to use the website. Chatbots whose CLI is found are listed first and picked by default when nothing else was
-chosen. The helper runs it headless in an empty folder (`%APPDATA%\app.gachamod.desktop\ai`) with the prompt on stdin,
-and the answer streams into the window (`ai-chunk` events), then reads like a pasted one. It answers on the plan the
-user signed in with: API-key variables are removed from its environment, so nothing is billed per use and nothing goes
-through a server. Claude Code runs Sonnet (or the model picked) with no tools, settings, hooks, MCP servers, slash commands or session, and
-the helper's rules as its whole system prompt. Antigravity has no system prompt flag, so the rules head the message,
-sent as one stream-json line with auto-update turned off. Stop (or closing the window) ends the run and its process
-tree; a run gives up after 10 minutes. A CLI that isn't signed in gets a Sign in button that opens it in a console
-window (`codex login` for Codex, plain `agy` for Antigravity, which opens Google's sign-in in the browser). Code:
-`crates/gacha-core/src/chat_cli.rs`, `src-tauri/src/commands/ai.rs`.
+including `%LOCALAPPDATA%\agy\bin`). gachamod never installs one. Picking that chatbot asks its CLI whenever it's found;
+"Ask Codex on this PC" in Settings (`aiCliPref`, on by default, shown only when the CLI is found) turns that off to use
+the API key or the website. Claude Code is the exception: it's off by default and has its own switch
+(`aiClaudeCodePref`), whose hint says turning it on is at the user's own risk under Anthropic's terms (see below). Until
+it's on, Claude Code counts as not found (`allowedClis`), and Settings never suggests installing it. Chatbots whose CLI
+may answer are listed first and picked by default when nothing else was chosen. The helper runs it headless in an empty
+folder (`%APPDATA%\app.gachamod.desktop\ai`) with the prompt on stdin, and the answer streams into the window
+(`ai-chunk` events), then reads like a pasted one. It answers on the plan the user signed in with: API-key variables are
+removed from its environment, so nothing is billed per use and nothing goes through a server. Claude Code runs Sonnet
+(or the model picked) with no tools, settings, hooks, MCP servers, slash commands or session, and the helper's rules as
+its whole system prompt. Antigravity has no system prompt flag, so the rules head the message, sent as one stream-json
+line with auto-update turned off. Stop (or closing the window) ends the run and its process tree; a run gives up after
+10 minutes. A CLI that isn't signed in gets a Sign in button that opens it in a console window (`codex login` for Codex,
+plain `agy` for Antigravity, which opens Google's sign-in in the browser). Code: `crates/gacha-core/src/chat_cli.rs`,
+`src-tauri/src/commands/ai.rs`.
 
-Without a CLI, Gemini can still answer in the app with a free key from Google AI Studio ("Free Gemini key" in Settings
-and under the helper's chatbot picker, one state). The key is checked with Google before it's saved, stored encrypted
-for the Windows user (DPAPI, `<data>/ai/gemini.key`) and never sent back to the UI. With a key saved, Gemini is picked
-by default when no CLI is found and answers through `streamGenerateContent` on `gemini-flash-latest` (another Flash
-model from the model list if that one is gone), streaming like a CLI. Google's errors become the same problems: a
-rejected key, the free daily limit with its reset time, a refused prompt, busy servers. Free keys have a daily limit
-and Google may use what's sent to improve its models; the field says so. A CLI on this PC still wins over the key.
-Code: `crates/gacha-core/src/gemini_api.rs`, `crates/gacha-core/src/dpapi.rs`, `src/screens/ai/GeminiKey.tsx`.
+Without a CLI, Claude, ChatGPT and Gemini can still answer in the app with the user's own API key ("API keys" in
+Settings, and under the helper's chatbot picker for the picked chatbot, one state): a free key from Google AI Studio
+for Gemini, a Claude Console key for Claude, an OpenAI key for ChatGPT. Claude and OpenAI keys are billed to the user's
+account per token; the field says so. Settings shows the picked chatbot's key (Gemini's free one for a chatbot without
+a key) and every saved one, so any can be removed. A key is checked with its provider before it's saved, stored
+encrypted for the Windows user (DPAPI, `<data>/ai/<gemini|claude|openai>.key`, `api_keys.rs`) and never sent back to
+the UI (`ai_keys` lists which are saved). With a key saved, its chatbot is picked by default when no CLI is found and
+answers like a CLI, streaming. Gemini uses `streamGenerateContent` on `gemini-flash-latest` (another Flash model from
+the model list if that one is gone). Claude uses the Messages API (`anthropic-version: 2026-10-21`) on Claude Opus 5.5
+by default with adaptive thinking shown as summaries, the picked effort, and Anthropic's server-side refusal fallback
+on the models that take it; a model that refuses those options (an older one typed in) is asked again without them.
+OpenAI uses the Responses API on GPT-6.1 Terra by default (`store: false`, reasoning summaries and the picked effort);
+a summary, effort or streaming request the model or an unverified organization refuses is sent again without it, and
+a default model the key can't use is swapped for the newest Terra, Luna, Sol or mini model it lists. Each provider's
+errors become the same problems: a rejected key, a rate or daily limit with its reset time, no credit left (with an Add
+credit button to the billing page), a refused prompt, busy servers.
+Free Gemini keys have a daily limit and Google may use what's sent to improve its models; the field says so. A CLI on
+this PC still wins over the key while "Ask ... on this PC" is on. Code: `crates/gacha-core/src/api_keys.rs`,
+`gemini_api.rs`, `claude_api.rs`, `openai_api.rs`, `src/screens/ai/ApiKey.tsx`.
+
+When the picked chatbot's CLI isn't found, Settings says what installing it does and has a Get button that opens the
+CLI's official install steps (`CLI_INSTALL` in `lib/ai.ts`). Claude gets no such hint; its API key is the way offered.
+
+What the providers allow (checked 2026-12-02): Google's Antigravity FAQ permits running the unmodified `agy -p` from
+another program as long as the app never touches its credentials. Anthropic doesn't permit third-party developers to
+"route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users" and doesn't address an app
+that runs the user's own `claude -p`, which is why Claude Code stays off until the user turns it on. OpenAI's Codex
+docs point automation to API keys and don't address it either. All three allow the user's own API key.
 
 An answer that comes back in the app gets a longer prompt and reference files (`screens/ai/context.ts`, `TaskInput.rich`);
 a pasted one stays short. A theme gets every stylesheet in the app (loaded only then, as text, through
@@ -1648,8 +1671,9 @@ column (each mod's TextureOverride section names) and the GameBanana uploader, p
 and text files (`ai_mod_files`, at most 6 MB of text for the whole job, less per mod when there are many). The keys job
 gets the whole inis next to its outline; a question with no mods picked, and mod ideas, get the whole library. Each run
 has its own folder under `<data>/ai`, deleted afterwards. Claude Code (`--tools Read,Glob,Grep`) and Gemini CLI (plan
-mode) read the files there with read-only tools; Codex, Antigravity and the Gemini key get as much as fits pasted after
-the request (300, 200 and 400 thousand characters), the rest named as left out. Only the CLI's last message is the
+mode) read the files there with read-only tools; Codex, Antigravity and the API keys get as much as fits pasted after
+the request (300 thousand characters for Codex, 400 thousand for the free Gemini key, 200 thousand for the rest, since
+Claude and OpenAI keys pay per token), the rest named as left out. Only the CLI's last message is the
 answer, and the window says which file it's reading meanwhile (`ai-status`). Mod files are copies, so no chatbot ever
 works inside the Mods folder. Code: `crates/gacha-core/src/ai_files.rs`.
 

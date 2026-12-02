@@ -114,7 +114,7 @@ fn name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "agy" => "Antigravity",
+        "agy" => "Antigravity CLI",
         _ => "Gemini CLI",
     }
 }
@@ -142,6 +142,7 @@ pub fn paste_budget(tool: &str) -> usize {
     match tool {
         "codex" => 300_000,
         "gemini-api" => 400_000,
+        // Claude and OpenAI keys are billed per token, so a request sends less
         _ => 200_000,
     }
 }
@@ -173,9 +174,10 @@ impl Options {
 /// The thinking levels each tool takes, lowest first. Gemini CLI and Antigravity have no option for it.
 pub fn efforts(tool: &str) -> &'static [&'static str] {
     match tool {
-        "claude" => &["low", "medium", "high", "xhigh", "max"],
+        "claude" | "claude-api" => &["low", "medium", "high", "xhigh", "max"],
         "codex" => &["minimal", "low", "medium", "high", "xhigh"],
         "gemini-api" => &["minimal", "low", "medium", "high"],
+        "openai-api" => &["low", "medium", "high", "xhigh", "max"],
         _ => &[],
     }
 }
@@ -292,8 +294,9 @@ pub struct Reply {
     pub text: String,
     /// None when it answered. Else "signin" (not signed in), "limit" (usage limit reached), "outdated" (the CLI is
     /// older than the options used here), "node" (an npm CLI without Node.js), "timeout", "stopped", "missing" (not on
-    /// this PC) or "failed". The Gemini API adds "key" (no key, or Google rejected it), "blocked" (Gemini refused the
-    /// request) and "busy" (Google's servers are overloaded).
+    /// this PC) or "failed". Asking with an API key adds "key" (no key, or the provider rejected it), "blocked" (the
+    /// model refused the request), "busy" (the provider's servers are overloaded) and "credit" (the account has no
+    /// credit or billing left).
     pub problem: Option<&'static str>,
     /// The CLI's own words for the failure.
     pub error: Option<String>,

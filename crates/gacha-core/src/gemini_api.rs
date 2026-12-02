@@ -1,16 +1,15 @@
 //! Asks Gemini over Google's API with the user's own key from Google AI Studio, for people without a chat CLI. A key
 //! made there has no billing account behind it, so it runs on Google's free tier: it costs nothing and nothing goes
-//! through a server of ours. The key is saved with Windows' data protection (only this Windows user can read it back)
-//! in its own file, out of settings exports, and is sent in a header, never in an address. The answer streams back
-//! like a CLI's (`chat_cli::Reply`), with Gemini's thought summaries and token counts. The user may pick the model and
+//! through a server of ours. The key is kept by `api_keys` and sent in a header, never in an address.
+//! The answer streams back like a CLI's (`chat_cli::Reply`), with Gemini's thought summaries and token counts. The user may pick the model and
 //! how hard it thinks. Owner: SETTINGS/AI area.
 
 use crate::ai_files::JobFile;
 use crate::chat_cli::{Options, Reply, Run, Usage, TIMEOUT};
-use crate::{dpapi, Error, Result};
+use crate::{api_keys, Error, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -33,34 +32,16 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
-fn key_file(dir: &Path) -> PathBuf {
-    dir.join("gemini.key")
-}
-
-pub fn has_key(dir: &Path) -> bool {
-    key_file(dir).is_file()
-}
-
-fn load_key(dir: &Path) -> Option<String> {
-    let sealed = std::fs::read(key_file(dir)).ok()?;
-    String::from_utf8(dpapi::unprotect(&sealed).ok()?).ok().filter(|k| !k.is_empty())
-}
-
-/// What a pasted key must look like before it's sent anywhere: letters, digits, dashes and underscores.
-fn clean_key(key: &str) -> Result<String> {
-    let k = key.trim();
-    if k.len() < 20 || k.len() > 200 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(Error::Invalid("That doesn't look like a Gemini key. Copy the whole key from Google AI Studio.".into()));
-    }
-    Ok(k.to_string())
-}
+const PROVIDER: &str = "gemini";
 
 /// Checks a key with Google, then saves it.
 pub async fn set_key(dir: &Path, key: &str) -> Result<()> {
-    let key = clean_key(key)?;
+    let Some(key) = api_keys::shaped(key) else {
+        return Err(Error::Invalid("That doesn't look like a Gemini key. Copy the whole key from Google AI Studio.".into()));
+    };
     let resp = client()
         .get(format!("{BASE}/models?pageSize=1"))
-        .header("x-goog-api-key", &key)
+        .header("x-goog-api-key", key)
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -75,15 +56,7 @@ pub async fn set_key(dir: &Path, key: &str) -> Result<()> {
             _ => "Google couldn't check the key right now. Try again in a minute.".into(),
         }));
     }
-    std::fs::create_dir_all(dir)?;
-    crate::xxmi::write_atomic(&key_file(dir), &dpapi::protect(key.as_bytes())?)
-}
-
-pub fn remove_key(dir: &Path) -> Result<()> {
-    match std::fs::remove_file(key_file(dir)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
+    api_keys::save(dir, PROVIDER, key)
 }
 
 enum Problem {
@@ -151,7 +124,7 @@ type Think<'a> = &'a (dyn Fn(&str) + Sync);
 /// thought summaries.
 #[allow(clippy::too_many_arguments)]
 pub async fn ask(dir: &Path, prompt: &str, system: &str, files: &[JobFile], opts: &Options, run: &Run, emit: Emit<'_>, think: Think<'_>) -> Reply {
-    let Some(key) = load_key(dir) else { return Reply::failed("key", "No Gemini key is saved.") };
+    let Some(key) = api_keys::load(dir, PROVIDER) else { return Reply::failed("key", "No Gemini key is saved.") };
     let request = crate::ai_files::inlined(prompt, files, crate::chat_cli::paste_budget("gemini-api"));
     let prompt = request.as_str();
     let effort = opts.effort("gemini-api");
@@ -353,12 +326,5 @@ mod tests {
         let (kind, p) = classify(400, r#"{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}"#);
         assert_eq!(kind, "failed");
         assert!(matches!(p, Problem::Other(m) if m.contains("location")));
-    }
-
-    #[test]
-    fn checks_a_pasted_key_before_sending_it() {
-        assert!(clean_key("  AIzaSyA-abcdefghijklmnopqrstuvwxyz_0123  ").is_ok());
-        assert!(clean_key("AIza key with spaces in it 1234").is_err());
-        assert!(clean_key("short").is_err());
     }
 }

@@ -6,11 +6,11 @@
 // and the tokens it used. Hidden completely while AI is off. Owner: SETTINGS/AI area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, settings, shell } from "../../lib/api";
-import { CLI_NAME, aiCliPref, aiIntroPref, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, pickBot, runOpts, runOptsText, useAiShow, useGeminiKey, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
+import { CLI_NAME, KEYS, aiClaudeCodePref, aiCliPref, aiIntroPref, allowedClis, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, isKeyTool, keyOf, pickBot, runOpts, runOptsText, useAiKeys, useAiShow, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
 import { seconds } from "../../lib/activity";
 import { RunOptions } from "./RunOptions";
 import { placeFor } from "../../lib/places";
-import { GeminiKey } from "./GeminiKey";
+import { ApiKey } from "./ApiKey";
 import { onApp } from "../../lib/store";
 import { Badge, Button, Chip, Dialog, Spinner, TextField, Waiting, formatCount } from "../../ui/kit";
 import { toast } from "../../ui/toast";
@@ -43,22 +43,24 @@ function useInstalled(): ChatbotId[] {
   return list;
 }
 
+/** The CLIs on this PC the helper may ask: Claude Code only once it's turned on in Settings. */
 function useClis(): CliId[] {
   const [list, setList] = useState<CliId[]>([]);
+  const claudeCode = aiClaudeCodePref.use();
   useEffect(() => { let live = true; void foundClis().then((l) => { if (live) setList(l); }); return () => { live = false; }; }, []);
-  return list;
+  return useMemo(() => allowedClis(list, claudeCode), [list, claudeCode]);
 }
 
 function BotPicker({ value, onPick }: { value: ChatbotId | ""; onPick: (id: ChatbotId) => void }) {
   const installed = useInstalled();
   const clis = useClis();
   const useCli = aiCliPref.use();
-  const hasKey = useGeminiKey();
+  const keys = useAiKeys();
   return (
     <div className="ai-bots" role="radiogroup" aria-label={t("Your chatbot")}>
-      {botOrder(clis, installed, hasKey).map((b) => (
+      {botOrder(clis, installed, keys).map((b) => (
         <Chip key={b.id} on={value === b.id} onClick={() => onPick(b.id)}
-          title={chatbotTip(b, installed.includes(b.id), botTool(b, clis, hasKey, useCli))}>
+          title={chatbotTip(b, installed.includes(b.id), botTool(b, clis, keys, useCli))}>
           {b.name}{(installed.includes(b.id) || !!foundCli(b, clis)) && <span className="ai-bot-here">{t("on this PC")}</span>}
         </Chip>
       ))}
@@ -96,12 +98,14 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const installed = useInstalled();
   const clis = useClis();
   const useCli = aiCliPref.use();
-  const hasKey = useGeminiKey();
+  const keys = useAiKeys();
   // nothing picked yet: a chatbot that answers here or has an app on this PC, saved once it's used
-  const bot = pickBot(saved, clis, installed, hasKey);
+  const bot = pickBot(saved, clis, installed, keys);
   const botInfo = chatbotOf(bot);
   // what answers in the window; undefined means the website
-  const tool = botTool(botInfo, clis, hasKey, useCli);
+  const tool = botTool(botInfo, clis, keys, useCli);
+  // the key that would make this chatbot answer here: its own, or Gemini's free one for a chatbot without a key
+  const offerKey = botInfo?.key ?? "gemini";
   const cliName = tool ? CLI_NAME[tool] : "";
   const [reply, setReply] = useState(kept?.reply ?? "");
   const [sent, setSent] = useState(kept?.sent ?? false);
@@ -279,7 +283,9 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
           ? <Button variant="primary" icon="check" busy={busy} onClick={() => void apply()} title={t("Apply these changes (Ctrl+Enter). Undo puts them back")}>{t("Apply")}</Button>
           : tool
           ? <Button variant={sent ? "secondary" : "primary"} icon="ai" disabled={!built || needText} busy={building} onClick={() => void ask()}
-              title={tool === "gemini-api" ? t("Sends the prompt to Gemini with your free key (Ctrl+Enter)") : t("Sends the prompt to {name} on this PC (Ctrl+Enter)", { name: cliName })}>
+              title={tool === "gemini-api" ? t("Sends the prompt to Gemini with your free key (Ctrl+Enter)")
+                : isKeyTool(tool) ? t("Sends the prompt to {name} with your API key (Ctrl+Enter)", { name: cliName })
+                : t("Sends the prompt to {name} on this PC (Ctrl+Enter)", { name: cliName })}>
               {sent ? t("Ask again") : t("Ask {name}", { name: cliName })}</Button>
           : <Button variant={sent ? "secondary" : "primary"} icon={bot && bot !== "other" ? "external" : "copy"} disabled={!built || needText} busy={building}
               onClick={() => void send(true)} title={t("Copies the prompt and opens your chatbot (Ctrl+Enter)")}>{sent ? t("Copy again") : openLabel}</Button>}
@@ -304,10 +310,10 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
             </details>
           )}
           {def.note && <span className="hint">{def.note}</span>}
-          {!tool && !hasKey && (
+          {!tool && !keys.includes(offerKey) && (
             <details className="ai-key-offer">
               <summary>{t("Get answers here instead of pasting")}</summary>
-              <GeminiKey />
+              <ApiKey provider={offerKey} />
             </details>
           )}
         </div>
@@ -444,20 +450,24 @@ function RunDetails({ steps, thinking, usage, took, asking }: { steps: CliStatus
   );
 }
 
-/** Why a CLI or Gemini didn't answer, with the button that fixes it when there is one. */
+/** Why a CLI or an API key didn't answer, with the button that fixes it when there is one. */
 function CliFailure({ r, name, tool, onGo }: { r: CliReply; name: string; tool: AppTool; onGo: () => void }) {
   const { text, hint } = cliProblem(r, name, tool);
   const place = hint ? placeFor(hint) : null;
+  const billing = isKeyTool(tool) ? KEYS[keyOf(tool)].billing : undefined;
   return (
     <div className="ai-err" role="alert">
       <p>{text}</p>
       {hint && <p className="hint">{hint}</p>}
-      {r.problem === "signin" && tool !== "gemini-api" && (
+      {r.problem === "signin" && !isKeyTool(tool) && (
         <Button size="sm" icon="external" onClick={() => void cliSignIn(tool as CliId).catch((e) => toast(errorText(e), true))}
           title={t("Opens {name} in a separate window to sign in", { name })}>{t("Sign in")}</Button>
       )}
       {r.problem === "node" && <Button size="sm" icon="external" onClick={() => void shell.openUrl("https://nodejs.org/")}>{t("Get Node.js")}</Button>}
-      {r.problem === "key" && <GeminiKey />}
+      {r.problem === "key" && isKeyTool(tool) && <ApiKey provider={keyOf(tool)} />}
+      {r.problem === "credit" && billing && (
+        <Button size="sm" icon="external" onClick={() => void shell.openUrl(billing)} title={t("Opens {url} in your browser", { url: new URL(billing).host })}>{t("Add credit")}</Button>
+      )}
       {place && <Button size="sm" onClick={() => { onGo(); place.run(); }}>{place.label}</Button>}
     </div>
   );
@@ -519,7 +529,7 @@ function AiIntro() {
   const intro = aiIntroPref.use();
   const bot = chatbotPref.use();
   const clis = useClis();
-  const hasKey = useGeminiKey();
+  const keys = useAiKeys();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let live = true;
@@ -537,7 +547,7 @@ function AiIntro() {
     void chatbotPref.set(id);
     void aiIntroPref.set("done");
     const b = chatbotOf(id);
-    const tool = botTool(b, clis, hasKey);
+    const tool = botTool(b, clis, keys);
     toast(tool ? t("AI buttons now ask {name} and show the answer here", { name: CLI_NAME[tool] })
       : b && b.id !== "other" ? t("AI buttons now open {name} with the prompt ready", { name: b.name }) : t("AI buttons now open your chatbot with the prompt ready"));
   };

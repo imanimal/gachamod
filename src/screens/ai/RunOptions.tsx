@@ -8,7 +8,7 @@ import { t } from "../../lib/i18n";
 
 /** The "Other model" choice, which no model can be named. */
 const OTHER = "\u0000other";
-const EXAMPLE: Partial<Record<AppTool, string>> = { claude: "claude-opus-5-5", codex: "gpt-5", gemini: "gemini-2.5-pro", "gemini-api": "gemini-2.5-flash" };
+const EXAMPLE: Partial<Record<AppTool, string>> = { claude: "claude-opus-5-5", codex: "gpt-5", gemini: "gemini-2.5-pro", "gemini-api": "gemini-2.5-flash", "claude-api": "claude-opus-5", "openai-api": "gpt-5.4-mini" };
 
 export function RunOptions({ tool }: { tool: AppTool }) {
   const o = runOpts(tool, aiRunPref.use());

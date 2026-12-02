@@ -506,7 +506,7 @@ pub fn run() {
             commands::ai::ai_run,
             commands::ai::ai_cancel,
             commands::ai::ai_cli_sign_in,
-            commands::ai::ai_key_status,
+            commands::ai::ai_keys,
             commands::ai::ai_key_set,
             commands::ai::ai_key_remove,
             commands::ai::ai_mod_files,

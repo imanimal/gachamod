@@ -1,11 +1,11 @@
-//! The AI helper's native side: which chatbot desktop apps and chat CLIs are on this PC, the saved Gemini key, and
-//! asking a chat CLI (gacha-core `chat_cli`) or Gemini with that key (`gemini_api`), the answer sent back piece by
-//! piece as "ai-chunk" events, each file it reads as an "ai-status" event and its thinking as "ai-think" events.
-//! Owner: SETTINGS/AI area.
+//! The AI helper's native side: which chatbot desktop apps and chat CLIs are on this PC, the saved API keys, and
+//! asking a chat CLI (gacha-core `chat_cli`) or a provider's API with the user's key (`gemini_api`, `claude_api`,
+//! `openai_api`), the answer sent back piece by piece as "ai-chunk" events, each file it reads as an "ai-status" event
+//! and its thinking as "ai-think" events. Owner: SETTINGS/AI area.
 use crate::state::{blocking, AppState};
 use gacha_core::ai_files::{self, JobFile, ModFiles};
 use gacha_core::chat_cli::{self, Events, Options, Reply, Run};
-use gacha_core::{gemini_api, Error, Result};
+use gacha_core::{api_keys, claude_api, gemini_api, openai_api, Error, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -70,9 +70,10 @@ struct Thought<'a> {
     delta: &'a str,
 }
 
-/// Asks a chat CLI, or Gemini with the saved key when `tool` is "gemini-api", with `files` as reference (a folder to
-/// read for Claude Code and Gemini CLI, pasted in for the rest) and the model and thinking level in `opts`. The answer
-/// arrives as "ai-chunk" events while it is written, and whole in the reply with what the run used.
+/// Asks a chat CLI, or a provider's API with the saved key when `tool` is "gemini-api", "claude-api" or "openai-api",
+/// with `files` as reference (a folder to read for Claude Code and Gemini CLI, pasted in for the rest) and the model
+/// and thinking level in `opts`. The answer arrives as "ai-chunk" events while it is written, and whole in the reply
+/// with what the run used.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn ai_run(app: AppHandle, st: State<'_, AppState>, id: String, tool: String, prompt: String, system: String, files: Option<Vec<JobFile>>, opts: Option<Options>) -> Result<Reply> {
@@ -88,14 +89,18 @@ pub async fn ai_run(app: AppHandle, st: State<'_, AppState>, id: String, tool: S
     }
     let dir = st.data_dir.join("ai");
     let key = id.clone();
-    let reply = if tool == "gemini-api" {
+    let reply = if matches!(tool.as_str(), "gemini-api" | "claude-api" | "openai-api") {
         let emit = |delta: &str, reset: bool| {
             let _ = app.emit("ai-chunk", Chunk { id: &id, delta, reset });
         };
         let think = |delta: &str| {
             let _ = app.emit("ai-think", Thought { id: &id, delta });
         };
-        Ok(gemini_api::ask(&dir, &prompt, &system, &files, &opts, &run, &emit, &think).await)
+        Ok(match tool.as_str() {
+            "claude-api" => claude_api::ask(&dir, &prompt, &system, &files, &opts, &run, &emit, &think).await,
+            "openai-api" => openai_api::ask(&dir, &prompt, &system, &files, &opts, &run, &emit, &think).await,
+            _ => gemini_api::ask(&dir, &prompt, &system, &files, &opts, &run, &emit, &think).await,
+        })
     } else {
         blocking(move || {
             let text = |delta: &str, reset: bool| {
@@ -123,22 +128,31 @@ pub async fn ai_mod_files(st: State<'_, AppState>, game: String, ids: Vec<String
     blocking(move || Ok(ai_files::mod_files(&db.lock().unwrap(), &game, &ids, per_mod))).await
 }
 
-/// Whether a Gemini key is saved. The key itself never goes back to the window.
+/// The providers with a saved API key: "gemini", "claude", "openai". The keys themselves never go back to the window.
 #[tauri::command]
-pub fn ai_key_status(st: State<'_, AppState>) -> bool {
-    gemini_api::has_key(&st.data_dir.join("ai"))
+pub fn ai_keys(st: State<'_, AppState>) -> Vec<&'static str> {
+    api_keys::saved(&st.data_dir.join("ai"))
 }
 
-/// Checks a Gemini key with Google and saves it.
+/// Checks a provider's API key with that provider and saves it.
 #[tauri::command]
-pub async fn ai_key_set(st: State<'_, AppState>, key: String) -> Result<()> {
-    gemini_api::set_key(&st.data_dir.join("ai"), &key).await
-}
-
-#[tauri::command]
-pub async fn ai_key_remove(st: State<'_, AppState>) -> Result<()> {
+pub async fn ai_key_set(st: State<'_, AppState>, provider: String, key: String) -> Result<()> {
     let dir = st.data_dir.join("ai");
-    blocking(move || gemini_api::remove_key(&dir)).await
+    match provider.as_str() {
+        "gemini" => gemini_api::set_key(&dir, &key).await,
+        "claude" => claude_api::set_key(&dir, &key).await,
+        "openai" => openai_api::set_key(&dir, &key).await,
+        _ => Err(Error::Invalid(format!("No such provider: {provider}"))),
+    }
+}
+
+#[tauri::command]
+pub async fn ai_key_remove(st: State<'_, AppState>, provider: String) -> Result<()> {
+    let dir = st.data_dir.join("ai");
+    let Some(provider) = api_keys::PROVIDERS.into_iter().find(|p| *p == provider) else {
+        return Err(Error::Invalid(format!("No such provider: {provider}")));
+    };
+    blocking(move || api_keys::remove(&dir, provider)).await
 }
 
 /// Stops a request and the CLI it started.

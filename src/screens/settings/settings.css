@@ -2,7 +2,8 @@
 .set-tip { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; cursor: help; }
 .set-row.set-row-col { flex-direction: column; align-items: stretch; gap: var(--s-2); }
 .set-ai-bots, .set-ai-jobs { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.set-ai-cli { display: flex; flex-direction: column; gap: var(--s-2); }
+.set-ai-cli, .set-ai-keyblock { display: flex; flex-direction: column; gap: var(--s-2); }
+.set-ai-keyblock + .set-ai-keyblock { margin-top: var(--s-3); }
 /* a column row's label takes its own height: the row label's 14rem basis would otherwise be a 14rem tall gap */
 .set-row.set-row-col > span:first-child { flex: none; }
 .set-game-note { margin-top: var(--s-1); }
