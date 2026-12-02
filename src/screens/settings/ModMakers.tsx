@@ -26,7 +26,8 @@ async function clearShaderCache(g: GameState) {
 
 registerCommands("settings.makers", () => {
   const g = currentGame();
-  if (!g) return [];
+  // clearing waits for the game to close
+  if (!g || g.running) return [];
   return [{ id: "act:clear-cache", title: t("Clear shader cache"), section: "Actions", icon: "trash", where: settingsWhere("dev"),
     keywords: "shader cache clear delete wipe rebuild free space", run: () => void clearShaderCache(g) }];
 });

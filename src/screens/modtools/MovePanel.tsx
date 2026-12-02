@@ -2,7 +2,8 @@
 // with one button that brings its mods, on/off state, presets and details into gachamod. Owner: MODTOOLS area.
 // IMM and No Reload Mod Manager rewrite or hide mods, so taking over moves them (after a question). The rest keep
 // mods gachamod can already see, or a folder outside Mods: those are copied in by default (one click, Undo in the
-// toast and in the Undo history, Ctrl+Z), and moving instead is an option.
+// toast and in the Undo history, Ctrl+Z), and moving instead is an option, also one click with Undo. While the game
+// or that manager is open the buttons are off, with a tip saying what to close (the move would refuse anyway).
 import { useEffect, useRef, useState } from "react";
 import { dialogs, errorKind, errorText, imm, migrate, nrmm, shell, type ImmInfo, type MigrateMode, type NrmmInfo, type OtherManager } from "../../lib/api";
 import { emitApp, useGame } from "../../lib/store";
@@ -39,6 +40,13 @@ export function MovePanel() {
     return () => { on = false; };
   }, [game, picked, tick]);
 
+  // IMM, NRMM or another manager opening or closing sends no event, so coming back to the window looks again
+  useEffect(() => {
+    const back = () => setTick((n) => n + 1);
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
+
   if (!g || !game) return null;
   const again = () => { if (live.current) setTick((n) => n + 1); };
   /** `openMods`: the message also has a button that opens the game's Mods folder, where moved mods went. */
@@ -60,6 +68,10 @@ export function MovePanel() {
   const immGame = immInfo?.found ? immInfo.games.find((x) => x.game === game && x.mods > 0) : undefined;
   const nrmmGame = nrmmInfo?.found ? nrmmInfo.games.find((x) => x.game === game && x.mods > 0) : undefined;
   const list = (others ?? []).filter((m) => m.id !== "imm" && m.inside + m.outside + m.presets > 0);
+  // what has to close before a move can start, in the order the backend checks
+  const gameOpen = g.running ? t("Close the game first. Mods can't move while it has them open") : null;
+  const immWait = immInfo?.running ? t("Close Integrated Mod Manager first. It would put the folders back while the mods move") : gameOpen;
+  const nrmmWait = nrmmInfo?.running ? t("Close No Reload Mod Manager first. It would set the folders up again while the mods move") : gameOpen;
 
   const bringIn = (m: OtherManager, mode: MigrateMode) => job(m.id, async () => {
     let r = await migrate.import(game, m.id, { mode, picked });
@@ -118,12 +130,12 @@ export function MovePanel() {
                 ? tn(immGame.mods, "{n} mod, {on} on, {linked} linked to GameBanana", "{n} mods, {on} on, {linked} linked to GameBanana", { on: immGame.enabled, linked: immGame.withSource })
                 : tn(immGame.mods, "{n} mod, {on} on", "{n} mods, {on} on", { on: immGame.enabled })}</span>
             </span>
-            <Button icon="swap" busy={busy === "imm"} onClick={() => setAsk({
+            <Button icon="swap" busy={busy === "imm"} disabled={!!immWait} onClick={() => setAsk({
               title: tn(immGame.mods, "Move {n} mod from IMM?", "Move {n} mods from IMM?"),
               body: t("The mods move out of IMM's folders into the Mods folder, so IMM won't list them any more. Nothing is deleted."),
               yes: t("Move them"),
               run: () => job("imm", async () => { const r = await imm.takeover(game); done(r.notes, t("Moved the mods from Integrated Mod Manager"), undefined, true); }),
-            })} title={t("Move them into the normal Mods folder, keeping their options and GameBanana links")}>{t("Move mods")}</Button>
+            })} title={immWait ?? t("Move them into the normal Mods folder, keeping their options and GameBanana links")}>{t("Move mods")}</Button>
           </li>
         )}
         {nrmmGame && (
@@ -132,12 +144,12 @@ export function MovePanel() {
               <strong>{t("No Reload Mod Manager")}</strong>
               <span className="hint"> {tn(nrmmGame.mods, "{n} mod in {groups} groups", "{n} mods in {groups} groups", { groups: nrmmGame.groups })}</span>
             </span>
-            <Button icon="swap" busy={busy === "nrmm"} onClick={() => setAsk({
+            <Button icon="swap" busy={busy === "nrmm"} disabled={!!nrmmWait} onClick={() => setAsk({
               title: tn(nrmmGame.mods, "Move {n} mod from No Reload Mod Manager?", "Move {n} mods from No Reload Mod Manager?"),
               body: t("Each mod gets a separate ini again and moves to Mods/Character/Mod name. The mod showing in each group stays on. NRMM's files go to gachamod's trash."),
               yes: t("Move them"),
               run: () => job("nrmm", async () => { const r = await nrmm.takeover(game); done(r.notes, t("Moved the mods from No Reload Mod Manager"), undefined, true); }),
-            })} title={t("Close No Reload Mod Manager first. Key changes you made there carry over")}>{t("Move mods")}</Button>
+            })} title={nrmmWait ?? t("Key changes made in No Reload Mod Manager carry over")}>{t("Move mods")}</Button>
           </li>
         )}
         {list.map((m) => (
@@ -150,15 +162,11 @@ export function MovePanel() {
             {m.running
               ? <Button icon="refresh" onClick={again} title={t("{name} is open. Close it, then check again", { name: m.name })}>{t("Check again")}</Button>
               : <>
-                <Button icon="swap" busy={busy === m.id} onClick={() => void bringIn(m, "copy")}
-                  title={m.outside ? t("Copies the mods into Mods, so {name} keeps working. Undo is in the message after and in the Undo history (Ctrl+Z)", { name: m.name }) : t("Reads the details and presets. Undo is in the message after and in the Undo history (Ctrl+Z)")}>{t("Bring in")}</Button>
+                <Button icon="swap" busy={busy === m.id} disabled={!!gameOpen} onClick={() => void bringIn(m, "copy")}
+                  title={gameOpen ?? (m.outside ? t("Copies the mods into Mods, so {name} keeps working. Undo is in the message after and in the Undo history (Ctrl+Z)", { name: m.name }) : t("Reads the details and presets. Undo is in the message after and in the Undo history (Ctrl+Z)"))}>{t("Bring in")}</Button>
                 {m.outside > 0 && (
-                  <Button variant="ghost" size="sm" disabled={busy === m.id} onClick={() => setAsk({
-                    title: t("Move the mods out of {name}?", { name: m.name }),
-                    body: t("{name}'s folder is left empty and the links in Mods are replaced by the mods themselves, which saves {size} of disk space. {name} won't list them any more.", { name: m.name, size: formatBytes(m.outsideBytes) }),
-                    yes: t("Move them"),
-                    run: () => bringIn(m, "move"),
-                  })} title={t("Moves instead of copying, to save disk space")}>{t("Move instead")}</Button>
+                  <Button variant="ghost" size="sm" disabled={busy === m.id || !!gameOpen} onClick={() => void bringIn(m, "move")}
+                    title={gameOpen ?? t("Moves the mods instead of copying them, which saves {size}. {name} won't list them any more. Undo is in the message after and in the Undo history (Ctrl+Z)", { name: m.name, size: formatBytes(m.outsideBytes) })}>{t("Move instead")}</Button>
                 )}
               </>}
           </li>

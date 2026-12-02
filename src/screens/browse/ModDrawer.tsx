@@ -334,6 +334,7 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
         {broken.has(shown)
           ? <span className="gb-img-broken"><Icon name="image" /></span>
           : <LazyImg src={imageAt(img, 800)} alt={img.caption ?? mod.name} decoding="async"
+              wait={mod.images.length > 1 ? t("Loading picture {n} of {total}", { n: shown + 1, total: mod.images.length }) : t("Loading the picture")}
               onError={() => setBroken((b) => new Set(b).add(shown))} />}
         {blurred && <span className="gb-nsfw-cover"><span className="gb-nsfw-badge is-inline">18+</span><span className="gb-nsfw-show on-img">{t("Show pictures")}</span></span>}
       </button>

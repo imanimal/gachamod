@@ -15,6 +15,7 @@ import { anatomyText } from "../../lib/theme-anatomy";
 import { SIZES, ZOOMS, getTextSize, getZoom, setTextSize, setZoom, stepZoom, zoomLabel } from "../../lib/zoom";
 import { Button, Card, IconButton, Panel, Segmented, Select, TextField, Toggle } from "../../ui/kit";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { NameField, useRenameClick } from "../../ui/Rename";
 import { Icon } from "../../ui/Icon";
 import { ColorPicker } from "../../ui/ColorPicker";
 import { toast } from "../../ui/toast";
@@ -312,8 +313,10 @@ function LayoutRows() {
 
 // ── theme cards ──
 
-function ThemeCard({ id, name, description, on, onClick, disabled, scheme, tokens }:
-  { id: string; name: string; description?: string; on: boolean; onClick: () => void; disabled?: boolean; scheme?: Scheme; tokens?: Record<string, string> }) {
+function ThemeCard({ id, name, description, on, onClick, disabled, scheme, tokens, nameProps }:
+  { id: string; name: string; description?: string; on: boolean; onClick: () => void; disabled?: boolean; scheme?: Scheme; tokens?: Record<string, string>;
+    /** On the name: what renames it (a custom theme's card). */
+    nameProps?: ReturnType<typeof useRenameClick> & { title?: string } }) {
   return (
     <Card className="theme-card" selected={on} onClick={onClick} disabled={disabled} title={description}>
       <span className="theme-preview" {...themeAttrs(id, scheme)} style={tokens as CSSProperties | undefined} aria-hidden="true">
@@ -324,7 +327,7 @@ function ThemeCard({ id, name, description, on, onClick, disabled, scheme, token
           <span className="theme-preview-btn" />
         </span>
       </span>
-      <span className="theme-card-t"><b>{name}</b>{description && <span className="hint">{description}</span>}</span>
+      <span className="theme-card-t"><b {...nameProps}>{name}</b>{description && <span className="hint">{description}</span>}</span>
     </Card>
   );
 }
@@ -333,7 +336,8 @@ const schemeOf = (c: SchemeChoice): Scheme | undefined => (c === "system" ? unde
 
 /** One of the user's themes as a card. A click uses it. The bin button, Delete or the menu's last entry deletes it
  *  (a package's theme removes the package), and right-click, R3 or the ... button opens the menu. `onRemove` runs
- *  first, to close an editor showing it. */
+ *  first, to close an editor showing it. F2, the menu's Rename, a double-click on the name or a slow second click on
+ *  the theme in use renames it in place. */
 function CustomCard({ th, on, disabled, description, onClick, items, onRemove }:
   { th: CustomTheme; on: boolean; disabled: boolean; description: string; onClick: () => void; items: () => MenuEntry[]; onRemove?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -347,16 +351,25 @@ function CustomCard({ th, on, disabled, description, onClick, items, onRemove }:
     }
     onRemove?.();
   };
-  const menu = () => [...items(), "-" as const, removeEntry(th, before)];
+  const game = useGame();
+  const [renaming, setRenaming] = useState(false);
+  const renameClick = useRenameClick(on, () => setRenaming(true));
+  const menu = (): MenuEntry[] => [{ label: t("Rename"), icon: "edit", keys: "F2", onClick: () => setRenaming(true) }, ...items(), "-", removeEntry(th, before)];
   const remove = () => { before(); void removeTheme(th); };
   return (
     <div ref={box} className="ctheme" onContextMenu={menuHandler(menu)}
       onKeyDown={(e) => {
-        if (e.key !== "Delete" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
-        e.preventDefault();
-        remove();
+        if (renaming || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+        if (e.key === "F2") { e.preventDefault(); setRenaming(true); }
+        else if (e.key === "Delete") { e.preventDefault(); remove(); }
       }}>
-      <ThemeCard id={th.base} name={th.name} scheme={schemeOf(th.scheme)} tokens={th.tokens} on={on} disabled={disabled} description={description} onClick={onClick} />
+      <ThemeCard id={th.base} name={th.name} scheme={schemeOf(th.scheme)} tokens={th.tokens} on={on} disabled={disabled} description={description} onClick={onClick}
+        nameProps={{ ...renameClick, title: t("Double-click to rename (F2)") }} />
+      {renaming && <NameField className="ctheme-name" value={th.name} label={t("Theme name")} onDone={(n) => {
+        setRenaming(false);
+        if (n) void saveTheme({ ...th, name: n }, false, game);
+        window.setTimeout(() => box.current?.querySelector<HTMLElement>(".theme-card")?.focus(), 0);
+      }} />}
       <span className="ctheme-acts">
         <IconButton className="ctheme-del" icon="trash" label={removeTip(th)} size="sm" onClick={remove} />
         <IconButton icon="more" label={t("More (or right-click)")} size="sm" onClick={(e) => openMenu(e.currentTarget, menu())} />

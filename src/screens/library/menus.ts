@@ -22,10 +22,14 @@ import {
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
 import { askLib } from "./LibDialogs";
+import { startRename } from "./renaming";
+import { listsMod, showInMods } from "./reveal";
+import { layoutPick } from "../../lib/theme";
 import { overlappingAll } from "./overlap";
 import { liveCharacterOf, liveShownInstead } from "../ingame/data";
 import { changeStates, onPublish } from "./data";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { queueLatest } from "../../lib/gamebanana";
 import { stops, t, tn } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitsOf } from "../../lib/outfits";
@@ -62,7 +66,7 @@ export async function getUpdates(game: GameId, list: ModEntry[]) {
   const text = !missed.length ? downloading
     : got ? t("{text}. Couldn't find a newer file for {names}", { text: downloading, names })
     : t("Couldn't find a newer file for {names}", { names });
-  toast(text, !got, got ? { label: t("Downloads"), run: () => go("downloads") } : undefined);
+  toast(text, !got, got ? showDownloads() : undefined);
 }
 
 /** "Make sub-mod of" with the mods it could go with (the same character's first), or "Unlink" for a sub-mod. */
@@ -173,6 +177,9 @@ registerMenu("mod", ({ game, mod, selection }) => {
     !many && (currentRoute().modId !== mod.id ? { label: t("Details"), icon: "info", keys: "Enter", onClick: () => openDetails(mod) }
       : mod.source ? { label: t("View in Browse"), icon: "browse", title: t("The mod's GameBanana page in Browse"), onClick: () => go({ view: "browse", modId: mod.source!.modId }) }
       : { label: t("Close details"), icon: "x", onClick: () => closeRoute(["modId"]) }),
+    // away from its list (a profile, Updates, another character): its card in Mods
+    !many && !listsMod(currentRoute(), mod) && { label: t("Show in Mods"), icon: "mods", title: t("Opens the mod's list in Mods, with the mod picked"),
+      onClick: () => showInMods(game, mod, layoutPick().format === "panes") },
     !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside it that turn on and off by themselves"), onClick: () => openDetails(mod, "parts") },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
     !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "conflict", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
@@ -198,7 +205,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
         onClick: () => void releaseMods(game, heldList) }),
     list.some((m) => m.hasKeys) && { label: t("Toggles only while on screen"), icon: "keyboard", title: t("The mod's toggles only work while the character is on screen, so they stop taking keys meant for other mods"), onClick: () => void keysOnlyOnScreen(game, list.filter((m) => m.hasKeys)) },
     "-",
-    !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => askLib({ kind: "rename", game, mod }) },
+    !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => startRename(game, mod) },
     { label: t("Set character"), icon: "characters", onClick: () => askLib({ kind: "character", game, mods: list }) },
     outfitItem(game, list),
     { label: t("Tags"), icon: "tag", onClick: () => askLib({ kind: "tags", game, mods: list }) },

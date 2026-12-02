@@ -1,7 +1,8 @@
 // A mod's details in a drawer (the route's modId, so Back closes it): big preview, its character and creator as
 // links, a warning with Fix when a game update broke it, a quick switch for how mods for adults show, name,
-// character, tags and notes (every edit with Undo), its parts, keys and in-game options, then the files.
-// Owner: LIBRARY area.
+// character, tags and notes (every edit with Undo), its parts, keys and in-game options, then the files. The heading
+// renames the mod on a click, and takes Rename from the menu, F2 or a double-click on the mod's name in the list
+// (renaming.ts); a click on the picture picks a new one. Owner: LIBRARY area.
 import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
 import { fixLabel, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
@@ -14,6 +15,8 @@ import { nsfwLabel, setNsfw, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { trashDaysPref } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
 import { closeRoute, go, useRoute } from "../../lib/store";
+import { useModsFormat } from "../../lib/theme";
+import { listsMod, showInMods } from "./reveal";
 import { openProblems } from "./problemsPlace";
 import { inTauri } from "../../lib/tauri";
 import { jumpToElement } from "../../lib/smoothScroll";
@@ -39,6 +42,8 @@ import { libraryTags } from "./LibDialogs";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
 import { Preview } from "./Preview";
+import { RENAME_EVENT, nameClickedJustNow, type RenameRequest } from "./renaming";
+import { RenameTitle } from "../../ui/Rename";
 import { OutfitField, OutfitTag } from "./OutfitTag";
 
 // three.js is large: the 3D view loads the first time it opens. lazy keeps a failed load, so a failed load is
@@ -117,6 +122,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const [notes, setNotes] = useState(mod.notes ?? "");
   const [tag, setTag] = useState("");
   const [reveal, setReveal] = useState(false);
+  const [titleEdit, setTitleEdit] = useState(false);
   const [names, setNames] = useState<string[]>([]);
   const [fetching, setFetching] = useState(false);
   /** The 3D view is open in place of the picture. */
@@ -135,6 +141,29 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   useEffect(() => { setChar(mod.character ?? ""); }, [mod.character]);
   useEffect(() => { setNotes(mod.notes ?? ""); }, [mod.notes]);
   useEffect(() => { void characterNames(game).then((l) => setNames(l.map((c) => c.name))); }, [game]);
+  // another mod in the same drawer (a parent, sub-mod or conflict link): its picture starts hidden again if it's for
+  // adults, and a rename under way ends
+  useEffect(() => { setReveal(false); setTitleEdit(false); }, [mod.id]);
+  // Rename (F2, the menu) and a double-click on the mod's name in the list rename in the heading
+  useEffect(() => {
+    const ask = (e: Event) => {
+      const r = (e as CustomEvent<RenameRequest>).detail;
+      if (e.defaultPrevented || r.game !== game || r.id !== mod.id) return;
+      e.preventDefault();
+      setTitleEdit(true);
+    };
+    // in the pop-over layout the double-click's second press lands on the backdrop, not on the name
+    const dbl = (e: MouseEvent) => {
+      if (!nameClickedJustNow(mod.id)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.getSelection()?.removeAllRanges();
+      setTitleEdit(true);
+    };
+    window.addEventListener(RENAME_EVENT, ask, true);
+    document.addEventListener("dblclick", dbl, true);
+    return () => { window.removeEventListener(RENAME_EVENT, ask, true); document.removeEventListener("dblclick", dbl, true); };
+  }, [game, mod.id]);
   // a tag on the card (Toggles, Conflict, No ini) opens the drawer at what it names. Some panels load a moment
   // later, so it jumps the moment the panel shows up, and gives up after a few seconds
   useEffect(() => {
@@ -176,9 +205,23 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const blurred = mod.nsfw && nsfw !== "show" && !reveal;
   const broken = health && (health.status === "broken" || health.status === "unfixable");
   const fixerBusy = useFixerBusy();
+  // opened away from its list in Mods (a profile, Updates, another character): a way to it
+  const route = useRoute();
+  const panes = useModsFormat() === "panes";
+  const elsewhere = !listsMod(route, mod);
   return (
     <Drawer className={docked ? "mod-drawer mod-pane" : "mod-drawer"} docked={docked} onClose={onClose}
-      title={mod.source?.site === "gamebanana" && mod.source.modId > 0 ? <ModPageLink modId={mod.source.modId} url={mod.source.url} name={mod.name} /> : mod.name}
+      title={<span className="mod-drawer-t">
+        <RenameTitle as="span" value={mod.name} label={t("Mod name")} editing={titleEdit} onEditing={setTitleEdit}
+          onRename={(n) => void renameMod(game, mod, n)} />
+        {elsewhere && (
+          <button type="button" className="qlink mod-drawer-link" onClick={() => showInMods(game, mod, panes)}
+            title={mod.character ? t("Opens {name}'s mods in Mods, with this one picked", { name: mod.character }) : t("Opens the mod's list in Mods, with the mod picked")}>
+            {t("Show in Mods")}
+          </button>
+        )}
+        {mod.source?.site === "gamebanana" && mod.source.modId > 0 && <ModPageLink modId={mod.source.modId} url={mod.source.url} name={t("View in Browse")} className="mod-drawer-link" />}
+      </span>}
       actions={<Toggle checked={mod.enabled} onChange={(v, shift) => void setOn(game, [mod], v, mods, undefined, shift)} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name}
         title={mod.enabled || !mod.character ? undefined : t("Shift+click keeps {name}'s other mods on too", { name: mod.character })} />}
       footer={<>
@@ -199,9 +242,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           </ViewerBoundary>
         </div>
       ) : (
-      <div ref={pic.heroRef} className={`mod-drawer-hero${pic.over ? " is-drop" : ""}`}
+      <div ref={pic.heroRef} className={`mod-drawer-hero${pic.over ? " is-drop" : ""}${blurred ? "" : " can-pick"}`}
+        title={blurred ? undefined : t("Click to change the picture, or drop one here")}
+        onClick={(e) => { if (!blurred && !pic.busy && (e.target as HTMLElement).closest(".mod-drawer-img")) void pic.pick(); }}
         onDragOver={pic.onDragOver} onDragLeave={() => pic.setOver(false)} onDrop={pic.onDrop}>
-        <Preview className="mod-drawer-img" src={mod.preview} blur={blurred} icon="mods" alt={mod.name} />
+        <Preview key={mod.id} className="mod-drawer-img" src={mod.preview} blur={blurred} icon="mods" alt={mod.name} wait={t("Loading the picture")} />
         <div className="mod-drawer-picact">
           {!blurred && mod.iniCount > 0 && (
             <Button size="sm" className="on-img" icon="model" onClick={() => setModel(true)}

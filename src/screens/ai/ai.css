@@ -15,6 +15,9 @@
 .ai-key-offer summary { cursor: pointer; color: var(--text-2); font-size: var(--t-small); }
 .ai-key-offer[open] summary { margin-bottom: var(--s-2); }
 .ai-bot-here { margin-left: var(--s-2); font-size: var(--t-meta); color: var(--text-3); }
+/* the prompt being built again after a change: what's shown is the last one, dimmed, under a line that says so */
+.ai-building { display: flex; align-items: center; gap: var(--s-2); }
+.ai-shares.is-stale > :not(.ai-building) { opacity: .5; }
 .ai-shares ul { margin: var(--s-1) 0 var(--s-2); padding-left: var(--s-5); display: grid; gap: .15rem; font-size: var(--t-small); }
 .ai-prompt summary { cursor: pointer; color: var(--text-2); font-size: var(--t-small); }
 .ai-prompt pre { margin: var(--s-2) 0 0; max-height: 14rem; overflow: auto; padding: var(--s-3); border-radius: var(--radius-sm);

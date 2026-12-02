@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { errorText, games, library, live, settings, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type MenuSettings } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
-import { emitApp, onApp } from "../../lib/store";
+import { allGames, emitApp, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { onPublish } from "../library/data";
 import { sayF10Note } from "../../lib/elevation";
@@ -55,7 +55,7 @@ export async function setTester(on: boolean): Promise<boolean> {
   } catch (e) { toast(errorText(e), true); return !!tester; }
 }
 
-/** Whether the game's live info has loaded (after an install, switching in game is offered only then). */
+/** Whether the game's live info has loaded. */
 export const liveReady = (game: GameId): boolean => !!infos.get(game);
 
 let wired = false;
@@ -129,7 +129,11 @@ function skippedNote(c: LiveChange) {
 }
 
 /** The toast after mods joined live switching: how many, not which. */
-const madeLive = (n: number) => tn(n, "Made {n} mod switch in game. It starts after the game reloads once", "Made {n} mods switch in game. It starts after the game reloads once");
+const madeLive = (game: GameId, n: number) => runs(game)
+  ? tn(n, "Made {n} mod switch in game. It starts after the game reloads once", "Made {n} mods switch in game. It starts after the game reloads once")
+  : tn(n, "Made {n} mod switch in game", "Made {n} mods switch in game");
+/** Whether the game runs now: only then is there a reload to wait for. */
+const runs = (game: GameId) => !!allGames().find((g) => g.id === game)?.running;
 
 /** Make mods live (normally all of one character's). One Undo step takes them out again. */
 export async function makeLive(game: GameId, ids: string[], who: string) {
@@ -139,8 +143,8 @@ export async function makeLive(game: GameId, ids: string[], who: string) {
     skippedNote(c);
     if (!c.changed.length) return;
     record({
-      label: t("Made {name} switch in game. It starts after the game reloads once", { name: who }),
-      brief: madeLive(c.changed.length),
+      label: runs(game) ? t("Made {name} switch in game. It starts after the game reloads once", { name: who }) : t("Made {name} switch in game", { name: who }),
+      brief: madeLive(game, c.changed.length),
       undo: async () => { await live.remove(game, c.changed); after(game); },
       redo: async () => { await live.add(game, c.changed); after(game); },
     });
@@ -170,7 +174,7 @@ export async function setAll(game: GameId, on: boolean) {
     after(game);
     skippedNote(c);
     record({
-      label: on ? t("Turned on switching skins in game. It starts after the game reloads once")
+      label: on ? (runs(game) ? t("Turned on switching skins in game. It starts after the game reloads once") : t("Turned on switching skins in game"))
         : t("Turned off switching skins in game. Each character keeps the skin it showed"),
       undo: async () => { await live.setAll(game, !on); after(game); },
       redo: async () => { await live.setAll(game, on); after(game); },

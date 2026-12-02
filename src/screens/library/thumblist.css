@@ -20,6 +20,8 @@
 .tl-row + .tl-row { box-shadow: inset 0 1px 0 var(--line); }
 .tl-row.click { cursor: pointer; }
 .tl-row.click:hover { background: var(--hover); }
+.tl-row.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tl-row.sel + .tl-row:not(.sel) { box-shadow: none; }
 .tl-row > .check { flex: none; padding: var(--s-1); }
 .tl-row > .tl-img { flex: none; width: 4.6rem; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); }
 .tl-text { flex: 1 1 12rem; min-width: 0; display: flex; flex-direction: column; gap: .15rem; line-height: 1.3; }

@@ -12,6 +12,7 @@ import { consumeRoute, go, useGames, useRoute } from "../../lib/store";
 import { Button, Chip, Empty, IconButton, Menu, SearchField, Segmented, Toggle, Waiting } from "../../ui/kit";
 import { openMenu } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
+import { NameField, useRenameClick } from "../../ui/Rename";
 import { Popover } from "../../ui/Popover";
 import { toast } from "../../ui/toast";
 import { Banner } from "./Banner";
@@ -156,9 +157,12 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
   }, [q]);
 
   useEffect(() => {
+    // a query still waiting on the type or character lists drops the last one's cards, so they don't stay up as if
+    // they were the new list
+    if (!q) { ctrl.current?.abort(); ref.current = START; setSt(START); return; }
     void fetchPages(true);
     return () => ctrl.current?.abort();
-  }, [fetchPages]);
+  }, [fetchPages, q]);
 
   const more = useCallback(() => {
     const s = ref.current;
@@ -345,7 +349,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
 
   // active filters as removable chips
   const chips: Array<{ key: string; label: string; icon?: Parameters<typeof Chip>[0]["icon"]; img?: string | null; clear: () => void }> = [];
-  if (!fixedChar && f.character) chips.push({ key: "c", label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
+  if (!fixedChar && f.character) chips.push({ key: `c:${f.character}`, label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
   if (f.category && !f.character) chips.push({ key: "k", label: f.category.name, icon: "filter", clear: () => set({ category: null }) });
   if (f.kind) chips.push({ key: "t", label: kindLabel(f.kind), icon: "shirt", clear: () => set({ kind: null }) });
   if (f.followed) chips.push({ key: "f", label: t("Creators you follow"), icon: "feed", clear: () => set({ followed: false }) });
@@ -610,7 +614,7 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
         <Toggle size="sm" checked={f.followed} onChange={onFollowed} label={t("Only creators you follow")}
           hint={following ? undefined : t("Right-click a creator's name and pick Follow")} />
         <Toggle size="sm" checked={f.hideInstalled} onChange={(v) => set({ hideInstalled: v })} label={t("Hide mods you have")} />
-        {banner && <BannerSwitch size="sm" label={t("Show the banner")} hint={t("The mod of the day and trending mods, above the list when nothing is searched or filtered")} />}
+        {banner && <BannerSwitch size="sm" label={t("Show the banner")} hint={t("Trending mods, then the mod of the day, above the list when nothing is searched or filtered")} />}
         {(hiddenCount > 0 || showHidden) && (
           <Toggle size="sm" checked={showHidden} onChange={onShowHidden} label={t("Show mods you hid ({n})", { n: hiddenCount })}
             hint={t("Mods you picked Not interested on. Right-click one and pick Show in Browse again to keep it")} />
@@ -637,12 +641,38 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
 }
 
 /** The Saved popover: save the filters on now, put a saved set back, rename or remove one (with Undo). */
+/** One saved set. A click puts it back; on the set that's on now a slow second click or a double-click renames it,
+ *  like F2 and the pencil. */
+function SavedRow({ s, on, editing, onEdit, onPick, onRename, onRemove }: {
+  s: { id: string; name: string; f: BrowseFilters }; on: boolean; editing: boolean; onEdit: (on: boolean) => void;
+  onPick: () => void; onRename: (name: string) => void; onRemove: () => void;
+}) {
+  const rename = useRenameClick(on, () => onEdit(true));
+  return (
+    <li className={`gbb-saved-i${on ? " is-on" : ""}`} onKeyDown={(e) => {
+      if (editing) return;
+      if (e.key === "F2") { e.preventDefault(); onEdit(true); }
+      else if (e.key === "Delete") { e.preventDefault(); onRemove(); }
+    }}>
+      {editing
+        ? <NameField className="gbb-saved-in" value={s.name} label={t("New name")} onDone={(n) => { onEdit(false); if (n) onRename(n); }} />
+        : (
+          <button type="button" className="gbb-saved-b" {...rename}
+            title={on ? t("On now. Double-click to rename (F2)") : s.name === describe(s.f) || s.name === describe(s.f, true) ? undefined : t("Puts back: {filters}", { filters: describe(s.f, true) })}
+            onClick={(e) => { rename.onClick(e); if (!on) onPick(); }}>
+            <Icon name={on ? "check" : "pin"} /><span>{s.name}</span>
+          </button>
+        )}
+      <IconButton size="sm" icon="edit" label={t("Rename (F2)")} onClick={() => onEdit(true)} />
+      <IconButton size="sm" icon="x" label={t("Remove (Del). Ctrl+Z brings it back")} onClick={onRemove} />
+    </li>
+  );
+}
+
 function SavedPanel({ game, f, onPick }: { game: GameId; f: BrowseFilters; onPick: () => void }) {
   const list = useSavedFilters(game);
   const cur = matching(list, f);
   const [edit, setEdit] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const finish = (id: string) => { renameSaved(game, id, name); setEdit(null); };
   return (
     <div className="gbb-saved">
       <Button size="sm" variant="secondary" icon="plus" disabled={isPlain(f) || !!cur} onClick={() => saveFilters(game)}
@@ -652,22 +682,8 @@ function SavedPanel({ game, f, onPick }: { game: GameId; f: BrowseFilters; onPic
         : (
           <ul className="gbb-saved-l">
             {list.map((s) => (
-              <li key={s.id} className={`gbb-saved-i${cur?.id === s.id ? " is-on" : ""}`} onKeyDown={(e) => {
-                if (edit === s.id) return;
-                if (e.key === "F2") { e.preventDefault(); setEdit(s.id); setName(s.name); }
-                else if (e.key === "Delete") { e.preventDefault(); removeSaved(game, s.id); }
-              }}>
-                {edit === s.id
-                  ? <input className="gbb-saved-in" autoFocus value={name} aria-label={t("New name")} onChange={(e) => setName(e.target.value)} onBlur={() => finish(s.id)}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); finish(s.id); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setEdit(null); } }} />
-                  : (
-                    <button type="button" className="gbb-saved-b" title={s.name === describe(s.f) || s.name === describe(s.f, true) ? undefined : t("Puts back: {filters}", { filters: describe(s.f, true) })} onClick={() => { applySaved(game, s); onPick(); }}>
-                      <Icon name={cur?.id === s.id ? "check" : "pin"} /><span>{s.name}</span>
-                    </button>
-                  )}
-                <IconButton size="sm" icon="edit" label={t("Rename (F2)")} onClick={() => { setEdit(s.id); setName(s.name); }} />
-                <IconButton size="sm" icon="x" label={t("Remove (Del). Ctrl+Z brings it back")} onClick={() => removeSaved(game, s.id)} />
-              </li>
+              <SavedRow key={s.id} s={s} on={cur?.id === s.id} editing={edit === s.id} onEdit={(v) => setEdit(v ? s.id : null)}
+                onPick={() => { applySaved(game, s); onPick(); }} onRename={(n) => renameSaved(game, s.id, n)} onRemove={() => removeSaved(game, s.id)} />
             ))}
           </ul>
         )}

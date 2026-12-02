@@ -1,5 +1,5 @@
-// The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): the mod of the day,
-// then mods trending on GameBanana, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
+// The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): mods trending on
+// GameBanana, then the mod of the day, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
 // itself. A wheel gesture that starts over the banner turns one slide per notch or touchpad swipe, in a short glide
 // (wheelSteps in lib/smoothScroll.ts), and at the first or last slide goes on to the page; a page scrolled past it
 // keeps scrolling. The arrow keys, the arrow buttons, the dots, a mouse drag and touch move between slides too, and a
@@ -182,7 +182,7 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
   };
 
   return (
-    <section ref={box} className="gb-banner" aria-label={t("Mod of the day and trending mods")}>
+    <section ref={box} className="gb-banner" aria-label={t("Trending mods and the mod of the day")}>
       <div ref={track} className="gb-banner-track" onKeyDown={onKey} onFocus={onFocus} onDragStart={(e) => e.preventDefault()}>
         {slides.map((s, i) => (
           <Slide key={s.card.id} game={game} slide={s} lib={lib} nsfw={nsfw} current={i === cur}

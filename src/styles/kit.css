@@ -602,6 +602,20 @@ button.gallery-main { cursor: zoom-in; }
 .waiting-t { display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); }
 .waiting-hold { max-width: 34rem; color: var(--text-2); font-size: var(--t-small); line-height: 1.45; }
 
+/* a picture still loading its new address (ui/LazyImg.tsx sets img[data-loading]): the old picture left on screen fades
+   back, and .img-wait (LazyImg's `wait`) shows its words in a pill at the bottom of the picture's box. Both start
+   after .15s, so a cached picture that arrives at once never blinks, and keep that delay with animations off. The pill's
+   text is sized by the root, since picture boxes often set a big font for their placeholder icon. */
+@keyframes imgLoading { to { opacity: .35; } }
+img[data-loading] { animation: imgLoading .2s var(--ease) .15s both; }
+.img-wait { position: absolute; left: 50%; bottom: var(--s-3); translate: -50% 0; z-index: 2; display: flex; align-items: center; gap: var(--s-2);
+  width: max-content; max-width: calc(100% - var(--s-3) * 2); padding: var(--s-1) var(--s-3); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .3); font-size: .88rem; font-weight: 400; line-height: 1.35;
+  text-align: left; white-space: normal; pointer-events: none; animation: fadeIn .2s var(--ease) .15s both; }
+.img-wait-t { display: flex; flex-direction: column; min-width: 0; }
+.img-wait-hold { color: var(--text-2); }
+html:is([data-motion="reduced"], [data-motion="0"]) :is(img[data-loading], span.img-wait) { animation-duration: 1ms !important; animation-delay: .15s !important; }
+
 /* Windows high contrast: box shadows and fills are dropped, so controls get real borders in system colours and the
    on state of a switch, chip, segment or tab gets a Highlight outline */
 @media (forced-colors: active) {

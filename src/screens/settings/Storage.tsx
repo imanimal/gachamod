@@ -11,13 +11,14 @@ import { Badge, Button, Confirm, IconButton, Panel, SearchField, Segmented, Sele
 import { Icon, type IconName } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { useNsfwMode } from "../library/Preview";
-import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
+import { SelectionBar, ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
 import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
 import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
 import { pref } from "../../lib/prefs";
 import { SetRow } from "./parts";
 import { held } from "../../lib/tauri";
 import { allGames, emitApp, go, goIn, useGames } from "../../lib/store";
+import { showDownloads } from "../../lib/toastGo";
 import { openProblems } from "../library/problemsPlace";
 import { record } from "../../lib/history";
 import { registerCommands } from "../../lib/search";
@@ -264,7 +265,7 @@ async function recycleArchives(game: GameId | null) {
     try {
       const b = await storage.recycleArchives(game);
       if (b) toast(t("Moved {size} of archives to the Recycle Bin", { size: formatBytes(b) }));
-      else toast(t("No archive to move. Downloads in progress keep theirs"), false, { label: t("Downloads"), run: () => go("downloads") });
+      else toast(t("No archive to move. Downloads in progress keep theirs"), false, showDownloads());
       patchReport((r) => ({ ...r, games: r.games.map((g) => (game && g.game !== game ? g : { ...g, items: g.items.filter((i) => i.key !== "archives") })) }));
     } catch (e) { toast(errorText(e), true); }
   });
@@ -415,12 +416,16 @@ async function removeCopies(groups: StorageDuplicate[]) {
   });
 }
 
-async function trashMod(m: StorageMod) {
-  try {
-    const entry = (await library.list(m.game)).find((x) => x.id === m.id);
-    if (!entry) { toast(t("That mod isn't in the library anymore. Rescan to refresh the list"), true); return; }
-    await removeMods(m.game, [entry]);
-  } catch (e) { toast(errorText(e), true); }
+/** Move mods to the trash, a game at a time (each game's toast has Undo). */
+async function trashMods(list: StorageMod[]) {
+  for (const g of [...new Set(list.map((m) => m.game))]) {
+    try {
+      const ids = new Set(list.filter((m) => m.game === g).map((m) => m.id));
+      const entries = (await library.list(g)).filter((x) => ids.has(x.id));
+      if (!entries.length) { toast(t("That mod isn't in the library anymore. Rescan to refresh the list"), true); continue; }
+      await removeMods(g, entries);
+    } catch (e) { toast(errorText(e), true); }
+  }
 }
 
 const openMod = (m: { game: GameId; id: string }) => goIn(m.game, { view: "library", modId: m.id });
@@ -466,7 +471,8 @@ function tipsFor(r: StorageReport): Tip[] {
     const get = (key: string) => g.items.find((i) => i.key === key);
     const name = nameOf(g.game);
     const cache = get("shader-cache");
-    if (cache && cache.bytes >= GB) {
+    // clearing waits for the game to close, so the tip does too
+    if (cache && cache.bytes >= GB && !allGames().find((x) => x.id === g.game)?.running) {
       out.push({ id: `cache:${g.game}`, bytes: cache.bytes, text: t("{game} shader cache is {size}. It rebuilds on the next start, which then takes a little longer.", { game: name, size: formatBytes(cache.bytes) }),
         action: { label: t("Clear"), title: t("Deletes the shader cache. The game rebuilds it on the next start"), run: () => void clearCache(g.game),
           job: `shader:${g.game}`, doing: t("Clearing"), doingTitle: t("Deleting the shader cache") } });
@@ -796,10 +802,13 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
   const [which, setWhich] = useState<"all" | "off">("all");
   const [q, setQ] = useState("");
   const [view, setView] = useListView("storage.biggest");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   if (!report) return <Measuring title={t("Biggest mods")} icon="sort" id="disk-big" />;
   const mine = report.mods.filter((m) => (sc === "all" || m.game === sc) && (which === "all" || !m.enabled));
   const words = searchWords(q);
-  const items: ThumbItem[] = mine.filter((m) => matchesSearch(words, m.name, m.character, nameOf(m.game), shortOf(m.game))).map((m) => ({
+  const found = mine.filter((m) => matchesSearch(words, m.name, m.character, nameOf(m.game), shortOf(m.game)));
+  const sel = found.filter((m) => picked.has(`${m.game}:${m.id}`));
+  const items: ThumbItem[] = found.map((m) => ({
     key: `${m.game}:${m.id}`,
     title: m.name,
     sub: [m.character ?? "", sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ") || undefined,
@@ -811,7 +820,7 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
     tip: t("{mod}. Enter opens it in Mods, arrow keys move between mods", { mod: m.name }),
     actions: <>
       <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />
-      <IconButton size="sm" icon="trash" label={t("Move to trash")} onClick={() => void trashMod(m)} />
+      <IconButton size="sm" icon="trash" label={t("Move to trash")} onClick={() => void trashMods([m])} />
     </>,
   }));
   return (
@@ -828,7 +837,11 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
         ? <p className="hint">{which === "off" ? t("No mod is turned off.") : t("No mods yet.")}</p>
         : !items.length
           ? <p className="hint">{t("No mod matches the search.")}</p>
-          : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${sc}:${which}:${q}`} min="12rem" />}
+          : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${sc}:${which}:${q}`} min="12rem" selected={picked} onSelect={setPicked} />}
+      <SelectionBar count={sel.length} onClear={() => setPicked(new Set())}>
+        <Button size="sm" variant="danger" icon="trash" onClick={() => { setPicked(new Set()); void trashMods(sel); }}
+          title={t("Moves them to the trash. Undo puts them back")}>{t("Move to trash")}</Button>
+      </SelectionBar>
     </Panel>
   );
 }
@@ -1008,6 +1021,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   const [view, setView] = useListView("storage.backups");
   const [age, setAge] = useState<BkAge>("30");
   const [busy, setBusy] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   // a panel drawn by itself (a search result) reads the folder the first time it shows; the page's own waits for a measure
   useEffect(() => { if (!onPage && !bk.list && !bk.loading) void loadBackups(); }, [onPage]);
 
@@ -1063,8 +1077,13 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
           ? <p className="hint">{t("No backups.")}</p>
           : <>
             {items.length
-              ? <ThumbList items={items} view={view} label={t("Backups")} page={15} reset={`${sc}:${sort}:${q}`} min="12rem" />
+              ? <ThumbList items={items} view={view} label={t("Backups")} page={15} reset={`${sc}:${sort}:${q}`} min="12rem" selected={picked} onSelect={setPicked} />
               : <p className="hint">{t("No backup matches the search.")}</p>}
+            <SelectionBar count={found.filter((e) => picked.has(e.id)).length} onClear={() => setPicked(new Set())} label={t("Selected backups")}>
+              <Button size="sm" variant="danger" icon="trash" busy={busy === "sel"}
+                onClick={() => { const sel = found.filter((e) => picked.has(e.id)); setPicked(new Set()); void run("sel", () => recycleBackups(sel)); }}
+                title={t("Moves these backups to the Recycle Bin, where Windows can still put them back. Changes they belong to can't be undone in gachamod after that")}>{t("Move to Recycle Bin")}</Button>
+            </SelectionBar>
             <div className="st-bk-clear">
               <Select value={age} onChange={setAge} title={t("Which backups to move to the Recycle Bin")} options={[
                 { value: "7", label: t("Older than a week") },

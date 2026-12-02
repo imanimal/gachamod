@@ -157,6 +157,8 @@ const EXACT: Record<string, Desc> = {
   backup_list: [t("Reading backups"), HOLD.disk],
   backup_recycle: [t("Moving backups to the Recycle Bin"), t("This moves files to the Recycle Bin. An antivirus scan that has the files open can hold it.")],
   profile_activate: [t("Switching profile"), HOLD.disk],
+  profile_versions: [t("Reading earlier versions of the profile"), HOLD.db],
+  profile_restore_version: [t("Restoring an earlier version of the profile"), HOLD.disk],
   ai_chatbots_installed: [t("Looking for AI apps"), HOLD.disk],
   ai_clis: [t("Looking for Claude Code, Codex, Antigravity and Gemini CLI"), HOLD.disk],
   ai_key_status: [t("Reading the saved Gemini key"), HOLD.disk],

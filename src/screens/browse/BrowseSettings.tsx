@@ -12,7 +12,7 @@ export function BrowseSection() {
     <Panel title={t("Browse")} icon="browse" id="browse">
       <div className="set-rows">
         <SetRow id="set-browse-banner" label={t("Banner at the top of Browse")}
-          hint={t("The mod of the day and mods trending on GameBanana, above the list when nothing is searched or filtered")}>
+          hint={t("Mods trending on GameBanana, then the mod of the day, above the list when nothing is searched or filtered")}>
           <BannerSwitch />
         </SetRow>
       </div>

@@ -4,6 +4,7 @@ import { findMember, queueLatest } from "../../lib/gamebanana";
 import { setCreatorFlag, type CreatorFlag, type CreatorRef } from "../../lib/prefs";
 import { go } from "../../lib/store";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { t } from "../../lib/i18n";
 
 /** Queue a mod's best file (lib/gamebanana.ts bestFile). `replaces`: the library id it updates. `say`: a toast with Show, for places that don't
@@ -14,7 +15,7 @@ export async function installLatest(game: GameId, modId: number, replaces?: stri
     if (!item) { toast(t("The mod has no file to download"), true); return; }
     if (!say) return;
     const text = replaces ? t("Updating the mod") : archived ? t("Reinstalling the mod") : t("Downloading the mod");
-    toast(text, false, { label: t("Show"), run: () => go("downloads") });
+    toast(text, false, showDownloads());
   } catch (e) { toast(errorText(e), true); }
 }
 

@@ -87,3 +87,21 @@ pub async fn profile_set_mods(st: State<'_, AppState>, profile_id: i64, mod_ids:
         Ok(r)
     }).await
 }
+
+/// A profile's earlier versions, newest first, each with what changed after it.
+#[tauri::command]
+pub async fn profile_versions(st: State<'_, AppState>, id: i64) -> Result<Vec<profiles::ProfileVersion>> {
+    let db = st.db.clone();
+    blocking(move || profiles::versions(&*lock(&db)?, id)).await
+}
+
+/// Put an earlier version of a profile back (what it replaces becomes another version).
+#[tauri::command]
+pub async fn profile_restore_version(st: State<'_, AppState>, version_id: i64) -> Result<SwitchReport> {
+    let db = st.db.clone();
+    blocking(move || {
+        let mut r = profiles::restore_version(&*lock(&db)?, version_id)?;
+        r.change.notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(r)
+    }).await
+}

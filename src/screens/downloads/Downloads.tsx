@@ -201,8 +201,8 @@ const fileOf = (i: QueueItem) => i.archive || i.req.localPath || null;
 const gbUrl = (i: QueueItem) => i.req.meta.source?.url || `https://gamebanana.com/mods/${i.req.gbModId}`;
 /** Install a removed mod again from where it came from. */
 const reinstall = (i: QueueItem) => act(async () => {
+  // the new row says so
   await queue.add({ ...i.req, meta: { ...i.req.meta, replaces: null } });
-  toast(t("Installing it again"));
 });
 /** Get the game ready (mod loader or Mods folder), then retry. */
 const fixFolder = (i: QueueItem) => void getReady(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); });

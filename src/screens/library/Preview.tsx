@@ -19,9 +19,10 @@ export function previewChanged(path: string | null | undefined) { if (path) vers
 
 /** `thumb` is the mod's small copy of `src` (ModEntry.thumb), shown instead of it on cards and lists; when it fails to
  *  load, the full picture shows. A card whose `thumb` is null switches to one as soon as the backend has made it.
- *  `portrait` and `label` fill the box when the mod has no picture: the character's portrait over its name. */
-export function Preview({ src, thumb: listed, className, blur, icon = "image", alt = "", portrait, label }:
-  { src: string | null | undefined; thumb?: string | null; className?: string; blur?: boolean; icon?: IconName; alt?: string; portrait?: string | null; label?: string | null }) {
+ *  `portrait` and `label` fill the box when the mod has no picture: the character's portrait over its name. `wait`
+ *  says what is loading while a new picture comes in ("Loading the new picture"), in a pill over it (LazyImg). */
+export function Preview({ src, thumb: listed, className, blur, icon = "image", alt = "", portrait, label, wait }:
+  { src: string | null | undefined; thumb?: string | null; className?: string; blur?: boolean; icon?: IconName; alt?: string; portrait?: string | null; label?: string | null; wait?: string }) {
   const made = useMadeThumb(listed === null ? src : null);
   const thumb = listed ?? made;
   const [thumbBroken, setThumbBroken] = useState(false);
@@ -36,7 +37,7 @@ export function Preview({ src, thumb: listed, className, blur, icon = "image", a
   return (
     <span className={`mod-img${blur ? " is-blurred" : ""}${className ? ` ${className}` : ""}`}>
       {url && !broken
-        ? <LazyImg src={url} alt={alt} decoding="async" draggable={false} onError={() => (useThumb ? setThumbBroken(true) : setBroken(true))} />
+        ? <LazyImg src={url} alt={alt} decoding="async" draggable={false} wait={wait} onError={() => (useThumb ? setThumbBroken(true) : setBroken(true))} />
         : portrait || label
           ? <span className="mod-img-none mod-img-stand" aria-hidden="true">
               {label && <span className="mod-img-ghost">{label}</span>}

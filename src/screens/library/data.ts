@@ -7,9 +7,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { errorKind, errorText, library, type GameId, type ModChange, type ModEntry } from "../../lib/api";
 import { held } from "../../lib/tauri";
 import { checkUpdates, queueLatest } from "../../lib/gamebanana";
-import { go, onApp, recountMods } from "../../lib/store";
+import { onApp, recountMods } from "../../lib/store";
 import { record, undo } from "../../lib/history";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { t, tn } from "../../lib/i18n";
 import { notesText } from "../../lib/notes";
 import { autoRescanPref, trashDaysPref, unsourcedPref, watchModsPref } from "../settings/automatic";
@@ -323,7 +324,8 @@ export async function changeStates(game: GameId, label: string, ons: string[], o
   const changedIds = merged.changed.map((m) => m.id);
   if (!changedIds.length) {
     const rest = briefNotes(sayF10(merged.notes));
-    if (rest.length || !merged.notes.length) toast(rest.length ? notesText(rest) : t("Nothing to change"));
+    // nothing changed: the switches and checkmarks show that already, so only notes are said
+    if (rest.length) toast(notesText(rest));
     return merged;
   }
   const rest = sayF10(merged.notes);
@@ -378,7 +380,7 @@ export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModCha
         else stuck.push(m?.name ?? id);
       }
       for (const gb of fetch) await queueLatest(game, gb);
-      if (fetch.length) toast(tn(fetch.length, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, { label: t("Downloads"), run: () => go("downloads") });
+      if (fetch.length) toast(tn(fetch.length, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, showDownloads());
       if (stuck.length) {
         const first = stuck.slice(0, 3).join(", ");
         const names = stuck.length > 3 ? t("{names} and {n} more", { names: first, n: stuck.length - 3 }) : first;

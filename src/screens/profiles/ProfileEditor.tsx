@@ -6,14 +6,14 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { dialogs, errorText, hotkeys, library, type Character, type GameId, type ModEntry, type Profile } from "../../lib/api";
 import { charNoun } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
-import { go } from "../../lib/store";
+import { currentGame, go, goIn } from "../../lib/store";
 import { onColor as inkOn } from "../../lib/theme";
 import { Icon } from "../../ui/Icon";
 import { Button, Dialog, Segmented, Tabs, TextField, Waiting } from "../../ui/kit";
 import { Popover } from "../../ui/Popover";
 import { toast } from "../../ui/toast";
 import { Preview } from "../library/Preview";
-import { closeNewProfile, makeProfile, patchProfile, useNewProfileRequest, type NewStart } from "./actions";
+import { closeNewProfile, makeProfile, patchProfile, requestEdit, useNewProfileRequest, type NewStart } from "./actions";
 import { knownProfiles, openHotkeySettings, useCharacters, useHotkeysOn } from "./data";
 import { HotkeyField } from "./HotkeyField";
 import { PROFILE_GLYPHS, ProfileIcon } from "./ProfileIcon";
@@ -117,10 +117,11 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
     const extra = Object.fromEntries(Object.entries({ description, icon, color, banner, hotkey }).filter(([, v]) => v.trim()));
     const p = await makeProfile(game, start, shownName, extra);
     if (!p) return;
-    // made already, so a combo another app holds is a note, not a reason to stay open
+    // made already, so a combo another app holds is a note, not a reason to stay open. Its button opens this
+    // profile's hotkey field again (a toast without one would get "Hotkey settings" from lib/places.ts)
     if (hotkey) {
       const clash = (await hotkeys.sync().catch(() => [])).find((x) => x.combo === hotkey);
-      if (clash) toast(clash.reason, true);
+      if (clash) toast(clash.reason, true, { label: t("Change hotkey"), run: () => { if (game !== currentGame()?.id) goIn(game, "profiles"); requestEdit(p.id, "hotkey"); } });
     }
     onClose();
   };
@@ -134,10 +135,10 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
       const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => v !== ((profile as unknown as Record<string, string | null>)[k] ?? "")));
       if (!Object.keys(changed).length) { onClose(); return; }
       if (!(await patchProfile(game, profile, changed, t("Changed {name}", { name: patch.name })))) return;
-      // another app holding the combo keeps the editor open with the field marked
+      // another app holding the combo keeps the editor open with the field marked, which says it: no toast
       const list = hotkey !== (profile.hotkey ?? "") ? await hotkeys.sync().catch(() => []) : [];
       const clash = hotkey ? list.find((x) => x.combo === hotkey) : undefined;
-      if (clash) { setTaken(tb(clash.reason)); toast(clash.reason, true); return; }
+      if (clash) { setTaken(tb(clash.reason)); return; }
       onClose();
     } catch (e) { toast(errorText(e), true); }
     finally { setSaving(false); }
@@ -158,7 +159,7 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
       <div className="profile-editor-top" style={color ? ({ "--p-color": color } as CSSProperties) : undefined}>
         <button ref={bannerBtn} type="button" className={`pe-banner${open === "banner" ? " on" : ""}`} onClick={() => toggle("banner")}
           title={banner ? t("Change the banner") : t("Add a banner")} aria-expanded={open === "banner"} aria-haspopup="dialog">
-          <Preview className="profile-editor-banner" src={banner || null} icon="image" />
+          <Preview className="profile-editor-banner" src={banner || null} icon="image" wait={t("Loading the banner")} />
           <span className="pe-hint"><Icon name="image" />{banner ? t("Change banner") : t("Add a banner")}</span>
         </button>
         <button ref={iconBtn} type="button" className={`pe-icon${open === "icon" ? " on" : ""}`} onClick={() => toggle("icon")}
@@ -214,7 +215,8 @@ function useFocusIn(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
+/** The icon and colour picker: the editor's, and the one a profile's page opens from its icon. */
+export function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
   { game: GameId; icon: string; color: string; name: string; chars: Character[]; onIcon: (v: string) => void; onColor: (v: string) => void }) {
   const [tab, setTab] = useState<IconTab>(() => tabOf(icon));
   const [q, setQ] = useState("");

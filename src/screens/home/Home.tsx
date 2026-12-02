@@ -21,7 +21,7 @@ import { gameInfo } from "../../lib/gamebanana";
 import { Badge, Button, IconButton, Skeleton, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { Portrait } from "../../ui/Portrait";
-import { menuFor, menuHandler } from "../../ui/ContextMenu";
+import { menuFor, menuHandler, openMenu } from "../../ui/ContextMenu";
 import { withoutKeys } from "../../lib/menuHints";
 import { toast } from "../../ui/toast";
 import { checkModUpdates, openModsFolder, rescan } from "../../shell/commands";
@@ -288,7 +288,8 @@ function ProfileRow({ game }: { game: GameState }) {
     const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
     const room = el.clientWidth + 0.5;
     const chip = new Map([...el.querySelectorAll<HTMLElement>(".home-pchip[data-pid]")].map((c) => [c.dataset.pid, w(c)]));
-    const add = w(el.querySelector(".home-pchip.add"));
+    // the new-profile chip and the arrow beside it
+    const add = [...el.querySelectorAll(".home-pchip.add")].reduce((n, x, i) => n + w(x) + (i ? gap : 0), 0);
     const span = (p: Profile) => (chip.get(String(p.id)) ?? 0) + gap;
     if (list.reduce((s, p) => s + span(p), add) <= room) { setFit(new Set(list.map((p) => p.id))); return; }
     const on = list.find((p) => p.active);
@@ -334,8 +335,13 @@ function ProfileRow({ game }: { game: GameState }) {
           </button>
         )}
       <button type="button" className="home-pchip add" onClick={() => void quickNewProfile(game.id)} onContextMenu={menuHandler(() => newProfileMenu(game.id))}
-        title={t("Save the mods on now as a new profile. Right-click for one with no mods, or to pick the name and icon first")} aria-label={t("New profile")}>
+        title={t("Save the mods on now as a new profile. The arrow beside it makes one with no mods, or lets you pick the name and icon first")} aria-label={t("New profile")}>
         <Icon name="plus" />
+      </button>
+      <button type="button" className="home-pchip add is-menu" aria-haspopup="menu" aria-label={t("More ways to make a profile")}
+        title={t("More ways to make a profile: one with no mods, or with the name and icon picked first")}
+        onClick={(e) => openMenu(e.currentTarget, newProfileMenu(game.id))}>
+        <Icon name="down" />
       </button>
     </div>
   );

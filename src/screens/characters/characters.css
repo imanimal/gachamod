@@ -50,6 +50,8 @@
 .char-hero { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-6); padding: var(--s-4) var(--s-5); border-radius: var(--radius-lg);
   background: var(--tex), var(--surface); box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
 .char-hero-pic { flex: none; }
+/* the words while a portrait loads (LazyImg's .img-wait) sit across the bottom of the ring, wider than it */
+.char-hero-pic .img-wait { bottom: calc(var(--s-2) * -1); max-width: none; white-space: nowrap; }
 .char-hero-icon { display: grid; place-items: center; width: 7.5rem; height: 7.5rem; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line); color: var(--text-3); }
 .char-hero-icon .i { width: 38%; height: 38%; }
 .char-hero-t { display: flex; flex-direction: column; gap: var(--s-1); flex: 1; min-width: 0; }
@@ -81,4 +83,5 @@
 @container view (max-width: 40rem) {
   .char-hero { gap: var(--s-3); }
   .char-hero-pic { width: 4.5rem !important; height: 4.5rem !important; }
+  .char-hero-pic .img-wait { max-width: 7rem; white-space: normal; }
 }

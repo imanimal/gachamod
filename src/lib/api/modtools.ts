@@ -109,10 +109,12 @@ export interface ImportResult {
 }
 
 export interface ImmGame { game: GameId; config: string; mods: number; enabled: number; withSource: number }
-export interface ImmInfo { found: boolean; dir: string | null; games: ImmGame[] }
+/** `running`: IMM is open now, so the move would refuse until it closes. */
+export interface ImmInfo { found: boolean; dir: string | null; games: ImmGame[]; running: boolean }
 /** No Reload Mod Manager's layout in one game's Mods folder. `showing`: mods its picks show now. */
 export interface NrmmGame { game: GameId; groups: number; mods: number; showing: number }
-export interface NrmmInfo { found: boolean; settings: string | null; games: NrmmGame[] }
+/** `running`: NRMM is open now, so the move would refuse until it closes. */
+export interface NrmmInfo { found: boolean; settings: string | null; games: NrmmGame[]; running: boolean }
 
 /** One vertex buffer of a mod's model: little-endian f32 arrays in base64. */
 export interface MeshBuffer { name: string; count: number; positions: string; normals: string | null; uvs: string | null }

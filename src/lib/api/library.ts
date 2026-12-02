@@ -1,6 +1,6 @@
 // Library, characters and profiles. Owner: LIBRARY area. Rust: commands/library.rs, commands/profiles.rs.
 import { call, listen } from "../tauri";
-import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type GameId, type ModChange, type ModEntry, type ModSource, type OwnedImport, type Profile, type ProfilePatch, type SidecarBack } from "./types";
+import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type GameId, type ModChange, type ModEntry, type ModSource, type OwnedImport, type Profile, type ProfilePatch, type ProfileVersion, type SidecarBack } from "./types";
 
 export interface MetaPatch {
   name?: string;
@@ -165,6 +165,11 @@ export const profiles = {
    *  profile this is a normal toggle (files renamed, one skin per character) and `change` says what moved; on another
    *  profile only its list changes and `change` is empty. */
   setMods: (profileId: number, modIds: string[], enabled: boolean) => call<SwitchReport>("profile_set_mods", { profileId, modIds, enabled }),
+  /** Earlier versions (the last 20), newest first, each with what changed after it. */
+  versions: (id: number) => call<ProfileVersion[]>("profile_versions", { id }),
+  /** Put an earlier version back. What it replaces is kept as another version. On the profile in use the mods turn on
+   *  and off like a switch. */
+  restoreVersion: (versionId: number) => call<SwitchReport>("profile_restore_version", { versionId }),
 };
 
 /** A hotkey Windows wouldn't give the app because another app holds it. */

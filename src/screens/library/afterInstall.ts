@@ -1,14 +1,15 @@
 // Right after a new mod installs (not an update): with "Turn on new mods" (default), it turns on, and its character's
 // other skin goes off unless "<game>.oneSkin" keeps both. One toast says what happened. The first time, the toast
-// offers to keep new mods off instead; when a character now has two skins, it offers switching them while playing.
-// Installs that finish close together share one toast that counts up ("Installed 7 of 12 mods"), and skins for one
-// character share one switch offer. Owner: LIBRARY area.
+// offers to keep new mods off instead. It asks nothing else: with switching skins in game on, a new skin joins its
+// character by itself, and with it off the player chose that. Installs that finish close together share one toast that
+// counts up ("Installed 7 of 12 mods"). Owner: LIBRARY area.
 import { errorText, library, queue, settings, type GameId, type ModEntry } from "../../lib/api";
 import { record } from "../../lib/history";
-import { go, currentGame, setGame } from "../../lib/store";
+import { go } from "../../lib/store";
+import { showDownloads, viewMod } from "../../lib/toastGo";
 import { dismissToast, retoast, toast, type ToastAction } from "../../ui/toast";
 import { enableNewPref } from "../settings/automatic";
-import { liveCharacterOf, liveReady, makeLive } from "../ingame/data";
+import { liveCharacterOf } from "../ingame/data";
 import { publish, restoreStates } from "./data";
 import { overlapping } from "./overlap";
 import { stops, t, tb, tn } from "../../lib/i18n";
@@ -16,7 +17,6 @@ import { stops, t, tb, tn } from "../../lib/i18n";
 const ASKED_KEY = "mods.enableNew.asked";
 /** Two installs this close together share a toast. */
 const BURST_MS = 10000;
-const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 // ── the one-time "Keep new mods off" offer ──
 // It shows once, newer toasts never push it out, and it counts as asked only once it has been used, dismissed or has
@@ -51,7 +51,6 @@ function showOffer(text: string, first: Turned) {
 type Result = { on: boolean; prefOff: boolean; off: number };
 let single: ({ id: number; at: number } & Result) | null = null;
 let burst: { id: number; n: number; on: number; prefOff: number; off: number } | null = null;
-const downloads: ToastAction = { label: t("Downloads"), run: () => go({ view: "downloads" }) };
 
 async function burstText(b: NonNullable<typeof burst>): Promise<string> {
   const s = (await queue.get().catch(() => null))?.summary;
@@ -68,32 +67,22 @@ async function burstText(b: NonNullable<typeof burst>): Promise<string> {
 }
 
 /** Say one install finished: on its own toast, or counted into the toast of the installs just before it. */
-async function say(text: string, open: ToastAction, r: Result) {
+async function say(text: string, open: ToastAction | undefined, r: Result) {
   const now = Date.now();
   if (burst) {
     const b = burst;
     b.n++; b.on += +r.on; b.prefOff += +r.prefOff; b.off += r.off;
-    if (retoast(b.id, await burstText(b), downloads)) return;
+    if (retoast(b.id, await burstText(b), showDownloads())) return;
     if (burst === b) burst = null;
   } else if (single && now - single.at < BURST_MS) {
     const s = single;
     single = null;
     const b = { id: s.id, n: 2, on: +s.on + +r.on, prefOff: +s.prefOff + +r.prefOff, off: s.off + r.off };
     burst = b;
-    if (retoast(b.id, await burstText(b), downloads)) return;
+    if (retoast(b.id, await burstText(b), showDownloads())) return;
     if (burst === b) burst = null;
   }
   single = { id: toast(text, false, open), at: now, ...r };
-}
-
-// ── switching a character's skins in game: one offer per character ──
-const switches = new Map<string, { id: number; n: number }>();
-function offerSwitch(game: GameId, who: string, skins: ModEntry[], lead: string, open: ToastAction) {
-  const key = `${game}:${who.toLowerCase()}`;
-  const act: ToastAction = { label: t("Switch in game"), run: () => makeLive(game, skins.map((m) => m.id), who) };
-  const was = switches.get(key);
-  if (was && retoast(was.id, t("Installed {n} skins for the same character. Switch them while you play?", { n: was.n + 1 }), act, false, open)) { was.n++; return; }
-  switches.set(key, { id: toast(t("{text}. Switch this character's skins while you play?", { text: lead }), false, act, open), n: 1 });
 }
 
 /** One mod, a bundle of mods, or variants of one mod (only one of them belongs on). */
@@ -152,7 +141,7 @@ const onText = (text: string, off: ModEntry[], several = false) => several
 
 /** `text` is the backend's "Installed X for Y". `modIds[0]` is the mod to turn on (the first of several variants). */
 export async function afterInstall(rawText: string, game: GameId, modIds: string[]) {
-  const open: ToastAction = { label: t("Open"), run: () => { if (currentGame()?.id !== game) setGame(game); go({ view: "library", modId: modIds[0] }); } };
+  const open = modIds[0] ? viewMod(game, modIds[0]) : undefined;
   // the backend's text in the user's language, without names
   const { text, kind } = plainText(rawText);
   const several = kind !== "one";
@@ -181,14 +170,6 @@ export async function afterInstall(rawText: string, game: GameId, modIds: string
     const turned: Turned = { game, before, ids };
     if (!openOffer() && !(await wasAsked()) && !openOffer()) { showOffer(onText(text, off, several), turned); return; }
     openOffer()?.turned.push(turned);
-
-    // two skins for one character: switching them while playing is one click away
-    const who = mod.character;
-    const skins = who ? all.filter((m) => same(m.character, who) && !m.parent) : [];
-    if (who && skins.length > 1 && !liveCharacterOf(game, mod.id) && liveReady(game)) {
-      offerSwitch(game, who, skins, onText(text, off, several), open);
-      return;
-    }
     await say(onText(text, off, several), open, { on: true, prefOff: false, off: off.length });
   } catch (e) {
     if (!enableNewPref.get()) toast(turnOnText(text, kind), false, open);

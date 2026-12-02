@@ -3,7 +3,8 @@
 // list holds Select all, Turn all on and off, and the selection's actions; the bar at the bottom then shows only while
 // that row is scrolled away. Keys: arrows move, Enter opens,
 // Space turns on or off (Shift+Space or Shift+click on the switch keeps the character's other mods on), Ctrl+Space selects, Ctrl+A selects all, F2 renames, Delete moves to the trash, Esc clears
-// the selection. On a controller, X (or the right stick pressed in) opens the focused mod's menu, which can select
+// the selection. F2, the menu's Rename and a double-click on a name rename in place (renaming.ts: in the details'
+// heading when they show the mod, else on the card). On a controller, X (or the right stick pressed in) opens the focused mod's menu, which can select
 // too. Every change records Undo. Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { type GameId, type ModEntry } from "../../lib/api";
@@ -17,12 +18,17 @@ import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Skeleton, Waiting, behindLayer } from "../../ui/kit";
 import {
-  failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, setFavourite, setParent, trashMods, updateDue, warmProfiles,
+  failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, renameMod, setFavourite, setParent, trashMods, updateDue, warmProfiles,
 } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
 import { anchorFor, askOverlap } from "./overlap";
 import { toggleMods } from "./data";
 import { askLib } from "./LibDialogs";
+import { RENAME_EVENT, startRename, type RenameRequest } from "./renaming";
+import { useShowRequest } from "./reveal";
+import { jumpToElement } from "../../lib/smoothScroll";
+import { useSelectAllKey } from "../../ui/selectAll";
+import { useRoute } from "../../lib/store";
 import { getUpdates, isBroken, noteLibrary, profileItems } from "./menus";
 import { ModCard } from "./ModCard";
 import { t, tn } from "../../lib/i18n";
@@ -72,6 +78,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const unsourced = useUnsourced();
   usePortraitsVersion();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const openId = useRoute().modId;
   const anchor = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   // every mod given shows: "Mods for adults: hidden" only keeps them out of Browse, and the cards blur their pictures
@@ -116,6 +124,48 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     io.observe(el);
     return () => io.disconnect();
   }, [more, limit, loading]);
+
+  // Show in Mods (reveal.ts): the card drawn if it's past the batch, then scrolled to, focused and flashed
+  useShowRequest(game, (id) => {
+    const at = shownRef.current.findIndex((m) => m.id === id);
+    if (at < 0 || !gridRef.current) return false;
+    setLimit((l) => Math.max(l, at + 1));
+    // the card may only draw with the next render
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const card = gridRef.current?.querySelector<HTMLElement>(`.mod-card[data-mod="${CSS.escape(id)}"]`);
+      if (!card) return;
+      jumpToElement(card, "center");
+      card.querySelector<HTMLElement>(".mod-card-hit")?.focus({ preventScroll: true });
+      card.classList.remove("is-found");
+      void card.offsetWidth;
+      card.classList.add("is-found");
+      card.addEventListener("animationend", () => card.classList.remove("is-found"), { once: true });
+    }));
+    return true;
+  }, shown);
+
+  // a Rename for a mod on this list (renaming.ts), unless the details took it or a window covers the list
+  useEffect(() => {
+    const h = (e: Event) => {
+      const r = (e as CustomEvent<RenameRequest>).detail;
+      const grid = gridRef.current;
+      if (e.defaultPrevented || r.game !== game || !grid || behindLayer(grid)) return;
+      const at = shownRef.current.findIndex((m) => m.id === r.id);
+      if (at < 0) return;
+      e.preventDefault();
+      setLimit((l) => Math.max(l, at + 1));
+      setRenaming(r.id);
+    };
+    window.addEventListener(RENAME_EVENT, h);
+    return () => window.removeEventListener(RENAME_EVENT, h);
+  }, [game]);
+  const onRename = useCallback((m: ModEntry) => startRename(game, m), [game]);
+  const onRenamed = useCallback((m: ModEntry, name: string | null) => {
+    setRenaming(null);
+    if (name) void renameMod(game, m, name);
+    // back on the card, so the arrows and F2 keep working
+    requestAnimationFrame(() => gridRef.current?.querySelector<HTMLElement>(`.mod-card[data-mod="${CSS.escape(m.id)}"] .mod-card-hit`)?.focus());
+  }, [game]);
 
   const picked = useMemo(() => shown.filter((m) => selected.has(m.id)), [shown, selected]);
   const pickedRef = useRef(picked);
@@ -287,9 +337,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       const list = selected.has(m.id) && picked.length > 1 ? picked : [m];
       void toggle(list, !list.every((x) => x.enabled), e.shiftKey);
     }
-    else if (k === "F2") { e.preventDefault(); askLib({ kind: "rename", game, mod: m }); }
+    else if (k === "F2") { e.preventDefault(); startRename(game, m); }
     else if (k === "Delete") { e.preventDefault(); void trashFromKey(selected.has(m.id) ? picked : [m], idx); }
-    else if (k.toLowerCase() === "a" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setSelected(new Set(shown.map((x) => x.id))); }
     else if (k === "Escape" && selected.size) { e.preventDefault(); e.stopPropagation(); setSelected(new Set()); }
   };
 
@@ -308,6 +357,9 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [selected, trash]);
+
+  // Ctrl+A from anywhere on the page (ui/selectAll.ts), not only from a card
+  useSelectAllKey(gridRef, shown.length ? () => setSelected(new Set(shownRef.current.map((x) => x.id))) : null);
 
   const portraitOf = (m: ModEntry) => (m.preview || !m.character ? null : portraitNow(game, m.character, icons?.get(m.character.toLowerCase()) ?? null));
 
@@ -404,7 +456,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
           <ModCard key={m.id} game={game} mod={m} index={i} row={view === "list"} selected={selected.has(m.id)} nsfw={nsfw}
             showCharacter={showCharacter} health={health.get(m.id)} portrait={portraitOf(m)}
             parentName={m.parent ? names.get(m.parent) : undefined} held={holdOn(holds, m)?.kind ?? null}
-            onOpen={onOpen} onToggle={onToggleCard} onMenu={onMenu} onUpdate={onUpdate} />
+            onOpen={onOpen} onToggle={onToggleCard} onMenu={onMenu} onUpdate={onUpdate}
+            open={openId === m.id} renaming={renaming === m.id} onRename={onRename} onRenamed={onRenamed} />
         ))}
       </div>
       {more && <div ref={sentinel} className="mod-grid-more" style={{ height: 1 }} aria-hidden="true" />}

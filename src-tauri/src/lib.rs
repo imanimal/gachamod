@@ -490,6 +490,8 @@ pub fn run() {
             commands::profiles::profile_snapshot,
             commands::profiles::profile_restore,
             commands::profiles::profile_set_mods,
+            commands::profiles::profile_versions,
+            commands::profiles::profile_restore_version,
             commands::system::game_icon,
             commands::app::settings_export,
             commands::app::settings_import_preview,

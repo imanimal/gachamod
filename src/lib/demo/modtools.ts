@@ -705,6 +705,7 @@ export function registerModtoolsDemo() {
           { game: "zzz", config: "configZZ.json", mods: 23, enabled: 9, withSource: 18 },
           { game: "gi", config: "configGI.json", mods: 7, enabled: 3, withSource: 7 },
         ].filter((g) => scenario().imm && !immMoved.has(g.game)),
+        running: false,
       };
     },
     imm_takeover: async ({ game }): Promise<ImportResult> => {
@@ -717,7 +718,7 @@ export function registerModtoolsDemo() {
     nrmm_detect: async (): Promise<NrmmInfo> => {
       await demoWait(150);
       const games = [{ game: "zzz" as const, groups: 4, mods: 15, showing: 3 }].filter((g) => scenario().nrmm && !nrmmMoved.has(g.game));
-      return { found: true, settings: "%APPDATA%\\com.aglg\\No Reload Mod Manager\\shared_preferences.json", games };
+      return { found: true, settings: "%APPDATA%\\com.aglg\\No Reload Mod Manager\\shared_preferences.json", games, running: false };
     },
     nrmm_takeover: async ({ game }): Promise<ImportResult> => {
       await demoWait(1400);

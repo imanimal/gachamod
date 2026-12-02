@@ -2,7 +2,7 @@
 // About and updates page. Owner: SETTINGS/AI area. Rust: commands/app.rs, gacha-core settings_file.rs and app_update.rs.
 import { useEffect, useState } from "react";
 import { oxford } from "../../lib/notes";
-import { Button, Checkbox, Confirm, Panel, Segmented, formatBytes } from "../../ui/kit";
+import { Button, Checkbox, Panel, Segmented, formatBytes } from "../../ui/kit";
 import { Steps, type StepItem } from "../../ui/Steps";
 import { toast } from "../../ui/toast";
 import { appUpdate, dialogs, errorText, settingsFile, shell, type ImportSummary, type UpdateCheck } from "../../lib/api";
@@ -11,7 +11,7 @@ import { currentGame, go, refreshGames } from "../../lib/store";
 import { applyGameTheme } from "../../lib/theme";
 import { getTextSize, getZoom, setTextSize, setZoom } from "../../lib/zoom";
 import { appUpdateModePref, type AppUpdateMode } from "./automatic";
-import { lang, sentences, t, tn } from "../../lib/i18n";
+import { sentences, t, tn } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 
 // ── the window's own choices (kept in localStorage, not the database) ──
@@ -50,92 +50,85 @@ const refreshGamesSafe = () => refreshGames().then(() => undefined, () => undefi
 
 export function TransferSection() {
   const [profiles, setProfiles] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<{ path: string; plan: ImportSummary } | null>(null);
+  const [busy, setBusy] = useState<"export" | "import" | null>(null);
 
   const exportNow = async () => {
     try {
       const day = new Date().toISOString().slice(0, 10);
       const path = await dialogs.saveFile({ title: t("Export settings"), defaultPath: `gachamod settings ${day}.json`, extensions: ["json"] });
       if (!path) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Saving files works in the app")); return; }
-      setBusy(true);
+      setBusy("export");
       const r = await settingsFile.export(path, profiles, readUi());
       const games = tn(r.games, "{n} game", "{n} games");
       toast(profiles ? t("Exported settings for {games} and {profiles}", { games, profiles: tn(r.profiles, "{n} profile", "{n} profiles") }) : t("Exported settings for {games}", { games }), false,
         { label: t("Show"), run: () => { shell.revealPath(path).catch((e) => toast(errorText(e), true)); } });
     } catch (e) { toast(errorText(e), true); }
-    finally { setBusy(false); }
+    finally { setBusy(null); }
   };
 
-  const pick = async () => {
+  // no question first: a backup is kept, and the toast's Undo puts the settings back
+  const importNow = async () => {
     try {
       const path = (await dialogs.pickFiles({ title: t("Import settings"), extensions: ["json"] }))?.[0];
       if (!path) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Opening files works in the app")); return; }
-      setBusy(true);
-      setPending({ path, plan: await settingsFile.preview(path) });
+      setBusy("import");
+      await apply(path);
     } catch (e) { toast(errorText(e), true); }
-    finally { setBusy(false); }
+    finally { setBusy(null); }
   };
 
   const apply = async (path: string) => {
-    const r = await settingsFile.import(path, readUi());
+    const was = readUi();
+    const r = await settingsFile.import(path, was);
     writeUi(r.ui, false);
     await refreshGamesSafe();
+    const changes = changeLines(r, Object.entries(r.ui).some(([k, v]) => isUiKey(k) && was[k] !== v));
+    // counts in the toast; what changed, the paths and the mods by name behind its expand
+    const notes: string[] = [];
+    if (r.skippedPaths.length) notes.push(tn(r.skippedPaths.length, "Skipped {n} file or folder not on this PC.", "Skipped {n} files or folders not on this PC."));
+    if (r.missingMods) notes.push(tn(r.missingMods, "{n} mod in the profiles isn't on this PC.", "{n} mods in the profiles aren't on this PC."));
+    const detail = importDetail(r, changes);
+    if (!changes.length) { toast(sentences([t("Nothing changes: your settings already match the file."), ...notes]), false, undefined, undefined, { detail }); return; }
     let backup = r.backup;
     const entry = record({
       label: t("Imported settings"),
       undo: async () => { writeUi(await settingsFile.undo(backup), true); await refreshGamesSafe(); },
       redo: async () => { const again = await settingsFile.import(path, readUi()); backup = again.backup; writeUi(again.ui, false); await refreshGamesSafe(); },
     }, true);
-    const said = [t("Imported settings.")];
-    // counts only: the import window already listed the paths and mods by name
-    if (r.skippedPaths.length) said.push(tn(r.skippedPaths.length, "Skipped {n} file or folder not on this PC.", "Skipped {n} files or folders not on this PC."));
-    if (r.missingMods) said.push(tn(r.missingMods, "{n} mod in the profiles isn't on this PC.", "{n} mods in the profiles aren't on this PC."));
-    const id: number = toast(sentences(said), false, { label: t("Undo import"), run: () => void undo(entry, id) },
-      { label: t("View backups"), run: () => go({ view: "settings", section: "disk-backups" }) });
+    const id: number = toast(sentences([t("Imported settings."), ...notes]), false, { label: t("Undo import"), run: () => void undo(entry, id) },
+      { label: t("View backups"), run: () => go({ view: "settings", section: "disk-backups" }) }, { detail });
   };
 
   return (
     <Panel title={t("Back up or move your settings")} icon="export" id="transfer">
       <p className="hint set-note">{t("One file with your settings and each game's folders, theme and launch options, to set up gachamod on another PC or keep a copy. Folders that don't exist on the other PC are skipped.")}</p>
       <div className="row">
-        <Button icon="export" busy={busy} onClick={() => void exportNow()} title={t("Save a .json file with your settings")}>{t("Export settings")}</Button>
-        <Button icon="import" disabled={busy} onClick={() => void pick()} title={t("Read a settings file. You see what changes before anything does")}>{t("Import settings")}</Button>
+        <Button icon="export" busy={busy === "export"} disabled={busy === "import"} onClick={() => void exportNow()} title={t("Save a .json file with your settings")}>{t("Export settings")}</Button>
+        <Button icon="import" busy={busy === "import"} disabled={busy === "export"} onClick={() => void importNow()} title={t("Apply a settings file. Undo puts your current settings back")}>{t("Import settings")}</Button>
         <Checkbox checked={profiles} onChange={setProfiles} label={t("Include profiles")} />
       </div>
-      {pending && (
-        <Confirm title={t("Import settings")} yes={t("Import")} onClose={() => setPending(null)} onYes={() => apply(pending.path).catch((e) => { toast(errorText(e), true); })}>
-          <ImportPlan plan={pending.plan} />
-        </Confirm>
-      )}
     </Panel>
   );
 }
 
-function ImportPlan({ plan }: { plan: ImportSummary }) {
-  const when = plan.exportedAt ? new Date(plan.exportedAt * 1000).toLocaleDateString(lang) : null;
+/** What an import changed, one line each. `ui`: the file's theme picks, colours or text size differ from the ones here. */
+function changeLines(plan: ImportSummary, ui: boolean): string[] {
   const lines: string[] = [];
   if (plan.settings) lines.push(tn(plan.settings, "{n} setting changes", "{n} settings change"));
   if (plan.games.length) lines.push(t("Folders or options change for {games}", { games: oxford(plan.games.map((name) => gameName({ name })), 20) }));
   if (plan.newProfiles.length) lines.push(t("New profiles: {profiles}", { profiles: plan.newProfiles.join(", ") }));
   if (plan.replacedProfiles.length) lines.push(t("Profiles that get the file's mods and values: {profiles}. Switch to one to apply it", { profiles: plan.replacedProfiles.join(", ") }));
-  if (Object.keys(plan.ui).length) lines.push(t("Themes, colours and text size follow the file"));
-  return (
-    <div className="set-import">
-      <p className="hint">{when
-        ? t("From gachamod {version}, exported {date}. A backup of your current settings is kept, and you can undo the import.", { version: plan.appVersion || "?", date: when })
-        : t("From gachamod {version}. A backup of your current settings is kept, and you can undo the import.", { version: plan.appVersion || "?" })}</p>
-      {lines.length ? <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul> : <p>{t("Nothing changes: your settings already match the file.")}</p>}
-      {plan.missingMods > 0 && <p className="hint">{tn(plan.missingMods, "The file's profiles name {mods}, which isn't on this PC. Profiles get the rest.", "The file's profiles name {mods}, which aren't on this PC. Profiles get the rest.",
-        { mods: plan.missingNames?.length ? oxford(plan.missingNames, 20) : tn(plan.missingMods, "{n} mod", "{n} mods") })}</p>}
-      {plan.skippedPaths.length > 0 && (
-        <>
-          <p className="hint">{t("Not on this PC, so skipped:")}</p>
-          <ul className="mono">{plan.skippedPaths.map((p) => <li key={p}>{p}</li>)}</ul>
-        </>
-      )}
-    </div>
-  );
+  if (ui) lines.push(t("Themes, colours and text size follow the file"));
+  return lines;
+}
+
+/** The import toast's detail: what changed, the mods the profiles name that aren't here, and the paths skipped. */
+function importDetail(plan: ImportSummary, changes: string[]): string | undefined {
+  const lines = [...changes];
+  if (plan.missingMods > 0) lines.push(tn(plan.missingMods, "The file's profiles name {mods}, which isn't on this PC. Profiles get the rest.", "The file's profiles name {mods}, which aren't on this PC. Profiles get the rest.",
+    { mods: plan.missingNames?.length ? oxford(plan.missingNames, 20) : tn(plan.missingMods, "{n} mod", "{n} mods") }));
+  if (plan.skippedPaths.length) lines.push(t("Not on this PC, so skipped:"), ...plan.skippedPaths);
+  return lines.length ? lines.join("\n") : undefined;
 }
 
 // ── updates (the "gachamod updates" panel on About and updates) ──

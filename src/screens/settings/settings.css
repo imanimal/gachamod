@@ -93,15 +93,14 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .swatch-pick { display: grid; place-items: center; }
 .swatch-pick:not(.on) { background: var(--surface-2); color: var(--text-2); }
 .swatch-pick .i { width: 1.05rem; height: 1.05rem; }
-.set-import ul { margin: var(--s-2) 0; padding-left: 1.2rem; display: grid; gap: var(--s-1); }
-.set-import ul.mono { font-size: var(--t-small); word-break: break-all; }
-.set-import > p + p { margin-top: var(--s-2); }
 .set-update { margin-bottom: var(--s-4); }
 .set-update:last-child { margin-bottom: 0; }
 .set-update .progress { margin-top: var(--s-2); }
 
 /* custom themes: cards with delete and menu buttons, and the editor under them */
 .ctheme { position: relative; display: flex; min-width: 0; }
+/* a custom theme being renamed: the field covers the name under the preview */
+.ctheme .name-field.ctheme-name { position: absolute; left: var(--s-3); right: var(--s-3); bottom: var(--s-3); width: auto; margin: 0; padding: var(--s-1) var(--s-2); font-weight: 700; }
 .ctheme > .card { flex: 1; min-width: 0; }
 .ctheme-acts { position: absolute; top: .85rem; right: .85rem; display: flex; gap: var(--s-1); opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .ctheme-acts > .ibtn { background: var(--surface); box-shadow: var(--shadow); }

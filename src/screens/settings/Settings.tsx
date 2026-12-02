@@ -244,9 +244,9 @@ function GameRow({ game }: { game: GameState }) {
         )}
         {game.viaXxmi && game.importerDir && (
           <span className="row">
-            <Button size="sm" variant="ghost" icon="trash" busy={removing} disabled={setup.running}
+            <Button size="sm" variant="ghost" icon="trash" busy={removing} disabled={setup.running || game.running}
               onClick={() => { setRemoving(true); void uninstallLoaders([game.id]).finally(() => setRemoving(false)); }}
-              title={t("Moves {game}'s mod loader to the Recycle Bin. The Mods folder and saved mod settings stay, and Install again brings it back", { game: gameShort(game) })}>{t("Uninstall mod loader")}</Button>
+              title={game.running ? t("Close {game} first. It has the mod loader's files open", { game: gameShort(game) }) : t("Moves {game}'s mod loader to the Recycle Bin. The Mods folder and saved mod settings stay, and Install again brings it back", { game: gameShort(game) })}>{t("Uninstall mod loader")}</Button>
           </span>
         )}
         {!game.xxmi && !game.importerDir && meta.loader && (
@@ -323,6 +323,12 @@ function XxmiSection() {
   const update = st?.version && st.latest && st.version !== st.latest;
   const loaderUpdate = !!update || !!st?.importers.some((i) => i.latestVersion && i.deployedVersion && i.latestVersion !== i.deployedVersion);
   const [asking, setAsking] = useState(false);
+  // XXMI Launcher and the games hold the loader's files open, so uninstalling waits for them to close. Coming back to
+  // this window reads the launcher's state again
+  const busyGame = useGames().find((g) => g.xxmi && g.running);
+  useEffect(() => { window.addEventListener("focus", load); return () => window.removeEventListener("focus", load); }, [load]);
+  const blocked = st?.running ? t("Close XXMI Launcher first. It rewrites the settings when it closes")
+    : busyGame ? t("Close {game} first. It has the mod loader's files open", { game: gameShort(busyGame) }) : null;
 
   return (
     <Panel title={t("XXMI Launcher")} icon="package" id="xxmi">
@@ -358,8 +364,8 @@ function XxmiSection() {
               title={loaderUpdate ? t("XXMI Launcher installs the updates when it opens") : undefined}>{loaderUpdate ? t("Update in XXMI Launcher") : t("Open XXMI Launcher")}</Button>
             <Button variant="ghost" onClick={() => void pick()} title={t("For a portable copy of XXMI Launcher")}>{t("Use another folder")}</Button>
             {root && <Button variant="ghost" onClick={() => void reset()} title={t("Look for XXMI Launcher where the installer puts it")}>{t("Use the usual folder")}</Button>}
-            <Button id="set-xxmi-uninstall" variant="ghost" icon="trash" disabled={setup.running} onClick={() => setAsking(true)}
-              title={t("Moves XXMI Launcher and every game's mod loader to the Recycle Bin. Mods folders stay")}>{t("Uninstall XXMI Launcher")}</Button>
+            <Button id="set-xxmi-uninstall" variant="ghost" icon="trash" disabled={setup.running || !!blocked} onClick={() => setAsking(true)}
+              title={blocked ?? t("Moves XXMI Launcher and every game's mod loader to the Recycle Bin. Mods folders stay")}>{t("Uninstall XXMI Launcher")}</Button>
           </div>
         </>
       )}

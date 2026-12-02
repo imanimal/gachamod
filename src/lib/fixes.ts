@@ -9,7 +9,8 @@ import { backups, errorText, fixers as fixersApi, fixes as fixesApi, type FixAll
 import { gbToolId, newestFile, toolPage, type GbFile } from "./gamebanana";
 import { linkToast, record, undo } from "./history";
 import { jsonPref, pref } from "./prefs";
-import { emitApp, go, onApp } from "./store";
+import { currentRoute, emitApp, go, onApp } from "./store";
+import { viewMod } from "./toastGo";
 import { timeAgo } from "../ui/kit";
 import { stops, t, tb, tn } from "./i18n";
 import { toast } from "../ui/toast";
@@ -267,7 +268,9 @@ export async function fixMods(game: GameId, ids: string[]): Promise<number> {
   }
   // one toast: a single mod gets its own story, several get a count and the way to the list
   const lines: string[] = [];
-  let view: { label: string; run: () => void } | undefined = VIEW_FIXES;
+  // no way to where the user is already: the Fixes list, or the details of the one mod
+  const r = currentRoute();
+  let view: { label: string; run: () => void } | undefined = r.view === "library" && r.tab === "problems" ? undefined : VIEW_FIXES;
   if (ids.length === 1) {
     const id = ids[0]!;
     const c = out.changed.find((x) => x.b.modId === id);
@@ -279,7 +282,7 @@ export async function fixMods(game: GameId, ids: string[]): Promise<number> {
       lines.push(t("{note}. {needs}", { note: did, needs: NEEDS }));
     }
     lines.push(...out.notes, ...out.errors);
-    view = { label: t("View mod"), run: () => go({ view: "library", modId: id }) };
+    view = viewMod(game, id);
   } else {
     const fixedLine = tn(fixedN, "Fixed {n} mod", "Fixed {n} mods"), stillLine = tn(stillN, "{n} still broken", "{n} still broken");
     if (fixedN && stillN) lines.push(t("{fixed}, {still}", { fixed: fixedLine, still: stillLine }));

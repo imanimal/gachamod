@@ -10,6 +10,7 @@ import { emitApp, go } from "../../lib/store";
 import { onKeysChanged, recordBackups } from "../../ui/KeyEditor";
 import { t, tb, tn } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { problemSeenKey } from "./toolsBadge";
 
 // ── ignoring ──
@@ -173,7 +174,7 @@ export async function downloadAgain(game: GameId, m: ModProblems) {
     const file = same ?? bestFile(mod);
     if (!file) { toast(t("The mod has no file to download on GameBanana"), true); return; }
     await queueModFile(game, mod, file, m.modId, !same);
-    toast(t("Downloading the mod again"), false, { label: t("Show"), run: () => go("downloads") });
+    toast(t("Downloading the mod again"), false, showDownloads());
   } catch (e) { toast(errorText(e), true); }
 }
 

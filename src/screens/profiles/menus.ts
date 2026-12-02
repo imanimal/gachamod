@@ -6,7 +6,7 @@ import { t } from "../../lib/i18n";
 import { registerCommands, type Command } from "../../lib/search";
 import { currentGame, currentRoute, go } from "../../lib/store";
 import { menuFor, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
-import { deleteProfile, duplicateProfile, exportProfile, quickNewProfile, requestEdit, saveInto, startNewProfile, switchTo } from "./actions";
+import { deleteProfile, duplicateProfile, exportProfile, openVersions, quickNewProfile, requestEdit, saveInto, startNewProfile, switchTo } from "./actions";
 import { hotkeysOn, knownProfiles, loadProfiles, switchingNow } from "./data";
 
 registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[] => {
@@ -30,6 +30,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
     { label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) },
     { label: t("Replace with the mods on now"), icon: "pin", disabled: p.active,
       title: p.active ? t("It's on now, so it follows your changes already") : t("Replaces {name}'s mods with the ones on now", { name: p.name }), onClick: () => void saveInto(game, p) },
+    { label: t("Restore an earlier version"), icon: "history", title: t("Puts back the mods it had before a change. The last 20 versions are kept"), onClick: () => openVersions(p.id) },
     { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),
       onClick: () => requestEdit(p.id, "hotkey") },
     { label: t("Share as .gachamod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
@@ -39,7 +40,8 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
   ];
 });
 
-/** Right-click on a "New profile" button (sidebar, Home): the ways to make one besides the one-click default. */
+/** The ways to make a profile besides the one-click default: right-click on a "New profile" button (sidebar, Home), or
+ *  the arrow beside it. */
 export const newProfileMenu = (game: GameId): MenuEntry[] => [
   { label: t("New profile from the mods on now"), icon: "plus", onClick: () => void quickNewProfile(game) },
   { label: t("New profile with no mods"), icon: "plus", title: t("Every mod off, for playing without mods"), onClick: () => startNewProfile(game, "empty") },

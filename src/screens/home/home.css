@@ -81,6 +81,9 @@
 .home-pchip-on { color: var(--p-color, var(--accent)); flex: none; }
 .home-pchip .spin { width: 1rem; height: 1rem; flex: none; }
 .home-pchip.add { width: 2.3rem; padding: 0; justify-content: center; color: var(--text-3); }
+/* the arrow beside the new-profile chip: the other ways to make one */
+.home-pchip.add.is-menu { width: 1.7rem; margin-left: calc(-1 * var(--s-1)); }
+.home-pchip.add.is-menu .i { width: .85rem; height: .85rem; }
 .home-pchip.is-more { padding: 0 var(--s-3); font-variant-numeric: tabular-nums; }
 .home-pchip-skel { width: 10rem; height: 2.3rem; border-radius: 999px; }
 

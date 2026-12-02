@@ -22,10 +22,12 @@ import { SideDeco } from "../ui/Deco";
 import { toast } from "../ui/toast";
 import { PlayButton } from "../screens/home/PlayButton";
 import { extIcon } from "../screens/extensions/Extensions";
-import { quickNewProfile, switchTo } from "../screens/profiles/actions";
+import { quickNewProfile, renameProfile, requestEdit, switchTo } from "../screens/profiles/actions";
 import { useProfileOrder, useProfiles, useSwitching } from "../screens/profiles/data";
 import { newProfileMenu } from "../screens/profiles/menus";
 import { ProfileThumb } from "../screens/profiles/ProfileThumb";
+import { NameField, useRenameClick } from "../ui/Rename";
+import type { DragSort } from "../ui/dragSort";
 import { downloadsTipText, useDownloadsCounts } from "../screens/browse/downloadsTip";
 import { AccountCard, MiniAccount } from "./AccountCard";
 import { useHint } from "./hints";
@@ -282,8 +284,10 @@ function Nav({ disabled }: { disabled: boolean }) {
 
 function ProfileList({ game }: { game: GameState }) {
   const { list, move } = useProfileOrder(game.id, useProfiles(game.id).list);
-  const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null || renaming !== null);
   const collapsed = useSideCollapsed();
+  const route = useRoute();
   // a switch started anywhere (this list, Home, a menu, search) shows here
   const sw = useSwitching();
   const busy = sw?.game === game.id ? sw.id : null;
@@ -295,9 +299,11 @@ function ProfileList({ game }: { game: GameState }) {
 
   const create = () => void quickNewProfile(game.id);
   const createMenu = (e: ReactMouseEvent) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, newProfileMenu(game.id)); };
+  // the folded sidebar shows no names, so a rename there opens the profile's own place for it
+  const rename = (p: Profile) => (collapsed ? requestEdit(p.id, "rename") : setRenaming(p.id));
 
   const ctx = (p: Profile) => (e: ReactMouseEvent) => {
-    const items = withoutKeys(menuFor("profile", { game: game.id, id: p.id }));
+    const items = withoutKeys(menuFor("profile", { game: game.id, id: p.id }), ["F2"]);
     const fallback: MenuEntry[] = [
       { label: p.active ? t("Active") : t("Switch to {name}", { name: p.name }), icon: "swap", disabled: p.active, onClick: () => void pick(p) },
       currentRoute().view === "profiles" && currentRoute().profile === undefined
@@ -306,7 +312,9 @@ function ProfileList({ game }: { game: GameState }) {
     ];
     e.preventDefault(); e.stopPropagation();
     const many = (list?.length ?? 0) > 1;
-    openMenu({ x: e.clientX, y: e.clientY }, [...(items.length ? items : fallback), many && "-", ...(many ? moveMenu(sort, p.id) : [])]);
+    // Rename turns the name here into a field, like F2
+    const here = items.map((x) => (x && typeof x === "object" && "keys" in x && x.keys === "F2" ? { ...x, onClick: () => rename(p) } : x));
+    openMenu({ x: e.clientX, y: e.clientY }, [...(here.length ? here : fallback), many && "-", ...(many ? moveMenu(sort, p.id) : [])]);
   };
 
   return (
@@ -320,28 +328,62 @@ function ProfileList({ game }: { game: GameState }) {
         {(list ?? []).map((p) => (
           // the list item adds no box, so the button stays the list's flex item
           <div key={p.id} role="listitem" style={{ display: "contents" }}>
-            <button type="button" className={`side-p${p.active ? " on" : ""}`} aria-current={p.active ? "true" : undefined}
-              style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
-              title={busy === p.id ? t("Switching to {name}", { name: p.name })
-                : p.active ? (p.hotkey ? t("{name} is on ({key} in game). Click to see the mods", { name: p.name, key: p.hotkey }) : t("{name} is on. Click to see the mods", { name: p.name }))
-                : p.hotkey ? t("Switch to {name} ({key} in game)", { name: p.name, key: p.hotkey }) : t("Switch to {name}", { name: p.name })}
-              onClick={() => void pick(p)} onContextMenu={ctx(p)} {...sort.item(p.id)}>
-              <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={collapsed ? 34 : 28} />
-              <span className="side-p-t" title={p.name}>{p.name}</span>
-              {busy === p.id ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="side-p-on" /> : p.hotkey ? <kbd className="side-p-k">{p.hotkey}</kbd> : null}
-            </button>
+            <SideProfile game={game} p={p} busy={busy === p.id} collapsed={collapsed} sort={sort}
+              // Windows: a slow second click on the name of the one that's on, with its page open, renames it
+              selected={p.active && route.view === "profiles" && route.profile === p.id}
+              renaming={renaming === p.id && !collapsed} onPick={() => pick(p)} onMenu={ctx(p)} onRename={() => rename(p)}
+              onRenamed={(name) => { setRenaming(null); if (name) void renameProfile(game.id, p, name); }} />
           </div>
         ))}
         {list !== null && (
-          <div role="listitem" style={{ display: "contents" }}>
+          <div role="listitem" className="side-p-split">
             <button type="button" className="side-p side-p-add" onClick={create} onContextMenu={createMenu}
-              title={t("New profile from the mods on now. Right-click for one with no mods, or to pick the name and icon first")}>
+              title={t("New profile from the mods on now. The arrow beside it makes one with no mods, or lets you pick the name and icon first")}>
               <span className="side-p-plus"><Icon name="plus" /></span>
               <span className="side-p-t">{t("New profile")}</span>
+            </button>
+            <button type="button" className="side-p-more" aria-haspopup="menu" aria-label={t("More ways to make a profile")}
+              title={t("More ways to make a profile: one with no mods, or with the name and icon picked first")}
+              onClick={(e) => openMenu(e.currentTarget, newProfileMenu(game.id))}>
+              <Icon name="down" />
             </button>
           </div>
         )}
       </div>
     </section>
+  );
+}
+
+/** One profile in the sidebar's list. Its name turns into a field to rename it (F2, a double-click on the one that's
+ *  on, or a slow second click while its page is open); Enter saves, Esc puts the old name back. */
+function SideProfile({ game, p, busy, collapsed, sort, selected, renaming, onPick, onMenu, onRename, onRenamed }: {
+  game: GameState; p: Profile; busy: boolean; collapsed: boolean; sort: DragSort<number, HTMLDivElement>; selected: boolean; renaming: boolean;
+  onPick: () => void; onMenu: (e: ReactMouseEvent) => void; onRename: () => void; onRenamed: (name: string | null) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const renameClick = useRenameClick(selected, onRename);
+  const style = p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined;
+  const thumb = <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={collapsed ? 34 : 28} />;
+  if (renaming) {
+    return (
+      <div className={`side-p is-renaming${p.active ? " on" : ""}`} style={style}>
+        {thumb}
+        <NameField value={p.name} label={t("Profile name")} maxLength={60} className="side-p-t"
+          onDone={(name) => { onRenamed(name); window.setTimeout(() => ref.current?.focus(), 0); }} />
+      </div>
+    );
+  }
+  const item = sort.item(p.id);
+  return (
+    <button ref={ref} type="button" className={`side-p${p.active ? " on" : ""}`} aria-current={p.active ? "true" : undefined} style={style}
+      title={busy ? t("Switching to {name}", { name: p.name })
+        : p.active ? (p.hotkey ? t("{name} is on ({key} in game). Click to see the mods, F2 renames", { name: p.name, key: p.hotkey }) : t("{name} is on. Click to see the mods, F2 renames", { name: p.name }))
+        : p.hotkey ? t("Switch to {name} ({key} in game)", { name: p.name, key: p.hotkey }) : t("Switch to {name}", { name: p.name })}
+      onClick={onPick} onContextMenu={onMenu} {...item}
+      onKeyDown={(e) => { if (e.key === "F2" && !e.altKey && !e.ctrlKey) { e.preventDefault(); onRename(); return; } item.onKeyDown(e); }}>
+      {thumb}
+      <span className="side-p-t" title={p.name} {...(p.active ? renameClick : {})}>{p.name}</span>
+      {busy ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="side-p-on" /> : p.hotkey ? <kbd className="side-p-k">{p.hotkey}</kbd> : null}
+    </button>
   );
 }

@@ -102,6 +102,23 @@ Cargo.toml dependencies: add a crate to `crates/gacha-core/Cargo.toml` with Edit
   ignored don't count. The sidebar shows it in red on Mods in place of the update count while it isn't 0, and its
   number opens the Problems tab, which shows the same count.
 - Current game: `useGame()`; switching games re-mounts the view (App keys `main.view` by game and view).
+- Renaming in place (`ui/Rename.tsx`) works like Windows Explorer in every list: a double-click on a name, or a
+  click on the name of the item that is already selected (or open) followed by a pause, turns it into a field
+  (`useRenameClick`, `NameField`). F2 and a menu's Rename open the same field. Enter or clicking away saves, Esc puts
+  the old name back. A heading that is only ever one thing, like a profile's page title, renames on one click
+  (`RenameTitle`).
+- Selecting: a list with a selection registers with `useSelectAllKey` (`ui/selectAll.ts`), so Ctrl+A selects its
+  items wherever focus is, unless a text field has it or a menu is open. With several lists on screen the one holding
+  focus answers, and a list behind a window waits. `ThumbList` selects with `selected` and `onSelect` (Ctrl+click,
+  Shift+click, Ctrl+Space, Shift+arrows, Esc, and menu entries for a controller); `SelectionBar` is the bar a
+  selection shows.
+- A picture that changes says so: `LazyImg`'s `wait` names what is loading ("Loading picture 3 of 6") in a pill
+  over the old picture, which dims until the new one arrives; past ten seconds the pill says what could be slow.
+  `Preview` and `Portrait` pass `wait` on. Every LazyImg marks itself `img[data-loading]` meanwhile.
+- No pointless prompts: a toast button that goes somewhere (`lib/toastGo.ts`: Show downloads, View mod) is left off
+  when that place is on screen already, and nothing offers what the current state can't do. Game actions wait for the
+  game (or for it to close, like clearing the shader cache), Undo and Redo with nothing to do stay quiet, and a choice
+  the player already made (switching in game off) isn't asked about again.
 - Settings: small strings via `settings.get/set` (UI) or `Db::setting` (Rust). Key names are dotted and per game when
   per game: `"<game>.oneSkin"`, `"ui.nsfw"`, `"player"` (JSON, from older versions; only extensions read it now), `"xxmi.root"`, `"<game>.launch"` (JSON).
 
@@ -299,13 +316,21 @@ UI:
   Mods, the roster, profiles, Home, Storage, Trash and the in-game panel), name, character (or the type, a link to that type's chip), a Toggle that turns the mod on/off immediately (with Undo
   through history.record), badges (Update, Conflict, Keys), a "..." menu (Open folder, Move to character, Export as
   .gachamod: `emitApp({type:"export-mods"})`, Open on GameBanana, Remove). Multi-select with Ctrl/Shift click and a
-  bulk bar (Turn on, Turn off, Export, Remove). A mod's menu and its details set its problems aside (`lib/holds.ts`,
+  bulk bar (Turn on, Turn off, Export, Remove). Renaming works like Windows Explorer (`ui/Rename.tsx`): a double-click
+  on a card's name, a slow second click on the name of the mod whose details are open, F2 or the menu's Rename. It
+  happens where the mod shows (`library/renaming.ts`): in the details' heading when they show that mod, else on the
+  card, else in the rename dialog. In the pop-over layout a double-click's second press lands on the backdrop, which
+  ignores it, so the details open and their heading renames. A mod's menu and its details set its problems aside (`lib/holds.ts`,
   setting "problems.held"): "Ignore problems" hides every warning (red marks, the Problems tab, the red count on Mods)
   and ignores its conflicts on both sides until "Show problems again"; "Wait for an update" hides the game update
   warning until the mod's file, version or install time changes, and its card says "Waiting for update". A mod set to "Ignore problems" shows an "Ignored" tag in the conflict spot of its card, which opens its details. Fixes in
   Mods › Problems lists both under Muted, and its "Turn off and mute" waits for an update. "Rescan" button and an automatic scan when the screen opens if the
   last scan is over 30 seconds old; while Mods folders are watched, only the session's first visit scans. Empty state explains where mods come from (Browse, or drop an archive).
-- Mod drawer (`Drawer` from the kit) on card click: big preview, name (editable inline), character picker (combobox
+- Mod drawer (`Drawer` from the kit) on card click: big preview (a click picks a new picture, or drop one on it),
+  name (a click, Enter or F2 renames it in place, `RenameTitle`), and beside it View in Browse and, when the details
+  are open away from the mod's list (a profile, Updates, another character), Show in Mods (`library/reveal.ts`, also in
+  the mod's menu): its character's page, or its type's, with the card scrolled to, focused and ringed for a moment; the
+  details close unless the Mods layout keeps them in a pane, character picker (combobox
   over characters), tags, notes, source link, version, size, folder path with Open, then `<ModInsides mod={mod} />`
   from `screens/modtools/ModInsides.tsx` (MODTOOLS fills it), then Remove. Opens directly for `route.modId`.
 - The roster, All mods, Updates, Problems and Trash (`route.tab` "roster", "all", "updates", "problems", "archive"): a
@@ -329,7 +354,9 @@ UI:
   mod whose files are still on the PC says "Files on PC" with Put back and Delete; once "trash.days" passes it says
   "Record only" (name, settings, GameBanana link, no files) with Download again and Forget. A mod with files still here
   has "Open folder" in its menu (and its size opens the same folder). The page says plainly
-  that the files are what goes after the set days, and the record stays.
+  that the files are what goes after the set days, and the record stays. Ctrl+click, Shift+click and Ctrl+A select
+  several; the bar that shows with a selection puts them back, downloads them again or deletes them, with one confirm
+  for the ones with files and one Undo toast for the records.
 - Update check: on open (and every 30 min while open) call `checkUpdates(mods)` from lib/gamebanana.ts (ONLINE
   provides it; until then it returns []), then `library.markUpdates`. An Update badge's button queues the best file
   (`bestFile`, below) with `meta.replaces` set (ONLINE's `queueModFile` helper in lib/gamebanana.ts, see ONLINE). A
@@ -374,19 +401,42 @@ UI:
     in" (managers.rs, with Undo).
 - `screens/profiles/*` (HOME/PROFILES area). `Profiles.tsx` (view "profiles"): cards with a mural of the profile's
   mods (`ProfileThumb` size "card"; a banner the user picked wins), icon, colour stripe, name, mod count, hotkey and
-  an "On now" badge. Clicking a card switches (toast with what changed and Undo). "New profile" (here, the sidebar,
-  Home's + chip, search) opens the editor in create mode (`startNewProfile`, drawn by `NewProfileHost` in App): the
-  name is filled in and selected, "Start with" picks the mods on now or no mods ("Empty profile" opens it on no mods),
-  and Enter or Create makes it, so the defaults are one extra click. F2 renames on the card, Del deletes, arrows move
-  between cards. Every change goes through `profiles/actions.ts` with Undo: create, duplicate, rename, edit
-  (`ProfileEditor`: name, description, icon,
-  colour, banner, hotkey), save the mods on now into a profile, delete (snapshot, delete, Undo restores it whole).
+  an "On now" badge. Clicking a card opens its page; its Switch button switches (toast with what changed and Undo).
+  "New profile" in the header and the empty state opens the editor in create mode (`startNewProfile`, drawn by
+  `NewProfileHost` in App): the name is filled in and selected, "Start with" picks the mods on now or no mods ("Empty
+  profile" opens it on no mods), and Enter or Create makes it. The sidebar's New profile and Home's + chip make one from
+  the mods on now in one click (`quickNewProfile`, then the card's name is a field); the arrow beside each (and a
+  right-click) opens `newProfileMenu`: no mods, or the name and icon first. F2 renames on the card (`NameField` from
+  ui/Rename.tsx), Del deletes, arrows move between cards. Ctrl+click, Shift+click, Ctrl+Space and Ctrl+A select cards
+  (Esc clears) and a bar at the bottom deletes them as one step (`deleteProfiles`, one profile always stays). Every
+  change goes through `profiles/actions.ts` with Undo: create, duplicate, rename, edit (`ProfileEditor`: name,
+  description, icon, colour, banner, hotkey), save the mods on now into a profile, restore an earlier version, delete
+  (snapshot, delete, Undo restores it whole).
   `menus.ts` registers the "profile" right-click menu (switch, edit, rename, duplicate, save the mods on now into it,
-  hotkey, export, delete) and the search's profile commands ("Switch to Story mode", "New profile with no mods";
-  "loadout" and "preset" find them). While "hotkeys.enabled" is "0" (`useHotkeysOn` in `profiles/data.ts`) the card's key reads
-  "(off)" and opens Settings, Hotkeys; the editor's hint and the menu's tip say the key does nothing. `requestEdit(id, "all" | "rename" | "hotkey")` lets a menu anywhere open the
-  editor: it goes to Profiles, which answers it. `ProfileIcon`'s `profileFace` picks the fallback picture (emoji,
-  character portrait, the layers glyph for "Default", initials) for the cards and the sidebar's mini thumbnails.
+  restore an earlier version, hotkey, export, delete) and the search's profile commands ("Switch to Story mode", "New
+  profile with no mods"; "loadout" and "preset" find them). While "hotkeys.enabled" is "0" (`useHotkeysOn` in
+  `profiles/data.ts`) the card's key reads "(off)" and opens Settings, Hotkeys; the editor's hint and the menu's tip
+  say the key does nothing. `requestEdit(id, "all" | "rename" | "hotkey")` lets a menu anywhere open the editor: it
+  goes to Profiles, which answers it (Rename on a profile's own page turns its heading into a field instead).
+  `ProfileIcon`'s `profileFace` picks the fallback picture (emoji, character portrait, the layers glyph for "Default",
+  initials) for the cards and the sidebar's mini thumbnails.
+  - A profile's page (`ProfilePage.tsx`, keyed by the profile so another profile's page never shows the last one's
+    mods while its own load): the heading renames on a click (`RenameTitle`), the icon opens the icon and colour
+    picker beside it (saved as one step when the picker closes). Tabs "In this profile" and "Add mods", search and a
+    sort (Character, Name, Newest first; setting "profiles.modSort"). Each card's switch puts the mod in the profile or
+    takes it out (on the profile in use that is turning it on or off). A row over the list: Select all (Ctrl+A),
+    and Add all / Remove all for the mods shown, or with a selection (Ctrl+click, Shift+click, Shift+arrows,
+    Ctrl+Space) Add to profile, Remove from profile, More (the mod menu) and Move to trash; the same bar floats at
+    the bottom once the row is scrolled away. In the item menus "Remove from profile" (Del) takes the place of the
+    mod menu's trash entry and "Move to trash" (Shift+Del, gone from every profile, back with Undo) comes after it.
+    Several mods at once toast with Undo; one card's switch is quiet.
+  - Earlier versions: the history button on the page and the menu's "Restore an earlier version" (`openVersions`,
+    which goes to the page) open a dialog listing the kept versions, newest first: what changed after each ("Before
+    you added Ellen Joe and took out 2 others"), its mod count and when. Restore puts one back (`restoreVersion`,
+    Undo puts back what it replaced).
+- Sidebar profile list (Sidebar.tsx `ProfileList`, HOME/PROFILES area): a click on the one that's on opens its page;
+  with that page open, a slow second click on its name renames it in place (`useRenameClick`), and so does a
+  double-click on its name or F2 on any row (Enter saves, Esc puts the old name back). Folded, F2 opens the editor.
 - Demo (`lib/demo/library.ts`): seed ~24 believable mods for "zzz" (Ellen Joe, Miyabi, Jane Doe, Zhu Yuan, Burnice,
   Yanagi, Astra Yao, Evelyn ...), ~12 for "gi", ~8 for "ww", with GameBanana-style preview URLs from
   images.gamebanana.com where you can find real ones through the API, or none; characters with real GameBanana
@@ -455,6 +505,15 @@ PrivateExtractIconsW, reads it as a 32-bit BI_RGB DIB (old icons without alpha u
   hotkeys and a settings export follow it.
 - `profile_set_mods(profileId, modIds, enabled)`: on the active profile a normal toggle (one skin per character,
   files renamed); on another profile only its rows change. Returns a SwitchReport (`varsPending` false).
+- Versions (`profile_versions`): before a change to which mods a profile has on or to its saved values, its rows are
+  kept in `profile_versions` (`why`: "toggle" for one or two mods, "mods" for more, "switch" when switching away saved
+  new values, "capture", "restore"), the last 20 per profile. A "toggle" within ten minutes of the newest version,
+  itself a "toggle", joins it, so a run of clicks is one version. `profile_versions(id)` lists them newest first with
+  the installed mods on in each and what changed after it (`added`, `removed` by name, `options`).
+  `profile_restore_version(versionId)` writes its rows back (mods it doesn't name keep theirs) and keeps what it
+  replaced as a "restore" version; on the active profile it reads the values in the game first, then turns mods on
+  and off and writes the values like a switch. A deleted profile keeps its versions until the next start, so Undo of
+  the delete gets them back.
 
 ### Characters
 
@@ -862,16 +921,18 @@ UI:
 ### Browse in detail (current build)
 
 The banner (`screens/browse/Banner.tsx`, sources in `bannerPicks.ts`) sits above the full Browse grid when nothing is
-searched or filtered: the mod of the day first, then GameBanana's top mods added today and this week
-(`topMods`, Game/TopSubs filled in from Mod/Multi), one wide slide at a time with the picture, name, character,
+searched or filtered: GameBanana's top mods added today and this week first (`topMods`, Game/TopSubs filled in from
+Mod/Multi), then the mod of the day, one wide slide at a time with the picture, name, character,
 creator, likes, the card's main button (`quickAction`, I or X on a controller) and View details. Arrow keys, the
 arrow buttons, the dots, the wheel, a mouse drag and touch move whole slides; it never moves by itself. The mod of the
 day comes from the hand-picked list `curated/picks.json` (docs/picks.md), read from GitHub's `animal/game-themes`
 branch at most once a day (`PICKS_BRANCH`), with the built-in copy until then; the day picks it and it goes round the
-list. A game with no pick it can show gets one from TopSubs' month, 3-month, 6-month and year spans instead (one
-not installed and not blurred where there is one), kept for the day in `gm.gb.daypick.<game>`. Neither read holds
-Browse up: the banner waits only for TopSubs ("Asking GameBanana for trending mods"), drawing at once from the kept
-copy when there is one, and the hand pick takes the front slide when it arrives. The Mod of the day switch
+list. A game with no pick it can show gets one from TopSubs' month, 3-month, 6-month and year spans only when one
+passes every check: an outfit with a picture, not trending now, High quality (`filterHq`), not marked for adults, no
+content ratings on its mod page and no adult words in its name (`adultName`); one not installed comes first. With
+none, there is no mod of the day. Either pick is kept for the day in `gm.motd.day.<game>`. The banner waits only for
+TopSubs ("Asking GameBanana for trending mods"), drawing at once from the kept copy when there is one; the mod of the
+day joins at the end when it arrives. The Mod of the day switch
 (`fun.motd`, `handPicksPref`; in Settings, Fun extras and in Online lookups) stops the picks read, and the banner
 then uses the TopSubs pick. Only people who can push to the repository can change the list, so the app needs no
 sign-in. Pref `browse.banner` (Settings, GameBanana, Browse; the
@@ -885,7 +946,7 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
 - Sort, type, High quality, Following and Hide installed are remembered per game in localStorage
   `gm.browse.filters.<game>` (`useFilters`, `setFilters`). The character, category and search last only while the
   browser stays open: a browser that mounts fresh drops them (`beginVisit`) unless something opened it to show them
-  (`openWithFilters`: a category link, See all, Expand). Mods hidden with Not interested (`browse.hidden`, names in `browse.hidden.names`) are listed under Filters, View hidden mods, with Show again for one or all. Home strips and creator pages say how many mods they left out (hidden, blocked creator, for adults), and a creator page can show the hidden ones. A saved filter set keeps them on purpose. Sorts: Ripe (the default), For you, New, Updated, Popular this week, Popular this month, Most downloaded, Most
+  (`openWithFilters`: a category link, See all, Expand). Mods hidden with Not interested (`browse.hidden`, names in `browse.hidden.names`) are listed under Filters, View hidden mods, with Show again for one or all. Home strips and creator pages say how many mods they left out (hidden, blocked creator, for adults), and a creator page can show the hidden ones. A saved filter set keeps them on purpose. Saved filter sets rename in place: a double-click on the set, a slow second click on the one in use, or F2; Delete removes one. Sorts: Ripe (the default), For you, New, Updated, Popular this week, Popular this month, Most downloaded, Most
   liked, Most viewed, and Relevance while searching. Ripe is GameBanana's Ripe feed (Game/Subfeed, sort "default",
   mods only, 15 a feed page, so a page of 50 reads four); with a category, character, type or creators it lists the
   latest added or changed instead (Mod/Index `Generic_LatestModified`), and a search uses `udate`. A new search switches to Relevance (For you would only search its own
@@ -1137,8 +1198,8 @@ UI:
   attached sends the newest incident too.
 - New mods turn on when they install ("mods.enableNew", default on; Settings, Mods, and the Downloads header). The
   runner's install toast lists the new ids (`installed`) and `library/afterInstall.ts` turns them on with the one-skin
-  rule and one quiet Undo step. The first time it says so with "Keep new mods off". When the character now has two or
-  more skins and isn't switched in game yet, the toast offers "Switch in game" (live switching).
+  rule and one quiet Undo step. The first time it says so with "Keep new mods off". It offers nothing else: with
+  switching in game on, a new skin joins its character by itself (`live::settle`), and with it off the player chose that.
 - One-game mode (Settings, Games, or "Only show X" in a game's menu; "gm.onlyGame"): only that game shows in the
   sidebar, its switcher and Ctrl+Tab. The other games stay set up, the switch menu lists them under "Other games",
   and search still finds them.
@@ -1521,7 +1582,9 @@ pack pictures older than 30 days at start (`storage::prune_caches`); both are ma
 - Panel "disk": the total, a game picker, and a breakdown by category (rows open to their items, each with Show in
   Explorer and its cleanup), by game (a row picks that game) or by character (a row opens Mods on that character).
 - Panel "disk-big": the biggest mods, all or only the ones that are off, with open, Show in Explorer and Move to trash
-  (`removeMods`, which asks first only when the trash keeps no files and the mod has no GameBanana link). Each row's
+  (`removeMods`, which asks first only when the trash keeps no files and the mod has no GameBanana link). Ctrl+click,
+  Shift+click or Ctrl+A select several for one Move to trash; the Backups panel selects the same way for one Move to
+  Recycle Bin. Each row's
   picture is the library's `Preview` with the mod's `preview`, `thumb` and `nsfw` from the report, so a mod whose
   `thumb` is null (a GameBanana URL, a GIF, a small picture, a thumbnail not made yet) still shows its picture.
 - Panel "disk-dupes": mods installed twice. "same": the files match byte for byte, leaving out dot files (the sidecar)
@@ -1544,7 +1607,7 @@ pack pictures older than 30 days at start (`storage::prune_caches`); both are ma
 
 Left out on purpose: "unused for a long time" (the library doesn't record when a mod was last on, and a guess from
 the install date would be wrong), deleting backups from the cleanup suggestions (they are what Undo restores; the
-Backups panel moves them to the Recycle Bin one by one), and emptying the whole trash from here (Mods, Trash does that with each mod in view).
+Backups panel moves picked ones to the Recycle Bin), and emptying the whole trash from here (Mods, Trash does that with each mod in view).
 
 ### The AI helper
 
@@ -1652,7 +1715,8 @@ gave it. The window remembers for the session whether the details were open.
   `.btn { }` rules apply only while that theme is on and win over its base. `lib/theme-anatomy.ts` is the map of
   parts a theme can style, used by the chatbot prompt and the editor; its test checks every class in it still exists.
 - Custom theme cards, in Theme and colours and in Custom themes, delete with their bin button, the Delete key or the
-  menu's last entry, with Undo. Games that used the theme go back to Match the game. A package's theme removes the
+  menu's last entry, with Undo. They rename in place: a double-click on the name, a slow second click on the theme in
+  use, F2 or the menu's Rename. Games that used the theme go back to Match the game. A package's theme removes the
   package. The editor's Edit as text box holds the settings as indented JSON and leaves the stylesheet to its own box;
   it also reads one-line JSON with `css` inside, or settings followed by plain CSS (`settings/themeSource.ts`), and
   keeps text that doesn't read, with the line to check, until it's fixed or reset.

@@ -1,15 +1,16 @@
 // Everything you can do to a profile, each with Undo: make one (from the mods on now, or empty, through the
-// new-profile dialog any screen can open), duplicate, rename, change, save the mods on now into it, delete.
-// Deleting keeps a snapshot, so Undo puts it back with its mods, options and hotkey. Also the "open the editor"
-// request that menus anywhere use (the Profiles screen answers it).
+// new-profile dialog any screen can open), duplicate, rename, change, save the mods on now into it, put an earlier
+// version back, delete. Deleting keeps a snapshot, so Undo puts it back with its mods, options and hotkey. Also the
+// "open the editor" and "show the earlier versions" requests that menus anywhere use (the Profiles screen answers them).
 // Owner: HOME/PROFILES area.
 import { useSyncExternalStore } from "react";
-import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot } from "../../lib/api";
+import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion } from "../../lib/api";
 import { record, undo } from "../../lib/history";
-import { t } from "../../lib/i18n";
+import { stops, t, tb } from "../../lib/i18n";
 import { currentRoute, emitApp, go } from "../../lib/store";
 import { toast } from "../../ui/toast";
-import { publish } from "../library/data";
+import { briefNotes, publish, summarize } from "../library/data";
+import { sayF10 } from "../../lib/elevation";
 import { knownProfiles, loadProfiles, profilesChanged, switchingNow, switchProfile } from "./data";
 import { note as noteUsage } from "../../lib/telemetry";
 
@@ -206,7 +207,85 @@ export async function deleteProfile(game: GameId, p: Profile, list: Profile[] | 
   } catch (e) { fail(e); return false; }
 }
 
+/** Delete several profiles as one step, with Undo that brings them all back. One has to stay. True when deleted. */
+export async function deleteProfiles(game: GameId, gone: Profile[], list: Profile[] | null): Promise<boolean> {
+  if (gone.length === 1) return deleteProfile(game, gone[0]!, list);
+  if (!gone.length) return false;
+  if (list && gone.length >= list.length) { toast(t("One profile has to stay. Leave one out of the selection"), true); return false; }
+  // the one in use goes last, so the profile that takes over is one that stays
+  const order = [...gone].sort((a, b) => Number(a.active) - Number(b.active));
+  const keys = order.some((p) => p.hotkey);
+  let ids = order.map((p) => p.id);
+  let snaps: ProfileSnapshot[] = [];
+  const take = async () => {
+    snaps = [];
+    for (const id of ids) { snaps.push(await profiles.snapshot(id)); await profiles.remove(id); }
+    profilesChanged(game);
+    if (keys) syncKeys();
+  };
+  try {
+    await take();
+    const active = order.find((p) => p.active);
+    record({
+      label: active ? t("Deleted {n} profiles. The next profile is on now, with the same mods", { n: order.length }) : t("Deleted {n} profiles", { n: order.length }),
+      undo: async () => {
+        // back in the reverse order they went; the one that was in use is marked in use again
+        const back: number[] = [];
+        for (const s of [...snaps].reverse()) back.unshift((await profiles.restore(s)).id);
+        ids = back;
+        profilesChanged(game);
+        if (keys) syncKeys();
+      },
+      redo: take,
+    });
+    return true;
+  } catch (e) { profilesChanged(game); fail(e); return false; }
+}
+
 export const exportProfile = (game: GameId, p: Profile) => emitApp({ type: "export-profile", game, profileId: p.id });
+
+/** Put an earlier version of a profile back. Undo puts back what it replaced (the backend keeps that as a version
+ *  too). On the profile in use mods turn on and off, so the toast says what changed. True when it was restored. */
+export async function restoreVersion(game: GameId, p: Profile, v: ProfileVersion): Promise<boolean> {
+  const put = async (versionId: number) => {
+    const r = await profiles.restoreVersion(versionId);
+    if (r.change.changed.length) publish(game, r.change);
+    profilesChanged(game);
+    return r;
+  };
+  try {
+    const known = new Set((await profiles.versions(p.id)).map((x) => x.id));
+    const r = await put(v.id);
+    // what it replaced, kept as the newest version; none when nothing differed
+    const back = (await profiles.versions(p.id).catch(() => [] as ProfileVersion[])).find((x) => !known.has(x.id) && x.why === "restore");
+    const notes = sayF10(r.change.notes);
+    const after = r.varsPending ? [t("Mod options apply after you close the game")] : [];
+    const changed = (names: boolean) => (p.active ? [r.change.changed.length ? summarize(r.change, names) : t("No mods needed changing")] : []);
+    const label = stops([t("Restored an earlier version of {name}", { name: p.name }), ...changed(true), ...after, ...notes.map(tb)]);
+    const brief = stops([t("Restored an earlier version of the profile"), ...changed(false), ...after, ...briefNotes(notes).map(tb)]);
+    if (back) {
+      let redoId = v.id;
+      let undoId = back.id;
+      record({
+        label, brief,
+        undo: async () => {
+          const seen = new Set((await profiles.versions(p.id)).map((x) => x.id));
+          await put(undoId);
+          // the version this undo replaced is what Redo puts back
+          redoId = (await profiles.versions(p.id)).find((x) => !seen.has(x.id))?.id ?? redoId;
+        },
+        redo: async () => {
+          const seen = new Set((await profiles.versions(p.id)).map((x) => x.id));
+          await put(redoId);
+          undoId = (await profiles.versions(p.id)).find((x) => !seen.has(x.id))?.id ?? undoId;
+        },
+      });
+    } else {
+      toast(t("{name} already has those mods", { name: p.name }));
+    }
+    return true;
+  } catch (e) { fail(e); return false; }
+}
 
 // ── the new-profile dialog: any screen opens it, NewProfileHost (in App) draws it ──
 
@@ -219,6 +298,20 @@ const setNewReq = (r: typeof newReq) => { newReq = r; newSubs.forEach((f) => f()
 export const startNewProfile = (game: GameId, start: NewStart = "now") => setNewReq({ game, start, n: ++newCount });
 export const closeNewProfile = () => setNewReq(null);
 export const useNewProfileRequest = () => useSyncExternalStore((f) => { newSubs.add(f); return () => { newSubs.delete(f); }; }, () => newReq);
+
+// ── asking a profile's page to show its earlier versions (from a menu anywhere) ──
+
+let versionsFor: number | null = null;
+const versionSubs = new Set<() => void>();
+/** Open a profile's page with its earlier versions showing. */
+export function openVersions(id: number) {
+  versionsFor = id;
+  versionSubs.forEach((f) => f());
+  const r = currentRoute();
+  if (r.view !== "profiles" || r.profile !== id) go({ view: "profiles", profile: id });
+}
+export const useVersionsRequest = () => useSyncExternalStore((f) => { versionSubs.add(f); return () => { versionSubs.delete(f); }; }, () => versionsFor);
+export function takeVersionsRequest() { versionsFor = null; versionSubs.forEach((f) => f()); }
 
 // ── asking the Profiles screen to open its editor (from a menu anywhere) ──
 

@@ -5,7 +5,8 @@
 // update is in. Keys: arrows move between rows, Space selects, Enter opens the details, Ctrl+A selects all or none. On
 // a controller, A opens the details and X the mod's menu. The tab shows in the header's switch while any mod has an
 // update, and stays while it is open. Owner: LIBRARY area (docs/spec.md, "Library").
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useSelectAllKey } from "../../ui/selectAll";
 import type { GameId, GameState, ModEntry } from "../../lib/api";
 import { newerFile, updatesAskedAt } from "../../lib/gamebanana";
 import { lang, t, tn } from "../../lib/i18n";
@@ -64,9 +65,9 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   };
   const check = () => void checkForUpdates(gid, mods);
 
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); flipAll(); }
-  };
+  // Ctrl+A from anywhere on the page selects them all, or none when all are (ui/selectAll.ts)
+  const listBox = useRef<HTMLDivElement>(null);
+  useSelectAllKey(listBox, due.length ? flipAll : null);
 
   /** The mod's menu with selecting first. Enter opens the details here too, so that key hint stays. */
   const menu = (m: ModEntry): MenuEntry[] => {
@@ -160,7 +161,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
           {checkedText && <span className="hint mod-listbar-n">{checkedText}</span>}
         </div>
         {list.length
-          ? <div onKeyDown={onKey}><ThumbList items={list.map(itemOf)} view={view} label={t("Mods with an update")} min="13rem" /></div>
+          ? <div ref={listBox}><ThumbList items={list.map(itemOf)} view={view} label={t("Mods with an update")} min="13rem" /></div>
           : <p className="hint">{t("No mod matches the search.")}</p>}
       </div>
     </>

@@ -399,11 +399,12 @@ export function Empty({ icon, title, children, actions }: { icon: IconName; titl
 
 /** A round picture with initials when there is none. `ring` draws an accent ring (current, active). */
 export function Avatar({ src, name, size = 40, ring, square, className }: { src?: string | null; name: string; size?: number; ring?: boolean; square?: boolean; className?: string }) {
-  const [broken, setBroken] = useState(false);
+  // the address that failed, so a new picture gets its own try
+  const [broken, setBroken] = useState<string | null>(null);
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
   return (
     <span className={cx("avatar", ring && "ring", square && "square", className)} style={{ width: size, height: size, fontSize: size * 0.38 }} title={name}>
-      {src && !broken ? <LazyImg src={src} alt="" onError={() => setBroken(true)} /> : <span className="avatar-t">{initials}</span>}
+      {src && broken !== src ? <LazyImg src={src} alt="" onError={() => setBroken(src)} /> : <span className="avatar-t">{initials}</span>}
     </span>
   );
 }
@@ -550,7 +551,8 @@ function LayerDrawer({ title, onClose, children, footer, width = "min(46rem, 92v
   useEscape(ref, close);
   useLayerFocus(box, ref);
   return createPortal(
-    <div ref={ref} className="overlay overlay-side" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    // the second press of a double-click (the first one opened it) doesn't close it
+    <div ref={ref} className="overlay overlay-side" onMouseDown={(e) => { if (e.target === e.currentTarget && e.detail < 2) close(); }}>
       <aside ref={box} className={cx("drawer", className)} style={{ width, outline: "none" }} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <header className="drawer-h">
           <h2 id={titleId}>{title}</h2>

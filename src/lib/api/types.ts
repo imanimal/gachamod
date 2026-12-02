@@ -152,6 +152,24 @@ export interface Profile {
   hotkey: string | null;
 }
 
+/** An earlier version of a profile: which mods it had on before a change. Rust: profiles::ProfileVersion. */
+export interface ProfileVersion {
+  id: number;
+  profileId: number;
+  /** When the change that replaced it was made (unix seconds). */
+  at: number;
+  /** What replaced it: one or two mods turned on or off ("toggle"), more ("mods"), option values saved when switching
+   *  away ("switch"), the mods on now saved into it ("capture"), or an earlier version put back ("restore"). */
+  why: "toggle" | "mods" | "switch" | "capture" | "restore";
+  /** Installed mods on in it. */
+  mods: number;
+  /** Installed mods that went in after it, and that came out, by name. */
+  added: string[];
+  removed: string[];
+  /** Saved option values changed after it. */
+  options: boolean;
+}
+
 /** `hotkey: ""` clears it. */
 export interface ProfilePatch { name?: string; icon?: string; color?: string; banner?: string; description?: string; hotkey?: string }
 

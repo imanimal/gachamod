@@ -3,9 +3,11 @@
 // picker (event variants-needed), GameBanana links (app event open-gb-link), installing dropped files (app event
 // install-paths), and the Downloads badge (failures count until seen, downloads/seen.ts). Owner: BROWSE area.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSelectAllKey } from "../../ui/selectAll";
 import { Badge, Button, Checkbox, Dialog, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { errorText, fileUrl, installs, library, queue, type Candidate, type QueueItem } from "../../lib/api";
 import { held } from "../../lib/tauri";
 import { fileIdFromLink, modPage, parseGbLink, queueModFile } from "../../lib/gamebanana";
@@ -95,7 +97,9 @@ export function OnlineOverlays() {
         announced.current.delete(i.id);
         announce(i.id, i.req.game, i.req.gbModId, i.candidates.length);
       } else if (waiting.length > 1) {
-        toast(tn(waiting.length, "{n} download waits for you to pick the parts", "{n} downloads wait for you to pick their parts"), false, { label: t("Show"), run: () => go("downloads") });
+        // on Downloads the rows say so already
+        const to = showDownloads();
+        if (to) toast(tn(waiting.length, "{n} download waits for you to pick the parts", "{n} downloads wait for you to pick their parts"), false, to);
       }
       return;
     }
@@ -119,7 +123,12 @@ export function OnlineOverlays() {
       const game = currentGame();
       if (!game) { toast(t("Set up a game first, then add mods"), true); return; }
       installs.local(game.id, e.paths)
-        .then((o) => toast(o.notes.length ? notesText(o.notes) : tn(e.paths.length, "Installing {n} mod", "Installing {n} mods"), false, { label: t("Show"), run: () => go("downloads") }))
+        .then((o) => {
+          // on Downloads the new rows show it, so only notes are said there
+          const to = showDownloads();
+          if (o.notes.length) toast(notesText(o.notes), false, to);
+          else if (to) toast(tn(e.paths.length, "Installing {n} mod", "Installing {n} mods"), false, to);
+        })
         .catch((err) => toast(errorText(err), true));
     } else if (e.type === "open-gb-link") {
       void openLink(e.url, gamesRef.current);
@@ -220,7 +229,7 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
     await queueModFile(game.id, mod, plan.file, plan.replaces?.id);
     toast(plan.replaces ? t("Updating {name}", { name: plan.replaces.name })
       : game.id !== here?.id ? t("Downloading the mod for another game") : t("Downloading the mod"),
-    false, { label: t("Show"), run: () => go("downloads") });
+    false, showDownloads());
   } catch (e) {
     if (link.fileId) toast(errorText(e), true);
     else go({ view: "browse", modId: link.modId });
@@ -233,6 +242,8 @@ function VariantPicker({ item, candidates, onClose }: { item: QueueItem; candida
   const name = item.req.meta.name || item.req.fileName || t("This archive");
   const toggle = (k: string, on: boolean) => setPicked((p) => { const n = new Set(p); if (on) n.add(k); else n.delete(k); return n; });
   const all = picked.size === candidates.length;
+  const grid = useRef<HTMLDivElement>(null);
+  useSelectAllKey(grid, candidates.length > 1 ? () => setPicked(new Set(candidates.map((c) => c.key))) : null);
   const keys = useMemo(() => candidates.filter((c) => picked.has(c.key)).map((c) => c.key), [candidates, picked]);
 
   const choose = async () => {
@@ -276,7 +287,7 @@ function VariantPicker({ item, candidates, onClose }: { item: QueueItem; candida
       <p className="hint gb-picker-hint">
         {t("Pick the parts you want. They install as one mod, and you can turn each part on or off in the mod's details.")}
       </p>
-      <div className="gb-picker-grid">
+      <div ref={grid} className="gb-picker-grid">
         {candidates.map((c) => {
           const on = picked.has(c.key);
           const img = fileUrl(c.preview);

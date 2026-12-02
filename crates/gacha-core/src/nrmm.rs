@@ -153,6 +153,8 @@ pub struct NrmmInfo {
     pub found: bool,
     pub settings: Option<String>,
     pub games: Vec<NrmmGame>,
+    /// NRMM is open now, so the move would refuse until it closes.
+    pub running: bool,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -180,7 +182,7 @@ pub fn detect(db: &Db) -> Result<NrmmInfo> { Ok(detect_in(db, settings_file().as
 
 fn detect_in(db: &Db, settings: Option<&Path>) -> NrmmInfo {
     let settings = settings.filter(|p| p.is_file());
-    let mut info = NrmmInfo { found: settings.is_some(), settings: settings.map(|p| p.to_string_lossy().into_owned()), games: Vec::new() };
+    let mut info = NrmmInfo { found: settings.is_some(), settings: settings.map(|p| p.to_string_lossy().into_owned()), games: Vec::new(), running: crate::launch::process_running(PROCESS) };
     for g in crate::games::GAMES {
         let Some(mods_dir) = crate::games::paths(db, g.id).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };
         if managed_dirs(&mods_dir).is_empty() { continue; }

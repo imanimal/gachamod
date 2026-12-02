@@ -1,9 +1,10 @@
 // Profiles: saved loadouts for the current game (which mods are on and their options). A card is a mural of the
 // profile's mods; clicking it opens the profile's page (its mods, to add or take out), and its Switch button switches.
 // Make one from the mods on now or empty, duplicate, rename (F2), edit, set a
-// hotkey, delete (Del) with Undo, drag a card (or Alt+Up and Alt+Down) to put it in another place. Right-click shows the
-// same menu as everywhere else, plus Move up and Move down. Owner: HOME/PROFILES area.
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+// hotkey, delete (Del) with Undo, drag a card (or Alt+Up and Alt+Down) to put it in another place. Ctrl+click,
+// Shift+click, Ctrl+Space and Ctrl+A select cards to delete several at once (Esc clears). Right-click shows the
+// same menu as everywhere else, plus selecting and Move up and Move down. Owner: HOME/PROFILES area.
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, Profile } from "../../lib/api";
 import { go, useGame, useRoute } from "../../lib/store";
 import { useHistory } from "../../lib/history";
@@ -13,12 +14,15 @@ import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/Context
 import { moveMenu, useDragSort, type DragSort } from "../../ui/dragSort";
 import { moveInGrid } from "../library/gridNav";
 import { Preview } from "../library/Preview";
-import { deleteProfile, renameProfile, startNewProfile, switchTo, takeEditRequest, useEditRequest, type EditFocus } from "./actions";
+import { deleteProfile, deleteProfiles, renameProfile, startNewProfile, switchTo, takeEditRequest, useEditRequest, type EditFocus } from "./actions";
 import { openHotkeySettings, useCharacters, useHotkeysOn, useProfileOrder, useProfiles, useSwitching } from "./data";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfilePage } from "./ProfilePage";
 import { ProfileThumb } from "./ProfileThumb";
+import { NameField } from "../../ui/Rename";
+import { useSelectAllKey } from "../../ui/selectAll";
+import { toast } from "../../ui/toast";
 import "./menus";
 import "../library/library.css";
 import "./profiles.css";
@@ -36,10 +40,13 @@ export function Profiles() {
   useEffect(() => { list?.forEach((p) => seenNames.set(p.id, p.name)); }, [list]);
   const [editing, setEditing] = useState<{ p: Profile; focus?: "name" | "hotkey" | "icon" | "banner" } | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
+  // the heading of the profile's page is a field (Rename from a menu, F2 or the search)
+  const [titleEdit, setTitleEdit] = useState(false);
   const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null || renaming !== null);
   const gridRef = sort.ref;
   const request = useEditRequest();
   const route = useRoute();
+  useEffect(() => { setTitleEdit(false); }, [route.profile]);
   const page = route.profile !== undefined && list ? list.find((p) => p.id === route.profile) ?? null : undefined;
 
   // a menu elsewhere asked to edit or rename one
@@ -65,10 +72,56 @@ export function Profiles() {
   // a card being renamed is only on the grid: leaving it ends the rename
   useEffect(() => { if (route.profile !== undefined) setRenaming(null); }, [route.profile]);
 
+  // cards selected to delete several at once; only cards still in the list stay selected, and leaving the grid clears it
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  useEffect(() => { if (route.profile !== undefined) setPicked(new Set()); }, [route.profile]);
+  const pickFrom = useRef<number | null>(null);
+  useEffect(() => {
+    setPicked((s) => {
+      if (!s.size || !list) return s;
+      const next = new Set([...s].filter((id) => list.some((p) => p.id === id)));
+      return next.size === s.size ? s : next;
+    });
+  }, [list]);
+  const pickAll = () => setPicked(new Set((list ?? []).map((p) => p.id)));
+  useSelectAllKey(gridRef, route.profile === undefined && (list?.length ?? 0) > 1 ? pickAll : null);
+  const flipPick = (id: number) => {
+    setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    pickFrom.current = id;
+  };
+  const pickRange = (to: number) => {
+    const ids = (list ?? []).map((p) => p.id);
+    const a = pickFrom.current === null ? -1 : ids.indexOf(pickFrom.current), b = ids.indexOf(to);
+    if (a < 0 || b < 0) return false;
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    setPicked((s) => new Set([...s, ...ids.slice(lo, hi + 1)]));
+    return true;
+  };
+  const chosen = (list ?? []).filter((p) => picked.has(p.id));
+  const keepsOne = chosen.length < (list?.length ?? 0);
+  const deleteChosen = () => {
+    if (!keepsOne) { toast(t("One profile has to stay. Leave one out of the selection"), true); return; }
+    void deleteProfiles(gid, chosen, list).then((gone) => { if (gone) setPicked(new Set()); });
+  };
+  // Esc clears the selection from anywhere on the page (not while typing or with a window open)
+  useEffect(() => {
+    if (!picked.size) return;
+    const h = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector(".overlay, .ctx, .popover")) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+      e.preventDefault();
+      setPicked(new Set());
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [picked]);
+
   const open = (p: Profile, focus: EditFocus = "all") => {
-    // on the grid the card's name turns into a field; on a profile's page the editor opens with the name selected
-    if (focus === "rename" && route.profile === undefined) setRenaming(p.id);
-    else setEditing({ p, focus: focus === "all" ? undefined : focus === "rename" ? "name" : focus });
+    // on the grid the card's name turns into a field; on its page the heading does (the editor when it isn't there)
+    if (focus === "rename" && route.profile === undefined) { setRenaming(p.id); return; }
+    if (focus === "rename" && route.profile === p.id) { setTitleEdit(true); return; }
+    setEditing({ p, focus: focus === "all" ? undefined : focus === "rename" ? "name" : focus });
   };
 
   // a switch from anywhere (menu, search, sidebar) shows on its card, and holds the other Switch buttons
@@ -94,7 +147,8 @@ export function Profiles() {
             <Empty icon="profiles" title={t("That profile is gone")} actions={<Button variant="primary" onClick={() => go("profiles")}>{t("All profiles")}</Button>}>
               {undoable ? t("It was deleted. Undo (Ctrl+Z) brings it back.") : t("It was deleted.")}
             </Empty>
-          ) : <ProfilePage game={gid} p={page} chars={chars} busy={busy === page.id} onSwitch={() => pick(page)} onEdit={(f) => open(page, f)} />}
+          ) : <ProfilePage key={page.id} game={gid} p={page} chars={chars} busy={busy === page.id} onSwitch={() => pick(page)} onEdit={(f) => open(page, f)}
+            renaming={titleEdit} onRenaming={setTitleEdit} />}
         {editor}
       </div>
     );
@@ -103,6 +157,8 @@ export function Profiles() {
   const onCardKey = (e: KeyboardEvent, p: Profile) => {
     if (moveInGrid(e, gridRef.current, ".profile-card-main")) return;
     if (e.key === "F2") { e.preventDefault(); setRenaming(p.id); }
+    else if (e.key === " " && (e.ctrlKey || e.metaKey)) { e.preventDefault(); flipPick(p.id); }
+    else if (e.key === "Delete" && picked.has(p.id) && picked.size > 1) { e.preventDefault(); deleteChosen(); }
     else if (e.key === "Delete") {
       e.preventDefault();
       // focus goes to the card that takes its place once the list reloads
@@ -137,9 +193,34 @@ export function Profiles() {
         <div ref={gridRef} className="profile-grid">
           {list.map((p) => (
             <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} held={!!sw} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
-              onPick={() => pick(p)} onOpen={() => go({ view: "profiles", profile: p.id })} onKey={(e) => onCardKey(e, p)}
+              selected={picked.has(p.id)}
+              selecting={list.length > 1 ? [
+                { label: picked.has(p.id) ? t("Unselect") : t("Select"), icon: "select", keys: "Ctrl+Space", onClick: () => flipPick(p.id) },
+                picked.size < list.length && { label: t("Select all"), icon: "select", keys: "Ctrl+A", onClick: pickAll },
+                picked.size > 0 && { label: t("Clear the selection"), icon: "x", keys: "Esc", onClick: () => setPicked(new Set()) },
+                picked.has(p.id) && picked.size > 1 && { label: tn(picked.size, "Delete {n} selected profile", "Delete {n} selected profiles"), icon: "trash", danger: true,
+                  disabled: !keepsOne, title: keepsOne ? t("Your mods stay installed. Undo brings them back") : t("One profile has to stay"), onClick: deleteChosen },
+              ] : []}
+              onPick={() => pick(p)} onKey={(e) => onCardKey(e, p)}
+              onOpen={(e) => {
+                if (e.ctrlKey || e.metaKey) { flipPick(p.id); return; }
+                if (e.shiftKey && pickRange(p.id)) return;
+                pickFrom.current = p.id;
+                go({ view: "profiles", profile: p.id });
+              }}
               onRenamed={() => setRenaming(null)} onEdit={(f) => open(p, f)} />
           ))}
+        </div>
+      )}
+
+      {chosen.length > 0 && (
+        <div className="floatbar" role="toolbar" aria-label={t("Selected profiles")}>
+          <span className="floatbar-n">{t("{n} selected", { n: chosen.length })}</span>
+          <Button size="sm" variant="danger" icon="trash" disabled={!keepsOne} onClick={deleteChosen}
+            title={keepsOne ? t("Deletes the selected profiles (Del). Your mods stay installed, and Undo brings them back") : t("One profile has to stay. Leave one out of the selection")}>
+            {t("Delete")}
+          </Button>
+          <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setPicked(new Set())} />
         </div>
       )}
 
@@ -148,24 +229,21 @@ export function Profiles() {
   );
 }
 
-function ProfileCard({ game, p, chars, busy, held, renaming, sort, onPick, onOpen, onKey, onRenamed, onEdit }: {
+function ProfileCard({ game, p, chars, busy, held, renaming, sort, selected, selecting, onPick, onOpen, onKey, onRenamed, onEdit }: {
   game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean; held: boolean; renaming: boolean;
   /** The grid's dragging, when there are cards to move between. */
   sort: DragSort<number, HTMLDivElement> | null;
-  onPick: () => void; onOpen: () => void; onKey: (e: KeyboardEvent) => void; onRenamed: () => void; onEdit: (focus?: EditFocus) => void;
+  /** Picked to delete with others, and the menu entries that select. */
+  selected: boolean; selecting: MenuEntry[];
+  onPick: () => void; onOpen: (e: MouseEvent) => void; onKey: (e: KeyboardEvent) => void; onRenamed: () => void; onEdit: (focus?: EditFocus) => void;
 }) {
-  const [name, setName] = useState(p.name);
   const keysOn = useHotkeysOn();
   const mainRef = useRef<HTMLButtonElement>(null);
-  const ended = useRef(false);
-  useEffect(() => { if (renaming) { setName(p.name); ended.current = false; } }, [renaming, p.name]);
-  const menu = (): MenuEntry[] => [...menuFor("profile", { game, id: p.id }), ...(sort ? ["-" as const, ...moveMenu(sort, p.id)] : [])];
+  const menu = (): MenuEntry[] => [...menuFor("profile", { game, id: p.id }), ...(selecting.length ? ["-" as const, ...selecting] : []),
+    ...(sort ? ["-" as const, ...moveMenu(sort, p.id)] : [])];
 
-  const finish = (save: boolean) => {
-    // Enter or Esc ends it; the blur that follows must not save again
-    if (ended.current) return;
-    ended.current = true;
-    if (save) void renameProfile(game, p, name);
+  const finish = (name: string | null) => {
+    if (name) void renameProfile(game, p, name);
     onRenamed();
     window.setTimeout(() => mainRef.current?.focus(), 0);
   };
@@ -179,9 +257,7 @@ function ProfileCard({ game, p, chars, busy, held, renaming, sort, onPick, onOpe
         <ProfileIcon profile={p} chars={chars} size={44} />
         <span className="profile-card-t">
           {renaming
-            ? <input className="profile-rename" value={name} autoFocus aria-label={t("Profile name")} maxLength={60}
-                onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} onBlur={() => finish(true)}
-                onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
+            ? <NameField value={p.name} label={t("Profile name")} maxLength={60} className="profile-rename" onDone={finish} />
             : <span className="profile-card-name" title={p.name}>{p.name}</span>}
           <span className="profile-card-sub">{p.updatedAt ? tn(p.modCount, "{n} mod on, changed {when}", "{n} mods on, changed {when}", { when: timeAgo(p.updatedAt) })
             : tn(p.modCount, "{n} mod on", "{n} mods on")}</span>
@@ -193,12 +269,12 @@ function ProfileCard({ game, p, chars, busy, held, renaming, sort, onPick, onOpe
   );
 
   return (
-    <article className={`card profile-card${p.active ? " is-active sel" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
+    <article className={`card profile-card${p.active ? " is-active sel" : ""}${selected ? " is-picked" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
       onContextMenu={menuHandler(menu)} {...sort?.item(p.id)}>
       {renaming
         ? <div className="profile-card-main">{body}</div>
-        : <button ref={mainRef} type="button" className="profile-card-main" onClick={onOpen} onKeyDown={onKey}
-            title={t("See and change the mods in {name}. F2 renames, Del deletes, right-click for more", { name: p.name })}>
+        : <button ref={mainRef} type="button" className="profile-card-main" onClick={onOpen} onKeyDown={onKey} aria-pressed={selected || undefined}
+            title={t("See and change the mods in {name}. Ctrl+click selects, F2 renames, Del deletes, right-click for more", { name: p.name })}>
             {body}
           </button>}
       <span className="profile-card-a">

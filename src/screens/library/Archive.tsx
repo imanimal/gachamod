@@ -4,7 +4,8 @@
 // profile places when it installs. Forget drops the record. The route value stays "archive".
 // A mod with files still here and no GameBanana link can't be downloaded again, so deleting it follows
 // "trash.unsourced": ask (Recycle Bin or delete for good, with Remember my choice), or do one without asking.
-// Owner: LIBRARY area.
+// Several can be selected (Ctrl+click, Shift+click, Ctrl+A) and put back, downloaded or deleted together from the bar
+// that shows with a selection. Owner: LIBRARY area.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
 import { queueLatest } from "../../lib/gamebanana";
@@ -19,8 +20,9 @@ import { Button, Checkbox, Confirm, Dialog, Empty, PageHeader, SearchField, Skel
 import { Icon } from "../../ui/Icon";
 import { CharLink, CreatorLink } from "../../ui/Links";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { publish } from "./data";
-import { ThumbList, ViewSwitch, useListView, type ThumbItem } from "./ThumbList";
+import { SelectionBar, ThumbList, ViewSwitch, useListView, type ThumbItem } from "./ThumbList";
 import { updateInQueue } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
 
@@ -29,13 +31,18 @@ const FORGET_AFTER = 7000;
 /** Files still on the PC and no GameBanana link: nothing can download them again. */
 const unsourced = (e: ArchiveEntry) => e.trashId !== null && !e.source;
 
-/** What a delete says when it's done: one mod, or the whole trash (`all`). */
+/** What a delete says when it's done: one mod, several, or the whole trash (`all`). */
 function doneText(list: ArchiveEntry[], all: boolean, recycle: boolean): string {
   const binned = recycle ? list.filter(unsourced).length : 0;
   if (all) {
     return binned
       ? tn(binned, "Emptied the trash. {n} mod that isn't on GameBanana went to the Recycle Bin", "Emptied the trash. {n} mods that aren't on GameBanana went to the Recycle Bin")
       : t("Emptied the trash");
+  }
+  if (list.length > 1) {
+    return binned
+      ? tn(list.length, "Deleted {n} mod. The ones that aren't on GameBanana went to the Recycle Bin", "Deleted {n} mods. The ones that aren't on GameBanana went to the Recycle Bin")
+      : tn(list.length, "Deleted {n} mod", "Deleted {n} mods");
   }
   return binned ? t("Moved the mod to the Recycle Bin") : t("Deleted the mod");
 }
@@ -56,6 +63,8 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const [choose, setChoose] = useState<{ list: ArchiveEntry[]; all: boolean } | null>(null);
   const [view, setView] = useListView("mods.trash", "grid");
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [askMany, setAskMany] = useState<ArchiveEntry[] | null>(null);
   const pending = useRef(new Map<string, number>());
 
   const load = useCallback(async () => {
@@ -92,23 +101,40 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     commit(keys, recycle, doneText(list, all, recycle));
   };
 
-  const forgetLater = (e: ArchiveEntry) => {
-    setLeaving((s) => new Set(s).add(e.key));
-    pending.current.set(e.key, window.setTimeout(() => commit([e.key]), FORGET_AFTER));
-    toast(t("Forgot the mod"), false, {
+  /** Records only (no files): they go after a few seconds, so the toast's Undo can keep them. */
+  const forgetLater = (list: ArchiveEntry[]) => {
+    const keys = list.map((e) => e.key);
+    if (!keys.length) return;
+    setLeaving((s) => { const n = new Set(s); keys.forEach((k) => n.add(k)); return n; });
+    for (const k of keys) pending.current.set(k, window.setTimeout(() => commit([k]), FORGET_AFTER));
+    toast(keys.length === 1 ? t("Forgot the mod") : tn(keys.length, "Forgot {n} mod", "Forgot {n} mods"), false, {
       label: t("Undo"),
       run: () => {
-        window.clearTimeout(pending.current.get(e.key));
-        pending.current.delete(e.key);
-        setLeaving((s) => { const n = new Set(s); n.delete(e.key); return n; });
+        for (const k of keys) { window.clearTimeout(pending.current.get(k)); pending.current.delete(k); }
+        setLeaving((s) => { const n = new Set(s); keys.forEach((k) => n.delete(k)); return n; });
       },
     });
   };
   const forget = (e: ArchiveEntry) => {
-    if (e.trashId === null) forgetLater(e);
+    if (e.trashId === null) forgetLater([e]);
     else if (!unsourced(e)) setAsk(e);
     else if (mode === "ask") setChoose({ list: [e], all: false });
     else drop([e], false, mode === "recycle");
+  };
+  /** Delete the selected: records go at once with Undo; files are asked about like one mod's, once for all of them. */
+  const forgetMany = (list: ArchiveEntry[]) => {
+    setPicked(new Set());
+    forgetLater(list.filter((e) => e.trashId === null));
+    const files = list.filter((e) => e.trashId !== null);
+    if (!files.length) return;
+    if (files.length === 1) { forget(files[0]!); return; }
+    if (mode === "ask" && files.some(unsourced)) setChoose({ list: files, all: false });
+    else setAskMany(files);
+  };
+  /** Put back the selected that have files, and download again the ones that can be, one after another. */
+  const bringBack = async (list: ArchiveEntry[]) => {
+    setPicked(new Set());
+    for (const e of list) if (e.trashId !== null || e.source) await reinstall(e);
   };
   const emptyTrash = () => {
     if (items && mode === "ask" && items.some(unsourced)) setChoose({ list: items, all: true });
@@ -141,7 +167,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
         void load();
       } else if (e.source) {
         const item = await queueLatest(game, e.source.modId);
-        if (item) toast(t("Downloading the mod. The settings come back when it installs"), false, { label: t("Downloads"), run: () => go("downloads") });
+        if (item) toast(t("Downloading the mod. The settings come back when it installs"), false, showDownloads());
         else toast(t("The mod has no files left on GameBanana"), true);
       } else {
         toast(t("The mod's files are gone and it didn't come from GameBanana, so there's nothing to download"), true);
@@ -171,6 +197,9 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     const hay = `${e.name} ${e.character ?? ""} ${e.tags.join(" ")} ${e.source?.submitter ?? ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+  // the selection only holds mods that are showing
+  const sel = shown.filter((e) => picked.has(e.key));
+  const back = sel.filter((e) => e.trashId !== null), down = sel.filter((e) => e.trashId === null && !!e.source && !stepOf(e));
 
   const tileOf = (e: ArchiveEntry): ThumbItem => {
     const files = e.trashId !== null;
@@ -186,7 +215,12 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       key: e.key,
       title: e.name,
       tip: files ? t("{mod}. {kept}. Enter puts it back, arrow keys move between mods", { mod: e.name, kept }) : t("{mod}. {kept}. Enter downloads it again, arrow keys move between mods", { mod: e.name, kept }),
-      keys: (k) => { if (k.key !== "Enter" || !(files || e.source)) return false; k.preventDefault(); void reinstall(e); return true; },
+      keys: (k) => {
+        // Delete: the selection when this one is in it, else this one
+        if (k.key === "Delete" && !k.ctrlKey && !k.altKey && !k.metaKey) { k.preventDefault(); if (picked.has(e.key) && sel.length > 1) forgetMany(sel); else forget(e); return true; }
+        if (k.key !== "Enter" || !(files || e.source)) return false;
+        k.preventDefault(); void reinstall(e); return true;
+      },
       menu: () => menu(e),
       picture: { src: e.preview, icon: "archive", blur: e.nsfw && nsfw !== "show" },
       badge: <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}><Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Record only")}</span>,
@@ -240,7 +274,31 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
           {items.length ? t("Try another search.") : t("Mods you remove show up here, so you can put them back or download them again with their settings.")}
         </Empty>
       ) : (
-        <ThumbList items={shown.map(tileOf)} view={view} label={t("Removed mods")} className="archive-list" min="13.5rem" />
+        <ThumbList items={shown.map(tileOf)} view={view} label={t("Removed mods")} className="archive-list" min="13.5rem"
+          selected={picked} onSelect={setPicked} />
+      )}
+      <SelectionBar count={sel.length} onClear={() => setPicked(new Set())}>
+          {back.length > 0 && (
+            <Button size="sm" variant="primary" icon="undo" onClick={() => void bringBack(back)}
+              title={tn(back.length, "Puts the files of {n} mod back in the Mods folder", "Puts the files of {n} mods back in the Mods folder")}>
+              {back.length === sel.length ? t("Put back") : t("Put back {n}", { n: back.length })}
+            </Button>
+          )}
+          {down.length > 0 && (
+            <Button size="sm" variant={back.length ? "secondary" : "primary"} icon="downloads" onClick={() => void bringBack(down)}
+              title={tn(down.length, "Downloads {n} mod from GameBanana again, with the settings", "Downloads {n} mods from GameBanana again, with the settings")}>
+              {down.length === sel.length ? t("Download again") : t("Download {n} again", { n: down.length })}
+            </Button>
+          )}
+          <Button size="sm" variant="danger" icon="trash" onClick={() => forgetMany(sel)}
+            title={t("Deletes the files still on your PC and the saved settings. Records without files can be undone from the toast")}>{t("Delete")}</Button>
+      </SelectionBar>
+      {askMany && (
+        <Confirm danger yes={t("Delete")} title={tn(askMany.length, "Delete {n} removed mod?", "Delete {n} removed mods?")}
+          onYes={() => drop(askMany, false, mode === "recycle")} onClose={() => setAskMany(null)}>
+          {t("Their files are still on your PC. This deletes them and the saved settings, and can't be undone.")}
+          {mode === "recycle" && askMany.some(unsourced) && <>{" "}{t("Files of mods that aren't on GameBanana go to the Recycle Bin instead.")}</>}
+        </Confirm>
       )}
       {askAll && items && (
         <Confirm danger yes={t("Empty trash")} title={tn(items.length, "Delete all {n} removed mod?", "Delete all {n} removed mods?")}
@@ -274,7 +332,9 @@ function RecycleChoice({ list, all, onChoose, onClose }:
     onClose();
   };
   const lost = list.filter(unsourced).length;
-  const title = all ? tn(list.length, "Delete all {n} removed mod?", "Delete all {n} removed mods?") : t("Delete {mod}?", { mod: list[0]?.name ?? "" });
+  const many = all || list.length > 1;
+  const title = all ? tn(list.length, "Delete all {n} removed mod?", "Delete all {n} removed mods?")
+    : many ? tn(list.length, "Delete {n} removed mod?", "Delete {n} removed mods?") : t("Delete {mod}?", { mod: list[0]?.name ?? "" });
   return (
     <Dialog title={title} size="sm" onClose={onClose} footer={<>
       <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
@@ -284,7 +344,7 @@ function RecycleChoice({ list, all, onChoose, onClose }:
     </>}>
       <div className="lib-say">
         <p>
-          {all
+          {many
             ? <>{tn(lost, "{n} of them isn't on GameBanana, so it can't be downloaded again.", "{n} of them aren't on GameBanana, so they can't be downloaded again.")}
               {" "}{t("Move those files to the Recycle Bin, or delete them for good? The other removed mods and every saved setting are deleted either way.")}</>
             : t("{mod} isn't on GameBanana, so it can't be downloaded again. Move the files to the Recycle Bin, or delete them for good?", { mod: list[0]?.name ?? "" })}

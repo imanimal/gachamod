@@ -86,7 +86,7 @@ function offerRedo(e: Entry, toastId?: number) { show(e, t("Undone: {label}.", {
 export async function undo(target?: Entry, toastId?: number): Promise<boolean> {
   if (running) return false;
   const e = target ?? past[past.length - 1];
-  if (!e || e.state !== "done" || !past.includes(e)) { if (!target) toast(t("Nothing to undo")); return false; }
+  if (!e || e.state !== "done" || !past.includes(e)) return false;
   // undoing an older one first undoes what came after it, so the inverse runs on the state it expects
   while (past.length && past[past.length - 1] !== e) { const later = past[past.length - 1]; if (!(await undoOne(later))) return false; }
   const ok = await undoOne(e);
@@ -108,7 +108,7 @@ async function undoOne(e: Entry): Promise<boolean> {
 export async function redo(target?: Entry, toastId?: number): Promise<boolean> {
   if (running) return false;
   const e = target ?? future[future.length - 1];
-  if (!e || e.state !== "undone" || !future.includes(e)) { if (!target) toast(t("Nothing to redo")); return false; }
+  if (!e || e.state !== "undone" || !future.includes(e)) return false;
   while (future.length && future[future.length - 1] !== e) { const later = future[future.length - 1]; if (!(await redoOne(later))) return false; }
   const ok = await redoOne(e);
   if (ok) offerUndo(e, toastId);

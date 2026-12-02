@@ -12,7 +12,7 @@ import { RunOptions } from "./RunOptions";
 import { placeFor } from "../../lib/places";
 import { GeminiKey } from "./GeminiKey";
 import { onApp } from "../../lib/store";
-import { Badge, Button, Chip, Dialog, TextField, Waiting, formatCount } from "../../ui/kit";
+import { Badge, Button, Chip, Dialog, Spinner, TextField, Waiting, formatCount } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { Icon } from "../../ui/Icon";
 import { CutOff, ReplyError, TASKS, parseReply, type Built, type Preview } from "./tasks";
@@ -90,6 +90,8 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const [text, setText] = useState(() => kept?.text ?? (task.kind === "theme" || task.kind === "custom" ? task.detail ?? "" : ""));
   const [built, setBuilt] = useState<Built | null>(null);
   const [buildErr, setBuildErr] = useState<string | null>(null);
+  // the input the prompt on screen (or the error) was built from: while it isn't the current one, it's building
+  const [builtFor, setBuiltFor] = useState<string | null>(null);
   const saved = chatbotPref.use();
   const installed = useInstalled();
   const clis = useClis();
@@ -142,16 +144,22 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const needText = showText && def.text!.required && !text.trim();
 
   // build the prompt as the input changes (it also tells what gets shared before anything is copied). An answer that
-  // comes back here gets the longer prompt with reference files; a pasted one stays short.
+  // comes back here gets the longer prompt with reference files; a pasted one stays short. Typing waits for a pause;
+  // a goal or chatbot change builds at once. Until the new prompt is in, Ask and Copy wait, so the old one never goes.
   const rich = !!tool;
+  const input = JSON.stringify([key, goal, text, rich]);
+  const building = builtFor !== input;
+  const typed = useRef(text);
   useEffect(() => {
     let live = true;
+    const pause = typed.current !== text ? 250 : 0;
+    typed.current = text;
     const timer = window.setTimeout(() => {
-      def.build(task, { goal, text, rich }).then((b) => { if (live) { setBuilt(b); setBuildErr(null); } })
-        .catch((e) => { if (live) { setBuilt(null); setBuildErr(errorText(e)); } });
-    }, 250);
+      def.build(task, { goal, text, rich }).then((b) => { if (live) { setBuilt(b); setBuildErr(null); setBuiltFor(input); } })
+        .catch((e) => { if (live) { setBuilt(null); setBuildErr(errorText(e)); setBuiltFor(input); } });
+    }, pause);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [def, task, goal, text, rich]);
+  }, [def, task, goal, text, rich, input]);
 
   const read = useMemo((): { preview?: Preview; error?: string; cut?: boolean } => {
     if (!reply.trim() || !built || asking) return {};
@@ -161,7 +169,7 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
 
   // a CLI on this PC or Gemini's key: the answer streams into the reply box, then reads like a pasted one
   const ask = async () => {
-    if (!built || needText || !tool || stop.current) return;
+    if (!built || building || needText || !tool || stop.current) return;
     if (!saved && bot) void chatbotPref.set(bot);
     setFailed(null);
     setReply("");
@@ -195,7 +203,7 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   };
 
   const send = async (open: boolean) => {
-    if (!built || needText) return;
+    if (!built || building || needText) return;
     if (!saved && bot) void chatbotPref.set(bot);
     let copied = true;
     try { await navigator.clipboard.writeText(built.prompt); } catch { copied = false; }
@@ -270,10 +278,10 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
           : p?.apply
           ? <Button variant="primary" icon="check" busy={busy} onClick={() => void apply()} title={t("Apply these changes (Ctrl+Enter). Undo puts them back")}>{t("Apply")}</Button>
           : tool
-          ? <Button variant={sent ? "secondary" : "primary"} icon="ai" disabled={!built || needText} onClick={() => void ask()}
+          ? <Button variant={sent ? "secondary" : "primary"} icon="ai" disabled={!built || needText} busy={building} onClick={() => void ask()}
               title={tool === "gemini-api" ? t("Sends the prompt to Gemini with your free key (Ctrl+Enter)") : t("Sends the prompt to {name} on this PC (Ctrl+Enter)", { name: cliName })}>
               {sent ? t("Ask again") : t("Ask {name}", { name: cliName })}</Button>
-          : <Button variant={sent ? "secondary" : "primary"} icon={bot && bot !== "other" ? "external" : "copy"} disabled={!built || needText}
+          : <Button variant={sent ? "secondary" : "primary"} icon={bot && bot !== "other" ? "external" : "copy"} disabled={!built || needText} busy={building}
               onClick={() => void send(true)} title={t("Copies the prompt and opens your chatbot (Ctrl+Enter)")}>{sent ? t("Copy again") : openLabel}</Button>}
       </>}>
       <section className="ai-step">
@@ -303,14 +311,18 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
             </details>
           )}
         </div>
-        {buildErr ? <BuildError text={buildErr} onGo={onClose} /> : built && (
-          <div className="ai-shares">
-            <span className="hint">{tool ? t("Sent to {name} when you ask:", { name: cliName }) : t("Shared when you paste the prompt:")}</span>
-            <ul>{built.shares.map((s) => <li key={s}>{s}</li>)}</ul>
-            <details className="ai-prompt">
-              <summary>{t("See the prompt")}</summary>
-              <pre className="selectable">{built.prompt}</pre>
-            </details>
+        {buildErr && !building ? <BuildError text={buildErr} onGo={onClose} /> : (built || building) && (
+          <div className={`ai-shares${building ? " is-stale" : ""}`} aria-busy={building || undefined}>
+            {building
+              ? <span className="hint ai-building" role="status"><Spinner />{t("Building the prompt")}</span>
+              : <span className="hint">{tool ? t("Sent to {name} when you ask:", { name: cliName }) : t("Shared when you paste the prompt:")}</span>}
+            {built && <>
+              <ul>{built.shares.map((s) => <li key={s}>{s}</li>)}</ul>
+              <details className="ai-prompt">
+                <summary>{t("See the prompt")}</summary>
+                <pre className="selectable">{built.prompt}</pre>
+              </details>
+            </>}
           </div>
         )}
       </section>

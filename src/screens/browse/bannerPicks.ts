@@ -1,14 +1,16 @@
-// What the banner at the top of Browse shows: the mod of the day first, then a few mods trending on GameBanana.
-// Each source of slides is an entry in SOURCES, in the order they count: the first source with a mod of the day gives
-// it, and another source (a game's patch notes, a creator spotlight) is one more entry there.
+// What the banner at the top of Browse shows: the mods trending on GameBanana first, then the mod of the day. Each
+// source of slides is an entry in SOURCES, in the order they show; another source (a game's patch notes, a creator
+// spotlight) is one more entry there.
 //
 // The mod of the day comes from the hand-picked list, curated/picks.json (docs/picks.md), read from GitHub at most once
 // a day so a push changes it without a release; until then, and offline, the copy built into the app counts. When a
-// game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), GameBanana's most liked
-// mods of the last year give one. Either way the date picks it, so it stays the whole day. Owner: BROWSE area.
+// game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), the app picks one only
+// from the best: an outfit among GameBanana's most liked of the last year that passes High quality and has nothing for
+// adults (GameBanana's mark, its content ratings, words in its name). With none that pass, there is no mod of the day.
+// Either way the date picks it, and it stays the whole day. Owner: BROWSE area.
 import { useEffect, useState } from "react";
 import type { GameId } from "../../lib/api";
-import { isAbort, keptTopMods, modCards, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
+import { filterHq, isAbort, keptTopMods, modCards, modPage, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
 import { pref, type NsfwMode } from "../../lib/prefs";
 import type { IconName } from "../../ui/Icon";
 import bundledPicks from "../../../curated/picks.json";
@@ -29,7 +31,7 @@ export interface BannerSlide {
   icon: IconName;
   /** Why it's there, the tag's tip. */
   why: string;
-  /** The mod of the day: the first source's shows, at the front. */
+  /** The mod of the day: one shows, after the trending mods. */
   daily?: boolean;
 }
 
@@ -57,12 +59,18 @@ export function localDay(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** One of `list` for the day: the same all day, the next one the day after, round the list in order. */
-export function pickOfDay<T>(list: readonly T[], day: string): T | null {
-  if (!list.length) return null;
+/** `list` starting at the day's one: the same all day, one further the day after, round the list in order. */
+export function dayOrder<T>(list: readonly T[], day: string): T[] {
+  if (!list.length) return [];
   const [y, m, d] = day.split("-").map(Number);
   const n = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
-  return list[((n % list.length) + list.length) % list.length]!;
+  const at = ((n % list.length) + list.length) % list.length;
+  return [...list.slice(at), ...list.slice(0, at)];
+}
+
+/** One of `list` for the day (dayOrder's first). */
+export function pickOfDay<T>(list: readonly T[], day: string): T | null {
+  return dayOrder(list, day)[0] ?? null;
 }
 
 const blurred = (c: GbCard, nsfw: NsfwMode) => c.nsfw && nsfw === "blur";
@@ -145,29 +153,21 @@ function cardsFor(game: GameId, ids: number[], signal: AbortSignal): Promise<GbC
 }
 
 const DAILY = t("Mod of the day");
-const handKey = (game: GameId) => `gm.motd.today.${game}`;
+const dayKey = (game: GameId) => `gm.motd.day.${game}`;
 
-const handPicked: Source = {
-  // today's pick as kept, so a return to Browse shows it at once
-  kept: ({ game, shown }) => {
-    const k = readKept<{ day: string; slide: BannerSlide }>(handKey(game));
-    return k?.day === localDay() && k.slide?.card && shown(k.slide.card) ? [k.slide] : null;
-  },
-  load: async ({ game, shown }, signal) => {
-    await handPicksPref.ready;
-    if (!handPicksPref.get()) return [];
-    const list = (await picksList())[game] ?? [];
-    if (!list.length) return [];
-    // mods GameBanana withholds or removed don't come back
-    const cards = (await cardsFor(game, list.map((p) => p.id), signal)).filter(shown);
-    const card = pickOfDay(cards, localDay());
-    if (!card) return [];
-    const note = list.find((p) => p.id === card.id)?.note;
-    const slide: BannerSlide = { card, tag: DAILY, icon: "gift", why: note ? t("Picked by animal: {note}", { note }) : t("Picked by animal"), daily: true };
-    writeKept(handKey(game), { day: localDay(), slide });
-    return [slide];
-  },
-};
+/** Today's hand pick for a game, or null when it has none it can show. */
+async function handPick({ game, shown }: BannerContext, signal: AbortSignal): Promise<BannerSlide | null> {
+  await handPicksPref.ready;
+  if (!handPicksPref.get()) return null;
+  const list = (await picksList())[game] ?? [];
+  if (!list.length) return null;
+  // mods GameBanana withholds or removed don't come back
+  const cards = (await cardsFor(game, list.map((p) => p.id), signal)).filter(shown);
+  const card = pickOfDay(cards, localDay());
+  if (!card) return null;
+  const note = list.find((p) => p.id === card.id)?.note;
+  return { card, tag: DAILY, icon: "gift", why: note ? t("Picked by animal: {note}", { note }) : t("Picked by animal"), daily: true };
+}
 
 // ── GameBanana's top mods ──
 
@@ -175,51 +175,88 @@ const TRENDING: Partial<Record<GbTopPeriod, { tag: string; why: string }>> = {
   today: { tag: t("Trending today"), why: t("One of the most liked mods added to GameBanana today") },
   week: { tag: t("Trending this week"), why: t("One of the most liked mods added to GameBanana this week") },
 };
-/** When nobody picked one, the mod of the day is one of these: well liked, and not brand new. */
+/** The spans a mod of the day is picked from when nobody picked one: well liked, not brand new, made for a game
+ *  version close to this one. */
 const DAILY_FROM: readonly GbTopPeriod[] = ["month", "3month", "6month", "year"];
-const topKey = (game: GameId) => `gm.gb.daypick.${game}`;
 
-/** The day's mod from GameBanana's top mods: one the user doesn't have and can see unblurred where there is one. Kept
- *  once picked, so a change in GameBanana's lists during the day doesn't swap it. */
-function topDaily(tops: GbTop[], ctx: BannerContext): GbCard | null {
-  const day = localDay();
-  const k = readKept<{ day: string; card: GbCard }>(topKey(ctx.game));
-  if (k?.day === day && k.card && ctx.shown(k.card)) return k.card;
-  const ok = tops.filter((x) => DAILY_FROM.includes(x.period)).map((x) => x.card).filter(ctx.shown);
-  const fresh = ok.filter((c) => !ctx.installed(c.id));
-  const from = [fresh.filter((c) => !blurred(c, ctx.nsfw)), fresh, ok].find((l) => l.length) ?? [];
-  const card = pickOfDay(from, day);
-  if (card) writeKept(topKey(ctx.game), { day, card });
-  return card;
+/** One read of the top mods for both sources. */
+const topsNow = new Map<number, Promise<GbTop[]>>();
+function tops(gbId: number, signal: AbortSignal): Promise<GbTop[]> {
+  let p = topsNow.get(gbId);
+  if (!p) {
+    p = topMods(gbId, signal).finally(() => topsNow.delete(gbId));
+    topsNow.set(gbId, p);
+  }
+  return p;
 }
 
-function topSlides(tops: GbTop[], ctx: BannerContext): BannerSlide[] {
-  const out: BannerSlide[] = [];
-  const day = topDaily(tops, ctx);
-  if (day) out.push({ card: day, tag: DAILY, icon: "gift", why: t("Picked for today from GameBanana's most liked mods of the last year"), daily: true });
-  // pictures that show come before blurred ones
-  const trending = tops.filter((x) => TRENDING[x.period] && ctx.shown(x.card))
-    .sort((a, b) => Number(blurred(a.card, ctx.nsfw)) - Number(blurred(b.card, ctx.nsfw)));
-  for (const x of trending) out.push({ card: x.card, tag: TRENDING[x.period]!.tag, icon: "flame", why: TRENDING[x.period]!.why });
-  return out;
+/** Words in a mod's name that mean it's for adults, for mods GameBanana didn't mark. */
+const ADULT_WORDS = new Set(["nsfw", "nude", "nudity", "naked", "topless", "lewd", "hentai", "ecchi", "lingerie", "underwear", "bikini", "r18", "18+", "uncensored", "sexy", "porn"]);
+export const adultName = (name: string) => name.toLowerCase().split(/[^a-z0-9+]+/).some((w) => ADULT_WORDS.has(w));
+
+/** The day's mod when nobody picked one: an outfit with a picture from GameBanana's most liked of the last month to
+ *  year, not trending now, that passes High quality and has nothing for adults: not GameBanana's mark, no words like
+ *  "nude" in its name, and no content ratings on its page. One the user doesn't have comes first. Null when none
+ *  passes. */
+async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerSlide | null> {
+  const all = await tops(ctx.gbId, signal);
+  const trending = new Set(all.filter((x) => TRENDING[x.period]).map((x) => x.card.id));
+  const seen = new Set<number>();
+  const pool = all.filter((x) => DAILY_FROM.includes(x.period)).map((x) => x.card)
+    .filter((c) => !seen.has(c.id) && (seen.add(c.id), true) && !trending.has(c.id) && !!c.image && !c.nsfw && !adultName(c.name) && ctx.shown(c));
+  const best = await filterHq(pool, ctx.gbId, new Set(), signal, "outfit");
+  const day = localDay();
+  const order = [...dayOrder(best.filter((c) => !ctx.installed(c.id)), day), ...dayOrder(best.filter((c) => ctx.installed(c.id)), day)];
+  // the page has the content ratings the lists leave out
+  for (const card of order.slice(0, 4)) {
+    const page = await modPage(card.id, signal).catch((e) => { if (isAbort(e)) throw e; return null; });
+    if (page && !page.nsfw && !adultName(page.name)) {
+      return { card, tag: DAILY, icon: "gift", why: t("Picked for today from GameBanana's most liked outfits that pass High quality and have nothing for adults"), daily: true };
+    }
+  }
+  return null;
+}
+
+/** The mod of the day: the hand pick, else the best of GameBanana's top mods. Kept for the day once picked, so a
+ *  change in GameBanana's lists during the day doesn't swap it. */
+const daily: Source = {
+  kept: ({ game, shown }) => {
+    const k = readKept<{ day: string; slide: BannerSlide }>(dayKey(game));
+    return k?.day === localDay() && k.slide?.card && shown(k.slide.card) ? [k.slide] : null;
+  },
+  load: async (ctx, signal) => {
+    const kept = daily.kept!(ctx);
+    if (kept) return kept;
+    const slide = (await handPick(ctx, signal)) ?? (await topPick(ctx, signal));
+    if (slide) writeKept(dayKey(ctx.game), { day: localDay(), slide });
+    return slide ? [slide] : [];
+  },
+};
+
+/** Trending slides, pictures that show before blurred ones. */
+function trendSlides(list: GbTop[], ctx: BannerContext): BannerSlide[] {
+  return list.filter((x) => TRENDING[x.period] && ctx.shown(x.card))
+    .sort((a, b) => Number(blurred(a.card, ctx.nsfw)) - Number(blurred(b.card, ctx.nsfw)))
+    .map((x): BannerSlide => ({ card: x.card, tag: TRENDING[x.period]!.tag, icon: "flame", why: TRENDING[x.period]!.why }));
 }
 
 const trending: Source = {
-  kept: (ctx) => { const k = keptTopMods(ctx.gbId); return k ? topSlides(k, ctx) : null; },
-  load: async (ctx, signal) => topSlides(await topMods(ctx.gbId, signal), ctx),
+  kept: (ctx) => { const k = keptTopMods(ctx.gbId); return k ? trendSlides(k, ctx) : null; },
+  load: async (ctx, signal) => trendSlides(await tops(ctx.gbId, signal), ctx),
   awaited: true,
 };
 
-/** In the order they count. */
-const SOURCES: Source[] = [handPicked, trending];
+/** In the order they show. */
+const SOURCES: Source[] = [trending, daily];
 
-/** The slides in source order: one mod of the day (the first source's) at the front, each mod once, at most `max`. */
+/** The slides in source order, each mod once, then one mod of the day (the first one not already shown), at most
+ *  `max` with the mod of the day always among them. */
 export function mergeSlides(lists: ReadonlyArray<readonly BannerSlide[] | null | undefined>, max = 7): BannerSlide[] {
   const all = lists.flatMap((l) => l ?? []);
-  const daily = all.find((s) => s.daily);
-  const seen = new Set<number>(daily ? [daily.card.id] : []);
+  const seen = new Set<number>();
   const rest = all.filter((s) => !s.daily && !seen.has(s.card.id) && (seen.add(s.card.id), true));
-  return [...(daily ? [daily] : []), ...rest].slice(0, max);
+  const daily = all.find((s) => s.daily && !seen.has(s.card.id));
+  return daily ? [...rest.slice(0, max - 1), daily] : rest.slice(0, max);
 }
 
 /** The banner's slides: null while the awaited sources have nothing yet, [] when there is nothing to show. Each
@@ -247,8 +284,8 @@ export function useBannerSlides(on: boolean, ctx: BannerContext, key: string): B
     return () => c.abort();
     // ctx's functions change with `key`
   }, [on, ctx.game, ctx.gbId, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = SOURCES.some((s, i) => s.awaited && lists[i] === null);
-  const slides = mergeSlides(lists);
-  if (waiting && !slides.length) return failed ? [] : null;
-  return slides;
+  // the trending slides go first, so nothing shows until they're here (or failed): a mod of the day drawn alone would
+  // move along when they arrive
+  if (!failed && SOURCES.some((s, i) => s.awaited && lists[i] === null)) return null;
+  return mergeSlides(lists);
 }

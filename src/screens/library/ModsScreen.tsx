@@ -204,7 +204,8 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     <>
       <header className="char-hero" onContextMenu={char ? menuHandler(() => menuFor("character", { game: gid, name: display })) : undefined}>
         {char
-          ? <Portrait game={gid} name={display} icon={c?.icon} size="7.5rem" ring className="char-hero-pic" />
+          // a new one per character, so the last one's portrait never stands beside this name while this one loads
+          ? <Portrait key={display} game={gid} name={display} icon={c?.icon} size="7.5rem" ring className="char-hero-pic" wait={t("Loading the portrait")} />
           : <span className="char-hero-pic char-hero-icon" aria-hidden="true"><Icon name={type?.icon ?? "mods"} /></span>}
         <div className="char-hero-t">
           <Button size="sm" icon="left" className="char-hero-back" onClick={leave}

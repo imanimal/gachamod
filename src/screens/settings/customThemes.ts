@@ -97,7 +97,7 @@ export const themeText = (th: CustomTheme) => JSON.stringify({ name: th.name, ba
 
 export function copyTheme(th: CustomTheme) {
   navigator.clipboard.writeText(themeText(th))
-    .then(() => toast(t("Copied the theme. Anyone can import it in Settings, Custom themes")))
+    .then(() => toast(t("Copied the theme as text")))
     .catch(() => toast(t("Couldn't copy to the clipboard"), true));
 }
 

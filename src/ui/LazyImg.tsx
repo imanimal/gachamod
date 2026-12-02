@@ -7,10 +7,15 @@
 // Cards with `content-visibility: auto` don't lay out their insides while far away, so the observer watches the card
 // rather than the picture in it. The lead is a scroll margin as well as a root margin: pictures sit inside scrolling
 // boxes (.view, sideways strips), and a root margin only grows the window's edge, which those boxes clip. A picture
-// shown once shows at once after that, so a list that re-renders doesn't blink, and a picture whose address changes
-// keeps the old one up until the new one starts loading. What GameBanana's image host allows: docs/research.md,
-// "Images". Owner: KIT area.
+// shown once shows at once after that, so a list that re-renders doesn't blink.
+//
+// A picture whose address changes keeps the old one up until the new one arrives (the browser shows an <img>'s old
+// picture meanwhile). So the old one never passes as the new one, the <img> carries data-loading until the picture
+// asked for is on screen: kit.css dims it after a moment, and `wait` puts words over it ("Loading picture 3 of 6").
+// What GameBanana's image host allows: docs/research.md, "Images". Owner: KIT area.
 import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { STUCK_MS } from "../lib/activity";
+import { t } from "../lib/i18n";
 
 /** Screens ahead of the scroll that pictures load. One behind the scroll counts three times as far. */
 const AHEAD = 3;
@@ -167,35 +172,71 @@ function decodeAhead(img: HTMLImageElement) {
 /** Addresses of pictures that have loaded, by the `src` they were asked for (srcFor may have picked another). */
 const loaded = new Map<string, string>();
 
-export function LazyImg({ src, srcFor, ref: outer, onLoad, onError, ...rest }: ComponentProps<"img"> & {
+/** Words over a picture that is loading, after a moment (kit.css) so a cached picture never flashes them. Past ten
+ *  seconds a picture from the web says what may be holding it. */
+function Wait({ words, src }: { words: string; src: string }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (kindOf(src) !== "web") return;
+    const id = window.setTimeout(() => setLong(true), STUCK_MS);
+    return () => window.clearTimeout(id);
+  }, [src]);
+  return (
+    <span className="img-wait" role="status">
+      {/* the kit's Spinner, drawn here because kit.tsx imports this file */}
+      <span className="spin" aria-hidden="true" />
+      <span className="img-wait-t">
+        {words}
+        {long && <span className="img-wait-hold">{/gamebanana\.com/i.test(src) ? t("GameBanana's picture server may be slow.") : t("The site this picture comes from may be slow.")}</span>}
+      </span>
+    </span>
+  );
+}
+
+export function LazyImg({ src, srcFor, wait, ref: outer, onLoad, onError, ...rest }: ComponentProps<"img"> & {
   /** Picks the address when the picture is about to load, from the width of its card (or of the picture) in device
    *  pixels: for pictures that come in several sizes. `src` is used when it gives nothing. */
   srcFor?: (width: number) => string | undefined;
+  /** What is loading, in words ("Loading picture 3 of 6"): shown in a pill over the picture while the `src` asked for
+   *  isn't on screen yet. The pill is placed absolutely, so the picture's parent must be positioned. */
+  wait?: string;
 }) {
   const own = useRef<HTMLImageElement | null>(null);
   const pick = useRef(srcFor);
   pick.current = srcFor;
   const [url, setUrl] = useState(() => (src ? loaded.get(src) : undefined));
+  // the picture on screen: the `src` it was asked for and the address it loaded from, set when that load ends
+  const [shown, setShown] = useState(() => (src && url ? { src, url } : null));
+  const loading = !!src && !(shown && shown.src === src && shown.url === url);
   // the load under way: what it was asked for, the address it got, and how to stop watching
   const busy = useRef<{ src: string; url: string; end: () => void } | null>(null);
   useEffect(() => {
     if (!src) { setUrl(undefined); return; }
+    /** Set the address. One the <img> already shows loads nothing and fires no load event, so it counts as shown. */
+    const show = (u: string): boolean => {
+      const img = own.current, there = !!img?.complete && img.getAttribute("src") === u;
+      setUrl(u);
+      if (there) setShown({ src, url: u });
+      return there;
+    };
     const known = loaded.get(src);
-    if (known) { setUrl(known); return; }
+    if (known) { show(known); return; }
     const kind = kindOf(src);
     // data: and blob: pictures are here already
-    if (!kind) { setUrl(src); return; }
+    if (!kind) { show(src); return; }
     const el = own.current;
     if (!el) return;
     let end = () => {};
     end = watch(el, kind, (width) => {
       const u = (width > 0 && pick.current?.(width)) || src;
+      if (show(u)) { if (own.current?.naturalWidth) loaded.set(src, u); queueMicrotask(() => end()); return; }
       busy.current = { src, url: u, end: () => end() };
-      setUrl(u);
     }, () => { busy.current = null; setUrl(undefined); });
     return () => { if (busy.current?.src === src) busy.current = null; end(); };
   }, [src]);
   const settle = (ok: boolean, img: HTMLImageElement) => {
+    // a load that ended for an address replaced since leaves the <img> still loading the new one
+    if (src && url && img.complete) setShown((s) => (s?.src === src && s.url === url ? s : { src, url }));
     const b = busy.current;
     if (!b) return;
     busy.current = null;
@@ -207,7 +248,10 @@ export function LazyImg({ src, srcFor, ref: outer, onLoad, onError, ...rest }: C
     if (typeof outer === "function") outer(el);
     else if (outer) outer.current = el;
   };
-  return <img ref={setRef} {...rest} src={url}
-    onLoad={(e) => { settle(true, e.currentTarget); onLoad?.(e); }}
-    onError={(e) => { settle(false, e.currentTarget); onError?.(e); }} />;
+  return <>
+    <img ref={setRef} {...rest} src={url} data-loading={loading ? "" : undefined}
+      onLoad={(e) => { settle(true, e.currentTarget); onLoad?.(e); }}
+      onError={(e) => { settle(false, e.currentTarget); onError?.(e); }} />
+    {src && loading && wait ? <Wait key={src} words={wait} src={src} /> : null}
+  </>;
 }

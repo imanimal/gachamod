@@ -2,7 +2,7 @@
 // demoDb so other areas' demos see the same library. Mods, previews, submitters and character icons are real
 // GameBanana entries (fetched 2026-11-13), so "Open on GameBanana" leads somewhere. Owner: LIBRARY area.
 import { registerDemo } from "../tauri";
-import type { Character, ForeignImport, ForeignInfo, ModChange, ModEntry, OwnedImport, Profile, ProfilePatch } from "../api/types";
+import type { Character, ForeignImport, ForeignInfo, ModChange, ModEntry, OwnedImport, Profile, ProfilePatch, ProfileVersion } from "../api/types";
 import type { ArchiveEntry, CharacterRef, MetaPatch, ModPart, ProfileSnapshot, SwitchReport, TrashEntry } from "../api/library";
 import { demoDb, demoId, demoNow, demoWait } from "./db";
 import { USUAL_LOOK, outfitFromNames, outfitsOf } from "../outfits";
@@ -237,9 +237,30 @@ function onChange(game: string, change: ModChange) {
   const active = (demoDb.profiles.get(game) ?? []).find((p) => p.active);
   if (!active || !change.changed.length) return;
   const rows = members.get(active.id) ?? new Map<string, boolean>();
+  const before = new Map(rows);
   for (const m of change.changed) rows.set(m.id, m.enabled);
   members.set(active.id, rows);
   active.updatedAt = demoNow();
+  keepVersion(active, "live", before);
+}
+
+// earlier versions of each profile, newest first (backend: profiles.rs, "Versions")
+type DemoVersion = { id: number; at: number; why: ProfileVersion["why"]; rows: Map<string, boolean> };
+const versionsOf = new Map<number, DemoVersion[]>();
+let nextVersion = 1;
+const onIds = (rows: Map<string, boolean> | undefined) => new Set([...(rows ?? [])].filter(([, on]) => on).map(([id]) => id));
+
+/** Keep `before` as a version of `p` when the mods it has on changed; small changes within ten minutes join. */
+function keepVersion(p: Profile, why: "live" | "edit" | "switch" | "capture" | "restore", before: Map<string, boolean>) {
+  const a = onIds(before), b = onIds(members.get(p.id));
+  const moved = [...a].filter((x) => !b.has(x)).length + [...b].filter((x) => !a.has(x)).length;
+  if (!moved) return;
+  const small = (why === "live" || why === "edit") && moved <= 2;
+  const kind: ProfileVersion["why"] = small ? "toggle" : why === "live" || why === "edit" ? "mods" : why;
+  const list = versionsOf.get(p.id) ?? [];
+  if (small && list[0]?.why === "toggle" && demoNow() - list[0].at < 600) return;
+  list.unshift({ id: nextVersion++, at: demoNow(), why: kind, rows: new Map(before) });
+  versionsOf.set(p.id, list.slice(0, 20));
 }
 
 /** Rename one mod like the backend does; false when it already was in that state. */
@@ -636,7 +657,7 @@ export function registerLibraryDemo() {
       const p = findProfile(Number(id));
       const list = profilesOf(p.game);
       const out = list.find((x) => x.active && x.id !== p.id);
-      if (out) capture(out);
+      if (out) { const before = new Map(members.get(out.id) ?? []); capture(out); keepVersion(out, "switch", before); }
       for (const x of list) x.active = x.id === p.id;
       const rows = members.get(p.id) ?? new Map<string, boolean>();
       const ons: string[] = [], offs: string[] = [];
@@ -656,7 +677,9 @@ export function registerLibraryDemo() {
     },
     profile_capture: ({ id }) => {
       const p = findProfile(Number(id));
+      const before = new Map(members.get(p.id) ?? []);
       capture(p);
+      keepVersion(p, "capture", before);
       return stamp(p);
     },
     profile_snapshot: ({ id }): Snapshot => {
@@ -689,9 +712,52 @@ export function registerLibraryDemo() {
       if (p.active) change = setEnabled(p.game, ids, !!enabled, !!enabled && oneSkinOn(p.game));
       else {
         const rows = members.get(p.id) ?? new Map<string, boolean>();
+        const before = new Map(rows);
         for (const m of ids) rows.set(m, !!enabled);
         members.set(p.id, rows);
         p.updatedAt = demoNow();
+        keepVersion(p, "edit", before);
+      }
+      return { profile: stamp(p), change, varsPending: false };
+    },
+    profile_versions: ({ id }): ProfileVersion[] => {
+      const p = findProfile(Number(id));
+      const names = new Map(mods(p.game).map((m) => [m.id, m.name]));
+      const named = (ids: string[]) => ids.flatMap((x) => names.get(x) ?? []).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+      let newer = onIds(members.get(p.id));
+      return (versionsOf.get(p.id) ?? []).map((v) => {
+        const was = onIds(v.rows);
+        const out: ProfileVersion = { id: v.id, profileId: p.id, at: v.at, why: v.why, mods: [...was].filter((x) => names.has(x)).length,
+          added: named([...newer].filter((x) => !was.has(x))), removed: named([...was].filter((x) => !newer.has(x))), options: false };
+        newer = was;
+        return out;
+      });
+    },
+    profile_restore_version: async ({ versionId }): Promise<SwitchReport> => {
+      await demoWait(240);
+      let found: { p: Profile; v: DemoVersion } | null = null;
+      for (const [pid, list] of versionsOf) {
+        const v = list.find((x) => x.id === Number(versionId));
+        if (v) { found = { p: findProfile(pid), v }; break; }
+      }
+      if (!found) throw err("That version of the profile isn't kept anymore");
+      const { p, v } = found;
+      const rows = members.get(p.id) ?? new Map<string, boolean>();
+      const before = new Map(rows);
+      for (const [mid, on] of v.rows) rows.set(mid, on);
+      members.set(p.id, rows);
+      p.updatedAt = demoNow();
+      keepVersion(p, "restore", before);
+      let change: ModChange = { changed: [], removed: [], notes: [] };
+      if (p.active) {
+        const ons: string[] = [], offs: string[] = [];
+        for (const m of mods(p.game)) {
+          const want = rows.get(m.id) ?? m.enabled;
+          if (want !== m.enabled) (want ? ons : offs).push(m.id);
+        }
+        const a = setEnabled(p.game, offs, false, false);
+        const b = setEnabled(p.game, ons, true, false);
+        change = { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] };
       }
       return { profile: stamp(p), change, varsPending: false };
     },

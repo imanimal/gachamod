@@ -2,8 +2,9 @@
 // export-mods, export-profile, export-pack), and the red count of new problems on Mods (toolsBadge.ts). Owner:
 // MODTOOLS area.
 import { useEffect, useRef, useState } from "react";
+import { useSelectAllKey } from "../../ui/selectAll";
 import { held, inTauri } from "../../lib/tauri";
-import { emitApp, go, goIn, onApp, useGameId, useGames, useRoute } from "../../lib/store";
+import { emitApp, goIn, onApp, useGameId, useGames, useRoute } from "../../lib/store";
 import {
   dialogs, errorText, fileUrl, library, modtools, packs, shell,
   type ExportPlan, type GameId, type PackFiles, type PackPreview, type PackPreviewMod, type PackScope,
@@ -14,6 +15,7 @@ import { lang, t, tb, tn } from "../../lib/i18n";
 import { Badge, Button, Checkbox, Dialog, Progress, Segmented, Skeleton, TextField, Toggle, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { notesText, oxford } from "../../lib/notes";
 import { conflictKey, fileName, fixSeenKey, markModSeen, markProblemsSeen, setProblemsCount } from "./toolsBadge";
 import { useBrokenOn } from "../../lib/fixes";
@@ -285,6 +287,8 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
   const canProfile = !!pack && pack.profiles.some((p) => ready.has(p.game));
 
   const flip = (i: number, on: boolean) => setChosen((c) => { const n = new Set(c); if (on) n.add(i); else n.delete(i); return n; });
+  const modList = useRef<HTMLUListElement>(null);
+  useSelectAllKey(modList, pack && !busy ? () => setChosen(new Set(pack.mods.filter(usable).map((m) => m.index))) : null);
 
   const run = async () => {
     if (!pack) return;
@@ -306,7 +310,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
       const added = r.added;
       const target = pack.game;
       if (r.queued) {
-        toast(text, false, { label: t("Show downloads"), run: () => go("downloads") });
+        toast(text, false, showDownloads());
       } else if (added.length && !r.replaced.length && r.profileId === null && !several) {
         toast(text, false, {
           label: t("Undo"),
@@ -361,7 +365,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
           {pack.games.filter((g) => !g.ready).map((g) => (
             <p key={g.game} className="hint pack-skip"><Icon name="warn" /> {g.note ? tb(g.note) : t("{game} isn't set up here.", { game: gameName(g) })} {tn(g.mods, "{n} mod stays out.", "{n} mods stay out.")}</p>
           ))}
-          <ul className="pack-mods" aria-label={t("Mods in the file")}>
+          <ul ref={modList} className="pack-mods" aria-label={t("Mods in the file")}>
             {pack.mods.map((m, i) => (
               <PackRow key={m.index} m={m}
                 heading={several && pack.mods[i - 1]?.game !== m.game ? (gameName(games.find((g) => g.id === m.game)) || m.game) : null}

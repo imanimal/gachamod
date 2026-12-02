@@ -31,7 +31,11 @@ pub struct ImmGame { pub game: String, pub config: String, pub mods: u32, pub en
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImmInfo { pub found: bool, pub dir: Option<String>, pub games: Vec<ImmGame> }
+pub struct ImmInfo {
+    pub found: bool, pub dir: Option<String>, pub games: Vec<ImmGame>,
+    /// IMM is open now, so the move would refuse until it closes.
+    pub running: bool,
+}
 
 /// IMM's folder of every mod (3DMigoto skips it: its name starts with DISABLED).
 pub const STORE: &str = "DISABLED - ALL MODS ARE STORED HERE (Managed by IMM)";
@@ -314,7 +318,7 @@ pub fn detect(db: &Db) -> Result<ImmInfo> { Ok(detect_in(db, imm_dir().as_deref(
 
 fn detect_in(db: &Db, dir: Option<&Path>) -> ImmInfo {
     let dir = dir.filter(|d| d.is_dir());
-    let mut info = ImmInfo { found: dir.is_some(), dir: dir.map(|d| d.to_string_lossy().into_owned()), games: Vec::new() };
+    let mut info = ImmInfo { found: dir.is_some(), dir: dir.map(|d| d.to_string_lossy().into_owned()), games: Vec::new(), running: crate::launch::process_running(PROCESS) };
     for (code, game) in CODES {
         let config = dir.and_then(|d| config_path(d, code));
         let Some(mods_dir) = crate::games::paths(db, game).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };

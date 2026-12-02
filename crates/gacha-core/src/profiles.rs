@@ -10,6 +10,11 @@
 //! A mod with no row in a profile keeps its current state on a switch when it was installed after the profile was
 //! last updated (it is new to that profile); otherwise it is turned off. Removed mods keep their rows, so a restore
 //! from the trash comes back in the same profiles.
+//!
+//! Versions: before a change to which mods a profile has on (or to its saved values), the rows it had are kept in
+//! `profile_versions`, the last 20 per profile. One or two mods turned on or off within ten minutes of the last such
+//! change join it, so a run of clicks is one version. `restore_version` puts one back, keeping what it replaces as
+//! another version; on the active profile that turns mods on and off and writes the values, like a switch.
 
 use crate::db::{now, Db};
 use crate::error::{Error, Result};
@@ -48,12 +53,23 @@ CREATE TABLE IF NOT EXISTS profile_vars (
     value TEXT NOT NULL,
     PRIMARY KEY (profile_id, mod_id, ini, var)
 );
+CREATE TABLE IF NOT EXISTS profile_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    why TEXT NOT NULL,
+    mods TEXT NOT NULL,
+    vars TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS profile_versions_by_profile ON profile_versions (profile_id, id);
 ";
 pub fn migrate(db: &Db) -> Result<()> {
     // in-game hotkey per profile, like "Ctrl+Alt+1" (hotkeys.rs)
     if !db.has_column("profiles", "hotkey")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN hotkey TEXT", [])?; }
     // place in the game's list after the user reordered it; NULL keeps creation order, after the placed ones
     if !db.has_column("profiles", "sort")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN sort INTEGER", [])?; }
+    // a deleted profile keeps its versions for the session, so Undo of the delete gets them back; not past a restart
+    db.conn.execute("DELETE FROM profile_versions WHERE profile_id NOT IN (SELECT id FROM profiles)", [])?;
     Ok(())
 }
 
@@ -291,9 +307,19 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
     let running = launch::running(&game);
 
     // the outgoing profile keeps what is on now and the values as they are now
-    if let Some(out) = active_id(db, &game)?.filter(|&o| o != id) { store_state(db, out, &game)?; }
+    if let Some(out) = active_id(db, &game)?.filter(|&o| o != id) {
+        let before = rows(db, out)?;
+        store_state(db, out, &game)?;
+        keep_version(db, out, "switch", &before)?;
+    }
     db.conn.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, game])?;
+    let (change, vars_pending) = apply_rows(db, id, &game, p.updated_at, running)?;
+    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
+}
 
+/// Turn the game's mods on and off to match profile `id`'s rows and write its values (or leave them waiting while
+/// the game runs). A mod with no row keeps its state when it was installed after `since`, else it goes off.
+fn apply_rows(db: &Db, id: i64, game: &str, since: i64, running: bool) -> Result<(ModChange, bool)> {
     let rows: HashMap<String, bool> = {
         let mut st = db.conn.prepare("SELECT mod_id, enabled FROM profile_mods WHERE profile_id = ?1")?;
         let v = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?.collect::<std::result::Result<HashMap<_, _>, _>>()?;
@@ -301,29 +327,31 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
     };
     let mut offs = Vec::new();
     let mut ons = Vec::new();
-    for m in library::list(db, &game)? {
+    for m in library::list(db, game)? {
         if library::is_imm_rel(&m.rel_path) { continue; }
-        let want = rows.get(&m.id).copied().unwrap_or(m.installed_at > p.updated_at && m.enabled);
+        let want = rows.get(&m.id).copied().unwrap_or(m.installed_at > since && m.enabled);
         if want != m.enabled { if want { ons.push((m.id, true)); } else { offs.push((m.id, false)); } }
     }
     offs.extend(ons);
-    let change = if offs.is_empty() { ModChange::default() } else { library::apply_states(db, &game, &offs)? };
+    let change = if offs.is_empty() { ModChange::default() } else { library::apply_states(db, game, &offs)? };
 
     let has_vars = db.conn.query_row("SELECT 1 FROM profile_vars WHERE profile_id = ?1 LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
     let vars_pending = has_vars && running;
     if vars_pending {
-        db.set_setting(&pending_key(&game), &id.to_string())?;
+        db.set_setting(&pending_key(game), &id.to_string())?;
     } else {
-        db.clear_setting(&pending_key(&game))?;
-        write_vars(db, id, &game)?;
+        db.clear_setting(&pending_key(game))?;
+        write_vars(db, id, game)?;
     }
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
+    Ok((change, vars_pending))
 }
 
 /// Save what is on now and the current variable values into a profile.
 pub fn capture(db: &Db, id: i64) -> Result<Profile> {
     let p = get(db, id)?;
+    let before = rows(db, id)?;
     store_state(db, id, &p.game)?;
+    keep_version(db, id, "capture", &before)?;
     get(db, id)
 }
 
@@ -331,6 +359,7 @@ pub fn capture(db: &Db, id: i64) -> Result<Profile> {
 pub fn on_change(db: &Db, game: &str, change: &ModChange) -> Result<()> {
     let Some(id) = active_id(db, game)? else { return Ok(()) };
     if change.changed.is_empty() { return Ok(()); }
+    let before = rows(db, id)?;
     let tx = db.conn.unchecked_transaction()?;
     for m in &change.changed {
         tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
@@ -338,7 +367,7 @@ pub fn on_change(db: &Db, game: &str, change: &ModChange) -> Result<()> {
     }
     tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
     tx.commit()?;
-    Ok(())
+    keep_version(db, id, "live", &before)
 }
 
 /// Write the values a switch left waiting while the game ran. The scan calls it when the game is closed.
@@ -386,18 +415,7 @@ pub struct ProfileSnapshot {
 /// A profile with all its rows, including those of removed mods (they come back with a reinstall).
 pub fn snapshot(db: &Db, id: i64) -> Result<ProfileSnapshot> {
     let profile = get(db, id)?;
-    let mods = {
-        let mut st = db.conn.prepare("SELECT mod_id, enabled FROM profile_mods WHERE profile_id = ?1 ORDER BY mod_id")?;
-        let v = st.query_map([id], |r| Ok(SnapshotMod { mod_id: r.get(0)?, enabled: r.get::<_, i64>(1)? != 0 }))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        v
-    };
-    let vars = {
-        let mut st = db.conn.prepare("SELECT mod_id, ini, var, value FROM profile_vars WHERE profile_id = ?1 ORDER BY mod_id, ini, var")?;
-        let v = st.query_map([id], |r| Ok(SnapshotVar { mod_id: r.get(0)?, ini: r.get(1)?, var: r.get(2)?, value: r.get(3)? }))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        v
-    };
+    let Rows { mods, vars } = rows(db, id)?;
     let sort = db.conn.query_row("SELECT sort FROM profiles WHERE id = ?1", [id], |r| r.get(0))?;
     Ok(ProfileSnapshot { profile, mods, vars, sort })
 }
@@ -451,6 +469,7 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
     if p.active {
         change = library::set_enabled(db, &p.game, &ids, on)?;
     } else {
+        let before = rows(db, id)?;
         let tx = db.conn.unchecked_transaction()?;
         for m in &ids {
             tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
@@ -458,8 +477,159 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
         }
         tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
         tx.commit()?;
+        keep_version(db, id, "edit", &before)?;
     }
     Ok(SwitchReport { profile: get(db, id)?, change, vars_pending: false })
+}
+
+// ── versions ──
+
+/// Earlier versions kept per profile.
+pub const KEEP_VERSIONS: i64 = 20;
+/// One or two mods changed this soon after the last such change join its version (seconds).
+const JOIN_SECS: i64 = 600;
+
+/// A profile's rows, to compare and keep.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Rows { mods: Vec<SnapshotMod>, vars: Vec<SnapshotVar> }
+
+impl Rows {
+    fn on(&self) -> std::collections::BTreeSet<&str> { self.mods.iter().filter(|m| m.enabled).map(|m| m.mod_id.as_str()).collect() }
+}
+
+fn rows(db: &Db, id: i64) -> Result<Rows> {
+    let mods = {
+        let mut st = db.conn.prepare("SELECT mod_id, enabled FROM profile_mods WHERE profile_id = ?1 ORDER BY mod_id")?;
+        let v = st.query_map([id], |r| Ok(SnapshotMod { mod_id: r.get(0)?, enabled: r.get::<_, i64>(1)? != 0 }))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        v
+    };
+    let vars = {
+        let mut st = db.conn.prepare("SELECT mod_id, ini, var, value FROM profile_vars WHERE profile_id = ?1 ORDER BY mod_id, ini, var")?;
+        let v = st.query_map([id], |r| Ok(SnapshotVar { mod_id: r.get(0)?, ini: r.get(1)?, var: r.get(2)?, value: r.get(3)? }))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        v
+    };
+    Ok(Rows { mods, vars })
+}
+
+/// Keep `before` as an earlier version of profile `id` when the mods it has on or its saved values differ now.
+/// `why` names what changed it: "live" (mods turned on or off while it's active), "edit" (its list changed from its
+/// page), "switch", "capture" or "restore". A "live" or "edit" change of one or two mods is kept as "toggle", and
+/// joins the newest version when that is a "toggle" from the last ten minutes; a bigger one is kept as "mods".
+fn keep_version(db: &Db, id: i64, why: &str, before: &Rows) -> Result<()> {
+    let after = rows(db, id)?;
+    let moved = before.on().symmetric_difference(&after.on()).count();
+    let same_vars = before.vars == after.vars;
+    if moved == 0 && same_vars { return Ok(()); }
+    let small = matches!(why, "live" | "edit") && same_vars && moved <= 2;
+    let why = if small { "toggle" } else if matches!(why, "live" | "edit") { "mods" } else { why };
+    if small {
+        let last: Option<(String, i64)> = db.conn.query_row(
+            "SELECT why, at FROM profile_versions WHERE profile_id = ?1 ORDER BY id DESC LIMIT 1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        if last.is_some_and(|(w, at)| w == "toggle" && now() - at < JOIN_SECS) { return Ok(()); }
+    }
+    let json = |e: serde_json::Error| Error::Db(format!("Couldn't save the profile's version: {e}"));
+    db.conn.execute("INSERT INTO profile_versions (profile_id, at, why, mods, vars) VALUES (?1, ?2, ?3, ?4, ?5)", params![
+        id, now(), why, serde_json::to_string(&before.mods).map_err(json)?, serde_json::to_string(&before.vars).map_err(json)?,
+    ])?;
+    db.conn.execute("DELETE FROM profile_versions WHERE profile_id = ?1 AND id NOT IN
+                     (SELECT id FROM profile_versions WHERE profile_id = ?1 ORDER BY id DESC LIMIT ?2)", params![id, KEEP_VERSIONS])?;
+    Ok(())
+}
+
+/// An earlier version of a profile, newest first in `versions`. Mirrors `ProfileVersion` in src/lib/api/types.ts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileVersion {
+    pub id: i64,
+    pub profile_id: i64,
+    /// When the change that replaced it was made (unix seconds).
+    pub at: i64,
+    /// What replaced it: "toggle" (one or two mods), "mods" (more), "switch" (values saved when switching away),
+    /// "capture" (the mods on now saved into it) or "restore" (an earlier version put back).
+    pub why: String,
+    /// Installed mods on in it.
+    pub mods: u32,
+    /// Installed mods that went in after it, and that came out, by name.
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    /// Saved option values changed after it.
+    pub options: bool,
+}
+
+fn read_version(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, i64, i64, String, String, String)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+}
+const VERSION_COLS: &str = "id, profile_id, at, why, mods, vars";
+
+fn parse_rows(mods: &str, vars: &str) -> Result<Rows> {
+    let bad = |e: serde_json::Error| Error::Db(format!("A saved version of the profile can't be read: {e}"));
+    Ok(Rows { mods: serde_json::from_str(mods).map_err(bad)?, vars: serde_json::from_str(vars).map_err(bad)? })
+}
+
+/// A profile's earlier versions, newest first, each with what changed after it (up to the next one, or now).
+pub fn versions(db: &Db, id: i64) -> Result<Vec<ProfileVersion>> {
+    let p = get(db, id)?;
+    let names: HashMap<String, String> = library::list(db, &p.game)?.into_iter().map(|m| (m.id, m.name)).collect();
+    let kept = {
+        let mut st = db.conn.prepare(&format!("SELECT {VERSION_COLS} FROM profile_versions WHERE profile_id = ?1 ORDER BY id DESC"))?;
+        let v = st.query_map([id], read_version)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        v
+    };
+    let mut newer = rows(db, id)?;
+    let mut out = Vec::with_capacity(kept.len());
+    for (vid, pid, at, why, mods, vars) in kept {
+        let Ok(this) = parse_rows(&mods, &vars) else { continue };
+        let (was, now_on) = (this.on(), newer.on());
+        let named = |set: Vec<&&str>| -> Vec<String> {
+            let mut v: Vec<String> = set.into_iter().filter_map(|m| names.get(*m).cloned()).collect();
+            v.sort_by_key(|n| n.to_lowercase());
+            v
+        };
+        out.push(ProfileVersion {
+            id: vid, profile_id: pid, at, why,
+            mods: was.iter().filter(|m| names.contains_key(**m)).count() as u32,
+            added: named(now_on.difference(&was).collect()),
+            removed: named(was.difference(&now_on).collect()),
+            options: this.vars != newer.vars,
+        });
+        newer = this;
+    }
+    Ok(out)
+}
+
+/// Put an earlier version of a profile back: its mods on and off and its saved values. Mods it doesn't name (installed
+/// since) keep their place. What it replaces is kept as another version, so this can be undone the same way. On the
+/// active profile the mods turn on and off and the values are written (or wait for the game to close).
+pub fn restore_version(db: &Db, version: i64) -> Result<SwitchReport> {
+    let (_, id, _, _, mods, vars) = db.conn.query_row(&format!("SELECT {VERSION_COLS} FROM profile_versions WHERE id = ?1"), [version], read_version)
+        .optional()?.ok_or_else(|| Error::Invalid("That version of the profile isn't kept anymore".into()))?;
+    let p = get(db, id)?;
+    let then = parse_rows(&mods, &vars)?;
+    // the active profile's values as they are in the game now, so the version kept below can bring them back
+    if p.active { store_state(db, id, &p.game)?; }
+    let before = rows(db, id)?;
+    let tx = db.conn.unchecked_transaction()?;
+    for m in &then.mods {
+        tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
+                    ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = excluded.enabled", params![id, m.mod_id, m.enabled as i64])?;
+        tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1 AND mod_id = ?2", params![id, m.mod_id])?;
+    }
+    for v in &then.vars {
+        tx.execute("INSERT OR REPLACE INTO profile_vars (profile_id, mod_id, ini, var, value) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, v.mod_id, v.ini, v.var, v.value])?;
+    }
+    tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
+    tx.commit()?;
+    keep_version(db, id, "restore", &before)?;
+    let (change, vars_pending) = if p.active {
+        // every mod has a row now, or is new to the version and keeps its state
+        apply_rows(db, id, &p.game, i64::MIN, launch::running(&p.game))?
+    } else {
+        (ModChange::default(), false)
+    };
+    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
 }
 
 #[cfg(test)]
@@ -497,5 +667,107 @@ mod tests {
         assert_eq!(ids(&list(&db, game).unwrap()), vec![d, c, a]);
         assert_eq!(restore(&db, &snap).unwrap().id, b);
         assert_eq!(ids(&list(&db, game).unwrap()), vec![d, b, c, a]);
+    }
+
+    /// A temporary Mods folder for "zzz" with one mod per name, scanned. Removed when dropped.
+    struct Tree { root: std::path::PathBuf, mods: std::path::PathBuf }
+    impl Drop for Tree { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); } }
+    fn tree(tag: &str, names: &[&str]) -> (Tree, crate::db::Shared, Vec<String>) {
+        let root = std::env::temp_dir().join(format!("gachamod-test-profiles-{tag}-{}-{}", std::process::id(), library::new_id()));
+        let mods = root.join("ZZMI").join("Mods");
+        for n in names {
+            let d = mods.join(n);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("mod.ini"), "[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+        }
+        let db = Db::memory().unwrap();
+        games::save_paths(&db, "zzz", &games::GamePaths {
+            importer_dir: Some(root.join("ZZMI").to_string_lossy().into_owned()),
+            mods_dir: Some(mods.to_string_lossy().into_owned()),
+            ..Default::default()
+        }).unwrap();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(db));
+        let list = library::scan(&shared, "zzz").unwrap();
+        let ids = names.iter().map(|n| list.iter().find(|m| m.name == *n).unwrap_or_else(|| panic!("no mod {n}")).id.clone()).collect();
+        (Tree { root, mods }, shared, ids)
+    }
+    fn names(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn versions_are_kept_joined_capped_and_restored() {
+        let (_t, db, m) = tree("versions", &["Alpha", "Beta", "Gamma", "Delta", "Echo"]);
+        let d = db.lock().unwrap();
+        list(&d, "zzz").unwrap();
+        let two = create(&d, "zzz", "Two", None).unwrap().id;
+        assert!(versions(&d, two).unwrap().is_empty());
+
+        // one mod out: the version before it, with what changed since
+        set_mods(&d, two, &m[0..1], false).unwrap();
+        let v = versions(&d, two).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].why.as_str(), v[0].mods, v[0].removed.clone(), v[0].added.len(), v[0].options), ("toggle", 5, names(&["Alpha"]), 0, false));
+
+        // another small change soon after joins it; a bigger one is a version of its own
+        set_mods(&d, two, &m[1..2], false).unwrap();
+        assert_eq!(versions(&d, two).unwrap()[0].removed, names(&["Alpha", "Beta"]));
+        set_mods(&d, two, &m[2..5], false).unwrap();
+        let v = versions(&d, two).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].why.as_str(), v[0].mods, v[0].removed.clone()), ("mods", 3, names(&["Delta", "Echo", "Gamma"])));
+        assert_eq!((v[1].mods, v[1].removed.clone()), (5, names(&["Alpha", "Beta"])));
+        assert!(members(&d, two).unwrap().is_empty());
+
+        // putting the first one back keeps what it replaced, so that can be put back the same way
+        let r = restore_version(&d, v[1].id).unwrap();
+        assert!(r.change.changed.is_empty(), "another profile moves no files");
+        assert_eq!(members(&d, two).unwrap().len(), 5);
+        let v = versions(&d, two).unwrap();
+        assert_eq!((v[0].why.as_str(), v[0].mods, v[0].added.len()), ("restore", 0, 5));
+        restore_version(&d, v[0].id).unwrap();
+        assert!(members(&d, two).unwrap().is_empty());
+
+        // a small change after a while is a version of its own
+        d.conn.execute("UPDATE profile_versions SET at = at - 3600", []).unwrap();
+        set_mods(&d, two, &m[0..1], true).unwrap();
+        set_mods(&d, two, &m[1..2], true).unwrap();
+        d.conn.execute("UPDATE profile_versions SET at = at - 3600", []).unwrap();
+        set_mods(&d, two, &m[2..3], true).unwrap();
+        let v = versions(&d, two).unwrap();
+        assert_eq!(v.iter().map(|x| x.why.as_str()).collect::<Vec<_>>(), vec!["toggle", "toggle", "restore", "restore", "mods", "toggle"]);
+        assert_eq!(v[0].added, names(&["Gamma"]));
+        assert_eq!(v[1].added, names(&["Alpha", "Beta"]));
+
+        // deleting and putting the profile back keeps them
+        let snap = snapshot(&d, two).unwrap();
+        delete(&d, two).unwrap();
+        assert_eq!(restore(&d, &snap).unwrap().id, two);
+        assert_eq!(versions(&d, two).unwrap().len(), 6);
+
+        // only the last 20 stay
+        for i in 0..30 { set_mods(&d, two, &m[2..5], i % 2 == 0).unwrap(); }
+        assert_eq!(versions(&d, two).unwrap().len(), KEEP_VERSIONS as usize);
+
+        // a version that's gone says so
+        assert!(restore_version(&d, -1).is_err());
+    }
+
+    #[test]
+    fn restoring_the_active_profile_turns_mods_on_and_off() {
+        let (t, db, m) = tree("versions-active", &["Alpha", "Beta", "Gamma", "Delta"]);
+        let d = db.lock().unwrap();
+        let home = list(&d, "zzz").unwrap()[0].id;
+        set_mods(&d, home, &m[0..3], false).unwrap();
+        assert!(t.mods.join("DISABLED Alpha").is_dir());
+        let v = versions(&d, home).unwrap();
+        assert_eq!((v[0].why.as_str(), v[0].mods, v[0].removed.clone()), ("mods", 4, names(&["Alpha", "Beta", "Gamma"])));
+
+        let r = restore_version(&d, v[0].id).unwrap();
+        assert_eq!(r.change.changed.len(), 3);
+        assert!(t.mods.join("Alpha").is_dir() && t.mods.join("Gamma").is_dir());
+        assert_eq!(members(&d, home).unwrap().len(), 4);
+        // turning them back on through the library didn't add a version of its own
+        let v = versions(&d, home).unwrap();
+        assert_eq!(v.iter().map(|x| x.why.as_str()).collect::<Vec<_>>(), vec!["restore", "mods"]);
+        assert_eq!(v[0].mods, 1);
     }
 }

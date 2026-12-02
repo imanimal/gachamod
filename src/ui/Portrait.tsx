@@ -5,8 +5,9 @@ import type { GameId } from "../lib/api";
 import { usePortrait } from "../lib/portraits";
 import { LazyImg } from "./LazyImg";
 
-export function Portrait({ game, name, icon, size = 40, className, square, ring, title }:
-  { game: GameId | null | undefined; name: string; icon?: string | null; size?: number | string; className?: string; square?: boolean; ring?: boolean; title?: string }) {
+/** `wait` says what is loading while a new picture comes in, in a pill at the bottom (LazyImg); for big portraits. */
+export function Portrait({ game, name, icon, size = 40, className, square, ring, title, wait }:
+  { game: GameId | null | undefined; name: string; icon?: string | null; size?: number | string; className?: string; square?: boolean; ring?: boolean; title?: string; wait?: string }) {
   const p = usePortrait(game, name, icon);
   const [broken, setBroken] = useState<string | null>(null);
   useEffect(() => { setBroken(null); }, [p.src]);
@@ -17,7 +18,7 @@ export function Portrait({ game, name, icon, size = 40, className, square, ring,
     <span className={`portrait avatar${square ? " square" : ""}${ring ? " ring" : ""}${p.sharp && src === p.src ? " sharp" : " soft"}${className ? ` ${className}` : ""}`}
       style={{ width: dim, height: dim } as CSSProperties} title={title}>
       {src
-        ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(src)}
+        ? <LazyImg src={src} alt="" decoding="async" draggable={false} wait={wait} onError={() => setBroken(src)}
             style={src === p.src ? p.style : undefined} />
         : <span className="avatar-t" style={{ fontSize: `calc(${dim} * .38)` }}>{initials}</span>}
     </span>

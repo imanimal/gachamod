@@ -13,6 +13,7 @@ import { USUAL_LOOK, outfitFromName } from "../../lib/outfits";
 import { layoutPick } from "../../lib/theme";
 import { useSyncExternalStore } from "react";
 import { retoast, toast } from "../../ui/toast";
+import { showDownloads } from "../../lib/toastGo";
 import { profilesChanged } from "../profiles/data";
 import { changeStates, checkingUpdates, publish, removeMods, toggleMods, updateCheck } from "./data";
 import { previewChanged } from "./Preview";
@@ -352,7 +353,7 @@ export async function getUpdate(game: GameId, m: ModEntry) {
   setUpdating(m.id, true);
   try {
     const item = await queueLatest(game, m.source.modId, m.id);
-    if (item) toast(t("Downloading the update"), false, { label: t("Downloads"), run: () => go("downloads") });
+    if (item) toast(t("Downloading the update"), false, showDownloads());
     // several can run at once (Get it after a check): the name says which one failed
     else toast(t("Couldn't find a newer file for {mod} on GameBanana", { mod: m.name }), true);
   } catch (e) { fail(e); }

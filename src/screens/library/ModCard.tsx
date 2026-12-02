@@ -1,5 +1,7 @@
 // One installed mod in a grid or list: preview, name, character (a link to its page), badges, an on/off switch and
-// a "..." menu. The card's main button opens the details (Ctrl/Shift click selects). Owner: LIBRARY area.
+// a "..." menu. The card's main button opens the details (Ctrl/Shift click selects). The name opens them too, and a
+// double-click on it, or a slow second click while its details are open, renames it (renaming.ts says where). While
+// renaming, the name is a field. Owner: LIBRARY area.
 import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import type { ModHealth } from "../../lib/fixes";
@@ -13,6 +15,8 @@ import { useLiveCharacter, useLiveWaiting } from "../ingame/data";
 import { openDetails, setFavourite, updateInQueue, useUpdating } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
 import { Preview, type NsfwMode } from "./Preview";
+import { noteNameClick } from "./renaming";
+import { NameField, useRenameClick } from "../../ui/Rename";
 import { OutfitTag } from "./OutfitTag";
 import { stops, t, tn } from "../../lib/i18n";
 
@@ -39,6 +43,14 @@ export interface ModCardProps {
   parentName?: string;
   /** Its problems were set aside (lib/holds): "ignore" hides every warning, "update" the game update ones. */
   held?: HoldKind | null;
+  /** Its details are open (docked beside the list), so a slow second click on the name renames it. */
+  open?: boolean;
+  /** The name is a field. */
+  renaming?: boolean;
+  /** A double-click or a slow second click on the name. */
+  onRename?: (mod: ModEntry) => void;
+  /** The field is done: the new name, or null when it was left as it was. */
+  onRenamed?: (mod: ModEntry, name: string | null) => void;
 }
 
 /** The type of a mod without a character ("UI", "Tools and fixes"): click shows every mod of that type on Mods. */
@@ -60,7 +72,7 @@ function brokenTip(health: ModHealth): string {
   return health.reasons.length ? t("{text}: {reasons}", { text, reasons: stops(health.reasons) }) : text;
 }
 
-export const ModCard = memo(function ModCard({ game, mod, index, row, selected, nsfw, showCharacter, health, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held }: ModCardProps) {
+export const ModCard = memo(function ModCard({ game, mod, index, row, selected, nsfw, showCharacter, health, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held, open, renaming, onRename, onRenamed }: ModCardProps) {
   const quiet = held === "ignore";
   const cls = ["card", "mod-card", row && "is-row", selected && "sel", !mod.enabled && "is-off"].filter(Boolean).join(" ");
   const broken = health && (health.status === "broken" || health.status === "unfixable");
@@ -70,6 +82,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
   const updating = useUpdating(mod.id);
   const step = useQueueStep(game, mod.updateAvailable && mod.source ? mod.source.modId : 0);
   const inQueue = step && updateInQueue(step);
+  const renameClick = useRenameClick(!!open, () => onRename?.(mod));
   return (
     <div className={cls} data-pad-x data-mod={mod.id}>
       {/* the button holds the picture; its ::after covers the whole card, so a click anywhere opens it. The text sits
@@ -80,7 +93,10 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={mod.nsfw && nsfw !== "show"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
       </button>
       <span className="mod-card-body">
-        <span className="mod-card-name">{mod.name}</span>
+        {renaming
+          ? <NameField className="mod-card-name" value={mod.name} label={t("Mod name")} onDone={(n) => onRenamed?.(mod, n)} />
+          : <span className="mod-card-name" title={t("{mod}. Double-click to rename (F2)", { mod: mod.name })} {...renameClick}
+              onClick={(e) => { renameClick.onClick(e); noteNameClick(mod.id); onOpen(mod, e); }}>{mod.name}</span>}
         <span className="mod-card-char">
           {showCharacter
             ? mod.character ? <CharLink game={game} name={mod.character} /> : <KindLink mod={mod} />

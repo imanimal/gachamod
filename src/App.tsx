@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog, Waiting } from "./ui/kit";
 import { Toasts, toast } from "./ui/toast";
+import { viewMod } from "./lib/toastGo";
 import { DropZone } from "./ui/DropZone";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Backdrop } from "./ui/Deco";
@@ -206,7 +207,7 @@ export function App() {
           toast(p.text, !!p.bad, { label: f?.file ? t("Show file") : t("Show folder"), run: () => { shellApi.revealPath(show).catch((e) => toast(errorText(e), true)); } });
           return;
         }
-        toast(p.text, !!p.bad, o ? { label: t("Open"), run: () => { if (currentGame()?.id !== o.game) setGame(o.game); go({ view: "library", modId: o.modId }); } } : undefined);
+        toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId) : undefined);
       })),
       // a newer gachamod downloaded in the background (commands/app.rs)
       held(appUpdate.onReady((p) => {

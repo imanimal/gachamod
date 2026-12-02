@@ -31,7 +31,7 @@ export async function welcome(list: GameState[] = allGames()) {
   const ready = list.filter((g) => g.modsDir && g.shown);
   if (ready.length) {
     toast(tn(ready.length, "Found {n} game. gachamod sends anonymous usage counts and crash reports to the developer", "Found {n} games. gachamod sends anonymous usage counts and crash reports to the developer"), false,
-      { label: t("Turn those off"), run: () => go({ view: "settings", section: "privacy" }) });
+      { label: t("Privacy settings"), run: () => go({ view: "settings", section: "privacy" }) });
   }
   const more = list.filter(canInstallLoader);
   if (more.length) {

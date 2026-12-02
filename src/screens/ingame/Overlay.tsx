@@ -728,7 +728,7 @@ function ModDetail({ game, m, group, busy, onShow, onTurn, onKeys, onTag }: {
     m.installedAt ? t("Installed {when}", { when: timeAgo(m.installedAt) }) : null].filter(Boolean);
   return (
     <>
-      <div className={`ov-detail-pic${m.nsfw && nsfw !== "show" ? " blur" : ""}`}>{src ? <img src={src} alt="" draggable={false} /> : <Icon name="mods" />}</div>
+      <div className={`ov-detail-pic${m.nsfw && nsfw !== "show" ? " blur" : ""}`}>{src ? <LazyImg src={src} alt="" draggable={false} wait={t("Loading the picture")} /> : <Icon name="mods" />}</div>
       <div className="ov-detail-t">
         <h1>{m.name}</h1>
         <div className="ov-detail-who">

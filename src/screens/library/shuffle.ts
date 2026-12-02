@@ -11,8 +11,8 @@ export type ShuffleWhen = "off" | "play" | "day";
 export const shuffleWhenPref = pref<ShuffleWhen>("mods.shuffle", "off", (r) => (r === "play" || r === "day" || r === "off" ? r : undefined), (v) => v);
 const lastDay = pref<string>("mods.shuffleDay", "", (r) => r, (v) => v);
 
-/** Pick new outfits. Returns how many characters changed (0 also shows why). */
-export async function shuffleOutfits(game: GameId): Promise<number> {
+/** Pick new outfits. Returns how many characters changed (0 also shows why, unless `quiet`). */
+export async function shuffleOutfits(game: GameId, quiet = false): Promise<number> {
   const mods = await library.list(game);
   const hide = nsfwPref.get() === "hide";
   const byChar = new Map<string, ModEntry[]>();
@@ -35,7 +35,7 @@ export async function shuffleOutfits(game: GameId): Promise<number> {
     offs.push(...wearing.filter((m) => m.id !== pick.id).map((m) => m.id));
     n++;
   }
-  if (!n) { toast(t("Nothing to shuffle yet. A character needs two or more mods, with one of them on")); return 0; }
+  if (!n) { if (!quiet) toast(t("Nothing to shuffle yet. A character needs two or more mods, with one of them on")); return 0; }
   await changeStates(game, tn(n, "Shuffled outfits for {n} character", "Shuffled outfits for {n} characters"), ons, offs, mods);
   return n;
 }
@@ -49,5 +49,6 @@ export async function shuffleBeforePlay(game: GameId) {
     if (lastDay.get() === today) return;
     void lastDay.set(today);
   }
-  try { await shuffleOutfits(game); } catch { /* the game still starts */ }
+  // quiet: nothing to shuffle isn't worth a message at every Play
+  try { await shuffleOutfits(game, true); } catch { /* the game still starts */ }
 }

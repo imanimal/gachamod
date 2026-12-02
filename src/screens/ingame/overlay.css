@@ -113,7 +113,7 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-detail { position: absolute; top: 0; right: 0; bottom: 0; width: min(26rem, 62%); overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line-2);
   display: flex; flex-direction: column; animation: ov-sheet .2s ease-out both; }
 .ov-detail-x { position: absolute; top: .5rem; right: .5rem; z-index: 1; background: var(--bg); }
-.ov-detail-pic { flex: none; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); color: var(--text-3); font-size: 2rem; }
+.ov-detail-pic { position: relative; flex: none; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); color: var(--text-3); font-size: 2rem; }
 .ov-detail-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .ov-detail-t { padding: var(--s-4) var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); }
 .ov-detail-t h1 { margin: 0; font-size: 1.2em; font-weight: 650; }

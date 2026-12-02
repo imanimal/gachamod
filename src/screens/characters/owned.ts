@@ -11,6 +11,7 @@ import { inTauri } from "../../lib/tauri";
 import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { toast, type ToastAction } from "../../ui/toast";
 import { notesText } from "../../lib/notes";
+import { jsonPref } from "../../lib/prefs";
 
 // lowercased name -> name, per game
 const cache = new Map<GameId, Map<string, string>>();
@@ -196,19 +197,34 @@ export const looksLikeExport = (path: string) => /\.(json|txt|csv)$/i.test(path)
 
 const foreign = new Map<GameId, ForeignInfo>();
 const checked = new Set<GameId>();
+/** "Not now" on the roster's row, per game: how many mods it could fill in then. It comes back once that grows. */
+const foreignDismissed = jsonPref<Record<string, number>>("characters.foreignDismissed", {});
 
-/** What other managers left in the game's Mods folder, checked once a session (it only reads). */
+/** What other managers left in the game's Mods folder, checked once a session (it only reads). Null while it looks,
+ *  and after "Not now" until more mods have details to bring in. */
 export function useForeign(game: GameId, enabled: boolean): ForeignInfo | null {
   useSyncExternalStore(subscribe, () => version);
+  const dismissed = foreignDismissed.use()[game];
   useEffect(() => {
     if (!enabled || checked.has(game)) return;
     checked.add(game);
-    otherManagers.detect(game).then((f) => { foreign.set(game, f); emit(); }).catch(() => {});
+    // the saved "Not now" is read first, so a row put away doesn't flash in
+    Promise.all([otherManagers.detect(game), foreignDismissed.ready]).then(([f]) => { foreign.set(game, f); emit(); }).catch(() => {});
   }, [game, enabled]);
-  return foreign.get(game) ?? null;
+  const f = foreign.get(game) ?? null;
+  return f && dismissed !== undefined && f.fillable <= dismissed ? null : f;
 }
 
-export function dismissForeign(game: GameId) { foreign.set(game, { managers: [], fillable: 0 }); emit(); }
+/** Put the row away until more mods have details to bring in, across restarts. */
+export function dismissForeign(game: GameId) {
+  void foreignDismissed.set({ ...foreignDismissed.get(), [game]: foreign.get(game)?.fillable ?? 0 }).catch(() => {});
+}
+
+/** After an import the next count starts from nothing, so any new details show the row again. */
+function forgetDismissed(game: GameId) {
+  const { [game]: was, ...rest } = foreignDismissed.get();
+  if (was !== undefined) void foreignDismissed.set(rest).catch(() => {});
+}
 
 /** The mods an import of other managers' details changed, read from the library before and after it: the ones it kept
  *  a copy of for Undo, new ones (folders it brought in) and any whose details differ. Null when a list couldn't be
@@ -229,6 +245,7 @@ export async function importForeign(game: GameId, onDone?: () => void) {
     const before = await library.list(game).catch(() => null);
     const r = await otherManagers.import(game);
     foreign.set(game, { managers: [], fillable: 0 });
+    forgetDismissed(game);
     emit();
     onDone?.();
     if (r.notes.length) toast(notesText(r.notes), true);

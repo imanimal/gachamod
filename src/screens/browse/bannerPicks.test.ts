@@ -1,6 +1,6 @@
 // Tests for the banner's picks: the list file, the pick of the day and how the sources' slides merge.
 import { describe, expect, it } from "vitest";
-import { mergeSlides, pickOfDay, readPicks, type BannerSlide } from "./bannerPicks";
+import { adultName, dayOrder, mergeSlides, pickOfDay, readPicks, type BannerSlide } from "./bannerPicks";
 import type { GbCard } from "../../lib/gamebanana";
 
 describe("readPicks", () => {
@@ -22,6 +22,28 @@ describe("pickOfDay", () => {
     expect(days[3]).toBe(days[0]);
     expect(pickOfDay([], "2026-11-30")).toBeNull();
   });
+
+  it("orders the list from the day's one, so the next best is the next day's", () => {
+    const list = ["a", "b", "c"];
+    const order = dayOrder(list, "2026-11-30");
+    expect(order[0]).toBe(pickOfDay(list, "2026-11-30"));
+    expect(order[1]).toBe(pickOfDay(list, "2026-12-01"));
+    expect([...order].sort()).toEqual(list);
+    expect(dayOrder([], "2026-11-30")).toEqual([]);
+  });
+});
+
+describe("adultName", () => {
+  it("catches adult words as whole words only", () => {
+    expect(adultName("Jane Doe NSFW")).toBe(true);
+    expect(adultName("Burnice (Nude)")).toBe(true);
+    expect(adultName("R18 version")).toBe(true);
+    expect(adultName("Swimsuit [18+]")).toBe(true);
+    expect(adultName("Sexy Maid Outfit")).toBe(true);
+    expect(adultName("Shiori Novella Phoenix")).toBe(false);
+    expect(adultName("Assassin outfit")).toBe(false);
+    expect(adultName("Nudelholz bakery")).toBe(false);
+  });
 });
 
 const card = (id: number): GbCard => ({
@@ -31,12 +53,19 @@ const card = (id: number): GbCard => ({
 const slide = (id: number, daily = false): BannerSlide => ({ card: card(id), tag: "", icon: "gift", why: "", daily });
 
 describe("mergeSlides", () => {
-  it("puts the first source's mod of the day first and shows each mod once", () => {
-    const hand = [slide(1, true)];
-    const top = [slide(2, true), slide(3), slide(1), slide(4)];
-    expect(mergeSlides([hand, top]).map((s) => s.card.id)).toEqual([1, 3, 4]);
-    // no hand pick yet: GameBanana's pick is the mod of the day
-    expect(mergeSlides([null, top]).map((s) => [s.card.id, !!s.daily])).toEqual([[2, true], [3, false], [1, false], [4, false]]);
-    expect(mergeSlides([null, top], 2)).toHaveLength(2);
+  it("puts trending mods first, then one mod of the day, each mod once", () => {
+    const trending = [slide(3), slide(4), slide(3)];
+    expect(mergeSlides([trending, [slide(1, true)]]).map((s) => [s.card.id, !!s.daily])).toEqual([[3, false], [4, false], [1, true]]);
+    // the first mod of the day counts
+    expect(mergeSlides([trending, [slide(1, true), slide(2, true)]]).map((s) => s.card.id)).toEqual([3, 4, 1]);
+    // a mod of the day that is trending shows once, as trending
+    expect(mergeSlides([trending, [slide(4, true)]]).map((s) => [s.card.id, !!s.daily])).toEqual([[3, false], [4, false]]);
+    expect(mergeSlides([null, [slide(1, true)]]).map((s) => s.card.id)).toEqual([1]);
+  });
+
+  it("keeps the mod of the day when there are more slides than fit", () => {
+    const trending = [slide(3), slide(4), slide(5)];
+    expect(mergeSlides([trending, [slide(1, true)]], 3).map((s) => s.card.id)).toEqual([3, 4, 1]);
+    expect(mergeSlides([trending, null], 2).map((s) => s.card.id)).toEqual([3, 4]);
   });
 });

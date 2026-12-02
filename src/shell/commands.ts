@@ -5,7 +5,7 @@ import { errorText, games as gamesApi, library, shell, type GameId, type GameSta
 import { checkUpdates } from "../lib/gamebanana";
 import { charNoun, gameName, gameShort } from "../lib/games";
 import { english, t, tn } from "../lib/i18n";
-import { record, redo, undo } from "../lib/history";
+import { canRedo, canUndo, record, redo, undo } from "../lib/history";
 import { settingPlace } from "../lib/where";
 import { nsfwPref, setNsfw, type NsfwMode } from "../lib/prefs";
 import { allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
@@ -175,7 +175,10 @@ registerCommands("shell.actions", () => {
       { id: "act:folder", title: t("Open the Mods folder"), section: "Actions", icon: "folder", keywords: "explorer files directory location show in folder", run: () => openModsFolder(g) },
     );
   }
-  return list.map((c) => ({ ...c, keywords: findable(c.title, c.keywords ?? "") }));
+  // what can't do anything now stays out: nothing to undo or redo (the title bar greys those out), or Play while the
+  // game runs
+  const idle = new Set([!canUndo() && "act:undo", !canRedo() && "act:redo", g?.running && "act:play", g?.running && "act:vanilla"]);
+  return list.filter((c) => !idle.has(c.id)).map((c) => ({ ...c, keywords: findable(c.title, c.keywords ?? "") }));
 });
 
 registerCommands("shell.games", () => allGames().filter((g) => g.shown).map((g) => ({
