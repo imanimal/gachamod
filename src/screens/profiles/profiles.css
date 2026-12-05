@@ -7,6 +7,14 @@
 .profile-card { display: flex; flex-direction: column; }
 .profile-card-main { display: flex; flex-direction: column; text-align: left; color: inherit; flex: 1; }
 .profile-card-main:disabled { cursor: progress; }
+/* the card clips at its edges and its banner would cover a ring drawn inside the button, so the button's ::after
+   covers the card and takes the ring, inside the card's edge (like a mod card) */
+.profile-card-main { border-radius: inherit; }
+.profile-card-main::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.profile-card-main:focus-visible, html.kbd .profile-card-main:focus { outline: none; }
+.profile-card-main:focus-visible::after, html.kbd .profile-card-main:focus::after { outline: 2px solid var(--ring); outline-offset: -2px; }
+html.pad .profile-card-main:focus { box-shadow: none; }
+html.pad .profile-card-main:focus::after { outline-width: 3px; outline-offset: -3px; }
 .profile-card-banner { height: 8.5rem; width: 100%; }
 .profile-card-head { display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-4); margin-top: -1.4rem; position: relative; }
 .profile-card-head .profile-icon { box-shadow: 0 0 0 3px var(--surface); background: var(--surface-2); }
@@ -58,8 +66,11 @@
 .pe-nocolor.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text-3); color: var(--text); }
 .pe-anycolor { position: relative; overflow: hidden; cursor: pointer; background: conic-gradient(#f43f5e, #eab308, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e); }
 .pe-anycolor.on { background: var(--c); }
+/* the colour input inside is see-through and clipped, so the swatch shows its focus ring */
+.pe-anycolor:has(input:focus-visible), html.kbd .pe-anycolor:has(input:focus) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pe-anycolor input { position: absolute; inset: -.5rem; width: 3rem; height: 3rem; border: 0; padding: 0; opacity: 0; cursor: pointer; }
-.pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: var(--s-1); max-height: 18rem; overflow: auto; padding: 4px; }
+/* the picker grids scroll: 6px of room for the focus ring (6px with a controller) and the picked one's ring */
+.pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr)); gap: var(--s-1); max-height: 18rem; overflow: auto; padding: 6px; margin: -2px; }
 .pe-tile { display: grid; place-items: center; aspect-ratio: 1; padding: 0; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); font-size: 1.3rem; line-height: 1;
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 .pe-tile .i { width: 1.25rem; height: 1.25rem; }
@@ -70,7 +81,7 @@
 .pe-portraits { grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr)); }
 .pe-portrait { border-radius: 50%; padding: .12rem; overflow: hidden; }
 .pe-portrait img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-.pe-banners { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: var(--s-2); max-height: 17rem; overflow: auto; padding: 4px; }
+.pe-banners { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: var(--s-2); max-height: 17rem; overflow: auto; padding: 6px; margin: -2px; }
 .pe-banner-tile { padding: 0; border-radius: var(--radius-sm); overflow: hidden; }
 .pe-banner-tile.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .pe-banner-img { display: block; aspect-ratio: 16 / 9; width: 100%; }
@@ -95,7 +106,8 @@
 .profile-page-bar .btn { flex: none; }
 
 /* a profile's earlier versions */
-.pv-list { display: flex; flex-direction: column; margin: var(--s-3) 0 0; padding: 0; list-style: none; max-height: 26rem; overflow: auto; }
+/* the side padding is room for the Restore button's focus ring; the margin keeps the rows where they were */
+.pv-list { display: flex; flex-direction: column; margin: var(--s-3) -6px 0; padding: 0 6px; list-style: none; max-height: 26rem; overflow: auto; }
 .pv-row { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-1); border-top: 1px solid var(--line); }
 .pv-row:first-child { border-top: 0; }
 .pv-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -39,6 +39,9 @@ div.ai-err { display: flex; flex-direction: column; align-items: flex-start; gap
 .ai-skipped summary { cursor: pointer; display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-small); color: var(--text-2); }
 .ai-skipped ul { margin: var(--s-2) 0 0; padding-left: var(--s-5); font-size: var(--t-small); color: var(--text-2); }
 .ai-done { margin: var(--s-1) 0 0; padding-left: var(--s-5); display: grid; gap: var(--s-1); max-height: 24rem; overflow: auto; }
+/* the list scrolls and a line's button can touch its top or right edge, so the focus ring sits inside the button */
+.ai-done .btn:focus-visible, html.kbd .ai-done .btn:focus { outline-offset: -2px; }
+html.pad .ai-done .btn:focus { outline-offset: -3px; box-shadow: none; }
 
 .ai-intro { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 40; width: min(23rem, calc(100vw - 2.4rem));
   display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-4) var(--s-4) var(--s-3); border-radius: var(--radius);

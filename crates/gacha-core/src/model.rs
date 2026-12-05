@@ -47,6 +47,10 @@ pub struct GameState {
     pub enabled_count: u32,
     /// The key that reloads mods in the game (d3dx.ini `reload_config`), like "F10".
     pub reload_key: String,
+    /// Where to get the game's community mod loader, from the remote game data (remote_games.rs). The UI's own table
+    /// (src/lib/games.ts) has the rest.
+    #[serde(default)]
+    pub loader_url: Option<String>,
 }
 
 /// Where a mod came from online.

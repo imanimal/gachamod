@@ -56,10 +56,10 @@
           // needs its saved CSS; without it the game's own theme shows until lib/theme.ts reads the list
           var pick = g("gm.theme." + game);
           if (last && last.custom && typeof last.custom.css === "string" && pick === last.custom.id) custom = last.custom;
-          theme = custom && custom.base ? custom.base : pick && pick !== "auto" && pick.indexOf("custom:") !== 0 ? pick : /^(zzz|gi|hsr|ww|ef)$/.test(game) ? game : "default";
-          // all themes dark or light (gm.schemeMode), else each theme keeps its own choice; Teyvat, Talos-II and the
-          // hidden theme are light by default, the rest dark
-          c = (custom && custom.scheme) || (all ? mode : null) || g("gm.scheme." + theme) || (theme === "default" ? g("gm.scheme") : null) || (theme === "gi" || theme === "ef" || theme === "clay" ? "light" : "dark");
+          theme = custom && custom.base ? custom.base : pick && pick !== "auto" && pick.indexOf("custom:") !== 0 ? pick : /^(zzz|gi|hsr|ww|ef|pp)$/.test(game) ? game : "default";
+          // all themes dark or light (gm.schemeMode), else each theme keeps its own choice; Teyvat, Talos-II, Starsea and
+          // the hidden theme are light by default, the rest dark
+          c = (custom && custom.scheme) || (all ? mode : null) || g("gm.scheme." + theme) || (theme === "default" ? g("gm.scheme") : null) || (theme === "gi" || theme === "ef" || theme === "pp" || theme === "clay" ? "light" : "dark");
           accent = g("gm.accent." + theme);
           full = all && !custom;
         }

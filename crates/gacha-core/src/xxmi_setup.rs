@@ -19,7 +19,8 @@ const LAUNCHER_REPO: &str = "SpectrumQT/XXMI-Launcher";
 const LIBS_REPO: &str = "SpectrumQT/XXMI-Libs-Package";
 const LIBS: [&str; 2] = ["d3d11.dll", "d3dcompiler_47.dll"];
 
-/// The GitHub repository each importer's package comes from (XXMI's `<code>_package.py`).
+/// The GitHub repository each importer's package comes from (XXMI's `<code>_package.py`). A new importer can come from
+/// the remote game data (remote_games.rs) before a release lists it here.
 pub fn package_repo(code: &str) -> Option<&'static str> {
     Some(match code.to_ascii_uppercase().as_str() {
         "GIMI" => "SilentNightSound/GIMI-Package",
@@ -28,7 +29,7 @@ pub fn package_repo(code: &str) -> Option<&'static str> {
         "WWMI" => "SpectrumQT/WWMI-Package",
         "HIMI" => "leotorrez/HIMI-Package",
         "EFMI" => "SpectrumQT/EFMI-Package",
-        _ => return None,
+        _ => return crate::remote_games::package_repo(code),
     })
 }
 

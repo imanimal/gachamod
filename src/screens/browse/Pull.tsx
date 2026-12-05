@@ -24,6 +24,7 @@ function roll(): Stars {
 }
 
 async function draw(game: GameState, stars: Stars): Promise<GbCard | null> {
+  if (!game.gamebananaId) return null;
   const { sort, pages } = POOL[stars];
   const hidden = new Set(hiddenModsPref.get());
   const have = libIndexNow(game.id).byMod;

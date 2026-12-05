@@ -24,6 +24,8 @@ const META: Record<string, GameMeta> = {
   ww: { noun: [t("Resonator"), t("Resonators")], appStore: 6475033368, wiki: { host: "wutheringwaves.fandom.com", icons: ["Resonator {name}.png"] } },
   hi3: { noun: [t("Valkyrie"), t("Valkyries")], appStore: 1336342304, wiki: { host: "honkaiimpact3.fandom.com" } },
   ef: { noun: [t("Operator"), t("Operators")], appStore: 6752642477, wiki: { host: "endfield.wiki.gg", icons: ["{name} icon.png"] } },
+  // no loader link until one exists: the remote game data (GameState.loaderUrl) brings it
+  pp: { noun: [t("Character"), t("Characters")] },
   pgr: { noun: [t("Construct"), t("Constructs")], appStore: 1571685286, wiki: { host: "punishing-gray-raven.fandom.com" },
     loader: { url: "https://gamebanana.com/tools/games/19942", label: t("PGR loader tools on GameBanana") } },
   p5x: { noun: [t("Character"), t("Characters")], appStore: 6736754647, wiki: { host: "megamitensei.fandom.com" },

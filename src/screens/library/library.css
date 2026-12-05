@@ -18,7 +18,8 @@
 .pick-more { flex: none; }
 @keyframes pick-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .pick-chip .pick-t, .pick-chip .pick-more { animation: none; } }
-.pick { display: flex; flex-direction: column; gap: var(--s-2); }
+/* the padding adds to the popover's, which some looks keep at 3px, so the search's and the button's rings aren't cut */
+.pick { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-1); }
 .pick > .search { width: 100%; min-width: 0; }
 .pick-clear { align-self: flex-start; }
 .pick-list { max-height: min(22rem, 55vh); overflow: hidden auto; scrollbar-width: thin; }
@@ -65,6 +66,9 @@
 .mod-card-hit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .mod-card-hit:focus-visible, html.kbd .mod-card-hit:focus { outline: none; }
 .mod-card-hit:focus-visible::after, html.kbd .mod-card-hit:focus::after { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* the card clips the controller's glow, so the ring inside is thicker instead */
+html.pad .mod-card-hit:focus { box-shadow: none; }
+html.pad .mod-card-hit:focus::after { outline-width: 3px; outline-offset: -3px; }
 /* moving onto a card with the keys scrolls its name into view too, not just the picture */
 .mod-card:not(.is-row) .mod-card-hit { scroll-margin-bottom: 3.5rem; }
 .mod-card-char .qlink { position: relative; }
@@ -87,6 +91,8 @@
    :focus-within or :focus-visible would keep it showing after a press and drag off the card, or after Escape gives
    focus back to the card */
 .mod-card:hover .mod-card-more, html:is(.kbd, .pad) .mod-card:focus-within .mod-card-more { opacity: 1; }
+/* it sits about 5px from the corner and the card clips there, so the controller's ring stays as close as the keyboard's */
+html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 /* on the picture it gets the .on-img plate (kit.css). Kept low (:where) so a game theme's own filled button wins */
 :where(.mod-card:not(.is-row)) .mod-card-more { color: var(--text); background: color-mix(in srgb, var(--surface) 86%, transparent);
   -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); box-shadow: inset 0 0 0 1px var(--line-2), 0 2px 8px rgb(0 0 0 / .35); }
@@ -126,7 +132,7 @@
 .mod-drawer-t { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); min-width: 0; }
 .mod-drawer-t .rename-title { min-width: 0; overflow-wrap: anywhere; }
 .mod-drawer-link { font-size: var(--t-small); font-weight: 500; white-space: nowrap; }
-.mod-drawer-reveal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.mod-drawer-reveal { position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
 .mod-drawer-badges { position: absolute; left: .6rem; bottom: .6rem; display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .mod-drawer-fields { display: flex; flex-direction: column; gap: var(--s-4); }
 .mod-drawer-char input { width: 100%; }
@@ -254,8 +260,8 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .page.has-side > .char-strip-wrap { grid-area: side; }
 .page:is(.has-side, .has-pane) > .lib-main { grid-area: main; }
 .page:is(.has-side, .has-pane) > .mod-pane { grid-area: pane; }
-/* 4px of room inside the scrolling pane for focus rings and card shadows */
-.lib-main { min-height: 0; overflow: hidden auto; padding: 4px; margin: -4px; scroll-padding-block: 4px; }
+/* 6px of room inside the scrolling pane for focus rings (6px with a controller), selection rings and card shadows */
+.lib-main { min-height: 0; overflow: hidden auto; padding: 6px; margin: -6px; scroll-padding-block: 6px; }
 .lib-main > .mod-grid-wrap { min-height: 100%; }
 
 /* the list down the left: a field that narrows it (SideSearch.tsx), then All mods, the types and the characters, one
@@ -265,7 +271,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .page.has-side .char-strip-wrap .lib-side-search { flex: none; width: 100%; min-width: 0; }
 .lib-side-none { padding: var(--s-2) var(--s-3); }
 .page.has-side .char-strip, .page.has-side .char-strip[data-side-scroll] { flex: 1; min-height: 0; flex-direction: column; flex-wrap: nowrap; gap: var(--s-2);
-  overflow: hidden auto; padding: 4px; margin: -4px; scrollbar-width: thin; }
+  overflow: hidden auto; padding: 6px; margin: -6px; scrollbar-width: thin; }
 .page.has-side .char-strip-item { display: block; }
 .page.has-side .char-strip .pchip { flex-direction: row; width: 100%; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); font-size: var(--t-small); text-align: left; }
 .page.has-side .char-strip .pchip-img { width: 2.2rem; height: 2.2rem; flex: none; }
@@ -280,7 +286,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 /* a pane is narrower than the drawer, so Default's insets shrink with it */
 :where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-h { padding-left: var(--s-4); }
 :where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-b { padding: var(--s-3) var(--s-4) var(--s-5); }
-:where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-f { padding-inline: var(--s-4); }
+:where(:root:not([data-theme]), [data-theme="default"]) .page .drawer.is-docked .drawer-f { padding-inline: var(--s-4); border-radius: 0 0 var(--radius) var(--radius); }
 .mod-pane.is-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-5); text-align: center; color: var(--text-3); }
 .mod-pane.is-empty .i { width: 2rem; height: 2rem; --i-add: 0px; }
 .mod-pane.is-empty .hint { max-width: 18rem; }

@@ -99,6 +99,9 @@ button.home-tile:hover, .home-tile-main:hover { background: var(--surface-2); }
 .home-tile-main { display: flex; flex-direction: column; gap: .1rem; text-align: left; color: inherit; min-width: 0; }
 /* the tile clips at its edges, so the focus ring sits inside the part that fills it */
 .home-tile-main:focus-visible, html.kbd .home-tile-main:focus { outline-offset: -2px; }
+html.pad .home-tile-main:focus { outline-offset: -3px; box-shadow: none; }
+/* its top corners follow the tile's, so the ring isn't cut off there */
+.home-tile-main { border-top-left-radius: inherit; border-top-right-radius: inherit; }
 .home-tile-img { display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-2); color: var(--text-3); margin-bottom: var(--s-1); }
 .home-tile-img img { width: 100%; height: 100%; object-fit: cover; }
 .home-tile-img.nsfw-blur img { filter: blur(14px); transform: scale(1.1); }

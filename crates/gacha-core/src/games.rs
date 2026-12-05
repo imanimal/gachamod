@@ -1,6 +1,7 @@
 //! The game registry and where each game lives on this PC. Owner: SYSTEM area (docs/spec.md).
 //!
-//! `GAMES` is the static list of supported games. Detection (`detect`) fills the `game_paths` table from XXMI
+//! `GAMES` is the list of supported games: the built-in table with the remote game data applied (remote_games.rs).
+//! Detection (`detect`) fills the `game_paths` table from XXMI
 //! Launcher's config first, then known launcher folders and registry keys. Every other area asks this module for a
 //! game's folders through `mods_dir` / `importer_dir` / `game_dir`, never by reading settings itself.
 
@@ -58,7 +59,40 @@ pub struct GameDef {
     pub steam_app: Option<u32>,
 }
 
-pub static GAMES: &[GameDef] = &[
+/// Every supported game. Reads like a slice (`GAMES.iter()`, `for g in GAMES`, `GAMES[0]`); what it holds can change
+/// when the remote game data fills in a game's GameBanana page or mod loader (remote_games.rs).
+#[derive(Clone, Copy)]
+pub struct Games;
+pub static GAMES: Games = Games;
+
+static LIVE: std::sync::RwLock<Option<&'static [GameDef]>> = std::sync::RwLock::new(None);
+
+/// The games as they are now: the built-in table, or the one with remote data applied.
+pub fn all() -> &'static [GameDef] { LIVE.read().ok().and_then(|g| *g).unwrap_or(BUILT_IN) }
+
+/// The built-in table, before any remote data.
+pub fn built_in() -> &'static [GameDef] { BUILT_IN }
+
+/// Replace the games with a table that has remote data applied. Only remote_games.rs calls this.
+pub(crate) fn set_live(list: &'static [GameDef]) {
+    if let Ok(mut g) = LIVE.write() { *g = Some(list); }
+}
+
+impl std::ops::Deref for Games {
+    type Target = [GameDef];
+    fn deref(&self) -> &[GameDef] { all() }
+}
+
+impl IntoIterator for Games {
+    type Item = &'static GameDef;
+    type IntoIter = std::slice::Iter<'static, GameDef>;
+    fn into_iter(self) -> Self::IntoIter { all().iter() }
+}
+
+/// Games that show in the game rail as soon as their game folder is found, before they have a mod loader.
+const SHOW_INSTALLED: &[&str] = &["pp"];
+
+static BUILT_IN: &[GameDef] = &[
     GameDef { id: "gi", name: "Genshin Impact", short: "Genshin", importer: "GIMI", xxmi: true, gamebanana_id: 8552, gb_character_category: Some(18140),
         accent: "#d3bc8e", theme: "gi", exe_names: &["GenshinImpact.exe", "YuanShen.exe"], process_names: &["GenshinImpact.exe", "YuanShen.exe"],
         folder_names: &["Genshin Impact Game"], folder_children: &["GenshinImpact_Data", "YuanShen_Data"], steam_app: None },
@@ -77,6 +111,11 @@ pub static GAMES: &[GameDef] = &[
     GameDef { id: "ef", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", xxmi: true, gamebanana_id: 21842, gb_character_category: Some(42770),
         accent: "#f2e33a", theme: "ef", exe_names: &["Endfield.exe"], process_names: &["Endfield.exe"],
         folder_names: &["EndField Game"], folder_children: &["Endfield_Data"], steam_app: Some(4732690) },
+    // No mod loader or GameBanana page yet (docs/petit-planet.md). curated/games.json fills both in without a release.
+    // "Petit Planet Game" is HoYoPlay's folder, "PetitPlanet Game" the CN launcher's.
+    GameDef { id: "pp", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", xxmi: false, gamebanana_id: 0, gb_character_category: None,
+        accent: "#7eba72", theme: "pp", exe_names: &["PetitPlanet.exe"], process_names: &["PetitPlanet.exe"],
+        folder_names: &["Petit Planet Game", "PetitPlanet Game"], folder_children: &["PetitPlanet_Data"], steam_app: None },
     // community 3DMigoto loaders, not in XXMI: the user points at the loader's folder (it holds d3dx.ini and Mods).
     // Exe names marked TODO in docs/spec.md are best guesses; SYSTEM confirms or leaves them for the user to set.
     GameDef { id: "pgr", name: "Punishing: Gray Raven", short: "PGR", importer: "3DMigoto", xxmi: false, gamebanana_id: 19942, gb_character_category: Some(35542),
@@ -216,7 +255,7 @@ pub fn importer_dir(db: &Db, id: &str) -> Result<PathBuf> {
     let p = paths(db, id)?;
     let imp = match (&p.importer_dir, &p.mods_dir) {
         (Some(i), _) => PathBuf::from(i),
-        (None, m) => m.as_ref().and_then(|m| PathBuf::from(m).parent().map(|x| x.to_path_buf())).ok_or_else(|| not_set_up(id, "model importer folder"))?,
+        (None, m) => m.as_ref().and_then(|m| PathBuf::from(m).parent().map(|x| x.to_path_buf())).ok_or_else(|| not_set_up(id, "mod loader folder"))?,
     };
     // saved mod options in d3dx_user.ini are named after the Mods folder's path from here
     if let Some(m) = &p.mods_dir { crate::ini::note_mods_dir(&imp, std::path::Path::new(m)); }
@@ -253,7 +292,9 @@ pub fn list(db: &Db) -> Result<Vec<GameState>> {
             gb_character_category: g.gb_character_category,
             accent: g.accent.into(), theme: g.theme.into(),
             installed: p.game_dir.as_ref().is_some_and(|d| PathBuf::from(d).exists()),
-            shown: shown.map(|s| s != 0).unwrap_or(p.mods_dir.is_some()),
+            shown: shown.map(|s| s != 0).unwrap_or(p.mods_dir.is_some()
+                || (SHOW_INSTALLED.contains(&g.id) && p.game_dir.as_ref().is_some_and(|d| PathBuf::from(d).exists()))),
+            loader_url: crate::remote_games::loader_url(g.id),
             importer_version: imp.and_then(|i| i.deployed_version.clone()),
             importer_latest: imp.and_then(|i| i.latest_version.clone()),
             running: running.contains(&g.id),
@@ -304,7 +345,10 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
         let have = out.iter().any(|f| f.game == g.id && f.game_dir.is_some());
         if have { continue; }
         let mut cands: Vec<PathBuf> = Vec::new();
-        if matches!(g.id, "gi" | "hsr" | "zzz" | "hi3") { cands.extend(hoyoplay_paths()); cands.extend(default_dirs(g, &[r"C:\Program Files\HoYoPlay\games"])); }
+        if matches!(g.id, "gi" | "hsr" | "zzz" | "hi3" | "pp") {
+            cands.extend(hoyoplay_paths());
+            cands.extend(default_dirs(g, &[r"C:\Program Files\HoYoPlay\games", r"C:\Program Files\miHoYo Launcher\games"]));
+        }
         if g.id == "ww" { cands.extend(kuro_paths()); cands.extend(default_dirs(g, &[r"C:\Program Files\Wuthering Waves", r"C:\Wuthering Waves", r"D:\Wuthering Waves"])); }
         if g.id == "ef" { cands.extend(gryphlink_paths(g)); cands.extend(default_dirs(g, &[r"C:\Program Files\GRYPHLINK\games", r"D:\GRYPHLINK\games"])); }
         for exe in g.exe_names { cands.extend(folders_from_value_names(&mui, exe)); }
@@ -395,8 +439,9 @@ pub fn parse_hoyoplay(data: &[u8]) -> Vec<PathBuf> {
 
 fn hoyoplay_paths() -> Vec<PathBuf> {
     let Some(appdata) = std::env::var_os("APPDATA") else { return vec![] };
-    let base = PathBuf::from(appdata).join("Cognosphere").join("HYP");
-    walkdir::WalkDir::new(base).max_depth(4).into_iter().flatten()
+    // HoYoPlay keeps its data under Cognosphere, the CN launcher (米哈游启动器) under miHoYo
+    let bases = [PathBuf::from(&appdata).join("Cognosphere").join("HYP"), PathBuf::from(&appdata).join("miHoYo").join("HYP")];
+    bases.into_iter().flat_map(|b| walkdir::WalkDir::new(b).max_depth(4).into_iter().flatten())
         .filter(|e| e.file_name().eq_ignore_ascii_case("gamedata.dat"))
         .filter_map(|e| std::fs::read(e.path()).ok())
         .flat_map(|d| parse_hoyoplay(&d)).collect()

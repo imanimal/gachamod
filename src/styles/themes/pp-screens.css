@@ -1,0 +1,207 @@
+/* themes/pp-screens.css: Starsea, part 3: screen classes (the screens' own CSS only lays things out). Picture cards
+   follow the wardrobe and build bar: a paper card, the picture inset with round corners, the name under it, and a
+   honey tick disc on what is on. */
+
+[data-theme="pp"] {
+  /* ── item cards (mods, home tiles, GameBanana) ── */
+  .mod-card, .home-tile, .gb-card { padding: 0; border-radius: 16px; background: var(--paper-hi); color: var(--ink); box-shadow: 0 0 0 1px rgb(90 70 50 / .1), 0 2px 5px rgb(90 70 50 / .1); }
+  .mod-card-img, .home-tile-img, .gb-card-img { width: auto; margin: 5px 5px 0; border-radius: 11px; background: var(--speck), var(--well); }
+  .home-tile-img { margin-bottom: .3rem; }
+  .mod-card-img img, .home-tile-img img { transition: filter var(--dur) var(--ease); }
+  .mod-card-body { padding: .4rem 3.3rem .5rem .65rem; }
+  .mod-card-name, .home-tile-name, .gb-card-t { font-weight: 600; color: var(--ink); }
+  .mod-card-char, .home-tile .hint, .gb-card-c { color: var(--ink-3); font-weight: 500; font-size: .84em; }
+  .home-tile-name, .home-tile .hint, .home-tile-sub { padding: 0 .65rem; }
+  .home-tile { padding-bottom: .5rem; }
+  .mod-card-meta { color: var(--ink-3); }
+  /* on: a honey tick disc in the picture's corner (the wardrobe's picked mark) */
+  .mod-card:not(.is-off):not(.is-row)::after { content: ""; position: absolute; top: 10px; right: 10px; width: 1.35rem; height: 1.35rem; border-radius: 50%; pointer-events: none;
+    background: var(--tick) center / .9rem no-repeat, var(--acc); box-shadow: 0 0 0 2px var(--paper-hi), 0 1px 3px rgb(60 44 24 / .3); }
+  .mod-card.is-off { background: var(--paper-lo); }
+  .mod-card.is-off .mod-card-img { opacity: 1; filter: none; }
+  .mod-card.is-off .mod-card-img img { filter: grayscale(.8) brightness(.9); opacity: .8; }
+  .mod-card.is-off .mod-card-name { color: var(--ink-2); }
+  .mod-card:hover { box-shadow: 0 0 0 2px var(--edge), 0 4px 10px rgb(90 70 50 / .16); }
+  .mod-card:hover .mod-card-img img { filter: none; opacity: 1; }
+  .mod-card.sel { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--acc); }
+  .mod-card-foot .toggle { right: .6rem; bottom: .65rem; }
+  /* the width follows the height (kit), so the disc stays round when dense rows shrink it */
+  .mod-card .ibtn.mod-card-more { top: 9px; right: 9px; z-index: 2; height: 1.8rem; background: var(--cocoa); color: var(--cream); box-shadow: 0 0 0 2px var(--paper-hi); }
+  .mod-card .ibtn.mod-card-more:hover:not(:disabled) { background: var(--cocoa-3); color: #fff; }
+  .mod-card-badges { top: 10px; left: 10px; right: calc(9px + 1.8rem + 6px); }
+  .mod-card-fav { background: var(--cocoa); color: var(--acc); box-shadow: 0 0 0 2px var(--paper-hi); }
+  .mod-card-fav .i { --i-solid: 1; color: var(--acc); }
+  .mod-card-update { cursor: pointer; }
+  .mod-card.is-row { border-radius: 14px; }
+  .mod-card.is-row .mod-card-img { width: 4.6rem; margin: 0; border-radius: 10px; }
+  .mod-card.is-row .mod-card-hit { padding-left: 5px; }
+  .mod-card.is-row:not(.is-off) .mod-card-img { box-shadow: 0 0 0 2px var(--acc); }
+  .mod-card.is-row .ibtn.mod-card-more { box-shadow: none; }
+  .mod-img-none { color: var(--tan-2); }
+  .mod-img-stand { background: var(--speck), linear-gradient(180deg, #e4dcf0, #cbc0e6); }
+  .mod-img .mod-img-portrait { border-radius: 50%; background: var(--paper-hi); box-shadow: 0 0 0 3px var(--paper-hi), 0 0 0 5px var(--acc); }
+  .mod-img-ghost { font-family: var(--font-display); font-weight: 700; font-size: 2rem; color: #fff; opacity: .5; text-transform: none; letter-spacing: 0; }
+  .library-bulk { border-radius: 999px; background: var(--cocoa); box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc), var(--shadow-lg); padding: .4rem .5rem .4rem 1.2rem; }
+  .library-bulk-n { font-weight: 700; color: var(--acc); }
+  .trash-item { border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .mod-drawer-img { border-radius: 16px; background: var(--well); box-shadow: 0 0 0 4px var(--paper-hi), 0 0 0 5px var(--line-2); }
+  .mod-drawer-facts { border-top: 0; position: relative; }
+  .mod-drawer-facts::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; height: 4px; color: var(--tan); background: var(--dots); }
+  .mod-drawer-tagin { border: 0; border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 1.5px var(--field-ring); }
+  .link-btn { color: var(--info); font-weight: 600; }
+
+  /* ── home ── */
+  .home-tile.off { opacity: 1; }
+  .home-tile.off .home-tile-img img { filter: grayscale(.8) brightness(.9); }
+  .home-tile-sub { color: var(--ink-3); }
+  button.home-tile:hover, .home-tile-main:hover { background: none; }
+  .home-tile.card-btn:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--edge), 0 4px 10px rgb(90 70 50 / .16); }
+  .home-quick { border-radius: 22px; background: linear-gradient(165deg, var(--night), var(--night-3) 75%, #6cc0de 140%); box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(90 70 50 / .12); }
+  .home-quick-top { background: linear-gradient(to top, rgb(244 240 222 / .92), rgb(244 240 222 / .1)); }
+  .home-quick-name { font-weight: 700; letter-spacing: 0; color: var(--ink); }
+  .home-quick-bar { background: rgb(251 248 236 / .95); border-top: 0; }
+  .home-quick-bar::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 4px; color: var(--tan); background: var(--dots); }
+  .home-pchip { background: var(--field); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--field-ring); }
+  .home-pchip:hover { box-shadow: inset 0 0 0 1.5px var(--text-2); }
+  .home-pchip.on { background: var(--cocoa-2); color: var(--cream); box-shadow: 0 2px 0 rgb(40 30 20 / .18); }
+  .home-pchip.on .home-pchip-on { color: var(--acc); }
+  .home-profile, .home-stat { border-radius: 16px; background: var(--paper-hi); box-shadow: 0 0 0 1px rgb(90 70 50 / .1), 0 2px 5px rgb(90 70 50 / .08); }
+  .home-profile:hover, .home-stat:hover { transform: none; box-shadow: 0 0 0 2px var(--edge); }
+  .home-profile-icon { border-radius: 50%; background: var(--cocoa-2); color: var(--cream); }
+  .home-profile-name { font-weight: 600; }
+  .home-stat-n { font-weight: 600; color: var(--ink); }
+  .home-stat.has .home-stat-n { color: var(--acc-ink); }
+  .home-stat.bad .home-stat-n { color: var(--bad); }
+  .home-char { border-radius: 14px; }
+  .home-char:hover { background: var(--hover); }
+  .home-first { border-radius: 20px; background: var(--speck), var(--paper-hi); box-shadow: 0 0 0 1px var(--line), 0 2px 5px rgb(90 70 50 / .08); }
+  .home-edit-bar { border-radius: 999px; background: var(--cocoa); box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc), var(--shadow-lg); }
+  .home-w.is-edit { border-radius: 16px; box-shadow: 0 0 0 2px var(--edge); }
+
+  /* ── characters: round portraits on a soft lilac stand, the name under them ── */
+  .portraits { gap: .55rem; }
+  .portraits > .portrait { border-radius: 16px; color: var(--ink); background: var(--paper-hi); box-shadow: 0 0 0 1px rgb(90 70 50 / .1), 0 2px 5px rgb(90 70 50 / .1); }
+  .portraits > .portrait::before { content: ""; position: absolute; inset: 5px 5px 1.6rem 5px; z-index: -3; border-radius: 11px; background: linear-gradient(180deg, #e4dcf0, #cbc0e6); }
+  .portraits > .portrait.dim::before { background: var(--well); }
+  .portraits > .portrait:hover { transform: none; box-shadow: 0 0 0 2px var(--edge), 0 4px 10px rgb(90 70 50 / .16); }
+  .portraits > .portrait.on { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--acc); }
+  .portrait-bg, .portrait-img { inset: 5px 5px 1.6rem 5px; overflow: hidden; border-radius: 11px; }
+  /* one line in a one-line plate, cut with an ellipsis instead of a hidden second line */
+  .portrait-n { display: block; padding: 0 .5rem; height: 1.6rem; line-height: 1.6rem; white-space: nowrap; text-overflow: ellipsis; background: none; color: var(--ink); text-shadow: none; font-size: .84em; font-weight: 600; }
+  .portrait.dim .portrait-n { color: var(--ink-3); }
+  .portrait-c { top: 8px; right: 8px; height: 1.3rem; min-width: 1.3rem; border-radius: 999px; background: var(--acc); color: var(--acc-on); box-shadow: 0 0 0 2px var(--paper-hi); }
+  .roster-tile-initials { color: rgb(255 255 255 / .8); }
+  .roster-kind .roster-tile-initials { color: var(--ink-2); }
+  .pchip-img { box-shadow: 0 0 0 1.5px var(--line-2); }
+  .char-tile { border-radius: 16px; background: var(--paper-hi); box-shadow: 0 0 0 1px rgb(90 70 50 / .1), 0 2px 5px rgb(90 70 50 / .1); }
+  .char-tile:hover { box-shadow: 0 0 0 2px var(--edge); }
+  .char-tile.sel { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--acc); }
+  .char-tile-portrait img { border-radius: 50%; }
+  .char-tile-name { font-weight: 600; }
+  .char-tile.is-empty { background: var(--paper-lo); }
+  .char-tile.is-empty .char-tile-portrait { opacity: .55; filter: grayscale(1); }
+  .char-skin { border-radius: 16px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .char-skin.is-on { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--acc); }
+  .char-skin-img { border-radius: 11px; }
+  .char-skin-name { font-weight: 600; }
+  .char-skin-act { color: var(--acc-ink); font-weight: 600; }
+
+  /* ── browse ── */
+  .gb-card-b { padding: .4rem .65rem .5rem; }
+  .gb-card-meta { color: var(--ink-3); }
+  .gb-card-by { color: var(--ink-2); }
+  .gb-card:hover, .gb-card.card-btn:hover:not(:disabled) { transform: none; box-shadow: 0 0 0 2px var(--edge), 0 4px 10px rgb(90 70 50 / .16); }
+  .gb-card.is-prio { box-shadow: 0 0 0 2px var(--acc), 0 2px 5px rgb(90 70 50 / .1); }
+  .gb-prio { border-radius: 999px; background: var(--cocoa); color: var(--acc); }
+  .gb-nsfw-badge { border-radius: 999px; background: var(--red); color: #fff; font-weight: 700; }
+  .gb-nsfw-mark { border-radius: 999px; background: rgb(52 48 44 / .78); color: var(--cream); }
+  .gb-ch { border-radius: 14px; color: var(--text-2); }
+  .gb-ch-img { border-radius: 50%; }
+  .gb-ch.on { background: var(--acc); color: var(--acc-on); }
+  .gb-ch.on .gb-ch-img { box-shadow: 0 0 0 2px var(--cocoa); }
+  .gb-ch-t { font-weight: 600; }
+  .gb-creator-name { font-weight: 700; color: var(--ink); }
+  .gbb-fchip { background: var(--cocoa-2); color: var(--cream); }
+  .gbb-fchip:hover { background: var(--cocoa-3); color: #fff; }
+  .gb-desc blockquote { border-left-color: var(--acc); }
+  .gb-desc .gb-yt { border-radius: 14px; }
+  .gb-comment-who { font-weight: 600; }
+  .gb-file { border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .gb-file-name { font-weight: 600; }
+  .gb-post { border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .gb-gallery-main { border-radius: 18px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
+  .gb-gallery-empty { border-radius: 18px; background: var(--speck), var(--well); }
+  .gb-thumb { border-radius: 10px; }
+  .gb-thumb.on { outline: 0; box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc); }
+  .gb-submitter { border-radius: 999px; font-weight: 600; }
+  .gb-stats { font-weight: 600; }
+  .gb-lightbox-prev, .gb-lightbox-next { background: var(--cream); color: var(--cocoa); }
+  .gb-variant-img { border-radius: 10px; }
+
+  /* ── downloads: paper rows with a gap between them ── */
+  .dl-list { --dl-gap: var(--s-2); }
+  .dl-list > li { --dl-rule: 0px; }
+  .dl-item { border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .dl-item.is-new { box-shadow: 0 0 0 2px var(--acc); background: color-mix(in srgb, var(--acc) 14%, var(--paper-hi)); }
+  .dl-thumb { border-radius: 10px; }
+  .dl-t { font-weight: 600; }
+  .dl-c { color: var(--text-3); }
+
+  /* ── profiles ── */
+  .profile-card { overflow: hidden; }
+  .profile-card-banner { margin: 5px 5px 0; border-radius: 11px; }
+  .profile-card .pthumb-card.profile-card-banner { border-radius: 11px; }
+  .profile-card-head .profile-icon, .profile-editor-top .profile-icon { border-radius: 50%; background: var(--cocoa-2); color: var(--cream); box-shadow: 0 0 0 3px var(--paper-hi), 0 0 0 5px var(--p-color, var(--tan-2)); }
+  .profile-card-name { font-weight: 700; }
+  .profile-card-sub { color: var(--ink-3); font-weight: 500; }
+  .profile-card-desc { color: var(--ink-2); }
+  .profile-card-a { position: relative; border-top: 0; }
+  .profile-card-a::before { content: ""; position: absolute; left: .7rem; right: .7rem; top: -2px; height: 4px; color: var(--tan); background: var(--dots); }
+  .card.profile-card.is-active { box-shadow: 0 0 0 2px var(--edge), 0 0 0 5px var(--acc); }
+  .profile-rename { border-radius: 999px; background: var(--field); box-shadow: 0 0 0 2px var(--acc); }
+  .profile-editor-banner { border-radius: 18px; }
+  .pe-tile:not(.pe-portrait) { border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .pe-emoji.on, .pe-portrait.on, .pe-banner-tile.on { box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc); }
+  .pe-portrait, .pe-portrait img { border-radius: 50%; }
+  .portrait.on, .player-swatch.on { outline: 0; box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc); }
+  .pe-banner-tile { border-radius: 12px; }
+
+  /* ── settings: rows are paper pills; every box on a page shares one corner, the control's radius plus the gap
+     round it, so the curves stay parallel (the same sum as in gi-screens.css) ── */
+  .set-game, .set-row, .set-pergame-r, .ext-src { --set-pad: .45rem; --set-ctl: calc(1.55rem + 6px); --set-r: calc(var(--set-ctl) / 2 + var(--set-pad));
+    --hit-x: 3px; --hit-r: calc(var(--set-r) - 3px); }
+  .set-game { padding: .6rem .9rem; margin-bottom: 5px; border: 0; border-radius: var(--set-r); background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .set-game:last-child { border: 0; margin-bottom: 0; }
+  :is(.set-rows, .set-games) + :is(.set-rows, .set-games) { margin-top: 5px; border-top: 0; }
+  .set-game-h b, .set-game-h strong { font-weight: 700; }
+  .set-row { padding: var(--set-pad) var(--set-pad) var(--set-pad) 1.1rem; margin-bottom: 5px; border: 0; border-radius: var(--set-r); background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  .set-row:last-child { border: 0; margin-bottom: 0; }
+  .set-row .seg-o { height: 1.55rem; }
+  .set-row .seg { --seg-r: calc(.775rem + 3px); }
+  .set-row .select select { height: var(--set-ctl); padding-block: 0; }
+  .set-row .btn:not(.ibtn) { height: var(--set-ctl); }
+  .set-row .ibtn { width: var(--set-ctl); height: var(--set-ctl); }
+  .set-row b { font-weight: 700; }
+  .set-importer { border-radius: 999px; background: var(--well); color: var(--ink-2); font-weight: 600; }
+  .theme-card .theme-preview { border-radius: 12px; }
+  .set-pergame-r { border-radius: var(--set-r); padding: .3rem .9rem; }
+  .set-pergame-h { padding: 0 .9rem; }
+  .ext-src { border-radius: var(--set-r); padding-left: .9rem; }
+  .set-pergame-r:nth-child(odd) { background: rgb(90 70 50 / .04); }
+  .settings .sub-h { display: flex; align-items: center; gap: .45rem; font-weight: 700; }
+  .settings .sub-h::before { content: ""; flex: none; width: .9rem; height: .9rem; background: var(--star) center / contain no-repeat; }
+
+  /* ── mod maker files, launch warnings and problem rows: paper cards (modtools.css draws hairline rows for themes
+     that don't box them, so the gap and padding come back here) ── */
+  :is(.tp-list, .tp-ignored .tp-list):is(.tp-problem-list, .tp-conflict-list) { gap: var(--s-2); }
+  :is(.tp-conflict, .tp-problem) { padding: var(--s-2) var(--s-3); border: 0; border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  :is(.tp-conflict-mods, .tp-problem-items) { padding-left: 0; }
+  .drawer :is(.tp-conflict, .tp-problem) { background: var(--surface-2); box-shadow: none; }
+  .tools-dev-row, .mi-key-row { border-bottom: 1px solid var(--line); }
+  .tools-blocked { border-radius: 14px; background: color-mix(in srgb, var(--orange) 16%, var(--paper-hi)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--orange) 60%, transparent); }
+  .tools-log-text, .mi-readme-t { border: 0; border-radius: 14px; background: var(--cocoa); color: var(--cream); }
+  .mi-opt { border-radius: 10px; }
+  .mi-opt:nth-child(odd) { background: rgb(90 70 50 / .04); }
+  .pack-mod-img { border-radius: 10px; }
+  .tools-other summary { font-weight: 600; }
+}

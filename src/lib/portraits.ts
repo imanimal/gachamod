@@ -22,7 +22,7 @@ export interface PortraitHit {
 /** v: the lookup's version. An answer from an older lookup is asked again (its picture stays up meanwhile), since a
  *  newer lookup may find a better one. */
 type Cached = { at: number; hit: PortraitHit | null; v?: number };
-const LOOKUP_VERSION = 5;
+const LOOKUP_VERSION = 6;
 
 const DAY = 86_400_000;
 const KEEP_HIT = 30 * DAY, KEEP_MISS = 3 * DAY;
@@ -210,6 +210,13 @@ async function emptyTop(src: string): Promise<number> {
   }
 }
 
+/** Protagonists GameBanana splits by form while the wiki's icon under the shared name shows both side by side: the
+ *  wiki's name for each one's own icon. */
+const ICON_AS: Partial<Record<GameId, Record<string, string>>> = {
+  hsr: { caelus: "Caelus (Destruction)", stelle: "Stelle (Destruction)" },
+  ef: { "endministrator (f)": "Endministrator (Female)", "endministrator (m)": "Endministrator (Male)" },
+};
+
 async function lookup(game: GameId, names: string[]) {
   const meta = gameMeta(game).wiki;
   if (!meta) return;
@@ -220,7 +227,7 @@ async function lookup(game: GameId, names: string[]) {
   const found = new Map<string, PortraitHit>();
   let ok = true;
   try {
-    await pictures(api, meta.icons, new Map(names.map((n) => [n, n])), found);
+    await pictures(api, meta.icons, new Map(names.map((n) => [n, ICON_AS[game]?.[norm(n)] ?? n])), found);
     // 3. names the wiki spells another way: find its page, then look again under that title
     const titles = new Map<string, string>();
     for (const n of names.filter((x) => !found.has(x))) {
@@ -248,9 +255,21 @@ const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f
 /** Re-render when portraits arrive. */
 export const usePortraitsVersion = () => useSyncExternalStore(subscribe, () => version);
 
+/** Wiki pictures framed unlike the rest of their game's, cropped to one face: the file, the upload (`cb` in the
+ *  address), the part to show and, for a picture of two, whose face. Sunbringer's ZZZ icon is head and shoulders where
+ *  the others are close-ups, and WW's Rover icon has both Rovers. A new upload of the file changes its `cb`, so a crop
+ *  never lands on a picture it wasn't made for. */
+const REFRAME: Array<[file: string, upload: string, box: string, name?: string]> = [
+  ["/Agent_Sunbringer_Icon.png/", "cb=20261023040945", "inset(12.8% 16.7% 15.8% 10.7%)"],
+  ["/Resonator_Rover.png/", "cb=20240523011434", "inset(14% 32% 0% 0%)", "rover male"],
+  ["/Resonator_Rover.png/", "cb=20240523011434", "inset(14% 0% 0% 32%)", "rover female"],
+];
+
 /** How to draw a wiki picture: a tall one shows its top part (the face), and see-through rows above the art are cut off
  *  so the art fills the frame like the others. */
-function framing(hit: PortraitHit): CSSProperties | undefined {
+function framing(hit: PortraitHit, name: string): CSSProperties | undefined {
+  const box = REFRAME.find(([file, upload, , who]) => hit.src.includes(file) && hit.src.includes(upload) && (!who || who === norm(name)));
+  if (box) return { objectViewBox: box[2] };
   if (!hit.crop && !hit.top) return undefined;
   const s: CSSProperties = {};
   if (hit.crop) s.objectPosition = "50% 8%";
@@ -269,7 +288,7 @@ export function usePortrait(game: GameId | null | undefined, name: string | null
   const mine = custom[portraitKey(game, name)];
   if (mine) return { src: mine, sharp: true };
   const hit = cachedPortrait(game, name);
-  if (hit) return { src: hit.src, style: framing(hit), sharp: true };
+  if (hit) return { src: hit.src, style: framing(hit, name), sharp: true };
   return { src: fallback ?? null, sharp: false };
 }
 

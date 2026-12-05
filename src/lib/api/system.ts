@@ -57,6 +57,9 @@ export interface KickCheck { warn: boolean; undone: boolean; fixed: boolean; sai
 export const games = {
   list: () => call<GameState[]>("games_list"),
   detect: () => call<GameState[]>("games_detect"),
+  /** Read the remote game data (curated/games.json on GitHub) and use it if it's newer: a game's GameBanana page and
+   *  mod loader can come from there before a release has them. */
+  remoteRefresh: () => call<GameState[]>("games_remote_refresh"),
   setPaths: (game: GameId, paths: GamePaths) => call<GameState[]>("game_set_paths", { game, paths }),
   setShown: (game: GameId, shown: boolean) => call<GameState[]>("game_set_shown", { game, shown }),
   /** Resolves to a note when the player should know something (a community game started without its loader). */

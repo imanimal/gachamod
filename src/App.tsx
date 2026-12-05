@@ -17,6 +17,7 @@ import { applyGameTheme, setThemePick, themePick, watchSystemScheme } from "./li
 import { chillPref, HIDDEN_THEME, onKonami, watchKonamiKeys } from "./lib/fun";
 import { Seasonal } from "./ui/Seasonal";
 import { warmUp } from "./lib/warmup";
+import { refreshGameData } from "./lib/remoteGames";
 import { installKeys } from "./lib/keys";
 import { installGamepad } from "./lib/gamepad";
 import { installUndoKeys } from "./lib/history";
@@ -87,7 +88,8 @@ export function App() {
     catch (e) { setStartError(errorText(e)); setLoaded(true); setLooked(true); return; }
     setStartError(null);
     setLoaded(true);
-    const first = (await settingsApi.get("onboarded").catch(() => null)) !== "1";
+    void refreshGameData();
+    const first =(await settingsApi.get("onboarded").catch(() => null)) !== "1";
     // installed with a game's own setup (gachamod-setup-zzz.exe): start in one-game mode for that game
     const named = await aboutApi.setupGame().catch(() => null);
     if (first && named) {
@@ -324,7 +326,7 @@ export function App() {
       {games.length > 0 && <ErrorBoundary where={t("Mod tools")} quiet resetKey={navKey}><ModtoolsOverlays /></ErrorBoundary>}
       {games.length > 0 && <ErrorBoundary where={t("Profiles")} quiet resetKey={navKey}><NewProfileHost /></ErrorBoundary>}
       <ErrorBoundary where={t("Feedback")} quiet resetKey={navKey}><FeedbackHost /></ErrorBoundary>
-      <ErrorBoundary where={t("Check this game")} quiet resetKey={navKey}><GameCheckHost /></ErrorBoundary>
+      <ErrorBoundary where={t("Test the in-game menu")} quiet resetKey={navKey}><GameCheckHost /></ErrorBoundary>
       <DropZone />
       <ErrorBoundary where={t("AI helper")} quiet resetKey={navKey}><AiHost /></ErrorBoundary>
       <ErrorBoundary where={t("Mods layout")} quiet resetKey={navKey}><FormatIntro /></ErrorBoundary>

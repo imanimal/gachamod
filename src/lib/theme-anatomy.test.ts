@@ -154,6 +154,18 @@ const CONTRAST: { name: string; file: string | string[]; chain: string[][]; pair
   { name: "Talos-II tone badges", file: "ef.css", chain: [EF_BADGES, [EF]], pairs: [["color", "--warn"], ["color", "--info"]] },
   { name: "Talos-II dark tone badges", file: "ef.css", chain: [EF_BADGES, [EFD], [EF]], pairs: [["color", "--warn"], ["color", "--info"]] },
   { name: "Talos-II bad badge", file: "ef.css", chain: [[EF, ".badge.t-bad"], [EF]], pairs: [["#fff", "background"]] },
+  // Starsea. Cards and setting rows are --paper-hi; the cocoa parts are menus, toasts and bars (--surface-2 there is
+  // only a hover fill under the brighter text).
+  { name: "Starsea paper", file: "pp-kit.css", chain: [[PP]], pairs: on([...TEXT, ...TONES], ["--bg", "--surface", "--surface-2", "--paper-hi"]) },
+  { name: "Starsea controls", file: "pp-kit.css", chain: [[PP]],
+    pairs: [["--acc-on", "--acc"], ["--acc-on", "--acc-hi"], ["--acc-ink", "--surface"], ["--acc-ink", "--paper-hi"], ["--b-ink", "--b-fill"], ["--cap-ink", "--cap"]] },
+  { name: "Starsea cocoa parts", file: "pp-kit.css", chain: [PP_MENUS, [PP]], pairs: [...on([...TEXT, ...TONES], ["--bg", "--surface"]), ...on(["--text", "--text-2"], ["--surface-2"])] },
+  { name: "Starsea night", file: ["pp-kit.css", "pp-night.css"], chain: [[PPD], [PP]], pairs: on([...TEXT, ...TONES], ["--bg", "--surface", "--surface-2", "--paper-hi"]) },
+  { name: "Starsea night controls", file: ["pp-kit.css", "pp-night.css"], chain: [[PPD], [PP]],
+    pairs: [["--acc-on", "--acc"], ["--acc-ink", "--surface"], ["--acc-ink", "--paper-hi"], ["--b-ink", "--b-fill"], ["--cap-ink", "--cap"]] },
+  { name: "Starsea night menus", file: ["pp-kit.css", "pp-night.css"], chain: [PP_MENUS, [PPD], [PP]], pairs: [...on([...TEXT, ...TONES], ["--bg", "--surface"]), ...on(["--text", "--text-2"], ["--surface-2"])] },
+  ...["ok", "warn", "info"].map((t) => ({ name: `Starsea ${t} badge`, file: "pp-kit.css", chain: [[PP, `.badge.t-${t}`], PP_BADGES, [PP]], pairs: [["color", "background"]] as [string, string][] })),
+  ...["accent", "bad"].map((t) => ({ name: `Starsea ${t} badge`, file: "pp-kit.css", chain: [[PP, `.badge.t-${t}`], [PP]], pairs: [["color", "background"]] as [string, string][] })),
   // Solaris. Paper rows are #dadada and finished downloads #c8c8c8 (ww-screens.css); dialogs fade to #efefed.
   { name: "Solaris ink", file: "ww-kit.css", chain: [[WW, "&, :is(.card*"], [WW]], pairs: on(TEXT, ["--bg", "--surface"]) },
   { name: "Solaris paper", file: "ww-kit.css", chain: [[WW, ":is(.dialog*"], [WW]], pairs: on([...TEXT, ...TONES], ["--bg", "#efefed", "#dadada", "#c8c8c8"]) },

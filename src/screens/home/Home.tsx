@@ -198,6 +198,7 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
   const checking = useCheckingUpdates(game.id);
 
   useEffect(() => {
+    if (!game.gamebananaId) { setBanner(null); return; }
     let live = true;
     gameInfo(game.gamebananaId).then((g) => { if (live) setBanner(g?.banner ?? null); }).catch(() => {});
     return () => { live = false; };

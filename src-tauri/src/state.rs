@@ -20,6 +20,8 @@ pub struct AppState {
 impl AppState {
     pub fn new(data_dir: PathBuf) -> gacha_core::Result<Self> {
         let db = Db::open(&data_dir.join("gachamod.sqlite"))?;
+        // SYSTEM: the game table with the last remote game data read (curated/games.json), before anything lists games
+        gacha_core::remote_games::load(&db);
         let _ = db.cache_prune(gacha_core::db::now() - 7 * 86400);
         // SYSTEM: the window's cache clear asked for in Storage, and old thumbnails and pack pictures (before the window opens)
         gacha_core::storage::on_start(&db, &data_dir);

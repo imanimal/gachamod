@@ -147,7 +147,7 @@ html.pad .seg-o:focus { outline-offset: -3px; }
 .tab { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); flex: none; padding: calc(.65rem * var(--d, 1)) var(--s-4); color: var(--text-3); font-weight: 600; white-space: nowrap; transition: color var(--dur) var(--ease); }
 /* the tab row scrolls and clips, so the focus ring sits inside the tab */
 .tab:focus-visible, html.kbd .tab:focus { outline-offset: -2px; }
-html.pad .tab:focus { outline-offset: -3px; }
+html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .tab::after { content: ""; position: absolute; left: .55rem; right: .55rem; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); transform: scaleX(0); transition: transform var(--dur) var(--ease); }
 .tab:hover { color: var(--text-2); }
 .tab.on { color: var(--text); }
@@ -234,6 +234,9 @@ html.pad .tab:focus { outline-offset: -3px; }
 .badge { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; height: 1.4rem; padding: 0 var(--s-2); border-radius: var(--radius-xs); font-size: var(--t-meta); font-weight: 700; letter-spacing: .01em; line-height: 1; white-space: nowrap;
   background: var(--surface-2); color: var(--text-2); }
 .badge .i { width: 1em; height: 1em; --i-add: .5px; }
+/* the words in a tag: the box is cut to the capitals and the baseline, so a count or a word sits in the middle of
+   the tag in every font, not where the font's line spacing happens to put it */
+:is(.badge-t, .badge > .qlink-t, .portrait-c > span) { text-box: trim-both cap alphabetic; }
 .badge[class*="t-"] { background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--tone); }
 .badge.t-accent { color: var(--accent-ink); }
 .badge.t-muted { background: var(--surface-2); color: var(--text-2); }
@@ -305,6 +308,9 @@ html.pad .tab:focus { outline-offset: -3px; }
 .menu-i.danger, .menu-i.danger .i { color: var(--bad); }
 .menu-i.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 13%, transparent); }
 .menu-i:disabled { opacity: .4; }
+/* menus scroll and clip at their edges, so the focus ring sits inside the item */
+.menu-i:focus-visible, html.kbd .menu-i:focus { outline-offset: -2px; }
+html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 /* right-click menus (ui/ContextMenu.tsx): a compact .popover.ctx with headers, key hints, checks and submenus */
 /* the menu itself holds focus until an item is picked; the picked item shows the ring */
 .ctx:focus { outline: none; }
@@ -366,6 +372,7 @@ html.pad .tab:focus { outline-offset: -3px; }
 .toast-link { display: inline; padding: 0 3px; border-radius: 3px; color: var(--accent-ink); font: inherit; font-weight: 600; text-align: inherit; cursor: pointer; }
 .toast-link:hover, html:is(.kbd, .pad) .toast-link:focus { text-decoration: underline; text-underline-offset: 2px; }
 .toast-link:focus-visible, html.kbd .toast-link:focus { outline-offset: -2px; }
+html.pad .toast-link:focus { outline-offset: -3px; box-shadow: none; }
 .toast-x { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: var(--radius-sm); color: var(--text-3); }
 .toast-x:hover { background: var(--hover); color: var(--text); }
 .t-life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; opacity: .7; }
@@ -453,9 +460,10 @@ button.list-row:hover, .list-row.click:hover { background: var(--hover); cursor:
 .portraits > .portrait.on { outline: none; box-shadow: inset 0 0 0 2px var(--accent), var(--shadow); }
 .portrait.dim .portrait-img > img { filter: grayscale(.9); opacity: .55; }
 
-/* sideways rows (pchips, gallery-strip, strip) keep 5px of padding for rings and the 4px focus ring, with margins
-   that leave them where they were. No scroll snapping: it fights the wheel's glide (lib/smoothScroll) */
-.pchips { display: flex; gap: var(--s-2); overflow-x: auto; padding: 5px 5px .45rem; margin: calc(.2rem - 5px) calc(.1rem - 5px) 0; scrollbar-width: thin; }
+/* sideways rows (pchips, gallery-strip, strip) keep 6px of padding for rings and the focus ring (6px with a
+   controller), with margins that leave them where they were. No scroll snapping: it fights the wheel's glide
+   (lib/smoothScroll) */
+.pchips { display: flex; gap: var(--s-2); overflow-x: auto; padding: 6px 6px .45rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; scrollbar-width: thin; }
 .pchip { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--s-1); flex: none; width: 4.3rem; color: var(--text-3); font-size: var(--t-meta); font-weight: 600; }
 .pchip-img { position: relative; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden; background: var(--img-bg); box-shadow: inset 0 0 0 1px var(--line-2);
   transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease-spring); }
@@ -487,7 +495,7 @@ button.gallery-main { cursor: zoom-in; }
 .lightbox-x { top: 1rem; right: 1rem; width: 2.6rem; height: 2.6rem; }
 .lightbox-n { position: absolute; bottom: 1.1rem; left: 50%; transform: translateX(-50%); padding: var(--s-1) var(--s-3); border-radius: 99px; background: rgb(255 255 255 / .1); color: #fff; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
-.strip { display: flex; gap: var(--s-4); overflow-x: auto; padding: 5px 5px .6rem; margin: calc(.2rem - 5px) calc(.1rem - 5px) 0; scrollbar-width: thin; }
+.strip { display: flex; gap: var(--s-4); overflow-x: auto; padding: 6px 6px .6rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; scrollbar-width: thin; }
 .strip > * { flex: 0 0 var(--strip-w, 15rem); }
 .sec-h { display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--t-small); font-weight: 650; }
 .sec-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -589,7 +597,7 @@ button.gallery-main { cursor: zoom-in; }
 [data-side-scroll].is-all { flex-wrap: wrap; overflow: visible; }
 .page-h.is-stuck [data-side-scroll].is-all { flex-wrap: nowrap; overflow: auto hidden; }
 .page-h.is-stuck .show-all { display: none; }
-.page-h.is-stuck .page-h-more > :not(:has([data-side-scroll])) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 5px; margin: -5px; }
+.page-h.is-stuck .page-h-more > :not(:has([data-side-scroll])) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px; margin: -6px; }
 .page-h.is-stuck .page-h-more > :not(:has([data-side-scroll])) > * { flex: none; }
 /* the title bar already names the page, so a scrolled header keeps only its controls, on one row where they fit */
 .page-h.is-stuck:has(.page-h-a, .page-h-more) .page-h-t { display: none; }

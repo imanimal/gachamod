@@ -127,6 +127,7 @@ export function registerSystemDemo() {
     // the demo has no exe to read: the UI falls back to its own badge
     game_icon: () => null,
     games_detect: async () => { await demoWait(900); return gamesNow(); },
+    games_remote_refresh: () => gamesNow(),
     game_set_paths: ({ game, paths }) => {
       const p = paths as GamePaths;
       demoDb.games = demoDb.games.map((g) => g.id !== game ? g : {

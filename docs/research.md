@@ -93,6 +93,7 @@ These use a plain or repacked 3DMigoto (often a GIMI/SRMI copy with an edited d3
 | idv | Identity V | 19670 | 47 | "Identity V 3DMigoto" (tool 18906), "Doll Game Mod Launcher" (18991) | NetEase, not anime-gacha strictly but gacha | n/a |
 | ss | Stella Sora | 23629 | 1 | none | Only mod ships `skymi.zip` ("SKYMI", name UNCONFIRMED) | 4813850 |
 | at | Action Taimanin | 26307 | 4 | "Action Taimanin UNOFFICIAL Mod loader (3DMigoto)" (tool 24815), stock 3DMigoto 1.3.16, launches via Steam | Mods use key toggles | 1335200 |
+| pp | Petit Planet | none yet | 0 | none yet (checked 2026-12-01) | Out 2026-12-04. `PetitPlanet.exe`, HoYoPlay folder `Petit Planet Game`, CN `PetitPlanet Game`. GB id and loader come from `curated/games.json`; docs/petit-planet.md | n/a |
 
 Arknights: Endfield also has non-XXMI loaders (GB tool 21760, wakka810/3dmigoto-arknights-endfield).
 

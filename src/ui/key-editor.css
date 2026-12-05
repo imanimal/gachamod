@@ -70,4 +70,5 @@
 .kc-gated-t { display: inline-flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-2); margin-left: calc(-1 * var(--s-2)); border-radius: var(--radius-sm); color: var(--text-2); font-weight: 600; }
 .kc-gated-t:hover { background: var(--hover); }
 .kc-gated > .hint { margin: var(--s-1) 0 var(--s-2); }
-.kc-gated-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); max-height: 22rem; overflow-y: auto; }
+/* the padding is room for the focus rings of the links and buttons at its edges; the margin keeps the rows in place */
+.kc-gated-list { list-style: none; margin: -6px; padding: 6px; display: flex; flex-direction: column; gap: var(--s-1); max-height: 22rem; overflow-y: auto; }

@@ -1,8 +1,8 @@
 // The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): mods trending on
 // GameBanana, then the mod of the day, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
 // itself. A wheel gesture that starts over the banner turns one slide per notch or touchpad swipe, in a short glide
-// (wheelSteps in lib/smoothScroll.ts), and at the first or last slide goes on to the page; a page scrolled past it
-// keeps scrolling. The arrow keys, the arrow buttons, the dots, a mouse drag and touch move between slides too, and a
+// (wheelSteps in lib/smoothScroll.ts), going round from the last slide to the first and back; a page scrolled past it
+// keeps scrolling. The arrow keys and arrow buttons go round the same way, and the dots, a mouse drag and touch move between slides too, and a
 // drag or flick always comes to rest on a whole slide. Enter or a click opens a slide's mod page, I (X on a
 // controller) runs its main button, right-click gives the mod menu with Hide banner at the end. Not interested turns
 // the banner off, with Undo and a link to the switch that brings it back (Settings, GameBanana, Browse; Browse's
@@ -57,8 +57,12 @@ const bannerPlace = () => settingPlace("set-browse-banner");
 const hideBanner = () => { void bannerPref.set(false, t("Hid the Browse banner"), true, undefined, bannerPlace()); };
 const hideTip = () => t("Hide the banner. Turn it back on in {place}", { place: placeText(bannerPlace()) });
 
-/** Where slide `i` starts in the track (the last one may start past the end of the scroll). */
-const leftOf = (el: HTMLElement, i: number) => Math.min((el.children[i] as HTMLElement).offsetLeft, el.scrollWidth - el.clientWidth);
+/** Where slide `i` starts in the track (the last one may start past the end of the scroll). Measured to the fraction
+ *  of a pixel: offsetLeft rounds, and a slide that rests a fraction past the track's edge loses its left border. */
+const leftOf = (el: HTMLElement, i: number) => {
+  const x = (el.children[i] as HTMLElement).getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientLeft + el.scrollLeft;
+  return Math.min(x, el.scrollWidth - el.clientWidth);
+};
 
 function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide[]; lib: LibIndex; nsfw: NsfwMode }) {
   const box = useRef<HTMLElement>(null);
@@ -81,19 +85,23 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     for (let i = 1; i < el.children.length; i++) if (Math.abs(leftOf(el, i) - x) < Math.abs(leftOf(el, best) - x)) best = i;
     return best;
   }, []);
-  const step = useCallback((dir: -1 | 1) => show(Math.max(0, Math.min((track.current?.children.length ?? 1) - 1, target() + dir))), [show, target]);
+  /** One slide on, going round: past the last comes the first, before the first the last. */
+  const step = useCallback((dir: -1 | 1) => {
+    const len = track.current?.children.length ?? 0;
+    if (len > 1) show((target() + dir + len) % len);
+  }, [show, target]);
 
-  // the wheel over the banner turns whole slides; at either end it goes on to the page
+  // the wheel over the banner turns whole slides, round from the last to the first and back
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    return wheelSteps(el, (dir) => { const i = target() + dir; return i >= 0 && i < (track.current?.children.length ?? 0); }, step);
-  }, [target, step]);
+    return wheelSteps(el, () => (track.current?.children.length ?? 0) > 1, step);
+  }, [step]);
 
   useEffect(() => {
     const el = track.current;
     if (!el) return;
-    const lefts = () => [...el.children].map((c) => (c as HTMLElement).offsetLeft);
+    const lefts = () => [...el.children].map((_, i) => leftOf(el, i));
     let prev = el.scrollLeft, heading = 0, still = 0;
     let drag: { id: number; x: number; left: number; moved: boolean } | null = null;
     let dragged = false;
@@ -162,7 +170,8 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
   }, []);
 
   const items = () => [...(track.current?.querySelectorAll<HTMLElement>(".gb-banner-slide") ?? [])];
-  // Left and Right (Home, End) from a slide or anything in it go to the slide next to it
+  // Left and Right from a slide or anything in it go to the slide next to it, round past either end; Home and End
+  // go to the first and last
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || behindLayer(e.currentTarget)) return;
     const list = items();
@@ -170,7 +179,7 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : null;
     if (i < 0 || to === null) return;
     e.preventDefault();
-    const j = Math.max(0, Math.min(list.length - 1, to));
+    const j = (to + list.length) % list.length;
     list[j]!.focus({ preventScroll: true });
     show(j);
   };
@@ -200,8 +209,8 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
         )}
         <span className="grow" />
         {n > 1 && <>
-          <IconButton size="sm" icon="back" label={t("Previous (Left arrow)")} disabled={cur === 0} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(-1)} />
-          <IconButton size="sm" icon="chevron" label={t("Next (Right arrow)")} disabled={cur >= n - 1} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(1)} />
+          <IconButton size="sm" icon="back" label={t("Previous (Left arrow)")} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(-1)} />
+          <IconButton size="sm" icon="chevron" label={t("Next (Right arrow)")} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(1)} />
         </>}
         <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
       </div>

@@ -58,7 +58,8 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const modKey = query.subscribed ? mine.map((s) => s.id).join(",") : "";
 
   useEffect(() => {
-    if (!gs || waitChars) return;
+    // a game without a GameBanana page (Petit Planet before launch): id 0 would ask for every game's mods
+    if (!gs || !gs.gamebananaId || waitChars) return;
     const c = new AbortController();
     const signal = c.signal;
     setItems(null); setError(null);

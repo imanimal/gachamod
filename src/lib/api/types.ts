@@ -43,6 +43,8 @@ export interface GameState {
   enabledCount: number;
   /** The key that reloads mods in the game (d3dx.ini reload_config), like "F10". */
   reloadKey: string;
+  /** Where to get the community mod loader, from the remote game data (curated/games.json). */
+  loaderUrl?: string | null;
 }
 
 export interface ModSource {

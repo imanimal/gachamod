@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import { shell, errorText } from "../../lib/api";
 import { consumeRoute, useGame, useRoute } from "../../lib/store";
-import { IconButton, PageHeader } from "../../ui/kit";
+import { Empty, IconButton, PageHeader } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { CreatorPage } from "./CreatorPage";
 import { GbBrowser } from "./GbBrowser";

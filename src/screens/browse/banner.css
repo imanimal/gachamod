@@ -7,11 +7,15 @@
 .gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow: auto hidden; overflow-anchor: none; scrollbar-width: none; }
 .gb-banner-track::-webkit-scrollbar { display: none; }
 .gb-banner-track.is-dragging { cursor: grabbing; user-select: none; }
-.gb-banner-slide { flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(15rem, 1fr); height: clamp(13rem, 24vw, 20rem);
+.gb-banner-slide { position: relative; flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(15rem, 1fr); height: clamp(13rem, 24vw, 20rem);
   min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease); }
 .gb-banner-slide:hover { border-color: var(--line-3); }
-.gb-banner-slide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* the track clips anything outside a slide, so the focus ring is drawn inside it, over the picture */
+.gb-banner-slide:focus-visible, html.kbd .gb-banner-slide:focus, html.pad .gb-banner-slide:focus { outline: none; box-shadow: none; }
+.gb-banner-slide::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none; }
+.gb-banner-slide:focus-visible::after, html.kbd .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 2px var(--ring); }
+html.pad .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 3px var(--ring); }
 .gb-banner-img { position: relative; display: block; min-height: 0; background: var(--img-bg); overflow: hidden; }
 .gb-banner-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .gb-banner-slide.is-nsfw .gb-banner-img img { filter: blur(1.4rem) saturate(.8); transform: scale(1.1); }

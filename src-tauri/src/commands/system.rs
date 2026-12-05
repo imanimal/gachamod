@@ -38,6 +38,23 @@ pub async fn games_detect(st: State<'_, AppState>) -> Result<Vec<GameState>> {
     }).await
 }
 
+/// Read the remote game data (curated/games.json on GitHub) and use it if it's newer. When it changed a game, detection
+/// runs again so a game that just got an XXMI importer finds its loader folder.
+#[tauri::command]
+pub async fn games_remote_refresh(st: State<'_, AppState>) -> Result<Vec<GameState>> {
+    let text = gacha_core::remote_games::fetch(&st.http).await?;
+    let db = st.db.clone();
+    blocking(move || {
+        let changed = gacha_core::remote_games::save(&*lock(&db)?, &text)?;
+        if changed {
+            let root = xxmi_root(&db)?;
+            let found = games::discover(root.as_deref());
+            games::apply(&*lock(&db)?, &found)?;
+        }
+        games::list(&*lock(&db)?)
+    }).await
+}
+
 #[tauri::command]
 pub async fn game_set_paths(st: State<'_, AppState>, game: String, paths: GamePaths) -> Result<Vec<GameState>> {
     let db = st.db.clone();
@@ -64,7 +81,7 @@ static SETTING_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 pub async fn xxmi_install(app: tauri::AppHandle, st: State<'_, AppState>, games: Option<Vec<String>>) -> Result<Vec<GameState>> {
     use std::sync::atomic::Ordering;
     if SETTING_UP.swap(true, Ordering::SeqCst) {
-        return Err(Error::Conflict("gachamod is installing the mod loaders already. It shows how far it got where you started it".into()));
+        return Err(Error::Conflict("gachamod is already installing the mod loaders".into()));
     }
     let r = install_loaders(&app, &st, games).await;
     SETTING_UP.store(false, Ordering::SeqCst);

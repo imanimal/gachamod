@@ -13,7 +13,7 @@ use std::path::Path;
 
 struct Game { id: &'static str, theme: &'static str, accent: &'static str, name: &'static str, short: &'static str, importer: &'static str, words: &'static [&'static str] }
 
-/// Games a link can name (the XXMI games; crates/gacha-core/src/games.rs has the rest of what the app knows).
+/// Games a link can name (the XXMI games and Petit Planet; crates/gacha-core/src/games.rs has the rest of what the app knows).
 const GAMES: &[Game] = &[
     Game { id: "gi", theme: "gi", accent: "#d3bc8e", name: "Genshin Impact", short: "Genshin", importer: "GIMI", words: &["gi", "genshin", "teyvat", "gimi"] },
     Game { id: "hsr", theme: "hsr", accent: "#a596f5", name: "Honkai: Star Rail", short: "Star Rail", importer: "SRMI", words: &["hsr", "starrail", "srmi"] },
@@ -21,9 +21,10 @@ const GAMES: &[Game] = &[
     Game { id: "ww", theme: "ww", accent: "#e9d58a", name: "Wuthering Waves", short: "WuWa", importer: "WWMI", words: &["ww", "wuwa", "wuthering", "solaris", "wwmi"] },
     Game { id: "ef", theme: "ef", accent: "#f2e33a", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", words: &["ef", "endfield", "talos", "efmi"] },
     Game { id: "hi3", theme: "default", accent: "#59c3f5", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", words: &["hi3", "honkaiimpact", "himi"] },
+    Game { id: "pp", theme: "pp", accent: "#7eba72", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", words: &["pp", "petit", "petitplanet"] },
 ];
 /// Themes that can be named directly (src/lib/theme-info.ts).
-const THEMES: &[&str] = &["default", "zzz", "gi", "hsr", "ww", "ef", "clay"];
+const THEMES: &[&str] = &["default", "zzz", "gi", "hsr", "ww", "ef", "pp", "dot", "clay"];
 
 fn game_look(g: &Game, source: &str) -> Value {
     json!({ "theme": g.theme, "game": { "id": g.id, "name": g.name, "short": g.short, "importer": g.importer, "accent": g.accent }, "source": source })
@@ -160,6 +161,8 @@ mod tests {
         assert_eq!(theme(in_text("https://example.com/get?theme=endfield", "t")), "ef");
         assert_eq!(theme(in_text("https://example.com/get?game=hi3", "t")), "default");
         assert_eq!(theme(in_text("https://example.com/?theme=clay", "t")), "clay");
+        assert_eq!(theme(in_text("gachamod-setup-PetitPlanet.exe", "t")), "pp");
+        assert_eq!(theme(in_text("https://example.com/get?game=pp", "t")), "pp");
         assert_eq!(theme(in_text("gachamod_0.1.1_x64-setup.exe", "t")), "");
         assert_eq!(theme(in_text("gachamod-setup.exe", "t")), "");
         // short words count only on their own

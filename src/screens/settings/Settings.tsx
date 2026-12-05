@@ -216,7 +216,11 @@ function GameRow({ game }: { game: GameState }) {
   );
   // what's different for this game, said once and plainly
   const notes: string[] = [];
-  if (!game.gbCharacterCategory) notes.push(t("GameBanana has no character categories for {game}, so the mods aren't sorted by character. Set a mod's character yourself in the mod's details.", { game: gameShort(game) }));
+  // a loader link from the remote game data (curated/games.json) wins over the built-in one
+  const loader = game.loaderUrl ? { url: game.loaderUrl, label: meta.loader?.label ?? t("{game} mod loader", { game: gameShort(game) }) } : meta.loader;
+  if (!game.xxmi && !game.importerDir && !loader) notes.push(t("No mod loader for {game} is out yet. A link to it shows here once there is one.", { game: gameShort(game) }));
+  if (!game.gamebananaId) notes.push(t("GameBanana has no {game} page yet, so Browse has nothing to show.", { game: gameShort(game) }));
+  else if (!game.gbCharacterCategory) notes.push(t("GameBanana has no character categories for {game}, so the mods aren't sorted by character. Set a mod's character yourself in the mod's details.", { game: gameShort(game) }));
   return (
     <div className={`set-game${game.shown ? " shown" : ""}`} style={{ "--g-accent": game.accent } as CSSProperties}>
       <GameBadge game={game} size={40} />
@@ -249,11 +253,11 @@ function GameRow({ game }: { game: GameState }) {
               title={game.running ? t("Close {game} first. It has the mod loader's files open", { game: gameShort(game) }) : t("Moves {game}'s mod loader to the Recycle Bin. The Mods folder and saved mod settings stay, and Install again brings it back", { game: gameShort(game) })}>{t("Uninstall mod loader")}</Button>
           </span>
         )}
-        {!game.xxmi && !game.importerDir && meta.loader && (
-          <span className="row"><Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(meta.loader!.url).catch((e) => toast(errorText(e), true))}>{meta.loader.label}</Button></span>
+        {!game.xxmi && !game.importerDir && loader && (
+          <span className="row"><Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(loader.url).catch((e) => toast(errorText(e), true))}>{loader.label}</Button></span>
         )}
       </div>
-      <Toggle checked={game.shown} onChange={(v) => void show(v)} label={t("Show")} hint={t("In the sidebar")} />
+      <Toggle checked={game.shown} onChange={(v) => void show(v)} label={t("Show in sidebar")} />
     </div>
   );
 }

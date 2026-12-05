@@ -128,6 +128,8 @@ export const onlinePicturesPref = boolPref("online.pictures", true);
 export const onlineCharactersPref = boolPref("online.characters", true);
 /** Fetching the extension lists when Settings or Extensions opens (lib/extensions.ts useRepos). */
 export const onlineExtensionsPref = boolPref("online.extensions", true);
+/** Reading the remote game data from GitHub every 6 hours at most (lib/remoteGames.ts). */
+export const onlineGameDataPref = boolPref("online.gameData", true);
 
 /** The quickstart shortcut opens gachamod's window too. Off, only the game comes up (src-tauri background.rs reads
  *  "quickstart.open"). */

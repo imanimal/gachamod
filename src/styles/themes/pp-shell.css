@@ -1,0 +1,154 @@
+/* themes/pp-shell.css: Starsea, part 2: the window (App.tsx). Cream paper lit warm from the top right, a paper
+   sidebar whose views are round rows with their icon in a tan disc (the inventory's side tabs), a night sky namecard,
+   and a page bar with a cloud edge. pp-night.css has the dark scheme. */
+
+[data-theme="pp"] {
+  .app { --title-h: 40px;
+    background: radial-gradient(60rem 30rem at 100% -4%, rgb(236 200 136 / .32), transparent 62%), var(--speck), linear-gradient(180deg, #efe9d6, #e8e1cb); }
+
+  /* ── title bar: paper, a hairline under it ── */
+  .titlebar { background: rgb(241 236 219 / .86); box-shadow: inset 0 -1px 0 var(--line); }
+  .tb-l { padding-left: .85rem; }
+  .brand { font-weight: 700; font-size: .98rem; color: var(--ink); letter-spacing: 0; }
+  /* a small planet with a sprout */
+  .brand-mark { width: 20px; height: 20px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='14.6' r='7.4' fill='%237eba72' stroke='%235a4632' stroke-width='1.6'/%3E%3Cpath d='M8.2 13.4c1.2-.8 2.4-.8 3.6 0' fill='none' stroke='%23f4f0de' stroke-width='1.3' stroke-linecap='round'/%3E%3Cpath d='M12 7.2V4.6' stroke='%235a4632' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M12 4.8c-.5-1.9-2.2-2.8-4-2.2.4 1.9 2.1 2.8 4 2.2zM12 4.8c.5-1.9 2.2-2.8 4-2.2-.4 1.9-2.1 2.8-4 2.2z' fill='%237eba72' stroke='%235a4632' stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  .crumb { margin-left: .8rem; color: var(--text-3); font-weight: 500; font-size: .92em; }
+  .crumb-b { border-radius: 999px; color: var(--text-2); }
+  .crumb-b:hover { background: var(--hover); color: var(--text); }
+  .crumb-game, .crumb-view, .crumb-part:last-child .crumb-b { color: var(--text); font-weight: 600; }
+  .crumb-sep { color: var(--tan-2); }
+  .tb-search { border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 1.5px var(--field-ring); color: var(--text-3); }
+  .tb-search:hover { box-shadow: inset 0 0 0 1.5px var(--text-2); color: var(--text); }
+  .tb-k { border-radius: 50%; color: var(--text-2); }
+  .tb-k:hover:not(:disabled) { background: var(--b-fill); color: var(--b-ink); }
+  .titlebar > .ibtn { color: var(--text-2); }
+  .wk { width: 44px; color: var(--text-2); }
+  .wk:hover { background: var(--hover); color: var(--text); }
+  .wk-x:hover { background: var(--red); color: #fff; }
+  .gbadge { border-radius: 30%; font-weight: 700; box-shadow: 0 0 0 1.5px var(--paper-hi); }
+
+  /* ── sidebar: a paper column ── */
+  .side { padding: .65rem .6rem .7rem; gap: .55rem; scrollbar-width: none; color: var(--ink);
+    background: var(--speck), linear-gradient(180deg, #f6f2e2, #efe9d5 70%, #ebe4ce); box-shadow: inset -1px 0 0 var(--line), 4px 0 14px rgb(90 70 50 / .07); }
+  /* the namecard: a strip of night sky over paper */
+  .player-card { padding: 1.4rem .6rem .55rem; border: 0; border-radius: 18px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line), 0 2px 5px rgb(90 70 50 / .08); }
+  .player-card:hover { background: var(--paper-hi); box-shadow: 0 0 0 2px var(--edge), 0 2px 5px rgb(90 70 50 / .1); }
+  .player-banner { height: 2.5rem; border-radius: 12px; filter: none;
+    background: radial-gradient(circle at 18% 34%, #fff 0 .9px, transparent 1.4px) 0 0 / 44px 30px, radial-gradient(circle at 70% 66%, rgb(255 236 180 / .8) 0 .8px, transparent 1.3px) 0 0 / 58px 36px,
+      linear-gradient(165deg, var(--night), var(--night-3) 75%, #6cc0de 140%); }
+  .player-banner::after { content: ""; position: absolute; right: .6rem; top: .45rem; width: 14px; height: 14px; background: var(--star) center / contain no-repeat; }
+  .player-card .player-av { outline: 0; border-radius: 50%; box-shadow: 0 0 0 2.5px var(--paper-hi), 0 0 0 4.5px var(--acc); background: var(--cocoa-2); color: var(--cream); }
+  .player-text { padding-top: 1.2rem; }
+  .player-name { font-weight: 700; color: var(--ink); }
+  .player-title { color: var(--text-3); font-weight: 500; }
+  .player-uid { border: 0; border-radius: 999px; background: var(--well); color: var(--ink-2); font-family: var(--font); font-weight: 500; }
+  .side-top .player-card { border-radius: 16px; }
+  .side-top .player-card .player-banner { border-radius: 12px; }
+
+  /* the views: round rows, each icon in a tan disc; the open one a honey pill with its icon in a cocoa disc */
+  .side-nav { gap: 3px; }
+  .nv { gap: .55rem; padding: 0 .65rem 0 .3rem; border-radius: 999px; color: var(--ink-2); font-weight: 600; }
+  .nv .i { box-sizing: content-box; width: 1rem; height: 1rem; padding: .3rem; border-radius: 50%; background: var(--well-2); color: var(--ink-2); --i-add: .45px;
+    transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+  .nv:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .nv:hover:not(:disabled) .i { background: var(--tan); color: var(--ink); }
+  .nv.on, .nv.on:hover:not(:disabled) { background: var(--acc); color: var(--acc-on); box-shadow: 0 2px 0 rgb(122 84 0 / .16); }
+  .nv.on .i, .nv.on:hover:not(:disabled) .i { background: var(--cocoa); color: var(--cream); }
+  .nv-b { border-radius: 999px; background: var(--cocoa-2); color: var(--cream); font-weight: 700; }
+  .nv.on .nv-b { background: var(--cocoa); color: var(--cream); }
+  .nv-b.t-bad { background: var(--red); color: #fff; }
+  .nv-b.t-run { background: var(--leaf); color: var(--dk); }
+  .nv-b.t-run::after { border-color: var(--leaf); }
+  .nv:disabled { opacity: .4; }
+  /* the grid: paper tiles, icon over the name */
+  &[data-nav="grid"] .nv { border-radius: 16px; padding: 0 .55rem; }
+  &[data-nav="grid"] .nv:not(.on) { background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
+  &[data-nav="grid"] .nv:hover:not(:disabled, .on) { background: var(--paper-hi); box-shadow: 0 0 0 2px var(--edge); }
+  &[data-nav="grid"] .nv.on, &[data-nav="grid"] .nv.on:hover:not(:disabled) { background: var(--acc); box-shadow: 0 0 0 1px rgb(122 84 0 / .2); }
+  .side[data-collapsed] .nv { padding: 0; justify-content: center; border-radius: 50%; }
+  .side[data-collapsed] .nv .i { background: none; padding: 0; }
+  .side[data-collapsed] .nv.on .i { background: none; color: var(--acc-on); }
+
+  /* the game, the switcher and the profiles */
+  .side-game-cur { border-radius: 16px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line), 0 2px 5px rgb(90 70 50 / .08); }
+  .side-game-cur:hover { background: var(--paper-hi); box-shadow: 0 0 0 2px var(--edge); }
+  .side-game-t { font-weight: 700; }
+  .side-game-add { border-radius: 999px; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--tan-2); }
+  .side-game-add:hover { background: var(--acc); color: var(--acc-on); box-shadow: none; }
+  .side-games { border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
+  .side-g { border-radius: 30%; }
+  .side-g.running::after { background: var(--leaf); border-color: var(--paper); }
+  .side-h { color: var(--text-3); font-weight: 600; letter-spacing: .01em; }
+  .side-hk { border-radius: 50%; color: var(--text-3); }
+  .side-hk:hover { background: var(--b-fill); color: var(--b-ink); }
+  .side-prof-list { border-radius: 16px; background: rgb(90 70 50 / .04); box-shadow: inset 0 0 0 1px var(--line); }
+  .side-p { border-radius: 999px; color: var(--ink-2); font-weight: 500; }
+  .side-p:hover { background: var(--hover); color: var(--ink); }
+  .side-p.on { background: var(--cocoa-2); color: var(--cream); font-weight: 600; box-shadow: none; }
+  .side-p.on .side-p-on { color: var(--acc); }
+  .side-p .pthumb-mini { border-radius: 50%; }
+  .side-p-k { color: inherit; }
+  .side[data-collapsed] .side-p.on { background: none; }
+  .side[data-collapsed] .side-p.on .pthumb { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4.5px var(--acc); }
+  .side-me { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--acc); }
+  .side-fold { border-radius: 50%; color: var(--text-3); }
+  .side-fold:hover { background: var(--b-fill); color: var(--b-ink); }
+
+  /* spare room: a little planet with a star going round it, shown only when there's room */
+  .side-deco { margin-top: auto; max-height: 2.6rem; overflow: hidden; display: grid; place-items: center; padding: .2rem 0; }
+  .side-deco::before, .side-deco::after { content: ""; grid-area: 1 / 1; width: 2.2rem; height: 2.2rem; }
+  .side-deco::before { animation: ppOrbit 24s linear infinite;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='21' fill='none' stroke='%23b3a58b' stroke-width='1.2' stroke-dasharray='.1 4.2' stroke-linecap='round'/%3E%3Cpath d='M24 .8l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z' fill='%23f4c858' stroke='%23f4c858' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .side-deco::after {
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='26' r='10' fill='%237eba72' stroke='%235a4632' stroke-width='1.6'/%3E%3Cpath d='M19 24.5c1.6-1 3.2-1 4.8 0' fill='none' stroke='%23f4f0de' stroke-width='1.4' stroke-linecap='round'/%3E%3Cpath d='M24 16v-3' stroke='%235a4632' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M24 13.4c-.5-2.1-2.4-3.1-4.4-2.4.4 2.1 2.3 3.1 4.4 2.4zM24 13.4c.5-2.1 2.4-3.1 4.4-2.4-.4 2.1-2.3 3.1-4.4 2.4z' fill='%237eba72' stroke='%235a4632' stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .side-deco-m, .side-deco .glyphs { display: none; }
+  .side-foot { margin-top: 0; }
+
+  /* ── the Play key: a big cocoa pill, the play icon in a honey disc ── */
+  .play { gap: 5px; }
+  .play-btn.btn { height: 2.9rem; border-radius: 999px; font-size: 1.1em; font-weight: 700; padding: 0 1.2rem; }
+  .play:has(.play-more) .play-btn.btn { border-radius: 999px; }
+  .play-btn.btn-primary > .i:first-child { width: 1em; height: 1em; padding: .42em; margin-left: -.85rem; --i-solid: 1; --i-add: .4px; }
+  .play-btn.btn-primary::after { display: none; }
+  .play .ibtn.play-more { width: 2.9rem; height: 2.9rem; border-radius: 50%; background: var(--b-fill); color: var(--b-ink); box-shadow: 0 2px 0 rgb(40 30 20 / .18); }
+  .play .ibtn.play-more:hover:not(:disabled), .play .ibtn.play-more.on { background: var(--b-hover); color: var(--b-ink); box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc); }
+  .play.running .play-btn:disabled { opacity: 1; filter: none; color: #2f6e2a; background: color-mix(in srgb, var(--leaf) 18%, var(--paper-hi)); box-shadow: inset 0 0 0 2px var(--leaf); }
+  .play.running .play-btn > .i:first-child { background: var(--leaf); color: var(--dk); --i-solid: 0; }
+  .play.starting .play-btn { opacity: 1; background: linear-gradient(90deg, var(--b-fill) 30%, var(--cocoa-3) 50%, var(--b-fill) 70%); background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
+  .play-btn.play-setup { font-size: .98em; }
+  .play-big .play-btn.btn { height: 3.1rem; }
+  .play-big .ibtn.play-more { height: 3.1rem; width: 3.1rem; }
+
+  /* ── the view: paper; the page bar ends in a cloud edge ── */
+  .view { background: none; animation: ppView var(--dur-slow) var(--ease-out); scroll-padding-top: 7.5rem; }
+  /* a page that opens on its own card (Home, a character, a profile) keeps a gap above it so the card's frame isn't cut */
+  .page { padding: 1rem 1rem 1.4rem; }
+  .page:has(> .page-h) { padding-top: 0; }
+  .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -1rem .35rem; padding: .6rem 1rem .55rem; gap: .5rem; color: var(--ink);
+    background: rgb(241 236 219 / .97); box-shadow: none; }
+  .page-h::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 9px; pointer-events: none;
+    background: radial-gradient(circle 8px at 50% 0, rgb(241 236 219 / .97) 7.5px, transparent 8px) 0 0 / 16px 9px repeat-x; filter: drop-shadow(0 2px 1px rgb(90 70 50 / .1)); }
+  .page-h-row { align-items: center; gap: .7rem; }
+  .page-h-t { display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
+  .page-h h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: 0; gap: .55rem; line-height: 1.1; align-self: center; color: var(--ink); }
+  .page-h h1 .i { width: 1.85rem; height: 1.85rem; padding: .4rem; border-radius: 50%; background: var(--acc); color: var(--acc-on); box-shadow: none; --i-add: .35px; }
+  .page-h-sub { margin: 0; color: var(--text-2); font-weight: 400; font-size: .9em; }
+  .page-h-a { gap: .5rem; }
+  .page-h-ghost { display: none; }
+  .nogame h1 { font-weight: 700; color: var(--ink); }
+
+  /* ── drop zone ── */
+  .dropzone { background: var(--scrim); backdrop-filter: blur(6px); }
+  .dropzone-card { border: 0; border-radius: 26px; background: var(--speck), var(--paper-hi); color: var(--ink); box-shadow: inset 0 0 0 2.5px var(--paper-hi), inset 0 0 0 4.5px var(--acc), var(--shadow-lg); }
+  .dropzone-card .i { color: var(--acc-ink); }
+  .dropzone-card strong { font-weight: 700; }
+  .dropzone-card span { color: var(--text-2); }
+
+  &.kbd .menu-i:focus { background: var(--cocoa-3); color: #fff; }
+}
+
+/* nobody looking (lib/idle.ts: the window is in the background or a game runs): the star stops going round */
+[data-theme="pp"][data-idle] .side-deco::before { animation-play-state: paused; }
+
+@keyframes ppOrbit { to { transform: rotate(1turn); } }
+@keyframes ppView { from { opacity: 0; transform: translateY(5px); } }

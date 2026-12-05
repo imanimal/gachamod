@@ -33,8 +33,8 @@
 
 /* the character row: one line that scrolls sideways, or a grid when open */
 .gb-chars { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
-/* .35rem of padding is room for the focus ring */
-.gb-chars-list { flex: 1; min-width: 0; display: flex; gap: var(--s-1); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 2rem; padding: .35rem; }
+/* 6px of padding is room for the focus ring (6px with a controller); the margin keeps the row where it was */
+.gb-chars-list { flex: 1; min-width: 0; display: flex; gap: var(--s-1); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 2rem; padding: 6px; margin: calc(.35rem - 6px); }
 .gb-chars-list::-webkit-scrollbar { display: none; }
 .gb-chars.is-open { align-items: flex-start; }
 .gb-chars.is-open .gb-chars-list { flex-wrap: wrap; overflow: visible; }
@@ -290,6 +290,9 @@
 .gbb-saved-i:hover, .gbb-saved-i:has(.gbb-saved-in), html:is(.kbd, .pad) .gbb-saved-i:focus-within { background: var(--surface-2); }
 .gbb-saved-i.is-on .gbb-saved-b { color: var(--accent-ink); font-weight: 650; }
 .gbb-saved-b { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-2); padding: .45rem .5rem; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
+/* the list scrolls and its rows touch its edges, so the focus ring sits inside the button */
+.gbb-saved-l :is(.gbb-saved-b, .ibtn):focus-visible, html.kbd .gbb-saved-l :is(.gbb-saved-b, .ibtn):focus { outline-offset: -2px; }
+html.pad .gbb-saved-l :is(.gbb-saved-b, .ibtn):focus { outline-offset: -3px; box-shadow: none; }
 /* a long name takes more lines instead of losing its end */
 .gbb-saved-b span { min-width: 0; overflow-wrap: anywhere; }
 .gbb-saved-b .i { flex: none; color: var(--text-3); }

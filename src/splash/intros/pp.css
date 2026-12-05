@@ -1,0 +1,49 @@
+/* Petit Planet's opening (splash/intros/pp.ts): the night sky from the official site, with small dots, a few honey
+   stars that twinkle, and a band of cream cloud along the sky's bottom edge (.pp-cloud). The tip is Rubik in cream,
+   keys as cream pills. In another theme pp.ts sets these colours from it. Owner: SHELL area. */
+
+.splash[data-intro="pp"] { --pp-bg: #1b2554; --pp-ink: #f6f0d8; --pp-honey: #fcd46c; --pp-c1: #fffce0; --pp-c2: #e8e0c6;
+  --pp-dot: #fffce0; --pp-dot-2: #ffecb4; --pp-glow: rgb(108 192 222 / .35); --pp-sky-t: #1e2a5e; --pp-sky-b: #24356e;
+  --pp-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.2l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.6l-5.3 2.8 1.1-5.9-4.3-4.1 5.9-.8z' fill='%23fcd46c' stroke='%23fcd46c' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+/* the app behind is the night scheme: the cloud is the night's paper */
+.splash[data-intro="pp"][data-scheme="dark"] { --pp-c1: #2a3466; --pp-c2: #222b5a; }
+
+/* ── the sky: one sheet the size of the window, the cloud hanging off its bottom edge ── */
+.splash[data-intro="pp"] .pp-sky { position: absolute; inset: 0; z-index: 0; will-change: transform;
+  background:
+    radial-gradient(circle at 22% 30%, color-mix(in srgb, var(--pp-dot) 75%, transparent) 0 1px, transparent 1.6px) 0 0 / 130px 110px,
+    radial-gradient(circle at 70% 64%, color-mix(in srgb, var(--pp-dot) 50%, transparent) 0 .9px, transparent 1.4px) 0 0 / 170px 150px,
+    radial-gradient(circle at 40% 80%, color-mix(in srgb, var(--pp-dot-2) 45%, transparent) 0 1.2px, transparent 1.8px) 0 0 / 230px 190px,
+    radial-gradient(70rem 30rem at 50% 115%, var(--pp-glow), transparent 70%),
+    linear-gradient(180deg, var(--pp-sky-t), var(--pp-bg) 45%, var(--pp-sky-b)); }
+.splash[data-intro="pp"] .pp-cloud { position: absolute; left: -40px; right: -40px; top: calc(100% - 30px); height: 110px; pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 100%, var(--pp-c1) 0 28px, transparent 28.5px) 0 0 / 84px 30px repeat-x,
+    radial-gradient(circle at 50% 100%, var(--pp-c1) 0 19px, transparent 19.5px) 42px 10px / 84px 20px repeat-x,
+    linear-gradient(var(--pp-c1), var(--pp-c1)) 0 30px / 100% 41px no-repeat,
+    radial-gradient(circle at 50% 0, var(--pp-c1) 0 30px, transparent 30.5px) 0 70px / 76px 32px repeat-x,
+    radial-gradient(circle at 50% 0, var(--pp-c2) 0 34px, transparent 34.5px) 38px 70px / 76px 40px repeat-x; }
+
+/* the honey stars: rounded five-point stars, each on its own slow twinkle */
+.splash[data-intro="pp"] .pp-star { position: absolute; width: var(--s, 14px); height: var(--s, 14px); left: var(--x); top: var(--y); opacity: .9;
+  background: var(--pp-star) center / contain no-repeat;
+  animation: pp-twinkle 2.6s ease-in-out var(--d, 0s) infinite alternate; }
+@keyframes pp-twinkle { from { opacity: .35; transform: scale(.82) rotate(-8deg); } to { opacity: 1; transform: scale(1) rotate(6deg); } }
+html[data-motion="reduced"] .splash[data-intro="pp"] .pp-star { animation: none; }
+@media (prefers-reduced-motion: reduce) { .splash[data-intro="pp"] .pp-star { animation: none; } }
+
+/* ── the tip: Rubik in cream, the icon in honey, keys as cream pills ── */
+.splash[data-intro="pp"] .splash-tip { gap: 1rem; }
+.splash[data-intro="pp"] .splash-tip-i { width: 1.6rem; height: 1.6rem; color: var(--pp-honey); --i-add: 0px; opacity: .95; }
+.splash[data-intro="pp"] .splash-tip-t { font-family: "Rubik", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400;
+  font-size: 1.1rem; line-height: 1.7; letter-spacing: .005em; color: var(--pp-ink); opacity: .92; }
+.splash[data-intro="pp"] .splash-tip kbd { min-width: 1.7em; margin: 0 .16em; padding: .1em .6em; border-radius: 999px; vertical-align: .08em;
+  font-family: "Rubik", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 600; font-size: .76em; line-height: 1.45;
+  color: var(--pp-bg); background: var(--pp-ink); box-shadow: 0 2px 0 rgb(0 0 0 / .25); }
+/* a dotted line under the text, with a honey star in the middle */
+.splash[data-intro="pp"] .splash-tip::after { content: ""; width: 8rem; height: 12px; margin-top: .05rem;
+  background:
+    var(--pp-star) 50% 50% / 12px no-repeat,
+    radial-gradient(circle, color-mix(in srgb, var(--pp-ink) 50%, transparent) 1.1px, transparent 1.6px) 0 50% / 7px 4px repeat-x;
+  -webkit-mask: linear-gradient(90deg, #000 0 calc(50% - 11px), transparent calc(50% - 11px) calc(50% + 11px), #000 calc(50% + 11px)), linear-gradient(#000, #000) 50% 50% / 14px 100% no-repeat;
+  mask: linear-gradient(90deg, #000 0 calc(50% - 11px), transparent calc(50% - 11px) calc(50% + 11px), #000 calc(50% + 11px)), linear-gradient(#000, #000) 50% 50% / 14px 100% no-repeat; }

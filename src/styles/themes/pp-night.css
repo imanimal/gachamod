@@ -1,0 +1,67 @@
+/* themes/pp-night.css: Starsea, dark. The same menus under the night sky from the official site: the paper turns deep
+   blue, the brown ink turns cream, and controls swap to cream pills with dark text. Honey still marks what is picked.
+   Light, the game's own cream paper, is in the other files. */
+
+[data-theme="pp"][data-scheme="dark"] {
+  color-scheme: dark;
+  /* the materials at night; every token that reads them (--bg, --surface, --text...) follows */
+  --paper: #232c5c; --paper-hi: #2a3466; --paper-lo: #1a2150; --well: #2c3668; --well-2: #36417a; --tan: #46528c; --tan-2: #6874ac;
+  --ink: #f6f0d8; --ink-2: #d8d1bb; --ink-3: #b2b7d4;
+  --cocoa: #0f1438; --cocoa-2: #151b46; --cocoa-3: #262f66;
+  --b-fill: var(--cream); --b-ink: var(--cocoa); --b-hover: #fff; --cap: #121842; --cap-ink: #d8d1bb;
+  --field: #1d2555; --field-ring: #5a66a0; --edge: var(--cream);
+  --acc-ink: var(--acc);
+  --speck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cg fill='%23fffce0' fill-opacity='.2'%3E%3Ccircle cx='18' cy='26' r='1.1'/%3E%3Ccircle cx='96' cy='62' r='.9'/%3E%3Ccircle cx='52' cy='118' r='1'/%3E%3Ccircle cx='128' cy='104' r='.7'/%3E%3Cpath d='M118 14l1.6 3.4 3.4 1.6-3.4 1.6-1.6 3.4-1.6-3.4-3.4-1.6 3.4-1.6z'/%3E%3Cpath d='M30 82l1.2 2.6 2.6 1.2-2.6 1.2-1.2 2.6-1.2-2.6-2.6-1.2 2.6-1.2z'/%3E%3C/g%3E%3C/svg%3E");
+  --star-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3.2l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.6l-5.3 2.8 1.1-5.9-4.3-4.1 5.9-.8z' fill='%236874ac' stroke='%236874ac' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* the shared tokens that don't come from a material */
+  --bg-2: #151b44;
+  --line: rgb(246 240 216 / .13); --line-2: rgb(246 240 216 / .26);
+  --ok: #9fd88f; --warn: #ffb35c; --bad: #ff9a8a; --info: #8fc4ff; --on-bad: #1a2150;
+  --ring: var(--cream); --hover: rgb(246 240 216 / .07);
+  --accent-soft: color-mix(in srgb, var(--acc) 22%, transparent);
+  --shadow: 0 1px 0 rgb(0 0 0 / .2), 0 2px 8px rgb(4 6 24 / .35); --shadow-lg: 0 18px 46px rgb(4 6 24 / .55), 0 4px 12px rgb(4 6 24 / .3);
+  --scrim: rgb(6 9 28 / .6);
+
+  /* the dark parts (menus, toasts, bars) go deeper blue */
+  :is(.popover, .toast, .floatbar, .library-bulk, .home-edit-bar, .codeblock) { --bg-2: #0b0f2e; --surface-3: #2e3874; --raised: #2e3874; }
+  .popover { box-shadow: 0 12px 30px rgb(4 6 24 / .5), 0 0 0 1px rgb(246 240 216 / .14); }
+  .toast, .floatbar { background: rgb(15 20 56 / .97); }
+  .toast { box-shadow: 0 12px 28px rgb(4 6 24 / .5), 0 0 0 1px rgb(246 240 216 / .14); }
+
+  /* sheets: a faint cream hairline instead of a brown shadow */
+  .panel { box-shadow: 0 0 0 1px rgb(246 240 216 / .08), 0 3px 10px rgb(4 6 24 / .3); }
+  .dialog, .drawer, .palette { box-shadow: var(--shadow-lg), 0 0 0 1px rgb(246 240 216 / .12); }
+  .drawer-f { background: rgb(10 14 40 / .3); }
+  :where(.card, .tile, .mod-card, .home-tile, .gb-card, .portraits > .portrait, .char-tile, .char-skin, .home-profile, .home-stat, .side-game-cur, .player-card) {
+    box-shadow: 0 0 0 1px rgb(246 240 216 / .1), 0 2px 6px rgb(4 6 24 / .3); }
+
+  /* small parts that were cocoa on paper turn light so they still stand out */
+  :where(.badge) { background: var(--well-2); color: var(--ink); }
+  .avatar, .pchip-n { background: var(--well-2); color: var(--ink); }
+  .toggle-knob { background: var(--ink-3); }
+  .toggle.on .toggle-knob { background: var(--tick) 50% 50% / 78% no-repeat, var(--cream); }
+
+  /* ── the window ── */
+  .app { background: radial-gradient(50rem 24rem at 100% -6%, rgb(108 192 222 / .16), transparent 62%), var(--speck), linear-gradient(180deg, #1d2858, #161d47 70%, #141a40); }
+  .titlebar { background: rgb(22 29 70 / .86); }
+  .side { background: var(--speck), linear-gradient(180deg, #1f2958, #1a2250 70%, #182049); box-shadow: inset -1px 0 0 rgb(246 240 216 / .1), 4px 0 14px rgb(4 6 24 / .3); }
+  :where(.nv-b) { background: var(--cream); color: var(--cocoa); }
+  .side-p.on, .home-pchip.on { background: var(--cream); color: var(--cocoa); }
+  .side-p.on .side-p-on, .home-pchip.on .home-pchip-on { color: var(--dk); }
+  .side-deco::before { opacity: .7; }
+  .play.running .play-btn:disabled { color: var(--ok); background: color-mix(in srgb, var(--leaf) 16%, var(--paper-hi)); }
+  .page-h { background: rgb(30 39 88 / .97); }
+  .page-h::after { background: radial-gradient(circle 8px at 50% 0, rgb(30 39 88 / .97) 7.5px, transparent 8px) 0 0 / 16px 9px repeat-x; filter: drop-shadow(0 2px 1px rgb(4 6 24 / .35)); }
+
+  /* ── screens ── */
+  .mod-img-stand, .portraits > .portrait::before { background: var(--speck), linear-gradient(180deg, #3c5a9c, #24306a); }
+  .home-quick-top { background: linear-gradient(to top, rgb(26 33 80 / .92), rgb(26 33 80 / .1)); }
+  .home-quick-bar { background: rgb(35 44 92 / .95); }
+}
+
+/* a colour from the picker keeps its own text colours at night */
+[data-theme="pp"][data-scheme="dark"][data-accent^="#"] { --acc-ink: var(--accent-pick-hi); }
+
+[data-theme="pp"][data-scheme="dark"] ::-webkit-scrollbar-thumb { background: rgb(246 240 216 / .22); background-clip: padding-box; }
+[data-theme="pp"][data-scheme="dark"] ::-webkit-scrollbar-thumb:hover { background: rgb(246 240 216 / .4); background-clip: padding-box; }

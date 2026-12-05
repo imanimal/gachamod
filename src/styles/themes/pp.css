@@ -1,0 +1,13 @@
+/* themes/pp.css: "Starsea", the Petit Planet menu look. Rules it follows are in docs/theme-pp.md.
+   This file: the parts list. pp-kit.css: tokens, textures and every kit class. Part 2 (pp-shell.css): the window.
+   Part 3 (pp-screens.css): screen classes. pp-night.css: the dark scheme. No game art or fonts: shapes are CSS and
+   inline SVG, and the font is Rubik, already bundled in fonts.css.
+
+   The look in one paragraph: cream paper menus with soft round corners, brown ink, and warm charcoal (cocoa) for
+   controls, with cream text on them. Honey yellow marks what is picked: the open tab, the chosen item, the switch
+   that is on. Icons sit in round discs. Dotted lines and small rounded stars decorate; the page bar ends in a
+   cloud edge. Light is the native scheme; dark is the same menus under the night sky. */
+@import "/src/styles/themes/pp-kit.css";
+@import "/src/styles/themes/pp-shell.css";
+@import "/src/styles/themes/pp-screens.css";
+@import "/src/styles/themes/pp-night.css";

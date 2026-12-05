@@ -1206,15 +1206,24 @@ UI:
 - Logs, crash reports, usage counts and feedback (`logs.rs`, `telemetry.rs`, `commands/report.rs`,
   `lib/telemetry.ts`; docs/telemetry.md has every event). The log and crash files live in `<data folder>/logs`.
   Usage counts and crash reports go to PostHog when they're on (both are on by default, with switches in Settings,
-  Feedback, privacy and logs, and a line in onboarding). The panel shows the install id the counts carry and a "Reset id" button that clears it, so the next count gets a new one. Feedback is sent from a form opened from Settings, the title bar's
+  Feedback and privacy, and a line in onboarding). Both send only text, never mods or their files, and the panel and
+  both tips say so. The panel shows the install id the counts carry and a "Reset id" button that clears it, so the next count gets a new one. Feedback is sent from a form opened from Settings, the title bar's
   Help menu, the search ("Send feedback") and a screen that hit an error.
 - Online lookups (Settings, Feedback and privacy; `screens/settings/OnlineLookups.tsx`): the requests gachamod makes by itself apart from
   GameBanana's mod lists, each with a switch that is on by default and says who is asked and what is sent. Sharp icons and
   portraits (`online.pictures`: App Store icons in `ui/GameBadge.tsx`, game wiki portraits in `lib/portraits.ts`; saved
   answers still show when off), Refresh character lists (`online.characters`, `lib/warmup.ts`), Check extension lists when
   Extensions opens (`online.extensions`, `lib/extensions.ts`; also under Settings, Extensions; off, only "Check the
-  lists again" fetches) and Mod of the day (`fun.motd`, shared with Fun extras). Saved answers live in localStorage
-  (`gm.appicon.<id>`, `gm.portraits.<game>`, `gm.charsync.<game>`, `gm.motd`) and the db cache (`ext-index:<source>`).
+  lists again" fetches), Game data (`online.gameData`, `lib/remoteGames.ts`, below) and Mod of the day (`fun.motd`,
+  shared with Fun extras). Saved answers live in localStorage (`gm.appicon.<id>`, `gm.portraits.<game>`,
+  `gm.charsync.<game>`, `gm.motd`, `gm.gamedata.at`) and the db (`ext-index:<source>` in the cache, `games.remote`).
+- Remote game data (`remote_games.rs`, `curated/games.json`): read from the release branch on GitHub when the app
+  starts, at most every 6 hours (`games_remote_refresh`). For the games in `REMOTE` (Petit Planet) it sets the
+  GameBanana game id and character category, the importer code, whether XXMI runs it, the importer's package repo
+  (`xxmi_setup::package_repo` falls back to it) and a community loader link (`GameState.loaderUrl`). Each field is
+  checked (codes, `owner/name`, gamebanana.com or github.com links only); the copy with the later `updated` wins
+  between the built-in one and the last one read. A change runs detection again. `games::GAMES` reads the table with
+  the data applied. docs/petit-planet.md has the launch steps.
 - Running as administrator: Settings, Games has "Restart as administrator" and an "Always" switch (Windows'
   RUNASADMIN flag for gachamod.exe under HKCU AppCompatFlags\Layers, which the installer also sets when the player
   says yes; `src-tauri/windows/hooks.nsh`). The F10 note for a game that runs as administrator says why, and its toast

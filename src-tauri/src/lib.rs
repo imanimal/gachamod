@@ -445,6 +445,7 @@ pub fn run() {
             // ── SYSTEM ──
             commands::system::games_list,
             commands::system::games_detect,
+            commands::system::games_remote_refresh,
             commands::system::game_set_paths,
             commands::system::game_set_shown,
             commands::system::xxmi_status,

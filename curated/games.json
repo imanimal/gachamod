@@ -1,0 +1,14 @@
+{
+  "about": "Remote game data: fills in a game's GameBanana page and mod loader without a release. Only games listed in crates/gacha-core/src/remote_games.rs (REMOTE) take it. Change updated on every edit. docs/petit-planet.md has the launch steps.",
+  "updated": "2026-12-01",
+  "games": {
+    "pp": {
+      "gamebananaId": 0,
+      "gbCharacterCategory": null,
+      "importer": "3DMigoto",
+      "xxmi": false,
+      "packageRepo": null,
+      "loaderUrl": null
+    }
+  }
+}

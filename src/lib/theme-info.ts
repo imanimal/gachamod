@@ -42,6 +42,16 @@ export const THEMES: ThemeInfo[] = [
       { id: "signal", name: t("Signal"), color: "#ffee00" }, { id: "orange", name: t("Orange"), color: "#ff8a1f" },
       { id: "lime", name: t("Lime"), color: "#c5e03a" }, { id: "cyan", name: t("Cyan"), color: "#3fd0f0" },
     ] },
+  { id: "pp", name: t("Starsea"), look: "Petit Planet's menus: cream paper, cocoa pills, honey yellow for what is picked", schemes: ["dark", "light"], native: "light",
+    accents: [
+      { id: "honey", name: t("Honey"), color: "#fcd46c" }, { id: "leaf", name: t("Leaf"), color: "#9ccf8c" },
+      { id: "lilac", name: t("Lilac"), color: "#c4b8ec" }, { id: "sky", name: t("Sky"), color: "#9fd6e6" },
+    ] },
+  { id: "dot", name: t("Dot Matrix"), look: "A monochrome device: black slabs on a dot grid, dot-matrix titles, mono caps labels, one red signal dot (or the game's colour)", schemes: ["dark", "light"], native: "dark",
+    accents: [
+      { id: "red", name: t("Red"), color: "#ff3d33" }, { id: "game", name: t("Game colour"), color: "#8b7cff", game: true }, { id: "amber", name: t("Amber"), color: "#ffb020" },
+      { id: "cyan", name: t("Cyan"), color: "#34c8ff" }, { id: "mono", name: t("Mono"), color: "#ffffff" },
+    ] },
   { id: "clay", name: t("Claude Desktop"), look: "Warm ivory or soft charcoal, a clay accent, serif titles", schemes: ["dark", "light"], native: "light", hidden: true },
 ];
 
