@@ -1,0 +1,25 @@
+/* Dot Matrix's opening (splash/intros/dot.ts): a black ground (white in the light scheme) with a fine grid of faint
+   dots, and the tip in Space Grotesk with keys in Space Mono caps. dot.ts sets the colours and the grid: --dot-p is the
+   pitch, --dot-r a dot's radius and --dot-f its colour, so these dots sit exactly where its canvas draws them on play.
+   In another theme's colours the ground and dots are its background and text, also set by dot.ts. Owner: SHELL area. */
+
+/* the grid is centred: a dot sits on the window's middle, like the canvas's */
+.splash[data-intro="dot"] {
+  background-image: radial-gradient(circle, var(--dot-f) 0 calc(var(--dot-r) - .4px), transparent calc(var(--dot-r) + .4px));
+  background-size: var(--dot-p) var(--dot-p);
+  background-position: 50% 50%; }
+/* while it plays the canvas draws the ground, so the stage is see-through */
+.splash[data-intro="dot"][data-on] { background: transparent; }
+.splash[data-intro="dot"] .dot-grid { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
+
+/* ── the tip ── */
+.splash[data-intro="dot"] .splash-tip { gap: 1.1rem; }
+.splash[data-intro="dot"] .splash-tip-i { width: 1.5rem; height: 1.5rem; --i-add: 0px; opacity: .6; }
+.splash[data-intro="dot"] .splash-tip-t { font-family: "Space Grotesk", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400;
+  font-size: 1.06rem; line-height: 1.75; letter-spacing: 0; opacity: .86; }
+.splash[data-intro="dot"] .splash-tip kbd { min-width: 2em; margin: 0 .2em; padding: .16em .75em .12em; border-radius: 999px; vertical-align: .1em;
+  font-family: "Space Mono", ui-monospace, monospace; font-weight: 400; font-size: .68em; line-height: 1.4; letter-spacing: .1em; text-transform: uppercase;
+  color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
+/* a dotted rule under the text */
+.splash[data-intro="dot"] .splash-tip::after { content: ""; width: 7.5rem; height: 4px; margin-top: .1rem;
+  background: radial-gradient(circle, color-mix(in srgb, currentColor 42%, transparent) 0 1.2px, transparent 1.7px) 0 50% / 8px 4px repeat-x; }

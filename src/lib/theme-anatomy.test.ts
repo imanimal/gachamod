@@ -134,6 +134,12 @@ const WW = '[data-theme="ww"]', WWL = '[data-theme="ww"][data-scheme="light"]';
 const HSR = '[data-theme="hsr"]', HSRL = '[data-theme="hsr"][data-scheme="light"]';
 const ZZ = '[data-theme="zzz"]', ZZL = '[data-theme="zzz"][data-scheme="light"]';
 const EF_BADGES =[EF, ".badge.t-warn, .badge.t-ok, .badge.t-info"];
+const PP = '[data-theme="pp"]', PPD = '[data-theme="pp"][data-scheme="dark"]';
+const PP_MENUS = [PP, ":is(.popover*"], PP_BADGES = [PP, ".badge.t-ok, .badge.t-warn, .badge.t-info"];
+const DOT = '[data-theme="dot"]', DOTL = '[data-theme="dot"][data-scheme="light"]';
+const DOT_SLABS = ["--bg", "--bg-2", "--surface", "--surface-2", "--surface-3", "--pop"];
+const DOT_CONTROLS: [string, string][] = [["--inv-ink", "--inv"], ["--inv-ink", "--inv-hover"], ["--inv-ink", "--inv-press"],
+  ["--on-danger", "--danger"], ["--on-danger", "--danger-hover"], ["--on-danger", "--danger-press"]];
 
 const CONTRAST: { name: string; file: string | string[]; chain: string[][]; pairs: [string, string][] }[] = [
   // Teyvat
@@ -179,6 +185,11 @@ const CONTRAST: { name: string; file: string | string[]; chain: string[][]; pair
   { name: "New Eridu light sheets", file: "zzz.css", chain: [[ZZL], [ZZ]], pairs: on([...TEXT, ...TONES], ["--bg", "--bg-2", "--surface", "--surface-2"]) },
   { name: "New Eridu tone tags", file: "zzz.css", chain: [[ZZ]], pairs: [["#0a0a0a", "--ok"], ["#0a0a0a", "--warn"], ["#0a0a0a", "--info"], ["--on-bad", "--bad"]] },
   { name: "New Eridu light tone tags", file: "zzz.css", chain: [[ZZL], [ZZ]], pairs: [["#fff", "--ok"], ["#fff", "--warn"], ["#fff", "--info"], ["--on-bad", "--bad"]] },
+  // Dot Matrix. Tags and notes keep white text and show the tone as a dot, so tones are text only on the slabs.
+  { name: "Dot Matrix slabs", file: "dot-kit.css", chain: [[DOT]], pairs: on([...TEXT, ...TONES], DOT_SLABS) },
+  { name: "Dot Matrix controls", file: "dot-kit.css", chain: [[DOT]], pairs: DOT_CONTROLS },
+  { name: "Dot Matrix light slabs", file: ["dot-kit.css", "dot-light.css"], chain: [[DOTL], [DOT]], pairs: on([...TEXT, ...TONES], DOT_SLABS) },
+  { name: "Dot Matrix light controls", file: ["dot-kit.css", "dot-light.css"], chain: [[DOTL], [DOT]], pairs: DOT_CONTROLS },
 ];
 
 describe("game theme contrast", () => {

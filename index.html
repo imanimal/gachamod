@@ -12,7 +12,7 @@
       /* first frame before the stylesheets load */
       html { background: #0c0e13; }
       html[data-scheme="light"] { background: #f3f4f7; }
-      html[data-theme="zzz"]:not([data-scheme="light"]) { background: #000; }
+      html[data-theme="zzz"]:not([data-scheme="light"]), html[data-theme="dot"]:not([data-scheme="light"]) { background: #000; }
       /* the opening screen's colour from the first frame until its intro plays (base.css paints body in the theme's
          colour, which would show first). Each must match its intro's bg in src/splash/intros; the plain one is the
          theme's own background */
@@ -24,6 +24,14 @@
       html[data-splash="hsr"] { background: #090b18; }
       html[data-splash="ww"] { background: #080b13; }
       html[data-splash="ef"] { background: #1b1b1b; }
+      html[data-splash="pp"] { background: #1b2554; }
+      html[data-splash="dot"] { background: #000; }
+      html[data-splash="dot"][data-scheme="light"] { background: #fff; }
+      html[data-splash="default"] { background: #101012; }
+      html[data-splash="default"][data-scheme="light"] { background: #fbfbfb; }
+      /* another theme's intro in this theme's colours (src/splash/tint.ts) */
+      html[data-splash][data-splash-tint] { background: var(--bg, #0c0e13); }
+      html[data-splash][data-splash-tint][data-scheme="light"] { background: var(--bg, #f3f4f7); }
     </style>
     <script>
       // The look on <html> before the first paint: what lib/theme.ts last applied for the game this window opens on

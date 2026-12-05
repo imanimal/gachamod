@@ -226,7 +226,8 @@ function paint(game: GameState | null) {
   const full = !custom && !held && schemeMode() !== "game";
   if (full) r.dataset.full = ""; else delete r.dataset.full;
   const accent = rgb(game?.accent ?? "") ? game!.accent : BRAND_ACCENT;
-  const gameVars = { "--game-accent": accent, "--game-on-accent": onColor(accent), "--game-accent-dk": darkShade(accent) };
+  // --game-accent-hi: the accent as text on Default's dark panels, moved toward white only as far as it has to be
+  const gameVars = { "--game-accent": accent, "--game-on-accent": onColor(accent), "--game-accent-dk": darkShade(accent), "--game-accent-hi": readableOn(accent, "#2a2b31") };
   for (const [k, v] of Object.entries(gameVars)) r.style.setProperty(k, v);
   const vars: Record<string, string> = { ...gameVars, ...pickVars };
   const motion = motionPick();

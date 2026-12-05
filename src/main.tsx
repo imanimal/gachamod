@@ -13,15 +13,18 @@ import "./styles/themes/gi.css";
 import "./styles/themes/hsr.css";
 import "./styles/themes/ww.css";
 import "./styles/themes/ef.css";
+import "./styles/themes/pp.css";
+import "./styles/themes/dot.css";
 import "./styles/themes/clay.css";
 import "./styles/fun.css";
 import { installIdle } from "./lib/idle";
+import { installReveal } from "./lib/reveal";
 import { installTips } from "./lib/keys";
 import { installTelemetry } from "./lib/telemetry";
 import { installRenderWatch } from "./lib/renderWatch";
 import { inTauri, isMenuWindow } from "./lib/tauri";
 import { startSplash } from "./splash/splash";
-import { adoptSavedChoice, lang, t } from "./lib/i18n";
+import { adoptSavedChoice, lang, pickedLang, t } from "./lib/i18n";
 import { about, settings, type GameId } from "./lib/api";
 import { allGames, setGame, setOnlyGame } from "./lib/store";
 
@@ -80,7 +83,7 @@ async function boot() {
     import("./App"), import("./ui/ErrorBoundary"), import("./screens/settings/Feedback"), import("./ui/toast"), splash,
   ]);
   // App draws its own whole-window boundary; this one catches App itself failing before it gets there, so it brings
-  // the feedback form and toasts its "Tell the developer" button needs
+  // the feedback form and toasts its "Tell me" button needs
   const lastResort = <><eb.ErrorBoundary where={t("Feedback")} quiet><fb.FeedbackHost /></eb.ErrorBoundary><toasts.Toasts /></>;
   createRoot(root()).render(
     <StrictMode><eb.ErrorBoundary where="gachamod" whole extra={lastResort}><m.App /></eb.ErrorBoundary></StrictMode>,

@@ -1,8 +1,9 @@
 // Decoration only: the drifting wall of ghost type behind the app, glyph strips and small device labels.
 // Themes decide whether any of it shows (the Default theme hides it all; New Eridu uses it for idle motion).
 // Everything here is aria-hidden and ignores the pointer.
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import type { GameState } from "../lib/api";
+import { showGameArt } from "../lib/gameArt";
 
 /** A strip of made-up glyphs (a CSS mask in the theme draws them). `run` makes it scroll. */
 export function Glyphs({ run, className }: { run?: boolean; className?: string }) {
@@ -13,6 +14,8 @@ const BLOCKS = ["dots", "hatch", "ring", "bars", "plain"] as const;
 
 /** Rows of huge words and textured blocks that drift sideways, tilted, behind everything. */
 export const Backdrop = memo(function Backdrop({ game }: { game: GameState | null }) {
+  // the game's banner for themes that paint it behind the window
+  useEffect(() => showGameArt(game?.gamebananaId), [game?.gamebananaId]);
   const name = (game?.name ?? "gachamod").toUpperCase();
   const words = [name, game?.importer ?? "3DMIGOTO", "GACHAMOD", "MODS", game?.short?.toUpperCase() ?? "PROXY", "LOADOUT", "GAMEBANANA", "SKINS"];
   const rows = [0, 1, 2, 3, 4, 5].map((r) => {

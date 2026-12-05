@@ -46,7 +46,6 @@
 .char-ext { margin-top: var(--s-2); }
 
 /* Settings, Extensions */
-.set-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
 .ext-sources { display: flex; flex-direction: column; gap: var(--s-1); }
 .ext-src { display: flex; align-items: center; gap: var(--s-2); min-height: 2rem; margin: 0; padding: 0 var(--s-1) 0 var(--s-3); border-radius: var(--radius-sm); background: var(--surface-2); }
 .ext-src > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--t-small); }

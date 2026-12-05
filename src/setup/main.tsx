@@ -14,6 +14,8 @@ import "../styles/themes/gi.css";
 import "../styles/themes/hsr.css";
 import "../styles/themes/ww.css";
 import "../styles/themes/ef.css";
+import "../styles/themes/pp.css";
+import "../styles/themes/dot.css";
 import "../styles/themes/clay.css";
 import "./setup.css";
 import { installTips } from "../lib/keys";

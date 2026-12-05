@@ -1,0 +1,440 @@
+/* themes/dot-screens.css: Dot Matrix, part 3: screen classes (Home, Mods, Browse, Characters, Downloads, Settings).
+   Tokens are in dot-kit.css; the rules are in docs/theme-dot.md. Owner: THEME area.
+
+   Every picture card is one object: an 18px slab with the picture inset 6px at 12px corners and a grey hairline round
+   the picture. Hover draws a hairline round the slab, a picked card gets a ring with a gap, and an off mod loses its
+   slab (an outline on the dot grid) while its picture goes grey. Tags and keys over a picture sit on black glass
+   plates. Names that matter are dot matrix, counts and sizes are mono readouts, and section heads are mono caps with a
+   dotted leader running to their buttons. Screen CSS loads after this file, so a rule here that must beat one there
+   repeats its selector (the theme attribute makes it win). */
+
+/* helpers for this file */
+[data-theme="dot"] {
+  /* one rounded segment of a light strip, tiled along the strip as a mask: an 8px period, a 5px dash and a 3px gap */
+  --ds-seg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 6' preserveAspectRatio='none'%3E%3Crect width='5' height='6' rx='1.6'/%3E%3C/svg%3E");
+  /* a row of small dots for dotted rules, placed where it's used: `background: var(--ds-dots) 0 0 / 5px 2px repeat-x` */
+  --ds-dots: radial-gradient(circle, var(--line-3) .75px, transparent 1.1px);
+  /* the hairline round a picture, and the black glass plate for tags and keys over one (the same in both schemes) */
+  --ds-pic-edge: rgb(255 255 255 / .1);
+  --ds-plate: rgb(0 0 0 / .72);
+  --ds-plate-edge: rgb(255 255 255 / .16);
+  /* a row under the pointer: between the slab and the raised slab */
+  --ds-row-hover: color-mix(in srgb, var(--k2), var(--k3));
+}
+
+[data-theme="dot"] {
+  /* ── shared: the grey frame round every picture, and plates for what sits on one ── */
+  .home-tile-img, .dl-thumb, .profile-card-banner { position: relative; }
+  :is(.mod-card-img, .home-tile-img, .gb-card-img, .mod-drawer-img, .gb-gallery-main, .dl-thumb, .tl-item .tile-img, .tl-row > .tl-img,
+    .profile-card-banner, .roster-tile .portrait-img)::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--ds-pic-edge); pointer-events: none; }
+  .mod-card:not(.is-row) .mod-card-badges .badge, .mod-drawer-badges .badge, .gb-card-state .badge, .gb-gallery-state .badge,
+  .tl-item.tile :is(.tile-tl, .tile-tr) .badge {
+    background: var(--ds-plate); color: #f2f2f2; box-shadow: inset 0 0 0 1px var(--ds-plate-edge);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  /* marks on black glass keep the dark scheme's tones in both schemes, so their dots and icons read */
+  .mod-card:not(.is-row) :is(.mod-card-badges .badge, .mod-card-health), .mod-drawer-badges .badge, .gb-card-state .badge, .gb-gallery-state .badge,
+  .tl-item.tile :is(.tile-tl, .tile-tr) .badge, .gb-nsfw-badge {
+    --ok: #5bd68a; --warn: #f5c04a; --bad: #ff5a4f; --info: #6cb6ff; --text-3: #a8a8a8; }
+  /* an accent tag (an update waiting) is the one that stands out on a picture: a white pill */
+  .mod-card:not(.is-row) .mod-card-badges .badge.t-accent, .mod-drawer-badges .badge.t-accent, .gb-card-state .badge.t-accent, .gb-gallery-state .badge.t-accent,
+  .tl-item.tile :is(.tile-tl, .tile-tr) .badge.t-accent { background: #fff; color: #000; box-shadow: none; }
+  :is(.mod-card:not(.is-row) .mod-card-badges, .mod-drawer-badges, .gb-card-state, .gb-gallery-state, .tl-item.tile :is(.tile-tl, .tile-tr)) .badge.t-accent > .i { color: inherit; }
+
+  /* ── Mods: the bar over the mods ── */
+  .char-hero { border-radius: 28px; background: var(--k2); box-shadow: inset 0 0 0 1px var(--line); }
+  .char-hero-name { font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 700; font-size: 2.1rem; letter-spacing: .01em; line-height: 1.2; }
+  .char-hero-t > .hint { font-family: var(--f-label); font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; }
+  /* the portrait sits in a grey frame with a ring of dots round it; All mods and the types show their icon on a
+     perforated disc */
+  .char-hero-pic.ring { box-shadow: 0 0 0 3px var(--k2), 0 0 0 4px var(--line-2); outline: 1.5px dotted var(--line-3); outline-offset: 7px; }
+  .char-hero-icon { background: var(--grid), var(--k1); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text); }
+  .mods-tools { position: relative; border-top: 0; }
+  .mods-tools::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--ds-dots) 0 0 / 5px 2px repeat-x; pointer-events: none; }
+  .mods-tools-end { padding-left: var(--s-2); box-shadow: inset 1px 0 0 var(--line); }
+  .mod-listbar { border-bottom: 0; background: var(--ds-dots) 0 100% / 5px 2px repeat-x; }
+  .mod-listbar-all { border-radius: 999px; }
+  .mod-listbar-n { font-family: var(--f-label); font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+
+  /* the strip of types and characters: the picked one (ringed by the kit) gets the signal dot */
+  .char-strip .pchip.on::after { content: ""; position: absolute; top: .1rem; left: .45rem; width: 7px; height: 7px; border-radius: 50%; background: var(--sig);
+    box-shadow: 0 0 0 2px var(--k0); pointer-events: none; }
+  .pchip-icon .pchip-img { background: var(--grid), var(--k3); color: var(--text-2); }
+  .library-chars-sep { width: 2px; background: radial-gradient(circle, var(--line-3) .75px, transparent 1.1px) 50% 0 / 2px 5px repeat-y; }
+
+  /* ── Mods: cards ── */
+  .mod-card { padding: 0; border-radius: 18px; background: var(--k2); box-shadow: none;
+    transition: box-shadow var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+  .mod-card-img { width: auto; margin: 6px 6px 0; border-radius: 12px; background: var(--k1); }
+  .mod-card-img img { transition: filter var(--dur) var(--ease); }
+  .mod-card-body { padding: .55rem 3.4rem .75rem .8rem; gap: .2rem; }
+  .mod-card-name { font-weight: 600; }
+  .mod-card-char { font-family: var(--f-label); font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+  .mod-card-foot .toggle { right: .8rem; bottom: .8rem; }
+  /* the picture is inset 6px, so what sits on it moves in by as much */
+  .mod-card:not(.is-row) .mod-card-badges { top: calc(6px + .4rem); left: calc(6px + .4rem); right: calc(6px + 2.3rem); }
+  .mod-card:not(.is-row) .mod-card-more { top: calc(6px + .35rem); right: calc(6px + .35rem); color: #fff; background: var(--ds-plate);
+    box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
+  .mod-card:not(.is-row) .mod-card-more:hover:not(:disabled) { color: #000; background: #fff; box-shadow: none; }
+  .mod-card-fav, .mod-card-health, .mod-card-health.is-bad { position: relative; color: #fff; background: var(--ds-plate); box-shadow: inset 0 0 0 1px var(--ds-plate-edge);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  .mod-card-fav .i { --i-solid: 1; }
+  /* broken by a game update: a white mark on the plate with a tone dot on its corner */
+  .mod-card-health::after { content: ""; position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px #000; }
+  .mod-card-health.is-bad::after { background: var(--bad); }
+  .mod-card:not(.is-row):hover { box-shadow: inset 0 0 0 1px var(--w1); }
+  .mod-card.sel { box-shadow: 0 0 0 2px var(--k0), 0 0 0 4px var(--w0); }
+  /* off: the slab goes, leaving its outline on the dot grid, and the picture turns grey */
+  .mod-card.is-off { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); }
+  .mod-card.is-off.sel { box-shadow: inset 0 0 0 1px var(--line-2), 0 0 0 2px var(--k0), 0 0 0 4px var(--w0); }
+  .mod-card.sel:not(.is-row):hover { box-shadow: inset 0 0 0 1px var(--w1), 0 0 0 2px var(--k0), 0 0 0 4px var(--w0); }
+  .mod-card.is-off .mod-card-img { opacity: 1; filter: none; }
+  .mod-card.is-off .mod-card-img img { filter: grayscale(1) brightness(.55); }
+  .mod-card.is-off:hover .mod-card-img img { filter: grayscale(1) brightness(.8); }
+  .mod-card.is-off .mod-card-name { color: var(--text-2); }
+  /* the focus ring inside the card is dotted like every other ring */
+  .mod-card-hit:focus-visible::after, &.kbd .mod-card-hit:focus::after, &.pad .mod-card-hit:focus::after { outline-style: dotted; }
+
+  /* no picture: the character over its name in faint dot matrix, on a perforated panel */
+  .mod-img-stand { background: var(--grid), var(--k1); }
+  .mod-img-none { color: var(--text-3); }
+  .mod-img .mod-img-portrait { background: var(--k3); box-shadow: 0 0 0 3px var(--k1), 0 0 0 4px var(--line-2); }
+  .mod-img-ghost { font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 800; font-size: 2.5rem; line-height: .95; letter-spacing: .02em; color: var(--text); opacity: .13; }
+
+  /* ── Mods: list rows (the List view, and the dense rows of html[data-format="rows"]) ── */
+  .mod-card.is-row { border-radius: 14px; }
+  .mod-card.is-row .mod-card-hit { padding: 5px 0 5px 5px; }
+  .mod-card.is-row .mod-card-img { margin: 0; border-radius: 9px; }
+  .mod-card.is-row:hover { background: var(--ds-row-hover); }
+  .mod-card.is-row .mod-card-meta { font-family: var(--f-label); font-size: .7rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--text-3); }
+  .mod-card.is-row :is(.mod-card-fav, .mod-card-health, .mod-card-health.is-bad) { color: var(--text); background: var(--k3); box-shadow: inset 0 0 0 1px var(--line-2);
+    -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .mod-card.is-row .mod-card-health::after { box-shadow: 0 0 0 2px var(--k2); }
+  /* dense rows line up like a table: no slab, faint stripes, the picked row lit and ringed */
+  .mod-grid.is-dense .mod-card.is-row { border-radius: 10px; background: transparent; box-shadow: none; }
+  .mod-grid.is-dense .mod-card.is-row:nth-child(even) { background: color-mix(in srgb, var(--k2) 60%, transparent); }
+  .mod-grid.is-dense .mod-card.is-row:hover { background: var(--ds-row-hover); }
+  .mod-grid.is-dense .mod-card.is-row.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--w1); }
+  .mod-grid.is-dense .mod-card.is-row .mod-card-img { border-radius: 6px; }
+  .mod-grid.is-dense .mod-card.is-row.is-off .mod-card-name { color: var(--text-3); }
+
+  /* ── Mods: the list down the left (html[data-format="chars"] and "panes"): the picked row inverts ── */
+  .page.has-side .char-strip .pchip { border-radius: 999px; }
+  .page.has-side .char-strip .pchip:hover { background: var(--ds-row-hover); }
+  .page.has-side .char-strip .pchip.on { background: var(--inv); color: var(--inv-ink); }
+  .page.has-side .char-strip .pchip.on .pchip-img { box-shadow: none; }
+  .page.has-side .char-strip .pchip.on .pchip-n { background: var(--inv-ink); color: var(--inv); box-shadow: none; }
+  .page.has-side .char-strip .pchip.on::after { display: none; }
+  .page.has-side .char-strip > .library-chars-sep { height: 2px; background: var(--ds-dots) 0 50% / 5px 2px repeat-x; }
+
+  /* ── Mods: the details docked as a pane (html[data-format="panes"]): a flat sheet, perforated while empty ── */
+  .page .drawer.is-docked { border-radius: 28px; background: var(--k2); box-shadow: inset 0 0 0 1px var(--line); }
+  .page .drawer.is-docked .drawer-h { padding-left: var(--s-4); }
+  .page .drawer.is-docked .drawer-b { padding: var(--s-3) var(--s-4) var(--s-5); }
+  .page .drawer.is-docked .drawer-f { padding-inline: var(--s-4); border-radius: 0 0 28px 28px; }
+  .page .drawer.mod-pane.is-empty { background: var(--grid), var(--k1); }
+
+  /* ── Mods: actions for the picked mods ── */
+  .floatbar:is(.mod-bulk, .tl-selbar) { box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-lg); }
+  .floatbar:is(.mod-bulk, .tl-selbar) .floatbar-n { display: inline-flex; align-items: center; gap: .5rem; font-family: var(--f-label); font-size: .72rem; font-weight: 700;
+    letter-spacing: .08em; text-transform: uppercase; }
+  .floatbar:is(.mod-bulk, .tl-selbar) .floatbar-n::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sig); }
+
+  /* ── Mods: the details drawer ── */
+  .mod-drawer-img { border-radius: 18px; background: var(--k1); }
+  .mod-drawer-drop { border-radius: 18px; }
+  .mod-drawer-tagin { border-radius: 999px; padding: 0 var(--s-3); background: var(--k1); border-color: var(--line-2); }
+  .mod-drawer-facts { border-top: 0; background: var(--ds-dots) 0 0 / 5px 2px repeat-x; }
+  .mod-drawer-facts .kv-l { font-family: var(--f-label); font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; }
+  .mod-drawer-path, .mod-drawer-gb { font-family: var(--f-label); font-size: .72rem; font-variant-numeric: tabular-nums; }
+  .mod-viewer { border-radius: 18px; background: var(--grid), var(--k1); box-shadow: inset 0 0 0 1px var(--line); }
+
+  /* ── Mods: Trash, Updates and Storage (ThumbList) ── */
+  .tl-item.tile { border-radius: 18px; background: var(--k2); box-shadow: none; }
+  .tl-item .tile-img { margin: 6px 6px 0; border-radius: 12px; background: var(--k1); }
+  .tl-item .tile-body { padding: .55rem .8rem .75rem; }
+  .tl-item .tile-t { font-weight: 600; }
+  .tl-item .tile-sub { font-family: var(--f-label); font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; }
+  .tl-item .tile-meta, .tl-meta { font-family: var(--f-label); font-size: .7rem; letter-spacing: .02em; }
+  .tl-item.tile.click:hover { box-shadow: inset 0 0 0 1px var(--w1); }
+  .tl-item.tile.off { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); }
+  .tl-item.tile.sel, .tl-item.tile.sel.click:hover { box-shadow: 0 0 0 2px var(--k0), 0 0 0 4px var(--w0); }
+  .tl-item.off .tl-img img { filter: grayscale(1) brightness(.55); }
+  .tl-row { border-radius: 14px; }
+  .tl-row.click:hover { background: var(--ds-row-hover); }
+  .tl-row > .tl-img { border-radius: 9px; }
+  .upd-ver { font-family: var(--f-label); font-size: .7rem; }
+  /* a newer file is an unread mark: the signal dot before its date */
+  .upd-new { display: inline-flex; align-items: center; gap: .4rem; color: var(--text); font-weight: 700; }
+  .upd-new::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sig); }
+
+  /* ── Characters: the roster. Slabs like the mod cards, the portrait inset over a perforated panel, the name on the
+     slab under it, the mod count as a readout on a plate ── */
+  .portraits.roster { gap: .65rem; }
+  .portraits > .portrait.roster-tile { border-radius: 18px; background: var(--k2); color: var(--text); box-shadow: none; }
+  .portraits > .portrait.roster-tile::before { content: ""; position: absolute; inset: 6px 6px 1.9rem; z-index: -3; border-radius: 12px; background: var(--grid), var(--k1); }
+  .portraits > .portrait.roster-tile:hover { box-shadow: inset 0 0 0 1px var(--w1); }
+  .roster-tile :is(.portrait-bg, .portrait-img) { inset: 6px 6px 1.9rem; overflow: hidden; border-radius: 12px; }
+  .roster-tile .portrait-img.is-soft > img { margin-bottom: 0; }
+  .roster-tile .roster-tile-initials { inset: 6px 6px 1.9rem; font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 800; color: var(--text-3); }
+  .roster-kind .roster-tile-initials { color: var(--text-2); }
+  .roster-tile .portrait-n { display: block; height: 1.9rem; padding: 0 .7rem; line-height: 1.9rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    background: none; text-shadow: none; color: var(--text); font-size: .8rem; font-weight: 600; }
+  .roster-tile.dim .portrait-n { color: var(--text-3); }
+  .roster-tile .portrait-c { top: calc(6px + .35rem); right: calc(6px + .35rem); background: var(--ds-plate); color: #fff; box-shadow: inset 0 0 0 1px var(--ds-plate-edge);
+    font-family: var(--f-label); font-weight: 700; }
+  .roster-owned { top: calc(6px + .35rem); left: calc(6px + .35rem); width: 1.35rem; height: 1.35rem; background: var(--ds-plate); color: #fff;
+    box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
+
+  /* ── Browse: search, filters and the character picker ── */
+  .gbb-filters.is-on { box-shadow: inset 0 0 0 1px var(--w1); }
+  .gbb-filters.is-on .btn-t::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sig); }
+  .gbb-fp-h { font-family: var(--f-label); font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .gbb-note { font-family: var(--f-label); font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; }
+  .gb-ch { border-radius: 16px; }
+  .gb-ch:hover { background: var(--ds-row-hover); }
+  .gb-ch.on { background: var(--inv); color: var(--inv-ink); }
+  .gb-ch.on .gb-ch-img { box-shadow: 0 0 0 2px var(--inv-ink); }
+  .gb-ch-all .gb-ch-img { background: var(--grid), var(--k3); }
+
+  /* ── Browse: GameBanana cards. The picture doesn't zoom; the stats under a dotted rule are mono readouts ── */
+  .gb-card { border-radius: 18px; background: var(--k2); box-shadow: none; }
+  .gb-card-img { width: auto; margin: 6px 6px 0; border-radius: 12px; }
+  .gb-card-skel .gb-card-img.skel { border-radius: 12px; }
+  .gb-card:not(.is-nsfw):hover .gb-card-img img { transform: none; }
+  .gb-card.card-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--w1); }
+  .gb-card.card-btn:active:not(:disabled) { background: var(--k2); }
+  .gb-card.is-prio { box-shadow: inset 0 0 0 1px var(--line-3); }
+  .gb-card-b { padding: .55rem .8rem .7rem; gap: .2rem; }
+  .gb-card-t { font-weight: 600; }
+  .gb-card-c { font-family: var(--f-label); font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+  .gb-card-meta { margin-top: .3rem; padding-top: .45rem; background: var(--ds-dots) 0 0 / 5px 2px repeat-x; }
+  .gb-stat { font-family: var(--f-label); font-size: .7rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  .gb-stat .i { width: .9em; height: .9em; }
+  .gb-stat-btn.on .i { --i-solid: 1; color: var(--sig); }
+  .gb-prio { background: var(--ds-plate); color: #fff; box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
+  .gb-nsfw-badge { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .5rem; border-radius: 999px; background: var(--ds-plate); color: #fff;
+    box-shadow: inset 0 0 0 1px var(--ds-plate-edge); font-family: var(--f-label); letter-spacing: .06em; }
+  .gb-nsfw-badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
+  .gb-nsfw-mark:not(.is-inline) { border-radius: 999px; padding: 0 .4rem; background: var(--ds-plate); color: #d6d6d6; font-family: var(--f-label); }
+  /* a download in progress: a light strip along the bottom of the picture, over a shade so it reads on any picture */
+  .gb-card-img:has(> .gb-card-bar)::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.2rem; background: linear-gradient(to top, rgb(0 0 0 / .6), transparent);
+    pointer-events: none; }
+  .gb-card-bar { left: .55rem; right: .55rem; bottom: .55rem; height: 5px; background: rgb(255 255 255 / .24);
+    -webkit-mask: var(--ds-seg) 0 0 / 8px 100% repeat-x; mask: var(--ds-seg) 0 0 / 8px 100% repeat-x; }
+  .gb-card-bar > span { background: #fff; }
+  /* size unknown: one lit segment runs along the strip */
+  .gb-card-bar > span.is-unknown { opacity: 1; background: repeating-linear-gradient(90deg, #fff 0 8px, transparent 8px 160px); animation: dscScan 1.6s steps(20, end) infinite; }
+
+  /* ── Browse: a mod's page ── */
+  .gb-gallery-main { border-radius: 18px; background: var(--k1); }
+  .gb-gallery-empty { border-radius: 18px; background: var(--grid), var(--k1); }
+  .gb-thumb { border-radius: 9px; opacity: .55; }
+  .gb-thumb.on { opacity: 1; outline: 1.5px solid var(--w0); outline-offset: 2px; }
+  .gb-thumb.on:focus-visible, &.kbd .gb-thumb.on:focus { outline: 2px dotted var(--ring); outline-offset: 3px; }
+  .gb-submitter { border-radius: 999px; font-weight: 600; }
+  .gb-stats .gb-stat { font-size: .76rem; }
+  .gb-file { border-radius: 14px; background: var(--k3); box-shadow: inset 0 0 0 1px var(--line); }
+  .gb-file-name .i { color: var(--text-3); }
+  /* size, age and downloads as readouts with a dot between them */
+  .gb-file-meta > span:not(.badge) { font-family: var(--f-label); font-size: .7rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+  .gb-file-meta > span:not(.badge) + span:not(.badge)::before { content: ""; display: inline-block; width: 3px; height: 3px; margin-right: var(--s-3); border-radius: 50%;
+    background: var(--line-3); vertical-align: middle; }
+  .gb-post { border-radius: 14px; background: var(--k3); }
+  .gb-older, .gb-posts-t { border-radius: 999px; }
+  .gb-desc blockquote { border-left: 2px dotted var(--line-3); }
+  .gb-desc .gb-yt { border-radius: 12px; }
+  .gb-creator-name { font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 700; letter-spacing: .01em; }
+  .gb-creator-card { border-radius: 18px; }
+
+  /* ── Browse: the picture viewer, with the count as a dot-matrix readout ── */
+  .gb-lightbox-n { font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 700; font-size: 1.3rem; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+  .gb-lightbox-img { border-radius: 12px; }
+  .gb-lightbox :is(.gb-lightbox-prev, .gb-lightbox-next) { background: var(--k2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .gb-lightbox :is(.gb-lightbox-prev, .gb-lightbox-next):hover:not(:disabled) { background: var(--inv); color: var(--inv-ink); box-shadow: none; }
+
+  /* ── section heads (Home, Browse strips, a mod's page, Settings): mono caps, with a dotted leader to their buttons ── */
+  :is(.home-section-h, .gb-strip-h, .gb-files, .gb-comments-h) .sub-h, .settings .sub-h {
+    font-family: var(--f-label); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+  :is(.home-section-h, .gb-strip-h) > .grow { align-self: center; height: 2px; margin-inline: .5rem; background: var(--ds-dots) 0 50% / 5px 2px repeat-x; }
+  .settings .sub-h { display: flex; align-items: center; gap: .7rem; }
+  .settings .sub-h::after { content: ""; flex: 1; height: 2px; background: var(--ds-dots) 0 50% / 5px 2px repeat-x; }
+  /* the big sections (For you, creators you follow) take dot matrix */
+  .home-section.is-big .home-section-h .sub-h, .gb-strip.is-big .gb-strip-h .sub-h {
+    font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-size: 1.5rem; font-weight: 700; letter-spacing: .01em; line-height: 1.2; text-transform: none; color: var(--text); }
+  .home-n { font-family: var(--f-label); font-size: .68rem; font-weight: 400; letter-spacing: .04em; font-variant-numeric: tabular-nums; color: var(--text-3); }
+
+  /* ── Home: the game's banner. The art keeps its colour under a fine dot screen, the name is dot matrix, the mod
+     count is a readout, and a small grille sits in the top corner ── */
+  .home-quick { border-radius: 28px; background: var(--grid), var(--k1); box-shadow: none; }
+  .home-quick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--ds-pic-edge); pointer-events: none; }
+  .home-quick-top { background:
+      radial-gradient(circle at 1px 1px, rgb(0 0 0 / .28) .9px, transparent 1.3px) 0 0 / 4px 4px,
+      linear-gradient(to right, color-mix(in srgb, var(--k0) 70%, transparent), color-mix(in srgb, var(--k0) 25%, transparent) 62%, transparent 85%),
+      linear-gradient(to top, color-mix(in srgb, var(--k0) 92%, transparent), color-mix(in srgb, var(--k0) 50%, transparent) 60%, transparent); }
+  .home-quick-top::before { content: ""; position: absolute; top: 1rem; right: 1.15rem; width: 2.9rem; height: 1.15rem; pointer-events: none;
+    background: radial-gradient(circle, rgb(255 255 255 / .6) 1.15px, transparent 1.55px) 0 0 / 6px 6px; }
+  .home-quick-name { font-family: var(--f-dot); font-variation-settings: var(--dot-var); font-weight: 700; font-size: 2.5rem; line-height: 1.08; letter-spacing: .01em;
+    color: var(--text); text-shadow: 0 0 2px var(--k0), 0 1px 14px color-mix(in srgb, var(--k0) 80%, transparent); }
+  .home-quick-status { font-family: var(--f-label); font-size: .68rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+  .home-quick-count { display: inline-flex; align-items: center; height: 1.55rem; padding: 0 .65rem; border-radius: 999px; color: var(--text); font-weight: 700;
+    font-variant-numeric: tabular-nums; text-decoration: none; background: color-mix(in srgb, var(--k0) 55%, transparent); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .home-quick-count:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--w1); }
+  .home-quick-bar { background: var(--k2); border-top: 0; }
+  .home-quick-bar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--ds-dots) 0 0 / 5px 2px repeat-x; pointer-events: none; }
+  .home-quick-acts { padding-left: var(--s-2); box-shadow: inset 1px 0 0 var(--line); }
+  /* profile pills: the one in use inverts and carries the signal dot in place of the tick */
+  .home-pchip { background: var(--k3); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2);
+    transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+  .home-pchip:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-3); }
+  .home-pchip.on { background: var(--inv); color: var(--inv-ink); box-shadow: none; }
+  .home-pchip.on:hover { background: var(--inv-hover); }
+  .home-pchip.on .home-pchip-on { display: none; }
+  .home-pchip.on::after { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--sig); }
+  .home-pchip.is-more { font-family: var(--f-label); font-size: .78rem; }
+
+  /* ── Home: tiles and characters ── */
+  .home-tile { padding-bottom: .65rem; border-radius: 18px; background: var(--k2); box-shadow: none; }
+  .home-tile-img { margin: 6px 6px .45rem; border-radius: 12px; background: var(--k1); }
+  .home-tile-name, .home-tile-sub { padding: 0 .75rem; }
+  .home-tile-name { font-weight: 600; }
+  .home-tile-sub { font-family: var(--f-label); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; }
+  .home-tile-btn { margin: .35rem .6rem 0; }
+  button.home-tile:hover { background: var(--k2); }
+  .home-tile-main:hover { background: none; }
+  .home-tile:hover { box-shadow: inset 0 0 0 1px var(--w1); }
+  .home-tile.off { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); }
+  button.home-tile.off:hover { background: transparent; box-shadow: inset 0 0 0 1px var(--w1); }
+  .home-tile.off .home-tile-img img { filter: grayscale(1) brightness(.55); }
+  .home-tile.off .home-tile-name { color: var(--text-2); }
+  .home-char { border-radius: 18px; }
+  .home-char:hover { background: var(--k2); }
+  .home-char-t { font-weight: 600; }
+  .home-char-n { font-family: var(--f-label); font-size: .64rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  .home-first { border-radius: 18px; background: var(--k2); box-shadow: inset 0 0 0 1px var(--line); }
+  /* Customise: the bar carries the signal dot while editing, each widget a dotted frame */
+  .home-edit-bar { border-radius: 24px; background: var(--k3); box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-lg); }
+  .home-edit-t { display: inline-flex; align-items: center; gap: .5rem; font-family: var(--f-label); font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text); }
+  .home-edit-t::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sig); }
+  .home-w.is-edit { border-radius: 18px; box-shadow: none; outline: 1.5px dotted var(--line-3); outline-offset: -1.5px; }
+  .home-w-edit { font-family: var(--f-label); font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+
+  /* ── Profiles: cards like the mod cards; the one in use is ringed and its tag carries the signal dot ── */
+  .profile-card { border-radius: 18px; background: var(--k2); box-shadow: none; }
+  .profile-card-banner { width: auto; margin: 6px 6px 0; border-radius: 12px; }
+  .profile-card .pthumb-card.profile-card-banner { border-radius: 12px; }
+  .profile-card-head .profile-icon { box-shadow: 0 0 0 4px var(--k2); }
+  .profile-card-name { font-weight: 600; }
+  .profile-card-sub { font-family: var(--f-label); font-size: .64rem; letter-spacing: .06em; text-transform: uppercase; }
+  .profile-card-a { position: relative; }
+  .profile-card-a::before { content: ""; position: absolute; left: var(--s-4); right: var(--s-4); top: 0; height: 2px; background: var(--ds-dots) 0 0 / 5px 2px repeat-x; pointer-events: none; }
+  .profile-card:hover { box-shadow: inset 0 0 0 1px var(--w1); }
+  .card.profile-card.is-active { box-shadow: inset 0 0 0 1.5px var(--w1); }
+  .profile-card.is-picked { outline-color: var(--w0); }
+  .profile-card-main:focus-visible::after, &.kbd .profile-card-main:focus::after, &.pad .profile-card-main:focus::after { outline-style: dotted; }
+
+  /* ── Downloads: rows in the panels. Each row has a status light before its readout (sizes, speed, time left in
+     mono): hollow while waiting, the signal blinking while it downloads, white blinking while it installs, then a tone
+     dot. Progress is a light strip ── */
+  .dl-item { --dl-led: var(--line-3); }
+  .dl-item:hover { background-color: var(--ds-row-hover); }
+  .dl-item.is-new { box-shadow: inset 0 var(--dl-rule) 0 var(--line), inset 2px 0 0 var(--sig), inset 0 0 0 100vmax var(--accent-soft); }
+  .dl-thumb { border-radius: 9px; background: var(--grid), var(--k1); }
+  .dl-item.is-cancelled .dl-thumb img { filter: grayscale(1); }
+  .dl-t { font-weight: 600; }
+  .dl-item.is-cancelled .dl-t { color: var(--text-3); }
+  .dl-c, .dl-upd { font-family: var(--f-label); font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; }
+  .dl-c { color: var(--text-2); }
+  .dl-line { font-family: var(--f-label); font-size: .72rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  .dl-line.dl-bad { color: var(--text); }
+  .dl-line::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: .55em; border-radius: 50%; vertical-align: .08em; background: var(--dl-led); }
+  .dl-item.is-waiting .dl-line::before { background: none; box-shadow: inset 0 0 0 1.5px var(--line-3); }
+  .dl-item.is-downloading { --dl-led: var(--sig); }
+  .dl-item.is-installing { --dl-led: var(--w1); }
+  .dl-item.is-needsChoice { --dl-led: var(--warn); }
+  .dl-item.is-done { --dl-led: var(--ok); }
+  .dl-item.is-failed { --dl-led: var(--bad); }
+  .dl-item:is(.is-downloading, .is-installing) .dl-line::before { animation: dscBlink 1.1s steps(1, end) infinite; }
+  &:is([data-motion="reduced"], [data-motion="0"]) .dl-item .dl-line::before { animation: none; }
+  .dl-item .progress { height: 6px; margin-top: .15rem; border-radius: 0; background: var(--seg-off);
+    -webkit-mask: var(--ds-seg) 0 0 / 8px 100% repeat-x; mask: var(--ds-seg) 0 0 / 8px 100% repeat-x; }
+  .dl-item .progress-bar { border-radius: 0; background: var(--seg-on); }
+  .dl-group-h { font-family: var(--f-label); font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+  .dl-batch { border-radius: 14px; }
+  .dl-batch-t { font-weight: 600; }
+  .dl-mods-btn { border-radius: 999px; }
+
+  /* ── Settings: the search, the page list (the open page inverts and carries the signal dot) and the rows ── */
+  .pg-search .search { border-radius: 999px; }
+  .pg-search .search input::placeholder { font-family: var(--f-label); font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
+  .pg-group { display: flex; align-items: center; gap: .6rem; padding: 0 .9rem .3rem; font-family: var(--f-label); font-size: .64rem; font-weight: 400; letter-spacing: .1em;
+    text-transform: uppercase; color: var(--text-3); }
+  .pg-group::after { content: ""; flex: 1; height: 2px; background: var(--ds-dots) 0 50% / 5px 2px repeat-x; }
+  /* the group that starts closed: its name, the dots, then the chevron at the end of the line */
+  .pg-fold > span { flex: none; }
+  .pg-fold::after { order: 1; }
+  .pg-fold > .i { order: 2; }
+  /* a page's Advanced settings row reads like the lines over the search's results */
+  .pg-more > span { font-family: var(--f-label); font-size: .72rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; }
+  .pg-nav-i { padding: .45rem .9rem; border-radius: 999px; color: var(--text-2); }
+  .pg-nav-i:hover { background: var(--ds-row-hover); color: var(--text); }
+  .pg-nav-i.on { background: var(--inv); color: var(--inv-ink); }
+  .pg-nav-i.on .i { opacity: 1; }
+  .pg-nav-i.on::after { content: ""; flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--sig); }
+  /* the ring sits inside the item, so on the white one it is black */
+  .pg-nav-i.on:focus-visible, &.kbd .pg-nav-i.on:focus, &.pad .pg-nav-i.on:focus { outline-color: var(--inv-ink); }
+  .pg-from { font-family: var(--f-label); font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+  .set-game-h b { font-weight: 600; }
+  .set-game-h .hint { font-family: var(--f-label); font-size: .68rem; font-variant-numeric: tabular-nums; }
+  .set-game:not(.shown):not(.set-modfolder) .gbadge { filter: grayscale(1); }
+  .set-folder-l { font-family: var(--f-label); font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; }
+  .set-folder-p { font-family: var(--f-label); font-size: .72rem; }
+  .set-importer { border-radius: 999px; background: var(--k3); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--f-label); font-size: .7rem; }
+  .set-pergame-h { font-family: var(--f-label); font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; }
+  /* theme cards: the preview inset like a picture, the picked one marked with the signal dot */
+  .theme-card { padding: 6px; border-radius: 18px; }
+  .theme-card .theme-preview { border-radius: 12px; }
+  .theme-card-t { padding: .15rem .45rem .35rem; }
+  .theme-card.sel::after { content: ""; position: absolute; top: 13px; right: 13px; width: 7px; height: 7px; border-radius: 50%; background: var(--sig); box-shadow: 0 0 0 2px #000;
+    pointer-events: none; }
+  /* this theme's own preview, wherever it shows: a perforated ground, a slab with lines of dots and a white pill, and
+     the signal dot on the rail */
+  &.theme-preview { background: var(--grid), var(--k0); }
+  &.theme-preview .theme-preview-rail { position: relative; background: var(--k1); border-right-color: var(--line); }
+  &.theme-preview .theme-preview-rail::before { content: ""; position: absolute; top: .5rem; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--sig); }
+  &.theme-preview .theme-preview-body { margin: .35rem; padding: .45rem; border-radius: 8px; background: var(--k2); }
+  &.theme-preview .theme-preview-line { height: 4px; border-radius: 0; background: radial-gradient(circle, var(--w1) 1.2px, transparent 1.6px) 0 50% / 4px 4px repeat-x; }
+  &.theme-preview .theme-preview-line.short { background-image: radial-gradient(circle, var(--w3) 1.2px, transparent 1.6px); }
+  &.theme-preview .theme-preview-btn { border-radius: 99px; background: var(--inv); }
+
+  /* ── narrow windows ── */
+  @container view (max-width: 46rem) {
+    .pg-group { display: none; }
+    .pg-nav .pg-fold { display: flex; }
+    .pg-fold::after { display: none; }
+    .pg-nav-i.on::after { margin-left: .2rem; }
+  }
+  @container view (max-width: 44rem) {
+    .home-quick-name { font-size: 1.9rem; }
+    .home-quick-top::before { display: none; }
+    .char-hero-name { font-size: 1.7rem; }
+  }
+}
+
+@keyframes dscBlink { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
+@keyframes dscScan { to { background-position-x: 160px; } }
+
+/* ── the light scheme: the same device in white ── */
+[data-theme="dot"][data-scheme="light"] {
+  --ds-pic-edge: rgb(0 0 0 / .1);
+  /* an off picture washes out instead of going dark */
+  .mod-card.is-off .mod-card-img img, .home-tile.off .home-tile-img img, .tl-item.off .tl-img img { filter: grayscale(1) contrast(.9) brightness(1.08); opacity: .7; }
+  .mod-card.is-off:hover .mod-card-img img { filter: grayscale(1); opacity: .85; }
+  .home-quick-top { background:
+      radial-gradient(circle at 1px 1px, rgb(255 255 255 / .3) .9px, transparent 1.3px) 0 0 / 4px 4px,
+      linear-gradient(to right, color-mix(in srgb, var(--k0) 78%, transparent), color-mix(in srgb, var(--k0) 30%, transparent) 62%, transparent 85%),
+      linear-gradient(to top, color-mix(in srgb, var(--k0) 94%, transparent), color-mix(in srgb, var(--k0) 55%, transparent) 60%, transparent); }
+  .home-quick-top::before { background-image: radial-gradient(circle, rgb(0 0 0 / .5) 1.15px, transparent 1.55px); }
+  .home-quick-name { text-shadow: 0 0 2px var(--k0), 0 1px 12px rgb(255 255 255 / .7); }
+  .theme-card.sel::after { box-shadow: 0 0 0 2px #fff; }
+}

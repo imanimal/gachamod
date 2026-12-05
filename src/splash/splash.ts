@@ -21,6 +21,9 @@ const INTROS: Record<string, () => Promise<Intro>> = {
   hsr: () => import("./intros/hsr.css").then(() => import("./intros/hsr")).then((m) => m.intro),
   ww: () => import("./intros/ww.css").then(() => import("./intros/ww")).then((m) => m.intro),
   ef: () => import("./intros/ef.css").then(() => import("./intros/ef")).then((m) => m.intro),
+  pp: () => import("./intros/pp.css").then(() => import("./intros/pp")).then((m) => m.intro),
+  dot: () => import("./intros/dot.css").then(() => import("./intros/dot")).then((m) => m.intro),
+  default: () => import("./intros/default.css").then(() => import("./intros/default")).then((m) => m.intro),
 };
 const loaded = new Map<string, Promise<Intro>>();
 /** The intro named `id`, loading it the first time. */
@@ -36,7 +39,9 @@ function loadIntro(id: string): Promise<Intro> {
 export const INTRO_LIST: Array<{ id: string; name: string }> = [
   { id: "zzz", name: t("New Eridu") }, { id: "gi", name: t("Teyvat") },
   { id: "hsr", name: t("Astral Express") }, { id: "ww", name: t("Solaris") },
-  { id: "ef", name: t("Talos-II") }, { id: "plain", name: t("Default") },
+  { id: "ef", name: t("Talos-II") }, { id: "pp", name: t("Starsea") },
+  { id: "dot", name: t("Dot Matrix") },
+  { id: "default", name: t("Default") }, { id: "plain", name: t("Fade") },
 ];
 /** An intro id as given, else the plain one. */
 export const introFor = (id: string | null | undefined) => (id && id in INTROS ? id : "plain");

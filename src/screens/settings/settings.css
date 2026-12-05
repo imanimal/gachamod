@@ -86,6 +86,9 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .setup-more { margin: 0; }
 /* a short window scrolls the body; its cards never squash and cut off their buttons */
 
+/* buttons beside a control in a row (Play it beside the opening screen's list), centred on the tallest */
+.set-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-2); }
+
 /* a picked swatch's ring reaches up to 5px past it (New Eridu) and the next one's up to 4px, so the gap keeps them
    apart. The row's own padding holds the ring, so the swatches line up with the controls in the other rows */
 .set-accents { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: calc(var(--s-2) + 7px); }

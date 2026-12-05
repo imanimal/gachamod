@@ -1,0 +1,17 @@
+/* The Default theme's opening (splash/intros/default.ts): Default's background (index.html paints the same colours),
+   the tip in Geist, and the word that comes into focus on play. Owner: SHELL area. */
+
+.splash[data-intro="default"] { --splash-bg: #101012; --splash-ink: #f2f2f3; }
+html[data-scheme="light"] .splash[data-intro="default"] { --splash-bg: #fbfbfb; --splash-ink: #18181b; }
+
+.splash[data-intro="default"] .splash-tip-t { font-family: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 450; }
+.splash[data-intro="default"] .splash-tip kbd { border-radius: 6px; font-family: "Geist", "Segoe UI Variable Text", system-ui, sans-serif; font-weight: 550; }
+
+/* the glass's grain (Default's own noise; none when another theme plays this) */
+.splash[data-intro="default"] .gl-grain { position: absolute; inset: 0; z-index: 0; background-image: var(--grain, none); pointer-events: none; }
+
+.splash[data-intro="default"] .gl-word { position: absolute; inset: 0; z-index: 4; width: fit-content; height: fit-content; margin: auto;
+  display: flex; align-items: center; color: var(--splash-ink); pointer-events: none;
+  font: 600 clamp(2.6rem, 5.4vw, 4.2rem) / 1.1 "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.045em; }
+.splash[data-intro="default"] .gl-ch { display: inline-block; opacity: 0; }
+.splash[data-intro="default"] .gl-bar { width: .075em; height: .72em; margin-right: .3em; border-radius: 99px; background: var(--gl-mark); transform: scaleY(0); }

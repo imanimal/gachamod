@@ -5,7 +5,9 @@ import { t } from "./i18n";
 export type Scheme = "dark" | "light";
 export type SchemeChoice = Scheme | "system";
 
-export interface AccentInfo { id: string; name: string; color: string }
+/** One of a theme's accents. `game` follows the game on screen: its swatch shows that game's colour, and `color` is
+    only a stand-in. */
+export interface AccentInfo { id: string; name: string; color: string; game?: boolean }
 export interface ThemeInfo {
   id: string; name: string; schemes: Scheme[];
   /** What it looks like, in English, for the custom theme prompt (screens/ai/themeTask.ts). Not shown in the app. */
@@ -18,7 +20,7 @@ export interface ThemeInfo {
 }
 
 export const THEMES: ThemeInfo[] = [
-  { id: "default", name: t("Default"), look: "Dark or light, in the game's colour", schemes: ["dark", "light"], native: "dark" },
+  { id: "default", name: t("Default"), look: "Grey glass, dark or light: neutral greys over the game's art blurred to grey, light main buttons, the game's colour only as one small mark; rounded, Geist text", schemes: ["dark", "light"], native: "dark" },
   { id: "zzz", name: t("New Eridu"), look: "Zenless Zone Zero's menus: grey frames, black capsules, one bright accent", schemes: ["dark", "light"], native: "dark",
     accents: [
       { id: "orange", name: t("Orange"), color: "#ff7a1c" }, { id: "lime", name: t("Lime"), color: "#d6f900" }, { id: "yellow", name: t("Yellow"), color: "#ffd21a" },

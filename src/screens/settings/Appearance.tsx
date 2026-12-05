@@ -9,7 +9,7 @@ import { aiShown, askAi, useAiShow } from "../../lib/ai";
 import {
   THEMES, THEME_TOKENS, accentPick, applyCustomTheme, contrastOf, isAccentHex, currentLayout, customThemesPref, onColor, ownSchemeChoice, readableOn, setAccentPick, setLayout, setMotion,
   setScheme, setSchemeMode, setThemePick, setThemePicks, subscribeTheme, themeAttrs, themePick, tokenHex, useTheme, validateCustomTheme,
-  type CustomTheme, type LayoutPrefs, type Scheme, type SchemeChoice, type SchemeMode,
+  type AccentInfo, type CustomTheme, type LayoutPrefs, type Scheme, type SchemeChoice, type SchemeMode,
 } from "../../lib/theme";
 import { anatomyText } from "../../lib/theme-anatomy";
 import { SIZES, ZOOMS, getTextSize, getZoom, setTextSize, setZoom, stepZoom, zoomLabel } from "../../lib/zoom";
@@ -60,6 +60,8 @@ export function AppearanceSection() {
   const accents = themeInfo?.accents ?? [];
   const themeName = themeInfo?.name ?? t("the theme");
   const [accent, setAccent] = useState(() => accentPick(theme.id));
+  // the game's own accent swatch shows the colour of the game on screen
+  const swatchColor = (a: AccentInfo) => (a.game ? theme.accent : a.color);
   useEffect(() => { setAccent(accentPick(theme.id)); }, [theme.id]);
   // the user's own themes sit with the built-in ones, so the theme in use always shows as picked here
   const saved = customThemesPref.use();
@@ -215,16 +217,21 @@ function IntroPicker() {
     { value: "off", label: t("Off") },
   ];
   return (
-    <span className="set-btns">
-      <Button size="sm" variant="ghost" icon="play" onClick={replaySplash} disabled={pick === "off"} title={t("Play the opening screen now")}>{t("Play it")}</Button>
-      <Select value={pick} options={options} onChange={(v) => { setIntroPick(v); setPick(v); }} />
-    </span>
+    <>
+      <SetRow id="set-intro" label={t("Opening screen")} tip={t("Plays while gachamod starts. A click or Escape skips it")}>
+        <span className="set-btns">
+          <Button size="sm" variant="ghost" icon="play" onClick={replaySplash} disabled={pick === "off"} title={t("Play the opening screen now")}>{t("Play it")}</Button>
+          <Select value={pick} options={options} onChange={(v) => { setIntroPick(v); setPick(v); }} />
+        </span>
+      </SetRow>
+      {pick !== "theme" && pick !== "off" && (
+        <SetRow id="set-intro-tint" label={t("Use the theme's colours")}
+          tip={t("An opening from another theme plays in your theme's colours, like New Eridu's TV turning on in Teyvat's cream and gold")}>
+          <Toggle checked={tint} ariaLabel={t("Use the theme's colours")} onChange={(v) => { setIntroTintOn(v); setTint(v); }} />
+        </SetRow>
+      )}
+    </>
   );
-}
-
-function HintsSwitch() {
-  const on = hintsOnPref.use();
-  return <Toggle checked={on} ariaLabel={t("First-start hints")} onChange={(v) => void hintsOnPref.set(v, v ? t("Turned first-start hints on") : t("Turned first-start hints off"))} />;
 }
 
 function ZoomControl() {
