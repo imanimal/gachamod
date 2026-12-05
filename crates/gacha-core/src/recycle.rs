@@ -4,11 +4,67 @@ use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 
 /// Send `paths` (files or folders) to the Recycle Bin, without asking or showing progress. Paths that don't exist
-/// are skipped.
+/// are skipped. Windows deletes for good, without a word, what its Recycle Bin can't take: anything on a drive with no
+/// bin (a USB stick, a network share, or the bin turned off there) and anything bigger than the bin holds. Those are
+/// refused here and left where they are.
 pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<()> {
     let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.exists()).collect();
     if paths.is_empty() { return Ok(()); }
+    #[cfg(windows)]
+    for p in &paths {
+        let Some(room) = bin::room(p) else { continue };
+        if room == 0 {
+            return Err(Error::Invalid(format!("{} is on a drive with no Recycle Bin, so Windows would delete it for good. gachamod left it where it is", name(p))));
+        }
+        if bin::size(p) > room {
+            return Err(Error::Invalid(format!("{} is bigger than the drive's Recycle Bin holds, so Windows would delete it for good. gachamod left it where it is", name(p))));
+        }
+    }
     imp(&paths)
+}
+
+/// What the Recycle Bin on a path's drive can take.
+#[cfg(windows)]
+mod bin {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetVolumePathNameW(file: *const u16, out: *mut u16, len: u32) -> i32;
+        fn GetVolumeNameForVolumeMountPointW(mount: *const u16, out: *mut u16, len: u32) -> i32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    const DRIVE_FIXED: u32 = 3;
+
+    fn text(buf: &[u16]) -> String { String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]) }
+
+    /// Bytes the bin on `path`'s drive holds: 0 when that drive has none or it's turned off there, None when Windows
+    /// doesn't say (then the bin is trusted, as before).
+    pub fn room(path: &Path) -> Option<u64> {
+        let abs = std::path::absolute(path).ok()?;
+        let p: Vec<u16> = abs.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut root = [0u16; 1024];
+        // SAFETY: a NUL-terminated path and a buffer whose length in characters is passed along
+        if unsafe { GetVolumePathNameW(p.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 { return None; }
+        // SAFETY: `root` is NUL-terminated by the call above
+        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED { return Some(0); }
+        let mut vol = [0u16; 128];
+        // SAFETY: as above
+        if unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), vol.as_mut_ptr(), vol.len() as u32) } == 0 { return None; }
+        let vol = text(&vol);
+        let guid = &vol[vol.find('{')?..=vol.find('}')?];
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}")).ok()?;
+        if key.get_value::<u32, _>("NukeOnDelete").unwrap_or(0) != 0 { return Some(0); }
+        key.get_value::<u32, _>("MaxCapacity").ok().map(|mb| u64::from(mb) << 20)
+    }
+
+    /// Bytes under `path`, links not followed.
+    pub fn size(path: &Path) -> u64 {
+        walkdir::WalkDir::new(path).follow_links(false).into_iter().flatten()
+            .filter(|e| e.file_type().is_file()).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+    }
 }
 
 #[cfg(windows)]

@@ -1,18 +1,19 @@
-// Settings, "Feedback, privacy and logs": feedback to the developer, the usage counts and crash reports switches, the
-// log folder. Also the row for starting as administrator. The form opens from Settings, the search ("Send feedback") and a screen that hit an error.
-// Owner: SETTINGS/AI area.
+// Settings, "Feedback and privacy": feedback to me, the usage counts and crash reports switches, testing the in-game
+// menu, and the log folder. Also the row for starting as administrator. The form opens from Settings, the search
+// ("Send feedback") and a screen that hit an error. Owner: SETTINGS/AI area.
 import { useEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Button, Checkbox, Dialog, Panel, Segmented, TextField, Toggle } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { admin, errorText, rendering, report, shell, type AdminState, type FeedbackKind, type RenderState, type ReportState } from "../../lib/api";
+import { admin, errorText, rendering, report, shell, type AdminState, type FeedbackKind, type GameState, type RenderState, type ReportState } from "../../lib/api";
 import { renderLogPref } from "../../lib/renderWatch";
 import { restartAsAdmin } from "../../lib/elevation";
 import { closeFeedback, openFeedback, openGameCheck, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
-import { currentGame, currentRoute } from "../../lib/store";
+import { currentGame, currentRoute, useGame } from "../../lib/store";
 import { SetRow } from "./parts";
-import { setTester, useTester } from "../ingame/data";
+import { setTester, useMenuTestShown, useTester } from "../ingame/data";
 import { consolePref } from "../../dev/console/setting";
 import { t } from "../../lib/i18n";
+import { gameShort } from "../../lib/games";
 
 // ── the form ──
 
@@ -75,7 +76,8 @@ function FeedbackDialog({ start: s, onClose }: { start: Start; onClose: () => vo
 
 // ── settings ──
 
-// The three panels of Settings, "Feedback, privacy and logs": the form and testing, what gets sent, and the log files.
+// The panels of Settings, "Feedback and privacy": the form, what gets sent, and under Advanced settings testing the
+// in-game menu and the log files.
 
 /** What gets sent and where the logs are, read once and shared by the panels that show it. */
 let reportNow: ReportState | null = null;

@@ -6,7 +6,7 @@
 // and the tokens it used. Hidden completely while AI is off. Owner: SETTINGS/AI area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, settings, shell } from "../../lib/api";
-import { CLI_NAME, KEYS, aiClaudeCodePref, aiCliPref, aiIntroPref, allowedClis, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, isKeyTool, keyOf, pickBot, runOpts, runOptsText, useAiKeys, useAiShow, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
+import { CLI_NAME, KEYS, aiClaudeCodePref, aiCliPref, aiIntroPref, allowedClis, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, isKeyTool, keyOf, keyUnreadable, pickBot, runOpts, runOptsText, useAiKeys, useAiShow, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
 import { seconds } from "../../lib/activity";
 import { RunOptions } from "./RunOptions";
 import { placeFor } from "../../lib/places";
@@ -71,9 +71,11 @@ function BotPicker({ value, onPick }: { value: ChatbotId | ""; onPick: (id: Chat
 // ── the helper window ──
 
 /** What was typed for each task, kept for the rest of the session so closing the helper (Esc, Close) loses nothing.
- *  Keyed by the whole task, so an answer never lands on another game's or other mods' request. Cleared on Apply. */
+ *  Keyed by the whole task, so an answer never lands on another game's or other mods' request. Cleared on Apply, and
+ *  only the last DRAFTS_KEPT tasks are kept. */
 type Draft = { goal: string; text: string; reply: string; sent: boolean };
 const drafts = new Map<string, Draft>();
+const DRAFTS_KEPT = 20;
 
 /** What a CLI is doing, for the wait line: "Claude Code is reading kit.css". */
 function statusText(s: CliStatus | "think" | null, name: string): string {
@@ -126,8 +128,11 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   useEffect(() => () => stop.current?.(), []);
   const replyBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (done) drafts.delete(key);
-    else drafts.set(key, { goal, text, reply, sent });
+    drafts.delete(key);
+    if (done) return;
+    drafts.set(key, { goal, text, reply, sent });
+    // the oldest goes first: a reply can be a whole theme
+    if (drafts.size > DRAFTS_KEPT) drafts.delete(drafts.keys().next().value!);
   }, [key, goal, text, reply, sent, done]);
   // the newest words stay in view while they come in
   useEffect(() => {

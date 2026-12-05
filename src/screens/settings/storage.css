@@ -5,7 +5,6 @@
 .st-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 .st-pick .field { min-width: 11rem; }
 .st-wait { margin-bottom: var(--s-4); }
-.st-auto { margin-bottom: var(--s-4); }
 
 .st-tips { list-style: none; margin: 0 0 var(--s-4); padding: 0; display: grid; gap: var(--s-2); }
 .st-tip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);

@@ -26,7 +26,8 @@ const readKey = (k: string) => { try { return localStorage.getItem(k); } catch {
 /** The menu over a running game is a window with pages of its own (screens/ingame/Overlay.tsx). Where it goes isn't
  *  kept: the app opens on the game and page its own window was on. */
 const MENU = isMenuWindow();
-const keep = (k: string, v: string) => { if (MENU) return; try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
+// a page change keeps the page each time, so an unchanged value is read, not written again
+const keep = (k: string, v: string) => { if (MENU) return; try { if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
 /** One-game mode: the game the app opens on and the only one the everyday UI offers. */
 const only = store<GameId | null>(readKey(ONLY_GAME) as GameId | null);
 const current = store<GameId | null>((only.get() ?? readKey(LAST_GAME)) as GameId | null);

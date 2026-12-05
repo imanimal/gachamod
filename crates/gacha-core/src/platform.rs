@@ -194,6 +194,96 @@ pub fn register_free(exe: &Path, off: &[&str]) -> Result<()> {
     Ok(())
 }
 
+// ── safe moves and free space ──
+
+/// Rename `from` to `to`, never replacing anything at `to`. Windows' `fs::rename` silently overwrites a file there,
+/// so this asks for a plain move and fails with `AlreadyExists` when the name is taken. A move to another drive fails
+/// with Windows error 17, like `fs::rename`.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    { fsx::move_plain(from, to) }
+    #[cfg(not(windows))]
+    {
+        if std::fs::symlink_metadata(to).is_ok() { return Err(std::io::ErrorKind::AlreadyExists.into()); }
+        std::fs::rename(from, to)
+    }
+}
+
+/// Free bytes on the drive that holds `path`, or would hold it (the nearest folder that exists is asked). None when
+/// Windows can't say.
+pub fn free_space(path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    { fsx::free(path) }
+    #[cfg(not(windows))]
+    { let _ = path; None }
+}
+
+/// Kept free on top of what a job writes, so Windows and the game still have room.
+pub const SPARE_BYTES: u64 = 256 << 20;
+
+/// What `ensure_room` says when there isn't room.
+pub const NO_ROOM: &str = "There isn't enough free space on the drive. Free some space, then try again";
+
+/// Fails when writing `need` bytes under `path` would leave less than `SPARE_BYTES` free. Passes when the free space
+/// can't be read.
+pub fn ensure_room(path: &Path, need: u64) -> Result<()> {
+    match free_space(path) {
+        Some(free) if free < need.saturating_add(SPARE_BYTES) => Err(Error::Detailed {
+            kind: "io",
+            message: NO_ROOM.into(),
+            detail: format!("needs {}, {} free", crate::install::size_text(need), crate::install::size_text(free)),
+        }),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+mod fsx {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+        fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    }
+
+    /// A NUL-terminated wide path. Long ones get the `\\?\` prefix, the way std does it, so deep mod folders work.
+    fn wide(p: &Path) -> std::io::Result<Vec<u16>> {
+        let raw: Vec<u16> = p.as_os_str().encode_wide().collect();
+        let mut out = if raw.len() < 248 { raw } else {
+            let abs: Vec<u16> = std::path::absolute(p)?.as_os_str().encode_wide().collect();
+            let has = |pre: &str| abs.starts_with(&pre.encode_utf16().collect::<Vec<_>>());
+            if has(r"\\?\") || has(r"\\.\") { abs }
+            else if has(r"\\") { r"\\?\UNC\".encode_utf16().chain(abs[2..].iter().copied()).collect() }
+            else { r"\\?\".encode_utf16().chain(abs).collect() }
+        };
+        if out.contains(&0) { return Err(std::io::ErrorKind::InvalidInput.into()); }
+        out.push(0);
+        Ok(out)
+    }
+
+    /// MoveFileExW with no flags: no replacing, no copying across drives.
+    pub fn move_plain(from: &Path, to: &Path) -> std::io::Result<()> {
+        let (a, b) = (wide(from)?, wide(to)?);
+        // SAFETY: both are NUL-terminated wide strings that outlive the call
+        if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { return Ok(()); }
+        Err(std::io::Error::last_os_error())
+    }
+
+    pub fn free(path: &Path) -> Option<u64> {
+        let mut dir = std::path::absolute(path).ok()?;
+        while !dir.is_dir() { if !dir.pop() { return None; } }
+        let mut w = wide(&dir).ok()?;
+        // a UNC share needs the trailing backslash
+        if w.len() >= 2 && w[w.len() - 2] != u16::from(b'\\') { w.insert(w.len() - 1, u16::from(b'\\')); }
+        let mut free = 0u64;
+        // SAFETY: `w` is NUL-terminated; the one out-pointer is a valid u64 and the others may be null
+        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (ok != 0).then_some(free)
+    }
+}
+
 // ── exe icons ──
 
 /// An exe's icon at `size` px as PNG bytes (Windows only; None elsewhere or when the exe has no icon).
@@ -299,6 +389,33 @@ mod tests {
         assert_eq!(holder(Some(r#""Z:\gone\gachamod.exe" "%1""#), me), (false, None));
         assert_eq!(holder(Some(r#""D:\src\gachamod\target\debug\gachamod.exe" "%1""#), me), (false, None));
         assert_eq!(holder(None, me), (false, None));
+    }
+
+    #[test]
+    fn rename_new_never_replaces() {
+        let root = std::env::temp_dir().join(format!("gachamod-rn-{}-{}", std::process::id(), crate::db::now()));
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("a.txt"), "new").unwrap();
+        std::fs::write(root.join("b.txt"), "keep").unwrap();
+        let e = rename_new(&root.join("a.txt"), &root.join("b.txt")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "keep");
+        assert!(rename_new(&root.join("a.txt"), &root.join("dir")).is_err());
+        assert!(root.join("dir").is_dir() && root.join("a.txt").is_file());
+        // an empty folder in the way isn't replaced either
+        std::fs::create_dir(root.join("empty")).unwrap();
+        assert!(rename_new(&root.join("dir"), &root.join("empty")).is_err());
+        rename_new(&root.join("a.txt"), &root.join("c.txt")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("c.txt")).unwrap(), "new");
+        // long paths work
+        let deep = root.join("x".repeat(120)).join("y".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        rename_new(&root.join("c.txt"), &deep.join("c.txt")).unwrap();
+        assert!(deep.join("c.txt").is_file());
+        assert!(free_space(&root.join("not-made-yet").join("x")).is_some_and(|f| f > 0) || cfg!(not(windows)));
+        assert!(ensure_room(&root, 0).is_ok());
+        assert!(ensure_room(&root, u64::MAX / 2).is_err() || cfg!(not(windows)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

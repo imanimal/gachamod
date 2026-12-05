@@ -299,10 +299,16 @@ fn f3(b: &[u8], p: usize) -> [f32; 3] {
     [f(0), f(4), f(8)]
 }
 
+/// A file's bytes when it is no larger than `max`, so a huge buffer isn't read whole only to be turned away.
+fn read_upto(path: &Path, max: usize) -> Option<Vec<u8>> {
+    if std::fs::metadata(path).ok()?.len() > max as u64 { return None; }
+    std::fs::read(path).ok()
+}
+
 fn load_vb(name: &str, res: &HashMap<String, Res>) -> Option<Vb> {
     let r = res.get(name)?;
-    let bytes = std::fs::read(r.file.as_ref()?).ok()?;
     let stride = if r.stride >= 12 { r.stride } else { 40 };
+    let bytes = read_upto(r.file.as_ref()?, MAX_VERTS * stride)?;
     let n = bytes.len() / stride;
     if n == 0 || n > MAX_VERTS { return None; }
     let mut pos = Vec::with_capacity(n * 3);
@@ -328,14 +334,15 @@ fn load_vb(name: &str, res: &HashMap<String, Res>) -> Option<Vb> {
             .max_by_key(|(k, _)| common_start(k, name)).map(|(k, _)| k.clone())
     });
     let uv = tc.and_then(|t| res.get(&t)).and_then(|t| {
-        let b = std::fs::read(t.file.as_ref()?).ok()?;
+        let b = read_upto(t.file.as_ref()?, MAX_VERTS * if t.stride > 0 { t.stride } else { 64 })?;
         read_uvs(&b, if t.stride > 0 { t.stride } else { b.len() / n }, n)
     });
     Some(Vb { name: name.to_string(), n, pos, nrm, uv })
 }
 
 fn read_ib(r: &Res) -> Option<Vec<u32>> {
-    let b = std::fs::read(r.file.as_ref()?).ok()?;
+    // three indices a vertex at most, four bytes each
+    let b = read_upto(r.file.as_ref()?, MAX_VERTS * 12)?;
     Some(if r.format.contains("R16") {
         b.chunks_exact(2).map(|c| u32::from(u16::from_le_bytes([c[0], c[1]]))).collect()
     } else {
@@ -394,7 +401,7 @@ pub fn read(dir: &Path, saved: &[VarValue]) -> Result<ModMesh> {
     let mut verts = 0usize;
     let mut bbox = [[f32::MAX; 3], [f32::MIN; 3]];
     for (abs, rel) in crate::ini::mod_inis(dir) {
-        let Ok(bytes) = std::fs::read(&abs) else { continue };
+        let Some(bytes) = read_upto(&abs, crate::ini::FULL_MAX as usize) else { continue };
         let ini = parse(&crate::ini::decode(&bytes));
         let base = abs.parent().unwrap_or(dir).to_path_buf();
         let res = resources(&ini, &base);

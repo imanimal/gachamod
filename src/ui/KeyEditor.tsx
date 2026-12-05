@@ -247,7 +247,25 @@ function cachedDesc(gbId: number): DescKey[] | null {
     return Date.now() - v.at < DESC_TTL && Array.isArray(v.keys) ? v.keys : null;
   } catch { return null; }
 }
+let pruned = false;
+/** Labels past their day are dropped once a session, so a key per mod ever opened doesn't stay forever. */
+function pruneDesc() {
+  if (pruned) return;
+  pruned = true;
+  try {
+    const old: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith("gm.desckeys.")) continue;
+      let at = 0;
+      try { at = (JSON.parse(localStorage.getItem(k) ?? "") as { at?: number }).at ?? 0; } catch { /* unreadable: drop it */ }
+      if (Date.now() - at >= DESC_TTL) old.push(k);
+    }
+    for (const k of old) localStorage.removeItem(k);
+  } catch { /* storage off */ }
+}
 function saveDesc(gbId: number, keys: DescKey[]) {
+  pruneDesc();
   try { localStorage.setItem(`gm.desckeys.${gbId}`, JSON.stringify({ at: Date.now(), keys: keys.slice(0, 60) })); } catch { /* storage off */ }
 }
 

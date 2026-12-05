@@ -628,11 +628,11 @@ fn write_pack(dest: &Path, manifest: &Manifest, embeds: &[Embed], media: &[(Path
     let sidecars: HashMap<&str, &Sidecar> = manifest.games.iter().flat_map(|g| &g.mods).filter(|m| m.inside()).map(|m| (m.dir.as_str(), &m.sidecar)).collect();
     let total: u64 = embeds.iter().flat_map(|e| &e.files).map(|f| f.2).sum::<u64>() + media.iter().filter_map(|m| fs::metadata(&m.0).ok()).map(|m| m.len()).sum::<u64>();
     if let Some(parent) = dest.parent() { if !parent.as_os_str().is_empty() { fs::create_dir_all(parent)?; } }
-    let mut part = dest.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    crate::platform::ensure_room(dest, total)?;
+    // a file of the user's that happens to be called "<dest>.part" is never written over
+    let (part, file) = new_part(dest)?;
     let result = (|| -> Result<()> {
-        let mut z = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, File::create(&part)?));
+        let mut z = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, file));
         let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(6));
         let store = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         let big = |o: zip::write::SimpleFileOptions, size: u64| o.large_file(size >= 0xF000_0000);
@@ -662,16 +662,28 @@ fn write_pack(dest: &Path, manifest: &Manifest, embeds: &[Embed], media: &[(Path
         t.finish();
         Ok(())
     })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&part);
-        return Err(e);
-    }
-    if let Err(e) = ini::rename_retry(&part, dest) {
-        let _ = fs::remove_file(&part);
-        return Err(e);
-    }
+    let placed = result.and_then(|_| ini::rename_retry(&part, dest));
+    if placed.is_err() { let _ = fs::remove_file(&part); }
+    crate::leftovers::untrack(&part);
+    placed?;
     let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     Ok((dest.to_string_lossy().into_owned(), size))
+}
+
+/// A new, empty "<dest>.part" (or "<dest>.<id>.part" when that name is taken), opened for writing.
+fn new_part(dest: &Path) -> Result<(PathBuf, File)> {
+    for k in 0..4 {
+        let mut part = dest.as_os_str().to_owned();
+        if k > 0 { part.push(format!(".{}", &library::new_id()[..8])); }
+        part.push(".part");
+        let part = PathBuf::from(part);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+            Ok(f) => { crate::leftovers::track(&part); return Ok((part, f)); }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(Error::Conflict("Couldn't make a file to write into. Try again".into()))
 }
 
 // ── reading packs ──
@@ -774,17 +786,35 @@ fn preview_of(z: &mut zip::ZipArchive<File>, pm: &PackedMod, n: usize, names: &[
     match find_preview(pm, names)? {
         PreviewSrc::Url(u) => Some(u),
         PreviewSrc::Entry(i, name) => {
+            if !is_image(&name) { return None; }
             let out = cache.join(format!("{n}.{}", ext_of(&name)));
             if !out.is_file() {
-                let mut f = z.by_index(i).ok()?;
-                if f.size() > 32 * 1024 * 1024 { return None; }
-                fs::create_dir_all(cache).ok()?;
-                let mut w = File::create(&out).ok()?;
-                if io::copy(&mut f, &mut w).is_err() { drop(w); let _ = fs::remove_file(&out); return None; }
+                let f = z.by_index(i).ok()?;
+                save_capped(f, &out, PICTURE_MAX).ok()?;
             }
             Some(out.to_string_lossy().into_owned())
         }
     }
+}
+
+/// The biggest picture taken out of a pack (a mod's preview, a profile's banner).
+const PICTURE_MAX: u64 = 32 * 1024 * 1024;
+
+/// Save a zip entry to `out`, whole or not at all: it goes to a temporary file first, and one bigger than `max` (by
+/// what the zip says or what comes out) is dropped.
+fn save_capped(mut f: zip::read::ZipFile<'_, File>, out: &Path, max: u64) -> Result<()> {
+    if f.size() > max { return Err(Error::Archive("The picture is too big".into())); }
+    if let Some(dir) = out.parent() { fs::create_dir_all(dir)?; }
+    let tmp = out.with_file_name(format!(".{}.{}.part", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &library::new_id()[..8]));
+    let done = (|| -> Result<()> {
+        let mut w = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let n = io::copy(&mut (&mut f).take(max + 1), &mut w)?;
+        if n > max { return Err(Error::Archive("The picture is too big".into())); }
+        drop(w);
+        ini::rename_retry(&tmp, out)
+    })();
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    done
 }
 
 /// How many mods a profile in the file turns on.
@@ -808,7 +838,7 @@ pub fn inspect(db: &Db, path: &Path) -> Result<PackPreview> {
         let library = if ready.is_ok() { mods_or_empty(db, &part.game) } else { Vec::new() };
         let mut used = HashSet::new();
         out.games.push(PreviewGame {
-            game: part.game.clone(), name: game_name(&part.game), ready: ready.is_ok(), note: ready.as_ref().err().map(|e| e.to_string()),
+            game: part.game.clone(), name: game_name(&part.game), ready: ready.is_ok(), note: ready.as_ref().err().map(|e| e.parts().map_or_else(|| e.to_string(), |(brief, _)| brief)),
             mods: part.mods.len() as u32, profiles: part.profiles.len() as u32,
         });
         if let Err(e) = ready { if first_error.is_none() { first_error = Some(e); } }
@@ -841,29 +871,9 @@ pub fn inspect(db: &Db, path: &Path) -> Result<PackPreview> {
 
 // ── import ──
 
-/// Move a folder: a rename, or copy then delete when it crosses drives (os error 17).
-pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> {
-    match ini::rename_retry(from, to) {
-        Ok(()) => Ok(()),
-        Err(Error::Io(e)) if e.raw_os_error() == Some(17) => {
-            copy_dir(from, to)?;
-            fs::remove_dir_all(from)?;
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
-}
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    fs::create_dir_all(to)?;
-    for e in walkdir::WalkDir::new(from).follow_links(false).min_depth(1) {
-        let e = e.map_err(|e| Error::Io(e.into()))?;
-        let Ok(rel) = e.path().strip_prefix(from) else { continue };
-        let target = to.join(rel);
-        if e.file_type().is_dir() { fs::create_dir_all(&target)?; } else if e.file_type().is_file() { fs::copy(e.path(), &target)?; }
-    }
-    Ok(())
-}
+/// Move a folder to a free `to`: never over or into anything there, and across drives the original goes only once
+/// the copy is checked (install::move_dir).
+pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> { crate::install::move_dir(from, to) }
 
 /// `parent/name`, or `parent/name (2)` and so on when that name (on or off) is taken.
 fn free_name(parent: &Path, name: &str) -> String {
@@ -881,22 +891,30 @@ enum Outcome { Added(String), Replaced(String), Skipped }
 fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)], n: usize, pm: &PackedMod, existing: Option<&ModEntry>,
     mode: &str, notes: &mut Vec<String>, t: &mut Throttle) -> Result<Outcome> {
     if existing.is_some() && !matches!(mode, "replace" | "keep_both") { return Ok(Outcome::Skipped); }
-    let prefix = dir_prefix(pm).ok_or_else(|| Error::Archive("the folder in the pack points outside the pack".into()))?;
+    let prefix = dir_prefix(pm).ok_or_else(|| Error::Archive("the mod's folder points outside the .gachamod file".into()))?;
     let display = pm.name();
 
-    // 1. extract to staging
+    // 1. extract to staging, never more files or bytes than the pack says it holds and the drive has room for
     let stage = ctx.staging.join(n.to_string());
+    let mine: Vec<&(usize, String)> = names.iter().filter(|(_, nm)| nm.starts_with(&prefix)).collect();
+    let claimed = mine.iter().filter_map(|(i, _)| z.by_index_raw(*i).ok().map(|f| f.size())).fold(0u64, u64::saturating_add);
+    if mine.len() > crate::archive::MAX_FILES || claimed > crate::archive::MAX_BYTES { return Err(Error::Archive(crate::archive::TOO_BIG.into())); }
+    crate::platform::ensure_room(&ctx.staging, claimed)?;
     fs::create_dir_all(&stage)?;
+    let damaged = || Error::Archive("the .gachamod file is damaged. Ask for it again".into());
     let mut refused: Vec<String> = Vec::new();
-    for (i, name) in names.iter().filter(|(_, nm)| nm.starts_with(&prefix)) {
+    for (i, name) in mine {
         let rest = &name[prefix.len()..];
         let Some(rel) = crate::archive::safe_relative(rest) else { refused.push(rest.to_string()); continue };
         if crate::archive::safe_relative(name).is_none() { refused.push(rest.to_string()); continue; }
         let target = stage.join(&rel);
         if let Some(p) = target.parent() { fs::create_dir_all(p)?; }
-        let mut f = z.by_index(*i).map_err(|_| Error::Archive("the pack is damaged. Ask for it again".into()))?;
+        let mut f = z.by_index(*i).map_err(|_| damaged())?;
+        let claim = f.size();
         let mut out = File::create(&target)?;
-        copy_with(&mut f, &mut out, t).map_err(|e| if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { Error::Archive("the pack is damaged. Ask for it again".into()) } else { e.into() })?;
+        let got = copy_with(&mut (&mut f).take(claim.saturating_add(1)), &mut out, t)
+            .map_err(|e| if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged() } else { e.into() })?;
+        if got > claim { return Err(damaged()); }
     }
     if !refused.is_empty() {
         notes.push(format!("Left out {} from {display}, which pointed outside the mod folder", crate::ini::oxford(&refused, 8)));
@@ -916,20 +934,39 @@ fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)
     let mut parent = ctx.mods_dir.clone();
     for g in &groups { parent.push(g); }
 
-    // 4. the old copy goes to the trash first when replacing
+    // 4. when replacing, the new copy goes in beside the old one first (off, under a name of its own), and the old
+    // copy goes to the trash only once the new one is on the same drive
+    fs::create_dir_all(&parent)?;
     let mut replaced = false;
+    let mut beside = None;
     if let (Some(old), "replace") = (existing, mode) {
-        let db = lock(ctx.db);
-        library::remove(&db, &ctx.data_dir, ctx.game, std::slice::from_ref(&old.id), "replaced")?;
+        let next = parent.join(format!("{}gachamod import {}", crate::model::DISABLED_PREFIX, &library::new_id()[..8]));
+        move_dir(&stage, &next)?;
+        let removed = { let db = lock(ctx.db); library::remove(&db, &ctx.data_dir, ctx.game, std::slice::from_ref(&old.id), "replaced") };
+        if let Err(e) = removed {
+            // the old copy stays as it was; the new one leaves Mods again
+            if move_dir(&next, &stage).is_err() { notes.push(format!("The new copy of {display} is in the folder \"{}\"", next.display())); }
+            return Err(e);
+        }
         replaced = true;
+        beside = Some(next);
     }
 
     // 5. move it in
-    fs::create_dir_all(&parent)?;
     let free = free_name(&parent, &base);
     let folder = if pm.enabled { free.clone() } else { format!("{}{free}", crate::model::DISABLED_PREFIX) };
     let target = parent.join(&folder);
-    move_dir(&stage, &target)?;
+    let (target, folder) = match move_dir(beside.as_deref().unwrap_or(&stage), &target) {
+        Ok(()) => (target, folder),
+        // the new copy is already in the Mods folder: it stays where it is rather than being lost
+        Err(_) if beside.is_some() => {
+            let next = beside.clone().unwrap_or_default();
+            let name = next.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            notes.push(format!("Windows didn't let gachamod rename the new copy of {display}, so it is in the folder \"{name}\""));
+            (next, name)
+        }
+        Err(e) => return Err(e),
+    };
     let new_rel = groups.iter().cloned().chain(std::iter::once(folder)).collect::<Vec<_>>().join("/");
 
     // 6. register it
@@ -991,10 +1028,14 @@ pub fn import(db: &Shared, path: &Path, opts: &ImportOptions, progress: &dyn Fn(
     let mut z = open_zip(path)?;
     let manifest = read_manifest(&mut z)?;
     let data_dir = data_dir_of(&lock(db));
-    let staging = data_dir.join("staging").join(format!("pack-{}", library::new_id()));
+    let root = crate::install::staging_root(&data_dir);
+    let staging = root.join(format!("pack-{}", library::new_id()));
+    // one job moves mods into Mods at a time (installs wait for this import, and it for them)
+    let _one = crate::install::PLACING.lock().unwrap_or_else(|e| e.into_inner());
+    let _busy = crate::progress::hold();
     let _holds: Vec<_> = manifest.games.iter().map(|g| crate::watch::hold(&g.game)).collect();
     let r = import_all(db, &mut z, &manifest, opts, &data_dir, &staging, progress);
-    let _ = fs::remove_dir_all(&staging);
+    let _ = crate::install::remove_scratch(&root, &staging);
     r
 }
 
@@ -1042,7 +1083,7 @@ fn import_all(db: &Shared, z: &mut zip::ZipArchive<File>, manifest: &Manifest, o
                     Ok(Outcome::Skipped) => { if let Some(e) = existing { local.insert(k, e.id.clone()); } res.skipped += 1; }
                     Err(e) => res.notes.push(format!("Couldn't import {name}: {e}")),
                 }
-                let _ = fs::remove_dir_all(ctx.staging.join(n.to_string()));
+                let _ = crate::install::remove_scratch(staging, &ctx.staging.join(n.to_string()));
                 continue;
             }
             if pm.link().is_none() {
@@ -1106,13 +1147,9 @@ fn import_all(db: &Shared, z: &mut zip::ZipArchive<File>, manifest: &Manifest, o
 fn make_profile(db: &Shared, z: &mut zip::ZipArchive<File>, names: &[(usize, String)], part: &GamePart, pp: &PackedProfile, local: &HashMap<usize, String>, data_dir: &Path) -> Result<i64> {
     let banner = match pp.banner.as_deref() {
         Some(b) if b.starts_with("https://") || b.starts_with("http://") => Some(b.to_string()),
-        Some(b) => names.iter().find(|(_, n)| n == b && n.starts_with("media/") && crate::archive::safe_relative(n).is_some()).and_then(|(i, n)| {
-            let dir = data_dir.join("media").join("banners");
-            fs::create_dir_all(&dir).ok()?;
-            let out = dir.join(format!("{}.{}", library::new_id(), ext_of(n)));
-            let mut f = z.by_index(*i).ok()?;
-            let mut w = File::create(&out).ok()?;
-            io::copy(&mut f, &mut w).ok()?;
+        Some(b) => names.iter().find(|(_, n)| n == b && n.starts_with("media/") && is_image(n) && crate::archive::safe_relative(n).is_some()).and_then(|(i, n)| {
+            let out = data_dir.join("media").join("banners").join(format!("{}.{}", library::new_id(), ext_of(n)));
+            save_capped(z.by_index(*i).ok()?, &out, PICTURE_MAX).ok()?;
             Some(out.to_string_lossy().into_owned())
         }),
         None => None,
@@ -1139,5 +1176,8 @@ fn make_profile(db: &Shared, z: &mut zip::ZipArchive<File>, names: &[(usize, Str
         },
         mods, vars, sort: None,
     };
-    Ok(profiles::restore(&lock(db), &snap)?.id)
+    let made = profiles::restore(&lock(db), &snap);
+    // a banner taken out for a profile that didn't come in isn't left behind
+    if made.is_err() { if let Some(b) = snap.profile.banner.as_deref().filter(|b| !is_web(b)) { let _ = fs::remove_file(b); } }
+    Ok(made?.id)
 }

@@ -1,10 +1,10 @@
-// The panels of Settings, Mods (turning mods on, mod update checks and rescans, mods a game update broke, the
-// trash), Settings, Downloads, and the Creators and Mods for adults panels of Settings, GameBanana.
-// Owner: SETTINGS/AI area.
+// The panels of Settings, Mods (turning mods on, mod update checks, the trash, and under Advanced settings reloading
+// the game, watching the Mods folders, and mods a game update broke), Settings, Downloads, and the Creators and Mods
+// for adults panels of Settings, GameBanana. Owner: SETTINGS/AI area.
 import { useState } from "react";
 import { errorText, library, type GameState } from "../../lib/api";
 import { autoReloadPref } from "../../lib/reload";
-import { creatorStylesPref, uberstylesPref, pref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
+import { creatorStylesPref, uberstylesPref, supportLinksPref, pref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
 import { go, useGame, useGames } from "../../lib/store";
 import { openProblems } from "../library/problemsPlace";
 import { Avatar, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle } from "../../ui/kit";
@@ -68,26 +68,43 @@ export function EnableNewSwitch({ size, label }: { size?: "sm"; label?: string }
 export function ModsSection() {
   const shown = useGames().filter((g) => g.shown);
   return (
-    <Panel title={t("Turning mods on and reloading the game")} icon="mods" id="mods">
+    <Panel title={t("Turning mods on")} icon="mods" id="mods">
       <div className="set-rows">
-        <SetRow id="set-enable-new" label={t("Turn on new mods")} hint={t("A mod you install turns on right away, and the character's other skin turns off unless that game is set to Keep")}
-          tip={t("Off, new mods wait in Mods, turned off, until you turn them on. Updates keep the mod on or off as it was")}>
+        <SetRow id="set-enable-new" label={t("Turn on new mods")}
+          tip={t("The character's other skin turns off unless that game is set to Keep. Updates keep a mod on or off as it was")}>
           <EnableNewSwitch />
         </SetRow>
         <ShuffleRow />
-        <SetRow id="set-reload-after" label={t("Reload the game after each change")}
-          hint={t("Brings the running game to the front and presses the game's reload key after every change you make here")}
-          tip={t("Off, gachamod stays in front and the title bar shows Reload in game while the game has changes to load. The Reload mods in game shortcut is in Settings, Hotkeys")}>
+      </div>
+      {shown.length > 0 && (
+        <div className="set-pergame one" id="set-pergame">
+          <div className="set-pergame-h"><span />
+            <span title={t("When you turn on a mod and the character already has another one on. Sub-mods don't count")}>{t("Another skin already on")}</span>
+          </div>
+          {shown.map((g) => <OneSkin key={g.id} game={g} />)}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+/** When the game loads a change: right after it, or per game when you go back to it. */
+export function ModsReloadSection() {
+  const shown = useGames().filter((g) => g.shown);
+  return (
+    <Panel title={t("Reloading the game")} icon="refresh" id="mods-reload">
+      <div className="set-rows">
+        <SetRow id="set-reload-after" label={t("Reload mods after each change")}
+          tip={t("Brings the game to the front after every change. Off, gachamod stays in front and the title bar shows Reload in game")}>
           <ReloadAfterChangeSwitch />
         </SetRow>
       </div>
       {shown.length > 0 && (
-        <div className="set-pergame" id="set-pergame">
+        <div className="set-pergame one" id="set-pergame-reload">
           <div className="set-pergame-h"><span />
-            <span title={t("What happens when you turn on a mod and the character already has another one on. Sub-mods never count. A mod that just installed only follows Keep: otherwise the other skin goes off, and Ctrl+Z puts it back")}>{t("Another skin already on")}</span>
-            <span title={t("When you switch back to the game after a change, gachamod presses the game's reload key there, so 3DMigoto loads the mods again. The key is F10 unless the game's d3dx.ini sets another")}>{t("Reload when you go back")}</span>
+            <span title={t("When you switch back to the game after a change, gachamod reloads the mods there")}>{t("Reload when you go back")}</span>
           </div>
-          {shown.map((g) => <PerGame key={g.id} game={g} />)}
+          {shown.map((g) => <ReloadOnBack key={g.id} game={g} />)}
         </div>
       )}
     </Panel>
@@ -116,15 +133,23 @@ const ONE_SKIN: Array<{ value: string; label: string; title: string }> = [
   { value: "0", label: t("Keep"), title: t("Keep both on without asking") },
 ];
 
-function PerGame({ game }: { game: GameState }) {
+function OneSkin({ game }: { game: GameState }) {
   // "1" is what older versions saved for the switch that was here: it asks now too
   const [one, setOne] = useSetting(`${game.id}.oneSkin`, "ask");
+  return (
+    <div className="set-pergame-r">
+      <span className="row"><GameBadge game={game} size={24} />{gameName(game)}</span>
+      <Segmented size="sm" label={t("{game}: another skin already on", { game: gameName(game) })} value={one === "auto" || one === "0" ? one : "ask"} onChange={setOne} options={ONE_SKIN} />
+    </div>
+  );
+}
+
+function ReloadOnBack({ game }: { game: GameState }) {
   const auto = autoReloadPref(game.id);
   const on = auto.use();
   return (
     <div className="set-pergame-r">
       <span className="row"><GameBadge game={game} size={24} />{gameName(game)}</span>
-      <Segmented size="sm" label={t("{game}: another skin already on", { game: gameName(game) })} value={one === "auto" || one === "0" ? one : "ask"} onChange={setOne} options={ONE_SKIN} />
       <Toggle size="sm" ariaLabel={t("{game}: reload when you go back", { game: gameName(game) })} checked={on}
         onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
     </div>
@@ -146,19 +171,29 @@ export function InstallingSection() {
   return (
     <Panel title={t("Downloads and installing")} icon="downloads" id="installing">
       <div className="set-rows">
-        <SetRow id="set-archives" label={t("Delete downloaded archives")} hint={t("The .zip or .7z goes once the mod is installed")}>
+        <SetRow id="set-archives" label={t("Delete downloaded archives")}>
           <Toggle checked={!keep} onChange={(v) => void keepArchivesPref.set(!v, v ? t("Deleting archives after installs") : t("Keeping archives after installs"))} />
         </SetRow>
-        <SetRow id="set-all-parts" label={t("Install every mod in an archive")} hint={t("Skips the window that asks which ones to install")}
+        <SetRow id="set-all-parts" label={t("Install every mod in an archive")}
           tip={t("Some downloads hold several mods, like a skin and the icons. They install as one mod, and the details let you turn each part on or off")}>
           <Switch p={installAllPartsPref} on={t("Archives with several mods install all of them")} off={t("Asking which mods to install from an archive")} />
         </SetRow>
-        <SetRow id="set-other-servers" label={t("Move slow downloads to another server")} hint={t("When a GameBanana download stays under 1 MB/s")}
-          tip={t("GameBanana sends each file to one of several file servers, and sometimes that server is slow while the others are fast. The download carries on from where it was on another one")}>
+        <SetRow id="set-other-servers" label={t("Move slow downloads to another server")}
+          tip={t("When a GameBanana download stays under 1 MB/s, it carries on from another GameBanana server")}>
           <Switch p={otherServersPref} on={t("Slow downloads move to another server")} off={t("Downloads stay on the server GameBanana picks")} />
         </SetRow>
-        <SetRow id="set-review-unsure" label={t("Ask me to check files gachamod can't place")} hint={t("Files with no .ini that nothing says where to put")}
-          tip={t("They go in Mods as they came, and the download's row says so. This adds a message with a button that shows the files")}>
+      </div>
+    </Panel>
+  );
+}
+
+/** What gachamod does with a new mod's files it can't place and with its toggles. */
+export function NewModsSection() {
+  return (
+    <Panel title={t("New mods' files and keys")} icon="key" id="new-mods">
+      <div className="set-rows">
+        <SetRow id="set-review-unsure" label={t("Ask me to check files gachamod can't place")}
+          tip={t("Files with no .ini still go in Mods as they came. This adds a message with a button that shows them")}>
           <Switch p={reviewUnsurePref} on={t("Asking you to check files gachamod can't place")} off={t("Stopped asking about files gachamod can't place")} />
         </SetRow>
         <SetRow id="set-onscreen" label={t("Toggles only while on screen, for new mods")}
@@ -170,20 +205,30 @@ export function InstallingSection() {
   );
 }
 
-/** The checks gachamod runs on mods by itself. Each has a switch. gachamod's own updates are on About and updates. */
+/** Whether gachamod looks for new versions of your mods. gachamod's own updates are on About and updates. */
 export function AutomaticSection() {
   return (
-    <Panel title={t("Mod update checks and rescans")} icon="refresh" id="automatic">
+    <Panel title={t("Mod update checks")} icon="update" id="automatic">
       <div className="set-rows">
-        <SetRow id="set-mod-updates" label={t("Check mods for updates")} hint={t("When you open Mods, and every 30 minutes")}>
+        <SetRow id="set-mod-updates" label={t("Check mods for updates")} tip={t("When you open Mods, and every 30 minutes")}>
           <Switch p={modUpdateCheckPref} on={t("Checking mods for updates")} off={t("Stopped checking mods for updates")} />
         </SetRow>
-        <SetRow id="set-watch-mods" label={t("Watch Mods folders for changes")} hint={t("Mods you add, rename or delete in Explorer show up at once")}
-          tip={t("gachamod rescans a game's Mods folder a moment after something changes there, including changes made by other mod managers")}>
+      </div>
+    </Panel>
+  );
+}
+
+/** How gachamod notices mods added, renamed or deleted outside it. Each has a switch. */
+export function RescansSection() {
+  return (
+    <Panel title={t("Watching the Mods folders")} icon="refresh" id="rescans">
+      <div className="set-rows">
+        <SetRow id="set-watch-mods" label={t("Watch Mods folders for changes")}
+          tip={t("Mods you add, rename, or delete in Explorer or another mod manager show up at once")}>
           <Switch p={watchModsPref} on={t("Watching Mods folders for changes")} off={t("Stopped watching Mods folders")} />
         </SetRow>
-        <SetRow id="set-rescan" label={t("Rescan mods when Mods opens")} hint={t("Finds mods you added to the folder by hand")}
-          tip={t("While Mods folders are watched, this runs only the first time Mods opens after gachamod starts")}>
+        <SetRow id="set-rescan" label={t("Rescan mods when Mods opens")}
+          tip={t("Finds mods you added to the folder by hand. While Mods folders are watched, this runs only the first time Mods opens after gachamod starts")}>
           <Switch p={autoRescanPref} on={t("Rescanning mods automatically")} off={t("Stopped rescanning mods automatically")} />
         </SetRow>
       </div>

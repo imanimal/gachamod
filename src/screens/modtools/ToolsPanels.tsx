@@ -427,7 +427,9 @@ async function openIni(game: string | null, h: HashHit) {
 
 // ── packs ──
 
-export function PacksPanel() {
+/** Sharing mods and profiles as one .gachamod file, and importing one. On Settings › Sharing with its id, and on Mods as
+ *  a `copy` without it. */
+export function PacksPanel({ copy }: { copy?: boolean }) {
   const g = useGame();
   const games = useGames();
   const withMods = games.filter((x) => x.modsDir && x.modCount > 0);
@@ -448,10 +450,7 @@ export function PacksPanel() {
   };
 
   return (
-    <Panel id="packs" title={t(".gachamod files")} icon="package" className="tp tp-packs">
-      <p className="hint tp-intro">
-        {t("A .gachamod file lists mods with everything you set on them (on or off, options, key changes, profiles). Mods from GameBanana go in as links, so a whole library is usually a few KB and the other PC downloads the rest. Opening one in Windows also works.")}
-      </p>
+    <Panel id={copy ? undefined : "packs"} title={t(".gachamod files")} icon="package" className="tp tp-packs">
       <div className="tp-packs-a row">
         <Button icon="share" disabled={!g} onClick={() => share("game")}
           title={g ? t("Every {game} mod and profile in one file", { game: gameShort(g) }) : undefined}>{g ? t("Share {game} library", { game: gameShort(g) }) : t("Share library")}</Button>

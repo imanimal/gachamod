@@ -1,11 +1,13 @@
 //! Archive listing and extraction: .zip (zip), .7z (sevenz-rust2) and .rar (unrar, the bundled UnRAR source).
-//! Every entry path is checked before anything is written: no absolute paths, drive letters or `..`, so an archive
-//! cannot write outside its staging folder. Links and devices are skipped; only regular files are extracted.
+//! Every entry path is checked before anything is written: no absolute paths, drive letters, `..`, streams or device
+//! names, so an archive cannot write outside its staging folder. Links and devices are skipped; only regular files
+//! are extracted, never through a link, and never more files or bytes than the archive claims and the drive can hold.
 
 use crate::error::{Error, Result};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format { Zip, SevenZ, Rar }
@@ -22,28 +24,77 @@ pub fn detect(path: &Path) -> Result<Format> {
         Some("zip") => Ok(Format::Zip),
         Some("7z") => Ok(Format::SevenZ),
         Some("rar") => Ok(Format::Rar),
-        _ => Err(Error::Archive("Not a .zip, .7z or .rar archive".into())),
+        _ => Err(Error::Archive("Not a .zip, .7z, or .rar archive".into())),
     }
 }
 
-/// A relative path that stays inside its base, with forward slashes; None for anything unsafe.
+/// A relative path that stays inside its base; None for anything unsafe.
 pub fn safe_relative(name: &str) -> Option<PathBuf> {
     let name = name.replace('\\', "/");
-    if name.starts_with('/') || name.contains('\0') { return None; }
+    if name.starts_with('/') { return None; }
+    // `:` is a drive letter or an alternate data stream (C:, file:stream); the rest can't be in a Windows name
+    if name.chars().any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*')) { return None; }
     let mut out = PathBuf::new();
-    for c in Path::new(&name).components() {
-        match c {
-            Component::Normal(p) => {
-                let s = p.to_string_lossy();
-                // a drive letter or alternate data stream (C:, file:stream) has no place in an archive path
-                if s.contains(':') { return None; }
-                out.push(p);
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
-        }
+    for part in name.split('/') {
+        if part.is_empty() || part == "." { continue; }
+        // Windows drops trailing dots and spaces, so ".. " or "..." would act like ".."
+        let part = part.trim_end_matches(['.', ' ']);
+        if part.is_empty() || reserved(part) { return None; }
+        out.push(part);
     }
     (!out.as_os_str().is_empty()).then_some(out)
+}
+
+/// A name Windows keeps for a device (`con`, `nul.txt`, `COM1.ini`): writing to it reaches the device, not a file.
+fn reserved(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") { return true; }
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    port.is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+}
+
+/// Most files and bytes one archive may unpack to. Mods stay far below this; an archive bomb doesn't.
+pub const MAX_FILES: usize = 200_000;
+pub const MAX_BYTES: u64 = 128 << 30;
+/// A .rar's files are read into memory before they're written, so one file in a .rar can't be bigger than this.
+const RAR_FILE_MAX: u64 = 512 << 20;
+
+pub const TOO_BIG: &str = "This archive unpacks to more than 200,000 files or 128 GB, too much for one mod";
+const RAR_TOO_BIG: &str = "This .rar holds a file over 512 MB, which gachamod can't unpack. Unpack it with 7-Zip, then drop the folder on gachamod";
+
+/// What an archive says it holds, checked against the limits and the free space under `dest`.
+fn budget(files: usize, bytes: u64, dest: &Path) -> Result<()> {
+    if files > MAX_FILES || bytes > MAX_BYTES { return Err(Error::Archive(TOO_BIG.into())); }
+    crate::platform::ensure_room(dest, bytes)
+}
+
+/// Copy one entry, never more than the `claim` bytes the archive says it holds: more means a damaged or hostile file.
+fn copy_entry(r: impl io::Read, out: &mut File, claim: u64) -> io::Result<u64> {
+    let n = io::copy(&mut r.take(claim.saturating_add(1)), out)?;
+    if n > claim { return Err(io::Error::new(io::ErrorKind::InvalidData, "a file is bigger than the archive says")); }
+    Ok(n)
+}
+
+/// Where `rel` goes under `dest`, with its folders made. None when something is in the way (a file where a folder
+/// goes, a folder where the file goes) or a folder on the way is a link, so nothing is ever written through a link.
+fn target(dest: &Path, rel: &Path, made: &mut HashSet<PathBuf>) -> Result<Option<PathBuf>> {
+    let mut dir = dest.to_path_buf();
+    for c in rel.parent().into_iter().flat_map(Path::components) {
+        dir.push(c);
+        if made.contains(&dir) { continue; }
+        match fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir(&dir)?,
+            Err(e) => return Err(e.into()),
+        }
+        made.insert(dir.clone());
+    }
+    let t = dest.join(rel);
+    match fs::symlink_metadata(&t) {
+        Ok(m) if !m.is_file() || m.file_type().is_symlink() => Ok(None),
+        _ => Ok(Some(t)),
+    }
 }
 
 /// How a damaged archive's error starts, so a caller can tell it from others (and fetch the file again).
@@ -51,6 +102,38 @@ pub const DAMAGED: &str = "The archive is damaged or incomplete";
 
 /// What a reader's error means for the player: the file is broken or cut short (a download that stopped early).
 fn damaged(e: impl std::fmt::Display) -> Error { Error::Archive(format!("{DAMAGED} ({e}). Download it again")) }
+
+/// An archive with a password, or packed in a way these readers don't know. Downloading it again won't help, so
+/// these don't start with DAMAGED.
+const LOCKED: &str = "This archive has a password, which gachamod can't open. Unpack it with 7-Zip, then drop the folder on gachamod";
+const UNSUPPORTED: &str = "This archive is packed in a way gachamod can't open. Unpack it with 7-Zip, then drop the folder on gachamod";
+
+fn zip_error(e: zip::result::ZipError) -> Error {
+    use zip::result::ZipError as Z;
+    match e {
+        Z::InvalidPassword => Error::Archive(LOCKED.into()),
+        Z::UnsupportedArchive(m) if m == Z::PASSWORD_REQUIRED => Error::Archive(LOCKED.into()),
+        Z::UnsupportedArchive(_) => Error::Archive(UNSUPPORTED.into()),
+        e => damaged(e),
+    }
+}
+
+fn sevenz_error(e: sevenz_rust2::Error) -> Error {
+    use sevenz_rust2::Error as S;
+    match e {
+        S::PasswordRequired | S::MaybeBadPassword(_) => Error::Archive(LOCKED.into()),
+        S::UnsupportedCompressionMethod(_) | S::ExternalUnsupported | S::Unsupported(_) | S::UnsupportedVersion { .. } => Error::Archive(UNSUPPORTED.into()),
+        e => damaged(e),
+    }
+}
+
+fn rar_error(e: unrar::error::UnrarError) -> Error {
+    use unrar::error::Code as C;
+    match e.code {
+        C::MissingPassword | C::BadPassword => Error::Archive(LOCKED.into()),
+        _ => damaged(e),
+    }
+}
 
 /// An error from writing the extracted files (not from reading the archive).
 fn writing(e: &io::Error) -> bool {
@@ -134,66 +217,93 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Vec<String>> { extract_with(p
 
 /// `extract`, telling `written` the size of each file once it is out.
 pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)) -> Result<Vec<String>> {
+    let format = detect(path)?;
     fs::create_dir_all(dest)?;
+    if fs::symlink_metadata(dest)?.file_type().is_symlink() {
+        return Err(Error::Invalid(format!("{} is a link, so nothing was unpacked into it", dest.display())));
+    }
     let mut written = Vec::new();
-    let target = |rel: &Path| -> Result<PathBuf> {
-        let t = dest.join(rel);
-        if let Some(parent) = t.parent() { fs::create_dir_all(parent)?; }
-        Ok(t)
-    };
-    match detect(path)? {
+    let mut made = HashSet::new();
+    match format {
         Format::Zip => {
-            let mut z = zip::ZipArchive::new(File::open(path)?).map_err(damaged)?;
-            for i in 0..z.len() {
-                let mut f = z.by_index(i).map_err(damaged)?;
+            let mut z = zip::ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+            let names = zip_names(&mut z)?;
+            let (mut files, mut bytes) = (0usize, 0u64);
+            for (i, name) in names.iter().enumerate() {
+                let f = z.by_index_raw(i).map_err(zip_error)?;
+                if f.is_file() && safe_relative(name).is_some() { files += 1; bytes = bytes.saturating_add(f.size()); }
+            }
+            budget(files, bytes, dest)?;
+            for (i, name) in names.iter().enumerate() {
+                let mut f = z.by_index(i).map_err(zip_error)?;
                 if !f.is_file() { continue; }
-                let Some(rel) = safe_relative(f.name()) else { continue };
-                let mut out = File::create(target(&rel)?)?;
-                let n = io::copy(&mut f, &mut out).map_err(|e| if !writing(&e) && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() })?;
+                let Some(rel) = safe_relative(name) else { continue };
+                let Some(t) = target(dest, &rel, &mut made)? else { continue };
+                let claim = f.size();
+                let mut out = File::create(&t)?;
+                let n = copy_entry(&mut f, &mut out, claim).map_err(|e| if !writing(&e) && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() })?;
                 written_bytes(n);
                 written.push(rel_string(&rel));
             }
         }
         Format::SevenZ => {
-            let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(damaged)?;
+            let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(sevenz_error)?;
+            let wanted = |e: &sevenz_rust2::ArchiveEntry| !e.is_directory() && !e.is_anti_item() && safe_relative(e.name()).is_some();
+            let (files, bytes) = r.archive().files.iter().filter(|e| wanted(e)).fold((0usize, 0u64), |(n, b), e| (n + 1, b.saturating_add(e.size())));
+            budget(files, bytes, dest)?;
             let mut err: Option<Error> = None;
-            r.for_each_entries(|entry, reader| {
+            let res = r.for_each_entries(|entry, reader| {
                 // an entry without a stream is an empty file: it is written like any other (the reader is empty)
-                if entry.is_directory() { return Ok(true); }
-                let Some(rel) = safe_relative(entry.name()) else {
-                    // solid archives must still be read through
-                    io::copy(reader, &mut io::sink())?;
-                    return Ok(true);
+                let t = if wanted(entry) { safe_relative(entry.name()).map(|rel| (target(dest, &rel, &mut made), rel)) } else { None };
+                let (t, rel) = match t {
+                    Some((Ok(Some(t)), rel)) => (t, rel),
+                    Some((Err(e), _)) => { err = Some(e); return Err(io::Error::other("stopped").into()); }
+                    _ => {
+                        // solid archives must still be read through
+                        io::copy(reader, &mut io::sink())?;
+                        return Ok(true);
+                    }
                 };
-                match target(&rel).and_then(|t| File::create(t).map_err(Error::from)) {
-                    Ok(mut out) => match io::copy(reader, &mut out) {
-                        Ok(n) => { written_bytes(n); written.push(rel_string(&rel)); Ok(true) }
-                        // a full drive is not a damaged archive
-                        Err(e) if writing(&e) => { err = Some(e.into()); Ok(false) }
-                        Err(e) => Err(e.into()),
-                    },
-                    Err(e) => { err = Some(e); Ok(false) }
+                let copied = File::create(&t).and_then(|mut out| copy_entry(reader, &mut out, entry.size()));
+                match copied {
+                    Ok(n) => { written_bytes(n); written.push(rel_string(&rel)); Ok(true) }
+                    // a full drive is not a damaged archive; stop here, since a false return only ends this block
+                    Err(e) if writing(&e) => { err = Some(e.into()); Err(io::Error::other("stopped").into()) }
+                    Err(e) => Err(e.into()),
                 }
-            }).map_err(damaged)?;
+            });
             if let Some(e) = err { return Err(e); }
+            res.map_err(sevenz_error)?;
         }
         Format::Rar => {
-            let mut arch = unrar::Archive::new(path).open_for_processing().map_err(damaged)?;
-            while let Some(header) = arch.read_header().map_err(damaged)? {
+            let (mut files, mut bytes) = (0usize, 0u64);
+            for e in unrar::Archive::new(path).open_for_listing().map_err(rar_error)? {
+                let e = e.map_err(rar_error)?;
+                if !e.is_file() || safe_relative(&e.filename.to_string_lossy()).is_none() { continue; }
+                if e.unpacked_size > RAR_FILE_MAX { return Err(Error::Archive(RAR_TOO_BIG.into())); }
+                files += 1;
+                bytes = bytes.saturating_add(e.unpacked_size);
+            }
+            budget(files, bytes, dest)?;
+            let mut arch = unrar::Archive::new(path).open_for_processing().map_err(rar_error)?;
+            while let Some(header) = arch.read_header().map_err(rar_error)? {
                 let entry = header.entry();
+                let claim = entry.unpacked_size;
                 let rel = entry.is_file().then(|| safe_relative(&entry.filename.to_string_lossy())).flatten();
+                let t = match rel { Some(rel) => target(dest, &rel, &mut made)?.map(|t| (t, rel)), None => None };
+                if t.is_some() && claim > RAR_FILE_MAX { return Err(Error::Archive(RAR_TOO_BIG.into())); }
                 // read the entry and write it ourselves, as for zip and 7z: UnRAR's own extraction would follow
                 // symlink, hardlink and file-copy entries, which can point outside the folder
-                arch = match rel {
-                    Some(rel) => {
-                        let t = target(&rel)?;
-                        let (data, next) = header.read().map_err(damaged)?;
-                        std::fs::write(&t, &data)?;
+                arch = match t {
+                    Some((t, rel)) => {
+                        let (data, next) = header.read().map_err(rar_error)?;
+                        if data.len() as u64 > claim { return Err(damaged("a file is bigger than the archive says")); }
+                        fs::write(&t, &data)?;
                         written_bytes(data.len() as u64);
                         written.push(rel_string(&rel));
                         next
                     }
-                    None => header.skip().map_err(damaged)?,
+                    None => header.skip().map_err(rar_error)?,
                 };
             }
         }
@@ -222,6 +332,119 @@ mod tests {
         assert_eq!(safe_relative("./x"), Some(PathBuf::from("x")));
         for bad in ["../x", "a/../../x", "/etc/passwd", "C:/Windows/x", "C:\\x", "a/file:stream", ""] {
             assert!(safe_relative(bad).is_none(), "{bad}");
+        }
+        // Windows would read these as ".." or as a device
+        for bad in [".. /x", "a/.../x", "a/. ./x", "\\\\server\\share\\x", "con", "a/NUL.txt", "lpt1.ini", "Com9", "COM¹.x", "conin$",
+            "a/b?.ini", "a/b*.ini", "a<b", "a|b", "a\"b", "a\u{1}b", "a/b\0c"] {
+            assert!(safe_relative(bad).is_none(), "{bad}");
+        }
+        // trailing dots and spaces are dropped, the way Windows would
+        assert_eq!(safe_relative("Mod. /a.ini ").map(|p| rel_string(&p)), Some("Mod/a.ini".into()));
+        assert_eq!(safe_relative("console.ini").map(|p| rel_string(&p)), Some("console.ini".into()));
+        assert_eq!(safe_relative("COM10.ini").map(|p| rel_string(&p)), Some("COM10.ini".into()));
+    }
+
+    /// A zip whose entry names are these bytes with no Unicode flag, the way Windows' own zip writes them.
+    fn zip_with_raw_names(path: &Path, names: &[Vec<u8>]) {
+        let holders: Vec<String> = names.iter().enumerate().map(|(i, n)| ((b'a' + i as u8) as char).to_string().repeat(n.len())).collect();
+        {
+            let mut z = zip::ZipWriter::new(File::create(path).unwrap());
+            for h in &holders {
+                z.start_file(h.as_str(), zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let mut b = fs::read(path).unwrap();
+        for (h, n) in holders.iter().zip(names) {
+            let mut at = 0;
+            while let Some(p) = b[at..].windows(h.len()).position(|w| w == h.as_bytes()) {
+                b[at + p..at + p + h.len()].copy_from_slice(n);
+                at += p + h.len();
+            }
+        }
+        fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn names_from_chinese_and_japanese_pcs_read_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = |e: &'static encoding_rs::Encoding, s: &str| { let mut v = e.encode(s).0.into_owned(); v.extend_from_slice(b"/a.ini"); v };
+        let zp = dir.path().join("cn.zip");
+        zip_with_raw_names(&zp, &[name(encoding_rs::GBK, "头发"), name(encoding_rs::GBK, "衣服")]);
+        assert_eq!(list(&zp).unwrap(), ["头发/a.ini", "衣服/a.ini"]);
+        let out = dir.path().join("cn");
+        extract(&zp, &out).unwrap();
+        assert!(out.join("头发/a.ini").is_file() && out.join("衣服/a.ini").is_file());
+        let zp = dir.path().join("jp.zip");
+        zip_with_raw_names(&zp, &[name(encoding_rs::SHIFT_JIS, "テスト")]);
+        assert_eq!(list(&zp).unwrap(), ["テスト/a.ini"]);
+        // plain names stay as they are
+        let zp = dir.path().join("en.zip");
+        zip_with_raw_names(&zp, &[b"Body/a.ini".to_vec()]);
+        assert_eq!(list(&zp).unwrap(), ["Body/a.ini"]);
+    }
+
+    #[test]
+    fn limits_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(budget(10, 1 << 20, dir.path()).is_ok());
+        assert_eq!(budget(MAX_FILES + 1, 0, dir.path()).unwrap_err().to_string(), TOO_BIG);
+        assert_eq!(budget(1, MAX_BYTES + 1, dir.path()).unwrap_err().to_string(), TOO_BIG);
+    }
+
+    #[test]
+    fn an_entry_bigger_than_it_claims_is_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let zp = dir.path().join("m.zip");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
+            z.start_file("a.ini", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            z.write_all(b"hello world").unwrap();
+            z.finish().unwrap();
+        }
+        // say 3 bytes in both headers, with 11 stored
+        let mut b = fs::read(&zp).unwrap();
+        let at = |b: &[u8], sig: &[u8]| b.windows(4).position(|w| w == sig).unwrap();
+        let (l, c) = (at(&b, b"PK\x03\x04"), at(&b, b"PK\x01\x02"));
+        b[l + 22..l + 26].copy_from_slice(&3u32.to_le_bytes());
+        b[c + 24..c + 28].copy_from_slice(&3u32.to_le_bytes());
+        fs::write(&zp, &b).unwrap();
+        let e = extract(&zp, &dir.path().join("out")).unwrap_err().to_string();
+        assert!(e.starts_with(DAMAGED), "{e}");
+        assert!(fs::metadata(dir.path().join("out/a.ini")).map_or(true, |m| m.len() <= 4));
+    }
+
+    #[test]
+    fn nothing_is_written_through_what_is_in_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let zp = dir.path().join("m.zip");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            for name in ["x", "x/y.ini", "link/z.ini", "ok/a.ini"] {
+                z.start_file(name, o).unwrap();
+                z.write_all(b"data").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let out = dir.path().join("out");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        // a junction left in the folder must not be followed
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(out.join("link")).arg(&outside)
+            .output().is_ok_and(|o| o.status.success());
+        #[cfg(not(windows))]
+        let linked = std::os::unix::fs::symlink(&outside, out.join("link")).is_ok();
+        let got = extract(&zp, &out).unwrap();
+        assert!(got.contains(&"ok/a.ini".to_string()) && got.contains(&"x".to_string()));
+        // "x" is a file, so "x/y.ini" has nowhere to go
+        assert!(!got.contains(&"x/y.ini".to_string()));
+        if linked {
+            assert!(!got.contains(&"link/z.ini".to_string()));
+            assert!(fs::read_dir(&outside).unwrap().next().is_none());
         }
     }
 

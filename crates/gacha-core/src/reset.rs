@@ -25,11 +25,14 @@ pub fn finish(data_dir: &Path) -> Result<Option<PathBuf>> {
     let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S").to_string();
     let keep = data_dir.join("backups").join(format!("before-reset-{stamp}"));
     std::fs::create_dir_all(&keep)?;
+    // only a folder that holds gachamod's database deletes what gachamod can get again: in any other (GACHAMOD_DATA
+    // set to a folder with other things in it) a "downloads" or "cache" may be someone else's, so it moves too
+    let ours = data_dir.join("gachamod.sqlite").is_file();
     for e in std::fs::read_dir(data_dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let p = e.path();
         if STAY.iter().any(|s| s.eq_ignore_ascii_case(&name)) { continue; }
-        if GO.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+        if ours && GO.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
             let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
             continue;
         }
@@ -63,5 +66,16 @@ mod tests {
         assert!(!p.join("gachamod.sqlite").exists() && !p.join("trash").exists() && !p.join("downloads").exists());
         assert!(p.join("logs").is_dir() && p.join("backups").join("123-0").is_dir());
         assert!(!p.join(NOTE).exists());
+    }
+
+    #[test]
+    fn a_reset_in_a_folder_without_gachamods_database_deletes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir_all(p.join("downloads")).unwrap();
+        std::fs::write(p.join("downloads").join("mine.zip"), "zip").unwrap();
+        request(p).unwrap();
+        let keep = finish(p).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(keep.join("downloads").join("mine.zip")).unwrap(), "zip");
     }
 }

@@ -1178,12 +1178,8 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   );
 }
 
-/** The Storage page in Settings: the overview, the biggest mods, mods installed twice and the backups. */
-export function StoragePage() {
-  return <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage /><BackupsPanel onPage /></>;
-}
-
-// the page itself; its panels ("Disk space", "Biggest mods", "Mods installed twice", "Backups") are listed by settingsSearch.ts
+// the page itself; its panels ("Disk space", "Biggest mods", "Mods installed twice", "Picture and window caches",
+// "Backups") are listed by settingsSearch.ts
 registerCommands("storage", () => [
   { id: "page:storage", title: t("Storage"), section: "Pages", icon: "box", where: t("Settings"),
     keywords: "disk space storage size cleanup clean free space duplicates big biggest", run: () => go({ view: "settings", section: "disk" }) },

@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 pub const CANCELLED: &str = "Cancelled. Retry resumes it";
+/// The finished file isn't the one the site lists (its MD5 differs).
+pub const DAMAGED: &str = "The download was damaged. Try again.";
+
+/// How often a download checks that the drive still has room, in bytes written.
+const ROOM_EVERY: u64 = 64 << 20;
 
 pub struct Downloaded { pub path: PathBuf, pub size: u64, pub md5: String }
 
@@ -48,10 +53,29 @@ pub fn gb_other_servers(at: &Url) -> Vec<Url> {
     }).collect()
 }
 
-/// A file name safe on Windows.
+/// The site a link is on, as people know it: GameBanana and GitHub by name (their file servers too), else the host.
+pub fn site_of(url: &str) -> String {
+    let host = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).unwrap_or_default();
+    let on = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    if on("gamebanana.com") { "GameBanana".into() }
+    else if on("github.com") || on("githubusercontent.com") { "GitHub".into() }
+    else if host.is_empty() { "The server".into() }
+    else { host.trim_start_matches("www.").to_string() }
+}
+
+/// A file name safe on Windows: no path characters, not a device name like `con.zip`, and short enough to fit.
 pub fn safe_file_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let s = s.trim().trim_end_matches(['.', ' ']).to_string();
+    let mut s = s.trim().trim_end_matches(['.', ' ']).to_string();
+    // long names lose the middle, so the extension stays
+    if s.chars().count() > 150 {
+        let ext: String = Path::new(&s).extension().map(|e| e.to_string_lossy().chars().take(16).collect()).unwrap_or_default();
+        let stem: String = s.chars().take(150 - ext.len().min(16) - 1).collect();
+        s = if ext.is_empty() { stem } else { format!("{}.{ext}", stem.trim_end_matches(['.', ' '])) };
+    }
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || matches!(n, "¹" | "²" | "³"));
+    if port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") { s.insert(0, '_'); }
     if s.is_empty() { "download.bin".into() } else { s }
 }
 
@@ -67,13 +91,15 @@ pub fn part_path(dir: &Path, file_name: &str) -> PathBuf {
 /// back to `url` if that server fails.
 pub async fn download(http: &reqwest::Client, url: &str, dir: &Path, file_name: &str, switch: Option<&Switch>,
                       progress: impl FnMut(u64, Option<u64>) -> bool) -> Result<Downloaded> {
-    download_noting(http, url, dir, file_name, switch, progress, |_| {}).await
+    download_noting(http, url, dir, file_name, switch, None, progress, |_| {}).await
 }
 
 /// `download`, telling `note` what it is doing when that isn't receiving bytes: connecting, waiting to try again
 /// after the connection dropped, moving to another server, checking the finished file. An empty note means bytes are
-/// arriving and there is nothing more to say.
-pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file_name: &str, switch: Option<&Switch>,
+/// arriving and there is nothing more to say. With `md5`, a finished file with another hash is deleted and never
+/// becomes the real file.
+#[allow(clippy::too_many_arguments)]
+pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file_name: &str, switch: Option<&Switch>, md5: Option<&str>,
                              mut progress: impl FnMut(u64, Option<u64>) -> bool, mut note: impl FnMut(String)) -> Result<Downloaded> {
     tokio::fs::create_dir_all(dir).await?;
     let path = dir.join(safe_file_name(file_name));
@@ -141,10 +167,40 @@ pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file
     }
     // hash the finished file in one pass (it may have arrived in pieces)
     note("Checking the downloaded file".into());
-    let (size, md5) = hash_file(&part).await?;
-    tokio::fs::rename(&part, &path).await?;
-    Ok(Downloaded { path, size, md5 })
+    let (size, got) = hash_file(&part).await?;
+    if md5.is_some_and(|w| !w.trim().eq_ignore_ascii_case(&got)) {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(Error::Invalid(DAMAGED.into()));
+    }
+    let path = finish(&part, &path).await?;
+    Ok(Downloaded { path, size, md5: got })
 }
+
+/// Rename the finished `.part` to `path`, or to `name (2).ext` and so on when a file is there: never over one.
+async fn finish(part: &Path, path: &Path) -> Result<PathBuf> {
+    let (part, path) = (part.to_path_buf(), path.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        for n in 1..100 {
+            let to = if n == 1 { path.clone() } else { path.with_file_name(format!("{stem} ({n}){ext}")) };
+            match crate::platform::rename_new(&part, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(Error::Conflict("Couldn't name the downloaded file. Clear some old downloads, then try again".into()))
+    }).await.map_err(|e| Error::Invalid(e.to_string()))?
+}
+
+/// A failed try worth repeating by itself after a pause: no answer, a dropped connection, or a busy server. A site
+/// limiting this PC (429) isn't asked again so soon.
+fn worth_again(e: &Error) -> bool {
+    matches!(e, Error::Network(_) | Error::Unreachable { .. } | Error::Site { status: 408 | 500..=599, .. })
+}
+
+fn mb(bytes: u64) -> String { format!("{:.1}", bytes as f64 / 1_048_576.0) }
 
 fn pause_secs(attempt: u32) -> u64 { 2u64.pow(attempt.min(4)) }
 async fn pause(attempt: u32) { tokio::time::sleep(Duration::from_secs(pause_secs(attempt))).await; }
@@ -214,11 +270,15 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
     if strict && size.is_some() && total != size { return Err(Error::Network("the copy is another size".into())); }
     let at = resp.url().clone();
     let watch = watch.filter(|s| !(s.others)(&at).is_empty());
+    let to_go = |received: u64| total.map_or(0, |t| t.saturating_sub(received));
+    // room for the rest before a byte is written, and again every so often (a size the server didn't give)
+    let dir = part.parent().unwrap_or(Path::new("."));
+    crate::platform::ensure_room(dir, to_go(received))?;
     let mut file = if resumed { tokio::fs::OpenOptions::new().append(true).open(part).await? } else { tokio::fs::File::create(part).await? };
     let mut stream = resp.bytes_stream();
     flowing();
-    let to_go = |received: u64| total.map_or(0, |t| t.saturating_sub(received));
     let mut window = (Instant::now(), received);
+    let mut checked = received;
     loop {
         let next = match watch {
             Some(s) => match tokio::time::timeout(s.window, stream.next()).await {
@@ -230,9 +290,17 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
             None => stream.next().await,
         };
         let Some(chunk) = next else { break };
-        let chunk = chunk.map_err(|e| Error::Network(format!("{}. Retry to resume", e.without_url())))?;
+        let chunk = chunk.map_err(|e| {
+            crate::logs::warn(format!("download from {site} dropped: {}", e.without_url()));
+            Error::Network(format!("The connection to {site} dropped. Retry to resume"))
+        })?;
         file.write_all(&chunk).await?;
         received += chunk.len() as u64;
+        if received - checked >= ROOM_EVERY {
+            checked = received;
+            // the part stays, so Retry resumes once there is room
+            if let Err(e) = crate::platform::ensure_room(dir, to_go(received)) { file.flush().await?; return Err(e); }
+        }
         // false: the user cancelled; the part stays, so starting it again resumes
         if !progress(received, total) { file.flush().await?; return Err(Error::Invalid(CANCELLED.into())); }
         if let Some(s) = watch {
@@ -364,10 +432,78 @@ mod tests {
         assert!(gb_other_servers(&"https://github.com/x/y/releases/download/v1/a.zip".parse().unwrap()).is_empty());
     }
 
+    /// A server that answers every request with `status` and no body.
+    fn serve_status(status: &'static str) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                }
+                let mut s = s;
+                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        format!("http://{addr}/mods/file.zip")
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_names_the_site_and_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = download(&http(), &serve_status("404 Not Found"), dir.path(), "m.zip", None, |_, _| true).await.err().unwrap();
+        assert!(matches!(&e, Error::Site { status: 404, .. }), "{e}");
+        assert_eq!(e.to_string(), "127.0.0.1 answered 404. m.zip didn't download");
+        let e = download(&http(), &serve_status("429 Too Many Requests"), dir.path(), "m.zip", None, |_, _| true).await.err().unwrap();
+        assert!(matches!(&e, Error::RateLimited { .. }), "{e}");
+    }
+
+    #[test]
+    fn sites() {
+        assert_eq!(site_of("https://gamebanana.com/dl/1835701"), "GameBanana");
+        assert_eq!(site_of("https://filecache46.gamebanana.com/mods/x.zip"), "GameBanana");
+        assert_eq!(site_of("https://github.com/x/y/releases/download/v1/a.zip"), "GitHub");
+        assert_eq!(site_of("https://www.example.com/a.zip"), "example.com");
+    }
+
     #[test]
     fn names() {
         assert_eq!(safe_file_name("ArchiveXL-4198-1-28-6.zip"), "ArchiveXL-4198-1-28-6.zip");
         assert_eq!(safe_file_name("a/b:c?.7z"), "a_b_c_.7z");
         assert_eq!(safe_file_name(" . "), "download.bin");
+        // device names would reach the device, not a file
+        assert_eq!(safe_file_name("con.zip"), "_con.zip");
+        assert_eq!(safe_file_name("LPT1"), "_LPT1");
+        assert_eq!(safe_file_name("console.zip"), "console.zip");
+        let long = safe_file_name(&format!("{}.zip", "x".repeat(400)));
+        assert!(long.chars().count() <= 150 && long.ends_with(".zip"), "{long}");
+    }
+
+    #[tokio::test]
+    async fn a_file_with_the_wrong_hash_never_lands() {
+        let body: &'static [u8] = b"not the file the site lists";
+        let url = serve(body);
+        let dir = tempfile::tempdir().unwrap();
+        let e = download_noting(&http(), &url, dir.path(), "m.zip", None, Some("00112233445566778899aabbccddeeff"), |_, _| true, |_| {}).await.err().unwrap();
+        assert_eq!(e.to_string(), DAMAGED);
+        assert!(!dir.path().join("m.zip").exists() && !dir.path().join("m.zip.part").exists());
+        // the right hash lands it, in any case
+        let md5 = hex::encode(Md5::digest(body)).to_ascii_uppercase();
+        let d = download_noting(&http(), &url, dir.path(), "m.zip", None, Some(&md5), |_, _| true, |_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&d.path).unwrap(), body);
+    }
+
+    #[tokio::test]
+    async fn a_finished_download_never_replaces_a_file() {
+        let body: &'static [u8] = b"new bytes";
+        let url = serve(body);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("m.zip"), "someone's file").unwrap();
+        let d = download(&http(), &url, dir.path(), "m.zip", None, |_, _| true).await.unwrap();
+        assert_eq!(d.path, dir.path().join("m (2).zip"));
+        assert_eq!(std::fs::read_to_string(dir.path().join("m.zip")).unwrap(), "someone's file");
+        assert_eq!(std::fs::read(&d.path).unwrap(), body);
     }
 }

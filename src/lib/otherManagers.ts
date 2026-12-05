@@ -1,15 +1,9 @@
-// Which other mod managers have mods gachamod can bring in, for the first-start offer. Settings > Mods, "Mods from
-// other managers" does the moving (screens/modtools/MovePanel.tsx).
-import { imm, migrate, nrmm, type GameState } from "./api";
-import { t } from "./i18n";
+// Which other mod managers have mods gachamod can bring in, for the first-start offer. lib/bringIn.ts finds and brings
+// them in; Settings > Mods, "Mods from other managers" does one at a time (screens/modtools/MovePanel.tsx).
+import type { GameState } from "./api";
+import { findAll, foundNames } from "./bringIn";
 
-/** Names of the managers with mods for any of these games (games with a Mods folder). Only reads. */
+/** Names of the managers with mods or presets for any of these games (games with a Mods folder). Only reads. */
 export async function findOtherManagers(list: GameState[]): Promise<string[]> {
-  const names = new Set<string>();
-  const [i, n] = await Promise.all([imm.detect().catch(() => null), nrmm.detect().catch(() => null)]);
-  if (i?.found && i.games.some((g) => g.mods > 0)) names.add(t("Integrated Mod Manager"));
-  if (n?.found && n.games.some((g) => g.mods > 0)) names.add(t("No Reload Mod Manager"));
-  const found = await Promise.all(list.filter((g) => g.modsDir).map((g) => migrate.detect(g.id).catch(() => [])));
-  for (const m of found.flat()) if (m.id !== "imm" && m.outside + m.presets > 0) names.add(m.name);
-  return [...names];
+  return foundNames(await findAll(list));
 }

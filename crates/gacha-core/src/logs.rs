@@ -1,7 +1,7 @@
 //! gachamod's own log and crash files, in "<data folder>/logs". Owner: SYSTEM area.
 //!
 //! gachamod.log is plain text, one line per thing that happened, newest last. Past about 1 MB it becomes
-//! gachamod.old.log and a new one starts. A panic writes crash-<time>.json next to it, and a run that ended without
+//! gachamod.old.log and a new one starts. The same line again within a minute is counted, not written. A panic writes crash-<time>.json next to it, and a run that ended without
 //! quitting (the process was killed, or crashed past what a panic hook sees) is noted at the next start. Telemetry
 //! sends crash files when crash reports are on (telemetry.rs). Text that leaves the computer goes through `scrub`.
 
@@ -53,15 +53,44 @@ pub fn write_from_window(level: Level, text: &str) { write_file(level, text) }
 fn write_file(level: Level, text: &str) {
     let Some(dir) = dir() else { return };
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let file = dir.join(LOG);
-    if file.metadata().is_ok_and(|m| m.len() > MAX) { let _ = std::fs::rename(&file, dir.join(OLD)); }
-    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) else { return };
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     let mut out = String::new();
+    let before = LAST.lock().map(|mut l| next_line(&mut l, level, text)).unwrap_or(Some(None));
+    match before {
+        None => return,
+        Some(Some((was, n))) => out.push_str(&format!("{now} {} (the line above came {n} more times)\r\n", was.tag())),
+        Some(None) => {}
+    }
     for (i, line) in text.trim_end().lines().enumerate() {
         out.push_str(&format!("{now} {} {}{line}\r\n", level.tag(), if i > 0 { "    " } else { "" }));
     }
-    let _ = f.write_all(out.as_bytes());
+    append_capped(&dir.join(LOG), &dir.join(OLD), MAX, out.as_bytes());
+}
+
+/// The line written last, so the same line again within a minute is counted instead of written (something that
+/// fails on every check would fill the log with it).
+struct Last { level: Level, text: String, at: std::time::Instant, repeats: u32 }
+static LAST: Mutex<Option<Last>> = Mutex::new(None);
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// None when `text` repeats the last line within a minute: it's counted, not written. Otherwise it becomes the last
+/// line, with the level and count of the line before it when that one came again unwritten.
+fn next_line(last: &mut Option<Last>, level: Level, text: &str) -> Option<Option<(Level, u32)>> {
+    if let Some(l) = last.as_mut().filter(|l| l.level == level && l.text == text && l.at.elapsed() < AGAIN_AFTER) {
+        l.repeats += 1;
+        return None;
+    }
+    let before = last.as_ref().filter(|l| l.repeats > 0).map(|l| (l.level, l.repeats));
+    *last = Some(Last { level, text: text.to_string(), at: std::time::Instant::now(), repeats: 0 });
+    Some(before)
+}
+
+/// Add `bytes` to the log `file`. Past `max` bytes it becomes `old` and a new one starts. When it can't be moved
+/// (another program has it open), writing stops at twice `max`, so the log never grows without end.
+pub(crate) fn append_capped(file: &Path, old: &Path, max: u64, bytes: &[u8]) {
+    let len = file.metadata().map_or(0, |m| m.len());
+    if len > max && std::fs::rename(file, old).is_err() && len > 2 * max { return; }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) { let _ = f.write_all(bytes); }
 }
 
 pub fn info(text: impl AsRef<str>) { write(Level::Info, text.as_ref()) }
@@ -217,6 +246,34 @@ mod tests {
         assert!(s.starts_with("%USERPROFILE%\\AppData\\x.ini"));
         // a short name isn't taken out of every word
         assert_eq!(scrub_with("an ok text", "", "ok"), "an ok text");
+    }
+
+    #[test]
+    fn the_same_line_again_is_counted_not_written() {
+        let mut last = None;
+        assert_eq!(next_line(&mut last, Level::Warn, "couldn't reach GitHub"), Some(None));
+        for _ in 0..500 { assert_eq!(next_line(&mut last, Level::Warn, "couldn't reach GitHub"), None); }
+        // another level or text is written, and says how often the one before came
+        assert_eq!(next_line(&mut last, Level::Info, "couldn't reach GitHub"), Some(Some((Level::Warn, 500))));
+        assert_eq!(next_line(&mut last, Level::Info, "done"), Some(None));
+        // after a minute the same line is written again
+        last.as_mut().unwrap().at -= AGAIN_AFTER;
+        assert_eq!(next_line(&mut last, Level::Info, "done"), Some(None));
+    }
+
+    #[test]
+    fn a_log_never_grows_without_end() {
+        let d = tempfile::tempdir().unwrap();
+        let (file, old) = (d.path().join("a.log"), d.path().join("a.old.log"));
+        for _ in 0..100 { append_capped(&file, &old, 1000, &[b'x'; 100]); }
+        assert!(file.metadata().unwrap().len() <= 1100);
+        assert!(old.metadata().unwrap().len() <= 1100);
+        // a log that can't be moved aside (here: something in the way that a file can't replace) stops at twice the size
+        let stuck = d.path().join("b.log");
+        let blocker = d.path().join("b.old.log");
+        std::fs::create_dir_all(blocker.join("in-the-way")).unwrap();
+        for _ in 0..100 { append_capped(&stuck, &blocker, 1000, &[b'x'; 100]); }
+        assert!(stuck.metadata().unwrap().len() <= 2100, "{}", stuck.metadata().unwrap().len());
     }
 
     #[test]

@@ -88,9 +88,7 @@ export function NoMatch({ v }: { v: ModsView }) {
     <Empty icon="search" title={t("Nothing matches")}
       actions={<>
         {v.filtersOn && <Button onClick={v.clearFilters}>{t("Clear filters")}</Button>}
-        {q && <Button variant="ghost" icon="search" onClick={() => openPalette(q)} title={t("Search pages, settings, GameBanana and the rest (Ctrl+K)")}>{t("Search everywhere")}</Button>}
-      </>}>
-      {t("Try another search or filter.")}
-    </Empty>
+        {q && <Button variant="ghost" icon="search" onClick={() => openPalette(q)} title={t("Search pages, settings, GameBanana, and the rest (Ctrl+K)")}>{t("Search everywhere")}</Button>}
+      </>} />
   );
 }

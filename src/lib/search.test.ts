@@ -59,7 +59,7 @@ describe("settings phrasings", () => {
     ["font size", "set-text-size"],
     ["ui scale", "set-zoom"],
     ["delete zip after install", "set-archives"],
-    ["auto reload", "set-pergame"],
+    ["auto reload", "set-pergame-reload"],
     ["random skins", "set-shuffle"],
     ["how do i turn off ai", "set-ai-show"],
     ["log out", "set-gb-signin"],

@@ -10,6 +10,8 @@
 .play .ibtn.play-more > .i { display: block; margin: 0 !important; }
 .play-big { min-width: 15rem; }
 .play-big .play-btn { min-width: 11rem; }
+/* a running game makes the window idle (lib/idle.ts): the running pulse stops so the window draws nothing behind it */
+html[data-idle] .play.running .play-btn > .i:first-child, html[data-idle] .play.running .play-btn:disabled { animation: none; }
 
 /* the GameBanana account card at the top of the sidebar (shell/AccountCard.tsx). It keeps the old player card's classes
    so the game themes still dress it. The 1.4rem top padding and the text's 1.1rem follow the 2.6rem banner. */

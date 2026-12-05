@@ -117,6 +117,8 @@ function readMods(game: GameState, ids: string[], perMod: number): Promise<ModFi
   })();
   files.catch(() => cache.delete(key));
   cache.set(key, { at: Date.now(), files });
+  // a read can hold megabytes of mod files: it goes when the minute is up, not at the next read of the same mods
+  window.setTimeout(() => { if (cache.get(key)?.files === files) cache.delete(key); }, 60_000);
   return files;
 }
 

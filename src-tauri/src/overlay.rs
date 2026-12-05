@@ -194,9 +194,11 @@ pub fn watch_pad<R: Runtime>(app: AppHandle<R>) {
         loop {
             // look again every two seconds for which games want it
             if tick % 50 == 0 {
-                let running = launch::running_in(&launch::processes());
-                games = app.try_state::<AppState>().and_then(|st| st.db.lock().ok().map(|d| live::menu_keys(&d))).unwrap_or_default()
-                    .into_iter().filter(|(g, s)| s.pad && running.contains(&g.as_str()))
+                let keys: Vec<_> = app.try_state::<AppState>().and_then(|st| st.db.lock().ok().map(|d| live::menu_keys(&d))).unwrap_or_default()
+                    .into_iter().filter(|(_, s)| s.pad).collect();
+                // the running games are only looked up when a game has a menu the pad opens
+                let running = if keys.is_empty() { Vec::new() } else { launch::running_in(&launch::processes()) };
+                games = keys.into_iter().filter(|(g, _)| running.contains(&g.as_str()))
                     .map(|(g, s)| { let sets = s.binds_of("open").iter().map(|b| b.split_whitespace().map(String::from).collect()).collect(); (g, sets) }).collect();
             }
             tick = tick.wrapping_add(1);

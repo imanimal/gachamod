@@ -109,6 +109,10 @@ pub struct MigrateResult {
     pub profiles: Vec<String>,
     pub notes: Vec<String>,
     pub undo: MigrateUndo,
+    /// Mods the presets name that aren't on this PC but have a GameBanana page: the downloads that would bring them
+    /// in, each already a member of its profiles. Nothing is queued until the player says so (`queue`).
+    #[serde(default)]
+    pub downloads: Vec<crate::queue::QueueRequest>,
 }
 
 // ── what readers find ──
@@ -126,7 +130,14 @@ enum Ref {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Entry { refs: Vec<Ref>, values: Vec<VarValue> }
+struct Entry {
+    refs: Vec<Ref>,
+    values: Vec<VarValue>,
+    /// The mod's GameBanana page, when the manager knew it: a mod that isn't here can be downloaded.
+    gb: Option<u64>,
+    /// Where the manager kept it under Mods ("Ellen Joe/Bunny"), for a download to land in the same place.
+    rel: Option<String>,
+}
 
 #[derive(Debug, Clone, Default)]
 struct Preset { name: String, entries: Vec<Entry> }
@@ -410,7 +421,7 @@ fn jasm(env: &Env) -> Vec<Source> {
             let mut refs = Vec::new();
             if let Some(id) = text(m, &["ModId"]) { refs.push(Ref::Id(id)); }
             if let Some(p) = text(m, &["FullPath"]) { refs.push(Ref::Path(PathBuf::from(&p))); refs.push(Ref::Name(name_of(Path::new(&p)))); }
-            Entry { refs, values: values_from_pairs(get(m, "Preferences")) }
+            Entry { refs, values: values_from_pairs(get(m, "Preferences")), ..Default::default() }
         }).filter(|e| !e.refs.is_empty()).collect()).unwrap_or_default();
         let index = get(&v, "Index").and_then(Value::as_i64).unwrap_or(i64::MAX);
         found.push((index, Preset { name: stem(&f), entries }));
@@ -785,22 +796,53 @@ fn gbmm(env: &Env) -> Vec<Source> {
     vec![s]
 }
 
-/// Integrated Mod Manager's presets (`config<CODE>.json` `presets`: [{name, data: ["Character\\Mod"]}]). Its mods
-/// move with imm.rs; these refs find them before and after that move.
+/// Integrated Mod Manager's presets (`config<CODE>.json` `presets`: [{name, data: ["Character\\Mod"]}]) and what
+/// its `data` knows about each mod (GameBanana page, tags, note). Its mods move with imm.rs; these refs find them
+/// before and after that move, and after IMM's own "stop using IMM" put them back in Mods (that also leaves each
+/// preset as `Mods\Presets\<name>.txt`, one "Character\Mod" a line, read when the config has none by that name).
+/// A preset's mod that is gone but has a GameBanana page can be downloaded into its profile.
 fn imm_presets(env: &Env) -> Vec<Source> {
     let code = match env.game.as_str() { "ww" => "WW", "zzz" => "ZZ", "gi" => "GI", "hsr" => "SR", "ef" => "EF", _ => return Vec::new() };
-    let Some(dir) = env.local.as_ref().map(|l| l.join("Integrated Mod Manager (IMM)")) else { return Vec::new() };
-    let want = format!("config{code}.json").to_ascii_lowercase();
-    let Some(file) = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).find(|p| name_of(p).to_ascii_lowercase() == want) else { return Vec::new() };
-    let Some(v) = read_json(&file) else { return Vec::new() };
-    let mut s = Source::new("imm", "Integrated Mod Manager", &[crate::imm::PROCESS], &file);
+    let config = env.local.as_ref().map(|l| l.join("Integrated Mod Manager (IMM)")).and_then(|dir| {
+        let want = format!("config{code}.json").to_ascii_lowercase();
+        fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).find(|p| name_of(p).to_ascii_lowercase() == want)
+    });
+    let v = config.as_deref().and_then(read_json).unwrap_or(Value::Null);
+    let txt_dir = env.mods.join("Presets");
+    // IMM's lines name a mod by "Character\Mod"; a Presets folder of other text files isn't IMM's
+    let txts: Vec<PathBuf> = files_with_ext(&txt_dir, "txt").into_iter()
+        .filter(|f| fs::read(f).is_ok_and(|b| b.len() < 1 << 20 && crate::ini::decode(&b).lines().any(|l| l.contains('\\'))))
+        .collect();
+    let Some(place) = config.clone().or_else(|| txts.first().map(|_| txt_dir.clone())) else { return Vec::new() };
+    let mut s = Source::new("imm", "Integrated Mod Manager", &[crate::imm::PROCESS], &place);
+    let data = get(&v, "data").and_then(Value::as_object);
+    let key = |k: &str| k.split(['/', '\\']).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/");
+    let refs = |k: &str| vec![Ref::Rel(k.to_string()), Ref::Rel(format!("{}/{k}", crate::imm::STORE))];
+    // what IMM knew about each mod, by "character/mod" lowercased
+    let mut known: HashMap<String, (Option<u64>, Meta)> = HashMap::new();
+    for (k, d) in data.into_iter().flatten() {
+        let k = key(k);
+        let gb = gb_id_in(text(d, &["source"]).as_deref());
+        let tags: Vec<String> = strings(get(d, "tags")).into_iter().filter(|t| !t.trim().is_empty()).collect();
+        let meta = Meta { notes: text(d, &["note"]).map(|n| n.chars().take(2000).collect()), tags, gb_id: gb, ..Default::default() };
+        if meta.gb_id.is_some() || meta.notes.is_some() || !meta.tags.is_empty() { s.meta.push((refs(&k), meta.clone())); }
+        known.insert(k.to_lowercase(), (gb, meta));
+    }
+    let entry = |k: &str| {
+        let k = key(k);
+        let gb = known.get(&k.to_lowercase()).and_then(|(g, _)| *g);
+        Entry { refs: refs(&k), gb, rel: Some(k), ..Default::default() }
+    };
     for p in get(&v, "presets").and_then(|p| p.as_array()).into_iter().flatten() {
         let Some(name) = text(p, &["name"]) else { continue };
-        let entries = strings(get(p, "data")).into_iter().map(|k| {
-            let k = k.replace('\\', "/");
-            Entry { refs: vec![Ref::Rel(k.clone()), Ref::Rel(format!("{}/{k}", crate::imm::STORE))], ..Default::default() }
-        }).collect();
-        s.presets.push(Preset { name, entries });
+        s.presets.push(Preset { name, entries: strings(get(p, "data")).iter().map(|k| entry(k)).collect() });
+    }
+    for f in txts {
+        let name = stem(&f);
+        if name.is_empty() || s.presets.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) { continue; }
+        let Ok(bytes) = fs::read(&f) else { continue };
+        let entries: Vec<Entry> = crate::ini::decode(&bytes).lines().map(str::trim).filter(|l| !l.is_empty()).map(entry).collect();
+        if !entries.is_empty() { s.presets.push(Preset { name, entries }); }
     }
     vec![s]
 }
@@ -867,17 +909,87 @@ fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, Db>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
+// ── what earlier imports brought in ──
+
+/// What earlier imports made, per game and manager, so a second "Bring in" doesn't make the same profiles or copy
+/// the same folders again: preset names (trimmed, lowercased) -> the profile made, and copied folders (`canon_key`)
+/// -> the mod the copy became. Kept in the setting `migrate.done`; an entry whose profile or mod is gone counts as
+/// not brought in.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Done { presets: HashMap<String, i64>, copied: HashMap<String, String> }
+
+const DONE: &str = "migrate.done";
+
+fn done_all(db: &Db) -> HashMap<String, Done> { db.setting_json(DONE).ok().flatten().unwrap_or_default() }
+
+fn done_key(game: &str, manager: &str) -> String { format!("{game}/{manager}") }
+
+fn preset_key(name: &str) -> String { name.trim().to_lowercase() }
+
+/// Leave out what an earlier import brought in and is still there: presets whose profile exists, and folders whose
+/// copy is still in the library (it shows in Mods, like a link would).
+fn skip_done(db: &Db, game: &str, sources: &mut [Source]) {
+    let all = done_all(db);
+    for s in sources.iter_mut() {
+        let Some(d) = all.get(&done_key(game, s.id)) else { continue };
+        s.presets.retain(|p| !d.presets.get(&preset_key(&p.name)).is_some_and(|id| profiles::get(db, *id).is_ok_and(|x| x.game == game)));
+        for o in s.outside.iter_mut().filter(|o| o.shown.is_none()) {
+            let Some(id) = d.copied.get(&canon_key(&o.dir)) else { continue };
+            if let Ok(e) = library::get(db, game, id) { o.shown = Some(PathBuf::from(e.path)); }
+        }
+    }
+}
+
+/// Note what an import made (see `Done`).
+fn note_done(db: &Db, game: &str, manager: &str, presets: &[(String, i64)], copies: &[(String, String)]) {
+    if presets.is_empty() && copies.is_empty() { return; }
+    let mut all = done_all(db);
+    let d = all.entry(done_key(game, manager)).or_default();
+    for (name, id) in presets { d.presets.insert(name.clone(), *id); }
+    for (from, id) in copies { d.copied.insert(from.clone(), id.clone()); }
+    if let Err(e) = db.set_setting_json(DONE, &all) { crate::logs::warn(format!("couldn't note what was brought in: {e}")); }
+}
+
+/// Note profiles another module made from a manager's presets (imm.rs's move), so "Bring in" doesn't make them twice.
+pub(crate) fn note_presets_done(db: &Db, game: &str, manager: &str, made: &[(String, i64)]) {
+    let made: Vec<(String, i64)> = made.iter().map(|(n, id)| (preset_key(n), *id)).collect();
+    note_done(db, game, manager, &made, &[]);
+}
+
+/// Forget what an undone import made.
+fn forget_done(db: &Db, u: &MigrateUndo) {
+    let mut all = done_all(db);
+    let Some(d) = all.get_mut(&done_key(&u.game, &u.manager)) else { return };
+    d.presets.retain(|_, id| !u.profiles.contains(id));
+    d.copied.retain(|_, id| !u.placed.iter().any(|p| !p.moved && &p.id == id));
+    if let Err(e) = db.set_setting_json(DONE, &all) { crate::logs::warn(format!("couldn't note an undone import: {e}")); }
+}
+
 /// The other managers that left mods, presets or details for this game. Reads only.
 pub fn detect(db: &Shared, game: &str, picked: Option<&str>) -> Result<Vec<OtherManager>> {
     let env = { let d = lock(db)?; Env::real(&d, game, picked)? };
-    Ok(read_all(&env).iter().map(summary).collect())
+    let mut all = read_all(&env);
+    skip_done(&*lock(db)?, game, &mut all);
+    Ok(all.iter().filter(|s| s.found()).map(summary).collect())
 }
 
 /// Bring one manager's mods and presets into gachamod (see the module comment for what happens to its links).
 pub fn import(db: &Shared, game: &str, manager: &str, opts: &MigrateOptions) -> Result<MigrateResult> {
     let env = { let d = lock(db)?; Env::real(&d, game, opts.picked.as_deref())? };
-    let src = read_all(&env).into_iter().find(|s| s.id == manager)
+    let mut all = read_all(&env);
+    skip_done(&*lock(db)?, game, &mut all);
+    let src = all.into_iter().find(|s| s.id == manager)
         .ok_or_else(|| Error::Invalid("That manager has nothing for this game anymore. Look again".into()))?;
+    if opts.mode == Mode::Copy {
+        // copying fills the drive: refuse before the first folder rather than stop halfway
+        let need: u64 = src.outside.iter().filter(|o| o.shown.is_none()).map(|o| dir_size(&o.dir)).sum();
+        if let Some(free) = crate::platform::free_space(&env.mods).filter(|&f| need > 0 && need + need / 20 + crate::platform::SPARE_BYTES > f) {
+            return Err(Error::Invalid(format!(
+                "Not enough free space: copying {}'s mods takes {} and the drive with the Mods folder has {} free. Move them instead, or free some space",
+                src.name, size_text(need), size_text(free))));
+        }
+    }
     if src.running() {
         return Err(Error::Conflict(format!("Close {} first. It could change the mod folders while gachamod reads them", src.name)));
     }
@@ -888,6 +1000,41 @@ pub fn import(db: &Shared, game: &str, manager: &str, opts: &MigrateOptions) -> 
 }
 
 // ── the import ──
+
+/// "1.4 GB", "820 MB".
+fn size_text(b: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mb = b as f64 / MB;
+    if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{} MB", mb.ceil() as u64) }
+}
+
+/// The download for a preset's mod that isn't on this PC: its GameBanana page, placed where the manager kept it
+/// ("Ellen Joe/Bunny"), off, under the id its profiles already list.
+fn download_for(game: &str, gb: u64, id: &str, rel: Option<&str>) -> crate::queue::QueueRequest {
+    let rel = rel.unwrap_or_default().trim_matches('/');
+    let (group, leaf) = match rel.rsplit_once('/') { Some((g, l)) => (Some(g), l), None => (None, rel) };
+    // IMM names a folder after its archive at times ("bunny_v2.zip")
+    let lower = leaf.to_ascii_lowercase();
+    let name = [".zip", ".7z", ".rar"].iter().find(|x| lower.ends_with(*x)).map_or(leaf, |x| &leaf[..leaf.len() - x.len()]).trim().to_string();
+    let rel_path = match (group, name.is_empty()) { (_, true) => String::new(), (Some(g), _) => format!("{g}/{name}"), (None, _) => name.clone() };
+    let source = ModSource { site: "gamebanana".into(), mod_id: gb, url: format!("https://gamebanana.com/mods/{gb}"), ..Default::default() };
+    crate::queue::QueueRequest {
+        game: game.into(),
+        gb_mod_id: gb,
+        meta: crate::install::InstallMeta {
+            name: (!name.is_empty()).then(|| name.clone()),
+            // a category is a hint for the character, not always one ("UI", "Other")
+            category: group.map(str::to_string),
+            source: Some(source),
+            setups: vec![crate::install::ModSetup {
+                sidecar: crate::model::Sidecar { format: 1, id: id.into(), name, ..Default::default() },
+                rel_path, enabled: false, ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
 
 /// A free folder name in `parent` for `leaf`, on or off.
 fn free_leaf(parent: &Path, leaf: &str) -> String {
@@ -1074,36 +1221,49 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     // mods the manager had off without renaming them
     let off: Vec<String> = src.off.iter().filter_map(|refs| r.find(refs)).filter(|id| list.iter().any(|e| &e.id == id && e.enabled)).collect();
     if !off.is_empty() {
-        match library::set_enabled(&d, game, &off, false) {
+        match crate::progress::part(0.95, 1.0, || library::set_enabled(&d, game, &off, false)) {
             Ok(_) => out.undo.turned_off = off,
             Err(e) => out.notes.push(format!("Couldn't turn off the mods {} had off: {e}", src.name)),
         }
     }
 
-    // presets become profiles
+    // presets become profiles. A mod that isn't here but has a GameBanana page gets an id now: its profiles list it,
+    // and the download (if the player wants it) installs under that id, so it lands in them.
     let mut taken: HashSet<String> = profiles::list(&d, game)?.into_iter().map(|p| p.name.to_lowercase()).collect();
+    let mut waiting: HashMap<u64, String> = HashMap::new();
+    let mut made: Vec<(String, i64)> = Vec::new();
     for p in &src.presets {
         let mut on: Vec<String> = Vec::new();
         let mut vals: Vec<(String, Vec<VarValue>)> = Vec::new();
         let mut missing = 0;
         for en in &p.entries {
-            match r.find(&en.refs) {
-                Some(id) => {
-                    if !en.values.is_empty() { vals.push((id.clone(), en.values.clone())); }
-                    if !on.contains(&id) { on.push(id); }
-                }
-                None => missing += 1,
-            }
+            let id = match (r.find(&en.refs), en.gb) {
+                (Some(id), _) => id,
+                (None, Some(gb)) => match waiting.get(&gb) {
+                    Some(id) => id.clone(),
+                    None => {
+                        let id = library::new_id();
+                        out.downloads.push(download_for(game, gb, &id, en.rel.as_deref()));
+                        waiting.insert(gb, id.clone());
+                        id
+                    }
+                },
+                (None, None) => { missing += 1; continue; }
+            };
+            if !en.values.is_empty() { vals.push((id.clone(), en.values.clone())); }
+            if !on.contains(&id) { on.push(id); }
         }
         if on.is_empty() && !p.entries.is_empty() { out.notes.push(format!("Skipped the preset {}: none of the preset's mods are here", p.name)); continue; }
         let name = if taken.contains(&p.name.trim().to_lowercase()) { format!("{} ({})", p.name.trim(), src.name) } else { p.name.trim().to_string() };
         // the name it got (" (2)" when two presets share one), for the message and the next clash check
         let name = match make_profile(&d, game, &name, &on, &vals) {
-            Ok((id, got)) => { out.undo.profiles.push(id); out.profiles.push(got.clone()); taken.insert(got.to_lowercase()); got }
+            Ok((id, got)) => { out.undo.profiles.push(id); out.profiles.push(got.clone()); taken.insert(got.to_lowercase()); made.push((preset_key(&p.name), id)); got }
             Err(e) => { out.notes.push(format!("Couldn't make the profile {name}: {e}")); continue; }
         };
         if missing > 0 { out.notes.push(format!("{name}: {missing} {} not found", if missing == 1 { "mod was" } else { "mods were" })); }
     }
+    let copies: Vec<(String, String)> = placed.iter().filter(|p| !p.moved && !p.id.is_empty()).map(|p| (canon_key(Path::new(&p.from)), p.id.clone())).collect();
+    note_done(&d, game, src.id, &made, &copies);
     drop(d);
     if !out.undo.sidecars.is_empty() { let _ = library::scan(db, game); }
 
@@ -1152,6 +1312,7 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
     let mut notes = Vec::new();
     {
         let d = lock(db)?;
+        forget_done(&d, u);
         for id in &u.profiles { let _ = profiles::delete(&d, *id); }
         for b in &u.sidecars {
             if let Ok(e) = library::get(&d, game, &b.sidecar.id) { let _ = library::write_sidecar(Path::new(&e.path), &b.sidecar); }
@@ -1429,6 +1590,45 @@ mod tests {
         assert!(env.mods.join("DISABLED Changli/mod.ini").is_file());
         let sc = library::read_sidecar(&env.mods.join("DISABLED Changli")).unwrap();
         assert_eq!(sc.source.map(|s| s.mod_id), Some(777));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// IMM's presets with its mods gone: the config's and Mods\Presets\*.txt both become profiles, a mod with a
+    /// GameBanana page is offered as a download under the id its profile lists, and a second look skips them.
+    #[test]
+    fn imm_presets_downloads_and_done() {
+        let root = temp("immpre");
+        let (db, env) = setup("zzz", &root);
+        mod_at(&env.mods.join("Lycaon/Suit"));
+        json(&root.join("Local/Integrated Mod Manager (IMM)/configZZ.json"), serde_json::json!({
+            "data": {r"Ellen\Maid": {"source": "https://gamebanana.com/mods/123456", "tags": ["Outfit"]}},
+            "presets": [{"name": "Party", "data": [r"Ellen\Maid", r"Lycaon\Suit"]}]
+        }));
+        fs::create_dir_all(env.mods.join("Presets")).unwrap();
+        fs::write(env.mods.join("Presets/Solo.txt"), "Lycaon\\Suit\r\nGone\\Mod\r\n").unwrap();
+        fs::write(env.mods.join("Presets/party.txt"), "Lycaon\\Suit\r\n").unwrap();
+        fs::write(env.mods.join("Presets/readme.txt"), "not a preset\n").unwrap();
+
+        let src = read_all(&env).into_iter().find(|s| s.id == "imm").unwrap();
+        let names: Vec<&str> = src.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Party", "Solo"]);
+        let res = run(&db, &env, src, Mode::Copy).unwrap();
+        assert_eq!(res.profiles, vec!["Party", "Solo"], "{:?}", res.notes);
+        assert!(res.notes.iter().any(|n| n == "Solo: 1 mod was not found"), "{:?}", res.notes);
+        assert_eq!(res.downloads.len(), 1);
+        let dl = &res.downloads[0];
+        assert_eq!((dl.game.as_str(), dl.gb_mod_id), ("zzz", 123456));
+        let id = dl.meta.setups[0].sidecar.id.clone();
+        let d = db.lock().unwrap();
+        let pid = profiles::list(&d, "zzz").unwrap().into_iter().find(|p| p.name == "Party").unwrap().id;
+        let listed: i64 = d.conn.query_row("SELECT COUNT(*) FROM profile_mods WHERE profile_id = ?1 AND mod_id = ?2", params![pid, id], |r| r.get(0)).unwrap();
+        assert_eq!(listed, 1);
+
+        // the next look finds nothing new, and making the profiles again is skipped
+        let mut again = read_all(&env);
+        skip_done(&d, "zzz", &mut again);
+        assert!(find(&again, "imm").presets.is_empty());
+        drop(d);
         fs::remove_dir_all(&root).unwrap();
     }
 

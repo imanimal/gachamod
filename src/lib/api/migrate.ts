@@ -2,6 +2,7 @@
 // Rust: commands/migrate.rs over migrate.rs (docs/spec.md, "Moving from other managers").
 import { call } from "../tauri";
 import type { GameId, SidecarBack } from "./types";
+import type { QueueRequest } from "./online";
 
 /** Another manager found for a game. */
 export interface OtherManager {
@@ -30,7 +31,12 @@ export interface MigrateOptions { mode: MigrateMode; picked?: string | null }
 
 export interface Placed { id: string; at: string; from: string; moved: boolean; link: string | null }
 export interface MigrateUndo { game: GameId; manager: string; placed: Placed[]; profiles: number[]; sidecars: SidecarBack[]; turnedOff: string[] }
-export interface MigrateResult { manager: string; added: string[]; profiles: string[]; notes: string[]; undo: MigrateUndo }
+export interface MigrateResult {
+  manager: string; added: string[]; profiles: string[]; notes: string[]; undo: MigrateUndo;
+  /** Mods the presets name that aren't on this PC but are on GameBanana. Already in their profiles; nothing is
+   *  queued until `migrate.download` gets them. */
+  downloads: QueueRequest[];
+}
 
 export const migrate = {
   /** `picked`: a folder or file the user chose (SkinSelectImpact's folder, Fairy's Secret Folder's backup). */
@@ -38,4 +44,6 @@ export const migrate = {
   import: (game: GameId, manager: string, options: MigrateOptions) => call<MigrateResult>("migrate_import", { game, manager, options }),
   /** Takes an import back; returns notes about anything left where it is. */
   undo: (undo: MigrateUndo) => call<string[]>("migrate_undo", { undo }),
+  /** Queues an import's `downloads`. `notes` name the mods GameBanana no longer has. */
+  download: (downloads: QueueRequest[]) => call<{ queued: number; notes: string[] }>("migrate_download", { downloads }),
 };

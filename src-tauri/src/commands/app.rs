@@ -212,6 +212,10 @@ pub async fn app_update_install(app: AppHandle) -> Result<()> {
     if let Some(f) = found.filter(|f| have.as_deref() != Some(f.version.as_str())) {
         download(&app, f).await?;
     }
+    // closing now would cut off mods being moved or written halfway
+    if gacha_core::progress::busy() {
+        return Err(Error::Invalid("gachamod is installing mods right now. Update once that's done".into()));
+    }
     let Some((u, bytes)) = up.ready.lock().unwrap().take() else {
         return Err(Error::Invalid("There's no update to install. Check for updates first".into()));
     };
@@ -289,7 +293,7 @@ pub fn install_on_quit(app: &AppHandle) {
 /// or with Restart now.
 pub fn install_in_background(app: &AppHandle) -> bool {
     let Some(up) = app.try_state::<Updates>() else { return false };
-    if !auto_on(app) { return false; }
+    if !auto_on(app) || gacha_core::progress::busy() { return false; }
     // held until it's taken, so a second call can't hand the same update over again
     let mut ready = up.ready.lock().unwrap();
     let Some((u, bytes)) = ready.as_ref() else { return false };

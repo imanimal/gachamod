@@ -391,8 +391,7 @@ fn apply_migoto_to_d3dx(importer: &Path, m: &MigotoConfig) -> Result<()> {
         if changed { out = ini_set(&out, sec, key, val); }
     }
     if out != text {
-        let bak = importer.join("d3dx.ini.gachamod.bak");
-        if !bak.exists() { std::fs::copy(&ini, &bak)?; }
+        crate::xxmi::backup_once(&ini)?;
         crate::xxmi::write_atomic(&ini, out.as_bytes())?;
     }
     Ok(())
@@ -408,13 +407,15 @@ pub fn ini_set(text: &str, section: &str, key: &str, value: &str) -> String {
     let mut done = false;
     let mut last_in_sec: Option<usize> = None;
     for line in &lines {
-        let t = line.trim();
+        // a BOM before the first header still makes it a header
+        let t = line.trim().trim_start_matches('\u{feff}');
         if t.starts_with('[') {
             in_sec = t.trim_start_matches('[').trim_end_matches(']').trim().eq_ignore_ascii_case(section);
         } else if in_sec && !done && !t.starts_with(';') {
             if let Some((k, _)) = t.split_once('=') {
                 if k.trim().eq_ignore_ascii_case(key) {
-                    out.push(format!("{} = {value}", k.trim()));
+                    let indent = &line[..line.len() - line.trim_start().len()];
+                    out.push(format!("{indent}{} = {value}", k.trim()));
                     done = true;
                     continue;
                 }
@@ -483,7 +484,7 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
         .ok_or_else(|| Error::NotSetUp(format!("{}'s game folder isn't set. Pick it in Settings", g.name)))?;
     // the folders and exes go behind the toast's expand (Error::detailed), so the message itself stays one short line
     if !game_dir.exists() {
-        return Err(Error::detailed(Error::NotSetUp(format!("{}'s game folder is gone. Pick it again in Settings", g.name)), game_dir.display()));
+        return Err(Error::detailed(Error::NotSetUp(format!("Can't find {}'s game folder. If it's on a drive that isn't plugged in, plug it in, or pick the game folder again in Settings", g.name)), game_dir.display()));
     }
     let exe = match cfg.custom_exe.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(c) => {
@@ -580,7 +581,7 @@ fn opens_launcher(game: &str, plan: &Plan) -> bool {
 pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Started) -> Option<String> {
     let g = games::def(game)?;
     if opens_launcher(game, plan) {
-        return Some(format!("Opened the GRYPHLINK launcher. Press Start there: outside Steam, {} starts from that launcher", g.name));
+        return Some(format!("Opened the GRYPHLINK launcher. Press Start there to play {}", g.name));
     }
     if let Some(old) = started.fps_was {
         return Some(format!("{}'s FPS limit was {old}, now {GI_FPS_CAP}. Above {GI_FPS_CAP} the game disconnects you with \"Illegal tool detected\"", g.name));
@@ -606,7 +607,7 @@ pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Start
     if vanilla || g.xxmi || !matches!(plan, Plan::Direct { loader: None, .. }) { return None; }
     let dir = games::importer_dir(db, game).ok().map_or_else(|| "(no loader folder set)".to_string(), |d| d.display().to_string());
     crate::logs::info(format!("Started {} without a mod loader: no loader exe in {dir}", g.name));
-    Some(format!("Started {} without a mod loader. Start yours first, or set the loader folder in Settings", g.name))
+    Some(format!("Started {} without a mod loader. If mods don't show, start your loader first or set the loader folder in Settings", g.name))
 }
 
 /// The first of the game's exe names that exists in its folder.
@@ -945,5 +946,23 @@ mod tests {
         assert!(m.calls_logging && !m.debug_logging && !m.hunting);
         // texture_hash differs per game, so a plain d3dx.ini never reports enforce_rendering
         assert!(!migoto_from_d3dx("[Rendering]\ntexture_hash = 1\n").enforce_rendering);
+        // a BOM before the first header, and the line's indent, stay
+        assert_eq!(ini_set("\u{feff}[System]\n  interval = 0\n", "System", "interval", "5"), "\u{feff}[System]\n  interval = 5\n");
+    }
+
+    #[test]
+    fn d3dx_ini_is_copied_once_before_the_first_change() {
+        let dir = std::env::temp_dir().join(format!("gm-launch-d3dx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("d3dx.ini");
+        let original = "[Hunting]\r\nhunting = 0\r\n[Logging]\r\ncalls = 0\r\n";
+        std::fs::write(&ini, original).unwrap();
+        let on = MigotoConfig { hunting: true, ..migoto_from_d3dx(original) };
+        apply_migoto_to_d3dx(&dir, &on).unwrap();
+        apply_migoto_to_d3dx(&dir, &MigotoConfig { calls_logging: true, ..on.clone() }).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("d3dx.ini.gachamod.bak")).unwrap(), original, "the copy is from before the first change");
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[Hunting]\r\nhunting = 2\r\n[Logging]\r\ncalls = 1\r\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

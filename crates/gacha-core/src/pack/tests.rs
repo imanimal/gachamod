@@ -283,7 +283,7 @@ fn importing_a_link_list_queues_downloads_that_set_up_like_the_sender() {
     assert!(snap.mods.iter().any(|m| m.mod_id == local && !m.enabled), "{:?}", snap.mods);
 
     // the download lands: same id, folder, key and option
-    let staging = b.root.join("dl");
+    let staging = b.root.join("data/staging/dl");
     fs::create_dir_all(staging.join("Textures")).unwrap();
     fs::write(staging.join("mod.ini"), INI).unwrap();
     fs::write(staging.join("Textures/a.dds"), vec![7u8; 5000]).unwrap();
@@ -318,7 +318,7 @@ fn several_mods_from_one_archive_need_one_download_and_no_question() {
 
     // an archive with three folders: A by its folder, B by its ini, C left out
     let e = env("variants");
-    let staging = e.root.join("dl");
+    let staging = e.root.join("data/staging/dl");
     for (d, f) in [("Pack/A", "a.ini"), ("Pack/B", "b.ini"), ("Pack/C", "c.ini")] {
         fs::create_dir_all(staging.join(d)).unwrap();
         fs::write(staging.join(d).join(f), INI).unwrap();
@@ -369,4 +369,43 @@ fn helpers() {
     assert_eq!(safe_name(".."), "Mod");
     assert_eq!(percent_decode("C%3A/x%20y.png"), "C:/x y.png");
     assert!(stored("A.PNG") && !stored("a.dds"));
+}
+
+#[test]
+fn writing_a_pack_never_takes_someone_elses_file() {
+    let e = env("part");
+    let dest = e.root.join("out/My pack.gachamod");
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    // a file of the user's that happens to have the temporary name
+    let theirs = e.root.join("out/My pack.gachamod.part");
+    fs::write(&theirs, "keep").unwrap();
+    let (part, f) = new_part(&dest).unwrap();
+    drop(f);
+    assert_ne!(part, theirs);
+    assert!(part.to_string_lossy().ends_with(".part"));
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "keep");
+}
+
+#[test]
+fn pictures_from_a_pack_are_capped() {
+    let e = env("pics");
+    let zp = e.root.join("p.zip");
+    {
+        let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("small.png", o).unwrap();
+        z.write_all(&[1u8; 100]).unwrap();
+        z.start_file("big.png", o).unwrap();
+        z.write_all(&[2u8; 5000]).unwrap();
+        z.finish().unwrap();
+    }
+    let mut z = zip::ZipArchive::new(File::open(&zp).unwrap()).unwrap();
+    let out = e.root.join("cache/a.png");
+    save_capped(z.by_name("small.png").unwrap(), &out, 1000).unwrap();
+    assert_eq!(fs::read(&out).unwrap().len(), 100);
+    let big = e.root.join("cache/b.png");
+    assert!(save_capped(z.by_name("big.png").unwrap(), &big, 1000).is_err());
+    assert!(!big.exists());
+    // nothing half-written is left in the folder
+    assert_eq!(fs::read_dir(e.root.join("cache")).unwrap().count(), 1);
 }

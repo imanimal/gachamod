@@ -450,6 +450,7 @@ pub fn run() {
             commands::migrate::migrate_detect,
             commands::migrate::migrate_import,
             commands::migrate::migrate_undo,
+            commands::migrate::migrate_download,
             commands::modtools::keys_list,
             commands::modtools::keys_rebind,
             commands::modtools::keys_set_off,

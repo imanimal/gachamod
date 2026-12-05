@@ -16,6 +16,7 @@ import { openFeedback, openGameCheck } from "../../lib/feedback";
 import { english, t } from "../../lib/i18n";
 import { gameShort } from "../../lib/games";
 import { nameSettingRows } from "../../lib/where";
+import { menuTestShown } from "../ingame/data";
 
 /** Search words for "Mods from other managers": the names people know their old manager by. */
 export const MOVE_KEYWORDS = "other mod manager move switch from import migrate take over imm integrated mod manager no reload nrmm jasm ssi skinselectimpact xxmm xx mod manager zzz mod manager peaky gimm gmm wzmm emmm fairy's secret folder flairx wuwa mod manager hestia presets";
@@ -26,97 +27,118 @@ const EN = new Map<string, string>();
 const shown = (label: string) => { EN.set(label, english(label)); return label; };
 const en = (label: string) => EN.get(label) ?? label;
 
-/** A panel in Settings: its id (a route section), the page it's on, and its name and words for the search. */
-export interface SectionInfo { id: string; page: string; label: string; icon: IconName; keywords: string }
+/** A panel in Settings: its id (a route section), the page it's on, and its name and words for the search. `more`:
+ *  it sits under the page's "Advanced settings". */
+export interface SectionInfo { id: string; page: string; label: string; icon: IconName; keywords: string; more?: boolean }
+
+/** The group of pages only tinkerers need, last in the list and closed until opened (Paged.tsx `fold`). */
+export const ADVANCED = t("Advanced");
 
 /** Settings' pages in order, each in its group in the list (Paged.tsx). A page holds the panels that belong together.
  *  The groups follow the usual desktop order: the app in general first, then what it manages (games and mods), then
- *  the services and add-ons it connects to, then feedback and the version. A page's name is a word or two, its tip
- *  lists everything on it, and its keywords keep older names ("Account", "Creators") so they still find it. */
+ *  the services and add-ons it connects to, then feedback and the version, and last the Advanced group: pages only
+ *  tinkerers need, closed until opened. A page's name is a word or two, its tip lists everything on it, and its
+ *  keywords keep older names ("Account", "Creators") so they still find it. */
 export const PAGES: PageInfo[] = [
-  { id: "general", label: shown(t("General")), icon: "settings", group: t("General"), tip: t("Language, the opening screen, first-start hints, desktop shortcuts and hardware acceleration"),
+  { id: "general", label: shown(t("General")), icon: "settings", group: t("General"), tip: t("Language, the opening screen, desktop shortcuts, and hardware acceleration"),
     keywords: "general language startup shortcuts app preferences basics" },
-  { id: "appearance", label: shown(t("Appearance")), icon: "palette", group: t("General"), tip: t("Themes, colours, the Mods layout, spacing, text size, zoom, animations and your own themes"),
+  { id: "appearance", label: shown(t("Appearance")), icon: "palette", group: t("General"), tip: t("Themes, colours, layout, text size, and animations"),
     keywords: "look theme looks style visual visuals display interface ui design personalize personalise customize customise" },
-  { id: "hotkeys", label: shown(t("Hotkeys")), icon: "keyboard", group: t("General"), tip: t("Every key: profile hotkeys, the in-game menu's keys and the app's shortcuts"),
+  { id: "hotkeys", label: shown(t("Hotkeys")), icon: "keyboard", group: t("General"), tip: t("Every key: the in-game menu's keys, the app's shortcuts, and profile hotkeys"),
     keywords: "in-game profile hotkeys controls shortcuts keyboard keys controller gamepad keybinds keybindings bindings binds" },
-  { id: "fun", label: shown(t("Fun")), icon: "sparkle", group: t("General"), tip: t("Chill mode, the pull button, seasonal touches and your year in mods"),
+  { id: "fun", label: shown(t("Fun")), icon: "sparkle", group: t("General"), tip: t("Chill mode, the pull button, seasonal touches, and your year in mods"),
     keywords: "fun extras easter eggs toys" },
-  { id: "games", label: shown(t("Games")), icon: "controller", group: t("Games and mods"), tip: t("Game folders, one-game mode and XXMI Launcher"),
+  { id: "games", label: shown(t("Games")), icon: "controller", group: t("Games and mods"), tip: t("Game folders, one-game mode, and XXMI Launcher"),
     keywords: "games and mod loaders game list paths locations" },
-  { id: "launch", label: shown(t("Launch")), icon: "play", group: t("Games and mods"), tip: t("How each game starts: XXMI or the exe, arguments, window mode, commands before and after, and running as administrator"),
-    keywords: "launch options start starting run play command line" },
-  { id: "mods", label: shown(t("Mods")), icon: "mods", group: t("Games and mods"), tip: t("Mods from other managers, .gachamod files, turning mods on, Mods folders, mod update checks, broken mods and the trash") },
-  { id: "ingame", label: shown(t("In game")), icon: "gamepad", group: t("Games and mods"), tip: t("The skin menu over the game, the key list and reloading mods while you play"),
+  { id: "mods", label: shown(t("Mods")), icon: "mods", group: t("Games and mods"), tip: t("Mods from other managers, sharing, Mods folders, update checks, and the trash") },
+  { id: "ingame", label: shown(t("In game")), icon: "gamepad", group: t("Games and mods"), tip: t("The skin menu over the game, the key list, reloading mods while you play, and testing the menu"),
     keywords: "in-game menu overlay switch skins while you play skin key list reload tools utilities" },
-  { id: "downloads", label: shown(t("Downloads")), icon: "downloads", group: t("Games and mods"), tip: t("Archives, slow downloads, files gachamod can't place and which parts of an archive install"),
+  { id: "downloads", label: shown(t("Downloads")), icon: "downloads", group: t("Games and mods"), tip: t("Archives, slow downloads, files gachamod can't place, and which parts of an archive install"),
     keywords: "downloads and installing installs installer installation" },
-  { id: "disk", label: shown(t("Storage")), icon: "box", group: t("Games and mods"), tip: t("What takes disk space, by game, category or character, the biggest mods, mods installed twice and backups"),
+  { id: "disk", label: shown(t("Storage")), icon: "box", group: t("Games and mods"), tip: t("Disk space, the biggest mods, mods installed twice, caches, and backups"),
     keywords: "disk space storage size cleanup clean duplicates big biggest usage used backups thumbnails cache originals extension data window cache clear free space" },
-  { id: "makers", label: shown(t("For mod makers")), icon: "code", group: t("Games and mods"), tip: t("3DMigoto's files, log and shader cache, the switches for making mods, and looking up a hash"),
-    keywords: "mod makers modding developer dev tools utilities 3dmigoto shaders hashes" },
-  { id: "gamebanana", label: shown(t("GameBanana")), icon: "web", group: t("Online"), tip: t("Your GameBanana account, 1-click installs, creators you follow or block, mods for adults and the Browse banner"),
+  { id: "gamebanana", label: shown(t("GameBanana")), icon: "web", group: t("Online"), tip: t("Your GameBanana account, mods for adults, 1-click installs, creators, and Browse"),
     keywords: "gamebanana account creators gb banana website site" },
+  { id: "sharing", label: shown(t("Sharing")), icon: "share", group: t("Online"), tip: t("Send your mods and profiles to a friend as one .gachamod file, or import one"),
+    keywords: "share sharing send give mods to a friend friends export import pack packs gachamod file files library profiles backup copy another pc" },
   { id: "ai", label: shown(t("AI helper")), icon: "ai", group: t("Online"), tip: t("Which chatbot helps, what it may do, and whether the buttons show"),
     keywords: "ai chatbot assistant helper bot" },
-  { id: "extensions", label: shown(t("Extensions")), icon: "puzzle", group: t("Online"), tip: t("Themes and extensions other people made, extension lists and making your own"),
+  { id: "extensions", label: shown(t("Extensions")), icon: "puzzle", group: t("Online"), tip: t("Themes and extensions other people made, extension lists, and making your own"),
     keywords: "extensions plugins addons add-ons" },
-  { id: "feedback", label: shown(t("Feedback and privacy")), icon: "help", group: t("App"), tip: t("Send feedback, tester options, usage counts, crash reports, online lookups and log files"),
+  { id: "feedback", label: shown(t("Feedback and privacy")), icon: "help", group: t("App"), tip: t("Send feedback, crash reports, testing the in-game menu, online lookups, and log files"),
     keywords: "feedback privacy and logs report reports bug telemetry crash online lookups offline network internet requests" },
-  { id: "about", label: shown(t("About and updates")), icon: "info", group: t("App"), tip: t("Version, gachamod updates (automatic or Check now), backing up settings, repair, reset and uninstall"),
+  { id: "about", label: shown(t("About and updates")), icon: "info", group: t("App"), tip: t("Version, updates, backing up settings, repair, and reset"),
     keywords: "about and updates version info information" },
+  { id: "launch", label: shown(t("Launch")), icon: "play", group: t("Advanced"), tip: t("How each game starts, window mode, and running as administrator"),
+    keywords: "launch options start starting run play command line" },
+  { id: "makers", label: shown(t("For mod makers")), icon: "code", group: t("Advanced"), tip: t("3DMigoto's files, log and shader cache, the switches for making mods, and looking up a hash"),
+    keywords: "mod makers modding developer dev tools utilities 3dmigoto shaders hashes" },
 ];
 
-/** The panels on those pages, in order. */
+/** The panels on those pages, in order. `more`: it sits under the page's "Advanced settings" (Paged.tsx More), which
+ *  holds what only tinkerers look for. Settings.tsx draws them in the same places; settingsSearch.test.ts checks. */
 export const SECTIONS: SectionInfo[] = [
   { id: "general", page: "general", label: shown(t("Language and startup")), icon: "web", keywords: "language translation chinese spanish portuguese russian english opening screen intro splash hints first start languages locale startup boot welcome" },
   { id: "background", page: "general", label: shown(t("Running in the background")), icon: "power", keywords: "background tray system notification area close quit exit keep running hidden resources memory minimise minimize icon taskbar button closing the window run in stay open" },
   { id: "desktop-shortcuts", page: "general", label: shown(t("Desktop shortcuts")), icon: "link", keywords: "desktop shortcut shortcuts icon quickstart quick start play launch lnk recreate make again add remove game create after playing" },
-  { id: "graphics", page: "general", label: shown(t("Hardware acceleration and rendering log")), icon: "sliders", keywords: "gpu graphics card black screen window blank flicker drawing rendering performance hardware acceleration hw accel lag laggy slow stutter webview webview2" },
+  { id: "graphics", page: "general", label: shown(t("Hardware acceleration and rendering log")), icon: "sliders", keywords: "gpu graphics card black screen window blank flicker drawing rendering performance hardware acceleration hw accel lag laggy slow stutter webview webview2", more: true },
   { id: "appearance", page: "appearance", label: shown(t("Theme and colours")), icon: "palette", keywords: "theme look dark light colours colors accent scheme game themes style mode night" },
-  { id: "layout", page: "appearance", label: shown(t("Layout, text size and animations")), icon: "layout", keywords: "mods layout cards list panes density compact spacing sidebar buttons font size zoom scale motion animation smooth scrolling background animations text view" },
-  { id: "themes", page: "appearance", label: shown(t("Custom themes")), icon: "wand", keywords: "my themes import export json make own theme create custom colours colors editor css" },
-  { id: "hotkeys", page: "hotkeys", label: shown(t("In-game profile hotkeys")), icon: "keyboard", keywords: "profile switch keys shortcut in game hotkeys next previous keybinds bindings profiles" },
-  { id: "menu-keys", page: "hotkeys", label: shown(t("In-game menu keys")), icon: "swap", keywords: "skin menu key keys f7 f8 f10 list reload rebind controller gamepad in game overlay medal obs clash bindings keybinds" },
-  { id: "shortcuts", page: "hotkeys", label: shown(t("App shortcuts")), icon: "keyboard", keywords: "keyboard shortcuts keys hotkeys ctrl k z undo redo zoom f2 f6 delete controller gamepad xbox buttons developer console tilde keybinds keybindings bindings keymap cheat sheet list" },
+  { id: "layout", page: "appearance", label: shown(t("Layout, text size, and animations")), icon: "layout", keywords: "mods layout cards list panes density compact spacing sidebar buttons font size zoom scale motion animation smooth scrolling background animations text view" },
+  { id: "themes", page: "appearance", label: shown(t("Custom themes")), icon: "wand", keywords: "my themes import export json make own theme create custom colours colors editor css", more: true },
+  { id: "menu-keys", page: "hotkeys", label: shown(t("In-game menu keys")), icon: "swap", keywords: "skin menu key keys f7 rebind controller gamepad in game overlay medal obs clash bindings keybinds" },
+  { id: "shortcuts", page: "hotkeys", label: shown(t("App shortcuts")), icon: "keyboard", keywords: "keyboard shortcuts keys hotkeys ctrl k z undo redo zoom f2 f6 f10 reload delete controller gamepad xbox buttons developer console tilde keybinds keybindings bindings keymap cheat sheet list" },
+  { id: "hotkeys", page: "hotkeys", label: shown(t("In-game profile hotkeys")), icon: "keyboard", keywords: "profile switch keys shortcut in game hotkeys next previous keybinds bindings profiles", more: true },
+  { id: "keylist-key", page: "hotkeys", label: shown(t("Key list key")), icon: "keyboard", keywords: "key list f8 toggle keys mods showing in game overlay hotkey mod rebind", more: true },
   { id: "fun", page: "fun", label: shown(t("Fun extras")), icon: "sparkle", keywords: "fun extras chill lower case lowercase pull wish warp gacha random seasonal winter snow valentine halloween lunar new year stats wrapped mod of the day easter eggs" },
-  { id: "games", page: "games", label: shown(t("Games and their folders")), icon: "controller", keywords: "game folders paths add show hide detect one mode path install location directory exe" },
-  { id: "xxmi", page: "games", label: shown(t("XXMI Launcher")), icon: "package", keywords: "xxmi launcher importer gimi srmi zzmi wwmi himi efmi version folder mod loader 3dmigoto update install" },
-  { id: "launch", page: "launch", label: shown(t("Launch options")), icon: "play", keywords: "launch start arguments args window mode borderless fullscreen priority commands before after exe xxmi fps limit hdr graphics reshade close when the game starts unlocker unlock 120 steam restart restarting closes steam launch options localconfig keep fps cap limit warn warning kick frame rate framerate refresh lod bias fov mesh wounded effect dynamic character resolution quality client resource textures ray tracing illegal tool detected d3d11 dll cpu windowed full screen command line path force raise high precision ultra camera distance gachamod" },
-  { id: "game-start", page: "launch", label: shown(t("Run as administrator")), icon: "shield", keywords: "admin administrator elevated uac keys run as elevation privileges permissions rights" },
+  { id: "games", page: "games", label: shown(t("Games and their folders")), icon: "controller", keywords: "game folders paths add show hide detect one mode path install location directory exe mod loader" },
+  { id: "xxmi", page: "games", label: shown(t("XXMI Launcher")), icon: "package", keywords: "xxmi launcher importer gimi srmi zzmi wwmi himi efmi version folder mod loader 3dmigoto update install", more: true },
   { id: "others", page: "mods", label: shown(t("Mods from other managers")), icon: "swap", keywords: `${MOVE_KEYWORDS} another bring in transfer` },
-  { id: "packs", page: "mods", label: shown(t(".gachamod files")), icon: "package", keywords: "share and import export send friend backup gachamod pack file links library profiles" },
-  { id: "mods", page: "mods", label: shown(t("Turning mods on and reloading the game")), icon: "mods", keywords: "new mods enable one skin shuffle reload f10 turning on activate auto rules per character keep key refresh" },
+  { id: "mods", page: "mods", label: shown(t("Turning mods on")), icon: "mods", keywords: "new mods enable one skin shuffle turning on activate auto rules per character keep another skin already on outfits" },
   { id: "mod-folders", page: "mods", label: shown(t("Mods folders")), icon: "folder", keywords: "mods folder path location directory where live detect find change pick set mod move relocate" },
-  { id: "automatic", page: "mods", label: shown(t("Mod update checks and rescans")), icon: "refresh", keywords: "auto automatic background checks turn off disable mod updates rescan scan watch update scans" },
-  { id: "broken-mods", page: "mods", label: shown(t("Mods a game update broke")), icon: "wand", keywords: "fixer fixes hash broken game update patch warning mute outdated broke after new version" },
+  { id: "automatic", page: "mods", label: shown(t("Mod update checks")), icon: "update", keywords: "auto automatic background checks turn off disable mod updates outdated new versions update checker" },
   { id: "storage", page: "mods", label: shown(t("Trash and removed mods")), icon: "archive", keywords: "trash disk space removed files storage recycle bin deleted retention restore put back" },
+  { id: "mods-reload", page: "mods", label: shown(t("Reloading the game")), icon: "refresh", keywords: "reload f10 refresh after each every change when you go back switch back alt tab auto automatically per game front focus", more: true },
+  { id: "rescans", page: "mods", label: shown(t("Watching the Mods folders")), icon: "refresh", keywords: "rescan scan watch watcher explorer folder changes added renamed deleted by hand auto automatic background", more: true },
+  { id: "broken-mods", page: "mods", label: shown(t("Mods a game update broke")), icon: "wand", keywords: "fixer fixes hash broken game update patch warning mute outdated broke after new version", more: true },
   { id: "ingame", page: "ingame", label: shown(t("Switch skins in game")), icon: "swap", keywords: "in game overlay switch mods skins without reload f10 toggle menu key keys f7 rebind shortcut live skin while you play over the drawn by exclusive fullscreen controller gamepad close after picking picked right away auto save medal obs steam recorder another app uses this characters" },
-  { id: "keylist", page: "ingame", label: shown(t("Key list in game")), icon: "keyboard", keywords: "mod keys toggles hotkeys help f8 in game overlay cheat sheet key list where it shows menu mods position corner" },
-  { id: "reload", page: "ingame", label: shown(t("Reloading mods in game")), icon: "refresh", keywords: "reload f10 refresh key shortcut hotkey after each every change when you go back switch back alt tab auto automatically load changes apply front focus" },
-  { id: "installing", page: "downloads", label: shown(t("Downloads and installing")), icon: "downloads", keywords: "download archive zip 7z rar keep delete slow server install parts variants toggles new mods installs installer extract unzip unpack" },
-  { id: "disk", page: "disk", label: shown(t("Disk space")), icon: "box", keywords: "disk space storage size cleanup clean free up drive full trash downloads archives backups shader cache by game by character category thumbnails pictures cache originals original files extension data window cache webview icons profile pictures in-game menu pictures clear" },
+  { id: "keylist", page: "ingame", label: shown(t("Key list in game")), icon: "keyboard", keywords: "mod keys toggles hotkeys help f8 in game overlay cheat sheet key list where it shows menu mods position corner", more: true },
+  { id: "reload", page: "ingame", label: shown(t("Reloading mods in game")), icon: "refresh", keywords: "reload f10 refresh key shortcut hotkey after each every change when you go back switch back alt tab auto automatically load changes apply front focus", more: true },
+  { id: "installing", page: "downloads", label: shown(t("Downloads and installing")), icon: "downloads", keywords: "download archive zip 7z rar keep delete slow server install parts variants new mods installs installer extract unzip unpack" },
+  { id: "new-mods", page: "downloads", label: shown(t("New mods' files and keys")), icon: "key", keywords: "new mods installs no ini files can't place cant place check review toggles keys on screen share keys", more: true },
+  { id: "disk", page: "disk", label: shown(t("Disk space")), icon: "box", keywords: "disk space storage size cleanup clean free up drive full trash downloads archives backups shader cache by game by character category thumbnails pictures cache originals original files extension data icons profile pictures in-game menu pictures clear" },
   { id: "disk-big", page: "disk", label: shown(t("Biggest mods")), icon: "sort", keywords: "big biggest largest heavy mods size sort off unused" },
   { id: "disk-dupes", page: "disk", label: shown(t("Mods installed twice")), icon: "layers", keywords: "duplicates duplicate copies twice same mod clean" },
-  { id: "disk-backups", page: "disk", label: shown(t("Backups")), icon: "history", keywords: "backups backup undo restore copies originals before fix rebind database settings reset old clear recycle bin" },
+  { id: "disk-cache", page: "disk", label: shown(t("Picture and window caches")), icon: "image", keywords: "cache caches thumbnails thumbs pictures previews old delete trim webview webview2 window cache limit size mb disk space automatic cleanup", more: true },
+  { id: "disk-backups", page: "disk", label: shown(t("Backups")), icon: "history", keywords: "backups backup undo restore copies originals before fix rebind database settings reset old clear recycle bin", more: true },
+  { id: "account", page: "gamebanana", label: shown(t("GameBanana account")), icon: "user", keywords: "login log in sign gamebanana gb account signin signup register out logout connect" },
+  { id: "adult", page: "gamebanana", label: shown(t("Mods for adults")), icon: "eye", keywords: "nsfw 18+ adult lewd blur hide show censor explicit mature r18 spicy sfw safe" },
+  { id: "integrations", page: "gamebanana", label: shown(t("1-click installs and .gachamod files")), icon: "link", keywords: "gachamod links protocol url .gachamod file association default app 1-click one click install", more: true },
+  { id: "creators", page: "gamebanana", label: shown(t("Creators")), icon: "user", keywords: "authors modders followed favourite favorite blocked prioritized whitelist blacklist artists follow favourites favorites block priority", more: true },
+  { id: "browse", page: "gamebanana", label: shown(t("Browse")), icon: "browse", keywords: "browse banner carousel slides mod of the day trending top featured picks header hero", more: true },
+  { id: "packs", page: "sharing", label: shown(t(".gachamod files")), icon: "package", keywords: "share and import export send friend backup gachamod pack file links library profiles" },
+  { id: "ai", page: "ai", label: shown(t("AI helper")), icon: "ai", keywords: "ai chatbot chatgpt claude gemini copilot grok gpt llm assistant" },
+  { id: "extensions", page: "extensions", label: shown(t("Extensions")), icon: "puzzle", keywords: "extensions plugins addons add-ons themes repo marketplace store community download share" },
+  { id: "feedback", page: "feedback", label: shown(t("Feedback")), icon: "help", keywords: "feedback bug report problem suggestion idea contact developer message suggest feature request" },
+  { id: "privacy", page: "feedback", label: shown(t("Usage counts and crash reports")), icon: "eye", keywords: "telemetry usage analytics counts crash reports privacy anonymous data tracking opt out collection stats statistics what gets sent my mods files never sent" },
+  { id: "tester", page: "feedback", label: shown(t("Testing the in-game menu")), icon: "check", keywords: "tester testing test experimental beta menu the game draws inside exclusive fullscreen check game report send results what worked wuthering waves endfield", more: true },
+  { id: "lookups", page: "feedback", label: shown(t("Online lookups")), icon: "web", keywords: "online lookups offline network internet requests contact sites apple app store itunes wiki fandom portraits pictures icons images character list github extension lists mod of the day privacy turn off disable block", more: true },
+  { id: "logs", page: "feedback", label: shown(t("Log files")), icon: "file", keywords: "logs log file gachamod.log rendering errors debug folder developer console location", more: true },
+  { id: "about", page: "about", label: shown(t("About gachamod")), icon: "info", keywords: "version data folder licences licenses credits ko-fi kofi tip donate support info information author" },
+  { id: "updates", page: "about", label: shown(t("gachamod updates")), icon: "update", keywords: "update check now new version upgrade automatic release notes what's changelog patch auto autoupdate updater" },
+  { id: "transfer", page: "about", label: shown(t("Back up or move your settings")), icon: "export", keywords: "export import backup restore settings file new pc migrate save copy sync another computer", more: true },
+  { id: "repair", page: "about", label: shown(t("Repair, reset, or uninstall")), icon: "tool", keywords: "repair uninstall setup reinstall reset start over factory defaults fix broken app", more: true },
+  { id: "launch", page: "launch", label: shown(t("Launch options")), icon: "play", keywords: "launch start arguments args window mode borderless fullscreen priority commands before after exe xxmi fps limit hdr graphics reshade close when the game starts unlocker unlock 120 steam restart restarting closes steam launch options localconfig keep fps cap limit warn warning kick frame rate framerate refresh lod bias fov mesh wounded effect dynamic character resolution quality client resource textures ray tracing illegal tool detected d3d11 dll cpu windowed full screen command line path force raise high precision ultra camera distance gachamod" },
+  { id: "game-start", page: "launch", label: shown(t("Run as administrator")), icon: "shield", keywords: "admin administrator elevated uac keys run as elevation privileges permissions rights" },
   { id: "dev", page: "makers", label: shown(t("Files and logs")), icon: "bug", keywords: "shader cache clear frame dumps frameanalysis log d3dx ini d3dx_user wipe reload loader folder shaderfixes 3dmigoto saved options" },
   { id: "migoto", page: "makers", label: shown(t("Mod maker switches")), icon: "code", keywords: "hunting mode dump shaders hide warnings log level calls debug logging enforce rendering 3dmigoto d3dx mod makers numpad shader hashes frame analysis" },
   { id: "hash", page: "makers", label: shown(t("Find a hash")), icon: "search", keywords: "hash lookup search which mod uses texture buffer ib vb" },
-  { id: "account", page: "gamebanana", label: shown(t("GameBanana account")), icon: "user", keywords: "login log in sign gamebanana gb account signin signup register out logout connect" },
-  { id: "integrations", page: "gamebanana", label: shown(t("1-click installs and .gachamod files")), icon: "link", keywords: "gachamod links protocol url .gachamod file association default app 1-click one click install" },
-  { id: "creators", page: "gamebanana", label: shown(t("Creators")), icon: "user", keywords: "authors modders followed favourite favorite blocked prioritized whitelist blacklist artists follow favourites favorites block priority" },
-  { id: "adult", page: "gamebanana", label: shown(t("Mods for adults")), icon: "eye", keywords: "nsfw 18+ adult lewd blur hide show censor explicit mature r18 spicy sfw safe" },
-  { id: "browse", page: "gamebanana", label: shown(t("Browse")), icon: "browse", keywords: "browse banner carousel slides mod of the day trending top featured picks header hero" },
-  { id: "ai", page: "ai", label: shown(t("AI helper")), icon: "ai", keywords: "ai chatbot chatgpt claude gemini copilot grok gpt llm assistant" },
-  { id: "extensions", page: "extensions", label: shown(t("Extensions")), icon: "puzzle", keywords: "extensions plugins addons add-ons themes repo marketplace store community download share" },
-  { id: "feedback", page: "feedback", label: shown(t("Feedback and testing")), icon: "help", keywords: "feedback bug report problem suggestion idea contact developer tester check game a suggest feature request" },
-  { id: "privacy", page: "feedback", label: shown(t("Usage counts and crash reports")), icon: "eye", keywords: "telemetry usage analytics counts crash reports privacy anonymous data tracking opt out collection stats statistics" },
-  { id: "lookups", page: "feedback", label: shown(t("Online lookups")), icon: "web", keywords: "online lookups offline network internet requests contact sites apple app store itunes wiki fandom portraits pictures icons images character list github extension lists mod of the day privacy turn off disable block" },
-  { id: "logs", page: "feedback", label: shown(t("Log files")), icon: "file", keywords: "logs log file gachamod.log rendering errors debug folder developer console location" },
-  { id: "about", page: "about", label: shown(t("About gachamod")), icon: "info", keywords: "version data folder licences licenses credits ko-fi kofi tip donate support info information author" },
-  { id: "updates", page: "about", label: shown(t("gachamod updates")), icon: "update", keywords: "update check now new version upgrade automatic release notes what's changelog patch auto autoupdate updater" },
-  { id: "transfer", page: "about", label: shown(t("Back up or move your settings")), icon: "export", keywords: "export import backup restore settings file new pc migrate save copy sync another computer" },
-  { id: "repair", page: "about", label: shown(t("Repair, reset or uninstall")), icon: "tool", keywords: "repair uninstall setup reinstall reset start over factory defaults fix broken app" },
+];
+
+/** The names of the panels under a page's "Advanced settings", and of the copies of other pages' panels drawn there
+ *  too (`also`), for the row's tip. */
+export const morePanels = (page: string, ...also: string[]): string[] => [
+  ...SECTIONS.filter((s) => s.page === page && s.more).map((s) => s.label),
+  ...also.flatMap((id) => SECTIONS.filter((s) => s.id === id).map((s) => s.label)),
 ];
 
 /** Single settings: [row id (a route section), the section it sits in, title, keywords, icon]. */
@@ -136,8 +158,8 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-motion", "layout", shown(t("Interface animations")), "animations motion animation reduce reduced effects transitions page turns popovers fade slide instant fades sliding speed snappy accessibility", "sparkle"],
   ["set-motion-scroll", "layout", shown(t("Smooth scrolling")), "smooth scroll scrolling mouse wheel glide jump motion animation speed inertia momentum", "sparkle"],
   ["set-motion-bg", "layout", shown(t("Theme background motion")), "background moving animated backdrop drifting scrolling stars ambient effects zenless new eridu motion animation seasonal live wallpaper parallax particles", "sparkle"],
-  ["set-intro", "general", shown(t("Opening screen")), "intro splash startup start opening animation loading screen tips tip of the day launch launching boot booting welcome logo video cutscene skip replay match new eridu teyvat astral express solaris talos theme themed", "play"],
-  ["set-hints", "general", shown(t("First-start hints")), "hints tips highlight tutorial tour guide new user first start onboarding walkthrough beginner help pointers coach marks faint selected", "info"],
+  ["set-intro-tint", "general", shown(t("Use the theme's colours")), "opening screen colours colors tint recolour recolor palette another theme's", "palette"],
+  ["set-intro", "general", shown(t("Opening screen")), "intro splash startup start opening animation loading screen tips tip of the day launch launching boot booting welcome logo video cutscene skip replay match new eridu teyvat astral express solaris talos theme themed colours colors tint recolour recolor palette", "play"],
   ["set-background", "background", shown(t("Keep running in the background")), "background tray system notification area minimize close quit exit keep running hidden resources memory startup icon minimise button closing the window stay open", "power"],
   ["set-quickstart-opens", "desktop-shortcuts", shown(t("Open gachamod with quickstart")), "quickstart quick start shortcut hidden quiet background window show open only the game launch desktop", "link"],
   ["set-quickstart-after", "desktop-shortcuts", shown(t("After playing")), "quickstart quick start after playing game closes quit exit tray background stay keep running close when the exits quits stays", "link"],
@@ -153,42 +175,45 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-gb-adult", "adult", shown(t("Match my GameBanana settings")), "nsfw adult gamebanana account content ratings sync match same as site follow website", "eye"],
   ["set-browse-banner", "browse", shown(t("Banner at the top of Browse")), "banner carousel slides mod of the day motd trending top featured picks hide show turn off header hero", "browse"],
   ["set-pergame", "mods", shown(t("Another skin already on")), "one skin per character single outfit only at a time auto turn off others keep both swap replace conflict same two skins outfits", "characters"],
-  ["set-pergame", "mods", shown(t("Reload when you go back")), "automatically f10 reload refresh in game auto press hot mods switch back return alt tab", "refresh"],
-  ["set-reload-after", "mods", shown(t("Reload the game after each change")), "reload f10 refresh focus front bring game forward steal focus jumps alt tab after every each change toggle instant at once automatic", "refresh"],
+  ["set-pergame-reload", "mods-reload", shown(t("Reload when you go back")), "automatically f10 reload refresh in game auto press hot mods switch back return alt tab", "refresh"],
+  ["set-reload-after", "mods-reload", shown(t("Reload mods after each change")), "reload the game f10 refresh focus front bring game forward steal focus jumps alt tab after every each change toggle instant at once automatic", "refresh"],
   ["set-app-updates", "updates", shown(t("Update gachamod automatically")), "app update check new version upgrade auto install automatic tell notify only off autoupdate updater silent background download on close updates updating", "update"],
   ["set-app-check", "updates", shown(t("Check for updates")), "gachamod app update check now new version upgrade latest", "update"],
   ["set-mod-updates", "automatic", shown(t("Check mods for updates")), "mod updates outdated gamebanana auto check checker new versions updated notify", "update"],
-  ["set-watch-mods", "automatic", shown(t("Watch Mods folders for changes")), "watch watcher explorer live auto refresh folder changes added renamed deleted other manager file detect", "refresh"],
-  ["set-rescan", "automatic", shown(t("Rescan mods when Mods opens")), "scan rescan refresh folder watch auto automatically list on open", "refresh"],
+  ["set-watch-mods", "rescans", shown(t("Watch Mods folders for changes")), "watch watcher explorer live auto refresh folder changes added renamed deleted other manager file detect", "refresh"],
+  ["set-rescan", "rescans", shown(t("Rescan mods when Mods opens")), "scan rescan refresh folder watch auto automatically list on open", "refresh"],
   ["set-archives", "installing", shown(t("Delete downloaded archives")), "zip 7z rar archive keep downloads cleanup disk space remove auto delete after install save", "trash"],
   ["set-all-parts", "installing", shown(t("Install every mod in an archive")), "archive several mods variants parts pick which ask window all install every option skip picker multiple", "layers"],
   ["set-other-servers", "installing", shown(t("Move slow downloads to another server")), "slow download speed mirror server filecache gamebanana faster cdn", "downloads"],
   ["set-fix-updates", "broken-mods", shown(t("Look for new mod fixers")), "fixer fixes hash broken game update patch auto check for fixers new", "wand"],
   ["set-fix-warn", "broken-mods", shown(t("Warn about broken mods")), "mods a game update broke mute fixes broken outdated hash warning badge hide", "bell"],
-  ["set-onscreen", "installing", shown(t("Toggles only while on screen, for new mods")), "toggles hotkeys keybinds key conflict off screen character visible active share keys only", "key"],
+  ["set-onscreen", "new-mods", shown(t("Toggles only while on screen, for new mods")), "toggles hotkeys keybinds key conflict off screen character visible active share keys only", "key"],
   ["set-lookups-pictures", "lookups", shown(t("Sharp icons and portraits")), "online lookup app store itunes apple wiki fandom character portraits pictures images game icons sharp blurry offline network internet turn off", "web"],
   ["set-lookups-characters", "lookups", shown(t("Refresh character lists")), "online lookup character list names icons gamebanana daily refresh sync background offline network internet turn off", "web"],
   ["set-lookups-extensions", "lookups", shown(t("Check extension lists when Extensions opens")), "online lookup extension lists repo github index fetch automatic offline network internet turn off themes", "web"],
+  ["set-lookups-gamedata", "lookups", shown(t("Game data")), "online lookup game data new games github gamebanana page mod loader petit planet offline network internet turn off", "web"],
   ["set-lookups-motd", "lookups", shown(t("Mod of the day")), "online lookup motd daily pick featured mod github feed list banner hand picked picks animal developer favourites favorites offline network internet turn off", "star"],
   ["set-ext-auto", "extensions", shown(t("Check extension lists when Extensions opens")), "extension lists repo github index fetch automatic online lookup offline network internet turn off", "puzzle"],
   ["set-ext-sources", "extensions", shown(t("Extension lists")), "repo repository index source marketplace url add another list", "puzzle"],
   ["set-ext-make", "extensions", shown(t("Make your own")), "make an extension develop create build plugin addon package link folder share submit upload", "code"],
   ["set-trash-days", "storage", shown(t("Keep removed mods' files")), "trash recycle bin deleted removed days storage disk space archive purge how long keep auto delete empty retention put back restore after while", "trash"],
   ["set-trash-unsourced", "storage", shown(t("Deleting a mod that isn't on GameBanana")), "recycle bin delete for good permanently local own ask remember choice trash empty", "trash"],
-  ["set-cache-trim", "disk", shown(t("Delete old pictures at start")), "thumbnails thumbs cache pictures previews old delete clean up automatic trim prune disk space gachamod files", "trash"],
+  ["set-cache-trim", "disk-cache", shown(t("Delete old pictures at start")), "thumbnails thumbs cache pictures previews old delete clean up automatic trim prune disk space gachamod files", "trash"],
+  ["set-window-cache", "disk-cache", shown(t("Window cache limit")), "webview webview2 browser cache size limit cap max disk space storage saving save space smaller pictures images code cache ebwebview mb", "box"],
   ["set-gb-signin", "account", shown(t("Sign in to GameBanana")), "login log in account follow like subscribe session signin sign out logout connect link", "user"],
   ["set-gb-subcheck", "account", shown(t("Check subscribed mods every hour")), "subscribe subscribed subscriptions bell mod updates hourly check automatic background network ask gamebanana turn off disable stop updated badge home", "bell"],
   ["set-gb-subtoast", "account", shown(t("Tell me when subscribed mods update")), "subscribe subscribed subscriptions bell mod updates notify notification alert toast message hourly check new version", "bell"],
   ["set-creator-styles", "creators", shown(t("Name styles from GameBanana")), "creator name colour color font glow upic hovatar hover avatar cubeatar cooltip signature sig subject shaper style profile look", "palette"],
   ["set-uberstyles", "creators", shown(t("Uberstyles on creator pages")), "uberstyle uber ubers creator page profile theme css background colours colors style look", "palette"],
+  ["set-support-links", "creators", shown(t("Creator support links")), "patreon kofi ko-fi boosty fanbox paypal donate donation tip support creator page mod page money pay subscribe buy me a coffee wishlist", "support"],
   ["set-creators-sub", "creators", shown(t("Followed creators")), "following subscribed subscriptions authors follow followed creators list", "feed"],
   ["set-creators-fav", "creators", shown(t("Favourite creators")), "favorite favourites starred authors fav fave", "star"],
   ["set-creators-prio", "creators", shown(t("Prioritized creators")), "priority whitelist first top authors", "crown"],
   ["set-creators-blocked", "creators", shown(t("Blocked creators")), "block blacklist mute hide authors ban banned ignore", "block"],
   ["set-creators-unfollowed", "creators", shown(t("Creators you stopped following")), "unfollow unfollowed unsubscribe stopped following follow again past former authors list recent", "feed"],
   ["set-feedback", "feedback", shown(t("Send feedback")), "feedback bug report problem suggestion idea contact developer message send a suggest feature request", "help"],
-  ["set-tester", "feedback", shown(t("Tester options")), "tester testing experimental beta menu the game draws inside exclusive fullscreen switch skins live wuthering waves endfield", "check"],
-  ["set-gamecheck", "feedback", shown(t("Check this game")), "test testing tester check game report works switching skins menu genshin star rail wuthering waves endfield", "check"],
+  ["set-tester", "tester", shown(t("Tester options")), "tester testing experimental beta menu the game draws inside exclusive fullscreen switch skins live wuthering waves endfield", "check"],
+  ["set-gamecheck", "tester", shown(t("Test the in-game menu")), "test testing tester check this game report send results what worked works switching skins menu wuthering waves endfield", "check"],
   ["set-usage", "privacy", shown(t("Usage counts")), "telemetry analytics usage statistics tracking privacy anonymous opt out data collection stats", "eye"],
   ["set-install-id", "privacy", shown(t("Install id")), "install id identifier random anonymous reset new regenerate linked tracking privacy distinct", "eye"],
   ["set-crashes", "privacy", shown(t("Crash reports")), "crash report error bug automatic send privacy logs reports", "bug"],
@@ -205,13 +230,13 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-ai-adult", "ai", shown(t("Hide adult mods from the chatbot")), "nsfw adult explicit names prompt refuse refused chatbot hide", "ai"],
   ["set-ai-jobs", "ai", shown(t("Ask it now")), "ai chatbot make a theme tidy mod names set characters mod ideas jobs", "ai"],
   ["set-fix-automute", "broken-mods", shown(t("Turn off mods that need their author")), "fixer broken mute auto turn off cant fix can't fix need their author", "wand"],
-  ["set-review-unsure", "installing", shown(t("Ask me to check files gachamod can't place")), "can't place cant place unsure no ini files where to put review check", "downloads"],
+  ["set-review-unsure", "new-mods", shown(t("Ask me to check files gachamod can't place")), "can't place cant place unsure no ini files where to put review check", "downloads"],
   ["set-motd", "fun", shown(t("Mod of the day")), "motd daily pick featured mod banner browse hand picked picks animal developer favourites favorites gamebanana", "star"],
   ["set-extensions", "extensions", shown(t("Extensions and themes")), "extensions plugins addons themes browse manage installed", "puzzle"],
   ["set-hotkeys-on", "hotkeys", shown(t("Switch profiles with hotkeys")), "profile hotkeys keys in game switch on off switching", "keyboard"],
   ["set-hotkeys-profiles", "hotkeys", shown(t("Profile keys")), "profile hotkey own key each profile manage profiles editor", "profiles"],
   ["set-hotkeys-menu", "menu-keys", shown(t("Skin menu keys")), "menu key keys f7 open skin rebind change shortcut in game overlay move up down show back close controller buttons binding keybind", "keyboard"],
-  ["set-hotkeys-keylist", "menu-keys", shown(t("Key list key")), "key list f8 toggle keys mods showing in game overlay hotkey mod", "keyboard"],
+  ["set-hotkeys-keylist", "keylist-key", shown(t("Key list key")), "key list f8 toggle keys mods showing in game overlay hotkey mod", "keyboard"],
   ["set-reload-key", "shortcuts", shown(t("Reload mods in game")), "reload f10 shortcut key bind rebind hotkey refresh game front focus load changes apply", "refresh"],
 ];
 
@@ -257,6 +282,9 @@ export function settingsWhere(panel: string): string {
 nameSettingRows((row) => settingsWhere(SETTINGS.find((s) => s[0] === row)?.[1] ?? row));
 
 registerCommands("settings", () => {
+  const g = currentGame();
+  // the menu test is offered only to testers, and only in a game whose in-game menu isn't confirmed
+  const menuTest = menuTestShown(g?.id);
   const list: Command[] = SECTIONS.map((s) => {
     const page = PAGES.find((p) => p.id === s.page);
     return {
@@ -267,6 +295,7 @@ registerCommands("settings", () => {
   });
   for (const [section, panel, title, keywords, icon] of SETTINGS) {
     if (section.startsWith("set-ai-") && section !== "set-ai-show" && !aiShown("useful")) continue;
+    if (section === "set-gamecheck" && !menuTest) continue;
     // the id stays English: recent picks are remembered by it
     list.push({ id: `settings:${section}:${en(title)}`, title, section: "Settings", icon, keywords: `setting ${keywords}`, where: settingsWhere(panel),
       run: () => go({ view: "settings", section }) });
@@ -278,10 +307,12 @@ registerCommands("settings", () => {
       run: () => go({ view: "extensions", section: "themes" }) },
   );
   list.push({ id: "act:feedback", title: shown(t("Send feedback")), section: "Actions", icon: "help", where: t("Settings › {page}", { page: PAGES.find((p) => p.id === "feedback")!.label }), keywords: "feedback bug report problem suggestion idea contact developer", run: () => openFeedback() });
-  list.push({ id: "act:gamecheck", title: shown(t("Check this game")), section: "Actions", icon: "check", keywords: "test testing tester check game report switching skins menu", run: openGameCheck });
+  if (menuTest) {
+    list.push({ id: "act:gamecheck", title: shown(t("Test the in-game menu")), section: "Actions", icon: "check", where: settingsWhere("tester"),
+      keywords: "test testing tester check this game report send results what worked switching skins menu", run: openGameCheck });
+  }
   list.push({ id: "act:xxmi", title: shown(t("Open XXMI Launcher")), section: "Actions", icon: "external", keywords: "xxmi launcher open start run", run: openXxmi });
 
-  const g = currentGame();
   if (g) {
     // the Problems tab itself is one of the shell's pages; these are the lists on it
     for (const p of PROBLEM_LISTS) {

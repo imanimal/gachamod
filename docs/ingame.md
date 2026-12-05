@@ -426,7 +426,7 @@ Honkai: Star Rail and Honkai Impact 3rd have the drawn menu too since 2026-11-16
 `live::drawn_menu_open`), without anyone having tried it there: Genshin Impact worked at the first try, and these two
 draw the same way (miHoYo's Unity engine, an XXMI importer of GIMI's line, hook injection). Switching in game stays
 off by default in them. Wuthering Waves (Unreal) and Endfield load by direct injection through WWMI's line, so they
-wait for a report from Check this game.
+wait for a report from Test the in-game menu.
 
 In the remaining games only the drawn menu is a tester option (setting `ui.testerOk`, `live::TESTER`, Settings >
 Feedback, privacy and logs; `live::allowed`). Turning tester options on asks first (`ingame/TesterConfirm.tsx`): the
@@ -435,7 +435,7 @@ without that question and isn't read since 2026-11-16. Without tester options li
 hides "Menu while you play" and "Show skins picked in the game right away", and a saved "Inside the game" reads as the
 window over the game (`menu_settings`), so F7 always opens a menu. A game that runs as administrator then needs
 gachamod as administrator for F7 (the panel's Blocked note says so). With tester options on, "Inside the game" keeps a
-Tester option tag (it opens Check this game) in those games (`LiveInfo.checked` is false).
+Tester option tag (it opens Test the in-game menu) in those games (`LiveInfo.checked` is false).
 Until 2026-11-16 the whole feature was the tester option outside ZZZ (the user moved it to the drawn menu only).
 
 The panel has one switch, "Pick skins with F7 while you play" (`<game>.liveAll`, `live::set_all` and `auto_add`). On:
@@ -862,7 +862,7 @@ helper, the app's logic driven from a small program on the real library):
 3. A mod toggle bound to an arrow key doesn't fire while the drawn menu is open (the mods here bind arrows only with
    Ctrl, Alt or Shift).
 4. The other loaders. Their `check_foreground_window` may differ, and a game that doesn't run as administrator needs
-   no administrator rights for gachamod. Players with those games run Help, Check this game (docs/testing.md).
+   no administrator rights for gachamod. Players with those games turn on Tester options and run Help, Test the in-game menu (docs/testing.md).
 5. An F10 pressed before the game saved a request it took (no key pressed since): the request runs again at that load.
    It sets the same skin the app picked, so it only matters if the player picked another one in the game and pressed
    F10 within a few seconds.

@@ -10,15 +10,69 @@
 // panels show in place of the page, and clearing it brings the page back. The screen opens with the focus in it (not
 // when a route names a part to show, nor with a controller), typing anywhere outside a text field starts a search,
 // Ctrl+F and / jump to it (lib/keys.ts), and Escape clears it and then leaves it. Owner: SETTINGS/AI area.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+// What most players come for shows first, and the rest is folded away the way Windows, Android and macOS settings do
+// it: a page's panels for tinkerers sit under a closed "Advanced settings" row at its end (More), and pages only for
+// tinkerers sit in a last group of the list that starts closed (`fold`), like the Advanced group at the end of Chrome's
+// settings. Each stays open once opened, in this PC's browser storage. The search finds everything either way, and a
+// route to something folded away opens it on the way.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../ui/Icon";
 import { SearchField, behindLayer } from "../../ui/kit";
-import { consumeRoute, useRoute } from "../../lib/store";
+import { consumeRoute, keepOnPage, keptOnPage, useNav, useRoute } from "../../lib/store";
 import { setShownPage } from "../../lib/here";
 import { glide, scrollToElement, wheelBox } from "../../lib/smoothScroll";
+import { oxford } from "../../lib/notes";
 import "./paged.css";
 import { t } from "../../lib/i18n";
 import { SearchResults } from "./SearchResults";
+
+// ── what's open: each page's Advanced settings ("more.<page>") and the folded group ("group") ──
+
+const OPEN_KEY = "gm.settings.open";
+let opened: Record<string, true> = (() => {
+  try { return (JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}") as Record<string, true> | null) ?? {}; } catch { return {}; }
+})();
+const openSubs = new Set<() => void>();
+const GROUP = "group";
+const moreKey = (page: string) => `more.${page}`;
+
+function setOpen(key: string, on: boolean) {
+  if (!!opened[key] === on) return;
+  const next = { ...opened };
+  if (on) next[key] = true; else delete next[key];
+  opened = next;
+  try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* it stays this way until gachamod closes */ }
+  openSubs.forEach((f) => f());
+}
+
+function useOpen(key: string): boolean {
+  return useSyncExternalStore((f) => { openSubs.add(f); return () => { openSubs.delete(f); }; }, () => !!opened[key]);
+}
+
+/** The row at the end of a page that shows the panels for tinkerers under it. They are the panels after it on the page,
+ *  which paged.css hides while it's closed (they stay drawn, so a route still finds them by id), and `panels` names
+ *  them for the tip. With nothing after it, it doesn't show. */
+export function More({ page, panels }: { page: string; panels: string[] }) {
+  const open = useOpen(moreKey(page));
+  const names = oxford(panels, 12);
+  return (
+    <button type="button" className={`pg-more${open ? " open" : ""}`} aria-expanded={open} data-more={page}
+      title={open ? t("Hides {panels}", { panels: names }) : t("Shows {panels}", { panels: names })} onClick={() => setOpen(moreKey(page), !open)}>
+      <span>{t("Advanced settings")}</span>
+      <Icon name="down" />
+    </button>
+  );
+}
+
+/** The closed "Advanced settings" an element on a page sits under, if any. */
+function closedMoreOver(el: Element): HTMLElement | null {
+  const more = el.closest(".pg-body")?.querySelector<HTMLElement>(":scope > .pg-more");
+  if (!more || more.getAttribute("aria-expanded") === "true" || more.contains(el)) return null;
+  return more.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING ? more : null;
+}
+
+/** A page body has something on it besides its Advanced settings row. */
+const filled = (b: HTMLElement | undefined) => !!b && [...b.children].some((c) => !c.classList.contains("pg-more"));
 
 /** A page: its route id, its name and icon in the list, the group it's listed under, a hover tip that lists what's on
  *  it, and other words the search finds it by. */
@@ -64,7 +118,7 @@ function innerScroll(target: EventTarget | null, page: Element, dir: Dir): boole
   return false;
 }
 
-export function Paged({ name, label, pages, fallback, onShow, children }: {
+export function Paged({ name, label, pages, fallback, near, under, fold, onShow, children }: {
   /** Which screen this is, to remember its page. */
   name: "settings";
   /** What the list of pages is called, for screen readers. */
@@ -72,21 +126,30 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
   pages: PageInfo[];
   /** The page a route id is on when nothing has that id (a row whose list is still loading, a panel that isn't shown). */
   fallback?: (id: string) => string | undefined;
+  /** The panel a row is in, to show when the row itself isn't drawn (a row shown only now and then). */
+  near?: (id: string) => string | undefined;
+  /** Whether a route id sits under its page's Advanced settings, so the route opens them. */
+  under?: (id: string) => boolean;
+  /** The group of pages that starts closed ("Advanced"). */
+  fold?: string;
   /** Called with the page showing whenever it changes, and with null when the screen closes. */
   onShow?: (id: string | null) => void;
   children: Record<string, ReactNode>;
 }) {
   const route = useRoute();
-  const [query, setQuery] = useState("");
+  const navN = useNav().n;
+  const [query, setQuery] = useState(() => (route.section ? "" : keptOnPage<Kept>(name)?.query ?? ""));
   const searching = query.trim() !== "";
   const searchRef = useRef(searching);
   searchRef.current = searching;
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const field = useRef<HTMLDivElement>(null);
   const found = useRef<HTMLElement>(null);
   const [present, setPresent] = useState(() => pages.map((p) => p.id));
   const [active, setActive] = useState(() => {
     const s = route.section;
-    const want = s ? (pages.some((p) => p.id === s) ? s : fallback?.(s)) : undefined;
+    const want = s ? (pages.some((p) => p.id === s) ? s : fallback?.(s)) : keptOnPage<Kept>(name)?.page;
     return want || lastPage.get(name) || pages[0]!.id;
   });
   const [turning, setTurning] = useState<{ from: string; dir: Dir } | null>(null);
@@ -94,12 +157,18 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
   const bodies = useRef(new Map<string, HTMLElement>());
   const stage = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
+  const groupOpen = useOpen(GROUP);
+  /** Every page with something on it. */
   const shown = pages.filter((p) => present.includes(p.id));
   const current = shown.some((p) => p.id === active) ? active : shown[0]?.id ?? active;
   const cur = useRef(current);
   cur.current = current;
-  const list = useRef(shown);
-  list.current = shown;
+  const all = useRef(shown);
+  all.current = shown;
+  /** The pages in the list, which turning goes through: a closed group's are left out, but the one showing stays. */
+  const listed = shown.filter((p) => groupOpen || !fold || p.group !== fold || p.id === current);
+  const list = useRef(listed);
+  list.current = listed;
   const moving = useRef(false);
   const showRef = useRef(onShow);
   showRef.current = onShow;
@@ -174,10 +243,11 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
     else el.scrollTo({ top: 0, behavior: "smooth" });
   }, [turn]);
 
-  // pages whose part renders nothing stay out of the list, and come back when it renders something
+  // pages whose part renders nothing (or only an empty Advanced settings) stay out of the list, and come back when it
+  // renders something
   useLayoutEffect(() => {
     const check = () => {
-      const next = pages.map((p) => p.id).filter((id) => (bodies.current.get(id)?.childElementCount ?? 0) > 0);
+      const next = pages.map((p) => p.id).filter((id) => filled(bodies.current.get(id)));
       setPresent((was) => (was.length === next.length && was.every((x, i) => x === next[i]) ? was : next));
     };
     check();
@@ -214,16 +284,28 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
     let raf = 0;
     const step = () => {
       const isPage = pages.some((p) => p.id === id);
-      const el = isPage ? null : document.getElementById(id);
+      const late = performance.now() - t0 >= 1000;
+      let el = isPage ? null : document.getElementById(id);
+      if (!el && !isPage && late) { const up = near?.(id); el = up ? document.getElementById(up) : null; }
       const page = isPage ? id : el?.closest<HTMLElement>("[data-page]")?.dataset.page;
-      if ((!page || !list.current.some((p) => p.id === page)) && performance.now() - t0 < 1000) { raf = requestAnimationFrame(step); return; }
+      if ((!page || !all.current.some((p) => p.id === page)) && !late) { raf = requestAnimationFrame(step); return; }
       consumeRoute(["section"]);
       const to = page ?? fallback?.(id);
-      if (to && list.current.some((p) => p.id === to)) reveal(to, el);
+      if (!to || !all.current.some((p) => p.id === to)) return;
+      if (fold && all.current.find((p) => p.id === to)?.group === fold) setOpen(GROUP, true);
+      const more = !isPage && (under?.(id) || (!!el && !!closedMoreOver(el)));
+      if (!more) { reveal(to, el); return; }
+      setOpen(moreKey(to), true);
+      const t1 = performance.now();
+      const shows = () => {
+        if (el && !el.getClientRects().length && performance.now() - t1 < 500) { raf = requestAnimationFrame(shows); return; }
+        reveal(to, el);
+      };
+      raf = requestAnimationFrame(shows);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [route.section, pages, fallback, reveal]);
+  }, [route.section, pages, fallback, near, under, fold, reveal]);
 
   // the screen opens with the focus in its search, so typing finds a setting at once. Not when a route names a part
   // to show (the effect above brings it into view), nor with a controller, where the focus stays in the page list
@@ -336,24 +418,29 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [neighbour, turn]);
 
-  // arrow keys in the list go to the page above or below
+  // arrow keys in the list go to the page above or below, and stop on the folded group's name on the way
   const navKey = (e: ReactKeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
-    const btns = [...(nav.current?.querySelectorAll<HTMLButtonElement>(".pg-nav-i") ?? [])];
+    const btns = [...(nav.current?.querySelectorAll<HTMLButtonElement>(".pg-nav-i, .pg-fold") ?? [])];
     const i = btns.indexOf(document.activeElement as HTMLButtonElement);
     if (i === 0 && step < 0) { e.preventDefault(); field.current?.querySelector("input")?.focus(); return; }
     const b = btns[i + step];
-    if (i < 0 || !b?.dataset.to) return;
+    if (i < 0 || !b) return;
     e.preventDefault();
     b.focus();
+    if (!b.dataset.to) return;
     if (searching) setQuery("");
     turn(b.dataset.to);
   };
 
-  /** A page picked in the list while searching: the search clears and that page shows. */
-  const pick = (id: string) => { setQuery(""); turn(id); };
+  /** A page picked in the list or from the search: the search clears and that page shows, with its group open. */
+  const pick = (id: string) => {
+    setQuery("");
+    if (fold && !list.current.some((p) => p.id === id) && pages.find((p) => p.id === id)?.group === fold) setOpen(GROUP, true);
+    turn(id);
+  };
   /** Escape on an empty field leaves it for the page list, so the keys and controller carry on from there. */
   const fieldKey = (e: ReactKeyboardEvent) => {
     if (e.key !== "Escape" || query || !(e.target instanceof HTMLInputElement)) return;
@@ -379,17 +466,26 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
       </div>
       <div className="pg-side">
         <nav ref={nav} className="pg-nav" aria-label={label} onKeyDown={navKey}>
-          {groups.map(([g, ps]) => (
-            <div key={g} className="pg-g" role={g ? "group" : undefined} aria-label={g || undefined}>
-              {g && <span className="pg-group" aria-hidden="true">{g}</span>}
-              {ps.map((p) => (
-                <button key={p.id} type="button" data-to={p.id} className={`pg-nav-i${p.id === current && !searching ? " on" : ""}`}
-                  aria-current={p.id === current && !searching ? "page" : undefined} title={p.tip} onClick={() => pick(p.id)}>
-                  <Icon name={p.icon} /><span>{p.label}</span>
-                </button>
-              ))}
-            </div>
-          ))}
+          {groups.map(([g, ps]) => {
+            const folds = !!fold && g === fold;
+            const names = oxford(ps.map((p) => p.label), 12);
+            return (
+              <div key={g} className="pg-g" role={g ? "group" : undefined} aria-label={g || undefined}>
+                {folds ? (
+                  <button type="button" className={`pg-group pg-fold${groupOpen ? " open" : ""}`} aria-expanded={groupOpen}
+                    title={groupOpen ? t("Hides {pages}", { pages: names }) : t("Shows {pages}", { pages: names })} onClick={() => setOpen(GROUP, !groupOpen)}>
+                    <span>{g}</span><Icon name="down" />
+                  </button>
+                ) : g && <span className="pg-group" aria-hidden="true">{g}</span>}
+                {ps.filter((p) => listed.includes(p)).map((p) => (
+                  <button key={p.id} type="button" data-to={p.id} className={`pg-nav-i${p.id === current && !searching ? " on" : ""}`}
+                    aria-current={p.id === current && !searching ? "page" : undefined} title={p.tip} onClick={() => pick(p.id)}>
+                    <Icon name={p.icon} /><span>{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
       </div>
       <div ref={stage} className="pg-stage">

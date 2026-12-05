@@ -1126,21 +1126,33 @@ fn on_screen_docs(docs: &mut [IniDoc], draw: Option<&[DrawRef]>) -> Vec<String> 
 
 // ── writing ──
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".gachamod.tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = ini::rename_retry(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+/// Reading `raw` as a `Doc` and writing it back gives the same bytes. Text that doesn't (broken UTF-16, bad bytes
+/// after a BOM) is left alone, since writing it would change lines nobody asked to change.
+pub(crate) fn exact(raw: &[u8]) -> bool { Doc::from_bytes(raw).to_bytes() == raw }
+
+/// Write every file or none. Each is (path, bytes now, new bytes). When one can't be written (the game has it
+/// open), the ones already written get their old bytes back, so a mod is never left half changed.
+pub(crate) fn write_all(files: &[(&Path, &[u8], &[u8])]) -> Result<()> {
+    for (n, (path, _, new)) in files.iter().enumerate() {
+        if let Err(e) = crate::xxmi::write_atomic(path, new) {
+            for (done, old, _) in &files[..n] { let _ = crate::xxmi::write_atomic(done, old); }
+            return Err(e);
+        }
     }
     Ok(())
 }
 
+/// After `write_all` failed: drop the backup's copies of files that are as they were, and the backup itself when
+/// all are, so Undo isn't offered for a change that didn't happen. A copy of a file that couldn't be put back stays.
+pub(crate) fn settle(db: &Db, mut b: Backup, mod_dir: &Path) {
+    b.created.retain(|rel| backups::inside(mod_dir, rel).is_ok_and(|p| p.exists()));
+    let differ = backups::differing(&backups::folder(db, &b.id), mod_dir, &b.files);
+    let _ = backups::keep_only(db, b, &differ, &[]);
+}
+
 fn check_exact(docs: &[IniDoc]) -> Result<()> {
     if let Some(d) = docs.iter().find(|d| d.changed() && !d.exact()) {
-        return Err(Error::Invalid(format!("{} has text gachamod can't write back exactly, so it left the file alone", d.rel)));
+        return Err(Error::Invalid(format!("gachamod can't change {} without changing other text in it, so it left it alone. Change the key in the file itself", d.rel)));
     }
     Ok(())
 }
@@ -1156,7 +1168,11 @@ fn commit(db: &Db, game: &str, m: &ModEntry, docs: &[IniDoc], label: &str) -> Re
     originals::keep(db, game, &m.id, &writes)?;
     let files: Vec<String> = changed.iter().map(|d| d.rel.clone()).collect();
     let b = backups::take(db, game, &m.id, Path::new(&m.path), &files, label)?;
-    for d in changed { write_file(&d.abs, &d.doc.to_bytes())?; }
+    let writes: Vec<(&Path, &[u8], &[u8])> = changed.iter().zip(&made).map(|(d, (_, after))| (d.abs.as_path(), d.raw.as_slice(), after.as_slice())).collect();
+    if let Err(e) = write_all(&writes) {
+        settle(db, b, Path::new(&m.path));
+        return Err(e);
+    }
     crate::devtools::mark_changed(game);
     Ok(Some(b))
 }

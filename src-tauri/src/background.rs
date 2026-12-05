@@ -82,6 +82,8 @@ pub fn away(app: &AppHandle) -> bool { st(app).away.load(Ordering::SeqCst) }
 
 /// In the background with nothing going on: no window, no game, no download. A downloaded update can install now.
 pub fn idle(app: &AppHandle) -> bool {
+    // mods being moved or written (an install, a .gachamod import) aren't cut off halfway
+    if gacha_core::progress::busy() { return false; }
     if !away(app) || main(app).is_some() || !gacha_core::launch::running_games().is_empty() { return false; }
     let downloading = app.try_state::<crate::state::AppState>().map(|s| {
         let busy = crate::runner::lk(&s.queue).items.iter().any(|i| i.state.active());

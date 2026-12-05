@@ -84,7 +84,7 @@ fn keep_in(root: &Path, game: &str, mod_id: &str, writes: &[Write]) -> Result<()
         if usable(&m, &dir, &rel, w.before).is_none() {
             let copy = crate::backups::inside(&dir.join("files"), &rel)?;
             if let Some(p) = copy.parent() { std::fs::create_dir_all(p)?; }
-            std::fs::write(&copy, w.clean)?;
+            crate::xxmi::write_atomic(&copy, w.clean)?;
             m.files.insert(rel.clone(), Entry::default());
         }
         let e = m.files.entry(rel).or_default();
@@ -93,8 +93,13 @@ fn keep_in(root: &Path, game: &str, mod_id: &str, writes: &[Write]) -> Result<()
         e.written.push(p);
         if e.written.len() > KEEP_WRITTEN { e.written.drain(..e.written.len() - KEEP_WRITTEN); }
     }
-    std::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&m)?)?;
-    Ok(())
+    write_manifest(&dir, &m)
+}
+
+/// Whole or not at all: a manifest that can't be read makes every copy look out of date, and the next write would
+/// keep a new copy over the author's.
+fn write_manifest(dir: &Path, m: &Manifest) -> Result<()> {
+    crate::xxmi::write_atomic(&dir.join("manifest.json"), &serde_json::to_vec_pretty(m)?)
 }
 
 /// The author's copy of `rel`, when the file is still as gachamod left it (`current` is what is there now).
@@ -131,9 +136,9 @@ fn adopt_in(root: &Path, game: &str, mod_id: &str, rel: &str, copy: &[u8], curre
     if usable(&m, &dir, &rel, current).is_some() { return Ok(false); }
     let path = crate::backups::inside(&dir.join("files"), &rel)?;
     if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
-    std::fs::write(&path, copy)?;
+    crate::xxmi::write_atomic(&path, copy)?;
     m.files.insert(rel, Entry { written: vec![print(current)], other: true });
-    std::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&m)?)?;
+    write_manifest(&dir, &m)?;
     Ok(true)
 }
 
@@ -148,6 +153,8 @@ fn dir_bytes(dir: &Path) -> u64 {
 pub fn forget(db: &Db, mod_id: &str) {
     if !safe_id(mod_id) { return; }
     for e in std::fs::read_dir(root(db)).into_iter().flatten().flatten() {
+        // a link in place of a game's folder isn't followed
+        if !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
         let dir = e.path().join(mod_id);
         if dir.is_dir() { let _ = std::fs::remove_dir_all(dir); }
     }
@@ -165,7 +172,8 @@ fn clear_in(root: &Path, game: Option<&str>, exists: Option<&dyn Fn(&str) -> boo
     let mut freed = 0;
     for g in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let gp = g.path();
-        if !gp.is_dir() || game.is_some_and(|x| !g.file_name().to_string_lossy().eq_ignore_ascii_case(x)) { continue; }
+        // a link in place of a game's folder isn't followed
+        if !g.file_type().is_ok_and(|t| t.is_dir()) || game.is_some_and(|x| !g.file_name().to_string_lossy().eq_ignore_ascii_case(x)) { continue; }
         for m in std::fs::read_dir(&gp).into_iter().flatten().flatten() {
             let mp = m.path();
             if !mp.is_dir() || exists.is_some_and(|f| f(&m.file_name().to_string_lossy())) { continue; }

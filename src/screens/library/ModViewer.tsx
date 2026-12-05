@@ -179,6 +179,8 @@ export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: 
     el.focus({ preventScroll: true });
 
     return () => {
+      // a texture that arrives after closing draws nothing
+      render = () => {};
       view.current = null;
       ro.disconnect();
       controls.dispose();

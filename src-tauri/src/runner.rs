@@ -54,22 +54,29 @@ pub fn download_target(data_dir: &Path, item: &QueueItem) -> (PathBuf, String) {
     (data_dir.join("downloads").join(game), download::safe_file_name(&format!("{}-{}", item.req.file_id, name)))
 }
 
+/// Delete a downloaded archive or .part. Only files in gachamod's downloads folder are ever deleted, whatever a saved
+/// row says.
+fn remove_download(data_dir: &Path, p: &Path) { let _ = install::remove_scratch(&data_dir.join("downloads"), p); }
+
+/// Delete unpacked files, only inside gachamod's staging folder.
+fn remove_staging(data_dir: &Path, s: &Path) { let _ = install::remove_scratch(&install::staging_root(data_dir), s); }
+
 /// Remove what an unfinished item left on disk: the .part file, unpacked files, and the archive unless archives are
 /// kept (never a local file the user dropped).
 pub fn discard_files(data_dir: &Path, item: &QueueItem, keep: bool) {
     if item.req.local_path.is_none() {
         let (dir, name) = download_target(data_dir, item);
-        let _ = std::fs::remove_file(download::part_path(&dir, &name));
-        if !keep { if let Some(a) = &item.archive { let _ = std::fs::remove_file(a); } }
+        remove_download(data_dir, &download::part_path(&dir, &name));
+        if !keep { if let Some(a) = &item.archive { remove_download(data_dir, Path::new(a)); } }
     }
-    if let Some(s) = &item.staging { let _ = std::fs::remove_dir_all(s); }
+    if let Some(s) = &item.staging { remove_staging(data_dir, Path::new(s)); }
 }
 
 /// What a cancel removes: unpacked files and the archive unless archives are kept. The .part stays, so Retry
 /// resumes; removing or clearing the row deletes it.
-pub fn discard_unpacked(item: &QueueItem, keep: bool) {
-    if item.req.local_path.is_none() && !keep { if let Some(a) = &item.archive { let _ = std::fs::remove_file(a); } }
-    if let Some(s) = &item.staging { let _ = std::fs::remove_dir_all(s); }
+pub fn discard_unpacked(data_dir: &Path, item: &QueueItem, keep: bool) {
+    if item.req.local_path.is_none() && !keep { if let Some(a) = &item.archive { remove_download(data_dir, Path::new(a)); } }
+    if let Some(s) = &item.staging { remove_staging(data_dir, Path::new(s)); }
 }
 
 /// Another item that isn't finished downloads to the same file, so that file is not this item's to delete.
@@ -83,30 +90,36 @@ fn kept_parts(q: &Queue, data_dir: &Path) -> HashSet<PathBuf> {
     q.items.iter().filter(|i| i.req.local_path.is_none()).map(|i| { let (dir, name) = download_target(data_dir, i); download::part_path(&dir, &name) }).collect()
 }
 
-/// Delete .part files no row points at any more (a cancelled row that was cleared or removed).
+/// Delete .part files no row points at any more (a cancelled row that was cleared or removed). One written to in the
+/// last hour is left alone: a download that started as the app opened may be filling it.
 fn clean_parts(data_dir: &Path, keep: &HashSet<PathBuf>) {
     let Ok(games) = std::fs::read_dir(data_dir.join("downloads")) else { return };
+    let hour = Duration::from_secs(3600);
     for game in games.flatten().filter(|g| g.path().is_dir()) {
         let Ok(files) = std::fs::read_dir(game.path()) else { continue };
         for f in files.flatten() {
             let p = f.path();
-            if p.extension().is_some_and(|e| e == "part") && p.is_file() && !keep.contains(&p) { let _ = std::fs::remove_file(&p); }
+            let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > hour);
+            if p.extension().is_some_and(|e| e == "part") && p.is_file() && old && !keep.contains(&p) { remove_download(data_dir, &p); }
         }
     }
 }
 
 /// Delete unpacked files off the caller's thread: they can be gigabytes.
-pub fn remove_staging_later(staging: Option<String>) {
-    if let Some(s) = staging { tauri::async_runtime::spawn_blocking(move || { let _ = std::fs::remove_dir_all(s); }); }
+pub fn remove_staging_later(data_dir: &Path, staging: Option<String>) {
+    let data_dir = data_dir.to_path_buf();
+    if let Some(s) = staging { tauri::async_runtime::spawn_blocking(move || remove_staging(&data_dir, Path::new(&s))); }
 }
 
 /// Words a player can act on.
 fn readable(e: &Error) -> String {
     match e {
-        Error::Network(_) | Error::Unreachable { .. } => "GameBanana didn't answer. Check your connection, then press Retry to pick up where it stopped".into(),
+        Error::Unreachable { site, .. } => format!("{site} didn't answer. Check your connection, then press Retry to pick up where it stopped"),
         Error::RateLimited { site, wait } => format!("{site} is limiting downloads from this PC for a while. Press Retry in {wait}"),
-        Error::Http { status: 404 | 410, .. } => "GameBanana doesn't have this file anymore. The mod may have a newer one".into(),
-        Error::Http { status, .. } => format!("GameBanana answered with an error ({status}). Try again in a minute"),
+        Error::Site { site, status: 404 | 410, .. } => format!("{site} doesn't have this file anymore. Pick another file on the mod's page"),
+        Error::Site { site, status: status @ (408 | 500..=599), .. } => format!("{site} is busy (it answered {status}). Press Retry in a minute"),
+        Error::Site { site, status, .. } => format!("{site} answered {status}. Download the file again from the mod's page"),
+        // a dropped connection or a download cut short already says what to do
         other => other.to_string(),
     }
 }
@@ -153,7 +166,9 @@ pub fn start(app: AppHandle) {
     }
     let data = r.data.clone();
     let parts = kept_parts(&lk(&r.queue), &data);
-    tauri::async_runtime::spawn_blocking(move || { install::clean_staging(&data); clean_parts(&data, &parts); });
+    // unpacked files a queued install will still use (an answered choice) stay, however old
+    let staged: Vec<PathBuf> = lk(&r.queue).items.iter().filter(|i| !i.state.finished()).filter_map(|i| i.staging.as_ref().map(PathBuf::from)).collect();
+    tauri::async_runtime::spawn_blocking(move || { install::clean_staging(&data, &staged); clean_parts(&data, &parts); });
     tauri::async_runtime::spawn(async move {
         loop {
             r.tick();
@@ -209,6 +224,10 @@ impl Runner {
             let mut active = lk(&self.active);
             let mut slots = MAX_DOWNLOADS.saturating_sub(active.len());
             let installing = self.installing.load(Ordering::SeqCst);
+            // two downloads never write the same .part at once
+            let mut busy: HashSet<(PathBuf, String)> = q.items.iter()
+                .filter(|i| matches!(i.state, ItemState::Downloading { .. }) && i.req.local_path.is_none())
+                .map(|i| download_target(&self.data, i)).collect();
             for item in q.items.iter_mut() {
                 if item.state != ItemState::Waiting { continue; }
                 if item.ready_to_install() || item.staging.is_some() {
@@ -217,7 +236,7 @@ impl Runner {
                         item.progress = None;
                         install = Some(item.clone());
                     }
-                } else if slots > 0 && !active.contains(&item.id) {
+                } else if slots > 0 && !active.contains(&item.id) && busy.insert(download_target(&self.data, item)) {
                     slots -= 1;
                     item.archive = None;
                     item.progress = None;
@@ -279,15 +298,22 @@ impl Runner {
         let url = if item.req.file_id > 0 { format!("https://gamebanana.com/dl/{}", item.req.file_id) } else { item.req.url.clone() };
         let want_md5 = item.req.md5.clone().filter(|m| !m.trim().is_empty()).map(|m| m.trim().to_ascii_lowercase());
 
-        // a finished copy from before (archives kept, or a reinstall) is used as is when it matches
+        // a finished copy from before (archives kept, or a reinstall) is used as is when it matches: by its hash, or
+        // for a GameBanana file without one, by its size (a file id is never reused for other bytes)
         let done = dir.join(&name);
         let reuse = if done.is_file() {
             self.note(id, "Checking the copy downloaded before".into());
             let p = done.clone();
             let md5 = tauri::async_runtime::spawn_blocking(move || gacha_core::archive::md5_file(&p).ok()).await.ok().flatten();
-            match (&want_md5, md5) {
-                (Some(w), Some(m)) if *w == m => Some(download::Downloaded { size: std::fs::metadata(&done).map(|m| m.len()).unwrap_or(0), path: done.clone(), md5: m }),
-                _ => { let _ = std::fs::remove_file(&done); None }
+            let size = std::fs::metadata(&done).map(|m| m.len()).unwrap_or(0);
+            let same = match (&want_md5, &md5) {
+                (Some(w), Some(m)) => w == m,
+                (None, Some(_)) => item.req.file_id > 0 && item.req.size > 0 && size == item.req.size,
+                _ => false,
+            };
+            match md5 {
+                Some(m) if same => Some(download::Downloaded { size, path: done.clone(), md5: m }),
+                _ => { remove_download(&self.data, &done); None }
             }
         } else { None };
 
@@ -296,7 +322,7 @@ impl Runner {
             None if url.starts_with("https://") || url.starts_with("http://") => {
                 let (r, n) = (self.clone(), self.clone());
                 let switch = other_servers(&self.db).then_some(&download::GAMEBANANA);
-                download::download_noting(&self.http, &url, &dir, &name, switch, move |rec, total| r.on_progress(id, rec, total), move |t| n.note(id, t)).await
+                download::download_noting(&self.http, &url, &dir, &name, switch, want_md5.as_deref(), move |rec, total| r.on_progress(id, rec, total), move |t| n.note(id, t)).await
             }
             None => Err(Error::Invalid("This item has no download link. Remove it and queue the file again".into())),
         };
@@ -305,18 +331,18 @@ impl Runner {
         let cancelled = lk(&self.cancel).remove(&id);
         let live = !cancelled && self.still_downloading(id);
         match result {
-            Ok(d) if !live => { let _ = std::fs::remove_file(&d.path); }
+            Ok(d) if !live => remove_download(&self.data, &d.path),
             Ok(d) => {
                 if want_md5.as_deref().is_some_and(|w| w != d.md5) {
-                    let _ = std::fs::remove_file(&d.path);
-                    self.fail(id, "The download was damaged. Try again.".into(), &item);
+                    remove_download(&self.data, &d.path);
+                    self.fail(id, download::DAMAGED.into(), &item, true);
                 } else {
                     let path = d.path.to_string_lossy().into_owned();
                     let still = |i: &QueueItem| matches!(i.state, ItemState::Downloading { .. });
                     match self.update_if(id, still, |i| { i.archive = Some(path.clone()); i.state = ItemState::Waiting; }) {
                         Some(i) => { let _ = queue::record_download(&lk(&self.db), &i, &path, d.size, &d.md5); }
                         // cancelled or removed just as it finished: it stays that way
-                        None => { lk(&self.cancel).remove(&id); let _ = std::fs::remove_file(&d.path); }
+                        None => { lk(&self.cancel).remove(&id); remove_download(&self.data, &d.path); }
                     }
                     self.emit();
                 }
@@ -325,34 +351,46 @@ impl Runner {
             Err(_) if !live => {
                 let q = lk(&self.queue);
                 if !q.items.iter().any(|i| i.id == id) && !shares_file(&q, &self.data, &item) {
-                    let _ = std::fs::remove_file(download::part_path(&dir, &name));
+                    remove_download(&self.data, &download::part_path(&dir, &name));
                 }
             }
-            Err(e) => self.fail(id, readable(&e), &item),
+            Err(e) => self.fail(id, readable(&e), &item, true),
         }
         self.pump.notify_one();
     }
 
-    fn fail(&self, id: u64, message: String, item: &QueueItem) {
+    /// Mark the item failed and say so. `downloading` is whether it failed getting the file rather than installing it.
+    fn fail(&self, id: u64, message: String, item: &QueueItem, downloading: bool) {
         let now = self.update(id, |i| { i.staging = None; i.choose.clear(); i.state = ItemState::Failed { message: message.clone() }; });
         self.emit();
-        // the UI adds a way to fix it when the game has no Mods folder yet, else a button that shows the file (App.tsx)
-        let text = format!("Couldn't install {}: {message}", item.name());
+        // the UI adds a way to fix it when the game has no Mods folder yet, else Retry and a button that shows the file
+        // (App.tsx)
+        let text = if downloading { format!("Couldn't download {}: {message}", item.name()) } else { format!("Couldn't install {}: {message}", item.name()) };
         let file = now.and_then(|i| i.req.local_path.or(i.archive)).filter(|p| Path::new(p).exists());
         let _ = self.app.emit(events::TOAST, serde_json::json!({ "text": text, "bad": true, "failed": { "game": item.req.game, "item": id, "file": file } }));
     }
 
     async fn fetch_preview(&self, url: &str, staging: &Path) {
-        let Ok(resp) = self.http.get(url).timeout(Duration::from_secs(8)).send().await else { return };
-        if !resp.status().is_success() { return; }
+        /// A preview picture bigger than this isn't kept, nor read past.
+        const MAX: usize = 20 << 20;
+        let Ok(mut resp) = self.http.get(url).timeout(Duration::from_secs(8)).send().await else { return };
+        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n > MAX as u64) { return; }
         let ext = match resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("") {
             t if t.contains("png") => "png",
             t if t.contains("webp") => "webp",
             t if t.contains("gif") => "gif",
             _ => "jpg",
         };
-        let Ok(Ok(bytes)) = tokio::time::timeout(Duration::from_secs(8), resp.bytes()).await else { return };
-        if bytes.is_empty() || bytes.len() > 20 << 20 { return; }
+        let read = async {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp.chunk().await.ok()? {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > MAX { return None; }
+            }
+            Some(bytes)
+        };
+        let Ok(Some(bytes)) = tokio::time::timeout(Duration::from_secs(8), read).await else { return };
+        if bytes.is_empty() { return; }
         let _ = std::fs::write(staging.join(format!("{}.{ext}", install::PREVIEW_STEM)), &bytes);
     }
 
@@ -365,7 +403,7 @@ impl Runner {
                 // the next file downloads from here; the one with no mod in it isn't worth keeping
                 let installing = |i: &QueueItem| i.state == ItemState::Installing;
                 if self.update_if(id, installing, |i| { i.try_next_file(); }).is_some() && !keep_archives(&self.db) {
-                    if let Some(a) = &item.archive { let _ = std::fs::remove_file(a); }
+                    if let Some(a) = &item.archive { remove_download(&self.data, Path::new(a)); }
                 }
                 self.emit();
             }
@@ -414,10 +452,10 @@ impl Runner {
             Err(e) => {
                 // a broken archive is fetched again on Retry
                 if e.to_string().starts_with(gacha_core::archive::DAMAGED) && item.req.local_path.is_none() {
-                    if let Some(a) = &item.archive { let _ = std::fs::remove_file(a); }
+                    if let Some(a) = &item.archive { remove_download(&self.data, Path::new(a)); }
                     self.update(id, |i| i.archive = None);
                 }
-                self.fail(id, readable(&e), &item);
+                self.fail(id, readable(&e), &item, false);
             }
         }
         self.pump.notify_one();
@@ -454,7 +492,7 @@ impl Runner {
                     let s = staging.clone();
                     let has = tauri::async_runtime::spawn_blocking(move || install::holds_a_mod(&s)).await.unwrap_or(true);
                     if !has {
-                        remove_staging_later(Some(staging.to_string_lossy().into_owned()));
+                        remove_staging_later(&self.data, Some(staging.to_string_lossy().into_owned()));
                         return Ok(Installed::NoMod);
                     }
                 }

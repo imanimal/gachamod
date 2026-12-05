@@ -57,6 +57,9 @@ Taimanin) keep their English names except in Chinese, where the official ones ar
 | trash (gachamod's own) | 垃圾箱 | papelera | lixeira | корзина |
 | Recycle Bin (Windows) | 回收站 | Papelera de reciclaje | Lixeira do Windows | Корзина Windows |
 | Delete for good (skip the Recycle Bin) | 永久删除 | Eliminar para siempre | Excluir de vez | Удалить навсегда |
+| Other managers (other mod managers) | 其他管理器 | Otros gestores | Outros gerenciadores | Другие менеджеры |
+| Support links (a creator's Patreon, Ko-fi) | 支持链接 | Enlaces de apoyo | Links de apoio | Ссылки поддержки |
+| Test the in-game menu | 测试游戏内菜单 | Probar el menú en el juego | Testar o menu no jogo | Протестировать внутриигровое меню |
 | Put back / Forget (in the trash) | 恢复 / 忘记 | Restaurar / Olvidar | Restaurar / Esquecer | Вернуть / Забыть |
 | toggles (key-switched options inside a mod) | 切换项 | opciones | opções | переключатели |
 | options (a mod's saved `$var` values) | 选项 | opciones ("opciones y ajustes" when a line names both) | opções | параметры |

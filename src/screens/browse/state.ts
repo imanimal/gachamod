@@ -169,6 +169,8 @@ const EMPTY: LibIndex = { byMod: new Map(), archived: new Map() };
 const libs = new Map<GameId, LibIndex>();
 const libLoading = new Set<GameId>();
 const libSubs = new Set<() => void>();
+/** Games whose index changed while nothing showed it: read again on next use, not on every toggle in Mods. */
+const libStale = new Set<GameId>();
 let wired = false;
 
 async function loadLib(game: GameId) {
@@ -194,7 +196,10 @@ async function loadLib(game: GameId) {
 function wire() {
   if (wired) return;
   wired = true;
-  const reload = (game: GameId) => { if (libs.has(game)) void loadLib(game); };
+  const reload = (game: GameId) => {
+    if (!libs.has(game)) return;
+    if (libSubs.size) void loadLib(game); else libStale.add(game);
+  };
   void library.onChanged((p) => reload(p.game)).catch(() => {});
   onApp((e) => { if (e.type === "library-refresh") reload(e.game); });
   // a mod turned on or off here or in Mods
@@ -211,7 +216,7 @@ export function useLibIndex(game: GameId | null | undefined): LibIndex {
 /** The same, read once (for menus). Starts loading when it isn't there yet. */
 export function libIndexNow(game: GameId): LibIndex {
   wire();
-  if (!libs.has(game) && !libLoading.has(game)) void loadLib(game);
+  if ((!libs.has(game) || libStale.has(game)) && !libLoading.has(game)) { libStale.delete(game); void loadLib(game); }
   return libs.get(game) ?? EMPTY;
 }
 

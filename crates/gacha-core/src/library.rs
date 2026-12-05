@@ -139,11 +139,11 @@ pub fn read_sidecar(dir: &Path) -> Option<Sidecar> {
     std::fs::read_to_string(dir.join(SIDECAR_FILE)).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
 }
 
+/// Written whole or not at all (a crash mid-write would cost the mod its id), and not at all when nothing changed.
 pub fn write_sidecar(dir: &Path, s: &Sidecar) -> Result<()> {
     let mut s = s.clone();
     if s.format == 0 { s.format = 1; }
-    std::fs::write(dir.join(SIDECAR_FILE), serde_json::to_string_pretty(&s)?)?;
-    Ok(())
+    crate::xxmi::write_atomic(&dir.join(SIDECAR_FILE), serde_json::to_string_pretty(&s)?.as_bytes())
 }
 
 /// The folder name without the DISABLED prefix (any case, with any spaces, underscores or dashes after it).
@@ -213,44 +213,110 @@ fn unique_child(parent: &Path, base: &str) -> PathBuf {
     cand
 }
 
-/// Rename a mod folder. A file open in another program (os error 5 or 32) gets three more tries 150 ms apart; a move
-/// to another drive (os error 17) copies then deletes.
-pub(crate) fn rename_dir(from: &Path, to: &Path) -> Result<()> {
+/// The name gachamod gives its own half-done moves: a dot folder, which scans and the watcher pass over.
+const MOVING: &str = ".gachamod-moving-";
+
+fn taken(to: &Path) -> Error {
+    Error::Conflict(format!("Something named \"{}\" is already there, so gachamod left both as they were", name_of(to)))
+}
+
+fn in_use(p: &Path) -> Error {
+    Error::Conflict(format!("Windows wouldn't let gachamod rename {}. Close any program or File Explorer window using it, then try again", name_of(p)))
+}
+
+/// `fs::rename` with three more tries 150 ms apart for a file open in another program (os error 5 or 32).
+fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(e) if e.raw_os_error() == Some(17) => {
-                if let Err(err) = copy_dir(from, to) {
-                    let _ = fs::remove_dir_all(to);
-                    return Err(err.into());
-                }
-                let _ = fs::remove_dir_all(from);
-                return Ok(());
-            }
-            Err(e) if matches!(e.raw_os_error(), Some(5) | Some(32)) => {
-                if tries >= 3 {
-                    return Err(Error::Conflict(format!(
-                        "Windows wouldn't let gachamod rename {}. Close any window showing that folder and try again.", name_of(from))));
-                }
+            Err(e) if matches!(e.raw_os_error(), Some(5) | Some(32)) && tries < 3 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
-            Err(e) => return Err(e.into()),
+            r => return r,
         }
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(to)?;
-    for e in fs::read_dir(from)? {
-        let e = e?;
-        let ft = e.file_type()?;
-        let target = to.join(e.file_name());
-        if ft.is_dir() { copy_dir(&e.path(), &target)?; } else { fs::copy(e.path(), &target)?; }
+/// Rename a mod folder (or a file) to `to`, which must be free: Windows' rename replaces a file that is there. A file
+/// open in another program gets three more tries; a move to another drive (os error 17) goes through `move_across`.
+pub(crate) fn rename_dir(from: &Path, to: &Path) -> Result<()> {
+    if fs::symlink_metadata(to).is_ok() { return Err(taken(to)); }
+    match rename_retry(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(17) => move_across(from, to),
+        Err(e) if matches!(e.raw_os_error(), Some(5) | Some(32)) => Err(in_use(from)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A move to another drive: copy into a hidden folder beside `to`, check each file's size, put the copy in place, and
+/// only then take the original away. Every failure before that removes the copy and leaves the original as it was, so
+/// the files are always whole in one place or the other.
+fn move_across(from: &Path, to: &Path) -> Result<()> {
+    let (Some(to_parent), Some(from_parent)) = (to.parent(), from.parent()) else { return Err(taken(to)) };
+    let tmp = unique_child(to_parent, &format!("{MOVING}{}", name_of(to)));
+    if let Err(e) = copy_tree(from, &tmp) {
+        let _ = remove_tree(&tmp);
+        return Err(e);
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        let _ = remove_tree(&tmp);
+        return Err(taken(to));
+    }
+    if let Err(e) = fs::rename(&tmp, to) {
+        let _ = remove_tree(&tmp);
+        return Err(e.into());
+    }
+    // the original first goes out of sight under a hidden name: a file in use stops it here, before anything is deleted
+    let hidden = unique_child(from_parent, &format!("{MOVING}{}", name_of(from)));
+    if let Err(e) = rename_retry(from, &hidden) {
+        let _ = remove_tree(to);
+        return Err(if matches!(e.raw_os_error(), Some(5) | Some(32)) { in_use(from) } else { e.into() });
+    }
+    if let Err(e) = remove_tree(&hidden) {
+        crate::logs::warn(format!("moved {} to {}, but some of the old copy stayed in {}: {e}", from.display(), to.display(), hidden.display()));
     }
     Ok(())
 }
+
+/// Copy a file or a folder's tree to `to`, which must not exist yet, checking each file's size. The top may be a link
+/// (a mod folder linked to another manager's), whose files are copied; a link further in stops the copy, since what it
+/// points at isn't the mod's to move.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    fn file(from: &Path, to: &Path, len: u64) -> Result<()> {
+        let n = fs::copy(from, to)?;
+        if n != len || fs::metadata(to)?.len() != len {
+            return Err(Error::Invalid(format!("The copy of {} came out the wrong size, so the original was kept", name_of(from))));
+        }
+        Ok(())
+    }
+    fn tree(from: &Path, to: &Path, top: &Path) -> Result<()> {
+        fs::create_dir(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            let ft = e.file_type()?;
+            let target = to.join(e.file_name());
+            if ft.is_symlink() {
+                return Err(Error::Conflict(format!("{} holds a link to another folder, which gachamod doesn't copy between drives. Move or delete it in File Explorer instead", name_of(top))));
+            }
+            if ft.is_dir() { tree(&e.path(), &target, top)?; } else { file(&e.path(), &target, e.metadata()?.len())?; }
+        }
+        Ok(())
+    }
+    let meta = fs::metadata(from)?;
+    if meta.is_dir() { tree(from, to, from) } else { file(from, to, meta.len()) }
+}
+
+/// Delete a file or folder gachamod made itself (a copy, a hidden half-done move). A link goes, never what it points at.
+fn remove_tree(p: &Path) -> std::io::Result<()> {
+    let m = fs::symlink_metadata(p)?;
+    if m.file_type().is_symlink() { return fs::remove_dir(p).or_else(|_| fs::remove_file(p)); }
+    if m.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
+}
+
+#[cfg(test)]
+fn copy_dir(from: &Path, to: &Path) -> Result<()> { copy_tree(from, to) }
 
 // ── characters ──
 
@@ -477,10 +543,13 @@ fn attach_thumbs(cache: &Path, entries: &mut [ModEntry], now: bool) {
     previews::make_thumbs_later(cache, later);
 }
 
-/// The user's own preview file inside `dir`, when the sidecar names one and it is still there.
+/// The user's own preview file inside `dir`, when the sidecar names one and it is still there. Only a `preview.<ext>`
+/// right in the mod's folder counts, the only name set_preview writes: replacing or clearing the preview deletes this
+/// file, so a sidecar from someone else's pack must never point it at one of the mod's own files.
 fn custom_preview_path(dir: &Path, sc: &Sidecar) -> Option<PathBuf> {
-    let rel = sc.custom_preview.as_deref().and_then(safe_rel)?;
-    let full = dir.join(rel);
+    let name = sc.custom_preview.as_deref().map(str::trim)?;
+    if name.contains(['/', '\\', ':']) || !previews::is_preview_name(name) { return None; }
+    let full = dir.join(name);
     full.is_file().then_some(full)
 }
 
@@ -1198,7 +1267,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     let dir = PathBuf::from(&e.path);
     let mut sc = read_sidecar(&dir).unwrap_or_else(|| Sidecar {
         format: 1, id: e.id.clone(), name: e.name.clone(), character: e.character.clone(), source: e.source.clone(), version: e.version.clone(),
-        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, ..Default::default()
+        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, no_auto_fix: e.no_auto_fix, ..Default::default()
     });
     sc.id = e.id.clone();
     let text = |s: &str| { let t = s.trim(); (!t.is_empty()).then(|| t.to_string()) };
@@ -1268,7 +1337,7 @@ pub fn preview_ext(name_or_ext: &str) -> Option<String> {
 fn sidecar_of_entry(dir: &Path, e: &ModEntry) -> Sidecar {
     let mut sc = read_sidecar(dir).unwrap_or_else(|| Sidecar {
         format: 1, id: e.id.clone(), name: e.name.clone(), character: e.character.clone(), source: e.source.clone(), version: e.version.clone(),
-        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, ..Default::default()
+        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, no_auto_fix: e.no_auto_fix, ..Default::default()
     });
     sc.id = e.id.clone();
     sc
@@ -1294,36 +1363,62 @@ fn save_preview(db: &Db, game: &str, mut e: ModEntry, dir: &Path, sc: &Sidecar) 
 /// other image. Preview files already there are kept, renamed to `preview-original.<ext>` (clear_preview puts them
 /// back). Setting another custom preview replaces the last one gachamod copied in.
 pub fn set_preview(db: &Db, game: &str, id: &str, bytes: &[u8], ext: &str) -> Result<ModEntry> {
-    let ext = preview_ext(ext).ok_or_else(|| Error::Invalid("Use a PNG, JPG, WebP or GIF image".into()))?;
+    let ext = preview_ext(ext).ok_or_else(|| Error::Invalid("Use a PNG, JPG, WebP, or GIF image".into()))?;
     if bytes.is_empty() { return Err(Error::Invalid("That image is empty".into())); }
     if bytes.len() > PREVIEW_MAX { return Err(Error::Invalid("That image is over 25 MB. Pick a smaller one".into())); }
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
     if !dir.is_dir() { return Err(Error::Invalid("That mod's folder isn't there anymore. Rescan to refresh the list".into())); }
     let mut sc = sidecar_of_entry(&dir, &e);
-    // the last custom preview is gachamod's own copy: replace it
-    if let Some(old) = custom_preview_path(&dir, &sc) { fs::remove_file(old)?; }
-    sc.custom_preview = None;
-    // keep every other preview.* file under a new name so the new one wins
-    let mut found: Vec<String> = root_files(&dir).into_iter().filter(|f| is_image(f) && f.to_ascii_lowercase().starts_with("preview.")).collect();
-    found.sort();
-    for f in found {
-        let fext = preview_ext(&f).unwrap_or_else(|| "png".into());
-        let mut to = dir.join(format!("preview-original.{fext}"));
-        let mut n = 2;
-        while to.exists() { to = dir.join(format!("preview-original ({n}).{fext}")); n += 1; }
-        fs::rename(dir.join(&f), &to)?;
-        sc.preview_backups.push(name_of(&to));
-    }
     let name = format!("preview.{ext}");
-    fs::write(dir.join(&name), bytes)?;
+    let placed = place_picture(&dir, &name, bytes, || {
+        // the last custom preview is gachamod's own copy: replace it
+        if let Some(old) = custom_preview_path(&dir, &sc) { fs::remove_file(old)?; }
+        sc.custom_preview = None;
+        // keep every other preview.* file under a new name so the new one wins
+        let mut found: Vec<String> = root_files(&dir).into_iter().filter(|f| is_image(f) && f.to_ascii_lowercase().starts_with("preview.")).collect();
+        found.sort();
+        for f in found {
+            let to = free_original(&dir, &f);
+            rename_dir(&dir.join(&f), &to)?;
+            sc.preview_backups.push(name_of(&to));
+        }
+        Ok(())
+    });
+    if let Err(err) = placed {
+        // whatever moved before the failure stays findable from the sidecar
+        if !sc.preview_backups.is_empty() { let _ = write_sidecar(&dir, &sc); }
+        return Err(err);
+    }
     sc.custom_preview = Some(name);
     save_preview(db, game, e, &dir, &sc)
 }
 
+/// `preview-original.<ext>`, or "preview-original (2).<ext>" and so on: where a preview file set aside is kept.
+fn free_original(dir: &Path, f: &str) -> PathBuf {
+    let fext = preview_ext(f).unwrap_or_else(|| "png".into());
+    let mut to = dir.join(format!("preview-original.{fext}"));
+    let mut n = 2;
+    while fs::symlink_metadata(&to).is_ok() { to = dir.join(format!("preview-original ({n}).{fext}")); n += 1; }
+    to
+}
+
+/// Put `bytes` in the mod's folder as `name` once `make_room` has cleared the way. The picture is written to a hidden
+/// file first, so a full drive fails before anything in the folder changes, and the hidden file goes on any failure.
+fn place_picture(dir: &Path, name: &str, bytes: &[u8], make_room: impl FnOnce() -> Result<()>) -> Result<()> {
+    let tmp = unique_child(dir, &format!(".gachamod-{name}"));
+    if let Err(e) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    let done = make_room().and_then(|_| rename_dir(&tmp, &dir.join(name)));
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    done
+}
+
 /// set_preview from an image file anywhere on disk (the file is copied, never moved).
 pub fn set_preview_file(db: &Db, game: &str, id: &str, src: &Path) -> Result<ModEntry> {
-    let ext = preview_ext(&name_of(src)).ok_or_else(|| Error::Invalid("Use a PNG, JPG, WebP or GIF image".into()))?;
+    let ext = preview_ext(&name_of(src)).ok_or_else(|| Error::Invalid("Use a PNG, JPG, WebP, or GIF image".into()))?;
     let len = fs::metadata(src)?.len();
     if len as usize > PREVIEW_MAX { return Err(Error::Invalid("That image is over 25 MB. Pick a smaller one".into())); }
     let bytes = fs::read(src)?;
@@ -1334,32 +1429,29 @@ pub fn set_preview_file(db: &Db, game: &str, id: &str, src: &Path) -> Result<Mod
 /// custom preview: preview files already there are kept as `preview-original.<ext>`, and when the user picked their
 /// own preview it stays in front and this one waits as `preview-gamebanana.<ext>`.
 pub fn save_fetched_preview(db: &Db, game: &str, id: &str, bytes: &[u8], ext: &str) -> Result<ModEntry> {
-    let ext = preview_ext(ext).ok_or_else(|| Error::Invalid("That isn't a PNG, JPG, WebP or GIF picture".into()))?;
+    let ext = preview_ext(ext).ok_or_else(|| Error::Invalid("That isn't a PNG, JPG, WebP, or GIF picture".into()))?;
     if bytes.is_empty() { return Err(Error::Invalid("That picture is empty".into())); }
     if bytes.len() > PREVIEW_MAX { return Err(Error::Invalid("That picture is over 25 MB".into())); }
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
     if !dir.is_dir() { return Err(Error::Invalid("That mod's folder isn't there anymore. Rescan to refresh the list".into())); }
     let mut sc = sidecar_of_entry(&dir, &e);
-    // gachamod's own earlier download goes
-    if let Some(old) = sc.preview.as_deref().filter(|p| p.to_ascii_lowercase().starts_with("preview-gamebanana.")).and_then(safe_rel) {
-        let _ = fs::remove_file(dir.join(old));
-    }
-    let name = if custom_preview_path(&dir, &sc).is_some() {
-        format!("preview-gamebanana.{ext}")
-    } else {
-        let mut found: Vec<String> = root_files(&dir).into_iter().filter(|f| previews::is_preview_name(f)).collect();
-        found.sort();
-        for f in found {
-            let fext = preview_ext(&f).unwrap_or_else(|| "png".into());
-            let mut to = dir.join(format!("preview-original.{fext}"));
-            let mut n = 2;
-            while to.exists() { to = dir.join(format!("preview-original ({n}).{fext}")); n += 1; }
-            fs::rename(dir.join(&f), &to)?;
+    let custom = custom_preview_path(&dir, &sc).is_some();
+    let name = if custom { format!("preview-gamebanana.{ext}") } else { format!("preview.{ext}") };
+    place_picture(&dir, &name, bytes, || {
+        // gachamod's own earlier download goes: only a picture by that name right in the folder
+        let ours = |p: &str| !p.contains(['/', '\\', ':']) && preview_ext(p).is_some() && p.to_ascii_lowercase().starts_with("preview-gamebanana.");
+        for old in sc.preview.iter().filter(|p| ours(p)).cloned().chain(Some(name.clone()).filter(|_| custom)) {
+            let p = dir.join(old);
+            if fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) { fs::remove_file(&p)?; }
         }
-        format!("preview.{ext}")
-    };
-    fs::write(dir.join(&name), bytes)?;
+        if !custom {
+            let mut found: Vec<String> = root_files(&dir).into_iter().filter(|f| previews::is_preview_name(f)).collect();
+            found.sort();
+            for f in found { rename_dir(&dir.join(&f), &free_original(&dir, &f))?; }
+        }
+        Ok(())
+    })?;
     sc.preview = Some(name);
     save_preview(db, game, e, &dir, &sc)
 }
@@ -1381,12 +1473,14 @@ pub fn clear_preview(db: &Db, game: &str, id: &str) -> Result<ModEntry> {
     if let Some(p) = custom_preview_path(&dir, &sc) { fs::remove_file(p)?; }
     sc.custom_preview = None;
     for b in std::mem::take(&mut sc.preview_backups) {
-        let Some(rel) = safe_rel(&b) else { continue };
-        let from = dir.join(rel);
+        // only a name `free_original` gives: a sidecar from elsewhere could name the mod's own files
+        let b = b.trim().to_string();
+        if b.contains(['/', '\\', ':']) || !b.to_ascii_lowercase().starts_with("preview-original") || preview_ext(&b).is_none() { continue; }
+        let from = dir.join(&b);
         if !from.is_file() { continue; }
         let to = dir.join(format!("preview.{}", preview_ext(&b).unwrap_or_else(|| "png".into())));
         // another preview arrived meanwhile (an update): leave the old one under its kept name
-        if to.exists() { continue; }
+        if fs::symlink_metadata(&to).is_ok() { continue; }
         fs::rename(&from, &to)?;
     }
     save_preview(db, game, e, &dir, &sc)
@@ -1461,33 +1555,57 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
             continue;
         }
         if e.loaded() { stash_from_ini(db, &cx, &e); }
-        db.conn.execute(
-            "INSERT INTO trash (game, mod_id, name, kept_path, original_rel, size, reason, removed_at, data) VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7, ?8)",
-            params![game, e.id, e.name, e.rel_path, e.size_bytes as i64, reason, now(), serde_json::to_string(&e)?],
-        )?;
-        let tid = db.conn.last_insert_rowid();
-        let kept = data_dir.join("trash").join(game).join(tid.to_string()).join(&e.folder);
-        let moved = kept.parent().map_or(Ok(()), fs::create_dir_all).map_err(Error::from).and_then(|_| rename_dir(&old, &kept));
+        // the folder's own name on disk, never a name from the row
+        let folder = Some(name_of(&old)).filter(|n| !n.is_empty() && n != "." && n != "..").unwrap_or_else(|| "Mod".into());
+        let (tid, kept) = match trash_slot(db, data_dir, game, &e, reason, &folder) {
+            Ok(x) => x,
+            Err(err) => { errors.push((Some(e.name.clone()), err)); continue; }
+        };
+        let holder = kept.parent().map(Path::to_path_buf).unwrap_or_default();
+        let moved = fs::create_dir_all(&holder).map_err(Error::from).and_then(|_| rename_dir(&old, &kept));
         if let Err(err) = moved {
             db.conn.execute("DELETE FROM trash WHERE id = ?1", [tid])?;
-            if let Some(p) = kept.parent() { let _ = fs::remove_dir(p); }
-            errors.push(err);
+            let _ = fs::remove_dir(&holder);
+            errors.push((Some(e.name.clone()), err));
             continue;
         }
-        db.conn.execute("UPDATE trash SET kept_path = ?1 WHERE id = ?2", params![kept.to_string_lossy(), tid])?;
         db.conn.execute("DELETE FROM mods WHERE id = ?1", [id])?;
         change.removed.push(id.clone());
     }
     if change.removed.is_empty() {
-        if let Some(err) = errors.into_iter().next() { return Err(err); }
+        if let Some((_, err)) = errors.into_iter().next() { return Err(err); }
     } else {
-        for err in errors { change.notes.push(format!("Couldn't remove one: {err}")); }
+        for (name, err) in errors {
+            change.notes.push(match name { Some(name) => format!("Couldn't remove {name}: {err}"), None => err.to_string() });
+        }
     }
     recount_into(db, game, &mut change);
     finish(db, game, &change);
     // "trash.days" at 0: the files go now and only the details stay
-    if trash_days(db) == 0 { let _ = purge_expired(db); }
+    if delete_now { let _ = crate::progress::part(0.5, 1.0, || purge_expired(db)); }
     Ok(change)
+}
+
+/// A new trash row for a mod and the path its folder goes to, both written before anything moves, so a crash midway
+/// leaves a row that points where the files are. A numbered folder already on disk (left by an older database) is
+/// never shared: the row takes the next number.
+fn trash_slot(db: &Db, data_dir: &Path, game: &str, e: &ModEntry, reason: &str, folder: &str) -> Result<(i64, PathBuf)> {
+    for _ in 0..20 {
+        db.conn.execute(
+            "INSERT INTO trash (game, mod_id, name, kept_path, original_rel, size, reason, removed_at, data) VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7, ?8)",
+            params![game, e.id, e.name, e.rel_path, e.size_bytes as i64, reason, now(), serde_json::to_string(e)?],
+        )?;
+        let tid = db.conn.last_insert_rowid();
+        let holder = data_dir.join("trash").join(game).join(tid.to_string());
+        if fs::symlink_metadata(&holder).is_ok() {
+            db.conn.execute("DELETE FROM trash WHERE id = ?1", [tid])?;
+            continue;
+        }
+        let kept = holder.join(folder);
+        db.conn.execute("UPDATE trash SET kept_path = ?1 WHERE id = ?2", params![kept.to_string_lossy(), tid])?;
+        return Ok((tid, kept));
+    }
+    Err(Error::Conflict("gachamod's trash folder has no free place right now. Restart gachamod, then try again".into()))
 }
 
 pub fn trash_list(db: &Db, game: &str) -> Result<Vec<TrashEntry>> {

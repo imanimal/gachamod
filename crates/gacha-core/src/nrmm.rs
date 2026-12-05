@@ -408,10 +408,33 @@ fn keep_namespaces(plans: &mut [Plan]) {
     }
 }
 
-/// Move a file into the trash folder, at `dest`.
+/// Move a file into the trash folder, at `dest`, or "name (2).ext" and on when something is there already.
 fn trash_file(src: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
     if let Some(p) = dest.parent() { fs::create_dir_all(p)?; }
-    fs::rename(src, dest).or_else(|_| { fs::copy(src, dest)?; fs::remove_file(src) })
+    // never over a file already there: the next free "name (2).ext" instead
+    let stem = dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = dest.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    for n in 1..1000 {
+        let to = if n == 1 { dest.to_path_buf() } else { dest.with_file_name(format!("{stem} ({n}){ext}")) };
+        match crate::platform::rename_new(src, &to) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists || fs::symlink_metadata(&to).is_ok() => continue,
+            // another drive: copy into a new file, then remove the original
+            Err(_) => {
+                let mut out = match fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                };
+                let copied = fs::File::open(src).and_then(|mut i| std::io::copy(&mut i, &mut out)).and_then(|_| out.sync_all());
+                drop(out);
+                if let Err(e) = copied { let _ = fs::remove_file(&to); return Err(e); }
+                return fs::remove_file(src);
+            }
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
 }
 
 /// Move a folder into `dest`, joining folders already there (the mods' own NRMM files went there first).
@@ -568,6 +591,20 @@ mod tests {
         let d = std::env::temp_dir().join(format!("gachamod-nrmm-{name}-{}", library::new_id()));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn trashing_a_file_never_replaces_one() {
+        let root = temp("trashfile");
+        let (src, dest) = (root.join("a.ini"), root.join("trash").join("a.ini"));
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, "first").unwrap();
+        fs::write(&src, "second").unwrap();
+        trash_file(&src, &dest).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "first");
+        assert_eq!(fs::read_to_string(root.join("trash").join("a (2).ini")).unwrap(), "second");
+        assert!(!src.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     const AUTHOR: &str = "namespace = bunny\r\n[Constants]\r\nglobal persist $swap = 0\r\n\r\n[KeySwap]\r\nkey = VK_F5\r\nback = VK_F6\r\ntype = cycle\r\n$swap = 0,1\r\n\r\n[KeyHat]\r\nkey = h\r\n$hat = 0,1\r\n\r\n[TextureOverrideBody]\r\nhash = 0011aabb\r\nib = Body\r\n";

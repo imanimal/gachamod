@@ -32,13 +32,15 @@ let tester: boolean | null = null;
 let testerAsked = false;
 const testerSubs = new Set<() => void>();
 
-/** Whether tester options are on, shared by every place that shows the switch (Settings, Check this game). */
+function askTester() {
+  if (testerAsked) return;
+  testerAsked = true;
+  settings.get(TESTER).then((v) => { tester = v === "1"; testerSubs.forEach((f) => f()); }).catch(() => { testerAsked = false; });
+}
+
+/** Whether tester options are on, shared by every place that shows the switch (Settings, Test the in-game menu). */
 export function useTester(): boolean {
-  useEffect(() => {
-    if (testerAsked) return;
-    testerAsked = true;
-    settings.get(TESTER).then((v) => { tester = v === "1"; testerSubs.forEach((f) => f()); }).catch(() => { testerAsked = false; });
-  }, []);
+  useEffect(askTester, []);
   return useSyncExternalStore((f) => { testerSubs.add(f); return () => { testerSubs.delete(f); }; }, () => tester ?? false);
 }
 
@@ -91,6 +93,24 @@ export function useLive(game: GameId): LiveInfo | null {
 export function useLiveError(game: GameId): string | null {
   wire();
   return useSyncExternalStore(subscribe, () => errors.get(game) ?? null);
+}
+
+/** Whether "Test the in-game menu" is offered for the game: only with tester options on, and only while the game's
+ *  in-game menu isn't confirmed (LiveInfo.checked, live.rs `drawn_menu_open`). Confirmed games never show it. */
+export function useMenuTestShown(game: GameId): boolean {
+  const on = useTester();
+  const info = useLive(game);
+  const failed = useLiveError(game);
+  return on && !!info && !failed && !info.checked;
+}
+
+/** The same outside React, for the global search: it starts reading what isn't known yet and says no until then. */
+export function menuTestShown(game: GameId | undefined): boolean {
+  if (!game) return false;
+  askTester();
+  load(game);
+  const info = infos.get(game);
+  return !!tester && !!info && !errors.has(game) && !info.checked;
 }
 
 /** The same outside React: null when it isn't a live skin or the game's groups haven't loaded. */

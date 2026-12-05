@@ -36,9 +36,11 @@ export function ColorPicker({ anchor, value, onPick, onClose, label }: { anchor:
   const [text, setText] = useState(value.toLowerCase());
   const timer = useRef(0);
   const last = useRef(value.toLowerCase());
+  // the colour onPick had last, so closing sends one still waiting and never the same one again
+  const sent = useRef(value.toLowerCase());
   const send = useRef(onPick);
   send.current = onPick;
-  useEffect(() => () => { window.clearTimeout(timer.current); if (last.current !== value.toLowerCase()) send.current(last.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { window.clearTimeout(timer.current); if (last.current !== sent.current) send.current(last.current); }, []);
 
   const pick = (h: string, from?: Hsl) => {
     h = h.toLowerCase();
@@ -47,7 +49,7 @@ export function ColorPicker({ anchor, value, onPick, onClose, label }: { anchor:
     setHsl(from ?? toHsl(h));
     last.current = h;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => send.current(h), 120);
+    timer.current = window.setTimeout(() => { sent.current = h; send.current(h); }, 120);
   };
   const setPart = (i: 0 | 1 | 2, v: number) => {
     const next = [...hsl] as Hsl;

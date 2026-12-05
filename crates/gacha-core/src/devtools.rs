@@ -112,12 +112,17 @@ fn refuse_while_running(game: &str) -> Result<()> {
     Ok(())
 }
 
+/// Delete what is in `dir`. A `dir` that is a link to another folder is left alone, and a link inside it goes as a
+/// link, so nothing outside `dir` is ever deleted.
 fn remove_contents(dir: &Path) -> Result<u64> {
+    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return Ok(0); }
     let (_, bytes) = usage(&[dir.to_path_buf()]);
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(0) };
     for e in rd.flatten() {
         let p = e.path();
-        if p.is_dir() { std::fs::remove_dir_all(&p)?; } else { std::fs::remove_file(&p)?; }
+        // remove_dir_all takes a link to a folder away as a link, without going into it
+        let folder = e.file_type().is_ok_and(|t| t.is_dir()) || std::fs::metadata(&p).is_ok_and(|m| m.is_dir());
+        if folder { std::fs::remove_dir_all(&p)?; } else { std::fs::remove_file(&p)?; }
     }
     Ok(bytes)
 }
@@ -143,32 +148,44 @@ pub fn clear_frame_dumps_in(importer: &Path) -> Result<u64> {
 }
 
 /// Clear the d3dx_user.ini saved values for every mod (3DMigoto's wipe_user_config), after a backup.
-/// Returns false when there was nothing to clear (no backup is written then).
+/// Returns false when there was nothing to clear (no file, or no mod values in it; no backup is written then). A file
+/// that is there but can't be read is an error, not "nothing to clear".
 pub fn wipe_user_config(db: &Db, game: &str) -> Result<bool> { wipe_user_config_in(&crate::games::importer_dir(db, game)?, game) }
 
 pub fn wipe_user_config_in(importer: &Path, game: &str) -> Result<bool> {
+    use crate::error::IoAt;
     refuse_while_running(game)?;
     let path = importer.join("d3dx_user.ini");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(false) };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).at(&path),
+    };
     let out = without_mod_values(&text);
     if out == text { return Ok(false); }
-    std::fs::copy(&path, importer.join(WIPED_BAK))?;
+    crate::xxmi::write_atomic(&importer.join(WIPED_BAK), text.as_bytes())?;
     crate::xxmi::write_atomic(&path, out.as_bytes())?;
     Ok(true)
 }
 
 /// Swap d3dx_user.ini with the copy kept as d3dx_user.ini.wiped.bak. The file in place now becomes the copy, so
-/// nothing saved since the wipe is lost, and doing it again swaps back.
+/// nothing saved since the wipe is lost, and doing it again swaps back. When the second write fails, the first is put
+/// back, so both files still hold what they did.
 pub fn unwipe_user_config_in(importer: &Path, game: &str) -> Result<()> {
+    use crate::error::IoAt;
     refuse_while_running(game)?;
     let path = importer.join("d3dx_user.ini");
     let bak = importer.join(WIPED_BAK);
-    let saved = std::fs::read(&bak)?;
-    if let Ok(current) = std::fs::read(&path) {
-        if current == saved { return Ok(()); }
-        crate::xxmi::write_atomic(&bak, &current)?;
+    let saved = std::fs::read(&bak).at(&bak)?;
+    let current = std::fs::read(&path).ok();
+    if current.as_deref() == Some(saved.as_slice()) { return Ok(()); }
+    crate::xxmi::write_atomic(&path, &saved)?;
+    let Some(current) = current else { return Ok(()) };
+    if let Err(e) = crate::xxmi::write_atomic(&bak, &current) {
+        let _ = crate::xxmi::write_atomic(&path, &current);
+        return Err(e);
     }
-    crate::xxmi::write_atomic(&path, &saved)
+    Ok(())
 }
 
 /// d3dx_user.ini without the `$\mods\...` lines; comments and the importer's own values stay.
@@ -447,7 +464,7 @@ pub fn f10_note(db: &crate::db::Db, game: &str) -> Option<String> {
     if !blocked { return Some(format!("Press {key} in the game to load changes")); }
     let name = crate::games::def(game).map_or("The game", |g| g.name);
     // the window's toast adds "Restart as administrator" to this line (src/lib/elevation.ts looks for its start)
-    Some(format!("Press {key} in the game to load changes. {name} runs as administrator, so gachamod can only send it keys as administrator too"))
+    Some(format!("Press {key} in the game to load changes. {name} runs as administrator, so gachamod can't press it for you"))
 }
 
 /// Start gachamod again as administrator. Windows asks the player first, in front of `owner` (gachamod's window, 0
@@ -970,7 +987,42 @@ mod tests {
         std::fs::remove_file(&ini).unwrap();
         unwipe_user_config_in(&dir, "gi").unwrap();
         assert!(std::fs::read_to_string(&ini).unwrap().contains("v = 1"));
+        // a copy that can't be written: the file in place goes back to what it held, and the copy keeps its own
+        std::fs::write(&ini, "[Constants]\n$\\mods\\a\\a.ini\\v = 5\n").unwrap();
+        let mut ro = std::fs::metadata(&bak).unwrap().permissions();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&bak, ro.clone()).unwrap();
+        assert!(unwipe_user_config_in(&dir, "gi").is_err());
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("v = 5"));
+        assert!(std::fs::read_to_string(&bak).unwrap().contains("v = 1"));
+        ro.set_readonly(false);
+        std::fs::set_permissions(&bak, ro).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_linked_shader_cache_is_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside");
+        std::fs::create_dir_all(outside.join("inner")).unwrap();
+        std::fs::write(outside.join("keep.txt"), "mine").unwrap();
+        std::fs::write(outside.join("inner").join("keep.txt"), "mine").unwrap();
+        let imp = d.path().join("imp");
+        std::fs::create_dir_all(imp.join("ShaderCache")).unwrap();
+        std::fs::write(imp.join("ShaderCache").join("a.bin"), [0u8; 10]).unwrap();
+        let junction = |link: &Path, to: &Path| std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output().unwrap().status.success();
+        // a link inside the cache goes as a link
+        assert!(junction(&imp.join("ShaderCache").join("linked"), &outside.join("inner")));
+        assert_eq!(clear_shader_cache_in(&imp, "gi").unwrap(), 10);
+        assert!(std::fs::read_dir(imp.join("ShaderCache")).unwrap().next().is_none());
+        assert!(outside.join("inner").join("keep.txt").is_file());
+        // the cache itself a link: nothing goes
+        std::fs::remove_dir(imp.join("ShaderCache")).unwrap();
+        assert!(junction(&imp.join("ShaderCache"), &outside));
+        assert_eq!(clear_shader_cache_in(&imp, "gi").unwrap(), 0);
+        assert!(outside.join("keep.txt").is_file() && outside.join("inner").join("keep.txt").is_file());
+        let _ = std::fs::remove_dir(imp.join("ShaderCache"));
     }
 
     #[test]

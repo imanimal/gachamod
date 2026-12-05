@@ -248,16 +248,24 @@ pub struct PageEvent {
 pub fn render_events(window: WebviewWindow, events: Vec<PageEvent>) {
     if !rl::on() { return; }
     let label = window.label().to_string();
+    let mut probing = false;
     for e in events.into_iter().take(50) {
         rl::event(format!("{label} page: {}", e.text));
         let Some(kind) = e.incident else { continue };
         // a minimized window stops drawing on purpose
         if window.is_minimized().unwrap_or(false) { continue; }
+        // one was written moments ago, or this batch already has one: no picture taken, no thread started
+        let kind = format!("page-{kind}");
+        if probing || !rl::would_write(&kind) {
+            rl::event(format!("(no incident file: {}, one was written moments ago)", e.title.as_deref().unwrap_or("a drawing problem")));
+            continue;
+        }
+        probing = true;
         let w = window.clone();
         let title = e.title.unwrap_or_else(|| "The page reported a drawing problem".into());
         std::thread::spawn(move || {
             let (check, png) = probe(&w);
-            if rl::incident(&format!("page-{kind}"), &title, &e.text, &check, png.as_deref()).is_some() { rl::report(&title, &e.text, &check, ""); }
+            if rl::incident(&kind, &title, &e.text, &check, png.as_deref()).is_some() { rl::report(&title, &e.text, &check, ""); }
         });
     }
 }

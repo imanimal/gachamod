@@ -66,7 +66,7 @@ function useTicking(on: boolean) {
   const [, setT] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const timer = window.setInterval(() => setT((n) => n + 1), 1000);
+    const timer = window.setInterval(() => { if (!document.hidden) setT((n) => n + 1); }, 1000);
     return () => window.clearInterval(timer);
   }, [on]);
 }

@@ -129,12 +129,13 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
     let lead_sc = read_sidecar(&lead_dir).unwrap_or_default();
     let parent = lead_dir.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
     let top = unique_child(&parent, &crate::install::sanitize_name(&base));
-    fs::create_dir_all(&top)?;
+    fs::create_dir(&top)?;
 
+    // every folder moves first; when one can't, the ones moved go back, so a failure leaves the mods as they were
     let mut seen: HashSet<String> = HashSet::new();
-    let mut vars: Vec<VarValue> = Vec::new();
-    let mut parts_off = Vec::new();
-    for (m, name) in mods.iter().zip(&part_names) {
+    let mut placed: Vec<(PathBuf, PathBuf, bool, Vec<VarValue>)> = Vec::new();
+    for (n, (m, name)) in mods.iter().zip(&part_names).enumerate() {
+        crate::progress::step(n, mods.len());
         let dir = PathBuf::from(&m.path);
         // options as they are now: from d3dx_user.ini when on, else gachamod's own store
         let mut own = if m.loaded() { cx.importer.as_ref().and_then(|imp| ini::user_vars(imp, &m.rel_path).ok()).unwrap_or_default() } else { Vec::new() };
@@ -145,7 +146,19 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
         let part = crate::install::sanitize_name(name);
         let want = if on { part.clone() } else { format!("{DISABLED_PREFIX}{part}") };
         let target = unique_child(&top, &want);
-        rename_dir(&dir, &target)?;
+        if let Err(err) = rename_dir(&dir, &target) {
+            for (from, to, _, _) in placed.iter().rev() {
+                if let Err(e) = rename_dir(to, from) { crate::logs::warn(format!("couldn't move {} back to {}: {e}", to.display(), from.display())); }
+            }
+            let _ = fs::remove_dir(&top);
+            return Err(err);
+        }
+        placed.push((dir, target, on, own));
+    }
+
+    let mut vars: Vec<VarValue> = Vec::new();
+    let mut parts_off = Vec::new();
+    for (i, (_, target, on, own)) in placed.into_iter().enumerate() {
         let _ = fs::remove_file(target.join(SIDECAR_FILE));
         let folder = name_of(&target);
         if on {
@@ -155,10 +168,11 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
             if !own.is_empty() { let _ = keep_vars(db, game, &key, &own, true); }
             parts_off.push(display_folder(&folder).to_string());
         }
-        // the lead's own picture moves up so the whole shows it
-        if m.id == mods[0].id {
-            for f in lead_sc.custom_preview.iter().chain(lead_sc.preview.iter().filter(|p| !p.contains("://"))) {
-                if target.join(f).is_file() && !top.join(f).exists() { let _ = fs::copy(target.join(f), top.join(f)); }
+        // the lead's own picture moves up so the whole shows it: only a file right in its folder, named by its sidecar
+        if i == 0 {
+            let names = lead_sc.custom_preview.iter().chain(lead_sc.preview.iter()).filter(|f| !f.contains(['/', '\\', ':']) && preview_ext(f).is_some());
+            for f in names {
+                if target.join(f).is_file() && fs::symlink_metadata(top.join(f)).is_err() { let _ = fs::copy(target.join(f), top.join(f)); }
             }
         }
     }

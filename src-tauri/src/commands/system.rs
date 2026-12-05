@@ -312,9 +312,8 @@ pub async fn save_look(st: State<'_, AppState>, look: serde_json::Value) -> Resu
         if !look.is_object() { return Err(Error::Invalid("A look is an object".into())); }
         let text = serde_json::to_string(&look)?;
         if text.len() > 512 * 1024 { return Ok(()); }
-        if std::fs::read_to_string(&file).is_ok_and(|old| old == text) { return Ok(()); }
-        std::fs::write(&file, text)?;
-        Ok(())
+        // whole or not at all, and not at all when it holds this look already
+        gacha_core::xxmi::write_atomic(&file, text.as_bytes())
     }).await
 }
 

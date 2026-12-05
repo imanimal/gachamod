@@ -149,8 +149,8 @@
   .pack-mod-img { border-radius: 3px; background: var(--tile); }
   .onboard-game { flex-direction: row; }
 
-  /* ── Settings pages: their panels have no fill, so the stars and compass behind them are blurred ── */
-  .pg-page > .pg-body > .panel { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* ── Settings pages: their panels and Advanced settings rows have no fill, so the stars and compass behind them are blurred ── */
+  .pg-page > .pg-body > :is(.panel, .pg-more) { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 }
 
 /* ── light: settings rows and log wells turn to paper ── */

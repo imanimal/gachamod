@@ -351,9 +351,23 @@ fn medal_backup(path: &Path) -> Result<PathBuf> {
     let bak = beside(".gachamod.bak");
     let mut done = BACKED_UP.lock().unwrap_or_else(|e| e.into_inner());
     if done.iter().any(|p| p == path) { return Ok(bak); }
-    std::fs::copy(path, &bak)?;
     let (wal, bak_wal) = (beside("-wal"), beside(".gachamod.bak-wal"));
-    if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) { std::fs::copy(&wal, &bak_wal)?; } else { let _ = std::fs::remove_file(&bak_wal); }
+    let has_wal = std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0);
+    // both copies are made in full before either replaces the last run's, so a failed copy never loses that one
+    let (tmp, tmp_wal) = (beside(".gachamod.bak.gachamod-tmp"), beside(".gachamod.bak-wal.gachamod-tmp"));
+    let made = std::fs::copy(path, &tmp).and_then(|_| if has_wal { std::fs::copy(&wal, &tmp_wal).map(|_| ()) } else { Ok(()) });
+    if let Err(e) = made {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp_wal);
+        return Err(e.into());
+    }
+    let placed = crate::ini::rename_retry(&tmp, &bak)
+        .and_then(|_| if has_wal { crate::ini::rename_retry(&tmp_wal, &bak_wal) } else { let _ = std::fs::remove_file(&bak_wal); Ok(()) });
+    if let Err(e) = placed {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp_wal);
+        return Err(e);
+    }
     done.push(path.to_path_buf());
     Ok(bak)
 }

@@ -103,11 +103,13 @@ thread_local! {
 /// `start`. A step that starts something (a new archive, a new mod) is told right away, byte counts at most every
 /// 200 ms.
 pub fn with_progress<T>(start: InstallProgress, report: impl Fn(&InstallProgress) + 'static, work: impl FnOnce() -> T) -> T {
+    /// Drops the reporter even when `work` panics, so a pooled thread doesn't keep it.
+    struct Clear;
+    impl Drop for Clear { fn drop(&mut self) { let _ = PROGRESS.try_with(|p| if let Ok(mut b) = p.try_borrow_mut() { b.take(); }); } }
     let back = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1)).unwrap_or_else(std::time::Instant::now);
     PROGRESS.with(|p| *p.borrow_mut() = Some((start, Box::new(report), back)));
-    let r = work();
-    PROGRESS.with(|p| *p.borrow_mut() = None);
-    r
+    let _clear = Clear;
+    work()
 }
 
 fn progress(now: bool, change: impl FnOnce(&mut InstallProgress)) {
@@ -119,7 +121,7 @@ fn progress(now: bool, change: impl FnOnce(&mut InstallProgress)) {
     });
 }
 
-fn size_text(b: u64) -> String {
+pub(crate) fn size_text(b: u64) -> String {
     let mb = b as f64 / 1_048_576.0;
     if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{} MB", mb.round() as u64) }
 }
@@ -292,7 +294,33 @@ pub fn find_roots(staging: &Path) -> Result<Vec<Candidate>> {
 
 // ── staging ──
 
-fn staging_root(data_dir: &Path) -> PathBuf { data_dir.join("staging") }
+pub fn staging_root(data_dir: &Path) -> PathBuf { data_dir.join("staging") }
+
+/// True when `p` is strictly inside `root` once links and `..` are resolved: never `root` itself, a folder above it
+/// or anything a link inside it points to. `p`'s own last part isn't resolved, so a link there counts as inside.
+pub fn strictly_inside(root: &Path, p: &Path) -> bool {
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) { return false; }
+    let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else { return false };
+    let (Ok(root), Ok(parent)) = (fs::canonicalize(root), fs::canonicalize(parent)) else { return false };
+    let full = parent.join(name);
+    full.starts_with(&root) && full != root
+}
+
+/// Remove `p`, a scratch folder or file gachamod made under `root` (staging, the downloads cache). Anything not
+/// strictly inside `root` is refused. A link is removed itself, never what it points to. Missing is fine.
+pub fn remove_scratch(root: &Path, p: &Path) -> std::io::Result<()> {
+    let m = match fs::symlink_metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !strictly_inside(root, p) {
+        crate::logs::warn(format!("didn't remove {}: it isn't inside {}", p.display(), root.display()));
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "not inside gachamod's own folder"));
+    }
+    if m.file_type().is_symlink() { return fs::remove_dir(p).or_else(|_| fs::remove_file(p)); }
+    if m.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
+}
 
 fn new_staging(data_dir: &Path) -> Result<PathBuf> {
     let root = staging_root(data_dir);
@@ -403,6 +431,15 @@ pub fn unpack_nested(dir: &Path) {
 pub fn stage_any(data_dir: &Path, path: &Path) -> Result<PathBuf> {
     if !path.exists() { return Err(Error::Invalid(format!("\"{}\" isn't there anymore", name_of(path)))); }
     if !path.is_dir() { return stage(data_dir, path); }
+    // a folder that holds gachamod's own data would copy its copy into itself until the drive is full
+    let root = staging_root(data_dir);
+    fs::create_dir_all(&root)?;
+    if let (Ok(src), Ok(root)) = (fs::canonicalize(path), fs::canonicalize(&root)) {
+        if root.starts_with(&src) { return Err(Error::Invalid(HOLDS_DATA.into())); }
+    }
+    let (_, bytes) = tree_size(path, crate::archive::MAX_FILES, crate::archive::MAX_BYTES)
+        .ok_or_else(|| Error::Invalid(TOO_MUCH.into()))?;
+    crate::platform::ensure_room(&root, bytes)?;
     let dir = new_staging(data_dir)?;
     let target = dir.join(sanitize_name(&name_of(path)));
     progress(true, |p| p.step = format!("Copying {}", name_of(path)));
@@ -412,12 +449,31 @@ pub fn stage_any(data_dir: &Path, path: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Remove staging folders older than a day (left by a crash or an unanswered choice).
-pub fn clean_staging(data_dir: &Path) {
+const HOLDS_DATA: &str = "That folder holds gachamod's own data, so it can't be installed as a mod. Drop the mod's own folder";
+const TOO_MUCH: &str = "That folder has more than 200,000 files or 128 GB, too much for one mod. Drop the mod's own folder";
+
+/// Files and bytes in a folder (links not followed), or None once it passes either limit.
+fn tree_size(dir: &Path, max_files: usize, max_bytes: u64) -> Option<(usize, u64)> {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    for e in walkdir::WalkDir::new(dir).into_iter().flatten() {
+        if !e.file_type().is_file() { continue; }
+        files += 1;
+        bytes = bytes.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0));
+        if files > max_files || bytes > max_bytes { return None; }
+    }
+    Some((files, bytes))
+}
+
+/// Remove staging folders older than a day (left by a crash or an unanswered choice), and stray files. Folders in
+/// `keep` (a queued install will still use them) stay.
+pub fn clean_staging(data_dir: &Path, keep: &[PathBuf]) {
     let day = std::time::Duration::from_secs(86_400);
-    for e in fs::read_dir(staging_root(data_dir)).into_iter().flatten().flatten() {
+    let root = staging_root(data_dir);
+    let keep: Vec<PathBuf> = keep.iter().filter_map(|k| fs::canonicalize(k).ok()).collect();
+    for e in fs::read_dir(&root).into_iter().flatten().flatten() {
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
-        if old { let _ = fs::remove_dir_all(e.path()); }
+        let kept = fs::canonicalize(e.path()).is_ok_and(|p| keep.contains(&p));
+        if old && !kept { let _ = remove_scratch(&root, &e.path()); }
     }
 }
 
@@ -464,19 +520,44 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Move a folder: a rename, retried when Windows says the folder is busy, or a copy and delete across drives.
+/// What a folder holds for a move to check its copy against: files, bytes, and whether a link is inside.
+fn move_facts(dir: &Path) -> Result<(usize, u64, bool)> {
+    let (mut files, mut bytes, mut link) = (0usize, 0u64, false);
+    for e in walkdir::WalkDir::new(dir).min_depth(1) {
+        let e = e.map_err(|e| Error::Io(e.into()))?;
+        if e.path_is_symlink() { link = true; }
+        else if e.file_type().is_file() { files += 1; bytes = bytes.saturating_add(e.metadata().map_err(|e| Error::Io(e.into()))?.len()); }
+    }
+    Ok((files, bytes, link))
+}
+
+fn taken(to: &Path) -> Error {
+    Error::Conflict(format!("A folder named \"{}\" is already there, so nothing was moved into it", name_of(to)))
+}
+
+/// Move a folder to `to`, which must be free: a rename, retried while Windows says the folder is busy, or across
+/// drives a copy that is checked before the original is removed. Nothing at `to` is ever replaced or merged into (an
+/// empty folder there is taken over), and a move that fails leaves `from` as it was.
 pub fn move_dir(from: &Path, to: &Path) -> Result<()> {
+    let m = fs::symlink_metadata(from)?;
+    if !m.is_dir() && !m.file_type().is_symlink() { return Err(Error::Invalid(format!("\"{}\" isn't a folder", name_of(from)))); }
+    // only the case changes ("mod" to "Mod"): the same folder, renamed in place
+    let same = fs::symlink_metadata(to).is_ok() && matches!((fs::canonicalize(from), fs::canonicalize(to)), (Ok(a), Ok(b)) if a == b);
+    if same && from.parent() == to.parent() { return fs::rename(from, to).map_err(Error::from); }
+    match fs::symlink_metadata(to) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(t) if t.is_dir() && !t.file_type().is_symlink() && fs::read_dir(to)?.next().is_none() => fs::remove_dir(to)?,
+        Ok(_) => return Err(taken(to)),
+        Err(e) => return Err(e.into()),
+    }
     if let Some(p) = to.parent() { fs::create_dir_all(p)?; }
     let mut tries = 0;
     loop {
-        match fs::rename(from, to) {
+        match crate::platform::rename_new(from, to) {
             Ok(()) => return Ok(()),
             // ERROR_NOT_SAME_DEVICE: another drive
-            Err(e) if e.raw_os_error() == Some(17) => {
-                if let Err(err) = copy_dir(from, to) { let _ = fs::remove_dir_all(to); return Err(err); }
-                let _ = fs::remove_dir_all(from);
-                return Ok(());
-            }
+            Err(e) if e.raw_os_error() == Some(17) => return copy_across(from, to),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken(to)),
             // access denied or in use: often an antivirus scan or Explorer holding the folder for a moment
             Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
                 tries += 1;
@@ -488,6 +569,31 @@ pub fn move_dir(from: &Path, to: &Path) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// `move_dir` to another drive: copy into a new `to`, check that every file and byte came across, and only then
+/// remove `from`. A copy that fails or comes up short is removed and `from` stays whole.
+fn copy_across(from: &Path, to: &Path) -> Result<()> {
+    let (files, bytes, link) = move_facts(from)?;
+    if link || fs::symlink_metadata(from)?.file_type().is_symlink() {
+        return Err(Error::Invalid(format!("\"{}\" holds a link to another folder, so gachamod can't move it to another drive. Move it in Explorer", name_of(from))));
+    }
+    crate::platform::ensure_room(to, bytes)?;
+    // making `to` claims the name, so nothing else lands there while the files copy
+    if let Err(e) = fs::create_dir(to) {
+        return Err(if e.kind() == std::io::ErrorKind::AlreadyExists { taken(to) } else { e.into() });
+    }
+    let copied = copy_dir(from, to).and_then(|()| match move_facts(to)? {
+        (f, b, _) if (f, b) == (files, bytes) => Ok(()),
+        _ => Err(Error::Conflict(format!("The copy of \"{}\" on the other drive came out different, so the original was kept", name_of(from)))),
+    });
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(to);
+        return Err(e);
+    }
+    // the copy is whole: a file the original can't let go of (in use) leaves a spare copy behind, never a gap
+    if let Err(e) = fs::remove_dir_all(from) { crate::logs::warn(format!("moved {} but couldn't remove all of it: {e}", from.display())); }
+    Ok(())
 }
 
 // ── placing ──
@@ -504,7 +610,10 @@ fn give_preview(target: &Path, src: Option<&Path>) -> Option<String> {
     let inside = src.parent() == Some(target);
     let result = if !has_preview_file(target) {
         let name = format!("preview.{}", { let e = ext_of(src); if e.is_empty() { "jpg".into() } else { e } });
-        let ok = if inside { fs::rename(src, target.join(&name)).is_ok() } else { fs::copy(src, target.join(&name)).is_ok() };
+        let dst = target.join(&name);
+        // never over a file of the mod's own
+        let ok = if inside { crate::platform::rename_new(src, &dst).is_ok() }
+            else { fs::symlink_metadata(&dst).is_err() && fs::copy(src, &dst).is_ok() };
         ok.then_some(name)
     } else { None };
     if inside && src.exists() { let _ = fs::remove_file(src); }
@@ -530,12 +639,25 @@ fn entry_for(game: &str, mods_dir: &Path, dir: &Path, sc: &Sidecar) -> ModEntry 
 /// keys; empty means "all when there is one, else ask" (returns `needs_choice`). The staging folder is removed in
 /// every outcome except `needs_choice`.
 pub fn place(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String]) -> Result<InstallOutcome> {
+    // everything in `staging` is moved out and the rest removed, so it must be gachamod's own
+    let root = staging_root(data_dir);
+    if !strictly_inside(&root, staging) || fs::symlink_metadata(staging).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(Error::Invalid(NOT_STAGING.into()));
+    }
+    // one install places at a time, so two never pick the same free folder name
+    let _one = PLACING.lock().unwrap_or_else(|e| e.into_inner());
+    let _busy = crate::progress::hold();
     let _hold = crate::watch::hold(game);
     // files with a fixed place go in on the first call only: a second one answers a choice from the same files
     let r = if choose.is_empty() { place_first(db, data_dir, game, staging, meta) } else { place_inner(db, data_dir, game, staging, meta, choose) };
-    if !matches!(&r, Ok(o) if o.needs_choice.is_some()) { let _ = fs::remove_dir_all(staging); }
+    if !matches!(&r, Ok(o) if o.needs_choice.is_some()) { let _ = remove_scratch(&root, staging); }
     r
 }
+
+/// Held while mods are placed (here and by .gachamod imports), so two never move folders into Mods at once.
+pub(crate) static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const NOT_STAGING: &str = "The unpacked files aren't in gachamod's staging folder, so nothing was installed. Try the install again";
 
 /// A folder whose files have one fixed place outside a mod's own folder: the loader's ShaderFixes, or
 /// Mods/BufferValues, where shared fixes like LeoTools' FixDash.ini go.
@@ -817,7 +939,10 @@ fn add_fixed(db: &crate::db::Shared, game: &str, name: &str, place: &FixedPlace,
     let d = lock(db)?;
     let dir = if place.in_mods { crate::games::mods_dir(&d, game)? } else { crate::games::importer_dir(&d, game)? }.join(place.folder);
     fs::create_dir_all(&dir)?;
-    let same = |src: &Path, dst: &Path| fs::read(dst).ok().is_some_and(|b| fs::read(src).ok().is_some_and(|a| a == b));
+    let same = |src: &Path, dst: &Path| {
+        let len = |p: &Path| fs::metadata(p).ok().map(|m| m.len());
+        len(src).is_some() && len(src) == len(dst) && fs::read(dst).ok().is_some_and(|b| fs::read(src).ok().is_some_and(|a| a == b))
+    };
     let todo: Vec<&(PathBuf, String)> = files.iter().filter(|(src, rel)| !same(src, &dir.join(rel))).collect();
     if !todo.is_empty() {
         let rels: Vec<String> = todo.iter().map(|(_, r)| r.clone()).collect();
@@ -827,7 +952,7 @@ fn add_fixed(db: &crate::db::Shared, game: &str, name: &str, place: &FixedPlace,
     for (src, rel) in &todo {
         let dst = crate::backups::inside(&dir, rel)?;
         if let Some(p) = dst.parent() { fs::create_dir_all(p)?; }
-        fs::copy(src, &dst)?;
+        copy_over(src, &dst)?;
     }
     // a shader comes as a .txt and a .bin of the same hash: count it once
     let count: std::collections::HashSet<String> = files.iter().map(|(_, rel)| {
@@ -839,6 +964,15 @@ fn add_fixed(db: &crate::db::Shared, game: &str, name: &str, place: &FixedPlace,
         else if todo.is_empty() { format!("The {what} were already in the {} folder", place.folder) }
         else { format!("Added {what} to the {} folder. Restart the game to load them", place.folder) };
     Ok((note, dir.to_string_lossy().into_owned()))
+}
+
+/// Copy `src` over `dst` without a half-written `dst` at any moment: into a temporary file beside it, then renamed
+/// over it. The temporary file is removed when anything fails.
+fn copy_over(src: &Path, dst: &Path) -> Result<()> {
+    let tmp = dst.with_file_name(format!(".{}.gachamod-{}", name_of(dst), &crate::library::new_id()[..8]));
+    let done = fs::copy(src, &tmp).and_then(|_| fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()).and_then(|()| fs::rename(&tmp, dst));
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    done.map_err(Error::from)
 }
 
 fn lock(db: &crate::db::Shared) -> Result<std::sync::MutexGuard<'_, crate::db::Db>> {
@@ -1281,7 +1415,7 @@ pub fn install_local(db: &crate::db::Shared, data_dir: &Path, game: &str, paths:
         let meta = InstallMeta { name: Some(stem), ..Default::default() };
         let o = place(db, data_dir, game, &staging, &meta, choose)?;
         if o.needs_choice.is_some() {
-            let _ = fs::remove_dir_all(&staging);
+            let _ = remove_scratch(&staging_root(data_dir), &staging);
             return Ok(InstallOutcome { needs_choice: o.needs_choice, installed: out.installed, notes: out.notes, ..Default::default() });
         }
         out.installed.extend(o.installed);

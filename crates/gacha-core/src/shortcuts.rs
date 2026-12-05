@@ -256,13 +256,19 @@ fn game_icon(db: &Db, data_dir: &Path, game: &str) -> Result<Option<PathBuf>> {
     if out.is_file() { return Ok(Some(out)); }
     let ico = drawn(&std::fs::read(&png)?)?;
     std::fs::create_dir_all(&dir)?;
+    // the new icon is whole on disk before the old ones go, so a shortcut always has one to show
+    let tmp = out.with_extension("ico.part");
+    let written = std::fs::write(&tmp, ico).and_then(|()| std::fs::rename(&tmp, &out));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(Error::IoAt { path: out.clone(), source: e });
+    }
     if let Ok(list) = std::fs::read_dir(&dir) {
         for e in list.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&prefix) && name.ends_with(".ico") { let _ = std::fs::remove_file(e.path()); }
+            if name.starts_with(&prefix) && name.ends_with(".ico") && e.path() != out { let _ = std::fs::remove_file(e.path()); }
         }
     }
-    std::fs::write(&out, ico).map_err(|e| Error::IoAt { path: out.clone(), source: e })?;
     Ok(Some(out))
 }
 

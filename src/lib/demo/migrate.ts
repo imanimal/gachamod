@@ -3,6 +3,7 @@ import { registerDemo } from "../tauri";
 import { demoId, demoWait } from "./db";
 import { demoLog, onDemoReset, scenario } from "./scenario";
 import type { MigrateOptions, MigrateResult, MigrateUndo, OtherManager } from "../api/migrate";
+import type { QueueRequest } from "../api/online";
 
 const done = new Set<string>();
 onDemoReset(() => done.clear());
@@ -18,8 +19,18 @@ const found = (game: string, picked: string | null): OtherManager[] => {
     all.push({ id: "gimm", name: "GIMM", place: "%APPDATA%\\gimm\\config.json", library: "D:\\Mod_Collection", inside: 5, outside: 22, outsideBytes: 3_900_000_000, presets: 0, running: scenario().running, notes: [] });
   }
   if (picked) all.push({ id: "ssi", name: "SkinSelectImpact", place: picked, library: null, inside: 12, outside: 0, outsideBytes: 0, presets: 2, running: false, notes: [] });
+  // IMM's own "stop using IMM" put its mods back in Mods: only its presets are left to bring in
+  if (scenario().others && game === "zzz") {
+    all.push({ id: "imm", name: "Integrated Mod Manager", place: "%LOCALAPPDATA%\\Integrated Mod Manager (IMM)\\configZZ.json", library: null, inside: 0, outside: 0, outsideBytes: 0, presets: 3, running: false, notes: [] });
+  }
   return all.filter((m) => !done.has(`${game}|${m.id}`));
 };
+
+/** Downloads for preset mods that aren't on this PC (IMM knew their GameBanana pages). */
+const demoDownloads = (game: string, n: number): QueueRequest[] => Array.from({ length: n }, (_, i) => ({
+  game: game as QueueRequest["game"], gbModId: 600_000 + i, fileId: 0, url: "", fileName: "", size: 0,
+  meta: { name: `Preset mod ${i + 1}`, source: { site: "gamebanana", modId: 600_000 + i, url: `https://gamebanana.com/mods/${600_000 + i}` } } as QueueRequest["meta"],
+}));
 
 export function registerMigrateDemo() {
   registerDemo({
@@ -44,7 +55,13 @@ export function registerMigrateDemo() {
       const notes = [head];
       if (mode === "copy" && m.inside && m.library) notes.push(`${m.inside} mods still load from ${m.name}'s folder, so it keeps working`);
       const undo: MigrateUndo = { game: String(game), manager: m.id, placed: added.map((id) => ({ id, at: "", from: "", moved: mode === "move", link: null })), profiles: profiles.map((_, i) => 900 + i), sidecars: [], turnedOff: [] };
-      return { manager: m.name, added, profiles, notes, undo };
+      return { manager: m.name, added, profiles, notes, undo, downloads: m.id === "imm" ? demoDownloads(String(game), 7) : [] };
+    },
+    migrate_download: async ({ downloads }): Promise<{ queued: number; notes: string[] }> => {
+      await demoWait(700);
+      const list = downloads as QueueRequest[];
+      demoLog(`Queued ${list.length} preset mods from GameBanana`);
+      return { queued: Math.max(0, list.length - 1), notes: list.length > 1 ? ["GameBanana doesn't have Preset mod 1 anymore"] : [] };
     },
     migrate_undo: async ({ undo }): Promise<string[]> => {
       await demoWait(600);

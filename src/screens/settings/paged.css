@@ -45,6 +45,28 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
 .pg .pg-page > .pg-body > .panel > .panel-b { margin: 0; border-radius: 0; background: none; box-shadow: none; }
 .pg .pg-page > .pg-body > .panel:not(.flush) > .panel-b { padding-inline: var(--inset-panel); }
 
+/* A page's Advanced settings (More in Paged.tsx): a full-width row at the end of the page, outlined like its panels,
+   that shows the panels after it. While it's closed they're hidden, and with nothing after it the row hides too. */
+.pg-more { display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: 3rem; padding: var(--s-2) var(--inset-panel);
+  border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); text-align: left; font-weight: 600;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.pg-more > span { flex: 1; min-width: 0; }
+.pg-more > .i { flex: none; width: 1.1rem; height: 1.1rem; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+.pg-more.open > .i { transform: rotate(180deg); }
+.pg-more:hover { background: var(--hover); color: var(--text); }
+.pg-more:focus-visible, html.kbd .pg-more:focus { outline-offset: -2px; }
+.pg-body > .pg-more:not(.open) ~ *, .pg-body > .pg-more:last-child { display: none; }
+
+/* the group of pages that starts closed: its name is a button with a chevron, and the pages show under it once open */
+.pg-fold { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: var(--s-1) var(--s-3); border-radius: var(--radius-sm); text-align: left;
+  transition: color var(--dur-fast) var(--ease); }
+.pg-fold > span { flex: 1; min-width: 0; }
+.pg-fold > .i { flex: none; width: .9rem; height: .9rem; transition: transform var(--dur-fast) var(--ease); }
+.pg-fold.open > .i { transform: rotate(180deg); }
+.pg-fold:hover { color: var(--text); }
+.pg-fold:focus-visible, html.kbd .pg-fold:focus { outline-offset: -2px; }
+html.pad .pg-fold:focus { outline-offset: -3px; }
+
 /* turning a page: the old one moves out the top and the next comes up from below, in one motion like a scroll */
 .pg-page.on.fwd { animation: pgInFwd var(--pg-t) var(--pg-ease) both; }
 .pg-page.out.fwd { animation: pgOutFwd var(--pg-t) var(--pg-ease) both; }
@@ -95,4 +117,6 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
   .pg-group { display: none; }
   .pg-nav-i { flex: none; }
   .pg-nav-i > span { white-space: nowrap; }
+  /* the folded group's name stays, as one more item in the row */
+  .pg-nav .pg-fold { display: flex; flex: none; width: auto; padding: .42rem var(--s-3); white-space: nowrap; }
 }

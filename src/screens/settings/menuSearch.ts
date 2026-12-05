@@ -1,13 +1,16 @@
 // The search at the top of Settings: one index of Settings' pages, panels and single settings (settingsSearch.ts) and
 // of the lists on Mods' Problems tab, matched by searchMatch.ts the way the global search matches. Settings registers
 // its panels here and a matching panel draws in the results (SearchResults.tsx); a Problems list shows as a link that
-// opens it in Mods. Owner: SETTINGS/AI area.
+// opens it in Mods. It finds what's folded away too, and says what a route to it opens on the way. Owner: SETTINGS/AI
+// area.
 import type { ComponentType } from "react";
 import type { PageInfo } from "./Paged";
-import { PAGES, PROBLEM_LISTS, SECTIONS, SETTINGS, type ProblemList } from "./settingsSearch";
+import { ADVANCED, PAGES, PROBLEM_LISTS, SECTIONS, SETTINGS, type ProblemList } from "./settingsSearch";
 import { aiShown } from "../../lib/ai";
 import { t } from "../../lib/i18n";
-import { closestPages, matchMenus, type MatchMenu } from "./searchMatch";
+import { currentGame } from "../../lib/store";
+import { menuTestShown } from "../ingame/data";
+import { closestPages, foldsFor, matchMenus, type MatchMenu } from "./searchMatch";
 
 // ── the panels, by route id ──
 
@@ -31,8 +34,10 @@ const problemsMenu = (): MatchMenu => ({ id: "problems", where: t("Problems"), p
 /** Pages with matching panels, and the Problems lists that match, best first. The lists need a game. */
 export function searchSettings(query: string, withProblems: boolean): Found[] {
   const ai = aiShown("useful");
+  const menuTest = menuTestShown(currentGame()?.id);
   const menus = withProblems ? [settingsMenu(), problemsMenu()] : [settingsMenu()];
-  return matchMenus(query, menus, (id) => !ai && AI_ROWS.has(id)).flatMap((h): Found[] => {
+  const skip = (id: string) => (!ai && AI_ROWS.has(id)) || (!menuTest && id === "set-gamecheck");
+  return matchMenus(query, menus, skip).flatMap((h): Found[] => {
     if (h.menu === "problems") return [{ kind: "problems", lists: PROBLEM_LISTS.filter((l) => h.panels.includes(l.id)) }];
     const page = PAGES.find((p) => p.id === h.page);
     return page ? [{ kind: "settings", page, panels: h.panels, rows: h.rows }] : [];
@@ -42,3 +47,12 @@ export function searchSettings(query: string, withProblems: boolean): Found[] {
 /** The pages to offer when nothing matches, closest first. */
 export const closestSettings = (query: string): PageInfo[] =>
   closestPages(query, settingsMenu()).flatMap((id) => PAGES.filter((p) => p.id === id));
+
+// ── what a route opens on the way (Paged.tsx) ──
+
+/** Whether a panel or single setting sits under its page's "Advanced settings", so a route to it opens them. */
+export const underMore = (id: string): boolean => !!foldsFor(id, settingsMenu(), ADVANCED)?.more;
+
+/** The panel a single setting sits in, for a route to a row that isn't drawn (a list still empty, a row that shows
+ *  only sometimes). */
+export const panelFor = (id: string): string | undefined => SETTINGS.find((s) => s[0] === id)?.[1];

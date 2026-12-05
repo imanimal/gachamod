@@ -123,14 +123,33 @@ fn forget_if_unused(db: &Db, mod_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Delete a trashed mod's files: the numbered folder that holds it, only ever inside a "trash" folder. With `recycle`
-/// the mod's folder goes to the Recycle Bin under its own name first.
-fn delete_files(kept: &Path, recycle: bool) -> Result<()> {
-    let Some(holder) = kept.parent() else { return Ok(()) };
-    let in_trash = holder.ancestors().any(|a| a.file_name().is_some_and(|n| n.eq_ignore_ascii_case("trash")));
-    if !in_trash || !holder.exists() { return Ok(()); }
-    if recycle && kept.exists() {
-        if cfg!(test) { fs::remove_dir_all(kept)?; } else { crate::recycle::to_recycle_bin(&[kept.to_path_buf()])?; }
+/// The numbered folder that holds a trashed mod, when `kept` has the shape remove() gives it:
+/// `<data>/trash/<game>/<number>/<folder>`, absolute, with no "." or ".." in it. Anything else is never deleted.
+pub(super) fn trash_holder(kept: &Path) -> Option<&Path> {
+    use std::path::Component;
+    if !kept.is_absolute() || kept.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) { return None; }
+    kept.file_name()?;
+    let holder = kept.parent()?;
+    let number = holder.file_name()?.to_str()?;
+    let game = holder.parent()?;
+    let trash = game.parent()?.file_name()?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && game.file_name().is_some() && trash.eq_ignore_ascii_case("trash"))
+        .then_some(holder)
+}
+
+/// Delete a trashed mod's files: the numbered folder that holds it, only ever one shaped like the trash's
+/// (`trash_holder`). With `recycle` the mod's folder goes to the Recycle Bin under its own name first. A link (a mod
+/// folder that linked to another manager's) is removed as a link: what it points at is never touched.
+pub(super) fn delete_files(kept: &Path, recycle: bool) -> Result<()> {
+    let Some(holder) = trash_holder(kept) else { return Ok(()) };
+    let Ok(hm) = fs::symlink_metadata(holder) else { return Ok(()) };
+    if hm.file_type().is_symlink() { return Ok(fs::remove_dir(holder).or_else(|_| fs::remove_file(holder))?); }
+    match fs::symlink_metadata(kept) {
+        Ok(m) if m.file_type().is_symlink() => { fs::remove_dir(kept).or_else(|_| fs::remove_file(kept))?; }
+        Ok(_) if recycle => {
+            if cfg!(test) { fs::remove_dir_all(kept)?; } else { crate::recycle::to_recycle_bin(&[kept.to_path_buf()])?; }
+        }
+        _ => {}
     }
     fs::remove_dir_all(holder)?;
     Ok(())
@@ -184,9 +203,14 @@ fn archive_row(db: &Db, row: &TrashRow) -> Result<i64> {
     let preview = match trashed_preview(e, &row.kept) {
         Some(u) if u.contains("://") => Some(u),
         Some(file) => {
-            let src = PathBuf::from(&file);
+            // the card's thumbnail when there is one: a few KB instead of a full screenshot kept for good
+            let thumb = data_dir_of(&row.kept).and_then(|d| match previews::find_thumb(&d.join("cache").join("thumbs"), &file) {
+                previews::Thumb::Ready(p) => Some(p),
+                _ => None,
+            });
+            let src = thumb.unwrap_or_else(|| PathBuf::from(&file));
             let small = fs::metadata(&src).is_ok_and(|m| m.len() <= ARCHIVE_PREVIEW_MAX);
-            let ext = preview_ext(&file).unwrap_or_else(|| "png".into());
+            let ext = preview_ext(&src.to_string_lossy()).unwrap_or_else(|| "png".into());
             data_dir_of(&row.kept).filter(|_| small).and_then(|data| {
                 let dir = data.join("archive").join(aid.to_string());
                 let to = dir.join(format!("preview.{ext}"));
@@ -220,12 +244,122 @@ fn purge_row(db: &Db, row: &TrashRow, strict: bool) -> Result<bool> {
 /// Delete the files of trash entries older than "trash.days" (all of them at 0) and keep their details in the
 /// archive. Files of mods with no GameBanana link go to the Recycle Bin unless "trash.unsourced" is "delete". Runs at startup, when the setting changes and whenever the trash or archive is listed.
 pub fn purge_expired(db: &Db) -> Result<u64> {
+    // once a run, for the real database: folders an earlier run left in the trash without a row come back as entries
+    static LOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if db.conn.path().is_some_and(|p| !p.is_empty()) && !LOOKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let _ = adopt_orphans(db, &crate::pack::data_dir_of(db));
+        sweep_moves(db);
+    }
     let t = now();
     let cutoff = t - trash_days(db) * 86400;
-    let rows = trash_rows(db, "(reason <> 'replaced' AND removed_at <= ?1) OR (reason = 'replaced' AND removed_at <= ?2)",
+    // a row whose files are gone holds nothing to wait for (a removal cut short, files deleted by hand)
+    let rows = trash_rows(db, "(reason <> 'replaced' AND removed_at <= ?1) OR (reason = 'replaced' AND removed_at <= ?2) OR kept_path = ''",
         params![cutoff, cutoff.min(t - REPLACED_MIN_SECS)])?;
+    let data_dir = crate::pack::data_dir_of(db);
+    let mut gone = Vec::new();
+    for r in trash_rows(db, "kept_path <> ''", [])? {
+        if rows.iter().any(|x| x.id == r.id) || !fs::symlink_metadata(&r.kept).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) { continue; }
+        if !moved_with_data(db, &data_dir, &r)? { gone.push(r); }
+    }
+    let rows: Vec<TrashRow> = rows.into_iter().chain(gone).collect();
     let mut n = 0;
-    for r in &rows { if purge_row(db, r, false)? { n += 1; } }
+    for (i, r) in rows.iter().enumerate() {
+        crate::progress::step(i, rows.len());
+        if purge_row(db, r, false)? { n += 1; }
+    }
+    Ok(n)
+}
+
+/// A row whose folder isn't where it says but sits at the same place in this data folder (the folder was moved by
+/// hand) gets the new path instead of being dropped.
+fn moved_with_data(db: &Db, data_dir: &Path, r: &TrashRow) -> Result<bool> {
+    let Some(h) = trash_holder(&r.kept) else { return Ok(false) };
+    if !crate::games::all().iter().any(|g| g.id == r.game) { return Ok(false); }
+    let (Some(number), Some(folder)) = (h.file_name(), r.kept.file_name()) else { return Ok(false) };
+    let here = data_dir.join("trash").join(&r.game).join(number).join(folder);
+    if here == r.kept || !fs::symlink_metadata(&here).is_ok_and(|m| m.is_dir()) { return Ok(false); }
+    db.conn.execute("UPDATE trash SET kept_path = ?1 WHERE id = ?2", params![here.to_string_lossy(), r.id])?;
+    Ok(true)
+}
+
+/// What a move between drives (`move_across`) left in a Mods folder when gachamod closed partway: a half-made copy, or
+/// the original after its copy was already whole in place. Either way the mod is whole somewhere else, so these go.
+/// Runs with the database held (every move does too), and looks only in the folders that hold mods.
+pub(super) fn sweep_moves(db: &Db) {
+    for g in crate::games::all() {
+        let Some(root) = crate::games::paths(db, g.id).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };
+        let mut dirs: HashSet<PathBuf> = HashSet::from([root.clone()]);
+        for sql in ["SELECT rel_path FROM mods WHERE game = ?1", "SELECT original_rel FROM trash WHERE game = ?1"] {
+            let Ok(mut st) = db.conn.prepare(sql) else { continue };
+            let Ok(rels) = st.query_map([g.id], |r| r.get::<_, String>(0)) else { continue };
+            for rel in rels.flatten() {
+                if let Some(parent) = safe_rel(&rel).and_then(|p| p.parent().map(Path::to_path_buf)) { dirs.insert(root.join(parent)); }
+            }
+        }
+        for d in dirs {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                if !e.file_name().to_string_lossy().starts_with(MOVING) || !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+                match remove_tree(&e.path()) {
+                    Ok(()) => crate::logs::info(format!("removed {}, left by a move gachamod didn't finish", e.path().display())),
+                    Err(err) => crate::logs::warn(format!("couldn't remove {}: {err}", e.path().display())),
+                }
+            }
+        }
+    }
+}
+
+/// The trash folders rows point at, as (game, number) in lower case.
+fn known_holders(db: &Db) -> Result<HashSet<(String, String)>> {
+    Ok(trash_rows(db, "kept_path <> ''", [])?.iter().filter_map(|r| {
+        let h = trash_holder(&r.kept)?;
+        Some((h.parent()?.file_name()?.to_string_lossy().to_lowercase(), h.file_name()?.to_string_lossy().to_lowercase()))
+    }).collect())
+}
+
+/// Folders in `<data>/trash/<game>/<number>` that no row points at, left by a removal that a crash cut short (or by an
+/// older version, which recorded the place only after the move). The row of that number gets its path back when it
+/// has none, else a new row stands for the folder, so the files follow "trash.days" like any removed mod instead of
+/// staying forever. A folder holding nothing but a half-done copy goes. Returns how many came back.
+pub(super) fn adopt_orphans(db: &Db, data_dir: &Path) -> Result<u32> {
+    let known = known_holders(db)?;
+    let mut n = 0;
+    for g in crate::games::all() {
+        let Ok(rd) = fs::read_dir(data_dir.join("trash").join(g.id)) else { continue };
+        for h in rd.flatten() {
+            let number = h.file_name().to_string_lossy().into_owned();
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) || !h.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+            if known.contains(&(g.id.to_lowercase(), number.to_lowercase())) { continue; }
+            let holder = h.path();
+            let Ok(kids) = fs::read_dir(&holder).map(|rd| rd.flatten().collect::<Vec<_>>()) else { continue };
+            let shown: Vec<&fs::DirEntry> = kids.iter().filter(|k| !k.file_name().to_string_lossy().starts_with('.')).collect();
+            if shown.is_empty() {
+                // only gachamod's own half-done copies: the original was never removed, so these go
+                if kids.iter().all(|k| k.file_name().to_string_lossy().starts_with(MOVING)) { let _ = fs::remove_dir_all(&holder); }
+                continue;
+            }
+            if shown.len() != 1 || !shown[0].file_type().is_ok_and(|t| t.is_dir()) { continue; }
+            let kept = shown[0].path();
+            let fixed = db.conn.execute("UPDATE trash SET kept_path = ?1 WHERE id = ?2 AND game = ?3 AND kept_path = ''",
+                params![kept.to_string_lossy(), number.parse::<i64>().unwrap_or(0), g.id])?;
+            if fixed == 0 {
+                let sc = read_sidecar(&kept).unwrap_or_default();
+                let folder = name_of(&kept);
+                let e = ModEntry {
+                    id: if valid_id(&sc.id) { sc.id.clone() } else { new_id() }, game: g.id.into(),
+                    name: if sc.name.trim().is_empty() { display_folder(&folder).to_string() } else { sc.name.clone() },
+                    rel_path: folder.clone(), folder, path: kept.to_string_lossy().into_owned(), character: sc.character.clone(),
+                    source: sc.source.clone(), version: sc.version.clone(), installed_at: sc.installed_at, tags: sc.tags.clone(),
+                    notes: sc.notes.clone(), favorite: sc.favorite, nsfw: sc.nsfw, size_bytes: dir_facts(&kept).size, ..Default::default()
+                };
+                db.conn.execute(
+                    "INSERT INTO trash (game, mod_id, name, kept_path, original_rel, size, reason, removed_at, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'removed', ?7, ?8)",
+                    params![g.id, e.id, e.name, kept.to_string_lossy(), e.rel_path, e.size_bytes as i64, now(), serde_json::to_string(&e)?],
+                )?;
+            }
+            crate::logs::warn(format!("found removed mod files without a record in {}, and listed them in the trash again", holder.display()));
+            n += 1;
+        }
+    }
     Ok(n)
 }
 

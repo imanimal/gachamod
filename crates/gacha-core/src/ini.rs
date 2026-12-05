@@ -331,6 +331,9 @@ fn cached_facts(path: &Path) -> Option<Arc<IniFacts>> {
     let text = std::fs::read(path).ok().map(|b| decode(&b))?;
     let f = Arc::new(facts_of(&parse(&text)));
     if let Ok(mut c) = FACTS.lock() {
+        // a mod turned off or renamed leaves its old paths behind: those go first (every 5000 new files past 20000),
+        // then everything
+        if c.len() >= 20_000 && c.len() % 5_000 == 0 && !c.contains_key(path) { c.retain(|p, _| p.is_file()); }
         if c.len() > 50_000 { c.clear(); }
         c.insert(path.to_path_buf(), (mtime, meta.len(), f.clone()));
     }
@@ -554,7 +557,6 @@ pub(crate) fn generic_label(label: &str) -> bool {
 // ── d3dx_user.ini ──
 
 static USER_INI_LOCK: Mutex<()> = Mutex::new(());
-static BACKED_UP: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 fn user_ini_path(importer_dir: &Path) -> PathBuf { importer_dir.join("d3dx_user.ini") }
 
@@ -585,7 +587,12 @@ fn mod_namespace(importer_dir: &Path, mod_rel: &str) -> String {
     format!("{mods}\\{}", rel.trim_matches('\\').to_lowercase())
 }
 
-struct UserIni { bom: bool, lines: Vec<String>, nl: &'static str }
+/// How d3dx_user.ini's bytes became text, so they go back the same way and every line gachamod didn't change keeps
+/// its bytes: UTF-8 with or without a BOM, UTF-16 by its BOM, or other bytes (an ANSI code page) one char each.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum UserEnc { Utf8, Utf8Bom, Utf16Le, Utf16Be, Bytes, BytesBom }
+
+struct UserIni { enc: UserEnc, lines: Vec<String>, nl: &'static str, exact: bool }
 
 impl UserIni {
     fn read(path: &Path) -> Result<Option<UserIni>> {
@@ -667,7 +674,8 @@ fn var_line(line: &str) -> Option<(String, String)> {
 }
 
 
-/// Rename with three retries 150 ms apart for files that are briefly in use (os error 5 or 32).
+/// Rename with three retries 150 ms apart for files that are briefly in use (os error 5 or 32). Like `fs::rename` it
+/// replaces a file at `to`, so a caller that must not overwrite one checks first.
 pub(crate) fn rename_retry(from: &Path, to: &Path) -> Result<()> {
     let mut tries = 0;
     loop {
@@ -688,23 +696,12 @@ pub(crate) fn rename_retry(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
-/// Save d3dx_user.ini: a backup once per app session, then a temp file renamed over the old one.
+/// Save d3dx_user.ini: a copy from before gachamod's first write, then `xxmi::write_atomic`. A file whose text can't
+/// be written back as it was is left alone.
 fn write_user_ini(path: &Path, ini: &UserIni) -> Result<()> {
-    let first = BACKED_UP.lock().map(|mut s| s.insert(path.to_path_buf())).unwrap_or(false);
-    if first && path.exists() {
-        let mut bak = path.as_os_str().to_owned();
-        bak.push(".gachamod.bak");
-        std::fs::copy(path, PathBuf::from(bak))?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".gachamod.tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, ini.text())?;
-    if let Err(e) = rename_retry(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
+    if !ini.exact { return Err(Error::Invalid("d3dx_user.ini has text gachamod can't keep exactly, so it left the file alone".into())); }
+    crate::xxmi::backup_once(path)?;
+    crate::xxmi::write_atomic(path, &ini.bytes())
 }
 
 /// Does `rel` (backslashes) exist under `base`? Windows is case-insensitive already; elsewhere compare names.
@@ -1830,6 +1827,7 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             }
             if !exists_ci(base, to) { return Err(changed()); }
             let raw = std::fs::read(&ini_abs)?;
+            if !crate::keys::exact(&raw) { return Err(Error::Invalid(format!("{ini} has text gachamod can't keep exactly, so it left the file alone"))); }
             let mut doc = crate::keys::Doc::from_bytes(&raw);
             let mut in_resource = false;
             let mut hits = 0;
@@ -1845,7 +1843,10 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             if hits == 0 { return Err(changed()); }
             let label = format!("{ini} now uses {}", to.replace('\\', "/").trim_start_matches("./"));
             let b = crate::backups::take_fix(db, game, &m.id, &dir, std::slice::from_ref(&ini), &label)?;
-            std::fs::write(&ini_abs, doc.to_bytes())?;
+            if let Err(e) = crate::xxmi::write_atomic(&ini_abs, &doc.to_bytes()) {
+                crate::keys::settle(db, b, &dir);
+                return Err(e);
+            }
             b
         }
         "keep" | "off" => {
@@ -1868,17 +1869,24 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
             let off = if moves.len() == 1 { moves[0].2.clone() } else { format!("{} others", moves.len()) };
             let label = if off_one { format!("Turned off {ini}") } else { format!("Kept {ini} on and turned off {off}") };
             let b = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
-            for (from, to, ..) in &moves { rename_retry(from, to)?; }
+            let pairs: Vec<(PathBuf, PathBuf)> = moves.iter().map(|(f, t, ..)| (f.clone(), t.clone())).collect();
+            if let Err(e) = rename_all(&pairs) {
+                crate::keys::settle(db, b, &dir);
+                return Err(e);
+            }
             b
         }
         "orfix" => {
             let edits = orfix_edits(&dir, &read_mod(&dir), &LintCtx::of_game(db, game), m.character.is_some(), &fix.inis)?;
             // nothing to add: the call is there already (a second click, or added by hand since the check)
-            if edits.is_empty() { return Err(changed()); }
+            if edits.is_empty() { return Err(Error::Invalid(format!("{} already calls ORFix", m.name))); }
             let files: Vec<String> = edits.iter().map(|e| e.rel.clone()).collect();
             let label = if let [one] = files.as_slice() { format!("Added the ORFix call to {one}") } else { format!("Added the ORFix call to {} inis", files.len()) };
             let b = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
-            write_orfix_edits(&edits)?;
+            if let Err(e) = write_orfix_edits(&edits) {
+                crate::keys::settle(db, b, &dir);
+                return Err(e);
+            }
             b
         }
         _ => return Err(Error::Invalid("gachamod doesn't know that fix. Check again".into())),
@@ -2118,7 +2126,7 @@ pub fn drop_overrides(db: &Db, game: &str, id: &str, hashes: &[String]) -> Resul
     let dir = PathBuf::from(&m.path);
     if !dir.is_dir() { return Err(Error::Invalid(format!("{}'s folder isn't there any more. Rescan to update the list", m.name))); }
     let want: HashSet<String> = hashes.iter().filter_map(|h| norm_hash(h)).collect();
-    let mut edits: Vec<(PathBuf, String, Vec<u8>)> = Vec::new();
+    let mut edits: Vec<(PathBuf, String, Vec<u8>, Vec<u8>)> = Vec::new();
     let mut sections = 0;
     for (path, rel) in mod_inis(&dir) {
         let Ok(raw) = std::fs::read(&path) else { continue };
@@ -2139,13 +2147,19 @@ pub fn drop_overrides(db: &Db, game: &str, id: &str, hashes: &[String]) -> Resul
             hit = true;
             sections += 1;
         }
-        if hit { edits.push((path, rel.replace('\\', "/"), doc.to_bytes())); }
+        if !hit { continue; }
+        if !crate::keys::exact(&raw) { return Err(Error::Invalid(format!("{rel} has text gachamod can't keep exactly, so it left the file alone"))); }
+        edits.push((path, rel.replace('\\', "/"), raw, doc.to_bytes()));
     }
     if edits.is_empty() { return Err(Error::Invalid(format!("{} no longer changes those parts. Check again", m.name))); }
-    let files: Vec<String> = edits.iter().map(|(_, rel, _)| rel.clone()).collect();
+    let files: Vec<String> = edits.iter().map(|(_, rel, ..)| rel.clone()).collect();
     let label = format!("Took {} out of {}", if sections == 1 { "1 shared part".to_string() } else { format!("{sections} shared parts") }, m.name);
     let backup = crate::backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
-    for (path, _, bytes) in &edits { std::fs::write(path, bytes)?; }
+    let writes: Vec<(&Path, &[u8], &[u8])> = edits.iter().map(|(p, _, old, new)| (p.as_path(), old.as_slice(), new.as_slice())).collect();
+    if let Err(e) = crate::keys::write_all(&writes) {
+        crate::keys::settle(db, backup, &dir);
+        return Err(e);
+    }
     if m.loaded() { crate::devtools::mark_changed(game); }
     library::recount_conflicts(db, game);
     Ok(backup)
@@ -2781,6 +2795,63 @@ hash = 11111111"));
         assert_eq!(fs::read_to_string(imp.join("d3dx_user.ini")).unwrap(), "[Constants]\r\n$\\mods\\a\\a.ini\\hat = 2\r\n");
         assert!(user_vars(&imp, "B").unwrap().is_empty());
         fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// d3dx_user.ini belongs to 3DMigoto: a value gachamod sets changes that line only, and every other line keeps
+    /// its bytes whatever the encoding. Text it can't write back as it was is left alone.
+    #[test]
+    fn user_ini_keeps_its_encoding() {
+        let imp = temp("user-enc");
+        let path = imp.join("d3dx_user.ini");
+        // a code page path (GBK) that isn't UTF-8
+        let mut gbk = b"[Constants]\r\n$\\mods\\".to_vec();
+        gbk.extend_from_slice(&[0xC5, 0xAE, 0xD6, 0xF7]);
+        gbk.extend_from_slice(b"\\a.ini\\v = 1\r\n");
+        fs::write(&path, &gbk).unwrap();
+        set_user_value(&imp, "gachamod\\live\\g1", "2").unwrap();
+        let mut want = gbk.clone();
+        want.extend_from_slice(b"$\\gachamod\\live\\g1 = 2\r\n");
+        assert_eq!(fs::read(&path).unwrap(), want);
+        assert_eq!(fs::read(imp.join("d3dx_user.ini.gachamod.bak")).unwrap(), gbk, "the copy from before the first write");
+        // setting the same value again doesn't write
+        let at = fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        set_user_value(&imp, "gachamod\\live\\g1", "2").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), at);
+
+        // UTF-8 with a BOM, and UTF-16, stay as they are
+        fs::write(&path, b"\xEF\xBB\xBF[Constants]\n$\\x = 1\n").unwrap();
+        set_user_value(&imp, "x", "3").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"\xEF\xBB\xBF[Constants]\n$\\x = 3\n");
+        let utf16 = |t: &str| -> Vec<u8> { [0xFF, 0xFE].into_iter().chain(t.encode_utf16().flat_map(|u| u.to_le_bytes())).collect() };
+        fs::write(&path, utf16("[Constants]\r\n$\\x = 1\r\n")).unwrap();
+        set_user_value(&imp, "x", "4").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), utf16("[Constants]\r\n$\\x = 4\r\n"));
+
+        // half a UTF-16 character at the end: refused, file untouched
+        let mut odd = utf16("[Constants]\r\n$\\x = 1\r\n");
+        odd.push(0x41);
+        fs::write(&path, &odd).unwrap();
+        assert!(set_user_value(&imp, "x", "5").is_err());
+        assert_eq!(fs::read(&path).unwrap(), odd);
+        let left: Vec<String> = fs::read_dir(&imp).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(!left.iter().any(|n| n.contains("tmp")), "{left:?}");
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// Turning inis off renames every one or none, and never over a file that is there.
+    #[test]
+    fn renames_all_or_none() {
+        let d = temp("rename-all");
+        for n in ["a.ini", "b.ini", "DISABLED_b.ini"] { fs::write(d.join(n), n).unwrap(); }
+        let moves = vec![(d.join("a.ini"), d.join("DISABLED_a.ini")), (d.join("b.ini"), d.join("DISABLED_b.ini"))];
+        assert!(rename_all(&moves).is_err());
+        for n in ["a.ini", "b.ini", "DISABLED_b.ini"] { assert_eq!(fs::read_to_string(d.join(n)).unwrap(), n); }
+        assert!(!d.join("DISABLED_a.ini").exists());
+        fs::remove_file(d.join("DISABLED_b.ini")).unwrap();
+        rename_all(&moves).unwrap();
+        assert_eq!(fs::read_to_string(d.join("DISABLED_b.ini")).unwrap(), "b.ini");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

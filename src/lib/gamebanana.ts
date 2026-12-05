@@ -1471,6 +1471,17 @@ const RECORD_KEY = "gm.gb.records";
 export type Records = Record<string, { r: number | null; at: number }>;
 let recordsKept: Records | null = null;
 const recordTable = (): Records => (recordsKept ??= storeRead<Records>(RECORD_KEY)?.value ?? {});
+let recordsDue = 0;
+/** One write of the whole table a second after the last record, not one per creator: a Browse page looks up a dozen. */
+function saveRecords() {
+  window.clearTimeout(recordsDue);
+  recordsDue = window.setTimeout(() => {
+    const table = recordTable();
+    const keys = Object.keys(table);
+    if (keys.length > 3000) for (const old of keys.sort((a, b) => table[a]!.at - table[b]!.at).slice(0, keys.length - 2500)) delete table[old];
+    storeSet("local", RECORD_KEY, table);
+  }, 1000);
+}
 
 /** A creator's record in one game (T above): null when they have fewer than two mods there aged 3 days or more. */
 export async function creatorRecord(gbGameId: number, memberId: number, signal?: AbortSignal): Promise<number | null> {
@@ -1482,11 +1493,8 @@ export async function creatorRecord(gbGameId: number, memberId: number, signal?:
     const now = Date.now() / 1000;
     const xs = r.items.filter((c) => ageDays(c, now) >= 3).map((c) => hqOnTrack(c, now));
     const v = xs.length >= 2 ? pct(xs, 0.5) : null;
-    const table = recordTable();
-    table[k] = { r: v, at: Date.now() };
-    const keys = Object.keys(table);
-    if (keys.length > 3000) for (const old of keys.sort((a, b) => table[a]!.at - table[b]!.at).slice(0, keys.length - 2500)) delete table[old];
-    storeSet("local", RECORD_KEY, table);
+    recordTable()[k] = { r: v, at: Date.now() };
+    saveRecords();
     return v;
   });
 }

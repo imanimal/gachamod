@@ -318,8 +318,7 @@ pub fn info(dir: &Path) -> Option<MergedInfo> { plan(dir).map(|p| p.info) }
 /// Rename `from` to `to`, refusing to overwrite.
 fn rename(from: &Path, to: &Path) -> Result<()> {
     if to.exists() { return Err(Error::Invalid(format!("{} is already there. Check the mod's folder", to.file_name().unwrap_or_default().to_string_lossy()))); }
-    std::fs::rename(from, to)?;
-    Ok(())
+    ini::rename_retry(from, to)
 }
 
 /// What the split changes, worked out before anything moves: (renames, sidecars to write, the chosen variant).
@@ -632,6 +631,35 @@ mod tests {
         assert!(!dir.join("Raiden Kimono").join("BodyDiffuse.dds").exists());
         assert!(!dir.join("Raiden Kimono").join(crate::model::SIDECAR_FILE).exists());
         assert!(info(&dir).is_some_and(|i| i.blocked.is_none()));
+        drop(db);
+        let _ = fs::remove_dir_all(&mods);
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// A split that fails halfway (here a sidecar can't be written) puts every file back as it was.
+    #[test]
+    fn a_failed_split_puts_everything_back() {
+        let data = temp("split-fail-data");
+        let db = Db::open(&data.join("gachamod.sqlite")).unwrap();
+        let mods = temp("split-fail-mods");
+        let dir = mods.join("Raiden Merged");
+        merged_mod(&dir, true, "merged.ini");
+        let side = crate::model::Sidecar { id: library::new_id(), name: "Raiden Merged".into(), ..Default::default() };
+        library::write_sidecar(&dir, &side).unwrap();
+        // the last variant's sidecar can't be written: a folder has its name
+        fs::create_dir_all(dir.join("Raiden Bikini").join(crate::model::SIDECAR_FILE)).unwrap();
+        let files = |d: &Path| -> Vec<(String, Vec<u8>)> {
+            let mut v: Vec<(String, Vec<u8>)> = walkdir::WalkDir::new(d).into_iter().flatten().filter(|e| e.file_type().is_file())
+                .map(|e| (rel_of(d, e.path()), fs::read(e.path()).unwrap())).collect();
+            v.sort();
+            v
+        };
+        let before = files(&dir);
+        let entry = crate::model::ModEntry { id: side.id.clone(), name: side.name.clone(), path: dir.to_string_lossy().into_owned(), ..Default::default() };
+        assert!(split_with(&db, "gi", &entry, &dir, "2").is_err());
+        assert_eq!(files(&dir), before);
+        // it is as it was, so the mod's page offers neither an Undo nor a Redo of the half split
+        assert!(crate::backups::list(&db, Some("gi"), None).unwrap().is_empty());
         drop(db);
         let _ = fs::remove_dir_all(&mods);
         let _ = fs::remove_dir_all(&data);

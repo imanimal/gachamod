@@ -658,6 +658,9 @@ pub fn ask(tool: &str, prompt: &str, system: &str, dir: &Path, files: &[JobFile]
     let Some(tool) = TOOLS.into_iter().find(|t| *t == tool) else { return Reply::failed("failed", format!("Unknown chat tool: {tool}")) };
     let Some(exe) = locate(tool) else { return Reply::failed("missing", format!("{} isn't on this PC.", name(tool))) };
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    if n == 0 {
+        sweep(dir, std::process::id(), Duration::from_secs(3600));
+    }
     let job = dir.join(format!("run-{}-{n}", std::process::id()));
     if let Err(e) = std::fs::create_dir_all(&job) {
         return Reply::failed("failed", format!("Couldn't make the AI folder: {e}"));
@@ -667,6 +670,32 @@ pub fn ask(tool: &str, prompt: &str, system: &str, dir: &Path, files: &[JobFile]
     let _ = std::fs::remove_file(&sys_file);
     let _ = std::fs::remove_dir_all(&job);
     reply
+}
+
+/// Delete the run folders and instruction files an earlier gachamod left in `dir` when it closed during a run: ones
+/// named by `ask` for another process, untouched for `age`. Nothing else in the folder is touched.
+fn sweep(dir: &Path, own: u32, age: Duration) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Some(pid) = left_by(&e.file_name().to_string_lossy()) else { continue };
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t >= age);
+        if pid == own || !old {
+            continue;
+        }
+        // a link goes as a link: remove_dir_all doesn't follow one
+        let path = e.path();
+        let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+    }
+}
+
+/// The process that made a run folder (`run-<pid>-<n>`) or instruction file (`system-<pid>-<n>.md`), by its name.
+fn left_by(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("run-").or_else(|| name.strip_prefix("system-")?.strip_suffix(".md"))?;
+    let (pid, n) = rest.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(n) {
+        return None;
+    }
+    pid.parse().ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -709,6 +738,31 @@ fn ask_in(tool: &str, exe: &Path, prompt: &str, system: &str, job: &Path, sys_fi
     reply
 }
 
+/// How much of what a CLI prints to stderr is kept: its last words say why it failed.
+const STDERR_KEEP: usize = 64 * 1024;
+
+/// Read a stream to its end and keep its last `keep` bytes as text, so a CLI that prints without end can't fill
+/// memory. Reading on to the end keeps the CLI from stalling on a full pipe.
+fn keep_end(mut r: impl Read, keep: usize) -> String {
+    let mut kept: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                kept.extend_from_slice(&buf[..n]);
+                if kept.len() > 2 * keep {
+                    kept.drain(..kept.len() - keep);
+                }
+            }
+        }
+    }
+    if kept.len() > keep {
+        kept.drain(..kept.len() - keep);
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
 fn read_run(tool: &str, mut cmd: Command, input: String, run: &Run, timeout: Duration, ev: &Events) -> Reply {
     if run.is_stopped() {
         return Reply::failed("stopped", "Stopped");
@@ -729,13 +783,7 @@ fn read_run(tool: &str, mut cmd: Command, input: String, run: &Run, timeout: Dur
             let _ = si.write_all(input.as_bytes());
         });
     }
-    let stderr = child.stderr.take().map(|mut se| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = se.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    });
+    let stderr = child.stderr.take().map(|se| std::thread::spawn(move || keep_end(se, STDERR_KEEP)));
     // past the timeout the run is ended; finishing first sends `done` and the watchdog goes away
     let (done, finished) = mpsc::channel::<()>();
     let timed_out = Arc::new(AtomicBool::new(false));
@@ -1021,5 +1069,36 @@ mod tests {
         let cmd = build("claude", &exe, Path::new("sys.md"), true, &Options { model: "opus".into(), effort: "high".into() }, false);
         assert!(!cmd.get_args().any(|a| a == "--effort" || a == "--thinking-display"));
         assert!(cmd.get_envs().any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none()));
+    }
+
+    #[test]
+    fn leftover_runs_go_and_nothing_else_does() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        for f in ["run-111-0", "run-222-3", "run-run-1"] {
+            std::fs::create_dir_all(p.join(f).join("sub")).unwrap();
+            std::fs::write(p.join(f).join("sub").join("a.ini"), "x").unwrap();
+        }
+        for f in ["system-111-0.md", "system-222-3.md", "gemini.key", "claude.key", "system-1.md", "notes.md"] {
+            std::fs::write(p.join(f), "x").unwrap();
+        }
+        // this process's own run stays, and so does one made moments ago by another
+        sweep(p, 222, Duration::from_secs(3600));
+        assert!(p.join("run-111-0").exists());
+        sweep(p, 222, Duration::ZERO);
+        assert!(!p.join("run-111-0").exists() && !p.join("system-111-0.md").exists());
+        for keep in ["run-222-3", "system-222-3.md", "gemini.key", "claude.key", "run-run-1", "system-1.md", "notes.md"] {
+            assert!(p.join(keep).exists(), "{keep}");
+        }
+    }
+
+    #[test]
+    fn keeps_only_the_end_of_endless_stderr() {
+        let mut big = "x".repeat(STDERR_KEEP * 5).into_bytes();
+        big.extend_from_slice(b"error: not signed in");
+        let kept = keep_end(std::io::Cursor::new(big), STDERR_KEEP);
+        assert_eq!(kept.len(), STDERR_KEEP);
+        assert!(kept.ends_with("error: not signed in"));
+        assert_eq!(keep_end(std::io::Cursor::new(b"short".to_vec()), STDERR_KEEP), "short");
     }
 }

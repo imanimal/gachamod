@@ -148,7 +148,8 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   // tick each second while starting or running (play() gives up on Starting after a minute)
   useEffect(() => {
     if (!id || (!isRunning && startTime === undefined)) return;
-    const timer = window.setInterval(() => tick((n) => n + 1), 1000);
+    // not while the window is hidden: a game can run for hours with gachamod in the tray
+    const timer = window.setInterval(() => { if (!document.hidden) tick((n) => n + 1); }, 1000);
     return () => window.clearInterval(timer);
   }, [id, isRunning, startTime]);
 

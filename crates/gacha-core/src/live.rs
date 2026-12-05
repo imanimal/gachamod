@@ -230,7 +230,7 @@ fn checked_binds(new: &BTreeMap<String, Vec<String>>, was: &BTreeMap<String, Vec
             if let Some((_, does)) = seen.iter().find(|(k, _)| *k == b) { return Err(Error::Invalid(format!("{label} already {does}. Pick another key"))); }
             clean.push(b);
         }
-        if clean.len() > MAX_BINDS { return Err(Error::Invalid(format!("One thing can have {MAX_BINDS} keys. Remove one first"))); }
+        if clean.len() > MAX_BINDS { return Err(Error::Invalid(format!("Each action can have up to {MAX_BINDS} keys. Remove one first"))); }
         seen.extend(clean.iter().map(|b| (b.clone(), *what)));
         out.insert(action.to_string(), clean);
     }
@@ -568,15 +568,24 @@ fn plan(m: &ModEntry, group: u32, slot: u32, raise: &HashMap<String, u32>) -> st
     Ok(out)
 }
 
-/// Write a mod's edits after a backup. False when nothing could be saved (the files are as they were).
+/// Write a mod's edits after a backup. An error when one couldn't be saved: the files written before it get their
+/// old bytes back, each written whole, and the backup goes once nothing is changed. It stays when a file couldn't be
+/// put back, since it holds that file's copy.
 fn write_edits(db: &Db, game: &str, m: &ModEntry, edits: &[Edit], why: &str) -> std::result::Result<Option<ModBackup>, String> {
     if edits.is_empty() { return Ok(None); }
     let rels: Vec<String> = edits.iter().map(|e| e.rel.clone()).collect();
     let backup = backups::take(db, game, &m.id, Path::new(&m.path), &rels, why).map_err(|e| e.to_string())?;
+    let mut done: Vec<(&Path, Vec<u8>)> = Vec::new();
     for e in edits {
-        if let Err(err) = crate::xxmi::write_atomic(&e.abs, &e.bytes) {
-            let _ = backups::restore(db, &backup.id);
-            return Err(format!("couldn't save the ini: {err}"));
+        let saved = std::fs::read(&e.abs).map_err(Error::from)
+            .and_then(|old| crate::xxmi::write_atomic(&e.abs, &e.bytes).map(|()| old));
+        match saved {
+            Ok(old) => done.push((e.abs.as_path(), old)),
+            Err(err) => {
+                let back = done.iter().rev().filter(|(abs, old)| crate::xxmi::write_atomic(abs, old).is_err()).count() == 0;
+                if back { let _ = backups::keep_only(db, backup, &[], &[]); }
+                return Err(format!("couldn't save the ini: {err}"));
+            }
         }
     }
     Ok(Some(ModBackup { mod_id: m.id.clone(), name: m.name.clone(), backup }))
@@ -862,9 +871,9 @@ pub(crate) fn fast_saves(db: &Db, game: &str) {
     };
     if now == want { return; }
     let out = crate::launch::ini_set(&text, "System", "settings_auto_save_interval", &want);
-    let bak = imp.join("d3dx.ini.gachamod.bak");
-    if !bak.exists() && std::fs::copy(&path, &bak).is_err() { return; }
-    let _ = crate::xxmi::write_atomic(&path, out.as_bytes());
+    // no copy, no write: d3dx.ini stays as it is
+    let wrote = crate::xxmi::backup_once(&path).and_then(|()| crate::xxmi::write_atomic(&path, out.as_bytes()));
+    if let Err(e) = wrote { crate::logs::warn(format!("{game}: couldn't set settings_auto_save_interval in d3dx.ini: {e}")); }
 }
 
 /// The games whose menu the app opens (style "window") with the key each one uses, for the app's hotkeys.
@@ -951,7 +960,7 @@ fn load_synced(db: &Db, game: &str) -> Store {
     // the library's rows show what the game picked, not what the app picked last
     if !read_back.is_empty() {
         sync_rows(db, game, &store, &read_back);
-        game_picks(|l| l.extend(read_back.iter().map(|n| (game.to_string(), *n))));
+        note_game_picks(game, &read_back);
     }
     store
 }
@@ -1205,6 +1214,11 @@ pub(crate) fn settle(db: &Db, game: &str) -> bool {
 
 // Groups whose pick was just read back from the game (made in its own menu), until `open_folders` looks at them.
 shared_list!(game_picks, (String, u32));
+
+/// Note groups whose pick was read back: once each, however often they're read before `open_folders` takes them.
+fn note_game_picks(game: &str, groups: &HashSet<u32>) {
+    game_picks(|l| for n in groups { if !l.iter().any(|(g, m)| g == game && m == n) { l.push((game.to_string(), *n)); } });
+}
 // Live skins whose folders couldn't be turned on (open in another program, read-only). They aren't tried again until
 // the app starts again, so a scan doesn't wait on them each time. A click on the mod still tries, and says why.
 shared_list!(stuck, String);
@@ -1286,14 +1300,26 @@ fn remove_with(db: &Db, game: &str, ids: &[String], keep_on: bool) -> Result<Liv
     let mut store = load_synced(db, game);
     let mut out = LiveChange::default();
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    // taking the gates out fills most of the bar and turning the other skins off the rest. `release` reports
+    // nothing: it runs inside a toggle, whose own job does
+    let mut done = 0;
+    // a mod whose gates couldn't come out stays in its group, so what's saved matches its files; the others still go
+    let mut failed: Option<String> = None;
     for g in &mut store.groups {
         let mut keep = Vec::new();
         for s in std::mem::take(&mut g.slots) {
             if !wanted.contains(s.mod_id.as_str()) { keep.push(s); continue; }
+            if !keep_on { crate::progress::step(done * 9, wanted.len() * 10); }
+            done += 1;
             if let Some(m) = by_id.get(s.mod_id.as_str()).copied() {
                 let edits = unplan(m);
-                if let Some(b) = write_edits(db, game, m, &edits, &format!("Before {} stopped switching in game", m.name)).map_err(Error::Invalid)? {
-                    out.backups.push(b);
+                match write_edits(db, game, m, &edits, &format!("Before {} stopped switching in game", m.name)) {
+                    Ok(b) => out.backups.extend(b),
+                    Err(reason) => {
+                        failed.get_or_insert(reason);
+                        keep.push(s);
+                        continue;
+                    }
                 }
                 if !keep_on && m.loaded() && g.active != s.slot { out.turned_off.push(m.id.clone()); }
             }
@@ -1302,6 +1328,7 @@ fn remove_with(db: &Db, game: &str, ids: &[String], keep_on: bool) -> Result<Liv
         }
         g.slots = keep;
     }
+    if out.changed.is_empty() { if let Some(reason) = failed { return Err(Error::Invalid(reason)); } }
     store.groups.retain(|g| !g.slots.is_empty());
     store.waiting.retain(|n| store.groups.iter().any(|g| g.n == *n));
     for id in &out.changed { if !store.out.contains(id) { store.out.push(id.clone()); } }
@@ -1309,7 +1336,7 @@ fn remove_with(db: &Db, game: &str, ids: &[String], keep_on: bool) -> Result<Liv
     write_live_ini(db, game, &store)?;
     if !out.turned_off.is_empty() {
         let off: Vec<(String, bool)> = out.turned_off.iter().map(|i| (i.clone(), false)).collect();
-        crate::library::apply_folders(db, game, &off)?;
+        crate::progress::part(0.9, 1.0, || crate::library::apply_folders(db, game, &off))?;
     }
     // the one that showed is a plain mod again
     for id in &out.changed {
@@ -1317,7 +1344,10 @@ fn remove_with(db: &Db, game: &str, ids: &[String], keep_on: bool) -> Result<Liv
         if e.standby { (e.enabled, e.standby) = (true, false); let _ = crate::library::put_row(db, &e); }
     }
     crate::devtools::mark_changed(game);
-    Ok(out)
+    match failed {
+        Some(reason) => Err(Error::Invalid(reason)),
+        None => Ok(out),
+    }
 }
 
 /// Turn live skins on or off from the library, a profile or a hotkey: on picks a skin (the last one of a character
@@ -1417,7 +1447,7 @@ pub(crate) fn hide_group(db: &Db, game: &str, character: &str, with: &ModEntry) 
 /// the next start; while the game runs it waits for `flush_sends`.
 pub fn pick(db: &Db, game: &str, group: u32, slot: u32) -> Result<Picked> {
     let store = load_synced(db, game);
-    let Some(g) = store.groups.iter().find(|g| g.n == group) else { return Err(Error::Invalid("That character isn't switched live any more".into())) };
+    let Some(g) = store.groups.iter().find(|g| g.n == group) else { return Err(Error::Invalid("That character doesn't switch in game any more".into())) };
     let target = if slot == 0 {
         match g.slots.iter().find(|s| s.slot == g.active) {
             Some(s) => (s.mod_id.clone(), false),
@@ -1429,7 +1459,7 @@ pub fn pick(db: &Db, game: &str, group: u32, slot: u32) -> Result<Picked> {
             }
         }
     } else {
-        let Some(s) = g.slots.iter().find(|s| s.slot == slot) else { return Err(Error::Invalid("That mod isn't switched live any more".into())) };
+        let Some(s) = g.slots.iter().find(|s| s.slot == slot) else { return Err(Error::Invalid("That mod doesn't switch in game any more".into())) };
         (s.mod_id.clone(), true)
     };
     let reload = target.1 && crate::library::get(db, game, &target.0).is_ok_and(|m| !m.loaded());
@@ -1895,5 +1925,73 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
         let none = menu::KeyListIni { sheets: vec![], key: None, menu: vec!["XB_Y".into()] };
         assert!(!live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&none)).contains("Keys"));
         assert!(!live_ini(&s, &MenuSettings { style: "off".into(), ..Default::default() }, &menu::Layout::new(1080), true, Some(&kl)).contains("Keys"));
+    }
+
+    #[test]
+    fn a_save_that_fails_puts_back_what_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("gachamod.sqlite")).unwrap();
+        let m_dir = dir.path().join("Mods").join("Ellen");
+        std::fs::create_dir_all(&m_dir).unwrap();
+        let (a, b) = (b"[TextureOverrideA]\r\nhash = 1\r\n".to_vec(), b"[TextureOverrideB]\r\nhash = 2\r\n".to_vec());
+        std::fs::write(m_dir.join("a.ini"), &a).unwrap();
+        std::fs::write(m_dir.join("b.ini"), &b).unwrap();
+        let m = ModEntry { id: "m1".into(), name: "Ellen".into(), path: m_dir.to_string_lossy().into_owned(), ..Default::default() };
+        let edits = vec![
+            Edit { abs: m_dir.join("a.ini"), rel: "a.ini".into(), bytes: b"gated a".to_vec() },
+            Edit { abs: m_dir.join("b.ini"), rel: "b.ini".into(), bytes: b"gated b".to_vec() },
+        ];
+        // b.ini can't be written: a.ini gets its bytes back, and no backup is left for a change that didn't happen
+        let rw = std::fs::metadata(m_dir.join("b.ini")).unwrap().permissions();
+        let mut ro = rw.clone();
+        ro.set_readonly(true);
+        std::fs::set_permissions(m_dir.join("b.ini"), ro).unwrap();
+        assert!(write_edits(&db, "zzz", &m, &edits, "test").is_err());
+        assert_eq!(std::fs::read(m_dir.join("a.ini")).unwrap(), a);
+        assert_eq!(std::fs::read(m_dir.join("b.ini")).unwrap(), b);
+        let backups = dir.path().join("backups");
+        assert!(std::fs::read_dir(&backups).map_or(true, |mut d| d.next().is_none()), "a backup was left");
+        // writable again: both are saved, with one backup holding both originals
+        std::fs::set_permissions(m_dir.join("b.ini"), rw).unwrap();
+        let done = write_edits(&db, "zzz", &m, &edits, "test").unwrap().unwrap();
+        assert_eq!(std::fs::read(m_dir.join("b.ini")).unwrap(), b"gated b");
+        assert_eq!(done.backup.files, vec!["a.ini".to_string(), "b.ini".to_string()]);
+        assert_eq!(std::fs::read(backups.join(&done.backup.id).join("a.ini")).unwrap(), a);
+    }
+
+    #[test]
+    fn fast_saves_keep_a_copy_of_d3dx_ini_and_put_the_value_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("gachamod.sqlite")).unwrap();
+        let imp = dir.path().join("ZZMI");
+        std::fs::create_dir_all(imp.join("Mods")).unwrap();
+        db.conn.execute("INSERT INTO game_paths (game, importer_dir, mods_dir) VALUES ('zzz', ?1, ?2)",
+            [imp.to_string_lossy().into_owned(), imp.join("Mods").to_string_lossy().into_owned()]).unwrap();
+        let original = "[Loader]\r\ntarget = ZenlessZoneZero.exe\r\n\r\n[System]\r\nsettings_auto_save_interval = 60\r\n";
+        std::fs::write(imp.join("d3dx.ini"), original).unwrap();
+        let live = Store { groups: vec![GroupRec { n: 1, character: "Ellen".into(), active: 1, next: 2, slots: vec![SlotRec { slot: 1, mod_id: "m".into() }] }], ..Default::default() };
+        save(&db, "zzz", &live).unwrap();
+        fast_saves(&db, "zzz");
+        let now = std::fs::read_to_string(imp.join("d3dx.ini")).unwrap();
+        assert_eq!(now, original.replace("= 60", "= 1"));
+        assert_eq!(std::fs::read_to_string(imp.join("d3dx.ini.gachamod.bak")).unwrap(), original);
+        // a second sync changes nothing
+        fast_saves(&db, "zzz");
+        assert_eq!(std::fs::read_to_string(imp.join("d3dx.ini")).unwrap(), now);
+        // the last character left: the value goes back, and the copy is still the one from before the first change
+        save(&db, "zzz", &Store::default()).unwrap();
+        fast_saves(&db, "zzz");
+        assert_eq!(std::fs::read_to_string(imp.join("d3dx.ini")).unwrap(), original);
+        assert_eq!(std::fs::read_to_string(imp.join("d3dx.ini.gachamod.bak")).unwrap(), original);
+        assert!(!imp.join("d3dx.ini.gachamod-tmp").exists());
+    }
+
+    #[test]
+    fn picks_read_back_are_noted_once() {
+        let groups = HashSet::from([2, 5]);
+        note_game_picks("zzz", &groups);
+        note_game_picks("zzz", &groups);
+        note_game_picks("gi", &HashSet::from([2]));
+        assert_eq!(game_picks(|l| l.len()), 3);
     }
 }

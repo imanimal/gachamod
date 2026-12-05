@@ -57,11 +57,12 @@ registerPanels({
   games: GamesSection, xxmi: XxmiSection,
   launch: LaunchSections, "game-start": GameStartSection,
   others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
-  automatic: AutomaticSection, "broken-mods": BrokenModsSection, storage: StorageSection,
-  ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection,
-  disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-backups": BackupsPanel,
+  "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection, rescans: RescansSection,
+  "broken-mods": BrokenModsSection, storage: StorageSection,
+  ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, tester: TesterSection,
+  disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-cache": CachesPanel, "disk-backups": BackupsPanel,
   dev: FilesAndLogsSection, migoto: MakerSwitchesSection, hash: HashLookupPanel,
-  creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, shortcuts: ShortcutsSection,
+  creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, "keylist-key": KeyListKeySection, shortcuts: ShortcutsSection,
   appearance: AppearanceSection, layout: LayoutSection, themes: CustomThemesSection, graphics: GraphicsSection,
   fun: FunSection,
   account: AccountSection, integrations: IntegrationsSection, ai: AiSection, browse: BrowseSection,
@@ -71,28 +72,33 @@ registerPanels({
 });
 
 
+/** A page's "Advanced settings" row: the panels after it show once it's open. Its tip names them, with the copies of
+ *  other pages' panels drawn there too (`also`). */
+const more = (page: string, ...also: string[]) => <More page={page} panels={morePanels(page, ...also)} />;
+
 export function Settings() {
   return (
     <div className="page settings pg-screen">
       <PageHeader title={t("Settings")} icon="settings" />
-      <Paged name="settings" label={t("Settings pages")} pages={PAGES} fallback={sectionOf} onShow={storageShown}>
+      <Paged name="settings" label={t("Settings pages")} pages={PAGES} fallback={sectionOf} near={panelFor} under={underMore} fold={ADVANCED} onShow={storageShown}>
         {{
-          general: <><GeneralSection /><BackgroundSection /><DesktopShortcutsSection /><GraphicsSection /></>,
-          appearance: <><AppearanceSection /><LayoutSection /><CustomThemesSection /></>,
-          hotkeys: <><HotkeysSection /><MenuKeysSection /><ShortcutsSection /></>,
+          general: <><GeneralSection /><BackgroundSection /><DesktopShortcutsSection />{more("general")}<GraphicsSection /></>,
+          appearance: <><AppearanceSection /><LayoutSection />{more("appearance")}<CustomThemesSection /></>,
+          hotkeys: <><MenuKeysSection /><ShortcutsSection />{more("hotkeys")}<HotkeysSection /><KeyListKeySection /></>,
           fun: <FunSection />,
-          games: <><GamesSection /><XxmiSection /></>,
-          launch: <><LaunchSections /><GameStartSection /></>,
-          mods: <><MovePanel /><PacksPanel /><ModsSection /><ModFoldersSection /><AutomaticSection /><BrokenModsSection /><StorageSection /></>,
-          ingame: <><InGameSection /><KeyListSection /><ReloadSection /></>,
-          downloads: <InstallingSection />,
-          disk: <StoragePage />,
-          makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
-          gamebanana: <><AccountSection /><IntegrationsSection /><CreatorsSection /><AdultSection /><BrowseSection /></>,
+          games: <><GamesSection />{more("games")}<XxmiSection /></>,
+          mods: <><MovePanel /><PacksPanel copy /><ModsSection /><ModFoldersSection /><AutomaticSection /><StorageSection />{more("mods")}<ModsReloadSection /><RescansSection /><BrokenModsSection /></>,
+          ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
+          downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
+          disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
+          gamebanana: <><AccountSection /><AdultSection />{more("gamebanana")}<IntegrationsSection /><CreatorsSection /><BrowseSection /></>,
+          sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
-          feedback: <><FeedbackSection /><PrivacySection /><OnlineLookupsSection /><LogsSection /></>,
-          about: <><AboutSection /><UpdatesSection /><TransferSection /><RepairSection /></>,
+          feedback: <><FeedbackSection /><PrivacySection />{more("feedback")}<TesterSection /><OnlineLookupsSection /><LogsSection /></>,
+          about: <><AboutSection /><UpdatesSection />{more("about")}<TransferSection /><RepairSection /></>,
+          launch: <><LaunchSections /><GameStartSection /></>,
+          makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
         }}
       </Paged>
     </div>

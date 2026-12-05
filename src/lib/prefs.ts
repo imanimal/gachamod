@@ -22,6 +22,11 @@ export interface Pref<T> {
 }
 
 const all = new Map<string, Pref<unknown>>();
+const rereads = new Map<string, () => Promise<void>>();
+
+/** Read every preference in use again, after the saved settings changed underneath them (a settings import or its
+ *  undo), so screens show the new values without a restart. */
+export async function reloadPrefs(): Promise<void> { await Promise.all([...rereads.values()].map((f) => f())); }
 
 /** A preference saved under `key`, parsed with `parse` (bad values fall back). */
 export function pref<T>(key: string, fallback: T, parse: (raw: string) => T | undefined, write: (v: T) => string): Pref<T> {
@@ -29,16 +34,39 @@ export function pref<T>(key: string, fallback: T, parse: (raw: string) => T | un
   if (hit) return hit as Pref<T>;
   let value = fallback;
   let touched = false;
+  // the text saved under the key as far as this pref knows, so setting what's saved already writes nothing
+  let stored: string | null = null;
   const subs = new Set<() => void>();
   const emit = () => subs.forEach((f) => f());
   // read on first use, not at import time (the demo backend registers itself after the modules load)
   let loading: Promise<void> | null = null;
   const load = () => loading ??= settings.get(key).then((raw) => {
     if (raw === null || raw === undefined || touched) return;
+    stored = raw;
     try { const v = parse(raw); if (v !== undefined) { value = v; emit(); } } catch { /* keep the fallback */ }
   }).catch(() => {});
   const sub = (f: () => void) => { void load(); subs.add(f); return () => { subs.delete(f); }; };
-  const save = async (v: T) => { touched = true; value = v; emit(); await settings.set(key, write(v)); };
+  // read again after the saved settings changed underneath (a settings import); one never read waits for its first use
+  rereads.set(key, () => {
+    if (!loading && !touched) return Promise.resolve();
+    touched = false;
+    return loading = settings.get(key).then((raw) => {
+      if (touched) return;
+      stored = raw ?? null;
+      let v = fallback;
+      if (raw !== null && raw !== undefined) { try { const x = parse(raw); if (x !== undefined) v = x; } catch { /* keep the fallback */ } }
+      if (v !== value) { value = v; emit(); }
+    }).catch(() => {});
+  });
+  const save = async (v: T) => {
+    touched = true;
+    value = v;
+    emit();
+    const raw = write(v);
+    if (raw === stored) return;
+    stored = raw;
+    try { await settings.set(key, raw); } catch (e) { if (stored === raw) stored = null; throw e; }
+  };
   const p: Pref<T> = {
     get: () => { void load(); return value; },
     use: () => useSyncExternalStore(sub, () => value),
@@ -78,7 +106,7 @@ export interface CreatorFlags extends CreatorRef {
   sub?: boolean;
   /** Starred: listed first among your creators. */
   fav?: boolean;
-  /** Their mods come first in Browse and always count as high quality. */
+  /** Their mods come first in Browse and always count as trending. */
   prio?: boolean;
   /** Their mods never show. */
   blocked?: boolean;

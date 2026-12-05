@@ -4,12 +4,14 @@ Switching skins while playing (docs/ingame.md) has been tried in Zenless Zone Ze
 Rail and Honkai Impact 3rd have the drawn menu without a check, since they draw the way those two do. They, Wuthering
 Waves and Arknights: Endfield use the same kind of loader, but each could differ in whether it
 runs as administrator, whether its loader reads keys when the game isn't in front, and how it handles reloads. Players
-who have those games check them with Help, Check this game, and the results come to the developer in PostHog.
+who have those games turn on Tester options (Settings, Feedback and privacy) and run Help, Test the in-game menu,
+and the results come to me in PostHog. The entry shows only for games whose menu isn't confirmed.
 
 ## For players
 
 1. Pick the game in the sidebar and start it with mods.
-2. Open Help (the ? in the title bar), then Check this game.
+2. Turn on Tester options (Settings, Feedback and privacy, Testing the in-game menu), then open Help (the ? in the
+   title bar) and pick Test the in-game menu.
 3. If no character switches in game yet, press Switch every character in game. Undo takes it back afterwards.
 4. Go through the five steps. Each has Yes, No and Skip, and most take a minute:
 
@@ -25,7 +27,7 @@ who have those games check them with Help, Check this game, and the results come
 
 Rather not send from the app? Open an issue with the Game check form on GitHub and fill in the same answers.
 
-## For the developer
+## For me
 
 ### PostHog, once
 
@@ -68,7 +70,7 @@ docs/telemetry.md lists every value. Feedback lands as `feedback` events, crashe
 Something to post on the GameBanana pages, the README or a Discord:
 
 > Play Star Rail, Wuthering Waves or Endfield? gachamod's skin switching while you play has only been checked in
-> Zenless Zone Zero and Genshin Impact. If you have ten minutes, start your game, open Help, Check this game in gachamod and
+> Zenless Zone Zero and Genshin Impact. If you have ten minutes, start your game, turn on Tester options in gachamod's Settings, open Help, Test the in-game menu, and
 > go through the steps. It sends the answers straight to me, no account needed.
 
 ### When a game passes

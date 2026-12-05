@@ -30,7 +30,7 @@ static SYSTEM: Mutex<System> = Mutex::new(System { base: String::new(), sections
 static WEBVIEW: Mutex<WebviewPaths> = Mutex::new(WebviewPaths { data: None, reports: None });
 static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
-/// Incident summaries queued for the developer in this run (`report`).
+/// Incident summaries queued for me in this run (`report`).
 static REPORTED: AtomicUsize = AtomicUsize::new(0);
 const REPORTS_PER_RUN: usize = 5;
 
@@ -84,9 +84,7 @@ pub fn event(text: impl AsRef<str>) {
         while r.len() > KEEP { r.pop_front(); }
     }
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let file = dir.join(LOG);
-    if file.metadata().is_ok_and(|m| m.len() > MAX) { let _ = std::fs::rename(&file, dir.join(OLD)); }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) { let _ = f.write_all(block.as_bytes()); }
+    crate::logs::append_capped(&dir.join(LOG), &dir.join(OLD), MAX, block.as_bytes());
 }
 
 // ── system.txt ──
@@ -145,7 +143,8 @@ fn chromium_log() -> Option<PathBuf> {
 /// one from an earlier start stays in the folder.
 fn chromium_tail(max: usize) -> String {
     let Some(p) = chromium_log() else { return "No chrome_debug.log in WebView2's folder (WebView2 writes it when gachamod starts with --browser-log)".into() };
-    let Ok(bytes) = std::fs::read(&p) else { return format!("{} couldn't be read", p.display()) };
+    // only its end: WebView2's log can run to hundreds of megabytes
+    let Some(bytes) = read_end(&p, max as u64 + 4096) else { return format!("{} couldn't be read", p.display()) };
     let written = std::fs::metadata(&p).and_then(|m| m.modified()).ok()
         .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_else(|| "at an unknown time".into());
     let text = String::from_utf8_lossy(&bytes);
@@ -218,6 +217,14 @@ pub fn incident(kind: &str, title: &str, what: &str, check: &str, picture: Optio
     Some(file)
 }
 
+/// An incident of `kind` would be written now: the log is on and neither limit has been hit. Checked before the
+/// window is looked at, which takes a picture of the page.
+pub fn would_write(kind: &str) -> bool {
+    if !on() || WRITTEN.load(Ordering::Relaxed) >= PER_RUN { return false; }
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    !last.as_ref().and_then(|m| m.get(kind)).is_some_and(|t| t.elapsed() < AGAIN_AFTER)
+}
+
 /// Queue a summary of an incident as a crash report of kind "render" (logs::save_crash). telemetry.rs sends it with
 /// the others while crash reports are on, scrubbed: what happened, the window then, `note` (what brought the picture
 /// back), system.txt and the last events. Five a run at most.
@@ -273,6 +280,17 @@ pub fn for_feedback(max: usize) -> String {
     let log = read(&dir.join(LOG));
     if !log.is_empty() { out.push_str(&format!("=== end of rendering.log ===\n{}", tail_of(&log, max.saturating_sub(out.len()).max(2000)))); }
     cut_at(&out, max)
+}
+
+/// The last `max` bytes of a file, without reading the rest.
+fn read_end(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
+    let mut b = Vec::new();
+    f.take(max).read_to_end(&mut b).ok()?;
+    Some(b)
 }
 
 fn cut_at(s: &str, max: usize) -> String {
@@ -640,6 +658,25 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_the_end_of_a_big_log() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("chrome_debug.log");
+        std::fs::write(&p, format!("{}\nlast line\n", "x".repeat(200_000))).unwrap();
+        let end = read_end(&p, 1000).unwrap();
+        assert_eq!(end.len(), 1000);
+        assert!(String::from_utf8_lossy(&end).ends_with("last line\n"));
+        assert!(read_end(&d.path().join("none.log"), 1000).is_none());
+    }
+
+    #[test]
+    fn no_second_look_while_an_incident_of_that_kind_is_fresh() {
+        assert!(would_write("test-would-write"));
+        LAST.lock().unwrap().get_or_insert_with(HashMap::new).insert("test-would-write".into(), Instant::now());
+        assert!(!would_write("test-would-write"));
+        assert!(would_write("test-other-kind"));
+    }
 
     #[test]
     fn darkness_counts_black_pixels() {

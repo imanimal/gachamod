@@ -218,10 +218,7 @@ fn export_profiles(db: &Db) -> Result<Vec<ProfileOut>> {
 
 pub fn write_file(path: &Path, file: &SettingsFile) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) { std::fs::create_dir_all(dir)?; }
-    let tmp = path.with_extension("json.part");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(file)?)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    crate::xxmi::write_atomic(path, &serde_json::to_vec_pretty(file)?)
 }
 
 /// Read and check a settings file.
@@ -482,7 +479,7 @@ pub fn save_backup(data_dir: &Path, snap: &Snapshot) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let stamp = chrono::Utc::now().format("%Y-%m-%d-%H%M%S%.3f").to_string();
     let path = dir.join(format!("settings-{stamp}.json"));
-    std::fs::write(&path, serde_json::to_vec(snap)?)?;
+    crate::xxmi::write_atomic(&path, &serde_json::to_vec(snap)?)?;
     let mut old: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("settings-") && n.ends_with(".json") })).collect();
     old.sort();

@@ -453,24 +453,26 @@ fn fix_dir(db: &Db, game: &str, m: &ModEntry, c: &Check) -> Result<Option<Backup
     if c.swaps.is_empty() { return Ok(None); }
     let dir = PathBuf::from(&m.path);
     let plan: HashMap<&str, &Hop> = c.swaps.iter().map(|(o, h)| (o.as_str(), h)).collect();
-    let mut docs: Vec<(String, PathBuf, crate::keys::Doc)> = Vec::new();
+    let mut docs: Vec<(String, PathBuf, Vec<u8>, Vec<u8>)> = Vec::new();
     for (abs, rel) in crate::ini::mod_inis(&dir) {
         let Ok(raw) = std::fs::read(&abs) else { continue };
         let mut doc = crate::keys::Doc::from_bytes(&raw);
-        if swap_doc(&mut doc, &plan) > 0 { docs.push((rel, abs, doc)); }
+        if swap_doc(&mut doc, &plan) == 0 { continue; }
+        // text that can't be written back as it was (broken UTF-16, bad bytes after a BOM) stays as it is
+        if !crate::keys::exact(&raw) { return Err(Error::Invalid(format!("{rel} has text gachamod can't keep exactly, so it left the file alone"))); }
+        docs.push((rel, abs, raw, doc.to_bytes()));
     }
     if docs.is_empty() { return Ok(None); }
     let files: Vec<String> = docs.iter().map(|(r, ..)| r.clone()).collect();
     let n = c.swaps.len();
     let label = format!("Fixed {} for the game update ({})", m.name, if n == 1 { "1 hash".into() } else { format!("{n} hashes") });
     let b = backups::take_fix(db, game, &m.id, &dir, &files, &label)?;
-    for (_, abs, doc) in &docs {
-        if let Err(e) = std::fs::write(abs, doc.to_bytes()) {
-            // a file that can't be written (the game has it open): put the ones already changed back, so the mod
-            // is never left half swapped
-            let _ = backups::restore(db, &b.id);
-            return Err(e.into());
-        }
+    // a file that can't be written (the game has it open) puts the ones already changed back, so the mod is never
+    // left half swapped
+    let writes: Vec<(&Path, &[u8], &[u8])> = docs.iter().map(|(_, abs, old, new)| (abs.as_path(), old.as_slice(), new.as_slice())).collect();
+    if let Err(e) = crate::keys::write_all(&writes) {
+        crate::keys::settle(db, b, &dir);
+        return Err(e);
     }
     Ok(Some(b))
 }

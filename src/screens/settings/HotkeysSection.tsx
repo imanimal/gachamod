@@ -1,7 +1,8 @@
 // Settings > Hotkeys: every key in the app. The in-game hotkeys that switch profiles (gacha-core hotkeys.rs; each
 // profile's key is set in its editor), the skin menu's keys for the game picked in the sidebar (the same fields and
-// store as Settings > In game > Switch skins in game, ingame/MenuKeyFields.tsx) and the app's shortcuts (the lists the
-// ? sheet shows, shell/Shortcuts.tsx).
+// store as Settings > In game > Switch skins in game, ingame/MenuKeyFields.tsx), the key list's key, and the app's
+// shortcuts (the lists the ? sheet shows, shell/Shortcuts.tsx). Profile hotkeys and the key list's key sit under the
+// page's Advanced settings.
 import { useEffect, useState } from "react";
 import { errorText, hotkeys, settings, type GameId, type HotkeyTaken } from "../../lib/api";
 import { Button, Panel, Toggle, Waiting } from "../../ui/kit";
@@ -81,7 +82,7 @@ function ProfileKeys() {
   );
 }
 
-/** The skin menu's keys and the key list's key for the game picked in the sidebar. */
+/** The skin menu's keys for the game picked in the sidebar. */
 export function MenuKeysSection() {
   const game = useGame();
   if (!game) return null;
@@ -91,8 +92,6 @@ export function MenuKeysSection() {
 function MenuKeysPanel({ game, name }: { game: GameId; name: string }) {
   const info = useLive(game);
   const error = useLiveError(game);
-  const kl = useKeyList(game);
-  const s = kl.list?.settings;
   const [busy, setBusy] = useState(false);
   const retry = async () => { setBusy(true); try { await reloadLive(game); } finally { setBusy(false); } };
   return (

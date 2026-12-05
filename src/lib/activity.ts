@@ -63,7 +63,8 @@ function useTick(on: boolean) {
   const [, set] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const timer = window.setInterval(() => set((x) => x + 1), 1000);
+    // a hidden window (minimized, in the tray) has nothing to count on screen
+    const timer = window.setInterval(() => { if (!document.hidden) set((x) => x + 1); }, 1000);
     return () => window.clearInterval(timer);
   }, [on]);
 }

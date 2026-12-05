@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::install::{Candidate, InstallMeta};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS queue_items (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -172,6 +173,9 @@ pub struct QueueProgress {
 #[derive(Debug, Default)]
 pub struct Queue { pub items: Vec<QueueItem>, pub next_id: u64 }
 
+/// Finished installs kept in the list across restarts.
+pub const KEEP_DONE: usize = 300;
+
 impl Queue {
     /// Progress of every item that is downloading or installing.
     pub fn progress(&self) -> Vec<QueueProgress> {
@@ -222,7 +226,19 @@ impl Queue {
             q.items.push(item);
         }
         if q.next_id == 0 { q.next_id = 1; }
+        for id in q.prune_done() { let _ = delete_item(db, id); }
         Ok(q)
+    }
+
+    /// Forget the oldest finished installs past `KEEP_DONE`, so the list (sent whole to the window on every change)
+    /// doesn't grow forever. Failed and cancelled rows stay for Retry. Returns the ids dropped.
+    pub fn prune_done(&mut self) -> Vec<u64> {
+        let mut done: Vec<(i64, u64)> = self.items.iter().filter(|i| matches!(i.state, ItemState::Done { .. })).map(|i| (i.finished_at.unwrap_or(0), i.id)).collect();
+        if done.len() <= KEEP_DONE { return Vec::new(); }
+        done.sort_unstable();
+        let gone: HashSet<u64> = done[..done.len() - KEEP_DONE].iter().map(|d| d.1).collect();
+        self.items.retain(|i| !gone.contains(&i.id));
+        gone.into_iter().collect()
     }
 
     /// Add a request as a Waiting item. The same GameBanana file already waiting or running is not added twice.
@@ -368,5 +384,25 @@ mod tests {
         let json = serde_json::to_value(&*i).unwrap();
         assert!(json["req"].get("alternates").is_none());
         assert_eq!(json["skipped"][0], "xingqiu_blend.7z");
+    }
+
+    #[test]
+    fn old_finished_installs_are_forgotten() {
+        let db = Db::memory().unwrap();
+        let mut q = Queue::default();
+        for n in 0..(KEEP_DONE as u64 + 5) {
+            let i = q.add(QueueRequest { file_id: n + 100, ..req(0) });
+            q.set_state(i.id, ItemState::Done { mod_ids: vec![] });
+            q.get_mut(i.id).unwrap().finished_at = Some(n as i64);
+        }
+        let failed = q.add(req(9));
+        q.set_state(failed.id, ItemState::Failed { message: "no".into() });
+        q.get_mut(failed.id).unwrap().finished_at = Some(-1);
+        for i in &q.items { save_item(&db, i).unwrap(); }
+        let back = Queue::load(&db).unwrap();
+        assert_eq!(back.items.len(), KEEP_DONE + 1);
+        // the oldest went, and failed rows stay for Retry
+        assert!(back.get(1).is_none() && back.get(failed.id).is_some());
+        assert_eq!(Queue::load(&db).unwrap().items.len(), KEEP_DONE + 1);
     }
 }

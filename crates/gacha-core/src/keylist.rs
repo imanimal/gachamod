@@ -200,8 +200,7 @@ pub(crate) fn own_help(dir: &Path, inis: &[String], entries: &[KeyEntry]) -> (bo
     }
     if entries.iter().all(|e| e.off) { return (false, None); }
     for rel in inis {
-        let Ok(bytes) = std::fs::read(dir.join(rel)) else { continue };
-        let text = String::from_utf8_lossy(&bytes);
+        let Ok(text) = crate::ini::read_text(&dir.join(rel), crate::ini::FULL_MAX) else { continue };
         for line in text.lines() {
             let t = line.trim();
             if t.starts_with(';') { continue; }

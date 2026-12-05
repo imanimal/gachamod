@@ -15,6 +15,7 @@ import { switchEntries } from "./Sidebar";
 import { openPalette, toggleHelp, useSearchIntro } from "./state";
 import { openKofi } from "../lib/support";
 import { openFeedback, openGameCheck } from "../lib/feedback";
+import { menuTestShown } from "../screens/ingame/data";
 import { Activity } from "./Activity";
 import { ReloadWaiting } from "./ReloadWaiting";
 import { t } from "../lib/i18n";
@@ -90,9 +91,10 @@ export function Titlebar() {
     { label: t("Keyboard and controller shortcuts"), icon: "keyboard", keys: "?", onClick: toggleHelp },
     { label: t("Search anything"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
     "-",
-    { label: t("Send feedback"), icon: "help", title: t("Tell the developer about a problem or an idea. It goes straight from here"), onClick: () => openFeedback() },
-    { label: t("Check this game"), icon: "check", title: t("Walks through switching skins while you play, then sends what worked to the developer. About ten minutes"), onClick: openGameCheck },
-    { label: t("Tip on Ko-fi"), icon: "coffee", title: t("gachamod is free. Tips go to the person making it (ko-fi.com/aanimal)"), onClick: openKofi },
+    { label: t("Send feedback"), icon: "help", title: t("Tell me about a problem or an idea. It goes straight from here"), onClick: () => openFeedback() },
+    // only with tester options on, in a game whose in-game menu I haven't confirmed
+    ...(menuTestShown(currentGame()?.id) ? [{ label: t("Test the in-game menu"), icon: "check" as const, title: t("I can't test every game myself. Walks you through trying the in-game menu, then sends me what worked and what didn't. About ten minutes"), onClick: openGameCheck }] : []),
+    { label: t("Tip on Ko-fi"), icon: "coffee", title: t("gachamod is free. Tips go to me (ko-fi.com/aanimal)"), onClick: openKofi },
   ];
 
   return (
@@ -113,7 +115,7 @@ export function Titlebar() {
                 aria-haspopup="menu" aria-expanded={menuOf === "game"}
                 onClick={(e) => openFrom("game", e.currentTarget, gameMenu())}
                 onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), gameMenu()); }}>
-                <span className="crumb-t">{gameShort(game)}</span><Icon name="down" className="crumb-dd" />
+                <span className="crumb-t">{gameShort(game)}</span><Icon name="caretDown" className="crumb-dd" />
               </button>
               <Icon name="chevron" className="crumb-sep" />
             </>

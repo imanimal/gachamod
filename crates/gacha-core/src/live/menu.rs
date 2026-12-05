@@ -2378,9 +2378,11 @@ fn file_mark(path: &str) -> String {
     }).unwrap_or_default()
 }
 
+/// The menu's own files in the live folder, and the temporary files a write cut short there left behind.
 fn is_ours(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n == "menu.hlsl" || n == "menu.json" || n == "menukeys.json" || (n.starts_with("menu") && n.ends_with(".dds")) || (n.starts_with("menu") && n.ends_with(".bin"))
+        || (n.starts_with("menu") && n.ends_with(".gachamod-tmp"))
 }
 
 /// Take the menu's files out of the live folder (the menu was turned off, or nothing is live any more).
@@ -2979,8 +2981,26 @@ mod tests {
         let two = vec![Page { n: 4, character: "Ellen".into(), rows: vec![] }, Page { n: 5, character: "Anby".into(), rows: vec![] }];
         assert!(write_assets(dir.path(), &two, &l, &HintKeys::standard("F7")).unwrap() && dir.path().join("menu0.dds").is_file());
         assert!(write_assets(dir.path(), &renamed, &l, &HintKeys::standard("F7")).unwrap() && !dir.path().join("menu0.dds").exists());
+        // a write cut short left its temporary file, which goes too; anything else in the folder stays
+        std::fs::write(dir.path().join("menu4.dds.gachamod-tmp"), b"x").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"mine").unwrap();
         assert!(clear(dir.path()));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(left, vec!["notes.txt".to_string()]);
+    }
+
+    #[test]
+    fn unchanged_pictures_keep_their_files() {
+        // a sync with nothing new writes nothing: the files keep their time
+        let dir = tempfile::tempdir().unwrap();
+        let l = Layout::new(1080);
+        let pages = vec![Page { n: 3, character: "Ellen".into(), rows: vec![Row { name: "Maid".into(), preview: None }] }];
+        write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap();
+        let times = || -> Vec<_> { ["menu.hlsl", "menu.json", "menu.dds", "menu3.dds"].iter().map(|f| std::fs::metadata(dir.path().join(f)).unwrap().modified().unwrap()).collect() };
+        let before = times();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap());
+        assert_eq!(times(), before);
     }
 
     /// A rectangle the menu drew: where, how big, and from where in the bound picture.

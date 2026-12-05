@@ -7,6 +7,7 @@ import { Steps, type StepItem } from "../../ui/Steps";
 import { toast } from "../../ui/toast";
 import { appUpdate, dialogs, errorText, settingsFile, shell, type ImportSummary, type UpdateCheck } from "../../lib/api";
 import { record, undo } from "../../lib/history";
+import { reloadPrefs } from "../../lib/prefs";
 import { currentGame, go, refreshGames } from "../../lib/store";
 import { applyGameTheme } from "../../lib/theme";
 import { getTextSize, getZoom, setTextSize, setZoom } from "../../lib/zoom";
@@ -46,7 +47,8 @@ function writeUi(ui: Record<string, string>, replace: boolean) {
 
 // ── export and import ──
 
-const refreshGamesSafe = () => refreshGames().then(() => undefined, () => undefined);
+// after the saved settings change: the games and every preference in use read them again
+const refreshGamesSafe = () => Promise.all([refreshGames().catch(() => undefined), reloadPrefs()]).then(() => undefined);
 
 export function TransferSection() {
   const [profiles, setProfiles] = useState(true);

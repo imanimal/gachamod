@@ -37,9 +37,14 @@ fn backup_daily(path: &Path) {
     let target = dir.join(format!("gachamod-{day}.sqlite"));
     if target.exists() || std::fs::create_dir_all(&dir).is_err() { return; }
     if let Ok(c) = Connection::open(path) { let _ = c.pragma_update(None, "wal_checkpoint", "TRUNCATE"); }
-    if std::fs::copy(path, &target).is_err() { return; }
+    // copied next to it first: a copy cut short would block the day's copy and push a good one out
+    let part = dir.join(format!("gachamod-{day}.sqlite.part"));
+    if std::fs::copy(path, &part).is_err() || std::fs::rename(&part, &target).is_err() {
+        let _ = std::fs::remove_file(&part);
+        return;
+    }
     let mut old: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("gachamod-"))).collect();
+        .filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("gachamod-") && n.ends_with(".sqlite") })).collect();
     old.sort();
     while old.len() > 5 { let _ = std::fs::remove_file(old.remove(0)); }
 }
@@ -128,5 +133,24 @@ mod tests {
         assert_eq!(db.setting("a").unwrap().as_deref(), Some("1"));
         db.set_setting_json("j", &vec![1, 2]).unwrap();
         assert_eq!(db.setting_json::<Vec<i32>>("j").unwrap(), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn the_daily_copy_keeps_five_and_only_touches_its_own_files() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("gachamod.sqlite");
+        drop(Db::open(&path).unwrap());
+        let dir = d.path().join("backups");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 1..=6 { std::fs::write(dir.join(format!("gachamod-2020-01-0{n}.sqlite")), "old").unwrap(); }
+        std::fs::write(dir.join("gachamod-notes.txt"), "mine").unwrap();
+        let today = dir.join(format!("gachamod-{}.sqlite", chrono::Utc::now().format("%Y-%m-%d")));
+        let _ = std::fs::remove_file(&today);
+        backup_daily(&path);
+        assert!(today.is_file());
+        assert!(dir.join("gachamod-notes.txt").is_file());
+        let copies = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".sqlite")).count();
+        assert_eq!(copies, 5);
+        assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
     }
 }

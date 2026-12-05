@@ -1,21 +1,22 @@
 # Usage counts, crash reports, feedback and logs
 
-gachamod sends four kinds of data to the developer's PostHog project. Each one is listed here, along with what it
-holds and how to turn it off.
+gachamod sends four kinds of data to my PostHog project. Each one is listed here, along with what it
+holds and how to turn it off. All of it is text. No mod folder, mod file, archive or ini is ever uploaded, and the
+app says so where it mentions usage counts (the first start and Settings, Feedback and privacy).
 
 | What | When | Off switch |
 | --- | --- | --- |
 | Usage counts | Every 5 minutes and when the app quits | Settings, Feedback and privacy, Usage counts |
 | Crash reports | Same, for crash files not sent yet | Settings, Feedback and privacy, Crash reports |
 | Feedback | When the player presses Send | Only sent by hand |
-| Game checks | When the player sends the results of Check this game | Only sent by hand |
+| Game checks | When the player sends the results of Test the in-game menu | Only sent by hand |
 
 A build sends nothing unless `GACHAMOD_POSTHOG_KEY` was set when it was built (`npm run installer` warns when it
 isn't). `GACHAMOD_POSTHOG_HOST` points at the EU server (`https://eu.i.posthog.com`) when the project lives there.
 `npm run posthog-key` asks for the key (typed hidden), finds which server knows it and writes both to
 `%USERPROFILE%\.tauri\gachamod.env`, which the installer build reads from any checkout.
-Debug builds (`npm run app`) send usage counts and crashes only with `GACHAMOD_TELEMETRY_DEV=1`, so the developer's
-own clicks don't count. Feedback goes from any build that has the key.
+Debug builds (`npm run app`) send usage counts and crashes only with `GACHAMOD_TELEMETRY_DEV=1`, so my own
+clicks don't count. Feedback goes from any build that has the key.
 
 ## What every event carries
 
@@ -37,7 +38,7 @@ game picked in the sidebar (`zzz`, `gi`) or `none`.
 | `screen` | `view`, `tab`, `section` (from the route) | Every page change, and `overlay` when the menu over the game opens |
 | `used` | `command`, `count` | Backend commands the window called since the last send, counted. Reads like `settings_get` aren't counted |
 | `setting` | `key`, and `value` when it's `0`, `1`, `true` or `false` | A setting changed |
-| `click` | `target` | A click on anything marked `data-t` (the feedback buttons, Restart as administrator, Tell the developer) |
+| `click` | `target` | A click on anything marked `data-t` (the feedback buttons, Restart as administrator, Tell me) |
 | `input` | `kind`: `mouse`, `keyboard` or `controller` | The first use of each in a run |
 | `f10 note` | `game`, `blocked` | The player was told to press F10 (`blocked`: the game runs as administrator) |
 | `game launched` | `game`, `mode`: `modded` or `vanilla` | Play started a game |
@@ -79,7 +80,7 @@ each new one to Discord or email.
 
 ## Game checks
 
-Help, Check this game sends one `game check` event when the player presses Send (docs/testing.md has the steps). Like
+Help, Test the in-game menu (shown with Tester options on, in games whose menu isn't confirmed) sends one `game check` event when the player presses Send (docs/testing.md has the steps). Like
 feedback, it goes only by hand and with usage counts off.
 
 | Value | What it is |

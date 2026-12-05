@@ -382,11 +382,18 @@ pub struct InstallResult {
 fn to_trash(data_dir: &Path, id: &str) -> Result<Option<String>> {
     let dir = root(data_dir).join(id);
     if !dir.is_dir() { return Ok(None); }
-    let key = format!("{id}~{}", now_ms());
     let t = trash_root(data_dir);
     fs::create_dir_all(&t)?;
-    fs::rename(&dir, t.join(&key))?;
-    Ok(Some(key))
+    let mut ms = now_ms();
+    loop {
+        let key = format!("{id}~{ms}");
+        match crate::platform::rename_new(&dir, &t.join(&key)) {
+            Ok(()) => return Ok(Some(key)),
+            // another copy went to the trash this millisecond: never over it
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Trash copies older than TRASH_DAYS (the key holds the time).
@@ -410,10 +417,19 @@ fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<Str
     let replaced = to_trash(data_dir, &m.id)?;
     fs::create_dir_all(root(data_dir))?;
     let dest = root(data_dir).join(&m.id);
-    if let Err(e) = fs::rename(staged, &dest) {
-        copy_dir(staged, &dest)?;
-        let _ = fs::remove_dir_all(staged);
-        if !dest.join(MANIFEST).is_file() { return Err(e.into()); }
+    let put = crate::platform::rename_new(staged, &dest).map_err(Error::from).or_else(|e| {
+        // something is in the way: it stays as it is
+        if fs::symlink_metadata(&dest).is_ok() { return Err(e); }
+        let copied = copy_dir(staged, &dest).and_then(|()| if dest.join(MANIFEST).is_file() { Ok(()) } else { Err(e) });
+        match copied {
+            Ok(()) => { let _ = fs::remove_dir_all(staged); Ok(()) }
+            Err(e) => { let _ = fs::remove_dir_all(&dest); Err(e) }
+        }
+    });
+    if let Err(e) = put {
+        // the version it was replacing comes back, so a failed update never leaves the extension gone
+        if let Some(key) = &replaced { let _ = crate::platform::rename_new(&trash_root(data_dir).join(key), &dest); }
+        return Err(e);
     }
     let on = st.get(&m.id).is_none_or(|s| s.on);
     st.insert(m.id.clone(), State { on, from, at: db::now(), path: None });
@@ -431,10 +447,18 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A new, empty folder in staging: never one another install is using.
 fn new_staging(data_dir: &Path, id_hint: &str) -> Result<PathBuf> {
-    let d = staging(data_dir).join(format!("ext-{id_hint}-{}", now_ms()));
-    fs::create_dir_all(&d)?;
-    Ok(d)
+    fs::create_dir_all(staging(data_dir))?;
+    let mut ms = now_ms();
+    loop {
+        let d = staging(data_dir).join(format!("ext-{id_hint}-{ms}"));
+        match fs::create_dir(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Unpack a package zip into `dest` with limits on size and file count. The manifest may sit in one top folder
@@ -568,7 +592,9 @@ pub fn page_file(db: &Db, data_dir: &Path, id: &str, rel: &str) -> Result<Option
     let (m, dir) = active(db, data_dir, id)?;
     let Some(r) = safe_relative(rel) else { return Ok(None) };
     let p = dir.join(r);
-    Ok(p.is_file().then_some((m, p)))
+    // a link inside the package can't hand out a file from elsewhere
+    let inside = matches!((fs::canonicalize(&dir), fs::canonicalize(&p)), (Ok(d), Ok(f)) if f.starts_with(&d));
+    Ok((inside && p.is_file()).then_some((m, p)))
 }
 
 // ── a package's own saved data ──
@@ -634,6 +660,9 @@ fn forget_stale_data(db: &Db, data_dir: &Path) {
 /// Set one key (None removes it). The whole store stays under 1 MB.
 pub fn storage_set(data_dir: &Path, id: &str, key: &str, value: Option<serde_json::Value>) -> Result<()> {
     if key.is_empty() || key.len() > 200 { return Err(bad("Storage keys are 1 to 200 characters")); }
+    // one write at a time: two at once would share the temporary file and lose one of the changes
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut map = storage_get(data_dir, id)?;
     match value { Some(v) => { map.insert(key.to_string(), v); } None => { map.remove(key); } }
     let text = serde_json::to_string(&map)?;
@@ -922,8 +951,16 @@ pub async fn fetch_index(http: &reqwest::Client, source: &str) -> Result<String>
     let status = resp.status().as_u16();
     if status == 404 { return Err(Error::Site { site, status, message: "The extension list isn't at that address".into() }); }
     if !resp.status().is_success() { return Err(Error::Site { site, status, message: "The extension list didn't come".into() }); }
-    let bytes = resp.bytes().await.map_err(|e| Error::unreachable(&site, e.without_url()))?;
-    if bytes.len() > 4 * 1024 * 1024 { return Err(bad("The extension list is over 4 MB")); }
+    // read no further than the limit, whatever the server sends
+    const MAX: usize = 4 * 1024 * 1024;
+    let too_big = || bad("The extension list is over 4 MB");
+    if resp.content_length().is_some_and(|n| n > MAX as u64) { return Err(too_big()); }
+    let mut resp = resp;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::unreachable(&site, e.without_url()))? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX { return Err(too_big()); }
+    }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     parse_index(&text)?;
     Ok(text)
@@ -956,10 +993,21 @@ pub async fn download_package(http: &reqwest::Client, e: &IndexEntry, dir: &Path
 #[serde(rename_all = "camelCase")]
 pub struct Packed { pub path: String, pub id: String, pub name: String, pub version: String, pub size: u64, pub sha256: String }
 
+/// Write the zip to a temporary file beside `out` and only then put it at `out`, so a failed or oversized package
+/// never touches a file already there.
 fn zip_files(out: &Path, files: &[(String, Vec<u8>)]) -> Result<u64> {
-    let tmp = out.with_extension("zip.part");
-    {
-        let mut w = zip::ZipWriter::new(fs::File::create(&tmp)?);
+    let mut tmp = None;
+    for k in 0..4 {
+        let t = out.with_file_name(format!(".{}.{}{}.part", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), now_ms(), k));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&t) {
+            Ok(f) => { crate::leftovers::track(&t); tmp = Some((t, f)); break; }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let Some((tmp, file)) = tmp else { return Err(bad("Couldn't make a file to write into. Try again")) };
+    let written = (|| -> Result<u64> {
+        let mut w = zip::ZipWriter::new(file);
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)
             .last_modified_time(zip::DateTime::default());
         for (name, data) in files {
@@ -967,9 +1015,14 @@ fn zip_files(out: &Path, files: &[(String, Vec<u8>)]) -> Result<u64> {
             w.write_all(data)?;
         }
         w.finish().map_err(|e| bad(e.to_string()))?;
-    }
-    fs::rename(&tmp, out)?;
-    Ok(fs::metadata(out)?.len())
+        let size = fs::metadata(&tmp)?.len();
+        if size > MAX_PACKAGE { return Err(bad(format!("The package is over {} MB", MAX_PACKAGE / 1024 / 1024))); }
+        fs::rename(&tmp, out)?;
+        Ok(size)
+    })();
+    if written.is_err() { let _ = fs::remove_file(&tmp); }
+    crate::leftovers::untrack(&tmp);
+    written
 }
 
 fn sha_of(path: &Path) -> Result<String> { Ok(hex::encode(Sha256::digest(fs::read(path)?))) }
@@ -991,7 +1044,6 @@ pub fn pack_folder(folder: &Path, out: &Path) -> Result<Packed> {
         if files.len() > MAX_FILES || total > MAX_UNPACKED { return Err(bad("That folder is too big for a package (2000 files, 64 MB)")); }
     }
     let size = zip_files(out, &files)?;
-    if size > MAX_PACKAGE { let _ = fs::remove_file(out); return Err(bad(format!("The package is over {} MB", MAX_PACKAGE / 1024 / 1024))); }
     Ok(Packed { path: out.to_string_lossy().into_owned(), id: m.id, name: m.name, version: m.version, size, sha256: sha_of(out)? })
 }
 

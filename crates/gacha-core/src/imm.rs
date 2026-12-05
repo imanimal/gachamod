@@ -8,6 +8,10 @@
 //! the store) and an IGNORE folder; the links folder holds `.USER_PREFS\<Category>\<mod>.ini`, the option values IMM
 //! sets at load. None of those are mods.
 //!
+//! IMM 1.x named the two folders "DISABLED (Managed by IMM)" and "Mods (Managed by IMM)"; both layouts move the same
+//! way. Profiles made from IMM's presets are noted (migrate.rs `note_presets_done`), so bringing in IMM's presets
+//! later doesn't make them twice.
+//!
 //! Detection only reads. The move builds its whole plan first; a mod whose folder name is taken in Mods (on or off)
 //! gets " (2)". IMM's enabled mods are links (symlinks or junctions) to the store: a mod is on when a link points at
 //! its folder. Only the links themselves are removed, never what they point to, each just before its mod moves, and
@@ -41,7 +45,21 @@ pub struct ImmInfo {
 pub const STORE: &str = "DISABLED - ALL MODS ARE STORED HERE (Managed by IMM)";
 /// IMM's folder of links to the enabled mods.
 pub const LINKS: &str = "DO NOT MODIFY (Managed by IMM)";
+/// The same two folders as IMM 1.x named them. IMM renames them when it starts, so only people who stopped using
+/// IMM before updating still have these.
+const OLD_STORE: &str = "DISABLED (Managed by IMM)";
+const OLD_LINKS: &str = "Mods (Managed by IMM)";
 pub const PROCESS: &str = "integrated-mod-manager.exe";
+
+/// The names of IMM's store and links folders in one version of IMM.
+#[derive(Debug, Clone, Copy)]
+struct Layout { store: &'static str, links: &'static str }
+
+const LAYOUTS: &[Layout] = &[Layout { store: STORE, links: LINKS }, Layout { store: OLD_STORE, links: OLD_LINKS }];
+
+impl Layout {
+    fn present(&self, mods_dir: &Path) -> bool { is_real_dir(&mods_dir.join(self.store)) || is_real_dir(&mods_dir.join(self.links)) }
+}
 /// IMM's option values, inside the links folder.
 const PREFS: &str = ".USER_PREFS";
 /// Inside a mod: IMM's copies of the author's inis from before its key edits (`default\<path in the mod>`).
@@ -124,10 +142,10 @@ struct Link {
 /// IMM's links folder: its links to the mods that are on, and real folders someone put there.
 struct Links { links: Vec<Link>, real: Vec<(String, PathBuf)> }
 
-fn read_links(dir: &Path) -> Links {
+fn read_links(dir: &Path, lay: Layout) -> Links {
     let mut l = Links { links: Vec::new(), real: Vec::new() };
     let link = |p: PathBuf, key: String| Link {
-        rel: format!("{LINKS}/{key}"), key: norm_key(&key), target: fs::canonicalize(&p).ok().filter(|t| t.is_dir()), path: p,
+        rel: format!("{}/{key}", lay.links), key: norm_key(&key), target: fs::canonicalize(&p).ok().filter(|t| t.is_dir()), path: p,
     };
     for c in children(dir) {
         if imm_own(&name_of(&c)) { continue; }
@@ -255,7 +273,7 @@ fn read_config(path: Option<&Path>) -> Config {
 /// IMM's `.USER_PREFS` folder (`<Category>\<mod>.ini`, each a `[constants]` list of
 /// `$\mods\do not modify (managed by imm)\<category>\<mod>\<ini>\<var>=<value>` or `$\<namespace>\<var>=<value>`):
 /// lowercased mod key -> values.
-fn read_prefs_dir(dir: &Path) -> HashMap<String, Vec<Pref>> {
+fn read_prefs_dir(dir: &Path, lay: Layout) -> HashMap<String, Vec<Pref>> {
     let is_ini = |p: &Path| p.is_file() && name_of(p).to_ascii_lowercase().ends_with(".ini");
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut files = Vec::new();
@@ -270,7 +288,7 @@ fn read_prefs_dir(dir: &Path) -> HashMap<String, Vec<Pref>> {
     for (key, f) in files {
         let key = norm_key(&key);
         let Ok(bytes) = fs::read(&f) else { continue };
-        let inside = format!("{}\\{}\\", LINKS.to_lowercase(), key.replace('/', "\\"));
+        let inside = format!("{}\\{}\\", lay.links.to_lowercase(), key.replace('/', "\\"));
         let mut prefs = Vec::new();
         for line in ini::decode(&bytes).lines() {
             let Some((name, value)) = line.trim().strip_prefix('$').and_then(|r| r.split_once('=')) else { continue };
@@ -307,11 +325,15 @@ fn imm_hotkey(raw: &str) -> Option<String> {
 }
 
 fn count(mods_dir: &Path, cfg: &Config) -> (u32, u32, u32) {
-    let store = store_mods(&mods_dir.join(STORE));
-    let links = read_links(&mods_dir.join(LINKS));
-    let with_source = store.iter().filter(|(k, _)| cfg.mods.get(&norm_key(k)).is_some_and(|m| m.source.is_some())).count();
-    let on = store.iter().filter(|(k, d)| links.of(k, d).is_some()).count();
-    ((store.len() + links.real.len()) as u32, (on + links.real.len()) as u32, with_source as u32)
+    let (mut mods, mut enabled, mut sourced) = (0, 0, 0);
+    for lay in LAYOUTS.iter().filter(|l| l.present(mods_dir)) {
+        let store = store_mods(&mods_dir.join(lay.store));
+        let links = read_links(&mods_dir.join(lay.links), *lay);
+        sourced += store.iter().filter(|(k, _)| cfg.mods.get(&norm_key(k)).is_some_and(|m| m.source.is_some())).count() as u32;
+        enabled += (store.iter().filter(|(k, d)| links.of(k, d).is_some()).count() + links.real.len()) as u32;
+        mods += (store.len() + links.real.len()) as u32;
+    }
+    (mods, enabled, sourced)
 }
 
 pub fn detect(db: &Db) -> Result<ImmInfo> { Ok(detect_in(db, imm_dir().as_deref())) }
@@ -322,7 +344,7 @@ fn detect_in(db: &Db, dir: Option<&Path>) -> ImmInfo {
     for (code, game) in CODES {
         let config = dir.and_then(|d| config_path(d, code));
         let Some(mods_dir) = crate::games::paths(db, game).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };
-        if !mods_dir.join(STORE).is_dir() && !mods_dir.join(LINKS).is_dir() { continue; }
+        if !LAYOUTS.iter().any(|l| l.present(&mods_dir)) { continue; }
         let (mods, enabled, with_source) = count(&mods_dir, &read_config(config.as_deref()));
         if mods == 0 && enabled == 0 { continue; }
         info.found = true;
@@ -366,8 +388,8 @@ struct Outcome {
     /// Option values written to d3dx_user.ini.
     values: usize,
     restore_points: usize,
-    /// IMM's .USER_PREFS folder, read and ready to go.
-    prefs_dir: Option<PathBuf>,
+    /// IMM's .USER_PREFS folders, read and ready to go, with the layout each sits in.
+    prefs_dirs: Vec<(PathBuf, Layout)>,
 }
 
 /// Remove a link itself, never what it points to.
@@ -388,9 +410,9 @@ fn names_in(parent: &Path) -> HashSet<String> {
     children(parent).iter().map(|c| library::display_folder(&name_of(c)).to_lowercase()).collect()
 }
 
-fn plan(mods_dir: &Path, cfg: &Config, prefs: &HashMap<String, Vec<Pref>>, m: &Matcher) -> Result<(Vec<Step>, Links)> {
-    let links = read_links(&mods_dir.join(LINKS));
-    let store = store_mods(&mods_dir.join(STORE));
+fn plan(mods_dir: &Path, lay: Layout, cfg: &Config, prefs: &HashMap<String, Vec<Pref>>, m: &Matcher) -> Result<(Vec<Step>, Links)> {
+    let links = read_links(&mods_dir.join(lay.links), lay);
+    let store = store_mods(&mods_dir.join(lay.store));
     let mut steps = Vec::new();
     // per folder in Mods: the names there and the ones this move gives out, so a mod never lands next to another
     // of the same name (the two would swap places when one is turned on). A mod without a category never takes a
@@ -430,7 +452,7 @@ fn plan(mods_dir: &Path, cfg: &Config, prefs: &HashMap<String, Vec<Pref>>, m: &M
         add(&key, from, link.is_some(), link, rel);
     }
     // a real folder in the links folder loads from there: its values are kept under that path
-    for (key, from) in &links.real { add(key, from.clone(), true, None, Some(format!("{LINKS}/{key}"))); }
+    for (key, from) in &links.real { add(key, from.clone(), true, None, Some(format!("{}/{key}", lay.links))); }
     Ok((steps, links))
 }
 
@@ -455,22 +477,43 @@ fn write_prefs(imp: &Path, s: &Step) -> Result<usize> {
 
 /// Move everything out of IMM's folders, leaving its restore points, IGNORE folder and .USER_PREFS (read, not moved).
 fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, cfg: &Config, m: &Matcher) -> Result<Outcome> {
-    let prefs_dir = mods_dir.join(LINKS).join(PREFS);
-    let prefs = if is_real_dir(&prefs_dir) { read_prefs_dir(&prefs_dir) } else { HashMap::new() };
-    let (steps, links) = plan(mods_dir, cfg, &prefs, m)?;
-    let mut out = Outcome { restore_points: restore_points(&mods_dir.join(STORE)), ..Default::default() };
-    if steps.is_empty() { out.notes.push("IMM has no mods for this game".into()); return Ok(out); }
+    let mut all = Outcome::default();
+    for lay in LAYOUTS.iter().filter(|l| l.present(mods_dir)) {
+        let out = move_out_of(mods_dir, *lay, importer_dir, cfg, m)?;
+        all.moved.extend(out.moved);
+        all.values += out.values;
+        all.restore_points += out.restore_points;
+        all.prefs_dirs.extend(out.prefs_dirs);
+        for n in out.notes { if !all.notes.contains(&n) { all.notes.push(n); } }
+    }
+    // IMM's message for a layout with nothing in it says nothing when another layout had mods
+    if !all.moved.is_empty() { all.notes.retain(|n| n != NO_MODS); }
+    if all.notes.is_empty() && all.moved.is_empty() { all.notes.push(NO_MODS.into()); }
+    Ok(all)
+}
+
+const NO_MODS: &str = "IMM has no mods for this game";
+
+/// `move_out` for one layout of IMM's folders.
+fn move_out_of(mods_dir: &Path, lay: Layout, importer_dir: Option<&Path>, cfg: &Config, m: &Matcher) -> Result<Outcome> {
+    let prefs_dir = mods_dir.join(lay.links).join(PREFS);
+    let prefs = if is_real_dir(&prefs_dir) { read_prefs_dir(&prefs_dir, lay) } else { HashMap::new() };
+    let (steps, links) = plan(mods_dir, lay, cfg, &prefs, m)?;
+    let mut out = Outcome { restore_points: restore_points(&mods_dir.join(lay.store)), ..Default::default() };
+    if steps.is_empty() { out.notes.push(NO_MODS.into()); return Ok(out); }
     // each link goes just before its mod moves (a link to a category before the first of its mods), and comes back
     // when the move fails, so a mod that stays in IMM's store still loads
     let mut gone: HashSet<usize> = HashSet::new();
     let mut stuck: HashSet<usize> = HashSet::new();
-    for s in &steps {
+    for (n, s) in steps.iter().enumerate() {
+        // moving the mods fills most of the bar, the rescan and the presets the rest (takeover_in)
+        crate::progress::step(n * 8, steps.len() * 10);
         if let Some(i) = s.link {
-            if stuck.contains(&i) { out.notes.push(format!("Left {} in IMM's folder, since its link couldn't be removed", s.name)); continue; }
+            if stuck.contains(&i) { out.notes.push(format!("Left {} in IMM's folder, since the link to it couldn't be removed", s.name)); continue; }
             if !gone.contains(&i) {
                 if let Err(e) = remove_link(&links.links[i].path) {
                     out.notes.push(format!("Couldn't remove IMM's link {}: {}", name_of(&links.links[i].path), crate::error::io_text(&e)));
-                    out.notes.push(format!("Left {} in IMM's folder, since its link couldn't be removed", s.name));
+                    out.notes.push(format!("Left {} in IMM's folder, since the link to it couldn't be removed", s.name));
                     stuck.insert(i);
                     continue;
                 }
@@ -538,10 +581,10 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, cfg: &Config, m: &Matc
     for (_, l) in links.links.iter().enumerate().filter(|(i, _)| !used.contains(i)) {
         if l.target.is_some() { kept += 1; } else { let _ = remove_link(&l.path); }
     }
-    if kept > 0 { out.notes.push(format!("Left {} in IMM's folder: they point outside its store, so those mods still load from there", plural(kept, "link", "links"))); }
-    if is_real_dir(&prefs_dir) { out.prefs_dir = Some(prefs_dir); }
-    prune_empty(&mods_dir.join(STORE));
-    prune_empty(&mods_dir.join(LINKS));
+    if kept > 0 { out.notes.push(format!("Left {} in IMM's folder: they point outside IMM's store, so those mods still load from there", plural(kept, "link", "links"))); }
+    if is_real_dir(&prefs_dir) { out.prefs_dirs.push((prefs_dir, lay)); }
+    prune_empty(&mods_dir.join(lay.store));
+    prune_empty(&mods_dir.join(lay.links));
     Ok(out)
 }
 
@@ -570,7 +613,7 @@ fn make_profiles(db: &Db, game: &str, presets: &[Preset], moved: &[Moved], notes
         let on: HashSet<&str> = p.mods.iter().filter_map(|k| by_key.get(k.as_str()).copied()).collect();
         // a preset can name mods IMM no longer has, or ones that couldn't move
         let missing = p.mods.iter().filter(|k| !by_key.contains_key(k.as_str())).count();
-        if on.is_empty() && missing > 0 { notes.push(format!("Skipped the preset {}: none of its mods are here", p.name)); continue; }
+        if on.is_empty() && missing > 0 { notes.push(format!("Skipped the preset {}: none of the preset's mods are here", p.name)); continue; }
         let states: HashMap<String, bool> = moved.iter().map(|m| (m.id.clone(), on.contains(m.id.as_str()))).collect();
         let existing = match crate::profiles::list(db, game) {
             Ok(l) => l,
@@ -582,6 +625,7 @@ fn make_profiles(db: &Db, game: &str, presets: &[Preset], moved: &[Moved], notes
             Err(e) => { notes.push(format!("Couldn't make the profile {name}: {e}")); continue; }
         };
         made.push(prof.id);
+        crate::migrate::note_presets_done(db, game, "imm", &[(p.name.clone(), prof.id)]);
         if missing > 0 { notes.push(format!("{}: {} not found", prof.name, plural(missing, "mod was", "mods were"))); }
         let Some(raw) = &p.hotkey else { continue };
         match imm_hotkey(raw) {
@@ -766,7 +810,7 @@ mod tests {
         assert_eq!(out.moved.len(), 2, "{:?}", out.notes);
         let bunny = out.moved.iter().find(|m| m.key == "ellen joe/bunny").unwrap();
         assert_eq!(bunny.stash, vec![VarValue { ini: "mod.ini".into(), var: "swapvar".into(), value: "3".into() }]);
-        assert_eq!(out.prefs_dir.as_deref(), Some(mods.join(LINKS).join(PREFS).as_path()));
+        assert_eq!(out.prefs_dirs.iter().map(|(p, _)| p.as_path()).collect::<Vec<_>>(), vec![mods.join(LINKS).join(PREFS).as_path()]);
         if linked {
             let mut vals = crate::ini::user_vars(&imp, "Ellen Joe/Coca Cola").unwrap();
             vals.sort_by(|a, b| a.var.cmp(&b.var));
@@ -775,6 +819,25 @@ mod tests {
             assert_eq!(crate::ini::user_value(&imp, "cocacola_ns\\hat").as_deref(), Some("0"));
             assert_eq!(out.values, 2);
         }
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    /// IMM 1.x's folder names: its mods move out the same way, and a mod that is on stays on.
+    #[test]
+    fn old_folder_names() {
+        let imp = temp("old-names");
+        let mods = imp.join("Mods");
+        let store = mods.join(OLD_STORE);
+        mod_at(&store.join("Ellen Joe/Coca Cola"));
+        mod_at(&store.join("Ellen Joe/Bunny"));
+        fs::create_dir_all(mods.join(OLD_LINKS).join("Ellen Joe")).unwrap();
+        let linked = link_dir(&store.join("Ellen Joe/Coca Cola"), &mods.join(OLD_LINKS).join("Ellen Joe/Coca Cola"));
+        let out = move_out(&mods, None, &Config::default(), &no_roster()).unwrap();
+        assert_eq!(out.moved.len(), 2, "{:?}", out.notes);
+        assert!(mods.join("Ellen Joe").join(format!("{DISABLED_PREFIX}Bunny")).join("mod.ini").is_file());
+        let on = if linked { "Coca Cola".to_string() } else { format!("{DISABLED_PREFIX}Coca Cola") };
+        assert!(mods.join("Ellen Joe").join(on).join("mod.ini").is_file());
+        assert!(!store.exists() && !mods.join(OLD_LINKS).exists());
         fs::remove_dir_all(&imp).unwrap();
     }
 
@@ -991,7 +1054,7 @@ mod tests {
         let cfg = config(&imp, r#"{"presets":[{"name":"Old","data":["Gone/A","Gone/B"]},{"name":"Half","data":["Ellen Joe\\Bunny","Gone/A"]},{"name":"Empty","data":[]}]}"#);
         let r = takeover_in(&db, "zzz", &cfg, &|p| Ok(fs::remove_dir_all(p)?)).unwrap();
         assert_eq!(r.profiles.len(), 2, "{:?}", r.notes);
-        assert!(r.notes.iter().any(|n| n == "Skipped the preset Old: none of its mods are here"), "{:?}", r.notes);
+        assert!(r.notes.iter().any(|n| n == "Skipped the preset Old: none of the preset's mods are here"), "{:?}", r.notes);
         assert!(r.notes.iter().any(|n| n == "Half: 1 mod was not found"), "{:?}", r.notes);
         let d = db.lock().unwrap();
         let names: Vec<String> = crate::profiles::list(&d, "zzz").unwrap().into_iter().map(|p| p.name).collect();

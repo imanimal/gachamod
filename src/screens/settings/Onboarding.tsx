@@ -49,17 +49,16 @@ export async function welcome(list: GameState[] = allGames()) {
     toast(tn(more.length, "{n} more game on this PC has no mod loader", "{n} more games on this PC have no mod loader"), false,
       { label: t("Install mod loaders"), run: () => void installLoaders(more.map((g) => g.id)) });
   }
-  void offerFormat(list);
-  findOtherManagers(list).then((names) => {
-    if (names.length) toast(t("Found mods from {managers}", { managers: oxford(names) }), false, { label: t("Import mods"), run: () => go({ view: "settings", section: "others" }) });
-  }).catch(() => {});
+  void offerFirstStart(list);
 }
 
-/** The setup was done from the page: no welcome toast, the page said it all. A first setup gets the hints. */
+/** The setup was done from the page: no welcome toast, the page said it all. A first setup gets the hints, and the
+ *  card offers the mods other managers left, now that the games have Mods folders. */
 export async function setupDone() {
   if ((await settings.get("onboarded").catch(() => null)) === "1") return;
   void settings.set("onboarded", "1").catch(() => {});
   startHints();
+  void offerFirstStart(allGames());
 }
 
 // ── the Mods layout at the first start ──
@@ -88,34 +87,125 @@ async function pickFromManager(list: GameState[]): Promise<string | null> {
   return hit.manager;
 }
 
-// the card offered at the first start, while it shows: the manager its layout was picked for, if any
-let offer: { manager: string | null } | null = null;
+// the card offered at the first start, while it shows: the managers with mods to bring in, and whether it offers the
+// Mods layouts (with the manager whose look was picked, if any)
+let offer: { manager: string | null; layout: boolean; found: Found[] } | null = null;
 const offerSubs = new Set<() => void>();
 const setOffer = (v: typeof offer) => { offer = v; offerSubs.forEach((f) => f()); };
 
-async function offerFormat(list: GameState[]) {
+async function offerFirstStart(list: GameState[]) {
   // a layout already picked (settings brought from another PC) says enough
-  if (layoutPick().format !== "cards") return;
-  setOffer({ manager: await pickFromManager(list) });
+  const layout = layoutPick().format === "cards";
+  const [manager, found] = await Promise.all([layout ? pickFromManager(list) : null, findAll(list).catch(() => [] as Found[])]);
+  if (!layout && !found.length) return;
+  setOffer({ manager, layout, found });
 }
 
-/** A small card at the first start, bottom right (not a window): the Mods layouts, with the one resembling a mod manager
- *  found on this PC already picked. A pick applies at once, so they can be tried in turn; Done closes it. */
+/** "JASM and Integrated Mod Manager: 140 mods and 5 presets on this PC. Copies take 2.1 GB, and JASM keeps
+ *  working. Integrated Mod Manager's mods move into Mods." */
+function foundText(found: Found[]): string {
+  const names = oxford(foundNames(found));
+  const mods = found.reduce((n, f) => n + f.mods, 0), presets = found.reduce((n, f) => n + f.presets, 0);
+  const counts = mods && presets ? t("{managers}: {mods} and {presets} on this PC.", { managers: names, mods: tn(mods, "{n} mod", "{n} mods"), presets: tn(presets, "{n} preset", "{n} presets") })
+    : presets ? t("{managers}: {presets} on this PC.", { managers: names, presets: tn(presets, "{n} preset", "{n} presets") })
+    : t("{managers}: {mods} on this PC.", { managers: names, mods: tn(mods, "{n} mod", "{n} mods") });
+  const copied = found.filter((f) => f.kind === "other"), moved = found.filter((f) => f.kind !== "other");
+  const bytes = copied.reduce((n, f) => n + f.bytes, 0);
+  const parts = [counts];
+  const keep = foundNames(copied);
+  if (bytes > 0) parts.push(tn(keep.length, "Copies take {size}, and {managers} keeps working.", "Copies take {size}, and {managers} keep working.", { size: formatBytes(bytes), managers: oxford(keep) }));
+  if (moved.length) parts.push(t("Mods from {managers} move into Mods.", { managers: oxford(foundNames(moved)) }));
+  if (presets) parts.push(t("Presets become profiles."));
+  return parts.join(" ");
+}
+
+/** "Brought in 12 mods and made 3 profiles." */
+function resultText(mods: number, profiles: number): string {
+  const m = tn(mods, "{n} mod", "{n} mods"), p = tn(profiles, "{n} profile", "{n} profiles");
+  if (mods && profiles) return t("Brought in {mods} and made {profiles}.", { mods: m, profiles: p });
+  return mods ? t("Brought in {mods}.", { mods: m }) : t("Made {profiles}.", { profiles: p });
+}
+
+/** One click that brings in every manager's mods and presets, with what it's doing while it runs. */
+function BringInAll({ found }: { found: Found[] }) {
+  const [step, setStep] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [open, setOpen] = useState<string[]>([]);
+  const run = async () => {
+    setStep(t("Bringing in mods"));
+    try {
+      const r = await bringInAll(found, (what) => setStep(t("Bringing in {what}", { what })));
+      for (const g of r.games) emitApp({ type: "library-refresh", game: g });
+      setOpen(r.open);
+      setResult(r.mods || r.profiles ? resultText(r.mods, r.profiles)
+        : r.problems.length ? t("Nothing came in.") : t("Everything was already here."));
+      if (r.problems.length) toast(notesText(r.problems), true, { label: t("Other managers"), run: () => go({ view: "settings", section: "others" }) });
+      if (r.undo.length) {
+        const undos = r.undo;
+        const others = found.filter((f) => f.kind === "other" && !f.running);
+        record({
+          label: t("Brought in mods from other managers"),
+          undo: async () => {
+            for (const u of undos) { const left = await migrate.undo(u); if (left.length) toast(notesText(left)); emitApp({ type: "library-refresh", game: u.game }); }
+          },
+          redo: async () => {
+            const again = await bringInAll(others);
+            undos.splice(0, undos.length, ...again.undo);
+            for (const g of again.games) emitApp({ type: "library-refresh", game: g });
+          },
+        }, true);
+      }
+      offerDownloads(r.downloads);
+    } finally { setStep(null); }
+  };
+  if (result) {
+    return (
+      <>
+        <p className="hint">{result}</p>
+        {open.length > 0 && <p className="hint">{tn(open.length, "{managers} was open, so nothing came from it. Close it, then bring the mods in from Other managers.", "{managers} were open, so nothing came from them. Close them, then bring the mods in from Other managers.", { managers: oxford(open) })}</p>}
+        <div className="row fmt-intro-a">
+          {open.length > 0 && <Button size="sm" variant="ghost" icon="swap" onClick={() => { setOffer(null); go({ view: "settings", section: "others" }); }}>{t("Other managers")}</Button>}
+          <Button size="sm" icon="mods" onClick={() => { setOffer(null); go({ view: "library" }); }}>{t("View mods")}</Button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <b>{t("Bring in your mods")}</b>
+      <p className="hint">{foundText(found)}</p>
+      {step && <Waiting what={step} />}
+      <div className="row fmt-intro-a">
+        <Button size="sm" variant="primary" icon="swap" busy={!!step} onClick={() => void run()}
+          title={t("Brings in each mod with the on or off state, options, and link it had. Mods kept where the game can't load them (Integrated Mod Manager, No Reload Mod Manager) move into Mods")}>{t("Bring them in")}</Button>
+      </div>
+    </>
+  );
+}
+
+/** A small card at the first start, bottom right (not a window): one button that brings in the mods other managers
+ *  left on this PC, and the Mods layouts, with the one resembling a mod manager found on this PC already picked. A
+ *  layout pick applies at once, so they can be tried in turn; Done closes it. */
 export function FormatIntro() {
   const now = useSyncExternalStore((f) => { offerSubs.add(f); return () => { offerSubs.delete(f); }; }, () => offer);
   if (!now) return null;
   return (
-    <aside className="fmt-intro" aria-label={t("Mods layout")}>
-      <b>{t("Pick how Mods looks")}</b>
-      <p className="hint">{now.manager
-        ? t("Mods is laid out like {manager} now, since {manager} is on this PC. Every layout has the same features", { manager: now.manager })
-        : t("If you used another mod manager, pick the layout you know. Every layout has the same features")}</p>
-      <FormatPicker className="is-small" />
-      <p className="hint">{t("You can change this in Settings, Appearance")}</p>
+    <aside className="fmt-intro" aria-label={now.found.length ? t("Bring in your mods") : t("Mods layout")}>
+      {now.found.length > 0 && <BringInAll found={now.found} />}
+      {now.layout && (
+        <>
+          <b>{t("Pick how Mods looks")}</b>
+          <p className="hint">{now.manager
+            ? t("Laid out like {manager}, which is on this PC.", { manager: now.manager })
+            : t("If you used another mod manager, pick the layout you know.")}</p>
+          <FormatPicker className="is-small" />
+        </>
+      )}
       <div className="row fmt-intro-a">
-        <Button size="sm" variant="ghost" icon="settings" onClick={() => { setOffer(null); go({ view: "settings", section: "set-format" }); }}
-          title={t("Opens Settings, Appearance at the Mods layout")}>{t("Appearance settings")}</Button>
-        <Button size="sm" variant="primary" onClick={() => setOffer(null)} title={t("Keep this layout and close the card")}>{t("Done")}</Button>
+        <FirstLang />
+        {now.layout && <Button size="sm" variant="ghost" icon="settings" onClick={() => { setOffer(null); go({ view: "settings", section: "set-format" }); }}
+          title={t("Opens Settings, Appearance at the Mods layout")}>{t("Appearance settings")}</Button>}
+        <Button size="sm" variant="primary" onClick={() => setOffer(null)}>{t("Done")}</Button>
       </div>
     </aside>
   );

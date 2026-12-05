@@ -113,7 +113,7 @@ pub fn export(db: &Db, game: &str) -> Result<String> {
 /// The same, written to a file. Returns how many characters it lists.
 pub fn export_file(db: &Db, game: &str, path: &Path) -> Result<usize> {
     let n = list(db, game)?.len();
-    std::fs::write(path, export(db, game)?)?;
+    crate::xxmi::write_atomic(path, export(db, game)?.as_bytes())?;
     Ok(n)
 }
 

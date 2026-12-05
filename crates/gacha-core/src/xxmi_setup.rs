@@ -72,14 +72,28 @@ pub fn root_for(custom: Option<&str>) -> Result<PathBuf> {
         .ok_or_else(|| Error::Invalid("Windows didn't say where the AppData folder is".into()))
 }
 
-/// The importer folder XXMI's config names for `code`, else `<root>\<CODE>`.
+/// An importer code is a short name of letters and digits ("ZZMI"), so it can't name a folder outside the ones meant.
+fn plain_code(code: &str) -> bool { !code.is_empty() && code.len() <= 16 && code.chars().all(|c| c.is_ascii_alphanumeric()) }
+
+/// A path lowercased with backslashes, no `.` parts and no trailing backslash, for comparing folders the way Windows
+/// does.
+fn low(p: &Path) -> String {
+    p.components().collect::<PathBuf>().to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// The importer folder XXMI's config names for `code`, else `<root>\<CODE>`. A configured folder that is XXMI's own
+/// folder, one above it or a drive counts as not set, so nothing is unpacked into it or taken from it.
 fn importer_dir(root: &Path, code: &str) -> PathBuf {
     let cfg = std::fs::read_to_string(root.join(CONFIG_FILE)).ok()
         .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
     let folder = cfg.as_ref().and_then(|c| c["Importers"][code]["Importer"]["importer_folder"].as_str().map(str::to_string))
         .map(|s| s.trim_end_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| code.to_string());
     let p = PathBuf::from(folder);
-    if p.is_absolute() { p } else { root.join(p) }
+    let p = if p.is_absolute() { p } else { root.join(p) };
+    let (r, d) = (low(root), low(&p));
+    let odd = p.parent().is_none() || p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+        || r == d || r.starts_with(&format!("{d}\\"));
+    if odd { root.join(code) } else { p }
 }
 
 /// An importer counts as installed once its core ini is there (XXMI's own check).
@@ -110,22 +124,41 @@ pub async fn install(http: &reqwest::Client, data_dir: &Path, custom: Option<&st
 }
 
 async fn run(http: &reqwest::Client, work: &Path, root: &Path, targets: &[Target], progress: &mut (dyn FnMut(SetupProgress) + Send)) -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // one bar across every stage: a download fills most of its stage's share, and the bar never moves back
+    let libs = root.join("Resources").join("Packages").join("XXMI");
+    let launcher_missing = !root.join("Resources").join("Bin").join(EXE_NAME).is_file();
+    let libs_missing = !targets.is_empty() && !LIBS.iter().all(|f| libs.join(f).is_file());
+    let importers = targets.iter().filter(|t| !importer_installed(root, &t.code.to_ascii_uppercase())).count();
+    let stages = (launcher_missing as usize + libs_missing as usize + importers + 1) as f64;
+    let stage = std::sync::Arc::new(AtomicUsize::new(0));
+    let at = stage.clone();
+    let mut last = 0.0_f64;
+    let mut tell = move |mut p: SetupProgress| {
+        let part = p.total.filter(|&t| t > 0).map_or(0.0, |t| (p.done as f64 / t as f64).min(1.0) * 0.8);
+        last = last.max((at.load(Ordering::Relaxed) as f64 + part) / stages).min(1.0);
+        p.overall = Some(last);
+        progress(p);
+    };
+    let progress: &mut (dyn FnMut(SetupProgress) + Send) = &mut tell;
+    let next = || { stage.fetch_add(1, Ordering::Relaxed); };
+
     // the launcher
-    if !root.join("Resources").join("Bin").join(EXE_NAME).is_file() {
-        progress(SetupProgress { step: "Asking GitHub for XXMI Launcher".into(), done: 0, total: None });
+    if launcher_missing {
+        progress(SetupProgress { step: "Asking GitHub for XXMI Launcher".into(), done: 0, total: None, overall: None });
         let rel = latest(http, LAUNCHER_REPO).await?;
         let a = pick(&rel, |n| n.contains("portable") && n.ends_with(".zip"))
             .ok_or_else(|| Error::Invalid("XXMI Launcher's latest release has no portable zip. Try again later".into()))?;
         let zip = fetch(http, work, a, "Downloading XXMI Launcher", progress).await?;
-        progress(SetupProgress { step: "Unpacking XXMI Launcher".into(), done: 0, total: None });
+        progress(SetupProgress { step: "Unpacking XXMI Launcher".into(), done: 0, total: None, overall: None });
         unpack(zip, work.join("launcher"), root.to_path_buf(), false).await?;
+        next();
     }
     if targets.is_empty() { return write_config(root, targets); }
 
-    // the 3DMigoto libraries every importer uses
-    let libs = root.join("Resources").join("Packages").join("XXMI");
+    // the 3DMigoto libraries every importer uses (looked for again: the launcher's zip may have brought them)
     if !LIBS.iter().all(|f| libs.join(f).is_file()) {
-        progress(SetupProgress { step: "Asking GitHub for the 3DMigoto libraries".into(), done: 0, total: None });
+        progress(SetupProgress { step: "Asking GitHub for the 3DMigoto libraries".into(), done: 0, total: None, overall: None });
         let rel = latest(http, LIBS_REPO).await?;
         let a = pick(&rel, |n| n.ends_with(".zip"))
             .ok_or_else(|| Error::Invalid("The 3DMigoto libraries' latest release has no zip. Try again later".into()))?;
@@ -133,40 +166,43 @@ async fn run(http: &reqwest::Client, work: &Path, root: &Path, targets: &[Target
         unpack(zip, work.join("libs"), libs.clone(), false).await?;
         if let Some(m) = pick(&rel, |n| n == "manifest.json") {
             let path = fetch(http, work, m, "Downloading the 3DMigoto libraries", progress).await?;
-            std::fs::copy(&path, libs.join("Manifest.json"))?;
+            copy_over(&path, &libs.join("Manifest.json"))?;
         }
+        next();
     }
 
     // each game's importer
     for t in targets {
         let code = t.code.to_ascii_uppercase();
+        if !plain_code(&code) { return Err(Error::Invalid(format!("gachamod doesn't know where {code} comes from"))); }
         let name = crate::xxmi::game_for_code(&code).and_then(crate::games::def).map(|g| g.name).unwrap_or(code.as_str()).to_string();
         let dir = importer_dir(root, &code);
         if !importer_installed(root, &code) {
             let repo = package_repo(&code).ok_or_else(|| Error::Invalid(format!("gachamod doesn't know where {code} comes from")))?;
-            progress(SetupProgress { step: format!("Asking GitHub for {code}, {name}'s mod loader"), done: 0, total: None });
+            progress(SetupProgress { step: format!("Asking GitHub for {code}, {name}'s mod loader"), done: 0, total: None, overall: None });
             let rel = latest(http, repo).await?;
             let lc = code.to_ascii_lowercase();
             let a = pick(&rel, |n| n.starts_with(&lc) && n.ends_with(".zip")).or_else(|| pick(&rel, |n| n.ends_with(".zip")))
                 .ok_or_else(|| Error::Invalid(format!("{code}'s latest release has no zip. Try again later")))?;
             let zip = fetch(http, work, a, &format!("Downloading {code} for {name}"), progress).await?;
-            progress(SetupProgress { step: format!("Setting up {code} for {name}"), done: 0, total: None });
+            progress(SetupProgress { step: format!("Setting up {code} for {name}"), done: 0, total: None, overall: None });
             unpack(zip, work.join(&lc), dir.clone(), true).await?;
+            next();
         }
         std::fs::create_dir_all(dir.join("Mods"))?;
         for f in LIBS {
             let to = dir.join(f);
-            if !to.is_file() && libs.join(f).is_file() { std::fs::copy(libs.join(f), &to)?; }
+            if !to.is_file() && libs.join(f).is_file() { copy_over(&libs.join(f), &to)?; }
         }
     }
-    progress(SetupProgress { step: "Writing XXMI Launcher's settings".into(), done: 0, total: None });
+    progress(SetupProgress { step: "Writing XXMI Launcher's settings".into(), done: 0, total: None, overall: None });
     write_config(root, targets)
 }
 
 async fn fetch(http: &reqwest::Client, work: &Path, a: &Asset, step: &str, progress: &mut (dyn FnMut(SetupProgress) + Send)) -> Result<PathBuf> {
     let step = step.to_string();
     let got = crate::download::download(http, &a.browser_download_url, &work.join("dl"), &a.name, None, |done, total| {
-        progress(SetupProgress { step: step.clone(), done, total });
+        progress(SetupProgress { step: step.clone(), done, total, overall: None });
         true
     }).await?;
     Ok(got.path)
@@ -189,16 +225,38 @@ async fn unpack(zip: PathBuf, tmp: PathBuf, dest: PathBuf, keep: bool) -> Result
     }).await.map_err(|e| Error::Invalid(e.to_string()))?
 }
 
+/// Files an unpack never replaces, whatever `keep` says: XXMI's settings and a loader's d3dx.ini and saved values.
+fn users_file(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == CONFIG_FILE.to_ascii_lowercase() || n == "d3dx.ini" || n == "d3dx_user.ini"
+}
+
+/// Move the unpacked files of `from` into `to`. Without `keep`, a file there is replaced in one step (a rename over
+/// it), never deleted first, so a file in use stays as it was. A Mods folder keeps every file it has.
 fn merge(from: &Path, to: &Path, keep: bool) -> Result<()> {
     std::fs::create_dir_all(to).at(to)?;
     for e in std::fs::read_dir(from).at(from)?.flatten() {
         let (src, dst) = (e.path(), to.join(e.file_name()));
-        if src.is_dir() { merge(&src, &dst, keep)?; continue; }
-        if dst.exists() {
-            if keep { continue; }
-            std::fs::remove_file(&dst)?;
-        }
-        if std::fs::rename(&src, &dst).is_err() { std::fs::copy(&src, &dst)?; }
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if src.is_dir() { merge(&src, &dst, keep || name == "mods")?; continue; }
+        if dst.exists() && (keep || users_file(&name)) { continue; }
+        if std::fs::rename(&src, &dst).is_err() { copy_over(&src, &dst)?; }
+    }
+    Ok(())
+}
+
+/// Copy `from` to `to` through a file beside `to` that is then renamed over it, so `to` is never left half written.
+fn copy_over(from: &Path, to: &Path) -> Result<()> {
+    let mut tmp = to.as_os_str().to_owned();
+    tmp.push(".gachamod-tmp");
+    let tmp = PathBuf::from(tmp);
+    if let Err(e) = std::fs::copy(from, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).at(to);
+    }
+    if let Err(e) = crate::ini::rename_retry(&tmp, to) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     Ok(())
 }
@@ -208,7 +266,7 @@ fn merge(from: &Path, to: &Path, keep: bool) -> Result<()> {
 pub fn write_config(root: &Path, targets: &[Target]) -> Result<()> {
     let path = root.join(CONFIG_FILE);
     if !path.is_file() {
-        std::fs::write(&path, serde_json::to_string_pretty(&json!({ "Launcher": {}, "Importers": {} }))?)?;
+        xxmi::write_atomic(&path, serde_json::to_string_pretty(&json!({ "Launcher": {}, "Importers": {} }))?.as_bytes())?;
     }
     if targets.is_empty() { return Ok(()); }
     let text = std::fs::read_to_string(&path).at(&path)?;
@@ -244,32 +302,45 @@ fn importers(root: &Path) -> Vec<(String, PathBuf)> {
     for g in crate::games::GAMES.iter().filter(|g| g.xxmi) {
         if !codes.iter().any(|c| c.eq_ignore_ascii_case(g.importer)) { codes.push(g.importer.to_string()); }
     }
-    codes.into_iter().filter(|c| package_repo(c).is_some()).map(|c| { let d = importer_dir(root, &c); (c, d) }).collect()
+    codes.into_iter().filter(|c| plain_code(c) && package_repo(c).is_some()).map(|c| { let d = importer_dir(root, &c); (c, d) }).collect()
 }
 
-/// What uninstalling takes (pure, for tests). With `codes` empty: XXMI Launcher and every loader, so everything in
-/// its folder except each loader's Mods folder and d3dx_user.ini. Otherwise only those loaders' files, the same way.
+/// What XXMI Launcher keeps in its own folder besides the loaders (docs/research.md, "XXMI Launcher"). Uninstalling
+/// everything takes these from there and nothing else, so files of the user's that sit beside XXMI stay.
+fn xxmi_own(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(n.as_str(), "resources" | "themes" | "backups" | "locale") || n.starts_with("xxmi launcher")
+}
+
+/// A folder that is a mod loader's (it has d3dx.ini or Core) and holds no game, so emptying it can't take a game's files.
+fn loader_folder(dir: &Path) -> bool {
+    (dir.join("d3dx.ini").is_file() || dir.join("Core").is_dir())
+        && !crate::games::GAMES.iter().any(|g| g.exe_names.iter().any(|e| dir.join(e).is_file()))
+}
+
+/// What uninstalling takes (pure, for tests). With `codes` empty: XXMI Launcher and every loader, so XXMI's own files
+/// and everything in each loader folder except its Mods folders and d3dx_user.ini. Otherwise only those loaders' files,
+/// the same way.
 pub fn plan_removal(root: &Path, codes: &[String]) -> Removal {
     let all = codes.is_empty();
     let mut r = Removal::default();
-    let mut loader_dirs: Vec<PathBuf> = Vec::new();
+    let mut loader_dirs: Vec<String> = Vec::new();
     for (code, dir) in importers(root) {
         if !all && !codes.iter().any(|c| c.eq_ignore_ascii_case(&code)) { continue; }
+        loader_dirs.push(low(&dir));
+        if !loader_folder(&dir) { continue; }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            if KEEP.contains(&name.as_str()) {
-                if name == "mods" { r.kept.push(e.path()); }
-            } else {
-                r.recycle.push(e.path());
-            }
+            if name == "mods" { r.kept.push(e.path()); }
+            // "Mods (old)" and the like are the user's too
+            else if !(KEEP.contains(&name.as_str()) || name.starts_with("mods")) { r.recycle.push(e.path()); }
         }
-        loader_dirs.push(dir);
     }
     if all {
         for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
             let p = e.path();
-            if !loader_dirs.iter().any(|d| d == &p) { r.recycle.push(p); }
+            if xxmi_own(&e.file_name().to_string_lossy()) && !loader_dirs.contains(&low(&p)) { r.recycle.push(p); }
         }
     }
     r.recycle.sort();
@@ -282,8 +353,10 @@ fn shortcuts_into(root: &Path) -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
     let mut dirs = vec![home.join("Desktop"), home.join("OneDrive").join("Desktop")];
     if let Some(a) = std::env::var_os("APPDATA") { dirs.push(PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs")); }
-    let want: Vec<u16> = root.to_string_lossy().to_lowercase().encode_utf16().collect();
-    let ansi = root.to_string_lossy().to_lowercase().into_bytes();
+    // with the backslash after it, so a shortcut into "XXMI Launcher 2" next to it doesn't count
+    let inside = format!("{}\\", low(root));
+    let want: Vec<u16> = inside.encode_utf16().collect();
+    let ansi = inside.into_bytes();
     let mut out = Vec::new();
     for d in dirs {
         for e in walkdir::WalkDir::new(&d).max_depth(2).into_iter().flatten() {
@@ -434,5 +507,77 @@ mod tests {
         merge(&from, &to, true).unwrap();
         assert_eq!(std::fs::read_to_string(to.join("d3dx.ini")).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(to.join("Core").join("main.ini")).unwrap(), "core");
+    }
+
+    #[test]
+    fn replacing_files_keeps_the_users() {
+        let root = tmp("replace");
+        let (from, to) = (root.join("from"), root.join("to"));
+        for (f, text) in [("d3d11.dll", "new"), (CONFIG_FILE, "{}"), ("d3dx.ini", "new"), ("Mods/a.ini", "new"), ("Mods/b.ini", "new")] {
+            let p = from.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        for f in ["d3d11.dll", CONFIG_FILE, "d3dx.ini", "Mods/a.ini"] {
+            let p = to.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "mine").unwrap();
+        }
+        merge(&from, &to, false).unwrap();
+        let read = |f: &str| std::fs::read_to_string(to.join(f)).unwrap();
+        assert_eq!(read("d3d11.dll"), "new", "a loader file is replaced");
+        assert_eq!((read(CONFIG_FILE), read("d3dx.ini"), read("Mods/a.ini")), ("mine".into(), "mine".into(), "mine".into()));
+        assert_eq!(read("Mods/b.ini"), "new", "new files still come");
+        assert!(!std::fs::read_dir(&to).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".gachamod-tmp")));
+    }
+
+    #[test]
+    fn copies_are_whole_or_absent() {
+        let root = tmp("copy");
+        std::fs::write(root.join("a.dll"), "MZ").unwrap();
+        copy_over(&root.join("a.dll"), &root.join("b.dll")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("b.dll")).unwrap(), "MZ");
+        assert!(copy_over(&root.join("missing.dll"), &root.join("c.dll")).is_err());
+        assert!(!root.join("c.dll").exists() && !root.join("c.dll.gachamod-tmp").exists());
+    }
+
+    #[test]
+    fn uninstalling_takes_only_xxmis_own() {
+        let root = tmp("only-own");
+        // beside XXMI: a user's folder and file, which stay
+        std::fs::create_dir_all(root.join("My Games").join("Mods")).unwrap();
+        std::fs::write(root.join("notes.txt"), "mine").unwrap();
+        std::fs::create_dir_all(root.join("Resources").join("Bin")).unwrap();
+        std::fs::create_dir_all(root.join("Themes")).unwrap();
+        // GIMI's folder set to XXMI's own folder, and SRMI's to a game folder
+        let game = root.join("Star Rail");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("StarRail.exe"), "MZ").unwrap();
+        std::fs::write(game.join("d3dx.ini"), "x").unwrap();
+        let cfg = json!({ "Importers": {
+            "GIMI": { "Importer": { "importer_folder": "." } },
+            "SRMI": { "Importer": { "importer_folder": game.to_string_lossy() } },
+        } });
+        std::fs::write(root.join(CONFIG_FILE), cfg.to_string()).unwrap();
+        // ZZMI with a Mods folder kept under another name
+        let zz = root.join("ZZMI");
+        std::fs::create_dir_all(zz.join("Mods (old)")).unwrap();
+        std::fs::create_dir_all(zz.join("Mods")).unwrap();
+        std::fs::write(zz.join("d3dx.ini"), "x").unwrap();
+        assert_eq!(importer_dir(&root, "GIMI"), root.join("GIMI"), "XXMI's own folder is never a loader's");
+        let all = plan_removal(&root, &[]);
+        for p in [root.join("My Games"), root.join("notes.txt"), game.join("StarRail.exe"), game.join("d3dx.ini"), zz.join("Mods (old)"), zz.join("Mods")] {
+            assert!(!all.recycle.contains(&p), "{} stays", p.display());
+        }
+        assert!(all.recycle.contains(&root.join("Resources")) && all.recycle.contains(&root.join("Themes")));
+        assert!(all.recycle.contains(&root.join(CONFIG_FILE)) && all.recycle.contains(&zz.join("d3dx.ini")));
+        assert!(plan_removal(&root, &["SRMI".into()]).recycle.is_empty(), "a game's folder is never emptied");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn odd_importer_codes_name_no_folder() {
+        assert!(plain_code("ZZMI") && plain_code("EFMI"));
+        for c in ["", "..", "../x", "ZZ MI", "C:", "a\\b"] { assert!(!plain_code(c), "{c}"); }
     }
 }

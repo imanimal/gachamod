@@ -169,8 +169,15 @@ function decodeAhead(img: HTMLImageElement) {
   if (img.naturalWidth * img.naturalHeight <= 2_500_000) img.decode().catch(() => {});
 }
 
-/** Addresses of pictures that have loaded, by the `src` they were asked for (srcFor may have picked another). */
+/** Addresses of pictures that have loaded, by the `src` they were asked for (srcFor may have picked another). Only
+ *  the newest LOADED_KEPT are kept, so hours of Browse don't pile up every address seen. */
 const loaded = new Map<string, string>();
+const LOADED_KEPT = 3000;
+function noteLoaded(src: string, url: string) {
+  loaded.delete(src);
+  loaded.set(src, url);
+  if (loaded.size > LOADED_KEPT) loaded.delete(loaded.keys().next().value!);
+}
 
 /** Words over a picture that is loading, after a moment (kit.css) so a cached picture never flashes them. Past ten
  *  seconds a picture from the web says what may be holding it. */
@@ -229,7 +236,7 @@ export function LazyImg({ src, srcFor, wait, ref: outer, onLoad, onError, ...res
     let end = () => {};
     end = watch(el, kind, (width) => {
       const u = (width > 0 && pick.current?.(width)) || src;
-      if (show(u)) { if (own.current?.naturalWidth) loaded.set(src, u); queueMicrotask(() => end()); return; }
+      if (show(u)) { if (own.current?.naturalWidth) noteLoaded(src, u); queueMicrotask(() => end()); return; }
       busy.current = { src, url: u, end: () => end() };
     }, () => { busy.current = null; setUrl(undefined); });
     return () => { if (busy.current?.src === src) busy.current = null; end(); };
@@ -240,7 +247,7 @@ export function LazyImg({ src, srcFor, wait, ref: outer, onLoad, onError, ...res
     const b = busy.current;
     if (!b) return;
     busy.current = null;
-    if (ok) { loaded.set(b.src, b.url); decodeAhead(img); }
+    if (ok) { noteLoaded(b.src, b.url); decodeAhead(img); }
     b.end();
   };
   const setRef = (el: HTMLImageElement | null) => {

@@ -29,11 +29,11 @@ http://localhost:1420) so screens can be built without Tauri.
 - Consistency: every screen starts with `PageHeader`, uses kit components and kit classes, and only theme tokens for
   colour (never a hex value in a screen's CSS). Screen CSS lives next to the screen (`screens/<area>/<name>.css`,
   imported by the screen) and only does layout.
-- Advanced options exist for tinkerers but sit out of the way (a "More" section, Settings › For mod makers).
+- Advanced options exist for tinkerers but sit out of the way (a page's Advanced settings, Settings' Advanced group).
 - Nothing destructive happens to user files without a way back: removed mods keep a record (name, settings,
   GameBanana link) so they can be downloaded again. Their files are deleted at once unless "Keep removed mods' files"
   is on ("trash.days", default 0);
-  config files get a backup before the first write of a session.
+  config files get a backup before gachamod's first write to them, kept from then on.
 - Anything automatic that might not work for every mod (like "toggles only while on screen") keeps the author's
   files and can be undone for one mod at a time, not only for all of them at once.
 
@@ -127,7 +127,7 @@ Cargo.toml dependencies: add a crate to `crates/gacha-core/Cargo.toml` with Edit
 - A game's Mods folder comes only from `games::mods_dir(db, game)` (importer folder: `games::importer_dir`).
   A missing Mods folder is made again only when its parent still has d3dx.ini (a fresh loader install). One picked
   somewhere else (D:\ZZZ Mods) is never remade, since an empty folder would wipe the library on the next scan.
-  Otherwise `mods_dir` returns NotSetUp ("has no Mods folder at ... anymore"), the games list sets `modsMissing`
+  Otherwise `mods_dir` returns NotSetUp ("has no Mods folder at ... right now"), the games list sets `modsMissing`
   (`games::mods_missing`), a scan fails before touching the rows so the library stays, and the Mods page shows
   "Mods folder not found" with a way to pick it again or install the loader.
 - A mod is a folder under Mods. It is off when its name starts with `DISABLED` (3DMigoto's d3dx.ini has
@@ -579,7 +579,7 @@ Rust `ini.rs`:
   (`[KeyJacket]` -> "Jacket"), problems (missing Resource files, unreadable inis, no inis), conflicts (other enabled
   mods sharing hashes), readmes (txt/md files under 64 KB in the mod root, first 8 KB).
 - d3dx_user.ini read/write per research section 3: keep all other lines exactly; write a backup
-  `d3dx_user.ini.gachamod.bak` before the first write of a session; values formatted like 3DMigoto (%.9g: "1", "0.5").
+  `d3dx_user.ini.gachamod.bak` before gachamod's first write ever (never replaced after); values formatted like 3DMigoto (%.9g: "1", "0.5").
 - conflicts: group enabled mods by shared hashes. Ignore hashes that 5 or more enabled mods share (common shared
   buffers, often UI or effects). Include the character when all mods in a group share one.
 - lint: problems for every mod, on or off, worst first. Severity says what happens in game:
@@ -714,6 +714,16 @@ place. `import(game, manager, {mode, picked})` refuses while that manager or the
 5. Makes a profile from each preset with exactly its mods on (and its option values, from JASM). A name already taken
    gets " (<Manager>)". A preset whose mods are all missing is skipped with a note. Profiles come in the manager's
    order (JASM's `Index`, file order for Peaky and WuWa Mod Manager), and the message names each one as it was made.
+   A preset's mod that isn't on this PC but has a GameBanana link (IMM's `source`) gets a new id in the profile, and
+   the result's `downloads` has a queue request for it with that id as its setup's sidecar id. Nothing downloads
+   until the user clicks "Download them" in the toast (`migrate_download`, which runs `pack::resolve` for the file
+   ids and queues them); the installed mod then lands in its profiles.
+
+Before copying, `import` checks the free space on the drive with Mods: the copies plus 5% and 256 MB must fit, else it
+refuses with "Not enough free space" (and a View storage button). Setting `migrate.done` records, per game and
+manager, the profile made from each preset and the library id of each copy; `detect` and `import` leave those out
+while the profile or copy still exists, so a second Bring in (or the first start after Settings > Mods did one) makes
+nothing twice. imm.rs's move records its profiles there too, and `undo` forgets what it took back.
 
 `mode` is "copy" (default) or "move". Copy leaves the manager working: its links in Mods stay and are adopted (the
 files stay in its folder; turning one off in gachamod renames the link), and only the mods it has off are copied in,
@@ -756,7 +766,10 @@ What is read, per manager:
 - WuWa Mod Manager: `<Mods>\presets.json` (`{presets: {id: {name, enabled_mods}}}`, ids from each mod.json).
 - GB Mod Manager: `%USERPROFILE%\.gb-mod-manager\store.json` (`mods: {name, gbId, installPath, enabled}`).
 - Integrated Mod Manager: presets in `config<CODE>.json` (`[{name, data: ["Character\\Mod"]}]`), found before and
-  after imm.rs moves its mods.
+  after imm.rs moves its mods, and `<Mods>\Presets\<name>.txt` (one `Character\Mod` a line), which IMM's own
+  uninstall leaves when it puts the mods back in Mods. Its `data` gives each mod's GameBanana link, tags and note.
+  This row shows only when IMM has no mods left to move; otherwise imm.rs's move makes the profiles. IMM 1.x's
+  folders ("DISABLED (Managed by IMM)", "Mods (Managed by IMM)") move like the current ones.
 - Any other link in Mods to a folder outside it: that folder is offered as "Another mod manager" (uyujkk's
   Integrated Mod Manager, for one).
 
@@ -826,7 +839,9 @@ UI:
   with a Confirm, since they move folders; the rest from migrate.detect get "Bring in" (copy, one click, Undo in the
   toast) and "Move instead" with a Confirm when they keep mods outside Mods; a manager that is open shows "Check
   again"; "Choose a folder" and "Choose a backup file" pass `picked` for SkinSelectImpact and Fairy's Secret Folder).
-  The first start (Onboarding) names the managers found (lib/otherManagers.ts) and links there.
+  The first start (Onboarding) offers all of them at once: `lib/bringIn.ts` finds every manager with mods or presets
+  for each game that has a Mods folder (`findAll`) and brings them in one after another (`bringInAll`): IMM and No
+  Reload Mod Manager move, the rest copy. One Undo history entry takes the copies and profiles back.
 - Demo handlers with believable data for every command.
 
 ## Downloads and Browse (ONLINE)
@@ -1162,8 +1177,11 @@ UI:
 - First start (`screens/settings/Onboarding.tsx`, `lib/setup.ts`), no window and no questions:
   - When XXMI Launcher already has a game with a Mods folder, the app opens on it. One toast says what was found and
     that usage counts and crash reports are sent ("Turn those off"); others offer loaders for other games on this PC
-    and moving mods Integrated Mod Manager keeps. A card bottom left (not a window) offers the Mods layouts, with the
-    one resembling a manager found already picked; the setup page has the same picker. See "Library".
+    and moving mods Integrated Mod Manager keeps. A card bottom left (not a window) offers "Bring them in" when other
+    managers left mods or presets on this PC (one click for every manager and game, with a Waiting line naming each,
+    then "View mods"; a manager that is open is named, with a button to Other managers), then the Mods layouts, with
+    the one resembling a manager found already picked; the setup page has the same picker. The card shows again
+    after the setup page installs the loaders. See "Library".
   - When no game has a Mods folder, the main view is the setup page: the games found and one button, "Install mod
     loaders", which downloads XXMI Launcher and each game's loader from GitHub and sets them up
     (`xxmi_install`, gacha-core `xxmi_setup.rs`; progress on "xxmi-setup"). No game found: "Look again". The page
@@ -1209,7 +1227,7 @@ UI:
   graphics driver and WebView2 crash entries from the Windows event log, and the end of WebView2's `chrome_debug.log`
   when there is one. WebView2 only writes that file when gachamod starts with `--browser-log`, which adds
   `--enable-logging --v=0` to every window's flags and makes WebView2 open a console window. While crash reports are
-  on, a summary of each incident goes to the developer as a `render` crash report (docs/telemetry.md). Feedback with logs
+  on, a summary of each incident goes to me as a `render` crash report (docs/telemetry.md). Feedback with logs
   attached sends the newest incident too.
 - New mods turn on when they install ("mods.enableNew", default on; Settings, Mods, and the Downloads header). The
   runner's install toast lists the new ids (`installed`) and `library/afterInstall.ts` turns them on with the one-skin
@@ -1290,8 +1308,9 @@ UI:
     place), then go out as events.
   - In the background with no game and no download running, a downloaded update installs through setup's quiet
     apply and the new version starts with `--background` (no window).
-- Check this game (`gamecheck.rs`, `screens/settings/GameCheck.tsx`, opened from the Help menu, Settings, Feedback and privacy,
-  privacy and logs, and the search): five steps through switching skins while playing, each answered Yes, No or Skip, next to
+- Test the in-game menu (`gamecheck.rs`, `screens/settings/GameCheck.tsx`; Settings, Feedback and privacy and In game,
+  the search and the Tester option tag; only with tester options on, in a game whose menu isn't confirmed, see
+  Settings below): five steps through switching skins while playing, each answered Yes, No or Skip, next to
   what gachamod saw by itself (the game saved a pick, gachamod opened the menu, it read a pick back). The answers and
   the game's setup go to PostHog as one `game check` event. docs/testing.md is the tester's side.
 - `npm run installer` builds the installer and gachamod setup with build-machine folders written as `~`
@@ -1380,19 +1399,41 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
 
 - `Settings.tsx` (view "settings"): pages listed on the left in groups (`Paged.tsx`). A page
   holds the panels that belong together, so the list stays short. The groups follow the usual desktop order (the
-  app in general, what it manages, the services it connects to, then feedback and the version), and no page is a
-  single tiny panel that belongs with another. Page ids, with their panel ids: General has "general" (general,
-  graphics), "appearance" (appearance, layout, themes), "hotkeys" and "fun"; Games and mods has "games" (games,
-  xxmi), "launch" (launch, game-start), "mods" (others, packs, mods, mod-folders, automatic, broken-mods, storage),
-  "ingame" (In game: ingame, keylist, reload), "downloads" (installing), "disk" (Storage: disk, disk-big, disk-dupes)
-  and "makers" (For mod makers: dev, migoto, hash); Online has "gamebanana" (account, integrations, creators, adult), "ai" and "extensions";
-  App has "feedback" (feedback, privacy, logs) and "about" (about, updates, transfer, repair). The pages are `PAGES`
-  and the panels `SECTIONS` in `settingsSearch.ts`. Old page ids that are now panels ("account", "creators") still
-  route, to the page that holds them.
-- Page names are a word or two: General, Appearance, Hotkeys, Fun, Games, Launch, Mods, In game, Downloads, Storage,
-  For mod makers, GameBanana, AI helper, Extensions, Feedback and privacy, About and updates. Each page's hover tip lists everything on it, and its `keywords` keep the older long names
+  app in general, what it manages, the services it connects to, then feedback and the version, and last Advanced),
+  and no page is a single tiny panel that belongs with another. Page ids, with their panel ids (the ones after the
+  bar are under the page's Advanced settings): General has "general" (general, background, desktop-shortcuts |
+  graphics), "appearance" (appearance, layout | themes), "hotkeys" (menu-keys, shortcuts | hotkeys, keylist-key) and
+  "fun"; Games and mods has "games" (games | xxmi), "mods" (others, a copy of packs, mods, mod-folders, automatic,
+  storage | mods-reload, rescans, broken-mods), "ingame" (In game: ingame | keylist, reload, a copy of tester),
+  "downloads" (installing | new-mods) and "disk" (Storage: disk, disk-big, disk-dupes | disk-cache, disk-backups);
+  Online has "gamebanana" (account, adult | integrations, creators, browse), "sharing" (packs | a copy of
+  integrations), "ai" and "extensions"; App has "feedback" (feedback, privacy | tester, lookups, logs) and "about"
+  (about, updates | transfer, repair); Advanced has "launch" (launch, game-start) and "makers" (For mod makers: dev,
+  migoto, hash). The pages are `PAGES` and the panels `SECTIONS` in `settingsSearch.ts`. Old page ids that are now
+  panels ("account", "creators") still route, to the page that holds them.
+- Simple and advanced: a page shows what most people change, and the rest sits under one closed "Advanced settings"
+  row at its end (`More` in `Paged.tsx`, a full-width outlined row with a chevron; its tip names the panels in it).
+  Opening it shows those panels in place; each page remembers it (localStorage "gm.settings.open", `more.<page>`).
+  Basic: language and startup, theme and layout, game folders and installing the mod loader, bringing mods from other
+  managers, Mods folders, mod update checks, the trash, the in-game menu with its switch and key, the GameBanana
+  account and mods for adults, usage counts and crash reports, and gachamod's version and updates. Under Advanced
+  settings: hardware acceleration and the rendering log, custom themes, profile hotkeys and the key list key, XXMI
+  Launcher, reloading the game, watching the Mods folders, mods a game update broke, the key list, new mods' files
+  and keys, the picture and window caches, backups, 1-click installs, creators, Browse, testing the in-game menu,
+  online lookups, log files, settings transfer, and repair and reset. Pages only tinkerers need (Launch, For mod
+  makers) are in the Advanced group at the end of the list, which starts closed and remembers being opened (`fold`,
+  key `group`), like the Advanced group at the end of Chrome's settings. A page in it that's showing stays listed.
+  The split is per panel: a panel with both kinds became two ("Turning mods on" and "Reloading the game"). Mouse,
+  keyboard (Enter, Space, the arrow keys in the list) and controller all open both. `SECTIONS` marks a panel under
+  Advanced settings `more: true`, and `settingsSearch.test.ts` checks it against what `Settings.tsx` draws after
+  `{more("page")}`.
+- The search finds everything, folded or not. A route to a panel or row under a closed Advanced settings or in the
+  closed group opens them first and stays that way, as if opened by hand, then scrolls and flashes as usual
+  (`foldsFor` in searchMatch.ts, `underMore` and `panelFor` in menuSearch.ts).
+- Page names are a word or two: General, Appearance, Hotkeys, Fun, Games, Mods, In game, Downloads, Storage,
+  GameBanana, Sharing, AI helper, Extensions, Feedback and privacy, About and updates, Launch, For mod makers. Each page's hover tip lists everything on it, and its `keywords` keep the older long names
   ("Mods and downloads", "About and updates") so the search still finds them. A panel holds one kind of setting under
-  a heading that names it: "Downloads and installing", "Mod update checks and rescans", "Mods a game update broke",
+  a heading that names it: "Downloads and installing", "Mod update checks", "Mods a game update broke",
   "Trash and removed mods", "Hardware acceleration and rendering log", "gachamod updates", "Repair, reset or
   uninstall". A setting that fits no panel gets a new panel, not a row under a vague heading. The ids stay short and
   stable; only the names change.
@@ -1424,11 +1465,22 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   `go({ view: "settings", section })` with a page id, a panel id (`storage`, `themes`) or a row id
   (`set-trash-days`, `set-onscreen` ...), which opens its page, scrolls to the panel or row and flashes it. A page
   that renders nothing is left out of the list.
-- A setting sits where people look for it, and some show twice. Mods folders (`mod-folders`, on the Mods and
-  downloads page) lists each game's Mods folder with Detect again, Change and Install mod loader or Find it; the same
-  folders are under Games and their folders. Run as administrator is a panel on Launch options and a row under
-  In-game profile hotkeys (one shared state in `Feedback.tsx`). The rendering log is under Log files and next to
-  Hardware acceleration.
+- A setting sits where people look for it, and some show twice. Mods folders (`mod-folders`, on the Mods page) lists
+  each game's Mods folder with Detect again, Change and Install mod loader or Find it; the same folders are under Games
+  and their folders. Run as administrator is a panel on Launch options and a row under In-game profile hotkeys (one
+  shared state in `Feedback.tsx`). The rendering log is under Log files and next to Hardware acceleration. A copy has
+  no ids (`copy`), so a route lands on the one that has them: .gachamod files on Sharing (copy on Mods), 1-click installs
+  on GameBanana (copy on Sharing), Testing the in-game menu on Feedback and privacy (copy on In game). Copies share one
+  state.
+- Sharing (page "sharing", Online): ".gachamod files" (`PacksPanel` in modtools/ToolsPanels.tsx: share this game's
+  library, share every game, import a .gachamod) and, under Advanced settings, what opens 1-click links and .gachamod
+  files. Its keywords find it for "share", "send mods to a friend", "export", "import" and "pack".
+- Testing the in-game menu (panel "tester"): the Tester options switch (`ui.testerOk`, asks first in
+  `ingame/TesterConfirm.tsx`) and, while it's on, "Test the in-game menu" for the game picked in the sidebar when its
+  menu isn't confirmed (`LiveInfo.checked`, live.rs `drawn_menu_open`; confirmed: Zenless Zone Zero, Genshin Impact,
+  Star Rail, Honkai Impact 3rd). The test walks the player through trying the menu and sends me what worked and what
+  didn't, since I can't test every game myself (`GameCheck.tsx`). In a confirmed game nothing about the test shows:
+  not the row, not the search entries (`menuTestShown` in ingame/data.ts), and the dialog says the game doesn't need it.
 - Launch (`Launch.tsx`, page "launch") has the Launch options panel, and For mod makers (`ModMakers.tsx`, page
   "makers") has Mod maker switches (`MigotoSection`), two views of one launch config per game (`useLaunch`) saved
   together 400 ms after the last change; leaving the page sends an edit that is still waiting. They show the game picked in the sidebar,
@@ -1436,9 +1488,9 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   "in XXMI Launcher" or "Only XXMI Launcher") shows an "Open XXMI Launcher" button next to it. "Start with" is hidden
   for community games. For mod makers also has Files and logs (3DMigoto's log, the shader cache, frame dumps, saved
   mod options; "dev") and Find a hash ("hash"). Log settings in Files and logs goes to Mod maker switches.
-- In game (`InGame.tsx`, page "ingame") has Switch skins in game (InGamePanel), Key list in game (KeyListPanel) and
-  Reloading mods in game ("reload": reload after every change, reload when you go back to the game, and the reload
-  key, a copy of the one under Hotkeys sharing one pref).
+- In game (`InGame.tsx`, page "ingame") has Switch skins in game (InGamePanel) and, under Advanced settings, Key list
+  in game (KeyListPanel), Reloading mods in game ("reload": reload after every change, reload when you go back to the
+  game, and the reload key, a copy of the one under Hotkeys sharing one pref) and a copy of Testing the in-game menu.
 - The developer console (`src/dev/console`) opens on the backquote key in the app and the demo. Developer console
   under Settings, Feedback and privacy, Log files ("ui.console", default on) turns the key off. Commands that set up
   dummy data say they only work in the browser demo when run in the app.
@@ -1453,7 +1505,7 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
 - Appearance: theme per game with previews, light or dark for every theme at once ("Match the game" keeps each game's
   look: Teyvat and Talos-II light, the rest dark; or all dark, all light, follow the system; pref "gm.schemeMode"),
   with a per-theme choice under "Match the game", and accent, a swatch or any colour from the picker (the "Theme and colours" panel); Mods layout (four drawn
-  previews), layout (density, sidebar side, nav style, buttons), text size, zoom, animations and first-start hints ("Layout, text size and animations");
+  previews), layout (density, sidebar side, nav style, buttons), text size, zoom and animations ("Layout, text size and animations");
   themes keep their designed corners (the old Corners option is gone, and a saved "corners" is ignored). Zoom
   (`lib/zoom.ts`, "gm.zoom") scales the whole window with the webview's zoom (CSS zoom on <html> in the browser demo):
   Ctrl+= and Ctrl+- step it, Ctrl+0 resets, the level shows at the top of the window for a moment, and the Zoom row has minus,
@@ -1465,9 +1517,10 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   themes: list, apply, delete with Undo, import/export as JSON, an editor with a stylesheet box and the list of parts
   it can style, and "Make one with your chatbot" (AI task "theme"). Applying is lib/theme.ts (THEMES).
 - What gachamod does by itself has one switch each, all prefs in `automatic.ts` that other areas read. They sit in
-  three panels of Mods and downloads: "Mod update checks and rescans" (mod updates, watching Mods folders, rescans), "Downloads
-  and installing" (archives, every mod in an archive, slow downloads, on-screen toggles for new mods) and "Mods a
-  game update broke" (new fixers, the warnings). gachamod's own updates are not a mod setting: their control is under
+  these panels: on Mods, "Mod update checks" (mod updates) and under Advanced settings "Watching the Mods folders"
+  (watching, rescans) and "Mods a game update broke" (new fixers, the warnings); on Downloads, "Downloads and
+  installing" (archives, every mod in an archive, slow downloads) and under Advanced settings "New mods' files and
+  keys" (files gachamod can't place, on-screen toggles for new mods). gachamod's own updates are not a mod setting: their control is under
   About and updates, gachamod updates, above Check now. The prefs: `appUpdateModePref`
   ("app.updateCheck": Install, Only tell me or Off, shown as "Update gachamod automatically"), `modUpdateCheckPref` ("updates.check"), `watchModsPref` ("library.watch", default on, shown as "Watch Mods
   folders for changes"; the backend reads it), `autoRescanPref` ("library.autoScan": Mods and the
@@ -1478,6 +1531,7 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   Mods, Trash). Lowering it asks first when files would go now (that can't be undone). `trashPhrase()` finishes a
   sentence about it for LIBRARY's texts ("stay on your PC for 14 days").
 - Creators: "Name styles from GameBanana" (`creatorStylesPref`), "Uberstyles on creator pages" (`uberstylesPref`),
+  "Creator support links" (`supportLinksPref`, on; creator and mod pages; off also stops reading descriptions for them),
   then followed, favourite, prioritized and blocked lists from prefs `creators`, each name a link to the creator's
   page, an x to remove (setCreatorFlag, with Undo).
 - AI helper: off / most useful (default) / everything, the chatbot, and the jobs as buttons.
@@ -1488,9 +1542,10 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   moves everything else (the database, trash, extensions) to `backups/before-reset-<time>/`. Mods folders, games
   and XXMI Launcher are outside the data folder. The confirm says logs and earlier backups stay, and has Show data
   folder and View backups (Settings, Storage, Backups) buttons.
-- "Turning mods on and reloading the game" also has "Shuffle outfits" (`screens/library/shuffle.ts`, pref "mods.shuffle": off, each Play, once a day at
+- "Turning mods on" (turn on new mods, "Another skin already on" per game) also has "Shuffle outfits" (`screens/library/shuffle.ts`, pref "mods.shuffle": off, each Play, once a day at
   the first Play): every character with two or more mods gets one of them on at random and the others off, as one
   change with Undo. Mods hidden as for adults stay out. Also a dice button on Mods and "Shuffle outfits" in search.
+  "Reloading the game" (under Advanced settings) has reload after each change and "Reload when you go back" per game.
 - Fun extras (`FunSection.tsx`, `lib/fun.ts`), all off by default:
   - Chill mode ("fun.chill", html[data-chill], `styles/fun.css`): the app's own words in lower case. Content keeps
     its case (mod, character, creator and profile names, descriptions, comments, tags, paths, fields); a line that
@@ -1630,6 +1685,7 @@ with Restart. Each choice's hint says what it does to speed.
   Recycle Bin. Each row's
   picture is the library's `Preview` with the mod's `preview`, `thumb` and `nsfw` from the report, so a mod whose
   `thumb` is null (a GameBanana URL, a GIF, a small picture, a thumbnail not made yet) still shows its picture.
+- Panel "disk-cache" (under Advanced settings, with "disk-backups"): Picture and window caches, the two settings above.
 - Panel "disk-dupes": mods installed twice. "same": the files match byte for byte, leaving out dot files (the sidecar)
   and `preview.*` pictures; candidates are grouped by file names and sizes first, and only those are hashed.
   "download": the same GameBanana file and variant installed twice with files that differ now (sub-mods and their

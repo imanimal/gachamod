@@ -286,3 +286,34 @@ fn repo_examples_check_out() {
         assert_eq!(r.extension.kind, p.kind);
     }
 }
+
+#[test]
+fn a_failed_update_puts_the_old_version_back() {
+    let data = tempfile::tempdir().unwrap();
+    let db = Db::memory().unwrap();
+    let src = data.path().join("src");
+    write_pkg(&src, "build-notes");
+    install_folder(&db, data.path(), &src).unwrap();
+    let dest = root(data.path()).join("build-notes");
+    assert!(dest.join("notes.html").is_file());
+    // a staged copy that isn't there can't be put in place: the installed one must come back
+    let m = read_manifest(&src).unwrap();
+    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None).is_err());
+    assert!(dest.join("notes.html").is_file(), "the old version came back");
+}
+
+#[test]
+fn a_package_too_big_never_touches_the_file_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("pkg.zip");
+    fs::write(&out, "an older package").unwrap();
+    // random bytes don't compress, so this is over the limit
+    let mut big = vec![0u8; MAX_PACKAGE as usize + 1024];
+    let mut x = 0x2545_f491u32;
+    for b in big.iter_mut() { x ^= x << 13; x ^= x >> 17; x ^= x << 5; *b = x as u8; }
+    assert!(zip_files(&out, &[("a.bin".into(), big)]).is_err());
+    assert_eq!(fs::read_to_string(&out).unwrap(), "an older package");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1, "the temporary file is gone");
+    zip_files(&out, &[("a.txt".into(), b"hi".to_vec())]).unwrap();
+    assert!(zip::ZipArchive::new(fs::File::open(&out).unwrap()).is_ok());
+}

@@ -65,7 +65,8 @@ pub async fn extensions_install(st: State<'_, AppState>, source: String, entry: 
     let zip = ext::download_package(&st.http, &entry, &st.data_dir.join("staging")).await?;
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
-        let r = ext::install_zip(&*lock(&db)?, &data, &zip, Some((&entry.id, &entry.version)), Some(source));
+        // the downloaded zip goes whatever happens, a stuck database included
+        let r = lock(&db).and_then(|d| ext::install_zip(&d, &data, &zip, Some((&entry.id, &entry.version)), Some(source)));
         let _ = std::fs::remove_file(&zip);
         r
     }).await

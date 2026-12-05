@@ -7,10 +7,10 @@
 //! latest_version}, Importers.<CODE>.Importer.{game_folder, importer_folder, launch_options, process_priority,
 //! window_mode, run_pre_launch*, run_post_load*, custom_launch*, unlock_fps ...}, Importers.<CODE>.Migoto.{
 //! enable_hunting, dump_shaders, mute_warnings, log_level, enforce_rendering ...}.
-//! Writes keep every other key, its order and the file's indentation, back the file up once per app session
+//! Writes keep every other key, its order and the file's indentation, back the file up before gachamod's first write
 //! (`XXMI Launcher Config.json.gachamod.bak`), and refuse while XXMI Launcher runs (it rewrites the file on exit).
 
-use crate::error::{Error, Result};
+use crate::error::{Error, IoAt, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -71,7 +71,7 @@ fn exe_path(root: &Path) -> PathBuf { root.join("Resources").join("Bin").join(EX
 
 fn require_root(custom: Option<&str>) -> Result<PathBuf> {
     find_root(custom).ok_or_else(|| Error::NotSetUp(
-        "XXMI Launcher isn't installed. Get it from GitHub, or pick the folder in Settings".into()))
+        "XXMI Launcher isn't installed, or it moved. Install it or pick the XXMI Launcher folder in Settings".into()))
 }
 
 // The parsed config, cached by file time: `games::list` asks for versions often.
@@ -292,10 +292,21 @@ pub fn write_patch(path: &Path, code: &str, patch: &Value) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let out = patch_text(&text, code, patch)?;
     if out == text { return Ok(()); }
+    still_json(&text, &out)?;
     backup_once(path)?;
     write_atomic(path, out.as_bytes())?;
     if let Ok(mut c) = CACHE.lock() { *c = None; }
     Ok(())
+}
+
+/// The changed config still reads as JSON when the old one did, so a slip in the writer can never leave XXMI Launcher
+/// with settings it can't load.
+fn still_json(old: &str, new: &str) -> Result<()> {
+    let reads = |t: &str| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}'));
+    match (reads(old), reads(new)) {
+        (Ok(_), Err(e)) => Err(Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e)),
+        _ => Ok(()),
+    }
 }
 
 /// Set values anywhere in the config (each a key path and a value), keeping everything else as XXMI wrote it.
@@ -316,6 +327,7 @@ pub fn write_paths(path: &Path, sets: &[(Vec<&str>, Value)]) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let out = set_paths_text(&text, sets)?;
     if out == text { return Ok(()); }
+    still_json(&text, &out)?;
     backup_once(path)?;
     write_atomic(path, out.as_bytes())?;
     if let Ok(mut c) = CACHE.lock() { *c = None; }
@@ -341,28 +353,53 @@ pub fn patch_text(text: &str, code: &str, patch: &Value) -> Result<String> {
     Ok(out)
 }
 
-static BACKED_UP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-/// Copy `path` to `<name>.gachamod.bak` before its first write in this app session.
+/// Copy `path` to `<name>.gachamod.bak` before gachamod's first write to it. An existing copy is never replaced, so
+/// it stays the file from before gachamod ever changed it.
 pub(crate) fn backup_once(path: &Path) -> Result<()> {
-    let mut done = BACKED_UP.lock().map_err(|_| Error::Invalid("Backup state is unavailable. Restart gachamod".into()))?;
-    if done.iter().any(|p| p == path) { return Ok(()); }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".gachamod.bak");
-    std::fs::copy(path, path.with_file_name(name))?;
-    done.push(path.to_path_buf());
-    Ok(())
+    keep_copy(path, &path.with_file_name(name))
 }
 
-/// Write a file through a temporary file in the same folder and a rename, so a crash never leaves half a file.
+/// Copy `path` to `bak` unless `bak` is already there. The copy is written whole or not at all, so a crash can't
+/// leave a half copy that would then never be replaced. Nothing to copy when `path` doesn't exist.
+pub(crate) fn keep_copy(path: &Path, bak: &Path) -> Result<()> {
+    if bak.exists() || !path.is_file() { return Ok(()); }
+    let bytes = std::fs::read(path).at(path)?;
+    write_atomic(bak, &bytes)
+}
+
+/// One write at a time, so two writers to the same file never share its temporary file.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Write a file through a temporary file in the same folder, flushed to disk and then renamed over it, so a crash, a
+/// full drive or a file in use never leaves half a file. A file that already holds `bytes` isn't touched. A link is
+/// written through to the file it points at.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let path = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).at(path)?,
+        _ => path.to_path_buf(),
+    };
+    if let Ok(m) = std::fs::metadata(&path) {
+        if m.len() == bytes.len() as u64 && std::fs::read(&path).is_ok_and(|old| old == bytes) { return Ok(()); }
+        if m.permissions().readonly() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return Err(Error::Conflict(format!("\"{name}\" is read-only, so gachamod left it alone. Clear Read-only in the file's Properties, then try again")));
+        }
+    }
     let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     tmp_name.push(".gachamod-tmp");
     let tmp = path.with_file_name(tmp_name);
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    let written = std::fs::File::create(&tmp).and_then(|mut f| { f.write_all(bytes)?; f.sync_all() });
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
+        return Err(e).at(&path);
+    }
+    if let Err(e) = crate::ini::rename_retry(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     Ok(())
 }
@@ -685,7 +722,59 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["Importers"]["ZZMI"]["Importer"]["launch_options"], "-b");
         assert!(!dir.join(format!("{CONFIG_FILE}.gachamod-tmp")).exists());
+        // XXMI changed it since, maybe in another run of gachamod: the copy still is the file from before gachamod
+        std::fs::write(&path, FIXTURE.replace("ZZMI", "ZZMI ")).unwrap();
+        write_patch(&path, "GIMI", &json!({ "Importer": { "launch_options": "-c" } })).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), FIXTURE, "the first copy is never replaced");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_writes_leave_the_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d3dx_user.ini");
+        std::fs::write(&path, "[Constants]\r\n").unwrap();
+        // the same bytes: not written again, so the file's time stays
+        let at = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_atomic(&path, b"[Constants]\r\n").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), at);
+        write_atomic(&path, b"[Constants]\r\n$a = 1\r\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[Constants]\r\n$a = 1\r\n");
+        // a read-only file is refused and stays as it was
+        let mut ro = std::fs::metadata(&path).unwrap().permissions();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&path, ro.clone()).unwrap();
+        let err = write_atomic(&path, b"other").unwrap_err();
+        assert_eq!(err.kind(), "conflict");
+        assert!(err.to_string().contains("read-only"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"[Constants]\r\n$a = 1\r\n");
+        ro.set_readonly(false);
+        std::fs::set_permissions(&path, ro).unwrap();
+        // nothing left beside it
+        let names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["d3dx_user.ini".to_string()]);
+    }
+
+    #[test]
+    fn a_config_that_stops_reading_as_json_is_never_written() {
+        assert!(still_json("{\"a\": 1}", "{\"a\": 1,}").is_err());
+        assert!(still_json("\u{feff}{}", "\u{feff}{\"a\": 2}").is_ok());
+        // a file serde can't read either (Python's NaN) isn't judged by it
+        assert!(still_json("{\"a\": NaN}", "{\"a\": NaN, \"b\": 1}").is_ok());
+    }
+
+    #[test]
+    fn a_kept_copy_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, bak) = (dir.path().join("d3dx.ini"), dir.path().join("d3dx.ini.gachamod.bak"));
+        keep_copy(&path, &bak).unwrap();
+        assert!(!bak.exists(), "no file, no copy");
+        std::fs::write(&path, "first").unwrap();
+        keep_copy(&path, &bak).unwrap();
+        std::fs::write(&path, "second").unwrap();
+        keep_copy(&path, &bak).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "first");
     }
 
     #[test]

@@ -90,10 +90,25 @@ pub fn remove(data_dir: &Path, game: &str, file_id: u64) -> Result<()> {
     };
     let gone = all.remove(at);
     let dir = PathBuf::from(&gone.dir);
-    if dir.starts_with(&base) && dir != base && dir.exists() { std::fs::remove_dir_all(&dir)?; }
-    if let Some(up) = dir.parent().filter(|p| *p != base && p.starts_with(&base)) { let _ = std::fs::remove_dir(up); }
-    std::fs::write(&path, serde_json::to_string_pretty(&all).map_err(|e| Error::Invalid(e.to_string()))?)?;
-    Ok(())
+    if own_folder(&base, &dir) { std::fs::remove_dir_all(&dir)?; }
+    if let Some(up) = dir.parent().filter(|p| own_folder(&base, p)) { let _ = std::fs::remove_dir(up); }
+    save_list(&path, &all)
+}
+
+/// Write the list whole or not at all.
+fn save_list(path: &Path, all: &[FixerFile]) -> Result<()> {
+    crate::xxmi::write_atomic(path, serde_json::to_string_pretty(all).map_err(|e| Error::Invalid(e.to_string()))?.as_bytes())
+}
+
+/// `dir` is a folder below `base` (the game's fixers folder) by plain names only, with no `..`, and still below it
+/// once links on the way there are followed. Only such a folder is ever deleted. A link at `dir` itself is fine:
+/// deleting it takes the link away, not what it points at.
+fn own_folder(base: &Path, dir: &Path) -> bool {
+    use std::path::Component;
+    let Ok(rest) = dir.strip_prefix(base) else { return false };
+    if rest.as_os_str().is_empty() || !rest.components().all(|c| matches!(c, Component::Normal(_))) { return false; }
+    let (Some(parent), Ok(real_base)) = (dir.parent(), std::fs::canonicalize(base)) else { return false };
+    std::fs::symlink_metadata(dir).is_ok() && std::fs::canonicalize(parent).is_ok_and(|p| p.starts_with(&real_base))
 }
 
 /// Two file ids that are the same once a JavaScript number has rounded one of them: the screen only ever holds the
@@ -111,15 +126,12 @@ fn remember(data_dir: &Path, game: &str, entry: &FixerFile) -> Result<()> {
     let base = root(data_dir, game)?;
     for old in all.iter().filter(|f| f.file_id != entry.file_id && same_fixer(f, entry) && f.dir != entry.dir) {
         let dir = PathBuf::from(&old.dir);
-        // only a folder of its own inside the fixers folder
-        if dir.starts_with(&base) && dir != base { let _ = std::fs::remove_dir_all(&dir); }
-        if let Some(up) = dir.parent().filter(|p| *p != base && p.starts_with(&base)) { let _ = std::fs::remove_dir(up); }
+        if own_folder(&base, &dir) { let _ = std::fs::remove_dir_all(&dir); }
+        if let Some(up) = dir.parent().filter(|p| own_folder(&base, p)) { let _ = std::fs::remove_dir(up); }
     }
     all.retain(|f| f.file_id != entry.file_id && !same_fixer(f, entry));
     all.push(entry.clone());
-    let path = root(data_dir, game)?.join(LIST);
-    std::fs::write(&path, serde_json::to_string_pretty(&all).map_err(|e| Error::Invalid(e.to_string()))?)?;
-    Ok(())
+    save_list(&base.join(LIST), &all)
 }
 
 /// Only GameBanana's own https links are downloaded.
@@ -143,7 +155,7 @@ async fn fetch_from(http: &reqwest::Client, data_dir: &Path, game: &str, req: Fi
     if let Some(want) = req.md5.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         if !got.md5.eq_ignore_ascii_case(want) {
             let _ = tokio::fs::remove_dir_all(&tmp).await;
-            return Err(Error::Invalid("The download doesn't match the checksum GameBanana lists. Try again".into()));
+            return Err(Error::Invalid("The download came out different from GameBanana's copy. Try again".into()));
         }
     }
     let (data, game) = (data_dir.to_path_buf(), game.to_string());
@@ -158,10 +170,13 @@ async fn fetch_from(http: &reqwest::Client, data_dir: &Path, game: &str, req: Fi
 pub fn place(data_dir: &Path, game: &str, req: &FixerRequest, downloaded: &Path) -> Result<FixerFile> {
     let file = safe_file_name(&req.file);
     let stem = Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let dir = root(data_dir, game)?.join(folder_name(&req.tool, "Fixer")).join(folder_name(&stem, "Files"));
-    // unpacked beside the folder first: a copy that worked stays until the new one is whole
-    let new = dir.with_file_name(format!("{}.new", folder_name(&stem, "Files")));
-    if new.exists() { std::fs::remove_dir_all(&new)?; }
+    let base = root(data_dir, game)?;
+    let dir = base.join(folder_name(&req.tool, "Fixer")).join(folder_name(&stem, "Files"));
+    // unpacked in a folder of its own first: a copy that worked stays until the new one is whole. Named after the
+    // folder it's for, beside the tools' folders, so it never shares a name with another fixer's folder.
+    let id = link_id(&dir.to_string_lossy());
+    let (new, old) = (base.join(format!(".placing-{id:x}")), base.join(format!(".replaced-{id:x}")));
+    for stale in [&new, &old] { if own_folder(&base, stale) { std::fs::remove_dir_all(stale)?; } }
     std::fs::create_dir_all(&new)?;
     let filled = if crate::archive::detect(downloaded).is_ok() {
         let r = crate::archive::extract(downloaded, &new).map(|_| ());
@@ -172,8 +187,7 @@ pub fn place(data_dir: &Path, game: &str, req: &FixerRequest, downloaded: &Path)
         std::fs::rename(downloaded, &to).or_else(|_| std::fs::copy(downloaded, &to).map(|_| { let _ = std::fs::remove_file(downloaded); })).map_err(Error::from)
     };
     if let Err(e) = filled { let _ = std::fs::remove_dir_all(&new); return Err(e); }
-    if dir.exists() { std::fs::remove_dir_all(&dir)?; }
-    std::fs::rename(&new, &dir)?;
+    if let Err(e) = swap_in(&new, &dir, &old) { let _ = std::fs::remove_dir_all(&new); return Err(e); }
     let entry = FixerFile {
         tool_id: req.tool_id, file_id: req.file_id, tool: req.tool.clone(), file: req.file.clone(),
         dir: dir.to_string_lossy().into_owned(), main: main_of(&dir).to_string_lossy().into_owned(), at: crate::db::now(),
@@ -406,7 +420,9 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
     let start = std::time::Instant::now();
     let stopped = loop {
         if child.try_wait()?.is_some() { break false; }
-        if start.elapsed() > limit {
+        // one stuck printing in a loop would fill the drive: it's stopped like one past the time limit
+        let flooding = !window && std::fs::metadata(&log).is_ok_and(|m| m.len() > OUTPUT_LIMIT);
+        if start.elapsed() > limit || flooding {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -418,15 +434,29 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
-    let mut output = String::new();
-    if let Ok(mut f) = std::fs::File::open(&log) {
-        let mut b = Vec::new();
-        let _ = f.read_to_end(&mut b);
-        output = String::from_utf8_lossy(&b).into_owned();
-    }
+    let output = read_end(&log, 8 * 1024);
     let _ = std::fs::remove_file(&log);
     let tail: String = output.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
     Ok(Ran { window, stopped, output: tail.trim().to_string() })
+}
+
+/// The last `max` bytes of a file as text, without reading the rest.
+fn read_end(path: &Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if f.seek(SeekFrom::Start(len.saturating_sub(max))).is_err() { return String::new(); }
+    let mut b = Vec::new();
+    let _ = f.take(max).read_to_end(&mut b);
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+/// Remove a file, waiting a moment for a program that is still closing to let go of it.
+fn remove_soon(path: &Path) {
+    for _ in 0..10 {
+        if std::fs::remove_file(path).is_ok() || !path.exists() { return; }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 fn lock(shared: &crate::db::Shared) -> Result<std::sync::MutexGuard<'_, crate::db::Db>> {
@@ -578,7 +608,7 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
             let copy = r.dir.join(name);
             if !copy.exists() && std::fs::copy(&main, &copy).is_ok() {
                 let again = launch(&copy, &r.dir, &fixer.tool);
-                let _ = std::fs::remove_file(&copy);
+                remove_soon(&copy);
                 if let Ok(x) = again { ran = x; }
                 after = snapshot(&r.dir);
             }
@@ -828,6 +858,144 @@ mod tests {
         std::fs::write(d.path().join("a.exe"), b"").unwrap();
         std::fs::write(d.path().join("b.exe"), b"").unwrap();
         assert_eq!(main_of(d.path()), d.path());
+        let e = launch(d.path(), d.path(), "Fix").err().unwrap().to_string();
+        assert!(e.contains("more than one program"), "{e}");
+    }
+
+    #[test]
+    fn a_folder_without_a_program_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("fix.ps1"), b"").unwrap();
+        assert_eq!(main_of(d.path()), d.path());
+        let e = launch(d.path(), d.path(), "Fix").err().unwrap().to_string();
+        assert!(e.contains("has no program gachamod can run"), "{e}");
+    }
+
+    #[test]
+    fn only_folders_inside_the_fixers_folder_are_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let base = root(d.path(), "gi").unwrap();
+        std::fs::create_dir_all(base.join("Tool").join("fix")).unwrap();
+        let victim = d.path().join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(victim.join("keep.txt"), "mine").unwrap();
+        assert!(own_folder(&base, &base.join("Tool").join("fix")));
+        assert!(!own_folder(&base, &base), "never the fixers folder itself");
+        assert!(!own_folder(&base, &base.join("Tool").join("..").join("..").join("..").join("victim")));
+        assert!(!own_folder(&base, &victim));
+        assert!(!own_folder(&base, &base.join("gone")), "nothing there, nothing to delete");
+        // a list that names a folder outside (edited by hand, or broken) deletes nothing
+        let entry = FixerFile { file_id: 5, dir: base.join("Tool").join("..").join("..").join("..").join("victim").to_string_lossy().into_owned(), ..Default::default() };
+        std::fs::write(base.join(LIST), serde_json::to_string(&vec![entry]).unwrap()).unwrap();
+        remove(d.path(), "gi", 5).unwrap();
+        assert_eq!(std::fs::read_to_string(victim.join("keep.txt")).unwrap(), "mine");
+        assert!(!base.join(format!("{LIST}.gachamod-tmp")).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_out_of_the_fixers_folder_is_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let base = root(d.path(), "gi").unwrap();
+        std::fs::create_dir_all(&base).unwrap();
+        let outside = d.path().join("outside");
+        std::fs::create_dir_all(outside.join("fix")).unwrap();
+        std::fs::write(outside.join("fix").join("keep.txt"), "mine").unwrap();
+        let link = base.join("Tool");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap();
+        assert!(made.status.success());
+        assert!(!own_folder(&base, &link.join("fix")), "a folder reached through a link out isn't ours");
+        assert!(own_folder(&base, &link), "the link itself is");
+        let entry = FixerFile { file_id: 6, dir: link.join("fix").to_string_lossy().into_owned(), ..Default::default() };
+        std::fs::write(base.join(LIST), serde_json::to_string(&vec![entry]).unwrap()).unwrap();
+        remove(d.path(), "gi", 6).unwrap();
+        assert_eq!(std::fs::read_to_string(outside.join("fix").join("keep.txt")).unwrap(), "mine");
+        let _ = std::fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn a_new_copy_never_takes_another_fixers_folder() {
+        let d = tempfile::tempdir().unwrap();
+        // "fix.new.exe" lives in a folder named "fix.new", which the unpacking of "fix.exe" used to clear
+        let dl = d.path().join("fix.new.exe");
+        std::fs::write(&dl, b"MZ one").unwrap();
+        let mut a = req("fix.new.exe", 1);
+        a.tool_id = 1;
+        let first = place(d.path(), "gi", &a, &dl).unwrap();
+        let dl = d.path().join("fix.exe");
+        std::fs::write(&dl, b"MZ two").unwrap();
+        let mut b = req("fix.exe", 2);
+        b.tool_id = 2;
+        let second = place(d.path(), "gi", &b, &dl).unwrap();
+        assert!(Path::new(&first.main).is_file() && Path::new(&second.main).is_file());
+        assert_eq!(list(d.path(), "gi").unwrap().len(), 2);
+        // placing again swaps the copy in and leaves nothing beside it
+        std::fs::write(&dl, b"MZ three").unwrap();
+        place(d.path(), "gi", &b, &dl).unwrap();
+        assert_eq!(std::fs::read(&second.main).unwrap(), b"MZ three");
+        let base = root(d.path(), "gi").unwrap();
+        let left: Vec<String> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('.')).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn only_the_end_of_a_fixers_output_is_read() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("out.log");
+        std::fs::write(&p, format!("{}the end", "x".repeat(100_000))).unwrap();
+        let end = read_end(&p, 64);
+        assert_eq!(end.len(), 64);
+        assert!(end.ends_with("the end"));
+        assert_eq!(read_end(&d.path().join("none.log"), 64), "");
+    }
+
+    #[test]
+    fn a_whole_folder_fixer_is_backed_up_and_excluded_mods_put_back() {
+        use std::sync::{Arc, Mutex};
+        let d = tempfile::tempdir().unwrap();
+        let mods = d.path().join("Mods");
+        for (m, ini) in [("Ellen", "hash = 1"), ("Mine", "hash = 2"), ("Calm", "hash = 3")] {
+            std::fs::create_dir_all(mods.join(m)).unwrap();
+            std::fs::write(mods.join(m).join("mod.ini"), format!("[TextureOverrideA]\n{ini}\n")).unwrap();
+            std::fs::write(mods.join(m).join("body.buf"), "BUF").unwrap();
+        }
+        let db = crate::db::Db::open(&d.path().join("gachamod.db")).unwrap();
+        crate::games::save_paths(&db, "zzz", &crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+        let shared = Arc::new(Mutex::new(db));
+        let all = crate::library::scan(&shared, "zzz").unwrap();
+        let id = |name: &str| all.iter().find(|m| m.folder == name).unwrap().id.clone();
+        let patch = crate::library::MetaPatch { no_auto_fix: Some(true), ..Default::default() };
+        crate::library::update_meta(&shared.lock().unwrap(), "zzz", &id("Mine"), &patch).unwrap();
+        let all = crate::library::list(&shared.lock().unwrap(), "zzz").unwrap();
+        assert!(all.iter().any(|m| m.folder == "Mine" && m.no_auto_fix));
+
+        let guarded = guard_others(&shared, "zzz", all, &[], "Fix");
+        assert_eq!(guarded.len(), 3);
+        // the fixer goes through every folder: an ini and a buffer in two mods, and a new file in the excluded one
+        std::fs::write(mods.join("Ellen/mod.ini"), "[TextureOverrideA]\nhash = 11\n").unwrap();
+        std::fs::write(mods.join("Ellen/body.buf"), "BUF2").unwrap();
+        std::fs::write(mods.join("Mine/mod.ini"), "[TextureOverrideA]\nhash = 22\n").unwrap();
+        std::fs::write(mods.join("Mine/body.buf"), "BUF2").unwrap();
+        std::fs::write(mods.join("Mine/new.ini"), "x").unwrap();
+        let runs: Vec<FixerRun> = guarded.into_iter().filter_map(|g| settle_other(&shared, "zzz", g, "Fix").unwrap()).collect();
+        assert_eq!(runs.len(), 2, "the mod the fixer left alone has no result");
+
+        let ellen = runs.iter().find(|r| r.name == "Ellen").unwrap();
+        assert!(ellen.other && !ellen.put_back);
+        assert_eq!((ellen.changed, ellen.unsaved), (2, 1), "only the ini had a copy");
+        let b = ellen.backup.clone().unwrap();
+        assert_eq!(b.files, vec!["mod.ini".to_string()]);
+        crate::backups::restore(&shared.lock().unwrap(), &b.id).unwrap();
+        assert_eq!(std::fs::read_to_string(mods.join("Ellen/mod.ini")).unwrap(), "[TextureOverrideA]\nhash = 1\n");
+
+        let mine = runs.iter().find(|r| r.name == "Mine").unwrap();
+        assert!(mine.put_back && mine.backup.is_none() && mine.unsaved == 0);
+        assert_eq!(std::fs::read_to_string(mods.join("Mine/mod.ini")).unwrap(), "[TextureOverrideA]\nhash = 2\n");
+        assert_eq!(std::fs::read_to_string(mods.join("Mine/body.buf")).unwrap(), "BUF");
+        assert!(!mods.join("Mine/new.ini").exists());
+        // its page lists the run as undone, with Redo
+        let listed = crate::backups::list(&shared.lock().unwrap(), Some("zzz"), Some(&id("Mine"))).unwrap();
+        assert!(listed.iter().any(|b| b.fix && b.undone));
     }
 
     #[test]

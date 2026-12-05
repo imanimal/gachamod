@@ -79,34 +79,53 @@ pub fn take(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String],
 }
 
 fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str) -> Result<Backup> {
-    let id = new_id();
-    let dir = root.join(&id);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(root)?;
+    // a folder of its own, never one that is already there
+    let (id, dir) = loop {
+        let id = new_id();
+        let dir = root.join(&id);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break (id, dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    };
     let mut b = Backup {
         id, game: game.into(), mod_id: mod_id.into(), mod_dir: mod_dir.to_string_lossy().into_owned(),
-        files: vec![], created: vec![], label: label.into(), at: now(), open: false, fix: false, undone: false,
+        files: vec![], created: vec![], label: label.into(), at: now(), open: false, fix: false, undone: false, moved: false,
     };
-    for rel in files {
-        let rel = rel.replace('\\', "/");
-        let src = inside(mod_dir, &rel)?;
-        if src.is_file() {
-            let dst = inside(&dir, &rel)?;
-            if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
-            std::fs::copy(&src, &dst)?;
-            b.files.push(rel);
-        } else if !b.created.contains(&rel) {
-            b.created.push(rel);
+    let copied = (|| {
+        for rel in files {
+            let rel = rel.replace('\\', "/");
+            let src = inside(mod_dir, &rel)?;
+            if src.is_file() {
+                let dst = inside(&dir, &rel)?;
+                if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
+                std::fs::copy(&src, &dst)?;
+                b.files.push(rel);
+            } else if !b.created.contains(&rel) {
+                b.created.push(rel);
+            }
         }
+        write_manifest(&dir, &b)
+    })();
+    // a backup cut short (a full disk, a refused path) would only be a nameless folder in Storage
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
     }
-    std::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
     Ok(b)
+}
+
+fn write_manifest(dir: &Path, b: &Backup) -> Result<()> {
+    crate::xxmi::write_atomic(&dir.join("manifest.json"), &serde_json::to_vec_pretty(b)?)
 }
 
 /// `take` before a fix, which the mod's details then list with Undo.
 pub fn take_fix(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str) -> Result<Backup> {
     let mut b = take(db, game, mod_id, mod_dir, files, label)?;
     b.fix = true;
-    std::fs::write(root(db).join(&b.id).join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
+    write_manifest(&root(db).join(&b.id), &b)?;
     Ok(b)
 }
 

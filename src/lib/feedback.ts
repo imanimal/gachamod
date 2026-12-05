@@ -1,5 +1,5 @@
 // Whether the feedback form is open and what it starts with (screens/settings/Feedback.tsx draws it), and whether
-// Check this game is (GameCheck.tsx). Here so the kit's error screen and the Help menu can open them. Owner: SETTINGS/AI
+// Test the in-game menu is (GameCheck.tsx). Here so the kit's error screen and the Help menu can open them. Owner: SETTINGS/AI
 // area.
 import { useSyncExternalStore } from "react";
 import type { FeedbackKind } from "./api/report";
@@ -15,7 +15,8 @@ export function closeFeedback() { set(null); }
 const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const useFeedbackStart = () => useSyncExternalStore(sub, () => start);
 
-// Check this game (screens/settings/GameCheck.tsx): open for the game picked in the sidebar.
+// Test the in-game menu (screens/settings/GameCheck.tsx): open for the game picked in the sidebar. It offers itself
+// only with tester options on, in a game whose menu isn't confirmed (ingame/data.ts menuTestShown).
 let checking = false;
 export function openGameCheck() { checking = true; subs.forEach((f) => f()); }
 export function closeGameCheck() { checking = false; subs.forEach((f) => f()); }

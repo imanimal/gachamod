@@ -1,12 +1,15 @@
 // How the search at the top of Settings matches. menuSearch.ts runs it on the real lists and the tests on lists read
 // from settingsSearch.ts: each page's panels and single settings are scored the way the global search scores them
 // (lib/search.ts scoreCommand: words in any order, prefixes, one typo in a word of 4+ letters, filler words passed
-// over), and only the close ones stay. A search that finds nothing gets the pages whose words look most like it. No
-// app state here, so the tests can load it.
+// over), and only the close ones stay. A search that finds nothing gets the pages whose words look most like it. It
+// matches whatever is folded away (a page's Advanced settings, the Advanced group of pages), and foldsFor says what a
+// route to a match opens on the way. No app state here, so the tests can load it.
 import { scoreCommand, words } from "../../lib/search";
 
-export interface MatchPage { id: string; label: string; keywords?: string }
-export interface MatchPanel { id: string; page: string; label: string; keywords: string }
+/** A page: `group` is the group it's listed under. */
+export interface MatchPage { id: string; label: string; keywords?: string; group?: string }
+/** A panel: `more` when it sits under its page's "Advanced settings". */
+export interface MatchPanel { id: string; page: string; label: string; keywords: string; more?: boolean }
 /** A single setting: [row id, panel id, title, keywords]. */
 export type MatchRow = readonly [string, string, string, string, ...unknown[]];
 /** One place the search looks (Settings, Mods' Problems tab). `where` is the place's name, which matches too. */
@@ -59,6 +62,17 @@ export function matchMenus(query: string, menus: MatchMenu[], skip?: (id: string
   }
   out.sort((a, b) => b.score - a.score || a.order - b.order);
   return out.map(({ order: _, ...f }) => f);
+}
+
+/** Where a page, panel or single setting is, and what a route to it opens on the way: `group` when its page is in the
+ *  group that starts closed (`fold`, "Advanced"), `more` when its panel sits under the page's "Advanced settings". A
+ *  page itself never needs its Advanced settings open. Undefined for an id the menu doesn't have. */
+export function foldsFor(id: string, menu: MatchMenu, fold: string): { page: string; group: boolean; more: boolean } | undefined {
+  const isPage = menu.pages.some((p) => p.id === id);
+  const panel = isPage ? undefined : menu.panels.find((p) => p.id === (menu.rows?.find((r) => r[0] === id)?.[1] ?? id));
+  const page = menu.pages.find((p) => p.id === (isPage ? id : panel?.page));
+  if (!page) return undefined;
+  return { page: page.id, group: page.group === fold, more: !!panel?.more };
 }
 
 /** The letter pairs in a word ("menu": me, en, nu). */

@@ -1,7 +1,8 @@
-// Check this game (Help menu, Settings > Feedback, privacy and logs): a player walks through switching skins while playing, one
-// step at a time, and sends what worked to the developer. gachamod reads what it can by itself (the setup, whether the
-// game saved a pick, whether gachamod opened the menu) and asks about the rest. gacha-core gamecheck.rs,
-// docs/testing.md. Owner: SETTINGS/AI area.
+// Test the in-game menu (Help menu, Settings > Feedback and privacy and In game, with tester options on): I can't test
+// the menu in every game myself, so a player walks through switching skins while playing, one step at a time, and
+// sends me what worked and what didn't. gachamod reads what it can by itself (the setup, whether the game saved a pick,
+// whether gachamod opened the menu) and asks about the rest. A game whose menu is confirmed (LiveInfo.checked) has
+// nothing to test. gacha-core gamecheck.rs, docs/testing.md. Owner: SETTINGS/AI area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, Dialog, Select, TextField, Waiting } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -37,8 +38,21 @@ function Opened() {
   const [game] = useState(now);
   if (!game) {
     return (
-      <Dialog title={t("Check this game")} icon="check" onClose={closeGameCheck} footer={<Button onClick={closeGameCheck}>{t("Close")}</Button>}>
+      <Dialog title={t("Test the in-game menu")} icon="check" onClose={closeGameCheck} footer={<Button onClick={closeGameCheck}>{t("Close")}</Button>}>
         <p>{t("Pick a game in the sidebar first, then open this again.")}</p>
+      </Dialog>
+    );
+  }
+  return <Needed game={game} />;
+}
+
+/** The test, unless the game's in-game menu is confirmed. */
+function Needed({ game }: { game: GameState }) {
+  const info = useLive(game.id);
+  if (info?.checked) {
+    return (
+      <Dialog title={t("Test the in-game menu")} icon="check" onClose={closeGameCheck} footer={<Button onClick={closeGameCheck}>{t("Close")}</Button>}>
+        <p>{t("{game} doesn't need this test.", { game: gameName(game) })}</p>
       </Dialog>
     );
   }

@@ -148,7 +148,8 @@ pub fn icon(db: &Db, data_dir: &Path, id: &str) -> Result<Option<PathBuf>> {
     if out.is_file() && db.setting(&key)?.as_deref() == Some(stamp.as_str()) { return Ok(Some(out)); }
     let Some(png) = crate::platform::exe_icon_png(&exe, 256) else { return Ok(None) };
     std::fs::create_dir_all(out.parent().unwrap_or(data_dir))?;
-    std::fs::write(&out, png)?;
+    // whole or not at all: a half-written icon would stay, since the stamp says it is current
+    crate::xxmi::write_atomic(&out, &png)?;
     db.set_setting(&key, &stamp)?;
     Ok(Some(out))
 }

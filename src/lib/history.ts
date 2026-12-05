@@ -52,7 +52,8 @@ export function record(op: Omit<Op, "at">, quiet = false): Entry {
   for (const f of future) f.state = "gone";
   future.length = 0;
   log.unshift(e);
-  if (log.length > 200) log.pop();
+  // an entry that leaves the list takes its toast link with it
+  if (log.length > 200) { const gone = log.pop(); if (gone) toastOf.delete(gone.id); }
   changed();
   if (!quiet) offerUndo(e);
   return e;

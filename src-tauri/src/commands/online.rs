@@ -48,11 +48,11 @@ pub async fn queue_cancel(app: tauri::AppHandle, st: State<'_, AppState>, id: u6
         item.staging = None;
         item.choose.clear();
         // the .part stays either way, so Retry resumes (the download task leaves it too)
-        if !was_downloading { discard_unpacked(&before, keep); }
+        if !was_downloading { discard_unpacked(&st.data_dir, &before, keep); }
         if !keep && item.req.local_path.is_none() { item.archive = None; }
         (item.clone(), if was_downloading { None } else { staging })
     };
-    remove_staging_later(staging);
+    remove_staging_later(&st.data_dir, staging);
     persist(&st.db, &item);
     Ok(done(&app, &st))
 }
@@ -83,7 +83,8 @@ pub async fn queue_remove(app: tauri::AppHandle, st: State<'_, AppState>, id: u6
             ItemState::Downloading { .. } => { lk(&st.cancel).insert(id); }
             ItemState::Waiting | ItemState::NeedsChoice { .. } => {
                 staging = item.staging.clone();
-                discard_files(&st.data_dir, &QueueItem { staging: None, ..item.clone() }, keep);
+                // another row downloading the same file still needs it
+                if !shares_file(&q, &st.data_dir, &item) { discard_files(&st.data_dir, &QueueItem { staging: None, ..item.clone() }, keep); }
             }
             // a failed or cancelled item keeps its archive and .part for Retry: once the row is gone nothing else would
             // clean them
@@ -92,7 +93,7 @@ pub async fn queue_remove(app: tauri::AppHandle, st: State<'_, AppState>, id: u6
         }
         (q.remove(id), staging)
     };
-    remove_staging_later(staging);
+    remove_staging_later(&st.data_dir, staging);
     if gone.is_some() { let _ = queue::delete_item(&lk(&st.db), id); }
     Ok(done(&app, &st))
 }

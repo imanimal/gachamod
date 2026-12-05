@@ -1404,3 +1404,237 @@ fn an_on_screen_save_is_no_pick() {
     assert_eq!(group("Jane Doe").active, jane.active);
     crate::launch::TEST_RUNNING.with(|r| r.set(false));
 }
+
+// ── file safety ──
+
+/// Names directly in `dir`, sorted, to check nothing was left behind.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_rename_never_replaces_what_is_there() {
+    let t = Tree::new("rename");
+    let a = t.add("A");
+    fs::write(t.mods.join("file"), b"keep").unwrap();
+    fs::create_dir_all(t.mods.join("Empty")).unwrap();
+    assert!(matches!(rename_dir(&a, &t.mods.join("file")), Err(Error::Conflict(_))));
+    assert!(matches!(rename_dir(&a, &t.mods.join("Empty")), Err(Error::Conflict(_))));
+    assert_eq!(fs::read(t.mods.join("file")).unwrap(), b"keep");
+    assert!(a.join("mod.ini").is_file() && t.mods.join("Empty").is_dir());
+    rename_dir(&a, &t.mods.join("B")).unwrap();
+    assert!(t.mods.join("B/mod.ini").is_file() && !a.exists());
+}
+
+#[test]
+fn a_move_between_drives_copies_then_removes_the_original() {
+    let t = Tree::new("across");
+    let a = t.add("Ellen Joe/Maid");
+    fs::create_dir_all(a.join("Textures/deep")).unwrap();
+    fs::write(a.join("Textures/deep/body.dds"), vec![7u8; 100_000]).unwrap();
+    let to_parent = t.root.join("other");
+    fs::create_dir_all(&to_parent).unwrap();
+    move_across(&a, &to_parent.join("Maid")).unwrap();
+    assert_eq!(fs::read(to_parent.join("Maid/Textures/deep/body.dds")).unwrap().len(), 100_000);
+    assert!(to_parent.join("Maid/mod.ini").is_file() && !a.exists());
+    assert_eq!(names_in(&to_parent), vec!["Maid"]);
+    assert!(names_in(&t.mods.join("Ellen Joe")).is_empty(), "nothing half-moved is left");
+
+    // something took the name meanwhile: both stay as they were
+    let b = t.add("Ellen Joe/Maid");
+    assert!(matches!(move_across(&b, &to_parent.join("Maid")), Err(Error::Conflict(_))));
+    assert!(b.join("mod.ini").is_file());
+    assert_eq!(names_in(&to_parent), vec!["Maid"]);
+    assert_eq!(names_in(&to_parent.join("Maid")), vec!["Textures", "mod.ini"]);
+}
+
+#[test]
+fn a_move_between_drives_never_copies_through_a_link() {
+    let t = Tree::new("across-link");
+    let a = t.add("Maid");
+    let outside = t.root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("theirs.ini"), b"x").unwrap();
+    let link = a.join("linked");
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output().is_ok_and(|o| o.status.success());
+    if !made { eprintln!("junction not made, skipping"); return; }
+    let to_parent = t.root.join("other");
+    fs::create_dir_all(&to_parent).unwrap();
+    assert!(matches!(move_across(&a, &to_parent.join("Maid")), Err(Error::Conflict(_))));
+    assert!(a.join("mod.ini").is_file() && link.join("theirs.ini").is_file());
+    assert!(names_in(&to_parent).is_empty(), "the half-made copy goes");
+    assert!(outside.join("theirs.ini").is_file());
+    let _ = fs::remove_dir(&link);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_move_between_drives_keeps_the_original_while_a_file_is_in_use() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Tree::new("across-busy");
+    let a = t.add("Maid");
+    let to_parent = t.root.join("other");
+    fs::create_dir_all(&to_parent).unwrap();
+    // the game holds a file open: it can be read, but its folder can't move
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(a.join("mod.ini")).unwrap();
+    let r = move_across(&a, &to_parent.join("Maid"));
+    drop(held);
+    assert!(matches!(r, Err(Error::Conflict(_))), "{r:?}");
+    assert!(a.join("mod.ini").is_file());
+    assert!(names_in(&to_parent).is_empty(), "the copy goes again");
+    assert_eq!(names_in(&t.mods), vec!["Maid"]);
+}
+
+#[test]
+fn a_removal_never_lands_in_a_folder_already_in_the_trash() {
+    let t = Tree::new("trash-stale");
+    t.add("Maid");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    d.set_setting("trash.days", "14").unwrap();
+    // left by an earlier install whose database is gone
+    let stale = t.data.join("trash/zzz/1/Maid");
+    fs::create_dir_all(&stale).unwrap();
+    fs::write(stale.join("old.ini"), b"old").unwrap();
+    remove(&d, &t.data, "zzz", &[list[0].id.clone()], "removed").unwrap();
+    let kept: String = d.conn.query_row("SELECT kept_path FROM trash", [], |r| r.get(0)).unwrap();
+    assert_eq!(PathBuf::from(&kept), t.data.join("trash/zzz/2/Maid"));
+    assert!(Path::new(&kept).join("mod.ini").is_file());
+    assert_eq!(names_in(&stale), vec!["old.ini"]);
+}
+
+#[test]
+fn only_trash_shaped_paths_are_ever_deleted() {
+    let t = Tree::new("trash-shape");
+    let h = |p: &Path| removed::trash_holder(p).map(Path::to_path_buf);
+    assert_eq!(h(&t.data.join("trash/zzz/12/Maid")), Some(t.data.join("trash/zzz/12")));
+    assert_eq!(h(Path::new("trash/zzz/12/Maid")), None, "relative");
+    assert_eq!(h(&t.data.join("trash/zzz/12/../12/Maid")), None);
+    assert_eq!(h(&t.data.join("trash/zzz/x12/Maid")), None);
+    assert_eq!(h(&t.data.join("backups/zzz/12/Maid")), None);
+    assert_eq!(h(&t.data.join("trash/zzz/12/")), None, "no folder name: never the whole numbered folder's parent");
+    assert_eq!(h(&t.data.join("trash/zzz")), None);
+    // a row that points anywhere else deletes nothing
+    let odd = t.data.join("stuff/zzz/3/Maid");
+    fs::create_dir_all(&odd).unwrap();
+    fs::write(odd.join("mod.ini"), b"x").unwrap();
+    removed::delete_files(&odd, false).unwrap();
+    removed::delete_files(&t.data.join("stuff"), false).unwrap();
+    assert!(odd.join("mod.ini").is_file());
+}
+
+#[test]
+fn a_sidecar_from_elsewhere_cant_point_preview_changes_at_mod_files() {
+    let t = Tree::new("preview-foreign");
+    let dir = t.add("Coca Cola");
+    write_sidecar(&dir, &Sidecar {
+        id: new_id(), name: "Coca Cola".into(), custom_preview: Some("mod.ini".into()),
+        preview_backups: vec!["mod.ini".into(), "../x.png".into()], ..Default::default()
+    }).unwrap();
+    let db = t.db();
+    let id = scan(&db, "zzz").unwrap()[0].id.clone();
+    let d = db.lock().unwrap();
+    set_preview(&d, "zzz", &id, b"pasted", "png").unwrap();
+    assert!(dir.join("mod.ini").is_file(), "a custom picture named by the sidecar is only ever a preview file");
+    clear_preview(&d, "zzz", &id).unwrap();
+    assert!(dir.join("mod.ini").is_file(), "the ini is never renamed to a picture");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_merge_that_cant_move_a_folder_leaves_every_mod_where_it_was() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Tree::new("merge-busy");
+    t.add("Ellen Joe/Maid Top");
+    let busy = t.add("Ellen Joe/Maid Skirt");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    let ids: Vec<String> = ["Maid Top", "Maid Skirt"].iter().map(|n| by_name(&list, n).id.clone()).collect();
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(busy.join("mod.ini")).unwrap();
+    let r = merge(&d, "zzz", &ids);
+    drop(held);
+    assert!(r.is_err());
+    assert_eq!(names_in(&t.mods.join("Ellen Joe")), vec!["Maid Skirt", "Maid Top"]);
+    assert!(t.mods.join("Ellen Joe/Maid Top/mod.ini").is_file() && read_sidecar(&t.mods.join("Ellen Joe/Maid Top")).is_some());
+}
+
+#[test]
+fn trash_folders_without_a_record_come_back_as_entries() {
+    let t = Tree::new("trash-orphans");
+    let db = t.db();
+    let d = db.lock().unwrap();
+    d.set_setting("trash.days", "14").unwrap();
+    // a removal an older version recorded only after the move, cut short
+    let kept = t.data.join("trash/zzz/7/Maid Ellen");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.join("mod.ini"), b"[TextureOverrideBody]").unwrap();
+    // a copy between drives cut short: the original never left
+    let half = t.data.join("trash/zzz/8").join(format!("{MOVING}Bunny"));
+    fs::create_dir_all(&half).unwrap();
+    // not a numbered folder: never touched
+    fs::create_dir_all(t.data.join("trash/zzz/notes")).unwrap();
+    assert_eq!(removed::adopt_orphans(&d, &t.data).unwrap(), 1);
+    let list = trash_list(&d, "zzz").unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "Maid Ellen");
+    assert!(!t.data.join("trash/zzz/8").exists());
+    assert!(t.data.join("trash/zzz/notes").is_dir());
+    assert_eq!(removed::adopt_orphans(&d, &t.data).unwrap(), 0, "known now");
+    // from here it follows "trash.days" like any removed mod
+    d.set_setting("trash.days", "0").unwrap();
+    purge_expired(&d).unwrap();
+    assert!(!t.data.join("trash/zzz/7").exists());
+    assert!(trash_list(&d, "zzz").unwrap().is_empty());
+}
+
+#[test]
+fn a_trash_entry_whose_files_are_gone_goes_too() {
+    let t = Tree::new("trash-gone");
+    t.add("Maid");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    d.set_setting("trash.days", "14").unwrap();
+    remove(&d, &t.data, "zzz", &[list[0].id.clone()], "removed").unwrap();
+    assert_eq!(trash_list(&d, "zzz").unwrap().len(), 1);
+    fs::remove_dir_all(t.data.join("trash/zzz")).unwrap();
+    purge_expired(&d).unwrap();
+    assert!(trash_list(&d, "zzz").unwrap().is_empty());
+    assert_eq!(archive_list(&d, Some("zzz")).unwrap().len(), 1, "its details stay");
+}
+
+#[test]
+fn a_start_clears_what_an_unfinished_move_left_in_mods() {
+    let t = Tree::new("sweep");
+    t.add("Ellen Joe/Maid");
+    let left = t.mods.join("Ellen Joe").join(format!("{MOVING}Bunny"));
+    fs::create_dir_all(left.join("sub")).unwrap();
+    fs::write(left.join("sub/x.dds"), b"x").unwrap();
+    let top = t.mods.join(format!("{MOVING}Coca"));
+    fs::create_dir_all(&top).unwrap();
+    let db = t.db();
+    scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    removed::sweep_moves(&d);
+    assert!(!left.exists() && !top.exists());
+    assert!(t.mods.join("Ellen Joe/Maid/mod.ini").is_file());
+}
+
+#[test]
+fn the_archive_keeps_the_small_picture() {
+    let t = Tree::new("archive-thumb");
+    let dir = t.add("Maid");
+    image::RgbImage::from_pixel(640, 520, image::Rgb([200, 30, 30])).save(dir.join("preview.png")).unwrap();
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    let thumb = previews::thumb_now(&t.data.join("cache").join("thumbs"), &dir.join("preview.png").to_string_lossy()).unwrap();
+    remove(&d, &t.data, "zzz", &[list[0].id.clone()], "removed").unwrap();
+    let kept = archive_list(&d, Some("zzz")).unwrap()[0].preview.clone().unwrap();
+    assert!(kept.ends_with(".jpg"), "{kept}");
+    assert_eq!(fs::metadata(&kept).unwrap().len(), fs::metadata(&thumb).unwrap().len());
+}

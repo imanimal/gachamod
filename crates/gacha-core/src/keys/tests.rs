@@ -621,7 +621,7 @@ fn real_mods() {
                 let safe = format!("{name}-{n}-{}", d.rel.replace(['/', '\\'], "_"));
                 fs::write(out.join(format!("{safe}.before")), &d.raw).unwrap();
                 fs::write(out.join(format!("{safe}.after")), d.doc.to_bytes()).unwrap();
-                write_file(&d.abs, &d.doc.to_bytes()).unwrap();
+                crate::xxmi::write_atomic(&d.abs, &d.doc.to_bytes()).unwrap();
             }
             let after = keys_in("m", &work);
             report += &format!("    after: state {} changed {}\n", after.on_screen, after.changed);
@@ -686,4 +686,56 @@ fn reload_bindings_become_a_key_to_press() {
     assert_eq!(press_of("VK_HOME"), Some((0x24, vec![], "HOME".into())));
     assert_eq!(press_of("XB_BACK"), None);
     assert_eq!(press_of("no_modifiers"), None);
+}
+
+fn read_only(p: &Path, on: bool) {
+    let mut perm = fs::metadata(p).unwrap().permissions();
+    perm.set_readonly(on);
+    fs::set_permissions(p, perm).unwrap();
+}
+
+/// Broken text (bad bytes after a BOM, half a UTF-16 character) can't be written back as it was, so it is left alone.
+/// Bytes that aren't UTF-8 without a BOM (a code page) are kept one for one.
+#[test]
+fn knows_text_it_can_keep_exactly() {
+    assert!(exact(b"[KeySwap]\r\nkey = x\r\n"));
+    assert!(exact(b"; \xC5\xAE\r\nkey = x\n"));
+    assert!(!exact(b"\xEF\xBB\xBF; \xFF\r\n"));
+    let mut odd: Vec<u8> = [0xFF, 0xFE].into_iter().chain("key = x".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+    assert!(exact(&odd));
+    odd.push(b'x');
+    assert!(!exact(&odd));
+}
+
+/// When one file of a change can't be written, the ones already written go back, so a mod is never half changed.
+#[test]
+fn writes_every_file_or_none() {
+    let d = temp("all-or-none");
+    let (a, b) = (d.join("a.ini"), d.join("b.ini"));
+    fs::write(&a, "a1").unwrap();
+    fs::write(&b, "b1").unwrap();
+    read_only(&b, true);
+    assert!(write_all(&[(a.as_path(), b"a1", b"a2"), (b.as_path(), b"b1", b"b2")]).is_err());
+    assert_eq!((fs::read(&a).unwrap(), fs::read(&b).unwrap()), (b"a1".to_vec(), b"b1".to_vec()));
+    read_only(&b, false);
+    write_all(&[(a.as_path(), b"a1", b"a2"), (b.as_path(), b"b1", b"b2")]).unwrap();
+    assert_eq!((fs::read(&a).unwrap(), fs::read(&b).unwrap()), (b"a2".to_vec(), b"b2".to_vec()));
+    assert_eq!(fs::read_dir(&d).unwrap().count(), 2, "no temporary files left");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A key change to a file that can't be written changes nothing and leaves no Undo behind.
+#[test]
+fn a_file_that_cant_be_written_changes_nothing() {
+    let (root, dir, db, m) = library_mod("read-only");
+    let ini = dir.join("Ayaka.ini");
+    read_only(&ini, true);
+    let t = KeyTarget { ini: "Ayaka.ini".into(), section: "KeySwap".into(), field: "key".into(), index: 0 };
+    assert!(rebind(&db, "gi", &m.id, &t, "VK_F7").is_err());
+    assert_eq!(fs::read_to_string(&ini).unwrap(), PLAIN);
+    assert!(backups::list(&db, Some("gi"), Some(&m.id)).unwrap().is_empty(), "no Undo for a change that didn't happen");
+    read_only(&ini, false);
+    rebind(&db, "gi", &m.id, &t, "VK_F7").unwrap();
+    assert_eq!(backups::list(&db, Some("gi"), Some(&m.id)).unwrap().len(), 1);
+    let _ = fs::remove_dir_all(root);
 }

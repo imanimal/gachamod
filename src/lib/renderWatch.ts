@@ -20,6 +20,7 @@ let fps = 0;
 let stalledAt: number | null = null;
 let slowFor = 0;
 let lastTick = performance.now();
+let wasVisible = true;
 let longTasks = 0;
 let worstTask = 0;
 let budget = 30;
@@ -67,8 +68,10 @@ function tick() {
   // just turned on: start counting from now, not from when it was turned off
   if (!watching) { watching = true; lastFrame = t; stalledAt = null; slowFor = 0; sample(); return; }
   sample();
-  if (late > 2000) send({ text: `The window's code was busy or paused for ${secs(late)}. ${state()}` });
   const visible = document.visibilityState === "visible";
+  // a hidden page's timers are slowed to about one a minute on purpose: that isn't worth a line each time
+  if (late > 2000 && visible && wasVisible) send({ text: `The window's code was busy or paused for ${secs(late)}. ${state()}` });
+  wasVisible = visible;
   const since = t - lastFrame;
   // the timer ran on time but no frame came: the page runs, its drawing doesn't
   if (visible && since > 4000 && late < 1000 && stalledAt === null) {

@@ -7,9 +7,11 @@
 import { useEffect, useRef, useState } from "react";
 import { dialogs, errorKind, errorText, imm, migrate, nrmm, shell, type ImmInfo, type MigrateMode, type NrmmInfo, type OtherManager } from "../../lib/api";
 import { emitApp, useGame } from "../../lib/store";
+import { useProgress } from "../../lib/progress";
 import { record, undo as undoOp } from "../../lib/history";
 import { gameShort } from "../../lib/games";
 import { notesText } from "../../lib/notes";
+import { offerDownloads } from "../../lib/bringIn";
 import { t, tn } from "../../lib/i18n";
 import { Button, Confirm, Panel, formatBytes } from "../../ui/kit";
 import { toast } from "../../ui/toast";
@@ -79,11 +81,13 @@ export function MovePanel() {
 
   const immGame = immInfo?.found ? immInfo.games.find((x) => x.game === game && x.mods > 0) : undefined;
   const nrmmGame = nrmmInfo?.found ? nrmmInfo.games.find((x) => x.game === game && x.mods > 0) : undefined;
-  const list = (others ?? []).filter((m) => m.id !== "imm" && m.inside + m.outside + m.presets > 0);
+  // moving IMM's mods makes its profiles too; once its mods are out of its folders (or IMM put them back itself),
+  // its presets come in through migrate like any other manager's
+  const list = (others ?? []).filter((m) => !(m.id === "imm" && immGame) && m.inside + m.outside + m.presets > 0);
   // what has to close before a move can start, in the order the backend checks
-  const gameOpen = g.running ? t("Close the game first. Mods can't move while it has them open") : null;
-  const immWait = immInfo?.running ? t("Close Integrated Mod Manager first. It would put the folders back while the mods move") : gameOpen;
-  const nrmmWait = nrmmInfo?.running ? t("Close No Reload Mod Manager first. It would set the folders up again while the mods move") : gameOpen;
+  const gameOpen = g.running ? t("Close the game first") : null;
+  const immWait = immInfo?.running ? t("Close Integrated Mod Manager first") : gameOpen;
+  const nrmmWait = nrmmInfo?.running ? t("Close No Reload Mod Manager first") : gameOpen;
 
   const bringIn = (m: OtherManager, mode: MigrateMode) => job(m.id, async () => {
     let r = await migrate.import(game, m.id, { mode, picked });
@@ -106,6 +110,7 @@ export function MovePanel() {
       },
     }, true);
     done(r.notes, fallback, async () => { await undoOp(entry); });
+    offerDownloads(r.downloads);
   });
 
   const choose = (file: boolean) => job("pick", async () => {
