@@ -15,8 +15,27 @@ export interface IntroCtx {
   scheme: "dark" | "light";
   /** The game's colour, as a hex value. */
   accent: string;
+  /** Set when this intro plays in another theme (New Eridu's while Teyvat is the theme) and Settings lets it take that
+      theme's colours: draw in these instead of the intro's own. null: the intro's own look, exactly as designed. The
+      shell has already set the stage's --splash-bg, --splash-ink and --splash-mark from it, and data-tint to "light"
+      or "dark". */
+  tint: IntroTint | null;
   /** Aborted when the user skips: stop any loops (requestAnimationFrame, timers). */
   signal: AbortSignal;
+}
+
+/** The theme in use as an intro's colours (splash/tint.ts reads them), each "#rrggbb". */
+export interface IntroTint {
+  /** The theme's background: the hold screen and anything the intro paints as its ground. */
+  bg: string;
+  /** The theme's text colour: the tip, and what the intro draws as ink or white light. */
+  ink: string;
+  /** The theme's own colour (Default's signal, New Eridu's orange, Teyvat's gold): stands in for the intro's
+      signature colour (Fairy's blue, gold, signal yellow, honey). */
+  mark: string;
+  /** The background is light, with dark ink. Light drawn on dark (white stars, glows, additive blending) won't show
+      on it, so draw those in ink or mark instead. */
+  light: boolean;
 }
 
 export interface Intro {

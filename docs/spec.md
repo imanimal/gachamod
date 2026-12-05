@@ -922,10 +922,14 @@ UI:
   (image, name, character, submitter avatar, likes, views, date, "Installed" or "Update" badge by matching
   source.modId against the library list) with infinite scroll: 50 mods a page, cards shown 36 at a time (18 on
   Home), and the next batch always loaded before it is needed, so scrolling near the end shows it at once. Skeleton
-  cards only while that batch hasn't arrived yet.
+  cards only while that batch hasn't arrived yet. An installed mod's card always shows a heart button on its picture
+  (also L, and Like on GameBanana in its menu) that likes it on GameBanana, or takes the like back; a liked heart is
+  solid. Signed out, it signs in first and sends the like after. Signed in, each installed card asks GameBanana once a
+  session (two at a time) whether the member already liked it there. A mod that has been on for three days without a
+  like gets a heart that beats now and then. The member's own mods have no heart.
   Clicking opens the mod page in a wide Drawer: image gallery with a lightbox (arrow keys), title, submitter, stats
   (the heart likes, the bell subscribes, the gift thanks the creator, downloads goes to the files, comments to the
-  comments; signed out they start signing in to GameBanana), description (sanitised HTML), files list each with size, date, download count, analysis status and an Install
+  comments; signed out the heart signs in and then likes, and the gift starts signing in), description (sanitised HTML), files list each with size, date, download count, analysis status and an Install
   button (primary on the best file; "Update" when this mod is installed with an older file, never on a source file,
   which carries a "Source files" tag; "Reinstall" when same),
   "Open on GameBanana". Opening `route.modId` opens that page; `route.character` preselects the character chip.
@@ -1151,9 +1155,14 @@ UI:
   - The main sections, right after Play: For you (`GbStrip { sort: "foryou" }`) and From creators you follow
     (`GbStrip { followed: true }`), with a larger heading and bigger cards, two rows to start. With nobody followed
     the second says how to follow a creator.
-  - Then Updates (mods with a newer version, Update on each, Update all in the header), Subscribed mods, New
-    high-quality mods (`GbStrip { hq: true, sort: "new" }`), Your characters (portraits with how many mods are on,
+  - Then Updates (mods with a newer version, Update on each, Update all in the header), Subscribed mods, Trending
+    new mods (`GbStrip { hq: true, sort: "new" }`, without mods you have), Your characters (portraits with how many mods are on,
     click opens the character page), Recently installed, and GameBanana (`GbBrowser embedded`, Expand opens Browse).
+  - Last, Like the mods you use: the mods on now (or on standby) that came from GameBanana and that the member
+    hasn't liked there, one per GameBanana mod, the ones installed longest ago first, without tools or the member's
+    own mods. Each tile has a Like button (signed out, it signs in first and likes after). A mod liked here stays as
+    Liked, to take back, until Home opens again. Signed in, each tile shown asks GameBanana once a session whether
+    the member liked it there already, and those leave the list. Hidden when empty, like the other widgets.
   - Nothing on Home scrolls sideways and nothing on it is a scroll box of its own: the wheel always scrolls the page.
     Each section is a grid that wraps and shows its first rows (`ui/GridRows.tsx`: two for the main sections, one
     for the rest), with Show more under it adding two rows a click, then Show less. Home opens compact every time.
@@ -1199,7 +1208,7 @@ UI:
   - Sets "onboarded" = "1". A first setup turns on the first-start hints for that session (`shell/hints.ts`): Browse
     looks faintly selected until opened, the first Browse card's Install button and the drawer's Install button get
     a faint outline until the first install, and Downloads looks faintly selected while a download runs until
-    opened. Settings, General, First-start hints turns them off ("hints.on"). There is no tour.
+    opened. They have no setting. There is no tour.
 - Every window's WebView2 starts with `CalculateNativeWinOcclusion` disabled (`browser_flags` in
   `src-tauri/src/lib.rs`): with more than one monitor, WebView2 could decide the window was covered and stop drawing
   it, so it stayed black until the mouse moved over it.
@@ -1573,8 +1582,14 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   theme's own, an intro id, or "0" for off): a solid screen with one tip (`splash/tips.ts`: an icon over a line, the
   Konami tip one start in twenty) while the app renders behind it, then an intro reveals the app
   (`splash/intros/<id>.ts`). By default it's the intro of the theme in use (a custom theme's base), so it follows the
-  game through the theme's "Match the game": New Eridu, Teyvat, Astral Express, Solaris and Talos-II have their own, the
-  rest the plain fade. index.html paints its colour before any script runs. It waits for
+  game through the theme's "Match the game": New Eridu, Teyvat, Astral Express, Solaris, Talos-II, Starsea, Dot Matrix
+  and Default have their own, the rest the plain fade ("Fade" in the list). Default's is grey glass: "gachamod" comes
+  into focus in Geist beside a bar in the game's colour, the screen frosts over the app, and the frost clears.
+  An intro picked from another theme plays in the theme's colours (`splash/tint.ts`: its background, text, and its
+  signal or accent standing in for the intro's gold, blue or yellow), so New Eridu's TV turns on in Teyvat's cream and
+  gold. The theme's own intro (a custom theme's base included) never changes. "Use the theme's colours" under the
+  picker turns it off (localStorage "gm.introTint" "0"); it shows only while a specific intro is picked.
+  index.html paints its colour before any script runs. It waits for
   App's `splashReady()` and the first screen's loading, at most 5 s, and an intro gets at most 4 s. A click, Escape,
   Enter, Space or a controller button skips it; the Konami code's keys don't. Interface animations off: the tip, then a fade.
   "Play it" in Settings replays it. In dev, `?intro=<game>` picks one and `&hold=1` keeps the tip up.
@@ -1821,9 +1836,22 @@ gave it. The window remembers for the session whether the details were open.
 
 ## Themes (THEME)
 
-- Tokens and kit classes listed in `styles/base.css` and `styles/kit.css`. Default theme: polished, modern, calm,
-  dark and light, accent = current game's colour (`--game-accent`). The rail, sidebar and title bar are part of the
-  theme (`styles/shell.css`).
+- Tokens and kit classes listed in `styles/base.css` and `styles/kit.css`. The rail, sidebar and title bar are part
+  of the theme (`styles/shell.css`).
+- Default (`themes/default.css`): grey glass, dark and light. The window is greys with no colour in them; the game's
+  banner sits behind it (`lib/gameArt.ts` sets `--game-art` and `html[data-art]`), blurred and turned grey so only
+  its light and shadow show. The title bar and sidebar sit on it, and the screen is a pane with rounded corners and
+  a gap around it. The page header stays at the top and turns to glass once the page scrolls. Menus, tips, toasts,
+  the search box, drawers, dialogs and Home's banner strip blur what's behind them, with a faint grain; a blurred
+  part inside a rounded box takes that box's corners. The main action is light on dark (dark on light). The game's
+  colour is one small mark: the bar on the open view and on the profile in use (`--game-accent-hi` on dark,
+  `--game-accent-dk` on light), so the theme reads the same for every game. Geist for text (450 body, 550
+  controls, 600 to 650 titles), a soft light under the pointer on hover (`lib/reveal.ts`, only with interface
+  animations on). Without hardware acceleration (`html[data-gpu="off"]`) the art and blur go and the surfaces stay
+  solid.
+- Dot Matrix (`dot`, [theme-dot.md](theme-dot.md)): a monochrome device look, black slabs on a dot grid with dot-matrix
+  titles, mono caps labels and one signal dot (red, or the game's colour or any colour picked under Accent). Its own
+  identity, not a copy of any product.
 - New Eridu (`zzz`): the Zenless Zone Zero menu style, as close as CSS allows, for every kit class, the shell and
   common screen patterns (cards, grids, drawers, dialogs, chips, toggles, page headers, empty states, toasts).
   Applies when the current game is Zenless Zone Zero (or when picked in Settings).

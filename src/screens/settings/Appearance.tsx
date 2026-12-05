@@ -25,11 +25,12 @@ import { RenderLogRow } from "./Feedback";
 import { hiddenThemePref } from "../../lib/fun";
 import { addThemes, copyTheme, duplicateOf, readThemes, removeEntry, removeTheme, removeTip, saveTheme } from "./customThemes";
 import { readThemeText, themeSettingsText } from "./themeSource";
-import { hintsOnPref } from "../../shell/hints";
 import { INTRO_LIST, introPick, replaySplash, setIntroPick, themeIntro } from "../../splash/splash";
+import { introTintOn, setIntroTintOn } from "../../splash/tint";
 import { about, errorText } from "../../lib/api";
 import { pref } from "../../lib/prefs";
-import { LANGS, lang, langChoice, setLangChoice, systemLang, t, type LangChoice } from "../../lib/i18n";
+import { lang, t } from "../../lib/i18n";
+import { LanguagePicker } from "../../ui/LanguagePicker";
 import { settings } from "../../lib/api";
 import { gameName } from "../../lib/games";
 
@@ -207,9 +208,12 @@ function GpuSwitch() {
   return <Toggle checked={on} ariaLabel={t("Hardware acceleration")} onChange={(v) => void change(v)} />;
 }
 
-function IntroPicker() {
+/** The opening screen, and whether one picked from another theme takes the theme's colours (only shown once an intro
+    is picked, since the theme's own always looks as designed). */
+function IntroRows() {
   useTheme(); // the "Match the theme" label follows the theme
   const [pick, setPick] = useState(introPick);
+  const [tint, setTint] = useState(introTintOn);
   const own = INTRO_LIST.find((i) => i.id === themeIntro())?.name ?? t("Default");
   const options = [
     { value: "theme", label: t("Match the theme ({intro})", { intro: own }) },

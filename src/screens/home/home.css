@@ -111,6 +111,8 @@ html.pad .home-tile-main:focus { outline-offset: -3px; box-shadow: none; }
 .home-tile-name { font-weight: 650; }
 .home-tile-sub { font-size: var(--t-meta); }
 .home-tile-btn { margin: var(--s-1) var(--s-2) 0; }
+/* Like the mods you use: a liked mod's heart is solid */
+.home-tile-btn.is-liked .i { --i-solid: 1; color: var(--accent-ink); }
 .home-char { display: flex; flex-direction: column; align-items: center; gap: var(--s-1); padding: var(--s-2) var(--s-1); border-radius: var(--radius); color: inherit; }
 .home-char:hover { background: var(--surface-2); }
 .home-char-t { max-width: 100%; font-weight: 650; font-size: var(--t-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

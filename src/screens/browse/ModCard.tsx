@@ -1,8 +1,9 @@
 // A GameBanana mod as a card: picture, name, character, creator, likes, views and what the library has of it.
 // Click opens its page; the button on the picture (or I, or X on a controller) installs the newest file, updates it,
 // or opens it in Mods once installed; while the queue has it, the corner shows how far along it is (Pick opens the
-// variant picker). Right-click gives the gbmod menu. Used by the browser, the strips and creator pages. Owner: BROWSE area.
-import { memo, useId, useState, type KeyboardEvent, type MouseEvent } from "react";
+// variant picker). An installed mod has a heart on its picture that likes it on GameBanana (or L). Right-click gives
+// the gbmod menu. Used by the browser, the strips and creator pages. Owner: BROWSE area.
+import { memo, useEffect, useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, imageToCover, type GbCard } from "../../lib/gamebanana";
 import type { NsfwMode } from "../../lib/prefs";
@@ -18,6 +19,7 @@ import { LazyImg } from "../../ui/LazyImg";
 import { openVariantPicker, useQueueItem } from "./cardQueue";
 import { GbOutfitTag } from "../library/OutfitTag";
 import { t, tn } from "../../lib/i18n";
+import { LIKE_NUDGE_AFTER_S, checkLiked, toggleLike, useAccount, useLiked } from "../../lib/account";
 
 /** The picture box's height over its width (.gb-card-img, browse.css). */
 const BOX_RATIO = 11 / 16;
@@ -41,6 +43,9 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const open = () => openGbMod(mod.id);
   const q = useQueueItem(game, mod.id);
   const showInMods = (id: string) => goIn(game, { view: "library", modId: id });
+  // GameBanana has no like on the member's own mod
+  const acc = useAccount();
+  const likeable = !!inst && !(acc.user && mod.submitter?.id === acc.user.id);
 
   const quick = noInstall ? null : quickAction(game, mod.id, lib, q);
   const runQuick = async () => {
@@ -53,6 +58,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
     if (e.target !== e.currentTarget || behindLayer(e.currentTarget)) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void runQuick(); }
+    else if ((e.key === "l" || e.key === "L") && likeable && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void toggleLike(mod.id, mod.name); }
   };
 
   return (
@@ -64,6 +70,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
         {src && !broken
           ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
+        {likeable && <CardLike mod={mod} inUse={inst!.some((m) => m.enabled && m.installedAt > 0 && Date.now() / 1000 - m.installedAt > LIKE_NUDGE_AFTER_S)} />}
         {mod.nsfw && nsfw === "blur" && <span className="gb-nsfw-badge" title={t("Marked for adults on GameBanana")}>18+</span>}
         {mod.nsfw && nsfw === "show" && <span className="gb-nsfw-mark" title={t("Marked for adults on GameBanana")}>18+</span>}
         <span className="gb-card-state" id={stateId}>
@@ -110,6 +117,32 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
     </div>
   );
 });
+
+/** The heart on an installed mod's picture, always shown: likes the mod on GameBanana (signing in first when needed)
+ *  or takes the like back. A mod on for days without a like (`inUse`) gets a heart that beats now and then. */
+function CardLike({ mod, inUse }: { mod: GbCard; inUse: boolean }) {
+  const acc = useAccount();
+  const signedIn = acc.available && !!acc.user;
+  const liked = useLiked(mod.id);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (signedIn) checkLiked(mod.id); }, [mod.id, signedIn]);
+  const creator = mod.submitter?.name;
+  const tip = liked ? t("You liked it on GameBanana. Click to take the like back (L)")
+    : !signedIn ? t("Sign in to GameBanana and like it (L)")
+    : creator ? t("Like it on GameBanana (L). Likes show {creator} that people use it", { creator })
+    : t("Like it on GameBanana (L)");
+  const click = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    // a short pause before the same button sends again
+    void toggleLike(mod.id, mod.name).finally(() => window.setTimeout(() => setBusy(false), 400));
+  };
+  return (
+    <IconButton className={`gb-card-like${inUse && signedIn && !liked ? " nudge" : ""}`} variant="secondary" size="sm" icon="heart" on={liked}
+      label={t("Like on GameBanana")} title={tip} aria-busy={busy || undefined} tabIndex={-1} onClick={click} />
+  );
+}
 
 /** Where the queue is with this card's mod. Pick opens the variant picker; the others open Downloads. */
 function QueueBadge({ item }: { item: NonNullable<ReturnType<typeof useQueueItem>> }) {

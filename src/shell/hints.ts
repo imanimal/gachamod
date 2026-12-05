@@ -2,14 +2,13 @@
 // up, in that first session: Browse in the sidebar looks faintly selected until it's opened, the first card's
 // Install button shows with a faint outline until the first install, and Downloads looks faintly selected while a
 // download runs until it's opened. Each is gone for good once done. Nothing is blocked and nothing pops up.
-// Settings, General turns them off ("hints.on"). Owner: SHELL area.
+// Owner: SHELL area.
 import { useSyncExternalStore } from "react";
-import { jsonPref, pref } from "../lib/prefs";
+import { jsonPref } from "../lib/prefs";
 
 export type HintId = "browse" | "install" | "downloads";
 
 const donePref = jsonPref<HintId[]>("hints.done", []);
-export const hintsOnPref = pref<boolean>("hints.on", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 // set when this session finished a first setup (screens/settings/Onboarding.tsx); a later start shows no hints
 let fresh = false;
@@ -21,12 +20,11 @@ export function startHints() {
 }
 const useFresh = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => fresh);
 
-/** True while the hint should show (first session, hints on, step not done yet). The caller adds its own condition. */
+/** True while the hint should show (first session, step not done yet). The caller adds its own condition. */
 export function useHint(id: HintId): boolean {
   const isFresh = useFresh();
-  const on = hintsOnPref.use();
   const done = donePref.use();
-  return isFresh && on && !done.includes(id);
+  return isFresh && !done.includes(id);
 }
 
 /** The step was done: its hint never shows again. */

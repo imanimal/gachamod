@@ -88,12 +88,16 @@
         r.setAttribute("data-motion-bg", (mb === "0" || mb === "1" ? mb : mo) === "0" ? "off" : "on");
         // the opening screen (src/splash): its colour from the first frame. The intro picked in Settings ("gm.intro":
         // "0" off, missing or "theme" the theme's own, else an intro id), else the theme's. Not in the menu over a game
-        // or the kit page. ?intro=<id> shows one (for working on it)
+        // or the kit page. ?intro=<id> shows one (for working on it). Another theme's intro takes this theme's
+        // background unless "gm.introTint" is "0"
         var ask = /[?&]intro=(\w+)/.exec(location.search);
         var want = g("gm.intro");
         var own = ask ? ask[1] : want && want !== "theme" ? want : theme;
-        if (!menu && location.hash !== "#kit" && (ask || want !== "0")) r.setAttribute("data-splash", /^(zzz|gi|hsr|ww|ef)$/.test(own) ? own : "plain");
+        var intros = /^(zzz|gi|hsr|ww|ef|pp|dot|default)$/;
+        var id = intros.test(own) ? own : "plain";
+        if (!menu && location.hash !== "#kit" && (ask || want !== "0")) r.setAttribute("data-splash", id);
         else r.removeAttribute("data-splash");
+        flag("data-splash-tint", id !== "plain" && id !== (intros.test(theme) ? theme : "plain") && g("gm.introTint") !== "0");
         // the layout picked in Settings (a custom theme's own layout below wins)
         var mine = json("gm.layout");
         ["density", "sidebar", "nav", "buttons", "format"].forEach(function (n) { if (mine && typeof mine[n] === "string") r.setAttribute("data-" + n, mine[n]); });

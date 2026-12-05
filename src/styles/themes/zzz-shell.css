@@ -171,7 +171,9 @@
 
   /* ── the view: a full page over the wall, with a black top bar ── */
   .view { background: none; animation: zzView var(--dur-slow) var(--ease-out); scroll-padding-top: 8rem; }
-  .page { padding: 0 .8rem 1.4rem .6rem; }
+  /* a page that opens on its own card (Home, a character, a profile) keeps a gap above it so the card's frame isn't cut */
+  .page { padding: .8rem .8rem 1.4rem .6rem; }
+  .page:has(> .page-h) { padding-top: 0; }
   .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -.8rem 0 -.6rem; padding: .5rem .8rem .55rem .6rem; gap: .5rem; overflow: hidden;
     background: var(--dots), var(--page-h-bg); backdrop-filter: blur(14px) saturate(.6); box-shadow: inset 0 -2px 0 var(--bar-line), 0 6px 14px rgb(0 0 0 / .3); }
   .page-h::after { content: ""; position: absolute; left: 0; bottom: 0; width: 7rem; height: 3px; background: var(--acc); clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }

@@ -18,8 +18,10 @@ import { usePortraitBatch } from "../../lib/portraits";
 import { charNoun, gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { emitApp, go, useGame } from "../../lib/store";
-import { gameInfo } from "../../lib/gamebanana";
-import { Badge, Button, IconButton, Skeleton, timeAgo } from "../../ui/kit";
+import { gameInfo, gbToolId } from "../../lib/gamebanana";
+import { checkLiked, toggleLike, useAccount, useLiked, useLikedIds } from "../../lib/account";
+import { Badge, Button, Fill, IconButton, Skeleton, timeAgo } from "../../ui/kit";
+import { useProgress } from "../../lib/progress";
 import { Icon } from "../../ui/Icon";
 import { Portrait } from "../../ui/Portrait";
 import { menuFor, menuHandler, openMenu } from "../../ui/ContextMenu";
@@ -506,5 +508,69 @@ function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: M
           </button>
         </div>
       ))} />
+  );
+}
+
+// ── the mods in use without a like ──
+
+/** The mods on now that came from GameBanana and that the member hasn't liked there, the ones in use longest first.
+ *  A mod liked here stays (as Liked, to take back) until Home opens again. */
+function LikeThese({ game, mods, loaded, editing }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean }) {
+  const nsfw = useNsfw();
+  const acc = useAccount();
+  const liked = useLikedIds();
+  const [kept, setKept] = useState<ReadonlySet<number>>(() => new Set());
+  if (!loaded) return null;
+  const seen = new Set<number>();
+  const since = (m: ModEntry) => m.installedAt || Number.MAX_SAFE_INTEGER;
+  const list = mods
+    .filter((m) => (m.enabled || m.standby) && m.source?.site === "gamebanana" && m.source.modId > 0 && !gbToolId(m.source.url)
+      // GameBanana has no like on the member's own mod
+      && !(acc.user && m.source.submitter === acc.user.name))
+    .sort((a, b) => since(a) - since(b))
+    .filter((m) => {
+      const id = m.source!.modId;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return kept.has(id) || !liked.includes(id);
+    });
+  if (!list.length) return editing ? <Nothing title={WIDGETS.likes.title}>{t("Mods you have on that you haven't liked on GameBanana show here.")}</Nothing> : null;
+  return (
+    <Row title={WIDGETS.likes.title} count={list.filter((m) => !liked.includes(m.source!.modId)).length}
+      items={list.map((m) => <LikeTile key={m.id} game={game.id} mod={m} nsfw={nsfw} onLike={(id) => setKept((k) => new Set(k).add(id))} />)} />
+  );
+}
+
+/** One mod with a Like button. Signed in, it asks GameBanana once a session whether the member liked it there
+ *  already; signed out, Like signs in first and sends the like after. */
+function LikeTile({ game, mod, nsfw, onLike }: { game: GameState["id"]; mod: ModEntry; nsfw: NsfwMode; onLike: (modId: number) => void }) {
+  const id = mod.source!.modId;
+  const acc = useAccount();
+  const signedIn = acc.available && !!acc.user;
+  const liked = useLiked(id);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (signedIn) checkLiked(id); }, [id, signedIn]);
+  const creator = mod.source?.submitter;
+  const like = () => {
+    if (busy) return;
+    setBusy(true);
+    if (!liked) onLike(id);
+    // a short pause before the same button sends again
+    void toggleLike(id, mod.name).finally(() => window.setTimeout(() => setBusy(false), 400));
+  };
+  return (
+    <div role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game, mod }), ["Enter"]))}>
+      <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: mod.id })} title={t("{mod}. Click for details", { mod: mod.name })}>
+        <ModThumb src={fileUrl(mod.thumb ?? mod.preview)} adult={mod.nsfw} mode={nsfw} />
+        <span className="home-tile-name">{mod.name}</span>
+        {creator && <span className="hint home-tile-sub">{t("by {creator}", { creator })}</span>}
+      </button>
+      <Button size="sm" variant="ghost" icon="heart" className={`home-tile-btn${liked ? " is-liked" : ""}`} aria-pressed={liked} onClick={like}
+        title={liked ? t("You liked it on GameBanana. Click to take the like back")
+          : !signedIn ? t("Sign in to GameBanana and like it")
+          : creator ? t("Likes show {creator} that people use it", { creator }) : t("Like on GameBanana")}>
+        {liked ? t("Liked") : t("Like")}
+      </Button>
+    </div>
   );
 }

@@ -125,7 +125,9 @@
 
   /* ── the view: a menu page over the sky with a see-through top bar ── */
   .view { background: none; animation: giView var(--dur-slow) var(--ease-out); scroll-padding-top: 8rem; }
-  .page { padding: 0 1rem 1.4rem; }
+  /* a page that opens on its own card (Home, a character, a profile) keeps a gap above it so the card's frame isn't cut */
+  .page { padding: 1rem 1rem 1.4rem; }
+  .page:has(> .page-h) { padding-top: 0; }
   .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -1rem; padding: .55rem 1rem .6rem; gap: .55rem;
     background: rgb(14 19 30 / .74); backdrop-filter: blur(12px) saturate(.8); box-shadow: 0 6px 18px rgb(4 7 14 / .3); }
   .page-h::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 10px; background: var(--rule); pointer-events: none; }

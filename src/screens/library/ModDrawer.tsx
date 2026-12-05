@@ -7,6 +7,7 @@ import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
 import { fixLabel, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
+import { LIKE_NUDGE_AFTER_S } from "../../lib/account";
 import { unmute } from "../tools/deadEnds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
 import { ModStats } from "../browse/ModStats";
@@ -469,9 +470,6 @@ function UpdateButton({ game, mod, primary, title }: { game: GameId; mod: ModEnt
       onClick={() => void getUpdate(game, mod)} title={finding ? t("Finding the newer file on GameBanana") : title}>{finding ? t("Finding file") : t("Update")}</Button>
   );
 }
-
-/** In use this long without a like, the heart beats now and then. */
-const NUDGE_AFTER_S = 3 * 24 * 3600;
 
 /** Like, subscribe and thank on its GameBanana page, with the page's counts. Downloads and comments open the page. */
 function GbStats({ mod, modId }: { mod: ModEntry; modId: number }) {

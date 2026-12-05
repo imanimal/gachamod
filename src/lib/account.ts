@@ -54,16 +54,19 @@ function start() {
   }).catch(() => {});
   void listen<AccountState>("gb-account", (s) => {
     const was = state.user;
-    setAccountState({ ...s, signing: false });
+    setAccountState({ ...s, signing: false, waitingIn: null });
     if (s.user && !was) {
-      toast(t("Signed in to GameBanana"));
+      if (s.via) toast(t("Signed in to GameBanana with your {browser} sign-in", { browser: s.via }), false, { label: t("Use another account"), run: () => void switchAccount() });
+      else toast(t("Signed in to GameBanana"));
       void matchAdult("signin");
+      void sendPendingLike();
     } else if (!s.user && was && !leaving) toast(t("You're signed out of GameBanana"), false, { label: t("Sign in"), run: () => void signIn() });
   }).catch(() => {});
   // the sign-in window closed without a sign-in: say so, and why when there was an error
   void listen<string | null>("gb-login-closed", (why) => {
     if (!state.signing) return;
-    setAccountState({ ...state, signing: false });
+    pendingLike = null;
+    setAccountState({ ...state, signing: false, waitingIn: null });
     toast(why ? t("Couldn't finish signing in to GameBanana. {why}", { why: tb(why) }) : t("You're not signed in to GameBanana"), !!why, { label: why ? t("Try again") : t("Sign in"), run: () => void signIn() });
   }).catch(() => {});
 }
@@ -162,6 +165,9 @@ export async function setMatchGbAdult(on: boolean) {
 const likedPref = jsonPref<number[]>("gb.liked", []);
 const thankedPref = jsonPref<number[]>("gb.thanked", []);
 export const useLiked = (modId: number) => likedPref.use().includes(modId);
+export const isLiked = (modId: number) => likedPref.get().includes(modId);
+/** Every mod the member liked, as the app knows it. */
+export const useLikedIds = () => likedPref.use();
 export const useThanked = (modId: number) => thankedPref.use().includes(modId);
 
 async function mark(p: typeof likedPref, modId: number, on: boolean) {
@@ -208,6 +214,49 @@ export async function likeMod(modId: number, name: string, on: boolean) {
       undo: () => put(!on), redo: () => put(on),
     }, true);
   } catch (e) { toast(errorText(e), true); }
+}
+
+/** A mod on this long (seconds) without a like gets a heart that beats now and then (mod cards, the mod drawer). */
+export const LIKE_NUDGE_AFTER_S = 3 * 24 * 3600;
+
+/** A like asked for while signed out. It goes out once the sign-in finishes, so one click on a heart is enough. */
+let pendingLike: { modId: number; name: string } | null = null;
+
+async function sendPendingLike() {
+  const p = pendingLike;
+  pendingLike = null;
+  if (!p) return;
+  // liked on GameBanana's site before, or the member's own mod: nothing to send
+  const me = await modMe(p.modId);
+  if (me?.liked || me?.own) return;
+  await likeMod(p.modId, p.name, true);
+}
+
+/** Like a mod, or take the like back. Signed out, it signs in to GameBanana first and likes the mod after. */
+export async function toggleLike(modId: number, name: string) {
+  if (state.available && state.user) return likeMod(modId, name, !likedPref.get().includes(modId));
+  pendingLike = { modId, name };
+  await signIn();
+}
+
+/** Mods whose like GameBanana was asked about this session, as "member:mod". */
+const askedLike = new Set<string>();
+const likeQueue: number[] = [];
+let likeAsking = 0;
+/** Ask GameBanana whether the member liked a mod, once a session and two at a time, so a card's heart also shows a
+ *  like made on GameBanana's site. Does nothing while signed out. */
+export function checkLiked(modId: number) {
+  const key = state.available && state.user ? `${state.user.id}:${modId}` : null;
+  if (!key || askedLike.has(key)) return;
+  askedLike.add(key);
+  likeQueue.push(modId);
+  pumpLikes();
+}
+function pumpLikes() {
+  while (likeAsking < 2 && likeQueue.length) {
+    likeAsking++;
+    void modMe(likeQueue.shift()!).finally(() => { likeAsking--; pumpLikes(); });
+  }
 }
 
 /** Thank a mod's creator on GameBanana with `points` of the member's points (`free`: the first thanks of the day,

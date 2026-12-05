@@ -133,7 +133,9 @@
 
   /* ── the view: a menu page over the stars ── */
   .view { background: none; animation: hsrView var(--dur-slow) var(--ease-out); scroll-padding-top: 8rem; }
-  .page { padding: 0 .9rem 1.3rem; }
+  /* a page that opens on its own card (Home, a character, a profile) keeps a gap above it so the card's frame isn't cut */
+  .page { padding: .9rem .9rem 1.3rem; }
+  .page:has(> .page-h) { padding-top: 0; }
   /* the top bar of a menu: a ringed icon, a small gold line over the page name, actions on the right */
   .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -.9rem; padding: .5rem .9rem .65rem; gap: .55rem;
     background: linear-gradient(180deg, rgb(11 13 26 / .88), rgb(13 15 30 / .72)); backdrop-filter: blur(18px) saturate(1.1); box-shadow: 0 8px 20px -8px rgb(0 0 0 / .5); }

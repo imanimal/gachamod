@@ -71,7 +71,6 @@ describe("settings phrasings", () => {
     ["hw acceleration flickering", "set-gpu"],
     ["exit when closing", "set-background"],
     ["intro theme", "set-intro"],
-    ["tutorial", "set-hints"],
     ["empty trash after days", "set-trash-days"],
     ["blocked creators", "set-creators-blocked"],
     ["dev console", "set-console"],

@@ -78,6 +78,9 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
   const latest = (replaces?: string, archived = false) => void installLatest(game, card.id, replaces, archived, false);
   // already in the download queue: it isn't offered again, the menu says where it is instead
   const q = foreign ? undefined : activeFor(getQueue().items, game, card.id);
+  // GameBanana has no like on the member's own mod
+  const me = accountState().user;
+  const own = !!me && c?.id === me.id;
   return [
     foreign || !inst?.[0] ? null : on
       ? { label: t("Turn off"), icon: "power", onClick: () => void setOn(game, inst.filter((m) => m.enabled), false) }
@@ -85,11 +88,14 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
     foreign ? null
       : q?.state === "needsChoice" ? { label: t("Pick parts"), icon: "layers", title: t("The file holds several mods. Pick which to install"), onClick: () => openVariantPicker(q.id) }
       : q ? { label: t("Show in Downloads"), icon: "downloads", title: q.state === "installing" ? t("Installing it now") : q.state === "waiting" ? t("Waiting for the downloads before it") : t("Downloading it now"), onClick: () => go("downloads") }
-      : upd ? { label: t("Update"), icon: "update", title: t("Download the newest file. Options, tags and on/off state stay"), onClick: () => latest(upd.id) }
+      : upd ? { label: t("Update"), icon: "update", title: t("Download the newest file. Options, tags, and on/off state stay"), onClick: () => latest(upd.id) }
       : inst?.[0] ? null
       : arch ? { label: t("Reinstall"), icon: "install", title: t("Download it again. Your settings for it come back"), onClick: () => latest(undefined, true) }
       : { label: t("Install latest"), icon: "install", title: t("Download and install the newest file"), onClick: () => latest() },
     foreign || !inst?.[0] ? null : { label: t("Show in Mods"), icon: "mods", onClick: () => goIn(game, { view: "library", modId: inst[0]!.id }) },
+    // the mod page has its own heart
+    foreign || inDrawer || !inst?.[0] || own ? null : { label: t("Like on GameBanana"), icon: "heart", checked: isLiked(card.id), keys: "L",
+      title: c ? t("Likes show {creator} that people use it", { creator: c.name }) : undefined, onClick: () => void toggleLike(card.id, card.name) },
     foreign || upd || q || !inst?.[0] ? null : { label: t("Install again"), icon: "refresh", title: t("Download the newest file and replace the installed copy"), onClick: () => latest(inst[0]!.id) },
     foreign || inDrawer ? null : { label: t("Choose a file"), icon: "file", onClick: () => { wantFiles(); openGbMod(card.id); } },
     inDrawer ? null : { label: t("Open details"), icon: "info", onClick: () => openGbMod(card.id) },

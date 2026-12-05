@@ -3,8 +3,10 @@
 // itself up in gold round the middle and a gold astrolabe blooms there and turns. The sky then opens from the centre of
 // the astrolabe through a widening circle with a soft gold edge, the stars drifting outward, and the app settles in
 // behind it. The sky is one canvas, drawn once for the hold and every frame only while the intro plays.
+// In another theme (ctx.tint) the indigo, cream and gold become that theme's ground, ink and colour.
 // Owner: SHELL area.
-import type { Intro, IntroCtx } from "../types";
+import { mixHex, rgbOf } from "../tint";
+import type { Intro, IntroCtx, IntroTint } from "../types";
 
 const BG = "#0d1328";
 const INK = "#ece5d8";
@@ -20,8 +22,49 @@ const T = {
 
 const TAU = Math.PI * 2;
 const GOLD = "211, 188, 142";
-const HI = "241, 227, 194";
 const COLS = ["246, 243, 255", "198, 214, 255", "255, 236, 204"]; // star colours: white, blue, warm
+
+/** The sky's colours, each "r, g, b" except the ground (a hex). */
+interface Pal {
+  bg: string;
+  gold: string;
+  hi: string;
+  /** The rim's bright line when the app behind is light. */
+  rimHi: string;
+  /** A sparkle's centre. */
+  core: string;
+  /** The star colours, the glows round them and round gold things, and how strong the glows are. */
+  cols: string[];
+  glows: string[];
+  glowGold: string;
+  glowA: number;
+  /** The galaxy's band and the nebula behind the astrolabe, each bright and faint. */
+  band: [string, string];
+  neb: [string, string];
+}
+
+/** The intro's own colours. */
+const OWN: Pal = {
+  bg: BG, gold: GOLD, hi: "241, 227, 194", rimHi: "190, 152, 88", core: "255, 252, 240",
+  cols: COLS, glows: COLS, glowGold: GOLD, glowA: 1,
+  band: ["118, 128, 206", "92, 100, 178"], neb: ["80, 98, 172", "52, 66, 134"],
+};
+
+/** Another theme's colours: its ground, its colour for the gold, stars between its ink and colour, and the band and
+    nebula its colour mixed into the ground. White light won't show on a light ground, so there the sparkles have ink
+    centres and every glow is a faint wash of the colour. */
+function palette({ bg, ink, mark, light }: IntroTint): Pal {
+  const trip = (hex: string) => rgbOf(hex).join(", ");
+  const cols = [ink, mixHex(ink, mark, 0.4), mixHex(ink, mark, 0.7)].map(trip);
+  const gold = trip(mark);
+  return {
+    bg, gold, hi: trip(mixHex(mark, ink, 0.45)), rimHi: trip(mixHex(mark, "#000000", 0.18)),
+    core: trip(light ? ink : mixHex(ink, "#ffffff", 0.6)),
+    cols, glows: light ? cols.map(() => gold) : cols, glowGold: gold, glowA: light ? 0.5 : 1,
+    band: [trip(mixHex(bg, mark, 0.6)), trip(mixHex(bg, mark, 0.45))],
+    neb: [trip(mixHex(bg, mark, 0.5)), trip(mixHex(bg, mark, 0.32))],
+  };
+}
 
 /** A constellation: stars in fractions of an ellipse round the middle (the third number is a star's size), the
     links between them, and how many stars make the main line (the rest are its branch). */
@@ -93,19 +136,19 @@ function sprite(size: number, paint: (g: G, s: number) => void) {
   if (g) paint(g, size);
   return c;
 }
-/** A soft round glow. */
-const glowSprite = (rgb: string) => sprite(64, (g, s) => {
+/** A soft round glow, `k` its strength. */
+const glowSprite = (rgb: string, k = 1) => sprite(64, (g, s) => {
   const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  gr.addColorStop(0, rgba(rgb, 1)); gr.addColorStop(0.18, rgba(rgb, 0.5)); gr.addColorStop(0.5, rgba(rgb, 0.12)); gr.addColorStop(1, rgba(rgb, 0));
+  gr.addColorStop(0, rgba(rgb, k)); gr.addColorStop(0.18, rgba(rgb, 0.5 * k)); gr.addColorStop(0.5, rgba(rgb, 0.12 * k)); gr.addColorStop(1, rgba(rgb, 0));
   g.fillStyle = gr; g.fillRect(0, 0, s, s);
 });
 /** The Teyvat theme's four-point star over a faint glow. */
 const STAR = new Path2D("M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z");
-const sparkSprite = (rgb: string) => sprite(96, (g, s) => {
-  g.globalAlpha = 0.55; g.drawImage(glowSprite(rgb), s * 0.3, s * 0.3, s * 0.4, s * 0.4); g.globalAlpha = 1;
+const sparkSprite = (rgb: string, glow: string, c: Pal) => sprite(96, (g, s) => {
+  g.globalAlpha = 0.55; g.drawImage(glowSprite(glow, c.glowA), s * 0.3, s * 0.3, s * 0.4, s * 0.4); g.globalAlpha = 1;
   g.scale(s / 24, s / 24);
   const gr = g.createRadialGradient(12, 12, 0, 12, 12, 12);
-  gr.addColorStop(0, "rgba(255, 252, 240, 1)"); gr.addColorStop(0.16, rgba(rgb, 0.95)); gr.addColorStop(0.55, rgba(rgb, 0.35)); gr.addColorStop(1, rgba(rgb, 0));
+  gr.addColorStop(0, rgba(c.core, 1)); gr.addColorStop(0.16, rgba(rgb, 0.95)); gr.addColorStop(0.55, rgba(rgb, 0.35)); gr.addColorStop(1, rgba(rgb, 0));
   g.fillStyle = gr; g.fill(STAR);
 });
 
@@ -152,14 +195,25 @@ class Sky {
   private lit: number[] = [];
   private links: { a: number; b: number; t0: number; t1: number }[] = [];
   private playing = false;
-  private readonly glow = COLS.map(glowSprite);
-  private readonly spark = COLS.map(sparkSprite);
-  private readonly glowGold = glowSprite(GOLD);
-  private readonly sparkGold = sparkSprite(GOLD);
+  private readonly c: Pal;
+  private readonly glow: HTMLCanvasElement[];
+  private readonly spark: HTMLCanvasElement[];
+  private readonly glowGold: HTMLCanvasElement;
+  private readonly sparkGold: HTMLCanvasElement;
   /** This start's constellation (kept through a resize). */
   private readonly shape = constellation();
 
   constructor(ctx: IntroCtx) {
+    const c = this.c = ctx.tint ? palette(ctx.tint) : OWN;
+    this.glow = c.glows.map((rgb) => glowSprite(rgb, c.glowA));
+    this.spark = c.cols.map((rgb, i) => sparkSprite(rgb, c.glows[i]!, c));
+    this.glowGold = glowSprite(c.glowGold, c.glowA);
+    this.sparkGold = sparkSprite(c.gold, c.glowGold, c);
+    if (ctx.tint) {
+      // the tip's cream, gold and keys (gi.css)
+      const { ink, mark } = ctx.tint, st = ctx.stage.style;
+      st.setProperty("--gi-ink", ink); st.setProperty("--gi-gold", mark); st.setProperty("--gi-key", mixHex(mark, ink, 0.6));
+    }
     this.canvas.className = "gi-sky";
     this.canvas.setAttribute("aria-hidden", "true");
     this.g = this.canvas.getContext("2d")!;
@@ -261,7 +315,7 @@ class Sky {
 
   /** One frame of the sky at t ms into play (0 is the hold). */
   private frame(t: number) {
-    const { g, W, H, dpr } = this;
+    const { g, W, H, dpr, c } = this;
     const cx = W / 2, cy = H / 2, U = Math.min(W, H);
     const [o0, o1] = T.open;
     const tau = span(t, o0, o1);
@@ -274,7 +328,7 @@ class Sky {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
-    g.fillStyle = BG;
+    g.fillStyle = c.bg;
     g.fillRect(0, 0, W, H);
 
     // the galaxy's band and a glow behind the astrolabe
@@ -283,12 +337,12 @@ class Sky {
       g.translate(cx, cy); g.rotate(turn); g.scale(1 + 0.6 * drift, 1 + 0.6 * drift); g.translate(-cx, -cy);
       g.scale(W, H); g.translate(0.56, 0.44); g.rotate(-0.42); g.scale(1, 0.15);
       const band = g.createRadialGradient(0, 0, 0, 0, 0, 0.85);
-      band.addColorStop(0, `rgba(118, 128, 206, ${0.12 * wake})`); band.addColorStop(0.5, `rgba(92, 100, 178, ${0.05 * wake})`); band.addColorStop(1, "rgba(92, 100, 178, 0)");
+      band.addColorStop(0, rgba(c.band[0], 0.12 * wake)); band.addColorStop(0.5, rgba(c.band[1], 0.05 * wake)); band.addColorStop(1, rgba(c.band[1], 0));
       g.fillStyle = band; g.fillRect(-1, -1, 2, 2);
       g.restore();
       const n = 0.62 * U, neb = wake * (1 - open);
       const core = g.createRadialGradient(cx, cy, 0, cx, cy, n);
-      core.addColorStop(0, `rgba(80, 98, 172, ${0.26 * neb})`); core.addColorStop(0.45, `rgba(52, 66, 134, ${0.11 * neb})`); core.addColorStop(1, "rgba(52, 66, 134, 0)");
+      core.addColorStop(0, rgba(c.neb[0], 0.26 * neb)); core.addColorStop(0.45, rgba(c.neb[1], 0.11 * neb)); core.addColorStop(1, rgba(c.neb[1], 0));
       g.fillStyle = core; g.fillRect(cx - n, cy - n, 2 * n, 2 * n);
     }
 
@@ -306,7 +360,7 @@ class Sky {
       if (sp > 0) { g.globalAlpha = a * sp; g.drawImage(this.spark[s.col]!, x - r * 6, y - r * 6, r * 12, r * 12); }
       if (r > 0.95 && sp < 1) { g.globalAlpha = a * 0.45 * (1 - sp); g.drawImage(this.glow[s.col]!, x - r * 3.5, y - r * 3.5, r * 7, r * 7); }
       g.globalAlpha = a;
-      g.fillStyle = `rgb(${COLS[s.col]})`;
+      g.fillStyle = `rgb(${c.cols[s.col]})`;
       g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
     }
 
@@ -325,15 +379,15 @@ class Sky {
       g.globalCompositeOperation = "source-over";
       const rim = smooth(span(tau, 0, 0.08)) * (1 - smooth(span(tau, 0.7, 1)));
       if (rim > 0) {
-        const hi = this.light ? "190, 152, 88" : HI;
+        const hi = this.light ? c.rimHi : c.hi;
         const r0 = Math.max(0, r - 2.6 * f), r1 = r + 0.5 * f;
         const at = (x: number) => clamp((x - r0) / (r1 - r0));
         const edge = g.createRadialGradient(cx, cy, r0, cx, cy, r1);
-        edge.addColorStop(0, rgba(GOLD, 0));
-        edge.addColorStop(at(r - 1.2 * f), rgba(GOLD, (this.light ? 0.22 : 0.13) * rim));
+        edge.addColorStop(0, rgba(c.gold, 0));
+        edge.addColorStop(at(r - 1.2 * f), rgba(c.gold, (this.light ? 0.22 : 0.13) * rim));
         edge.addColorStop(at(r - 0.55 * f), rgba(hi, (this.light ? 0.55 : 0.5) * rim));
-        edge.addColorStop(at(r - 0.1 * f), rgba(GOLD, 0.2 * rim));
-        edge.addColorStop(1, rgba(GOLD, 0));
+        edge.addColorStop(at(r - 0.1 * f), rgba(c.gold, 0.2 * rim));
+        edge.addColorStop(1, rgba(c.gold, 0));
         g.fillStyle = edge; g.fillRect(cx - r1, cy - r1, 2 * r1, 2 * r1);
         g.globalAlpha = 0.6 * rim; g.strokeStyle = `rgb(${hi})`; g.lineWidth = 1;
         g.beginPath(); g.arc(cx, cy, Math.max(0, r - 0.55 * f), 0, TAU); g.stroke();
@@ -372,7 +426,7 @@ class Sky {
       if (p < 1) heads.push([ax + ux * (gap + run), ay + uy * (gap + run)]);
     }
     g.lineCap = "round";
-    g.strokeStyle = `rgb(${GOLD})`;
+    g.strokeStyle = `rgb(${this.c.gold})`;
     g.globalAlpha = 0.14 * fade; g.lineWidth = 3.2; g.stroke();
     g.globalAlpha = 0.78 * fade; g.lineWidth = 1; g.stroke();
     for (const [x, y] of heads) { g.globalAlpha = fade; g.drawImage(this.glowGold, x - 8, y - 8, 16, 16); }
@@ -394,7 +448,7 @@ class Sky {
       g.drawImage(this.sparkGold, x - s / 2, y - s / 2, s, s);
       g.globalAlpha = 0.55 * on * fade; g.lineWidth = 0.9;
       g.beginPath(); g.arc(x, y, 4.8 + 0.6 * size, 0, TAU); g.stroke();
-      g.globalAlpha = on * fade; g.fillStyle = `rgb(${HI})`;
+      g.globalAlpha = on * fade; g.fillStyle = `rgb(${this.c.hi})`;
       g.beginPath(); g.arc(x, y, 1.3 + 0.3 * size, 0, TAU); g.fill();
     });
   }
@@ -421,7 +475,7 @@ class Sky {
 
     g.save();
     g.translate(cx, cy);
-    g.strokeStyle = `rgb(${GOLD})`; g.fillStyle = `rgb(${GOLD})`; g.lineCap = "round";
+    g.strokeStyle = `rgb(${this.c.gold})`; g.fillStyle = `rgb(${this.c.gold})`; g.lineCap = "round";
 
     // outer ring with its glow, and the tick band inside it
     const pA = p(0, 420);
@@ -519,7 +573,7 @@ class Sky {
       g.globalAlpha = a * 0.55;
       g.drawImage(m.gold ? this.glowGold : this.glow[2]!, x - m.r * 4, y - m.r * 4, m.r * 8, m.r * 8);
       g.globalAlpha = a;
-      g.fillStyle = `rgb(${m.gold ? HI : COLS[0]})`;
+      g.fillStyle = `rgb(${m.gold ? this.c.hi : this.c.cols[0]})`;
       g.beginPath(); g.arc(x, y, m.r * 0.8, 0, TAU); g.fill();
     }
   }

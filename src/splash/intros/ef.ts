@@ -2,8 +2,10 @@
 // corner marks. On play the tip steps aside and slides off, the marks fly out to the window corners, and a yellow scan
 // bar sweeps across, leaving a hairline grid on four rows of shutters that meet at a hazard-striped seam. Row by row
 // the shutters unlock and slide apart while the app settles in behind them, then the marks run along the edges into a
-// yellow frame that blinks and fades. Everything moves with transforms on the stage; #root only scales. Owner: SHELL area.
-import type { Intro } from "../types";
+// yellow frame that blinks and fades. Everything moves with transforms on the stage; #root only scales. In another
+// theme the charcoal, ink and yellow are that theme's background, text and colour. Owner: SHELL area.
+import type { Intro, IntroTint } from "../types";
+import { mixHex, rgbOf } from "../tint";
 
 const BG = "#1b1b1b";
 const INK = "#ebeae6";
@@ -45,11 +47,32 @@ const track = (target: Element, keys: Key[]) => {
 
 const CORNERS = [["tl", 1, 1], ["tr", -1, 1], ["bl", 1, -1], ["br", -1, -1]] as const;
 
+/** The shutters' hairline grid (ef.css --ef-grid) drawn in `ink`. */
+const grid = (ink: string) => {
+  const c = ink.replace("#", "%23");
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' shape-rendering='crispEdges' fill='none'%3E`
+    + `%3Cpath d='M12.5 0v120M36.5 0v120M84.5 0v120M108.5 0v120M0 12.5h120M0 36.5h120M0 84.5h120M0 108.5h120' stroke='${c}' stroke-opacity='.032'/%3E`
+    + `%3Cpath d='M60.5 0v120M0 60.5h120' stroke='${c}' stroke-opacity='.065'/%3E%3Cpath d='M60.5 54v13M54 60.5h13' stroke='${c}' stroke-opacity='.3'/%3E%3C/svg%3E")`;
+};
+
+/** Another theme's colours on the stage: its background for the charcoal, its text for the ink and its colour for
+    the yellow. The seam is a shade darker than the ground, and the grid and highlight are drawn in its ink. */
+function paint(stage: HTMLElement, t: IntroTint) {
+  const set = (k: string, v: string) => stage.style.setProperty(k, v);
+  set("--ef-bg", t.bg);
+  set("--ef-ink", t.ink);
+  set("--ef-y", t.mark);
+  set("--ef-seam", t.light ? mixHex(t.bg, t.ink, 0.28) : mixHex(t.bg, "#000000", 0.5));
+  set("--ef-hi", t.light ? "rgb(255 255 255 / .5)" : `color-mix(in srgb, ${t.ink} 4.5%, transparent)`);
+  set("--ef-grid", grid(t.ink));
+}
+
 export const intro: Intro = {
   bg: BG,
   ink: INK,
 
-  build({ stage, tip, signal }) {
+  build({ stage, tip, tint, signal }) {
+    if (tint) paint(stage, tint);
     const doors = add(stage, "ef-doors");
     for (let i = 0; i < ROWS; i++) {
       for (const side of ["l", "r"]) {
@@ -85,7 +108,8 @@ export const intro: Intro = {
     signal.addEventListener("abort", () => ro.disconnect(), { once: true });
   },
 
-  async play({ stage, tip, app }) {
+  async play({ stage, tip, app, tint }) {
+    const bg = tint?.bg ?? BG;
     const W = innerWidth;
     const H = innerHeight;
     const size = tipSize.get(stage) ?? { w: 0, h: 0 };
@@ -155,9 +179,9 @@ export const intro: Intro = {
 
     // the stage's own colour goes as the shutters start to move; from there they are all that covers the app
     all.push(track(stage, [
-      [0, { backgroundColor: BG }],
-      [DOORS, { backgroundColor: BG, easing: "step-end" }],
-      [DOORS + 1, { backgroundColor: "rgb(27 27 27 / 0)" }],
+      [0, { backgroundColor: bg }],
+      [DOORS, { backgroundColor: bg, easing: "step-end" }],
+      [DOORS + 1, { backgroundColor: `rgb(${rgbOf(bg).join(" ")} / 0)` }],
     ]));
 
     // the shutters, row by row from the top, like a ratchet: a short jolt apart, a step to a third open, then out

@@ -1,8 +1,10 @@
 // Zenless Zone Zero: an old TV turning on. The tip glitches like a channel change and collapses to a point of light,
 // the point stretches into a line across the screen, and the line opens into the picture (the app, squashed and
 // blown out at first) through a burst of static. The picture overshoots, settles, catches one last vertical roll,
-// and the scanlines and curved glass fade away. Owner: SHELL area.
-import type { Intro, IntroCtx } from "../types";
+// and the scanlines and curved glass fade away. In another theme's colours (IntroCtx.tint) the black, white and blue
+// become its background, text and own colour. Owner: SHELL area.
+import { mixHex, rgbOf } from "../tint";
+import type { Intro, IntroCtx, IntroTint } from "../types";
 
 /** The whole opening, in ms. */
 const D = 1700;
@@ -10,7 +12,8 @@ const D = 1700;
 const S0 = 0.003;
 const RED = "rgb(255 36 84 / .85)";
 const CYAN = "rgb(0 226 255 / .8)";
-/** The set glows Fairy's blue, whatever the game's accent: the dot, the line's edges, the flash and the static tint. */
+/** The set glows Fairy's blue, whatever the game's accent (a tint's own colour instead): the dot, the line's edges, the
+    flash and the static tint. */
 const GLOW = "#3cc8ff";
 
 type Frame = Record<string, string | number>;
@@ -27,11 +30,17 @@ function div(cls: string, parent: HTMLElement) {
   return e;
 }
 
-function rgb(hex: string): [number, number, number] {
-  let h = hex.trim().replace(/^#/, "");
-  if (h.length === 3) h = h.replace(/./g, (c) => c + c);
-  const n = parseInt(h.slice(0, 6), 16);
-  return Number.isNaN(n) || h.length < 6 ? [255, 122, 28] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+/** The set in a theme's colours (zzz.css has the set's own): the ground is its background, white light its text and
+    the glow its own colour. Lines over the picture take the darker of background and text, the sheen the lighter. */
+function tintSet(stage: HTMLElement, t: IntroTint) {
+  const set = (k: string, v: string) => stage.style.setProperty(k, v);
+  set("--zz-bg", t.bg);
+  set("--zz-ink", t.ink);
+  set("--zz-acc", t.mark);
+  set("--zz-shade", t.light ? t.ink : t.bg);
+  set("--zz-sheen", t.light ? t.bg : t.ink);
+  set("--zz-key", mixHex(t.bg, t.ink, 0.08));
+  set("--zz-key-line", mixHex(t.bg, t.ink, 0.25));
 }
 
 /** A few tiles of grey static with a little of the accent in it. */
@@ -63,7 +72,7 @@ function runStatic(canvas: HTMLCanvasElement, accent: string, signal: AbortSigna
   canvas.style.height = `${h * 1.5}px`;
   const g = canvas.getContext("2d", { alpha: false });
   if (!g) return;
-  const pats = staticTiles(rgb(accent)).map((t) => g.createPattern(t, "repeat")!);
+  const pats = staticTiles(rgbOf(accent)).map((t) => g.createPattern(t, "repeat")!);
   const t0 = performance.now();
   let last = -1e9, raf = 0;
   const draw = (t: number) => {
@@ -100,15 +109,19 @@ export const intro: Intro = {
   bg: "#000",
   ink: "#f2f2f2",
 
-  build({ stage }: IntroCtx) {
-    stage.style.setProperty("--zz-acc", GLOW);
+  build({ stage, tint }: IntroCtx) {
+    if (tint) tintSet(stage, tint);
+    else stage.style.setProperty("--zz-acc", GLOW);
     div("zz-hold", stage);
   },
 
-  async play({ stage, tip, app, scheme, signal }: IntroCtx) {
+  async play({ stage, tip, app, scheme, tint, signal }: IntroCtx) {
     const light = scheme === "light";
-    const accent = GLOW;
+    const accent = tint?.mark ?? GLOW;
     stage.style.setProperty("--zz-acc", accent);
+    // the tip's white-hot line is drawn in the text colour, and on a light ground it goes dark instead of bright
+    const white = tint ? rgbOf(tint.ink).join(" ") : "255 255 255";
+    const hotter = (b: number) => (tint?.light ? +(1 / b).toFixed(3) : b);
 
     // the set: static, the white of the beam, scanlines, the curved glass, a rolling bar, and black above and below
     // the picture that follows its edges (so the window around it stays black on a light app too)
@@ -134,7 +147,7 @@ export const intro: Intro = {
     // a point in the middle
     const glitch = (x: number, sk: number, sx: number, sy: number, d: number, b: number, o: number): Frame => ({
       transform: `translateX(${x}px) skewX(${sk}deg) scale(${sx}, ${sy})`,
-      filter: `drop-shadow(${-d}px 0 0 ${RED}) drop-shadow(${d}px 0 0 ${CYAN}) brightness(${b})`,
+      filter: `drop-shadow(${-d}px 0 0 ${RED}) drop-shadow(${d}px 0 0 ${CYAN}) brightness(${hotter(b)})`,
       opacity: o,
     });
     add(tl(tip, [
@@ -148,7 +161,7 @@ export const intro: Intro = {
       [300, glitch(0, 0, 0, 0.022, 0, 6, 0)],
       [D, glitch(0, 0, 0, 0.022, 0, 6, 0)],
     ]));
-    add(tl(tip, [[0, { backgroundColor: "rgb(255 255 255 / 0)" }], [140, { backgroundColor: "rgb(255 255 255 / 0)" }], [205, { backgroundColor: "rgb(255 255 255 / 1)" }], [D, { backgroundColor: "rgb(255 255 255 / 1)" }]]));
+    add(tl(tip, [[0, { backgroundColor: `rgb(${white} / 0)` }], [140, { backgroundColor: `rgb(${white} / 0)` }], [205, { backgroundColor: `rgb(${white} / 1)` }], [D, { backgroundColor: `rgb(${white} / 1)` }]]));
     if (hold) add(tl(hold, [[0, { opacity: 1 }], [60, { opacity: 1 }], [280, { opacity: 0 }], [D, { opacity: 0 }]]));
 
     // 2. a point of light where the tip went, then a line that runs out to both sides

@@ -1,7 +1,8 @@
 // The opening screen: a solid colour with a one-line tip (splash/tips.ts) while the app renders and reads its games
 // behind it, then an intro reveals the app (a TV turning on for New Eridu, one file per theme in splash/intros). By
 // default it's the intro of the theme in use, which comes from the game's own theme unless another is picked;
-// Settings, General can pick any intro or turn it off ("gm.intro"). index.html paints the colour before any script
+// Settings, General can pick any intro or turn it off ("gm.intro"). An intro from another theme plays in the theme's
+// colours (splash/tint.ts) unless that's turned off too. index.html paints the colour before any script
 // runs (html[data-splash]); App calls splashReady() once the games are read. A click, Escape, Enter, Space or a
 // controller button skips it; the Konami code's keys don't, so the code can be tried right there. With Interface
 // animations off the tip still shows and the screen just fades. Owner: SHELL area.
@@ -9,6 +10,7 @@ import "./splash.css";
 import { konamiBusy } from "../lib/fun";
 import { pickTip, tipNodes } from "./tips";
 import type { Intro, IntroCtx } from "./types";
+import { introTintOn, readTint } from "./tint";
 import { intro as plain } from "./intros/plain";
 import { t } from "../lib/i18n";
 
@@ -100,6 +102,7 @@ async function run(id: string, replay: boolean) {
   try { await show(id, replay); } catch (e) { console.error("opening screen", e); } finally {
     document.querySelectorAll(".splash").forEach((s) => s.remove());
     delete document.documentElement.dataset.splash;
+    delete document.documentElement.dataset.splashTint;
     showing = false;
   }
 }
@@ -116,8 +119,17 @@ async function show(id: string, replay: boolean) {
   const stage = document.createElement("div");
   stage.className = "splash";
   stage.dataset.intro = id;
-  if (intro.bg) stage.style.setProperty("--splash-bg", intro.bg);
-  if (intro.ink) stage.style.setProperty("--splash-ink", intro.ink);
+  // another theme's intro takes this theme's colours (the plain one already has them)
+  const tint = id !== "plain" && id !== themeIntro() && introTintOn() ? readTint() : null;
+  if (tint) {
+    stage.dataset.tint = tint.light ? "light" : "dark";
+    stage.style.setProperty("--splash-bg", tint.bg);
+    stage.style.setProperty("--splash-ink", tint.ink);
+    stage.style.setProperty("--splash-mark", tint.mark);
+  } else {
+    if (intro.bg) stage.style.setProperty("--splash-bg", intro.bg);
+    if (intro.ink) stage.style.setProperty("--splash-ink", intro.ink);
+  }
   const pick = pickTip();
   const tip = document.createElement("div");
   tip.className = "splash-tip";
@@ -129,7 +141,7 @@ async function show(id: string, replay: boolean) {
   r.dataset.splash = "hold";
 
   const accent = getComputedStyle(r).getPropertyValue("--game-accent").trim() || "#8b7cff";
-  const ctx: IntroCtx = { stage, tip, app, scheme: r.dataset.scheme === "light" ? "light" : "dark", accent, signal: ac.signal };
+  const ctx: IntroCtx = { stage, tip, app, scheme: r.dataset.scheme === "light" ? "light" : "dark", accent, tint, signal: ac.signal };
   try { intro.build?.(ctx); } catch (e) { console.error("opening screen", e); }
   // the tip shows once its fonts are in (never in a stand-in font), or after 600 ms at most
   tip.dataset.wait = "";

@@ -3,13 +3,16 @@
 // around it, the tip shimmers away and the line rises to the centre, where it curls up around the gold mark into a
 // ring (a round equalizer) as it builds to a peak. A resonance pulse then fires from the mark: the opening onto the app
 // grows from the centre and carries the ring out with it, ringing down as it goes, with thin gold and white rings
-// following. Owner: SHELL area.
-import type { Intro, IntroCtx } from "../types";
+// following. In another theme it draws in that theme's ground, ink and colour (for the gold). Owner: SHELL area.
+import { mixHex, rgbOf } from "../tint";
+import type { Intro, IntroCtx, IntroTint } from "../types";
 
 const BG = "#080b13";
 const INK = "#eceef2";
 /** The game's own colour, for when this intro is previewed over another game. */
 const GOLD = "#e9d58a";
+/** The muted gold of the trace's end diamonds. */
+const LINE = "#ceb99c";
 
 /** Milliseconds from the start of play. */
 const T = {
@@ -69,6 +72,12 @@ const ringEase = bezier(0.2, 0.55, 0.25, 1);
 /** The game's accent when this is its own intro and the accent is known (the shell falls back to #8b7cff). */
 const gold = (accent: string) => (document.documentElement.dataset.game === "ww" && rgb(accent) && accent.toLowerCase() !== "#8b7cff" ? accent : GOLD);
 
+/** The intro's colours, or the theme's when it plays in another theme: the line gold leans toward the ink there, and
+    the white that crosses the tip is the ink. */
+const palette = (accent: string, tint: IntroTint | null | undefined) => (tint
+  ? { bg: tint.bg, ink: tint.ink, gold: tint.mark, line: mixHex(tint.mark, tint.ink, 0.3), shine: tint.ink }
+  : { bg: BG, ink: INK, gold: gold(accent), line: LINE, shine: "#fff" });
+
 const PI = Math.PI;
 /** The waveform's three layers, each a few harmonics travelling along the line. `c` is a clock that runs faster as the
     energy builds; `h` is how much of the highest harmonic shows (more near the peak). Every harmonic is a whole number
@@ -83,8 +92,11 @@ export const intro: Intro = {
   bg: BG,
   ink: INK,
 
-  build({ stage, tip, accent }: IntroCtx) {
-    stage.style.setProperty("--ww-gold", gold(accent));
+  build({ stage, tip, accent, tint }: IntroCtx) {
+    const c = palette(accent, tint);
+    stage.style.setProperty("--ww-gold", c.gold);
+    stage.style.setProperty("--ww-line", c.line);
+    stage.style.setProperty("--ww-shine", c.shine);
     const trace = document.createElement("div");
     trace.className = "ww-trace";
     trace.setAttribute("aria-hidden", "true");
@@ -96,7 +108,7 @@ export const intro: Intro = {
     tip.append(trace);
   },
 
-  play({ stage, tip, app, scheme, accent, signal }: IntroCtx) {
+  play({ stage, tip, app, scheme, accent, tint, signal }: IntroCtx) {
     // every layout read happens here, once, before anything moves
     const W = stage.clientWidth, H = stage.clientHeight;
     const trace = stage.querySelector<HTMLElement>(".ww-trace");
@@ -119,12 +131,17 @@ export const intro: Intro = {
     /** The ring the line closes into: its length stays the same, so the radius is span / 2π. */
     const rho = half / PI;
 
-    const ink = rgb(INK)!, bg = rgb(BG)!, au = rgb(gold(accent))!;
-    const lineGold = rgb("#ceb99c")!;
-    // what the rings look like over the app: light lines on a dark app, darker ones on a light app
+    const c = palette(accent, tint);
+    const col = (hex: string): Rgb => rgb(hex) ?? rgbOf(hex);
+    const ink = col(c.ink), bg = col(c.bg), au = col(c.gold);
+    const lineGold = col(c.line);
+    // what the rings look like over the app: light lines on a dark app, darker ones on a light app (in another theme
+    // the app shows in that theme's colours, so its ink and colour already read there)
     const light = scheme === "light";
-    const overInk: Rgb = light ? [27, 30, 38] : ink;
-    const overGold: Rgb = light ? shade(au, 0.55) : au;
+    const overInk: Rgb = tint ? ink : light ? [27, 30, 38] : ink;
+    const overGold: Rgb = tint ? au : light ? shade(au, 0.55) : au;
+    /** Another theme's light ground, where a soft glow of dark ink would only smudge: the glow is the colour instead. */
+    const pale = !!tint?.light;
 
     // ── the tip: a bright band crosses it and takes the words with it, keys and icon as it passes ──
     const sweep = { delay: T.sweep, duration: T.sweepFor, easing: "linear", fill: "both" } as const;
@@ -324,10 +341,10 @@ export const intro: Intro = {
         g.lineCap = "round";
         g.lineJoin = "round";
         wave(0, a, h, ring);
-        g.strokeStyle = inkStyle; g.lineWidth = 6; g.globalAlpha = 0.06 * on * fadeOut;
+        g.strokeStyle = pale ? goldStyle : inkStyle; g.lineWidth = 6; g.globalAlpha = (pale ? 0.12 : 0.06) * on * fadeOut;
         g.stroke();
         wave(1, a * 0.8, h, ring);
-        g.lineWidth = 1; g.globalAlpha = 0.3 * on * fadeOut;
+        g.strokeStyle = inkStyle; g.lineWidth = 1; g.globalAlpha = 0.3 * on * fadeOut;
         g.stroke();
         wave(2, a * 0.9, h, ring);
         g.strokeStyle = goldStyle; g.lineWidth = 1; g.globalAlpha = 0.8 * on * fadeOut;

@@ -1,10 +1,10 @@
 // The numbers under a GameBanana mod's gallery. The ones that name something you can do do it: the heart likes the
 // mod, the bell subscribes (gachamod then tells you when it updates, lib/subscriptions.ts), the gift thanks its
 // creator (a small box says what it costs first), downloads goes to the files and comments to the comments. Signed
-// out, the heart and the gift start signing in; the bell works either way.
+// out, the heart signs in and then likes, the gift starts signing in, and the bell works either way.
 // Owner: BROWSE area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { likeMod, modMe, signIn, thankMod, useAccount, useLiked, useThanked, type ModMe } from "../../lib/account";
+import { likeMod, modMe, signIn, thankMod, toggleLike, useAccount, useLiked, useThanked, type ModMe } from "../../lib/account";
 import { noteGbSub, setModSub, useModSub } from "../../lib/subscriptions";
 import type { GbMod } from "../../lib/gamebanana";
 import { Button, Select, formatCount, timeAgo } from "../../ui/kit";
@@ -52,7 +52,8 @@ export function ModStats({ mod, act, nudge, onFiles, onComments }: { mod: GbMod;
   const own = me?.own ?? (!!acc.user && mod.submitter?.id === acc.user.id);
 
   const toggle = (what: "like" | "sub") => {
-    if (!signedIn && what === "like") { void signIn(); return; }
+    // signs in, then sends the like
+    if (!signedIn && what === "like") { void toggleLike(mod.id, mod.name); return; }
     clicked.current = true;
     setBusy(what);
     const job = what === "like" ? likeMod(mod.id, mod.name, !liked) : setModSub(mod, !subscribed);

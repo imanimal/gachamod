@@ -2,13 +2,16 @@
 // toward you and stretch into warp streaks, two rails of light run from the bottom edge to the vanishing point with
 // sleepers ticking past, the tip is pulled into that point, it flashes, and the app flies out of the flash while the
 // streaks pass over it. One canvas draws space, rails, stars and the flash; the app is shown through a hole the size
-// of #root, whose transform and filter are the only things animated on it. Owner: SHELL area.
-import type { Intro, IntroCtx } from "../types";
+// of #root, whose transform and filter are the only things animated on it. In another theme (ctx.tint) space takes
+// its background, the light its text colour, and the violet and gold its own colour. Owner: SHELL area.
+import type { Intro, IntroCtx, IntroTint } from "../types";
+import { rgbOf } from "../tint";
 import { intro as plain } from "./plain";
 
 const BG = "#090b18";
 const INK = "#e6e9f6";
 const BG_RGB: RGB = [9, 11, 24];
+const WHITE: RGB = [255, 255, 255];
 
 // the sequence, in ms from the start of play
 const RAIL_IN = 40;        // the rails start at the bottom edge
@@ -36,9 +39,21 @@ interface Scene {
   g: CanvasRenderingContext2D;
   W: number; H: number; dpr: number;
   stars: Star[];
+  /** The stars' colours, and the deeper ones they turn to over a light app. */
   cols: RGB[];
+  deep: RGB[];
   light: boolean;
   accent: RGB;
+  /** Space's colour, as a fill and as RGB for the veil. */
+  bg: string;
+  bgRgb: RGB;
+  /** The white light: the rails' cores, the run up them, the glint. */
+  hot: RGB;
+  /** The middle of a glow: the light on the rails and the flash, and the flash's ring just past it. */
+  core: RGB;
+  pale: RGB;
+  /** A light ground (a tint with dark ink): light is drawn in ink and mark with normal blending, not added. */
+  flat: boolean;
   travel: number;
   open: boolean;
   playing: boolean;
@@ -58,6 +73,29 @@ function hex(h: string): RGB {
   if (!/^[0-9a-f]{6}$/i.test(s)) return [165, 150, 245];
   const n = parseInt(s, 16);
   return [n >> 16, (n >> 8) & 255, n & 255];
+}
+
+type Paint = Pick<Scene, "cols" | "deep" | "bg" | "bgRgb" | "hot" | "core" | "pale" | "flat">;
+
+/** The scene's colours around the accent `ac`: its own, or the theme's when it plays in another theme. */
+function paint(ac: RGB, tint: IntroTint | null): Paint {
+  if (!tint) return {
+    cols: [[226, 232, 255], mix(ac, WHITE, 0.25), [240, 218, 168]],
+    // over a light app the streaks turn to a deeper violet so they still show
+    deep: [[84, 72, 190], mix(ac, [40, 30, 110], 0.55), [150, 108, 40]],
+    bg: BG, bgRgb: BG_RGB, hot: WHITE, core: WHITE, pale: [240, 236, 255], flat: false,
+  };
+  const bg = rgbOf(tint.bg), ink = rgbOf(tint.ink);
+  // the darker of the two, for streaks over a light app
+  const low = tint.light ? ink : bg;
+  return {
+    cols: [mix(ink, ac, 0.1), mix(ac, ink, 0.25), ac],
+    deep: [mix(ac, low, 0.5), mix(ac, low, 0.35), mix(ac, low, 0.2)],
+    bg: tint.bg, bgRgb: bg, hot: ink, flat: tint.light,
+    // white glows vanish on a light ground, so there they glow in the mark and the flash floods with it
+    core: tint.light ? ac : ink,
+    pale: tint.light ? mix(ac, bg, 0.3) : mix(ink, ac, 0.08),
+  };
 }
 
 // ── the app's flight: out of the vanishing point, braking all the way in ──
@@ -148,7 +186,7 @@ function seed(sc: Scene) {
 /** Space, everywhere except where the app shows. */
 function drawSpace(sc: Scene) {
   sc.g.globalCompositeOperation = "source-over";
-  sc.g.fillStyle = BG;
+  sc.g.fillStyle = sc.bg;
   sc.g.fillRect(0, 0, sc.W, sc.H);
 }
 
@@ -162,7 +200,7 @@ function drawTrack(sc: Scene, t: number) {
   const hh = H / 2;                          // the bottom edge's distance below the vanishing point
   const u = 1 - (1 - x) ** 2.4;              // how far up the screen the rails have drawn
   const zh = ZN / Math.max(1e-3, 1 - u);     // the depth they've reached
-  const ac = sc.accent;
+  const ac = sc.accent, hot = sc.hot;
 
   // sleepers under the rails, as far as the rails reach. Fast ones smear into faint bands
   const vs = trainSpeed(t);
@@ -182,9 +220,9 @@ function drawTrack(sc: Scene, t: number) {
   const tieA = 0.42 * fade * (d0 / d) ** 0.55;
   const tg = g.createLinearGradient(0, cy, 0, H);
   tg.addColorStop(0, rgba(ac, 0));
-  tg.addColorStop(0.18, rgba(mix(ac, [255, 255, 255], 0.4), tieA * 0.25));
-  tg.addColorStop(1, rgba(mix(ac, [255, 255, 255], 0.55), tieA));
-  g.globalCompositeOperation = "lighter";
+  tg.addColorStop(0.18, rgba(mix(ac, hot, 0.4), tieA * 0.25));
+  tg.addColorStop(1, rgba(mix(ac, hot, 0.55), tieA));
+  g.globalCompositeOperation = sc.flat ? "source-over" : "lighter";
   g.fillStyle = tg;
   g.fill(ties);
 
@@ -193,8 +231,8 @@ function drawTrack(sc: Scene, t: number) {
     const nx = cx + side * G / ZN, ny = cy + hh / ZN;
     const grad = g.createLinearGradient(nx, ny, cx, cy);
     grad.addColorStop(0, rgba(ac, 0.85 * fade));
-    grad.addColorStop(0.7, rgba(mix(ac, [255, 255, 255], 0.5), 0.95 * fade));
-    grad.addColorStop(1, rgba([255, 255, 255], fade));
+    grad.addColorStop(0.7, rgba(mix(ac, hot, 0.5), 0.95 * fade));
+    grad.addColorStop(1, rgba(hot, fade));
     const strip = (w: number) => {
       const p = new Path2D();
       p.moveTo(cx + (side * G - w) / ZN, ny); p.lineTo(cx + (side * G + w) / ZN, ny);
@@ -213,8 +251,8 @@ function drawTrack(sc: Scene, t: number) {
     if (lead > 0) {
       const r = Math.max(5, Math.min(30, 24 / zh ** 0.8));
       const sp = g.createRadialGradient(hx, hy, 0, hx, hy, r);
-      sp.addColorStop(0, rgba([255, 255, 255], 0.95 * lead * fade));
-      sp.addColorStop(0.25, rgba(mix(ac, [255, 255, 255], 0.6), 0.55 * lead * fade));
+      sp.addColorStop(0, rgba(sc.core, 0.95 * lead * fade));
+      sp.addColorStop(0.25, rgba(mix(ac, sc.core, 0.6), 0.55 * lead * fade));
       sp.addColorStop(1, rgba(ac, 0));
       g.fillStyle = sp;
       g.fillRect(hx - r, hy - r, r * 2, r * 2);
@@ -222,8 +260,8 @@ function drawTrack(sc: Scene, t: number) {
       const tz = zh * 0.62;
       const tx = cx + side * G / tz, ty = cy + hh / tz;
       const run = g.createLinearGradient(tx, ty, hx, hy);
-      run.addColorStop(0, rgba([255, 255, 255], 0));
-      run.addColorStop(1, rgba([255, 255, 255], 0.9 * lead * fade));
+      run.addColorStop(0, rgba(hot, 0));
+      run.addColorStop(1, rgba(hot, 0.9 * lead * fade));
       const p = new Path2D();
       const w = 2.2;
       p.moveTo(cx + (side * G - w) / tz, ty); p.lineTo(cx + (side * G + w) / tz, ty);
@@ -286,11 +324,10 @@ function drawStars(sc: Scene, t: number, dt: number, holdOnly: boolean, toApp: n
     p.arc(hx, hy, r, 0, Math.PI * 2);
   }
 
-  // over a light app the streaks turn to a deeper violet so they still show
-  const dark: RGB[] = [[84, 72, 190], mix(sc.accent, [40, 30, 110], 0.55), [150, 108, 40]];
-  g.globalCompositeOperation = sc.light ? "source-over" : "lighter";
+  // over a light app the streaks turn deeper so they still show
+  g.globalCompositeOperation = sc.light || sc.flat ? "source-over" : "lighter";
   for (let c = 0; c < sc.cols.length; c++) {
-    const col = sc.light ? mix(sc.cols[c]!, dark[c]!, toApp) : sc.cols[c]!;
+    const col = sc.light ? mix(sc.cols[c]!, sc.deep[c]!, toApp) : sc.cols[c]!;
     for (let l = 0; l < LV; l++) {
       if (!used[c]![l]) continue;
       g.fillStyle = rgba(col, (l + 0.5) / LV);
@@ -303,17 +340,17 @@ function drawStars(sc: Scene, t: number, dt: number, holdOnly: boolean, toApp: n
 function drawFlash(sc: Scene, t: number) {
   const { g, W, H } = sc;
   const cx = W / 2, cy = H / 2, m = Math.min(W, H);
-  const ac = sc.accent;
+  const ac = sc.accent, hot = sc.hot;
   const f = t - FLASH;
   const pre = smooth(FLASH - 260, FLASH, t) * (1 - smooth(FLASH, FLASH + 90, t));
   const I = f < 0 ? 0 : f < 70 ? easeOut(f / 70) : Math.exp(-(f - 70) / 190);
   if (I < 0.004 && pre < 0.004) return;
-  g.globalCompositeOperation = "lighter";
+  g.globalCompositeOperation = sc.flat ? "source-over" : "lighter";
 
   if (pre > 0.004) {
     const r = 10 + 40 * pre;
     const gl = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-    gl.addColorStop(0, rgba([255, 255, 255], 0.85 * pre));
+    gl.addColorStop(0, rgba(sc.core, 0.85 * pre));
     gl.addColorStop(0.3, rgba(ac, 0.35 * pre));
     gl.addColorStop(1, rgba(ac, 0));
     g.fillStyle = gl;
@@ -323,8 +360,8 @@ function drawFlash(sc: Scene, t: number) {
 
   const R = m * (0.1 + 0.42 * easeOut(clamp01(f / 340)));
   const bl = g.createRadialGradient(cx, cy, 0, cx, cy, R);
-  bl.addColorStop(0, rgba([255, 255, 255], 0.95 * I));
-  bl.addColorStop(0.07, rgba([240, 236, 255], 0.8 * I));
+  bl.addColorStop(0, rgba(sc.core, 0.95 * I));
+  bl.addColorStop(0.07, rgba(sc.pale, 0.8 * I));
   bl.addColorStop(0.28, rgba(ac, 0.3 * I));
   bl.addColorStop(0.6, rgba(ac, 0.08 * I));
   bl.addColorStop(1, rgba(ac, 0));
@@ -337,9 +374,9 @@ function drawFlash(sc: Scene, t: number) {
     const horiz = lx > ly;
     const gr = horiz ? g.createLinearGradient(cx - lx, cy, cx + lx, cy) : g.createLinearGradient(cx, cy - ly, cx, cy + ly);
     gr.addColorStop(0, rgba(ac, 0));
-    gr.addColorStop(0.42, rgba(mix(ac, [255, 255, 255], 0.6), 0.5 * a));
-    gr.addColorStop(0.5, rgba([255, 255, 255], a));
-    gr.addColorStop(0.58, rgba(mix(ac, [255, 255, 255], 0.6), 0.5 * a));
+    gr.addColorStop(0.42, rgba(mix(ac, hot, 0.6), 0.5 * a));
+    gr.addColorStop(0.5, rgba(hot, a));
+    gr.addColorStop(0.58, rgba(mix(ac, hot, 0.6), 0.5 * a));
     gr.addColorStop(1, rgba(ac, 0));
     const p = new Path2D();
     if (horiz) { p.moveTo(cx - lx, cy); p.lineTo(cx, cy - th); p.lineTo(cx + lx, cy); p.lineTo(cx, cy + th); }
@@ -381,10 +418,10 @@ function draw(sc: Scene, stage: HTMLElement, t: number, dt: number) {
         g.clearRect(cx - hw, cy - hh, hw * 2, hh * 2);
         // the app comes up out of the dark, framed by a thin line while it flies
         const veil = 1 - smooth(APP_IN, APP_IN + 280, t);
-        if (veil > 0) { g.fillStyle = rgba(BG_RGB, veil); g.fillRect(cx - hw, cy - hh, hw * 2, hh * 2); }
+        if (veil > 0) { g.fillStyle = rgba(sc.bgRgb, veil); g.fillRect(cx - hw, cy - hh, hw * 2, hh * 2); }
         const edge = 0.6 * (1 - smooth(0.45, 0.95, s)) * smooth(APP_IN + 40, APP_IN + 200, t);
         if (edge > 0.01) {
-          g.strokeStyle = rgba(mix(sc.accent, [255, 255, 255], 0.35), edge);
+          g.strokeStyle = rgba(mix(sc.accent, sc.hot, 0.35), edge);
           g.lineWidth = 1;
           g.strokeRect(cx - hw - 0.5, cy - hh - 0.5, hw * 2 + 1, hh * 2 + 1);
         }
@@ -429,19 +466,26 @@ export const intro: Intro = {
   bg: BG,
   ink: INK,
 
-  build({ stage, tip, accent, scheme, signal }: IntroCtx) {
+  build({ stage, tip, accent, scheme, tint, signal }: IntroCtx) {
+    const tn = tint ?? null;
     tip.prepend(rule());
+    if (tn) {
+      // the gold diamonds in the theme's colour, the key plates in its ink with its background for text
+      stage.style.setProperty("--hsr-gold", tn.mark);
+      stage.style.setProperty("--hsr-key", tn.ink);
+      stage.style.setProperty("--hsr-key-ink", tn.bg);
+    }
     const cv = document.createElement("canvas");
     cv.className = "hsr-sky";
     cv.setAttribute("aria-hidden", "true");
     const g = cv.getContext("2d");
     if (!g) return;
     stage.prepend(cv);
-    // the game's own colour when Star Rail is the current game, else its usual lavender
-    const ac = hex(document.documentElement.dataset.game === "hsr" ? accent : "#a596f5");
+    // the theme's colour when tinted, the game's own when Star Rail is the current game, else its usual lavender
+    const ac = tn ? rgbOf(tn.mark) : hex(document.documentElement.dataset.game === "hsr" ? accent : "#a596f5");
     const sc: Scene = {
       cv, g, W: 1, H: 1, dpr: 1, stars: [], light: scheme === "light", accent: ac, travel: 0, open: false, playing: false,
-      cols: [[226, 232, 255], mix(ac, [255, 255, 255], 0.25), [240, 218, 168]],
+      ...paint(ac, tn),
     };
     size(sc);
     seed(sc);
