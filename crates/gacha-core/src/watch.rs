@@ -4,14 +4,16 @@
 //! One thread owns a notify watcher (ReadDirectoryChangesW on Windows) with each set-up game's Mods folder, recursive,
 //! and the folder above it, not recursive, which sees the Mods folder itself deleted, renamed or made again. Changes
 //! are settled per game: the scan runs once the folder has been quiet for `QUIET`, or `MAX_WAIT` after the first
-//! change of a burst (an extraction writes thousands of files). The scan is `library::scan`, the one Rescan runs, and
-//! `library-changed` goes out only when the list it gives differs from the one before.
+//! change of a burst (an extraction writes thousands of files). A copy that keeps writing past that waits twice as
+//! long each round, up to `LONGEST_WAIT`, and the scan after it goes quiet always runs. The scan is `library::scan`,
+//! the one Rescan runs, and `library-changed` goes out only when the list it gives differs from the one before.
 //!
-//! gachamod's own writes don't start scans. Paths the scan never reads are ignored (`is_noise`: sidecars and other
-//! dot files, `gachamod live`, d3dx_user.ini, logs, shader caches, temp files). Installs, imports, toggles and scans
-//! `hold` their game, and a settled change waits until they let go. What's left is idempotent: a scan writes only
-//! what changed (a new mod's sidecar, a live skin's folder), so the scan after it finds nothing new and emits
-//! nothing. Should a writer ever keep answering every scan, `Settler` stops following that echo after a few rounds.
+//! Paths the scan never reads are ignored (`is_noise`: sidecars and other dot files, `gachamod live`, d3dx_user.ini,
+//! logs, shader caches, temp files). Installs, imports, toggles and scans `hold` their game, and a settled change
+//! waits until they let go. Toggles, removes and restores also name the folders they rename or move (`expect`), and
+//! changes there are dropped, so they start no scan. What's left is idempotent: a scan writes only what changed (a
+//! new mod's sidecar, a live skin's folder), so the scan after it finds nothing new and emits nothing. Should a writer
+//! ever keep answering every scan, `Settler` stops following that echo after a few rounds.
 //!
 //! A folder that can't be watched (missing, a drive that isn't there) is logged once and tried again on the next
 //! `resync`, which runs whenever a game's folders or the "library.watch" setting change.
@@ -31,6 +33,8 @@ use std::time::{Duration, Instant};
 pub const QUIET: Duration = Duration::from_millis(700);
 /// The longest a burst of changes holds a scan back.
 pub const MAX_WAIT: Duration = Duration::from_secs(4);
+/// The longest wait once bursts keep running into `MAX_WAIT` (a long copy into the folder): 4, 8, 16, then 30 s.
+pub const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// Changes this soon after a scan finished still count as written by it.
 const ECHO: Duration = Duration::from_millis(300);
 /// Scans in a row that found nothing and were started only by the scan before them, after which its writes are ignored.
@@ -125,7 +129,12 @@ pub struct Debounce {
     last: Option<Instant>,
     /// Some change came from outside the last scan's own writes.
     fresh: bool,
+    /// Bursts in a row before this one that ran into their longest wait.
+    streak: u8,
 }
+
+/// The longest wait for a burst after `streak` bursts in a row ran into theirs.
+fn longest(streak: u8) -> Duration { (MAX_WAIT * (1u32 << streak.min(3))).min(LONGEST_WAIT) }
 
 impl Debounce {
     pub fn push(&mut self, at: Instant, fresh: bool) {
@@ -133,9 +142,11 @@ impl Debounce {
         self.last = Some(self.last.map_or(at, |l| l.max(at)));
         self.fresh |= fresh;
     }
-    /// When the scan should run: `QUIET` after the last change, and never later than `MAX_WAIT` after the first.
-    pub fn due_at(&self) -> Option<Instant> { Some((self.last? + QUIET).min(self.first? + MAX_WAIT)) }
+    /// When the scan should run: `QUIET` after the last change, and never later than the longest wait after the first.
+    pub fn due_at(&self) -> Option<Instant> { Some((self.last? + QUIET).min(self.first? + longest(self.streak))) }
     pub fn due(&self, now: Instant) -> bool { self.due_at().is_some_and(|d| now >= d) }
+    /// The folder was still changing when the longest wait ran out.
+    fn cut_short(&self) -> bool { self.first.zip(self.last).is_some_and(|(f, l)| f + longest(self.streak) < l + QUIET) }
 }
 
 /// When each game's next scan runs. Pure bookkeeping (no files, no clock), so tests drive it with made-up times.
@@ -148,16 +159,26 @@ pub struct Settler {
     last_scan: HashMap<String, (Instant, Instant)>,
     /// Scans in a row that found nothing and were started only by the scan before them.
     echo_rounds: HashMap<String, u8>,
+    /// Bursts in a row that were still going when their longest wait ran out.
+    streak: HashMap<String, u8>,
 }
 
 impl Settler {
+    /// The game's changes so far, or a new burst that keeps the game's streak.
+    fn burst(&mut self, game: &str) -> &mut Debounce {
+        let streak = self.streak.get(game).copied().unwrap_or(0);
+        self.pending.entry(game.to_string()).or_insert_with(|| Debounce { streak, ..Default::default() })
+    }
+
     /// A change in `game`'s Mods folder at `at`.
     pub fn change(&mut self, game: &str, at: Instant) {
         let echo = self.last_scan.get(game).is_some_and(|(s, e)| at >= *s && at <= *e);
         if echo && self.echo_rounds.get(game).copied().unwrap_or(0) >= ECHO_ROUNDS { return; }
         if !echo { self.echo_rounds.remove(game); }
         if let Some(fresh) = self.blocked.get_mut(game) { *fresh |= !echo; return; }
-        self.pending.entry(game.to_string()).or_default().push(at, !echo);
+        // the folder went quiet after its last scan, so a new burst is a new copy: it starts over at MAX_WAIT
+        if !self.pending.contains_key(game) && self.last_scan.get(game).is_some_and(|(_, e)| at > *e + QUIET) { self.streak.remove(game); }
+        self.burst(game).push(at, !echo);
     }
 
     /// The soonest time a scan is due.
@@ -169,6 +190,8 @@ impl Settler {
         let mut out = Vec::new();
         for g in due {
             let Some(d) = self.pending.remove(&g) else { continue };
+            // a folder still changing waits longer next time; one that went quiet starts over
+            if d.cut_short() { *self.streak.entry(g.clone()).or_insert(0) = d.streak.saturating_add(1).min(3); } else { self.streak.remove(&g); }
             if held(&g) { *self.blocked.entry(g).or_insert(false) |= d.fresh; } else { out.push((g, d.fresh)); }
         }
         out.sort();
@@ -177,7 +200,7 @@ impl Settler {
 
     /// gachamod finished its own work on `game`: a change that waited on it settles from `now`.
     pub fn released(&mut self, game: &str, now: Instant) {
-        if let Some(fresh) = self.blocked.remove(game) { self.pending.entry(game.to_string()).or_default().push(now, fresh); }
+        if let Some(fresh) = self.blocked.remove(game) { self.burst(game).push(now, fresh); }
     }
 
     /// A scan of `game` ran from `start` to `end`. `fresh`: something outside the last scan started it.
@@ -197,23 +220,45 @@ impl Settler {
         self.blocked.remove(game);
         self.last_scan.remove(game);
         self.echo_rounds.remove(game);
+        self.streak.remove(game);
     }
 }
 
 // ── gachamod's own work on a folder ──
 
-static HOLDS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+/// A folder or file gachamod renames or moves itself. Changes at or under it from `since` to `until` are its own.
+struct Own {
+    game: String,
+    parts: Vec<String>,
+    since: Instant,
+    /// `ECHO` after the game's hold ended; None while it lasts.
+    until: Option<Instant>,
+}
+
+/// How many holds each game has, and the paths they named. One lock, so a path never outlives its hold unnoticed.
+struct Holds {
+    games: Vec<(String, u32)>,
+    own: Vec<Own>,
+}
+
+static HOLDS: Mutex<Holds> = Mutex::new(Holds { games: Vec::new(), own: Vec::new() });
 static WORKER: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
+/// How long a named path stays on the list after its hold ended, for events the watcher reads late (after a long scan).
+const OWN_KEPT: Duration = Duration::from_secs(60);
+/// The longest a named path counts as gachamod's own after `expect`, however long the hold around it lasts.
+const OWN_MOST: Duration = Duration::from_secs(10);
+
+fn holds() -> std::sync::MutexGuard<'static, Holds> { HOLDS.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// While this lives, changes in `game`'s Mods folder wait: gachamod itself is writing there. Dropping it lets them settle.
 #[must_use]
 pub struct Hold(String);
 
 pub fn hold(game: &str) -> Hold {
-    let mut h = HOLDS.lock().unwrap_or_else(|e| e.into_inner());
-    match h.iter_mut().find(|(g, _)| g == game) {
+    let mut h = holds();
+    match h.games.iter_mut().find(|(g, _)| g == game) {
         Some((_, n)) => *n += 1,
-        None => h.push((game.to_string(), 1)),
+        None => h.games.push((game.to_string(), 1)),
     }
     Hold(game.to_string())
 }
@@ -221,16 +266,47 @@ pub fn hold(game: &str) -> Hold {
 impl Drop for Hold {
     fn drop(&mut self) {
         let last = {
-            let mut h = HOLDS.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(i) = h.iter().position(|(g, _)| *g == self.0) else { return };
-            h[i].1 -= 1;
-            if h[i].1 == 0 { h.swap_remove(i); true } else { false }
+            let mut h = holds();
+            let Some(i) = h.games.iter().position(|(g, _)| *g == self.0) else { return };
+            h.games[i].1 -= 1;
+            let last = h.games[i].1 == 0;
+            if last {
+                h.games.swap_remove(i);
+                let until = Instant::now() + ECHO;
+                for o in h.own.iter_mut().filter(|o| o.game == self.0 && o.until.is_none()) { o.until = Some(until); }
+            }
+            last
         };
         if last { send(Msg::Released(std::mem::take(&mut self.0))); }
     }
 }
 
-fn held(game: &str) -> bool { HOLDS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(g, _)| g == game) }
+fn held(game: &str) -> bool { holds().games.iter().any(|(g, _)| g == game) }
+
+/// gachamod is about to rename, move or rewrite `paths` in `game`'s Mods folder while it holds `game`. Changes at or
+/// under them are its own and start no scan, until `ECHO` after the hold ends. Does nothing when `game` isn't held.
+pub fn expect(game: &str, paths: &[&Path]) {
+    let now = Instant::now();
+    let mut h = holds();
+    if !h.games.iter().any(|(g, _)| g == game) { return; }
+    h.own.retain(|o| o.until.is_none_or(|u| u + OWN_KEPT > now));
+    for p in paths {
+        let parts = parts_of(p);
+        if parts.is_empty() { continue; }
+        h.own.push(Own { game: game.to_string(), parts, since: now, until: None });
+    }
+}
+
+/// A change to `path` at `at` is one gachamod named with `expect`.
+fn own_change(game: &str, path: &Path, at: Instant) -> bool {
+    let h = holds();
+    if h.own.is_empty() { return false; }
+    let want = parts_of(path);
+    // capped at OWN_MOST from `expect`, so a toggle made during a long install or import doesn't hide outside changes
+    // to its folders until that hold ends
+    h.own.iter().any(|o| o.game == game && at >= o.since && at <= o.since + OWN_MOST && o.until.is_none_or(|u| at <= u)
+        && want.len() >= o.parts.len() && want[..o.parts.len()] == o.parts[..])
+}
 
 // ── the watcher thread ──
 
@@ -371,6 +447,8 @@ impl Worker {
         for p in &ev.paths {
             let Some((game, rel)) = route(&self.roots, p) else { continue };
             if !counts(&ev.kind, || p.is_dir()) || (!rel.as_os_str().is_empty() && is_noise(&rel)) { continue; }
+            // gachamod's own rename or move (a toggle, a removal): its rows are already right
+            if !rel.as_os_str().is_empty() && own_change(game, p, at) { continue; }
             let game = game.to_string();
             if rel.as_os_str().is_empty() {
                 // the Mods folder itself went away (deleted, renamed, a drive pulled out): its rows stay until it comes
@@ -462,6 +540,82 @@ mod tests {
         for i in 0..100 { s.change("zzz", t + ms(i * 100)); }
         assert_eq!(s.next_due(), Some(t + MAX_WAIT));
         assert_eq!(s.take_due(t + MAX_WAIT, |_| false).len(), 1);
+    }
+
+    #[test]
+    fn a_long_copy_waits_longer_each_round() {
+        let t = Instant::now();
+        let mut s = Settler::default();
+        let mut scans = Vec::new();
+        // a minute of writes every 100 ms, then quiet
+        for i in 0..600 {
+            let now = t + ms(i * 100);
+            s.change("zzz", now);
+            if !s.take_due(now, |_| false).is_empty() { scans.push(i * 100); }
+        }
+        let end = t + ms(599 * 100) + QUIET;
+        assert_eq!(s.take_due(end, |_| false).len(), 1, "the scan after it goes quiet always runs");
+        assert_eq!(scans, vec![4000, 12100, 28200, 58300], "4, 8, 16, then 30 s apart");
+        // the next burst starts over at MAX_WAIT
+        let later = end + ms(10_000);
+        for i in 0..50 { s.change("zzz", later + ms(i * 100)); }
+        assert_eq!(s.next_due(), Some(later + MAX_WAIT));
+    }
+
+    #[test]
+    fn a_burst_long_after_the_last_scan_starts_over() {
+        // a burst that runs into MAX_WAIT and its scan, then a long burst `gap` after that scan ended
+        let next_wait = |gap: u64| {
+            let t = Instant::now();
+            let mut s = Settler::default();
+            for i in 0..=40 { s.change("zzz", t + ms(i * 100)); }
+            assert_eq!(s.take_due(t + MAX_WAIT, |_| false).len(), 1);
+            let end = t + MAX_WAIT + ms(100);
+            s.scanned("zzz", t + MAX_WAIT, end, true, true);
+            let first = end + ms(gap);
+            for i in 0..100 { s.change("zzz", first + ms(i * 100)); }
+            s.next_due().unwrap() - first
+        };
+        assert_eq!(next_wait(100), MAX_WAIT * 2, "the copy goes on, so it waits longer");
+        assert_eq!(next_wait(60_000), MAX_WAIT, "the folder went quiet, so it starts over");
+    }
+
+    #[test]
+    fn gachamods_own_renames_start_no_scan() {
+        let game = format!("own-{}", std::process::id());
+        let root = PathBuf::from(r"D:\ZZMI\Mods");
+        let mut s = Settler::default();
+        // what the watcher thread does with each event
+        let feed = |s: &mut Settler, p: &Path, at: Instant| { if !own_change(&game, p, at) { s.change(&game, at); } };
+
+        let h = hold(&game);
+        expect(&game, &[&root.join("Ellen"), &root.join("DISABLED Ellen")]);
+        let t = Instant::now();
+        feed(&mut s, &root.join("Ellen"), t);
+        feed(&mut s, &root.join("disabled ellen").join("mod.ini"), t);
+        drop(h);
+        // an event read just after the hold ended still counts as its own
+        feed(&mut s, &root.join("DISABLED Ellen"), Instant::now());
+        s.released(&game, Instant::now());
+        assert_eq!(s.next_due(), None, "a toggle schedules nothing");
+
+        // something else changed in the folder during a hold: it still scans once the hold ends
+        let h = hold(&game);
+        expect(&game, &[&root.join("Lycaon")]);
+        let t = Instant::now();
+        feed(&mut s, &root.join("Lycaon"), t);
+        feed(&mut s, &root.join("Ellen 2"), t);
+        assert!(s.take_due(t + QUIET, |g| held(g)).is_empty(), "waits for the hold");
+        drop(h);
+        s.released(&game, t + QUIET);
+        assert_eq!(s.take_due(t + QUIET + QUIET, |_| false), vec![(game.clone(), true)]);
+
+        // long after the hold, the same folder counts again
+        let after = Instant::now() + ECHO + ms(50);
+        assert!(!own_change(&game, &root.join("Ellen"), after));
+        // a game that isn't held names nothing
+        expect(&game, &[&root.join("Anby")]);
+        assert!(!own_change(&game, &root.join("Anby"), Instant::now()));
     }
 
     #[test]

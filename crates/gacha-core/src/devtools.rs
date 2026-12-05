@@ -570,9 +570,33 @@ pub fn cursor() -> Option<(i32, i32)> { win::cursor() }
 /// fenced in; the skin menu brings the game forward for a pick and then puts the cursor back where it was.
 pub fn put_cursor(at: (i32, i32)) { win::put_cursor(at.0, at.1) }
 
-/// Every one of these controller buttons ("XB_LEFT_THUMB", "XB_A", "XB_LEFT_TRIGGER") is held on one controller: the
-/// buttons that open the skin menu. False for no buttons, and for one XInput doesn't report (the guide button).
-pub fn pad_down(buttons: &[String]) -> bool { win::pad_down(buttons) }
+/// One controller's buttons and triggers at the moment it was read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pad { pub buttons: u16, pub left_trigger: u8, pub right_trigger: u8 }
+
+/// Read the controllers in the slots marked connected, or in all four slots when `probe_all`, and update the marks.
+/// Asking XInput about an empty slot is slow, so the caller probes all of them only now and then.
+pub fn pad_states(connected: &mut [bool; 4], probe_all: bool) -> Vec<Pad> { win::pad_states(connected, probe_all) }
+
+/// Every one of these controller buttons ("XB_LEFT_THUMB", "XB_A", "XB_LEFT_TRIGGER") is held on one of `pads`.
+/// False for no buttons, and for one XInput doesn't report (the guide button).
+pub fn pad_held(pads: &[Pad], buttons: &[String]) -> bool {
+    if buttons.is_empty() { return false; }
+    // XInput's bits for wButtons; the triggers are two bytes of their own
+    let (mut mask, mut lt, mut rt) = (0u16, false, false);
+    for b in buttons {
+        let up = b.to_ascii_uppercase();
+        mask |= match up.split_once('_').map_or("", |(_, name)| name) {
+            "DPAD_UP" => 0x0001, "DPAD_DOWN" => 0x0002, "DPAD_LEFT" => 0x0004, "DPAD_RIGHT" => 0x0008,
+            "START" => 0x0010, "BACK" => 0x0020, "LEFT_THUMB" => 0x0040, "RIGHT_THUMB" => 0x0080,
+            "LEFT_SHOULDER" => 0x0100, "RIGHT_SHOULDER" => 0x0200, "A" => 0x1000, "B" => 0x2000, "X" => 0x4000, "Y" => 0x8000,
+            "LEFT_TRIGGER" => { lt = true; 0 }
+            "RIGHT_TRIGGER" => { rt = true; 0 }
+            _ => return false,
+        };
+    }
+    pads.iter().any(|p| p.buttons & mask == mask && (!lt || p.left_trigger > 30) && (!rt || p.right_trigger > 30))
+}
 
 /// "Reload mods in game" (a button, the shortcut, the palette): bring the game window forward, key in the live picks
 /// held back for it, and press its reload key (`reload_key`) so changed mods load without a restart. With only held
@@ -773,29 +797,18 @@ pub(crate) mod win {
         unsafe { ClipCursor(std::ptr::null()); SetCursorPos(x, y); }
     }
 
-    pub fn pad_down(buttons: &[String]) -> bool {
+    pub fn pad_states(connected: &mut [bool; 4], probe_all: bool) -> Vec<super::Pad> {
         use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
-        if buttons.is_empty() { return false; }
-        // XInput's bits for wButtons; the triggers are two bytes of their own
-        let (mut mask, mut lt, mut rt) = (0u32, false, false);
-        for b in buttons {
-            let up = b.to_ascii_uppercase();
-            mask |= match up.split_once('_').map_or("", |(_, name)| name) {
-                "DPAD_UP" => 0x0001, "DPAD_DOWN" => 0x0002, "DPAD_LEFT" => 0x0004, "DPAD_RIGHT" => 0x0008,
-                "START" => 0x0010, "BACK" => 0x0020, "LEFT_THUMB" => 0x0040, "RIGHT_THUMB" => 0x0080,
-                "LEFT_SHOULDER" => 0x0100, "RIGHT_SHOULDER" => 0x0200, "A" => 0x1000, "B" => 0x2000, "X" => 0x4000, "Y" => 0x8000,
-                "LEFT_TRIGGER" => { lt = true; 0 }
-                "RIGHT_TRIGGER" => { rt = true; 0 }
-                _ => return false,
-            };
-        }
-        (0..4).any(|i| {
+        let mut pads = Vec::new();
+        for (i, on) in connected.iter_mut().enumerate() {
+            if !probe_all && !*on { continue; }
             // SAFETY: XINPUT_STATE is plain data and the pointer is a live local.
             let mut st: XINPUT_STATE = unsafe { std::mem::zeroed() };
-            if unsafe { XInputGetState(i, &mut st) } != 0 { return false; }
-            let pad = st.Gamepad;
-            pad.wButtons as u32 & mask == mask && (!lt || pad.bLeftTrigger > 30) && (!rt || pad.bRightTrigger > 30)
-        })
+            // any error (not connected, most often) drops the slot until the next probe
+            *on = unsafe { XInputGetState(i as u32, &mut st) } == 0;
+            if *on { pads.push(super::Pad { buttons: st.Gamepad.wButtons, left_trigger: st.Gamepad.bLeftTrigger, right_trigger: st.Gamepad.bRightTrigger }); }
+        }
+        pads
     }
 
     /// Restore and focus a window. Windows only lets the foreground app hand focus away, so when the plain call is
@@ -920,7 +933,7 @@ pub(crate) mod win {
     pub fn rect(_w: Win) -> Option<(i32, i32, i32, i32)> { None }
     pub fn cursor() -> Option<(i32, i32)> { None }
     pub fn put_cursor(_x: i32, _y: i32) {}
-    pub fn pad_down(_buttons: &[String]) -> bool { false }
+    pub fn pad_states(_connected: &mut [bool; 4], _probe_all: bool) -> Vec<super::Pad> { Vec::new() }
     pub fn press(_code: u32, _held: &[u32]) {}
     pub fn bring_forward(_w: Win) {}
 }
@@ -928,6 +941,22 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_held_needs_every_button_on_one_pad() {
+        let both = ["XB_LEFT_THUMB".to_string(), "XB_RIGHT_THUMB".to_string()];
+        let sticks = Pad { buttons: 0x0040 | 0x0080, ..Default::default() };
+        assert!(pad_held(&[sticks], &both));
+        // split across two controllers doesn't count
+        assert!(!pad_held(&[Pad { buttons: 0x0040, ..Default::default() }, Pad { buttons: 0x0080, ..Default::default() }], &both));
+        assert!(pad_held(&[Pad::default(), sticks], &both));
+        assert!(!pad_held(&[], &both));
+        assert!(!pad_held(&[sticks], &[]));
+        assert!(!pad_held(&[sticks], &["XB_GUIDE".to_string()]));
+        let lt = ["xb_a".to_string(), "XB_LEFT_TRIGGER".to_string()];
+        assert!(!pad_held(&[Pad { buttons: 0x1000, left_trigger: 30, ..Default::default() }], &lt));
+        assert!(pad_held(&[Pad { buttons: 0x1000, left_trigger: 31, ..Default::default() }], &lt));
+    }
 
     #[test]
     fn runas_joins_and_leaves_the_other_flags() {

@@ -1,5 +1,5 @@
 // Library, characters and profiles. Owner: LIBRARY area. Rust: commands/library.rs, commands/profiles.rs.
-import { call, listen } from "../tauri";
+import { call, callRaw, listen } from "../tauri";
 import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type GameId, type ModChange, type ModEntry, type ModSource, type OwnedImport, type Profile, type ProfilePatch, type ProfileVersion, type SidecarBack } from "./types";
 
 export interface MetaPatch {
@@ -98,7 +98,7 @@ export const library = {
   setPreview: (game: GameId, id: string, path: string) => call<ModEntry>("mod_set_preview", { game, id, path }),
   /** The same from image bytes (a paste, or a drop in the browser). `ext` is png, jpg, webp or gif. */
   setPreviewData: (game: GameId, id: string, data: Uint8Array, ext: string) =>
-    call<ModEntry>("mod_set_preview_data", { game, id, data: Array.from(data), ext }),
+    callRaw<ModEntry>("mod_set_preview_data", data, { game, id, ext }),
   /** The user's own preview as bytes (empty when there's none), kept for Undo before it's replaced or reset. */
   customPreview: (game: GameId, id: string) => call<ArrayBuffer>("mod_custom_preview", { game, id }),
   /** Remove the user's own preview and put the kept files back. */

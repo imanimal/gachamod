@@ -19,6 +19,8 @@ import { charPick, typePick, useModsView, useVisible, type ModsView, type Pick }
 import { ModTools, NoMatch } from "./ModTools";
 import { matcher } from "./SideSearch";
 
+const labelOrder = new Intl.Collator(undefined, { sensitivity: "base" });
+
 export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning, rescan, tabs, docked }: {
   game: GameState; roster: RosterChar[] | null;
   mods: ModEntry[]; setMods: Dispatch<SetStateAction<ModEntry[]>>; loaded: boolean;
@@ -112,8 +114,7 @@ function PickFilter({ game, roster, visible, kinds, v }: {
       const c = known.get(p.slice(5));
       chars.set(p, { key: p, label: c?.name ?? p.slice(5), n: 0, portrait: { icon: c?.icon ?? null } });
     }
-    const byName = (a: Entry, b: Entry) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
-    return [...types.filter((e) => e.n > 0 || picks.includes(e.key)), ...[...chars.values()].sort(byName)];
+    return [...types.filter((e) => e.n > 0 || picks.includes(e.key)), ...[...chars.values()].sort((a, b) => labelOrder.compare(a.label, b.label))];
   }, [kinds, visible, roster, picks]);
   if (!entries.length) return null;
 

@@ -3,11 +3,13 @@
 // folder when it changes and sends library-changed), re-lists on backend and app events, and changes from actions
 // applied in place.
 // Owner: LIBRARY area.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { errorKind, errorText, library, type GameId, type ModChange, type ModEntry } from "../../lib/api";
 import { held } from "../../lib/tauri";
 import { lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
-import { onApp, recountMods } from "../../lib/store";
+import { noteMods, onApp, recountMods } from "../../lib/store";
+import { oneAtATime } from "../../lib/rerun";
+import { scanMods, scanningMods, scanStartedBy, scannedAt, scanFresh, useScanning } from "../../lib/scan";
 import { record, undo } from "../../lib/history";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
@@ -22,44 +24,35 @@ const count = (n: number) => tn(n, "{n} mod", "{n} mods");
 
 /** A search's words, lowercased. */
 export const searchWords = (q: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+// each mod's search text, built once per entry (entries are replaced, never changed in place)
+const hays = new WeakMap<ModEntry, string>();
 /** Whether a mod has every word of a search in its name, character, tags, creator or folder. */
 export function modMatches(m: ModEntry, words: string[]): boolean {
   if (!words.length) return true;
-  const hay = [m.name, m.character ?? "", m.tags.join(" "), m.source?.submitter ?? "", m.folder].join(" ").toLowerCase();
+  const hay = hays.get(m) ?? hayOf(m);
   return words.every((w) => hay.includes(w));
 }
+function hayOf(m: ModEntry): string {
+  const hay = [m.name, m.character ?? "", m.tags.join(" "), m.source?.submitter ?? "", m.folder].join(" ").toLowerCase();
+  hays.set(m, hay);
+  return hay;
+}
 
-const SCAN_AGE = 30_000;
-const lastScan = new Map<GameId, number>();
 let purged = false;
 
-// ── reads of the Mods folder and update checks running now, one of each per game ──
+// ── reads of the Mods folder (lib/scan.ts) and update checks running now, one of each per game ──
 // Every button, menu entry and command that starts one shows it from here, and asking again while one runs joins it.
 
-const scans = new Map<GameId, Promise<ModEntry[]>>();
+export { scanMods, scanningMods, useScanning };
+
 const checks = new Map<GameId, Promise<void>>();
 const busySubs = new Set<() => void>();
 const busyChanged = () => busySubs.forEach((f) => f());
 const onBusy = (f: () => void) => { busySubs.add(f); return () => { busySubs.delete(f); }; };
 
-/** Whether a game's Mods folder is being read now. */
-export const scanningMods = (game: GameId | null | undefined) => !!game && scans.has(game);
 /** Whether a game's mods are being checked for updates on GameBanana now. */
 export const checkingUpdates = (game: GameId | null | undefined) => !!game && checks.has(game);
-export const useScanning = (game: GameId | null | undefined) => useSyncExternalStore(onBusy, () => scanningMods(game));
 export const useCheckingUpdates = (game: GameId | null | undefined) => useSyncExternalStore(onBusy, () => checkingUpdates(game));
-
-/** Read a game's Mods folder again, or wait for the read already running. */
-export function scanMods(game: GameId): Promise<ModEntry[]> {
-  const running = scans.get(game);
-  if (running) return running;
-  const p = library.scan(game)
-    .then((l) => { lastScan.set(game, Date.now()); return l; })
-    .finally(() => { scans.delete(game); busyChanged(); });
-  scans.set(game, p);
-  busyChanged();
-  return p;
-}
 
 /** Run a game's update check, or wait for the one already running (which says the result). */
 export function updateCheck(game: GameId, job: () => Promise<void>): Promise<void> {
@@ -100,16 +93,28 @@ export function updatesText(r: UpdateCheck): { text: string; bad: boolean } {
 
 type Listener = (game: GameId, change: ModChange) => void;
 const listeners = new Set<Listener>();
-export function publish(game: GameId, change: ModChange) { listeners.forEach((f) => f(game, change)); recountMods(game); }
+/** Games with a loaded mod list on screen (useMods): that list keeps the game's counts, so a change needn't read the
+ *  library again for them. */
+const counting = new Map<GameId, number>();
+export function publish(game: GameId, change: ModChange) {
+  listeners.forEach((f) => f(game, change));
+  if (!counting.get(game)) recountMods(game);
+}
 /** Hear every published change (live switching keeps its picks in step with the library). */
 export function onPublish(f: Listener) { listeners.add(f); return () => { listeners.delete(f); }; }
 
-/** A list with a change applied: changed entries replaced (or added), removed ones dropped. */
+/** A list with a change applied: changed entries replaced (or added), removed ones dropped, moved Conflict counts set. */
 export function applyChange(list: ModEntry[], change: ModChange): ModEntry[] {
   const gone = new Set(change.removed);
   const byId = new Map(change.changed.map((m) => [m.id, m]));
+  const counts = new Map((change.recounted ?? []).map((r) => [r.id, r.conflicts]));
   const known = new Set(list.map((m) => m.id));
-  const out = list.filter((m) => !gone.has(m.id)).map((m) => byId.get(m.id) ?? m);
+  const out = list.filter((m) => !gone.has(m.id)).map((m) => {
+    const now = byId.get(m.id);
+    if (now) return now;
+    const conflicts = counts.get(m.id);
+    return conflicts === undefined || conflicts === m.conflicts ? m : { ...m, conflicts };
+  });
   return [...change.changed.filter((m) => !known.has(m.id) && !gone.has(m.id)), ...out];
 }
 
@@ -141,11 +146,14 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
   const scanning = useScanning(game);
   // another game: start from its last list (or nothing) in this same render, so the old game's cards never show
   const [owner, setOwner] = useState(game);
+  // the list came from a read made here, not only from lastList (which can be behind: installs while Mods was closed)
+  const [readHere, setReadHere] = useState(false);
   if (owner !== game) {
     setOwner(game);
     setMods(lastList.get(game) ?? []);
     setLoaded(lastList.has(game));
     setError(null);
+    setReadHere(false);
   }
   const alive = useRef(true);
   // the game on screen now: an answer for another game (a scan still running across a switch) is dropped
@@ -154,7 +162,14 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
   const listRef = useRef(mods);
   listRef.current = mods;
 
-  useEffect(() => { if (owner === game && loaded && !error) lastList.set(game, mods); }, [owner, game, mods, loaded, error]);
+  // a list read here is the truth for the game's counts (the game card, the corner, the Mods badge)
+  const counts = owner === game && loaded && !error && readHere;
+  useEffect(() => { if (counts) { lastList.set(game, mods); noteMods(game, mods); } }, [counts, game, mods]);
+  useEffect(() => {
+    if (!counts) return;
+    counting.set(game, (counting.get(game) ?? 0) + 1);
+    return () => { const n = (counting.get(game) ?? 1) - 1; if (n > 0) counting.set(game, n); else counting.delete(game); };
+  }, [counts, game]);
 
   const fail = useCallback((e: unknown) => {
     const err = { kind: errorKind(e), text: errorText(e) };
@@ -164,22 +179,23 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
     if (!showsErrors || (err.kind !== "not_set_up" && listRef.current.length > 0)) toast(err.text, true);
   }, [showsErrors]);
 
-  const relist = useCallback(async () => {
+  // events that come together (an install sends library-changed and library-refresh) read the list twice at most
+  const relist = useMemo(() => oneAtATime(async () => {
     try {
       const l = await library.list(game);
       // list only reads the database, so it can't tell the Mods folder is back: only a scan clears that error
-      if (alive.current && gameRef.current === game) { setMods((was) => reuse(was, l)); setLoaded(true); setError((e) => (e?.kind === "not_set_up" ? e : null)); }
+      if (alive.current && gameRef.current === game) { setMods((was) => reuse(was, l)); setReadHere(true); setLoaded(true); setError((e) => (e?.kind === "not_set_up" ? e : null)); }
     } catch (e) { if (alive.current && gameRef.current === game) fail(e); }
-  }, [game, fail]);
+  }), [game, fail]);
 
   const rescan = useCallback(async (quiet = false) => {
     // a read started elsewhere (the sidebar, Home, another screen) is joined: its list shows here, and whoever started
-    // it says what it found
-    const joined = scanningMods(game);
+    // it says what it found. The startup read says nothing, so a Rescan that joins it still reports
+    const joined = scanningMods(game) && scanStartedBy(game) !== "warmup";
     const mine = () => alive.current && gameRef.current === game;
     try {
       const l = await scanMods(game);
-      if (mine()) { setMods((was) => reuse(was, l)); setLoaded(true); setError(null); }
+      if (mine()) { setMods((was) => reuse(was, l)); setReadHere(true); setLoaded(true); setError(null); }
       if (quiet || joined) return;
       // asked for by hand: also look for updates now, whatever the automatic check is set to
       const linked = l.filter((m) => m.source);
@@ -215,14 +231,14 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
     library.list(game).then((l) => {
       if (!live) return;
       setMods((was) => reuse(was, l));
+      setReadHere(true);
       setError(null);
       // an empty list waits for the scan below, so a first visit doesn't flash "No mods yet"
       setLoaded(l.length > 0);
       // a watched Mods folder is scanned by the backend when it changes: only the session's first visit scans here
-      const stale = Date.now() - (lastScan.get(game) ?? 0) > SCAN_AGE;
-      if (stale) void Promise.all([autoRescanPref.ready, watchModsPref.ready]).then(() => {
+      if (!scanFresh(game)) void Promise.all([autoRescanPref.ready, watchModsPref.ready]).then(() => {
         if (!live) return;
-        if (watchModsPref.get() && lastScan.has(game) && l.length) setLoaded(true);
+        if (watchModsPref.get() && scannedAt(game) !== undefined && l.length) setLoaded(true);
         else if (autoRescanPref.get() || !l.length) void rescan(true);
         else setLoaded(true);
       });
@@ -233,8 +249,9 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
       if (g !== game || !live) return;
       const was = new Map(listRef.current.map((m) => [m.id, m.enabled]));
       setMods((l) => applyChange(l, change));
-      // a mod turned on, off or removed changes the Conflict tag on the mods it shares parts with
-      if (change.removed.length || change.changed.some((m) => was.get(m.id) !== m.enabled)) void relist();
+      // a mod turned on, off or removed changes the Conflict tag on the mods it shares parts with: read them again
+      // when the change doesn't carry their new counts
+      if (!change.recounted && (change.removed.length || change.changed.some((m) => was.get(m.id) !== m.enabled))) void relist();
     };
     listeners.add(onChange);
     const offBackend = held(library.onChanged((p) => { if (p.game === game && live) void relist(); }));

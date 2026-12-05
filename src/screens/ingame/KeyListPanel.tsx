@@ -2,13 +2,12 @@
 // their own key help (gacha-core keylist.rs, docs/ingame.md). One switch, where it shows, its key, and which mods it
 // lists. Owner: INGAME area.
 import { useMemo, useState } from "react";
-import { errorText, fileUrl, keyList, type GameId, type KeyListSettings, type ModKeyList } from "../../lib/api";
+import { errorText, keyList, type GameId, type KeyListSettings, type ModKeyList } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
 import { go } from "../../lib/store";
-import { Icon } from "../../ui/Icon";
 import { Badge, Button, Checkbox, Panel, SearchField, Segmented, Skeleton, Toggle } from "../../ui/kit";
-import { LazyImg } from "../../ui/LazyImg";
+import { TilePic } from "./TilePic";
 import { toast } from "../../ui/toast";
 import { menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { HotkeyField } from "../profiles/HotkeyField";
@@ -137,7 +136,6 @@ export function KeyListPanel({ game }: { game: GameId }) {
 }
 
 function KeyModRow({ m, own, busy, onChoose, bulk }: { m: ModKeyList; own: boolean; busy: boolean; onChoose: (listed: boolean | null) => void; bulk: MenuEntry[] }) {
-  const src = fileUrl(m.preview);
   const facts = [m.character, tn(m.rows.length, "{n} key", "{n} keys"), m.showing ? t("showing now") : null].filter(Boolean).join(", ");
   const auto = m.ownHelp && !own;
   const items = (): MenuEntry[] => [
@@ -149,7 +147,7 @@ function KeyModRow({ m, own, busy, onChoose, bulk }: { m: ModKeyList; own: boole
   ];
   return (
     <li className="kl-mod" onContextMenu={menuHandler(items)}>
-      <span className="kl-thumb">{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name="mods" />}</span>
+      <span className="kl-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
       <span className="kl-name">
         <button type="button" className="kl-link" title={t("Open in Mods")} onClick={() => go({ view: "library", modId: m.modId })}>{m.name}</button>
         <span className="hint" title={m.rows.map((r) => t("{keys}: {what}", { keys: r.keys.reduce((a, b) => t("{a} or {b}", { a, b })), what: r.what })).join("\n")}>{facts}</span>

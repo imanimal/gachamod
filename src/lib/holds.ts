@@ -61,8 +61,8 @@ async function write(game: GameId, change: Change) {
     if (h) mine[id] = h; else delete mine[id];
   }
   await holdsPref.set({ ...all, [game]: mine });
-  for (const p of pair) await modtools.ignoreConflict(game, p, true).catch(() => {});
-  for (const p of unpair) await modtools.ignoreConflict(game, p, false).catch(() => {});
+  if (pair.length) await modtools.ignoreConflicts(game, pair, true).catch(() => {});
+  if (unpair.length) await modtools.ignoreConflicts(game, unpair, false).catch(() => {});
   if (pair.length || unpair.length) emitApp({ type: "library-refresh", game });
 }
 

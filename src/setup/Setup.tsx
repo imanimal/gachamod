@@ -595,11 +595,14 @@ function useKeys(back: () => void) {
       if (next === undefined) { held.set(name, now + (repeat ? 380 : Infinity)); fn(); }
       else if (repeat && now >= next) { held.set(name, now + 110); fn(); }
     };
+    const connected = () => [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
+    // the loop runs only while the window has focus and a pad is connected; focus or a new pad starts it again
     const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
+      raf = 0;
       if (!document.hasFocus()) return;
-      const pad = [...(navigator.getGamepads?.() ?? [])].find((g) => g && g.connected);
+      const pad = connected();
       if (!pad) return;
+      raf = requestAnimationFrame(tick);
       const b = (i: number) => !!pad.buttons[i]?.pressed;
       const ax = (i: number) => pad.axes[i] ?? 0;
       if (pad.buttons.some((x) => x.pressed) || pad.axes.some((v) => Math.abs(v) > 0.5)) document.documentElement.classList.add("kbd", "pad");
@@ -610,9 +613,22 @@ function useKeys(back: () => void) {
       press("a", b(0), now, () => { const el = document.activeElement as HTMLElement | null; if (el && el !== document.body) el.click(); else moveFocus(0, 1); });
       press("b", b(1), now, () => backRef.current());
     };
-    const start = () => { if (!raf) raf = requestAnimationFrame(tick); };
+    const start = () => { if (!raf && document.hasFocus() && connected()) raf = requestAnimationFrame(tick); };
+    const halt = () => { cancelAnimationFrame(raf); raf = 0; };
+    const seen = () => { if (document.hidden) halt(); else start(); };
     window.addEventListener("gamepadconnected", start);
-    if ([...(navigator.getGamepads?.() ?? [])].some((g) => g && g.connected)) start();
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", key); window.removeEventListener("mousedown", mouse); window.removeEventListener("gamepadconnected", start); };
+    window.addEventListener("focus", start);
+    window.addEventListener("blur", halt);
+    document.addEventListener("visibilitychange", seen);
+    start();
+    return () => {
+      halt();
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("mousedown", mouse);
+      window.removeEventListener("gamepadconnected", start);
+      window.removeEventListener("focus", start);
+      window.removeEventListener("blur", halt);
+      document.removeEventListener("visibilitychange", seen);
+    };
   }, []);
 }

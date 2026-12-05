@@ -7,7 +7,7 @@
 // Ctrl+A) and added, removed from the profile or moved to the trash at once, and earlier versions of the profile can
 // be put back. Route: { view: "profiles", profile, tab?: "every" (Add mods), modId? }. Keys: arrows move, Enter opens the details, Space adds or takes out, Del takes out of the
 // profile, Shift+Del moves to the trash, Ctrl+Space selects, Esc clears. Owner: HOME/PROFILES area.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { errorText, library, profiles, type GameId, type ModEntry, type Profile, type ProfileVersion } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
@@ -31,6 +31,7 @@ import { useMods } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
 import { ModCard } from "../library/ModCard";
 import { ModDrawerHost } from "../library/ModDrawer";
+import { BATCH, scroller, useBatched } from "../library/useBatched";
 import { useTrashDays } from "../settings/automatic";
 import { patchProfile, renameProfile, restoreVersion, takeVersionsRequest, useVersionsRequest, type EditFocus } from "./actions";
 import { profilesChanged, type useCharacters } from "./data";
@@ -53,12 +54,6 @@ async function setMembers(game: GameId, id: number, ins: string[], outs: string[
   if (outs.length) await profiles.setMods(id, outs, false);
   if (ins.length) await profiles.setMods(id, ins, true);
   profilesChanged(game);
-}
-
-/** The nearest box above `el` that scrolls up and down, or null for the window. */
-function scroller(el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p; p = p.parentElement) if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
-  return null;
 }
 
 export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, onRenaming }: {
@@ -120,10 +115,12 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   // every installed mod is in one tab or the other; the cards blur the pictures of mods for adults unless the setting is Show
   const visible = mods;
   const inCount = useMemo(() => visible.filter(isIn).length, [visible, isIn]);
+  // the cards follow the search a moment behind the typing, so the field stays quick on a long list
+  const dQuery = useDeferredValue(query);
   const hits = useCallback((m: ModEntry) => {
-    const q = query.trim().toLowerCase();
+    const q = dQuery.trim().toLowerCase();
     return !q || m.name.toLowerCase().includes(q) || !!m.character?.toLowerCase().includes(q) || m.tags.some((tag) => tag.toLowerCase().includes(q));
-  }, [query]);
+  }, [dQuery]);
   // In this profile: the mods in it. Add mods: the rest. Either keeps what changed during this visit to the tab
   const here = useCallback((m: ModEntry) => (tab === "every" ? !isIn(m) : isIn(m)) || kept.has(m.id), [tab, isIn, kept]);
   const shown = useMemo(() => {
@@ -132,12 +129,14 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     return list.sort(SORTS[sort] ?? SORTS.character).map((m) => (m.enabled === isIn(m) ? m : { ...m, enabled: isIn(m) }));
   }, [visible, here, hits, isIn, sort]);
   // a search's matches in the other tab, to point at them
-  const elsewhere = useMemo(() => (query.trim() && inIds ? visible.filter((m) => !here(m) && hits(m)).length : 0), [query, inIds, visible, here, hits]);
+  const elsewhere = useMemo(() => (dQuery.trim() && inIds ? visible.filter((m) => !here(m) && hits(m)).length : 0), [dQuery, inIds, visible, here, hits]);
   // what switching to another profile will do: mods in it that are off now turn on, the others that are on turn off
   const toOn = useMemo(() => (p.active || !inIds ? 0 : visible.filter((m) => inIds.has(m.id) && !m.enabled).length), [p.active, inIds, visible]);
   const toOff = useMemo(() => (p.active || !inIds ? 0 : visible.filter((m) => !inIds.has(m.id) && m.enabled).length), [p.active, inIds, visible]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
+  // cards are drawn in batches: the first ones at once, more as the end comes near
+  const { limit, more, sentinel, reveal } = useBatched(shown.length, `${p.id}:${tab}:${dQuery}`);
 
   // the selection only holds mods that are showing
   useEffect(() => {
@@ -232,6 +231,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     if (a < 0 || b < 0) return false;
     const [lo, hi] = a < b ? [a, b] : [b, a];
     setSelected((s) => new Set([...(add ? s : []), ...ids.slice(lo, hi + 1)]));
+    reveal(hi);
     return true;
   };
   /** The mods an action on `m` covers: the selection when `m` is part of one, else `m`. */
@@ -286,7 +286,35 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const onMenu = useCallback((m: ModEntry, el: HTMLElement) => openMenu(el, itemsFor(m)), [itemsFor]);
   const onUpdate = useCallback((m: ModEntry) => void getUpdate(game, m), [game]);
 
+  /** Right, Down and End past the cards drawn so far: draw up to the card, then focus it (Shift selects to it). */
+  const moveBeyond = (e: KeyboardEvent<HTMLDivElement>) => {
+    const hit = (e.target as HTMLElement).closest<HTMLElement>(".mod-card-hit");
+    const grid = gridRef.current;
+    if (!more || !hit || !grid || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const idx = Number(hit.dataset.idx ?? -1);
+    if (idx < 0) return false;
+    let to = -1;
+    if (e.key === "End") to = shown.length - 1;
+    else if (e.key === "ArrowRight") to = idx + 1;
+    else if (e.key === "ArrowDown") {
+      // cards per row, along the first row
+      const items = grid.querySelectorAll<HTMLElement>(".mod-card-hit");
+      const top = items[0]?.getBoundingClientRect().top ?? 0;
+      let cols = 0;
+      for (const x of items) { if (Math.abs(x.getBoundingClientRect().top - top) >= 2) break; cols++; }
+      to = Math.min(shown.length - 1, idx + Math.max(1, cols));
+    }
+    if (to < limit) return false;
+    e.preventDefault();
+    reveal(to, BATCH / 2);
+    requestAnimationFrame(() => gridRef.current?.querySelector<HTMLElement>(`.mod-card-hit[data-idx="${to}"]`)?.focus());
+    const target = shown[to], from = shown[idx];
+    if (e.shiftKey && target) { if (!anchor.current && from) anchor.current = from.id; selectRange(target.id, false); }
+    return true;
+  };
+
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (moveBeyond(e)) return;
     if (moveInGrid(e, gridRef.current, ".mod-card-hit")) {
       // Shift+arrows select from the card the selection started at
       const to = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".mod-card")?.dataset.mod;
@@ -463,7 +491,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
             <div className="mod-grid is-loading" aria-busy="true">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="mod-card-skel" />)}</div>
           </Waiting>
         ) : !shown.length ? (
-          query ? <Empty icon="search" title={t("Nothing matches")} actions={elsewhere > 0 ? otherTab : undefined} />
+          dQuery.trim() ? <Empty icon="search" title={t("Nothing matches")} actions={elsewhere > 0 ? otherTab : undefined} />
           : tab === "every" ? (total
             ? <Empty icon="check" title={t("Every mod is in {name}", { name: p.name })} />
             : <Empty icon="mods" title={t("No mods installed yet")} />)
@@ -474,11 +502,12 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
             {row}
             <div ref={gridRef} className="mod-grid cards" onKeyDown={onKey} onContextMenu={onContextMenu}
               onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
-              {shown.map((m, i) => (
+              {(more ? shown.slice(0, limit) : shown).map((m, i) => (
                 <ModCard key={m.id} game={game} mod={m} index={i} row={false} selected={selected.has(m.id)} nsfw={nsfw} showCharacter
                   portrait={portraitOf(m)} tip={tipFor(m)} onOpen={onOpen} onToggle={onToggle} onMenu={onMenu} onUpdate={onUpdate} />
               ))}
             </div>
+            {more && <div ref={sentinel} className="mod-grid-more" style={{ height: 1 }} aria-hidden="true" />}
             {picked.length > 0 && !barSeen && (
               <div className="floatbar mod-bulk" role="toolbar" aria-label={t("Selected mods")}>
                 <span className="floatbar-n">{t("{n} selected", { n: picked.length })}</span>

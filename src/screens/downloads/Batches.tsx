@@ -10,6 +10,7 @@ import { held } from "../../lib/tauri";
 import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { onPublish, toggleMods } from "../library/data";
+import { oneAtATimeBy } from "../../lib/rerun";
 import { t, tn } from "../../lib/i18n";
 
 /** Downloads that start within this long of the last one finishing join its batch. */
@@ -55,7 +56,8 @@ export function useInstalledState(gameIds: string[]): { byId: Map<string, ModEnt
   useEffect(() => {
     let live = true;
     const games = key ? key.split(",") : [];
-    const load = (g: string) => library.list(g as ModEntry["game"]).then((l) => {
+    // items of a batch finish close together: one read per game at a time, and one more after it
+    const load = oneAtATimeBy((g: string) => library.list(g as ModEntry["game"]).then((l) => {
       if (!live) return;
       setLoaded((s) => (s.has(g) ? s : new Set(s).add(g)));
       setById((prev) => {
@@ -63,7 +65,7 @@ export function useInstalledState(gameIds: string[]): { byId: Map<string, ModEnt
         for (const m of l) n.set(m.id, m);
         return n;
       });
-    }).catch(() => {});
+    }).catch(() => {}));
     games.forEach((g) => void load(g));
     const offPub = onPublish((g, change) => {
       if (!live || !games.includes(g)) return;
@@ -71,6 +73,10 @@ export function useInstalledState(gameIds: string[]): { byId: Map<string, ModEnt
         const n = new Map(prev);
         for (const m of change.changed) n.set(m.id, m);
         for (const id of change.removed) n.delete(id);
+        for (const r of change.recounted ?? []) {
+          const m = n.get(r.id);
+          if (m && m.conflicts !== r.conflicts) n.set(r.id, { ...m, conflicts: r.conflicts });
+        }
         return n;
       });
     });

@@ -322,7 +322,6 @@
   .tile-t { font-weight: 600; }
   .tile-sub, .tile-meta { color: #c4c4c4; }
   .tile.sel { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
-  .tile-tl .badge, .tile-tr .badge { backdrop-filter: none; }
   .hero { border-radius: 4px; background: var(--contour) 0 0 / 420px, var(--stage); box-shadow: 0 0 0 1px #000; color: #f4f4f4; }
   .hero-bg::after { background: linear-gradient(90deg, rgb(20 20 20 / .94) 0%, rgb(20 20 20 / .6) 45%, transparent 80%); }
   .hero-k { color: var(--acc-text, var(--acc)); letter-spacing: .16em; font-weight: 600; }

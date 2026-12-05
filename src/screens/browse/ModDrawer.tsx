@@ -3,8 +3,8 @@
 // from the route (a numeric route.modId, see OnlineOverlays). A GameBanana tool (a fixer, route.toolId) opens in the
 // same drawer with Download in place of Install: the file goes to the fixers folder and is never run.
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse").
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { errorText, type GameState, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { errorText, type GameId, type GameState, type ModEntry, type QueueItem } from "../../lib/api";
 import { downloadFixer, useFixerBusy, useFixerFiles } from "../../lib/fixes";
 import { gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, modUpdates, bestFile, isSourceFile, newestFile, queueModFile, sanitizeHtml, toolPage, type GbFile, type GbImage, type GbMod, type GbUpdate } from "../../lib/gamebanana";
 import { detectKeybinds } from "../../lib/keybinds";
@@ -16,7 +16,7 @@ import { jumpToElement } from "../../lib/smoothScroll";
 import { go, goIn, useGames } from "../../lib/store";
 import { DescKeys } from "../../ui/DescKeys";
 import { Badge, Button, Drawer, Empty, IconButton, Menu, Progress, Toggle, Waiting, formatBytes, timeAgo } from "../../ui/kit";
-import { Icon } from "../../ui/Icon";
+import { Icon, type IconName } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
 import { openMenu } from "../../ui/ContextMenu";
 import { Popover } from "../../ui/Popover";
@@ -29,8 +29,8 @@ import { AdultSwitch } from "./GbBrowser";
 import { Lightbox } from "./Lightbox";
 import { ModStats } from "./ModStats";
 import { openGbMod, openGbTool, useLibIndex } from "./state";
-import { useQueue } from "./useQueue";
-import { openVariantPicker, useQueueItem } from "./cardQueue";
+import { getQueue, subscribeQueue } from "./useQueue";
+import { openVariantPicker, useQueueItem, useQueueStep } from "./cardQueue";
 import { setOn, trashMods } from "../library/actions";
 import { GbOutfitTag } from "../library/OutfitTag";
 import { reveal, rowKeys, useSideScroll } from "./sideScroll";
@@ -80,7 +80,6 @@ export function descHandler(onImage?: (img: HTMLImageElement) => void) {
 export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: GameState; modId: number; tool?: boolean; onClose: () => void }) {
   const games = useGames();
   const nsfw = useNsfw();
-  const snap = useQueue();
   const [mod, setMod] = useState<GbMod | null>(null);
   const [error, setError] = useState<string | null>(null);
   // GameBanana answered 404: the page was taken down
@@ -152,13 +151,15 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const switches = target && target.id !== here.id ? gameShort(target) : null;
   const openInMods = switches ? t("Open it in Mods (switches to {game})", { game: switches }) : t("Open it in Mods");
 
-  // the best file's action stays in the footer, picked the same way as a Browse card's quick button
-  const queued = useQueueItem(target?.id ?? here.id, tool ? -1 : modId);
+  // the best file's action stays in the footer, picked the same way as a Browse card's quick button. Only a change of
+  // the queue's step redraws the page; the download's percent redraws just the footer button
+  const queued = useQueueStep(target?.id ?? here.id, tool ? 0 : modId);
   const newest = mod && !tool && target ? bestFile(mod) : null;
   const upd = installed.find((m) => m.updateAvailable);
-  const foot = !newest ? null
-    : queued?.state === "needsChoice" ? { icon: "layers" as const, label: t("Pick parts"), tip: t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
-    : queued ? { icon: "downloads" as const, label: t("Show in Downloads"), tip: queueLabel(queued), run: () => go("downloads") }
+  // `live`: the tip is the queue's progress ("Downloading 40%")
+  const foot: { icon: IconName; label: string; tip?: string; run: () => unknown; live?: boolean } | null = !newest ? null
+    : queued?.state === "needsChoice" ? { icon: "layers", label: t("Pick parts"), tip: t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
+    : queued ? { icon: "downloads", label: t("Show in Downloads"), run: () => go("downloads"), live: true }
     : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags, and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
     : installed.length ? { icon: "mods" as const, label: t("Show in Mods"), tip: openInMods, run: () => showInMods() }
     : archived ? { icon: "install" as const, label: t("Reinstall"), tip: t("Download {file} again. Your settings for it come back", { file: newest.name }), run: () => install(newest, undefined, true) }
@@ -199,7 +200,8 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
     <Drawer title={title} onClose={onClose} width="min(60rem, 94vw)" className="gb-drawer"
       footer={foot && newest && <>
         <span className="hint" style={{ marginRight: "auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={newest.name}>{t("Newest file: {file}", { file: newest.name })}</span>
-        <Button variant="primary" icon={foot.icon} busy={footBusy} title={foot.tip} onClick={() => void runFoot()}>{foot.label}</Button>
+        <FootButton game={target?.id ?? here.id} modId={foot.live ? modId : -1} icon={foot.icon} label={foot.label} tip={foot.tip} busy={footBusy}
+          onClick={() => void runFoot()} />
       </>}
       actions={<>
         {mod?.nsfw && <span className="gb-drawer-adult"><AdultSwitch value={nsfw} /></span>}
@@ -270,7 +272,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             ) : (
               <>
                 {!target && mod.game && <p className="hint">{t("This is a mod for {game}, which gachamod doesn't manage.", { game: mod.game.name })}</p>}
-                <FileList mod={mod} game={target} installed={installed} archived={!!archived} snap={snap} older={older} setOlder={setOlder}
+                <FileList mod={mod} game={target} installed={installed} archived={!!archived} older={older} setOlder={setOlder}
                   onInstall={install} onShow={showInMods} showTitle={openInMods} onMenu={(el, file, base, same) => setMenu({ el, file, base, same })} />
               </>
             )}
@@ -300,13 +302,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
                 </div>
               ) : (
                 <ol className="gb-posts-list">
-                  {posts.map((p) => (
-                    <li key={p.id} className="gb-post">
-                      <div className="gb-post-h"><strong>{p.name}</strong>{p.version && <Badge>{p.version}</Badge>}<span className="muted">{timeAgo(p.added)}</span></div>
-                      {p.changes.length > 0 && <ul className="gb-post-changes">{p.changes.map((c, n) => <li key={n}>{c.cat && <span className="gb-post-cat">{c.cat}</span>} {c.text}</li>)}</ul>}
-                      {p.text && <div className="gb-desc selectable" onClick={onPlain} onKeyDown={onPlain} dangerouslySetInnerHTML={{ __html: sanitizeHtml(p.text) }} />}
-                    </li>
-                  ))}
+                  {posts.map((p) => <Post key={p.id} post={p} onLink={onPlain} />)}
                 </ol>
               ))}
             </section>
@@ -376,8 +372,48 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
   );
 }
 
-function FileList({ mod, game, installed, archived, snap, older, setOlder, onInstall, onMenu, onShow, showTitle, actionFor }: {
-  mod: GbMod; game: GameState | null; installed: ModEntry[]; archived: boolean; snap: QueueSnapshot; older: boolean; setOlder: (v: boolean) => void;
+/** The footer's main button. `modId` -1 when the queue doesn't have the mod; while it does, the tip says how far along
+ *  it is, and only this button redraws as the download moves. */
+function FootButton({ game, modId, icon, label, tip, busy, onClick }: {
+  game: GameId; modId: number; icon: IconName; label: string; tip?: string; busy: boolean; onClick: () => void;
+}) {
+  const q = useQueueItem(game, modId);
+  return <Button variant="primary" icon={icon} busy={busy} title={q ? queueLabel(q) : tip} onClick={onClick}>{label}</Button>;
+}
+
+/** One update post. Its HTML is cleaned once, not on every redraw of the page. */
+function Post({ post: p, onLink }: { post: GbUpdate; onLink: (e: MouseEvent | KeyboardEvent) => void }) {
+  const html = useMemo(() => (p.text ? sanitizeHtml(p.text) : ""), [p.text]);
+  return (
+    <li className="gb-post">
+      <div className="gb-post-h"><strong>{p.name}</strong>{p.version && <Badge>{p.version}</Badge>}<span className="muted">{timeAgo(p.added)}</span></div>
+      {p.changes.length > 0 && <ul className="gb-post-changes">{p.changes.map((c, n) => <li key={n}>{c.cat && <span className="gb-post-cat">{c.cat}</span>} {c.text}</li>)}</ul>}
+      {html && <div className="gb-desc selectable" onClick={onLink} onKeyDown={onLink} dangerouslySetInnerHTML={{ __html: html }} />}
+    </li>
+  );
+}
+
+/** The queue item still going for one file, if any (null `game` asks about none). Only a change to that item redraws. */
+function useFileQueue(game: GameId | null, fileId: number): QueueItem | undefined {
+  return useSyncExternalStore(subscribeQueue, () => (game
+    ? getQueue().items.find((i) => i.req.game === game && i.req.fileId === fileId && activeStates.has(i.state))
+    : undefined));
+}
+
+/** A file row's action: its download's progress while the queue has it, else `action`. */
+function FileAct({ game, fileId, action }: { game: GameId | null; fileId: number; action: ReactNode }) {
+  const q = useFileQueue(game, fileId);
+  const shown = q ? (
+    <div className="gb-file-q">
+      <span className="hint">{queueLabel(q)}</span>
+      <Progress value={q.state === "downloading" && q.total ? q.received / q.total : null} label={queueLabel(q)} />
+    </div>
+  ) : action;
+  return shown ? <div className="gb-file-act">{shown}</div> : null;
+}
+
+function FileList({ mod, game, installed, archived, older, setOlder, onInstall, onMenu, onShow, showTitle, actionFor }: {
+  mod: GbMod; game: GameState | null; installed: ModEntry[]; archived: boolean; older: boolean; setOlder: (v: boolean) => void;
   onInstall: (f: GbFile, replaces?: string) => void;
   /** A file row's More: `same` is the installed copy of this very file, `base` the mod's installed copy. */
   onMenu: (el: HTMLElement, f: GbFile, base: ModEntry, same?: ModEntry) => void;
@@ -393,7 +429,6 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
   const old = mod.files.filter((f) => f.archived);
   if (!mod.files.length) return <p className="muted">{mod.tool ? t("This fixer has no files to download.") : t("This mod has no files to download.")}</p>;
   const row = (f: GbFile) => {
-    const q = game ? snap.items.find((i) => i.req.game === game.id && i.req.fileId === f.id && activeStates.has(i.state)) : undefined;
     const same = installed.find((m) => m.source?.fileId === f.id);
     const base = installed[0];
     // the file the installed copy came from: a later file only counts as an update when it's clearly newer (a day
@@ -405,13 +440,6 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
       action = actionFor(f, f === newest);
     } else if (!game) {
       action = null;
-    } else if (q) {
-      action = (
-        <div className="gb-file-q">
-          <span className="hint">{queueLabel(q)}</span>
-          <Progress value={q.state === "downloading" && q.total ? q.received / q.total : null} label={queueLabel(q)} />
-        </div>
-      );
     } else if (same) {
       action = (
         <div className="row">
@@ -452,7 +480,7 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
           </div>
           {f.description && <p className="gb-file-desc">{f.description}</p>}
         </div>
-        {action && <div className="gb-file-act">{action}</div>}
+        <FileAct game={actionFor ? null : game?.id ?? null} fileId={f.id} action={action} />
       </li>
     );
   };
@@ -473,8 +501,6 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
 
 /** A file name without its version numbers and extension, to tell a new version of a file from an alternate one. */
 const fileStem = (name: string) => name.toLowerCase().replace(/\.(zip|rar|7z)$/, "").replace(/v?\d+([._-]\d+)*/g, "").replace(/[\s._-]+/g, "");
-
-const NO_QUEUE: QueueSnapshot = { items: [] } as unknown as QueueSnapshot;
 
 /** A tool's files with Download, saved in gachamod's fixers folder. Fix on a broken mod runs the one it needs. */
 function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameState; older: boolean; setOlder: (v: boolean) => void }) {
@@ -499,7 +525,7 @@ function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameSta
   return (
     <>
       <p className="hint">{t("You don't need to download it yourself. Attempt fix on a broken mod gets the fixer it needs and runs it on that mod.")}</p>
-      <FileList mod={tool} game={game} installed={[]} archived={false} snap={NO_QUEUE} older={older} setOlder={setOlder}
+      <FileList mod={tool} game={game} installed={[]} archived={false} older={older} setOlder={setOlder}
         onInstall={() => {}} onMenu={() => {}} actionFor={action} />
     </>
   );

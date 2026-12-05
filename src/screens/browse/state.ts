@@ -171,9 +171,12 @@ const libLoading = new Set<GameId>();
 const libSubs = new Set<() => void>();
 /** Games whose index changed while nothing showed it: read again on next use, not on every toggle in Mods. */
 const libStale = new Set<GameId>();
+/** Games whose index changed while it was being read: read once more after. */
+const libAgain = new Set<GameId>();
 let wired = false;
 
 async function loadLib(game: GameId) {
+  if (libLoading.has(game)) { libAgain.add(game); return; }
   libLoading.add(game);
   try {
     const [lib, archive] = await Promise.all([
@@ -190,7 +193,10 @@ async function loadLib(game: GameId) {
     }
     libs.set(game, { byMod, archived });
     libSubs.forEach((f) => f());
-  } finally { libLoading.delete(game); }
+  } finally {
+    libLoading.delete(game);
+    if (libAgain.delete(game)) void loadLib(game);
+  }
 }
 
 function wire() {

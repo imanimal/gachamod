@@ -185,9 +185,12 @@
 
   /* ── progress: an olive-rimmed track, lime fill with running chevrons ── */
   .progress { height: 12px; background: #0a0a0a; box-shadow: inset 0 0 0 2px var(--ring-g), 0 0 0 1.5px #7d7f1c; }
-  .progress-bar { margin: 3px; height: calc(100% - 6px); background-color: var(--tone, var(--acc));
-    background-image: repeating-linear-gradient(115deg, rgb(0 0 0 / .22) 0 5px, transparent 5px 10px); background-size: 22px 100%; animation: zzRun .7s linear infinite; max-width: calc(100% - 6px); }
+  .progress-bar { position: relative; overflow: hidden; margin: 3px; height: calc(100% - 6px); background-color: var(--tone, var(--acc)); max-width: calc(100% - 6px); }
+  /* the chevrons slide on their own layer, one 22px tile a lap, so a long download doesn't repaint the bar every frame */
+  .progress-bar::before { content: ""; position: absolute; inset: 0 0 0 -22px; background: repeating-linear-gradient(115deg, rgb(0 0 0 / .22) 0 5px, transparent 5px 10px) 0 0 / 22px 100%;
+    animation: zzRun .7s linear infinite; pointer-events: none; }
   .progress.indet .progress-bar { animation: indet 1.15s var(--ease) infinite; }
+  .progress.indet .progress-bar::before { animation: none; }
   .skel { border-radius: 10px; background: linear-gradient(100deg, var(--well-hi) 30%, var(--surface-2) 50%, var(--well-hi) 70%); background-size: 250% 100%; }
 
   /* ── empty state ── */
@@ -292,7 +295,7 @@
 [data-theme="zzz"]:not([data-scheme="light"]) :is(.toggle-track, .check-box, .search, .field input, .field textarea, .select select, .seg) { --rim: #828282; }
 
 @keyframes zzGlyphs { to { -webkit-mask-position: -117rem 50%; mask-position: -117rem 50%; } }
-@keyframes zzRun { to { background-position: 22px 0; } }
+@keyframes zzRun { to { transform: translateX(22px); } }
 @keyframes zzPop { from { opacity: 0; transform: scale(.94) rotate(-.6deg); } }
 @keyframes zzSlide { from { opacity: 0; transform: translateX(3rem) skewX(-3deg); } }
 @keyframes zzToast { from { opacity: 0; transform: translateX(2rem) skewX(-8deg); } }

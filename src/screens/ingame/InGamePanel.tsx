@@ -3,7 +3,7 @@
 // Zone Zero and Genshin Impact. Every game has it with the menu over the game; the menu the game draws is a tester
 // option outside those two, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
 import { useState } from "react";
-import { fileUrl, type GameId, type LiveGroup, type LiveMod, type MenuSettings } from "../../lib/api";
+import { type GameId, type LiveGroup, type LiveMod, type MenuSettings } from "../../lib/api";
 import { Badge, Button, Checkbox, Fill, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
 import { useProgress } from "../../lib/progress";
 import { KeyClashNote } from "./KeyClash";
@@ -12,7 +12,7 @@ import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { makeLive, patchMenu, pickLive, reloadLive, setAll, setTester, stopLive, useLive, useLiveError } from "./data";
 import "./ingame.css";
-import { LazyImg } from "../../ui/LazyImg";
+import { TilePic } from "./TilePic";
 import { go, goIn, reloadKeyOf, useGames } from "../../lib/store";
 import { openGameCheck } from "../../lib/feedback";
 import { AdminRow } from "../settings/Feedback";
@@ -175,7 +175,6 @@ function LiveRow({ game, g, busy, run }: { game: GameId; g: LiveGroup; busy: str
 }
 
 function Chip({ m, on, busy, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; onPick: () => void; onStop: () => void }) {
-  const src = fileUrl(m.preview);
   const menu = menuHandler(() => [
     { label: t("Show in game"), icon: "eye", disabled: on || busy, onClick: onPick },
     { label: t("View in Mods"), icon: "mods", onClick: () => go({ view: "library", modId: m.modId }) },
@@ -185,7 +184,7 @@ function Chip({ m, on, busy, onPick, onStop }: { m: LiveMod; on: boolean; busy: 
     <button type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}${m.enabled ? "" : " is-off"}`} disabled={busy} onClick={onPick}
       onContextMenu={menu}
       title={on ? t("{name} is showing", { name: m.name }) : m.enabled ? t("Show {name}", { name: m.name }) : t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })}>
-      <span className="live-thumb">{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name="mods" />}</span>
+      <span className="live-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
       <span className="live-chip-t">{m.name}</span>
       {on && <Icon name="check" className="live-chip-on" />}
     </button>

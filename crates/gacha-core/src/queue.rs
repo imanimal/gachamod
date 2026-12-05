@@ -295,8 +295,26 @@ pub fn save_item(db: &Db, item: &QueueItem) -> Result<()> {
     Ok(())
 }
 
+/// Save several items in one transaction (a batch Retry).
+pub fn save_items(db: &Db, items: &[QueueItem]) -> Result<()> {
+    if items.is_empty() { return Ok(()); }
+    let tx = db.conn.unchecked_transaction()?;
+    for item in items { save_item(db, item)?; }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn delete_item(db: &Db, id: u64) -> Result<()> {
     db.conn.execute("DELETE FROM queue_items WHERE id = ?1", [id as i64])?;
+    Ok(())
+}
+
+/// Delete several items in one transaction (Clear finished, or rows pruned past `KEEP_DONE`).
+pub fn delete_items(db: &Db, ids: &[u64]) -> Result<()> {
+    if ids.is_empty() { return Ok(()); }
+    let tx = db.conn.unchecked_transaction()?;
+    for &id in ids { delete_item(db, id)?; }
+    tx.commit()?;
     Ok(())
 }
 
@@ -404,5 +422,22 @@ mod tests {
         // the oldest went, and failed rows stay for Retry
         assert!(back.get(1).is_none() && back.get(failed.id).is_some());
         assert_eq!(Queue::load(&db).unwrap().items.len(), KEEP_DONE + 1);
+    }
+
+    #[test]
+    fn batch_saves_and_deletes() {
+        let db = Db::memory().unwrap();
+        let mut q = Queue::default();
+        let ids: Vec<u64> = (1..=4).map(|n| q.add(req(n)).id).collect();
+        save_items(&db, &q.items).unwrap();
+        save_items(&db, &[]).unwrap();
+        assert_eq!(Queue::load(&db).unwrap().items.len(), 4);
+        for &id in &ids[..2] { q.set_state(id, ItemState::Failed { message: "no".into() }); }
+        save_items(&db, &q.items[..2]).unwrap();
+        assert!(Queue::load(&db).unwrap().items[..2].iter().all(|i| matches!(i.state, ItemState::Failed { .. })));
+        delete_items(&db, &[ids[0], ids[2], 999]).unwrap();
+        delete_items(&db, &[]).unwrap();
+        let back: Vec<u64> = Queue::load(&db).unwrap().items.iter().map(|i| i.id).collect();
+        assert_eq!(back, vec![ids[1], ids[3]]);
     }
 }

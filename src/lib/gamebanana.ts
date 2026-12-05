@@ -1662,11 +1662,10 @@ export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: 
  *  file came from bestFile, so the mod's other files are tried when it has no mod in it. A file the user picked
  *  from the list is never swapped for another. */
 export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string, picked = false): Promise<QueueItem | null> {
-  const snap = await queue.add(buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : []));
+  const item = await queue.add(buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : []));
   noteUsage("download queued", { game, kind: replaces ? "update" : "new" });
   doneHint("install");
-  const mine = snap.items.filter((i) => i.req.game === game && i.req.fileId === file.id);
-  return mine.find((i) => i.state !== "done" && i.state !== "failed" && i.state !== "cancelled") ?? mine[mine.length - 1] ?? null;
+  return item;
 }
 
 /** How many other files a download picked by gachamod may try after the first has no mod in it. */

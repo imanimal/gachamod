@@ -6,6 +6,7 @@
 //! src/lib/redraw.ts), and a window that shows black while its page has a picture gets WebView2's view resized, then
 //! hidden and shown (`recover`). Owner: SYSTEM area.
 use gacha_core::render_log as rl;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
@@ -14,6 +15,9 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
 pub fn setting(db: &gacha_core::db::Shared) -> bool {
     db.lock().ok().and_then(|d| d.setting("render.log").ok().flatten()).as_deref() != Some("0")
 }
+
+/// Set when a window moves to another screen or its scale changes, so the watcher (`start`) compares the screens.
+static SCREENS_MOVED: AtomicBool = AtomicBool::new(false);
 
 /// Log what happens to a window: focus, moves between screens, size, scale and theme changes. Focus, screen and
 /// scale changes also ask its page for frames (`redraw`).
@@ -29,7 +33,7 @@ pub fn watch_window<R: Runtime>(w: &WebviewWindow<R>) {
             WindowEvent::Focused(f) => { redraw(&win); rl::event(format!("{label}: {}", if *f { "focused" } else { "lost focus" })); }
             WindowEvent::Moved(p) => {
                 let screen = screen_of(&win);
-                if screen != s.screen { redraw(&win); rl::event(format!("{label}: moved to {screen}, at {},{}", p.x, p.y)); s.screen = screen; }
+                if screen != s.screen { SCREENS_MOVED.store(true, Ordering::Relaxed); redraw(&win); rl::event(format!("{label}: moved to {screen}, at {},{}", p.x, p.y)); s.screen = screen; }
                 else if s.moved.elapsed() > Duration::from_secs(2) { rl::event(format!("{label}: moved to {},{}", p.x, p.y)); }
                 s.moved = Instant::now();
             }
@@ -38,7 +42,7 @@ pub fn watch_window<R: Runtime>(w: &WebviewWindow<R>) {
                 if !state.is_empty() || s.sized.elapsed() > Duration::from_secs(2) { rl::event(format!("{label}: size {}x{}{state}", z.width, z.height)); }
                 s.sized = Instant::now();
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => { redraw(&win); rl::event(format!("{label}: scale changed to {scale_factor}")); }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => { SCREENS_MOVED.store(true, Ordering::Relaxed); redraw(&win); rl::event(format!("{label}: scale changed to {scale_factor}")); }
             WindowEvent::ThemeChanged(t) => rl::event(format!("{label}: Windows theme changed to {t:?}")),
             WindowEvent::Destroyed => rl::event(format!("{label}: window closed")),
             _ => {}
@@ -138,25 +142,33 @@ pub fn probe<R: Runtime>(w: &WebviewWindow<R>) -> (String, Option<Vec<u8>>) {
     (out, picture)
 }
 
-/// Every two seconds: the main window not black on screen and answering, the screens unchanged, and no long gap
-/// (the PC asleep).
+/// Every two seconds: the main window not black on screen and answering, and no long gap (the PC asleep). The
+/// screens are compared after a window changes screen or scale, after a long gap, when the main window turns black,
+/// and once a minute otherwise.
 pub fn start<R: Runtime>(app: AppHandle<R>) {
     let _ = std::thread::Builder::new().name("render-watch".into()).spawn(move || {
         // the first frames and the theme's own first paint
         std::thread::sleep(Duration::from_secs(10));
         let mut screens = rl::displays();
+        let mut screens_at = Instant::now();
         let mut black_ticks = 0u32;
         let mut black: Option<(Instant, Option<std::path::PathBuf>)> = None;
         let mut hung: Option<(Instant, bool)> = None;
         let mut tick = Instant::now();
+        let compare_screens = |screens: &mut String, at: &mut Instant| {
+            *at = Instant::now();
+            let now_screens = rl::displays();
+            if now_screens != *screens { rl::event(format!("Screens changed:\n{now_screens}")); *screens = now_screens; }
+        };
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let gap = tick.elapsed();
             tick = Instant::now();
             if !rl::on() { continue; }
             if gap > Duration::from_secs(20) { rl::event(format!("No check ran for {} s: the PC slept or gachamod was paused", gap.as_secs())); }
-            let now_screens = rl::displays();
-            if now_screens != screens { rl::event(format!("Screens changed:\n{now_screens}")); screens = now_screens; }
+            if SCREENS_MOVED.swap(false, Ordering::Relaxed) || gap > Duration::from_secs(20) || screens_at.elapsed() >= Duration::from_secs(60) {
+                compare_screens(&mut screens, &mut screens_at);
+            }
             let Some(w) = app.get_webview_window("main") else { continue };
             #[cfg(windows)]
             {
@@ -179,7 +191,11 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                     Some(c) if c.darkness.black() => {
                         black_ticks += 1;
                         // one more frame is often all it takes
-                        if black_ticks == 1 { redraw(&w); }
+                        if black_ticks == 1 {
+                            // a screen change that caused this goes in the log before the incident
+                            compare_screens(&mut screens, &mut screens_at);
+                            redraw(&w);
+                        }
                         if black_ticks == 2 && black.is_none() {
                             let title = "The main window was black on screen";
                             let what = format!("The main window was black on screen for two checks in a row, 2 s apart, with no other window over it. The page was asked for frames after the first. {}", c.describe());

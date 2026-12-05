@@ -202,6 +202,18 @@ pub struct ModChange {
     pub removed: Vec<String>,
     /// Plain-language notes for a toast ("Turned off 2 other Ellen skins").
     pub notes: Vec<String>,
+    /// Other mods whose Conflict count moved with the change. Left out when the counts weren't checked, so the UI
+    /// reads the list again; an empty list means they were and nothing else moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recounted: Option<Vec<Recount>>,
+}
+
+/// A mod's new Conflict count (ModChange::recounted).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recount {
+    pub id: String,
+    pub conflicts: u32,
 }
 
 /// A character of a game, from GameBanana's category tree (synced by the UI) plus what the library holds.

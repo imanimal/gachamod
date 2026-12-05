@@ -492,7 +492,8 @@ export function registerLibraryDemo() {
       const others = typeof turnOffOthers === "boolean" ? turnOffOthers : oneSkinOn(String(game));
       const change = setEnabled(String(game), fam.ids, !!on, !!on && others);
       change.notes.unshift(...fam.notes);
-      return change;
+      // demo Conflict counts are fixed, so no other mod's count moves
+      return { ...change, recounted: [] } satisfies ModChange;
     },
     mods_overlapping: async ({ others }) => { await demoWait(60); return (others as string[]) ?? []; },
     mod_update_meta: ({ game, id, patch }) => {
@@ -564,7 +565,7 @@ export function registerLibraryDemo() {
       }
       setMods(g, mods(g).filter((m) => !gone.has(m.id)));
       if (trashDays() === 0) purgeExpired();
-      return { changed: [], removed, notes: [] } satisfies ModChange;
+      return { changed: [], removed, notes: [], recounted: [] } satisfies ModChange;
     },
     trash_list: ({ game }) => { purgeExpired(); return trash.filter((t) => t.game === game).map(({ mod: _mod, ...t }) => t); },
     trash_restore: ({ id }) => {

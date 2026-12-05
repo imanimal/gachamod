@@ -19,6 +19,8 @@ export interface KeyRow {
  *  off, which leaves out the ones with their own help). `listed`: it shows in the key lists, after all that. */
 export interface ModKeyList {
   modId: string; name: string; character: string | null; preview: string | null;
+  /** The small copy of `preview` for lists. */
+  thumb?: string | null;
   live: boolean; showing: boolean; ownHelp: boolean; helpKey: string | null;
   choice: boolean | null; listed: boolean; rows: KeyRow[];
 }

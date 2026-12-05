@@ -66,7 +66,8 @@ const NAMED = 3;
 /** "Ellen", "Ellen and Lycaon", "Ellen, Lycaon, and Rina". */
 const andList = (names: string[]) => oxford(names);
 
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+const nameOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const byName = (a: string, b: string) => nameOrder.compare(a, b);
 
 /** The pressed toast button, to open its list there (the middle of the bottom edge when it can't tell). */
 function toastSpot(): Element | { x: number; y: number } {

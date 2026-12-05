@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, Dialog, Select, TextField, Waiting } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { errorText, fileUrl, gameCheck, live, type CheckSetup, type CheckSteps, type GameState, type LiveGroup, type LiveInfo } from "../../lib/api";
+import { errorText, gameCheck, live, type CheckSetup, type CheckSteps, type GameState, type LiveGroup, type LiveInfo } from "../../lib/api";
 import { closeGameCheck, useGameCheckOpen } from "../../lib/feedback";
 import { restartAsAdmin } from "../../lib/elevation";
 import { emitApp, go, useGame } from "../../lib/store";
@@ -15,7 +15,7 @@ import { reloadLive, setAll, setTester, useLive } from "../ingame/data";
 import { useProgress } from "../../lib/progress";
 import { play } from "../home/PlayButton";
 import "../ingame/ingame.css";
-import { LazyImg } from "../../ui/LazyImg";
+import { TilePic } from "../ingame/TilePic";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 
@@ -279,12 +279,11 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
     )}
     <div className="live-chips" role="radiogroup" aria-label={t("{character}'s skin", { character: group.character })}>
       {group.mods.map((m) => {
-        const src = fileUrl(m.preview);
         const on = group.active === m.slot;
         return (
           <button key={m.modId} type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}`} disabled={busy || on} onClick={() => void pick(m.slot)}
             title={on ? t("{mod} is showing", { mod: m.name }) : t("Show {mod}", { mod: m.name })}>
-            <span className="live-thumb">{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name="mods" />}</span>
+            <span className="live-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
             <span className="live-chip-t">{m.name}</span>
             {on && <Icon name="check" className="live-chip-on" />}
           </button>

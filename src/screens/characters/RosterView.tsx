@@ -6,7 +6,7 @@
 // search finds characters by name and by their mods; when no tile is left, it offers the matching mods in All mods.
 // The page stays as bare as the roster always was: anything new goes to All mods, not here.
 // Owner: LIBRARY area (docs/spec.md, "Library").
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { dialogs, fileUrl, type GameId, type ModEntry } from "../../lib/api";
 import { charCount, charNoun } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
@@ -61,14 +61,19 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
     consumeRoute(["flag"]);
   }, [flag]);
   const ref = useRef<HTMLDivElement>(null);
-  const setSearch = (s: string) => { searches.set(game, s); setSearchState(s); };
+  // Enter while the tiles are still catching up waits for them, so focus never lands on a tile about to go
+  const wantFirst = useRef(false);
+  // typing again drops a pending Enter
+  const setSearch = (s: string) => { searches.set(game, s); setSearchState(s); wantFirst.current = false; };
   const setView = (p: Partial<typeof view>) => void rosterViewPref.set({ ...view, ...p });
 
   const noun = charNoun(game), one = charNoun(game, true).toLowerCase();
   const hiddenCount = roster?.filter((c) => c.hidden).length ?? 0;
   const withMods = roster?.filter((c) => c.mods.length > 0).length ?? 0;
   const ownedCount = roster?.filter((c) => c.owned).length ?? 0;
-  const words = useMemo(() => searchWords(search), [search]);
+  // the tiles follow the search a moment behind the typing, so the field stays quick on a big library
+  const dSearch = useDeferredValue(search);
+  const words = useMemo(() => searchWords(dSearch), [dSearch]);
   const named = (name: string) => { const n = name.toLowerCase(); return words.every((w) => n.includes(w)); };
   // mods for adults are listed like the rest whatever "Mods for adults" says: it only hides them in Browse, and here
   // it blurs their pictures
@@ -103,7 +108,14 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   const sub = unread ? undefined : roster === null ? t("Loading the roster")
     : ownedCount ? t("{n} of {total} have mods installed, you own {owned}", { n: withMods, total: roster.length, owned: ownedCount })
     : t("{n} of {total} have mods installed", { n: withMods, total: roster.length });
-  const q = search.trim();
+  // the empty state names the search the tiles were drawn for
+  const q = dSearch.trim();
+  const focusFirst = () => ref.current?.querySelector<HTMLElement>(".roster-tile")?.focus();
+  useEffect(() => {
+    if (!wantFirst.current || dSearch !== search) return;
+    wantFirst.current = false;
+    focusFirst();
+  }, [dSearch, search]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <PageHeader title={t("Mods")} icon="mods" sub={sub}
@@ -111,7 +123,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
           {tabs}
           <SearchField value={search} onChange={setSearch} className="library-search" placeholder={t("Search {noun} or mods", { noun: noun.toLowerCase() })}
             title={t("Finds {noun} by name, and by their mods' names, tags, and creators. Enter goes to the first one", { noun: noun.toLowerCase() })}
-            onEnter={() => ref.current?.querySelector<HTMLElement>(".roster-tile")?.focus()} />
+            onEnter={() => { if (search === dSearch) focusFirst(); else wantFirst.current = true; }} />
           <Toggle checked={view.onlyWithMods} onChange={(v) => setView({ onlyWithMods: v })} label={t("Only with mods")}
             title={t("Leave out {noun} with no mods installed", { noun: noun.toLowerCase() })} />
           <Chip on={!!view.owned} icon={view.owned ? "check" : undefined} count={ownedCount} onClick={() => setView({ owned: !view.owned })}
@@ -162,7 +174,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   );
 }
 
-function Tile({ game, c }: { game: GameId; c: RosterChar }) {
+const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
   const nsfw = useNsfw();
   const p = usePortrait(game, c.name, c.icon);
   const [broken, setBroken] = useState(false);
@@ -193,7 +205,7 @@ function Tile({ game, c }: { game: GameId; c: RosterChar }) {
       <span className="portrait-n">{c.name}</span>
     </button>
   );
-}
+});
 
 /** A type of mod without a character (UI, Weapons ...): its icon, and behind it a mod of that type that's on. */
 function KindTile({ k }: { k: KindTileData }) {

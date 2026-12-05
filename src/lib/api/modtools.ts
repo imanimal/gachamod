@@ -152,6 +152,8 @@ export const modtools = {
   conflicts: (game: GameId) => call<ConflictGroup[]>("conflicts_scan", { game }),
   /** Ignore the conflict between these mods (or stop). Nothing in the mods changes. */
   ignoreConflict: (game: GameId, ids: string[], on: boolean) => call<void>("conflict_ignore", { game, ids, on }),
+  /** ignoreConflict for several conflicts at once: each group's mods are paired with each other only. */
+  ignoreConflicts: (game: GameId, groups: string[][], on: boolean) => call<void>("conflict_ignore_groups", { game, groups, on }),
   /** Take the shared parts out of one mod. The backup undoes it (backups.restore). */
   dropShared: (game: GameId, id: string, hashes: string[]) => call<Backup>("conflict_drop", { game, id, hashes }),
   lint: (game: GameId) => call<ModProblems[]>("lint_scan", { game }),

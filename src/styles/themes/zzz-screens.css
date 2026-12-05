@@ -111,6 +111,7 @@
   .profile-card-a { padding: .5rem .4rem .3rem; }
   .profile-card.is-active { box-shadow: 0 0 0 3px var(--acc), 0 3px 0 3px rgb(0 0 0 / .75); }
 
-  /* ── Settings and Tools pages: their panels and Advanced settings rows have no fill, so the lettering behind them is blurred ── */
-  .pg-page > .pg-body > :is(.panel, .pg-more) { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* ── Settings and Tools pages: their panels and Advanced settings rows have no fill, so a see-through sheet of the page colour dims the lettering behind them (a blur would redraw every frame while they move) ── */
+  .pg .pg-page > .pg-body > :is(.panel, .pg-more) { background-color: color-mix(in srgb, var(--bg) 55%, transparent); }
+  .pg .pg-page > .pg-body > .pg-more:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 }

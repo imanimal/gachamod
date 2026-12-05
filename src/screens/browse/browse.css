@@ -88,9 +88,10 @@
 .gb-stat-btn { color: inherit; border-radius: var(--radius-xs); padding: 0 var(--s-1); }
 .gb-stat-btn:hover { color: var(--text); background: var(--hover); }
 .gb-stat-btn.on .i { color: var(--accent-ink); }
-/* a mod in use for days without a like: the heart beats twice every 14 seconds, then rests. A running game makes the
-   window idle (lib/idle.ts), and the hearts keep still then. */
-:is(.gb-stat-btn, .gb-card-like).nudge .i { animation: gb-heart 14s var(--ease-out) 3s infinite; transform-origin: 50% 55%; }
+/* a mod in use for days without a like: the heart beats twice every 14 seconds, three times over, then rests (an
+   endless colour animation would keep the page drawing). A running game makes the window idle (lib/idle.ts), and
+   the hearts keep still then. */
+:is(.gb-stat-btn, .gb-card-like).nudge .i { animation: gb-heart 14s var(--ease-out) 3s 3; transform-origin: 50% 55%; }
 html[data-idle] :is(.gb-stat-btn, .gb-card-like).nudge .i { animation: none; }
 @keyframes gb-heart {
   0%, 9%, 100% { transform: none; color: inherit; }

@@ -125,7 +125,12 @@ fn save(db: &Db, game: &str, s: &Store) -> Result<()> { db.set_setting_json(&key
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct LiveMod { pub mod_id: String, pub slot: u32, pub name: String, pub enabled: bool, pub preview: Option<String> }
+pub struct LiveMod {
+    pub mod_id: String, pub slot: u32, pub name: String, pub enabled: bool, pub preview: Option<String>,
+    /// The small copy of `preview` for tiles (ModEntry.thumb).
+    #[serde(default)]
+    pub thumb: Option<String>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -922,17 +927,21 @@ fn load_synced(db: &Db, game: &str) -> Store {
     if store.groups.is_empty() { return store; }
     let Ok(imp) = crate::games::importer_dir(db, game) else { return store };
     let running = crate::launch::running(game);
+    // one read of d3dx_user.ini for every group; a name written twice keeps its first line, as the game reads it
+    let mut saved: HashMap<String, String> = HashMap::new();
+    for (k, v) in crate::ini::user_values(&imp, "gachamod\\live\\") { saved.entry(format!("gachamod\\live\\{k}")).or_insert(v); }
+    let number = |saved: &HashMap<String, String>, name: &str| saved.get(name).and_then(|v| v.parse::<f64>().ok());
     let mut moved = false;
     if !store.waiting.is_empty() {
-        let number = |name: &str| crate::ini::user_value(&imp, name).and_then(|v| v.parse::<f64>().ok());
-        if number(ASKED).is_some_and(|v| v as u32 == store.ask) {
+        if number(&saved, ASKED).is_some_and(|v| v as u32 == store.ask) {
             // the game took them at a load, and what it saved since is news (read below)
             store.waiting.clear();
             moved = true;
         } else if !running {
             // the game closed before it took them: they are what it loads next time
             for g in store.groups.iter().filter(|g| store.waiting.contains(&g.n)) {
-                let _ = crate::ini::set_user_value(&imp, &var_name(g.n), &g.active.to_string());
+                let (name, value) = (var_name(g.n), g.active.to_string());
+                if crate::ini::set_user_value(&imp, &name, &value).is_ok() { saved.insert(name, value); }
             }
             store.waiting.clear();
             moved = true;
@@ -947,10 +956,10 @@ fn load_synced(db: &Db, game: &str) -> Store {
     let fresh = saved_since_sent(game, &imp);
     let mut read_back = HashSet::new();
     for g in store.groups.iter_mut().filter(|g| !keep.contains(&g.n)) {
-        let saved = crate::ini::user_value(&imp, &var_name(g.n)).and_then(|v| v.parse::<f64>().ok()).map(|v| v.max(0.0) as u32);
+        let was = number(&saved, &var_name(g.n)).map(|v| v.max(0.0) as u32);
         if fresh {
-            if let Some(v) = saved.filter(|v| *v != g.active) { g.active = v; moved = true; read_back.insert(g.n); }
-        } else if !running && saved != Some(g.active) {
+            if let Some(v) = was.filter(|v| *v != g.active) { g.active = v; moved = true; read_back.insert(g.n); }
+        } else if !running && was != Some(g.active) {
             // the game closed before it saved the app's last pick: the app's is the newer one, and the game loads
             // it next time
             let _ = crate::ini::set_user_value(&imp, &var_name(g.n), &g.active.to_string());
@@ -1047,7 +1056,7 @@ fn live_mod(m: Option<&ModEntry>, id: &str, slot: u32) -> LiveMod {
     LiveMod {
         mod_id: id.to_string(), slot,
         name: m.map(|m| m.name.clone()).unwrap_or_else(|| "A mod that's gone".into()),
-        enabled: m.is_some_and(|m| m.loaded()), preview: m.and_then(|m| m.preview.clone()),
+        enabled: m.is_some_and(|m| m.loaded()), preview: m.and_then(|m| m.preview.clone()), thumb: m.and_then(|m| m.thumb.clone()),
     }
 }
 

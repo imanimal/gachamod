@@ -16,7 +16,7 @@
   --ds-dots: radial-gradient(circle, var(--line-3) .75px, transparent 1.1px);
   /* the hairline round a picture, and the black glass plate for tags and keys over one (the same in both schemes) */
   --ds-pic-edge: rgb(255 255 255 / .1);
-  --ds-plate: rgb(0 0 0 / .72);
+  --ds-plate: rgb(0 0 0 / .85);
   --ds-plate-edge: rgb(255 255 255 / .16);
   /* a row under the pointer: between the slab and the raised slab */
   --ds-row-hover: color-mix(in srgb, var(--k2), var(--k3));
@@ -30,8 +30,7 @@
     content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--ds-pic-edge); pointer-events: none; }
   .mod-card:not(.is-row) .mod-card-badges .badge, .mod-drawer-badges .badge, .gb-card-state .badge, .gb-gallery-state .badge,
   .tl-item.tile :is(.tile-tl, .tile-tr) .badge {
-    background: var(--ds-plate); color: #f2f2f2; box-shadow: inset 0 0 0 1px var(--ds-plate-edge);
-    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+    background: var(--ds-plate); color: #f2f2f2; box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
   /* marks on black glass keep the dark scheme's tones in both schemes, so their dots and icons read */
   .mod-card:not(.is-row) :is(.mod-card-badges .badge, .mod-card-health), .mod-drawer-badges .badge, .gb-card-state .badge, .gb-gallery-state .badge,
   .tl-item.tile :is(.tile-tl, .tile-tr) .badge, .gb-nsfw-badge {
@@ -76,8 +75,7 @@
   .mod-card:not(.is-row) .mod-card-more { top: calc(6px + .35rem); right: calc(6px + .35rem); color: #fff; background: var(--ds-plate);
     box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
   .mod-card:not(.is-row) .mod-card-more:hover:not(:disabled) { color: #000; background: #fff; box-shadow: none; }
-  .mod-card-fav, .mod-card-health, .mod-card-health.is-bad { position: relative; color: #fff; background: var(--ds-plate); box-shadow: inset 0 0 0 1px var(--ds-plate-edge);
-    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  .mod-card-fav, .mod-card-health, .mod-card-health.is-bad { position: relative; color: #fff; background: var(--ds-plate); box-shadow: inset 0 0 0 1px var(--ds-plate-edge); }
   .mod-card-fav .i { --i-solid: 1; }
   /* broken by a game update: a white mark on the plate with a tone dot on its corner */
   .mod-card-health::after { content: ""; position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px #000; }
@@ -107,8 +105,7 @@
   .mod-card.is-row .mod-card-img { margin: 0; border-radius: 9px; }
   .mod-card.is-row:hover { background: var(--ds-row-hover); }
   .mod-card.is-row .mod-card-meta { font-family: var(--f-label); font-size: .7rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--text-3); }
-  .mod-card.is-row :is(.mod-card-fav, .mod-card-health, .mod-card-health.is-bad) { color: var(--text); background: var(--k3); box-shadow: inset 0 0 0 1px var(--line-2);
-    -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .mod-card.is-row :is(.mod-card-fav, .mod-card-health, .mod-card-health.is-bad) { color: var(--text); background: var(--k3); box-shadow: inset 0 0 0 1px var(--line-2); }
   .mod-card.is-row .mod-card-health::after { box-shadow: 0 0 0 2px var(--k2); }
   /* dense rows line up like a table: no slab, faint stripes, the picked row lit and ringed */
   .mod-grid.is-dense .mod-card.is-row { border-radius: 10px; background: transparent; box-shadow: none; }

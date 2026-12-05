@@ -68,13 +68,19 @@ export interface QueueProgress { id: number; received?: number; total?: number |
 export interface QueueSummary { running: number; waiting: number; needsChoice: number; done: number; failed: number }
 export interface QueueSnapshot { items: QueueItem[]; summary: QueueSummary }
 
+// Changes don't return the queue: the new snapshot comes as the queue event.
 export const queue = {
   get: () => call<QueueSnapshot>("queue_get"),
-  add: (req: QueueRequest) => call<QueueSnapshot>("queue_add", { req }),
-  cancel: (id: number) => call<QueueSnapshot>("queue_cancel", { id }),
-  retry: (id: number) => call<QueueSnapshot>("queue_retry", { id }),
-  remove: (id: number) => call<QueueSnapshot>("queue_remove", { id }),
-  choose: (id: number, keys: string[]) => call<QueueSnapshot>("queue_choose", { id, keys }),
+  /** Returns the new row, or the one already queued for the same file. */
+  add: (req: QueueRequest) => call<QueueItem>("queue_add", { req }),
+  cancel: (id: number) => call<void>("queue_cancel", { id }),
+  retry: (id: number) => call<void>("queue_retry", { id }),
+  /** Retry the failed or cancelled rows among `ids` in one go. */
+  retryMany: (ids: number[]) => call<void>("queue_retry_many", { ids }),
+  remove: (id: number) => call<void>("queue_remove", { id }),
+  /** Remove many rows in one go. Rows being installed right now stay and are counted in `skipped`. */
+  removeMany: (ids: number[]) => call<{ skipped: number }>("queue_remove_many", { ids }),
+  choose: (id: number, keys: string[]) => call<void>("queue_choose", { id, keys }),
   onChange: (cb: (s: QueueSnapshot) => void) => listen<QueueSnapshot>(EVENTS.queue, cb),
   /** The running items that moved since the last snapshot or progress event. */
   onProgress: (cb: (p: QueueProgress[]) => void) => listen<QueueProgress[]>(EVENTS.queueProgress, cb),

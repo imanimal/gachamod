@@ -207,7 +207,7 @@ const navMenu = (v: View, move: () => MenuEntry[], updates = 0, problems = 0) =>
           ? { label: t("Browse GameBanana"), icon: "browse", keys: `Ctrl+${KEY_VIEWS.indexOf("browse") + 1}`, onClick: () => go("browse") }
           : { label: t("Open Downloads"), icon: "downloads", keys: `Ctrl+${KEY_VIEWS.indexOf("downloads") + 1}`, onClick: () => go("downloads") },
         failed.length > 0 && { label: t("Retry failed ({n})", { n: failed.length }), icon: "refresh", title: t("Try every failed download again"),
-          onClick: () => void Promise.all(failed.map((i) => queue.retry(i.id))).catch((err) => toast(errorText(err), true)) },
+          onClick: () => void queue.retryMany(failed.map((i) => i.id)).catch((err) => toast(errorText(err), true)) },
         "-",
         ...move(),
       ]);

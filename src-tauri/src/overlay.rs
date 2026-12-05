@@ -190,10 +190,13 @@ pub fn watch_pad<R: Runtime>(app: AppHandle<R>) {
         let mut was_down = false;
         // each game with the button sets that open its menu
         let mut games: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+        // XInput slots with a controller in them; empty ones are asked again only every two seconds
+        let mut connected = [false; 4];
         let mut tick = 0u32;
         loop {
-            // look again every two seconds for which games want it
-            if tick % 50 == 0 {
+            // look again every two seconds for which games want it, and for controllers plugged in
+            let probe = tick % 50 == 0;
+            if probe {
                 let keys: Vec<_> = app.try_state::<AppState>().and_then(|st| st.db.lock().ok().map(|d| live::menu_keys(&d))).unwrap_or_default()
                     .into_iter().filter(|(_, s)| s.pad).collect();
                 // the running games are only looked up when a game has a menu the pad opens
@@ -208,7 +211,14 @@ pub fn watch_pad<R: Runtime>(app: AppHandle<R>) {
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            let held = games.iter().find(|(_, sets)| sets.iter().any(|s| devtools::pad_down(s))).map(|(g, _)| g.clone());
+            let pads = devtools::pad_states(&mut connected, probe);
+            if pads.is_empty() {
+                was_down = false;
+                tick = 0;
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            let held = games.iter().find(|(_, sets)| sets.iter().any(|s| devtools::pad_held(&pads, s))).map(|(g, _)| g.clone());
             if let Some(g) = &held { if !was_down { toggle(&app, g); } }
             was_down = held.is_some();
             std::thread::sleep(Duration::from_millis(40));

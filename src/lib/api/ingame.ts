@@ -5,7 +5,10 @@ import type { GameId } from "./types";
 import type { AiTask } from "../ai";
 import type { Route } from "../store";
 
-export interface LiveMod { modId: string; slot: number; name: string; enabled: boolean; preview: string | null }
+export interface LiveMod { modId: string; slot: number; name: string; enabled: boolean; preview: string | null;
+  /** The small copy of `preview` for tiles. */
+  thumb?: string | null;
+}
 /** One character's live mods. `active` is the slot showing; 0 is none of them (vanilla). */
 /** `waiting`: the app's pick couldn't be keyed into the running game, so it shows at the game's next reload. */
 export interface LiveGroup { group: number; character: string; active: number; mods: LiveMod[]; waiting: boolean }

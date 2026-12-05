@@ -104,7 +104,13 @@ export interface ModEntry {
   noAutoFix?: boolean;
 }
 
-export interface ModChange { changed: ModEntry[]; removed: string[]; notes: string[] }
+export interface ModChange {
+  changed: ModEntry[];
+  removed: string[];
+  notes: string[];
+  /** Other mods whose Conflict count moved. Missing when the backend didn't count them again. */
+  recounted?: { id: string; conflicts: number }[];
+}
 
 export interface Character {
   name: string;

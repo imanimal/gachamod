@@ -250,8 +250,6 @@ pub fn run() {
                 gacha_core::leftovers::init(&st.data_dir);
                 gacha_core::leftovers::sweep_later(st.db.clone(), st.data_dir.clone());
             }
-            // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive
-            if let Ok(db) = app.state::<state::AppState>().db.lock() { let _ = gacha_core::library::purge_expired(&db); }
             // LIBRARY: each game's Mods folder is watched, so mods added, renamed or removed outside gachamod show up
             // at once (gacha_core::watch runs the same scan as Rescan and says when the list changed)
             let watched = app.handle().clone();
@@ -308,6 +306,10 @@ pub fn run() {
             });
             let off = app.state::<state::AppState>().db.lock().map(|db| gacha_core::platform::turned_off(&db)).unwrap_or_default();
             if let Ok(exe) = std::env::current_exe() { let _ = gacha_core::platform::register_free(&exe, &off); }
+            // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive. It holds the
+            // database the whole time, so it starts last and off the main thread: setup never waits on it to paint
+            let purge_db = app.state::<state::AppState>().db.clone();
+            std::thread::spawn(move || { if let Ok(db) = purge_db.lock() { let _ = gacha_core::library::purge_expired(&db); } });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -367,6 +369,7 @@ pub fn run() {
             commands::modtools::mod_set_var,
             commands::modtools::conflicts_scan,
             commands::modtools::conflict_ignore,
+            commands::modtools::conflict_ignore_groups,
             commands::modtools::conflict_drop,
             commands::modtools::lint_scan,
             commands::modtools::lint_fix,
@@ -466,6 +469,8 @@ pub fn run() {
             commands::online::queue_cancel,
             commands::online::queue_retry,
             commands::online::queue_remove,
+            commands::online::queue_remove_many,
+            commands::online::queue_retry_many,
             commands::online::queue_choose,
             commands::online::install_local,
             // ── SYSTEM ──

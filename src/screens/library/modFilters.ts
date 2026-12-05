@@ -18,6 +18,11 @@ export type Sort = "added" | "name" | "character" | "size";
 interface Prefs { sort: Sort; view: "grid" | "list" }
 const DEFAULT_PREFS: Prefs = { sort: "added", view: "grid" };
 
+/** Names in order, ignoring case and accents, with numbers by value ("Skin 2" before "Skin 10"). One collator for
+ *  every sort: localeCompare with options makes a new one each call. */
+export const nameOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const byName = (a: ModEntry, b: ModEntry) => nameOrder.compare(a.name, b.name);
+
 /** A pick in All mods' filter: "char:<name in lower case>" or "type:<kind>". */
 export type Pick = string;
 export const charPick = (name: string): Pick => `char:${name.toLowerCase()}`;
@@ -95,7 +100,6 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
       if (flag === "favourites" && !m.favorite) return false;
       return modMatches(m, words);
     });
-    const byName = (a: ModEntry, b: ModEntry) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
     out.sort(
       prefs.sort === "name" ? byName
       : prefs.sort === "character" ? (a, b) => (a.character ?? "￿").localeCompare(b.character ?? "￿") || byName(a, b)

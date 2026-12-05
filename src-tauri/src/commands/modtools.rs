@@ -49,6 +49,13 @@ pub async fn conflict_ignore(st: State<'_, AppState>, game: String, ids: Vec<Str
     blocking(move || ini::ignore_conflict(&db.lock().unwrap(), &game, &ids, on)).await
 }
 
+/// Ignore several conflicts at once (or stop): each group's mods are paired with each other only, then one recount.
+#[tauri::command]
+pub async fn conflict_ignore_groups(st: State<'_, AppState>, game: String, groups: Vec<Vec<String>>, on: bool) -> Result<()> {
+    let db = st.db.clone();
+    blocking(move || ini::ignore_conflicts(&db.lock().unwrap(), &game, &groups, on)).await
+}
+
 /// Take shared parts out of one mod (its override sections for `hashes` are commented out); the backup undoes it.
 #[tauri::command]
 pub async fn conflict_drop(st: State<'_, AppState>, game: String, id: String, hashes: Vec<String>) -> Result<Backup> {

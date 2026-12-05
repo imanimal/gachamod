@@ -80,9 +80,9 @@ html.pad .pg-fold:focus { outline-offset: -3px; }
 @keyframes pgInBack { from { transform: translateY(-100%); } }
 @keyframes pgOutBack { to { transform: translateY(100%); } }
 
-/* a row picked from search: it lights up once it's in view */
+/* a row picked from search: it lights up once it's in view, then fades back to its own fill */
 .pg-flash { animation: pgFlash 1.6s var(--ease-out); border-radius: var(--radius-sm); }
-@keyframes pgFlash { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
+@keyframes pgFlash { 0%, 30% { background-color: var(--accent-soft); background-image: none; } }
 
 /* The search's results (SearchResults.tsx): each page's panels under a line saying where they live. A single setting
    that matched keeps the flash's colour while the search shows it. A line whose panels drew nothing goes too. */

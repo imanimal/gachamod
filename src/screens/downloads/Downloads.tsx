@@ -131,7 +131,8 @@ function clearRows(items: QueueItem[]) {
   ids.forEach((id) => clearing.add(id));
   clearEmit();
   const timer = window.setTimeout(() => {
-    void Promise.all(ids.map((id) => queue.remove(id)))
+    void queue.removeMany(ids)
+      .then((r) => { if (r.skipped) toast(t("It's being installed right now. Remove it once it's done"), true); })
       .catch((e) => toast(errorText(e), true))
       .finally(() => { ids.forEach((id) => clearing.delete(id)); clearEmit(); });
   }, CLEAR_AFTER);
@@ -458,7 +459,7 @@ export function Downloads() {
   const noFolder = (i: QueueItem) => { const g = games.find((x) => x.id === i.req.game); return g && (!g.modsDir || g.modsMissing) ? g : null; };
   /** Failed rows a plain Retry can help (not the ones still missing a Mods folder). */
   const retryable = (list: QueueItem[]) => list.filter((i) => i.state === "failed" && !noFolder(i));
-  const retryAll = (list: QueueItem[]) => act(() => Promise.all(retryable(list).map((i) => queue.retry(i.id))));
+  const retryAll = (list: QueueItem[]) => act(() => queue.retryMany(retryable(list).map((i) => i.id)));
 
   // keyboard: Enter and Delete per row, the arrows between rows (one Tab stop for the whole list)
   const pageRef = useRef<HTMLDivElement>(null);

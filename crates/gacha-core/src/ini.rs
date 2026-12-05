@@ -720,40 +720,63 @@ pub(crate) fn find_ci(base: &Path, rel: &str) -> Option<PathBuf> {
     cur.exists().then_some(cur)
 }
 
-/// The saved values in d3dx_user.ini for the mod folder at `mod_rel` (path from Mods, forward slashes, as it is now).
-pub fn user_vars(importer_dir: &Path, mod_rel: &str) -> Result<Vec<VarValue>> {
-    let Some(ini) = UserIni::read(&user_ini_path(importer_dir))? else { return Ok(Vec::new()) };
+/// d3dx_user.ini's saved-value lines as (name lowercased, value), read once for many mods (`user_vars_in`).
+#[derive(Debug, Default)]
+pub struct UserVarLines(Vec<(String, String)>);
+
+/// Read d3dx_user.ini's saved-value lines. Empty when the file isn't there.
+pub fn read_user_vars(importer_dir: &Path) -> Result<UserVarLines> {
+    let Some(ini) = UserIni::read(&user_ini_path(importer_dir))? else { return Ok(UserVarLines::default()) };
+    Ok(UserVarLines(ini.lines.iter().filter_map(|l| var_line(l)).collect()))
+}
+
+/// The saved values for the mod folder at `mod_rel` among lines read with `read_user_vars`.
+pub fn user_vars_in(lines: &UserVarLines, importer_dir: &Path, mod_rel: &str) -> Vec<VarValue> {
+    if lines.0.is_empty() { return Vec::new(); }
     let prefix = format!("{}\\", mod_namespace(importer_dir, mod_rel));
     let mod_dir = importer_dir.join(mods_name(importer_dir).as_deref().unwrap_or("Mods")).join(mod_rel);
-    let mod_exists = mod_dir.is_dir();
+    let mut mod_exists = None;
     let mut out = Vec::new();
-    for line in &ini.lines {
-        let Some((name, value)) = var_line(line) else { continue };
+    for (name, value) in &lines.0 {
         let Some(rest) = name.strip_prefix(&prefix) else { continue };
         let Some((ini_path, var)) = rest.rsplit_once('\\') else { continue };
         if !ini_path.ends_with(".ini") || var.is_empty() { continue; }
         // "a" vs "a/b": a line for a nested mod also starts with the outer mod's prefix. Keep it only when the ini
         // is really in this mod (when the folder is there to check).
-        if mod_exists && ini_path.contains('\\') && !exists_ci(&mod_dir, ini_path) { continue; }
-        out.push(VarValue { ini: ini_path.replace('\\', "/"), var: var.to_string(), value });
+        if ini_path.contains('\\') && *mod_exists.get_or_insert_with(|| mod_dir.is_dir()) && !exists_ci(&mod_dir, ini_path) { continue; }
+        out.push(VarValue { ini: ini_path.replace('\\', "/"), var: var.to_string(), value: value.clone() });
     }
-    Ok(out)
+    out
+}
+
+/// The saved values in d3dx_user.ini for the mod folder at `mod_rel` (path from Mods, forward slashes, as it is now).
+pub fn user_vars(importer_dir: &Path, mod_rel: &str) -> Result<Vec<VarValue>> {
+    Ok(user_vars_in(&read_user_vars(importer_dir)?, importer_dir, mod_rel))
 }
 
 /// Write values for the mod folder at `mod_rel` into d3dx_user.ini (replacing that mod's lines for those vars).
 /// Callers check the game is closed first.
 pub fn set_user_vars(importer_dir: &Path, mod_rel: &str, values: &[VarValue]) -> Result<()> {
-    if values.is_empty() { return Ok(()); }
+    set_user_vars_many(importer_dir, &[(mod_rel, values)])
+}
+
+/// `set_user_vars` for many mod folders at once: one read and at most one write of d3dx_user.ini.
+/// Callers check the game is closed first.
+pub fn set_user_vars_many(importer_dir: &Path, mods: &[(&str, &[VarValue])]) -> Result<()> {
+    if mods.iter().all(|(_, values)| values.is_empty()) { return Ok(()); }
     let _guard = USER_INI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = user_ini_path(importer_dir);
     let mut ini = UserIni::read(&path)?.unwrap_or_else(UserIni::empty);
-    let ns = mod_namespace(importer_dir, mod_rel);
     let mut wanted: BTreeMap<String, String> = BTreeMap::new();
-    for v in values {
-        let ini_rel = v.ini.replace('/', "\\").trim_matches('\\').to_lowercase();
-        let var = v.var.trim().trim_start_matches('$').to_lowercase();
-        if ini_rel.is_empty() || var.is_empty() { continue; }
-        wanted.insert(format!("{ns}\\{ini_rel}\\{var}"), norm_value(&v.value));
+    for (mod_rel, values) in mods {
+        if values.is_empty() { continue; }
+        let ns = mod_namespace(importer_dir, mod_rel);
+        for v in *values {
+            let ini_rel = v.ini.replace('/', "\\").trim_matches('\\').to_lowercase();
+            let var = v.var.trim().trim_start_matches('$').to_lowercase();
+            if ini_rel.is_empty() || var.is_empty() { continue; }
+            wanted.insert(format!("{ns}\\{ini_rel}\\{var}"), norm_value(&v.value));
+        }
     }
     let mut done = HashSet::new();
     for line in ini.lines.iter_mut() {
@@ -2105,11 +2128,19 @@ pub(crate) fn ignored_pairs(db: &Db, game: &str) -> HashSet<String> {
 
 /// Ignore the conflict between these mods (every pair of them), or stop ignoring it. The mods stay as they are.
 pub fn ignore_conflict(db: &Db, game: &str, ids: &[String], on: bool) -> Result<()> {
+    ignore_conflicts(db, game, std::slice::from_ref(&ids.to_vec()), on)
+}
+
+/// `ignore_conflict` for several conflicts at once, with one save and one recount. Each group's mods are paired only
+/// with each other, never with another group's.
+pub fn ignore_conflicts(db: &Db, game: &str, groups: &[Vec<String>], on: bool) -> Result<()> {
     let mut set = ignored_pairs(db, game);
-    for a in ids {
-        for b in ids {
-            if a == b { continue; }
-            if on { set.insert(pair_key(a, b)); } else { set.remove(&pair_key(a, b)); }
+    for ids in groups {
+        for a in ids {
+            for b in ids {
+                if a == b { continue; }
+                if on { set.insert(pair_key(a, b)); } else { set.remove(&pair_key(a, b)); }
+            }
         }
     }
     let mut list: Vec<String> = set.into_iter().collect();
@@ -2852,6 +2883,38 @@ hash = 11111111"));
         rename_all(&moves).unwrap();
         assert_eq!(fs::read_to_string(d.join("DISABLED_b.ini")).unwrap(), "b.ini");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn many_mods_values_in_one_read_and_write() {
+        let imp = temp("user-many");
+        fs::create_dir_all(imp.join("Mods/a/b")).unwrap();
+        fs::write(imp.join("Mods/a/b/inner.ini"), "").unwrap();
+        let path = imp.join("d3dx_user.ini");
+        fs::write(&path, "[Constants]\r\n$\\mods\\a\\a.ini\\hat = 1\r\n$\\mods\\c\\c.ini\\x = 0\r\n").unwrap();
+        let v = |ini: &str, var: &str, value: &str| VarValue { ini: ini.into(), var: var.into(), value: value.into() };
+        let (a, b, c) = ([v("a.ini", "hat", "2")], [v("inner.ini", "coat", "1")], [v("c.ini", "x", "3")]);
+        set_user_vars_many(&imp, &[("a", &a[..]), ("a/b", &b[..]), ("c", &c[..]), ("d", &[][..])]).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(),
+            "[Constants]\r\n$\\mods\\a\\a.ini\\hat = 2\r\n$\\mods\\c\\c.ini\\x = 3\r\n$\\mods\\a\\b\\inner.ini\\coat = 1\r\n");
+        // one read answers for every mod the same as a read each
+        let lines = read_user_vars(&imp).unwrap();
+        for rel in ["a", "a/b", "c", "d"] { assert_eq!(user_vars_in(&lines, &imp, rel), user_vars(&imp, rel).unwrap(), "{rel}"); }
+        assert_eq!(user_vars_in(&lines, &imp, "a/b"), vec![v("inner.ini", "coat", "1")]);
+        assert_eq!(user_vars_in(&lines, &imp, "c"), vec![v("c.ini", "x", "3")]);
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    #[test]
+    fn ignoring_several_conflicts_pairs_within_each_only() {
+        let db = crate::db::Db::memory().unwrap();
+        let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        ignore_conflicts(&db, "zzz", &[ids(&["a", "b"]), ids(&["c", "d", "e"])], true).unwrap();
+        let mut got: Vec<String> = ignored_pairs(&db, "zzz").into_iter().collect();
+        got.sort();
+        assert_eq!(got, ["a+b", "c+d", "c+e", "d+e"]);
+        ignore_conflicts(&db, "zzz", &[ids(&["c", "d", "e"])], false).unwrap();
+        assert_eq!(ignored_pairs(&db, "zzz").into_iter().collect::<Vec<_>>(), ["a+b"]);
     }
 
     #[test]

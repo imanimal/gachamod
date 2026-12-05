@@ -239,9 +239,10 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
   const ready = all.filter((g) => g.modsDir).map((g) => g.id).join();
   useEffect(() => { findOtherManagers(allGames()).then(setManagers).catch(() => {}); }, [ready]);
 
-  // keep looking while this page is open: every 10 seconds and when the window comes back to the front
+  // keep looking while this page is open and the window shows: every 10 seconds and when the window comes back to the
+  // front. A look that finds the same games redraws nothing
   useEffect(() => {
-    const look = () => { if (document.visibilityState === "visible") void lookForGames().then((r) => setLookError("error" in r ? r.error : null)); };
+    const look = () => { if (document.visibilityState === "visible") void lookForGames(true).then((r) => setLookError("error" in r ? r.error : null)); };
     const timer = window.setInterval(look, 10_000);
     window.addEventListener("focus", look);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", look); };

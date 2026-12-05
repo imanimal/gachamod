@@ -568,21 +568,50 @@ fn settle_other(shared: &crate::db::Shared, game: &str, g: Guarded, tool: &str) 
 /// window is closed, when the player says to stop waiting, or after ten minutes. The window is left open.
 fn launch_window(main: &Path, cwd: &Path, tool: &str, watch: &Path) -> Result<()> {
     use std::sync::atomic::Ordering;
+    // Windows reports changes under the folder; only when it can't watch it is the folder listed again each time
+    let events = watch_changes(watch);
     let mut child = std::process::Command::new(main).current_dir(cwd).spawn()
         .map_err(|e| Error::detailed(Error::Invalid(format!("{tool} didn't start")), e))?;
     STOP_WAITING.store(false, Ordering::Relaxed);
     let start = std::time::Instant::now();
-    let mut last = snapshot(watch);
+    let mut last = if events.is_none() { Some(snapshot(watch)) } else { None };
     let mut changed_at: Option<std::time::Instant> = None;
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let changed = match &events {
+            Some((_, rx)) => match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(()) => { while rx.try_recv().is_ok() {} true }
+                Err(_) => false,
+            },
+            None => {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let now = snapshot(watch);
+                let changed = last.as_ref() != Some(&now);
+                last = Some(now);
+                changed
+            }
+        };
         if child.try_wait().ok().flatten().is_some() || STOP_WAITING.swap(false, Ordering::Relaxed) { break; }
-        let now = snapshot(watch);
-        if now != last { changed_at = Some(std::time::Instant::now()); last = now; }
+        if changed { changed_at = Some(std::time::Instant::now()); }
         else if changed_at.is_some_and(|t| t.elapsed() >= QUIET) { break; }
         if start.elapsed() > WINDOW_LIMIT { break; }
     }
     Ok(())
+}
+
+/// A watcher on `dir` and everything under it that sends a message for each change that could alter a file. A
+/// failed or overflowed watch counts as a change too, so a fixer rewriting thousands of files isn't missed.
+fn watch_changes(dir: &Path) -> Option<(notify::RecommendedWatcher, std::sync::mpsc::Receiver<()>)> {
+    use notify::Watcher;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut w = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
+        let counts = match &r {
+            Ok(ev) => ev.need_rescan() || crate::watch::counts(&ev.kind, || !ev.paths.is_empty() && ev.paths.iter().all(|p| p.is_dir())),
+            Err(_) => true,
+        };
+        if counts { let _ = tx.send(()); }
+    }).ok()?;
+    w.watch(dir, notify::RecursiveMode::Recursive).ok()?;
+    Some((w, rx))
 }
 
 /// Run a downloaded fixer (`file_id`) on one mod the way fixers' readmes say: from inside the mod's folder. Every
@@ -697,6 +726,15 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_window_fixer_watch_sees_a_file_change_deep_in_the_folder() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("a/b")).unwrap();
+        let (_w, rx) = watch_changes(d.path()).unwrap();
+        std::fs::write(d.path().join("a/b/merged.ini"), "x").unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+    }
 
     #[test]
     fn a_run_is_measured_by_what_changed() {

@@ -32,6 +32,7 @@ import { useSelectAllKey } from "../../ui/selectAll";
 import { useRoute } from "../../lib/store";
 import { getUpdates, isBroken, noteLibrary, profileItems } from "./menus";
 import { ModCard } from "./ModCard";
+import { BATCH, scroller, useBatched } from "./useBatched";
 import { t, tn } from "../../lib/i18n";
 import { useModsFormat } from "../../lib/theme";
 
@@ -52,17 +53,6 @@ export interface ModGridProps {
   empty?: ReactNode;
   /** A row over the list with Select all, Turn all on and off, and what to do with the selection (All mods). */
   bar?: boolean;
-}
-
-/** Cards drawn at first and added each time the end of the grid comes near. */
-const BATCH = 60;
-
-/** The nearest box above `el` that scrolls up and down (`.view`), or null for the window. */
-function scroller(el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
-  }
-  return null;
 }
 
 export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loading, icons, showCharacter = true, empty, bar }: ModGridProps) {
@@ -116,27 +106,13 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   }, [shown]);
 
   // cards are drawn in batches: the first ones at once, more as the end comes near
-  const [limit, setLimit] = useState(BATCH);
-  useEffect(() => { setLimit(BATCH); }, [game]);
-  const more = shown.length > limit;
-  const sentinel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!more || !el) return;
-    if (typeof IntersectionObserver === "undefined") { setLimit(Infinity); return; }
-    // observed again after each batch, so a tall window keeps filling until the end is out of reach. Three screens
-    // ahead, so the cards are there for their pictures to load that far ahead (ui/LazyImg.tsx).
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((l) => l + BATCH); },
-      { root: scroller(el), rootMargin: "300% 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [more, limit, loading]);
+  const { limit, more, sentinel, reveal } = useBatched(shown.length, game);
 
   // Show in Mods (reveal.ts): the card drawn if it's past the batch, then scrolled to, focused and flashed
   useShowRequest(game, (id) => {
     const at = shownRef.current.findIndex((m) => m.id === id);
     if (at < 0 || !gridRef.current) return false;
-    setLimit((l) => Math.max(l, at + 1));
+    reveal(at);
     // the card may only draw with the next render
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const card = gridRef.current?.querySelector<HTMLElement>(`.mod-card[data-mod="${CSS.escape(id)}"]`);
@@ -160,12 +136,12 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       const at = shownRef.current.findIndex((m) => m.id === r.id);
       if (at < 0) return;
       e.preventDefault();
-      setLimit((l) => Math.max(l, at + 1));
+      reveal(at);
       setRenaming(r.id);
     };
     window.addEventListener(RENAME_EVENT, h);
     return () => window.removeEventListener(RENAME_EVENT, h);
-  }, [game]);
+  }, [game, reveal]);
   const onRename = useCallback((m: ModEntry) => startRename(game, m), [game]);
   const onRenamed = useCallback((m: ModEntry, name: string | null) => {
     setRenaming(null);
@@ -267,6 +243,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     if (a < 0 || b < 0) return false;
     const [lo, hi] = a < b ? [a, b] : [b, a];
     setSelected((s) => new Set([...(add ? s : []), ...ids.slice(lo, hi + 1)]));
+    reveal(hi);
     return true;
   };
   const flip = (id: string) => {
@@ -330,7 +307,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       if (at < items.length) items[at]?.focus();
       else {
         // past the cards drawn so far: draw up to it, then focus it
-        setLimit((l) => Math.max(l, at + 1 + BATCH / 2));
+        reveal(at, BATCH / 2);
         requestAnimationFrame(() => gridRef.current?.querySelector<HTMLElement>(`.mod-card-hit[data-idx="${at}"]`)?.focus());
       }
       const target = shown[at];

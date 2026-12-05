@@ -124,11 +124,37 @@ pub async fn mod_set_preview(st: State<'_, AppState>, game: String, id: String, 
     blocking(move || library::set_preview_file(&*lock(&db)?, &game, &id, std::path::Path::new(&path))).await
 }
 
-/// Save image bytes (a paste or a drop from a browser) as the mod's preview. `ext` is png, jpg, webp or gif.
+/// Save image bytes (a paste or a drop from a browser) as the mod's preview. The bytes come as the raw request body
+/// (not a JSON array of numbers), and `game`, `id` and `ext` (png, jpg, webp or gif) as percent-encoded headers.
 #[tauri::command]
-pub async fn mod_set_preview_data(st: State<'_, AppState>, game: String, id: String, data: Vec<u8>, ext: String) -> Result<ModEntry> {
+pub async fn mod_set_preview_data(st: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<ModEntry> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err(gacha_core::Error::Invalid("The picture didn't arrive as image bytes".into()));
+    };
+    let header = |name: &str| -> Result<String> {
+        request.headers().get(name).and_then(|v| v.to_str().ok()).map(unpercent)
+            .ok_or_else(|| gacha_core::Error::Invalid(format!("The picture came without its {name}")))
+    };
+    let (game, id, ext, data) = (header("game")?, header("id")?, header("ext")?, data.clone());
     let db = st.db.clone();
     blocking(move || library::set_preview(&*lock(&db)?, &game, &id, &data, &ext)).await
+}
+
+/// Undo encodeURIComponent: %XX escapes back to bytes, read as UTF-8.
+fn unpercent(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
+            std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
+        } else { None };
+        match hex {
+            Some(v) => { out.push(v); i += 3; }
+            None => { out.push(b[i]); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The user's own preview as raw bytes (empty when there's none). The UI keeps it for Undo before replacing or
@@ -167,4 +193,19 @@ pub async fn archive_list(st: State<'_, AppState>, game: Option<String>) -> Resu
 pub async fn archive_forget(st: State<'_, AppState>, keys: Vec<String>, recycle: Option<bool>) -> Result<u64> {
     let db = st.db.clone();
     blocking_job("archive_forget", move || library::archive_forget(&*lock(&db)?, &keys, recycle.unwrap_or(false))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpercent;
+
+    #[test]
+    fn header_values_decode() {
+        assert_eq!(unpercent("zzz"), "zzz");
+        assert_eq!(unpercent("Mods%2FLucia%20Velvet"), "Mods/Lucia Velvet");
+        assert_eq!(unpercent("%E6%98%9F"), "\u{661f}");
+        // a lone or broken escape stays as written
+        assert_eq!(unpercent("50%"), "50%");
+        assert_eq!(unpercent("%zz%2"), "%zz%2");
+    }
 }

@@ -2,12 +2,13 @@
 // backend log as it happens; the line at the bottom takes commands (help lists them, Tab completes, Up and Down go
 // through earlier ones). Flows has a button for each new user flow, and in the demo the switches for its dummy data.
 // main.tsx mounts it in the app and the browser demo; Developer console in Settings, Feedback and privacy turns the key
-// on or off (./setting.ts: on at first in dev builds and the demo, off in releases). Plain English: it's a tool, not app text.
+// and the recording of backend calls and gachamod.log on or off (./setting.ts: on at first in dev builds and the demo,
+// off in releases). Plain English: it's a tool, not app text.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKey } from "react";
 import { createRoot } from "react-dom/client";
 import { inTauri } from "../../lib/tauri";
 import { COMMANDS, completions, exec, view } from "./commands";
-import { installCapture, useLines, type Line } from "./log";
+import { installCapture, setCapture, useLines, type Line } from "./log";
 import { consolePref } from "./setting";
 import "./console.css";
 
@@ -90,7 +91,7 @@ function Console() {
   const stick = useRef(true);
   const [scen, scenMod] = useScenario();
   const enabled = consolePref.use();
-  useEffect(() => { if (!enabled) setOpen(false); }, [enabled]);
+  useEffect(() => { setCapture(enabled); if (!enabled) setOpen(false); }, [enabled]);
 
   // commands change the view through this
   view.filter = filter; view.level = level; view.calls = calls; view.tab = tab;
@@ -310,6 +311,8 @@ function Row({ l, open, onToggle }: { l: Line; open: boolean; onToggle: () => vo
 /** Start capturing logs and add the console to the page (hidden until ~). */
 export function mountConsole() {
   installCapture();
+  // record calls from the start; the effect in Console handles later changes
+  setCapture(consolePref.get());
   const el = document.createElement("div");
   el.id = "gm-console";
   document.body.appendChild(el);

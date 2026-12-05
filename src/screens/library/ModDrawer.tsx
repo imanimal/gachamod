@@ -35,7 +35,7 @@ import { ModInsides, TopProblems } from "../modtools/ModInsides";
 import { characterNames } from "../characters/roster";
 import {
   addTag, fixForUpdate, getUpdate, openDetails, openFolder, openOnGb, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
-  clearDrawerSection, drawerSectionFor, noAutoFixTip, ownPreview, previewSaved, resetPreview, setFavourite, setNoAutoFix, setOn, setParent, trashMods,
+  clearDrawerSection, drawerSectionFor, noAutoFixTip, ownPreview, previewSaved, putPreview, resetPreview, setFavourite, setNoAutoFix, setOn, setParent, trashMods,
   updateInQueue, useUpdating,
 } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
@@ -514,7 +514,7 @@ function usePreviewSetter(game: GameId, mod: ModEntry) {
       // the new picture shows in place: Ctrl+Z still puts the old one back
       record({
         label: t("New preview for {mod}", { mod: m.name }),
-        undo: async () => show(own ? await library.setPreviewData(game, m.id, own.bytes, own.ext) : await library.clearPreview(game, m.id)),
+        undo: async () => show(own ? await putPreview(game, m.id, own.blob, own.ext) : await library.clearPreview(game, m.id)),
         redo: async () => show(await work()),
       }, true);
     } catch (e) { toast(errorText(e), true); }
@@ -529,8 +529,9 @@ function usePreviewSetter(game: GameId, mod: ModEntry) {
     const ext = extOfType(blob.type) ?? (IMAGE_EXTS.includes(extOfPath(name)) ? extOfPath(name) : null);
     if (!ext) { toast(NOT_AN_IMAGE, true); return; }
     const id = modRef.current.id;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    void run(() => library.setPreviewData(game, id, bytes, ext));
+    // a copy the webview keeps, so redo still works after a dropped file is moved or deleted
+    const data = new Blob([await blob.arrayBuffer()]);
+    void run(() => putPreview(game, id, data, ext));
   };
 
   const pick = async () => {

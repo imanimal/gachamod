@@ -738,8 +738,9 @@ const WEBVIEW_CACHES: [&str; 10] = [
 ];
 /// Pictures taken out of a .gachamod file for its preview go after this many days (they are extracted again).
 const PACK_DAYS: u64 = 30;
-/// Thumbnails go after this many days (they are made again when a mod shows).
-const THUMB_DAYS: u64 = 60;
+/// Thumbnails not used for this many days go (they are made again when a mod shows). Using one keeps it
+/// (previews::find_thumb).
+pub(crate) const THUMB_DAYS: u64 = 60;
 /// Unpacked downloads written to this recently are left alone.
 const STAGING_RECENT_SECS: u64 = 600;
 
@@ -854,7 +855,7 @@ pub fn on_start(db: &Db, data_dir: &Path) {
     if db.setting("storage.trim").ok().flatten().as_deref() != Some("0") { prune_caches(data_dir); }
 }
 
-/// Delete pack pictures older than 30 days and thumbnails older than 60 days.
+/// Delete pack pictures older than 30 days and thumbnails not used in 60 days.
 pub fn prune_caches(data_dir: &Path) {
     let cache = data_dir.join("cache");
     remove_older(&cache.join("packs"), PACK_DAYS);

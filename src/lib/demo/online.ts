@@ -155,13 +155,14 @@ function place(item: QueueItem, keys: string[]): ModEntry[] {
 export function registerOnlineDemo() {
   registerDemo({
     queue_get: () => snapshot(),
-    queue_add: ({ req }) => {
+    queue_add: ({ req }): QueueItem => {
       const r = req as QueueRequest;
       const dup = items.find((i) => i.req.game === r.game && i.req.fileId === r.fileId && r.fileId > 0 && !finished(i));
-      if (!dup) items.push({ id: nextId++, req: r, addedAt: demoNow(), finishedAt: null, state: "waiting" });
+      const id = dup?.id ?? nextId++;
+      if (!dup) items.push({ id, req: r, addedAt: demoNow(), finishedAt: null, state: "waiting" });
       pump();
       emit();
-      return snapshot();
+      return { ...items.find((i) => i.id === id)! };
     },
     queue_cancel: ({ id }) => {
       const i = items.find((x) => x.id === Number(id));
@@ -170,14 +171,20 @@ export function registerOnlineDemo() {
       if (!finished(i)) { stop(i.id); chosen.delete(i.id); set(i.id, { state: "cancelled", staging: null }); }
       pump();
       emit();
-      return snapshot();
     },
     queue_retry: ({ id }) => {
       const i = items.find((x) => x.id === Number(id));
       if (i && (i.state === "failed" || i.state === "cancelled")) set(i.id, { state: "waiting" });
       pump();
       emit();
-      return snapshot();
+    },
+    queue_retry_many: ({ ids }) => {
+      const want = new Set((ids as number[]).map(Number));
+      const again = items.filter((i) => want.has(i.id) && (i.state === "failed" || i.state === "cancelled"));
+      if (!again.length) return;
+      for (const i of again) set(i.id, { state: "waiting" });
+      pump();
+      emit();
     },
     queue_remove: ({ id }) => {
       const i = items.find((x) => x.id === Number(id));
@@ -185,7 +192,24 @@ export function registerOnlineDemo() {
       if (i) { stop(i.id); chosen.delete(i.id); items = items.filter((x) => x.id !== i.id); }
       pump();
       emit();
-      return snapshot();
+    },
+    queue_remove_many: ({ ids }) => {
+      const want = new Set((ids as number[]).map(Number));
+      let skipped = 0;
+      const gone = new Set<number>();
+      for (const i of items) {
+        if (!want.has(i.id)) continue;
+        if (i.state === "installing") { skipped++; continue; }
+        stop(i.id);
+        chosen.delete(i.id);
+        gone.add(i.id);
+      }
+      if (gone.size) {
+        items = items.filter((x) => !gone.has(x.id));
+        pump();
+        emit();
+      }
+      return { skipped };
     },
     queue_choose: ({ id, keys }) => {
       const i = items.find((x) => x.id === Number(id));
@@ -195,7 +219,6 @@ export function registerOnlineDemo() {
       else { chosen.set(i.id, k); set(i.id, { state: "waiting" }); }
       pump();
       emit();
-      return snapshot();
     },
     install_local: ({ game, paths }): InstallOutcome => {
       const list = (paths as string[]) ?? [];

@@ -2,7 +2,7 @@
 // (window event gm-find-creator from CreatorLink), the gbmod and creator menus, the search commands, the variant
 // picker (event variants-needed), GameBanana links (app event open-gb-link), installing dropped files (app event
 // install-paths), and the Downloads badge (failures count until seen, downloads/seen.ts). Owner: BROWSE area.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelectAllKey } from "../../ui/selectAll";
 import { Badge, Button, Checkbox, Dialog, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -157,25 +157,27 @@ export function OnlineOverlays() {
   );
 }
 
+// the hosts read the route and game themselves: memo keeps the queue's progress ticks above from redrawing the drawer
+
 /** The mod page drawer for a numeric route.modId, on any screen. */
-function GbModHost() {
+const GbModHost = memo(function GbModHost() {
   const route = useRoute();
   const game = useGame();
   const id = gbModOfRoute(route);
   const close = useCallback(() => closeRoute(["modId"]), []);
   if (!id || !game) return null;
   return <ModDrawer key={id} game={game} modId={id} onClose={close} />;
-}
+});
 
 /** The same drawer for a GameBanana tool (route.toolId), with Download in place of Install. */
-function GbToolHost() {
+const GbToolHost = memo(function GbToolHost() {
   const route = useRoute();
   const game = useGame();
   const id = typeof route.toolId === "number" && route.toolId > 0 ? route.toolId : null;
   const close = useCallback(() => closeGbTool(), []);
   if (!id || !game) return null;
   return <ModDrawer key={`tool-${id}`} game={game} modId={id} tool onClose={close} />;
-}
+});
 
 function BrowseCommands() {
   const game = useGame();

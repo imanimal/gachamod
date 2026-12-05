@@ -47,6 +47,9 @@ pub struct ModKeyList {
     pub name: String,
     pub character: Option<String>,
     pub preview: Option<String>,
+    /// The small copy of `preview` for lists (ModEntry.thumb).
+    #[serde(default)]
+    pub thumb: Option<String>,
     pub live: bool,
     /// On, or the live skin its character shows now.
     pub showing: bool,
@@ -225,7 +228,7 @@ fn of_mod(m: &ModEntry, live: bool, picks: &HashMap<String, bool>, own: bool) ->
     let (own_help, help_key) = own_help(dir, &k.inis, &k.keys);
     let choice = picks.get(&m.id).copied();
     Some(ModKeyList {
-        mod_id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), preview: m.preview.clone(),
+        mod_id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), preview: m.preview.clone(), thumb: m.thumb.clone(),
         live, showing: m.enabled, own_help, help_key, choice, listed: choice.unwrap_or(own || !own_help), rows,
     })
 }

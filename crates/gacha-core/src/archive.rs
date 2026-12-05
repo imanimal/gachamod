@@ -69,9 +69,15 @@ fn budget(files: usize, bytes: u64, dest: &Path) -> Result<()> {
 }
 
 /// Copy one entry, never more than the `claim` bytes the archive says it holds: more means a damaged or hostile file.
-fn copy_entry(r: impl io::Read, out: &mut File, claim: u64) -> io::Result<u64> {
-    let n = io::copy(&mut r.take(claim.saturating_add(1)), out)?;
+/// Writes go through a buffer of up to 1 MB (8 KB writes are slow on large files), flushed here so a full drive
+/// still comes back as an error.
+fn copy_entry(r: impl io::Read, out: File, claim: u64) -> io::Result<u64> {
+    use io::Write;
+    let size = usize::try_from(claim.saturating_add(1)).unwrap_or(usize::MAX).clamp(8 << 10, 1 << 20);
+    let mut out = io::BufWriter::with_capacity(size, out);
+    let n = io::copy(&mut r.take(claim.saturating_add(1)), &mut out)?;
     if n > claim { return Err(io::Error::new(io::ErrorKind::InvalidData, "a file is bigger than the archive says")); }
+    out.flush()?;
     Ok(n)
 }
 
@@ -240,8 +246,8 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
                 let Some(rel) = safe_relative(name) else { continue };
                 let Some(t) = target(dest, &rel, &mut made)? else { continue };
                 let claim = f.size();
-                let mut out = File::create(&t)?;
-                let n = copy_entry(&mut f, &mut out, claim).map_err(|e| if !writing(&e) && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() })?;
+                let out = File::create(&t)?;
+                let n = copy_entry(&mut f, out, claim).map_err(|e| if !writing(&e) && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() })?;
                 written_bytes(n);
                 written.push(rel_string(&rel));
             }
@@ -264,7 +270,7 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
                         return Ok(true);
                     }
                 };
-                let copied = File::create(&t).and_then(|mut out| copy_entry(reader, &mut out, entry.size()));
+                let copied = File::create(&t).and_then(|out| copy_entry(reader, out, entry.size()));
                 match copied {
                     Ok(n) => { written_bytes(n); written.push(rel_string(&rel)); Ok(true) }
                     // a full drive is not a damaged archive; stop here, since a false return only ends this block
@@ -324,6 +330,20 @@ pub fn md5_file(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn copy_entry_writes_all_and_refuses_more_than_claimed() {
+        let d = tempfile::tempdir().unwrap();
+        let big: Vec<u8> = (0..3_000_000u32).map(|i| i as u8).collect();
+        let p = d.path().join("big.bin");
+        assert_eq!(copy_entry(&big[..], File::create(&p).unwrap(), big.len() as u64).unwrap(), big.len() as u64);
+        assert_eq!(fs::read(&p).unwrap(), big);
+        let small = d.path().join("small.bin");
+        assert_eq!(copy_entry(&b"abc"[..], File::create(&small).unwrap(), 3).unwrap(), 3);
+        assert_eq!(fs::read(&small).unwrap(), b"abc");
+        let err = copy_entry(&b"abcd"[..], File::create(d.path().join("over.bin")).unwrap(), 3).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
 
     #[test]
     fn unsafe_paths_are_refused() {

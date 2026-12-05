@@ -73,7 +73,7 @@ async function boot() {
     createRoot(root()).render(<StrictMode><m.Overlay /></StrictMode>);
     return;
   }
-  // dev builds and the browser demo: the console on ~ (src/dev/console)
+  // the developer console on Shift+` (src/dev/console), in every build; backend calls and gachamod.log lines are recorded only while it's turned on
   void import("./dev/console/Console").then((c) => c.mountConsole()).catch(() => {});
   await adoptSetupGame();
   const splash = startSplash();

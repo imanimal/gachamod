@@ -190,9 +190,22 @@ pub fn find_thumb(cache: &Path, preview: &str) -> Thumb {
     let Some(key) = thumb_key(preview) else { return Thumb::NotNeeded };
     for ext in ["jpg", "png"] {
         let p = cache.join(format!("{key}.{ext}"));
-        if p.is_file() { return Thumb::Ready(p); }
+        if in_use(&p) { return Thumb::Ready(p); }
     }
-    if cache.join(format!("{key}.none")).is_file() { Thumb::NotNeeded } else { Thumb::ToMake }
+    if in_use(&cache.join(format!("{key}.none"))) { Thumb::NotNeeded } else { Thumb::ToMake }
+}
+
+/// True when the cache file is there. One last written over half the cache's age limit ago gets today's time, so the
+/// startup prune (storage::prune_caches) takes only thumbnails nothing shows anymore. At most one write a month each.
+fn in_use(p: &Path) -> bool {
+    let Ok(m) = std::fs::metadata(p) else { return false };
+    if !m.is_file() { return false; }
+    let now = std::time::SystemTime::now();
+    let stale = now - std::time::Duration::from_secs(crate::storage::THUMB_DAYS * 86_400 / 2);
+    if m.modified().is_ok_and(|t| t < stale) {
+        let _ = std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(now));
+    }
+    true
 }
 
 /// The picture's thumbnail, made now when it isn't in `cache` yet (one picture: fine on a user's click, too slow for a
@@ -355,6 +368,31 @@ mod tests {
         assert_eq!(thumb_now(&cache, &small), None);
         assert_eq!(find_thumb(&cache, &small), Thumb::NotNeeded);
         assert_eq!(find_thumb(&cache, "https://example.com/a.png"), Thumb::NotNeeded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_thumbnail_in_use_survives_the_startup_prune() {
+        let dir = std::env::temp_dir().join(format!("gachamod-test-prune-{}-{}", std::process::id(), crate::library::new_id()));
+        let cache = dir.join("cache").join("thumbs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = dir.join("preview.png");
+        image::RgbImage::from_pixel(1200, 800, image::Rgb([20, 40, 200])).save(&pic).unwrap();
+        let pic = pic.to_string_lossy().into_owned();
+        let thumb = thumb_now(&cache, &pic).unwrap();
+        let orphan = cache.join("gone.jpg");
+        std::fs::write(&orphan, b"x").unwrap();
+        let age = |p: &Path| {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 86_400);
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(old).unwrap();
+        };
+        age(&thumb);
+        age(&orphan);
+
+        assert_eq!(find_thumb(&cache, &pic), Thumb::Ready(thumb.clone()));
+        crate::storage::prune_caches(&dir);
+        assert!(thumb.is_file(), "a thumbnail a card still shows stays");
+        assert!(!orphan.exists(), "one nothing uses goes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -178,6 +178,8 @@ html.pad .side-g:focus { outline-offset: -3px; box-shadow: none; }
 .nv-b.t-ok { background: var(--ok); color: var(--on-ok, #000); }
 /* running: a pulsing dot, or a pulsing count when there is one (downloads) */
 .nv-b.t-run { background: var(--accent); animation: pulse 1.3s ease-in-out infinite; }
+/* nobody looking (lib/idle.ts): the dot holds still at full strength, so the window draws nothing behind a game */
+html[data-idle] .nv-b.t-run { animation: none; }
 .nv-b.t-run:empty { position: relative; width: .6rem; min-width: 0; height: .6rem; padding: 0; margin-right: .35rem; }
 /* the grid: fixed-height tiles, icon over the name, names sized to fit half the sidebar */
 :root[data-nav="grid"] .side-nav { grid-template-columns: 1fr 1fr; grid-auto-rows: var(--nv-h); gap: var(--s-1); }

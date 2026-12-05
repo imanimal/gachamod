@@ -5,7 +5,6 @@
 // backend.ts. Each translated line remembers its English, so code that goes by a message's words (lib/places.ts,
 // toast helpers) still works: english(text) gives the words back. docs/i18n.md has the rules for adding text.
 import { createElement, Fragment, type ReactNode } from "react";
-import { BACKEND } from "./backend";
 
 export type Lang = "en" | "zh-CN" | "es" | "pt-BR" | "ru";
 /** What the Language setting holds: a language, or "auto" to follow Windows. */
@@ -23,9 +22,10 @@ export const LANGS: Array<{ id: Lang; name: string; english: string }> = [
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>>;
 type Entry = string | Plural;
 export type Catalog = Record<string, Entry>;
-// only the language in use is loaded (each catalog is about 400 KB); modules that import this wait for it
-const CATALOGS: Record<Exclude<Lang, "en">, () => Promise<{ default: Catalog }>> = {
-  "zh-CN": () => import("./zh-CN.json"), es: () => import("./es.json"), "pt-BR": () => import("./pt-BR.json"), ru: () => import("./ru.json"),
+// only the language in use is loaded (each catalog is about 400 KB); modules that import this wait for it. Each comes
+// in as one string for JSON.parse, which starts faster than the same catalog as a script object.
+const CATALOGS: Record<Exclude<Lang, "en">, () => Promise<{ default: string }>> = {
+  "zh-CN": () => import("./zh-CN.json?raw"), es: () => import("./es.json?raw"), "pt-BR": () => import("./pt-BR.json?raw"), ru: () => import("./ru.json?raw"),
 };
 
 const KEY = "gm.lang";
@@ -65,7 +65,12 @@ function readChoice(): LangChoice {
 let choice: LangChoice = readChoice();
 /** The language in use for this page load. */
 export const lang: Lang = choice === "auto" ? systemLang() : choice;
-const catalog: Catalog = lang === "en" ? {} : (await CATALOGS[lang]().catch(() => ({ default: {} }))).default;
+// English needs neither the catalog nor the backend patterns. Both load here, before anything renders, because t and
+// tb run during the first render
+const [catalog, BACKEND]: [Catalog, string[]] = lang === "en" ? [{}, []] : await Promise.all([
+  CATALOGS[lang]().then((m) => JSON.parse(m.default) as Catalog).catch((): Catalog => ({})),
+  import("./backend").then((m) => m.BACKEND).catch((): string[] => []),
+]);
 const plurals = new Intl.PluralRules(lang);
 const enPlurals = new Intl.PluralRules("en");
 const numbers = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });

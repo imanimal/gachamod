@@ -457,8 +457,8 @@ mod win {
 
     fn wide_str(buf: &[u16]) -> String { String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]) }
 
-    /// Each screen: its mode, where it sits, and which graphics card drives it. Compared every few seconds to notice a
-    /// screen being added, removed or changed.
+    /// Each screen: its mode, where it sits, and which graphics card drives it. Compared after a window changes screen
+    /// and once a minute, to notice a screen being added, removed or changed.
     pub fn displays() -> String {
         use windows_sys::Win32::Graphics::Gdi::{
             EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICE_PRIMARY_DEVICE, ENUM_CURRENT_SETTINGS,

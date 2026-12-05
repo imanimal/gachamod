@@ -15,7 +15,7 @@ use crate::db::{now, Db, Shared};
 use crate::error::{Error, Result};
 use crate::ini::{self, QuickFacts, VarValue};
 use crate::aliases::Matcher;
-use crate::model::{Character, ModChange, ModEntry, Sidecar, DISABLED_PREFIX, SIDECAR_FILE};
+use crate::model::{Character, ModChange, ModEntry, Recount, Sidecar, DISABLED_PREFIX, SIDECAR_FILE};
 use crate::{devtools, games, launch, managers, previews, profiles};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -657,24 +657,52 @@ fn compute_conflicts(entries: &mut [ModEntry], hashes: &[Vec<String>], live: &Ha
 }
 
 /// Count conflicts again for every mod in the list, without a full scan, after something that changes them: a mod
-/// turned on or off, a conflict ignored, shared parts taken out or put back. Saves the rows whose count moved.
-pub(crate) fn recount_conflicts(db: &Db, game: &str) {
-    let Ok(mut entries) = list(db, game) else { return };
+/// turned on or off, a conflict ignored, shared parts taken out or put back. Saves the rows whose count moved, and
+/// returns them as (id, new count).
+pub(crate) fn recount_conflicts(db: &Db, game: &str) -> Vec<(String, u32)> {
+    recount(db, game).map(|(_, moved)| moved).unwrap_or_default()
+}
+
+/// `recount_conflicts`, also handing back every mod with its new count.
+fn recount(db: &Db, game: &str) -> Result<(Vec<ModEntry>, Vec<(String, u32)>)> {
+    let mut entries = list(db, game)?;
     let before: Vec<u32> = entries.iter().map(|e| e.conflicts).collect();
     let hashes: Vec<Vec<String>> = entries.iter()
         .map(|e| if e.enabled { ini::quick_facts(Path::new(&e.path)).active } else { Vec::new() }).collect();
     let live = crate::live::groups_by_mod(db, game);
     compute_conflicts(&mut entries, &hashes, &live, &ini::ignored_pairs(db, game));
+    let mut moved = Vec::new();
+    // one write for every row that moved
+    let tx = db.conn.unchecked_transaction()?;
     for (e, was) in entries.iter().zip(before) {
-        if e.conflicts != was { let _ = save_row(db, e); }
+        if e.conflicts != was { save_row(db, e)?; moved.push((e.id.clone(), e.conflicts)); }
     }
+    tx.commit()?;
+    Ok((entries, moved))
 }
 
-/// `recount_conflicts`, then the new counts on the entries a change hands back.
-fn recount_into(db: &Db, game: &str, change: &mut ModChange) {
+/// `recount`, then the new counts on the entries a change hands back. With `before` (every row from before the
+/// change) it also fills `recounted`, and lists in `changed` any mod the change switched that isn't there yet.
+fn recount_into(db: &Db, game: &str, change: &mut ModChange, before: Option<&[ModEntry]>) {
     if change.changed.is_empty() && change.removed.is_empty() { return; }
-    recount_conflicts(db, game);
-    for e in &mut change.changed { if let Ok(now) = get(db, game, &e.id) { e.conflicts = now.conflicts; } }
+    let Ok((now, _)) = recount(db, game) else { return };
+    let by_id: HashMap<&str, &ModEntry> = now.iter().map(|e| (e.id.as_str(), e)).collect();
+    for e in &mut change.changed { if let Some(n) = by_id.get(e.id.as_str()) { e.conflicts = n.conflicts; } }
+    let Some(before) = before else { return };
+    // recounts inside the change saved their counts already, so compare with before it, not with the last recount
+    let was: HashMap<&str, &ModEntry> = before.iter().map(|e| (e.id.as_str(), e)).collect();
+    let listed: HashSet<String> = change.changed.iter().map(|e| e.id.clone()).collect();
+    let mut recounted = Vec::new();
+    for e in &now {
+        if listed.contains(&e.id) { continue; }
+        match was.get(e.id.as_str()) {
+            Some(w) if w.enabled == e.enabled && w.standby == e.standby && w.path == e.path => {
+                if w.conflicts != e.conflicts { recounted.push(Recount { id: e.id.clone(), conflicts: e.conflicts }); }
+            }
+            _ => change.changed.push(e.clone()),
+        }
+    }
+    change.recounted = Some(recounted);
 }
 
 fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, Db>> {
@@ -948,6 +976,7 @@ fn open_disabled_parents(db: &Db, cx: &Ctx, e: &mut ModEntry, out: &mut Vec<ModE
             let parent = dir.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
             let base = match display_folder(&r.folder).trim() { "" => "Mod", b => b };
             let new = unique_child(&parent, &format!("{DISABLED_PREFIX}{base}"));
+            crate::watch::expect(&cx.game, &[&dir, &new]);
             rename_dir(&dir, &new)?;
             let new_rel = match group_of(&r.rel_path) { Some(g) => format!("{g}/{}", name_of(&new)), None => name_of(&new) };
             move_rows(db, cx, &r.rel_path, &new_rel, out)?;
@@ -959,6 +988,7 @@ fn open_disabled_parents(db: &Db, cx: &Ctx, e: &mut ModEntry, out: &mut Vec<ModE
         let parent = old.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
         let base = match display_folder(&parts[i]).trim() { "" => "Mods", b => b }.to_string();
         let new = unique_child(&parent, &base);
+        crate::watch::expect(&cx.game, &[&old, &new]);
         rename_dir(&old, &new)?;
         let new_rel = if i == 0 { name_of(&new) } else { format!("{}/{}", parts[..i].join("/"), name_of(&new)) };
         let mut moved = Vec::new();
@@ -982,6 +1012,8 @@ fn toggle_one(db: &Db, cx: &Ctx, e: &mut ModEntry, on: bool, notes: &mut Vec<Str
     let opened = on && disabled_parent(&e.rel_path).is_some();
     if opened { open_disabled_parents(db, cx, e, moved)?; }
     let old = cx.root.join(safe_rel(&e.rel_path).unwrap_or_default());
+    // its inis or Hestia's box may be renamed inside it, or the folder itself
+    crate::watch::expect(&cx.game, &[&old]);
     if on {
         if !rel_disabled(&e.rel_path) {
             // another manager turned it off by renaming its inis ("DISABLED_mod.ini", "mod.ini.disabled"): name them back
@@ -1007,6 +1039,7 @@ fn toggle_one(db: &Db, cx: &Ctx, e: &mut ModEntry, on: bool, notes: &mut Vec<Str
     let want = if on { base } else { format!("{DISABLED_PREFIX}{base}") };
     if !on { stash_from_ini(db, cx, e); }
     let new = unique_child(&parent, &want);
+    crate::watch::expect(&cx.game, &[&new]);
     rename_dir(&old, &new)?;
 
     let folder = name_of(&new);
@@ -1066,11 +1099,13 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
         Some(v) => v,
         None => db.setting(&format!("{game}.oneSkin"))?.map(|v| v != "0").unwrap_or(true),
     };
+    let before = list(db, game)?;
     // "keep the others on" for a live skin while its character shows another: it leaves in-game switching, since a
     // live character shows one skin at a time
     let (released, mut notes) = if on && turn_off_others == Some(false) { crate::live::release(db, game, ids)? } else { (Vec::new(), Vec::new()) };
-    let rows = list(db, game)?;
-    let (targets, flags, family) = with_family(&rows, ids, on);
+    let again;
+    let rows = if released.is_empty() { &before } else { again = list(db, game)?; &again };
+    let (targets, flags, family) = with_family(rows, ids, on);
     notes.extend(family);
     let mut change = route(db, game, &targets, one_skin)?;
     for id in &released {
@@ -1079,7 +1114,7 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
     for (id, flag) in flags { let _ = set_off_with_parent(db, game, &id, flag); }
     change.notes.splice(0..0, notes);
     // the mods it shared parts with gain or lose their Conflict tag too
-    recount_into(db, game, &mut change);
+    recount_into(db, game, &mut change, Some(&before));
     Ok(change)
 }
 
@@ -1155,7 +1190,12 @@ fn set_off_with_parent(db: &Db, game: &str, id: &str, flag: bool) -> Result<()> 
 }
 
 /// Set each mod to a state, without the one-skin rule (profile switches). Live skins switch in game.
-pub(crate) fn apply_states(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<ModChange> { route(db, game, targets, false) }
+pub(crate) fn apply_states(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<ModChange> {
+    let before = list(db, game)?;
+    let mut change = route(db, game, targets, false)?;
+    recount_into(db, game, &mut change, Some(&before));
+    Ok(change)
+}
 
 /// Rename folders only, live skins included (live.rs turns a live skin's folder on or off with this).
 pub(crate) fn apply_folders(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<ModChange> { apply(db, game, targets, false) }
@@ -1163,12 +1203,12 @@ pub(crate) fn apply_folders(db: &Db, game: &str, targets: &[(String, bool)]) -> 
 /// Save a row as it is (live.rs marks skins as showing or on standby).
 pub(crate) fn put_row(db: &Db, e: &ModEntry) -> Result<()> { save_row(db, e) }
 
-/// Live skins go to live.rs, the rest are renamed.
+/// Live skins go to live.rs, the rest are renamed. Conflict counts are the caller's to redo (`recount_into`), once.
 fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Result<ModChange> {
     let live = crate::live::groups_by_mod(db, game);
     let (picks, rest): (Vec<(String, bool)>, Vec<(String, bool)>) = targets.iter().cloned().partition(|(i, _)| live.contains_key(i));
-    if picks.is_empty() { return apply(db, game, &rest, one_skin); }
-    let mut change = if rest.is_empty() { ModChange::default() } else { apply(db, game, &rest, one_skin)? };
+    if picks.is_empty() { return apply_inner(db, game, &rest, one_skin); }
+    let mut change = if rest.is_empty() { ModChange::default() } else { apply_inner(db, game, &rest, one_skin)? };
     let sw = crate::live::switch(db, game, &picks)?;
     if one_skin {
         // a live skin that shows now turns off the character's other skins that aren't live
@@ -1182,7 +1222,7 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
             .map(|o| (o.id, false)).collect();
         if !offs.is_empty() {
             // the swap the player asked for: no note, the cards show it
-            let off = apply(db, game, &offs, false)?;
+            let off = apply_inner(db, game, &offs, false)?;
             change.notes.extend(off.notes);
             change.changed.extend(off.changed);
         }
@@ -1193,7 +1233,17 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     Ok(change)
 }
 
+/// `apply_inner`, then the Conflict counts again.
 fn apply(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Result<ModChange> {
+    let mut change = apply_inner(db, game, targets, one_skin)?;
+    recount_into(db, game, &mut change, None);
+    Ok(change)
+}
+
+/// Rename the targets' folders. Leaves the Conflict counts as they were.
+fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Result<ModChange> {
+    // the watcher leaves the renames below to these rows (watch::expect)
+    let _hold = crate::watch::hold(game);
     let cx = ctx(db, game)?;
     let mut rows: HashMap<String, ModEntry> = list(db, game)?.into_iter().map(|m| (m.id.clone(), m)).collect();
     let mut change = ModChange::default();
@@ -1254,7 +1304,6 @@ fn apply(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     } else {
         for (name, err) in errors { change.notes.push(format!("Couldn't change {name}: {err}")); }
     }
-    recount_into(db, game, &mut change);
     finish(db, game, &change);
     if !cx.running { flush_mod_vars(db, &cx, None); }
     Ok(change)
@@ -1525,7 +1574,7 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
     save_row(db, &e)?;
     if e.loaded() && !cx.running { flush_mod_vars(db, &cx, Some(&e.id)); }
     let mut change = ModChange { changed: vec![e], ..Default::default() };
-    recount_into(db, game, &mut change);
+    recount_into(db, game, &mut change, None);
     finish(db, game, &change);
     Ok(change.changed.remove(0))
 }
@@ -1536,6 +1585,7 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
 pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     let _hold = crate::watch::hold(game);
     let cx = ctx(db, game)?;
+    let before = list(db, game)?;
     let mut change = ModChange::default();
     // each error with the mod's name, when its row could be read
     let mut errors: Vec<(Option<String>, Error)> = Vec::new();
@@ -1562,6 +1612,7 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
             Err(err) => { errors.push((Some(e.name.clone()), err)); continue; }
         };
         let holder = kept.parent().map(Path::to_path_buf).unwrap_or_default();
+        crate::watch::expect(game, &[&old]);
         let moved = fs::create_dir_all(&holder).map_err(Error::from).and_then(|_| rename_dir(&old, &kept));
         if let Err(err) = moved {
             db.conn.execute("DELETE FROM trash WHERE id = ?1", [tid])?;
@@ -1579,7 +1630,7 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
             change.notes.push(match name { Some(name) => format!("Couldn't remove {name}: {err}"), None => err.to_string() });
         }
     }
-    recount_into(db, game, &mut change);
+    recount_into(db, game, &mut change, Some(&before));
     finish(db, game, &change);
     // "trash.days" at 0: the files go now and only the details stay
     if delete_now { let _ = crate::progress::part(0.5, 1.0, || purge_expired(db)); }
@@ -1627,12 +1678,15 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
         db.conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
         return Err(Error::Invalid("That mod's files aren't in the trash anymore".into()));
     }
+    let _hold = crate::watch::hold(&game);
     let cx = ctx(db, &game)?;
+    let before = list(db, &game)?;
     let rel = safe_rel(&original_rel).unwrap_or_else(|| PathBuf::from(name_of(&kept)));
     let want = cx.root.join(&rel);
     let parent = want.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
     fs::create_dir_all(&parent)?;
     let target = unique_child(&parent, &name_of(&want));
+    crate::watch::expect(&game, &[&target]);
     rename_dir(&kept, &target)?;
     if let Some(p) = kept.parent() { let _ = fs::remove_dir(p); }
 
@@ -1658,7 +1712,7 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     db.conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
     if e.loaded() && !cx.running { flush_mod_vars(db, &cx, Some(&e.id)); }
     let mut change = ModChange { changed: vec![e], ..Default::default() };
-    recount_into(db, &game, &mut change);
+    recount_into(db, &game, &mut change, Some(&before));
     finish(db, &game, &change);
     Ok(change)
 }

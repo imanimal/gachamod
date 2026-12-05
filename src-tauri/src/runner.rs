@@ -32,6 +32,11 @@ pub fn persist(db: &Shared, item: &QueueItem) {
     let _ = queue::save_item(&lk(db), item);
 }
 
+/// Save several rows in one transaction.
+pub fn persist_all(db: &Shared, items: &[QueueItem]) {
+    let _ = queue::save_items(&lk(db), items);
+}
+
 /// "downloads.keep" is "1": keep archives after installing.
 pub fn keep_archives(db: &Shared) -> bool {
     lk(db).setting("downloads.keep").ok().flatten().is_some_and(|v| v == "1")
@@ -202,16 +207,20 @@ impl Runner {
     /// `update`, but only while `ok` holds for the item, checked under the same lock as the change. None when it
     /// doesn't (or the item is gone).
     fn update_if(&self, id: u64, ok: impl FnOnce(&QueueItem) -> bool, f: impl FnOnce(&mut QueueItem)) -> Option<QueueItem> {
-        let item = {
+        let (item, pruned) = {
             let mut q = lk(&self.queue);
             let i = q.get_mut(id)?;
             if !ok(i) { return None; }
             f(i);
             if !i.state.active() { i.progress = None; }
             i.finished_at = i.state.finished().then(gacha_core::db::now);
-            i.clone()
+            let item = i.clone();
+            // the list is sent whole on every change, so finished installs stay capped while the app runs too
+            let pruned = if matches!(item.state, ItemState::Done { .. }) { q.prune_done() } else { Vec::new() };
+            (item, pruned)
         };
         persist(&self.db, &item);
+        if !pruned.is_empty() { let _ = queue::delete_items(&lk(&self.db), &pruned); }
         Some(item)
     }
 

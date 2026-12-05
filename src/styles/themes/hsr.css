@@ -245,7 +245,7 @@
   .badge.t-info { --tone-fill: #9cc8f5; }
   .badge.t-bad { --tone-fill: var(--red); color: #fff; }
   .badge.t-muted { background: var(--well); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--ctl-line); }
-  .tile-tl .badge, .tile-tr .badge, .tile-tl .badge.t-muted, .tile-tr .badge.t-muted { background: rgb(10 11 18 / .72); color: #fff; backdrop-filter: none; }
+  .tile-tl .badge, .tile-tr .badge, .tile-tl .badge.t-muted, .tile-tr .badge.t-muted { background: rgb(10 11 18 / .72); color: #fff; }
   .tile-tl .badge[class*="t-"]:not(.t-muted), .tile-tr .badge[class*="t-"]:not(.t-muted) { background: var(--tone-fill, var(--tone)); color: var(--ink); }
   .tile-tl .badge.t-bad, .tile-tr .badge.t-bad { color: #fff; }
 

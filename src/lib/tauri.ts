@@ -27,16 +27,28 @@ export function onCallDone(f: (c: CallDone) => void): () => void { callDone.add(
 
 /** Run a backend command. Each one is noted in lib/activity.ts while it runs, so a slow one shows what it is. */
 export function call<T>(cmd: string, args: InvokeArgs = {}): Promise<T> {
+  return watched(cmd, args as Record<string, unknown>, () => run<T>(cmd, args));
+}
+
+/** Run a command that takes bytes (an image) as the raw request body, with its other arguments as headers, so the
+ *  bytes don't become a JSON array of numbers. Each header value is percent-encoded and the command decodes it.
+ *  Outside Tauri the demo handler gets `{ ...headers, data }`. The call log and telemetry see the headers and the
+ *  byte count, never the bytes. */
+export function callRaw<T>(cmd: string, data: Uint8Array, headers: Record<string, string>): Promise<T> {
+  return watched(cmd, { ...headers, bytes: data.length }, () => runRaw<T>(cmd, data, headers));
+}
+
+function watched<T>(cmd: string, args: Record<string, unknown>, start: () => Promise<T>): Promise<T> {
   const d = describeCall(cmd);
-  watcher?.ran(cmd, args as Record<string, unknown>);
+  watcher?.ran(cmd, args);
   hearProgress();
   callStarted(cmd);
-  const job = run<T>(cmd, args).finally(() => callEnded(cmd));
+  const job = start().finally(() => callEnded(cmd));
   const p = d ? track(job, d[0], d[1], cmd) : job;
   if (watcher) p.catch((e) => watcher?.failed(cmd, e));
   if (callDone.size) {
     const t0 = performance.now();
-    const tell = (c: Omit<CallDone, "cmd" | "args" | "ms">) => callDone.forEach((f) => f({ cmd, args: args as Record<string, unknown>, ms: performance.now() - t0, ...c }));
+    const tell = (c: Omit<CallDone, "cmd" | "args" | "ms">) => callDone.forEach((f) => f({ cmd, args, ms: performance.now() - t0, ...c }));
     p.then((result) => tell({ ok: true, result }), (error) => tell({ ok: false, error }));
   }
   return p;
@@ -58,6 +70,18 @@ async function run<T>(cmd: string, args: InvokeArgs): Promise<T> {
   const h = demo[cmd];
   if (!h) throw new Error(`No demo handler for ${cmd}`);
   return (await h(args as Record<string, unknown>)) as T;
+}
+
+async function runRaw<T>(cmd: string, data: Uint8Array, headers: Record<string, string>): Promise<T> {
+  if (inTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    // header values must be Latin-1
+    const sent = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, encodeURIComponent(v)]));
+    return invoke<T>(cmd, data, { headers: sent });
+  }
+  const h = demo[cmd];
+  if (!h) throw new Error(`No demo handler for ${cmd}`);
+  return (await h({ ...headers, data })) as T;
 }
 
 type Unlisten = () => void;

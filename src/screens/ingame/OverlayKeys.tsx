@@ -3,12 +3,12 @@
 // mod's ini, with Undo (keys.rs through ui/KeyEditor.tsx). Mods the player left out aren't listed (Settings > In game
 // > Key list in game). Owner: INGAME area.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorText, fileUrl, modKeys, type GameId, type KeyLine, type KeyList, type KeyRow, type ModKeyList } from "../../lib/api";
+import { errorText, modKeys, type GameId, type KeyLine, type KeyList, type KeyRow, type ModKeyList } from "../../lib/api";
 import { t, tn } from "../../lib/i18n";
 import { Icon } from "../../ui/Icon";
 import { KeyChip, recordEdit } from "../../ui/KeyEditor";
 import { Button, SearchField, Waiting } from "../../ui/kit";
-import { LazyImg } from "../../ui/LazyImg";
+import { TilePic } from "./TilePic";
 import { Portrait } from "../../ui/Portrait";
 import { byCharacter, keyHits, rowNote, rowTip } from "./KeyListParts";
 import "../../ui/key-editor.css";
@@ -112,11 +112,10 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
 }
 
 function KeyCard({ m, i, onBinding }: { m: ModKeyList; i: number; onBinding: (r: KeyRow, l: KeyLine, binding: string) => void }) {
-  const src = fileUrl(m.preview);
   return (
     <div className="ov-kmod" role="group" aria-label={t("Keys of {name}", { name: m.name })} style={{ "--i": Math.min(i, 16) } as React.CSSProperties}>
       <div className="ov-kmod-h">
-        <span className="ov-kpic">{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name="mods" />}</span>
+        <span className="ov-kpic"><TilePic preview={m.preview} thumb={m.thumb} /></span>
         <span className="ov-kmod-t">
           <span className="ov-kmod-n">{m.name}</span>
           {m.ownHelp && m.helpKey && <span className="ov-kmod-s">{t("Has a key menu ({key})", { key: m.helpKey })}</span>}

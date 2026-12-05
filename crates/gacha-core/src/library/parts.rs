@@ -36,7 +36,7 @@ fn holds_ini(dir: &Path, depth: u32) -> bool {
 pub fn parts_in(dir: &Path) -> Vec<ModPart> {
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
     let mut root_ini = false;
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for e in rd.flatten() {
         let Ok(ft) = e.file_type() else { continue };
         let folder = e.file_name().to_string_lossy().into_owned();
@@ -45,13 +45,17 @@ pub fn parts_in(dir: &Path) -> Vec<ModPart> {
             continue;
         }
         if !ft.is_dir() || skip_dir(&folder) || !holds_ini(&e.path(), 0) { continue; }
-        let f = dir_facts(&e.path());
+        found.push((folder, e.path()));
+    }
+    // nothing to choose between, so no sizes or ini counts to read (most mods)
+    if found.len() < 2 && !(root_ini && found.len() == 1) { return Vec::new(); }
+    let mut out: Vec<ModPart> = found.into_iter().map(|(folder, path)| {
+        let f = dir_facts(&path);
         let enabled = !is_disabled_name(&folder);
         // a part that is off counts its inis as if it were on, so the list says what turning it on brings
-        let inis = if enabled { f.inis } else { ini::mod_inis(&e.path()).len() as u32 };
-        out.push(ModPart { name: display_folder(&folder).to_string(), folder, enabled, ini_count: inis, size_bytes: f.size });
-    }
-    if out.len() < 2 && !(root_ini && out.len() == 1) { return Vec::new(); }
+        let inis = if enabled { f.inis } else { ini::mod_inis(&path).len() as u32 };
+        ModPart { name: display_folder(&folder).to_string(), folder, enabled, ini_count: inis, size_bytes: f.size }
+    }).collect();
     out.sort_by_key(|p| p.name.to_lowercase());
     out
 }
@@ -68,6 +72,7 @@ fn part_key(id: &str, name: &str) -> String { format!("{id}/{}", name.to_lowerca
 
 /// Turn one part of a mod on or off by renaming its folder. Returns the mod with its new ini count and size.
 pub fn set_part(db: &Db, game: &str, id: &str, folder: &str, on: bool) -> Result<ModEntry> {
+    let _hold = crate::watch::hold(game);
     let e = get(db, game, id)?;
     if is_imm_rel(&e.rel_path) { return Err(imm_error()); }
     let cx = ctx(db, game)?;
@@ -85,6 +90,8 @@ pub fn set_part(db: &Db, game: &str, id: &str, folder: &str, on: bool) -> Result
     }
     let want = if on { part.name.clone() } else { format!("{DISABLED_PREFIX}{}", part.name) };
     let new = unique_child(&dir, &want);
+    // the part's rename and the mod's sidecar start no scan: add_folder below reads the mod again
+    crate::watch::expect(game, &[&dir]);
     rename_dir(&dir.join(&part.folder), &new)?;
 
     if on && e.loaded() && !cx.running {
@@ -189,7 +196,7 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
         if entry.loaded() && !cx.running { write_kept(db, &cx, &entry); }
     }
     crate::live::regate(db, game);
-    let mut change = ModChange { changed: vec![entry], removed: mods[1..].iter().map(|m| m.id.clone()).collect(), notes: Vec::new() };
+    let mut change = ModChange { changed: vec![entry], removed: mods[1..].iter().map(|m| m.id.clone()).collect(), ..Default::default() };
     change.notes.push(format!("Combined {} mods into {base}", mods.len()));
     if !parts_off.is_empty() {
         let (verb, pron) = if parts_off.len() == 1 { ("draws", "it's") } else { ("draw", "they're") };

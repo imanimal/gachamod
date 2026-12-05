@@ -6,7 +6,7 @@
 // "trash.unsourced": ask (Recycle Bin or delete for good, with Remember my choice), or do one without asking.
 // Several can be selected (Ctrl+click, Shift+click, Ctrl+A) and put back, downloaded or deleted together from the bar
 // that shows with a selection. Owner: LIBRARY area.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
 import { queueLatest } from "../../lib/gamebanana";
 import { record } from "../../lib/history";
@@ -16,6 +16,7 @@ import { unsourcedPref, useTrashDays, useUnsourced } from "../settings/automatic
 import { t, tn } from "../../lib/i18n";
 import { go, onApp } from "../../lib/store";
 import { held } from "../../lib/tauri";
+import { oneAtATime } from "../../lib/rerun";
 import type { MenuEntry } from "../../ui/ContextMenu";
 import { Button, Checkbox, Confirm, Dialog, Empty, PageHeader, SearchField, Skeleton, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -72,13 +73,14 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const emptyFill = useProgress(emptying && "archive_forget");
 
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
+  // an install sends library-changed and library-refresh together: two reads at most
+  const load = useMemo(() => oneAtATime(async () => {
     try { setItems(await library.archive(game)); setError(null); } catch (e) {
       // the backend command may be missing in an older build: an empty archive then. Any other failure is said
       if (/command \S+ not found|No demo handler/i.test(errorEnglish(e))) { setItems((x) => x ?? []); return; }
       setError(errorText(e));
     }
-  }, [game]);
+  }), [game]);
   useEffect(() => {
     setItems(null);
     setError(null);

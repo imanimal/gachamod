@@ -139,11 +139,15 @@ fn insert(db: &Db, game: &str, name: &str, active: bool) -> Result<i64> {
 /// profile. A mod whose values can't be read right now keeps the ones the profile had.
 fn store_state(db: &Db, id: i64, game: &str) -> Result<()> {
     let mods = library::list(db, game)?;
+    // d3dx_user.ini and the kept values are read once for every mod
+    let importer = games::importer_dir(db, game).ok();
+    let lines = importer.as_deref().and_then(|imp| ini::read_user_vars(imp).ok()).unwrap_or_default();
+    let mut kept = kept_by_mod(db, game).unwrap_or_default();
     let tx = db.conn.unchecked_transaction()?;
     for m in &mods {
         tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
                     ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = excluded.enabled", params![id, m.id, m.enabled as i64])?;
-        let vals = library::saved_vars(db, game, &m.id).unwrap_or_default();
+        let vals = saved_vars_of(m, importer.as_deref(), &lines, kept.remove(&m.id).unwrap_or_default());
         if vals.is_empty() { continue; }
         tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1 AND mod_id = ?2", params![id, m.id])?;
         for v in vals {
@@ -154,6 +158,29 @@ fn store_state(db: &Db, id: i64, game: &str) -> Result<()> {
     tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
     tx.commit()?;
     Ok(())
+}
+
+/// Every mod's kept values (library's `mod_vars`), by mod id.
+fn kept_by_mod(db: &Db, game: &str) -> Result<HashMap<String, Vec<VarValue>>> {
+    let mut st = db.conn.prepare("SELECT mod_id, ini, var, value FROM mod_vars WHERE game = ?1 ORDER BY mod_id, ini, var")?;
+    let rows = st.query_map([game], |r| Ok((r.get::<_, String>(0)?, VarValue { ini: r.get(1)?, var: r.get(2)?, value: r.get(3)? })))?;
+    let mut out: HashMap<String, Vec<VarValue>> = HashMap::new();
+    for r in rows { let (m, v) = r?; out.entry(m).or_default().push(v); }
+    Ok(out)
+}
+
+/// `library::saved_vars` from values read once: the file's values when the mod is on, with kept ones winning, or
+/// just the kept ones when it is off.
+fn saved_vars_of(m: &crate::model::ModEntry, importer: Option<&std::path::Path>, lines: &ini::UserVarLines, kept: Vec<VarValue>) -> Vec<VarValue> {
+    if !m.loaded() { return kept; }
+    let mut out = importer.map(|imp| ini::user_vars_in(lines, imp, &m.rel_path)).unwrap_or_default();
+    for k in kept {
+        match out.iter_mut().find(|v| v.ini.eq_ignore_ascii_case(&k.ini) && v.var.eq_ignore_ascii_case(&k.var)) {
+            Some(v) => v.value = k.value,
+            None => out.push(k),
+        }
+    }
+    out
 }
 
 /// The game's profiles. Creates "Default" (active, holding what is on now) when the game has none.
@@ -292,14 +319,20 @@ fn write_vars(db: &Db, id: i64, game: &str) -> Result<()> {
     if vars.is_empty() { return Ok(()); }
     let importer = games::importer_dir(db, game).ok();
     let total = vars.len();
+    // the values of mods that are on go into d3dx_user.ini in one write
+    let mut on: Vec<(String, Vec<VarValue>)> = Vec::new();
     for (n, (mod_id, vals)) in vars.into_iter().enumerate() {
         crate::progress::step(n, total);
         let Ok(m) = library::get(db, game, &mod_id) else { continue };
         if m.loaded() {
-            if let Some(imp) = &importer { let _ = ini::set_user_vars(imp, &m.rel_path, &vals); }
+            on.push((m.rel_path, vals));
         } else {
             let _ = library::stash_vars(db, game, &mod_id, &vals);
         }
+    }
+    if let Some(imp) = &importer {
+        let batch: Vec<(&str, &[VarValue])> = on.iter().map(|(rel, vals)| (rel.as_str(), vals.as_slice())).collect();
+        let _ = ini::set_user_vars_many(imp, &batch);
     }
     Ok(())
 }

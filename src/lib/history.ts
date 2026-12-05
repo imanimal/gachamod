@@ -33,6 +33,9 @@ const log: Entry[] = []; // everything this session, newest first, for the Histo
 const subs = new Set<() => void>();
 let running = false;
 const changed = () => subs.forEach((f) => f());
+const nothing = async () => {};
+/** An entry that can't be undone or redone any more lets go of what its steps hold (whole preview images, say). */
+function retire(e: Entry | undefined) { if (e) e.undo = e.redo = nothing; }
 
 function errText(e: unknown): string {
   if (e && typeof e === "object" && "message" in e) return tb(String((e as { message: unknown }).message));
@@ -47,13 +50,16 @@ function errText(e: unknown): string {
 export function record(op: Omit<Op, "at">, quiet = false): Entry {
   const e: Entry = { ...op, at: Date.now(), id: seq++, state: "done" };
   past.push(e);
-  if (past.length > 100) past.shift();
+  if (past.length > 100) retire(past.shift());
   // a new change ends the redo chain: those entries stay in the list, marked gone
-  for (const f of future) f.state = "gone";
+  for (const f of future) { f.state = "gone"; retire(f); }
   future.length = 0;
   log.unshift(e);
   // an entry that leaves the list takes its toast link with it
-  if (log.length > 200) { const gone = log.pop(); if (gone) toastOf.delete(gone.id); }
+  if (log.length > 200) {
+    const gone = log.pop();
+    if (gone) { toastOf.delete(gone.id); if (!past.includes(gone) && !future.includes(gone)) retire(gone); }
+  }
   changed();
   if (!quiet) offerUndo(e);
   return e;

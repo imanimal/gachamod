@@ -94,7 +94,7 @@ export async function ignoreConflict(game: GameId, ids: string[], names: string[
 export async function ignoreConflicts(game: GameId, groups: string[][]) {
   if (!groups.length) return;
   const set = async (v: boolean) => {
-    for (const ids of groups) await modtools.ignoreConflict(game, ids, v);
+    await modtools.ignoreConflicts(game, groups, v);
     emitApp({ type: "library-refresh", game });
   };
   await set(true);

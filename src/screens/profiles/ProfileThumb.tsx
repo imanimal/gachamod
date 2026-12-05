@@ -43,7 +43,8 @@ const modsOf = (game: GameId) => cachedJob(modLists as Map<string, { at: number;
   async () => new Map((await library.list(game)).map((m) => [m.id, m])));
 const profilesOf = (game: GameId) => cachedJob(profileLists as Map<string, { at: number; p: Promise<Profile[]> }>, game, () => profiles.list(game));
 
-export interface ThumbPic { src: string; character: string | null; name: string }
+/** `src` is the small copy of the preview when there is one, with the full preview in `full` for when it fails. */
+export interface ThumbPic { src: string; full?: string; character: string | null; name: string }
 
 /** The previews of a profile's mods that are on, character mods first. */
 export function useProfilePictures(game: GameId, profileId: number, profile?: Profile | null): { profile: Profile | null; pics: ThumbPic[] | null } {
@@ -66,8 +67,9 @@ export function useProfilePictures(game: GameId, profileId: number, profile?: Pr
         for (const id of ids) {
           const m = mods.get(id);
           if (!m?.preview || (m.nsfw && nsfw !== "show")) continue;
-          const src = fileUrl(m.preview);
-          if (src) pics.push({ src, character: m.character, name: m.name });
+          const full = fileUrl(m.preview);
+          const small = fileUrl(m.thumb);
+          if (full) pics.push({ src: small ?? full, full: small ? full : undefined, character: m.character, name: m.name });
         }
         pics.sort((a, b) => Number(!!b.character) - Number(!!a.character));
         if (live) setState({ profile: p, pics });
@@ -88,7 +90,9 @@ export function ProfileThumb({ game, profileId, size = "card", className, profil
   const { profile: p, pics } = useProfilePictures(game, profileId, profile);
   const chars = useCharacters(game);
   const [broken, setBroken] = useState<Set<string>>(new Set());
-  const ok = (pics ?? []).filter((x) => !broken.has(x.src));
+  // a small copy that fails gives way to the full picture, and a full picture that fails is left out
+  const pick = (x: ThumbPic) => (x.full && broken.has(x.src) ? x.full : x.src);
+  const ok = (pics ?? []).filter((x) => !broken.has(pick(x)));
   const lose = (src: string) => setBroken((b) => new Set(b).add(src));
   const color = p?.color ? ({ "--p-color": p.color } as CSSProperties) : {};
 
@@ -97,7 +101,7 @@ export function ProfileThumb({ game, profileId, size = "card", className, profil
     const first = p?.icon ? undefined : ok[0];
     return (
       <span className={`pthumb pthumb-mini${first ? " has-img" : ""}${className ? ` ${className}` : ""}`} style={{ ...color, width: px, height: px }}>
-        {first ? <LazyImg src={first.src} alt="" decoding="async" draggable={false} onError={() => lose(first.src)} />
+        {first ? <LazyImg src={pick(first)} alt="" decoding="async" draggable={false} onError={() => lose(pick(first))} />
           : p ? <ProfileIcon profile={p} chars={chars} size={px} /> : null}
       </span>
     );
@@ -106,7 +110,7 @@ export function ProfileThumb({ game, profileId, size = "card", className, profil
   return (
     <span className={`pthumb pthumb-card${shown.length ? " has-img" : ""}${className ? ` ${className}` : ""}`} data-n={shown.length} style={color}>
       {shown.length
-        ? shown.map((x) => <LazyImg key={x.src} src={x.src} alt="" title={x.name} decoding="async" draggable={false} onError={() => lose(x.src)} />)
+        ? shown.map((x) => <LazyImg key={x.src} src={pick(x)} alt="" title={x.name} decoding="async" draggable={false} onError={() => lose(pick(x))} />)
         : p ? <span className="pthumb-face"><ProfileIcon profile={p} chars={chars} size={56} /></span> : null}
     </span>
   );

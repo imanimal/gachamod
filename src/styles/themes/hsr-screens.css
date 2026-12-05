@@ -57,7 +57,7 @@
   .home-hero { border-radius: var(--cut-lg); background: var(--rings), linear-gradient(120deg, #1a2040, #232a52 60%, #2c2552); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 6px 24px rgb(0 0 0 / .35); }
   .home-hero::before { content: ""; position: absolute; right: -5rem; top: -7rem; width: 24rem; height: 24rem; background: var(--orbit) center / contain no-repeat; opacity: .6; animation: hsrTurn 120s linear infinite; pointer-events: none; }
   .home-hero:has(.home-hero-img)::before { display: none; }
-  .home-hero-body { background: linear-gradient(180deg, rgb(14 15 22 / .78), rgb(14 15 22 / .9)); backdrop-filter: blur(12px); box-shadow: inset 0 1px 0 rgb(255 255 255 / .16); padding: .55rem .7rem .55rem 1.1rem; }
+  .home-hero-body { background: linear-gradient(180deg, rgb(14 15 22 / .85), rgb(14 15 22 / .96)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .16); padding: .55rem .7rem .55rem 1.1rem; }
   .home-hero-status { color: #fff; font-weight: 600; }
   .home-hero-name { font-weight: 300; letter-spacing: .04em; color: #fff; opacity: .9; inset: auto 1.4rem 4.2rem auto; font-size: 3.2rem; text-shadow: 0 2px 20px rgb(10 12 30 / .8); }
   .home-row { gap: .5rem; }
@@ -243,8 +243,9 @@
   .gb-comments { border-top: 0; position: relative; }
   .gb-comments::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9px; color: var(--line-2); background: var(--dot-line); }
 
-  /* ── Settings pages: their panels and Advanced settings rows have no fill, so the stars and orbits behind them are blurred ── */
-  .pg-page > .pg-body > :is(.panel, .pg-more) { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* ── Settings pages: their panels and Advanced settings rows have no fill, so a see-through sheet of the page colour dims the stars and orbits behind them (a blur would redraw every frame while they move) ── */
+  .pg .pg-page > .pg-body > :is(.panel, .pg-more) { background-color: color-mix(in srgb, var(--bg) 55%, transparent); }
+  .pg .pg-page > .pg-body > .pg-more:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
   /* the page's outline runs down the panel's sides, so the title line stops short of it instead of ending on it */
   .pg-page > .pg-body > .panel > .panel-h::after { left: var(--inset-panel); right: var(--inset-panel); }
 }

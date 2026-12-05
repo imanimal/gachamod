@@ -279,14 +279,20 @@ export async function previewFromGb(game: GameId, m: ModEntry) {
 /** A mod's preview changed: every screen shows the new picture. */
 export function previewSaved(game: GameId, e: ModEntry) { previewChanged(e.preview); publish(game, { changed: [e], removed: [], notes: [] }); }
 
-/** The user's own preview picture, read before it's replaced or reset so Undo can put it back. */
-export async function ownPreview(game: GameId, m: ModEntry): Promise<{ bytes: Uint8Array; ext: string } | null> {
+/** The user's own preview picture, read before it's replaced or reset so Undo can put it back. It's kept as a Blob,
+ *  which the webview can hold outside the script heap, and read back with putPreview. */
+export async function ownPreview(game: GameId, m: ModEntry): Promise<{ blob: Blob; ext: string } | null> {
   if (!m.customPreview || !m.preview) return null;
   try {
-    const bytes = new Uint8Array(await library.customPreview(game, m.id));
+    const bytes = await library.customPreview(game, m.id);
     const ext = m.preview.split(/[?#]/)[0]!.split(".").pop()?.toLowerCase() ?? "";
-    return bytes.length ? { bytes, ext: ["png", "jpg", "jpeg", "webp", "gif"].includes(ext) ? ext : "png" } : null;
+    return bytes.byteLength ? { blob: new Blob([bytes]), ext: ["png", "jpg", "jpeg", "webp", "gif"].includes(ext) ? ext : "png" } : null;
   } catch { return null; }
+}
+
+/** Set a mod's preview from a picture kept as a Blob (ownPreview, a paste or a 3D snapshot). */
+export async function putPreview(game: GameId, id: string, blob: Blob, ext: string): Promise<ModEntry> {
+  return library.setPreviewData(game, id, new Uint8Array(await blob.arrayBuffer()), ext);
 }
 
 /** Go back to the picture the mod came with (from its folder or GameBanana). Undo puts the user's own one back. The
@@ -300,7 +306,7 @@ export async function resetPreview(game: GameId, m: ModEntry) {
     record({
       label: t("Reset the preview of {mod}", { mod: m.name }),
       brief: t("Reset the preview"),
-      undo: async () => previewSaved(game, await library.setPreviewData(game, m.id, own.bytes, own.ext)),
+      undo: async () => previewSaved(game, await putPreview(game, m.id, own.blob, own.ext)),
       redo: async () => previewSaved(game, await library.clearPreview(game, m.id)),
     });
   } catch (e) { toast(t("Couldn't reset the preview. {error}", { error: errorText(e) }), true); }

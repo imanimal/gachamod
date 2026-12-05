@@ -29,6 +29,7 @@ import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { Icon } from "../../ui/Icon";
 import { Badge, Button, Checkbox, IconButton, SearchField, Segmented, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { LazyImg } from "../../ui/LazyImg";
+import { TilePic } from "./TilePic";
 import { Portrait } from "../../ui/Portrait";
 import { Toasts, toast } from "../../ui/toast";
 import { installLatest } from "../browse/actions";
@@ -611,7 +612,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                         const full = modOf(m.modId);
                         const fresh = !!info && isNewSkin(game, info, who.group!, m.modId);
                         return (
-                          <Tile key={m.modId} i={i + 1} on={who.group!.active === m.slot} busy={busy === `${who.name}-${m.slot}`} name={m.name} src={fileUrl(m.preview)} blur={full?.nsfw}
+                          <Tile key={m.modId} i={i + 1} on={who.group!.active === m.slot} busy={busy === `${who.name}-${m.slot}`} name={m.name} preview={m.preview} thumb={full?.thumb ?? m.thumb} blur={full?.nsfw}
                             outfit={tileOutfit(full)} fresh={fresh} onHint={tipFor(who.name, fresh)} shift={!!full && !!who.showing && who.group!.active !== m.slot}
                             title={who.group!.active === m.slot ? t("{name} is showing", { name: m.name }) : !m.enabled ? t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })
                               : who.showing && full ? t("Show {name}. Shift+click or Shift+Enter shows it next to {showing} instead, and it stops switching in game", { name: m.name, showing: who.showing })
@@ -629,7 +630,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                       {who.group ? t("Other mods") : t("Mods")}</h2>
                     <div className="ov-grid">
                       {who.mods.filter((m) => !words || who.name.toLowerCase().includes(words) || m.name.toLowerCase().includes(words)).map((m, i) => (
-                        <Tile key={m.id} i={i} on={m.enabled} check shift={!m.enabled && !!m.character} busy={busy === m.id} name={m.name} src={fileUrl(m.preview)} blur={m.nsfw}
+                        <Tile key={m.id} i={i} on={m.enabled} check shift={!m.enabled && !!m.character} busy={busy === m.id} name={m.name} preview={m.preview} thumb={m.thumb} blur={m.nsfw}
                           outfit={tileOutfit(m)} title={m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
                             : m.character ? t("Turn on {name} and {character}'s other mods off. Shift+click keeps them on", { name: m.name, character: m.character })
                             : t("{name} is off. Click to turn it on", { name: m.name })}
@@ -697,10 +698,12 @@ function tileOutfit(m: ModEntry | null | undefined) {
   return o && m?.character ? { character: m.character, name: o.name } : null;
 }
 
-function Tile({ i, on, check, busy, name, src, icon = "mods", blur, fresh, shift, title, onPick, onMore, onHint, menu, outfit }: {
+function Tile({ i, on, check, busy, name, preview, thumb, icon = "mods", blur, fresh, shift, title, onPick, onMore, onHint, menu, outfit }: {
   i: number; on: boolean; check?: boolean;
   /** Shift+Enter does something different here (turns it on next to the others). */
-  shift?: boolean; busy?: boolean; name: string; src?: string; icon?: "mods" | "block"; blur?: boolean; fresh?: boolean; title: string;
+  shift?: boolean; busy?: boolean; name: string;
+  /** The mod's preview and its small copy (ModEntry.thumb), shown when there is one. */
+  preview?: string | null; thumb?: string | null; icon?: "mods" | "block"; blur?: boolean; fresh?: boolean; title: string;
   /** The official outfit the mod needs (lib/outfits.ts), after its name. */
   outfit?: { character: string; name: string } | null;
   onPick: (shift: boolean) => void; onMore?: () => void; onHint?: (on: boolean) => void; menu?: () => MenuEntry[];
@@ -712,7 +715,7 @@ function Tile({ i, on, check, busy, name, src, icon = "mods", blur, fresh, shift
         onClick={(e) => onPick(e.shiftKey)} title={title}
         onFocus={() => onHint?.(true)} onBlur={() => onHint?.(false)} onMouseEnter={() => onHint?.(true)} onMouseLeave={() => onHint?.(false)}
         onKeyDown={(e) => { if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); onPick(true); } }}>
-        <span className={`ov-pic${blur && nsfw !== "show" ? " blur" : ""}`}>{src ? <LazyImg src={src} alt="" draggable={false} /> : <Icon name={icon} />}</span>
+        <span className={`ov-pic${blur && nsfw !== "show" ? " blur" : ""}`}><TilePic preview={preview} thumb={thumb} icon={icon} /></span>
         <span className="ov-label"><span className="ov-t">{name}{outfit && <span className="ov-outfit"
           title={t("Made for {name}'s {outfit} outfit, so it only shows while {name} wears that outfit in game", { name: outfit.character, outfit: outfit.name })}> · {outfit.name}</span>}</span>{fresh && <span className="ov-new">{t("New")}</span>}{on && <span className="ov-check"><Icon name="check" /></span>}</span>
       </button>

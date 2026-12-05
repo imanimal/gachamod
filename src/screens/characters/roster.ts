@@ -138,9 +138,11 @@ export function useCharacterListState(game: GameId): { state: "loading" | "faile
   return { state, retry: () => setAttempt((a) => a + 1) };
 }
 
+const nameOrder = new Intl.Collator(undefined, { sensitivity: "base" });
+const byName = (a: RosterChar, b: RosterChar) => nameOrder.compare(a.name, b.name);
+
 /** The roster as the user set it up: hidden ones and (optionally) ones without mods left out, sorted. */
 export function rosterOrder(list: RosterChar[], view: RosterView, showHidden = false): RosterChar[] {
-  const byName = (a: RosterChar, b: RosterChar) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   const keep = list.filter((c) => (showHidden || !c.hidden) && (!view.onlyWithMods || c.mods.length > 0) && (!view.owned || c.owned));
   return keep.sort(view.sort === "name" ? byName
     : view.sort === "recent" ? (a, b) => b.last - a.last || byName(a, b)

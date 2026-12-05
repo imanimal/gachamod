@@ -2,7 +2,7 @@
 // every state change; between them a small "queue-progress" event patches just the rows that moved, so a running
 // download doesn't redraw the whole list eight times a second. Owner: ONLINE area.
 import { useSyncExternalStore } from "react";
-import { errorText, queue, type InstallProgress, type QueueProgress, type QueueSnapshot } from "../../lib/api";
+import { errorText, queue, type InstallProgress, type QueueItem, type QueueProgress, type QueueSnapshot, type QueueSummary } from "../../lib/api";
 import { held } from "../../lib/tauri";
 
 const EMPTY: QueueSnapshot = { items: [], summary: { running: 0, waiting: 0, needsChoice: 0, done: 0, failed: 0 } };
@@ -28,12 +28,48 @@ function set(next: Partial<QueueState>) {
   subs.forEach((f) => f());
 }
 
-function take(s: QueueSnapshot) { heard = true; set({ snap: s, error: null, loading: false }); }
+// each row's JSON, worked out once per object, to tell whether a new snapshot changed it
+const keys = new WeakMap<QueueItem, string>();
+function keyOf(i: QueueItem): string {
+  let k = keys.get(i);
+  if (k === undefined) { k = JSON.stringify(i); keys.set(i, k); }
+  return k;
+}
+
+const sameSummary = (a: QueueSummary, b: QueueSummary) =>
+  a.running === b.running && a.waiting === b.waiting && a.needsChoice === b.needsChoice && a.done === b.done && a.failed === b.failed;
+
+/** A new snapshot that keeps the old object of every row it didn't change (and the old snapshot when nothing
+ *  changed), so memo rows and cards only redraw for rows that moved. */
+function reuse(old: QueueSnapshot, s: QueueSnapshot): QueueSnapshot {
+  const before = new Map(old.items.map((i) => [i.id, i]));
+  let changed = s.items.length !== old.items.length;
+  const items = s.items.map((n, at) => {
+    const o = before.get(n.id);
+    const k = JSON.stringify(n);
+    if (o && keyOf(o) === k) {
+      if (old.items[at] !== o) changed = true;
+      return o;
+    }
+    keys.set(n, k);
+    changed = true;
+    return n;
+  });
+  if (!changed) return sameSummary(old.summary, s.summary) ? old : { items: old.items, summary: s.summary };
+  return { items, summary: s.summary };
+}
+
+function take(s: QueueSnapshot) {
+  heard = true;
+  const snap = reuse(state.snap, s);
+  if (snap === state.snap && !state.error && !state.loading) return;
+  set({ snap, error: null, loading: false });
+}
 
 function load() {
   heard = false;
   set({ loading: true });
-  queue.get().then((s) => { if (!heard) set({ snap: s, error: null, loading: false }); })
+  queue.get().then((s) => { if (!heard) set({ snap: reuse(state.snap, s), error: null, loading: false }); })
     .catch((e) => { if (!heard) set({ error: errorText(e), loading: false }); });
 }
 

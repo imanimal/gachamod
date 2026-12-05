@@ -23,12 +23,13 @@ import { checkForUpdates, getUpdate, openDetails, updateDue, updateInQueue, useU
 import { partlyChecked, searchWords, useCheckingUpdates, useLastCheck } from "./data";
 import { getUpdates } from "./menus";
 import { KindLink } from "./ModCard";
+import { nameOrder } from "./modFilters";
 import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "./ThumbList";
 
 /** The mods the tab lists: GameBanana has a newer version. */
 export const withUpdates = (mods: ModEntry[]) => mods.filter((m) => m.updateAvailable && !!m.source);
 
-const byName = (a: ModEntry, b: ModEntry) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+const byName = (a: ModEntry, b: ModEntry) => nameOrder.compare(a.name, b.name);
 const day = (secs: number) => new Date(secs * 1000).toLocaleDateString(lang, { dateStyle: "medium" });
 
 export function Updates({ game, mods, loaded, failure, tabs }: {

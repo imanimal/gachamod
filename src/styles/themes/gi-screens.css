@@ -171,6 +171,7 @@
   .mi-key-row { border-bottom: 1px solid var(--line); }
   .pack-mod-img { border-radius: 3px 3px .8rem 3px; background: var(--r4); }
 
-  /* ── Settings pages: their panels and Advanced settings rows have no fill, so the stars behind them are blurred ── */
-  .pg-page > .pg-body > :is(.panel, .pg-more) { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* ── Settings pages: their panels and Advanced settings rows have no fill, so a see-through sheet of the page colour dims the stars behind them (a blur would redraw every frame while they move) ── */
+  .pg .pg-page > .pg-body > :is(.panel, .pg-more) { background-color: color-mix(in srgb, var(--bg) 55%, transparent); }
+  .pg .pg-page > .pg-body > .pg-more:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 }

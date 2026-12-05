@@ -125,6 +125,9 @@ export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: 
     const controls = new OrbitControls(cam, canvas);
     controls.addEventListener("change", () => render());
     render = () => renderer.render(scene, cam);
+    // the view draws on demand, so draw again once the GPU gives the context back (three.js re-inits first)
+    const onRestore = () => render();
+    canvas.addEventListener("webglcontextrestored", onRestore);
 
     const home = () => {
       cam.position.set(centre.x, centre.y, centre.z + dist);
@@ -182,6 +185,7 @@ export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: 
       // a texture that arrives after closing draws nothing
       render = () => {};
       view.current = null;
+      canvas.removeEventListener("webglcontextrestored", onRestore);
       ro.disconnect();
       controls.dispose();
       owned.forEach((o) => o.dispose());

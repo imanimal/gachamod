@@ -1638,3 +1638,42 @@ fn the_archive_keeps_the_small_picture() {
     assert!(kept.ends_with(".jpg"), "{kept}");
     assert_eq!(fs::metadata(&kept).unwrap().len(), fs::metadata(&thumb).unwrap().len());
 }
+
+#[test]
+fn a_toggle_sends_the_conflict_counts_it_moved() {
+    let t = Tree::new("recount");
+    let body = "[TextureOverrideBody]\nhash = 0011aabb\nib = ResourceIB\ndrawindexed = auto\n";
+    let coat = "[TextureOverrideCoat]\nhash = 99887766\nps-t0 = ResourceCoat\n";
+    for (rel, ini) in [("Ellen Joe/Maid", body), ("Zhu Yuan/DISABLED Gym", body), ("Jane Doe/Coat", coat)] {
+        fs::write(t.add(rel).join("mod.ini"), ini).unwrap();
+    }
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let (maid, gym, coat) = (by_name(&list, "Maid").id.clone(), by_name(&list, "Gym").id.clone(), by_name(&list, "Coat").id.clone());
+    let d = db.lock().unwrap();
+    let moved = |id: &str, conflicts: u32| Some(vec![Recount { id: id.to_string(), conflicts }]);
+
+    // the gym outfit changes the same body as the maid outfit: the maid's new count comes with the change
+    let ch = set_enabled(&d, "zzz", &[gym.clone()], true).unwrap();
+    assert_eq!(ch.changed.iter().map(|m| (m.id.clone(), m.conflicts)).collect::<Vec<_>>(), vec![(gym.clone(), 1)]);
+    assert_eq!(ch.recounted, moved(&maid, 1));
+    let ch = set_enabled(&d, "zzz", &[gym.clone()], false).unwrap();
+    assert_eq!(ch.recounted, moved(&maid, 0));
+
+    // counted, and nothing else moved
+    let ch = set_enabled(&d, "zzz", &[coat.clone()], false).unwrap();
+    assert_eq!(ch.recounted, Some(Vec::new()));
+
+    set_enabled(&d, "zzz", &[gym.clone()], true).unwrap();
+    let ch = remove(&d, &t.data, "zzz", &[gym.clone()], "removed").unwrap();
+    assert_eq!(ch.recounted, moved(&maid, 0));
+    assert_eq!(get(&d, "zzz", &maid).unwrap().conflicts, 0);
+}
+
+#[test]
+fn a_change_without_a_recount_sends_no_recounted() {
+    let v = serde_json::to_value(ModChange::default()).unwrap();
+    assert!(v.get("recounted").is_none(), "{v}");
+    let v = serde_json::to_value(ModChange { recounted: Some(Vec::new()), ..Default::default() }).unwrap();
+    assert_eq!(v["recounted"], serde_json::json!([]));
+}

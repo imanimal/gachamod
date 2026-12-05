@@ -1,10 +1,11 @@
 // Getting games ready for mods without picking folders: one click installs XXMI Launcher and each game's mod loader
-// (gacha-core xxmi_setup.rs), and while a game is still missing its Mods folder the app looks again by itself, when the
-// window comes back to the front and every 30 seconds. Every place that offers setup uses this: the first start,
-// Settings, Games, and a download that had nowhere to go. Owner: SYSTEM area.
+// (gacha-core xxmi_setup.rs), and while a game is still missing its Mods folder the app looks again by itself when the
+// window comes back to the front. Every place that offers setup uses this: the first start, Settings, Games, and a
+// download that had nowhere to go. Owner: SYSTEM area.
 import { useSyncExternalStore } from "react";
 import { dialogs, errorText, games as gamesApi, xxmi, type GameId, type GameState, type SetupProgress } from "./api";
-import { allGames, refreshGames, setGames } from "./store";
+import { allGames, setGames } from "./store";
+import { held } from "./tauri";
 import { toast } from "../ui/toast";
 import { gameName } from "./games";
 import { t, tn } from "./i18n";
@@ -63,11 +64,17 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
 let lastCheck = 0;
 let checking: Promise<GameState[]> | null = null;
 
-/** One look at a time: a second caller shares the one running. Rejects when the games can't be read. */
+/** One look at a time: a second caller shares the one running. Rejects when the games can't be read. The list is
+ *  set only when it changed, so a look that found the same games redraws nothing. An empty list is always set: a
+ *  read that works after a failed start clears the start's error (App.tsx). */
 function look(): Promise<GameState[]> {
   if (!checking) {
     lastCheck = Date.now();
-    checking = refreshGames(true).finally(() => { checking = null; });
+    checking = gamesApi.detect().then((list) => {
+      const prev = allGames();
+      if (!prev.length || JSON.stringify(prev) !== JSON.stringify(list)) setGames(list);
+      return list;
+    }).finally(() => { checking = null; });
   }
   return checking;
 }
@@ -85,10 +92,14 @@ export function recheck(force = false): Promise<GameState[] | null> {
 export type Looked = { games: GameState[] } | { error: string } | { installing: true };
 
 /** Look for games because someone asked ("Detect again", "Look again"), so a failure or a running install is never
- *  read as "found nothing". */
-export async function lookAgain(): Promise<Looked> {
+ *  read as "found nothing". The list is set even when nothing changed, unless `quiet` (a look nobody clicked). */
+export async function lookAgain(quiet = false): Promise<Looked> {
   if (state.running) return { installing: true };
-  try { return { games: await look() }; } catch (e) { return { error: errorText(e) }; }
+  try {
+    const list = await look();
+    if (!quiet && allGames() !== list) setGames(list);
+    return { games: list };
+  } catch (e) { return { error: errorText(e) }; }
 }
 
 /** What a look that couldn't happen says, for a toast. */
@@ -99,12 +110,28 @@ export const lookedText = (r: { error: string } | { installing: true }) => ("err
 /** Something to look for: no game has a Mods folder, or a game in the sidebar has none. */
 const missing = () => { const l = allGames(); return !l.some(hasMods) || l.some((g) => g.shown && !hasMods(g)); };
 
-/** While something is missing, look again when the window comes back to the front and every 30 seconds. */
+/** While something is missing, look again when the window comes back to the front (focused, or shown again from the
+ *  tray or taskbar) and when a game closes (XXMI makes the Mods folder on a game's first start). A look skipped for
+ *  coming too soon after the last one runs once when the 15 seconds are up. */
 export function watchSetup(): () => void {
-  const onFocus = () => { if (missing()) void recheck(); };
+  let later: ReturnType<typeof setTimeout> | undefined;
+  const onFocus = () => {
+    if (!missing()) return;
+    const wait = lastCheck + 15_000 - Date.now();
+    if (wait <= 0 || checking) { void recheck(); return; }
+    clearTimeout(later);
+    later = setTimeout(() => { if (missing()) void recheck(); }, wait);
+  };
+  const onShown = () => { if (document.visibilityState === "visible") onFocus(); };
   window.addEventListener("focus", onFocus);
-  const timer = window.setInterval(() => { if (missing() && document.visibilityState === "visible") void recheck(); }, 30_000);
-  return () => { window.removeEventListener("focus", onFocus); window.clearInterval(timer); };
+  document.addEventListener("visibilitychange", onShown);
+  const offState = held(gamesApi.onState((p) => { if (!p.running && missing()) void recheck(true); }));
+  return () => {
+    clearTimeout(later);
+    offState();
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onShown);
+  };
 }
 
 /** Give one game a Mods folder the easy way: install its mod loader when XXMI can, else look for it again. True when

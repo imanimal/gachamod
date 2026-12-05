@@ -592,6 +592,13 @@ export function registerModtoolsDemo() {
       const key = `${String(game)}|${groupKey(ids as string[])}`;
       if (on) conflictIgnored.add(key); else conflictIgnored.delete(key);
     },
+    conflict_ignore_groups: async ({ game, groups, on }) => {
+      await demoWait(120);
+      for (const ids of groups as string[][]) {
+        const key = `${String(game)}|${groupKey(ids)}`;
+        if (on) conflictIgnored.add(key); else conflictIgnored.delete(key);
+      }
+    },
     conflict_drop: async ({ game, id, hashes }) => {
       await demoWait(220);
       const m = findMod(String(game), String(id));
