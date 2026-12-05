@@ -13,13 +13,15 @@ import { Portrait } from "../../ui/Portrait";
 import { byCharacter, keyHits, rowNote, rowTip } from "./KeyListParts";
 import "../../ui/key-editor.css";
 
-export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSettings, onSay }: {
+export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSettings, onSay, blurOf }: {
   game: GameId; list: KeyList | null; error: string | null;
   /** What the search starts with: a mod's name when its Toggles tag opened this tab. */
   query?: string;
   /** Characters in the order they were played last (the same order as My mods). */
   order: string[];
   onRetry: () => void; onMine: () => void; onSettings: () => void;
+  /** Whether a mod's picture blurs as a mod for adults. */
+  blurOf: (modId: string, name: string) => boolean;
   /** A line for the bottom of the menu, for a rebind that failed. */
   onSay: (text: string, bad?: boolean) => void;
 }) {
@@ -95,7 +97,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
                 <span>{g.name}</span>
               </h2>
               <div className="ov-kgrid">
-                {g.mods.map((m, i) => <KeyCard key={m.modId} m={m} i={i} onBinding={(r, l, b) => void rebind(m, r, l, b)} />)}
+                {g.mods.map((m, i) => <KeyCard key={m.modId} m={m} i={i} blur={blurOf(m.modId, m.name)} onBinding={(r, l, b) => void rebind(m, r, l, b)} />)}
               </div>
             </section>
           ))}
@@ -111,11 +113,11 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
   );
 }
 
-function KeyCard({ m, i, onBinding }: { m: ModKeyList; i: number; onBinding: (r: KeyRow, l: KeyLine, binding: string) => void }) {
+function KeyCard({ m, i, blur, onBinding }: { m: ModKeyList; i: number; blur: boolean; onBinding: (r: KeyRow, l: KeyLine, binding: string) => void }) {
   return (
     <div className="ov-kmod" role="group" aria-label={t("Keys of {name}", { name: m.name })} style={{ "--i": Math.min(i, 16) } as React.CSSProperties}>
       <div className="ov-kmod-h">
-        <span className="ov-kpic"><TilePic preview={m.preview} thumb={m.thumb} /></span>
+        <span className={`ov-kpic${blur ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
         <span className="ov-kmod-t">
           <span className="ov-kmod-n">{m.name}</span>
           {m.ownHelp && m.helpKey && <span className="ov-kmod-s">{t("Has a key menu ({key})", { key: m.helpKey })}</span>}

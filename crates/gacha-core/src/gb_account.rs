@@ -178,6 +178,9 @@ pub struct AdultPref {
     pub mode: String,
     /// The member never changed GameBanana's defaults for these ratings, so they say nothing about what they want.
     pub untouched: bool,
+    /// What the member does with each rating there ("sa": "warn"), every rating GameBanana sent, so the app can set
+    /// them one by one (src/lib/adult.ts).
+    pub ratings: std::collections::BTreeMap<String, String>,
 }
 
 /// The app's setting from `_aContentRatingBehaviors` (`{ "sa": "warn", "nu": "hide", ... }`). None when it names none
@@ -187,7 +190,11 @@ pub fn adult_pref(behaviors: &Value) -> Option<AdultPref> {
     if got.is_empty() { return None; }
     let mode = if got.iter().all(|b| *b == "show") { "show" } else if got.iter().all(|b| *b == "hide") { "hide" } else { "blur" };
     let untouched = ADULT_RATINGS.iter().all(|(code, d)| behaviors.get(code).and_then(Value::as_str) == Some(*d));
-    Some(AdultPref { mode: mode.into(), untouched })
+    let ratings = behaviors.as_object().map(|o| o.iter().filter_map(|(k, v)| {
+        let b = v.as_str().filter(|b| matches!(*b, "show" | "warn" | "hide"))?;
+        (k.len() <= 4 && k.chars().all(|c| c.is_ascii_lowercase())).then(|| (k.clone(), b.to_string()))
+    }).collect()).unwrap_or_default();
+    Some(AdultPref { mode: mode.into(), untouched, ratings })
 }
 
 /// Read the member's content settings (read only). None when GameBanana answers as if nobody is signed in, or the
@@ -342,6 +349,76 @@ pub async fn subscribed_mods(http: &reqwest::Client, cookie: &str, member: u64) 
     Ok(out)
 }
 
+// ── Remote Install ──
+//
+// GameBanana's "Remote Install" button queues a file for a member's paired mod manager. Pairing gives the manager a
+// member id and a secret key, either from the site's "Enroll & Pair" link (`gachamod://rdl/<member>/<key>`) or from
+// `RemoteInstall/Enroll/<alias>` with the session. The manager then reads the queue from
+// `apiv11/RemoteInstall/<member>/<key>/<alias>`, which answers null or a list like
+// `["gb/Mod/692002/https://gamebanana.com/mmdl/1845548"]`. The key only reads that queue, so it is kept apart from
+// the session and stays after sign-out.
+
+/// gachamod's name on GameBanana's side (its `_sModManagerAlias`), set by GameBanana staff at registration.
+pub const REMOTE_ALIAS: &str = "Gachamod";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePairing { pub member: u64, pub key: String }
+
+fn pairing_file(data_dir: &Path) -> PathBuf { data_dir.join("gb-remote.bin") }
+
+/// The member id and key from a pairing link: `gachamod://rdl/<member>/<key>` (also `gachamod:rdl/...`, percent-encoded
+/// or with a trailing slash). None for any other link.
+pub fn pairing_from_link(url: &str) -> Option<RemotePairing> {
+    let s = url.trim();
+    let s = s.get(..9).filter(|p| p.eq_ignore_ascii_case("gachamod:")).map(|_| &s[9..])?;
+    let s = s.trim_start_matches('/').replace("%2F", "/").replace("%2f", "/");
+    let mut parts = s.split(['/', '?', '#']).filter(|p| !p.is_empty());
+    if !parts.next()?.eq_ignore_ascii_case("rdl") { return None; }
+    let member = parts.next()?.parse::<u64>().ok().filter(|m| *m > 0)?;
+    let key = parts.next()?.to_string();
+    if key.is_empty() || key.len() > 200 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return None; }
+    Some(RemotePairing { member, key })
+}
+
+pub fn save_pairing(data_dir: &Path, p: &RemotePairing) -> Result<()> {
+    let sealed = dpapi::protect(serde_json::to_string(p)?.as_bytes())?;
+    std::fs::write(pairing_file(data_dir), sealed)?;
+    Ok(())
+}
+
+pub fn load_pairing(data_dir: &Path) -> Option<RemotePairing> {
+    let sealed = std::fs::read(pairing_file(data_dir)).ok()?;
+    serde_json::from_slice(&dpapi::unprotect(&sealed).ok()?).ok()
+}
+
+pub fn forget_pairing(data_dir: &Path) { let _ = std::fs::remove_file(pairing_file(data_dir)); }
+
+/// Pair with the signed-in member: GameBanana makes (or remakes) the key and hands back the pairing link.
+pub async fn enroll(http: &reqwest::Client, cookie: &str) -> Result<RemotePairing> {
+    let body = send(http, cookie, reqwest::Method::POST, &format!("{API13}/RemoteInstall/Enroll/{REMOTE_ALIAS}")).await?;
+    let link = body.get("_sPairingCommand").and_then(Value::as_str).unwrap_or_default();
+    pairing_from_link(link).ok_or_else(|| Error::Invalid("GameBanana didn't send a pairing link. Pair from a mod's download page instead".into()))
+}
+
+/// The links waiting in the member's Remote Install queue (each a `gb/<Model>/<id>/<archive URL>` the UI opens like a
+/// 1-click link). GameBanana empties the queue as it's read.
+pub async fn remote_queue(http: &reqwest::Client, p: &RemotePairing) -> Result<Vec<String>> {
+    let url = format!("{API11}/RemoteInstall/{}/{}/{REMOTE_ALIAS}", p.member, p.key);
+    let r = http.get(&url).header("Accept", "application/json").timeout(std::time::Duration::from_secs(20)).send().await
+        .map_err(|e| Error::unreachable("GameBanana", e.without_url()))?;
+    let status = r.status().as_u16();
+    let body: Value = serde_json::from_str(&r.text().await.unwrap_or_default()).unwrap_or(Value::Null);
+    if !(200..300).contains(&status) {
+        return Err(Error::Http { status, message: "GameBanana didn't send the Remote Install list".into() });
+    }
+    Ok(queue_links(&body))
+}
+
+fn queue_links(body: &Value) -> Vec<String> {
+    body.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
+}
+
 // ── DPAPI: data only this Windows user can read back ──
 
 #[cfg(windows)]
@@ -388,6 +465,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pairing_links_give_the_member_and_key() {
+        let want = Some(RemotePairing { member: 1234567, key: "a1B2c3_d-4".into() });
+        assert_eq!(pairing_from_link("gachamod://rdl/1234567/a1B2c3_d-4"), want);
+        assert_eq!(pairing_from_link("GACHAMOD://RDL/1234567/a1B2c3_d-4/"), want);
+        assert_eq!(pairing_from_link("gachamod:rdl/1234567/a1B2c3_d-4"), want);
+        assert_eq!(pairing_from_link("gachamod:rdl%2F1234567%2Fa1B2c3_d-4"), want);
+        assert_eq!(pairing_from_link("gachamod://rdl/1234567/a1B2c3_d-4?x=1"), want);
+        assert_eq!(pairing_from_link("gachamod://rdl/0/abc"), None);
+        assert_eq!(pairing_from_link("gachamod://rdl/12/"), None);
+        assert_eq!(pairing_from_link("gachamod://rdl/12/a%20b"), None);
+        assert_eq!(pairing_from_link("deltamod://rdl/12/abc"), None);
+        assert_eq!(pairing_from_link("gachamod:https://gamebanana.com/mmdl/1,Mod,2"), None);
+    }
+
+    #[test]
+    fn the_queue_reads_null_or_a_list_of_links() {
+        assert!(queue_links(&Value::Null).is_empty());
+        let v = serde_json::json!(["gb/Mod/692002/https://gamebanana.com/mmdl/1845548", "", 5, " gb/Tool/1/https://gamebanana.com/mmdl/2 "]);
+        assert_eq!(queue_links(&v), vec!["gb/Mod/692002/https://gamebanana.com/mmdl/1845548", "gb/Tool/1/https://gamebanana.com/mmdl/2"]);
+    }
+
+    #[test]
     fn the_header_keeps_every_cookie_and_drops_broken_ones() {
         let h = cookie_header([("sess", "abc"), ("cf_clearance", "x.y-z"), ("bad;name", "1"), ("", "2"), ("ok", "a\r\nb")]);
         assert_eq!(h, "sess=abc; cf_clearance=x.y-z");
@@ -432,6 +531,9 @@ mod tests {
         assert_eq!(pref(mixed), Some(("blur".into(), false)));
         assert_eq!(pref(serde_json::json!({ "bg": "hide" })), None);
         assert_eq!(pref(Value::Null), None);
+        let each = adult_pref(&serde_json::json!({ "sa": "show", "nu": "hide", "bg": "warn", "x y": "show", "pn": 3 })).unwrap();
+        assert_eq!(each.ratings.into_iter().collect::<Vec<_>>(),
+            vec![("bg".to_string(), "warn".to_string()), ("nu".into(), "hide".into()), ("sa".into(), "show".into())]);
     }
 
     #[cfg(windows)]

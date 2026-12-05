@@ -4,7 +4,8 @@
 // dropped when the library changes. Mods for adults are left out unless they are shown. Owner: SHELL area.
 import { useEffect, useState, type CSSProperties } from "react";
 import { fileUrl, library, profiles, type GameId, type ModEntry, type Profile } from "../../lib/api";
-import { useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
+import { modAdult } from "../library/Preview";
 import { onApp } from "../../lib/store";
 import { held } from "../../lib/tauri";
 import { useCharacters } from "./data";
@@ -18,11 +19,15 @@ const profileLists = new Map<GameId, { at: number; p: Promise<Profile[]> }>();
 const subs = new Set<() => void>();
 let watching = false;
 
+const wakeTimers = new Map<GameId, ReturnType<typeof setTimeout>>();
+// the caches go at once; the thumbs wake once per burst, since one action often sends both library-changed and
+// library-refresh
 function drop(game: GameId) {
   modLists.delete(game);
   profileLists.delete(game);
   for (const k of [...memberLists.keys()]) if (k.startsWith(`${game}:`)) memberLists.delete(k);
-  subs.forEach((f) => f());
+  clearTimeout(wakeTimers.get(game));
+  wakeTimers.set(game, setTimeout(() => { wakeTimers.delete(game); subs.forEach((f) => f()); }, 200));
 }
 function watch() {
   if (watching) return;
@@ -48,7 +53,7 @@ export interface ThumbPic { src: string; full?: string; character: string | null
 
 /** The previews of a profile's mods that are on, character mods first. */
 export function useProfilePictures(game: GameId, profileId: number, profile?: Profile | null): { profile: Profile | null; pics: ThumbPic[] | null } {
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const [state, setState] = useState<{ profile: Profile | null; pics: ThumbPic[] | null }>({ profile: profile ?? null, pics: null });
   const [tick, setTick] = useState(0);
   useEffect(() => { watch(); const f = () => setTick((n) => n + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
@@ -66,7 +71,7 @@ export function useProfilePictures(game: GameId, profileId: number, profile?: Pr
         const pics: ThumbPic[] = [];
         for (const id of ids) {
           const m = mods.get(id);
-          if (!m?.preview || (m.nsfw && nsfw !== "show")) continue;
+          if (!m?.preview || adult(modAdult(m)) !== "show") continue;
           const full = fileUrl(m.preview);
           const small = fileUrl(m.thumb);
           if (full) pics.push({ src: small ?? full, full: small ? full : undefined, character: m.character, name: m.name });
@@ -76,7 +81,7 @@ export function useProfilePictures(game: GameId, profileId: number, profile?: Pr
       } catch { if (live) setState((s) => ({ ...s, pics: [] })); }
     })();
     return () => { live = false; };
-  }, [game, profileId, stamp, nsfw, tick, profile]);
+  }, [game, profileId, stamp, adult, tick, profile]);
   return state;
 }
 

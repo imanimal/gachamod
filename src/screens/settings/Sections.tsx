@@ -4,11 +4,12 @@
 import { useState } from "react";
 import { errorText, library, type GameState } from "../../lib/api";
 import { autoReloadPref } from "../../lib/reload";
-import { creatorStylesPref, uberstylesPref, supportLinksPref, pref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags } from "../../lib/prefs";
+import { creatorStylesPref, uberstylesPref, supportLinksPref, pref, ratingChoicesPref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags, type NsfwMode } from "../../lib/prefs";
+import { RATINGS, adultSetApart, ratingChoice, setRatingChoice, type Rating } from "../../lib/adult";
 import { go, useGame, useGames } from "../../lib/store";
 import { openProblems } from "../library/problemsPlace";
 import { Avatar, Button, Confirm, IconButton, Panel, Segmented, Select, Toggle } from "../../ui/kit";
-import { nsfwTip } from "../browse/menus";
+import { AdultSwitch } from "../browse/AdultSwitch";
 import { CreatorLink } from "../../ui/Links";
 import { GameBadge } from "../../ui/GameBadge";
 import { toast } from "../../ui/toast";
@@ -111,18 +112,50 @@ export function ModsReloadSection() {
   );
 }
 
-/** Hide, blur or show mods marked for adults. Hide applies to Browse; mods you have always show, blurred. */
+/** Hide, blur or show mods marked for adults. Hide applies to Browse; mods you have always show, blurred. While some
+ *  ratings are set apart (Mods for adults by rating), none of the three shows as picked, and picking one sets them all. */
 export function AdultSection() {
   const nsfw = useNsfw();
+  const apart = adultSetApart(nsfw, ratingChoicesPref.use());
   return (
     <Panel title={t("Mods for adults")} icon="eye" id="adult">
       <div className="set-rows">
-        <SetRow id="set-nsfw" label={t("Mods marked for adults")} tip={t("Marked NSFW on GameBanana or by you. Hide leaves them out of Browse, and mods you have show blurred")}>
-          <Segmented value={nsfw} onChange={setNsfw} label={t("Mods for adults")}
-            options={[{ value: "hide", label: t("Hide"), title: nsfwTip("hide") }, { value: "blur", label: t("Blur"), title: nsfwTip("blur") }, { value: "show", label: t("Show"), title: nsfwTip("show") }]} />
+        <SetRow id="set-nsfw" label={t("Mods marked for adults")} hint={apart ? t("Set by rating. Picking one here sets them all") : undefined}
+          tip={t("Rated for adults on GameBanana, or marked by you. Hide leaves them out of Browse, and mods you have show blurred")}>
+          <AdultSwitch size="md" />
         </SetRow>
         <MatchGbAdultRow id="set-gb-adult" />
       </div>
+    </Panel>
+  );
+}
+
+const RATING_OPTIONS: Array<{ value: NsfwMode; label: string; title: string }> = [
+  { value: "hide", label: t("Hide"), title: t("Leave mods rated this out of Browse, and blur the ones you have") },
+  { value: "blur", label: t("Blur"), title: t("Blur their pictures until you choose to see them") },
+  { value: "show", label: t("Show"), title: t("Show them like any other mod") },
+];
+
+/** Each of GameBanana's content ratings on its own, like the content settings of a GameBanana account. A mod with
+ *  several ratings gets the strictest of them (lib/adult.ts). */
+export function AdultRatingsSection() {
+  const main = useNsfw();
+  const choices = ratingChoicesPref.use();
+  const row = (r: Rating) => (
+    <SetRow key={r.key} id={`set-rating-${r.key}`} label={r.label} tip={r.about}>
+      <Segmented<NsfwMode> size="sm" label={r.label} value={ratingChoice(r.key, main, choices)} onChange={(v) => setRatingChoice(r.key, v)} options={RATING_OPTIONS} />
+    </SetRow>
+  );
+  return (
+    <Panel title={t("Mods for adults by rating")} icon="eye" id="adult-ratings">
+      <div className="set-rows">{RATINGS.filter((r) => r.adult).map(row)}</div>
+      <h3 className="sub-h">{t("Other ratings")}</h3>
+      <div className="set-rows">{RATINGS.filter((r) => !r.adult).map(row)}</div>
+      {adultSetApart(main, choices) && (
+        <Button size="sm" variant="ghost" icon="refresh" title={t("Set every rating for adults back to the main switch")} onClick={() => setNsfw(main)}>
+          {t("Use the main switch for all")}
+        </Button>
+      )}
     </Panel>
   );
 }

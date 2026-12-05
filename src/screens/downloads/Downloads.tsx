@@ -21,6 +21,7 @@ import { moveInGrid } from "../library/gridNav";
 import "./downloads.css";
 import { LazyImg } from "../../ui/LazyImg";
 import { notesText } from "../../lib/notes";
+import { useAdult } from "../../lib/adult";
 import { record } from "../../lib/history";
 import { BatchHead, InstalledList, ModSwitch, ModsToggle, batches, dropsFile, modsOf, useInstalledState } from "./Batches";
 import { isNotice, isSeen, markSeen, unseen, useSeen } from "./seen";
@@ -250,6 +251,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
   const c = ctx.current!;
   const thumb = fileUrl(i.req.thumb ?? i.req.meta.previewUrl ?? null);
   const name = i.req.meta.name || i.req.fileName || t("Mod");
+  const blur = useAdult()({ id: i.req.gbModId > 0 ? i.req.gbModId : null, name, nsfw: !!i.req.meta.nsfw }) !== "show";
   const p = i.state === "installing" ? i.progress : null;
   const progress = i.state === "downloading" && i.total ? i.received / i.total : p && p.total > 0 ? p.done / p.total : null;
   const mods = useMemo(() => modsOf(i, installed), [i, installed]);
@@ -312,7 +314,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       className={`dl-item is-${i.state}${fresh ? " is-new" : ""}`}
       onMouseEnter={() => c.see(i)} onFocus={() => { c.see(i); c.focused(i.id); }} onPointerDown={() => c.see(i)}
       onContextMenu={menuHandler(menu)}>
-      <span className="dl-thumb">
+      <span className={`dl-thumb${blur ? " is-blurred" : ""}`}>
         {thumb ? <LazyImg src={thumb} alt="" decoding="async" onError={(e) => { e.currentTarget.style.display = "none"; }} />
           : <Icon name={i.req.localPath ? "folder" : "package"} />}
       </span>

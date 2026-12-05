@@ -2,9 +2,11 @@
 // one change with Undo. Sub-mods aren't outfits: they follow their parent. Characters with every mod off stay that way. Runs from a button (Mods, Characters, search) or on its own: each time you press Play, or at
 // the first Play of the day (Settings, Mods). Mods hidden as for adults stay out of it. Owner: LIBRARY area.
 import { library, type GameId, type ModEntry } from "../../lib/api";
-import { nsfwPref, pref } from "../../lib/prefs";
+import { adultView } from "../../lib/adult";
+import { pref } from "../../lib/prefs";
 import { toast } from "../../ui/toast";
 import { changeStates } from "./data";
+import { modAdult } from "./Preview";
 import { t, tn } from "../../lib/i18n";
 
 export type ShuffleWhen = "off" | "play" | "day";
@@ -14,10 +16,9 @@ const lastDay = pref<string>("mods.shuffleDay", "", (r) => r, (v) => v);
 /** Pick new outfits. Returns how many characters changed (0 also shows why, unless `quiet`). */
 export async function shuffleOutfits(game: GameId, quiet = false): Promise<number> {
   const mods = await library.list(game);
-  const hide = nsfwPref.get() === "hide";
   const byChar = new Map<string, ModEntry[]>();
   for (const m of mods) {
-    if (!m.character || m.parent || m.iniCount === 0 || (hide && m.nsfw)) continue;
+    if (!m.character || m.parent || m.iniCount === 0 || adultView(modAdult(m)) === "hide") continue;
     const list = byChar.get(m.character) ?? [];
     list.push(m);
     byChar.set(m.character, list);

@@ -12,6 +12,7 @@ import { errorText, fileUrl, installs, library, queue, type Candidate, type Queu
 import { held } from "../../lib/tauri";
 import { fileIdFromLink, modPage, parseGbLink, queueModFile } from "../../lib/gamebanana";
 import { linkGame, planLink, toolIdFromLink } from "../../lib/gbLinks";
+import { isPairingLink, pairFromLink, watchRemoteQueue } from "../../lib/remoteInstall";
 import { canInstallLoader, getReady } from "../../lib/setup";
 import { gameShort } from "../../lib/games";
 import { allGames, closeRoute, currentGame, emitApp, go, onApp, setBadge, setGame, useGame, useGames, useRoute } from "../../lib/store";
@@ -46,6 +47,9 @@ export function OnlineOverlays() {
   const onScreen = useRef<{ game: string | undefined; modId: number | null }>({ game: undefined, modId: null });
   onScreen.current = { game: game?.id, modId: gbModOfRoute(route) };
   const announced = useRef<Set<number> | null>(null);
+
+  // mods sent from GameBanana's Remote Install open like 1-click links
+  useEffect(() => watchRemoteQueue((url) => void openLink(url, gamesRef.current)), []);
 
   // the Downloads badge: failures the user hasn't looked at yet come first (they need something done, a running
   // download doesn't), then running and waiting downloads and choices to make. A pick counts until it's made, seen
@@ -186,6 +190,7 @@ function BrowseCommands() {
 }
 
 async function openLink(url: string, games: ReturnType<typeof useGames>) {
+  if (isPairingLink(url)) { await pairFromLink(url); return; }
   const link = parseGbLink(url);
   if (!link) {
     // a tool's link (a fixer) opens the tool's page, where it downloads

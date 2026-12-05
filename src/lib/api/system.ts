@@ -122,8 +122,8 @@ export const integrations = {
 export const about = {
   /** The app's data folder (database, trash, downloads). */
   dataDir: () => call<string>("app_data_dir"),
-  /** The game a fresh install's setup was named for (gachamod-setup-zzz.exe), once. */
-  setupGame: () => call<GameId | null>("setup_game"),
+  /** The games picked in a fresh install's setup, in the app's order, once. Two or more are the sidebar from then on. */
+  setupGames: () => call<GameId[]>("setup_games"),
   /** Save the look on screen for gachamod setup, which shows it during repair and uninstall (lib/theme.ts sends it). */
   saveLook: (look: Record<string, unknown>) => call<void>("save_look", { look }),
   /** True when gachamod setup sits next to the app (installed copies). */
@@ -170,12 +170,21 @@ export const settingsFile = {
 
 // ── gachamod's own updates (commands/app.rs) ──
 
-export interface Release { version: string; name: string; url: string; notes: string; publishedAt: string | null }
+/** What an update is to this copy, from the release's latest.json: "revert" goes back to an earlier version. */
+export type UpdateKind = "next" | "fix" | "revert";
+export interface Release {
+  version: string; name: string; url: string; notes: string; publishedAt: string | null;
+  kind: UpdateKind;
+  /** It installs without asking, even with updates set to only tell. */
+  force: boolean;
+}
+/** An update the background check found, downloaded or (`done`) installed. */
+export interface UpdateNote { version: string; kind: UpdateKind }
 export interface UpdateCheck {
   current: string;
   /** The update feed answered. */
   reachable: boolean;
-  /** `release` is newer than this copy. */
+  /** The Latest release has another version than this copy, higher or lower: `release` is the one to run. */
   available: boolean;
   /** It's downloaded: it installs when gachamod closes, or now with `install`. */
   ready: boolean;
@@ -190,8 +199,10 @@ export const appUpdate = {
   /** Download the update if it isn't yet, then run the installer, which closes gachamod and opens the new version. */
   install: () => call<void>("app_update_install"),
   onProgress: (cb: (p: { done: number; total: number | null }) => void) => listen<{ done: number; total: number | null }>("app-update-progress", cb),
-  /** A newer version finished downloading in the background. */
-  onReady: (cb: (p: { version: string }) => void) => listen<{ version: string }>("app-update-ready", cb),
-  /** With updates set to only tell, a background check found a newer version (once per version). */
-  onFound: (cb: (p: { version: string }) => void) => listen<{ version: string }>("app-update-found", cb),
+  /** An update finished downloading in the background (not a forced one, which `done` tells about). */
+  onReady: (cb: (p: UpdateNote) => void) => listen<UpdateNote>("app-update-ready", cb),
+  /** With updates set to only tell, a background check found an update (once per version). */
+  onFound: (cb: (p: UpdateNote) => void) => listen<UpdateNote>("app-update-found", cb),
+  /** A forced update installed this version without asking. Answers once, then null. */
+  done: () => call<UpdateNote | null>("app_update_done"),
 };

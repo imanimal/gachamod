@@ -89,7 +89,15 @@ fn var_key(s: &str) -> String { s.trim_start_matches('$').rsplit('\\').next().un
 
 // ── conditions: numbers, $vars, comparisons, && || !, + - * /, parentheses ──
 
-struct Expr<'a> { t: Vec<String>, i: usize, vars: &'a HashMap<String, f64> }
+struct Expr<'a> { t: Vec<String>, i: usize, depth: u32, vars: &'a HashMap<String, f64> }
+
+/// Deeper nesting than this reads as 0, so a hostile `if ((((...` can't overflow the stack.
+const MAX_NEST: u32 = 64;
+/// Conditions longer than this read as false: real ones are a line or two.
+const MAX_EXPR: usize = 4096;
+/// Lines one ini's walk may run, counting every `run =` again, so command lists that run each other can't spin.
+const MAX_STEPS: usize = 200_000;
+const MAX_DRAWS: usize = 4096;
 
 fn tokens(s: &str) -> Vec<String> {
     let c: Vec<char> = s.chars().collect();
@@ -135,6 +143,13 @@ impl Expr<'_> {
         }
     }
     fn unary(&mut self) -> f64 {
+        if self.depth > MAX_NEST { self.i = self.t.len(); return 0.0; }
+        self.depth += 1;
+        let v = self.nested();
+        self.depth -= 1;
+        v
+    }
+    fn nested(&mut self) -> f64 {
         if self.eat("!") { return f64::from(self.unary() == 0.0); }
         if self.eat("-") { return -self.unary(); }
         if self.eat("(") { let v = self.or(); self.eat(")"); return v; }
@@ -147,7 +162,8 @@ impl Expr<'_> {
 }
 
 fn truth(expr: &str, vars: &HashMap<String, f64>) -> bool {
-    let mut e = Expr { t: tokens(expr), i: 0, vars };
+    if expr.len() > MAX_EXPR { return false; }
+    let mut e = Expr { t: tokens(expr), i: 0, depth: 0, vars };
     e.or() != 0.0
 }
 
@@ -156,20 +172,23 @@ fn truth(expr: &str, vars: &HashMap<String, f64>) -> bool {
 #[derive(Debug, Clone)]
 struct Draw { section: String, ib: String, count: Option<u32>, first: u32, base: i64, tex: HashMap<String, String> }
 
-struct Walk<'a> { ini: &'a Ini, vars: HashMap<String, f64>, draws: Vec<Draw>, vb0: Vec<String> }
+struct Walk<'a> { ini: &'a Ini, vars: HashMap<String, f64>, draws: Vec<Draw>, vb0: Vec<String>, steps: usize }
 
-impl Walk<'_> {
-    fn lines_of(&self, name: &str) -> Option<&Vec<String>> {
-        self.ini.sections.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, l)| l)
+impl<'a> Walk<'a> {
+    fn lines_of(&self, name: &str) -> Option<&'a Vec<String>> {
+        let ini: &'a Ini = self.ini;
+        ini.sections.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, l)| l)
     }
 
     /// Run a section's lines. `ib` and textures carry into command lists it runs, as in 3DMigoto.
     fn run(&mut self, name: &str, top: &str, ib: &mut Option<String>, tex: &mut HashMap<String, String>, depth: u32) {
         if depth > 12 { return; }
-        let Some(lines) = self.lines_of(name).cloned() else { return };
+        let Some(lines) = self.lines_of(name) else { return };
         // (a branch was taken, this branch is live)
         let mut stack: Vec<(bool, bool)> = Vec::new();
-        for line in &lines {
+        for line in lines {
+            self.steps += 1;
+            if self.steps > MAX_STEPS { return; }
             let low = line.to_ascii_lowercase();
             // a live switching gate (live.rs): the preview shows the mod as if it were picked
             if low.starts_with("if $\\gachamod\\live\\") { stack.push((true, true)); continue; }
@@ -201,7 +220,7 @@ impl Walk<'_> {
                     } else {
                         (nums.first().and_then(|n| n.parse().ok()), nums.get(1).and_then(|n| n.parse().ok()).unwrap_or(0), nums.get(2).and_then(|n| n.parse().ok()).unwrap_or(0))
                     };
-                    if count == Some(0) { continue; }
+                    if count == Some(0) || self.draws.len() >= MAX_DRAWS { continue; }
                     self.draws.push(Draw { section: top.to_string(), ib: ibn, count, first, base, tex: tex.clone() });
                 }
                 _ if k.starts_with("ps-t") || (k.starts_with("resource\\") && k.contains("diffuse")) || k.ends_with("\\diffuse") => {
@@ -399,6 +418,9 @@ pub fn read(dir: &Path, saved: &[VarValue]) -> Result<ModMesh> {
     let mut textures: HashMap<PathBuf, Option<u32>> = HashMap::new();
     let mut missing = 0u32;
     let mut verts = 0usize;
+    // indices sent so far: past MAX_VERTS * 3 the rest is left out, so a mod with thousands of draws stays small
+    let mut indices = 0usize;
+    let mut cut = false;
     let mut bbox = [[f32::MAX; 3], [f32::MIN; 3]];
     for (abs, rel) in crate::ini::mod_inis(dir) {
         let Some(bytes) = read_upto(&abs, crate::ini::FULL_MAX as usize) else { continue };
@@ -418,14 +440,14 @@ pub fn read(dir: &Path, saved: &[VarValue]) -> Result<ModMesh> {
         for s in saved.iter().filter(|s| s.ini.eq_ignore_ascii_case(&rel)) {
             if let Ok(n) = s.value.parse() { vars.insert(var_key(&s.var), n); }
         }
-        let mut walk = Walk { ini: &ini, vars, draws: Vec::new(), vb0: Vec::new() };
+        let mut walk = Walk { ini: &ini, vars, draws: Vec::new(), vb0: Vec::new(), steps: 0 };
         for (name, _) in &ini.sections {
             if !name.to_ascii_lowercase().starts_with("textureoverride") { continue; }
             let (mut ib, mut tex) = (None, HashMap::new());
             let before = walk.draws.len();
             walk.run(name, name, &mut ib, &mut tex, 0);
             // an `ib =` with no draw of its own: the game's draw call runs on the whole replacement buffer (older GIMI mods)
-            if walk.draws.len() == before {
+            if walk.draws.len() == before && walk.draws.len() < MAX_DRAWS {
                 if let Some(ib) = ib { walk.draws.push(Draw { section: name.clone(), ib, count: None, first: 0, base: 0, tex }); }
             }
         }
@@ -438,11 +460,12 @@ pub fn read(dir: &Path, saved: &[VarValue]) -> Result<ModMesh> {
         let mut ibs: HashMap<String, Option<Vec<u32>>> = HashMap::new();
         for d in &walk.draws {
             let Some(r) = res.get(&d.ib) else { missing += 1; continue };
-            let idx = ibs.entry(d.ib.clone()).or_insert_with(|| read_ib(r)).clone();
-            let Some(idx) = idx else { missing += 1; continue };
+            let Some(idx) = ibs.entry(d.ib.clone()).or_insert_with(|| read_ib(r)).as_deref() else { missing += 1; continue };
             let first = d.first as usize;
             let count = d.count.map(|c| c as usize).unwrap_or(idx.len().saturating_sub(first));
             let Some(slice) = idx.get(first..first + count) else { missing += 1; continue };
+            if indices + slice.len() > MAX_VERTS * 3 { cut = true; continue; }
+            indices += slice.len();
             let slice: Vec<u32> = slice.iter().map(|&i| (i64::from(i) + d.base).max(0) as u32).collect();
             let top = slice.iter().copied().max().unwrap_or(0) as usize;
             // the position buffer whose name shares the most with the index buffer's, holding every index used
@@ -488,6 +511,7 @@ pub fn read(dir: &Path, saved: &[VarValue]) -> Result<ModMesh> {
     if out.parts.is_empty() {
         return Err(Error::Invalid("This mod doesn't draw a model gachamod can read (it may only change textures or effects)".into()));
     }
+    if cut { out.notes.push("Some parts were left out because the model is too big to show whole".into()); }
     if missing > 0 { out.notes.push(format!("{missing} {} of the model couldn't be read", if missing == 1 { "part" } else { "parts" })); }
     let ext = |k: usize| bbox[1][k] - bbox[0][k];
     out.up = if ext(2) > ext(1) * 1.2 { "z".into() } else { "y".into() };
@@ -554,6 +578,25 @@ mod tests {
         assert!(truth("$\\mods\\velina\\velina.ini\\swap >= 1", &vars));
         assert!(!truth("$unknown", &vars));
         assert!(truth("-1 < $jacket", &vars));
+    }
+
+    #[test]
+    fn hostile_conditions_and_lists_end() {
+        let vars = HashMap::new();
+        // deep nesting stops at MAX_NEST instead of overflowing the stack
+        let _ = truth(&format!("{}1", "!".repeat(4000)), &vars);
+        let _ = truth(&format!("{}1", "(".repeat(4000)), &vars);
+        assert!(!truth(&format!("{}1", "(".repeat(MAX_EXPR + 1)), &vars));
+        // a command list that runs itself many times stops at the step budget
+        let mut ini = String::from("[TextureOverrideA]\nib = ResourceIB\nrun = CommandListA\n[CommandListA]\n");
+        for _ in 0..20 { ini.push_str("run = CommandListA\n"); }
+        ini.push_str("drawindexed = auto\n");
+        let ini = parse(&ini);
+        let mut walk = Walk { ini: &ini, vars: HashMap::new(), draws: Vec::new(), vb0: Vec::new(), steps: 0 };
+        let (mut ib, mut tex) = (None, HashMap::new());
+        walk.run("TextureOverrideA", "TextureOverrideA", &mut ib, &mut tex, 0);
+        assert!(walk.steps > MAX_STEPS);
+        assert!(walk.draws.len() <= MAX_DRAWS);
     }
 
     #[test]

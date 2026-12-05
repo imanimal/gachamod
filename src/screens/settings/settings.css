@@ -220,6 +220,8 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .fmt-intro p { margin: 0; }
 .fmt-intro .fmt-picker { margin: var(--s-1) 0; }
 .fmt-intro-a { justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); }
+/* the first start's Mods for adults switch, on one line with its name */
+.first-adult { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2); }
 /* the language list at the first start: the card's first button, and the setup page's top right */
 .first-lang { display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); }
 .first-lang .field { width: auto; }

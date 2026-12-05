@@ -12,7 +12,7 @@ import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { makeLive, patchMenu, pickLive, reloadLive, setAll, setTester, stopLive, useLive, useLiveError } from "./data";
 import "./ingame.css";
-import { TilePic } from "./TilePic";
+import { TilePic, useAdultBlur } from "./TilePic";
 import { go, goIn, reloadKeyOf, useGames } from "../../lib/store";
 import { openGameCheck } from "../../lib/feedback";
 import { AdminRow } from "../settings/Feedback";
@@ -24,6 +24,7 @@ import { t, tn } from "../../lib/i18n";
 
 export function InGamePanel({ game }: { game: GameId }) {
   const info = useLive(game);
+  const blurOf = useAdultBlur(game);
   const name = gameName(useGames().find((g) => g.id === game)) || t("this game");
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (key: string, job: () => Promise<unknown>) => { setBusy(key); try { await job(); } finally { setBusy(null); } };
@@ -60,7 +61,7 @@ export function InGamePanel({ game }: { game: GameId }) {
       {info && info.groups.length > 0 && (
         <div className="live-list">
           {info.groups.map((g) => (
-            <LiveRow key={g.group} game={game} g={g} busy={busy} run={run} />
+            <LiveRow key={g.group} game={game} g={g} busy={busy} run={run} blurOf={blurOf} />
           ))}
         </div>
       )}
@@ -148,7 +149,8 @@ function MenuOptions({ game, name, menu, drawn, checked }:
   );
 }
 
-function LiveRow({ game, g, busy, run }: { game: GameId; g: LiveGroup; busy: string | null; run: (k: string, job: () => Promise<unknown>) => Promise<void> }) {
+function LiveRow({ game, g, busy, run, blurOf }: { game: GameId; g: LiveGroup; busy: string | null; run: (k: string, job: () => Promise<unknown>) => Promise<void>;
+  blurOf: (modId: string, name: string) => boolean }) {
   const pick = (slot: number) => void run(`pick-${g.group}`, () => pickLive(game, g, slot));
   return (
     <div className="live-row">
@@ -167,14 +169,14 @@ function LiveRow({ game, g, busy, run }: { game: GameId; g: LiveGroup; busy: str
           <span className="live-thumb"><Icon name="block" /></span>
           <span className="live-chip-t">{t("None")}</span>
         </button>
-        {g.mods.map((m) => <Chip key={m.modId} m={m} on={g.active === m.slot} busy={busy === `pick-${g.group}`} onPick={() => pick(m.slot)}
+        {g.mods.map((m) => <Chip key={m.modId} m={m} on={g.active === m.slot} busy={busy === `pick-${g.group}`} blur={blurOf(m.modId, m.name)} onPick={() => pick(m.slot)}
           onStop={() => void run(`stop-${g.group}`, () => stopLive(game, [m.modId], m.name))} />)}
       </div>
     </div>
   );
 }
 
-function Chip({ m, on, busy, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; onPick: () => void; onStop: () => void }) {
+function Chip({ m, on, busy, blur, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; blur: boolean; onPick: () => void; onStop: () => void }) {
   const menu = menuHandler(() => [
     { label: t("Show in game"), icon: "eye", disabled: on || busy, onClick: onPick },
     { label: t("View in Mods"), icon: "mods", onClick: () => go({ view: "library", modId: m.modId }) },
@@ -184,7 +186,7 @@ function Chip({ m, on, busy, onPick, onStop }: { m: LiveMod; on: boolean; busy: 
     <button type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}${m.enabled ? "" : " is-off"}`} disabled={busy} onClick={onPick}
       onContextMenu={menu}
       title={on ? t("{name} is showing", { name: m.name }) : m.enabled ? t("Show {name}", { name: m.name }) : t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })}>
-      <span className="live-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
+      <span className={`live-thumb${blur ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
       <span className="live-chip-t">{m.name}</span>
       {on && <Icon name="check" className="live-chip-on" />}
     </button>

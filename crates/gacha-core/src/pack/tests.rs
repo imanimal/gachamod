@@ -69,7 +69,7 @@ fn build_pack(e: &Env) -> PathBuf {
         embeds.push(Embed { dir: format!("mods/{n}"), files });
     }
     let m = Manifest { format: FORMAT, app_version: "test".into(), created_at: 1, kind: "mods".into(), title: "Ellen skins".into(), games: vec![gp], ..Default::default() };
-    let dest = e.root.join("out").join("Ellen skins.gachamod");
+    let dest = e.root.join("out").join("Ellen skins.gmod");
     let calls = std::cell::Cell::new(0);
     write_pack(&dest, &m, &embeds, &[], &|d, t| { assert!(d <= t); calls.set(calls.get() + 1); }).unwrap();
     assert!(calls.get() >= 1);
@@ -145,7 +145,7 @@ fn replace_sends_old_copy_to_trash() {
 #[test]
 fn crafted_zip_cannot_escape() {
     let e = env("slip");
-    let pack = e.root.join("evil.gachamod");
+    let pack = e.root.join("evil.gmod");
     {
         let mut z = zip::ZipWriter::new(File::create(&pack).unwrap());
         let o = zip::write::SimpleFileOptions::default();
@@ -180,19 +180,19 @@ fn refuses_newer_format_and_unknown_games() {
         z.write_all(serde_json::to_string(m).unwrap().as_bytes()).unwrap();
         z.finish().unwrap();
     };
-    let p = e.root.join("new.gachamod");
+    let p = e.root.join("new.gmod");
     let mut m = manifest("zzz");
     m.format = 9;
     write(&m, &p);
     assert!(matches!(inspect(&lock(&e.db), &p), Err(Error::Invalid(_))));
-    let p2 = e.root.join("gi.gachamod");
+    let p2 = e.root.join("gi.gmod");
     write(&manifest("gi"), &p2);
     assert!(matches!(inspect(&lock(&e.db), &p2), Err(Error::NotSetUp(m)) if m.contains("Genshin Impact")));
     let p3 = e.root.join("plain.zip");
     { let mut z = zip::ZipWriter::new(File::create(&p3).unwrap()); z.start_file("a.ini", zip::write::SimpleFileOptions::default()).unwrap(); z.finish().unwrap(); }
     assert!(matches!(inspect(&lock(&e.db), &p3), Err(Error::Archive(_))));
     // a file with a game that is set up and one that isn't opens, and says which can't come in
-    let p4 = e.root.join("both.gachamod");
+    let p4 = e.root.join("both.gmod");
     let both = Manifest { format: 2, kind: "all".into(), games: vec![
         GamePart { game: "zzz".into(), mods: vec![PackedMod { sidecar: Sidecar { name: "A".into(), source: Some(gb(1, 2)), ..Default::default() }, ..Default::default() }], ..Default::default() },
         GamePart { game: "gi".into(), mods: vec![PackedMod { sidecar: Sidecar { name: "B".into(), ..Default::default() }, ..Default::default() }], ..Default::default() },
@@ -229,7 +229,7 @@ fn link_lists_carry_settings_not_files() {
     assert_eq!(p.links, "Coca Cola: https://gamebanana.com/mods/555");
 
     // links only: no files at all
-    let r = export(&e.db, &req("links", "links.gachamod"), &|_, _| {}).unwrap();
+    let r = export(&e.db, &req("links", "links.gmod"), &|_, _| {}).unwrap();
     assert_eq!((r.mods, r.links, r.inside, r.profiles), (2, 1, 0, 1));
     let mut z = open_zip(Path::new(&r.path)).unwrap();
     assert_eq!(entry_names(&mut z).len(), 1, "only gachamod.json");
@@ -249,7 +249,7 @@ fn link_lists_carry_settings_not_files() {
     drop(z);
 
     // links, plus the files of the mod that has none
-    let r = export(&e.db, &req("unlinked", "mixed.gachamod"), &|_, _| {}).unwrap();
+    let r = export(&e.db, &req("unlinked", "mixed.gmod"), &|_, _| {}).unwrap();
     assert_eq!((r.links, r.inside), (1, 1));
     let mut z = open_zip(Path::new(&r.path)).unwrap();
     assert!(entry_names(&mut z).iter().any(|(_, n)| n == "mods/0/mod.ini"));
@@ -259,7 +259,7 @@ fn link_lists_carry_settings_not_files() {
 fn importing_a_link_list_queues_downloads_that_set_up_like_the_sender() {
     let a = env("send");
     let (linked, local) = sender(&a);
-    let pack = export(&a.db, &ExportRequest { game: "zzz".into(), scope: "game".into(), files: "unlinked".into(), include_vars: true, dest: a.root.join("p.gachamod").to_string_lossy().into(), ..Default::default() }, &|_, _| {}).unwrap();
+    let pack = export(&a.db, &ExportRequest { game: "zzz".into(), scope: "game".into(), files: "unlinked".into(), include_vars: true, dest: a.root.join("p.gmod").to_string_lossy().into(), ..Default::default() }, &|_, _| {}).unwrap();
 
     let b = env("receive");
     let pv = inspect(&lock(&b.db), Path::new(&pack.path)).unwrap();
@@ -374,7 +374,7 @@ fn helpers() {
 #[test]
 fn writing_a_pack_never_takes_someone_elses_file() {
     let e = env("part");
-    let dest = e.root.join("out/My pack.gachamod");
+    let dest = e.root.join("out/My pack.gmod");
     fs::create_dir_all(dest.parent().unwrap()).unwrap();
     // a file of the user's that happens to have the temporary name
     let theirs = e.root.join("out/My pack.gachamod.part");
@@ -408,4 +408,61 @@ fn pictures_from_a_pack_are_capped() {
     assert!(!big.exists());
     // nothing half-written is left in the folder
     assert_eq!(fs::read_dir(e.root.join("cache")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_packs_links_and_pictures_are_its_own_or_gamebananas() {
+    let e = env("spoof");
+    let pack = e.root.join("odd.gmod");
+    {
+        let mut z = zip::ZipWriter::new(File::create(&pack).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        let mut m = manifest("zzz");
+        let tracker = Some("https://tracker.example/a.png".to_string());
+        // two mods on one folder, each claiming to be tiny
+        for name in ["A", "B"] {
+            m.mods.push(PackedMod { dir: "mods/0".into(), rel_path: name.into(), enabled: true, size: 1, sidecar: Sidecar { name: name.into(), preview: tracker.clone(), ..Default::default() }, ..Default::default() });
+        }
+        let src = ModSource { url: "https://gamebanana.com/mods/1&calc".into(), ..gb(1, 2) };
+        m.mods.push(PackedMod { rel_path: "C".into(), enabled: true, sidecar: Sidecar { name: "C".into(), source: Some(src), preview: tracker.clone(), ..Default::default() }, ..Default::default() });
+        z.start_file(MANIFEST, o).unwrap();
+        z.write_all(serde_json::to_string(&m).unwrap().as_bytes()).unwrap();
+        z.start_file("mods/0/preview.png", o).unwrap();
+        z.write_all(&[1u8; 3000]).unwrap();
+        z.finish().unwrap();
+    }
+    let p = inspect(&lock(&e.db), &pack).unwrap();
+    assert_eq!(p.mods[2].url.as_deref(), Some("https://gamebanana.com/mods/1"));
+    let (a, b) = (p.mods[0].preview.clone().unwrap(), p.mods[1].preview.clone().unwrap());
+    assert_eq!(a, b, "mods on one folder share one picture");
+    assert!(!a.starts_with("https://"));
+    assert_eq!(p.mods[0].size, 3000, "sizes come from the files, not the manifest");
+    assert_eq!(p.total_size, 6000);
+    let mut z = open_zip(&pack).unwrap();
+    let m = read_manifest(&mut z).unwrap();
+    assert_eq!(m.games[0].mods[2].sidecar.source.as_ref().unwrap().url, "https://gamebanana.com/mods/1");
+    let req = link_request("zzz", &m.games[0].mods[2], ModSetup::default(), None).unwrap();
+    assert!(req.meta.preview_url.is_none(), "only GameBanana's own pictures load from the web");
+    assert!(gb_image("https://images.gamebanana.com/img/ss/mods/x.jpg"));
+    assert!(!gb_image("https://images.gamebanana.com.evil.example/x.jpg"));
+}
+
+#[test]
+fn sharing_only_the_mods_that_are_on_or_off() {
+    let a = env("only");
+    sender(&a);
+    let req = |only: &str, skip_profiles: bool| ExportRequest { game: "zzz".into(), scope: "game".into(), only: only.into(), skip_profiles, ..Default::default() };
+    let all = plan(&lock(&a.db), &req("", false)).unwrap();
+    assert_eq!((all.mods, all.all_on, all.all_off, all.profiles, all.all_profiles), (2, 1, 1, 1, 1));
+    let on = plan(&lock(&a.db), &req("on", true)).unwrap();
+    assert_eq!((on.mods, on.linked, on.profiles, on.all_on, on.all_off, on.all_profiles), (1, 1, 0, 1, 1, 1));
+    assert_eq!(on.title, "ZZZ mods");
+
+    // the file holds the mods that are off, and the profile keeps them off
+    let pack = export(&a.db, &ExportRequest { files: "unlinked".into(), dest: a.root.join("off.gmod").to_string_lossy().into(), ..req("off", false) }, &|_, _| {}).unwrap();
+    let pv = inspect(&lock(&a.db), Path::new(&pack.path)).unwrap();
+    assert_eq!(pv.mods.len(), 1);
+    assert!(!pv.mods[0].enabled);
+    assert_eq!(pv.profiles.len(), 1);
+    assert_eq!(pv.profiles[0].mods, 0);
 }

@@ -4,12 +4,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId, type GameState } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { cardHasWords, categories, filterHq, isAbort, kindCategory, listByCreators, listMods, modsByNamedCreator, useCharacterListOrNull, type GbCard, type GbCategoryRef, type GbKind } from "../../lib/gamebanana";
+import { cardHasWords, categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
 import { oxford } from "../../lib/notes";
 import { ideasTask, recommend, surpriseMe } from "../../lib/recommend";
-import { setNsfw, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
+import { ratingChoicesPref, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
+import { adultSetApart, useAdult } from "../../lib/adult";
 import { consumeRoute, go, useGames, useRoute } from "../../lib/store";
-import { Button, Chip, Empty, IconButton, Menu, SearchField, Segmented, Toggle, Waiting } from "../../ui/kit";
+import { Button, Chip, Empty, IconButton, Menu, SearchField, Toggle, Waiting } from "../../ui/kit";
 import { openMenu } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { NameField, useRenameClick } from "../../ui/Rename";
@@ -22,7 +23,7 @@ import { HiddenMods } from "./HiddenMods";
 import { usePull } from "./Pull";
 import { CardSkeleton, ModCard } from "./ModCard";
 import { moveInGrid } from "../library/gridNav";
-import { nsfwTip } from "./menus";
+import { AdultSwitch } from "./AdultSwitch";
 import { applySaved, describe, isPlain, matching, removeSaved, renameSaved, saveFilters, useSavedFilters } from "./saved";
 import { KINDS, SORTS, beginVisit, endCarry, endVisit, kindLabel, kindTitle, openWithFilters, setFilters, sortLabel, takePlace, useFilters, useLibIndex, type BrowseFilters, type BrowseSort } from "./state";
 import type { GbCategoryRef as Cat } from "../../lib/gamebanana";
@@ -40,6 +41,8 @@ export interface GbBrowserProps {
   onExpand?: () => void;
   /** Fixed to one character (a character page): the character filter is hidden. */
   character?: string;
+  /** Fixed to one type of mod (a type page in Mods): the type, character, and category filters are hidden. */
+  kind?: GbKind;
 }
 
 export function GbBrowser(props: GbBrowserProps) {
@@ -58,6 +61,8 @@ interface Query {
   /** The character's name ("For you" filters by it). */
   character: string | null;
   categoryId: number | null;
+  /** Other with no category picked: every Other category at once (gamebanana.ts, listOther). */
+  other: OtherPlaces | null;
   search: string;
   hq: boolean;
   /** Followed creators' ids when "only followed" is on. */
@@ -139,7 +144,8 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
       }
       let tries = 0;
       while (!complete && tries < (q.hq ? 6 : 4) && items.filter((i) => shownRef.current(i)).length < wantRef.current) {
-        const r = await listMods({ gbGameId: q.gbId, page: page + 1, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal });
+        const lq = { gbGameId: q.gbId, page: page + 1, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal };
+        const r = q.other ? await listOther(q.other, lq) : await listMods(lq);
         if (signal.aborted) return;
         page++; tries++;
         complete = r.complete;
@@ -174,13 +180,13 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
   return { ...st, more, retry };
 }
 
-function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProps & { gs: GameState }) {
+function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind }: GbBrowserProps & { gs: GameState }) {
   const game = gs.id;
   // the Fun pull button takes Surprise me's place while it's on
   const pull = usePull(gs);
   // a fresh visit starts without the last one's character, category and search; a quick return keeps them, and the
   // full browser puts back how far it was scrolled
-  const full = !embedded && !fixedChar;
+  const full = !embedded && !fixedChar && !fixedKind;
   const visited = useRef<GameId | null>(null);
   const resume = useRef<{ scroll: number; limit: number } | null>(null);
   if (visited.current !== game) {
@@ -192,6 +198,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   useEffect(() => { endCarry(game); }, [game]);
   const f = useFilters(game);
   const nsfw = useNsfw();
+  const view = useAdult();
   const creators = useCreators();
   const installHint = useHint("install");
   const hidden = useHiddenMods();
@@ -227,21 +234,32 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
     return () => { live = false; };
   }, [gs.gamebananaId]);
 
-  const character = fixedChar ?? f.character;
+  const kind = fixedKind ?? f.kind;
+  // Other's categories, read once a game when Other is picked
+  const [other, setOther] = useState<OtherPlaces | null>(null);
+  useEffect(() => {
+    if (kind !== "other" || other) return;
+    let live = true;
+    otherPlaces(gs.gamebananaId).then((p) => { if (live) setOther(p); }).catch(() => { if (live) setOther({ whole: [], loose: [], unfiledIn: [] }); });
+    return () => { live = false; };
+  }, [kind, other, gs.gamebananaId]);
+  const character = fixedKind ? null : fixedChar ?? f.character;
   const charRef = character ? chars.find((c) => c.name.toLowerCase() === character.toLowerCase()) ?? null : null;
   // a character the list doesn't know: search for the name instead
   const waitChars = !!character && charList === null;
   // a type narrows GameBanana's list to its top category where there is one (tools: Other/Misc), then each card's type
-  const typeCat = kindCategory(f.kind, cats ?? []);
-  const waitCats = !!f.kind && f.kind !== "other" && cats === null;
-  const categoryId = charRef?.id ?? (character ? null : f.category?.id ?? typeCat);
+  const typeCat = kindCategory(kind, cats ?? []);
+  const waitCats = (!!kind && kind !== "other" && cats === null) || (kind === "other" && other === null);
+  const categoryId = charRef?.id ?? (character ? null : fixedKind ? typeCat : f.category?.id ?? typeCat);
+  // with no category picked, Other reads all of its categories at once (or the whole game when they couldn't be had)
+  const bundle = kind === "other" && !categoryId && other && other.whole.length + other.loose.length ? other : null;
   const search = character && !charRef && !waitChars ? [character, f.search].filter(Boolean).join(" ") : f.search;
 
   const prioIds = useMemo(() => Object.values(creators).filter((c) => c.prio && !c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
   const subIds = useMemo(() => Object.values(creators).filter((c) => (c.sub || c.prio) && !c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
-  const key = JSON.stringify([gs.gamebananaId, f.sort, f.kind, character, categoryId, search, f.hq, f.followed ? subIds : null, prioIds, embedded]);
+  const key = JSON.stringify([gs.gamebananaId, f.sort, kind, character, categoryId, !!bundle, search, f.hq, f.followed ? subIds : null, prioIds, embedded]);
   const query = useMemo<Query | null>(() => (waitChars || waitCats ? null : {
-    game, gbId: gs.gamebananaId, sort: f.sort, kind: f.kind, character, categoryId, search, hq: f.hq, followed: f.followed ? subIds : null, prio: prioIds,
+    game, gbId: gs.gamebananaId, sort: f.sort, kind, character, categoryId, other: bundle, search, hq: f.hq, followed: f.followed ? subIds : null, prio: prioIds,
     per: 50,
   }), [key, waitChars, waitCats]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -260,11 +278,12 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   const leftOut = useCallback((c: GbCard): LeftOut | null => {
     if (c.submitter && creators[String(c.submitter.id)]?.blocked) return "blocked";
     if (!showHidden && hidden.includes(c.id)) return "hid";
-    if (nsfw === "hide" && c.nsfw) return "adults";
+    if (view(c) === "hide") return "adults";
     if ((f.hideInstalled || f.hq) && lib.byMod.has(c.id)) return "have";
-    if (f.kind && (c.kind ?? "outfit") !== f.kind) return "types";
+    // a skin filed under no character counts as Other
+    if (kind && (c.kind ?? "outfit") !== kind && !(kind === "other" && (c.unfiled || (other && isUnfiled(c, other))))) return "types";
     return null;
-  }, [creators, hidden, showHidden, nsfw, f.hideInstalled, f.hq, f.kind, lib]);
+  }, [creators, hidden, showHidden, view, f.hideInstalled, f.hq, kind, other, lib]);
   const shown = useCallback((c: GbCard) => leftOut(c) === null, [leftOut]);
 
   // Home's copy shows two rows and no more: it measures how many cards fit across, and Expand opens the rest in Browse
@@ -349,9 +368,9 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
 
   // active filters as removable chips
   const chips: Array<{ key: string; label: string; icon?: Parameters<typeof Chip>[0]["icon"]; img?: string | null; clear: () => void }> = [];
-  if (!fixedChar && f.character) chips.push({ key: `c:${f.character}`, label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
-  if (f.category && !f.character) chips.push({ key: "k", label: f.category.name, icon: "filter", clear: () => set({ category: null }) });
-  if (f.kind) chips.push({ key: "t", label: kindLabel(f.kind), icon: "shirt", clear: () => set({ kind: null }) });
+  if (!fixedChar && !fixedKind && f.character) chips.push({ key: `c:${f.character}`, label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
+  if (!fixedKind && f.category && !f.character) chips.push({ key: "k", label: f.category.name, icon: "filter", clear: () => set({ category: null }) });
+  if (!fixedKind && f.kind) chips.push({ key: "t", label: kindLabel(f.kind), icon: "shirt", clear: () => set({ kind: null }) });
   if (f.followed) chips.push({ key: "f", label: t("Creators you follow"), icon: "feed", clear: () => set({ followed: false }) });
   if (f.hideInstalled) chips.push({ key: "i", label: t("Not installed"), icon: "check", clear: () => set({ hideInstalled: false }) });
   if (showHidden) chips.push({ key: "h", label: t("Mods you hid"), icon: "eye", clear: () => setShowHidden(false) });
@@ -359,13 +378,13 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   // any set that isn't the plain view can be saved, Trending or a sort on its own too
   const canSave = !embedded && !savedNow && !isPlain(f);
   // a search for a character's exact name offers the character filter, which finds their mods far better
-  const charHit = !fixedChar && f.search && f.character?.toLowerCase() !== f.search.toLowerCase()
+  const charHit = !fixedChar && !fixedKind && f.search && f.character?.toLowerCase() !== f.search.toLowerCase()
     ? chars.find((c) => c.name.toLowerCase() === f.search.toLowerCase()) ?? null : null;
-  const hidden_n = [f.kind, f.category && !f.character, f.followed, f.hideInstalled, showHidden].filter(Boolean).length;
+  const hidden_n = [!fixedKind && f.kind, !fixedKind && f.category && !f.character, f.followed, f.hideInstalled, showHidden].filter(Boolean).length;
   const clearAll = () => { setClearText((n) => n + 1); setShowHidden(false); set({ search: "", character: fixedChar ? f.character : null, category: null, kind: null, hq: false, followed: false, hideInstalled: false }); };
 
-  const hqTip = f.kind && f.kind !== "outfit"
-    ? t("The best-liked {kind} for how new they are, about the top fifth, leaving out mods you have. Creators you prioritize always show", { kind: kindLabel(f.kind).toLowerCase() })
+  const hqTip = kind && kind !== "outfit"
+    ? t("The best-liked {kind} for how new they are, about the top fifth, leaving out mods you have. Creators you prioritize always show", { kind: kindLabel(kind).toLowerCase() })
     : t("The best-liked mods for how new they are, about the top fifth of each type, leaving out mods you have. Creators you prioritize always show");
   const surprise = () => { void surpriseMe(game); };
   const surpriseMenu = (e: React.MouseEvent) => {
@@ -377,7 +396,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
       aiShown("extra", aiShow) && { label: t("Ask your chatbot for ideas"), icon: "ai", onClick: () => { void ideasTask(game).then(askAi); } },
     ]);
   };
-  /** "8 you have, 3 for adults, and 1 from creators you blocked" */
+  /** What's left out and why ("8 you have, 3 for adults, and 1 from creators you blocked"), and how many for adults.
+   *  Someone who picked Hide isn't told about mods for adults in the reasons; an empty list says so on its own. */
   const outWhy = () => {
     const n = new Map<LeftOut, number>();
     const seen = new Set<number>();
@@ -387,10 +407,15 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
       const w = leftOut(c);
       if (w) n.set(w, (n.get(w) ?? 0) + 1);
     }
-    return oxford([...n].map(([w, k]) => leftOutText(w, k)));
+    const adults = n.get("adults") ?? 0;
+    if (nsfw === "hide") n.delete("adults");
+    return { n: [...n.values()].reduce((a, b) => a + b, 0), why: oxford([...n].map(([w, k]) => leftOutText(w, k))), adults };
   };
+  const out = filteredOut > 0 ? outWhy() : null;
+  const adultsHidden = nsfw === "hide" && !!out?.adults ? t("Mods for adults are hidden.") : "";
   const emptyText = f.followed && !subIds.length ? t("Right-click a creator's name and pick Follow, and their mods show here.")
-    : filteredOut > 0 ? tn(filteredOut, "{n} mod is hidden: {why}.", "{n} mods are hidden: {why}.", { why: outWhy() })
+    : out?.n ? [tn(out.n, "{n} mod is hidden: {why}.", "{n} mods are hidden: {why}.", { why: out.why }), adultsHidden].filter(Boolean).join(" ")
+    : adultsHidden ? adultsHidden
     : f.hq && pages.dropped > 0 ? tn(pages.dropped, "{n} mod was left out by Trending.", "{n} mods were left out by Trending.")
     : f.sort === "foryou" && !lib.byMod.size ? t("Install a few mods and this fills with ones that suit them.")
     : undefined;
@@ -417,7 +442,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
         {embedded && <IconButton className="gbb-expand" icon="expand" label={t("Open the full browser (keeps these filters)")} onClick={expand} />}
       </div>
 
-      {!embedded && !fixedChar && (
+      {!embedded && !fixedChar && !fixedKind && (
         <CharRow game={game} chars={chars} value={f.character} onChange={(c) => set({ character: c })} expanded={charsOpen} onExpanded={setCharsOpen} />
       )}
 
@@ -457,7 +482,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
               {!showHidden && [...pages.pinned, ...pages.items].some((c) => hidden.includes(c.id)) && (
                 <Button icon="eye" title={t("Show the mods you picked Not interested on")} onClick={() => setShowHidden(true)}>{t("Show mods you hid")}</Button>
               )}
-              {nsfw === "hide" && filteredOut > 0 && <Button icon="eye" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</Button>}
+              {!!out?.adults && <Button icon="eye" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</Button>}
             </> : undefined}>{emptyText}</Empty>
         ) : waiting && !items.length && !pinned.length ? (
           <Waiting what={t("Asking GameBanana for mods")}>
@@ -467,8 +492,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
           </Waiting>
         ) : (
           <div ref={gridRef} className="cards gb-grid" aria-busy={waiting} onKeyDown={(e) => moveInGrid(e, e.currentTarget, ".gb-card")}>
-            {pinned.map((m) => <ModCard key={`p${m.id}`} game={game} mod={m} lib={lib} nsfw={nsfw} prio />)}
-            {items.map((m, i) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && creators[String(m.submitter.id)]?.prio)} hint={installHint && i === 0 && !pinned.length} />)}
+            {pinned.map((m) => <ModCard key={`p${m.id}`} game={game} mod={m} lib={lib} nsfw={view(m)} prio />)}
+            {items.map((m, i) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={view(m)} prio={!!(m.submitter && creators[String(m.submitter.id)]?.prio)} hint={installHint && i === 0 && !pinned.length} />)}
             {waiting && Array.from({ length: embedded ? Math.max(0, cap - pinned.length - items.length) : 6 }, (_, i) => <CardSkeleton key={`s${i}`} />)}
           </div>
         )}
@@ -487,7 +512,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
 
       {menu?.kind === "filters" && (
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("Filters")} width="24em">
-          <FiltersPanel game={game} f={f} set={set} cats={fixedChar ? [] : cats ?? []} nsfw={nsfw} following={subIds.length > 0} banner={full}
+          <FiltersPanel game={game} f={f} set={set} cats={fixedChar || fixedKind ? [] : cats ?? []} fixedKind={!!fixedKind} nsfw={nsfw} following={subIds.length > 0} banner={full}
             hiddenCount={hidden.length} showHidden={showHidden} onShowHidden={setShowHidden} startOnHidden={menu.hidden}
             onFollowed={toggleFollowed} onClear={hidden_n || chips.length ? () => { clearAll(); } : null} onPick={() => setMenu(null)} />
         </Popover>
@@ -548,22 +573,14 @@ function BrowseSearch({ search, set, clear, placeholder, firstCard }: {
   );
 }
 
-/** Hide, Blur, Show for mods for adults (the app-wide setting, with Undo). */
-export function AdultSwitch({ value, size = "sm" }: { value: NsfwMode; size?: "sm" | "md" }) {
-  return (
-    <Segmented<NsfwMode> label={t("Mods for adults")} size={size} value={value} onChange={setNsfw} options={[
-      { value: "hide", label: t("Hide"), title: nsfwTip("hide") },
-      { value: "blur", label: t("Blur"), title: nsfwTip("blur") },
-      { value: "show", label: t("Show"), title: nsfwTip("show") },
-    ]} />
-  );
-}
 
 
 /** Everything past sort and Trending, in one popover: type, category, two switches, mods for adults and saved
  *  sets. Each pick applies at once and leaves it open, so several can be set in a row. */
-function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick }: {
+function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick, fixedKind }: {
   game: GameId; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;
+  /** The page is one type of mod: no Type choice. */
+  fixedKind?: boolean;
   /** Show the banner's switch (the full Browse page has the banner). */
   banner: boolean;
   /** Mods hidden with Not interested, and whether they show for now. */
@@ -573,6 +590,7 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
   onFollowed: () => void; onClear: (() => void) | null; onPick: () => void;
 }) {
   const [listOpen, setListOpen] = useState(!!startOnHidden);
+  const adultApart = adultSetApart(nsfw, ratingChoicesPref.use());
   const root = useRef<HTMLDivElement>(null);
   // the popover puts focus on its first entry once it's placed; two frames later it moves to the hidden mods, so the
   // keyboard and controller start there
@@ -591,13 +609,15 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
   }, [startOnHidden]);
   return (
     <div ref={root} className="gbb-fp">
-      <div className="gbb-fp-s" role="group" aria-label={t("Type")}>
-        <span className="gbb-fp-h">{t("Type")}</span>
-        <div className="gbb-fp-o">
-          <Chip on={!f.kind} onClick={() => set({ kind: null })} title={t("Every type of mod")}>{t("All")}</Chip>
-          {KINDS.map((k) => <Chip key={k.value} on={f.kind === k.value} onClick={() => set({ kind: f.kind === k.value ? null : k.value })} title={kindTitle(k, game)}>{k.label}</Chip>)}
+      {!fixedKind && (
+        <div className="gbb-fp-s" role="group" aria-label={t("Type")}>
+          <span className="gbb-fp-h">{t("Type")}</span>
+          <div className="gbb-fp-o">
+            <Chip on={!f.kind} onClick={() => set({ kind: null })} title={t("Every type of mod")}>{t("All")}</Chip>
+            {KINDS.map((k) => <Chip key={k.value} on={f.kind === k.value} onClick={() => set({ kind: f.kind === k.value ? null : k.value })} title={kindTitle(k, game)}>{k.label}</Chip>)}
+          </div>
         </div>
-      </div>
+      )}
       {cats.length > 0 && (
         <div className="gbb-fp-s" role="group" aria-label={t("GameBanana category")}>
           <span className="gbb-fp-h" title={t("Where the creator filed the mod on GameBanana")}>{t("GameBanana category")}</span>
@@ -628,7 +648,10 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
       </div>
       <div className="gbb-fp-s gbb-fp-row">
         <span className="gbb-fp-h">{t("Mods for adults")}</span>
-        <AdultSwitch value={nsfw} />
+        <AdultSwitch />
+        {adultApart && (
+          <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => { onPick(); go({ view: "settings", section: "set-nsfw" }); }}>{t("Set by rating")}</button>
+        )}
       </div>
       <div className="gbb-fp-s">
         <span className="gbb-fp-h">{t("Saved filters")}</span>

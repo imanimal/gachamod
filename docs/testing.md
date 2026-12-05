@@ -257,6 +257,9 @@ a real install, on a copy of the Mods folder, before telling people it works.
   trailing slash, an archive URL) and that the mod lands in its own game. Click the same file again: "already in
   Mods", no second copy. Click the newest file of a mod with an update: the old copy is replaced. A game with no Mods
   folder asks first and the download carries on after. A tool's 1-click opens its page.
+- Remote Install, once GameBanana registers gachamod: pair from Settings, GameBanana account, and from the site's
+  Enroll & Pair link. Send a mod with Remote Install from a phone and check it installs within a minute. Check the
+  alias GameBanana gave matches `REMOTE_ALIAS` and that the queue empties after it's read.
 - Dragging a link onto the window does nothing, since the window only gets file paths from a drop. Pasting it works.
 - Integrated Mod Manager, per game: the store and links folder names, whether links are symlinks or junctions, what
   they're called (the mod's name or its category), the `config<CODE>.json` shape (`data`, `presets` with `name`,

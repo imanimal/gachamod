@@ -1,5 +1,5 @@
-//! `.gachamod` files: mods, how they are set up and profiles, in one file to share or to move to another PC. A zip
-//! with `gachamod.json` (Manifest) at the root. Owner: MODTOOLS area (docs/spec.md, ".gachamod").
+//! `.gmod` files: mods, how they are set up and profiles, in one file to share or to move to another PC. A zip
+//! with `gachamod.json` (Manifest) at the root. Owner: MODTOOLS area (docs/spec.md, ".gmod").
 //!
 //! Format 2 is mostly a link list. A mod from GameBanana is stored as its link plus how it was set up (its folder,
 //! on or off, picked options, key edits, name, tags and notes), so a file with a whole library is a few KB and the
@@ -30,7 +30,9 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub const EXTENSION: &str = "gachamod";
+/// Shared packs save as .gmod. Files from before the rename end in .gachamod and still open.
+pub const EXTENSION: &str = "gmod";
+pub const OLD_EXTENSION: &str = "gachamod";
 pub const MANIFEST: &str = "gachamod.json";
 pub const FORMAT: u32 = 2;
 /// Mods with no link whose files add up to this much or less go in by default (a file that still fits in a chat
@@ -138,6 +140,10 @@ pub struct ExportRequest {
     pub files: String,
     /// Picked options and key edits.
     pub include_vars: bool,
+    /// Which of the mods go in: "on", "off" or empty for all of them.
+    pub only: String,
+    /// Leave the profiles out (scopes "game" and "all").
+    pub skip_profiles: bool,
     pub title: Option<String>,
     /// Full path of the file to write (the UI asks with a save dialog).
     pub dest: String,
@@ -168,6 +174,11 @@ pub struct ExportPlan {
     pub unlinked_size: u64,
     pub total_size: u64,
     pub profiles: u32,
+    /// Mods on and off, and profiles, before `only` and `skip_profiles` leave any out, so the window offers only
+    /// choices that change something.
+    pub all_on: u32,
+    pub all_off: u32,
+    pub all_profiles: u32,
     /// The "files" choice the window starts on.
     pub suggested: String,
     /// Names of mods without a link (up to 30), so the window can say which.
@@ -409,6 +420,10 @@ fn is_image(name: &str) -> bool { matches!(ext_of(name).as_str(), "png" | "jpg" 
 
 fn is_web(url: &str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
 
+/// A picture on GameBanana's image host, the only web picture a pack may name: any other host would learn who
+/// opened the file and when.
+fn gb_image(url: &str) -> bool { url.starts_with("https://images.gamebanana.com/") }
+
 fn game_name(game: &str) -> String { crate::games::def(game).map(|g| g.name.to_string()).unwrap_or_else(|| game.to_string()) }
 
 fn linked(m: &ModEntry) -> bool { m.source.as_ref().is_some_and(|s| s.mod_id > 0) }
@@ -489,13 +504,47 @@ fn pick(db: &Db, req: &ExportRequest, with_vars: bool) -> Result<(String, Vec<Pi
     Ok((scope.to_string(), parts))
 }
 
+/// What the export window counts before `only` and `skip_profiles` leave things out: mods on, mods off, profiles.
+type Counts = (u32, u32, u32);
+
+/// Leave out the mods and profiles the request doesn't want. A profile file keeps its mods: they are on in it.
+fn narrow(req: &ExportRequest, scope: &str, parts: Vec<Picked>) -> (Vec<Picked>, Counts) {
+    let mut counts = (0, 0, 0);
+    for p in &parts {
+        let on = p.mods.iter().filter(|m| m.enabled).count() as u32;
+        counts.0 += on;
+        counts.1 += p.mods.len() as u32 - on;
+        counts.2 += p.profiles.len() as u32;
+    }
+    if scope == "profile" { return (parts, counts); }
+    let keep = |m: &ModEntry| match req.only.as_str() { "on" => m.enabled, "off" => !m.enabled, _ => true };
+    let multi = scope == "all";
+    let mut out = Vec::new();
+    for mut p in parts {
+        if !req.only.is_empty() {
+            p.mods.retain(keep);
+            let ids: HashSet<String> = p.mods.iter().map(|m| m.id.clone()).collect();
+            p.vars.retain(|id, _| ids.contains(id));
+            for (_, snap) in &mut p.profiles {
+                snap.mods.retain(|m| ids.contains(&m.mod_id));
+                snap.vars.retain(|v| ids.contains(&v.mod_id));
+            }
+        }
+        if req.skip_profiles { p.profiles.clear(); }
+        if multi && p.mods.is_empty() { continue; }
+        out.push(p);
+    }
+    (out, counts)
+}
+
 fn default_title(scope: &str, parts: &[Picked]) -> String {
     let first = parts.first();
     let short = first.and_then(|p| crate::games::def(&p.game)).map(|g| g.short).unwrap_or("Game");
     match scope {
         "profile" => first.and_then(|p| p.profiles.first()).map(|(p, _)| p.name.clone()).unwrap_or_else(|| "Profile".into()),
         "all" => "All my mods".into(),
-        "game" => format!("{short} mods and profiles"),
+        "game" if parts.iter().any(|p| !p.profiles.is_empty()) => format!("{short} mods and profiles"),
+        "game" => format!("{short} mods"),
         _ => match first.map(|p| p.mods.as_slice()) {
             Some([one]) => one.name.clone(),
             _ => format!("{short} mods"),
@@ -506,7 +555,8 @@ fn default_title(scope: &str, parts: &[Picked]) -> String {
 /// What an export would hold and how big the choices make it.
 pub fn plan(db: &Db, req: &ExportRequest) -> Result<ExportPlan> {
     let (scope, parts) = pick(db, req, false)?;
-    let mut p = ExportPlan { title: default_title(&scope, &parts), ..Default::default() };
+    let (parts, (all_on, all_off, all_profiles)) = narrow(req, &scope, parts);
+    let mut p = ExportPlan { title: default_title(&scope, &parts), all_on, all_off, all_profiles, ..Default::default() };
     let mut links = Vec::new();
     for part in &parts {
         p.games.push(part.game.clone());
@@ -556,6 +606,7 @@ pub fn export(db: &Shared, req: &ExportRequest, progress: &dyn Fn(u64, u64)) -> 
     if !matches!(mode, "links" | "unlinked" | "files") { return Err(Error::Invalid(format!("\"{mode}\" isn't a way gachamod can save mods"))); }
     // the rows, holding the database only for that
     let (scope, parts) = pick(&lock(db), req, req.include_vars)?;
+    let (parts, _) = narrow(req, &scope, parts);
     if parts.iter().all(|p| p.mods.is_empty() && p.profiles.is_empty()) {
         return Err(Error::Invalid("There are no mods to export. Pick at least one".into()));
     }
@@ -690,19 +741,23 @@ fn new_part(dest: &Path) -> Result<(PathBuf, File)> {
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<File>> {
     let f = File::open(path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { Error::Invalid("That file isn't there any more".into()) } else { e.into() })?;
-    zip::ZipArchive::new(f).map_err(|_| Error::Archive("This isn't a .gachamod file, or it is damaged".into()))
+    zip::ZipArchive::new(f).map_err(|_| Error::Archive("This isn't a .gmod file, or it is damaged".into()))
 }
 
 /// Read and check `gachamod.json`. Format 1's one game comes back as `games[0]`.
 fn read_manifest(z: &mut zip::ZipArchive<File>) -> Result<Manifest> {
     let mut text = String::new();
     {
-        let mut f = z.by_name(MANIFEST).map_err(|_| Error::Archive("This isn't a .gachamod file: it has no gachamod.json inside".into()))?;
-        if f.size() > 16 * 1024 * 1024 { return Err(Error::Archive("This .gachamod file's list of mods is too large to read".into())); }
-        f.read_to_string(&mut text).map_err(|_| Error::Archive("This .gachamod file is damaged. Ask for it again".into()))?;
+        let mut f = z.by_name(MANIFEST).map_err(|_| Error::Archive("This isn't a .gmod file: it has no gachamod.json inside".into()))?;
+        // the size in the zip is the sender's word: the read stops one byte past the limit whatever it says
+        const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
+        let too_big = || Error::Archive("This .gmod file's list of mods is too large to read".into());
+        if f.size() > MAX_MANIFEST { return Err(too_big()); }
+        (&mut f).take(MAX_MANIFEST + 1).read_to_string(&mut text).map_err(|_| Error::Archive("This .gmod file is damaged. Ask for it again".into()))?;
+        if text.len() as u64 > MAX_MANIFEST { return Err(too_big()); }
     }
-    let mut m: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Error::Archive("This .gachamod file's list of mods is damaged".into()))?;
-    if m.format == 0 { return Err(Error::Archive("This .gachamod file's list of mods is damaged".into())); }
+    let mut m: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Error::Archive("This .gmod file's list of mods is damaged".into()))?;
+    if m.format == 0 { return Err(Error::Archive("This .gmod file's list of mods is damaged".into())); }
     if m.format > FORMAT {
         return Err(Error::Invalid(format!("This file was made by a newer gachamod (pack format {}). Update gachamod, then open it again", m.format)));
     }
@@ -710,17 +765,23 @@ fn read_manifest(z: &mut zip::ZipArchive<File>) -> Result<Manifest> {
         let profiles = m.profile.take().map(|p| vec![PackedProfile { active: true, ..p }]).unwrap_or_default();
         m.games.push(GamePart { game: std::mem::take(&mut m.game), mods: std::mem::take(&mut m.mods), profiles });
     }
-    if m.games.is_empty() { return Err(Error::Archive("This .gachamod file has nothing in it".into())); }
+    if m.games.is_empty() { return Err(Error::Archive("This .gmod file has nothing in it".into())); }
+    // a GameBanana mod's link is rebuilt from its id, so "Open on GameBanana" opens the page it names
+    for s in m.games.iter_mut().flat_map(|g| g.mods.iter_mut()).filter_map(|pm| pm.sidecar.source.as_mut()).filter(|s| s.mod_id > 0) {
+        s.url = gb_page(s.mod_id);
+    }
     Ok(m)
 }
+
+fn gb_page(mod_id: u64) -> String { format!("https://gamebanana.com/mods/{mod_id}") }
 
 /// The game must be known and have a Mods folder.
 fn check_game(db: &Db, game: &str) -> Result<()> {
     if crate::games::def(game).is_none() {
-        return Err(Error::Invalid(format!("This .gachamod file is for a game this version of gachamod doesn't know (\"{game}\"). Update gachamod, then open it again")));
+        return Err(Error::Invalid(format!("This .gmod file is for a game this version of gachamod doesn't know (\"{game}\"). Update gachamod, then open it again")));
     }
     if crate::games::paths(db, game)?.mods_dir.is_none() {
-        return Err(Error::NotSetUp(format!("This .gachamod file is for {}, which isn't set up yet. Set it up in Settings, then open the file again", game_name(game))));
+        return Err(Error::NotSetUp(format!("This .gmod file is for {}, which isn't set up yet. Set it up in Settings, then open the file again", game_name(game))));
     }
     Ok(())
 }
@@ -755,10 +816,35 @@ fn dir_prefix(pm: &PackedMod) -> Option<String> {
 /// The entry to show as a packed mod's preview, or a remote URL.
 enum PreviewSrc { Entry(usize, String), Url(String) }
 
-fn find_preview(pm: &PackedMod, names: &[(usize, String)]) -> Option<PreviewSrc> {
-    if let Some(p) = pm.sidecar.preview.as_deref() { if is_web(p) { return Some(PreviewSrc::Url(p.to_string())); } }
+/// The files right inside each folder of the pack, by folder ("mods/0/"), so finding a mod's preview doesn't walk
+/// every entry once per mod.
+type Folders<'a> = HashMap<&'a str, Vec<&'a (usize, String)>>;
+
+fn folders(names: &[(usize, String)]) -> Folders<'_> {
+    let mut out: Folders = HashMap::new();
+    for e in names {
+        if let Some(k) = e.1.rfind('/').filter(|&k| k + 1 < e.1.len()) { out.entry(&e.1[..=k]).or_default().push(e); }
+    }
+    out
+}
+
+/// What the files under each folder of the pack say they unpack to ("mods/0/" -> bytes), nested folders included.
+fn folder_sizes<'a>(z: &mut zip::ZipArchive<File>, names: &'a [(usize, String)]) -> HashMap<&'a str, u64> {
+    let mut out: HashMap<&str, u64> = HashMap::new();
+    for (i, n) in names {
+        let Ok(size) = z.by_index_raw(*i).map(|f| f.size()) else { continue };
+        for (k, _) in n.match_indices('/') {
+            let s = out.entry(&n[..=k]).or_default();
+            *s = s.saturating_add(size);
+        }
+    }
+    out
+}
+
+fn find_preview(pm: &PackedMod, folders: &Folders) -> Option<PreviewSrc> {
+    if let Some(p) = pm.sidecar.preview.as_deref() { if gb_image(p) { return Some(PreviewSrc::Url(p.to_string())); } }
     let prefix = dir_prefix(pm)?;
-    let root: Vec<&(usize, String)> = names.iter().filter(|(_, n)| n.starts_with(&prefix) && !n[prefix.len()..].contains('/') && n.len() > prefix.len()).collect();
+    let root: &[&(usize, String)] = folders.get(prefix.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
     let file = |(_, n): &&(usize, String)| n[prefix.len()..].to_string();
     let pick = root.iter().find(|e| { let f = file(e).to_ascii_lowercase(); f.starts_with("preview.") && is_image(&f) })
         .or_else(|| pm.sidecar.preview.as_deref().and_then(|p| root.iter().find(|e| file(e).eq_ignore_ascii_case(p))))
@@ -782,15 +868,21 @@ fn pack_key(path: &Path) -> String {
     hex::encode(&h.finalize()[..8])
 }
 
-fn preview_of(z: &mut zip::ZipArchive<File>, pm: &PackedMod, n: usize, names: &[(usize, String)], cache: &Path) -> Option<String> {
-    match find_preview(pm, names)? {
+/// The most a pack's previews may take on disk when it is opened. Mods past it show without a picture.
+const PREVIEW_BUDGET: u64 = 256 * 1024 * 1024;
+
+fn preview_of(z: &mut zip::ZipArchive<File>, pm: &PackedMod, folders: &Folders, cache: &Path, budget: &mut u64) -> Option<String> {
+    match find_preview(pm, folders)? {
         PreviewSrc::Url(u) => Some(u),
         PreviewSrc::Entry(i, name) => {
             if !is_image(&name) { return None; }
-            let out = cache.join(format!("{n}.{}", ext_of(&name)));
+            // named after the entry, so mods that share a folder share one picture
+            let out = cache.join(format!("e{i}.{}", ext_of(&name)));
             if !out.is_file() {
                 let f = z.by_index(i).ok()?;
-                save_capped(f, &out, PICTURE_MAX).ok()?;
+                if f.size() > *budget { return None; }
+                let max = PICTURE_MAX.min(*budget);
+                *budget -= save_capped(f, &out, max).ok()?;
             }
             Some(out.to_string_lossy().into_owned())
         }
@@ -801,17 +893,18 @@ fn preview_of(z: &mut zip::ZipArchive<File>, pm: &PackedMod, n: usize, names: &[
 const PICTURE_MAX: u64 = 32 * 1024 * 1024;
 
 /// Save a zip entry to `out`, whole or not at all: it goes to a temporary file first, and one bigger than `max` (by
-/// what the zip says or what comes out) is dropped.
-fn save_capped(mut f: zip::read::ZipFile<'_, File>, out: &Path, max: u64) -> Result<()> {
+/// what the zip says or what comes out) is dropped. Returns the bytes written.
+fn save_capped(mut f: zip::read::ZipFile<'_, File>, out: &Path, max: u64) -> Result<u64> {
     if f.size() > max { return Err(Error::Archive("The picture is too big".into())); }
     if let Some(dir) = out.parent() { fs::create_dir_all(dir)?; }
     let tmp = out.with_file_name(format!(".{}.{}.part", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &library::new_id()[..8]));
-    let done = (|| -> Result<()> {
+    let done = (|| -> Result<u64> {
         let mut w = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         let n = io::copy(&mut (&mut f).take(max + 1), &mut w)?;
         if n > max { return Err(Error::Archive("The picture is too big".into())); }
         drop(w);
-        ini::rename_retry(&tmp, out)
+        ini::rename_retry(&tmp, out)?;
+        Ok(n)
     })();
     if done.is_err() { let _ = fs::remove_file(&tmp); }
     done
@@ -826,6 +919,9 @@ pub fn inspect(db: &Db, path: &Path) -> Result<PackPreview> {
     let mut z = open_zip(path)?;
     let manifest = read_manifest(&mut z)?;
     let names = entry_names(&mut z);
+    let folders = folders(&names);
+    let sizes = folder_sizes(&mut z, &names);
+    let mut budget = PREVIEW_BUDGET;
     let cache = data_dir_of(db).join("cache").join("packs").join(pack_key(path));
     let mut out = PackPreview {
         path: path.to_string_lossy().into_owned(), manifest_ok: true, format: manifest.format, kind: manifest.kind.clone(),
@@ -844,11 +940,13 @@ pub fn inspect(db: &Db, path: &Path) -> Result<PackPreview> {
         if let Err(e) = ready { if first_error.is_none() { first_error = Some(e); } }
         for pm in &part.mods {
             let how = if pm.inside() { "inside" } else if pm.link().is_some() { "download" } else { "missing" };
-            if pm.inside() { out.total_size += pm.size; } else if pm.link().is_some() { out.download_size += pm.size; }
+            // a mod in the file shows what its files unpack to, not the size the manifest gives
+            let size = if pm.inside() { dir_prefix(pm).and_then(|p| sizes.get(p.as_str()).copied()).unwrap_or(0) } else { pm.size };
+            if pm.inside() { out.total_size = out.total_size.saturating_add(size); } else if pm.link().is_some() { out.download_size = out.download_size.saturating_add(size); }
             out.mods.push(PackPreviewMod {
                 index: n as u32, game: part.game.clone(), name: pm.name(), character: pm.sidecar.character.clone(), rel_path: pm.rel_path.clone(),
-                size: pm.size, enabled: pm.enabled, existing: find_existing(pm, &library, &mut used).map(|m| m.id.clone()),
-                preview: preview_of(&mut z, pm, n, &names, &cache), how: how.into(),
+                size, enabled: pm.enabled, existing: find_existing(pm, &library, &mut used).map(|m| m.id.clone()),
+                preview: preview_of(&mut z, pm, &folders, &cache, &mut budget), how: how.into(),
                 gb_mod_id: pm.link().map(|s| s.mod_id), url: pm.link().map(|s| if s.url.is_empty() { format!("https://gamebanana.com/mods/{}", s.mod_id) } else { s.url.clone() }),
             });
             n += 1;
@@ -891,7 +989,7 @@ enum Outcome { Added(String), Replaced(String), Skipped }
 fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)], n: usize, pm: &PackedMod, existing: Option<&ModEntry>,
     mode: &str, notes: &mut Vec<String>, t: &mut Throttle) -> Result<Outcome> {
     if existing.is_some() && !matches!(mode, "replace" | "keep_both") { return Ok(Outcome::Skipped); }
-    let prefix = dir_prefix(pm).ok_or_else(|| Error::Archive("the mod's folder points outside the .gachamod file".into()))?;
+    let prefix = dir_prefix(pm).ok_or_else(|| Error::Archive("the mod's folder points outside the .gmod file".into()))?;
     let display = pm.name();
 
     // 1. extract to staging, never more files or bytes than the pack says it holds and the drive has room for
@@ -901,12 +999,14 @@ fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)
     if mine.len() > crate::archive::MAX_FILES || claimed > crate::archive::MAX_BYTES { return Err(Error::Archive(crate::archive::TOO_BIG.into())); }
     crate::platform::ensure_room(&ctx.staging, claimed)?;
     fs::create_dir_all(&stage)?;
-    let damaged = || Error::Archive("the .gachamod file is damaged. Ask for it again".into());
+    let damaged = || Error::Archive("the .gmod file is damaged. Ask for it again".into());
     let mut refused: Vec<String> = Vec::new();
     for (i, name) in mine {
         let rest = &name[prefix.len()..];
         let Some(rel) = crate::archive::safe_relative(rest) else { refused.push(rest.to_string()); continue };
         if crate::archive::safe_relative(name).is_none() { refused.push(rest.to_string()); continue; }
+        // .url, .lnk, .scf and .library-ms files can make Windows contact a network share when the folder opens
+        if crate::archive::shell_link(&rel) { continue; }
         let target = stage.join(&rel);
         if let Some(p) = target.parent() { fs::create_dir_all(p)?; }
         let mut f = z.by_index(*i).map_err(|_| damaged())?;
@@ -924,6 +1024,7 @@ fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)
     let mut sidecar = pm.sidecar.clone();
     if sidecar.id.trim().is_empty() || (existing.is_some() && mode == "keep_both") { sidecar.id = library::new_id(); }
     if sidecar.name.trim().is_empty() { sidecar.name = display.clone(); }
+    if sidecar.preview.as_deref().is_some_and(|p| is_web(p) && !gb_image(p)) { sidecar.preview = None; }
     if sidecar.installed_at == 0 { sidecar.installed_at = crate::db::now(); }
     library::write_sidecar(&stage, &sidecar)?;
 
@@ -1006,7 +1107,7 @@ fn link_request(game: &str, pm: &PackedMod, setup: ModSetup, replaces: Option<St
         file_name: src.file_name.clone().unwrap_or_default(), size: 0, md5: None,
         meta: InstallMeta {
             name: Some(pm.name()), character: sc.character.clone(), category: None, source: Some(src), version: sc.version.clone(), nsfw: sc.nsfw,
-            preview_url: sc.preview.clone().filter(|p| p.starts_with("https://")), replaces, setups: vec![setup],
+            preview_url: sc.preview.clone().filter(|p| gb_image(p)), replaces, setups: vec![setup],
         },
         thumb: None, local_path: None, alternates: Vec::new(),
     })
@@ -1044,10 +1145,14 @@ fn import_all(db: &Shared, z: &mut zip::ZipArchive<File>, manifest: &Manifest, o
     let count: usize = manifest.games.iter().map(|g| g.mods.len()).sum();
     let chosen: HashSet<usize> = if opts.only.is_empty() { (0..count).collect() } else { opts.only.iter().map(|&i| i as usize).filter(|&i| i < count).collect() };
     let all_mods: Vec<&PackedMod> = manifest.games.iter().flat_map(|g| &g.mods).collect();
-    let total: u64 = chosen.iter().filter_map(|&i| dir_prefix(all_mods[i])).map(|p| {
-        names.iter().filter(|(_, n)| n.starts_with(&p)).filter_map(|(i, _)| z.by_index_raw(*i).ok().map(|f| f.size())).sum::<u64>()
-    }).sum();
+    let sizes = folder_sizes(z, &names);
+    let total: u64 = chosen.iter().filter_map(|&i| dir_prefix(all_mods[i])).filter_map(|p| sizes.get(p.as_str()).copied()).fold(0u64, u64::saturating_add);
     let mode = if opts.on_existing.is_empty() { "skip" } else { opts.on_existing.as_str() };
+    // the whole pack against the limits, before anything comes out: mods may share or overlap their files, so each
+    // mod passing them alone isn't enough. When copies already here are skipped, `total` counts them too, so free
+    // space is left to each mod's own check
+    if total > crate::archive::MAX_BYTES { return Err(Error::Archive("This .gmod file unpacks to more than 128 GB, too much to import".into())); }
+    if mode != "skip" { crate::platform::ensure_room(staging.ancestors().find(|p| p.exists()).unwrap_or(staging), total)?; }
     let mut t = Throttle::new(progress, total);
     let mut res = ImportResult::default();
     let mut base = 0usize;
@@ -1146,7 +1251,7 @@ fn import_all(db: &Shared, z: &mut zip::ZipArchive<File>, manifest: &Manifest, o
 /// file when it is inside.
 fn make_profile(db: &Shared, z: &mut zip::ZipArchive<File>, names: &[(usize, String)], part: &GamePart, pp: &PackedProfile, local: &HashMap<usize, String>, data_dir: &Path) -> Result<i64> {
     let banner = match pp.banner.as_deref() {
-        Some(b) if b.starts_with("https://") || b.starts_with("http://") => Some(b.to_string()),
+        Some(b) if gb_image(b) => Some(b.to_string()),
         Some(b) => names.iter().find(|(_, n)| n == b && n.starts_with("media/") && is_image(n) && crate::archive::safe_relative(n).is_some()).and_then(|(i, n)| {
             let out = data_dir.join("media").join("banners").join(format!("{}.{}", library::new_id(), ext_of(n)));
             save_capped(z.by_index(*i).ok()?, &out, PICTURE_MAX).ok()?;

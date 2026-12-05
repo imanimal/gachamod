@@ -640,6 +640,27 @@ fn run_hook(h: &Hook, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Open a web link, file or folder with its default program. ShellExecuteW takes the target as one string and no
+/// shell reads it, so `&`, `|` or `%` in a link or folder name stay part of it (`cmd /C start` would run them).
+pub fn shell_open(target: &str) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (op, f) = (w("open"), w(target));
+        // SAFETY: both pointers are NUL-terminated UTF-16 buffers that live until the call returns.
+        let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
+        if r > 32 { return Ok(()); }
+        Err(Error::detailed(Error::Invalid("Windows couldn't open that".into()), format!("{target} (Windows error {r})")))
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(target).spawn()?;
+        Ok(())
+    }
+}
+
 /// Start an exe the way Explorer does, so one that needs admin shows the usual prompt instead of failing.
 pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

@@ -729,16 +729,7 @@ mod tests {
     }
 
     /// A directory link: a symlink when Windows allows it, else a junction.
-    fn link_dir(target: &Path, link: &Path) -> bool {
-        #[cfg(windows)]
-        {
-            if std::os::windows::fs::symlink_dir(target, link).is_ok() { return true; }
-            std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target)
-                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-        }
-        #[cfg(not(windows))]
-        { std::os::unix::fs::symlink(target, link).is_ok() }
-    }
+    fn link_dir(target: &Path, link: &Path) -> bool { crate::migrate::make_link(target, link) }
 
     fn no_roster() -> Matcher { Matcher::plain(&[]) }
 

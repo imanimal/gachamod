@@ -189,6 +189,21 @@ fn package_file(root: Option<&Path>, rel: &str, exts: &[&str], what: &str) -> Re
     Ok(())
 }
 
+/// An `open` link: "someapp://..." with a scheme the app registered. Web, file and script schemes and the Windows
+/// handlers that open remote folders or other programs (search-ms:, ms-*, mk: ...) are refused, and the rest of the
+/// link may hold only plain URL characters, so no part of it reads as a command, a quote or a %VAR%.
+fn app_link_ok(o: &str) -> bool {
+    let Some((scheme, rest)) = o.split_once("://") else { return false };
+    let scheme = scheme.to_ascii_lowercase();
+    let b = scheme.as_bytes();
+    let shape = (2..=32).contains(&b.len()) && b[0].is_ascii_lowercase()
+        && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'+' | b'-'));
+    let blocked = matches!(scheme.as_str(), "http" | "https" | "ftp" | "file" | "javascript" | "vbscript" | "data" | "about" | "blob"
+        | "shell" | "gachamod" | "gmext" | "mk" | "its" | "hcp" | "res")
+        || ["ms-", "search", "microsoft", "windows"].iter().any(|p| scheme.starts_with(p));
+    shape && !blocked && rest.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._~/?#[]@+,;=:".contains(&c))
+}
+
 /// Check a manifest (and its files when `root` is given). Origins in `permissions.net` come back normalised.
 pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
     if m.format > FORMAT { return Err(bad(format!("\"{}\" needs a newer gachamod", m.name))); }
@@ -239,11 +254,8 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
             let o = origin_of(r).ok_or_else(|| bad(format!("\"running\" for {} must be an http link on this PC or an https link", a.name)))?;
             if !m.permissions.net.contains(&o) { return Err(bad(format!("Add {o} to permissions.net to check whether {} runs", a.name))); }
         }
-        if let Some(o) = &a.open {
-            let scheme = o.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
-            let ok = !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'+')
-                && !matches!(scheme.as_str(), "http" | "https" | "file" | "javascript" | "data" | "ms-settings" | "shell" | "gachamod");
-            if !ok { return Err(bad(format!("\"open\" for {} must be a link that opens the app, like someapp://", a.name))); }
+        if a.open.as_deref().is_some_and(|o| !app_link_ok(o)) {
+            return Err(bad(format!("\"open\" for {} must be a link that opens the app, like someapp://", a.name)));
         }
     }
     Ok(m)
@@ -408,8 +420,8 @@ fn purge_trash(data_dir: &Path) {
     }
 }
 
-/// Put a staged package (a checked folder in staging) in place, replacing an installed one.
-fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>) -> Result<InstallResult> {
+/// Put a staged package (a checked folder in staging) in place, replacing an installed one. `off` puts it in turned off.
+fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>, off: bool) -> Result<InstallResult> {
     let mut st = states(db);
     if st.get(&m.id).is_some_and(|s| s.path.is_some()) {
         return Err(Error::Conflict(format!("{} is linked to a folder for development. Unlink it first", m.name)));
@@ -431,7 +443,7 @@ fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<Str
         if let Some(key) = &replaced { let _ = crate::platform::rename_new(&trash_root(data_dir).join(key), &dest); }
         return Err(e);
     }
-    let on = st.get(&m.id).is_none_or(|s| s.on);
+    let on = !off && st.get(&m.id).is_none_or(|s| s.on);
     st.insert(m.id.clone(), State { on, from, at: db::now(), path: None });
     save_states(db, &st)?;
     Ok(InstallResult { extension: entry(data_dir, &m.id, st.get(&m.id)), replaced })
@@ -489,16 +501,43 @@ pub fn unpack(zip_path: &Path, dest: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Install a package zip. `expect` is the (id, version) a repo listed; a package that says otherwise is refused.
-pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<(&str, &str)>, from: Option<String>) -> Result<InstallResult> {
+/// A `permissions.files` entry, compared without case, slash style or a trailing slash.
+fn folder_key(f: &str) -> String { f.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase() }
+
+/// Whether `wide` reaches something `narrow` doesn't: a permission or another app.
+fn asks_more(wide: &Permissions, wide_needs: &[&str], narrow: &Permissions, narrow_needs: &[&str]) -> bool {
+    let files: Vec<String> = narrow.files.iter().map(|f| folder_key(f)).collect();
+    (wide.library && !narrow.library) || (wide.player && !narrow.player)
+        || wide.net.iter().any(|o| !narrow.net.contains(o))
+        || wide.files.iter().any(|f| !files.contains(&folder_key(f)))
+        || wide_needs.iter().any(|n| !narrow_needs.contains(n))
+}
+
+/// Install a package zip. `expect` is what a repo listed for it: a package whose id, version, kind or permissions
+/// say otherwise is refused, so the card people read before installing is what they get. An update from a repo that
+/// asks for more than the installed version did goes in turned off, and the result says so (`enabled` is false).
+pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<&IndexEntry>, from: Option<String>) -> Result<InstallResult> {
     let stage = new_staging(data_dir, "zip")?;
     let result = (|| {
         let dir = unpack(zip_path, &stage)?;
         let m = read_manifest(&dir)?;
-        if let Some((id, ver)) = expect {
-            if m.id != id || m.version != ver { return Err(bad(format!("The download is {} {} but the repo listed {id} {ver}", m.id, m.version))); }
+        let needs: Vec<&str> = m.needs.iter().map(|a| a.name.as_str()).collect();
+        let mut off = false;
+        if let Some(e) = expect {
+            if m.id != e.id || m.version != e.version { return Err(bad(format!("The download is {} {} but the repo listed {} {}", m.id, m.version, e.id, e.version))); }
+            let listed: Vec<&str> = e.needs.iter().map(|n| n.name.trim()).collect();
+            if m.kind() != e.kind || asks_more(&m.permissions, &needs, &e.permissions, &listed) {
+                return Err(bad(format!("The download of {} asks for more than the repo listed, so it wasn't installed", m.name)));
+            }
+            let st = states(db);
+            if st.get(&m.id).is_some_and(|s| s.on && s.path.is_none()) {
+                if let Ok(old) = read_manifest(&root(data_dir).join(&m.id)) {
+                    let had: Vec<&str> = old.needs.iter().map(|a| a.name.as_str()).collect();
+                    off = asks_more(&m.permissions, &needs, &old.permissions, &had);
+                }
+            }
         }
-        place(db, data_dir, &dir, &m, from)
+        place(db, data_dir, &dir, &m, from, off)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
@@ -529,7 +568,7 @@ pub fn install_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<Install
             if count > MAX_FILES || total > MAX_UNPACKED { return Err(bad("That folder is too big for a package (2000 files, 64 MB)")); }
             fs::copy(e.path(), &t)?;
         }
-        place(db, data_dir, &dest, &m, None)
+        place(db, data_dir, &dest, &m, None, false)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
@@ -569,7 +608,7 @@ pub fn restore(db: &Db, data_dir: &Path, key: &str) -> Result<InstallResult> {
     if !from.is_dir() { return Err(bad("That copy is gone from the trash")); }
     let m = read_manifest(&from)?;
     let prev = states(db).get(id).and_then(|s| s.from.clone());
-    place(db, data_dir, &from, &m, prev)
+    place(db, data_dir, &from, &m, prev, false)
 }
 
 /// A linked folder's link (for its Unlink undo).
@@ -702,24 +741,35 @@ pub struct FetchResponse {
     pub body: String,
 }
 
+static EXT_LOCAL: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static EXT_REMOTE: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+/// The clients package calls go through, built once so certificates load once and connections are reused. They
+/// never follow redirects (one could leave the allowed origins) and keep no cookies. Calls to this PC skip any proxy.
+fn ext_client(local: bool) -> Result<&'static reqwest::Client> {
+    let cell = if local { &EXT_LOCAL } else { &EXT_REMOTE };
+    if let Some(c) = cell.get() { return Ok(c); }
+    let mut b = reqwest::Client::builder()
+        .user_agent(crate::user_agent())
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(if local { 2 } else { 10 }));
+    if local { b = b.no_proxy(); }
+    let c = b.build()?;
+    Ok(cell.get_or_init(|| c))
+}
+
 /// Call a web address for a package. Redirects aren't followed (they could leave the allowed origins); cookies
 /// aren't kept.
 pub async fn fetch(m: &Manifest, req: FetchRequest) -> Result<FetchResponse> {
     let u = allowed_url(m, &req.url)?;
     let local = u.host_str().is_some_and(is_loopback);
-    let mut b = reqwest::Client::builder()
-        .user_agent(crate::user_agent())
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(if local { 2 } else { 10 }))
-        .timeout(std::time::Duration::from_secs(30));
-    if local { b = b.no_proxy(); }
-    let http = b.build()?;
+    let http = ext_client(local)?;
     let method = req.method.as_deref().unwrap_or("GET").to_ascii_uppercase();
     let method = match method.as_str() {
         "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| bad(e.to_string()))?,
         _ => return Err(bad(format!("{method} isn't allowed"))),
     };
-    let mut r = http.request(method, u);
+    let mut r = http.request(method, u).timeout(std::time::Duration::from_secs(30));
     for (k, v) in &req.headers {
         let lk = k.to_ascii_lowercase();
         if matches!(lk.as_str(), "host" | "cookie" | "origin" | "referer" | "connection" | "content-length" | "transfer-encoding") || lk.starts_with("proxy-") { continue; }
@@ -737,11 +787,16 @@ pub async fn fetch(m: &Manifest, req: FetchRequest) -> Result<FetchResponse> {
     Ok(FetchResponse { status, content_type, body: String::from_utf8_lossy(&body).into_owned() })
 }
 
-/// A path a package may read: inside one of its `permissions.files` folders, after resolving links.
-pub fn allowed_path(m: &Manifest, raw: &str) -> Result<PathBuf> {
+/// Whether a resolved path is inside gachamod's data folder (packages, their saved data, the database, the trash).
+fn in_data_dir(data_dir: &Path, real: &Path) -> bool { fs::canonicalize(data_dir).is_ok_and(|d| real.starts_with(d)) }
+
+/// A path a package may read: inside one of its `permissions.files` folders, after resolving links, and never in
+/// gachamod's own data folder, which sits under %APPDATA% but holds other packages and the app's settings.
+pub fn allowed_path(m: &Manifest, data_dir: &Path, raw: &str) -> Result<PathBuf> {
     let want = if raw.trim_start().starts_with('%') { expand_env(raw) } else { Some(PathBuf::from(raw)) }
         .ok_or_else(|| bad(format!("\"{raw}\" isn't a path {} may read", m.name)))?;
     let real = fs::canonicalize(&want).map_err(|_| bad(format!("{} isn't there", want.display())))?;
+    if in_data_dir(data_dir, &real) { return Err(bad(format!("{} can't read gachamod's own files", m.name))); }
     for f in &m.permissions.files {
         if let Some(base) = expand_env(f).and_then(|b| fs::canonicalize(b).ok()) {
             if real.starts_with(&base) { return Ok(real); }
@@ -750,8 +805,8 @@ pub fn allowed_path(m: &Manifest, raw: &str) -> Result<PathBuf> {
     Err(bad(format!("{} doesn't ask to read {}", m.name, want.display())))
 }
 
-pub fn read_file(m: &Manifest, raw: &str) -> Result<String> {
-    let p = allowed_path(m, raw)?;
+pub fn read_file(m: &Manifest, data_dir: &Path, raw: &str) -> Result<String> {
+    let p = allowed_path(m, data_dir, raw)?;
     let meta = fs::metadata(&p).at(&p)?;
     if !meta.is_file() { return Err(bad("That's a folder, not a file")); }
     if meta.len() > MAX_READ { return Err(bad("That file is over 8 MB")); }
@@ -762,8 +817,8 @@ pub fn read_file(m: &Manifest, raw: &str) -> Result<String> {
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry { pub name: String, pub dir: bool, pub size: u64, pub modified: i64 }
 
-pub fn list_dir(m: &Manifest, raw: &str) -> Result<Vec<DirEntry>> {
-    let p = allowed_path(m, raw)?;
+pub fn list_dir(m: &Manifest, data_dir: &Path, raw: &str) -> Result<Vec<DirEntry>> {
+    let p = allowed_path(m, data_dir, raw)?;
     let mut out = Vec::new();
     for e in fs::read_dir(&p).at(&p)?.flatten().take(5000) {
         let Ok(meta) = e.metadata() else { continue };
@@ -809,21 +864,30 @@ pub fn find_apps(m: &Manifest) -> Vec<AppStatus> {
 pub async fn check_running(m: &Manifest, apps: &mut [AppStatus]) {
     for (a, s) in m.needs.iter().zip(apps.iter_mut()) {
         let Some(url) = &a.running else { continue };
-        let ok = match reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_millis(600)).build() {
-            Ok(c) => c.get(url).send().await.is_ok(),
+        let ok = match ext_client(true) {
+            Ok(c) => c.get(url).timeout(std::time::Duration::from_millis(600)).send().await.is_ok(),
             Err(_) => false,
         };
         s.running = Some(ok);
     }
 }
 
-/// What to start to open an app a package needs: its own link, or the exe that was found.
-pub fn open_target(m: &Manifest, name: &str) -> Result<String> {
+/// What to start to open an app a package needs: its own link, or the exe that was found. Only an app that is
+/// installed, and never a program inside gachamod's data folder, where packages (and their files) are unpacked.
+pub fn open_target(m: &Manifest, data_dir: &Path, name: &str) -> Result<String> {
     let a = m.needs.iter().find(|a| a.name == name).ok_or_else(|| bad(format!("{} doesn't list {name}", m.name)))?;
-    if let Some(o) = &a.open { return Ok(o.clone()); }
     let s = find_apps(&Manifest { needs: vec![a.clone()], ..m.clone() }).remove(0);
-    match s.path { Some(p) if p.to_ascii_lowercase().ends_with(".exe") => Ok(p), _ => Err(bad(format!("{name} isn't installed"))) }
+    if !s.installed { return Err(bad(format!("{name} isn't installed"))); }
+    if let Some(o) = &a.open { return Ok(o.clone()); }
+    match s.path {
+        Some(p) if p.to_ascii_lowercase().ends_with(".exe") => {
+            if fs::canonicalize(&p).map_or(true, |real| in_data_dir(data_dir, &real)) {
+                return Err(bad(format!("{} can't start a program from gachamod's own folder", m.name)));
+            }
+            Ok(p)
+        }
+        _ => Err(bad(format!("{name} isn't installed"))),
+    }
 }
 
 #[cfg(windows)]

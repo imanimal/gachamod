@@ -21,6 +21,7 @@ import { allGames, emitApp, go, useGames } from "../../lib/store";
 import { canInstallLoader, installLoaders, lookAgain as lookForGames, lookedText, useSetup } from "../../lib/setup";
 import { startHints } from "../../shell/hints";
 import { notesText, oxford } from "../../lib/notes";
+import { AdultSwitch } from "../browse/AdultSwitch";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 import "./settings.css";
@@ -192,6 +193,7 @@ export function FormatIntro() {
   return (
     <aside className="fmt-intro" aria-label={now.found.length ? t("Bring in your mods") : t("Mods layout")}>
       {now.found.length > 0 && <BringInAll found={now.found} />}
+      <FirstAdult small />
       {now.layout && (
         <>
           <b>{t("Pick how Mods looks")}</b>
@@ -208,6 +210,22 @@ export function FormatIntro() {
         <Button size="sm" variant="primary" onClick={() => setOffer(null)}>{t("Done")}</Button>
       </div>
     </aside>
+  );
+}
+
+/** Mods for adults on GameBanana at the first start, so someone who never wants to see them never does. The same
+ *  switch as Settings, GameBanana. */
+function FirstAdult({ small }: { small?: boolean }) {
+  return small ? (
+    <div className="first-adult">
+      <b>{t("Mods for adults")}</b>
+      <AdultSwitch />
+    </div>
+  ) : (
+    <section className="setup-format">
+      <h2>{t("Mods for adults on GameBanana")}</h2>
+      <AdultSwitch size="md" />
+    </section>
   );
 }
 
@@ -239,13 +257,12 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
   const ready = all.filter((g) => g.modsDir).map((g) => g.id).join();
   useEffect(() => { findOtherManagers(allGames()).then(setManagers).catch(() => {}); }, [ready]);
 
-  // keep looking while this page is open and the window shows: every 10 seconds and when the window comes back to the
-  // front. A look that finds the same games redraws nothing
+  // look again when the window comes back to the front (watchSetup also looks when a game closes). A look that finds
+  // the same games redraws nothing
   useEffect(() => {
     const look = () => { if (document.visibilityState === "visible") void lookForGames(true).then((r) => setLookError("error" in r ? r.error : null)); };
-    const timer = window.setInterval(look, 10_000);
     window.addEventListener("focus", look);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", look); };
+    return () => window.removeEventListener("focus", look);
   }, []);
 
   if (looking) return <Waiting className="setup-page setup-wait" what={t("Looking for your games and XXMI Launcher")} hold={HOLD.detect} />;
@@ -320,6 +337,7 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
       )}
 
       <SetupFormat />
+      <FirstAdult />
 
       {managers.length > 0 && (
         <div className="setup-note">

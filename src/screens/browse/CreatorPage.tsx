@@ -2,11 +2,12 @@
 // support pages, follow / favourite / prioritize / block, their mods for this game (newest or most downloaded first),
 // then their mods for other games.
 // Owner: BROWSE area.
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { errorText, type GameState } from "../../lib/api";
 import { describedSupport, isAbort, isNotFound, listMods, memberProfile, memberUberstyle, type GbCard, type GbMember } from "../../lib/gamebanana";
 import { setCreatorFlag, useCreatorStyles, useCreators, useNsfw, useHiddenMods, useSupportLinks, useUberstyles } from "../../lib/prefs";
 import { pickSupport, type SupportLink } from "../../lib/creatorSupport";
+import { useAdult } from "../../lib/adult";
 import { SupportRow } from "./SupportLinks";
 import { go, useGames } from "../../lib/store";
 import { tokenHex, useTheme } from "../../lib/theme";
@@ -169,14 +170,14 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
 /** Their mods for another game: installable when that game is set up here. */
 function OtherGame({ name, list, fallback }: { name: string; list: GbCard[]; fallback: GameState["id"] }) {
   const games = useGames();
-  const nsfw = useNsfw();
+  const view = useAdult();
   const target = games.find((g) => g.gamebananaId === list[0]?.game?.id);
   const lib = useLibIndex(target?.id ?? null);
   return (
     <section className="gb-creator-sec">
       <h2 className="sub-h">{name} <span className="muted">{list.length}</span></h2>
       <div className="cards gb-grid gb-grid-other" onKeyDown={(e) => moveInGrid(e, e.currentTarget, ".gb-card")}>
-        {list.map((m) => <ModCard key={m.id} game={target?.id ?? fallback} mod={m} lib={lib} nsfw={nsfw} noInstall={!target} />)}
+        {list.map((m) => <ModCard key={m.id} game={target?.id ?? fallback} mod={m} lib={lib} nsfw={view(m)} noInstall={!target} />)}
       </div>
     </section>
   );
@@ -189,9 +190,15 @@ let creatorSort: CreatorSort = "newest";
 /** `onCards`: their mods in every game (up to 50 most downloaded), for finding their support links. */
 function CreatorMods({ id, game, name, onName, onCards }: { id: number; game: GameState; name: string; onName: (name: string | null) => void; onCards: (list: GbCard[]) => void }) {
   const nsfw = useNsfw();
+  const view = useAdult();
   const hidden = useHiddenMods();
   const lib = useLibIndex(game.id);
   const [here, setHere] = useState<GbCard[] | null>(null);
+  // the page loaded last, and how many pages in a row loaded by themselves because the settings left them empty
+  const [fresh, setFresh] = useState<GbCard[] | null>(null);
+  const autoLoads = useRef(0);
+  // the Load more in flight, dropped when the sort changes so its page doesn't land on the new list
+  const more = useRef<AbortController | null>(null);
   const [herePage, setHerePage] = useState(1);
   const [hereDone, setHereDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -205,10 +212,12 @@ function CreatorMods({ id, game, name, onName, onCards }: { id: number; game: Ga
   const nameFrom = (list: GbCard[]) => { const n = list.find((m) => m.submitter?.id === id)?.submitter?.name; if (n) onName(n); };
 
   useEffect(() => {
+    more.current?.abort();
     const c = new AbortController();
-    setHere(null); setError(null); setHerePage(1);
+    setHere(null); setFresh(null); setError(null); setHerePage(1);
+    autoLoads.current = 0;
     listMods({ gbGameId: game.gamebananaId, submitterId: id, page: 1, perPage: 30, sort, signal: c.signal })
-      .then((r) => { if (!c.signal.aborted) { setHere(r.items); setHereDone(r.complete); nameFrom(r.items); } })
+      .then((r) => { if (!c.signal.aborted) { setHere(r.items); setFresh(r.items); setHereDone(r.complete); nameFrom(r.items); } })
       .catch((e) => { if (!c.signal.aborted && !isAbort(e)) setError(errorText(e)); });
     return () => c.abort();
   }, [id, game.gamebananaId, sort, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -224,26 +233,40 @@ function CreatorMods({ id, game, name, onName, onCards }: { id: number; game: Ga
 
   const loadMore = async () => {
     setBusy(true); setError(null);
+    const c = new AbortController();
+    more.current = c;
     try {
-      const r = await listMods({ gbGameId: game.gamebananaId, submitterId: id, page: herePage + 1, perPage: 30, sort });
+      const r = await listMods({ gbGameId: game.gamebananaId, submitterId: id, page: herePage + 1, perPage: 30, sort, signal: c.signal });
+      if (c.signal.aborted) return;
       setHere((h) => { const seen = new Set(h?.map((m) => m.id)); return [...(h ?? []), ...r.items.filter((m) => !seen.has(m.id))]; });
+      setFresh(r.items);
       setHerePage((p) => p + 1);
       setHereDone(r.complete);
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    } catch (e) { if (!c.signal.aborted && !isAbort(e)) setError(errorText(e)); } finally { if (more.current === c) setBusy(false); }
   };
 
   const youHid = (m: GbCard) => !showHidden && hidden.includes(m.id);
-  const keep = (m: GbCard) => !youHid(m) && !(nsfw === "hide" && m.nsfw);
+  const adult = (m: GbCard) => view(m) === "hide";
+  const keep = (m: GbCard) => !youHid(m) && !adult(m);
   const groups = useMemo(() => {
     const by = new Map<string, GbCard[]>();
     for (const m of elsewhere ?? []) if (keep(m)) { const g = m.game?.name || t("Other games"); by.set(g, [...(by.get(g) ?? []), m]); }
     return [...by.entries()].sort((a, b) => b[1].length - a[1].length);
-  }, [elsewhere, hidden, showHidden, nsfw]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [elsewhere, hidden, showHidden, view]); // eslint-disable-line react-hooks/exhaustive-deps
   const mine = (here ?? []).filter(keep);
-  // what the list leaves out, and why: mods the user hid, and mods for adults
+  // a page the settings leave empty loads the next one by itself instead of showing nothing new, up to five in a row
+  useEffect(() => {
+    if (!fresh || hereDone || busy || error || fresh.some(keep)) { if (fresh?.some(keep)) autoLoads.current = 0; return; }
+    if (autoLoads.current >= 5) return;
+    autoLoads.current++;
+    void loadMore();
+  }, [fresh, hereDone, busy, error, hidden, showHidden, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // what the list leaves out, and why: mods the user hid, and mods for adults. Someone who picked Hide isn't told about
+  // mods for adults every time; a list they leave empty still says so
   const all = [...(here ?? []), ...(elsewhere ?? [])];
   const hid = all.filter(youHid).length;
-  const adults = all.filter((m) => !youHid(m) && nsfw === "hide" && m.nsfw).length;
+  const adults = nsfw === "hide" ? 0 : all.filter((m) => !youHid(m) && adult(m)).length;
+  const adultsOnly = nsfw === "hide" && !!here?.length && !mine.length && here.some((m) => !youHid(m) && adult(m));
 
   return (
     <>
@@ -256,15 +279,20 @@ function CreatorMods({ id, game, name, onName, onCards }: { id: number; game: Ga
           ]} />
         </div>
         {error && !here ? <Empty icon="warn" title={t("Couldn't load their mods")} actions={<Button icon="refresh" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</Button>}>{error}</Empty>
-          : !here ? (
+          : !here || (!mine.length && busy) ? (
             <Waiting what={t("Asking GameBanana for mods")}>
               <div className="cards gb-grid" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <CardSkeleton key={i} />)}</div>
             </Waiting>
           )
-          : here && !mine.length ? <p className="muted">{here.length ? t("Every mod for {game} is left out.", { game: gameShort(game) }) : t("No mods for {game} yet.", { game: gameShort(game) })}</p>
+          : !mine.length ? (
+            <p className="muted">
+              {here.length ? t("Every mod for {game} is left out.", { game: gameShort(game) }) : t("No mods for {game} yet.", { game: gameShort(game) })}
+              {adultsOnly && <> {t("Mods for adults are hidden.")} <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</button></>}
+            </p>
+          )
           : (
             <div className="cards gb-grid" onKeyDown={(e) => moveInGrid(e, e.currentTarget, ".gb-card")}>
-              {mine.map((m) => <ModCard key={m.id} game={game.id} mod={m} lib={lib} nsfw={nsfw} />)}
+              {mine.map((m) => <ModCard key={m.id} game={game.id} mod={m} lib={lib} nsfw={view(m)} />)}
             </div>
           )}
         {(hid > 0 || adults > 0) && (

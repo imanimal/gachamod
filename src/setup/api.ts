@@ -1,6 +1,7 @@
 // The setup window's calls to src-setup (src-setup/src/main.rs). In a browser (npm run dev, then /setup.html) they
 // are faked so every screen can be seen: ?mode=install|maintain|uninstall|repair|apply, ?theme=zzz, ?scheme=light,
-// ?installed=0.1.0 (a version, or "none"), ?latest=0.1.2 (the newest on GitHub), ?offline=1, ?running=1, ?fail=1,
+// ?installed=0.1.0 (a version, or "none"), ?latest=0.1.2 (GitHub's Latest) with ?kind=revert, ?found=zzz,gi (games on
+// this PC, or "none"), ?offline=1, ?running=1, ?fail=1,
 // ?open=0 (an update installing as gachamod quits), ?quiet=1 and ?background=1 (an update from the background).
 import type { Look } from "./look";
 import { t } from "../lib/i18n";
@@ -26,9 +27,15 @@ export interface SetupInfo {
    * window hidden unless it fails (`--quiet`) and start gachamod after with only its tray icon (`--open-background`,
    * which src-setup does itself). */
   apply: { version: string | null; open: boolean; quiet: boolean; background: boolean } | null;
+  /** The games a fresh install asks about, in the app's order (src-setup games.rs). */
+  games: GameChoice[];
 }
+export interface GameChoice { id: string; name: string; short: string; accent: string }
+/** GitHub's Latest release. `kind` is what latest.json calls it: next, fix or revert (null on older releases). */
+export interface LatestRelease { version: string; kind: string | null }
 export interface Step { step: string; text: string; value: number | null; hold: string | null }
-export interface InstallOpts { dir: string | null; desktop: boolean; quickstart: boolean; admin: boolean }
+/** `games`: the games picked on the card, handed to a fresh install's first start. */
+export interface InstallOpts { dir: string | null; desktop: boolean; quickstart: boolean; admin: boolean; games: string[] }
 
 export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -41,14 +48,15 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const api = {
   info: () => call<SetupInfo>("info"),
   dataSize: () => call<number>("data_size"),
+  /** The games on the card that are on this PC. */
+  foundGames: () => call<string[]>("found_games"),
   install: (opts: InstallOpts) => call<string>("install", { opts }),
   repair: () => call<string>("repair"),
-  /** Download the newest gachamod from GitHub and install it over the copy there. */
+  /** Download GitHub's Latest gachamod and install it over the copy there, higher or lower. */
   update: () => call<string>("update"),
   /** Install the update gachamod handed over. */
   apply: () => call<string>("apply"),
-  /** The newest version on GitHub. */
-  latest: () => call<string>("latest"),
+  latest: () => call<LatestRelease>("latest"),
   uninstall: (deleteData: boolean) => call<void>("uninstall", { deleteData }),
   stop: () => call<void>("stop"),
   openApp: (dir?: string) => call<void>("open_app", { dir: dir ?? null }),
@@ -106,12 +114,18 @@ async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknow
       dataDirs: ["C:\\Users\\you\\AppData\\Roaming\\app.gachamod.desktop", "C:\\Users\\you\\AppData\\Local\\app.gachamod.desktop"],
       admin: true, desktop: true, quickstart: inst === "none", homepage: "https://github.com/imanimal/gachamod",
       apply: mode === "apply" ? { version: p.get("latest") ?? "0.1.2", open: p.get("open") !== "0" && p.get("background") !== "1", quiet: p.get("quiet") === "1", background: p.get("background") === "1" } : null,
+      games: [
+        { id: "gi", name: "Genshin Impact", short: "Genshin", accent: "#d3bc8e" }, { id: "hsr", name: "Honkai: Star Rail", short: "Star Rail", accent: "#a596f5" },
+        { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", accent: "#ff7a1c" }, { id: "ww", name: "Wuthering Waves", short: "WuWa", accent: "#e9d58a" },
+        { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", accent: "#59c3f5" }, { id: "ef", name: "Arknights: Endfield", short: "Endfield", accent: "#f2e33a" },
+      ],
       look: { theme: p.get("theme") ?? "default", scheme: p.get("scheme") === "light" ? "light" : p.get("scheme") === "dark" ? "dark" : null, source: p.get("theme") ? "link" : "default",
         game: p.get("theme") === "zzz" ? { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", accent: "#ff7a1c" } : null },
     } satisfies SetupInfo;
     case "data_size": await sleep(700); return 2_576_980_378;
+    case "found_games": { await sleep(300); const f = p.get("found") ?? "zzz,gi"; return f === "none" ? [] : f.split(","); }
     case "install": await steps([["unpack", "Unpacking the installer", 400], ["copy", "Copying gachamod", 1600]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
-    case "latest": await sleep(900); if (p.get("offline")) throw "Couldn't reach GitHub. Check your internet connection."; return p.get("latest") ?? "0.1.2";
+    case "latest": await sleep(900); if (p.get("offline")) throw "Couldn't reach GitHub. Check your internet connection."; return { version: p.get("latest") ?? "0.1.2", kind: p.get("kind") };
     case "update": await steps([["download", `Downloading gachamod ${p.get("latest") ?? "0.1.2"}`, 1800], ["verify", "Checking the download", 500], ["copy", "Updating gachamod", 1200]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "apply": await steps([["verify", "Checking the download", 500], ["close", "Waiting for gachamod to close", 700], ["copy", "Updating gachamod", 1600]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "repair": await steps([["download", "Downloading gachamod 0.1.1", 1800], ["verify", "Checking the download", 500], ["copy", "Putting back gachamod", 1200]]); return "";

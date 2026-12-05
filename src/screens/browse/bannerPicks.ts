@@ -2,16 +2,20 @@
 // source of slides is an entry in SOURCES, in the order they show; another source (a game's patch notes, a creator
 // spotlight) is one more entry there.
 //
+// When trending leaves too few (with mods for adults hidden there may be none), the most liked mods of the last
+// month and three months that pass the filters fill in, so the banner is never empty for people who hide them.
+//
 // The mod of the day comes from the hand-picked list, curated/picks.json (docs/picks.md), read from GitHub at most once
 // a day so a push changes it without a release; until then, and offline, the copy built into the app counts. When a
 // game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), the app picks one only
 // from the best: an outfit among GameBanana's most liked of the last year that passes the Trending filter and has nothing for
-// adults (GameBanana's mark, its content ratings, words in its name). With none that pass, there is no mod of the day.
+// adults (lib/adult.ts isAdult: GameBanana's mark, its content ratings, words in its name). With none that pass, there is no mod of the day.
 // Either way the date picks it, and it stays the whole day. Owner: BROWSE area.
 import { useEffect, useState } from "react";
 import type { GameId } from "../../lib/api";
 import { filterHq, isAbort, keptTopMods, modCards, modPage, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
 import { pref, type NsfwMode } from "../../lib/prefs";
+import { isAdult } from "../../lib/adult";
 import type { IconName } from "../../ui/Icon";
 import bundledPicks from "../../../curated/picks.json";
 import { t } from "../../lib/i18n";
@@ -41,7 +45,8 @@ export interface BannerContext {
   /** Whether a mod may show at all: not hidden, not by a blocked creator, not an adult mod while those are hidden. */
   shown: (c: GbCard) => boolean;
   installed: (modId: number) => boolean;
-  nsfw: NsfwMode;
+  /** What the settings do with the mod: hidden, blurred or shown (lib/adult.ts). */
+  view: (c: GbCard) => NsfwMode;
 }
 
 interface Source {
@@ -73,7 +78,7 @@ export function pickOfDay<T>(list: readonly T[], day: string): T | null {
   return dayOrder(list, day)[0] ?? null;
 }
 
-const blurred = (c: GbCard, nsfw: NsfwMode) => c.nsfw && nsfw === "blur";
+const blurred = (c: GbCard, ctx: BannerContext) => ctx.view(c) === "blur";
 
 function readKept<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") as T | null; } catch { return null; }
@@ -190,10 +195,6 @@ function tops(gbId: number, signal: AbortSignal): Promise<GbTop[]> {
   return p;
 }
 
-/** Words in a mod's name that mean it's for adults, for mods GameBanana didn't mark. */
-const ADULT_WORDS = new Set(["nsfw", "nude", "nudity", "naked", "topless", "lewd", "hentai", "ecchi", "lingerie", "underwear", "bikini", "r18", "18+", "uncensored", "sexy", "porn"]);
-export const adultName = (name: string) => name.toLowerCase().split(/[^a-z0-9+]+/).some((w) => ADULT_WORDS.has(w));
-
 /** The day's mod when nobody picked one: an outfit with a picture from GameBanana's most liked of the last month to
  *  year, not in the trending slides, that passes the Trending filter and has nothing for adults: not GameBanana's mark, no words like
  *  "nude" in its name, and no content ratings on its page. One the user doesn't have comes first. Null when none
@@ -203,14 +204,14 @@ async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerS
   const trending = new Set(all.filter((x) => TRENDING[x.period]).map((x) => x.card.id));
   const seen = new Set<number>();
   const pool = all.filter((x) => DAILY_FROM.includes(x.period)).map((x) => x.card)
-    .filter((c) => !seen.has(c.id) && (seen.add(c.id), true) && !trending.has(c.id) && !!c.image && !c.nsfw && !adultName(c.name) && ctx.shown(c));
+    .filter((c) => !seen.has(c.id) && (seen.add(c.id), true) && !trending.has(c.id) && !!c.image && !isAdult(c) && ctx.shown(c));
   const best = await filterHq(pool, ctx.gbId, new Set(), signal, "outfit");
   const day = localDay();
   const order = [...dayOrder(best.filter((c) => !ctx.installed(c.id)), day), ...dayOrder(best.filter((c) => ctx.installed(c.id)), day)];
   // the page has the content ratings the lists leave out
   for (const card of order.slice(0, 4)) {
     const page = await modPage(card.id, signal).catch((e) => { if (isAbort(e)) throw e; return null; });
-    if (page && !page.nsfw && !adultName(page.name)) {
+    if (page && !isAdult(page)) {
       return { card, tag: DAILY, icon: "gift", why: t("One of GameBanana's best-liked outfits, picked for today"), daily: true };
     }
   }
@@ -233,11 +234,24 @@ const daily: Source = {
   },
 };
 
-/** Trending slides, pictures that show before blurred ones. */
+const POPULAR: Partial<Record<GbTopPeriod, { tag: string; why: string }>> = {
+  month: { tag: t("Popular this month"), why: t("One of the most liked mods added to GameBanana this month") },
+  "3month": { tag: t("Popular lately"), why: t("One of the most liked mods added to GameBanana in the last three months") },
+};
+/** Fewer trending slides than this and popular ones fill in. */
+const FILL_TO = 4;
+
+/** Trending slides, then popular ones when trending leaves fewer than FILL_TO; pictures that show before blurred
+ *  ones. */
 function trendSlides(list: GbTop[], ctx: BannerContext): BannerSlide[] {
-  return list.filter((x) => TRENDING[x.period] && ctx.shown(x.card))
-    .sort((a, b) => Number(blurred(a.card, ctx.nsfw)) - Number(blurred(b.card, ctx.nsfw)))
-    .map((x): BannerSlide => ({ card: x.card, tag: TRENDING[x.period]!.tag, icon: "flame", why: TRENDING[x.period]!.why }));
+  const slide = (x: GbTop, from: typeof TRENDING): BannerSlide => ({ card: x.card, tag: from[x.period]!.tag, icon: "flame", why: from[x.period]!.why });
+  const order = (l: GbTop[]) => l.filter((x) => ctx.shown(x.card)).sort((a, b) => Number(blurred(a.card, ctx)) - Number(blurred(b.card, ctx)));
+  const trend = order(list.filter((x) => TRENDING[x.period])).map((x) => slide(x, TRENDING));
+  if (trend.length >= FILL_TO) return trend;
+  const seen = new Set(trend.map((s) => s.card.id));
+  const popular = order(list.filter((x) => POPULAR[x.period] && !!x.card.image))
+    .filter((x) => !seen.has(x.card.id) && (seen.add(x.card.id), true)).map((x) => slide(x, POPULAR));
+  return [...trend, ...popular.slice(0, FILL_TO - trend.length)];
 }
 
 const trending: Source = {
@@ -261,8 +275,8 @@ export function mergeSlides(lists: ReadonlyArray<readonly BannerSlide[] | null |
 
 /** The banner's slides: null while the awaited sources have nothing yet, [] when there is nothing to show. Each
  *  source's slides join as they arrive. `key` changes when what `ctx` leaves out changes (hidden mods, blocked
- *  creators, adult mods, the library). */
-export function useBannerSlides(on: boolean, ctx: BannerContext, key: string): BannerSlide[] | null {
+ *  creators, mods for adults and their ratings, the library). */
+export function useBannerSlides(on: boolean, ctx: BannerContext, key: unknown): BannerSlide[] | null {
   const [lists, setLists] = useState<Array<BannerSlide[] | null>>(() => SOURCES.map((s) => s.kept?.(ctx) ?? null));
   const [failed, setFailed] = useState(false);
   useEffect(() => {

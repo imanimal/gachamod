@@ -26,22 +26,27 @@ import { inTauri, isMenuWindow } from "./lib/tauri";
 import { startSplash } from "./splash/splash";
 import { adoptSavedChoice, lang, pickedLang, t } from "./lib/i18n";
 import { about, settings, type GameId } from "./lib/api";
-import { allGames, setGame, setOnlyGame } from "./lib/store";
+import { refreshGames, setGame, setOnlyGame } from "./lib/store";
 
 const root = () => document.getElementById("root")!;
 
-/** A fresh install from a game's own setup (gachamod-setup-zzz.exe) shows that game's look from its opening screen on.
- *  At the first start in this window (nothing kept yet) one-game mode for the game the setup named goes on before
- *  anything shows, and index.html's pre-paint runs again for it. App does the same when the setup's note is still
- *  there later. Waits 800 ms at most; a later answer still turns the mode on. */
-async function adoptSetupGame() {
+/** A fresh install hands over the games picked in setup (src-setup games.rs). At the first start in this window
+ *  (nothing kept yet) gachamod opens on the first of them from its opening screen on: one pick turns on one-game mode
+ *  for it, two or more are the sidebar already (the backend's setup_games showed them), and index.html's pre-paint
+ *  runs again for that game. App does the same when the setup's note is still there later. Waits 800 ms at most; a
+ *  later answer still takes effect. */
+async function adoptSetupGames() {
   try { if (localStorage.getItem("gm.game") || localStorage.getItem("gm.onlyGame")) return; } catch { return; }
-  const asked: Promise<[string | null, GameId | null]> = Promise.all([settings.get("onboarded").catch(() => null), about.setupGame().catch(() => null)]);
-  const take = ([onboarded, named]: [string | null, GameId | null], late: boolean) => {
-    if (!named || onboarded === "1") return;
-    setOnlyGame(named);
-    if (!late) (window as Window & { gmPaint?: () => void }).gmPaint?.();
-    else if (allGames().some((g) => g.id === named && g.shown)) setGame(named);
+  const asked: Promise<[string | null, GameId[]]> = Promise.all([settings.get("onboarded").catch(() => null), about.setupGames().catch(() => [] as GameId[])]);
+  const take = ([onboarded, picked]: [string | null, GameId[]], late: boolean) => {
+    const first = picked[0];
+    if (!first || onboarded === "1") return;
+    if (picked.length === 1) setOnlyGame(first);
+    if (!late) {
+      // the store picks the first shown game itself; the pre-paint reads this
+      if (picked.length > 1) try { localStorage.setItem("gm.game", first); } catch { /* storage unavailable */ }
+      (window as Window & { gmPaint?: () => void }).gmPaint?.();
+    } else void refreshGames().then((list) => { if (list.some((g) => g.id === first && g.shown)) setGame(first); }).catch(() => {});
   };
   const early = await Promise.race([asked, new Promise<null>((res) => setTimeout(() => res(null), 800))]);
   if (early) take(early, false);
@@ -75,7 +80,7 @@ async function boot() {
   }
   // the developer console on Shift+` (src/dev/console), in every build; backend calls and gachamod.log lines are recorded only while it's turned on
   void import("./dev/console/Console").then((c) => c.mountConsole()).catch(() => {});
-  await adoptSetupGame();
+  await adoptSetupGames();
   const splash = startSplash();
   installTelemetry("main");
   installRenderWatch("main");

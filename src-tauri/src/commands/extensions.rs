@@ -66,7 +66,7 @@ pub async fn extensions_install(st: State<'_, AppState>, source: String, entry: 
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
         // the downloaded zip goes whatever happens, a stuck database included
-        let r = lock(&db).and_then(|d| ext::install_zip(&d, &data, &zip, Some((&entry.id, &entry.version)), Some(source)));
+        let r = lock(&db).and_then(|d| ext::install_zip(&d, &data, &zip, Some(&entry), Some(source)));
         let _ = std::fs::remove_file(&zip);
         r
     }).await
@@ -134,7 +134,8 @@ fn active(st: &AppState, id: &str) -> Result<ext::Manifest> { Ok(ext::active(&*l
 #[tauri::command]
 pub async fn extensions_open_app(st: State<'_, AppState>, id: String, name: String) -> Result<()> {
     let m = active(&st, &id)?;
-    let target = blocking(move || ext::open_target(&m, &name)).await?;
+    let data = st.data_dir.clone();
+    let target = blocking(move || ext::open_target(&m, &data, &name)).await?;
     open_with_shell(&target)
 }
 
@@ -147,13 +148,15 @@ pub async fn extensions_fetch(st: State<'_, AppState>, id: String, req: FetchReq
 #[tauri::command]
 pub async fn extensions_read_file(st: State<'_, AppState>, id: String, path: String) -> Result<String> {
     let m = active(&st, &id)?;
-    blocking(move || ext::read_file(&m, &path)).await
+    let data = st.data_dir.clone();
+    blocking(move || ext::read_file(&m, &data, &path)).await
 }
 
 #[tauri::command]
 pub async fn extensions_list_dir(st: State<'_, AppState>, id: String, path: String) -> Result<Vec<DirEntry>> {
     let m = active(&st, &id)?;
-    blocking(move || ext::list_dir(&m, &path)).await
+    let data = st.data_dir.clone();
+    blocking(move || ext::list_dir(&m, &data, &path)).await
 }
 
 #[tauri::command]

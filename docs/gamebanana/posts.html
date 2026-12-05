@@ -21,7 +21,8 @@
   nav button, .actions button, select { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   .field { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
-  .field h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+  .field h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .field h2 .copy { font: inherit; font-weight: 400; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 1px 10px; cursor: pointer; }
   .field small { color: var(--muted); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
   .note { color: var(--muted); font-size: 13px; }
@@ -38,18 +39,26 @@
   .gb kbd { background: #2c2f37; border: 1px solid #444; border-radius: 3px; padding: 0 4px; font-size: 13px; }
   .gb .missing { display: block; border: 1px dashed #666; border-radius: 4px; padding: 28px; text-align: center; color: #999; }
   textarea.hidden { position: fixed; left: -9999px; top: 0; }
+  /* Editing in place (the second script) */
+  .editbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 0; margin-bottom: 4px; background: var(--bg); }
+  .editbar button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 14px; cursor: pointer; }
+  .editbar button:disabled { opacity: .5; cursor: default; }
+  .editbar .dirty { color: var(--accent); }
+  .ed { border-radius: 3px; outline: none; }
+  .ed:hover, .ed:focus { background: rgba(127, 127, 127, .16); }
+  .ed:focus { box-shadow: 0 0 0 2px var(--accent); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>GameBanana pages</h1>
-  <p class="lead">One page per game. Pick a game, read it through, then copy the body into GameBanana. "Copy formatted" pastes into the editor as it looks here. "Copy HTML" is for the editor's source view.</p>
+  <p class="lead">One page per game. Pick a game, then copy each field into GameBanana's form. "Copy formatted" pastes into the editor as it looks here, other languages included. "Copy HTML" is for the editor's source view.</p>
   <nav id="tabs" aria-label="Game"></nav>
   <div class="field" id="pickRow" hidden>
     <label>Community game <select id="pick"></select></label>
   </div>
-  <section class="field"><h2>Title</h2><div id="title"></div></section>
-  <section class="field"><h2>Summary</h2><div id="summary"></div><small id="count"></small></section>
+  <section class="field"><h2>Title <button type="button" class="copy" data-copy="title">Copy</button></h2><div id="title"></div></section>
+  <section class="field"><h2>Summary <button type="button" class="copy" data-copy="summary">Copy</button></h2><div id="summary"></div><small id="count"></small></section>
   <section class="field">
     <h2>Body</h2>
     <div class="actions">
@@ -61,7 +70,7 @@
   </section>
 </div>
 
-<script>
+<script id="posts">
 // ── Fill these in as pages go up ──
 // Each page's address once it's posted. Empty ones show as plain text in the copied body.
 const LINKS = { gi: "", hsr: "", zzz: "", ww: "", ef: "", hi3: "", pgr: "", p5x: "", gf2: "", idv: "", ss: "", at: "" };
@@ -70,9 +79,15 @@ const LINKS = { gi: "", hsr: "", zzz: "", ww: "", ef: "", hi3: "", pgr: "", p5x:
 // [picture: ...] in its place.
 const IMAGES = {};
 // Draft pictures in shots/, taken from the browser demo.
-const LOCAL = ["gi-home", "gi-browse", "gi-mods", "zzz-home", "zzz-browse", "zzz-mods", "ww-home", "ww-browse", "ww-mods",
-  "ef-home", "ef-browse", "ef-mods", "zzz-default-home", "zzz-mod-drawer", "zzz-mod-keys", "zzz-mod-3d", "zzz-browse-drawer",
-  "zzz-profiles", "zzz-characters", "zzz-tools", "zzz-downloads"];
+const LOCAL = [
+  "gi-home", "gi-mods", "gi-mod-drawer", "gi-browse", "gi-browse-drawer", "gi-profiles", "gi-mod-3d", "gi-mod-keys", "gi-characters", "gi-tools",
+  "hsr-home", "hsr-browse", "hsr-browse-drawer",
+  "zzz-home", "zzz-mods", "zzz-mod-drawer", "zzz-browse", "zzz-browse-drawer", "zzz-profiles", "zzz-mod-3d", "zzz-mod-keys", "zzz-characters", "zzz-tools", "zzz-default-home",
+  "ww-home", "ww-mods", "ww-mod-drawer", "ww-browse", "ww-browse-drawer", "ww-profiles", "ww-mod-3d", "ww-mod-keys", "ww-characters", "ww-tools",
+  "ef-home", "ef-browse", "ef-browse-drawer",
+  "hi3-home", "hi3-browse", "hi3-browse-drawer",
+  "pgr-home", "pgr-browse", "pgr-browse-drawer", "p5x-home", "p5x-browse", "p5x-browse-drawer",
+  "gf2-home", "gf2-browse", "idv-home", "idv-browse", "idv-browse-drawer", "ss-home", "ss-browse-drawer"];
 
 const XXMI = ["gi", "hsr", "zzz", "ww", "ef", "hi3"];
 const GAMES = {
@@ -94,6 +109,10 @@ const GAMES = {
   hi3: { name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", who: "valkyrie", example: "Kiana", chars: true,
     theme: null, fix: null, owned: "a pasted list of names", launch: "window mode and process priority" },
 };
+// Chinese names, from docs/i18n/glossary.md: [full, short].
+const ZH = { gi: ["原神", "原神"], hsr: ["崩坏：星穹铁道", "星铁"], zzz: ["绝区零", "绝区零"], ww: ["鸣潮", "鸣潮"],
+  ef: ["明日方舟：终末地", "终末地"], hi3: ["崩坏3", "崩坏3"], pgr: ["战双帕弥什", "战双"], p5x: ["女神异闻录：夜幕魅影", "P5X"],
+  gf2: ["少女前线2：追放", "少前2"], idv: ["第五人格", "第五人格"], ss: ["星塔旅人", "星塔旅人"], at: ["对魔忍 RPG", "对魔忍"] };
 // Games XXMI doesn't support, which load mods through a community 3DMigoto loader.
 const COMMUNITY = {
   pgr: { name: "Punishing: Gray Raven", short: "PGR", who: "construct", example: "Lucia", chars: true,
@@ -126,6 +145,7 @@ function blocks(g, L) {
   const pic = (name, alt) => out.push({ img: name, alt });
   const html = (s) => out.push({ html: s });
 
+  p(`Also in ${LANGS.map((l) => l.label).join(", ").replace(/, ([^,]*)$/, " and $1")} at the bottom of this page.`);
   if (g.community) {
     const loader = g.loader ? `the community loader (${L.url(g.loader.url, g.loader.name)})` : "a community 3DMigoto loader";
     p(`gachamod is a free mod manager for ${g.name}. It works with ${loader}: point gachamod at the loader's folder once and it looks after the Mods folder from then on. Browse GameBanana inside the app, press Install, and the mod goes into Mods ${where}, already turned on.`);
@@ -177,7 +197,7 @@ function blocks(g, L) {
     `<b>Problems and conflicts:</b> missing files, broken .ini files and two versions of a mod left on together are found for you, with a Fix button when the fix is certain. When two mods change the same thing, Keep this one turns the other off.`,
     `<b>Mod options:</b> the switches a mod saves (outfit parts, colours) show as buttons on its page. Change them while the game is closed.`,
     `<b>Pictures:</b> mods show their GameBanana picture instead of whatever texture came first in the folder. Paste or drop an image to use your own.`,
-    `<b>Share your setup:</b> a .gachamod file with only links is a few KB. Whoever opens it gets the same mods from GameBanana, with your options and profiles. Put the files in too and it works as a backup.`,
+    `<b>Share your setup:</b> a .gmod file with only links is a few KB. Whoever opens it gets the same mods from GameBanana, with your options and profiles. Put the files in too and it works as a backup.`,
     g.community ? null : `<b>Coming from another manager:</b> mods set up by JASM, XX Mod Manager, FlairX, EMMM, Fairy's Secret Folder or No Reload Mod Manager keep their names, pictures and links. Mods inside IMM's folders can be moved back into normal folders.`,
     g.community ? `<b>Play:</b> starts the game. The menu next to it has Play without mods.` : `<b>Play:</b> starts the game through XXMI. The menu next to it has Play without mods and the launch options XXMI keeps, like ${g.launch}.`,
     `<b>Controller, keyboard or mouse:</b> everything works with any of them. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches mods, ${g.chars ? `${whos}, ` : ""}settings and actions.`,
@@ -205,8 +225,96 @@ function blocks(g, L) {
   const others = XXMI.filter((id) => id !== g.id).map((id) => L.page(id, GAMES[id].name));
   const comm = Object.keys(COMMUNITY).filter((id) => id !== g.id).map((id) => L.page(id, COMMUNITY[id].name));
   p(`gachamod has a page in each game's section. It's the same app, so one install is enough: ${list(others)}. It also works with community 3DMigoto loaders for ${list(comm)}.`);
+
+  html(LANGS.map((l) => `<details><summary>${l.label}</summary>${l.body(g, L)}</details>`).join(""));
   return out;
 }
+
+// ── Other languages ──
+// A short version of the page in each language the app ships in. Button and page names match the app's own
+// translations (src/lib/i18n), so people find what the text names. Words come from docs/i18n/glossary.md.
+
+const WHO = {
+  character: { zh: "角色", es: "el personaje", pt: "o personagem" },
+  agent: { zh: "代理人", es: "el agente", pt: "o agente" },
+  resonator: { zh: "共鸣者", es: "el resonador", pt: "o ressonador" },
+  valkyrie: { zh: "女武神", es: "la valquiria", pt: "a valquíria" },
+  operator: { zh: "干员", es: "el operador", pt: "o operador" },
+  construct: { zh: "构造体", es: "el constructo", pt: "o construto" },
+};
+const loaderLink = (g, L, [open, close] = [" (", ")"]) => g.loader ? `${open}${L.url(g.loader.url, g.loader.name)}${close}` : "";
+// Chinese labels end in a full-width colon, which takes no space after it.
+const bullets = (items, gap = " ") => `<ul>${items.filter(Boolean).map(([b, t]) => `<li><b>${b}</b>${gap}${t}</li>`).join("")}</ul>`;
+
+const LANGS = [
+  { label: "简体中文", body: (g, L) => {
+    const [n, s] = ZH[g.id], w = WHO[g.who].zh;
+    const intro = g.community
+      ? `gachamod 是免费的${n} Mod 管理器，配合社区的 3DMigoto 加载器${loaderLink(g, L, ["（", "）"])}使用。第一次把加载器的文件夹告诉 gachamod，之后 Mods 文件夹就交给它管理。在应用里浏览 GameBanana，点“安装”，Mod 就会放进 Mods 文件夹并自动启用。`
+      : `gachamod 是免费的${n} Mod 管理器。在应用里浏览 GameBanana，点“安装”，Mod 就会放进 ${g.importer} 的 Mods 文件夹并自动启用。它和 XXMI Launcher 一起使用，Mod 的加载方式不变。`;
+    return `${intro}<br><br>界面有简体中文：默认跟随 Windows 的语言，也可以在“设置 > 通用 > 语言”里切换。<br><br>下载本页的安装程序并运行。${g.community ? "" : "gachamod 会自己找到 XXMI、你的游戏和已有的 Mod。"}`
+      + bullets([
+        ["更新：", "GameBanana 上有新版本的 Mod 会显示“更新”。更新后保留原来的文件夹、启用状态和你选的选项。"],
+        ["皮肤和配置：", `启用新皮肤时，同一${w}之前的皮肤会自动停用。配置记住哪些 Mod 已启用、各自怎么设置。给配置设一个快捷键，游戏运行时也能切换。`],
+        ["切换项按键：", "每个 Mod 的按键用文字列出，比如“Ctrl+Alt+Up：外套”。点一下再按新的键、鼠标键或手柄键就能改绑。两个 Mod 用了同一个键时会提示。"],
+        ["3D 查看：", "不开游戏也能看 Mod 替换了哪些部分，以及切换项的效果。"],
+        g.fix === "data" && ["游戏更新后：", `${s}更新导致 Mod 失效时，“修复”页会列出它们，大多数一键就能修好。`],
+        g.fix === "watch" && ["游戏更新后：", `gachamod 还没有${s}的修复数据，但“修复”页会列出 GameBanana 上新发布的修复工具。`],
+        ["不会丢文件：", "移除的 Mod 先进 gachamod 的垃圾箱，保留 14 天。大多数操作都能撤销，Ctrl+Z 在应用里随处可用。"],
+      ], "")
+      + `需要 Windows 10 或 11 和${g.community ? "这个游戏的 3DMigoto 加载器" : " XXMI Launcher"}，不需要 GameBanana 账号。遇到问题可以在本页留言，用中文写也可以。`;
+  } },
+  { label: "Español", body: (g, L) => {
+    const w = WHO[g.who].es;
+    const intro = g.community
+      ? `gachamod es un gestor de mods gratis para ${g.name}. Funciona con el cargador 3DMigoto de la comunidad${loaderLink(g, L)}: indícale la carpeta del cargador una vez y gachamod se encarga de la carpeta Mods desde entonces. Explora GameBanana dentro de la app, pulsa Instalar y el mod se guarda en Mods, ya activado.`
+      : `gachamod es un gestor de mods gratis para ${g.name}. Explora GameBanana dentro de la app, pulsa Instalar y el mod se guarda en la carpeta Mods de ${g.importer}, ya activado. Funciona junto a XXMI Launcher, así que los mods cargan como siempre.`;
+    return `${intro}<br><br>La app está en español: usa el idioma de Windows, o lo cambias en Configuración > General > Idioma.<br><br>Descarga el instalador de esta página y ejecútalo.${g.community ? "" : " gachamod encuentra solo XXMI, tus juegos y los mods que ya tienes."}`
+      + bullets([
+        ["Actualizaciones:", "los mods con una versión nueva en GameBanana muestran Actualizar. La versión nueva conserva la carpeta, si estaba activado y las opciones que elegiste."],
+        ["Skins y perfiles:", `activa una skin nueva y la que tenía puesta ${w} se desactiva sola. Los perfiles recuerdan qué mods están activados y cómo está configurado cada uno. Dale un atajo a cada perfil y cambia de uno a otro con el juego abierto.`],
+        ["Teclas de las opciones:", `las teclas de cada mod aparecen en palabras, como "Ctrl+Alt+Up: chaqueta". Haz clic en una y pulsa otra tecla, botón del mouse o del control para cambiarla. Si dos mods usan la misma tecla, gachamod te avisa.`],
+        ["Ver en 3D:", "mira qué partes cambia un mod y cómo quedan sus opciones sin abrir el juego."],
+        g.fix === "data" && ["Después de una actualización:", `cuando una actualización de ${g.short} rompe mods, la página Arreglos los muestra y la mayoría se arregla con un clic.`],
+        g.fix === "watch" && ["Después de una actualización:", `gachamod aún no tiene datos de arreglo para ${g.short}, pero la página Arreglos muestra los reparadores nuevos que salen en GameBanana.`],
+        ["No se pierde nada:", "los mods que quitas pasan 14 días en la papelera de gachamod. Casi todo se puede deshacer, y Ctrl+Z funciona en toda la app."],
+      ])
+      + `Necesitas Windows 10 u 11 y ${g.community ? "el cargador 3DMigoto del juego" : "XXMI Launcher"}. No hace falta cuenta de GameBanana. Si encuentras un error, deja un comentario aquí. Puedes escribir en español.`;
+  } },
+  { label: "Português (Brasil)", body: (g, L) => {
+    const w = WHO[g.who].pt;
+    const intro = g.community
+      ? `O gachamod é um gerenciador de mods gratuito para ${g.name}. Ele funciona com o carregador 3DMigoto da comunidade${loaderLink(g, L)}: mostre a pasta do carregador uma vez e o gachamod cuida da pasta Mods daí em diante. Explore o GameBanana dentro do app, clique em Instalar e o mod vai para Mods, já ativado.`
+      : `O gachamod é um gerenciador de mods gratuito para ${g.name}. Explore o GameBanana dentro do app, clique em Instalar e o mod vai para a pasta Mods do ${g.importer}, já ativado. Ele funciona junto com o XXMI Launcher, então os mods carregam como sempre.`;
+    return `${intro}<br><br>O app está em português: ele segue o idioma do Windows, ou você muda em Configurações > Geral > Idioma.<br><br>Baixe o instalador desta página e execute.${g.community ? "" : " O gachamod encontra sozinho o XXMI, seus jogos e os mods que você já tem."}`
+      + bullets([
+        ["Atualizações:", "mods com versão nova no GameBanana mostram Atualização. A versão nova mantém a pasta, se estava ativado e as opções que você escolheu."],
+        ["Skins e perfis:", `ative uma skin nova e a que ${w} usava é desativada sozinha. Os perfis lembram quais mods estão ativados e como cada um está configurado. Dê um atalho a cada perfil e troque com o jogo aberto.`],
+        ["Teclas das opções:", `as teclas de cada mod aparecem por escrito, como "Ctrl+Alt+Up: jaqueta". Clique em uma e aperte outra tecla, botão do mouse ou do controle para trocar. Se dois mods usam a mesma tecla, o gachamod avisa.`],
+        ["Ver em 3D:", "veja quais partes um mod muda e como ficam as opções sem abrir o jogo."],
+        g.fix === "data" && ["Depois de uma atualização:", `quando uma atualização do ${g.short} quebra mods, a página Correções mostra quais são, e a maioria é corrigida com um clique.`],
+        g.fix === "watch" && ["Depois de uma atualização:", `o gachamod ainda não tem dados de correção para ${g.short}, mas a página Correções mostra os corretores novos publicados no GameBanana.`],
+        ["Nada se perde:", "mods removidos ficam 14 dias na lixeira do gachamod. Quase tudo pode ser desfeito, e Ctrl+Z funciona no app todo."],
+      ])
+      + `Você precisa do Windows 10 ou 11 e ${g.community ? "do carregador 3DMigoto do jogo" : "do XXMI Launcher"}. Não precisa de conta no GameBanana. Achou um bug? Deixe um comentário aqui, pode ser em português.`;
+  } },
+  { label: "Русский", body: (g, L) => {
+    const intro = g.community
+      ? `gachamod: бесплатный менеджер модов для ${g.name}. Он работает с загрузчиком 3DMigoto от сообщества${loaderLink(g, L)}: один раз укажите папку загрузчика, и дальше gachamod следит за папкой Mods сам. Открывайте GameBanana прямо в приложении, нажмите «Установить», и мод попадёт в Mods уже включённым.`
+      : `gachamod: бесплатный менеджер модов для ${g.name}. Открывайте GameBanana прямо в приложении, нажмите «Установить», и мод попадёт в папку Mods для ${g.importer} уже включённым. Он работает вместе с XXMI Launcher, так что моды загружаются как обычно.`;
+    return `${intro}<br><br>Приложение на русском: язык берётся из Windows, а сменить его можно в разделе «Настройки > Общие > Язык».<br><br>Скачайте установщик с этой страницы и запустите.${g.community ? "" : " gachamod сам найдёт XXMI, ваши игры и уже установленные моды."}`
+      + bullets([
+        ["Обновления:", "у модов с новой версией на GameBanana появляется «Обновление». Новая версия сохраняет папку, состояние мода и выбранные параметры."],
+        ["Скины и профили:", "когда вы включаете новый скин, прежний выключается сам. Профили запоминают, какие моды включены и как настроен каждый. Назначьте профилю горячую клавишу и переключайтесь прямо в игре."],
+        ["Клавиши переключателей:", "клавиши каждого мода показаны словами, например «Ctrl+Alt+Up: куртка». Нажмите на одну, затем новую клавишу, кнопку мыши или геймпада, чтобы переназначить. Если два мода используют одну клавишу, gachamod предупредит."],
+        ["Посмотреть в 3D:", "видно, какие части меняет мод и как выглядят его переключатели, без запуска игры."],
+        g.fix === "data" && ["После обновления игры:", `если обновление ${g.short} ломает моды, страница «Исправления» покажет их, и большинство чинится в один клик.`],
+        g.fix === "watch" && ["После обновления игры:", `данных для исправлений ${g.short} у gachamod пока нет, но страница «Исправления» показывает новые исправители с GameBanana.`],
+        ["Ничего не теряется:", "удалённые моды 14 дней лежат в корзине gachamod. Почти всё можно отменить, Ctrl+Z работает во всём приложении."],
+      ])
+      + `Нужны Windows 10 или 11 и ${g.community ? "загрузчик 3DMigoto для этой игры" : "XXMI Launcher"}. Аккаунт GameBanana не нужен. Нашли ошибку? Оставьте комментарий здесь, можно на русском.`;
+  } },
+];
 
 // ── Rendering ──
 
@@ -265,21 +373,42 @@ function show() {
     : "";
 }
 
+// Puts exactly this HTML and text on the clipboard. Copying a selection instead would drop what's inside closed
+// <details> blocks (Everything else, the other languages), since the browser only copies what's drawn.
+function put(html, text) {
+  const on = (e) => {
+    if (html) e.clipboardData.setData("text/html", html);
+    e.clipboardData.setData("text/plain", text);
+    e.preventDefault();
+  };
+  document.addEventListener("copy", on);
+  document.execCommand("copy");
+  document.removeEventListener("copy", on);
+}
+
+function plain(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  box.querySelectorAll("details").forEach((d) => { d.open = true; });
+  box.style.position = "fixed"; box.style.left = "-9999px";
+  document.body.append(box);
+  const text = box.innerText;
+  box.remove();
+  return text;
+}
+
 function copy(kind) {
   const { html } = render(game(), "copy");
-  const done = () => { $("note").textContent = kind === "rich" ? "Copied. Paste it into GameBanana's editor." : "HTML copied."; };
-  if (kind === "rich") {
-    const box = document.createElement("div");
-    box.innerHTML = html;
-    box.style.position = "fixed"; box.style.left = "-9999px";
-    document.body.append(box);
-    const range = document.createRange(); range.selectNodeContents(box);
-    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-    document.execCommand("copy"); sel.removeAllRanges(); box.remove(); done();
-  } else {
-    const t = document.createElement("textarea"); t.className = "hidden"; t.value = html;
-    document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); done();
-  }
+  if (kind === "rich") put(html, plain(html));
+  else put(null, html);
+  $("note").textContent = kind === "rich" ? "Copied. Paste it into GameBanana's editor." : "HTML copied. Paste it into the editor's source view.";
+}
+
+function copyField(id) {
+  put(null, $(id).textContent);
+  const b = document.querySelector(`[data-copy="${id}"]`);
+  b.textContent = "Copied";
+  setTimeout(() => { b.textContent = "Copy"; }, 1200);
 }
 
 for (const [id, label] of tabs) {
@@ -292,7 +421,436 @@ for (const [id, c] of Object.entries(COMMUNITY)) $("pick").append(new Option(c.n
 $("pick").onchange = (e) => { pick = e.target.value; show(); };
 $("copyRich").onclick = () => copy("rich");
 $("copyHtml").onclick = () => copy("html");
+document.querySelectorAll("[data-copy]").forEach((b) => { b.onclick = () => copyField(b.dataset.copy); });
 show();
+</script>
+
+<script>
+// ── Editing in place ──
+// Click any text in the summary or body to change it. An edit goes into the string in the script above that the text
+// came from, so shared text changes on every page and text from GAMES, COMMUNITY or LANGS only where that entry is
+// used. To know which string drew which text, the script above runs a second time with marker characters around its
+// strings, from GAMES to the Rendering comment. Words that are worked out in code (like "agent") can't be edited.
+// Save (Ctrl+S) writes only that script back into posts.html: through the dev server (vite.config.ts) under
+// `npm run dev`, otherwise into the posts.html picked the first time, otherwise as a download.
+(() => {
+  const OPEN = "\uE000", SEP = "\uE001", CLOSE = "\uE002";
+  const strip = (s) => s.replace(/\uE000\d*\uE001|\uE002/g, "");
+  const $ = (id) => document.getElementById(id);
+  const PLAIN = (() => {
+    const s = document.createElement("span");
+    try { s.contentEditable = "plaintext-only"; return s.contentEditable; } catch { return "true"; }
+  })();
+  const CHANGED = "posts.html changed on disk after this page loaded. Reload the page, then make the edits again.";
+  let saved = $("posts").textContent, source = saved, runs = [], recs = [], app = null, stale = false, handle = null, timer = 0;
+
+  // The file as it was before the first script filled it in, for the download when nothing else can save.
+  const shell = (() => {
+    const doc = document.documentElement.cloneNode(true);
+    for (const id of ["tabs", "pick", "title", "summary", "count", "body", "note"]) doc.querySelector("#" + id).replaceChildren();
+    doc.querySelector("#pickRow").setAttribute("hidden", "");
+    doc.querySelectorAll('script[type="module"], style[data-vite-dev-id]').forEach((e) => { if (e.previousSibling?.nodeType === 3 && !e.previousSibling.data.trim()) e.previousSibling.remove(); e.remove(); });
+    return `<!doctype html>\n${doc.outerHTML}\n`.replace(/^(<!doctype html>\n<html[^>]*>)/, "$1\n").replace(' hidden=""', " hidden")
+      .replace(/\s*<\/body><\/html>\n$/, "\n</body>\n</html>\n");
+  })();
+
+  // ── Reading the code ──
+
+  // Every string and template literal in the code, as raw ranges: { q, parts: [[start, end], ...] }.
+  function literals(src) {
+    const out = [], open = [];
+    let i = 0, prev = "", quasi = -1;
+    while (i < src.length) {
+      const c = src[i];
+      if (quasi >= 0) {
+        const top = open[open.length - 1];
+        if (c === "\\") i += 2;
+        else if (c === "`") { top.lit.parts.push([quasi, i]); open.pop(); quasi = -1; prev = c; i++; }
+        else if (c === "$" && src[i + 1] === "{") { top.lit.parts.push([quasi, i]); top.depth = 0; quasi = -1; prev = "{"; i += 2; }
+        else i++;
+        continue;
+      }
+      if (c === "/" && src[i + 1] === "/") { i = src.indexOf("\n", i) >>> 0; continue; }
+      if (c === "/" && src[i + 1] === "*") { i = (src.indexOf("*/", i + 2) >>> 0) + 2; continue; }
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        while (j < src.length && src[j] !== c) j += src[j] === "\\" ? 2 : 1;
+        out.push({ q: c, parts: [[i + 1, j]] });
+        prev = c; i = j + 1;
+        continue;
+      }
+      if (c === "`") { const lit = { q: c, parts: [] }; out.push(lit); open.push({ lit, depth: 0 }); quasi = ++i; continue; }
+      if (c === "/" && /^$|[(,=:[!&|?{};+\-*%<>~^]/.test(prev)) {
+        let j = i + 1, cls = false;
+        while (j < src.length && src[j] !== "\n" && (cls || src[j] !== "/")) {
+          if (src[j] === "\\") j++;
+          else if (src[j] === "[") cls = true;
+          else if (src[j] === "]") cls = false;
+          j++;
+        }
+        i = j + 1;
+        while (/[a-z]/i.test(src[i] ?? "")) i++;
+        prev = "/";
+        continue;
+      }
+      if (open.length && c === "{") open[open.length - 1].depth++;
+      if (open.length && c === "}" && open[open.length - 1].depth-- === 0) { quasi = ++i; continue; }
+      if (!/\s/.test(c)) prev = c;
+      i++;
+    }
+    return out;
+  }
+
+  // The pieces of text in those strings, between HTML tags: { start, end, q }. Strings that act as keys or values the
+  // code compares ("data", "agent", "home"), web addresses and regex replacements are left alone.
+  function textRuns(src) {
+    const from = src.indexOf("const GAMES"), to = src.indexOf("// ── Rendering ──");
+    if (from < 0 || to < 0) throw new Error("the script has no GAMES or Rendering comment to find the text by.");
+    const out = [];
+    for (const lit of literals(src)) {
+      const start = lit.parts[0][0], end = lit.parts[lit.parts.length - 1][1];
+      if (start < from || start > to) continue;
+      if (/(==|!=)$/.test(src.slice(start - 6, start - 1).trimEnd()) || /^\s*(==|!=)/.test(src.slice(end + 1, end + 6))) continue;
+      const add = (s, e) => {
+        const text = decode(src.slice(s, e), false).text;
+        if ((text.match(/\p{L}/gu) || []).length < 2 || /^[a-z0-9-]+$/.test(text) || /^https?:/.test(text) || /\$[\d&`']/.test(text)) return;
+        out.push({ start: s, end: e, q: lit.q });
+      };
+      let tag = false;
+      for (const [s, e] of lit.parts) {
+        let run = s;
+        for (let k = s; k < e; k++) {
+          if (!tag && src[k] === "<" && /[a-z/!]/i.test(src[k + 1] ?? "")) { if (k > run) add(run, k); tag = true; }
+          else if (tag && src[k] === ">") { tag = false; run = k + 1; }
+        }
+        if (!tag && e > run) add(run, e);
+      }
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+
+  // Raw string contents to the text they show, with map[i] = where text[i] starts in raw.
+  const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+  function decode(raw, html) {
+    let text = "";
+    const map = [];
+    for (let k = 0; k < raw.length;) {
+      const at = k;
+      let ch = raw[k++];
+      if (ch === "\\") {
+        const d = raw[k++];
+        if (d === "u" && raw[k] === "{") { const e = raw.indexOf("}", k); ch = String.fromCodePoint(parseInt(raw.slice(k + 1, e), 16)); k = e + 1; }
+        else if (d === "u") { ch = String.fromCharCode(parseInt(raw.slice(k, k + 4), 16)); k += 4; }
+        else if (d === "x") { ch = String.fromCharCode(parseInt(raw.slice(k, k + 2), 16)); k += 2; }
+        else ch = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", 0: "\0" }[d] ?? d;
+      } else if (html && ch === "&") {
+        const m = /^(#x[0-9a-f]+|#\d+|[a-z]+);/i.exec(raw.slice(k, k + 10));
+        const v = !m ? null : m[1][0] !== "#" ? ENTITIES[m[1]] : String.fromCodePoint(m[1][1] === "x" ? parseInt(m[1].slice(2), 16) : +m[1].slice(1));
+        if (v != null) { ch = v; k += m[0].length; }
+      }
+      for (let n = 0; n < ch.length; n++) map.push(at);
+      text += ch;
+    }
+    map.push(raw.length);
+    return { text, map };
+  }
+
+  // Typed text to raw string contents for a string quoted with q.
+  function encode(text, q) {
+    const s = text.replace(/\\/g, "\\\\").replace(/&(?=#?\w+;)/g, "&amp;").replace(/<(?=[a-z/!?])/gi, "&lt;");
+    return q === "`" ? s.replace(/[`$]/g, "\\$&") : s.split(q).join("\\" + q);
+  }
+
+  const shown = (i, html) => decode(source.slice(runs[i].start, runs[i].end), html).text;
+
+  // ── Drawing the page ──
+
+  // Runs the script above with markers around its text, in place of the copy that ran on load.
+  const TAIL = `
+;put = ((p) => (h, t) => p(h && __ed.strip(h), __ed.strip(t)))(put);
+show = ((s) => () => { s(); __ed.rendered(current === "community" ? pick : current); })(show);
+return {
+  open(id) { if (COMMUNITY[id]) { current = "community"; pick = id; $("pick").value = id; } else if (GAMES[id]) current = id; show(); },
+  id: () => current === "community" ? pick : current,
+  pick: () => pick,
+};`;
+  function compile(id) {
+    const rs = textRuns(source);
+    let code = "", at = 0;
+    rs.forEach((r, i) => { code += source.slice(at, r.start) + OPEN + i + SEP + source.slice(r.start, r.end) + CLOSE; at = r.end; });
+    const run = new Function("__ed", code + source.slice(at) + TAIL);
+    runs = rs; stale = false;
+    $("tabs").replaceChildren(); $("pick").replaceChildren();
+    app = run({ strip, rendered });
+    app.open(id);
+  }
+
+  // After each draw: strips the markers, and turns each marked piece of text into an editable span.
+  function rendered(id) {
+    recs = [];
+    const wrap = document.querySelector(".wrap");
+    for (const el of wrap.querySelectorAll("*")) for (const a of el.attributes) if (/[\uE000-\uE002]/.test(a.value)) a.value = strip(a.value);
+    const walk = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walk.nextNode()) if (/[\uE000-\uE002]/.test(walk.currentNode.data)) nodes.push(walk.currentNode);
+    for (const node of nodes) {
+      const box = node.parentElement.closest("#summary, #body"), html = box?.id === "body";
+      const { text, segs } = parse(node.data, html);
+      if (!box || !segs.length) { node.data = text; continue; }
+      const host = document.createElement("span");
+      host.className = "ed";
+      host.contentEditable = PLAIN;
+      host.textContent = text;
+      node.replaceWith(host);
+      recs.push({ host, text, segs, html });
+    }
+    count();
+    if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
+  }
+
+  // Marked text to plain text plus the pieces that came whole from one string: [{ a, b, run }].
+  function parse(data, html) {
+    let text = "";
+    const segs = [], open = [];
+    for (let k = 0; k < data.length; k++) {
+      if (data[k] === OPEN) {
+        const e = data.indexOf(SEP, k);
+        open.forEach((o) => { o.mixed = true; });
+        open.push({ run: +data.slice(k + 1, e), a: text.length });
+        k = e;
+      } else if (data[k] === CLOSE) {
+        const o = open.pop();
+        if (o && !o.mixed) segs.push({ a: o.a, b: text.length, run: o.run });
+      } else text += data[k];
+    }
+    return { text, segs: segs.filter((g) => runs[g.run] && text.slice(g.a, g.b) === shown(g.run, html)).sort((x, y) => x.a - y.a) };
+  }
+
+  const count = () => { $("count").textContent = `${$("summary").textContent.length} characters`; };
+
+  // ── Editing ──
+
+  function offset(host) {
+    const sel = getSelection();
+    if (!sel.focusNode || !host.contains(sel.focusNode)) return null;
+    const r = document.createRange();
+    r.selectNodeContents(host);
+    r.setEnd(sel.focusNode, sel.focusOffset);
+    return r.toString().length;
+  }
+  function caret(host, at) {
+    const node = host.firstChild;
+    if (!node) return;
+    const r = document.createRange();
+    r.setStart(node, Math.min(at, node.length));
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  }
+
+  function edited(rec) {
+    const old = rec.text, now = rec.host.textContent.replace(/[\u00a0\r\n]/g, " ");
+    if (now === old) return;
+    const end = offset(rec.host) ?? now.length;
+    let s = 0, p = 0;
+    while (s < Math.min(old.length, now.length - end) && old[old.length - 1 - s] === now[now.length - 1 - s]) s++;
+    while (p < old.length - s && p < now.length - s && old[p] === now[p]) p++;
+    const a = p, b = old.length - s, d = now.length - old.length;
+    const seg = rec.segs.find((g) => g.a <= a && b <= g.b);
+    if (!seg) {
+      rec.host.textContent = old;
+      caret(rec.host, a);
+      say("That part is filled in by the code, so it can't be changed here.", 4000);
+      return;
+    }
+    rec.text = now;
+    for (const g of rec.segs) if (g !== seg && g.a >= b) { g.a += d; g.b += d; }
+    seg.b += d;
+    setRun(seg.run, now.slice(seg.a, seg.b), rec.html);
+    for (const r of recs) for (const g of r.segs) if (g.run === seg.run && g !== seg) replace(r, g, shown(g.run, r.html));
+    stale = true;
+    count();
+    state();
+  }
+
+  // Puts new text into a string in the code, changing as little of it as possible.
+  function setRun(i, text, html) {
+    const r = runs[i];
+    const { text: was, map } = decode(source.slice(r.start, r.end), html);
+    let p = 0, s = 0;
+    while (p < was.length && p < text.length && was[p] === text[p]) p++;
+    while (s < was.length - p && s < text.length - p && was[was.length - 1 - s] === text[text.length - 1 - s]) s++;
+    const from = r.start + map[p], to = r.start + map[was.length - s], put = encode(text.slice(p, text.length - s), r.q);
+    source = source.slice(0, from) + put + source.slice(to);
+    const d = put.length - (to - from);
+    for (const x of runs) if (x.start > r.start) { x.start += d; x.end += d; }
+    r.end += d;
+  }
+
+  // Shows the same string's new text wherever else it is on the page.
+  function replace(rec, g, text) {
+    const d = text.length - (g.b - g.a);
+    if (!d && rec.text.slice(g.a, g.b) === text) return;
+    const at = document.activeElement === rec.host ? offset(rec.host) : null;
+    rec.text = rec.text.slice(0, g.a) + text + rec.text.slice(g.b);
+    for (const x of rec.segs) if (x !== g && x.a >= g.b) { x.a += d; x.b += d; }
+    rec.host.textContent = rec.text;
+    if (at != null) caret(rec.host, at > g.a ? at + d : at);
+    g.b += d;
+  }
+
+  // ── Saving ──
+
+  function replaceScript(file, next, old) {
+    const m = /(<script id="posts">)([\s\S]*?)(<\/script>)/.exec(file);
+    if (!m) throw new Error("That file isn't posts.html.");
+    if (old != null && m[2].replace(/\r\n/g, "\n") !== old) throw new Error(CHANGED);
+    const body = file.includes("\r\n") ? next.replace(/\n/g, "\r\n") : next;
+    return file.slice(0, m.index) + m[1] + body + m[3] + file.slice(m.index + m[0].length);
+  }
+
+  async function toServer(next) {
+    if (!location.protocol.startsWith("http")) return null;
+    let res;
+    try {
+      res = await fetch("/__docs/save-posts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old: saved, next }) });
+    } catch { return null; }
+    if (!res.headers.has("X-Posts-Save")) return null;
+    if (res.status === 409) throw new Error(CHANGED);
+    if (!res.ok) throw new Error(`The dev server couldn't save posts.html: ${await res.text()}`);
+    return "server";
+  }
+
+  const db = () => new Promise((ok, fail) => {
+    const r = indexedDB.open("gamebanana-posts", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+  async function remembered() {
+    try {
+      const store = (await db()).transaction("files").objectStore("files").get("posts");
+      return await new Promise((ok) => { store.onsuccess = () => ok(store.result ?? null); store.onerror = () => ok(null); });
+    } catch { return null; }
+  }
+
+  async function toFile(next) {
+    if (!window.showOpenFilePicker) return null;
+    let h = handle ?? await remembered();
+    if (!h) {
+      say("Pick docs/gamebanana/posts.html to save into. This page remembers it after that.");
+      try { [h] = await showOpenFilePicker({ id: "gamebanana-posts", types: [{ description: "posts.html", accept: { "text/html": [".html"] } }] }); }
+      catch (e) { if (e.name === "AbortError") return "cancel"; throw e; }
+    }
+    const mode = { mode: "readwrite" };
+    if (await h.queryPermission(mode) !== "granted" && await h.requestPermission(mode) !== "granted") return "cancel";
+    const out = replaceScript(await (await h.getFile()).text(), next, saved);
+    const w = await h.createWritable();
+    await w.write(out);
+    await w.close();
+    if (!handle) { handle = h; try { (await db()).transaction("files", "readwrite").objectStore("files").put(h, "posts"); } catch {} }
+    return "file";
+  }
+
+  function toDownload(next) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([replaceScript(shell, next)], { type: "text/html" }));
+    a.download = "posts.html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return "download";
+  }
+
+  async function save() {
+    if (source === saved) return say("No changes to save.", 2500);
+    const next = source;
+    say("Saving...");
+    try {
+      const how = await toServer(next) ?? await toFile(next) ?? toDownload(next);
+      if (how === "cancel") return say("Not saved.", 3000);
+      saved = next;
+      try { sessionStorage.setItem("posts-saved", String(Date.now())); } catch {}
+      say(how === "download" ? "Downloaded posts.html. Move it into docs/gamebanana to keep the changes." : "Saved posts.html", 4000);
+    } catch (e) {
+      say(e.message, 10000);
+    }
+  }
+
+  // ── Save bar ──
+
+  const bar = document.createElement("div");
+  bar.className = "editbar";
+  bar.innerHTML = `<button type="button" id="save" title="Save changes to posts.html (Ctrl+S)">Save</button><span class="note" id="editState" role="status"></span>`;
+  $("tabs").before(bar);
+  $("save").onclick = save;
+
+  function state() {
+    const dirty = source !== saved;
+    $("save").disabled = !dirty;
+    if (timer) return;
+    $("editState").textContent = dirty ? "Unsaved changes" : "Click any text in the summary or body to change it.";
+    $("editState").classList.toggle("dirty", dirty);
+  }
+  function say(text, ms) {
+    clearTimeout(timer);
+    timer = ms ? setTimeout(() => { timer = 0; state(); }, ms) : 0;
+    $("editState").textContent = text;
+    $("editState").classList.remove("dirty");
+    $("save").disabled = source === saved;
+  }
+
+  document.addEventListener("input", (e) => {
+    const rec = recs.find((r) => r.host === e.target);
+    if (rec) { clearTimeout(timer); timer = 0; edited(rec); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s" && bar.isConnected) { e.preventDefault(); save(); }
+    else if (e.target.closest?.(".ed") && e.key === "Enter") e.preventDefault();
+    else if (e.target.closest?.(".ed") && e.key === "Escape") e.target.blur();
+  });
+  document.addEventListener("paste", (e) => {
+    if (!e.target.closest?.(".ed")) return;
+    e.preventDefault();
+    document.execCommand("insertText", false, e.clipboardData.getData("text/plain").replace(/\s*[\r\n]+\s*/g, " "));
+  });
+  document.addEventListener("drop", (e) => { if (e.target.closest?.(".ed")) e.preventDefault(); });
+  // Clicking text inside a link or an open <details> label edits it instead of following or closing it. Switching
+  // games or copying after an edit runs the script again first, so other pages and the clipboard get the new text.
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest?.(".ed")) {
+      if (t.closest("a") || t.closest("summary")?.parentElement.open) e.preventDefault();
+      return;
+    }
+    if (!stale) return;
+    const tab = t.closest?.("#tabs button");
+    if (tab) { e.stopImmediatePropagation(); compile(tab.dataset.id === "community" ? app.pick() : tab.dataset.id); }
+    else if (t.closest?.("[data-copy], #copyRich, #copyHtml")) compile(app.id());
+  }, true);
+  document.addEventListener("change", (e) => {
+    if (stale && e.target.id === "pick") { e.stopImmediatePropagation(); compile(e.target.value); }
+  }, true);
+  document.addEventListener("toggle", (e) => {
+    const d = e.target, f = document.activeElement;
+    if (!d.open && f?.classList.contains("ed") && d.querySelector(":scope > summary")?.contains(f)) d.open = true;
+  }, true);
+  addEventListener("beforeunload", (e) => { if (source !== saved) { e.preventDefault(); e.returnValue = ""; } });
+
+  try {
+    compile(location.hash.slice(1));
+    state();
+    let at = 0;
+    try { at = +sessionStorage.getItem("posts-saved"); sessionStorage.removeItem("posts-saved"); } catch {}
+    if (Date.now() - at < 5000) say("Saved posts.html", 4000);
+  } catch (e) {
+    console.error(e);
+    $("tabs").replaceChildren(); $("pick").replaceChildren();
+    new Function(saved)();
+    bar.remove();
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = `Editing is off: ${e.message}`;
+    $("tabs").before(note);
+  }
+})();
 </script>
 </body>
 </html>

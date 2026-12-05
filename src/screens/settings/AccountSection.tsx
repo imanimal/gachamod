@@ -5,6 +5,7 @@ import { importFollowing, matchGbAdultPref, setMatchGbAdult, signIn, signInTip, 
 import { Button, Panel, Toggle } from "../../ui/kit";
 import { SetRow } from "./parts";
 import { checkModSubs, subCheckPref, subToastPref } from "../../lib/subscriptions";
+import { pairRemote, unpairRemote, useRemoteInstall } from "../../lib/remoteInstall";
 import { t } from "../../lib/i18n";
 
 /** The sign-in row's tip: where signing in happens, and that the password stays with GameBanana. */
@@ -48,6 +49,26 @@ function SubToastRow() {
   );
 }
 
+/** GameBanana's Remote Install: pairing lets its button on a mod's download page send the mod here, from any device.
+ *  Pairing needs the sign-in (or the page's Enroll & Pair link); turning it off works signed out. */
+function RemoteInstallRow() {
+  const acc = useAccount();
+  const remote = useRemoteInstall();
+  const [busy, setBusy] = useState(false);
+  const flip = async (on: boolean) => { setBusy(true); try { await (on ? pairRemote() : unpairRemote()); } finally { setBusy(false); } };
+  return (
+    <SetRow id="set-gb-remote" label={t("Install mods sent from GameBanana")}
+      tip={t("Remote Install on a mod's download page sends that mod here, even from your phone. gachamod checks for sent mods every minute while it runs, and when you switch to it")}>
+      <span className="row">
+        {!acc.user && !remote.paired && (
+          <Button size="sm" icon="user" busy={acc.signing} onClick={() => void signIn()} title={signInTip(acc)}>{t("Sign in")}</Button>
+        )}
+        <Toggle checked={remote.paired} disabled={busy || (!acc.user && !remote.paired)} onChange={(v) => void flip(v)} />
+      </span>
+    </SetRow>
+  );
+}
+
 export function AccountSection() {
   const acc = useAccount();
   const [busy, setBusy] = useState<string | null>(null);
@@ -62,7 +83,7 @@ export function AccountSection() {
             <span className="row acct-user">
               {u.avatar && <img src={u.avatar} alt="" width={32} height={32} className="acct-av" referrerPolicy="no-referrer" />}
               <span><b>{u.name}</b><span className="hint">{acc.via
-                ? t("Signed in with your {browser} sign-in. Following a creator here follows them on GameBanana too", { browser: acc.via })
+                ? t("Signed in through {browser}. Following a creator here follows them on GameBanana too", { browser: acc.via })
                 : t("Signed in. Following a creator here follows them on GameBanana too")}</span></span>
             </span>
             <span className="row">
@@ -70,7 +91,7 @@ export function AccountSection() {
                 title={t("Copies your GameBanana follows into gachamod")}>{t("Import GameBanana follows")}</Button>
               {acc.via && (
                 <Button size="sm" variant="ghost" icon="user" disabled={!!busy} onClick={() => void run("switch", switchAccount)}
-                  title={t("Signs out here and opens GameBanana's sign-in page in a gachamod window")}>{t("Use another account")}</Button>
+                  title={t("Signs out here and opens GameBanana's sign-in page in a gachamod window")}>{t("Switch account")}</Button>
               )}
               <Button size="sm" variant="ghost" icon="power" disabled={!!busy} onClick={() => void run("out", signOut)}
                 title={t("Your follows in gachamod stay")}>{t("Sign out")}</Button>
@@ -79,6 +100,7 @@ export function AccountSection() {
         )}
         {u && <MatchGbAdultRow />}
         <SubToastRow />
+        <RemoteInstallRow />
         {!u && (
           <SetRow id="set-gb-signin" label={t("Sign in to GameBanana")} tip={rowTip(acc)}>
             <Button size="sm" variant="primary" icon="user" busy={acc.signing} onClick={() => void signIn()} title={signInTip(acc)}>{t("Sign in")}</Button>

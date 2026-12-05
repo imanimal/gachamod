@@ -278,7 +278,7 @@ pub mod events {
     pub const GAME_STATE: &str = "game-state";
     /// `{ url }`: a gachamod:// or GameBanana 1-click link reached the app.
     pub const DEEP_LINK: &str = "deep-link";
-    /// `{ path }`: a .gachamod file was opened with the app.
+    /// `{ path }`: a .gmod file was opened with the app.
     pub const OPEN_FILE: &str = "open-file";
     /// `{ level, text }`: a line just written to gachamod.log ("info", "warn" or "error").
     pub const APP_LOG: &str = "app-log";

@@ -10,6 +10,7 @@ import { HOLD, track } from "./activity";
 import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
 import { t } from "./i18n";
+import { isAdult, noteRatings } from "./adult";
 import { note as noteUsage } from "./telemetry";
 import { attrStyle, inlineStyle } from "./inlineStyle";
 import { profileSupport, supportInHtml, type SupportLink } from "./creatorSupport";
@@ -48,8 +49,15 @@ export interface GbCard {
   downloads: number | null;
   added: number;
   updated: number;
+  /** Marked for adults or rated: GameBanana's mark or any content rating. lib/adult.ts decides what it gets. */
   nsfw: boolean;
+  /** How GameBanana shows it to guests ("warn": skimpy attire to sexual content, "hide": nudity and up). */
+  rated?: "show" | "warn" | "hide";
+  /** The list it came from can't say whether it's rated (Mod/Multi): lib/adult.ts reads its page when that matters. */
+  unsure?: boolean;
   version: string | null;
+  /** A skin filed under no character (straight in Skins, or in Characters with no name): "Other" counts it. */
+  unfiled?: boolean;
   /** Comments on GameBanana (_nPostCount). */
   comments?: number;
   /** GameBanana featured it at some point. */
@@ -86,6 +94,7 @@ export interface GbMod extends GbCard {
   images: GbImage[];
   files: GbFile[];
   superCategory: GbCategoryRef | null;
+  /** Its content ratings' keys ("sa", "nu"; lib/adult.ts RATINGS has the names). */
   ratings: string[];
   visibility: "show" | "warn" | "hide";
   updatesCount: number;
@@ -232,7 +241,7 @@ function parseImage(raw: unknown): GbImage | null {
   if (!o) return null;
   const direct = https(str(o._sUrl));
   if (direct) return { full: direct };
-  const base = str(o._sBaseUrl), file = str(o._sFile);
+  const base = https(str(o._sBaseUrl)), file = str(o._sFile);
   if (!base || !file) return null;
   const at = (k: string) => { const f = str(o[k]); return f ? `${base}/${f}` : undefined; };
   const img: GbImage = { full: `${base}/${file}`, s100: at("_sFile100"), s220: at("_sFile220"), s530: at("_sFile530"), s800: at("_sFile800") };
@@ -356,6 +365,9 @@ function parseCard(raw: unknown, chars: GbCategoryRef[]): GbCard | null {
     added,
     updated: num(o._tsDateUpdated) ?? num(o._tsDateModified) ?? added,
     nsfw: o._bHasContentRatings === true || o._bIsNsfw === true || visibility === "warn" || visibility === "hide",
+    ...(visibility === "warn" || visibility === "hide" || visibility === "show"
+      ? { rated: visibility === "show" && o._bIsNsfw === true ? "warn" : visibility }
+      : o._bHasContentRatings === undefined ? { unsure: true } : {}),
     version: str(o._sVersion),
     comments: num(o._nPostCount) ?? 0,
     featured: o._bWasFeatured === true,
@@ -729,7 +741,8 @@ async function itemPage(model: GbModel, id: number, signal?: AbortSignal): Promi
     ].filter((f): f is GbFile => !!f);
     const seen = new Set<number>();
     const unique = files.filter((f) => (seen.has(f.id) ? false : (seen.add(f.id), true))).sort((a, b) => b.added - a.added);
-    const ratings = Object.values(obj(o._aContentRatings) ?? {}).filter((v): v is string => typeof v === "string");
+    const ratings = Object.keys(obj(o._aContentRatings) ?? {});
+    noteRatings(id, ratings);
     const vis = str(o._sInitialVisibility);
     const visibility: GbMod["visibility"] = vis === "warn" || vis === "hide" ? vis : "show";
     const game = obj(o._aGame);
@@ -737,7 +750,7 @@ async function itemPage(model: GbModel, id: number, signal?: AbortSignal): Promi
       ...card,
       category, character,
       image: images[0] ?? card.image,
-      nsfw: card.nsfw || ratings.length > 0 || visibility !== "show",
+      nsfw: card.nsfw || ratings.length > 0 || visibility !== "show", rated: visibility, unsure: false,
       summary: str(o._sDescription),
       descriptionHtml: str(o._sText) ?? "",
       images, files: unique, superCategory, ratings, visibility,
@@ -862,6 +875,61 @@ export async function categories(gbGameId: number): Promise<GbCategoryRef[]> {
     console.warn("GameBanana categories:", e);
     return [];
   }
+}
+
+// ── Other: mods that aren't a character's skin, UI, a tool or a weapon ──
+
+/** Where a game's Other mods are. `whole`: categories of nothing else (Objects, Bangboo Skins, NPCs, Other/Misc,
+ *  whose tools the type check leaves out). `loose`: the skin categories, read for the mods filed under no character.
+ *  `unfiledIn`: the categories a skin with no character sits in (those, plus a "Characters" one). */
+export interface OtherPlaces { whole: number[]; loose: number[]; unfiledIn: number[] }
+
+const UI_CAT = /^\s*ui\s*$|interface|\bhud\b/i;
+const SKIN_CAT = /skin|character/i;
+const NOT_SKIN = /bangboo|npc|entit|weapon/i;
+const OTHER_SUB = /npc|entit|creature|object/i;
+
+function subCategories(cat: number): Promise<GbCategoryRef[]> {
+  return cached(`subcats:${cat}`, 3_600_000, async () =>
+    arr(await getJson(`${GB}/Mod/Categories?_idCategoryRow=${cat}&_sSort=a_to_z&_bShowEmpty=true`)).map(parseCategory).filter((c): c is GbCategoryRef => !!c));
+}
+
+/** A game's Other categories (see OtherPlaces), kept an hour. Empty when GameBanana doesn't answer. */
+export async function otherPlaces(gbGameId: number): Promise<OtherPlaces> {
+  const top = await categories(gbGameId);
+  const charCat = charCatForGb(gbGameId);
+  const whole: number[] = [], loose: number[] = [];
+  for (const c of top) {
+    if (UI_CAT.test(c.name)) continue;
+    if (!SKIN_CAT.test(c.name) || NOT_SKIN.test(c.name)) { whole.push(c.id); continue; }
+    loose.push(c.id);
+    const subs = await subCategories(c.id).catch(() => []);
+    for (const s of subs) if (OTHER_SUB.test(s.name)) whole.push(s.id);
+  }
+  return { whole, loose, unfiledIn: charCat ? [...loose, charCat] : loose };
+}
+
+/** A skin filed under no character. */
+export const isUnfiled = (c: GbCard, p: OtherPlaces) =>
+  !c.character && !!c.category && (p.unfiledIn.includes(c.category.id) || /^\s*characters?\s*$/i.test(c.category.name));
+
+/** One page of a game's Other mods: page `q.page` of each Other category, merged and sorted, with the skins filed
+ *  under no character marked `unfiled`. GameBanana takes one category a request, so each page asks each category. A
+ *  search asks once for the whole game; the type check sorts it. */
+export async function listOther(p: OtherPlaces, q: ListQuery): Promise<ListResult> {
+  const mark = (c: GbCard): GbCard => (isUnfiled(c, p) ? { ...c, unfiled: true } : c);
+  if (q.search?.trim()) {
+    const r = await listMods({ ...q, categoryId: null });
+    return { ...r, items: r.items.map(mark) };
+  }
+  const one = (id: number, onlyUnfiled: boolean) => listMods({ ...q, categoryId: id, perPage: 50 })
+    .then((r) => ({ ...r, items: onlyUnfiled ? r.items.filter((c) => isUnfiled(c, p)) : r.items }));
+  const parts = await Promise.all([...p.whole.map((id) => one(id, false)), ...p.loose.map((id) => one(id, true))]);
+  const seen = new Set<number>();
+  const items = parts.flatMap((r) => r.items).map(mark).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  const sort = q.sort ?? "popular";
+  items.sort(SORT_CMP[sort] ?? ((a, b) => attention(b) - attention(a)));
+  return { items, total: parts.reduce((n, r) => n + r.total, 0), complete: parts.every((r) => r.complete) };
 }
 
 // ── members (creators) ──
@@ -1153,7 +1221,8 @@ function parseTop(raw: unknown): GbTop | null {
       image: big || small ? { full: (big ?? small)!, s800: big ?? undefined, s220: small ?? undefined } : null,
       submitter: parseUser(o._aSubmitter), category: root, character: null,
       likes: num(o._nLikeCount) ?? 0, views: 0, downloads: null, added: 0, updated: 0,
-      nsfw: visibility === "warn" || visibility === "hide", version: null, comments: num(o._nPostCount) ?? 0,
+      nsfw: visibility === "warn" || visibility === "hide", rated: visibility === "warn" || visibility === "hide" ? visibility : "show",
+      version: null, comments: num(o._nPostCount) ?? 0,
       kind: kindOf({ name, root: root?.name ?? null, category: null, isCharacter: false }),
     },
   };
@@ -1179,7 +1248,7 @@ export function topMods(gbGameId: number, signal?: AbortSignal): Promise<GbTop[]
     }
     const out = tops.map((x): GbTop => {
       const c = full.get(x.card.id);
-      return c ? { period: x.period, card: { ...c, nsfw: c.nsfw || x.card.nsfw } } : x;
+      return c ? { period: x.period, card: { ...c, nsfw: c.nsfw || x.card.nsfw, rated: x.card.rated, unsure: false } } : x;
     });
     storeSet("local", topKey(gbGameId), out);
     return out;
@@ -1649,9 +1718,9 @@ export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: 
       name: mod.name,
       character: mod.character,
       category: mod.category?.name ?? null,
-      source: { site: "gamebanana", modId: mod.id, fileId: file.id, url: mod.url, submitter: mod.submitter?.name ?? null, fileName: file.name, remoteUpdated: file.added || null },
+      source: { site: "gamebanana", modId: mod.id, fileId: file.id, url: `https://gamebanana.com/mods/${mod.id}`, submitter: mod.submitter?.name ?? null, fileName: file.name, remoteUpdated: file.added || null },
       version: mod.version,
-      nsfw: mod.nsfw,
+      nsfw: isAdult(mod),
       previewUrl: first ? (first.s530 ?? first.full) : null,
       replaces: replaces ?? null,
     },
@@ -1719,12 +1788,20 @@ export function parseGbLink(url: string): { modId: number; fileId?: number } | n
   const app = /^gachamod:\/\/mod\/(\d+)/i.exec(s);
   if (app) return { modId: Number(app[1]) };
   s = s.replace(/^gachamod:(\/\/)?/i, "");
+  // a download page link can name one file: "/mods/download/637020#FileInfo_1821114"
+  const info = /#FileInfo_(\d+)/i.exec(s);
   s = s.split("#")[0]!.split("?")[0]!;
+  // the other 1-click shape, which Remote Install items use too: "gb/Mod/<modId>/https://gamebanana.com/mmdl/<fileId>"
+  const gb = /^gb\/Mod\/(\d+)(?:\/(.*))?$/i.exec(s);
+  if (gb) {
+    const f = /gamebanana\.com\/(?:mm)?dl\/(\d+)/i.exec(gb[2] ?? "");
+    return f ? { modId: Number(gb[1]), fileId: Number(f[1]) } : { modId: Number(gb[1]) };
+  }
   const host = String.raw`^(?:https?:\/\/)?(?:www\.)?gamebanana\.com`;
   const mm = new RegExp(`${host}\\/mmdl\\/(\\d+),Mod,(\\d+)`, "i").exec(s);
   if (mm) return { modId: Number(mm[2]), fileId: Number(mm[1]) };
   const dl = new RegExp(`${host}\\/mods\\/download\\/(\\d+)`, "i").exec(s);
-  if (dl) return { modId: Number(dl[1]) };
+  if (dl) return info ? { modId: Number(dl[1]), fileId: Number(info[1]) } : { modId: Number(dl[1]) };
   const page = new RegExp(`${host}\\/mods\\/(\\d+)(?:[\\/,]|$)`, "i").exec(s);
   if (page) return { modId: Number(page[1]) };
   return null;
@@ -1753,6 +1830,21 @@ function safeUrl(raw: string | null): string | null {
   } catch { return null; }
 }
 
+/** Whether link text shows a web address on another site than `href` ("https://gamebanana.com/mods/1" on a link to
+ *  gamebanana-mods.example). Text with no address in it ("Download here") never counts. */
+export function namesOtherHost(text: string, href: string): boolean {
+  let host: string;
+  try { host = new URL(href).hostname.replace(/^www\./, ""); } catch { return false; }
+  const shown = text.trim();
+  const re = /(?:https?:\/\/|\bwww\.)([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,})|^([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,})(?=[/:?#]|$)/giu;
+  for (let m = re.exec(shown); m; m = re.exec(shown)) {
+    let tok: string;
+    try { tok = new URL(`https://${m[1] ?? m[2]}`).hostname.replace(/^www\./, ""); } catch { return true; }
+    if (tok !== host && !host.endsWith(`.${tok}`)) return true;
+  }
+  return false;
+}
+
 /** A colour from markup, only in shapes that can't carry anything else (#hex, rgb() numbers, a colour word). */
 function safeColor(raw: string | null | undefined): string | null {
   const v = (raw ?? "").trim().toLowerCase();
@@ -1768,9 +1860,10 @@ function youtubeId(src: string | null): string | null {
   return m ? m[1]! : null;
 }
 
-/** Where a GameBanana link points inside the app: a member's page, a mod's page or a tool's page. */
+/** Where a GameBanana link points inside the app: a member's page, a mod's page or a tool's page. A mod's download
+ *  page ("https://gamebanana.com/mods/download/637020#FileInfo_1821114") opens the mod's page too. */
 export function gbLinkTarget(url: string): { member: number } | { mod: number } | { tool: number } | null {
-  const m = /^https:\/\/(?:www\.)?gamebanana\.com\/(members|mods|tools)\/(\d+)(?:[/?#]|$)/i.exec(url);
+  const m = /^https:\/\/(?:www\.)?gamebanana\.com\/(members|mods|tools)\/(?:download\/)?(\d+)(?:[/?#]|$)/i.exec(url);
   if (!m) return null;
   const kind = m[1]!.toLowerCase(), id = Number(m[2]);
   return kind === "members" ? { member: id } : kind === "tools" ? { tool: id } : { mod: id };
@@ -1870,8 +1963,9 @@ export function sanitizeHtml(html: string): string {
       if (color) classes.push("gb-fc");
       const style = [color ? `--gbc: ${color}` : "", st.style].filter(Boolean).join("; ");
       if (style) clean.setAttribute("style", style);
+      let href: string | null = null;
       if (tag === "a") {
-        const href = safeUrl(el.getAttribute("href"));
+        href = safeUrl(el.getAttribute("href"));
         if (href) {
           clean.setAttribute("data-href", href);
           clean.setAttribute("title", href);
@@ -1886,6 +1980,8 @@ export function sanitizeHtml(html: string): string {
       if (tag === "ol") { const v = el.getAttribute("start"); if (v && /^\d{1,4}$/.test(v)) clean.setAttribute("start", v); }
       if (classes.length) clean.setAttribute("class", [...new Set(classes)].join(" "));
       copy(el, clean);
+      // link text that names a different site than the link opens shows the real address instead
+      if (href && namesOtherHost(clean.textContent ?? "", href)) clean.textContent = href;
       to.appendChild(clean);
     }
   };

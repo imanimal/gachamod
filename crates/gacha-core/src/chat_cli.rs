@@ -159,10 +159,11 @@ pub struct Options {
 }
 
 impl Options {
-    /// The model name, when it looks like one: letters, digits and . _ - : / [ ].
+    /// The model name, when it looks like one: a letter or digit, then letters, digits and . _ - : / [ ]. A leading
+    /// dash would read as a flag on the CLI's command line.
     pub fn model(&self) -> Option<&str> {
         let m = self.model.trim();
-        (!m.is_empty() && m.len() <= 80 && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/[]".contains(c))).then_some(m)
+        (m.len() <= 80 && m.starts_with(|c: char| c.is_ascii_alphanumeric()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/[]".contains(c))).then_some(m)
     }
     /// The thinking level, when `tool` takes that one.
     pub fn effort(&self, tool: &str) -> Option<&str> {
@@ -191,9 +192,12 @@ fn build(tool: &str, exe: &Path, sys_file: &Path, files: bool, opts: &Options, n
     match tool {
         "claude" => {
             cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
-            // reading only: no shell, no edits, no web
+            // reading only: no shell, no edits, no web, and reads allowed only inside the run's folder
             let tools = if files { "Read,Glob,Grep" } else { "" };
-            cmd.args(["--tools", tools, "--allowedTools", tools]);
+            cmd.args(["--tools", tools]);
+            if files {
+                cmd.args(["--allowedTools", "Read(./**)"]);
+            }
             cmd.args(["--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]);
             cmd.args(["--model", opts.model().unwrap_or("sonnet")]);
             if newer {
@@ -216,9 +220,10 @@ fn build(tool: &str, exe: &Path, sys_file: &Path, files: bool, opts: &Options, n
             cmd.args(["exec", "--ignore-user-config", "--ephemeral", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-"]);
         }
         // one {"event":"user"} line on stdin; it has no flag for rules or for turning tools off, so the rules head the
-        // message, its folder stays empty and the files are pasted in (writes and commands are refused headless)
+        // message, its folder stays empty and the files are pasted in. Plan mode overrides a saved auto mode, and a
+        // run whose saved tool permission approves commands by itself is ended at its init line (Reader::agy).
         "agy" => {
-            cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]);
+            cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--mode", "plan"]);
             cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
         }
         // plan mode: read-only tools only, which read the run's folder. Models: auto, pro, flash, flash-lite or a name.
@@ -412,6 +417,12 @@ impl Reader {
     fn agy(&mut self, v: &Value) -> Option<(String, bool)> {
         let field = |path| v.pointer(path).and_then(Value::as_str);
         match field("/event")? {
+            // mod files are pasted into the message, so a run set to run commands without asking ends before its first turn
+            "init" if !matches!(field("/init/permission_mode"), None | Some("request-review" | "strict" | "plan")) => {
+                self.result_error = Some("Antigravity is set to run commands without asking, so gachamod won't send it mod files. Set its tool permission to request-review.".into());
+                self.done = true;
+                None
+            }
             "step_update" if field("/step_update/step_type") == Some("agent_response") => {
                 field("/step_update/text_delta").filter(|t| !t.is_empty()).map(|t| (t.to_string(), false))
             }
@@ -891,6 +902,13 @@ mod tests {
     }
 
     #[test]
+    fn ends_antigravity_runs_that_run_commands_without_asking() {
+        let r = read("agy", &[r#"{"event":"init","conversation_id":"c","init":{"cwd":"x","tools":["run_command"],"permission_mode":"always-proceed"}}"#]);
+        assert!(r.done);
+        assert!(r.finish(false, "").error.is_some_and(|e| e.contains("request-review")));
+    }
+
+    #[test]
     fn reads_antigravitys_failures() {
         let r = read("agy", &[r#"{"event":"result","result":{"status":"ERROR","response":"","error":"authentication required"}}"#]);
         assert_eq!(r.finish(false, "").problem, Some("signin"));
@@ -976,6 +994,7 @@ mod tests {
         let o = Options { model: "opus --dangerously-skip-permissions".into(), effort: "huge".into() };
         assert_eq!((o.model(), o.effort("claude")), (None, None));
         assert_eq!(Options::default().model(), None);
+        assert_eq!(Options { model: "--yolo".into(), ..Default::default() }.model(), None);
     }
 
     #[test]
@@ -1059,7 +1078,7 @@ mod tests {
         let cmd = build("claude", &exe, Path::new("sys.md"), true, &Options { model: "opus".into(), effort: "high".into() }, true);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w[0] == "--tools" && w[1] == "Read,Glob,Grep"));
-        assert!(args.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == "Read,Glob,Grep"));
+        assert!(args.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == "Read(./**)"));
         assert!(args.windows(2).any(|w| w[0] == "--setting-sources" && w[1].is_empty()));
         assert!(args.iter().any(|a| a == "--strict-mcp-config"));
         assert!(args.windows(2).any(|w| w[0] == "--model" && w[1] == "opus"));

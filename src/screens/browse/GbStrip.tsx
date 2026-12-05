@@ -2,10 +2,11 @@
 // shows its first rows (one, or two for a big section), with Show more under it (ui/GridRows.tsx); nothing scrolls
 // sideways. Arrow keys and a controller's D-pad move between the cards. "See all" opens Browse with the same filters.
 // Owner: BROWSE area.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId } from "../../lib/api";
 import { filterHq, isAbort, listByCreators, listMods, modCards, useCharacterListOrNull, type GbCard, type GbSort } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { recommend } from "../../lib/recommend";
 import { isNew, useModSubs } from "../../lib/subscriptions";
 import { go, useGames } from "../../lib/store";
@@ -33,6 +34,8 @@ export interface GbStripQuery {
 const SORT: Record<NonNullable<GbStripQuery["sort"]>, GbSort | "foryou"> = { new: "newest", updated: "updated", popular: "popular", liked: "likes", foryou: "foryou" };
 /** How many mods a section loads: enough for Show more to go on for a while in a big one. */
 const MANY = 60, SOME = 24;
+/** Pages of 40 a section reads past its usual two (four with Trending) when the settings leave out most of what came. */
+const EXTRA_PAGES = 3;
 
 /** `big` is a main section: a larger heading and bigger cards, two rows to start. */
 export function GbStrip({ game, title, query, more, big }: { game: GameId; title: string; query: GbStripQuery; more?: () => void; big?: boolean }) {
@@ -42,6 +45,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const creators = useCreators();
   const hidden = useHiddenMods();
   const nsfw = useNsfw();
+  const view = useAdult();
   const lib = useLibIndex(game);
   const [items, setItems] = useState<GbCard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +61,17 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const mine = useMemo(() => Object.values(modSubs).filter((s) => s.game === null || s.game === gs?.gamebananaId)
     .sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || b.updated - a.updated), [modSubs, gs?.gamebananaId]);
   const modKey = query.subscribed ? mine.map((s) => s.id).join(",") : "";
+
+  /** Why the settings leave a mod out, or null when it shows. */
+  const reason = (m: GbCard): "have" | "blocked" | "hid" | "adults" | null =>
+    query.hq && lib.byMod.has(m.id) ? "have"
+    : m.submitter && creators[String(m.submitter.id)]?.blocked ? "blocked"
+    : hidden.includes(m.id) ? "hid"
+    : view(m) === "hide" ? "adults"
+    : null;
+  // the loading below counts what's left with the latest settings, without loading again when they change
+  const reasonRef = useRef(reason);
+  reasonRef.current = reason;
 
   useEffect(() => {
     // a game without a GameBanana page (Petit Planet before launch): id 0 would ask for every game's mods
@@ -79,7 +94,12 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
         out = (await listByCreators(subIds, base)).items;
         if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
       } else {
-        for (let p = 1; p <= (query.hq ? 4 : 2) && out.length < want; p++) {
+        // counted after every filter; when the settings leave out most of what came (GameBanana has a lot of mods for
+        // adults), a few more pages fill the section
+        const pages = query.hq ? 4 : 2;
+        const left = () => out.filter((m) => !reasonRef.current(m)).length;
+        for (let p = 1; left() < want; p++) {
+          if (p > pages && (p > pages + EXTRA_PAGES || left() * 2 > out.length)) break;
           const r = await listMods({ ...base, page: p, perPage: 40 });
           out.push(...(query.hq ? await filterHq(r.items, gs.gamebananaId, prio, signal) : r.items));
           if (r.complete) break;
@@ -94,23 +114,23 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   // what the settings leave out, counted by reason
   const out = { blocked: 0, hid: 0, adults: 0 };
   const kept = (items ?? []).filter((m) => {
-    if (query.hq && lib.byMod.has(m.id)) return false;
-    if (m.submitter && creators[String(m.submitter.id)]?.blocked) { out.blocked++; return false; }
-    if (hidden.includes(m.id)) { out.hid++; return false; }
-    if (nsfw === "hide" && m.nsfw) { out.adults++; return false; }
-    return true;
+    const r = reason(m);
+    if (r && r !== "have") out[r]++;
+    return !r;
   });
+  // someone who picked Hide isn't told about mods for adults every time; an empty section still says so
+  const adults = nsfw === "hide" ? 0 : out.adults;
   // every subscribed mod shows; the other sections stop at what they loaded for
   const shown = query.subscribed ? kept : kept.slice(0, want);
   const grid = useGridRows(big ? 2 : 1, shown.length);
-  const leftOut = out.blocked + out.hid + out.adults;
+  const leftOut = out.blocked + out.hid + adults;
   const why = leftOut > 0 && (
     <>
       {tn(leftOut, "{n} mod is left out:", "{n} mods are left out:")}{" "}
       {[
         out.blocked > 0 && <span key="b">{tn(out.blocked, "{n} from creators you blocked", "{n} from creators you blocked")} <button type="button" className="link-btn" title={t("Settings, Creators")} onClick={() => go({ view: "settings", section: "set-creators-blocked" })}>{t("Blocked creators")}</button></span>,
         out.hid > 0 && <span key="h">{tn(out.hid, "{n} you hid", "{n} you hid")} <button type="button" className="link-btn" title={t("Browse, Filters, View hidden mods")} onClick={() => go({ view: "browse" })}>{t("Browse")}</button></span>,
-        out.adults > 0 && <span key="a">{tn(out.adults, "{n} for adults", "{n} for adults")} <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</button></span>,
+        adults > 0 && <span key="a">{tn(adults, "{n} for adults", "{n} for adults")} <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</button></span>,
       ].filter(Boolean).flatMap((x, i) => (i ? [", ", x] : [x]))}
     </>
   );
@@ -139,6 +159,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
         <div className="gb-strip-msg hint">
           {query.followed && !subIds.length ? t("Follow creators (right-click a creator's name) and their new mods show here.") : t("Nothing new here right now.")}
           {why && <> {why}</>}
+          {nsfw === "hide" && out.adults > 0 && <> {t("Mods for adults are hidden.")} <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</button></>}
         </div>
       ) : !items ? (
         <Waiting what={t("Asking GameBanana for mods")}>
@@ -147,7 +168,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       ) : (
         <>
           <div ref={grid.ref} className="cards gb-grid gb-strip-grid" onKeyDown={(e) => gridKeys(e, ".gb-card")}>
-            {shown.slice(0, grid.limit).map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={nsfw} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
+            {shown.slice(0, grid.limit).map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={view(m)} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
           </div>
           <ShowMore grid={grid} items=".gb-card" />
         </>

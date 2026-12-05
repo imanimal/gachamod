@@ -736,7 +736,7 @@ const WEBVIEW_CACHES: [&str; 10] = [
     "Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnGraphiteCache", "Default/DawnWebGPUCache",
     "Default/Service Worker/CacheStorage", "Default/Service Worker/ScriptCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache",
 ];
-/// Pictures taken out of a .gachamod file for its preview go after this many days (they are extracted again).
+/// Pictures taken out of a .gmod file for its preview go after this many days (they are extracted again).
 const PACK_DAYS: u64 = 30;
 /// Thumbnails not used for this many days go (they are made again when a mod shows). Using one keeps it
 /// (previews::find_thumb).

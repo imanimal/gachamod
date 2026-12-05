@@ -9,9 +9,10 @@ import { ideasTask } from "../../lib/recommend";
 import { registerCommands, type Command } from "../../lib/search";
 import { allGames, currentGame, emitApp, go } from "../../lib/store";
 import { openProblems, type ProblemsSection } from "../library/problemsPlace";
-import { dialogs, errorText } from "../../lib/api";
+import { dialogs, errorText, PACK_EXTS } from "../../lib/api";
 import { toast } from "../../ui/toast";
 import { openXxmi } from "./parts";
+import { RATINGS } from "../../lib/adult";
 import { openFeedback, openGameCheck } from "../../lib/feedback";
 import { english, t } from "../../lib/i18n";
 import { gameShort } from "../../lib/games";
@@ -59,7 +60,7 @@ export const PAGES: PageInfo[] = [
     keywords: "disk space storage size cleanup clean duplicates big biggest usage used backups thumbnails cache originals extension data window cache clear free space" },
   { id: "gamebanana", label: shown(t("GameBanana")), icon: "web", group: t("Online"), tip: t("Your GameBanana account, mods for adults, 1-click installs, creators, and Browse"),
     keywords: "gamebanana account creators gb banana website site" },
-  { id: "sharing", label: shown(t("Sharing")), icon: "share", group: t("Online"), tip: t("Send your mods and profiles to a friend as one .gachamod file, or import one"),
+  { id: "sharing", label: shown(t("Sharing")), icon: "share", group: t("Online"), tip: t("Send your mods and profiles to a friend as one .gmod file, or import one"),
     keywords: "share sharing send give mods to a friend friends export import pack packs gachamod file files library profiles backup copy another pc" },
   { id: "ai", label: shown(t("AI helper")), icon: "ai", group: t("Online"), tip: t("Which chatbot helps, what it may do, and whether the buttons show"),
     keywords: "ai chatbot assistant helper bot" },
@@ -112,10 +113,11 @@ export const SECTIONS: SectionInfo[] = [
   { id: "disk-backups", page: "disk", label: shown(t("Backups")), icon: "history", keywords: "backups backup undo restore copies originals before fix rebind database settings reset old clear recycle bin", more: true },
   { id: "account", page: "gamebanana", label: shown(t("GameBanana account")), icon: "user", keywords: "login log in sign gamebanana gb account signin signup register out logout connect" },
   { id: "adult", page: "gamebanana", label: shown(t("Mods for adults")), icon: "eye", keywords: "nsfw 18+ adult lewd blur hide show censor explicit mature r18 spicy sfw safe" },
-  { id: "integrations", page: "gamebanana", label: shown(t("1-click installs and .gachamod files")), icon: "link", keywords: "gachamod links protocol url .gachamod file association default app 1-click one click install", more: true },
+  { id: "browse", page: "gamebanana", label: shown(t("Browse")), icon: "browse", keywords: "browse banner carousel slides mod of the day trending top featured picks header hero" },
+  { id: "adult-ratings", page: "gamebanana", label: shown(t("Mods for adults by rating")), icon: "eye", keywords: "content ratings rating gamebanana skimpy attire lewd sexual themes nudity fetish gore violence alcohol tobacco drugs flashing lights epilepsy crude profane pending custom fine tune each", more: true },
+  { id: "integrations", page: "gamebanana", label: shown(t("1-click installs and .gmod files")), icon: "link", keywords: "gachamod links protocol url .gmod file association default app 1-click one click install", more: true },
   { id: "creators", page: "gamebanana", label: shown(t("Creators")), icon: "user", keywords: "authors modders followed favourite favorite blocked prioritized whitelist blacklist artists follow favourites favorites block priority", more: true },
-  { id: "browse", page: "gamebanana", label: shown(t("Browse")), icon: "browse", keywords: "browse banner carousel slides mod of the day trending top featured picks header hero", more: true },
-  { id: "packs", page: "sharing", label: shown(t(".gachamod files")), icon: "package", keywords: "share and import export send friend backup gachamod pack file links library profiles" },
+  { id: "packs", page: "sharing", label: shown(t(".gmod files")), icon: "package", keywords: "share and import export send friend backup gachamod pack file links library profiles" },
   { id: "ai", page: "ai", label: shown(t("AI helper")), icon: "ai", keywords: "ai chatbot chatgpt claude gemini copilot grok gpt llm assistant" },
   { id: "extensions", page: "extensions", label: shown(t("Extensions")), icon: "puzzle", keywords: "extensions plugins addons add-ons themes repo marketplace store community download share" },
   { id: "feedback", page: "feedback", label: shown(t("Feedback")), icon: "help", keywords: "feedback bug report problem suggestion idea contact developer message suggest feature request" },
@@ -147,7 +149,7 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-only-game", "games", shown(t("One-game mode")), "one game only single focus just exclusive hide other games main mode show declutter", "focus"],
   ["set-community", "games", shown(t("Community games")), "pgr punishing gray raven p5x persona gf2 girls frontline identity v stella sora taimanin 3dmigoto loader other games unsupported more extra add a game loaders", "controller"],
   ["set-links", "integrations", shown(t("1-click installs from GameBanana")), "gachamod links protocol url one click install handler default app 1-click oneclick button mod manager browser website", "link"],
-  ["set-files", "integrations", shown(t("Open .gachamod files")), "gachamod file pack association double click open with default app type extension", "link"],
+  ["set-files", "integrations", shown(t("Open .gmod files")), "gachamod file pack association double click open with default app type extension", "link"],
   ["set-lang", "general", shown(t("Language")), "language translate translation english chinese spanish portuguese russian 语言 中文 简体 idioma español português língua язык русский locale localization localisation languages", "web"],
   ["set-scheme", "appearance", shown(t("Light or dark")), "dark mode light night theme scheme system colours colors darkmode lightmode black white auto follow windows appearance", "moon"],
   ["set-accent", "appearance", shown(t("Accent")), "accent colour color highlight tint main primary selection theme", "palette"],
@@ -173,6 +175,7 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-enable-new", "mods", shown(t("Turn on new mods")), "auto enable activate new mods after install download turn on automatically off by default", "power"],
   ["set-nsfw", "adult", shown(t("Mods marked for adults")), "hide blur show nsfw 18+ adult lewd censor explicit mature r18 spicy content filter safe mode sfw", "eye"],
   ["set-gb-adult", "adult", shown(t("Match my GameBanana settings")), "nsfw adult gamebanana account content ratings sync match same as site follow website", "eye"],
+  ...RATINGS.map((r): [string, string, string, string, IconName] => [`set-rating-${r.key}`, "adult-ratings", shown(r.label), `content rating ${r.about.toLowerCase()} hide blur show`, "eye"]),
   ["set-browse-banner", "browse", shown(t("Banner at the top of Browse")), "banner carousel slides mod of the day motd trending top featured picks hide show turn off header hero", "browse"],
   ["set-pergame", "mods", shown(t("Another skin already on")), "one skin per character single outfit only at a time auto turn off others keep both swap replace conflict same two skins outfits", "characters"],
   ["set-pergame-reload", "mods-reload", shown(t("Reload when you go back")), "automatically f10 reload refresh in game auto press hot mods switch back return alt tab", "refresh"],
@@ -203,6 +206,7 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-gb-signin", "account", shown(t("Sign in to GameBanana")), "login log in account follow like subscribe session signin sign out logout connect link", "user"],
   ["set-gb-subcheck", "account", shown(t("Check subscribed mods every hour")), "subscribe subscribed subscriptions bell mod updates hourly check automatic background network ask gamebanana turn off disable stop updated badge home", "bell"],
   ["set-gb-subtoast", "account", shown(t("Tell me when subscribed mods update")), "subscribe subscribed subscriptions bell mod updates notify notification alert toast message hourly check new version", "bell"],
+  ["set-gb-remote", "account", shown(t("Install mods sent from GameBanana")), "remote install pair enroll phone send queue 1-click one click download gamebanana another device", "downloads"],
   ["set-creator-styles", "creators", shown(t("Name styles from GameBanana")), "creator name colour color font glow upic hovatar hover avatar cubeatar cooltip signature sig subject shaper style profile look", "palette"],
   ["set-uberstyles", "creators", shown(t("Uberstyles on creator pages")), "uberstyle uber ubers creator page profile theme css background colours colors style look", "palette"],
   ["set-support-links", "creators", shown(t("Creator support links")), "patreon kofi ko-fi boosty fanbox paypal donate donation tip support creator page mod page money pay subscribe buy me a coffee wishlist", "support"],
@@ -258,7 +262,7 @@ export const PROBLEM_LISTS: ProblemList[] = [
 
 async function importPack() {
   try {
-    const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: ["gachamod"] });
+    const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: PACK_EXTS });
     if (files?.[0]) emitApp({ type: "open-pack", path: files[0] });
   } catch (e) { toast(errorText(e), true); }
 }
@@ -320,14 +324,14 @@ registerCommands("settings", () => {
       list.push({ id: `problems:${p.id}`, title: p.label, section: "Pages", icon: p.icon, keywords: p.keywords, where: t("Mods › Problems"), run: () => openProblems(p.id) });
     }
     const packs = settingsWhere("packs");
-    list.push({ id: "act:import-pack", title: shown(t("Import a .gachamod")), section: "Actions", icon: "import", where: packs,
+    list.push({ id: "act:import-pack", title: shown(t("Import a .gmod")), section: "Actions", icon: "import", where: packs,
       keywords: "import open gachamod pack file shared friend add mods profiles", run: () => void importPack() });
     if (g.modCount > 0) {
-      list.push({ id: "act:share", title: t("Share {game} library", { game: gameShort(g) }), section: "Actions", icon: "share", hint: ".gachamod", where: packs,
+      list.push({ id: "act:share", title: t("Share {game} library", { game: gameShort(g) }), section: "Actions", icon: "share", hint: ".gmod", where: packs,
         keywords: "export share send friend backup gachamod pack links library mods profiles", run: () => emitApp({ type: "export-pack", game: g.id, scope: "game" }) });
     }
     if (allGames().filter((x) => x.modsDir && x.modCount > 0).length > 1) {
-      list.push({ id: "act:share-all", title: shown(t("Share every game")), section: "Actions", icon: "share", hint: ".gachamod", where: packs,
+      list.push({ id: "act:share-all", title: shown(t("Share every game")), section: "Actions", icon: "share", hint: ".gmod", where: packs,
         keywords: "export share send friend backup gachamod pack links all games library", run: () => emitApp({ type: "export-pack", game: g.id, scope: "all" }) });
     }
   }

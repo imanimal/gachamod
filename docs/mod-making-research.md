@@ -143,7 +143,7 @@ scripts and GameBanana's upload form.
 - Find a hash: which installed mods, on or off, touch a hash.
 - Settings > Launch > Mod maker switches: hunting, dump shaders, hide warnings, enforce rendering, call logging, debug
   logging, log level.
-- Fixes for broken mods after updates from compiled fix data (`docs/fixers.md`), conflicts, key clashes, `.gachamod`
+- Fixes for broken mods after updates from compiled fix data (`docs/fixers.md`), conflicts, key clashes, `.gmod`
   packs and a watcher on each Mods folder.
 
 So the in-game end (test, reload, logs, fixes) is mostly there. The gaps are around dumps, hashes, checking a mod

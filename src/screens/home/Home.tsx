@@ -7,11 +7,12 @@
 // with nothing to show is left out (in Customise it says so instead), except From creators you follow, which says how
 // to follow someone. Owner: HOME/PROFILES area.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { dialogs, errorText, fileUrl, type GameState, type ModEntry, type Profile } from "../../lib/api";
+import { dialogs, errorText, fileUrl, PACK_EXTS, type GameState, type ModEntry, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
 import { place } from "../../lib/where";
 import { placeFor } from "../../lib/places";
-import { useCreators, useNsfw, type NsfwMode } from "../../lib/prefs";
+import { adultPresetOf, ratingChoicesPref, useCreators, useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { useModSubs } from "../../lib/subscriptions";
 import { surpriseMe } from "../../lib/recommend";
 import { usePortraitBatch } from "../../lib/portraits";
@@ -28,12 +29,14 @@ import { menuFor, menuHandler, openMenu } from "../../ui/ContextMenu";
 import { withoutKeys } from "../../lib/menuHints";
 import { toast } from "../../ui/toast";
 import { checkModUpdates, openModsFolder, rescan } from "../../shell/commands";
-import { GbBrowser, AdultSwitch } from "../browse/GbBrowser";
+import { GbBrowser } from "../browse/GbBrowser";
+import { AdultSwitch } from "../browse/AdultSwitch";
 import { GbStrip } from "../browse/GbStrip";
 import { usePull } from "../browse/Pull";
 import { ShowMore, gridKeys, useGridRows } from "../../ui/GridRows";
 import { useCheckingUpdates, useMods, useScanning } from "../library/data";
 import { getUpdate, updateInQueue, useUpdating } from "../library/actions";
+import { modAdult } from "../library/Preview";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { useRoster } from "../characters/roster";
 import { quickNewProfile, switchTo } from "../profiles/actions";
@@ -220,7 +223,7 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
     try { await f(); } catch (e) { toast(errorText(e), true); } finally { setBusy(null); }
   };
   const importPack = async () => {
-    const r = await dialogs.pickFiles({ title: t("Import a .gachamod"), extensions: ["gachamod"] });
+    const r = await dialogs.pickFiles({ title: t("Import a .gachamod"), extensions: PACK_EXTS });
     if (r?.[0]) emitApp({ type: "open-pack", path: r[0] });
   };
 
@@ -248,11 +251,12 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
           <IconButton icon="update" className={checking ? "lib-scanning" : undefined} label={checking ? t("Checking for mod updates") : t("Check for updates")}
             title={checking ? t("Checking for mod updates") : t("Check your mods for updates on GameBanana")} disabled={checking} onClick={() => void checkModUpdates(game)} />
           <IconButton icon="folder" label={t("Open the Mods folder")} title={game.modsDir ? t("Open the Mods folder ({path})", { path: game.modsDir }) : t("No Mods folder yet")} disabled={!game.modsDir} onClick={() => openModsFolder(game)} />
-          <IconButton icon="import" label={t("Import .gachamod")} title={t("Add mods from a .gachamod file")} onClick={() => void job("imp", importPack)()} />
+          <IconButton icon="import" label={t("Import .gmod")} title={t("Add mods from a .gmod file")} onClick={() => void job("imp", importPack)()} />
           {pull.on
             ? <IconButton icon="gem" label={pull.word} title={pull.tip} disabled={pull.busy} onClick={pull.run} />
             : <IconButton icon="dice" label={t("Surprise me")} title={t("Open a random mod you might like")} disabled={busy === "dice"} onClick={() => void job("dice", () => surpriseMe(game.id))()} />}
-          <AdultSwitch value={nsfw} />
+          {/* left out under Hide, so nothing here brings up mods for adults (Settings still has it) */}
+          {adultPresetOf(nsfw, ratingChoicesPref.use()) !== "hide" && <AdultSwitch />}
         </div>
       </div>
     </section>
@@ -382,11 +386,12 @@ function Row({ title, count, items, kind, actions, more, moreLabel, moreTip }: {
   );
 }
 
-function ModThumb({ src, adult, mode }: { src?: string | null; adult: boolean; mode: NsfwMode }) {
+function ModThumb({ src, mod }: { src?: string | null; mod: ModEntry }) {
+  const adult = useAdult();
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   return (
-    <span className={`home-tile-img${adult && mode !== "show" ? " nsfw-blur" : ""}`}>
+    <span className={`home-tile-img${adult(modAdult(mod)) !== "show" ? " nsfw-blur" : ""}`}>
       {src && !broken ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} /> : <Icon name="image" className="thumb-ph" />}
     </span>
   );
@@ -407,7 +412,6 @@ function UpdateTileButton({ game, mod }: { game: GameState["id"]; mod: ModEntry 
 }
 
 function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; editing: boolean }) {
-  const nsfw = useNsfw();
   const [busy, setBusy] = useState(false);
   // how many of the updates being fetched are done, of how many
   const [done, setDone] = useState<[number, number]>([0, 0]);
@@ -433,7 +437,7 @@ function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; e
       items={list.map((m) => (
         <div key={m.id} role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
           <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: m.id })} title={t("{mod}. Click for details", { mod: m.name })}>
-            <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
+            <ModThumb src={fileUrl(m.thumb ?? m.preview)} mod={m} />
             <span className="home-tile-name">{m.name}</span>
           </button>
           <UpdateTileButton game={game.id} mod={m} />
@@ -470,7 +474,6 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
 function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean;
   /** The list's read: a failed one is said with Try again, never as "No mods yet". */
   lib: Pick<ReturnType<typeof useMods>, "error" | "scanning" | "rescan"> }) {
-  const nsfw = useNsfw();
   const scanFill = useProgress(lib.scanning && "library_scan");
   const recent = [...mods].sort((a, b) => b.installedAt - a.installedAt).slice(0, 16);
   if (!loaded) return null;
@@ -502,7 +505,7 @@ function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: M
         <div key={m.id} role="listitem" className="home-cell">
           <button type="button" className={`home-item home-tile${m.enabled ? "" : " off"}`} onClick={() => go({ view: "library", modId: m.id })}
             title={m.enabled ? m.name : t("{mod} (off)", { mod: m.name })} onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
-            <ModThumb src={fileUrl(m.thumb ?? m.preview)} adult={m.nsfw} mode={nsfw} />
+            <ModThumb src={fileUrl(m.thumb ?? m.preview)} mod={m} />
             <span className="home-tile-name">{m.name}</span>
             <span className="hint home-tile-sub">{t("{character}, {when}", { character: m.character ?? t("No character"), when: timeAgo(m.installedAt) })}</span>
           </button>
@@ -516,7 +519,6 @@ function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: M
 /** The mods on now that came from GameBanana and that the member hasn't liked there, the ones in use longest first.
  *  A mod liked here stays (as Liked, to take back) until Home opens again. */
 function LikeThese({ game, mods, loaded, editing }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean }) {
-  const nsfw = useNsfw();
   const acc = useAccount();
   const liked = useLikedIds();
   const [kept, setKept] = useState<ReadonlySet<number>>(() => new Set());
@@ -537,13 +539,13 @@ function LikeThese({ game, mods, loaded, editing }: { game: GameState; mods: Mod
   if (!list.length) return editing ? <Nothing title={WIDGETS.likes.title}>{t("Mods you have on that you haven't liked on GameBanana show here.")}</Nothing> : null;
   return (
     <Row title={WIDGETS.likes.title} count={list.filter((m) => !liked.includes(m.source!.modId)).length}
-      items={list.map((m) => <LikeTile key={m.id} game={game.id} mod={m} nsfw={nsfw} onLike={(id) => setKept((k) => new Set(k).add(id))} />)} />
+      items={list.map((m) => <LikeTile key={m.id} game={game.id} mod={m} onLike={(id) => setKept((k) => new Set(k).add(id))} />)} />
   );
 }
 
 /** One mod with a Like button. Signed in, it asks GameBanana once a session whether the member liked it there
  *  already; signed out, Like signs in first and sends the like after. */
-function LikeTile({ game, mod, nsfw, onLike }: { game: GameState["id"]; mod: ModEntry; nsfw: NsfwMode; onLike: (modId: number) => void }) {
+function LikeTile({ game, mod, onLike }: { game: GameState["id"]; mod: ModEntry; onLike: (modId: number) => void }) {
   const id = mod.source!.modId;
   const acc = useAccount();
   const signedIn = acc.available && !!acc.user;
@@ -561,7 +563,7 @@ function LikeTile({ game, mod, nsfw, onLike }: { game: GameState["id"]; mod: Mod
   return (
     <div role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game, mod }), ["Enter"]))}>
       <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: mod.id })} title={t("{mod}. Click for details", { mod: mod.name })}>
-        <ModThumb src={fileUrl(mod.thumb ?? mod.preview)} adult={mod.nsfw} mode={nsfw} />
+        <ModThumb src={fileUrl(mod.thumb ?? mod.preview)} mod={mod} />
         <span className="home-tile-name">{mod.name}</span>
         {creator && <span className="hint home-tile-sub">{t("by {creator}", { creator })}</span>}
       </button>

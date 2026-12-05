@@ -119,7 +119,7 @@ let shaderCache = 412_337_152;
 let frameDumps = 1_843_200_000;
 const integrationsState: Integration[] = [
   { id: "scheme:gachamod", label: "1-click installs from GameBanana", supported: true, ours: true, owner: null },
-  { id: "file:.gachamod", label: "Open .gachamod files", supported: true, ours: true, owner: null },
+  { id: "file:.gachamod", label: "Open .gmod files", supported: true, ours: true, owner: null },
 ];
 
 export function registerSystemDemo() {
@@ -212,7 +212,7 @@ export function registerSystemDemo() {
     setup_open: () => undefined,
     app_reset: () => undefined,
     app_relaunch: () => { location.reload(); },
-    setup_game: () => null,
+    setup_games: () => [],
     integrations_get: () => integrationsState.map((i) => ({ ...i })),
     integration_set: ({ id, on }) => {
       const i = integrationsState.find((x) => x.id === id);
@@ -227,6 +227,7 @@ export function registerSystemDemo() {
     // updates: a pretend newer release so the About section has something to show
     app_update_check: async (): Promise<UpdateCheck> => { await demoWait(500); return demoUpdate(); },
     app_update_status: (): UpdateCheck => demoUpdate(),
+    app_update_done: () => null,
     app_update_install: async () => {
       const total = 9_400_000;
       for (let done = 0; done <= total; done += total / 10) { demoEmit("app-update-progress", { done, total }); await demoWait(150); }
@@ -238,7 +239,8 @@ export function registerSystemDemo() {
 function demoUpdate(): UpdateCheck {
   return {
     current: "0.1.0-demo", reachable: true, available: true, ready: false,
-    release: { version: "0.2.0", name: "gachamod 0.2.0", url: "https://github.com/imanimal/gachamod/releases/tag/v0.2.0", notes: "Settings export and import. Update check.", publishedAt: null },
+    release: { version: "0.2.0", name: "gachamod 0.2.0", url: "https://github.com/imanimal/gachamod/releases/tag/v0.2.0", notes: "Settings export and import. Update check.", publishedAt: null,
+      kind: "next", force: false },
   };
 }
 

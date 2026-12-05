@@ -1,9 +1,9 @@
 /* Zenless Zone Zero's opening (splash/intros/zzz.ts): a black CRT with the tip on it, then the set turning on.
-   --zz-acc is the set's glow, Fairy's blue, set on the stage. In another theme's colours zzz.ts sets these properties
+   --zz-acc is the set's glow and --zz-eye the blue of Fairy's eye (the tip's icon), both set on the stage. In another theme's colours zzz.ts sets these properties
    from them, and on a light ground (data-tint="light") the cores are dark and the glows fainter. Owner: SHELL area. */
 
 /* the ground, white light, the glow, lines over the picture, the sheen, and the key caps' fill and rim */
-.splash[data-intro="zzz"] { --zz-bg: #000; --zz-ink: #fff; --zz-acc: #3cc8ff; --zz-shade: #000; --zz-sheen: #fff;
+.splash[data-intro="zzz"] { --zz-bg: #000; --zz-ink: #fff; --zz-acc: #3cc8ff; --zz-eye: #2c48dc; --zz-shade: #000; --zz-sheen: #fff;
   --zz-key: #141414; --zz-key-line: #3e3e3e; }
 /* while it plays the stage is see-through and the two black bars hide everything but the picture */
 .splash[data-intro="zzz"][data-on] { background: transparent; }
@@ -16,13 +16,53 @@
 
 /* ── the tip ── */
 .splash[data-intro="zzz"] .splash-tip { z-index: 7; gap: 1.2rem; }
-.splash[data-intro="zzz"] .splash-tip-i { width: 1.7rem; height: 1.7rem; --i-add: 0px; opacity: 1; color: var(--zz-acc); }
 .splash[data-intro="zzz"] .splash-tip-t { font-family: "Rubik", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400;
   font-size: 1.08rem; line-height: 1.7; letter-spacing: .01em; opacity: .84; }
 .splash[data-intro="zzz"] .splash-tip kbd { min-width: 1.9em; margin: 0 .2em; padding: .16em .72em .14em; border-radius: 999px; vertical-align: .08em;
   font-family: "Rubik", "Segoe UI", system-ui, sans-serif; font-style: italic; font-weight: 700; font-size: .74em; line-height: 1.35; letter-spacing: .03em;
   color: var(--zz-ink); background: var(--zz-key);
   box-shadow: inset 0 0 0 1.5px var(--zz-key-line), 0 0 0 1.5px var(--zz-bg), 0 0 0 2.5px color-mix(in srgb, var(--zz-ink) 20%, transparent); }
+
+/* ── Fairy's eye, in place of the tip's icon: it opens ring by ring, then turns its iris a quarter at a time, looks
+   around and blinks. The halo behind it is cut into scanlines that roll down. ── */
+.splash[data-intro="zzz"] .zz-eye { position: relative; width: 4.4rem; height: 4.4rem; margin-bottom: .3rem; }
+.splash[data-intro="zzz"] .zz-eye > svg { position: relative; display: block; width: 100%; height: 100%; overflow: visible;
+  filter: drop-shadow(0 0 .45rem color-mix(in srgb, var(--zz-acc) 55%, transparent)); }
+.splash[data-intro="zzz"] .zz-eye-halo { position: absolute; inset: -70%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--zz-eye) 70%, var(--zz-acc)) 34%,
+    color-mix(in srgb, var(--zz-eye) 34%, transparent) 55%, transparent);
+  -webkit-mask: repeating-linear-gradient(to bottom, #000 0 2px, rgb(0 0 0 / .35) 2px 3px);
+  mask: repeating-linear-gradient(to bottom, #000 0 2px, rgb(0 0 0 / .35) 2px 3px);
+  animation: zz-halo-in .6s ease-out both, zz-halo 2.4s ease-in-out .6s infinite alternate, zz-scanroll 1.2s linear infinite; }
+.splash[data-intro="zzz"] .zz-eye :is(g, circle, path) { transform-box: fill-box; transform-origin: center; }
+.splash[data-intro="zzz"] .zz-e1 { fill: var(--zz-eye); stroke: var(--zz-sheen); stroke-width: 1.1; }
+.splash[data-intro="zzz"] .zz-e2 { fill: color-mix(in oklab, var(--zz-eye) 58%, var(--zz-shade)); }
+.splash[data-intro="zzz"] .zz-e3 { fill: color-mix(in oklab, var(--zz-sheen) 90%, var(--zz-eye)); }
+.splash[data-intro="zzz"] .zz-e4 { fill: color-mix(in oklab, var(--zz-eye) 48%, var(--zz-sheen)); }
+.splash[data-intro="zzz"] .zz-e5 { fill: color-mix(in oklab, var(--zz-eye) 66%, var(--zz-acc)); }
+.splash[data-intro="zzz"] .zz-e6 { fill: color-mix(in oklab, var(--zz-eye) 72%, var(--zz-shade)); }
+.splash[data-intro="zzz"] .zz-e7 { fill: color-mix(in srgb, var(--zz-sheen) 88%, transparent); }
+/* opening: the rim first, the pupil and shine last */
+.splash[data-intro="zzz"] .zz-eye :is(.zz-e1, .zz-eye-iris > *, .zz-e3, .zz-e4, .zz-e5, .zz-e6, .zz-e7) {
+  animation: zz-ring .5s cubic-bezier(.2, .8, .25, 1) both; }
+.splash[data-intro="zzz"] .zz-eye-iris > * { animation-delay: 60ms; }
+.splash[data-intro="zzz"] .zz-e3 { animation-delay: 120ms; }
+.splash[data-intro="zzz"] .zz-e4 { animation-delay: 180ms; }
+.splash[data-intro="zzz"] .zz-e5 { animation-delay: 230ms; }
+.splash[data-intro="zzz"] .zz-e6 { animation-delay: 280ms; }
+.splash[data-intro="zzz"] .zz-e7 { animation-delay: 360ms; }
+.splash[data-intro="zzz"] .zz-eye-iris { animation: zz-iris 2.6s cubic-bezier(.65, 0, .25, 1) .5s infinite; }
+.splash[data-intro="zzz"] .zz-eye-look { animation: zz-look 5.2s ease-in-out .7s infinite; }
+.splash[data-intro="zzz"] .zz-eye-lid { animation: zz-blink 4.6s ease-in-out 1.4s infinite; }
+@keyframes zz-ring { from { transform: scale(0); } }
+@keyframes zz-iris { 0%, 62% { transform: rotate(0); } 100% { transform: rotate(90deg); } }
+@keyframes zz-look { 0%, 22% { transform: none; } 30%, 50% { transform: translate(-4px, -1.5px); } 58%, 80% { transform: translate(3.5px, 2px); } 88%, 100% { transform: none; } }
+@keyframes zz-blink { 0%, 90%, 100% { transform: none; } 94% { transform: scaleY(.06); } }
+@keyframes zz-halo-in { from { opacity: 0; transform: scale(.5); } }
+@keyframes zz-halo { from { opacity: 1; } to { opacity: .72; } }
+@keyframes zz-scanroll { to { -webkit-mask-position: 0 3px; mask-position: 0 3px; } }
+html[data-motion="reduced"] .splash[data-intro="zzz"] .zz-eye :is(g, circle, path, .zz-eye-halo) { animation: none; }
+@media (prefers-reduced-motion: reduce) { .splash[data-intro="zzz"] .zz-eye :is(g, circle, path, .zz-eye-halo) { animation: none; } }
 
 /* ── the set, while it plays (bottom to top) ── */
 .splash[data-intro="zzz"] :is(.zz-noise, .zz-flash, .zz-scan, .zz-glass) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

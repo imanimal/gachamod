@@ -36,7 +36,10 @@ function showOffer(text: string, first: Turned) {
     run: async () => {
       dismissToast(id);
       await enableNewPref.set(false);
-      for (const tu of turned) await restoreStates(tu.game, tu.before, tu.ids).catch(() => {});
+      // every game is tried even after one fails; a failure is shown instead of the "went back off" message
+      let err: unknown = null;
+      for (const tu of turned) await restoreStates(tu.game, tu.before, tu.ids).catch((e: unknown) => { err ??= e; });
+      if (err) { toast(errorText(err), true); return; }
       toast(turned.length > 1 ? tn(turned.length, "New mods stay off until you turn them on. {n} mod went back off", "New mods stay off until you turn them on. {n} mods went back off") : t("New mods stay off until you turn them on"),
         false, { label: t("Open the setting"), run: () => go({ view: "settings", section: "set-enable-new" }) });
     },

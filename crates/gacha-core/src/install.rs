@@ -23,7 +23,7 @@ pub struct InstallMeta {
     /// Update in place: the library id of the mod this replaces (its folder, sidecar id, enabled state and saved
     /// variables are kept; the old files go to the trash as "replaced").
     pub replaces: Option<String>,
-    /// Settings from a shared .gachamod link list, one per mod to make from this file. They pick the archive's
+    /// Settings from a shared .gmod link list, one per mod to make from this file. They pick the archive's
     /// folders (no question), and set each mod's id, name, folder, on/off state, options and key edits.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub setups: Vec<ModSetup>,
@@ -191,6 +191,8 @@ fn outside_files(inner: &Path) -> Vec<PathBuf> {
     };
     let mut out = Vec::new();
     for e in walkdir::WalkDir::new(inner).max_depth(3).into_iter().flatten().filter(|e| e.file_type().is_file() && is_mod_ini(e.path())) {
+        // a real mod ini is at most a few MB; a huge one (a packed archive bomb) is never read into memory
+        if e.metadata().map_or(true, |m| m.len() > crate::ini::FULL_MAX) { continue; }
         let Ok(bytes) = fs::read(e.path()) else { continue };
         let base = e.path().parent().unwrap_or(inner).to_path_buf();
         for line in String::from_utf8_lossy(&bytes).lines() {
@@ -654,7 +656,7 @@ pub fn place(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path
     r
 }
 
-/// Held while mods are placed (here and by .gachamod imports), so two never move folders into Mods at once.
+/// Held while mods are placed (here and by .gmod imports), so two never move folders into Mods at once.
 pub(crate) static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const NOT_STAGING: &str = "The unpacked files aren't in gachamod's staging folder, so nothing was installed. Try the install again";
@@ -1447,6 +1449,19 @@ mod tests {
 
     fn keys(t: &Tmp) -> Vec<(String, String)> {
         find_roots(&t.0).unwrap().into_iter().map(|c| (c.key, c.label)).collect()
+    }
+
+    #[test]
+    fn huge_inis_are_not_read_for_outside_files() {
+        let t = Tmp::new("hugeini");
+        t.file("Roxy/textures/a.dds", "d");
+        t.file("Roxy/resources/small.ini", "[TextureOverrideA]\nfilename = ../textures/a.dds\n");
+        assert_eq!(outside_files(&t.0.join("Roxy/resources")), [t.0.join("Roxy/textures/a.dds")]);
+        fs::remove_file(t.0.join("Roxy/resources/small.ini")).unwrap();
+        let big = t.0.join("Roxy/resources/big.ini");
+        t.file("Roxy/resources/big.ini", "[TextureOverrideA]\nfilename = ../textures/a.dds\n");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(crate::ini::FULL_MAX + 1).unwrap();
+        assert!(outside_files(&t.0.join("Roxy/resources")).is_empty());
     }
 
     #[test]

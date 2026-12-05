@@ -518,7 +518,7 @@ fn with_runas(flags: &str, on: bool) -> Option<String> {
 }
 
 /// Windows hides a copy of gachamod that runs as administrator from one that doesn't, so a gachamod:// link or a
-/// double-clicked .gachamod file would start a second copy. Called first thing at a start: when an administrator's
+/// double-clicked .gmod file would start a second copy. Called first thing at a start: when an administrator's
 /// copy runs and this one isn't one, hand it this start's arguments the way the single-instance plugin does and
 /// return true (this copy quits). `id` is the app's identifier.
 pub fn hand_to_elevated_copy(id: &str) -> bool {

@@ -12,7 +12,6 @@ import { unmute } from "../tools/deadEnds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
 import { ModStats } from "../browse/ModStats";
 import { openGbMod } from "../browse/state";
-import { nsfwLabel, setNsfw, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { trashDaysPref } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
 import { useProgress } from "../../lib/progress";
@@ -22,8 +21,8 @@ import { listsMod, showInMods } from "./reveal";
 import { openProblems } from "./problemsPlace";
 import { inTauri } from "../../lib/tauri";
 import { jumpToElement } from "../../lib/smoothScroll";
-import { Button, Drawer, IconButton, Row, Segmented, Spinner, TextField, Toggle, formatBytes, timeAgo } from "../../ui/kit";
-import { nsfwTip } from "../browse/menus";
+import { Button, Drawer, IconButton, Row, Spinner, TextField, Toggle, formatBytes, timeAgo } from "../../ui/kit";
+import { AdultSwitch } from "../browse/AdultSwitch";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
 import { KeyEditor } from "../../ui/KeyEditor";
@@ -43,7 +42,8 @@ import { publish } from "./data";
 import { libraryTags } from "./LibDialogs";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
-import { Preview } from "./Preview";
+import { Preview, modAdult } from "./Preview";
+import { isAdult, useAdult } from "../../lib/adult";
 import { RENAME_EVENT, nameClickedJustNow, type RenameRequest } from "./renaming";
 import { RenameTitle } from "../../ui/Rename";
 import { OutfitField, OutfitTag } from "./OutfitTag";
@@ -107,14 +107,8 @@ class ViewerBoundary extends Component<{ children: () => ReactNode; onClose: () 
   }
 }
 
-const NSFW_OPTIONS: Array<{ value: NsfwMode; label: string; title: string }> = [
-  { value: "hide", label: nsfwLabel("hide"), title: nsfwTip("hide") },
-  { value: "blur", label: nsfwLabel("blur"), title: nsfwTip("blur") },
-  { value: "show", label: nsfwLabel("show"), title: nsfwTip("show") },
-];
-
 export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; mod: ModEntry; mods: ModEntry[]; onClose: () => void; docked?: boolean }) {
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const health = useModHealth(game).get(mod.id);
   const hold = holdOn(useHolds(game), mod);
   // the problems gachamod is sure of, read with the rest of the mod down in its insides and shown at the top
@@ -204,7 +198,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
 
   const parentMod = mod.parent ? mods.find((m) => m.id === mod.parent) : undefined;
   const subs = mods.filter((m) => m.parent === mod.id);
-  const blurred = mod.nsfw && nsfw !== "show" && !reveal;
+  const blurred = adult(modAdult(mod)) !== "show" && !reveal;
   const broken = health && (health.status === "broken" || health.status === "unfixable");
   const fixerBusy = useFixerBusy();
   const fixFill = useProgress("fixes_apply");
@@ -268,7 +262,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           )}
         </div>
         {pic.over && <span className="mod-drawer-drop" aria-hidden="true">{t("Drop to use as the preview")}</span>}
-        {blurred && <Button size="sm" className="mod-drawer-reveal on-img" icon="eye" onClick={() => setReveal(true)} title={t("The picture is blurred because the mod is marked for adults")}>{t("Show")}</Button>}
+        {blurred && <Button size="sm" className="mod-drawer-reveal on-img" icon="eye" onClick={() => setReveal(true)} title={t("The picture is blurred because the mod is for adults")}>{t("Show")}</Button>}
         {mod.updateAvailable && mod.source && (
           <div className="mod-drawer-badges">
             <UpdateButton game={game} mod={mod} primary title={t("Download the newest version from GameBanana")} />
@@ -380,10 +374,10 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         </div>
       )}
 
-      {mod.nsfw && (
+      {isAdult(modAdult(mod)) && (
         <div className="mod-drawer-adult">
           <span className="field-l" title={t("Applies to every mod marked for adults, everywhere in the app")}>{t("Mods for adults")}</span>
-          <Segmented size="sm" label={t("Mods for adults")} value={nsfw} onChange={setNsfw} options={NSFW_OPTIONS} />
+          <AdultSwitch />
         </div>
       )}
 

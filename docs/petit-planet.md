@@ -1,8 +1,8 @@
 # Petit Planet
 
-HoYoverse's life sim, out 2026-12-04 on PC, iOS and Android. gachamod knows the game already (game id `pp`), finds
-it and starts it, and turns on Browse and mod loading from `curated/games.json` the day a GameBanana page and a mod
-loader exist, with no release needed. Facts checked 2026-12-01.
+HoYoverse's life sim, out 2026-12-04 on PC, iOS and Android. gachamod knows the game (game id `pp`) but hides it:
+as of 2026-12-04 it has no modding scene and none looks close. `curated/games.json` lists it again, with Browse and
+mod loading, the day a GameBanana page and a mod loader exist, with no release needed. Facts checked 2026-12-01.
 
 ## What the game is on disk
 
@@ -28,7 +28,9 @@ search, and GitHub search. Release dates: technode.com and the official site.
 
 ## What gachamod does now
 
-- `games.rs` has the game: found through HoYoPlay's and the CN launcher's gamedata.dat, their default folders and
+- The game is hidden. Its entry sits in `games.rs` `WAITING`, not the built-in table, so nothing in the app lists,
+  detects or starts it until `curated/games.json` sets `"listed": true` for `pp`.
+- Once listed, `games.rs` has the game: found through HoYoPlay's and the CN launcher's gamedata.dat, their default folders and
   Windows' exe history. It shows in the sidebar as soon as its folder is found, before it has a mod loader.
 - Play starts `PetitPlanet.exe` directly. Settings, Games says there's no mod loader yet and that GameBanana has no
   page, and Browse and Home's GameBanana rows stay empty instead of asking for game 0 (which means every game).
@@ -46,6 +48,13 @@ search, and GitHub search. Release dates: technode.com and the official site.
    folder above are right. Fix `games.rs` and this file if not.
 3. Take screenshots of the menus (Settings, a list or the backpack, a shop, pop-ups, the phone menu) for the theme
    pass in docs/theme-pp.md.
+
+## Listing it again
+
+When modding tools or a GameBanana page show up, set `"listed": true` for `pp` in `curated/games.json`, together
+with whatever the two sections below fill in, then bump `updated` and push as in step 3 below. To list it from a
+release instead, move its entry from `WAITING` to the built-in table in `games.rs` and put it back in the demo
+(`src/lib/demo/db.ts`).
 
 ## When GameBanana adds the game
 

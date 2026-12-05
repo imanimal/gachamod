@@ -704,11 +704,18 @@ fn write_user_ini(path: &Path, ini: &UserIni) -> Result<()> {
     crate::xxmi::write_atomic(path, &ini.bytes())
 }
 
+/// A filename a mod's ini gives that doesn't hang off the mod's folder: rooted (`\x`, `\\host\share`, `\\?\`), with
+/// a drive (`C:\x`, `C:x`) or a stream (`a.dds:x`).
+fn rooted(rel: &str) -> bool { rel.starts_with(['\\', '/']) || rel.contains(':') }
+
 /// Does `rel` (backslashes) exist under `base`? Windows is case-insensitive already; elsewhere compare names.
 fn exists_ci(base: &Path, rel: &str) -> bool { find_ci(base, rel).is_some() }
 
-/// The path `rel` names from `base`, matching each part in any case (3DMigoto runs on Windows). None when missing.
+/// The path `rel` names from `base`, matching each part in any case (3DMigoto runs on Windows). None when missing,
+/// and None without touching the disk when `rel` is rooted, has a drive or names a network share (`\\host\share`
+/// would make Windows connect to that host).
 pub(crate) fn find_ci(base: &Path, rel: &str) -> Option<PathBuf> {
+    if rooted(rel) { return None; }
     let direct = base.join(rel.replace('\\', "/"));
     if direct.exists() { return Some(direct); }
     let mut cur = base.to_path_buf();
@@ -775,7 +782,12 @@ pub fn set_user_vars_many(importer_dir: &Path, mods: &[(&str, &[VarValue])]) -> 
             let ini_rel = v.ini.replace('/', "\\").trim_matches('\\').to_lowercase();
             let var = v.var.trim().trim_start_matches('$').to_lowercase();
             if ini_rel.is_empty() || var.is_empty() { continue; }
-            wanted.insert(format!("{ns}\\{ini_rel}\\{var}"), norm_value(&v.value));
+            // one line per value: a name or value that would end the line or start another is dropped
+            // (values from a shared .gmod file reach here as they were written)
+            let value = norm_value(&v.value);
+            if !var.chars().all(|c| c.is_alphanumeric() || c == '_') || ini_rel.contains(|c: char| c.is_control() || c == '=')
+                || value.contains(char::is_control) { continue; }
+            wanted.insert(format!("{ns}\\{ini_rel}\\{var}"), value);
         }
     }
     let mut done = HashSet::new();
@@ -802,6 +814,9 @@ pub(crate) fn user_value(importer_dir: &Path, name: &str) -> Option<String> {
 
 /// Write one saved value by its full name into d3dx_user.ini. Callers check the game is closed first.
 pub(crate) fn set_user_value(importer_dir: &Path, name: &str, value: &str) -> Result<()> {
+    if name.contains(|c: char| c.is_control() || c == '=') || value.contains(char::is_control) {
+        return Err(Error::Invalid("That saved value has a line break in it, so gachamod didn't write it".into()));
+    }
     let _guard = USER_INI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = user_ini_path(importer_dir);
     let mut ini = UserIni::read(&path)?.unwrap_or_else(UserIni::empty);
@@ -1656,7 +1671,9 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
                     if f.is_empty() { continue; }
                     let lower = f.to_lowercase();
                     if lower.ends_with(".buf") || lower.ends_with(".ib") { models.insert(lower.replace('\\', "/")); }
-                    let ok = if Path::new(f).is_absolute() { Path::new(f).exists() } else { exists_ci(base, f) };
+                    // a drive path is checked as it is; a network share or device path counts as missing without
+                    // asking Windows, which would connect to that host and send it the user's sign-in hash
+                    let ok = if Path::new(f).is_absolute() { !f.starts_with(['\\', '/']) && Path::new(f).exists() } else { exists_ci(base, f) };
                     if !ok && !missing.iter().any(|x| x.eq_ignore_ascii_case(f)) { missing.push(f.to_string()); }
                 }
             }
@@ -2915,6 +2932,33 @@ hash = 11111111"));
         assert_eq!(got, ["a+b", "c+d", "c+e", "d+e"]);
         ignore_conflicts(&db, "zzz", &[ids(&["c", "d", "e"])], false).unwrap();
         assert_eq!(ignored_pairs(&db, "zzz").into_iter().collect::<Vec<_>>(), ["a+b"]);
+    }
+
+    #[test]
+    fn saved_values_never_add_lines() {
+        let imp = temp("inject");
+        let vals = [
+            VarValue { ini: "a.ini".into(), var: "swapvar".into(), value: "1\n[Present]\nrun = CommandListEvil".into() },
+            VarValue { ini: "a.ini\n[X]".into(), var: "hat".into(), value: "1".into() },
+            VarValue { ini: "a.ini".into(), var: "hat\n[X]".into(), value: "1".into() },
+            VarValue { ini: "a.ini".into(), var: "ok".into(), value: "3".into() },
+        ];
+        set_user_vars(&imp, "A", &vals).unwrap();
+        assert_eq!(fs::read_to_string(imp.join("d3dx_user.ini")).unwrap(), "[Constants]\r\n$\\mods\\a\\a.ini\\ok = 3\r\n");
+        assert!(set_user_value(&imp, r"gachamod\live\g3", "1\r\n[X]").is_err());
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
+    #[test]
+    fn ini_filenames_stay_off_network_shares_and_drives() {
+        let d = temp("rooted");
+        fs::write(d.join("a.dds"), "x").unwrap();
+        assert!(find_ci(&d, "a.dds").is_some());
+        assert!(find_ci(&d, "A.DDS").is_some());
+        for bad in [r"\\host\share\a.dds", "//host/share/a.dds", r"\a.dds", r"C:\a.dds", "C:a.dds", "a.dds:x"] {
+            assert!(find_ci(&d, bad).is_none(), "{bad}");
+        }
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -365,11 +365,14 @@ export async function changeStates(game: GameId, label: string, ons: string[], o
     merged.notes.push(...c.notes);
   };
   if (offs.length) add(await library.setEnabled(game, offs, false));
-  if (ons.length) add(await library.setEnabled(game, ons, true));
+  // offs already done when the ons fail still reach the screens and get an Undo; the caller shows the error
+  let failed = false, error: unknown;
+  if (ons.length) { try { add(await library.setEnabled(game, ons, true)); } catch (e) { failed = true; error = e; } }
   publish(game, merged);
   const before = new Map(prior.map((m) => [m.id, m.enabled]));
   const changedIds = merged.changed.map((m) => m.id);
   if (!changedIds.length) {
+    if (failed) throw error;
     const rest = briefNotes(sayF10(merged.notes));
     // nothing changed: the switches and checkmarks show that already, so only notes are said
     if (rest.length) toast(notesText(rest));
@@ -385,7 +388,8 @@ export async function changeStates(game: GameId, label: string, ons: string[], o
       if (offs.length) publish(game, await library.setEnabled(game, offs, false));
       if (ons.length) publish(game, await library.setEnabled(game, ons, true));
     },
-  }, !said);
+  }, !said || failed);
+  if (failed) throw error;
   return merged;
 }
 

@@ -1,9 +1,10 @@
-// Drop files anywhere on the window: .gachamod files open the pack importer (MODTOOLS), archives and folders install
+// Drop files anywhere on the window: .gmod files open the pack importer (MODTOOLS), archives and folders install
 // into the current game (ONLINE). Uses Tauri's drag-drop events (they carry real paths). Owner: skeleton.
 import { useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import { inTauri } from "../lib/tauri";
 import { currentGame, emitApp } from "../lib/store";
+import { isPackFile } from "../lib/api";
 import { toast } from "./toast";
 import { t } from "../lib/i18n";
 import { gameName } from "../lib/games";
@@ -53,8 +54,8 @@ export function DropZone() {
         const target = targetAt(p.position, p.paths);
         setHot(null);
         if (target) { target.onDrop(p.paths); return; }
-        const packs = p.paths.filter((x) => x.toLowerCase().endsWith(".gachamod"));
-        const rest = p.paths.filter((x) => !x.toLowerCase().endsWith(".gachamod"));
+        const packs = p.paths.filter(isPackFile);
+        const rest = p.paths.filter((x) => !isPackFile(x));
         packs.forEach((path) => emitApp({ type: "open-pack", path }));
         if (rest.length) {
           if (!currentGame()) toast(t("Set up a game first, then drop mods on the window"), true);

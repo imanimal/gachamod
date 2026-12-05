@@ -65,6 +65,12 @@ const MAX_GROUPS: u32 = 600;
 const MAX_SLOTS: u32 = 600;
 
 fn gate(group: u32, slot: u32) -> String { format!("$\\gachamod\\live\\g{group} == {slot}") }
+/// A key gate `key_gate` made, for any group and slot (also the older form without the `open` check).
+pub(crate) fn is_gate(clause: &str) -> bool {
+    let c = clause.strip_suffix(" && $\\gachamod\\live\\open == 0").unwrap_or(clause);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    c.strip_prefix("$\\gachamod\\live\\g").and_then(|r| r.split_once(" == ")).is_some_and(|(g, s)| digits(g) && digits(s))
+}
 /// A skin's keys also rest while the game's own menu is open, so its arrow keys don't flip the mod's options.
 fn key_gate(group: u32, slot: u32) -> String { format!("{} && $\\gachamod\\live\\open == 0", gate(group, slot)) }
 /// The line a gated section runs when it draws, which tells the menu the character is on screen.
@@ -372,17 +378,100 @@ pub fn unwrap(text: &str) -> String {
         } else if let Some(orig) = t.strip_prefix(WAS.trim_end()) {
             let orig = orig.trim_start();
             drop[i] = true;
-            if i + 1 < lines.len() {
-                if orig == "-" { drop[i + 1] = true; } else { replace.insert(i + 1, format!("{orig}{}", ending(lines[i + 1]))); }
+            if orig != "-" && line_key(orig).as_deref() != Some("condition") {
+                if i + 1 < lines.len() { replace.insert(i + 1, format!("{orig}{}", ending(lines[i + 1]))); }
+                continue;
+            }
+            // a key's condition, maybe below "only while on screen"'s marker, maybe with its gate on top of ours
+            let Some(j) = (i + 1..lines.len()).take_while(|&j| header(lines[j]).is_none())
+                .find(|&j| !lines[j].trim_start().starts_with(';'))
+                .filter(|&j| line_key(lines[j]).as_deref() == Some("condition")) else { continue };
+            let now = value(lines[j]);
+            let as_left = if orig == "-" { is_gate(now) } else { now.strip_prefix(&format!("({}) && ", value(orig))).is_some_and(is_gate) };
+            if as_left {
+                if orig == "-" { drop[j] = true; } else { replace.insert(j, format!("{orig}{}", ending(lines[j]))); }
+                continue;
+            }
+            match crate::keys::peel_gate(now, &is_gate) {
+                Some((None, _)) => drop[j] = true,
+                Some((Some(left), _)) => { replace.insert(j, condition_line(lines[j], &left)); }
+                None => {}
             }
         }
     }
+    repair_conditions(&lines, &mut drop, &mut replace);
     let mut out = String::with_capacity(text.len());
     for (i, l) in lines.iter().enumerate() {
         if drop[i] && !replace.contains_key(&i) { continue; }
         match replace.get(&i) { Some(r) => out.push_str(r), None => out.push_str(l) }
     }
     out
+}
+
+/// `line` (a condition, with its ending) with the value `value`.
+fn condition_line(line: &str, value: &str) -> String {
+    let pad = &line[..line.len() - line.trim_start().len()];
+    format!("{pad}condition = {value}{}", ending(line))
+}
+
+/// Older versions took their gate out of the line right below their marker, which was "only while on screen"'s
+/// marker when that came second. A key could end up with the author's condition and below it the old gated one, or
+/// with an old group's gate kept as if the author wrote it and the on-screen marker gone. Once `unwrap` has taken out
+/// this gate, no other menu gate belongs on a key: those go, a leftover line goes, and an on-screen gate that lost
+/// its marker gets it back, so turning that off still works.
+fn repair_conditions(lines: &[&str], drop: &mut [bool], replace: &mut HashMap<usize, String>) {
+    use crate::keys::{is_on_screen_gate, on_screen_condition, peel_gate, ON_SCREEN_TAG};
+    let now = |j: usize, replace: &HashMap<usize, String>| replace.get(&j).cloned().unwrap_or_else(|| lines[j].to_string());
+    // every menu gate taken out; None when nothing is left
+    let no_menu = |v: &str| {
+        let mut c = Some(v.trim().to_string());
+        while let Some(x) = c.clone() {
+            match peel_gate(&x, &is_gate) { Some((left, _)) => c = left, None => break }
+        }
+        c
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        if !header(lines[i]).is_some_and(|h| h.starts_with("key")) { i += 1; continue; }
+        let end = (i + 1..lines.len()).find(|&j| header(lines[j]).is_some()).unwrap_or(lines.len());
+        let live = |j: usize, drop: &[bool], replace: &HashMap<usize, String>| !drop[j] || replace.contains_key(&j);
+        let conds: Vec<usize> = (i + 1..end).filter(|&j| live(j, drop, replace) && line_key(&now(j, replace)).as_deref() == Some("condition")).collect();
+        let Some((&first, rest)) = conds.split_first() else { i = end; continue };
+        // a later condition with gachamod's gates is a leftover; the author's own second line stays
+        let mut carried: Option<String> = None;
+        for &j in rest {
+            let v = value(&now(j, replace)).to_string();
+            let left = no_menu(&v);
+            let ours = left.as_deref().and_then(|c| peel_gate(c, &is_on_screen_gate));
+            if ours.is_none() && left.as_deref() == Some(v.as_str()) { continue; }
+            if let Some((_, g)) = ours { carried = Some(g); }
+            replace.remove(&j);
+            drop[j] = true;
+        }
+        let line = now(first, replace);
+        let v = value(&line).to_string();
+        let left = no_menu(&v);
+        let in_it = left.as_deref().and_then(|c| peel_gate(c, &is_on_screen_gate));
+        let marked = (i + 1..end).any(|j| live(j, drop, replace) && now(j, replace).contains(ON_SCREEN_TAG));
+        let gate = in_it.as_ref().map(|(_, g)| g.clone()).or(carried);
+        match gate.filter(|_| !marked) {
+            None => if left.as_deref() != Some(v.as_str()) {
+                match left {
+                    Some(c) => { replace.insert(first, condition_line(&line, &c)); }
+                    None => { replace.remove(&first); drop[first] = true; }
+                }
+            },
+            Some(g) => {
+                // the author's part, with the on-screen gate put back on it the way that feature does
+                let author = match in_it { Some((a, _)) => a, None => left };
+                let raw = author.map(|a| condition_line(&line, &a).trim_end_matches(['\r', '\n']).to_string());
+                let (mark, gated) = on_screen_condition(raw.as_deref(), &g);
+                let nl = match ending(&line) { "" => "\r\n", e => e };
+                replace.insert(first, format!("{mark}{nl}{gated}{}", ending(&line)));
+            }
+        }
+        i = end;
+    }
 }
 
 /// Gate one ini's draw sections and keys on `group == slot`. Earlier edits are taken out first, so wrapping again
@@ -1609,8 +1698,10 @@ fn flush(db: &crate::db::Shared, only: Option<&str>, bring: bool) -> Vec<String>
     for (game, groups) in &kept { ask_at_load(&d, game, groups); }
     let mut notes = Vec::new();
     for (game, groups) in &missed {
-        defer(&d, game, groups);
+        let failed = defer(&d, game, groups).err();
         if !crate::launch::running(game) { continue; }
+        // a reload would load the old live.ini, so don't promise the skin changes
+        if let Some(e) = failed { notes.push(format!("Couldn't save the skin pick: {e}")); continue; }
         // the first time in a run the longer line (with why), after that a short one each time
         match crate::devtools::f10_note(&d, game) {
             Some(n) => notes.push(n),
@@ -1656,17 +1747,18 @@ fn waiting_line(db: &Db, game: &str, groups: &[u32]) -> String {
 
 /// Picks the game didn't get: live.ini asks for them at its next load. With the game closed they go into its saved
 /// values instead (`load_synced`).
-fn defer(db: &Db, game: &str, groups: &[u32]) {
+fn defer(db: &Db, game: &str, groups: &[u32]) -> Result<()> {
     let mut store = load(db, game);
     for n in groups {
         if store.groups.iter().any(|g| g.n == *n) && !store.waiting.contains(n) { store.waiting.push(*n); }
     }
-    if store.waiting.is_empty() { return; }
+    if store.waiting.is_empty() { return Ok(()); }
     store.ask += 1;
-    if save(db, game, &store).is_err() { return; }
-    let _ = write_live_ini(db, game, &store);
+    save(db, game, &store)?;
+    write_live_ini(db, game, &store)?;
     crate::devtools::mark_changed(game);
     load_synced(db, game);
+    Ok(())
 }
 
 /// Picks the game got from the keys: they no longer wait for a load.

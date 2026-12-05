@@ -327,7 +327,7 @@ pub struct SignInRoute {
 
 /// Sign in to GameBanana: with a session a Firefox-like browser already has, else on GameBanana's page in the default
 /// browser when it's Firefox-like, else in the sign-in window. `here` goes straight to the window ("Sign in here
-/// instead", "Use another account"). The result arrives as the "gb-account" event, or "gb-login-closed" when the
+/// instead", "Switch account"). The result arrives as the "gb-account" event, or "gb-login-closed" when the
 /// window closes or the browser wait ends without one.
 #[tauri::command]
 pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>, here: Option<bool>) -> Result<SignInRoute> {
@@ -506,4 +506,57 @@ pub async fn gb_following(app: AppHandle, st: State<'_, AppState>) -> Result<Vec
     let Some(me) = state_of(&st).user else { return Err(Error::Invalid(acc::SIGNED_OUT.into())) };
     let r = acc::following(&st.http, &c, me.id).await;
     check(&app, &st, r)
+}
+
+// ── Remote Install (gb_account's Remote Install section) ──
+
+/// Whether gachamod is paired for GameBanana's Remote Install, and with which member id.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteState { pub paired: bool, pub member: Option<u64> }
+
+fn remote_state(st: &AppState) -> RemoteState {
+    let p = acc::load_pairing(&st.data_dir);
+    RemoteState { paired: p.is_some(), member: p.map(|p| p.member) }
+}
+
+#[tauri::command]
+pub async fn gb_remote_state(st: State<'_, AppState>) -> Result<RemoteState> { Ok(remote_state(&st)) }
+
+/// Pair from GameBanana's "Enroll & Pair" link (`gachamod://rdl/<member>/<key>`).
+#[tauri::command]
+pub async fn gb_remote_pair(app: AppHandle, st: State<'_, AppState>, url: String) -> Result<RemoteState> {
+    let p = acc::pairing_from_link(&url).ok_or_else(|| Error::Invalid("That isn't a GameBanana pairing link".into()))?;
+    acc::save_pairing(&st.data_dir, &p)?;
+    let s = remote_state(&st);
+    let _ = app.emit("gb-remote", &s);
+    Ok(s)
+}
+
+/// Pair with the signed-in member in one click: GameBanana makes the key, gachamod keeps it.
+#[tauri::command]
+pub async fn gb_remote_enroll(app: AppHandle, st: State<'_, AppState>) -> Result<RemoteState> {
+    let c = cookie(&app, &st)?;
+    let r = acc::enroll(&st.http, &c).await;
+    let p = check(&app, &st, r)?;
+    acc::save_pairing(&st.data_dir, &p)?;
+    let s = remote_state(&st);
+    let _ = app.emit("gb-remote", &s);
+    Ok(s)
+}
+
+/// Stop reading the Remote Install queue and forget the key.
+#[tauri::command]
+pub async fn gb_remote_unpair(app: AppHandle, st: State<'_, AppState>) -> Result<RemoteState> {
+    acc::forget_pairing(&st.data_dir);
+    let s = remote_state(&st);
+    let _ = app.emit("gb-remote", &s);
+    Ok(s)
+}
+
+/// The links waiting in the Remote Install queue; empty when not paired.
+#[tauri::command]
+pub async fn gb_remote_queue(st: State<'_, AppState>) -> Result<Vec<String>> {
+    let Some(p) = acc::load_pairing(&st.data_dir) else { return Ok(Vec::new()) };
+    acc::remote_queue(&st.http, &p).await
 }

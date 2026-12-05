@@ -27,7 +27,7 @@ import { AccountSection } from "./AccountSection";
 import { HotkeysSection, KeyListKeySection, MenuKeysSection, ShortcutsSection } from "./HotkeysSection";
 import { TransferSection, UpdateRow } from "./SettingsTransfer";
 import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection, LayoutSection } from "./Appearance";
-import { AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, RescansSection, StorageSection } from "./Sections";
+import { AdultRatingsSection, AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, RescansSection, StorageSection } from "./Sections";
 import { BrowseSection } from "../browse/BrowseSettings";
 import { AiSection } from "./AiSection";
 import { LaunchSections } from "./Launch";
@@ -56,7 +56,7 @@ registerPanels({
   general: GeneralSection, "desktop-shortcuts": DesktopShortcutsSection, background: BackgroundSection,
   games: GamesSection, xxmi: XxmiSection,
   launch: LaunchSections, "game-start": GameStartSection,
-  others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
+  others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "adult-ratings": AdultRatingsSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
   "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection, rescans: RescansSection,
   "broken-mods": BrokenModsSection, storage: StorageSection,
   ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, tester: TesterSection,
@@ -91,7 +91,7 @@ export function Settings() {
           ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
           disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
-          gamebanana: <><AccountSection /><AdultSection />{more("gamebanana")}<IntegrationsSection /><CreatorsSection /><BrowseSection /></>,
+          gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection /><IntegrationsSection /><CreatorsSection /></>,
           sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
@@ -425,7 +425,7 @@ function readLinks() {
     .finally(() => { links.reading = false; linkPing(); });
 }
 
-/** What opens GameBanana's 1-click links and .gachamod files. On GameBanana with the row ids, and on Sharing as a
+/** What opens GameBanana's 1-click links and .gmod files. On GameBanana with the row ids, and on Sharing as a
  *  `copy` without them. */
 function IntegrationsSection({ copy }: { copy?: boolean }) {
   const list = useSyncExternalStore(linkSub, () => links.list);
@@ -436,12 +436,12 @@ function IntegrationsSection({ copy }: { copy?: boolean }) {
     catch (e) { toast(errorText(e), true); }
   };
   return (
-    <Panel title={t("1-click installs and .gachamod files")} icon="link" id={copy ? undefined : "integrations"}>
+    <Panel title={t("1-click installs and .gmod files")} icon="link" id={copy ? undefined : "integrations"}>
       <div className="set-rows">
         {error ? (
-          <p className="hint row"><span>{t("Couldn't read what opens GameBanana links and .gachamod files: {error}", { error })}</span>
+          <p className="hint row"><span>{t("Couldn't read what opens GameBanana links and .gmod files: {error}", { error })}</span>
             <Button size="sm" icon="refresh" onClick={readLinks} title={t("Read them again")}>{t("Try again")}</Button></p>
-        ) : list === null && <Waiting what={t("Checking what opens GameBanana links and .gachamod files")} />}
+        ) : list === null && <Waiting what={t("Checking what opens GameBanana links and .gmod files")} />}
         {list?.length === 0 && <p className="hint">{t("Only available in the Windows app.")}</p>}
         {list?.map((i) => (
           <SetRow key={i.id} id={copy ? undefined : LINKS[i.id]?.row} label={tb(i.label)} tip={LINKS[i.id]?.on}

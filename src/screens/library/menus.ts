@@ -227,7 +227,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
     fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
     many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
-    { label: t("Share as .gachamod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
+    { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
     "-",
     trashDaysPref.get() > 0
       ? { label: t("Move to trash"), icon: "trash", danger: true, keys: "Del",

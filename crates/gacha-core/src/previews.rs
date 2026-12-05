@@ -157,6 +157,8 @@ pub async fn download(http: &reqwest::Client, link: &str) -> Result<(Vec<u8>, St
 
 /// The shorter side of a thumbnail, in pixels: sharp on a mod card at 150% display scaling.
 pub const THUMB_SIDE: u32 = 400;
+/// The most pixels a picture may have to get a thumbnail made here.
+const MAX_THUMB_PIXELS: u64 = 40_000_000;
 
 /// What the cache has for a picture.
 #[derive(Debug, Clone, PartialEq)]
@@ -227,6 +229,9 @@ fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
     let made = (|| {
         let (w, h) = ImageReader::open(preview).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
         if w.min(h) <= THUMB_SIDE * 5 / 4 { return None; }
+        // past 40 MP (about 8K by 5K, 160 MB decoded) a picture is left to the webview, so a tiny file that claims a
+        // huge size can't hold hundreds of MB here on each of the thumbnail threads
+        if u64::from(w) * u64::from(h) > MAX_THUMB_PIXELS { return None; }
         let img = ImageReader::open(preview).ok()?.with_guessed_format().ok()?.decode().ok()?;
         let k = THUMB_SIDE as f64 / w.min(h) as f64;
         // averages each block of pixels: several times faster than a filter on a 4K picture, and as sharp this small

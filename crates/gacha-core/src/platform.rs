@@ -1,5 +1,5 @@
 //! Windows hooks, all per user under HKCU\Software\Classes (no admin): the `gachamod:` link handler and opening
-//! `.gachamod` files with the app. Owner: SYSTEM area (docs/spec.md, "Links and files").
+//! `.gmod` files (and `.gachamod`, their name before) with the app. Owner: SYSTEM area (docs/spec.md, "Links and files").
 //!
 //! GameBanana's 1-click buttons call a manager's own scheme, so `gachamod:` is the one to hold.
 
@@ -10,7 +10,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Integration {
-    /// "scheme:gachamod", "file:.gachamod"
+    /// "scheme:gachamod", "file:.gachamod" (the id stays from before the rename, as saved settings use it)
     pub id: String,
     pub label: String,
     pub supported: bool,
@@ -23,6 +23,8 @@ pub struct Integration {
 pub const SCHEME_ID: &str = "scheme:gachamod";
 pub const FILE_ID: &str = "file:.gachamod";
 const PROG_ID: &str = "gachamod.pack";
+/// The pack extensions the file id covers: the current one first, which decides the status.
+const PACK_EXTS: [&str; 2] = [".gmod", ".gachamod"];
 const CLASSES: &str = r"Software\Classes";
 
 /// The exe path in a shell open command like `"C:\Apps\gachamod.exe" "%1"`.
@@ -69,11 +71,11 @@ mod reg {
     pub fn status(root: &RegKey, base: &str, exe: &Path) -> Vec<Integration> {
         let scheme_cmd = read(root, &format!(r"{base}\gachamod\shell\open\command"));
         let (s_ours, s_owner) = holder(scheme_cmd.as_deref(), exe);
-        let prog = read(root, &format!(r"{base}\.gachamod")).unwrap_or_else(|| PROG_ID.into());
+        let prog = read(root, &format!(r"{base}\{}", PACK_EXTS[0])).unwrap_or_else(|| PROG_ID.into());
         let file_cmd = read(root, &format!(r"{base}\{prog}\shell\open\command"));
         let (mut f_ours, mut f_owner) = holder(file_cmd.as_deref(), exe);
         // Explorer's own choice wins over the class when the user picked another app with "Open with"
-        if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.gachamod\UserChoice") {
+        if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoice", PACK_EXTS[0])) {
             if let Ok(choice) = k.get_value::<String, _>("ProgId") {
                 let gachamod = choice.to_lowercase().contains("gachamod");
                 if !choice.eq_ignore_ascii_case(&prog) && !gachamod { f_ours = false; f_owner = Some(choice); }
@@ -81,7 +83,7 @@ mod reg {
         }
         vec![
             Integration { id: SCHEME_ID.into(), label: "1-click installs from GameBanana".into(), supported: true, ours: s_ours, owner: s_owner },
-            Integration { id: FILE_ID.into(), label: "Open .gachamod files".into(), supported: true, ours: f_ours, owner: f_owner },
+            Integration { id: FILE_ID.into(), label: "Open .gmod files".into(), supported: true, ours: f_ours, owner: f_owner },
         ]
     }
 
@@ -103,7 +105,7 @@ mod reg {
                 set(root, &format!(r"{base}\gachamod\shell\open\command"), "", &open)?;
             }
             FILE_ID => {
-                set(root, &format!(r"{base}\.gachamod"), "", PROG_ID)?;
+                for ext in PACK_EXTS { set(root, &format!(r"{base}\{ext}"), "", PROG_ID)?; }
                 set(root, &format!(r"{base}\{PROG_ID}"), "", "gachamod mod pack")?;
                 set(root, &format!(r"{base}\{PROG_ID}\DefaultIcon"), "", &icon)?;
                 set(root, &format!(r"{base}\{PROG_ID}\shell\open\command"), "", &open)?;
@@ -132,14 +134,14 @@ mod reg {
                 if points_at_gachamod(root, &class) { delete_tree(root, &class)?; }
             }
             FILE_ID => {
-                let ext = format!(r"{base}\.gachamod");
-                // the class may be ours or the installer's ("gachamod pack")
-                if let Some(prog) = read(root, &ext) {
+                for e in PACK_EXTS {
+                    let ext = format!(r"{base}\{e}");
+                    // the class may be ours or the installer's ("gachamod pack"); both extensions point at the same one
+                    let Some(prog) = read(root, &ext) else { continue };
                     let class = format!(r"{base}\{prog}");
-                    if points_at_gachamod(root, &class) {
-                        delete_tree(root, &class)?;
-                        root.open_subkey_with_flags(&ext, winreg::enums::KEY_SET_VALUE)?.delete_value("")?;
-                    }
+                    let ours = points_at_gachamod(root, &class);
+                    if ours { delete_tree(root, &class)?; }
+                    if ours || prog == PROG_ID { root.open_subkey_with_flags(&ext, winreg::enums::KEY_SET_VALUE)?.delete_value("")?; }
                 }
             }
             other => return Err(Error::Invalid(format!("Unknown integration \"{other}\""))),
@@ -441,12 +443,18 @@ mod tests {
         reg::register(&root, &base, exe, FILE_ID).unwrap();
         let after = reg::status(&root, &base, exe);
         assert!(after.iter().find(|i| i.id == SCHEME_ID).unwrap().ours);
+        assert!(after.iter().find(|i| i.id == FILE_ID).unwrap().ours);
+        // both pack extensions open with it, the old one too
+        let class_of = |ext: &str| root.open_subkey(format!(r"{base}\{ext}")).ok().and_then(|k| k.get_value::<String, _>("").ok());
+        assert_eq!(class_of(".gmod").as_deref(), Some(PROG_ID));
+        assert_eq!(class_of(".gachamod").as_deref(), Some(PROG_ID));
         let other = reg::status(&root, &base, Path::new(r"C:\Else\gachamod.exe"));
         assert!(!other.iter().find(|i| i.id == SCHEME_ID).unwrap().ours);
         assert!(reg::register(&root, &base, exe, "nope").is_err());
         // off removes both, and leaves another program's entry alone
         reg::unregister(&root, &base, SCHEME_ID).unwrap();
         reg::unregister(&root, &base, FILE_ID).unwrap();
+        assert!(class_of(".gmod").is_none() && class_of(".gachamod").is_none());
         assert!(reg::status(&root, &base, exe).iter().all(|i| !i.ours && i.owner.is_none()));
         let other = Path::new(r"C:\Tools\Other.exe");
         reg::register(&root, &base, other, SCHEME_ID).unwrap();

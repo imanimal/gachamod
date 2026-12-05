@@ -10,7 +10,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Badge, Button, Confirm, IconButton, Panel, SearchField, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { useNsfwMode } from "../library/Preview";
+import { modAdult } from "../library/Preview";
+import { useAdult } from "../../lib/adult";
 import { SelectionBar, ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
 import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
 import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
@@ -53,7 +54,7 @@ const browserSnapshot = () => (browserBytes < 0 ? (browserBytes = cacheBytes()) 
 const refreshBrowser = () => { browserBytes = cacheBytes(); browserSubs.forEach((f) => f()); };
 const useBrowserBytes = () => useSyncExternalStore((f) => { browserSubs.add(f); return () => browserSubs.delete(f); }, browserSnapshot);
 
-/** Thumbnails and .gachamod previews that were made a long time ago go at start (backend setting "storage.trim"). */
+/** Thumbnails and .gmod previews that were made a long time ago go at start (backend setting "storage.trim"). */
 const trimPref = pref<boolean>("storage.trim", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 /** The most the window's cache may take, in MB, or "auto" for WebView2's own size. src-tauri lib.rs reads it before the
@@ -214,7 +215,7 @@ function itemTip(i: StorageItem, game: GameId | null): string | undefined {
     case "others": return t("Mods this manager keeps outside the Mods folder");
     case "staging": return t("Files unpacked from an archive while it installs. Left over when an install stopped part way");
     case "thumbs": return t("Small copies of mod pictures, so lists load fast. They're made again when a mod shows. Ones older than 60 days are deleted at start");
-    case "cache": return t("Pictures taken out of .gachamod files for their preview. They're taken out again when a file is opened. Ones older than 30 days are deleted at start");
+    case "cache": return t("Pictures taken out of .gmod files for their preview. They're taken out again when a file is opened. Ones older than 30 days are deleted at start");
     case "database": return t("Your library, settings, and profiles. Daily copies are under Backups");
     case "logs": return t("gachamod's logs and crash files");
     case "extensions": return t("The extensions you installed");
@@ -225,7 +226,7 @@ function itemTip(i: StorageItem, game: GameId | null): string | undefined {
     case "setup": return t("Files the XXMI Launcher install downloads while it runs. The install deletes them when it finishes");
     case "nrmm-trash": return t("Everything No Reload Mod Manager made, moved here when gachamod took over the mods from it. Kept in case you want the files back");
     case "archive": return t("A small copy of each removed mod's picture, kept with the mod's record in Mods, Trash");
-    case "media": return t("Banner pictures that profiles brought in from .gachamod files");
+    case "media": return t("Banner pictures that profiles brought in from .gmod files");
     case "icons": return t("Each game's icon, taken from the game's exe. It's taken again when needed. The icons of desktop quickstart shortcuts stay");
     case "fixers": return t("Fix tools gachamod downloaded to repair mods. They download again when a mod needs one");
     case "webview": return t("Mod pictures and pages kept so they load faster. They stay under the window cache limit");
@@ -556,7 +557,7 @@ export function CachesPanel() {
     <Panel title={t("Picture and window caches")} icon="image" id="disk-cache">
       <div className="set-rows">
         <SetRow id="set-cache-trim" label={t("Delete old pictures at start")}
-          tip={t("Thumbnails older than 60 days and .gachamod previews older than 30. They're made again when needed")}>
+          tip={t("Thumbnails older than 60 days and .gmod previews older than 30. They're made again when needed")}>
           <Toggle checked={on} onChange={(v) => void trimPref.set(v, v ? t("Deleting old pictures at start") : t("Keeping old pictures"))} />
         </SetRow>
         <CacheLimitRow />
@@ -644,7 +645,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
         onYes={() => clearStored("originals", game, "originals", true)} />}
     </>;
     case "thumbs": return clear("thumbs", null, true, t("Deletes the thumbnails. They're made again when a mod shows"), t("Deleting the thumbnails"));
-    case "cache": return clear("cache", null, true, t("Deletes the pictures taken out of .gachamod files. They're taken out again when a file is opened"), t("Deleting the pictures taken out of .gachamod files"));
+    case "cache": return clear("cache", null, true, t("Deletes the pictures taken out of .gmod files. They're taken out again when a file is opened"), t("Deleting the pictures taken out of .gmod files"));
     case "staging": return clear("staging", null, false, t("Deletes files left from unpacking downloads. Installs in progress keep theirs"), t("Deleting the files left from unpacking"),
       t("Nothing to clear. Installs in progress keep their files"));
     case "icons": return clear("icons", null, true, t("Deletes the saved game icons. They're taken from the games again when needed. Desktop quickstart shortcuts keep their icons"), t("Deleting the saved game icons"));
@@ -865,7 +866,7 @@ const sizeMeta = (bytes: number, files?: number) => (
 export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
   const { report } = useReport(onPage);
   const sc = useScope();
-  const nsfw = useNsfwMode();
+  const adult = useAdult();
   const [which, setWhich] = useState<"all" | "off">("all");
   const [q, setQ] = useState("");
   const [view, setView] = useListView("storage.biggest");
@@ -880,7 +881,7 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
     title: m.name,
     sub: [m.character ?? "", sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ") || undefined,
     meta: sizeMeta(m.bytes, m.files),
-    picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+    picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
     badge: m.enabled ? undefined : <Badge>{t("Off")}</Badge>,
     off: !m.enabled,
     open: () => openMod(m),
@@ -918,7 +919,7 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
 export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
   const { report, measuring } = useReport(onPage);
   const sc = useScope();
-  const nsfw = useNsfwMode();
+  const adult = useAdult();
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [view, setView] = useListView("storage.copies");
@@ -934,7 +935,7 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
       key: id,
       title: m.name,
       sub: [m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].join(" · "),
-      picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+      picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
       badge: id === d.keep ? <Badge tone="ok">{t("Stays")}</Badge> : <Badge>{t("Goes to trash")}</Badge>,
       off: !m.enabled,
       open: () => openMod(m),
@@ -1088,7 +1089,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   const { list, mods, error, loading } = useBackups();
   const { report } = useStorage();
   const sc = useScope();
-  const nsfw = useNsfwMode();
+  const adult = useAdult();
   const [sort, setSortState] = useState<BkSort>(lastBkSort);
   const setSort = (s: BkSort) => { lastBkSort = s; setSortState(s); };
   const [q, setQ] = useState("");
@@ -1122,7 +1123,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
       title: m ? m.name : backupTitle(e),
       sub: [m ? backupTitle(e) : "", m?.removed ? t("Removed mod") : "", game].filter(Boolean).join(" · ") || undefined,
       meta: <>{sizeMeta(e.bytes, e.kind === "mod" ? e.files : 0)}<span title={new Date(e.at * 1000).toLocaleString()}><Icon name="clock" />{timeAgo(e.at)}</span></>,
-      picture: m ? { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" } : { src: null, icon: BK_ICON[e.kind] },
+      picture: m ? { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" } : { src: null, icon: BK_ICON[e.kind] },
       open: m && !m.removed ? () => openMod(m) : undefined,
       tip: m && !m.removed ? t("{tip}. Enter opens the mod in Mods", { tip: backupTip(e) }) : backupTip(e),
       actions: <>

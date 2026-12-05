@@ -33,7 +33,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
     { label: t("Restore an earlier version"), icon: "history", title: t("Puts back the mods it had before a change. The last 20 versions are kept"), onClick: () => openVersions(p.id) },
     { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),
       onClick: () => requestEdit(p.id, "hotkey") },
-    { label: t("Share as .gachamod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
+    { label: t("Share as .gmod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
     "-",
     { label: t("Delete"), icon: "trash", danger: true, keys: "Del", disabled: only,
       title: only ? t("The only profile can't be deleted") : p.active ? t("Switches to the next profile first. Your mods stay installed, and Undo brings it back") : t("Your mods stay installed. Undo brings it back"),

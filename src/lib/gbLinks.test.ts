@@ -28,6 +28,13 @@ describe("link shapes", () => {
     expect(parseGbLink("gachamod://https://gamebanana.com/mmdl/1857996,Mod,527935/")).toEqual(want);
     expect(parseGbLink("gachamod:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1857996%2CMod%2C527935")).toEqual(want);
     expect(parseGbLink("  gachamod:https://www.gamebanana.com/mmdl/1857996,Mod,527935  ")).toEqual(want);
+    // the gb/ shape, from a 1-click link or a Remote Install item
+    expect(parseGbLink("gachamod://gb/Mod/527935/https://gamebanana.com/mmdl/1857996")).toEqual(want);
+    expect(parseGbLink("gachamod://gb/Mod/527935/https%3A%2F%2Fgamebanana.com%2Fdl%2F1857996")).toEqual(want);
+    expect(parseGbLink("gb/Mod/527935/https://gamebanana.com/mmdl/1857996")).toEqual(want);
+    expect(parseGbLink("gachamod://gb/Mod/527935")).toEqual({ modId: 527935 });
+    expect(parseGbLink("gachamod://gb/Tool/24821/https://gamebanana.com/mmdl/1857996")).toBeNull();
+    expect(parseGbLink("gachamod://rdl/1234567/abc")).toBeNull();
   });
   it("turns down malformed links and other items", () => {
     expect(parseGbLink("gachamod:")).toBeNull();
@@ -45,6 +52,9 @@ describe("link shapes", () => {
     expect(toolIdFromLink("gachamod:https://gamebanana.com/mmdl/1857996,Tool,24821")).toBe(24821);
     expect(toolIdFromLink("https://gamebanana.com/tools/24821?tab=files")).toBe(24821);
     expect(toolIdFromLink("gachamod:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1%2CTool%2C7")).toBe(7);
+    expect(toolIdFromLink("gachamod://gb/Tool/24821/https://gamebanana.com/mmdl/1857996")).toBe(24821);
+    expect(toolIdFromLink("gb/Tool/24821/https://gamebanana.com/mmdl/1857996")).toBe(24821);
+    expect(toolIdFromLink("gachamod://gb/Mod/24821/https://gamebanana.com/mmdl/1857996")).toBeNull();
     expect(toolIdFromLink("https://gamebanana.com/tools/0")).toBeNull();
     expect(toolIdFromLink("https://gamebanana.com/mods/24821")).toBeNull();
     expect(toolIdFromLink("https://gamebanana.com/tools/cats/1")).toBeNull();

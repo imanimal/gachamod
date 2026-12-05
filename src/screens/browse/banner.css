@@ -1,11 +1,11 @@
 /* The banner at the top of Browse's main listing (Banner.tsx): one wide slide at a time, picture on the left and the
    mod on the right, flat in the Default look. Game themes can style .gb-banner and its parts. */
 .gb-banner { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; container-type: inline-size; }
-/* the slides sit in a row that scrolls sideways with no scroll bar, a whole slide at a time: the wheel steps them
-   (lib/smoothScroll.ts wheelSteps), and a mouse drag, touch, the arrow keys and the buttons below move them
-   (Banner.tsx). It never moves up or down, and the browser never shifts it to keep something in view */
-.gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow: auto hidden; overflow-anchor: none; scrollbar-width: none; }
-.gb-banner-track::-webkit-scrollbar { display: none; }
+/* the slides sit in a row that only Banner.tsx moves, a whole slide at a time: the arrows, the thumbnails, the arrow
+   keys, a mouse drag and a touch swipe. It doesn't scroll by itself, so the wheel and an up-and-down swipe go on to
+   the page, and the browser never shifts it to keep something in view */
+.gb-banner-stage { position: relative; min-width: 0; }
+.gb-banner-track { position: relative; display: flex; gap: var(--s-3); overflow: hidden; overflow-anchor: none; touch-action: pan-y; }
 .gb-banner-track.is-dragging { cursor: grabbing; user-select: none; }
 .gb-banner-slide { position: relative; flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(15rem, 1fr); height: clamp(13rem, 24vw, 20rem);
   min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; cursor: pointer;
@@ -28,17 +28,36 @@ html.pad .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 3px var(--ring)
 .gb-banner-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem var(--s-3); max-width: 100%; min-width: 0; color: var(--text-3); font-size: var(--t-meta); }
 .gb-banner-by { min-width: 0; max-width: 100%; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gb-banner-a { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: auto; padding-top: var(--s-2); }
-.gb-banner-nav { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
-.gb-banner-dots { display: flex; flex-wrap: wrap; min-width: 0; }
-.gb-banner-dot { display: grid; place-items: center; width: 1.75rem; height: 1.5rem; padding: 0; border-radius: var(--radius-xs); }
-.gb-banner-dot::before { content: ""; width: 1.2rem; height: .3rem; border-radius: var(--radius-pill); background: var(--line-2); transition: background-color var(--dur-fast) var(--ease); }
-.gb-banner-dot:hover::before { background: var(--text-3); }
-.gb-banner-dot.on::before { background: var(--accent); }
+/* big see-through arrows on the slide's two sides, over the picture and the text panel; the panel keeps room for the
+   right one */
+.gb-banner-arrow { position: absolute; top: var(--arrow-y, 50%); z-index: 2; display: grid; place-items: center; width: 2.75rem; height: 4.5rem; padding: 0;
+  translate: 0 -50%; border: 0; border-radius: var(--radius-sm); color: #fff; background: rgb(0 0 0 / .38); cursor: pointer;
+  -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); transition: background-color var(--dur-fast) var(--ease); }
+.gb-banner-arrow.is-prev { left: var(--s-2); }
+.gb-banner-arrow.is-next { right: var(--s-2); }
+.gb-banner-arrow:hover { background: rgb(0 0 0 / .58); }
+.gb-banner-arrow:active { background: rgb(0 0 0 / .68); }
+.gb-banner-arrow .i { width: 1.75rem; height: 1.75rem; }
+.gb-banner-stage.has-arrows .gb-banner-info { padding-right: calc(var(--s-2) + 2.75rem + var(--s-3)); }
+/* the thumbnails share the row with Not interested and shrink to fit it, so they never need scrolling */
+.gb-banner-nav { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+.gb-banner-thumbs { flex: 1 1 auto; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 7rem)); gap: var(--s-2); min-width: 0; }
+.gb-banner-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; min-width: 0; padding: 0; border: 0; border-radius: var(--radius-xs);
+  color: var(--text-3); background: var(--img-bg); overflow: hidden; opacity: .5; cursor: pointer; transition: opacity var(--dur-fast) var(--ease); }
+.gb-banner-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gb-banner-thumb.is-nsfw img { filter: blur(.6rem) saturate(.8); transform: scale(1.15); }
+.gb-banner-thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.gb-banner-thumb:hover { opacity: .8; }
+.gb-banner-thumb.on { opacity: 1; }
+.gb-banner-thumb.on::after { box-shadow: inset 0 0 0 2px var(--accent); }
 .gb-banner-skel { display: block; height: clamp(13rem, 24vw, 20rem); border-radius: var(--radius); }
 
 /* a narrow window: the picture on top, the mod under it */
 @container (max-width: 40rem) {
   .gb-banner-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 10rem auto; height: auto; }
-  .gb-banner-info { padding: var(--s-3); }
+  .gb-banner-info, .gb-banner-stage.has-arrows .gb-banner-info { padding: var(--s-3); }
+  /* the arrows sit on the picture, smaller */
+  .gb-banner-arrow { --arrow-y: 5rem; width: 2.25rem; height: 3.5rem; }
+  .gb-banner-arrow .i { width: 1.4rem; height: 1.4rem; }
   .gb-banner-t { font-size: 1.1rem; -webkit-line-clamp: 2; }
 }

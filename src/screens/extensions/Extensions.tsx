@@ -4,6 +4,7 @@
 // Owner: EXTENSIONS area (docs/extensions.md).
 import { useMemo, useState } from "react";
 import { fileUrl, shell, type ExtPermissions, type InstalledExt } from "../../lib/api";
+import { DEFAULT_EXT_SOURCE } from "../../lib/api/extensions";
 import { extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
   setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useExtensionsError, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
 import { go, patchRoute, useGame, useGames, useRoute } from "../../lib/store";
@@ -175,6 +176,15 @@ function ExtIcon({ src, kind }: { src: string | null | undefined; kind: string }
   );
 }
 
+/** Which list a package came from, when it isn't gachamod's own: the list's web address, since a list names itself
+ *  and its authors however it likes. */
+function FromList({ source }: { source: string | null | undefined }) {
+  if (!source || source === DEFAULT_EXT_SOURCE) return null;
+  let site = source;
+  try { site = new URL(source).host; } catch { /* the whole address then */ }
+  return <span title={t("From a list you added: {url}", { url: source })}>{t("From {site}", { site })}</span>;
+}
+
 /** An Update button's words while it runs: updating now, or waiting its turn in Update all. */
 const updating = (jobs: ExtJobs, id: string, version: string) => (jobs.queued.has(id)
   ? { label: t("Queued"), title: t("Waits for the updates before it") }
@@ -211,7 +221,7 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
             {p.homepage && <IconButton icon="external" label={t("Open the homepage")} onClick={() => void shell.openUrl(p.homepage!)} size="sm" />}
           </div>
         </div>
-        <p className="ext-by">{t("By {author}", { author: p.author })}<Games ids={p.games} />{p.updated ? <span title={new Date(p.updated * 1000).toLocaleString(lang)}>{t("Updated {when}", { when: timeAgo(p.updated) })}</span> : null}</p>
+        <p className="ext-by">{t("By {author}", { author: p.author })}<FromList source={p.source} /><Games ids={p.games} />{p.updated ? <span title={new Date(p.updated * 1000).toLocaleString(lang)}>{t("Updated {when}", { when: timeAgo(p.updated) })}</span> : null}</p>
         {p.description && <p className="ext-desc">{p.description}</p>}
         <Perms p={p.permissions} kind={p.kind} />
         {p.needs.map((n) => (
@@ -259,7 +269,7 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
             <IconButton icon="more" size="sm" label={t("More (or right-click): open folder, remove")} onClick={(ev) => openMenu(ev.currentTarget, menu)} />
           </div>
         </div>
-        {m && <p className="ext-by">{t("By {author}", { author: m.author })}<Games ids={m.games} />{e.source === null && !e.linked ? <span>{t("From a file")}</span> : null}</p>}
+        {m && <p className="ext-by">{t("By {author}", { author: m.author })}<Games ids={m.games} />{e.source === null && !e.linked ? <span>{t("From a file")}</span> : <FromList source={e.source} />}</p>}
         {e.problem && <p className="ext-problem"><Icon name="warn" size={14} />{tb(e.problem)}</p>}
         {m?.description && <p className="ext-desc">{m.description}</p>}
         {m && (

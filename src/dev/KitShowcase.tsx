@@ -417,7 +417,7 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
     </Section>
 
     {dialog && (
-      <Dialog title="Export mods" icon="export" onClose={() => setDialog(false)} footer={<><Button variant="ghost" onClick={() => setDialog(false)}>Cancel</Button><Button variant="primary" icon="export" onClick={() => setDialog(false)}>Save as .gachamod</Button></>}>
+      <Dialog title="Export mods" icon="export" onClose={() => setDialog(false)} footer={<><Button variant="ghost" onClick={() => setDialog(false)}>Cancel</Button><Button variant="primary" icon="export" onClick={() => setDialog(false)}>Save as .gmod</Button></>}>
         <div className="stack">
           <TextField label="Title" value="Ellen skins" onChange={() => {}} />
           <Toggle checked onChange={() => {}} label="Include saved options" hint="Keys and swaps you set in game" />
@@ -439,7 +439,7 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
     {menuAt && (
       <Popover anchor={menuAt} onClose={() => setMenuAt(null)} width="15rem" label="Menu">
         <Menu items={[{ label: "Open folder", icon: "folder", onClick: () => setMenuAt(null) }, { label: "Move to character", icon: "characters", onClick: () => setMenuAt(null) },
-          { label: "Export as .gachamod", icon: "export", onClick: () => setMenuAt(null) }, { label: "Disabled item", icon: "lock", onClick: () => {}, disabled: true }, "-",
+          { label: "Export as .gmod", icon: "export", onClick: () => setMenuAt(null) }, { label: "Disabled item", icon: "lock", onClick: () => {}, disabled: true }, "-",
           { label: "Remove", icon: "trash", danger: true, onClick: () => setMenuAt(null) }]} />
       </Popover>
     )}

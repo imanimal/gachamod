@@ -221,11 +221,26 @@ pub fn started(version: &str) {
             e.file_name().to_string_lossy().starts_with("crash-") && e.metadata().and_then(|m| m.modified()).ok().zip(since).is_some_and(|(t, s)| t >= s)
         });
         if !crashed {
-            save_crash(&Crash { kind: "exit".into(), message: "gachamod closed without quitting".into(), at: String::new(), stack: tail(6000), version: version.into(), time: chrono::Utc::now().to_rfc3339() });
+            save_crash(&Crash { kind: "exit".into(), message: "gachamod closed without quitting".into(), at: String::new(), stack: lifecycle(&tail(6000)), version: version.into(), time: chrono::Utc::now().to_rfc3339() });
         }
     }
     let _ = std::fs::write(&marker, b"");
     info(format!("gachamod {version} started{}", if crate::devtools::self_elevated() { " as administrator" } else { "" }));
+}
+
+/// What an "exit" report may send from the end of the log, which goes out without the player asking: the app's own
+/// start, quit, crash and sending lines in full, and only the time and level of every other line, since those name
+/// mods, folders and accounts.
+fn lifecycle(log: &str) -> String {
+    const KEEP: [&str; 5] = ["gachamod ", "crash in ", "sent ", "usage counts weren't sent", "crash reports weren't sent"];
+    log.lines()
+        .filter_map(|l| match (l.get(..25), l.get(26..)) {
+            (Some(head), Some(text)) if KEEP.iter().any(|k| text.starts_with(k)) => Some(format!("{head} {}", text.trim_end())),
+            (Some(head), _) => Some(head.trim_end().to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// gachamod is quitting normally.
@@ -274,6 +289,19 @@ mod tests {
         std::fs::create_dir_all(blocker.join("in-the-way")).unwrap();
         for _ in 0..100 { append_capped(&stuck, &blocker, 1000, &[b'x'; 100]); }
         assert!(stuck.metadata().unwrap().len() <= 2100, "{}", stuck.metadata().unwrap().len());
+    }
+
+    #[test]
+    fn exit_reports_keep_only_the_apps_own_lines() {
+        let log = "2026-12-05 10:00:00 info  gachamod 0.2.0 started\r\n\
+2026-12-05 10:00:01 info  Ran fixer on Ellen Bikini\r\n\
+2026-12-05 10:00:02 error Couldn't move D:\\Games\\Mods\\Ellen\r\n\
+2026-12-05 10:00:03 info  Signed in to GameBanana as member 123\r\n\
+2026-12-05 10:00:04 warn  crash reports weren't sent: offline\r\n";
+        let out = lifecycle(log);
+        assert!(out.contains("gachamod 0.2.0 started") && out.contains("crash reports weren't sent: offline"), "{out}");
+        assert!(out.contains("2026-12-05 10:00:02 error"), "{out}");
+        for gone in ["Ellen", "Games", "member", "fixer"] { assert!(!out.contains(gone), "{out}"); }
     }
 
     #[test]

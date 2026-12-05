@@ -498,29 +498,66 @@ fn condition_at(doc: &Doc, sec: &Sec) -> Option<usize> {
 
 // ── sections that draw the character ──
 
+/// A per-frame flag whose name says "drawn this frame": `$active`, `$activecharacter`, `$object_detected`. Mods
+/// reset other flags each frame too, and those mean something else: `$detectskyward` (a weapon is held, by
+/// whoever holds it), `$attack`, `$loading`, `$submerged_start` (the swim icon is up).
+fn says_drawn(var: &str) -> bool {
+    let v = var.to_lowercase();
+    v.contains("active") || v.contains("onscreen") || v.contains("on_screen") || v.contains("visible") || v.ends_with("detected")
+}
+
 /// How sure we are that an override section means "the character is drawn now". Lower is better; None: not a draw.
-fn draw_tier(doc: &Doc, sec: &Sec, own: &HashMap<String, Vec<usize>>, si: usize) -> Option<u8> {
+fn draw_tier(doc: &Doc, secs: &[Sec], si: usize, own: &HashMap<String, Vec<usize>>) -> Option<u8> {
+    let sec = &secs[si];
     if !sec.lower.starts_with("textureoverride") { return None; }
-    let lines: Vec<(String, String)> = doc.lines[sec.head + 1..sec.end].iter().filter_map(|l| kv(l).map(|(k, v)| (k, v.to_string()))).collect();
-    if !lines.iter().any(|(k, _)| k == "hash") { return None; }
+    let pairs = |s: &Sec| doc.lines[s.head + 1..s.end].iter().filter_map(|l| kv(l).map(|(k, _)| k)).collect::<Vec<String>>();
+    let mine = pairs(sec);
+    if !mine.iter().any(|k| k == "hash") { return None; }
     // vertex count raises run once when the buffer is made, not per frame
-    if lines.iter().any(|(k, _)| k.starts_with("override_")) { return None; }
-    if own.values().any(|v| v.contains(&si)) { return Some(0); }
+    if mine.iter().any(|k| k.starts_with("override_")) { return None; }
+    // the author's own "drawn" flag is the surest sign (gachamod's own flag says only where it was put before)
+    if own.iter().any(|(var, at)| at.contains(&si) && var != FLAG && says_drawn(var)) { return Some(0); }
+    // what the section does, also through the command lists it runs (merged mods bind vb0 in one per skin)
+    let ran = reached(doc, secs, |s| s.head == sec.head);
+    let keys: Vec<String> = ran.iter().flat_map(|&j| pairs(&secs[j])).collect();
     let base = sec.lower.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '.');
-    let vb = lines.iter().any(|(k, _)| k.len() == 3 && k.starts_with("vb") && k.as_bytes()[2].is_ascii_digit());
-    let draw = lines.iter().any(|(k, _)| k == "draw");
+    let vb = keys.iter().any(|k| k.len() == 3 && k.starts_with("vb") && k.as_bytes()[2].is_ascii_digit());
+    let draw = keys.iter().any(|k| k == "draw");
     if (base.ends_with("position") || base.ends_with("blend")) && (vb || draw) { return Some(1); }
     if vb || draw { return Some(2); }
-    if lines.iter().any(|(k, _)| k == "ib" || k == "match_first_index" || k == "drawindexed" || k == "handling") { return Some(3); }
+    if keys.iter().any(|k| k == "ib" || k == "match_first_index" || k == "drawindexed" || k == "handling") { return Some(3); }
     Some(4)
+}
+
+/// Words the game's characters go by in section names (`TextureOverrideRaidenShogunPosition`): names, other names
+/// and in-game file names, and the words of each. Words under four letters are left out ("Ei", "Hu"), since they
+/// turn up inside other words.
+fn character_words(game: &str) -> Vec<String> {
+    let t = crate::aliases::table(game);
+    let names = t.characters.iter().flat_map(|c| std::iter::once(&c.name).chain(&c.aka))
+        .chain(t.groups.iter().flat_map(|g| std::iter::once(&g.name).chain(&g.members).chain(&g.aka)));
+    let mut out: HashSet<String> = HashSet::new();
+    for n in names {
+        out.insert(crate::aliases::norm(n));
+        out.extend(crate::aliases::tokens(n));
+    }
+    out.into_iter().filter(|w| w.chars().count() >= 4).collect()
 }
 
 /// The sections that draw the character's mesh, best kind first. Texture-only overrides (tier 4) are left out: a
 /// texture can also show in menus or on other things, so those mods go to the AI helper or the user instead.
-fn draw_sections(doc: &Doc, secs: &[Sec]) -> Vec<usize> {
+/// When some sections are named after a character (`words`, from `character_words`), the others are left out too: a
+/// weapon, glider or prop in the same file shows with whoever uses it.
+fn draw_sections(doc: &Doc, secs: &[Sec], words: &[String]) -> Vec<usize> {
     let own = onscreen_vars(doc, secs);
-    let tiers: Vec<(usize, u8)> = secs.iter().enumerate().filter_map(|(i, s)| draw_tier(doc, s, &own, i).map(|t| (i, t))).collect();
-    let Some(best) = tiers.iter().map(|(_, t)| *t).filter(|t| *t <= 3).min() else { return Vec::new() };
+    let mut tiers: Vec<(usize, u8)> = secs.iter().enumerate()
+        .filter_map(|(i, _)| draw_tier(doc, secs, i, &own).filter(|t| *t <= 3).map(|t| (i, t))).collect();
+    let named: Vec<(usize, u8)> = tiers.iter().copied().filter(|(i, _)| {
+        let n = crate::aliases::norm(&secs[*i].name);
+        words.iter().any(|w| n.contains(w.as_str()))
+    }).collect();
+    if !named.is_empty() { tiers = named; }
+    let Some(best) = tiers.iter().map(|(_, t)| *t).min() else { return Vec::new() };
     tiers.into_iter().filter(|(_, t)| *t == best).map(|(i, _)| i).collect()
 }
 
@@ -571,17 +608,13 @@ fn analyse(docs: &[IniDoc]) -> Analysis {
             // the condition as it is now, and the author's
             let cond_at = condition_at(doc, s);
             let now = cond_at.map(|i| line_value(&doc.lines[i])).filter(|c| !c.is_empty());
-            let author = match cond_at {
-                Some(i) if i > 0 && is_marker(&doc.lines[i - 1], OS_ADDED) => None,
-                Some(i) if i > 0 && marker(&doc.lines[i - 1], OS_WAS).is_some() => marker(&doc.lines[i - 1], OS_WAS).map(line_value).filter(|c| !c.is_empty()),
-                _ => now.clone(),
-            };
+            let author = now.as_deref().and_then(bare_condition);
             let (mut own, mut ours) = (false, false);
             for (ns, name) in now.as_deref().map(var_refs).unwrap_or_default() {
                 let owner = match &ns { None => Some(di), Some(n) => by_ns.get(n).copied() };
                 let Some(o) = owner else {
                     // another mod's flag by name (a shared "active" helper): trust names that say so
-                    if name.contains("active") || name.contains("onscreen") || name.contains("detected") { own = true; }
+                    if says_drawn(&name) { own = true; }
                     continue;
                 };
                 if !flags[o].contains(&name) { continue; }
@@ -692,7 +725,7 @@ fn state_of(a: &Analysis, docs: &[IniDoc]) -> (String, Option<String>) {
     }
     if a.own { return ("own".into(), Some("This mod's toggles already turn off while the character isn't on screen".into())); }
     if !a.draws { return ("global".into(), Some("This mod doesn't draw a character, so the toggles work everywhere".into())); }
-    let plan = plan(docs, a, None);
+    let plan = plan(docs, a, None, &[]);
     if plan.is_empty() {
         return ("cant".into(), Some("gachamod couldn't tell which part of the mod draws the character".into()));
     }
@@ -989,6 +1022,60 @@ fn reset_doc(doc: &mut Doc) {
     }
 }
 
+// ── gates on a key's condition ──
+//
+// The in-game menu (live.rs) and "only while on screen" both gate a key by wrapping its condition: `(old) && gate`,
+// or `gate` alone when there was none. Either can come first, and each puts its marker comment above the line, so
+// each takes out only its own gate and finds the line past the other's markers.
+
+/// The condition with the gate `is_gate` matches taken out, wherever it sits among the stacked gates, and the gate's
+/// text. None when it isn't there; `(None, _)` when nothing is left.
+pub(crate) fn peel_gate(cond: &str, is_gate: &dyn Fn(&str) -> bool) -> Option<(Option<String>, String)> {
+    let c = cond.trim();
+    if is_gate(c) { return Some((None, c.to_string())); }
+    if !c.starts_with('(') { return None; }
+    let mut depth = 0i32;
+    let close = c.char_indices().find(|&(_, ch)| {
+        match ch { '(' => depth += 1, ')' => depth -= 1, _ => {} }
+        depth == 0
+    })?.0;
+    let rest = c[close + 1..].trim_start().strip_prefix("&&")?.trim();
+    let inner = c[1..close].trim();
+    if is_gate(rest) { return Some((Some(inner.to_string()), rest.to_string())); }
+    let (left, gate) = peel_gate(inner, is_gate)?;
+    Some((Some(match left { Some(l) => format!("({l}) && {rest}"), None => rest.to_string() }), gate))
+}
+
+/// `$gachamod_onscreen == 1`, or the same through a namespace (`$\Ns\gachamod_onscreen == 1`).
+pub(crate) fn is_on_screen_gate(clause: &str) -> bool {
+    clause.strip_suffix(" == 1").is_some_and(|v| v.starts_with('$') && v.ends_with(FLAG) && !v.contains(char::is_whitespace))
+}
+
+/// Text in every marker "only while on screen" leaves.
+pub(crate) const ON_SCREEN_TAG: &str = "(keys only while on screen)";
+
+/// A key's condition line gated by "only while on screen" (`clause`, like `$gachamod_onscreen == 1`): the marker
+/// that keeps the line as it was, and the new line. `raw` is the condition line (no line ending), None for none.
+pub(crate) fn on_screen_condition(raw: Option<&str>, clause: &str) -> (String, String) {
+    match raw {
+        Some(raw) => (format!("{OS_WAS}{raw}"), with_value(raw, &format!("({}) && {clause}", line_value(raw)))),
+        None => (OS_ADDED.to_string(), format!("condition = {clause}")),
+    }
+}
+
+/// The author's part of a condition: every gate gachamod stacked on it taken out. None when nothing is left.
+fn bare_condition(cond: &str) -> Option<String> {
+    let any = |s: &str| is_on_screen_gate(s) || crate::live::is_gate(s);
+    let mut c = cond.trim().to_string();
+    loop {
+        match peel_gate(&c, &any) {
+            Some((None, _)) => return None,
+            Some((Some(left), _)) => c = left,
+            None => return Some(c).filter(|c| !c.is_empty()),
+        }
+    }
+}
+
 /// Take out everything "only while on screen" added, and put back what it changed.
 fn strip_on_screen(doc: &mut Doc) {
     let mut i = 0;
@@ -1001,18 +1088,30 @@ fn strip_on_screen(doc: &mut Doc) {
             while i < doc.lines.len() && header_name(&doc.lines[i]).is_none() { doc.remove(i); }
             continue;
         }
-        if is_marker(&line, OS_ADDED) {
-            doc.remove(i);
-            if i < doc.lines.len() { doc.remove(i); }
-            continue;
+        let was = marker(&line, OS_WAS).map(str::to_string);
+        if was.is_none() && !is_marker(&line, OS_ADDED) { i += 1; continue; }
+        doc.remove(i);
+        // a key's condition can sit below the in-game menu's marker
+        let cond = (i..doc.lines.len()).take_while(|&j| header_name(&doc.lines[j]).is_none())
+            .find(|&j| !doc.lines[j].trim_start().starts_with(';'))
+            .filter(|&j| kv(&doc.lines[j]).is_some_and(|(k, _)| k == "condition"));
+        match (cond, was) {
+            (Some(j), was) => {
+                let now = line_value(&doc.lines[j]);
+                // just as it was left: the author's line, byte for byte
+                let left_as_is = was.as_deref().is_some_and(|w| now.strip_prefix(&format!("({}) && ", line_value(w))).is_some_and(is_on_screen_gate));
+                match (left_as_is, was) {
+                    (true, Some(w)) => doc.lines[j] = w,
+                    _ => match peel_gate(&now, &is_on_screen_gate) {
+                        Some((None, _)) => doc.remove(j),
+                        Some((Some(left), _)) => doc.lines[j] = with_value(&doc.lines[j], &left),
+                        None => {}
+                    },
+                }
+            }
+            (None, Some(orig)) => if i < doc.lines.len() { doc.lines[i] = orig; },
+            (None, None) => if i < doc.lines.len() { doc.remove(i); },
         }
-        if let Some(orig) = marker(&line, OS_WAS) {
-            let orig = orig.to_string();
-            doc.remove(i);
-            if i < doc.lines.len() { doc.lines[i] = orig; }
-            continue;
-        }
-        i += 1;
     }
 }
 
@@ -1021,13 +1120,13 @@ fn strip_on_screen(doc: &mut Doc) {
 #[derive(Debug, Clone, PartialEq)]
 struct Gate { keys_in: usize, owner: usize, flag_ref: String, sections: Vec<usize> }
 
-fn plan(docs: &[IniDoc], a: &Analysis, draw: Option<&[DrawRef]>) -> Vec<Gate> {
+fn plan(docs: &[IniDoc], a: &Analysis, draw: Option<&[DrawRef]>, words: &[String]) -> Vec<Gate> {
     let secs: Vec<Vec<Sec>> = docs.iter().map(|d| sections(&d.doc)).collect();
     // draw sections per ini, picked by hand or found
     let draws: Vec<Vec<usize>> = docs.iter().enumerate().map(|(i, d)| match draw {
         Some(list) => list.iter().filter(|r| r.ini.eq_ignore_ascii_case(&d.rel))
             .filter_map(|r| secs[i].iter().position(|s| s.name.eq_ignore_ascii_case(&r.section) && is_override(&s.lower))).collect(),
-        None => draw_sections(&d.doc, &secs[i]),
+        None => draw_sections(&d.doc, &secs[i], words),
     }).collect();
     let mut out = Vec::new();
     for &k in a.ungated.keys() {
@@ -1090,10 +1189,9 @@ fn gate_keys(doc: &mut Doc, heads: &[usize], flag_ref: &str) {
         let Some(sec) = secs.iter().find(|s| s.head == h) else { continue };
         match condition_at(doc, sec) {
             Some(i) => {
-                let raw = doc.lines[i].clone();
-                let old = line_value(&raw);
-                doc.lines[i] = with_value(&raw, &format!("({old}) && {flag_ref} == 1"));
-                doc.insert(i, format!("{OS_WAS}{raw}"));
+                let (mark, line) = on_screen_condition(Some(&doc.lines[i]), &format!("{flag_ref} == 1"));
+                doc.lines[i] = line;
+                doc.insert(i, mark);
             }
             None => {
                 doc.insert(h + 1, format!("condition = {flag_ref} == 1"));
@@ -1103,11 +1201,12 @@ fn gate_keys(doc: &mut Doc, heads: &[usize], flag_ref: &str) {
     }
 }
 
-/// Make the keys of a mod's inis work only while the character is drawn. Returns what couldn't be done.
-fn on_screen_docs(docs: &mut [IniDoc], draw: Option<&[DrawRef]>) -> Vec<String> {
+/// Make the keys of a mod's inis work only while the character is drawn. `words` are the game's character words
+/// (`character_words`). Returns what couldn't be done.
+fn on_screen_docs(docs: &mut [IniDoc], draw: Option<&[DrawRef]>, words: &[String]) -> Vec<String> {
     let a = analyse(docs);
     if a.own { return Vec::new(); }
-    let gates = plan(docs, &a, draw);
+    let gates = plan(docs, &a, draw, words);
     let missing: Vec<String> = a.ungated.keys().filter(|k| !gates.iter().any(|g| g.keys_in == **k)).map(|&k| docs[k].rel.clone()).collect();
     // keys first: that only adds lines inside key sections, so the draw sections keep their place in the list
     let mut owners: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -1297,7 +1396,7 @@ pub fn on_screen(db: &Db, game: &str, id: &str, on: bool, draw: Option<&[DrawRef
                 }
             }
         }
-        let missing = on_screen_docs(&mut docs, draw);
+        let missing = on_screen_docs(&mut docs, draw, &character_words(game));
         if !missing.is_empty() && !docs.iter().any(|d| d.changed()) {
             return Err(Error::Invalid(format!("gachamod couldn't tell which part of {} draws the character", m.name)));
         }
@@ -1315,6 +1414,7 @@ pub fn on_screen_all(shared: &crate::db::Shared, game: &str, on: bool) -> Result
     let mods = { crate::library::list(&*lock()?, game)? };
     let mut out = OnScreenAll::default();
     let total = mods.len();
+    let words = character_words(game);
     for (n, m) in mods.into_iter().enumerate() {
         crate::progress::step(n, total);
         let dir = PathBuf::from(&m.path);
@@ -1323,7 +1423,7 @@ pub fn on_screen_all(shared: &crate::db::Shared, game: &str, on: bool) -> Result
         if on {
             let a = analyse(&docs);
             if a.keys.is_empty() || a.own || !a.draws || (a.ungated.is_empty()) { out.already += 1; continue; }
-            let missing = on_screen_docs(&mut docs, None);
+            let missing = on_screen_docs(&mut docs, None, &words);
             if !missing.is_empty() && !docs.iter().any(|d| d.changed()) {
                 out.skipped.push(ModSkip { mod_id: m.id.clone(), name: m.name.clone(), reason: "gachamod couldn't tell which part draws the character".into() });
                 continue;
@@ -1370,13 +1470,14 @@ pub fn after_install(shared: &crate::db::Shared, game: &str, installed: &[ModEnt
     let Ok(d) = shared.lock() else { return };
     if d.setting("keys.onScreenOnInstall").ok().flatten().as_deref() != Some("1") { return; }
     let mut done: Vec<String> = Vec::new();
+    let words = character_words(game);
     for m in installed {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let mut docs = load(dir);
         let a = analyse(&docs);
         if a.keys.is_empty() || a.own || a.ungated.is_empty() { continue; }
-        on_screen_docs(&mut docs, None);
+        on_screen_docs(&mut docs, None, &words);
         if let Ok(Some(_)) = commit(&d, game, m, &docs, &format!("Toggles of {} work only while on screen", m.name)) { done.push(m.name.clone()); }
     }
     match done.as_slice() {
@@ -1387,7 +1488,7 @@ pub fn after_install(shared: &crate::db::Shared, game: &str, installed: &[ModEnt
     }
 }
 
-// ── shared key settings (.gachamod link lists) ──
+// ── shared key settings (.gmod link lists) ──
 
 /// One key edit to make again on a fresh copy of a mod, for a shared link list that carries no mod files.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1424,6 +1525,8 @@ fn set_doc(doc: &mut Doc, section: &str, field: &str, index: u32, value: &str) -
     let Some(sec) = find_section(&secs, section).filter(|s| is_key_section(&s.lower)) else { return false };
     let Some(line) = key_lines(doc, sec).into_iter().find(|l| l.field == field && l.index == index && !l.off) else { return false };
     let value = value.trim();
+    // a line break in a key value (from a shared .gmod) would start new ini lines
+    if value.chars().any(char::is_control) { return false; }
     if value.is_empty() || line_value(&line.raw) == value { return true; }
     let new_line = with_value(&line.raw, value);
     match &line.was {
@@ -1440,13 +1543,13 @@ pub fn apply_shared(db: &Db, game: &str, id: &str, changes: &[KeyChange], on_scr
     if changes.is_empty() && !on_screen { return Ok(None); }
     let m = mod_of(db, game, id)?;
     let mut docs = load(Path::new(&m.path));
-    let missed = apply_shared_docs(&mut docs, changes, on_screen);
+    let missed = apply_shared_docs(&mut docs, changes, on_screen, &character_words(game));
     commit(db, game, &m, &docs, &format!("Shared key settings on {}", m.name))?;
     Ok((missed > 0).then(|| format!("{missed} of {}'s key changes didn't fit this version of it", m.name)))
 }
 
 /// The edits of `apply_shared` on loaded files. Returns how many didn't fit.
-fn apply_shared_docs(docs: &mut [IniDoc], changes: &[KeyChange], on_screen: bool) -> u32 {
+fn apply_shared_docs(docs: &mut [IniDoc], changes: &[KeyChange], on_screen: bool, words: &[String]) -> u32 {
     let mut missed = 0;
     for c in changes {
         let (KeyChange::Set { ini, .. } | KeyChange::Off { ini, .. }) = c;
@@ -1459,7 +1562,7 @@ fn apply_shared_docs(docs: &mut [IniDoc], changes: &[KeyChange], on_screen: bool
     }
     if on_screen {
         let a = analyse(docs);
-        if !a.keys.is_empty() && !a.own && !a.ungated.is_empty() { on_screen_docs(docs, None); }
+        if !a.keys.is_empty() && !a.own && !a.ungated.is_empty() { on_screen_docs(docs, None, words); }
     }
     missed
 }

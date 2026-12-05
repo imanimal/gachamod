@@ -1063,7 +1063,11 @@ pub(crate) fn make_link(target: &Path, link: &Path) -> bool {
     {
         use std::os::windows::process::CommandExt;
         if std::os::windows::fs::symlink_dir(target, link).is_ok() { return true; }
-        std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).creation_flags(0x0800_0000)
+        // cmd parses the line itself: each path goes in double quotes (no Windows name holds one), so & ^ | < > in a
+        // mod's folder name stay text. %VAR% still expands inside quotes, so such a path gets no link at all.
+        let (link, target) = (link.display().to_string(), target.display().to_string());
+        if link.contains(['%', '"']) || target.contains(['%', '"']) { return false; }
+        std::process::Command::new("cmd").raw_arg(format!("/C mklink /J \"{link}\" \"{target}\"")).creation_flags(0x0800_0000)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
     }
     #[cfg(not(windows))]
@@ -1315,9 +1319,16 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
         forget_done(&d, u);
         for id in &u.profiles { let _ = profiles::delete(&d, *id); }
         for b in &u.sidecars {
-            if let Ok(e) = library::get(&d, game, &b.sidecar.id) { let _ = library::write_sidecar(Path::new(&e.path), &b.sidecar); }
+            if let Ok(e) = library::get(&d, game, &b.sidecar.id) {
+                if let Err(err) = library::write_sidecar(Path::new(&e.path), &b.sidecar) { notes.push(format!("Couldn't put back {}'s details: {err}", e.name)); }
+            }
         }
-        if !u.turned_off.is_empty() { let _ = library::set_enabled(&d, game, &u.turned_off, true); }
+        if !u.turned_off.is_empty() {
+            match library::set_enabled(&d, game, &u.turned_off, true) {
+                Ok(c) => notes.extend(c.notes),
+                Err(e) => notes.push(format!("Couldn't turn some mods back on: {e}")),
+            }
+        }
         let copies: Vec<String> = u.placed.iter().filter(|p| !p.moved && !p.id.is_empty()).map(|p| p.id.clone()).collect();
         if !copies.is_empty() {
             if let Err(e) = library::remove(&d, data_dir, game, &copies, "removed") { notes.push(format!("Couldn't remove some copies: {e}")); }
@@ -1356,6 +1367,18 @@ mod tests {
     fn mod_at(dir: &Path) {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join("mod.ini"), "[TextureOverrideA]\nhash = 12345678\n").unwrap();
+    }
+
+    #[test]
+    fn links_to_folders_named_like_commands() {
+        let root = temp("amp");
+        let target = root.join("Ellen&echo");
+        mod_at(&target);
+        let link = root.join("link&echo");
+        assert!(make_link(&target, &link));
+        assert!(link.join("mod.ini").is_file());
+        let _ = remove_link(&link);
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn setup(game: &str, root: &Path) -> (Shared, Env) {

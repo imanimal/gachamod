@@ -7,7 +7,7 @@ import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
 import { go } from "../../lib/store";
 import { Badge, Button, Checkbox, Panel, SearchField, Segmented, Skeleton, Toggle } from "../../ui/kit";
-import { TilePic } from "./TilePic";
+import { TilePic, useAdultBlur } from "./TilePic";
 import { toast } from "../../ui/toast";
 import { menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { HotkeyField } from "../profiles/HotkeyField";
@@ -19,6 +19,7 @@ const ALL_TIP = t("Stops listing every mod here. Tick Listed on a mod to show it
 export function KeyListPanel({ game }: { game: GameId }) {
   const kl = useKeyList(game);
   const { list } = kl;
+  const blurOf = useAdultBlur(game);
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const words = q.trim().toLowerCase();
@@ -126,7 +127,7 @@ export function KeyListPanel({ game }: { game: GameId }) {
             : !found.length ? <p className="muted kl-none">{t("No mod, character, or key matches that.")}</p>
             : (
               <ul className="kl-list">
-                {found.map((m) => <KeyModRow key={m.modId} m={m} own={s.own} busy={busy === m.modId} onChoose={(v) => void choose(m, v)} bulk={bulk} />)}
+                {found.map((m) => <KeyModRow key={m.modId} m={m} own={s.own} busy={busy === m.modId} blur={blurOf(m.modId, m.name)} onChoose={(v) => void choose(m, v)} bulk={bulk} />)}
               </ul>
             )}
         </>
@@ -135,7 +136,7 @@ export function KeyListPanel({ game }: { game: GameId }) {
   );
 }
 
-function KeyModRow({ m, own, busy, onChoose, bulk }: { m: ModKeyList; own: boolean; busy: boolean; onChoose: (listed: boolean | null) => void; bulk: MenuEntry[] }) {
+function KeyModRow({ m, own, busy, blur, onChoose, bulk }: { m: ModKeyList; own: boolean; busy: boolean; blur: boolean; onChoose: (listed: boolean | null) => void; bulk: MenuEntry[] }) {
   const facts = [m.character, tn(m.rows.length, "{n} key", "{n} keys"), m.showing ? t("showing now") : null].filter(Boolean).join(", ");
   const auto = m.ownHelp && !own;
   const items = (): MenuEntry[] => [
@@ -147,7 +148,7 @@ function KeyModRow({ m, own, busy, onChoose, bulk }: { m: ModKeyList; own: boole
   ];
   return (
     <li className="kl-mod" onContextMenu={menuHandler(items)}>
-      <span className="kl-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
+      <span className={`kl-thumb${blur ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
       <span className="kl-name">
         <button type="button" className="kl-link" title={t("Open in Mods")} onClick={() => go({ view: "library", modId: m.modId })}>{m.name}</button>
         <span className="hint" title={m.rows.map((r) => t("{keys}: {what}", { keys: r.keys.reduce((a, b) => t("{a} or {b}", { a, b })), what: r.what })).join("\n")}>{facts}</span>

@@ -10,7 +10,8 @@ import { gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, mod
 import { detectKeybinds } from "../../lib/keybinds";
 import { likeMod, useAccount, useLiked } from "../../lib/account";
 import { markSeen } from "../../lib/subscriptions";
-import { useNsfw, useSupportLinks } from "../../lib/prefs";
+import { useSupportLinks, type NsfwMode } from "../../lib/prefs";
+import { isAdult, ratingOf, useAdult } from "../../lib/adult";
 import { pickSupport, supportInHtml, type SupportLink } from "../../lib/creatorSupport";
 import { jumpToElement } from "../../lib/smoothScroll";
 import { go, goIn, useGames } from "../../lib/store";
@@ -25,7 +26,7 @@ import { openCreator, openExternal, takeWantFiles } from "./actions";
 import { Comments } from "./Comments";
 import { gbModItems } from "./menus";
 import { SupportButton } from "./SupportLinks";
-import { AdultSwitch } from "./GbBrowser";
+import { AdultSwitch } from "./AdultSwitch";
 import { Lightbox } from "./Lightbox";
 import { ModStats } from "./ModStats";
 import { openGbMod, openGbTool, useLibIndex } from "./state";
@@ -79,7 +80,7 @@ export function descHandler(onImage?: (img: HTMLImageElement) => void) {
 /** `tool`: modId is a GameBanana tool's id (a fixer), downloaded rather than installed. */
 export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: GameState; modId: number; tool?: boolean; onClose: () => void }) {
   const games = useGames();
-  const nsfw = useNsfw();
+  const adultView = useAdult();
   const [mod, setMod] = useState<GbMod | null>(null);
   const [error, setError] = useState<string | null>(null);
   // GameBanana answered 404: the page was taken down
@@ -172,7 +173,10 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
 
   const closeLightbox = useCallback(() => setLightbox(null), []);
   const found = useMemo(() => detectKeybinds(mod ? sanitizeHtml(mod.descriptionHtml) : ""), [mod]);
+  // while the pictures are blurred, a click on one in the description shows them instead of opening it
+  const blurRef = useRef(false);
   const onDesc = useMemo(() => descHandler((img) => {
+    if (blurRef.current) { setReveal(true); return; }
     const all = [...(descRef.current?.querySelectorAll<HTMLImageElement>("img.gb-dimg") ?? [])];
     setLightbox({ images: all.map((i) => ({ full: i.src, caption: i.alt || undefined })), start: Math.max(0, all.indexOf(img)) });
   }), []);
@@ -195,7 +199,10 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
     : error ? tool ? t("Couldn't open this fixer") : t("Couldn't open this mod")
     : tool ? t("Opening this fixer") : t("Opening this mod"));
   const url = mod?.url ?? `https://gamebanana.com/${tool ? "tools" : "mods"}/${modId}`;
-  const blurred = !!mod?.nsfw && !reveal && nsfw !== "show";
+  const view = mod ? adultView(mod) : "show";
+  const blurred = view !== "show" && !reveal;
+  blurRef.current = blurred;
+  const adult = !!mod && isAdult(mod);
   return (
     <Drawer title={title} onClose={onClose} width="min(60rem, 94vw)" className="gb-drawer"
       footer={foot && newest && <>
@@ -204,7 +211,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
           onClick={() => void runFoot()} />
       </>}
       actions={<>
-        {mod?.nsfw && <span className="gb-drawer-adult"><AdultSwitch value={nsfw} /></span>}
+        {adult && <span className="gb-drawer-adult"><AdultSwitch /></span>}
         {mod && !tool && <IconButton icon="more" label={t("More actions (right-click or Shift+F10)")} onClick={(e) => openMenu(e.currentTarget, gbModItems(target?.id ?? here.id, mod, true, supportLinks))} />}
         {mod && !tool && <LikeButton id={mod.id} name={mod.name} />}
         <IconButton icon="external" label={t("Open on GameBanana")} onClick={() => openExternal(url)} />
@@ -248,9 +255,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
               ? <CategoryLink game={target.id} category={mod.category} className="badge" />
               : <Badge>{mod.category.name}</Badge>)}
             {mod.version && <Badge title={t("Version")}>{mod.version}</Badge>}
-            {mod.nsfw && (nsfw === "show"
-              ? <span className="gb-nsfw-mark is-inline" title={mod.ratings.join(", ") || t("Marked for adults")}>18+</span>
-              : <Badge tone="bad" title={mod.ratings.join(", ") || t("Marked for adults")}>18+</Badge>)}
+            <RatingTags mod={mod} view={view} />
             {installed.length > 0 && (target?.id === here.id
               ? <>
                 <Badge tone="ok" icon="check" title={t("In your mods. Click to see it there")} onClick={() => go({ view: "library", modId: installed[0]!.id })}>{t("Installed")}</Badge>
@@ -281,7 +286,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
           <DescKeys found={found} onJump={found.anchor ? jumpKeys : undefined} />
 
           {found.html && (
-            <div ref={descRef} className="gb-desc selectable" onClick={onDesc} onKeyDown={onDesc} dangerouslySetInnerHTML={{ __html: found.html }} />
+            <div ref={descRef} className={`gb-desc selectable${blurred ? " is-nsfw" : ""}`} onClick={onDesc} onKeyDown={onDesc} dangerouslySetInnerHTML={{ __html: found.html }} />
           )}
 
           {mod.updatesCount > 0 && (
@@ -541,4 +546,21 @@ function LikeButton({ id, name }: { id: number; name: string }) {
     <IconButton icon="heart" on={liked} disabled={busy} label={liked ? t("Take back your like on GameBanana") : t("Like on GameBanana")}
       onClick={() => { setBusy(true); void likeMod(id, name, !liked).finally(() => setBusy(false)); }} />
   );
+}
+
+/** The mod's content ratings from GameBanana ("Skimpy attire", "Blood and gore"), each opening its own choice in
+ *  Settings. A mod marked for adults with no ratings gets one 18+ tag for the main switch. */
+function RatingTags({ mod, view }: { mod: GbMod; view: NsfwMode }) {
+  const known = mod.ratings.map(ratingOf).filter((r) => !!r);
+  if (!known.length) {
+    return mod.nsfw && isAdult(mod)
+      ? <Badge tone={view === "show" ? undefined : "bad"} title={t("Marked for adults. Click to choose what happens to mods like this")}
+          onClick={() => go({ view: "settings", section: "set-nsfw" })}>18+</Badge>
+      : null;
+  }
+  return <>{known.map((r) => (
+    <Badge key={r.key} tone={r.adult && view !== "show" ? "bad" : undefined}
+      title={t("{about}. Click to choose what happens to mods rated this", { about: r.about })}
+      onClick={() => go({ view: "settings", section: `set-rating-${r.key}` })}>{r.label}</Badge>
+  ))}</>;
 }

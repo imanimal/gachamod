@@ -114,7 +114,7 @@ export function Library() {
   const all = !group && tab === "all";
   const format = useModsFormat();
   const side = !!group && (format === "chars" || format === "panes");
-  const docked = format === "panes" && (group ? !(character && route.tab) : all);
+  const docked = format === "panes" && (group ? !(route.tab === "online" || (character && route.tab)) : all);
   const updates = useMemo(() => withUpdates(mods).length, [mods]);
   const tabs = <LibTabs tab={tab} game={gid} updates={updates} />;
   return (

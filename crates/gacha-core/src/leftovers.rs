@@ -12,7 +12,7 @@
 //!   banner, backup and cache folders, `.json.tmp` in extension data, sign-in copies of a browser's cookies
 //!   (`gb-read`), the mod loader setup's downloads (`xxmi-setup`, after a day), and fixers' half-finished downloads
 //!   and swaps (`.downloading-*` after a week, `.placing-*` and `.replaced-*` after a day).
-//! - Files written beside a path the user picked (a .gachamod export, an extension package): `track` notes each one
+//! - Files written beside a path the user picked (a .gmod export, an extension package): `track` notes each one
 //!   in `<data>/temp-files.txt` while it's written and `untrack` drops it, so a crash leaves a line to sweep.
 //! - The system temp folder: fixer logs (`gachamod-fixer-*.log`) and update installers (`gachamod-setup-update-*`)
 //!   from earlier runs.

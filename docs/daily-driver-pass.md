@@ -159,8 +159,8 @@
 ### Search can't find several Tools pages and actions [medium, missing-option]
 - **Status:** fixed
 - **Where:** Ctrl+K.
-- **What happens:** "conflict" finds only the top-level Tools entry, not Conflicts or Key clashes. "hash" doesn't find Find a hash. "import" doesn't find importing a .gachamod or moving mods from IMM. "shader cache" finds the page but no action to clear it.
-- **Expected:** Pages for Conflicts, Key clashes and Find a hash, and actions for Import a .gachamod, Clear shader cache and Move mods from IMM (when IMM is found).
+- **What happens:** "conflict" finds only the top-level Tools entry, not Conflicts or Key clashes. "hash" doesn't find Find a hash. "import" doesn't find importing a .gmod or moving mods from IMM. "shader cache" finds the page but no action to clear it.
+- **Expected:** Pages for Conflicts, Key clashes and Find a hash, and actions for Import a .gmod, Clear shader cache and Move mods from IMM (when IMM is found).
 - **Fix:** Add these entries to registerCommands('tools').
 - **Code:** src/screens/tools/Tools.tsx:20-38, src/shell/commands.ts:116
 
@@ -1061,7 +1061,7 @@
 
 ### The import button counts mods that Skip leaves out [low, bug]
 - **Status:** fixed
-- **Where:** The .gachamod import dialog.
+- **Where:** The .gmod import dialog.
 - **What happens:** "Import 3 mods" while one of them will be skipped.
 - **Expected:** "Import 2 mods".
 - **Fix:** Subtract existing mods when Skip is chosen.
@@ -1507,11 +1507,11 @@
 The browser pane was hidden for most of the pass, so screenshots failed and nothing visual or layout-related was checked by eye. Real key presses often didn't reach the page, so many keys were sent as script events or checked by reading the code. The demo state was shared and kept changing (the current game and theme switched mid-run), so destructive or shared-state actions were left alone.
 
 - **Input:** No controller was tested anywhere. Gamepad findings come from lib/gamepad.ts and App.tsx. Escape in the palette, menus and dialogs, Enter to run palette results, and Enter or Space on a KeyEditor chip were only checked in code. "?" was dispatched by script.
-- **Shell:** The Activity button (demo calls finish too fast), the window buttons (no Tauri), Import .gachamod (native file picker), the auto-fold for narrow windows, one-game mode from start to finish, and hiding a game. No "Tools status rows" exist at the bottom of the sidebar: it ends with Play, and Tools only has a nav badge.
+- **Shell:** The Activity button (demo calls finish too fast), the window buttons (no Tauri), Import .gmod (native file picker), the auto-fold for narrow windows, one-game mode from start to finish, and hiding a game. No "Tools status rows" exist at the bottom of the sidebar: it ends with Play, and Tools only has a nav badge.
 - **Browse:** Narrow-width layout. Comment rendering (it never got past the skeleton). Pull (off by default, checked in code). Update and Removed card states (code only). Thanks, likes and subscribe (need a GameBanana sign-in).
 - **Downloads:** Nothing was checked live. Every finding comes from the code: layout with many rows, rendered tips, focus order, the variant picker's look, and the effect of shared demo storage on the seen state and the badge. The overlay's Downloads tab wasn't reviewed beyond its label.
 - **My Mods:** The Conflict, Sub-mod, Parts, Live and Next reload badges with live data (checked in code). The 3D viewer, Combine into one mod, Make sub-mod of, the Profiles submenu, and Put back and Forget in the trash. The page went blank twice from the `html.kbd` bug.
-- **Characters and profiles:** Other games' wording (code only). Icon and banner pickers that need a file dialog, Share as .gachamod, Import owned (file, UID or paste), extension character tabs, and the Home profile widgets. Undo after a hotkey clash was confirmed from code, not in the browser.
+- **Characters and profiles:** Other games' wording (code only). Icon and banner pickers that need a file dialog, Share as .gmod, Import owned (file, UID or paste), extension character tabs, and the Home profile widgets. Undo after a hotkey clash was confirmed from code, not in the browser.
 - **Tools:** Move mods from IMM, Remove from this mod, Clear, Delete and Wipe weren't clicked. The shader cache and frame dump findings come from code. The Insides view in mod details was read in code only. The dead-end "Turn off and mute" flow never came up, because the demo had no dead-end mods.
 - **In-game menu:** Pad capture and pad binds (code only). The tester confirm dialog wasn't opened. ZZZ, Star Rail and Honkai Impact 3rd drawn-menu differences weren't seen live. Change Medal's key, Use F9 and Keep F7 weren't pressed. A possible scroll shift in the overlay header after focus couldn't be confirmed.
 - **Settings:** The first-start setup page (code only). Folder pickers, settings export and import, linking or sharing extension folders, Restart as administrator and app updates only work in the real app. Reset gachamod, Uninstall XXMI and uninstalling mod loaders weren't clicked. A chatbot reply was never pasted or applied. Check this game needs a running game.

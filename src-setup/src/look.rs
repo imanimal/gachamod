@@ -2,9 +2,9 @@
 //!
 //! Installing: a theme named on the command line, else a game named by the download. Windows notes where a file came
 //! from (its Zone.Identifier stream: the page that linked it and the address it came from), and browsers keep the
-//! file name, so `gachamod-setup-zzz.exe`, a page like `.../gachamod/?theme=genshin`, or a renamed
-//! `gachamod-setup (wuwa).exe` all work. Without one it's the look gachamod last showed, for someone who already has
-//! it, else the Default theme.
+//! file name, so a page like `.../gachamod/?theme=genshin` or a renamed `gachamod-setup (wuwa).exe` works. The
+//! release ships only `gachamod-setup.exe`, which names no game. Without one it's the look gachamod last showed, for
+//! someone who already has it, else the Default theme. A named game is also ticked on the install card (Setup.tsx).
 //!
 //! Repair and uninstall: the look gachamod last showed. The app writes it to look.json in its data folder whenever
 //! its theme changes (src-tauri commands::system::save_look), so this is the theme of the game in use.
@@ -103,20 +103,9 @@ pub fn from_app() -> Option<Value> {
 
 fn default() -> Value { json!({ "theme": "default", "source": "default" }) }
 
-/// The note a game's own setup leaves for gachamod's first start (src-tauri commands::system::setup_game).
-pub const GAME_NOTE: &str = "setup-game.json";
-
-/// The game this setup was named for (`gachamod-setup-zzz.exe`, a link, `--theme`), not the look gachamod last showed.
-pub fn named_game(look: &Value) -> Option<String> {
-    if matches!(look["source"].as_str(), Some("app" | "default")) { return None; }
-    look["game"]["id"].as_str().map(String::from)
-}
-
-/// After a fresh install from a game's own setup: gachamod starts in one-game mode for that game.
-pub fn leave_game_note(game: &str) {
-    let dir = crate::sys::roaming_appdata().join(crate::sys::IDENTIFIER);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(GAME_NOTE), json!({ "game": game }).to_string());
+/// A game's name, short name and colour, by its id (games.rs offers them on the install card).
+pub fn game_names(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    GAMES.iter().find(|g| g.id == id).map(|g| (g.name, g.short, g.accent))
 }
 
 /// The languages gachamod has (src/lib/i18n), and "auto" for Windows' language.
@@ -159,17 +148,6 @@ mod tests {
     use super::*;
 
     fn theme(v: Option<Value>) -> String { v.map(|v| v["theme"].as_str().unwrap_or("").to_string()).unwrap_or_default() }
-
-    #[test]
-    fn only_a_named_setup_picks_a_game() {
-        assert_eq!(named_game(&in_text("gachamod-setup-zzz.exe", "file").unwrap()).as_deref(), Some("zzz"));
-        assert_eq!(named_game(&by_name("genshin", "asked").unwrap()).as_deref(), Some("gi"));
-        assert_eq!(named_game(&default()), None);
-        assert_eq!(named_game(&by_name("default", "asked").unwrap()), None);
-        let mut app = in_text("gachamod-setup-zzz.exe", "file").unwrap();
-        app["source"] = json!("app");
-        assert_eq!(named_game(&app), None);
-    }
 
     #[test]
     fn names_in_file_names_and_links() {

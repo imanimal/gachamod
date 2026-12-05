@@ -14,7 +14,7 @@ import { Steps, type StepItem } from "../ui/Steps";
 import { api, type SetupInfo, type Step } from "./api";
 import { applyLook, schemeOf } from "./look";
 import { pickedLang, t, tb } from "../lib/i18n";
-import { gameShort } from "../lib/games";
+import { gameName, gameShort } from "../lib/games";
 import { LanguagePicker } from "../ui/LanguagePicker";
 
 /** apply: an update gachamod downloaded and handed over. */
@@ -23,7 +23,7 @@ type View =
   | { k: "start" }
   | { k: "uninstall" }
   | { k: "work"; job: Job }
-  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; version?: string }
+  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; version?: string; word?: Word }
   | { k: "error"; job: Job; message: string };
 
 const JOB_TITLE: Record<Job, string> = { install: t("Installing gachamod"), update: t("Updating gachamod"), apply: t("Updating gachamod"), repair: t("Repairing gachamod"), uninstall: t("Uninstalling gachamod") };
@@ -46,20 +46,50 @@ function cmp(a: string, b: string): number {
   return Math.sign(pa.localeCompare(pb, undefined, { numeric: true }));
 }
 
-/** The newest version on GitHub, looked up when setup opens over an installed copy. */
-type Latest = { k: "off" } | { k: "checking" } | { k: "ok"; version: string } | { k: "failed"; message: string };
+/** GitHub's Latest release, looked up when setup opens over an installed copy. It's what every copy should run, even
+ * when its number is lower (a revert). */
+type Latest = { k: "off" } | { k: "checking" } | { k: "ok"; version: string; kind: string | null } | { k: "failed"; message: string };
 
-/** This setup carries an installer newer than the installed copy (or there's no copy). */
-const carriesNewer = (info: SetupInfo) => info.payload && (!info.installed?.version || cmp(info.version, info.installed.version) > 0);
-/** An update downloads from GitHub unless the installer inside this setup is the newer one. */
-const fromGitHub = (job: Job, info: SetupInfo) => job === "update" && !carriesNewer(info);
+/** This setup carries a version other than the installed copy's (or there's no copy). */
+const carriesOther = (info: SetupInfo) => info.payload && (!info.installed?.version || cmp(info.version, info.installed.version) !== 0);
+/** An update downloads GitHub's Latest unless this setup carries another version itself. */
+const fromGitHub = (job: Job, info: SetupInfo) => job === "update" && !carriesOther(info);
 /** gachamod opens once the job is done: after an install or update with "Open gachamod" on, and after an update
  * gachamod handed over unless it was closing anyway or goes back to the background (src-setup starts it there). */
 const opensAfter = (job: Job, info: SetupInfo, openAfter: boolean) =>
   job === "apply" ? !!info.apply?.open && !info.apply.background : (job === "install" || job === "update") && openAfter;
-/** The newest version on GitHub when it's newer than the installed copy. */
-const newerOnline = (latest: Latest, info: SetupInfo) =>
-  latest.k === "ok" && info.installed?.version && cmp(latest.version, info.installed.version) > 0 ? latest.version : null;
+/** GitHub's Latest when it differs from the installed copy, higher or lower. */
+const otherOnline = (latest: Latest, info: SetupInfo) =>
+  latest.k === "ok" && info.installed?.version && cmp(latest.version, info.installed.version) !== 0 ? latest : null;
+
+/** How an offer to put a version in place of the installed one reads: update (higher), back (GitHub calls it a
+ * revert, or it's lower with no word from GitHub), or install (anything else, without claiming it's newer). */
+type Word = "update" | "back" | "install";
+function wordFor(version: string, installed: string | null | undefined, online: boolean, kind?: string | null): Word {
+  const c = installed ? cmp(version, installed) : 1;
+  if (online && (kind === "revert" || (!kind && c < 0))) return "back";
+  return c > 0 ? "update" : "install";
+}
+/** What the update job puts in place, and how that reads. */
+function updateOffer(info: SetupInfo, latest: Latest): { version: string; word: Word } {
+  const inst = info.installed?.version;
+  if (!fromGitHub("update", info)) return { version: info.version, word: wordFor(info.version, inst, false) };
+  const l = latest.k === "ok" ? latest : null;
+  return l ? { version: l.version, word: wordFor(l.version, inst, true, l.kind) } : { version: "", word: "update" };
+}
+const OFFER_LABEL: Record<Word, (v: string) => string> = {
+  update: (version) => t("Update to {version}", { version }),
+  back: (version) => t("Go back to {version}", { version }),
+  install: (version) => t("Install {version}", { version }),
+};
+
+/** The game a link or `--theme` named (src-setup look.rs), which the card ticks; not the look gachamod last showed. */
+const namedGame = (info: SetupInfo) => {
+  const id = info.look.source !== "app" && info.look.source !== "default" ? info.look.game?.id : undefined;
+  return id && info.games.some((g) => g.id === id) ? id : null;
+};
+/** `ids` in the card's order. */
+const inOrder = (info: SetupInfo, ids: string[]) => info.games.map((g) => g.id).filter((id) => ids.includes(id));
 
 
 export function Setup() {
@@ -81,6 +111,14 @@ export function Setup() {
   const [pick, setPick] = useState<{ theme?: string; scheme?: Scheme }>({});
   const [latest, setLatest] = useState<Latest>({ k: "off" });
   const skipped = useRef(false);
+  // the games ticked on a fresh install's card; once the player changes them, games found later don't tick themselves
+  const [games, setGames] = useState<string[]>([]);
+  const gamesTouched = useRef(false);
+  const toggleGame = useCallback((id: string) => {
+    if (!info) return;
+    gamesTouched.current = true;
+    setGames((g) => (g.includes(id) ? g.filter((x) => x !== id) : inOrder(info, [...g, id])));
+  }, [info]);
 
   useEffect(() => {
     api.info().then((i) => {
@@ -93,17 +131,25 @@ export function Setup() {
     }).catch((e) => { setFailed(String(e)); void api.win("show"); });
   }, []);
 
-  // over an installed copy, look on GitHub for a newer version than this setup has, so a copy of gachamod that
-  // won't open can still be updated from here
+  // a fresh install ticks the games on this PC, and one a link named
+  useEffect(() => {
+    if (!info || info.mode !== "install" || info.installed) return;
+    const named = namedGame(info);
+    if (named) setGames([named]);
+    api.foundGames().then((found) => { if (!gamesTouched.current) setGames((g) => inOrder(info, [...g, ...found])); }).catch(() => {});
+  }, [info]);
+
+  // over an installed copy, look up GitHub's Latest when this setup carries the installed version, so a copy of
+  // gachamod that won't open can still be updated (or taken back) from here
   const checkLatest = useCallback(() => {
     skipped.current = false;
     setLatest({ k: "checking" });
-    api.latest().then((version) => { if (!skipped.current) setLatest({ k: "ok", version }); }).catch((e) => { if (!skipped.current) setLatest({ k: "failed", message: String(e) }); });
+    api.latest().then((r) => { if (!skipped.current) setLatest({ k: "ok", version: r.version, kind: r.kind }); }).catch((e) => { if (!skipped.current) setLatest({ k: "failed", message: String(e) }); });
   }, []);
   /** Stop waiting on GitHub: the answer, when it comes, is dropped. */
   const skipLatest = useCallback(() => { skipped.current = true; setLatest({ k: "off" }); }, []);
   useEffect(() => {
-    if (info?.installed && (info.mode === "install" || info.mode === "maintain") && !carriesNewer(info)) checkLatest();
+    if (info?.installed && (info.mode === "install" || info.mode === "maintain") && !carriesOther(info)) checkLatest();
   }, [info, checkLatest]);
   useEffect(() => { if (info) applyLook(info.look, pick); }, [info, pick]);
 
@@ -127,12 +173,13 @@ export function Setup() {
       const online = fromGitHub(job, info);
       if (job === "apply") out = await api.apply();
       else if (online) out = await api.update();
-      else if (job === "install" || job === "update") out = await api.install({ dir, desktop, quickstart, admin });
+      else if (job === "install" || job === "update") out = await api.install({ dir, desktop, quickstart, admin, games: job === "install" ? games : [] });
       else if (job === "repair") out = await api.repair();
       else await api.uninstall(deleteData);
       if (job !== "uninstall") await keepLang();
-      const version = job === "apply" ? info.apply?.version ?? undefined : job === "update" ? (online ? newerOnline(latest, info) ?? undefined : info.version) : undefined;
-      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, version });
+      const offer = job === "update" ? updateOffer(info, latest) : null;
+      const version = job === "apply" ? info.apply?.version ?? undefined : offer?.version || undefined;
+      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, version, word: offer?.word });
       if (opensAfter(job, info, openAfter)) {
         // a quiet update has src-setup open it (main.rs apply)
         if (!(job === "apply" && info.apply?.quiet)) await api.openApp(out).catch(() => undefined);
@@ -144,7 +191,7 @@ export function Setup() {
     } catch (e) {
       setView({ k: "error", job, message: String(e) });
     }
-  }, [info, dir, desktop, quickstart, admin, deleteData, openAfter, latest]);
+  }, [info, dir, desktop, quickstart, admin, deleteData, openAfter, latest, games]);
 
   // a repair started from Windows (--repair) and an update from gachamod (--apply) begin at once
   const started = useRef(false);
@@ -192,7 +239,7 @@ export function Setup() {
         ) : !info ? (
           <Panel><p className="setup-wait"><Spinner /> {t("Looking for gachamod on this PC")}</p></Panel>
         ) : view.k === "work" ? (
-          <Working job={view.job} step={step} done={done} since={since} info={info} />
+          <Working job={view.job} step={step} done={done} since={since} info={info} word={view.job === "update" ? updateOffer(info, latest).word : undefined} />
         ) : view.k === "done" ? (
           <Done view={view} opening={opensAfter(view.job, info, openAfter)} background={!!info.apply?.background} close={close} />
         ) : view.k === "error" ? (
@@ -203,7 +250,7 @@ export function Setup() {
         ) : info.mode === "install" ? (
           <Install info={info} latest={latest} checkLatest={checkLatest} skipLatest={skipLatest} open={open} setOpen={setOpen} go={(job) => void run(job)} uninstall={() => setView({ k: "uninstall" })}
             dir={dir} setDir={setDir} desktop={desktop} setDesktop={setDesktop} quickstart={quickstart} setQuickstart={setQuickstart} admin={admin} setAdmin={setAdmin}
-            openAfter={openAfter} setOpenAfter={setOpenAfter} pick={pick} setPick={setPick} />
+            openAfter={openAfter} setOpenAfter={setOpenAfter} pick={pick} setPick={setPick} games={games} toggleGame={toggleGame} />
         ) : (
           <Maintain info={info} latest={latest} checkLatest={checkLatest} skipLatest={skipLatest} update={() => void run("update")} repair={() => void run("repair")} uninstall={() => setView({ k: "uninstall" })} />
         )}
@@ -248,22 +295,21 @@ function Install(p: {
   quickstart: boolean; setQuickstart: (v: boolean) => void;
   admin: boolean; setAdmin: (v: boolean) => void; openAfter: boolean; setOpenAfter: (v: boolean) => void;
   pick: { theme?: string; scheme?: Scheme }; setPick: (v: { theme?: string; scheme?: Scheme }) => void;
+  games: string[]; toggleGame: (id: string) => void;
 }) {
   const { info } = p;
   const inst = info.installed;
   const c = inst?.version ? cmp(info.version, inst.version) : 1;
-  const game = info.look.game;
-  // already there, same version or newer: update it from GitHub when there's a newer one, open it, or repair or
-  // uninstall it
-  if (inst && inst.ok && c <= 0) {
-    const newer = newerOnline(p.latest, info);
+  // already there in this setup's version: install GitHub's Latest when it differs, open it, or repair or uninstall it
+  if (inst && inst.ok && c === 0) {
+    const online = otherOnline(p.latest, info);
     return (
       <Panel>
-        <Hero title="gachamod" sub={c === 0 ? t("Version {version} is installed.", { version: inst.version ?? "" }) : t("A newer version, {version}, is installed. This setup has {setup}.", { version: inst.version ?? "", setup: info.version })} />
+        <Hero title="gachamod" sub={t("Version {version} is installed.", { version: inst.version ?? "" })} />
         <p className="setup-p" title={inst.dir}>{t("It's in {folder}.", { folder: inst.dir })}</p>
         <div className="setup-actions">
-          {newer && <UpdateButton version={newer} go={() => p.go("update")} />}
-          <Button variant={newer ? undefined : "primary"} size={newer ? undefined : "lg"} icon="play" autoFocus={!newer}
+          {online && <UpdateButton version={online.version} word={wordFor(online.version, inst.version, true, online.kind)} go={() => p.go("update")} />}
+          <Button variant={online ? undefined : "primary"} size={online ? undefined : "lg"} icon="play" autoFocus={!online}
             onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
           <Button icon="refresh" onClick={() => p.go("repair")} title={t("Puts back gachamod's files and shortcuts. Your mods and settings stay")}>{t("Repair")}</Button>
           <Button variant="ghost" icon="trash" onClick={p.uninstall}>{t("Uninstall")}</Button>
@@ -274,23 +320,24 @@ function Install(p: {
     );
   }
   const update = !!inst;
-  // installed but its exe is gone, and this setup is no newer: put it back
-  const fix = !!inst && !inst.ok && c <= 0;
+  // installed in this setup's version but its exe is gone: put it back
+  const fix = !!inst && !inst.ok && c === 0;
   const job: Job = fix ? "repair" : update ? "update" : "install";
+  // a version other than the installed one is an update only when it's higher
+  const word = wordFor(info.version, inst?.version, false);
   const sub = !inst ? t("Version {version}", { version: info.version })
     : fix ? t("gachamod.exe is missing from the folder. This puts it back.")
-    : inst.version ? t("Version {version} is installed. This updates it to {setup}.", { version: inst.version, setup: info.version })
+    : inst.version && word === "update" ? t("Version {version} is installed. This updates it to {setup}.", { version: inst.version, setup: info.version })
+    : inst.version ? t("Version {version} is installed. This setup replaces it with {setup}.", { version: inst.version, setup: info.version })
     : t("This installs version {version} over the copy you have.", { version: info.version });
   const where = p.dir ?? inst?.dir ?? info.defaultDir;
-  // a fresh install from a game's own setup starts in one-game mode (src-setup look.rs named_game)
-  const named = !inst && !!game && info.look.source !== "app" && info.look.source !== "default";
   const themes = THEMES.filter((th) => !th.hidden || th.id === info.look.theme);
   const themeNow = p.pick.theme ?? (themes.some((th) => th.id === info.look.theme) ? info.look.theme : "default");
   const schemeNow = p.pick.scheme ?? schemeOf(info.look, themeNow);
   return (
     <Panel>
       <Hero title="gachamod" sub={sub} />
-      {!p.open && named && game ? <p className="setup-p">{t("Starts with only {game} in the sidebar. You can add your other games later.", { game: gameShort(game) })}</p> : null}
+      {!p.open && !update && <GamePicks info={info} picked={p.games} toggle={p.toggleGame} />}
       {/* a fresh install asks on the card itself; Options has the same choices with more words */}
       {!p.open && !update && (
         <div className="setup-picks" role="group" aria-label={t("Shortcuts and administrator")}>
@@ -319,8 +366,8 @@ function Install(p: {
         </div>
       )}
       <div className="setup-actions">
-        <Button variant="primary" size="lg" icon={fix ? "refresh" : update ? "update" : "install"} autoFocus onClick={() => p.go(job)}>
-          {fix ? t("Repair") : update ? t("Update to {version}", { version: info.version }) : t("Install")}
+        <Button variant="primary" size="lg" icon={fix ? "refresh" : update && word === "update" ? "update" : "install"} autoFocus onClick={() => p.go(job)}>
+          {fix ? t("Repair") : update ? OFFER_LABEL[word](info.version) : t("Install")}
         </Button>
         <Button variant="ghost" icon="sliders" onClick={() => p.setOpen(!p.open)} aria-expanded={p.open}
           title={p.open ? t("Back (Esc)") : t("Folder, shortcuts, administrator, and theme")}>{p.open ? t("Hide options") : t("Options")}</Button>
@@ -349,10 +396,10 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
       </Panel>
     );
   }
-  const newer = newerOnline(latest, info);
+  const online = otherOnline(latest, info);
   const sub = !inst.version ? undefined
-    : newer ? t("Version {version} is installed. {newer} is out.", { version: inst.version, newer })
-    : latest.k === "ok" ? t("Version {version}, the newest.", { version: inst.version })
+    : online ? t("Version {version} is installed. The latest release is {latest}.", { version: inst.version, latest: online.version })
+    : latest.k === "ok" ? t("Version {version}, the latest release.", { version: inst.version })
     : t("Version {version}", { version: inst.version });
   return (
     <Panel>
@@ -371,7 +418,7 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
         </Card>
       </div>
       <div className="setup-actions">
-        {newer && <UpdateButton version={newer} go={update} />}
+        {online && <UpdateButton version={online.version} word={wordFor(online.version, inst.version, true, online.kind)} go={update} />}
         <Button icon="play" disabled={!inst.ok} onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
         <SetupLang />
       </div>
@@ -380,10 +427,36 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
   );
 }
 
-function UpdateButton({ version, go }: { version: string; go: () => void }) {
+/** Install GitHub's Latest over the installed copy: "Update to", "Go back to" or "Install". */
+function UpdateButton({ version, word, go }: { version: string; word: Word; go: () => void }) {
+  const tip = word === "back" ? t("Downloads the version GitHub lists as the latest release. Your mods and settings stay")
+    : t("Downloads it from GitHub. Your mods and settings stay");
   return (
-    <Button variant="primary" size="lg" icon="update" autoFocus onClick={go}
-      title={t("Downloads the new version from GitHub. Your mods and settings stay")}>{t("Update to {version}", { version })}</Button>
+    <Button variant="primary" size="lg" icon={word === "update" ? "update" : "install"} autoFocus onClick={go} title={tip}>{OFFER_LABEL[word](version)}</Button>
+  );
+}
+
+const GAMES_TIP = t("gachamod's sidebar starts with these. You can add the others later in Settings, Games.");
+
+/** The games a fresh install asks about: a tile each with the game's colour as a small mark, ticked for the games
+ * found on this PC. None ticked is fine: gachamod then looks for games itself at its first start. */
+function GamePicks({ info, picked, toggle }: { info: SetupInfo; picked: string[]; toggle: (id: string) => void }) {
+  return (
+    <div className="setup-games" role="group" aria-label={t("Which games do you play?")}>
+      <span className="setup-games-h" title={GAMES_TIP}>{t("Which games do you play?")}</span>
+      <div className="setup-gms">
+        {info.games.map((g) => {
+          const on = picked.includes(g.id);
+          return (
+            <button key={g.id} type="button" className={`card card-btn setup-gm${on ? " sel" : ""}`} aria-pressed={on} onClick={() => toggle(g.id)} title={gameName(g)}>
+              <span className="setup-gm-mark" style={{ background: g.accent }} aria-hidden="true" />
+              <span className="setup-gm-t">{gameShort(g)}</span>
+              <span className="setup-gm-check" aria-hidden="true">{on && <Icon name="check" />}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -455,14 +528,17 @@ function plan(job: Job, info: SetupInfo): string[] {
   // gachamod is always closing when it hands over an update
   if (job === "apply") return ["verify", "close", "copy"];
   if (job === "repair") {
-    const own = info.payload && (!info.installed?.version || cmp(info.version, info.installed.version) >= 0);
+    // this setup's installer when it carries the installed version, else GitHub's Latest (src-setup jobs.rs repair)
+    const own = info.payload && (!info.installed?.version || cmp(info.version, info.installed.version) === 0);
     return [...(own ? ["unpack"] : ["download", "verify"]), ...close, "copy"];
   }
   if (fromGitHub(job, info)) return ["download", "verify", ...close, "copy"];
   return ["unpack", ...close, "copy"];
 }
 
-function Working({ job, step, done, since, info }: { job: Job; step: Step | null; done: string[]; since: number; info: SetupInfo }) {
+/** `word`: how the update job reads (a lower version isn't called an update). */
+function Working({ job, step, done, since, info, word }: { job: Job; step: Step | null; done: string[]; since: number; info: SetupInfo; word?: Word }) {
+  const updating = job === "apply" || (job === "update" && word === "update");
   const s = useElapsed(since);
   const [steps] = useState(() => plan(job, info));
   // a step that wasn't planned (gachamod opened meanwhile) goes in before the ones still to come
@@ -475,10 +551,10 @@ function Working({ job, step, done, since, info }: { job: Job; step: Step | null
     }
     return out;
   }, [steps, done, step]);
-  const label = (id: string) => (id === "copy" ? (job === "repair" ? t("Put back gachamod's files") : job === "update" || job === "apply" ? t("Update gachamod") : t("Copy gachamod")) : STEP_LABEL[id] ?? id);
+  const label = (id: string) => (id === "copy" ? (job === "repair" ? t("Put back gachamod's files") : updating ? t("Update gachamod") : t("Copy gachamod")) : STEP_LABEL[id] ?? id);
   return (
     <Panel>
-      <Hero title={JOB_TITLE[job]} sub={job === "uninstall" ? t("Your mods stay where they are.") : t("Your mods and settings stay where they are.")} />
+      <Hero title={job === "update" && !updating ? JOB_TITLE.install : JOB_TITLE[job]} sub={job === "uninstall" ? t("Your mods stay where they are.") : t("Your mods and settings stay where they are.")} />
       <Steps items={list.map((id): StepItem => {
         const now = step?.step === id;
         return {
@@ -512,7 +588,11 @@ function Done({ view, opening, background, close }: { view: Extract<View, { k: "
       </Panel>
     );
   }
-  const title = job === "install" ? t("gachamod is installed") : job === "update" || job === "apply" ? (view.version ? t("gachamod is updated to {version}", { version: view.version }) : t("gachamod is updated")) : t("gachamod is repaired");
+  const title = job === "install" ? t("gachamod is installed")
+    : job === "update" && view.word === "back" && view.version ? t("gachamod went back to {version}", { version: view.version })
+    : job === "update" && view.word === "install" && view.version ? t("gachamod {version} is installed", { version: view.version })
+    : job === "update" || job === "apply" ? (view.version ? t("gachamod is updated to {version}", { version: view.version }) : t("gachamod is updated"))
+    : t("gachamod is repaired");
   return (
     <Panel>
       <Hero title={title} icon="check" sub={opening ? t("Opening it now.") : job === "apply" && !background ? t("It opens with the new version next time.") : undefined} />

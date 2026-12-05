@@ -219,8 +219,21 @@ function demoPick(r: Pick<ExportRequest, "game" | "modIds" | "profileId" | "scop
   }
 }
 
-function demoPlan(r: Pick<ExportRequest, "game" | "modIds" | "profileId" | "scope">): ExportPlan {
+type PlanReq = Pick<ExportRequest, "game" | "modIds" | "profileId" | "scope" | "only" | "skipProfiles">;
+
+/** demoPick, less the mods and profiles the request leaves out (a profile file keeps its own). */
+function demoNarrow(r: PlanReq): DemoPack["parts"] {
   const parts = demoPick(r);
+  if (r.scope === "profile") return parts;
+  const keep = (m: ModEntry) => (r.only === "on" ? m.enabled : r.only === "off" ? !m.enabled : true);
+  return parts.map((p) => ({ ...p, mods: p.mods.filter(keep), profiles: r.skipProfiles ? [] : p.profiles }))
+    .filter((p) => r.scope !== "all" || p.mods.length);
+}
+
+function demoPlan(r: PlanReq): ExportPlan {
+  const before = demoPick(r).flatMap((p) => p.mods);
+  const allProfiles = demoPick(r).reduce((s, p) => s + p.profiles.length, 0);
+  const parts = demoNarrow(r);
   const mods = parts.flatMap((p) => p.mods);
   if (!mods.length) fail("invalid", "There are no mods to export. Pick at least one");
   const unlinked = mods.filter((m) => !linkOf(m));
@@ -233,6 +246,7 @@ function demoPlan(r: Pick<ExportRequest, "game" | "modIds" | "profileId" | "scop
     unlinkedSize, totalSize: mods.reduce((s, m) => s + sizeOf(m), 0), profiles: parts.reduce((s, p) => s + p.profiles.length, 0),
     suggested: unlinked.length === mods.length || unlinkedSize <= 20 * 1024 * 1024 ? "unlinked" : "links",
     unlinkedNames: unlinked.slice(0, 30).map((m) => m.name),
+    allOn: before.filter((m) => m.enabled).length, allOff: before.filter((m) => !m.enabled).length, allProfiles,
     links: mods.filter(linkOf).map((m) => `${m.name}: ${linkOf(m)!.url}`).join("\n"),
   };
 }
@@ -702,7 +716,7 @@ export function registerModtoolsDemo() {
       const plan = demoPlan(r);
       const inside = files === "files" ? plan.totalSize : files === "unlinked" ? plan.unlinkedSize : 0;
       await fakeProgress(inside || 1, inside ? 1600 : 500);
-      packs.set(r.dest, { title: r.title || plan.title, kind: r.scope, files, parts: demoPick(r) });
+      packs.set(r.dest, { title: r.title || plan.title, kind: r.scope, files, parts: demoNarrow(r) });
       const linkBytes = Math.max(2048, plan.mods * 700 + plan.profiles * 400);
       const links = files === "files" ? 0 : plan.linked;
       return { path: r.dest, size: linkBytes + Math.round(inside * 0.8), mods: plan.mods, links, inside: plan.mods - links - (files === "links" ? plan.unlinked : 0), profiles: plan.profiles };

@@ -1,11 +1,11 @@
 // MODTOOLS panels: conflicts and key clashes for Mods' Problems tab (library/Problems.tsx, which also shows the
-// Problems panel exported here), and hash lookup and .gachamod files for Settings. Owner: MODTOOLS area.
+// Problems panel exported here), and hash lookup and .gmod files for Settings. Owner: MODTOOLS area.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { inTauri } from "../../lib/tauri";
 import { useProgress } from "../../lib/progress";
 import { currentGame, emitApp, onApp, useGame, useGames } from "../../lib/store";
 import {
-  dialogs, errorKind, errorText, library, modKeys, modtools, shell, type ConflictGroup, type HashHit, type KeyClash, type KeyEdit,
+  dialogs, errorKind, errorText, library, modKeys, modtools, PACK_EXTS, shell, type ConflictGroup, type HashHit, type KeyClash, type KeyEdit,
   type ModSkip, type OnScreenMod,
 } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
@@ -427,7 +427,7 @@ async function openIni(game: string | null, h: HashHit) {
 
 // ── packs ──
 
-/** Sharing mods and profiles as one .gachamod file, and importing one. On Settings › Sharing with its id, and on Mods as
+/** Sharing mods and profiles as one .gmod file, and importing one. On Settings › Sharing with its id, and on Mods as
  *  a `copy` without it. */
 export function PacksPanel({ copy }: { copy?: boolean }) {
   const g = useGame();
@@ -443,21 +443,21 @@ export function PacksPanel({ copy }: { copy?: boolean }) {
 
   const importOne = async () => {
     try {
-      const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: ["gachamod"] });
-      const path = files?.[0] ?? (inTauri() ? null : "C:\Users\Player\Downloads\Ellen skins.gachamod");
+      const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: PACK_EXTS });
+      const path = files?.[0] ?? (inTauri() ? null : "C:\Users\Player\Downloads\Ellen skins.gmod");
       if (path) emitApp({ type: "open-pack", path });
     } catch (e) { toast(errorText(e), true); }
   };
 
   return (
-    <Panel id={copy ? undefined : "packs"} title={t(".gachamod files")} icon="package" className="tp tp-packs">
+    <Panel id={copy ? undefined : "packs"} title={t(".gmod files")} icon="package" className="tp tp-packs">
       <div className="tp-packs-a row">
         <Button icon="share" disabled={!g} onClick={() => share("game")}
           title={g ? t("Every {game} mod and profile in one file", { game: gameShort(g) }) : undefined}>{g ? t("Share {game} library", { game: gameShort(g) }) : t("Share library")}</Button>
         {withMods.length > 1 && (
           <Button icon="share" onClick={() => share("all")} title={t("Mods and profiles for {games}", { games: withMods.map((x) => gameShort(x)).join(", ") })}>{t("Share every game")}</Button>
         )}
-        <Button icon="import" onClick={() => void importOne()} title={t("Add the mods and profiles from a .gachamod file someone shared")}>{t("Import a .gachamod")}</Button>
+        <Button icon="import" onClick={() => void importOne()} title={t("Add the mods and profiles from a .gmod file someone shared")}>{t("Import a .gmod")}</Button>
       </div>
     </Panel>
   );

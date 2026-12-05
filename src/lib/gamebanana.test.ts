@@ -27,6 +27,7 @@ describe("parseGbLink", () => {
     expect(parseGbLink("gamebanana.com/mods/527935/")).toEqual({ modId: 527935 });
     expect(parseGbLink("https://www.gamebanana.com/mods/527935?tab=files#x")).toEqual({ modId: 527935 });
     expect(parseGbLink("https://gamebanana.com/mods/download/527935")).toEqual({ modId: 527935 });
+    expect(parseGbLink("https://gamebanana.com/mods/download/637020#FileInfo_1821114")).toEqual({ modId: 637020, fileId: 1821114 });
     expect(parseGbLink("https://gamebanana.com/mmdl/1857996,Mod,527935")).toEqual({ modId: 527935, fileId: 1857996 });
     expect(parseGbLink("gachamod:https://gamebanana.com/mmdl/1857996,Mod,527935")).toEqual({ modId: 527935, fileId: 1857996 });
     expect(parseGbLink("gachamod://mod/42/")).toEqual({ modId: 42 });
@@ -165,6 +166,7 @@ describe("picking the file to install", () => {
 describe("gbLinkTarget", () => {
   it("knows mod and member links", () => {
     expect(gbLinkTarget("https://gamebanana.com/mods/42")).toEqual({ mod: 42 });
+    expect(gbLinkTarget("https://gamebanana.com/mods/download/637020#FileInfo_1821114")).toEqual({ mod: 637020 });
     expect(gbLinkTarget("https://gamebanana.com/members/7?x=1")).toEqual({ member: 7 });
     expect(gbLinkTarget("https://gamebanana.com/mods/cats/30305")).toBeNull();
     expect(gbLinkTarget("https://example.com/mods/42")).toBeNull();

@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { dialogs, errorText, extensions as api, settings, shell, type ExtInstallResult, type ExtRepo, type IndexEntry, type InstalledExt, type Packed } from "./api";
 import { DEFAULT_EXT_SOURCE } from "./api/extensions";
 import { linkToast, record, undo } from "./history";
-import { currentGame } from "./store";
+import { currentGame, go } from "./store";
 import { accountState } from "./account";
 import { onlineExtensionsPref } from "./prefs";
 import { applyCustomTheme, customThemesPref, setThemePick, themePick, validateCustomTheme, type CustomTheme } from "./theme";
@@ -232,6 +232,11 @@ async function installOne(p: Listed): Promise<{ r: ExtInstallResult; verb: strin
     const r = await api.install(p.source, p);
     noteUsage("extension installed", { kind: p.kind, update: !!had?.manifest });
     await after(p.id);
+    // an update that asks for more than the installed version did comes in turned off (extensions.rs install_zip)
+    if (had?.enabled && !r.extension.enabled) {
+      toast(t("{name} {version} asks for more than before, so it's turned off until you turn it on", { name: p.name, version: p.version }), "info",
+        { label: t("View"), run: () => go({ view: "extensions", tab: "installed" }) });
+    }
     const theme = isTheme(p);
     const [verb, brief] = had?.manifest
       ? (compareVersions(p.version, had.manifest.version) > 0

@@ -1,19 +1,19 @@
 // The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): mods trending on
 // GameBanana, then the mod of the day, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
-// itself. A wheel gesture that starts over the banner turns one slide per notch or touchpad swipe, in a short glide
-// (wheelSteps in lib/smoothScroll.ts), going round from the last slide to the first and back; a page scrolled past it
-// keeps scrolling. The arrow keys and arrow buttons go round the same way, and the dots, a mouse drag and touch move between slides too, and a
-// drag or flick always comes to rest on a whole slide. Enter or a click opens a slide's mod page, I (X on a
+// itself, and the wheel scrolls the page over it like anywhere else. The big arrows on its sides and the arrow keys
+// go round from the last slide to the first and back, a thumbnail under it goes straight to its slide, and a mouse
+// drag or a touch swipe turns one slide and comes to rest on it. Enter or a click opens a slide's mod page, I (X on a
 // controller) runs its main button, right-click gives the mod menu with Hide banner at the end. Not interested turns
 // the banner off, with Undo and a link to the switch that brings it back (Settings, GameBanana, Browse; Browse's
 // Filters has it too). Owner: BROWSE area.
-import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, type GbCard } from "../../lib/gamebanana";
-import { useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
-import { glideTarget, glideTo, wheelSteps } from "../../lib/smoothScroll";
+import { useCreators, useHiddenMods, type NsfwMode } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
+import { glideTarget, glideTo } from "../../lib/smoothScroll";
 import { placeText, settingPlace } from "../../lib/where";
-import { Button, IconButton, Waiting, behindLayer, formatCount } from "../../ui/kit";
+import { Button, Waiting, behindLayer, formatCount } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
 import { LazyImg } from "../../ui/LazyImg";
@@ -27,18 +27,19 @@ import "./banner.css";
 
 export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
   const on = bannerPref.use();
-  const nsfw = useNsfw();
+  const view = useAdult();
   const creators = useCreators();
   const hidden = useHiddenMods();
   const lib = useLibIndex(game);
   const blocked = useMemo(() => Object.values(creators).filter((c) => c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
-  const key = `${nsfw}|${blocked.join(",")}|${hidden.join(",")}|${lib.byMod.size}`;
+  // `view` changes with the settings and as mods' ratings come in
+  const key = `${blocked.join(",")}|${hidden.join(",")}|${lib.byMod.size}`;
   const ctx = useMemo<BannerContext>(() => ({
-    game, gbId, nsfw,
-    shown: (c: GbCard) => !(c.submitter && blocked.includes(c.submitter.id)) && !hidden.includes(c.id) && !(nsfw === "hide" && c.nsfw),
+    game, gbId, view,
+    shown: (c: GbCard) => !(c.submitter && blocked.includes(c.submitter.id)) && !hidden.includes(c.id) && view(c) !== "hide",
     installed: (id: number) => lib.byMod.has(id),
-  }), [game, gbId, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const slides = useBannerSlides(on, ctx, key);
+  }), [game, gbId, key, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const slides = useBannerSlides(on, ctx, ctx);
   if (!on || (slides && !slides.length)) return null;
   if (!slides) {
     return (
@@ -47,7 +48,7 @@ export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
       </Waiting>
     );
   }
-  return <Slides game={game} slides={slides} lib={lib} nsfw={nsfw} />;
+  return <Slides game={game} slides={slides} lib={lib} view={view} />;
 }
 
 const keepFocus = (e: MouseEvent) => e.preventDefault();
@@ -64,8 +65,9 @@ const leftOf = (el: HTMLElement, i: number) => {
   return Math.min(x, el.scrollWidth - el.clientWidth);
 };
 
-function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide[]; lib: LibIndex; nsfw: NsfwMode }) {
-  const box = useRef<HTMLElement>(null);
+type View = (c: GbCard) => NsfwMode;
+
+function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide[]; lib: LibIndex; view: View }) {
   const track = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const n = slides.length;
@@ -91,13 +93,6 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     if (len > 1) show((target() + dir + len) % len);
   }, [show, target]);
 
-  // the wheel over the banner turns whole slides, round from the last to the first and back
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    return wheelSteps(el, () => (track.current?.children.length ?? 0) > 1, step);
-  }, [step]);
-
   useEffect(() => {
     const el = track.current;
     if (!el) return;
@@ -105,8 +100,8 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
     let prev = el.scrollLeft, heading = 0, still = 0;
     let drag: { id: number; x: number; left: number; moved: boolean } | null = null;
     let dragged = false;
-    // a drag or a touch flick that stops between two slides goes on to the next one the way it was going, so each
-    // turns whole slides
+    // a drag or a swipe that stops between two slides goes on to the next one the way it was going, so each turns
+    // whole slides
     const settle = () => {
       if (drag) return;
       const x = el.scrollLeft, max = el.scrollWidth - el.clientWidth;
@@ -125,9 +120,10 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
       clearTimeout(still);
       still = window.setTimeout(settle, 160);
     };
-    // a mouse drag pans the slides (touch scrolls them by itself)
+    // a mouse drag or a touch swipe pans the slides (the track doesn't scroll by itself, so the wheel never turns
+    // them; up-and-down touch still scrolls the page)
     const down = (e: PointerEvent) => {
-      if (e.pointerType === "mouse" && e.button === 0) drag = { id: e.pointerId, x: e.clientX, left: el.scrollLeft, moved: false };
+      if (e.button === 0 && !drag) drag = { id: e.pointerId, x: e.clientX, left: el.scrollLeft, moved: false };
     };
     const move = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
@@ -191,40 +187,56 @@ function Slides({ game, slides, lib, nsfw }: { game: GameId; slides: BannerSlide
   };
 
   return (
-    <section ref={box} className="gb-banner" aria-label={t("Trending mods and the mod of the day")}>
-      <div ref={track} className="gb-banner-track" onKeyDown={onKey} onFocus={onFocus} onDragStart={(e) => e.preventDefault()}>
-        {slides.map((s, i) => (
-          <Slide key={s.card.id} game={game} slide={s} lib={lib} nsfw={nsfw} current={i === cur}
-            label={t("{i} of {n}. {tag}: {name}", { i: String(i + 1), n: String(n), tag: s.tag, name: s.card.name })} />
-        ))}
+    <section className="gb-banner" aria-label={t("Trending mods and the mod of the day")}>
+      <div className={`gb-banner-stage${n > 1 ? " has-arrows" : ""}`}>
+        <div ref={track} className="gb-banner-track" onKeyDown={onKey} onFocus={onFocus} onDragStart={(e) => e.preventDefault()}>
+          {slides.map((s, i) => (
+            <Slide key={s.card.id} game={game} slide={s} lib={lib} view={view(s.card)} current={i === cur}
+              label={t("{i} of {n}. {tag}: {name}", { i: String(i + 1), n: String(n), tag: s.tag, name: s.card.name })} />
+          ))}
+        </div>
+        {n > 1 && <>
+          <button type="button" className="gb-banner-arrow is-prev" tabIndex={-1} aria-label={t("Previous (Left arrow)")} title={t("Previous (Left arrow)")}
+            onMouseDown={keepFocus} onClick={() => step(-1)}><Icon name="back" /></button>
+          <button type="button" className="gb-banner-arrow is-next" tabIndex={-1} aria-label={t("Next (Right arrow)")} title={t("Next (Right arrow)")}
+            onMouseDown={keepFocus} onClick={() => step(1)}><Icon name="chevron" /></button>
+        </>}
       </div>
       <div className="gb-banner-nav">
         {n > 1 && (
-          <div className="gb-banner-dots" role="group" aria-label={t("Slides")}>
-            {slides.map((s, i) => (
-              <button key={s.card.id} type="button" className={`gb-banner-dot${i === cur ? " on" : ""}`} tabIndex={-1} aria-current={i === cur || undefined}
-                aria-label={`${s.tag}: ${s.card.name}`} title={`${s.tag}: ${s.card.name}`} onMouseDown={keepFocus} onClick={() => show(i)} />
-            ))}
+          <div className="gb-banner-thumbs" role="group" aria-label={t("Slides")} style={{ "--n": n } as CSSProperties}>
+            {slides.map((s, i) => <Thumb key={s.card.id} slide={s} blurred={view(s.card) !== "show"} current={i === cur} onPick={() => show(i)} />)}
           </div>
         )}
-        <span className="grow" />
-        {n > 1 && <>
-          <IconButton size="sm" icon="back" label={t("Previous (Left arrow)")} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(-1)} />
-          <IconButton size="sm" icon="chevron" label={t("Next (Right arrow)")} tabIndex={-1} onMouseDown={keepFocus} onClick={() => step(1)} />
-        </>}
         <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
       </div>
     </section>
   );
 }
 
-function Slide({ game, slide, lib, nsfw, current, label }: { game: GameId; slide: BannerSlide; lib: LibIndex; nsfw: NsfwMode; current: boolean; label: string }) {
+/** A small picture of one slide under the banner: a click goes to it. */
+function Thumb({ slide, blurred, current, onPick }: { slide: BannerSlide; blurred: boolean; current: boolean; onPick: () => void }) {
+  const { card } = slide;
+  const [broken, setBroken] = useState(false);
+  const src = imageAt(card.image, 220);
+  const tip = `${slide.tag}: ${card.name}`;
+  return (
+    <button type="button" className={`gb-banner-thumb${current ? " on" : ""}${blurred ? " is-nsfw" : ""}`} tabIndex={-1}
+      aria-current={current || undefined} aria-label={tip} title={tip} onMouseDown={keepFocus} onClick={onPick}>
+      {src && !broken
+        ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
+        : <Icon name="image" />}
+    </button>
+  );
+}
+
+function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide: BannerSlide; lib: LibIndex; view: NsfwMode; current: boolean; label: string }) {
   const { card } = slide;
   const q = useQueueItem(game, card.id);
   const quick = quickAction(game, card.id, lib, q);
   const [busy, setBusy] = useState(false);
   const [broken, setBroken] = useState(false);
-  const blurred = card.nsfw && nsfw === "blur";
+  const blurred = view !== "show";
   const src = imageAt(card.image, 800);
   // only the slide in view is a Tab stop, with its buttons
   const tab = current ? 0 : -1;
@@ -248,8 +260,8 @@ function Slide({ game, slide, lib, nsfw, current, label }: { game: GameId; slide
         {src && !broken
           ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
-        {card.nsfw && nsfw === "blur" && <span className="gb-nsfw-badge" title={t("Marked for adults on GameBanana")}>18+</span>}
-        {card.nsfw && nsfw === "show" && <span className="gb-nsfw-mark" title={t("Marked for adults on GameBanana")}>18+</span>}
+        {blurred && <span className="gb-nsfw-badge" title={t("Marked for adults on GameBanana")}>18+</span>}
+        {view === "show" && card.nsfw && card.rated !== "show" && <span className="gb-nsfw-mark" title={t("Marked for adults on GameBanana")}>18+</span>}
       </span>
       <span className="gb-banner-info">
         <span className="gb-banner-tag" title={slide.why}><Icon name={slide.icon} />{slide.tag}</span>

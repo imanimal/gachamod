@@ -15,7 +15,7 @@ import { reloadLive, setAll, setTester, useLive } from "../ingame/data";
 import { useProgress } from "../../lib/progress";
 import { play } from "../home/PlayButton";
 import "../ingame/ingame.css";
-import { TilePic } from "../ingame/TilePic";
+import { TilePic, useAdultBlur } from "../ingame/TilePic";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 
@@ -250,6 +250,7 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
   const [picked, setPicked] = useState<{ slot: number; at: number; send: boolean } | null>(null);
   const [saved, setSaved] = useState<"wait" | "yes" | "no" | null>(null);
   const [busy, setBusy] = useState(false);
+  const blurOf = useAdultBlur(game.id);
   const name = gameName(setup);
   const pick = async (slot: number) => {
     setBusy(true);
@@ -283,7 +284,7 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
         return (
           <button key={m.modId} type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}`} disabled={busy || on} onClick={() => void pick(m.slot)}
             title={on ? t("{mod} is showing", { mod: m.name }) : t("Show {mod}", { mod: m.name })}>
-            <span className="live-thumb"><TilePic preview={m.preview} thumb={m.thumb} /></span>
+            <span className={`live-thumb${blurOf(m.modId, m.name) ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
             <span className="live-chip-t">{m.name}</span>
             {on && <Icon name="check" className="live-chip-on" />}
           </button>

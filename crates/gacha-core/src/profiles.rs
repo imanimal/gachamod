@@ -332,7 +332,7 @@ fn write_vars(db: &Db, id: i64, game: &str) -> Result<()> {
     }
     if let Some(imp) = &importer {
         let batch: Vec<(&str, &[VarValue])> = on.iter().map(|(rel, vals)| (rel.as_str(), vals.as_slice())).collect();
-        let _ = ini::set_user_vars_many(imp, &batch);
+        ini::set_user_vars_many(imp, &batch)?;
     }
     Ok(())
 }
@@ -370,7 +370,7 @@ fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange,
     }
     offs.extend(ons);
     // the renames are the long part; the values after them are quick
-    let change = if offs.is_empty() { ModChange::default() } else { crate::progress::part(0.0, 0.9, || library::apply_states(db, game, &offs))? };
+    let mut change = if offs.is_empty() { ModChange::default() } else { crate::progress::part(0.0, 0.9, || library::apply_states(db, game, &offs))? };
 
     let has_vars = db.conn.query_row("SELECT 1 FROM profile_vars WHERE profile_id = ?1 LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
     let vars_pending = has_vars && running;
@@ -378,7 +378,8 @@ fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange,
         db.set_setting(&pending_key(game), &id.to_string())?;
     } else {
         db.clear_setting(&pending_key(game))?;
-        write_vars(db, id, game)?;
+        // the mods already switched, so a failed write is a note on the switch, not an error
+        if let Err(e) = write_vars(db, id, game) { change.notes.push(format!("Couldn't write this profile's mod options: {e}")); }
     }
     Ok((change, vars_pending))
 }

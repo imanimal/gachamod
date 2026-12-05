@@ -104,7 +104,7 @@ export function setGames(list: GameState[]) {
   gameList.set(list);
   const id = current.get();
   if (!id || !list.some((g) => g.id === id && g.shown)) {
-    // one-game mode opens on its game even before detection marks it shown (a per-game setup's first start)
+    // one-game mode opens on its game even before detection marks it shown (the first start after setup picked one game)
     const first = list.find((g) => g.id === only.get() && g.shown) ?? list.find((g) => g.id === only.get())
       ?? list.find((g) => g.shown) ?? list[0];
     if (first) {
@@ -206,7 +206,7 @@ interface Entry { game: GameId | null; route: Route; scroll?: Scroll; keep?: Rec
 const PROBLEM_LISTS = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
 
 /** Where a page that's gone lives now, for routes that can still come from outside the app's code: the last page
- *  saved in localStorage, an extension, a link in an old .gachamod file or note. The roster was its own "characters"
+ *  saved in localStorage, an extension, a link in an old .gmod file or note. The roster was its own "characters"
  *  page before it moved into Mods. Tools' problem lists are on Mods' Problems tab, and the rest of Tools is in Settings
  *  under the same ids ("ingame", "keylist", "packs", "others", "makers", "dev", "migoto", "hash", "ai"). Null for a
  *  page that's still there. */

@@ -1,16 +1,18 @@
 // A mod's preview image: lazy, covers its box, a plain placeholder when there is none or it fails to load, and a
 // blur for NSFW previews when the setting says so. Owner: LIBRARY area.
 import { useEffect, useState } from "react";
-import { fileUrl } from "../../lib/api";
-import { useNsfw } from "../../lib/prefs";
+import type { AdultInfo } from "../../lib/adult";
+import { fileUrl, type ModSource } from "../../lib/api";
 import { useMadeThumb } from "../../lib/thumbs";
 import { Icon, type IconName } from "../../ui/Icon";
 import { LazyImg } from "../../ui/LazyImg";
 
 export type NsfwMode = "hide" | "blur" | "show";
 
-/** How mods for adults show (Settings, or the quick switch in a mod's details). Live: a change shows everywhere. */
-export const useNsfwMode = (): NsfwMode => useNsfw();
+/** What the shared check for mods for adults (lib/adult.ts, `useAdult`) needs to know about an installed mod: its
+ *  GameBanana id for the ratings, its name and its mark. */
+export const modAdult = (m: { name: string; nsfw: boolean; source?: ModSource | null }): AdultInfo =>
+  ({ id: m.source?.site === "gamebanana" ? m.source.modId : null, name: m.name, nsfw: m.nsfw });
 
 // A new custom preview often has the same path as the last one (preview.png), so the webview would keep showing
 // the cached picture. A version number on the URL makes every Preview of that path load it again.

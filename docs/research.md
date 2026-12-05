@@ -93,7 +93,7 @@ These use a plain or repacked 3DMigoto (often a GIMI/SRMI copy with an edited d3
 | idv | Identity V | 19670 | 47 | "Identity V 3DMigoto" (tool 18906), "Doll Game Mod Launcher" (18991) | NetEase, not anime-gacha strictly but gacha | n/a |
 | ss | Stella Sora | 23629 | 1 | none | Only mod ships `skymi.zip` ("SKYMI", name UNCONFIRMED) | 4813850 |
 | at | Action Taimanin | 26307 | 4 | "Action Taimanin UNOFFICIAL Mod loader (3DMigoto)" (tool 24815), stock 3DMigoto 1.3.16, launches via Steam | Mods use key toggles | 1335200 |
-| pp | Petit Planet | none yet | 0 | none yet (checked 2026-12-01) | Out 2026-12-04. `PetitPlanet.exe`, HoYoPlay folder `Petit Planet Game`, CN `PetitPlanet Game`. GB id and loader come from `curated/games.json`; docs/petit-planet.md | n/a |
+| pp | Petit Planet | none yet | 0 | none yet (checked 2026-12-01) | Out 2026-12-04, hidden in the app until it has mods (`listed` in `curated/games.json`). `PetitPlanet.exe`, HoYoPlay folder `Petit Planet Game`, CN `PetitPlanet Game`. GB id and loader come from `curated/games.json`; docs/petit-planet.md | n/a |
 
 Arknights: Endfield also has non-XXMI loaders (GB tool 21760, wakka810/3dmigoto-arknights-endfield).
 
@@ -259,7 +259,12 @@ For the XXMI games, `apiv13/Mod/<id>/DownloadPage` lists `_aSupportedModManagers
 - hi3: none.
 The page shows a "1-Click Install: This game supports 1-click mod installation via..." box. But for guests, none of the 10 newest mods per XXMI game, nor the top GI mod, had per-file `_aModManagerIntegrations` (Celeste did). It is UNCONFIRMED whether the per-file links only appear when logged in or depend on archive checks. XXMI Launcher itself registers no scheme and has no GameBanana integration. IMM registers `imm` and `wwmm` (tauri deep-link). Its handler accepts `imm://<host/path>` with an optional `/dl/<fileId>` suffix, `/game/<gbGameId>/` and `imm://mode/<game>`. Exactly what GameBanana emits for IMM is UNCONFIRMED.
 
-GameBanana also has a newer "Remote Install" flow in its frontend (`Download.js`). It uses `POST RemoteInstall/Enroll/<alias>` (returns `_sPairingCommand`, a link to pair with the manager) and `POST RemoteInstall/<fileId>/<alias>`, shown when `_bSupportsRemoteInstall` is set. These need a logged-in user; the details are UNCONFIRMED.
+GameBanana also has a newer "Remote Install" flow in its frontend (`Download.js`), shown per installer when `_bSupportsRemoteInstall` is set. From the site script and Deltamod's open source client (deltamodders/deltamod, `node/RemoteDL.js`, `node/Protocol.js`):
+- `POST apiv13/RemoteInstall/Enroll/<alias>` with the session returns `_sStatus: "SUCCESS"` and `_sPairingCommand`, a link `<scheme>://rdl/<memberId>/<secretKey>`. The site's "Enroll & Pair" button shows that link.
+- The site's "Remote Install" button posts `RemoteInstall/<fileId>/<alias>`, queuing the file for that member.
+- The manager reads `GET apiv11/RemoteInstall/<memberId>/<secretKey>/<alias>` with no session. It answers null or a list of `gb/<Model>/<id>/<archive URL>` strings, e.g. `gb/Mod/692002/https://gamebanana.com/mmdl/1845548`. Deltamod checks every 12 seconds.
+- Deltamod's 1-click link has the same shape: `deltamod://gb/Mod/<modId>/<archive URL>`. So GameBanana uses either `<scheme>:<url>,Mod,<id>` or `<scheme>://gb/Mod/<id>/<url>` per installer.
+- The alias (`_sModManagerAlias`, "Deltamod", "JasmPlus") is set at registration. gachamod assumes "Gachamod" (`REMOTE_ALIAS` in gb_account.rs).
 
 ### 2.7 Images
 

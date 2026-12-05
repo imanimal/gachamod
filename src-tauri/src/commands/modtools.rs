@@ -1,4 +1,4 @@
-//! Mod internals, .gachamod, IMM and No Reload Mod Manager commands. Owner: MODTOOLS area.
+//! Mod internals, .gmod, IMM and No Reload Mod Manager commands. Owner: MODTOOLS area.
 use crate::runner::{emit_snapshot, lk, persist};
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::imm::{self, ImmInfo};
@@ -39,7 +39,7 @@ pub async fn mod_set_var(st: State<'_, AppState>, game: String, id: String, valu
 #[tauri::command]
 pub async fn conflicts_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ConflictGroup>> {
     let db = st.db.clone();
-    blocking_job("conflicts_scan", move || ini::conflicts(&db.lock().unwrap(), &game)).await
+    blocking_job("conflicts_scan", move || { let r = db.lock().unwrap().reader()?; ini::conflicts(&r, &game) }).await
 }
 
 /// Ignore a conflict between these mods, or stop ignoring it. Nothing in the mods changes.
@@ -66,7 +66,7 @@ pub async fn conflict_drop(st: State<'_, AppState>, game: String, id: String, ha
 #[tauri::command]
 pub async fn lint_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ModProblems>> {
     let db = st.db.clone();
-    blocking_job("lint_scan", move || ini::lint(&db.lock().unwrap(), &game)).await
+    blocking_job("lint_scan", move || { let r = db.lock().unwrap().reader()?; ini::lint(&r, &game) }).await
 }
 
 /// Make a fix `lint_scan` offered; the backup undoes it.
@@ -151,7 +151,7 @@ pub async fn fixers_run_all(st: State<'_, AppState>, game: String, file_id: u64,
 #[tauri::command]
 pub async fn hash_lookup(st: State<'_, AppState>, game: String, hash: String) -> Result<Vec<HashHit>> {
     let db = st.db.clone();
-    blocking_job("hash_lookup", move || ini::hash_lookup(&db.lock().unwrap(), &game, &hash)).await
+    blocking_job("hash_lookup", move || { let r = db.lock().unwrap().reader()?; ini::hash_lookup(&r, &game, &hash) }).await
 }
 
 /// What an export would hold (counts, sizes, the links as text), for the export window.

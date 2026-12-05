@@ -25,10 +25,14 @@ export type ProfileFace =
 
 type Who = Pick<Profile, "icon" | "name"> & { color?: string | null };
 
+/** `\\host\share`, `//host` and `\\?\UNC\host`, but not `\\?\C:\` (a long local path). */
+const NETWORK_PATH = /^\s*[\\/]{2}(?![?.][\\/][A-Za-z]:)/;
+
 /** What a profile shows when it has no picture of its own mods. */
 export function profileFace(profile: Pick<Profile, "icon" | "name">, chars: Character[]): ProfileFace {
   const icon = profile.icon?.trim();
-  if (icon?.startsWith("img:")) return { kind: "img", src: fileUrl(icon.slice(4)) ?? null };
+  // a network path (\\host\share) from an imported pack is never loaded: reading it makes Windows sign in to that host
+  if (icon?.startsWith("img:")) return { kind: "img", src: NETWORK_PATH.test(icon.slice(4)) ? null : fileUrl(icon.slice(4)) ?? null };
   if (icon?.startsWith("char:")) {
     const name = icon.slice(5);
     const c = chars.find((x) => x.name.toLowerCase() === name.toLowerCase());

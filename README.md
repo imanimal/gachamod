@@ -11,23 +11,20 @@ It's early and Windows only.
 
 Download `gachamod-setup.exe` from the [latest release](https://github.com/imanimal/gachamod/releases/latest) and run
 it. Windows may say it protected your PC, because the installer isn't code-signed: click More info, then Run anyway.
-It installs for your Windows account and doesn't need administrator rights. Before you click Install it asks about
-two desktop shortcuts and whether gachamod starts as administrator. The quickstart shortcut starts the game you
+It installs for your Windows account and doesn't need administrator rights. Before you click Install it asks which
+games you play (the ones on your PC are already ticked), about two desktop shortcuts, and whether gachamod starts as
+administrator. gachamod's sidebar starts with the games you ticked. The quickstart shortcut starts the game you
 played last, with mods, without opening gachamod's window. Settings, General can put either shortcut back later.
 
 The first time you close gachamod it asks whether to keep running in the background. If you say yes, it waits in the
 tray using almost no memory, so quickstart, the in-game menu, and updates work without the window. You can change this
 in Settings, General.
 
-If the setup file's name has a game in it, setup uses that game's theme. `gachamod-setup-zzz.exe` opens in the Zenless Zone Zero
-theme, and the release has one for Genshin, Star Rail, Wuthering Waves, and Endfield too, so a link like
-`https://github.com/imanimal/gachamod/releases/latest/download/gachamod-setup-genshin.exe` opens in Genshin's theme.
-
 gachamod updates itself. A new version downloads in the background and installs when you close the app, or right
 away if you click Restart in the toast. Settings, Automatic can turn that off.
 
 To repair or uninstall, use Open setup in Settings, About, or pick gachamod in Windows Settings, Apps, Installed apps.
-If gachamod won't open, setup can update it too: it offers Update when GitHub has a newer version.
+If gachamod won't open, setup can update it too: it offers the latest release on GitHub when you have another version.
 Setup opens in the theme gachamod last showed. Repair puts the program, its shortcuts, and its Windows entries back.
 Uninstall leaves your mods in their folders; tick "Also delete gachamod's data" to move its settings, profiles, and
 trash to the Recycle Bin too.
@@ -50,9 +47,9 @@ and sends the answers to me (docs/testing.md).
   press F10 in the game for you after a change.
 - Moves mods out of Integrated Mod Manager's folders if you used it before.
 
-## .gachamod files
+## .gmod files
 
-A `.gachamod` file is a zip with some mods, their option values, and optionally a profile. Export one from the
+A `.gmod` file is a zip with some mods, their option values, and optionally a profile. Export one from the
 library or a profile, send it to another computer, and double-click it there to import. The format is described in
 `crates/gacha-core/src/pack.rs`.
 

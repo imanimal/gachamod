@@ -76,7 +76,7 @@ pub fn migrate(db: &Db) -> Result<()> {
 mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
 mod removed;
-pub use removed::{archive_forget, archive_list, drop_removed, in_trash, purge_expired, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed};
+pub use removed::{archive_forget, archive_list, drop_removed, expired_trash_ids, in_trash, purge_expired, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed};
 
 /// IMM keeps every mod here (3DMigoto skips it because of the DISABLED prefix) ...
 pub const IMM_STORE: &str = "DISABLED - ALL MODS ARE STORED HERE (Managed by IMM)";
@@ -1209,7 +1209,15 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     let (picks, rest): (Vec<(String, bool)>, Vec<(String, bool)>) = targets.iter().cloned().partition(|(i, _)| live.contains_key(i));
     if picks.is_empty() { return apply_inner(db, game, &rest, one_skin); }
     let mut change = if rest.is_empty() { ModChange::default() } else { apply_inner(db, game, &rest, one_skin)? };
-    let sw = crate::live::switch(db, game, &picks)?;
+    let sw = match crate::live::switch(db, game, &picks) {
+        Ok(sw) => sw,
+        // the plain mods were already renamed: return them so the cards and Undo match the disk, the error as a note
+        Err(e) if !change.changed.is_empty() => {
+            change.notes.push(format!("Couldn't switch the skins: {e}"));
+            return Ok(change);
+        }
+        Err(e) => return Err(e),
+    };
     if one_skin {
         // a live skin that shows now turns off the character's other skins that aren't live
         let shown: Vec<String> = sw.changed.iter().filter(|e| e.enabled).filter_map(|e| e.character.clone()).collect();

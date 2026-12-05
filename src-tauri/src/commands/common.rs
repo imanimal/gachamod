@@ -52,22 +52,13 @@ pub fn reveal_path(path: String) -> Result<()> {
 /// Open a web link in the default browser.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<()> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(gacha_core::Error::Invalid("Only web links open in the browser".into()));
+    // parsed, so the browser gets the normalized link (no spaces, control characters or a host it can't read)
+    match url::Url::parse(&url) {
+        Ok(u) if matches!(u.scheme(), "https" | "http") && u.host().is_some() => open_with_shell(u.as_str()),
+        _ => Err(gacha_core::Error::Invalid("Only web links open in the browser".into())),
     }
-    open_with_shell(&url)
 }
 
 pub fn open_with_shell(target: &str) -> Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flash. The empty "" is start's window title.
-        std::process::Command::new("cmd").args(["/C", "start", ""]).arg(target).creation_flags(0x0800_0000).spawn()?;
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("xdg-open").arg(target).spawn()?;
-    }
-    Ok(())
+    gacha_core::launch::shell_open(target)
 }

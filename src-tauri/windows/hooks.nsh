@@ -128,7 +128,7 @@
   ${AndIf} $UpdateMode <> 1
     DeleteRegKey HKCU "Software\gachamod"
   ${EndIf}
-  ; The gachamod: link handler and .gachamod files gachamod registers itself at start (platform.rs), while they still
+  ; The gachamod: link handler and .gmod files gachamod registers itself at start (platform.rs), while they still
   ; open this copy. Another copy's, or another program's, stay. An upgrade's next start registers them again.
   ${If} $UpdateMode <> 1
     ReadRegStr $R0 HKCU "Software\Classes\gachamod\shell\open\command" ""
@@ -138,6 +138,11 @@
     ReadRegStr $R0 HKCU "Software\Classes\gachamod.pack\shell\open\command" ""
     ${If} $R0 == '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
       DeleteRegKey HKCU "Software\Classes\gachamod.pack"
+      ReadRegStr $R0 HKCU "Software\Classes\.gmod" ""
+      ${If} $R0 == "gachamod.pack"
+        DeleteRegKey HKCU "Software\Classes\.gmod"
+      ${EndIf}
+      ; .gachamod, the name packs had before
       ReadRegStr $R0 HKCU "Software\Classes\.gachamod" ""
       ${If} $R0 == "gachamod.pack"
         DeleteRegKey HKCU "Software\Classes\.gachamod"

@@ -11,7 +11,7 @@ import { errorText, type GameId, type GameState, type ModEntry } from "../../lib
 import { UPDATE_CHECK, newerFile, updatable, updatesAskedAt } from "../../lib/gamebanana";
 import { lang, t, tn } from "../../lib/i18n";
 import { withoutKeys } from "../../lib/menuHints";
-import { useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { menuFor, type MenuEntry } from "../../ui/ContextMenu";
@@ -23,6 +23,7 @@ import { checkForUpdates, getUpdate, openDetails, updateDue, updateInQueue, useU
 import { partlyChecked, searchWords, useCheckingUpdates, useLastCheck } from "./data";
 import { getUpdates } from "./menus";
 import { KindLink } from "./ModCard";
+import { modAdult } from "./Preview";
 import { nameOrder } from "./modFilters";
 import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "./ThumbList";
 
@@ -40,7 +41,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   tabs: ReactNode;
 }) {
   const gid = game.id;
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const queued = useQueuedMods(gid);
   const checking = useCheckingUpdates(gid);
   const checkFill = useProgress(checking && UPDATE_CHECK);
@@ -101,7 +102,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
       menu: () => menu(m),
       lead: <Checkbox checked={on} disabled={!can} onChange={() => flip(m.id)}
         title={can ? (on ? t("Selected. Click to leave it out of Update selected") : t("Click to include it in Update selected")) : t("The update is downloading already")} />,
-      picture: { src: m.preview, thumb: m.thumb, blur: m.nsfw && nsfw !== "show" },
+      picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
       sub: m.character ? <CharLink game={gid} name={m.character} /> : <KindLink mod={m} />,
       meta: <Versions mod={m} />,
       actions: <>

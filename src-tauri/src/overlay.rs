@@ -6,8 +6,8 @@
 use crate::state::{blocking, AppState};
 use gacha_core::model::events;
 use gacha_core::{devtools, gamecheck, keylist, launch, live, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -46,10 +46,13 @@ pub fn on_game_state<R: Runtime>(app: &AppHandle<R>) {
     let Some(st) = app.try_state::<AppState>() else { return };
     let running = launch::running_in(&launch::processes());
     // the skin menu's key or the key list's key may be the app's, each on its own
-    let wanted = st.db.lock().map(|d| {
-        live::menu_keys(&d).iter().any(|(g, _)| running.contains(&g.as_str()))
-            || keylist::window_keys(&d).iter().any(|(g, _)| running.contains(&g.as_str()))
-    }).unwrap_or(false);
+    let (wanted, pad) = st.db.lock().map(|d| {
+        let menus = live::menu_keys(&d);
+        let wanted = menus.iter().any(|(g, _)| running.contains(&g.as_str()))
+            || keylist::window_keys(&d).iter().any(|(g, _)| running.contains(&g.as_str()));
+        (wanted, pad_sets(&menus, &running))
+    }).unwrap_or_default();
+    set_pad_games(pad);
     if wanted { let _ = window(app); } else if let Some(w) = app.get_webview_window(LABEL) { let _ = w.destroy(); }
 }
 
@@ -183,34 +186,53 @@ pub fn game_for<R: Runtime>(app: &AppHandle<R>, combo: &str) -> Option<String> {
     keys.into_iter().find(|(g, s)| s.key == combo && running.contains(&g.as_str())).map(|(g, _)| g)
 }
 
+/// Each running game whose menu a controller opens, with the button sets that open it. Set by on_game_state, which
+/// runs on every game start and stop and every menu change, so the pad thread never reads the database itself.
+static PAD_GAMES: Mutex<Vec<(String, Vec<Vec<String>>)>> = Mutex::new(Vec::new());
+/// The pad thread, woken when PAD_GAMES changes. It sleeps parked while no such game runs.
+static PAD_THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
+/// Bumped on every change to PAD_GAMES, so the thread copies the list only when it changed.
+static PAD_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn pad_sets(menus: &[(String, live::MenuSettings)], running: &[&str]) -> Vec<(String, Vec<Vec<String>>)> {
+    menus.iter().filter(|(g, s)| s.pad && running.contains(&g.as_str()))
+        .map(|(g, s)| (g.clone(), s.binds_of("open").iter().map(|b| b.split_whitespace().map(String::from).collect()).collect()))
+        .collect()
+}
+
+fn set_pad_games(games: Vec<(String, Vec<Vec<String>>)>) {
+    if let Ok(mut g) = PAD_GAMES.lock() { *g = games; }
+    PAD_GEN.fetch_add(1, Ordering::Release);
+    if let Some(t) = PAD_THREAD.get() { t.unpark(); }
+}
+
 /// A controller's buttons that open the menu, like the key: both sticks pressed in until the player picks others
 /// (`MenuSettings::binds`, "open"). The pad is only read while a game with a menu runs.
 pub fn watch_pad<R: Runtime>(app: AppHandle<R>) {
     let _ = std::thread::Builder::new().name("gachamod-pad".into()).spawn(move || {
+        let _ = PAD_THREAD.set(std::thread::current());
         let mut was_down = false;
-        // each game with the button sets that open its menu
-        let mut games: Vec<(String, Vec<Vec<String>>)> = Vec::new();
         // XInput slots with a controller in them; empty ones are asked again only every two seconds
         let mut connected = [false; 4];
         let mut tick = 0u32;
+        // which games want it comes from on_game_state, not a timer
+        let mut games: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+        let mut seen = u64::MAX;
         loop {
-            // look again every two seconds for which games want it, and for controllers plugged in
-            let probe = tick % 50 == 0;
-            if probe {
-                let keys: Vec<_> = app.try_state::<AppState>().and_then(|st| st.db.lock().ok().map(|d| live::menu_keys(&d))).unwrap_or_default()
-                    .into_iter().filter(|(_, s)| s.pad).collect();
-                // the running games are only looked up when a game has a menu the pad opens
-                let running = if keys.is_empty() { Vec::new() } else { launch::running_in(&launch::processes()) };
-                games = keys.into_iter().filter(|(g, _)| running.contains(&g.as_str()))
-                    .map(|(g, s)| { let sets = s.binds_of("open").iter().map(|b| b.split_whitespace().map(String::from).collect()).collect(); (g, sets) }).collect();
+            let version = PAD_GEN.load(Ordering::Acquire);
+            if version != seen {
+                seen = version;
+                games = PAD_GAMES.lock().map(|g| g.clone()).unwrap_or_default();
             }
-            tick = tick.wrapping_add(1);
             if games.is_empty() {
                 was_down = false;
                 tick = 0;
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::park();
                 continue;
             }
+            // nothing says when a controller is plugged in, so empty slots are asked again every two seconds
+            let probe = tick % 50 == 0;
+            tick = tick.wrapping_add(1);
             let pads = devtools::pad_states(&mut connected, probe);
             if pads.is_empty() {
                 was_down = false;

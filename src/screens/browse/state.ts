@@ -3,7 +3,7 @@
 // visit starts plain), what the library has (installed and
 // archived mods by GameBanana id) and opening a mod's page. Owner: BROWSE area.
 import { useEffect, useSyncExternalStore } from "react";
-import { library, type ArchiveEntry, type GameId, type ModEntry } from "../../lib/api";
+import { library, type ArchiveEntry, type GameId, type ModChange, type ModEntry } from "../../lib/api";
 import { type GbCategoryRef, type GbKind, type GbSort } from "../../lib/gamebanana";
 import { closeRoute, currentRoute, go, onApp } from "../../lib/store";
 import { onPublish } from "../library/data";
@@ -53,11 +53,11 @@ export const KINDS: Array<{ value: GbKind; en: string; label: string; title: str
   { value: "weapon", en: "Weapons", label: t("Weapons"), title: t("Weapon models") },
   { value: "tool", en: "Tools and fixes", label: t("Tools and fixes"), title: t("Shaders, effect removers, camera mods, and other fixes") },
   { value: "ui", en: "UI", label: t("UI"), title: t("Menus, icons, and loading screens") },
-  { value: "other", en: "Other", label: t("Other"), title: t("NPCs, objects, and the rest") },
+  { value: "other", en: "Other", label: t("Other"), title: t("NPCs, objects, skins filed under no character, and the rest") },
 ];
 /** A type's tip for one game (Other names Bangboo in Zenless Zone Zero). */
 export const kindTitle = (k: { value: GbKind; title: string }, game: GameId) =>
-  k.value === "other" && game === "zzz" ? t("NPCs, Bangboo, objects, and the rest") : k.title;
+  k.value === "other" && game === "zzz" ? t("NPCs, Bangboo, objects, skins filed under no character, and the rest") : k.title;
 export const kindLabel = (k: GbKind | null) => (k ? KINDS.find((x) => x.value === k)?.label ?? t("All types") : t("All types"));
 
 /** What a visit starts with: GameBanana's Ripe feed (new and just updated mods getting attention), nothing filtered.
@@ -208,8 +208,26 @@ function wire() {
   };
   void library.onChanged((p) => reload(p.game)).catch(() => {});
   onApp((e) => { if (e.type === "library-refresh") reload(e.game); });
-  // a mod turned on or off here or in Mods
-  onPublish((game) => reload(game));
+  // a mod turned on or off here or in Mods: patch the index in place, no reads
+  onPublish((game, change) => { if (!patchLib(game, change)) reload(game); });
+}
+
+/** Swaps changed entries into the index when each one is already there under its mod id (a toggle, a rename). A
+ *  removal, a new install or a moved link can shift the archive too, so those return false and read it again. */
+function patchLib(game: GameId, change: ModChange): boolean {
+  const cur = libs.get(game);
+  if (!cur || libLoading.has(game) || change.removed.length) return false;
+  if (!change.changed.length) return true;
+  const byMod = new Map(cur.byMod);
+  for (const e of change.changed) {
+    const id = e.source?.modId;
+    const list = id ? byMod.get(id) : undefined;
+    if (!list || !list.some((x) => x.id === e.id)) return false;
+    byMod.set(id!, list.map((x) => (x.id === e.id ? e : x)));
+  }
+  libs.set(game, { byMod, archived: cur.archived });
+  libSubs.forEach((f) => f());
+  return true;
 }
 
 /** The library index of a game, loading it on first use and keeping it current. */

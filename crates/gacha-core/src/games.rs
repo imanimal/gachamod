@@ -1,6 +1,7 @@
 //! The game registry and where each game lives on this PC. Owner: SYSTEM area (docs/spec.md).
 //!
-//! `GAMES` is the list of supported games: the built-in table with the remote game data applied (remote_games.rs).
+//! `GAMES` is the list of supported games: the built-in table with the remote game data applied (remote_games.rs),
+//! which can also add a game from `WAITING` (one with no modding scene yet, like Petit Planet).
 //! Detection (`detect`) fills the `game_paths` table from XXMI
 //! Launcher's config first, then known launcher folders and registry keys. Every other area asks this module for a
 //! game's folders through `mods_dir` / `importer_dir` / `game_dir`, never by reading settings itself.
@@ -73,6 +74,9 @@ pub fn all() -> &'static [GameDef] { LIVE.read().ok().and_then(|g| *g).unwrap_or
 /// The built-in table, before any remote data.
 pub fn built_in() -> &'static [GameDef] { BUILT_IN }
 
+/// Games left out of the list until the remote data lists them.
+pub fn waiting() -> &'static [GameDef] { WAITING }
+
 /// Replace the games with a table that has remote data applied. Only remote_games.rs calls this.
 pub(crate) fn set_live(list: &'static [GameDef]) {
     if let Ok(mut g) = LIVE.write() { *g = Some(list); }
@@ -111,11 +115,6 @@ static BUILT_IN: &[GameDef] = &[
     GameDef { id: "ef", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", xxmi: true, gamebanana_id: 21842, gb_character_category: Some(42770),
         accent: "#f2e33a", theme: "ef", exe_names: &["Endfield.exe"], process_names: &["Endfield.exe"],
         folder_names: &["EndField Game"], folder_children: &["Endfield_Data"], steam_app: Some(4732690) },
-    // No mod loader or GameBanana page yet (docs/petit-planet.md). curated/games.json fills both in without a release.
-    // "Petit Planet Game" is HoYoPlay's folder, "PetitPlanet Game" the CN launcher's.
-    GameDef { id: "pp", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", xxmi: false, gamebanana_id: 0, gb_character_category: None,
-        accent: "#7eba72", theme: "pp", exe_names: &["PetitPlanet.exe"], process_names: &["PetitPlanet.exe"],
-        folder_names: &["Petit Planet Game", "PetitPlanet Game"], folder_children: &["PetitPlanet_Data"], steam_app: None },
     // community 3DMigoto loaders, not in XXMI: the user points at the loader's folder (it holds d3dx.ini and Mods).
     // Exe names marked TODO in docs/spec.md are best guesses; SYSTEM confirms or leaves them for the user to set.
     GameDef { id: "pgr", name: "Punishing: Gray Raven", short: "PGR", importer: "3DMigoto", xxmi: false, gamebanana_id: 19942, gb_character_category: Some(35542),
@@ -130,6 +129,16 @@ static BUILT_IN: &[GameDef] = &[
         accent: "#7fb7ff", theme: "default", exe_names: &["StellaSora.exe"], process_names: &["StellaSora.exe"], folder_names: &[], folder_children: &[], steam_app: Some(4813850) },
     GameDef { id: "at", name: "Action Taimanin", short: "Taimanin", importer: "3DMigoto", xxmi: false, gamebanana_id: 26307, gb_character_category: Some(51169),
         accent: "#c05cff", theme: "default", exe_names: &["ActionTaimanin.exe"], process_names: &["ActionTaimanin.exe"], folder_names: &[], folder_children: &[], steam_app: Some(1335200) },
+];
+
+/// Games with no modding scene yet. They stay out of the list until the remote game data sets `listed` for them
+/// (curated/games.json, remote_games.rs), so they can come back without a release.
+static WAITING: &[GameDef] = &[
+    // No mod loader or GameBanana page yet (docs/petit-planet.md).
+    // "Petit Planet Game" is HoYoPlay's folder, "PetitPlanet Game" the CN launcher's.
+    GameDef { id: "pp", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", xxmi: false, gamebanana_id: 0, gb_character_category: None,
+        accent: "#7eba72", theme: "pp", exe_names: &["PetitPlanet.exe"], process_names: &["PetitPlanet.exe"],
+        folder_names: &["Petit Planet Game", "PetitPlanet Game"], folder_children: &["PetitPlanet_Data"], steam_app: None },
 ];
 
 pub fn def(id: &str) -> Option<&'static GameDef> { GAMES.iter().find(|g| g.id == id) }

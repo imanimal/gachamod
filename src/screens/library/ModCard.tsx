@@ -14,7 +14,8 @@ import { CharLink } from "../../ui/Links";
 import { useLiveCharacter, useLiveWaiting } from "../ingame/data";
 import { openDetails, setFavourite, updateInQueue, useUpdating } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
-import { Preview, type NsfwMode } from "./Preview";
+import { Preview, modAdult, type NsfwMode } from "./Preview";
+import type { AdultInfo } from "../../lib/adult";
 import { noteNameClick } from "./renaming";
 import { NameField, useRenameClick } from "../../ui/Rename";
 import { OutfitTag } from "./OutfitTag";
@@ -26,7 +27,8 @@ export interface ModCardProps {
   index: number;
   row: boolean;
   selected: boolean;
-  nsfw: NsfwMode;
+  /** The shared check for mods for adults (`useAdult`). */
+  adult: (m: AdultInfo) => NsfwMode;
   /** Show the character's name (off on a character's own page, where the creator shows instead). */
   showCharacter: boolean;
   health?: ModHealth;
@@ -72,7 +74,7 @@ function brokenTip(health: ModHealth): string {
   return health.reasons.length ? t("{text}: {reasons}", { text, reasons: stops(health.reasons) }) : text;
 }
 
-export const ModCard = memo(function ModCard({ game, mod, index, row, selected, nsfw, showCharacter, health, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held, open, renaming, onRename, onRenamed }: ModCardProps) {
+export const ModCard = memo(function ModCard({ game, mod, index, row, selected, adult, showCharacter, health, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held, open, renaming, onRename, onRenamed }: ModCardProps) {
   const quiet = held === "ignore";
   const cls = ["card", "mod-card", row && "is-row", selected && "sel", !mod.enabled && "is-off"].filter(Boolean).join(" ");
   const broken = health && (health.status === "broken" || health.status === "unfixable");
@@ -90,7 +92,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
       <button type="button" className="mod-card-hit" data-idx={index} aria-pressed={selected} aria-label={mod.name}
         title={tip ?? (mod.enabled ? t("{mod}. Enter opens the details, Space turns it off, Ctrl+click or Ctrl+Space selects", { mod: mod.name }) : t("{mod}. Enter opens the details, Space turns it on, Ctrl+click or Ctrl+Space selects", { mod: mod.name }))}
         onClick={(e) => onOpen(mod, e)}>
-        <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={mod.nsfw && nsfw !== "show"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
+        <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={adult(modAdult(mod)) !== "show"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
       </button>
       <span className="mod-card-body">
         {renaming

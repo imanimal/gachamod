@@ -13,6 +13,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
+mod games;
 mod jobs;
 mod look;
 mod payload;
@@ -188,7 +189,7 @@ fn run(s: Setup) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(s)
-        .invoke_handler(tauri::generate_handler![info, data_size, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer, keep_lang])
+        .invoke_handler(tauri::generate_handler![info, data_size, found_games, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer, keep_lang])
         .setup(move |app| {
             // the page opens in gachamod's language (src/lib/i18n reads it from here)
             let init = format!("window.__GM_SETUP__ = {};", json!({ "look": look, "lang": look::app_lang() }));
@@ -264,6 +265,8 @@ struct Info {
     homepage: &'static str,
     /// An update gachamod downloaded, to install now (`--apply`).
     apply: Option<ApplyInfo>,
+    /// The games a fresh install asks about.
+    games: Vec<games::Choice>,
 }
 
 #[tauri::command]
@@ -295,7 +298,14 @@ fn info(s: State<'_, Setup>) -> Info {
             quiet: s.cli.quiet,
             background: s.cli.open_background,
         }),
+        games: games::choices(),
     }
+}
+
+/// The games on the install card that are on this PC, so the card starts with them ticked.
+#[tauri::command]
+async fn found_games() -> Result<Vec<&'static str>, String> {
+    tauri::async_runtime::spawn_blocking(games::found).await.map_err(|e| e.to_string())
 }
 
 /// How much "delete gachamod's data" would move to the Recycle Bin, in bytes.
@@ -318,10 +328,10 @@ async fn install(app: AppHandle, s: State<'_, Setup>, opts: jobs::InstallOpts) -
     let _busy = Busy::start(&s.busy)?;
     let p = s.payload.clone().ok_or("This setup has no installer inside it.")?;
     let temp = s.temp.clone();
-    // a game's own setup (gachamod-setup-zzz.exe) starts a fresh install in one-game mode for that game
-    let game = if sys::installed().is_none() { look::named_game(&s.look) } else { None };
+    // a fresh install hands the games picked on the card to gachamod's first start
+    let picked = if sys::installed().is_none() { games::in_order(&opts.games) } else { vec![] };
     let dir = tauri::async_runtime::spawn_blocking(move || jobs::install(&app, &p, &temp, &opts)).await.map_err(|e| e.to_string())??;
-    if let Some(g) = game { look::leave_game_note(&g); }
+    if !picked.is_empty() { games::leave_note(&picked); }
     Ok(dir.display().to_string())
 }
 
@@ -363,9 +373,9 @@ async fn apply(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
-/// The newest version on GitHub.
+/// GitHub's Latest release: its version and kind (next, fix or revert).
 #[tauri::command]
-async fn latest() -> Result<String, String> { jobs::latest_version().await }
+async fn latest() -> Result<jobs::Latest, String> { jobs::latest_version().await }
 
 #[tauri::command]
 async fn uninstall(app: AppHandle, s: State<'_, Setup>, delete_data: bool) -> Result<(), String> {

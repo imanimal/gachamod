@@ -1,6 +1,7 @@
 // Tests for the banner's picks: the list file, the pick of the day and how the sources' slides merge.
 import { describe, expect, it } from "vitest";
-import { adultName, dayOrder, mergeSlides, pickOfDay, readPicks, type BannerSlide } from "./bannerPicks";
+import { dayOrder, mergeSlides, pickOfDay, readPicks, type BannerSlide } from "./bannerPicks";
+import { adultName } from "../../lib/adult";
 import type { GbCard } from "../../lib/gamebanana";
 
 describe("readPicks", () => {

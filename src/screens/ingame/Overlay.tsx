@@ -20,7 +20,9 @@ import { installUndoKeys } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
 import "../../lib/places";
 import { modOutfit } from "../../lib/outfits";
-import { pref, useNsfw } from "../../lib/prefs";
+import { pref } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
+import { modAdult } from "../library/Preview";
 import { back, consumeRoute, currentGame, currentRoute, go, onApp, refreshGames, reloadKeyOf, replaceRoute, setGame, useBadges, useGameId, useGames, useRoute, type Route, type View } from "../../lib/store";
 import { held, listen } from "../../lib/tauri";
 import { applyGameTheme } from "../../lib/theme";
@@ -154,6 +156,7 @@ function useMods(game: GameId, opened: number): [ModEntry[] | null, () => Promis
 function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState | null; opened: number; openTab: "keys" | null }) {
   const info = useLive(game);
   const [mods, reloadMods, modsError] = useMods(game, opened);
+  const adult = useAdult();
   const kl = useKeyList(game, opened);
   const keysOn = kl.list?.settings.on ?? true;
   const tabList = keysOn ? TABS : TABS.filter((x) => x !== "keys");
@@ -340,18 +343,23 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   // Browse and Downloads: the focus goes to the first card or row once one shows (the tile that had it is gone), unless
   // the player put it somewhere meanwhile
   const pageKey = tab === "browse" ? `browse:${route.user ?? ""}` : tab;
+  // the page's DOM changes say when a card arrives, however slow GameBanana is; loading skeletons can't take focus
   useEffect(() => {
     if (tab !== "browse" && tab !== "downloads") return;
-    const sel = tab === "browse" ? ".ov-page .gb-card" : ".ov-page .dl-item button, .ov-page button";
-    let n = 0;
-    const timer = window.setInterval(() => {
+    const host = root.current;
+    if (!host) return;
+    const sel = tab === "browse" ? ".ov-page .gb-card:not(.gb-card-skel)" : ".ov-page .dl-item button, .ov-page button";
+    const tryFocus = () => {
       const a = document.activeElement;
-      const free = !a || a === document.body || !root.current?.contains(a);
-      const el = free ? root.current?.querySelector<HTMLElement>(sel) : null;
-      if (el) el.focus({ preventScroll: true });
-      if (!free || el || ++n > 40) window.clearInterval(timer);
-    }, 80);
-    return () => window.clearInterval(timer);
+      if (a && a !== document.body && host.contains(a)) return true;
+      const el = host.querySelector<HTMLElement>(sel);
+      el?.focus({ preventScroll: true });
+      return !!el;
+    };
+    if (tryFocus()) return;
+    const mo = new MutationObserver(() => { if (tryFocus()) mo.disconnect(); });
+    mo.observe(host, { childList: true, subtree: true });
+    return () => mo.disconnect();
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game's answer came in after the menu opened: the focus follows to the character on screen, unless the player
   // moved in the menu meanwhile
@@ -506,6 +514,8 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   ];
 
   const modOf = (id: string) => mods?.find((m) => m.id === id) ?? null;
+  /** A listed mod's picture blurs as a mod for adults; one not read yet blurs unless they show, since it could be marked. */
+  const blurOf = (id: string, name: string) => { const m = modOf(id); return adult(m ? modAdult(m) : { name, nsfw: true }) !== "show"; };
   /** Right-click menu of a live skin. */
   const skinMenuOf = (w: Who, slot: number, full: ModEntry | null): MenuEntry[] => [
     { label: t("Show in game"), icon: "eye", keys: "Enter", onClick: () => void pick(w, slot) },
@@ -612,7 +622,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                         const full = modOf(m.modId);
                         const fresh = !!info && isNewSkin(game, info, who.group!, m.modId);
                         return (
-                          <Tile key={m.modId} i={i + 1} on={who.group!.active === m.slot} busy={busy === `${who.name}-${m.slot}`} name={m.name} preview={m.preview} thumb={full?.thumb ?? m.thumb} blur={full?.nsfw}
+                          <Tile key={m.modId} i={i + 1} on={who.group!.active === m.slot} busy={busy === `${who.name}-${m.slot}`} name={m.name} preview={m.preview} thumb={full?.thumb ?? m.thumb} blur={blurOf(m.modId, m.name)}
                             outfit={tileOutfit(full)} fresh={fresh} onHint={tipFor(who.name, fresh)} shift={!!full && !!who.showing && who.group!.active !== m.slot}
                             title={who.group!.active === m.slot ? t("{name} is showing", { name: m.name }) : !m.enabled ? t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })
                               : who.showing && full ? t("Show {name}. Shift+click or Shift+Enter shows it next to {showing} instead, and it stops switching in game", { name: m.name, showing: who.showing })
@@ -630,7 +640,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
                       {who.group ? t("Other mods") : t("Mods")}</h2>
                     <div className="ov-grid">
                       {who.mods.filter((m) => !words || who.name.toLowerCase().includes(words) || m.name.toLowerCase().includes(words)).map((m, i) => (
-                        <Tile key={m.id} i={i} on={m.enabled} check shift={!m.enabled && !!m.character} busy={busy === m.id} name={m.name} preview={m.preview} thumb={m.thumb} blur={m.nsfw}
+                        <Tile key={m.id} i={i} on={m.enabled} check shift={!m.enabled && !!m.character} busy={busy === m.id} name={m.name} preview={m.preview} thumb={m.thumb} blur={adult(modAdult(m)) !== "show"}
                           outfit={tileOutfit(m)} title={m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
                             : m.character ? t("Turn on {name} and {character}'s other mods off. Shift+click keeps them on", { name: m.name, character: m.character })
                             : t("{name} is off. Click to turn it on", { name: m.name })}
@@ -643,7 +653,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
             )}
           </>)
         ) : tab === "keys" ? (
-          <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} />
+          <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} blurOf={blurOf} />
         ) : tab === "browse" ? (
           // the app's own browser and creator pages, scrolling inside the menu
           <div className="ov-page ov-scroll" key={route.user ?? "mods"}>
@@ -708,14 +718,13 @@ function Tile({ i, on, check, busy, name, preview, thumb, icon = "mods", blur, f
   outfit?: { character: string; name: string } | null;
   onPick: (shift: boolean) => void; onMore?: () => void; onHint?: (on: boolean) => void; menu?: () => MenuEntry[];
 }) {
-  const nsfw = useNsfw();
   return (
     <div className="ov-cell" style={{ "--i": Math.min(i, 16) } as React.CSSProperties} onContextMenu={menu ? menuHandler(menu) : undefined}>
       <button type="button" role={check ? "checkbox" : "radio"} aria-checked={on} data-shift={shift || undefined} className={`ov-tile${on ? " on" : ""}${busy ? " busy" : ""}`}
         onClick={(e) => onPick(e.shiftKey)} title={title}
         onFocus={() => onHint?.(true)} onBlur={() => onHint?.(false)} onMouseEnter={() => onHint?.(true)} onMouseLeave={() => onHint?.(false)}
         onKeyDown={(e) => { if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); onPick(true); } }}>
-        <span className={`ov-pic${blur && nsfw !== "show" ? " blur" : ""}`}><TilePic preview={preview} thumb={thumb} icon={icon} /></span>
+        <span className={`ov-pic${blur ? " blur" : ""}`}><TilePic preview={preview} thumb={thumb} icon={icon} /></span>
         <span className="ov-label"><span className="ov-t">{name}{outfit && <span className="ov-outfit"
           title={t("Made for {name}'s {outfit} outfit, so it only shows while {name} wears that outfit in game", { name: outfit.character, outfit: outfit.name })}> · {outfit.name}</span>}</span>{fresh && <span className="ov-new">{t("New")}</span>}{on && <span className="ov-check"><Icon name="check" /></span>}</span>
       </button>
@@ -731,7 +740,7 @@ function ModDetail({ game, m, group, busy, onShow, onTurn, onKeys, onTag }: {
   /** A tag: the list shows every character with a mod that has it. */
   onTag: (tag: string) => void;
 }) {
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const src = fileUrl(m.preview);
   const slot = group?.group?.mods.find((x) => x.modId === m.id)?.slot ?? 0;
   const showing = !!group?.group && group.group.active === slot;
@@ -739,7 +748,7 @@ function ModDetail({ game, m, group, busy, onShow, onTurn, onKeys, onTag }: {
     m.installedAt ? t("Installed {when}", { when: timeAgo(m.installedAt) }) : null].filter(Boolean);
   return (
     <>
-      <div className={`ov-detail-pic${m.nsfw && nsfw !== "show" ? " blur" : ""}`}>{src ? <LazyImg src={src} alt="" draggable={false} wait={t("Loading the picture")} /> : <Icon name="mods" />}</div>
+      <div className={`ov-detail-pic${adult(modAdult(m)) !== "show" ? " blur" : ""}`}>{src ? <LazyImg src={src} alt="" draggable={false} wait={t("Loading the picture")} /> : <Icon name="mods" />}</div>
       <div className="ov-detail-t">
         <h1>{m.name}</h1>
         <div className="ov-detail-who">

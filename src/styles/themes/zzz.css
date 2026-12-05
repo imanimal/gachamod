@@ -115,6 +115,8 @@
   .seg-o.on:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 999px 0 0 999px; }
   .seg-o.on:last-child { clip-path: polygon(.55rem 0, 100% 0, 100% 100%, 0 100%); border-radius: 0 999px 999px 0; }
   .seg-o.on .i { color: #0a0a0a; }
+  .seg-sm .seg-o { padding: 0 .7rem; }
+  .seg-sm .seg-o.on { padding: 0 .9rem; }
   /* the slanted block's clip-path would cut its own focus ring, so the whole capsule takes it */
   .seg:has(> .seg-o.on:focus-visible), &.kbd .seg:has(> .seg-o.on:focus) { outline: 2px solid var(--ring); outline-offset: 2px; }
   &.pad .seg:has(> .seg-o.on:focus) { outline-width: 3px; outline-offset: 3px; }

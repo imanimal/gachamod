@@ -57,7 +57,7 @@ Added Dec 2026. A click on Sign in tries these in order (`gb_sign_in`, `gacha_co
    Floorp; the default browser first, each browser's install default before its other profiles) are read for
    `gamebanana.com` and `.gamebanana.com` cookies, one cookie set per container. The first set `whoami` accepts is
    kept like a window sign-in, with `account.gbVia` set to the browser's name. The toast and Settings say which
-   browser, and offer "Use another account" (sign out, then the window).
+   browser, and offer "Switch account" (sign out, then the window).
 2. **GameBanana's page in the default browser**, when that's Firefox-like. The app watches the profile folders and
    their `sessionstore-backups` (notify, no timer), and after each burst of changes to the cookie files checks any
    cookie set it hasn't tried. Ten minutes without one ends the wait with `gb-login-closed`. "Sign in here instead"

@@ -14,10 +14,11 @@ function bare(url: string): string {
 const HOST = String.raw`^(?:https?:\/\/)?(?:www\.)?gamebanana\.com`;
 
 /** A tool's id from a GameBanana tool page link or a 1-click link for a tool
- *  ("gachamod:https://gamebanana.com/mmdl/1857996,Tool,24821"), else null. */
+ *  ("gachamod:https://gamebanana.com/mmdl/1857996,Tool,24821", "gachamod://gb/Tool/24821/<archive URL>"), else null. */
 export function toolIdFromLink(url: string): number | null {
   const s = bare(url);
-  const m = new RegExp(`${HOST}\\/mmdl\\/\\d+,Tool,(\\d+)`, "i").exec(s) ?? new RegExp(`${HOST}\\/tools\\/(\\d+)(?:[\\/,]|$)`, "i").exec(s);
+  const m = new RegExp(`${HOST}\\/mmdl\\/\\d+,Tool,(\\d+)`, "i").exec(s) ?? new RegExp(`${HOST}\\/tools\\/(\\d+)(?:[\\/,]|$)`, "i").exec(s)
+    ?? /^gb\/Tool\/(\d+)(?:\/|$)/i.exec(s);
   const id = m ? Number(m[1]) : 0;
   return id > 0 ? id : null;
 }

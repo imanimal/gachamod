@@ -37,7 +37,8 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
   const v = useModsView(gid, visible, kinds, true);
   const icons = useMemo(() => new Map((roster ?? []).map((x) => [x.name.toLowerCase(), x.icon])), [roster]);
   const size = useMemo(() => v.own.reduce((n, m) => n + m.sizeBytes, 0), [v.own]);
-  const scanFill = useProgress(scanning && "library_scan");
+  // only the empty list's Rescan button draws the fill, so a full grid doesn't redraw on every scan step
+  const scanFill = useProgress(scanning && !visible.length && "library_scan");
   const sub = failure ? undefined : !loaded && !mods.length ? t("Reading the Mods folder")
     : tn(v.own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: v.counts.on, size: formatBytes(size) });
 

@@ -29,7 +29,7 @@ fn opened_from_args<I: IntoIterator<Item = String>>(args: I) -> Vec<Opened> {
         // come percent-encoded (no "://" left in it)
         if lower.starts_with("gachamod:") { Some(Opened::Link { url: a }) }
         // a pack opens its importer; an archive (Open with, or a path on the command line) installs into the current game
-        else if [".gachamod", ".zip", ".7z", ".rar"].iter().any(|x| lower.ends_with(x)) { Some(Opened::File { path: a }) }
+        else if [".gmod", ".gachamod", ".zip", ".7z", ".rar"].iter().any(|x| lower.ends_with(x)) { Some(Opened::File { path: a }) }
         else if lower.contains("://") && !lower.starts_with("http") { Some(Opened::Link { url: a }) }
         else { None }
     }).collect()
@@ -306,10 +306,16 @@ pub fn run() {
             });
             let off = app.state::<state::AppState>().db.lock().map(|db| gacha_core::platform::turned_off(&db)).unwrap_or_default();
             if let Ok(exe) = std::env::current_exe() { let _ = gacha_core::platform::register_free(&exe, &off); }
-            // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive. It holds the
-            // database the whole time, so it starts last and off the main thread: setup never waits on it to paint
+            // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive. It runs off
+            // the main thread and takes the database for one mod at a time, so commands never wait on the whole trash
             let purge_db = app.state::<state::AppState>().db.clone();
-            std::thread::spawn(move || { if let Ok(db) = purge_db.lock() { let _ = gacha_core::library::purge_expired(&db); } });
+            std::thread::spawn(move || {
+                let ids = purge_db.lock().ok().and_then(|d| gacha_core::library::expired_trash_ids(&d).ok()).unwrap_or_default();
+                // a row restored or purged in between is read again and skipped
+                for id in ids {
+                    if let Ok(d) = purge_db.lock() { let _ = gacha_core::library::trash_purge(&d, Some(id)); }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -385,6 +391,11 @@ pub fn run() {
             commands::account::gb_mod_me,
             commands::account::gb_following,
             commands::account::gb_content_settings,
+            commands::account::gb_remote_state,
+            commands::account::gb_remote_pair,
+            commands::account::gb_remote_enroll,
+            commands::account::gb_remote_unpair,
+            commands::account::gb_remote_queue,
             commands::modtools::fixes_info,
             commands::modtools::fixes_health,
             commands::modtools::fixes_apply,
@@ -485,7 +496,7 @@ pub fn run() {
             commands::system::xxmi_uninstall,
             commands::system::app_reset,
             commands::system::app_relaunch,
-            commands::system::setup_game,
+            commands::system::setup_games,
             commands::system::launch_config_get,
             commands::system::launch_config_set,
             commands::system::launch_unsafe_off,
@@ -532,6 +543,7 @@ pub fn run() {
             commands::app::app_update_check,
             commands::app::app_update_status,
             commands::app::app_update_install,
+            commands::app::app_update_done,
             // ── SETTINGS/AI ──
             commands::ai::ai_chatbots_installed,
             commands::ai::ai_clis,
@@ -604,7 +616,7 @@ mod tests {
         assert_eq!(kinds(&["gachamod:https://files.gamebanana.com/mods/coca_cola.zip"]), vec!["link gachamod:https://files.gamebanana.com/mods/coca_cola.zip"]);
         assert_eq!(kinds(&["GACHAMOD:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1%2CMod%2C2"]), vec!["link GACHAMOD:https%3A%2F%2Fgamebanana.com%2Fmmdl%2F1%2CMod%2C2"]);
         assert_eq!(kinds(&["gachamod://play/zzz"]), vec!["link gachamod://play/zzz"]);
-        assert_eq!(kinds(&[r"D:\Downloads\Ellen Maid.zip", r"C:\Shared\Team.gachamod"]), vec![r"file D:\Downloads\Ellen Maid.zip", r"file C:\Shared\Team.gachamod"]);
+        assert_eq!(kinds(&[r"D:\Downloads\Ellen Maid.zip", r"C:\Shared\Team.gmod", r"C:\Shared\Old.gachamod"]), vec![r"file D:\Downloads\Ellen Maid.zip", r"file C:\Shared\Team.gmod", r"file C:\Shared\Old.gachamod"]);
         assert!(kinds(&["--disable-gpu", "https://gamebanana.com/mods/1", r"C:\notes.txt"]).is_empty());
     }
 

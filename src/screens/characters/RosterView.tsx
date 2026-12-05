@@ -7,26 +7,28 @@
 // The page stays as bare as the roster always was: anything new goes to All mods, not here.
 // Owner: LIBRARY area (docs/spec.md, "Library").
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { dialogs, fileUrl, type GameId, type ModEntry } from "../../lib/api";
-import { charCount, charNoun } from "../../lib/games";
+import { dialogs, errorText, fileUrl, PACK_EXTS, type GameId, type ModEntry } from "../../lib/api";
+import { charCount, charNoun, gameShort } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { oxford } from "../../lib/notes";
 import { usePortrait, usePortraitBatch } from "../../lib/portraits";
-import { useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { useProgress } from "../../lib/progress";
-import { consumeRoute, emitApp, go, useRoute } from "../../lib/store";
+import { consumeRoute, emitApp, go, useGames, useRoute } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
-import { menuHandler } from "../../ui/ContextMenu";
+import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
 import { Button, Chip, Empty, IconButton, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
 import { LazyImg } from "../../ui/LazyImg";
 import { Popover } from "../../ui/Popover";
+import { toast } from "../../ui/toast";
 import { modMatches, searchWords } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
 import { KindIcon } from "../library/KindIcon";
 import { LIB_KINDS, libKind } from "../library/kinds";
 import { characterMenu } from "../library/menus";
+import { modAdult } from "../library/Preview";
 import { byUid, dismissForeign, forgetUid, forgetUnrecognised, importForeign, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useForeign, useOwned, useUnrecognised,
   type OwnedSource } from "./owned";
 import { rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
@@ -126,15 +128,16 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
             onEnter={() => { if (search === dSearch) focusFirst(); else wantFirst.current = true; }} />
           <Toggle checked={view.onlyWithMods} onChange={(v) => setView({ onlyWithMods: v })} label={t("Only with mods")}
             title={t("Leave out {noun} with no mods installed", { noun: noun.toLowerCase() })} />
-          <Chip on={!!view.owned} icon={view.owned ? "check" : undefined} count={ownedCount} onClick={() => setView({ owned: !view.owned })}
-            title={view.owned ? t("Show every {noun}", { noun: one }) : t("Only the {noun} you own. Mark one with O or the right-click menu, or import them all", { noun: noun.toLowerCase() })}>{t("Owned")}</Chip>
+          {view.owned && (
+            <Chip on icon="check" count={ownedCount} onClick={() => setView({ owned: false })} title={t("Show every {noun}", { noun: one })}>{t("Owned")}</Chip>
+          )}
           <Select<RosterSort> value={view.sort} onChange={(v) => setView({ sort: v })} title={t("Sort the roster")}
             options={[{ value: "mods", label: t("Most mods") }, { value: "recent", label: t("Recently modded") }, { value: "name", label: t("Name") }]} />
           {hiddenCount > 0 && (
             <Chip on={showHidden} icon="hide" count={hiddenCount} onClick={() => setShowHidden((v) => !v)}
               title={showHidden ? t("Leave out the ones you hid") : t("Show the ones you hid. To bring one back for good, right-click and pick Show in the roster")}>{t("Hidden")}</Chip>
           )}
-          <ImportOwned game={game} />
+          <RosterMore game={game} ownedOnly={!!view.owned} setOwnedOnly={(v) => setView({ owned: v })} />
         </>} />
 
       {notice}
@@ -152,7 +155,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
         </Empty>
       ) : !shown.length && !kinds.length ? (
         view.owned && !q && !ownedCount ? (
-          <Empty icon="characters" title={t("No owned {noun} yet", { noun: noun.toLowerCase() })} actions={<ImportOwned game={game} primary />}>
+          <Empty icon="characters" title={t("No owned {noun} yet", { noun: noun.toLowerCase() })} actions={<ImportOwnedButton game={game} />}>
             {t("Import them from an optimizer or scanner export (drop the file here), or press O on one to mark it.")}
           </Empty>
         ) : (
@@ -175,11 +178,11 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
 }
 
 const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const p = usePortrait(game, c.name, c.icon);
   const [broken, setBroken] = useState(false);
   useEffect(() => { setBroken(false); }, [p.src]);
-  const wearing = c.mods.find((m) => m.enabled && m.preview && !(m.nsfw && nsfw !== "show"));
+  const wearing = c.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
   const n = c.mods.length;
   const initials = c.name.split(/[\s:()]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const onKey = (e: KeyboardEvent) => {
@@ -191,7 +194,7 @@ const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
   const mods = !n ? t("no mods yet") : c.on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on: c.on }) : tn(n, "{n} mod, default outfit", "{n} mods, default outfit");
   return (
     <button type="button" className={`portrait roster-tile${n ? "" : " dim"}${c.hidden ? " is-hidden" : ""}${c.owned ? " is-owned" : ""}`}
-      title={c.owned ? t("{name}: {mods}, owned. Press O to mark as not owned", { name: c.name, mods }) : t("{name}: {mods}. Press O to mark as owned", { name: c.name, mods })}
+      title={c.owned ? t("{name}: {mods}, owned", { name: c.name, mods }) : t("{name}: {mods}", { name: c.name, mods })}
       data-name={c.name} onClick={() => go({ view: "library", character: c.name })} onKeyDown={onKey}
       onContextMenu={menuHandler(() => characterMenu(game, c.name, true))}>
       {wearing && <span className="portrait-bg"><LazyImg src={fileUrl(wearing.thumb ?? wearing.preview)} alt="" decoding="async" /></span>}
@@ -209,8 +212,8 @@ const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
 
 /** A type of mod without a character (UI, Weapons ...): its icon, and behind it a mod of that type that's on. */
 function KindTile({ k }: { k: KindTileData }) {
-  const nsfw = useNsfw();
-  const showing = k.mods.find((m) => m.enabled && m.preview && !(m.nsfw && nsfw !== "show"));
+  const adult = useAdult();
+  const showing = k.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
   const n = k.mods.length, on = k.mods.filter((m) => m.enabled).length;
   const mods = on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on }) : tn(n, "{n} mod", "{n} mods");
   return (
@@ -259,24 +262,79 @@ export function OwnedDropNote({ game }: { game: GameId }) {
   );
 }
 
-/** The Import button: pick an export file, read the player's profile by UID, or paste an export or a list of names.
- *  It also saves the owned list as gachamod's own file. */
-function ImportOwned({ game, primary }: { game: GameId; primary?: boolean }) {
+/** The header's Share & import menu: sharing and importing .gmod files, and the owned list, which few people need, so it
+ *  stays in here. */
+function RosterMore({ game, ownedOnly, setOwnedOnly }: { game: GameId; ownedOnly: boolean; setOwnedOnly: (v: boolean) => void }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const games = useGames();
+  const owned = useOwned(game);
+  const g = games.find((x) => x.id === game);
+  const withMods = games.filter((x) => x.modsDir && x.modCount > 0);
+  const noun = charNoun(game).toLowerCase();
+  const n = owned?.size ?? 0;
+  const importPack = async () => {
+    try {
+      const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: PACK_EXTS });
+      if (files?.[0]) emitApp({ type: "open-pack", path: files[0] });
+    } catch (e) { toast(errorText(e), true); }
+  };
+  const items = (btn: HTMLElement): MenuEntry[] => [
+    g && { label: t("Share {game} library", { game: gameShort(g) }), icon: "share", disabled: !g.modCount,
+      title: g.modCount ? t("Every {game} mod and profile in one .gmod file", { game: gameShort(g) }) : t("This game has no mods to share yet"),
+      onClick: () => emitApp({ type: "export-pack", game, scope: "game" }) },
+    withMods.length > 1 && { label: t("Share every game"), icon: "share", title: t("Mods and profiles for {games}", { games: withMods.map((x) => gameShort(x)).join(", ") }),
+      onClick: () => emitApp({ type: "export-pack", game, scope: "all" }) },
+    { label: t("Import a .gmod"), icon: "import", title: t("Add the mods and profiles from a .gmod file someone shared"), onClick: () => void importPack() },
+    "-",
+    { label: t("Show only owned {noun}", { noun }), checked: ownedOnly, title: t("Mark one as owned with O or the right-click menu"), onClick: () => setOwnedOnly(!ownedOnly) },
+    { label: t("Import owned {noun}", { noun }), icon: "file", title: t("From an optimizer or scanner export (GOOD, SROD, ZOD, Enka.Network), any JSON that lists them, or pasted names. Dropping the file on this page works too"),
+      onClick: () => setAnchor(btn) },
+    { label: t("Save owned list as a file"), icon: "export", disabled: !n,
+      title: n ? t("Saves the {count} you own as a JSON file. Import it here to get them back, on this PC or another", { count: charCount(game, n) }) : t("Mark some {noun} as owned first", { noun }),
+      onClick: () => void saveOwned(game) },
+    { label: t("Clear owned list"), icon: "x", disabled: !n,
+      title: n ? t("Marks all {count} as not owned. Undo brings them back", { count: charCount(game, n) }) : t("Mark some {noun} as owned first", { noun }),
+      onClick: () => void setOwned(game, [...(owned?.values() ?? [])], false, true) },
+  ];
+  return (
+    <>
+      <Button icon="share" iconRight="down" title={t("Share your mods as a .gmod file, import one, or import the {noun} you own", { noun })} aria-haspopup="menu"
+        onClick={(e) => { if (anchor) { setAnchor(null); return; } openMenu(e.currentTarget, items(e.currentTarget)); }}>{t("Share & import")}</Button>
+      {anchor && <OwnedImport game={game} anchor={anchor} onClose={() => setAnchor(null)} />}
+    </>
+  );
+}
+
+/** The Import owned button on the empty "No owned agents yet" page. */
+function ImportOwnedButton({ game }: { game: GameId }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <Button variant="primary" icon="import" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!anchor}
+        title={t("From an optimizer or scanner export (GOOD, SROD, ZOD, Enka.Network), any JSON that lists them, or pasted names. Dropping the file on this page works too")}>
+        {t("Import owned")}
+      </Button>
+      {anchor && <OwnedImport game={game} anchor={anchor} onClose={() => setAnchor(null)} />}
+    </>
+  );
+}
+
+/** Importing owned characters: pick an export file, read the player's profile by UID, or paste an export or a list
+ *  of names. */
+function OwnedImport({ game, anchor, onClose }: { game: GameId; anchor: HTMLElement; onClose: () => void }) {
   const [text, setText] = useState("");
   const [uid, setUid] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<"file" | "uid" | "text" | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const noun = charNoun(game).toLowerCase();
-  const owned = useOwned(game);
   const enka = byUid(game);
-  useEffect(() => { if (anchor && enka) void savedUid(game).then((v) => { setSaved(!!v); setUid((u) => u || v); }); }, [anchor, enka, game]);
+  useEffect(() => { if (enka) void savedUid(game).then((v) => { setSaved(!!v); setUid((u) => u || v); }); }, [enka, game]);
   const run = async (from: OwnedSource) => {
     setBusy("uid" in from ? "uid" : "text" in from ? "text" : "file");
     const r = await importOwned(game, from);
     setBusy(null);
-    if (r) { setAnchor(null); setText(""); }
+    if (r) onClose();
   };
   const uidOk = /^\d{6,10}$/.test(uid.trim());
   const pick = async () => {
@@ -286,47 +344,29 @@ function ImportOwned({ game, primary }: { game: GameId; primary?: boolean }) {
   };
   return (
     <>
-      <Button variant={primary ? "primary" : "secondary"} icon="import" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
-        aria-haspopup="dialog" aria-expanded={!!anchor}
-        title={t("Mark the {noun} you own: from an optimizer or scanner export (GOOD, SROD, ZOD, Enka.Network), any JSON that lists them, or pasted names. Dropping the file on this page works too", { noun })}>
-        {t("Import owned")}
-      </Button>
       <input ref={file} type="file" accept=".json,.txt,.csv,application/json,text/plain" hidden
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void f.text().then((txt) => run({ text: txt })); }} />
-      {anchor && (
-        <Popover anchor={anchor} onClose={() => setAnchor(null)} label={t("Import owned {noun}", { noun })} width="24em">
-          <div className="own-import" onKeyDown={(e) => {
-            if (e.key !== "Enter" || busy) return;
-            if ((e.target as HTMLElement).closest(".own-uid")) { e.preventDefault(); if (uidOk) void run({ uid }); }
-            else if (e.ctrlKey && text.trim()) { e.preventDefault(); void run({ text }); }
-          }}>
-            <Button variant="primary" icon="file" busy={busy === "file"} onClick={() => void pick()} title={t("Genshin Optimizer (GOOD), Star Rail Optimizer (SROD), Zenless Optimizer (ZOD), Enka.Network, HSR scanners, Fribbels, Inventory Kamera, wuwatracker, a file gachamod saved, or any JSON that lists them.")}>{t("Choose an export file")}</Button>
-            {enka && (
-              <div className="own-uid">
-                <TextField label={t("Or read your profile by UID")} value={uid} onChange={(v) => setUid(v.replace(/\D/g, ""))} placeholder={t("9 or 10 digits")} />
-                <Button busy={busy === "uid"} disabled={!uidOk || !!busy} onClick={() => void run({ uid })}
-                  title={t("Reads your public profile on Enka.Network (no sign-in). Enter")}>{t("Read profile")}</Button>
-                <span className="hint">{t("Marks the {noun} on your in-game showcase, so put the ones you have there first.", { noun })}</span>
-                {saved && <Button size="sm" variant="ghost" onClick={() => { void forgetUid(game); setSaved(false); setUid(""); }}
-                  title={t("gachamod keeps the UID you read last to fill this field. This removes it")}>{t("Forget my UID")}</Button>}
-              </div>
-            )}
-            <TextField multiline rows={4} value={text} onChange={setText} placeholder={t("Or paste names, one per line, or the text of an export")} />
-            <Button busy={busy === "text"} disabled={!text.trim() || !!busy} onClick={() => void run({ text })} title="Ctrl+Enter">{t("Mark as owned")}</Button>
-            <div className="own-save">
-              <Button size="sm" variant="ghost" icon="export" disabled={!owned?.size} onClick={() => void saveOwned(game)}
-                title={owned?.size ? t("Saves the {count} you own as a JSON file. Import it here to get them back, on this PC or another", { count: charCount(game, owned.size) })
-                  : t("Mark some {noun} as owned first", { noun })}>
-                {t("Save my list as a file")}
-              </Button>
-              <Button size="sm" variant="ghost" icon="x" disabled={!owned?.size} onClick={() => void setOwned(game, [...(owned?.values() ?? [])], false, true)}
-                title={owned?.size ? t("Marks all {count} as not owned. Undo brings them back", { count: charCount(game, owned.size) }) : t("Mark some {noun} as owned first", { noun })}>
-                {t("Clear owned list")}
-              </Button>
+      <Popover anchor={anchor} onClose={onClose} label={t("Import owned {noun}", { noun })} width="24em">
+        <div className="own-import" onKeyDown={(e) => {
+          if (e.key !== "Enter" || busy) return;
+          if ((e.target as HTMLElement).closest(".own-uid")) { e.preventDefault(); if (uidOk) void run({ uid }); }
+          else if (e.ctrlKey && text.trim()) { e.preventDefault(); void run({ text }); }
+        }}>
+          <Button variant="primary" icon="file" busy={busy === "file"} onClick={() => void pick()} title={t("Genshin Optimizer (GOOD), Star Rail Optimizer (SROD), Zenless Optimizer (ZOD), Enka.Network, HSR scanners, Fribbels, Inventory Kamera, wuwatracker, a file gachamod saved, or any JSON that lists them.")}>{t("Choose an export file")}</Button>
+          {enka && (
+            <div className="own-uid">
+              <TextField label={t("Or read your profile by UID")} value={uid} onChange={(v) => setUid(v.replace(/\D/g, ""))} placeholder={t("9 or 10 digits")} />
+              <Button busy={busy === "uid"} disabled={!uidOk || !!busy} onClick={() => void run({ uid })}
+                title={t("Reads your public profile on Enka.Network (no sign-in). Enter")}>{t("Read profile")}</Button>
+              <span className="hint">{t("Marks the {noun} on your in-game showcase, so put the ones you have there first.", { noun })}</span>
+              {saved && <Button size="sm" variant="ghost" onClick={() => { void forgetUid(game); setSaved(false); setUid(""); }}
+                title={t("gachamod keeps the UID you read last to fill this field. This removes it")}>{t("Forget my UID")}</Button>}
             </div>
-          </div>
-        </Popover>
-      )}
+          )}
+          <TextField multiline rows={4} value={text} onChange={setText} placeholder={t("Or paste names, one per line, or the text of an export")} />
+          <Button busy={busy === "text"} disabled={!text.trim() || !!busy} onClick={() => void run({ text })} title="Ctrl+Enter">{t("Mark as owned")}</Button>
+        </div>
+      </Popover>
     </>
   );
 }

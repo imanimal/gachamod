@@ -25,8 +25,6 @@ export const demoDb = {
     game({ id: "ef", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", gamebananaId: 21842, gbCharacterCategory: 42770, accent: "#f2e33a", theme: "ef",
       installed: true, gameDir: "C:\\Program Files\\GRYPHLINK\\games\\EndField Game", importerDir: xx("EFMI"), modsDir: `${xx("EFMI")}\\Mods`, viaXxmi: true,
       importerVersion: "1.2.3", importerLatest: "1.2.3", shown: true }),
-    game({ id: "pp", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", gamebananaId: 0, accent: "#7eba72", theme: "pp",
-      installed: true, gameDir: "C:\\Program Files\\HoYoPlay\\games\\Petit Planet Game", shown: true }),
     game({ id: "pgr", name: "Punishing: Gray Raven", short: "PGR", importer: "3DMigoto", gamebananaId: 19942, gbCharacterCategory: 35542, accent: "#e8433d" }),
     game({ id: "p5x", name: "Persona 5: The Phantom X", short: "P5X", importer: "3DMigoto", gamebananaId: 20149, accent: "#e6001a" }),
     game({ id: "gf2", name: "Girls' Frontline 2: Exilium", short: "GF2", importer: "3DMigoto", gamebananaId: 19494, accent: "#f0a33a" }),

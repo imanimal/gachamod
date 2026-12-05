@@ -1,4 +1,4 @@
-// App-wide MODTOOLS layers: the .gachamod import window (app event open-pack), the share window (app events
+// App-wide MODTOOLS layers: the .gmod import window (app event open-pack), the share window (app events
 // export-mods, export-profile, export-pack), and the red count of new problems on Mods (toolsBadge.ts). Owner:
 // MODTOOLS area.
 import { useEffect, useRef, useState } from "react";
@@ -6,8 +6,8 @@ import { useSelectAllKey } from "../../ui/selectAll";
 import { held, inTauri } from "../../lib/tauri";
 import { emitApp, goIn, onApp, useGameId, useGames, useRoute } from "../../lib/store";
 import {
-  dialogs, errorText, fileUrl, library, modtools, packs, shell,
-  type ExportPlan, type GameId, type PackFiles, type PackPreview, type PackPreviewMod, type PackScope,
+  dialogs, errorText, fileUrl, library, modtools, PACK_EXT, packs, shell,
+  type ExportPlan, type GameId, type PackFiles, type PackOnly, type PackPreview, type PackPreviewMod, type PackScope,
 } from "../../lib/api";
 import { modThumbs } from "../../lib/gamebanana";
 import { gameName, gameShort } from "../../lib/games";
@@ -120,20 +120,30 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
   close.current = onClose;
   const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [title, setTitle] = useState("");
+  const titled = useRef(false);
   const [files, setFiles] = useState<PackFiles>("links");
   const [vars, setVars] = useState(true);
+  const [only, setOnly] = useState<PackOnly>("");
+  const [withProfiles, setWithProfiles] = useState(true);
   const [busy, setBusy] = useState(false);
   const progress = usePackProgress(busy);
+  const first = useRef(true);
 
   useEffect(() => {
-    packs.plan({ game: job.game, modIds: job.modIds, profileId: job.profileId, scope: job.scope, includeVars: false }).then((p) => {
-      if (!live.current) return;
+    let stale = false;
+    packs.plan({ game: job.game, modIds: job.modIds, profileId: job.profileId, scope: job.scope, includeVars: false, only, skipProfiles: !withProfiles }).then((p) => {
+      if (!live.current || stale) return;
       setPlan(p);
-      setTitle(p.title);
+      // the title follows the choices until it's typed in
+      if (!titled.current) setTitle(p.title);
       // with every mod linked (or none) two of the choices make the same file
-      setFiles(p.linked === 0 ? "files" : p.unlinked === 0 ? "links" : p.suggested);
-    }).catch((e) => { toast(errorText(e), true); if (live.current) close.current(); });
-  }, [job, live]);
+      const fit: PackFiles = p.linked === 0 ? "files" : p.unlinked === 0 ? "links" : p.suggested;
+      if (first.current) setFiles(fit);
+      else setFiles((f) => ((f === "links" || f === "unlinked") && p.linked === 0) || (f === "unlinked" && p.unlinked === 0) ? fit : f);
+      first.current = false;
+    }).catch((e) => { toast(errorText(e), true); if (live.current && first.current) close.current(); });
+    return () => { stale = true; };
+  }, [job, live, only, withProfiles]);
 
   const what = (() => {
     if (!plan) return "";
@@ -145,9 +155,9 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
 
   const save = async () => {
     if (!plan) return;
-    const name = `${fileName(title)}.gachamod`;
+    const name = `${fileName(title)}.${PACK_EXT}`;
     let dest: string | null;
-    try { dest = await dialogs.saveFile({ title: t("Save as"), defaultPath: name, extensions: ["gachamod"] }); }
+    try { dest = await dialogs.saveFile({ title: t("Save as"), defaultPath: name, extensions: [PACK_EXT] }); }
     catch (e) { toast(errorText(e), true); return; }
     if (!dest && !inTauri()) dest = `C:\\Users\\Player\\Documents\\${name}`;
     if (!dest || !live.current) return;
@@ -155,6 +165,7 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
     try {
       const r = await packs.export({
         game: job.game, modIds: job.modIds, profileId: job.profileId, scope: job.scope, files, includeVars: vars, title: title.trim() || null, dest,
+        only, skipProfiles: !withProfiles,
       });
       toast(t("Saved the file ({size})", { size: formatBytes(r.size) }), false, {
         label: t("Show in folder"), run: () => { shell.revealPath(r.path).catch((e) => toast(errorText(e), true)); },
@@ -200,6 +211,14 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
     { value: "files", label: t("All files"), title: t("Every mod's files, so the other PC downloads nothing") },
   ].filter(Boolean) as Array<{ value: PackFiles; label: string; title: string }>);
   const heading = job.scope === "game" && g ? t("Share {game} library", { game: gameShort(g) }) : SCOPE_TITLE[job.scope];
+  // a profile file is its own on/off list, so these choices are for the rest, and only when they'd change something
+  const mixed = !!plan && job.scope !== "profile" && plan.allOn > 0 && plan.allOff > 0;
+  const onlyChoices: Array<{ value: PackOnly; label: string; title: string }> = !plan ? [] : [
+    { value: "", label: t("All ({n})", { n: plan.allOn + plan.allOff }), title: t("Every mod, on or off") },
+    { value: "on", label: t("On ({n})", { n: plan.allOn }), title: tn(plan.allOn, "Only the {n} mod that is turned on", "Only the {n} mods that are turned on") },
+    { value: "off", label: t("Off ({n})", { n: plan.allOff }), title: tn(plan.allOff, "Only the {n} mod that is turned off", "Only the {n} mods that are turned off") },
+  ];
+  const canSkipProfiles = !!plan && (job.scope === "game" || job.scope === "all") && plan.allProfiles > 0;
 
   return (
     <Dialog title={heading} icon="share" onClose={onClose} className="pack-dialog pack-export"
@@ -216,8 +235,18 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
         <div className="pack-body stack" aria-busy="true"><Skeleton h="1.2rem" w="60%" /><Skeleton h="2.4rem" /><Skeleton h="2.4rem" /></div>
       ) : (
         <div className="pack-body stack">
-          <p className="pack-what">{t("{what}, in one .gachamod file.", { what })}</p>
-          <TextField label={t("Title")} value={title} onChange={setTitle} placeholder={t("Ellen skins")} disabled={busy} />
+          <p className="pack-what">{t("{what}, in one .gmod file.", { what })}</p>
+          <TextField label={t("Title")} value={title} onChange={(v) => { titled.current = true; setTitle(v); }} placeholder={t("Ellen skins")} disabled={busy} />
+          {mixed && (
+            <div className="pack-files">
+              <span className="field-l">{t("Which mods")}</span>
+              <Segmented<PackOnly> label={t("Which mods")} value={only} onChange={setOnly} options={onlyChoices} />
+            </div>
+          )}
+          {canSkipProfiles && (
+            <Toggle checked={withProfiles} onChange={setWithProfiles} disabled={busy} label={t("Include profiles")}
+              title={t("Your profiles, each with only the mods in this file. Opening the file makes them on the other PC")} />
+          )}
           <div className="pack-files">
             <span className="field-l">{t("What goes in the file")}</span>
             {choices.length > 1 && <Segmented<PackFiles> label={t("What goes in the file")} value={files} onChange={setFiles} options={choices} />}

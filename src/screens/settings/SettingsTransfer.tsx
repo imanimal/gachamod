@@ -135,8 +135,8 @@ function importDetail(plan: ImportSummary, changes: string[]): string | undefine
 // ── updates (the "gachamod updates" panel on About and updates) ──
 
 const UPDATE_MODES: Array<{ value: AppUpdateMode; label: string; title: string }> = [
-  { value: "1", label: t("Install"), title: t("Download new versions in the background and install them when you close gachamod") },
-  { value: "tell", label: t("Only tell me"), title: t("Say when a new version is out and download nothing until you pick Update now") },
+  { value: "1", label: t("Install"), title: t("Download updates in the background and install them when you close gachamod") },
+  { value: "tell", label: t("Only tell me"), title: t("Say when an update is out and download nothing until you pick Update now") },
   { value: "0", label: t("Off"), title: t("Never look by itself. Use Check now") },
 ];
 const MODE_SAID: Record<AppUpdateMode, string> = {
@@ -169,7 +169,7 @@ export function UpdateRow() {
       const c = await appUpdate.check();
       setState(c);
       if (!c.reachable) toast(t("Couldn't get update info right now. Try again later"));
-      else if (!c.available) toast(t("gachamod {version} is the newest version", { version: c.current }));
+      else if (!c.available) toast(t("gachamod {version} is up to date", { version: c.current }));
     } catch (e) { toast(errorText(e), true); }
     finally { setChecking(false); }
   };
@@ -182,19 +182,24 @@ export function UpdateRow() {
   };
 
   const r = state?.available ? state.release : null;
+  // a revert goes back to an earlier version, so nothing about it says "new"
+  const back = r?.kind === "revert";
   const ready = !!state?.ready;
   const downloading = !!progress && !ready;
-  const hint = installing ? t("gachamod closes, updates, and opens again")
-    : ready ? (auto ? t("It installs when you close gachamod, or restart now to get it") : t("Restart gachamod to install it"))
-    : downloading ? t("New versions download in the background and install when you close gachamod")
-    : t("gachamod closes, updates, and opens again");
+  // a forced update installs at close even with updates set to only tell
+  const atClose = auto || !!r?.force;
+  const closes = back ? t("gachamod closes, goes back to {version}, and opens again", { version: r.version }) : t("gachamod closes, updates, and opens again");
+  const hint = installing ? closes
+    : ready ? (atClose ? t("It installs when you close gachamod, or restart now to get it") : t("Restart gachamod to install it"))
+    : downloading ? (back ? t("It downloads in the background and installs when you close gachamod") : t("New versions download in the background and install when you close gachamod"))
+    : closes;
   // the same steps gachamod setup shows once gachamod closes, so the update reads as one thing
   const steps: StepItem[] | null = ready || downloading || installing ? [
     { id: "download", state: ready ? "ok" : "now",
       label: !progress || ready ? t("Download gachamod") : progress.total ? t("Downloading {done} of {total}", { done: formatBytes(progress.done), total: formatBytes(progress.total) }) : t("Downloading {done}", { done: formatBytes(progress.done) }),
       value: ready ? undefined : progress?.total ? progress.done / progress.total : null, valueLabel: t("Downloading the update") },
     { id: "verify", state: ready ? "ok" : "todo", label: t("Check the download") },
-    { id: "install", state: ready && installing ? "now" : "todo", label: t("Update gachamod") },
+    { id: "install", state: ready && installing ? "now" : "todo", label: back ? t("Go back to {version}", { version: r.version }) : t("Update gachamod") },
   ] : null;
   return (
     <div className="set-rows set-update">
@@ -205,18 +210,22 @@ export function UpdateRow() {
       </div>
       <div className="set-row" id="set-app-check">
         <span><b>{t("Check for updates")}</b></span>
-        <Button size="sm" busy={checking} onClick={() => void checkNow()} title={t("Look for a newer gachamod now")}>{t("Check now")}</Button>
+        <Button size="sm" busy={checking} onClick={() => void checkNow()} title={t("Look for a gachamod update now")}>{t("Check now")}</Button>
       </div>
       {r && (
         <div className="set-row">
-          <span><b>{ready ? t("gachamod {version} is ready", { version: r.version }) : t("gachamod {version} is out", { version: r.version })}</b>
+          <span><b>{back ? t("gachamod is going back to {version}", { version: r.version })
+            : ready ? t("gachamod {version} is ready", { version: r.version })
+            : r.kind === "fix" ? t("gachamod {version} is out with fixes", { version: r.version })
+            : t("gachamod {version} is out", { version: r.version })}</b>
             <span className="hint">{hint}</span>
             {steps && <Steps compact items={steps} />}
           </span>
-          <Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(r.url).catch((e) => toast(errorText(e), true))} title={t("Open the release notes on GitHub")}>{t("See what's new")}</Button>
+          <Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(r.url).catch((e) => toast(errorText(e), true))} title={t("Open the release notes on GitHub")}>{back ? t("Release notes") : t("See what's new")}</Button>
           <Button size="sm" variant="primary" icon="install" busy={installing || downloading} onClick={() => void install()}
-            title={ready ? t("Close gachamod, install the update, and open it again") : t("Download the update, then close gachamod, install it, and open it again")}>
-            {ready ? t("Restart to update") : t("Update now")}
+            title={back ? (ready ? t("Close gachamod, install {version}, and open it again", { version: r.version }) : t("Download {version}, then close gachamod, install it, and open it again", { version: r.version }))
+              : ready ? t("Close gachamod, install the update, and open it again") : t("Download the update, then close gachamod, install it, and open it again")}>
+            {back ? (ready ? t("Restart to go back") : t("Go back now")) : ready ? t("Restart to update") : t("Update now")}
           </Button>
         </div>
       )}

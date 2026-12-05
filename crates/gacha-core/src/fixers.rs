@@ -134,16 +134,19 @@ fn remember(data_dir: &Path, game: &str, entry: &FixerFile) -> Result<()> {
     save_list(&base.join(LIST), &all)
 }
 
-/// Only GameBanana's own https links are downloaded.
-fn from_gamebanana(url: &str) -> bool {
+/// Only GameBanana's own https download link for this very file (`/dl/<file_id>`), so a tool page can't hand over a
+/// link to some other upload under its file's name.
+fn from_gamebanana(url: &str, file_id: u64) -> bool {
     url::Url::parse(url).is_ok_and(|u| {
-        u.scheme() == "https" && u.host_str().is_some_and(|h| h == "gamebanana.com" || h.ends_with(".gamebanana.com"))
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| h == "gamebanana.com" || h.ends_with(".gamebanana.com"))
+            && u.path().trim_end_matches('/').strip_prefix("/dl/").and_then(|id| id.parse::<u64>().ok()).is_some_and(|id| same_id(id, file_id))
     })
 }
 
 /// Download one file of a GameBanana tool and keep it in the fixers folder. Downloading a file again replaces it.
 pub async fn fetch(http: &reqwest::Client, data_dir: &Path, game: &str, req: FixerRequest) -> Result<FixerFile> {
-    if !from_gamebanana(&req.url) { return Err(Error::Invalid("Fixers are only downloaded from GameBanana".into())); }
+    if !from_gamebanana(&req.url, req.file_id) { return Err(Error::Invalid("Fixers are only downloaded from GameBanana".into())); }
     fetch_from(http, data_dir, game, req).await
 }
 
@@ -339,7 +342,11 @@ fn diff(before: &Snapshot, after: &Snapshot) -> (Vec<String>, Vec<String>) {
 
 /// An .exe built for its own window (not a console).
 fn is_window_exe(p: &Path) -> bool {
-    let Ok(b) = std::fs::read(p).map(|b| b.into_iter().take(8192).collect::<Vec<u8>>()) else { return false };
+    use std::io::Read;
+    // the headers sit in the first few KB: reading only those keeps a 300 MB one-file build from being loaded whole
+    let Ok(f) = std::fs::File::open(p) else { return false };
+    let mut b = Vec::with_capacity(8192);
+    if f.take(8192).read_to_end(&mut b).is_err() { return false; }
     let at = |i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize);
     let Some(pe) = at(0x3c) else { return false };
     if b.get(pe..pe + 4) != Some(b"PE\0\0") { return false; }
@@ -388,13 +395,24 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
     use std::process::{Command, Stdio};
     let ext = main.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let window = ext == "exe" && is_window_exe(main);
+    // the retry copy sits in the mod's folder, among files that came from the mod
+    let in_mod = main.parent() == Some(cwd);
     let mut cmd = match ext.as_str() {
         "exe" => Command::new(main),
-        "bat" | "cmd" => { let mut c = Command::new("cmd"); c.arg("/C").arg(main); c }
+        "bat" | "cmd" => {
+            let mut c = Command::new("cmd");
+            c.arg("/C").arg(main);
+            // cwd is the mod's folder: without this cmd looks there first for every program the script calls
+            c.env("NoDefaultCurrentDirectoryInExePath", "1");
+            c
+        }
         "py" | "pyw" => {
             let (py, args) = find_python().ok_or_else(|| Error::Invalid("gachamod couldn't find Python. Install it from python.org, then try again".into()))?;
             let mut c = Command::new(py);
             c.args(args).arg(main);
+            // keeps the script's folder (the mod's) off sys.path, so a module the mod ships isn't imported; Python
+            // before 3.11 ignores it, and run_on_mod doesn't retry in a mod that ships Python files
+            if in_mod { c.env("PYTHONSAFEPATH", "1"); }
             c
         }
         // main_of gave the folder: it has several programs of one kind, or none gachamod can run
@@ -514,6 +532,14 @@ struct Guarded { m: crate::model::ModEntry, dir: PathBuf, before: Snapshot, back
 
 fn is_ini(rel: &str) -> bool { rel.to_ascii_lowercase().ends_with(".ini") }
 
+/// A file Windows, cmd or Python would load or run when a program starts next to it: programs, scripts, DLLs and
+/// Python modules.
+fn runnable(rel: &str) -> bool {
+    const KINDS: [&str; 17] = [".py", ".pyc", ".pyd", ".pyw", ".dll", ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc"];
+    let rel = rel.to_ascii_lowercase();
+    KINDS.iter().any(|k| rel.ends_with(k))
+}
+
 /// Copy the other mods of the game (every one not in `skip`) before a fixer that works through the whole Mods folder.
 /// A mod whose copy fails is left out and logged: the run goes on for the rest.
 fn guard_others(shared: &crate::db::Shared, game: &str, mods: Vec<crate::model::ModEntry>, skip: &[&str], tool: &str) -> Vec<Guarded> {
@@ -632,7 +658,9 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
     };
     let mut after = snapshot(&r.dir);
     let alone = walkdir::WalkDir::new(&fixer.dir).into_iter().flatten().filter(|e| e.file_type().is_file()).count() == 1;
-    if after == r.before && !ran.window && main.is_file() && alone {
+    // a copy run from inside the mod would load the mod's own DLLs, Python modules or scripts, so a mod that ships
+    // any of those only gets the normal run
+    if after == r.before && !ran.window && main.is_file() && alone && !r.before.keys().any(|k| runnable(k)) {
         if let Some(name) = main.file_name() {
             let copy = r.dir.join(name);
             if !copy.exists() && std::fs::copy(&main, &copy).is_ok() {
@@ -799,12 +827,23 @@ mod tests {
     }
 
     #[test]
+    fn files_a_copied_fixer_could_load_count_as_runnable() {
+        for f in ["argparse.py", "json/__init__.py", "Version.DLL", "x.exe.local/a.dll", "python.BAT", "run.ps1", "struct.pyc"] {
+            assert!(runnable(f), "{f}");
+        }
+        for f in ["mod.ini", "body.buf", "diffuse.dds", "readme.txt"] {
+            assert!(!runnable(f), "{f}");
+        }
+    }
+
+    #[test]
     fn only_gamebanana_links() {
-        assert!(from_gamebanana("https://gamebanana.com/dl/1879008"));
-        assert!(from_gamebanana("https://files.gamebanana.com/tools/x.zip"));
-        assert!(!from_gamebanana("http://gamebanana.com/dl/1"));
-        assert!(!from_gamebanana("https://gamebanana.com.evil.test/dl/1"));
-        assert!(!from_gamebanana("https://example.com/gamebanana.com/dl/1"));
+        assert!(from_gamebanana("https://gamebanana.com/dl/1879008", 1879008));
+        assert!(!from_gamebanana("https://gamebanana.com/dl/1879009", 1879008));
+        assert!(!from_gamebanana("https://files.gamebanana.com/tools/x.zip", 1));
+        assert!(!from_gamebanana("http://gamebanana.com/dl/1", 1));
+        assert!(!from_gamebanana("https://gamebanana.com.evil.test/dl/1", 1));
+        assert!(!from_gamebanana("https://example.com/gamebanana.com/dl/1", 1));
     }
 
     #[test]

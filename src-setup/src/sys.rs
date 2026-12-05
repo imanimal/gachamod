@@ -291,7 +291,8 @@ pub fn dir_size(dir: &Path) -> u64 {
 
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() }
 
-/// Compare "1.2.3" style versions (a pre-release tag sorts before its release).
+/// Compare "1.2.3" style versions (a pre-release tag sorts before its release). Setup only asks whether two are the
+/// same version: GitHub's Latest is what every copy should run, higher or lower (jobs.rs repair).
 pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |v: &str| {
         let v = v.trim().trim_start_matches('v');

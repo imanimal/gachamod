@@ -2,9 +2,10 @@
 //! data" is on. It fills in a game's GameBanana page and mod loader without a new release, so a game that comes out
 //! before its modding tools (Petit Planet) can get them the day they exist. Owner: SYSTEM area.
 //!
-//! Only games in `REMOTE` take it, and only these fields: the GameBanana game id and character category, the importer
-//! code, whether XXMI runs it, the importer package's GitHub repository (what `xxmi_setup` downloads) and a link to a
-//! community loader. A file is checked field by field and anything that doesn't fit is left out. The copy built into
+//! Only games in `REMOTE` take it, and only these fields: whether the game is listed at all (a game in
+//! `games::waiting()` stays out of the app until `listed` is true), the GameBanana game id and character category, the
+//! importer code, whether XXMI runs it, the importer package's GitHub repository (what `xxmi_setup` downloads) and a
+//! link to a community loader. A file is checked field by field and anything that doesn't fit is left out. The copy built into
 //! the app is used until a copy with a later `updated` is read, and the last copy read is kept for the next start.
 
 use crate::db::Db;
@@ -27,6 +28,8 @@ const MAX_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameData {
+    /// Show a game from `games::waiting()`. Built-in games are always listed.
+    pub listed: Option<bool>,
     pub gamebanana_id: Option<u32>,
     pub gb_character_category: Option<u64>,
     /// An XXMI importer code ("PPMI") or "3DMigoto" for a community loader.
@@ -61,6 +64,7 @@ fn clean(d: GameData) -> GameData {
     let importer = d.importer.map(|c| c.trim().to_string()).filter(|c| c == "3DMigoto" || importer_code(c));
     let community = importer.as_deref() == Some("3DMigoto");
     GameData {
+        listed: d.listed,
         gamebanana_id: d.gamebanana_id.filter(|&id| id > 0),
         gb_character_category: d.gb_character_category.filter(|&id| id > 0),
         xxmi: d.xxmi.map(|x| x && !community),
@@ -119,9 +123,24 @@ pub fn save(db: &Db, text: &str) -> Result<bool> {
 /// Apply a file to the game table. True when it changed anything.
 fn apply(file: GameDataFile) -> bool {
     if APPLIED.read().ok().is_some_and(|a| a.as_ref().is_some_and(|a| a.file == file)) { return false; }
+    let (list, repos) = table(&file);
+    let now = games::all();
+    let changed = list.len() != now.len() || list.iter().zip(now).any(|(a, b)| {
+        (a.id, a.gamebanana_id, a.gb_character_category, a.importer, a.xxmi) != (b.id, b.gamebanana_id, b.gb_character_category, b.importer, b.xxmi)
+    });
+    let loaders_changed = APPLIED.read().ok().map(|a| a.as_ref().map(|a| loaders(&a.file)) != Some(loaders(&file))).unwrap_or(true);
+    games::set_live(Box::leak(list.into_boxed_slice()));
+    if let Ok(mut a) = APPLIED.write() { *a = Some(Applied { file, repos }); }
+    changed || loaders_changed
+}
+
+/// The game table a file makes: the built-in games plus the waiting ones it lists, each with its data applied, and the
+/// package repositories it names by importer code.
+fn table(file: &GameDataFile) -> (Vec<GameDef>, HashMap<String, &'static str>) {
     let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
     let mut repos = HashMap::new();
-    let list: Vec<GameDef> = games::built_in().iter().map(|g| {
+    let listed = |g: &&GameDef| file.games.get(g.id).and_then(|d| d.listed) == Some(true);
+    let list = games::built_in().iter().chain(games::waiting().iter().filter(listed)).map(|g| {
         let mut g = g.clone();
         let Some(d) = file.games.get(g.id) else { return g };
         if let Some(id) = d.gamebanana_id { g.gamebanana_id = id; }
@@ -131,13 +150,7 @@ fn apply(file: GameDataFile) -> bool {
         if let Some(r) = &d.package_repo { repos.insert(g.importer.to_ascii_uppercase(), leak(r)); }
         g
     }).collect();
-    let changed = list.iter().zip(games::all()).any(|(a, b)| {
-        (a.gamebanana_id, a.gb_character_category, a.importer, a.xxmi) != (b.gamebanana_id, b.gb_character_category, b.importer, b.xxmi)
-    });
-    let loaders_changed = APPLIED.read().ok().map(|a| a.as_ref().map(|a| loaders(&a.file)) != Some(loaders(&file))).unwrap_or(true);
-    games::set_live(Box::leak(list.into_boxed_slice()));
-    if let Ok(mut a) = APPLIED.write() { *a = Some(Applied { file, repos }); }
-    changed || loaders_changed
+    (list, repos)
 }
 
 fn loaders(f: &GameDataFile) -> Vec<(String, Option<String>)> {
@@ -184,6 +197,16 @@ mod tests {
 
         let community = parse(r#"{"games":{"pp":{"importer":"3DMigoto","xxmi":true}}}"#).unwrap();
         assert_eq!(community.games["pp"].xxmi, Some(false));
+    }
+
+    #[test]
+    fn waiting_games_show_only_when_listed() {
+        let has_pp = |text: &str| table(&parse(text).unwrap()).0.iter().any(|g| g.id == "pp");
+        assert!(!has_pp(BUNDLED));
+        assert!(!has_pp(r#"{"games":{"pp":{"gamebananaId":12345}}}"#));
+        assert!(!has_pp(r#"{"games":{"pp":{"listed":false}}}"#));
+        assert!(has_pp(r#"{"games":{"pp":{"listed":true}}}"#));
+        assert!(!games::built_in().iter().any(|g| g.id == "pp"));
     }
 
     #[test]

@@ -18,6 +18,16 @@ fn write_pkg(dir: &Path, id: &str) {
     fs::write(dir.join("notes.html"), "<!doctype html><html><head></head><body>hi</body></html>").unwrap();
 }
 
+/// What a repo lists for `manifest(id)`.
+fn listed(id: &str, version: &str) -> IndexEntry {
+    IndexEntry {
+        id: id.into(), name: "Build notes".into(), version: version.into(), kind: "extension".into(),
+        permissions: Permissions { library: true, net: vec!["http://127.0.0.1:47900".into(), "https://api.example.com".into()], ..Default::default() },
+        needs: vec![NeededLink { name: "Other app".into(), url: None, required: true }],
+        ..Default::default()
+    }
+}
+
 fn zip_dir(dir: &Path, out: &Path, prefix: &str) {
     let mut w = zip::ZipWriter::new(fs::File::create(out).unwrap());
     for e in walkdir::WalkDir::new(dir) {
@@ -90,14 +100,14 @@ fn installs_replaces_removes_and_restores() {
     let z = src.path().join("p.zip");
     zip_dir(&src.path().join("pkg"), &z, "build-notes-main/");
 
-    let r = install_zip(&db, data.path(), &z, Some(("build-notes", "1.0.0")), Some("https://x/index.json".into())).unwrap();
+    let r = install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), Some("https://x/index.json".into())).unwrap();
     assert!(r.replaced.is_none());
     assert!(r.extension.enabled);
     assert_eq!(r.extension.source.as_deref(), Some("https://x/index.json"));
     assert!(root(data.path()).join("build-notes").join(MANIFEST).is_file());
 
     // the repo said another version
-    assert!(install_zip(&db, data.path(), &z, Some(("build-notes", "2.0.0")), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "2.0.0")), None).is_err());
 
     // turned off stays off across an update
     set_enabled(&db, "build-notes", false).unwrap();
@@ -167,16 +177,30 @@ fn checks_urls_and_paths() {
     fs::write(tmp.path().join("secret.txt"), "no").unwrap();
     let mut m = m;
     m.permissions.files = vec!["%PUBLIC%\\Other app\\exports".into()];
-    assert_eq!(read_file(&m, "%PUBLIC%\\Other app\\exports\\a.json").unwrap(), "{}");
-    assert!(read_file(&m, "%PUBLIC%\\secret.txt").is_err());
-    assert!(read_file(&m, &tmp.path().join("Other app").join("exports").join("..").join("..").join("secret.txt").to_string_lossy()).is_err());
-    assert_eq!(list_dir(&m, "%PUBLIC%\\Other app\\exports").unwrap().len(), 1);
+    let data = tempfile::tempdir().unwrap();
+    let d = data.path();
+    assert_eq!(read_file(&m, d, "%PUBLIC%\\Other app\\exports\\a.json").unwrap(), "{}");
+    assert!(read_file(&m, d, "%PUBLIC%\\secret.txt").is_err());
+    assert!(read_file(&m, d, &tmp.path().join("Other app").join("exports").join("..").join("..").join("secret.txt").to_string_lossy()).is_err());
+    assert_eq!(list_dir(&m, d, "%PUBLIC%\\Other app\\exports").unwrap().len(), 1);
     // the app is found by its path
     let exe = tmp.path().join("Other app").join("other.exe");
     fs::write(&exe, "").unwrap();
     let apps = find_apps(&m);
     assert!(apps[0].installed && apps[0].can_open);
-    assert_eq!(open_target(&m, "Other app").unwrap(), "otherapp://");
+    assert_eq!(open_target(&m, d, "Other app").unwrap(), "otherapp://");
+    // gachamod's own folder is never readable, even when a package asks for a folder around it
+    let mut m2 = m.clone();
+    m2.permissions.files = vec!["%PUBLIC%".into()];
+    assert!(read_file(&m2, tmp.path(), "%PUBLIC%\\secret.txt").is_err());
+    assert!(read_file(&m2, d, "%PUBLIC%\\secret.txt").is_ok());
+    // an exe found inside gachamod's folder (one a package shipped) isn't started
+    m2.needs[0].open = None;
+    assert_eq!(Path::new(&open_target(&m2, d, "Other app").unwrap()), exe);
+    assert!(open_target(&m2, tmp.path(), "Other app").is_err());
+    // an app that isn't installed isn't opened by its link either
+    fs::remove_file(&exe).unwrap();
+    assert!(open_target(&m, d, "Other app").is_err());
 }
 
 #[test]
@@ -282,7 +306,7 @@ fn repo_examples_check_out() {
     for p in &ix.packages {
         let zip = repo.join("dist").join(format!("{}-{}.zip", p.id, p.version));
         assert_eq!(hex::encode(Sha256::digest(fs::read(&zip).unwrap())), p.sha256, "{}", p.id);
-        let r = install_zip(&db, data.path(), &zip, Some((&p.id, &p.version)), None).unwrap();
+        let r = install_zip(&db, data.path(), &zip, Some(p), None).unwrap();
         assert_eq!(r.extension.kind, p.kind);
     }
 }
@@ -298,7 +322,7 @@ fn a_failed_update_puts_the_old_version_back() {
     assert!(dest.join("notes.html").is_file());
     // a staged copy that isn't there can't be put in place: the installed one must come back
     let m = read_manifest(&src).unwrap();
-    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None).is_err());
+    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None, false).is_err());
     assert!(dest.join("notes.html").is_file(), "the old version came back");
 }
 
@@ -316,4 +340,57 @@ fn a_package_too_big_never_touches_the_file_there() {
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1, "the temporary file is gone");
     zip_files(&out, &[("a.txt".into(), b"hi".to_vec())]).unwrap();
     assert!(zip::ZipArchive::new(fs::File::open(&out).unwrap()).is_ok());
+}
+
+#[test]
+fn open_links_are_plain_app_links() {
+    for ok in ["otherapp://", "companion://open?tab=builds", "my.app+x://a/b#c"] {
+        assert!(app_link_ok(ok), "{ok}");
+    }
+    for no in ["otherapp:", "c:\\x\\a.exe", "a:&calc", "x://", "https://example.com", "search-ms://query=x", "ms-msdt://x",
+        "ms-officecmd://x", "microsoft-edge://x", "windows-feedback://x", "mk://x", "1app://x", "someapp://x&calc",
+        "someapp://x y", "someapp://\"x\"", "someapp://%APPDATA%", "someapp://x|y", "someapp://x^y", "someapp://<x>"] {
+        assert!(!app_link_ok(no), "{no}");
+    }
+}
+
+#[test]
+fn installs_only_what_the_repo_listed() {
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let db = Db::memory().unwrap();
+    write_pkg(&src.path().join("pkg"), "build-notes");
+    let z = src.path().join("p.zip");
+    zip_dir(&src.path().join("pkg"), &z, "");
+
+    // the list showed fewer permissions, another kind, or fewer apps than the package has
+    let mut e = listed("build-notes", "1.0.0");
+    e.permissions.library = false;
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    let mut e = listed("build-notes", "1.0.0");
+    e.permissions.net.pop();
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    let mut e = listed("build-notes", "1.0.0");
+    e.kind = "theme".into();
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    let mut e = listed("build-notes", "1.0.0");
+    e.needs.clear();
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    assert!(list(&db, data.path()).unwrap().is_empty());
+
+    // installed as listed, then an update that asks to read files goes in turned off
+    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), None).unwrap().extension.enabled);
+    let mut v = manifest("build-notes");
+    v["version"] = "1.1.0".into();
+    v["permissions"]["files"] = serde_json::json!(["%USERPROFILE%"]);
+    fs::write(src.path().join("pkg").join(MANIFEST), serde_json::to_vec(&v).unwrap()).unwrap();
+    let z2 = src.path().join("p2.zip");
+    zip_dir(&src.path().join("pkg"), &z2, "");
+    let mut e = listed("build-notes", "1.1.0");
+    e.permissions.files = vec!["%USERPROFILE%\\".into()];
+    let r = install_zip(&db, data.path(), &z2, Some(&e), None).unwrap();
+    assert!(!r.extension.enabled, "an update that asks for more starts off");
+    // the same permissions again keep it as it is
+    set_enabled(&db, "build-notes", true).unwrap();
+    assert!(install_zip(&db, data.path(), &z2, Some(&e), None).unwrap().extension.enabled);
 }

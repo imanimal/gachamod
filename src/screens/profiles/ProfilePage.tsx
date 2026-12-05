@@ -13,7 +13,8 @@ import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
 import { placeFor } from "../../lib/places";
 import { portraitNow, usePortraitBatch, usePortraitsVersion } from "../../lib/portraits";
-import { jsonPref, useNsfw } from "../../lib/prefs";
+import { jsonPref } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { useProgress } from "../../lib/progress";
 import { closeRoute, patchRoute, useRoute } from "../../lib/store";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
@@ -38,6 +39,14 @@ import { profilesChanged, type useCharacters } from "./data";
 import { IconPicker } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
 import "../characters/characters.css";
+
+/** One switched copy per mod object, so a card keeps the same mod between recomputes and its memo holds. */
+const flipped = new WeakMap<ModEntry, ModEntry>();
+function flippedOf(m: ModEntry): ModEntry {
+  let f = flipped.get(m);
+  if (!f) { f = { ...m, enabled: !m.enabled }; flipped.set(m, f); }
+  return f;
+}
 
 type Sort = "character" | "name" | "newest";
 /** How a profile's mods are sorted, the same for every profile. */
@@ -67,7 +76,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const { mods, loaded, error: modsError, scanning, rescan } = useMods(game, { showsErrors: true });
   const scanFill = useProgress(scanning && "library_scan");
   const switchFill = useProgress(busy && "profile_activate");
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const trashDays = useTrashDays();
   const sort = sortPref.use();
   usePortraitsVersion();
@@ -126,7 +135,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const shown = useMemo(() => {
     const list = visible.filter((m) => here(m) && hits(m));
     // the card's switch shows whether it's in this profile
-    return list.sort(SORTS[sort] ?? SORTS.character).map((m) => (m.enabled === isIn(m) ? m : { ...m, enabled: isIn(m) }));
+    return list.sort(SORTS[sort] ?? SORTS.character).map((m) => (m.enabled === isIn(m) ? m : flippedOf(m)));
   }, [visible, here, hits, isIn, sort]);
   // a search's matches in the other tab, to point at them
   const elsewhere = useMemo(() => (dQuery.trim() && inIds ? visible.filter((m) => !here(m) && hits(m)).length : 0), [dQuery, inIds, visible, here, hits]);
@@ -282,8 +291,13 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     anchor.current = m.id;
     openDetails(m);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const onToggle = useCallback((m: ModEntry, on: boolean, keep: boolean) => void setIn([m], on, keep), [setIn]);
-  const onMenu = useCallback((m: ModEntry, el: HTMLElement) => openMenu(el, itemsFor(m)), [itemsFor]);
+  // through refs, so a members re-read after a click doesn't hand every card new callbacks and redraw it
+  const setInRef = useRef(setIn);
+  setInRef.current = setIn;
+  const itemsForRef = useRef(itemsFor);
+  itemsForRef.current = itemsFor;
+  const onToggle = useCallback((m: ModEntry, on: boolean, keep: boolean) => void setInRef.current([m], on, keep), []);
+  const onMenu = useCallback((m: ModEntry, el: HTMLElement) => openMenu(el, itemsForRef.current(m)), []);
   const onUpdate = useCallback((m: ModEntry) => void getUpdate(game, m), [game]);
 
   /** Right, Down and End past the cards drawn so far: draw up to the card, then focus it (Shift selects to it). */
@@ -503,7 +517,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
             <div ref={gridRef} className="mod-grid cards" onKeyDown={onKey} onContextMenu={onContextMenu}
               onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
               {(more ? shown.slice(0, limit) : shown).map((m, i) => (
-                <ModCard key={m.id} game={game} mod={m} index={i} row={false} selected={selected.has(m.id)} nsfw={nsfw} showCharacter
+                <ModCard key={m.id} game={game} mod={m} index={i} row={false} selected={selected.has(m.id)} adult={adult} showCharacter
                   portrait={portraitOf(m)} tip={tipFor(m)} onOpen={onOpen} onToggle={onToggle} onMenu={onMenu} onUpdate={onUpdate} />
               ))}
             </div>

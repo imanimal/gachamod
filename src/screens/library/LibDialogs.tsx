@@ -12,7 +12,8 @@ import { Portrait } from "../../ui/Portrait";
 import { toast } from "../../ui/toast";
 import { characterNames } from "../characters/roster";
 import { addTag, modsName, removeTag, renameMod, setCharacter } from "./actions";
-import { Preview } from "./Preview";
+import { Preview, modAdult } from "./Preview";
+import { isAdult } from "../../lib/adult";
 import { t } from "../../lib/i18n";
 
 type Ask =
@@ -186,7 +187,7 @@ function PortraitDialog({ game, name }: { game: GameId; name: string }) {
   const [url, setUrl] = useState("");
   const [previews, setPreviews] = useState<ModEntry[]>([]);
   useEffect(() => {
-    void library.list(game).then((l) => setPreviews(l.filter((m) => m.preview && !m.nsfw && m.character?.toLowerCase() === name.toLowerCase()).slice(0, 8))).catch(() => {});
+    void library.list(game).then((l) => setPreviews(l.filter((m) => m.preview && !isAdult(modAdult(m)) && m.character?.toLowerCase() === name.toLowerCase()).slice(0, 8))).catch(() => {});
   }, [game, name]);
   const use = (src: string | null) => { setCustomPortrait(game, name, src); close(); };
   const pick = async () => {

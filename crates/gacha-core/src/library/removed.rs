@@ -244,6 +244,22 @@ fn purge_row(db: &Db, row: &TrashRow, strict: bool) -> Result<bool> {
 /// Delete the files of trash entries older than "trash.days" (all of them at 0) and keep their details in the
 /// archive. Files of mods with no GameBanana link go to the Recycle Bin unless "trash.unsourced" is "delete". Runs at startup, when the setting changes and whenever the trash or archive is listed.
 pub fn purge_expired(db: &Db) -> Result<u64> {
+    let rows = expired_rows(db)?;
+    let mut n = 0;
+    for (i, r) in rows.iter().enumerate() {
+        crate::progress::step(i, rows.len());
+        if purge_row(db, r, false)? { n += 1; }
+    }
+    Ok(n)
+}
+
+/// Ids of the trash entries `purge_expired` would delete now. Startup purges them one `trash_purge` at a time, so
+/// other commands wait for one mod's files at most, never the whole trash.
+pub fn expired_trash_ids(db: &Db) -> Result<Vec<i64>> {
+    Ok(expired_rows(db)?.iter().map(|r| r.id).collect())
+}
+
+fn expired_rows(db: &Db) -> Result<Vec<TrashRow>> {
     // once a run, for the real database: folders an earlier run left in the trash without a row come back as entries
     static LOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if db.conn.path().is_some_and(|p| !p.is_empty()) && !LOOKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -261,13 +277,7 @@ pub fn purge_expired(db: &Db) -> Result<u64> {
         if rows.iter().any(|x| x.id == r.id) || !fs::symlink_metadata(&r.kept).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) { continue; }
         if !moved_with_data(db, &data_dir, &r)? { gone.push(r); }
     }
-    let rows: Vec<TrashRow> = rows.into_iter().chain(gone).collect();
-    let mut n = 0;
-    for (i, r) in rows.iter().enumerate() {
-        crate::progress::step(i, rows.len());
-        if purge_row(db, r, false)? { n += 1; }
-    }
-    Ok(n)
+    Ok(rows.into_iter().chain(gone).collect())
 }
 
 /// A row whose folder isn't where it says but sits at the same place in this data folder (the folder was moved by

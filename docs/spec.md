@@ -305,8 +305,12 @@ UI:
   - A character's or a type's screen (`screens/library/ModsScreen.tsx`): its own top bar with a back button. Opened
     from All mods (a card's character link) it says "All mods" and goes back there; otherwise it is named after the
     roster ("Agents") and goes there, making it the page Mods opens on. Then the character's portrait or the
-    type's icon, the name with a count line, and previous / next ([ and ]). A character also gets Installed / Online /
-    extension tabs, Default outfit and Mark as owned. Under them, on a line of their own, the mod controls, with
+    type's icon, the name with a count line, and previous / next ([ and ]). Both get Installed / Online tabs (a
+    type's Online is route `tab: "online"` with `kind`, GbBrowser's fixed `kind`: no type, character or category
+    filters). Other's Online, like Browse's Other type, reads every Other category at once (`listOther` in
+    lib/gamebanana.ts: each top category that isn't skins or UI, the NPC and entity ones under Skins, and the skins
+    filed under no character, straight in Skins or in Characters), one request a category a page, since GameBanana
+    takes one category a request. A character also gets extension tabs, Default outfit and Mark as owned. Under them, on a line of their own, the mod controls, with
     Problems (red count for new broken things) and Trash after Shuffle. Then the list of the others: the types for
     mods without a character (UI, Tools and fixes, Weapons, Other, from `libKind` in library/kinds.ts: group folder
     and tags first, then the name, with RabbitFX, ORFix and similar libraries always tools; route `kind` with `tab`
@@ -317,7 +321,7 @@ UI:
   "ui.nsfw" is "blur" or "hide"; "hide" only keeps mods for adults out of Browse, so installed ones always show in
   Mods, the roster, profiles, Home, Storage, Trash and the in-game panel), name, character (or the type, a link to that type's chip), a Toggle that turns the mod on/off immediately (with Undo
   through history.record), badges (Update, Conflict, Keys), a "..." menu (Open folder, Move to character, Export as
-  .gachamod: `emitApp({type:"export-mods"})`, Open on GameBanana, Remove). Multi-select with Ctrl/Shift click and a
+  .gmod: `emitApp({type:"export-mods"})`, Open on GameBanana, Remove). Multi-select with Ctrl/Shift click and a
   bulk bar (Turn on, Turn off, Export, Remove). Renaming works like Windows Explorer (`ui/Rename.tsx`): a double-click
   on a card's name, a slow second click on the name of the mod whose details are open, F2 or the menu's Rename. It
   happens where the mod shows (`library/renaming.ts`): in the details' heading when they show that mod, else on the
@@ -564,7 +568,7 @@ cards, in details and on Browse cards whose name names an outfit, which opens th
 outfit (`route.outfit`); outfit chips on the character's page; an Outfit submenu in the mod menu and an Outfit field
 in details; the outfit after the mod's name in the F7 window.
 
-## Mod internals, .gachamod and IMM (MODTOOLS)
+## Mod internals, .gmod and IMM (MODTOOLS)
 
 Rust `ini.rs`:
 - Parse 3DMigoto ini syntax leniently: `[Section]`, `key = value`, `;` comments, `namespace = x` at the top,
@@ -640,7 +644,7 @@ from the ini name. Files a `-c` merge kept only in another variant's folder are 
 `copyBytes`). Refused, with the reason in `blocked`: a listed ini is gone, a variant sits in the main folder or
 shares a folder, an ini that isn't part of the merge, a shared file whose kept copy is gone. One backup (mod id
 `<id>-split`) undoes it; rescan after.
-`pack.rs` (.gachamod): a zip (deflate, level 6; zip64 on) with `gachamod.json` (Manifest) first. Format 2 holds
+`pack.rs` (.gmod): a zip (deflate, level 6; zip64 on) with `gachamod.json` (Manifest) first. Format 2 holds
 `games: [{game, mods, profiles}]`; format 1 (`game`, `mods`, `profile`) is still read. Each PackedMod carries its
 sidecar (name, character, tags, notes, GameBanana source), rel_path without `DISABLED`, on or off, picked option
 values, key changes (keys::shared_changes: rebinds, keys turned off, "only while on screen"), its ini paths and size.
@@ -662,7 +666,7 @@ A mod whose files go in sits under `mods/<n>/`; one with an empty `dir` is only 
   key changes and option values like the sender had them. Existing mods match by sidecar id, else by GameBanana mod
   (unless the variants differ). Profiles are made with profiles::restore, rows pointing at mods still downloading by
   their pre-assigned ids; the one in use when the file was made is switched to. Emit progress by bytes. A plain
-  .zip/.7z of mods is not a .gachamod; that goes through ONLINE's install_local.
+  .zip/.7z of mods is not a .gmod; that goes through ONLINE's install_local.
 `imm.rs`: detect IMM's config folder (%LOCALAPPDATA%\Integrated Mod Manager (IMM)), map its game codes (WW, ZZ, GI,
 SR, EF) to ours, count mods in IMM's two managed folders inside each game's Mods; takeover moves them to
 `Mods/<Category>/<mod>` (the first path part of IMM's `data` key; it becomes the sidecar's character only when it
@@ -793,11 +797,17 @@ edited by hand since isn't rolled back: its markers come out and the rest stays,
 - on_screen: sets `$gachamod_onscreen = 1` in the sections that draw the character, `post $gachamod_onscreen = 0` in
   [Present], `global $gachamod_onscreen = 0` in [Constants], and `condition = $gachamod_onscreen == 1` (or
   `(old) && ...`) on key sections that have no on-screen check. Draw sections, best first: ones that already set an
-  on-screen variable, Position/Blend with vb or draw, vb or draw, ib or drawindexed; never texture-only or
-  `override_*`. A key ini that draws nothing uses another ini's flag through its namespace (`$\Ns\gachamod_onscreen`).
+  on-screen variable named like one (`active`, `onscreen`, `visible`, `..detected`; not `$detectskyward`, `$attack`,
+  `$position` or gachamod's own flag), Position/Blend with vb or draw, vb or draw, ib or drawindexed, counting what
+  the command lists they run do; never texture-only or `override_*`. When some candidates are named after one of the
+  game's characters (aliases table, words of four letters or more), the rest (weapons, props) are dropped. A key ini
+  that draws nothing uses another ini's flag through its namespace (`$\Ns\gachamod_onscreen`).
   An on-screen check the author already has is a variable set to 1 in an override (or by another ini through its
   namespace) and reset to 0 in [Present] or a command list it runs; keys that need a variable only gated keys set
   (`$menu` opened by a gated `[KeyMenu]`) count too. Those mods are left alone. Off takes everything out again.
+  The in-game menu gates the same condition line, before or after this. Each takes out only its own `&& gate`
+  (keys::peel_gate) and finds the line past the other's markers; live::unwrap also mends keys older versions left
+  with two condition lines or an old group's gate.
   on_screen_all does it for every mod of a game, one backup each; after_install does it for new installs when the
   setting `keys.onScreenOnInstall` is "1" (one call at the end of install.rs's place_inner). on_screen_mods lists
   the mods (on and off) that have gachamod's check, so it can come out of one mod whose toggles stop working.
@@ -822,8 +832,10 @@ UI:
   set up listed and left out, existing-mod handling Segmented: Skip / Replace / Keep both, "Use its profile" or "Add
   its N profiles" toggle, progress bar from packs.onProgress, result toast with "Show downloads" when it queued
   any, else Undo where possible); `export-mods` / `export-profile` / `export-pack` -> PackExport dialog ("Share ...":
-  packs.plan, title, what goes in the file as a Segmented (Links only / Links + mods without one / Every mod's
-  files) with a size estimate, include options and key changes toggle, "Copy links" for pasting in a chat, Save as
+  packs.plan, title (follows the choices until typed in), "Which mods" Segmented All / On / Off when the mods are a
+  mix (not for a profile; `only` in the request), "Include profiles" toggle for a library (`skipProfiles`), what goes
+  in the file as a Segmented (Links only / Links + mods without one / Every mod's files) with a size estimate,
+  include options and key changes toggle, "Copy links" for pasting in a chat, Save as
   via `dialogs.saveFile`, then a toast with "Show in folder").
 - `screens/modtools/ToolsPanels.tsx` panels for Mods' Problems tab and Settings: ConflictsPanel (groups with mod names,
   "Keep one" actions), KeyClashesPanel (each clash with "Only while on screen" for mods it can fix and the key as a
@@ -834,7 +846,7 @@ UI:
   button when nothing is broken), "Ignore" per mod and
   "Ignore all" (saved in setting "problems.ignored", listed under Ignored with "Show again"), "Fix all" for fixes
   that need no choice), HashLookupPanel (a field and results), PacksPanel (Share this game's library, Share
-  every game when more than one has mods, Import a .gachamod), MovePanel ("Mods from other managers", at the top of Settings > Mods,
+  every game when more than one has mods, Import a .gmod), MovePanel ("Mods from other managers", at the top of Settings > Mods,
   section "others": a row per manager with mods for the current game. IMM and No Reload Mod Manager get "Move mods"
   with a Confirm, since they move folders; the rest from migrate.detect get "Bring in" (copy, one click, Undo in the
   toast) and "Move instead" with a Confirm when they keep mods outside Mods; a manager that is open shows "Check
@@ -909,7 +921,12 @@ Another server that fails, can't resume or gives another size sends it back to t
 "downloads.otherServers" "0" turns this off. Each move is logged.
 `install_local`: archives (zip/7z/rar) and folders; for a folder, copy it (don't move the user's folder).
 gachamod:// links (deep-link event -> app event open-gb-link): `gachamod:https://gamebanana.com/mmdl/<fileId>,Mod,
-<modId>` queues that file at once; `gachamod://mod/<modId>` opens it in Browse. The link goes to the mod's own game
+<modId>` and `gachamod://gb/Mod/<modId>/<archive URL>` (both 1-click shapes GameBanana uses; `Tool` for tools) queue
+that file at once; `gachamod://mod/<modId>` opens it in Browse. `gachamod://rdl/<member>/<key>` pairs GameBanana's
+Remote Install (lib/remoteInstall.ts, gb_account.rs): while paired, the UI reads
+`apiv11/RemoteInstall/<member>/<key>/Gachamod` every minute and on window focus and opens each `gb/Mod/...` item
+like a 1-click link. Settings, GameBanana account, "Install mods sent from GameBanana" pairs in one click while signed
+in (`RemoteInstall/Enroll/Gachamod`) and unpairs. The link goes to the mod's own game
 (lib/gbLinks.ts). A file already in Mods says so with Show in Mods instead of installing a second copy; the newest file
 of a mod with an update replaces the old copy. A game without a Mods folder asks to install the loader or find the
 folder first, then carries on. Tool links open the tool's page, a file that's gone opens the mod. A link that starts
@@ -962,7 +979,7 @@ day joins at the end when it arrives. The Mod of the day switch
 (`fun.motd`, `handPicksPref`; in Settings, Fun extras and in Online lookups) stops the picks read, and the banner
 then uses the TopSubs pick. Only people who can push to the repository can change the list, so the app needs no
 sign-in. Pref `browse.banner` (Settings, GameBanana, Browse; the
-Filters popover; the banner's Not interested, with Undo and a link to that setting) turns the banner off. A wheel notch or touchpad swipe over the banner moves one slide (lib/smoothScroll.ts wheelSteps). A new source of slides is one more entry in
+Filters popover; the banner's Not interested, with Undo and a link to that setting) turns the banner off. The wheel scrolls the page over the banner; big see-through arrows on its sides, a row of thumbnails under it, the arrow keys, a mouse drag and a touch swipe change slides. A new source of slides is one more entry in
 `SOURCES`.
 
 - One component, `GbBrowser { game, embedded?, onExpand?, character? }`, is the Browse page, the Home section
@@ -1134,7 +1151,7 @@ Rust:
   in gachamod's window), View + X, the palette. `reload.afterChange` ("Reload the game after each change", off) brings
   the game forward after each change instead. The F7 menu over the game still brings the game forward for its picks.
 - `platform.rs`: `gachamod` URL scheme (HKCU\Software\Classes\gachamod: default "URL:gachamod", "URL Protocol" "",
-  shell\open\command `"<exe>" "%1"`), `.gachamod` file association (HKCU\Software\Classes\.gachamod -> gachamod.pack,
+  shell\open\command `"<exe>" "%1"`), `.gmod` file association (HKCU\Software\Classes\.gmod, and .gachamod, the name before, -> gachamod.pack,
   with an icon from the exe and open command). Both are on by default: register_free on every start (dev builds too)
   takes whatever is free or held by another copy of gachamod, never one another program holds, and skips one the
   user turned off in Settings (setting `integration.<id>` = "0"; off removes gachamod's entry). The NSIS bundle also
@@ -1151,7 +1168,7 @@ UI:
     per profile (one click switches, right-click for the profile menu, + saves the mods on now as a new one; the
     chips that fit on one line show, the one that's on always among them, and a "+N" chip shows the rest on more
     lines and puts them away again) and quick actions: Rescan, Check for updates, Open the Mods folder, Import
-    .gachamod, Surprise me (dice, opens a random "For you" pick) and Hide/Blur/Show for mods for adults.
+    .gmod, Surprise me (dice, opens a random "For you" pick) and Hide/Blur/Show for mods for adults.
   - The main sections, right after Play: For you (`GbStrip { sort: "foryou" }`) and From creators you follow
     (`GbStrip { followed: true }`), with a larger heading and bigger cards, two rows to start. With nobody followed
     the second says how to follow a creator.
@@ -1181,6 +1198,17 @@ UI:
   Signed in, "Mods for adults" follows the content settings on the GameBanana account ("Match my GameBanana
   settings", setting `"gb.matchAdult"`, on by default; under Mods for adults and under GameBanana account;
   command `gb_content_settings`). docs/gb-account.md, "Content settings", has when it applies and how the ratings map.
+- Mods for adults by rating (`lib/adult.ts`, Settings, GameBanana, Advanced: "Mods for adults by rating", setting
+  `"ui.nsfw.ratings"`): Hide, Blur or Show for each of GameBanana's 15 content ratings. The main switch sets the
+  ones for adults at once; the others (violence, alcohol, flashing lights) show unless set. Signed in, the account's
+  choice for each rating is copied ("warn" is Blur). Every screen asks `adultView` / `useAdult` what a mod gets; none
+  reads `nsfw` itself. Lists only give `_sInitialVisibility` (show, warn, hide), so a mod gets the strictest choice
+  among the ratings it could have, and its page is read in the background (two at a time, kept in localStorage
+  `gm.gb.ratings`) when its ratings would change the answer. Mod/Multi can't say anything about ratings: with Hide
+  on, its mods stay out until their pages are read. Adult words in a name ("nude") count as a rating for adults.
+  With Hide on, strips and pages read extra pages to fill up, never count "for adults" among what they left out
+  (only an empty list says so), the banner fills with popular mods when trending is all for adults, and Home drops
+  its quick switch. The first start shows the switch (setup page and the first-start card).
 - `screens/settings/*` and what is left in `screens/tools/` (fixers, the Genshin warning): owned by SETTINGS/AI now,
   see "Settings, Tools and the AI helper" below.
 - First start (`screens/settings/Onboarding.tsx`, `lib/setup.ts`), no window and no questions:
@@ -1260,8 +1288,8 @@ UI:
   shared with Fun extras). Saved answers live in localStorage (`gm.appicon.<id>`, `gm.portraits.<game>`,
   `gm.charsync.<game>`, `gm.motd`, `gm.gamedata.at`) and the db (`ext-index:<source>` in the cache, `games.remote`).
 - Remote game data (`remote_games.rs`, `curated/games.json`): read from the release branch on GitHub when the app
-  starts, at most every 6 hours (`games_remote_refresh`). For the games in `REMOTE` (Petit Planet) it sets the
-  GameBanana game id and character category, the importer code, whether XXMI runs it, the importer's package repo
+  starts, at most every 6 hours (`games_remote_refresh`). For the games in `REMOTE` (Petit Planet) it sets whether
+  a game from `games::waiting()` is listed at all (Petit Planet is hidden until `listed` is true), the GameBanana game id and character category, the importer code, whether XXMI runs it, the importer's package repo
   (`xxmi_setup::package_repo` falls back to it) and a community loader link (`GameState.loaderUrl`). Each field is
   checked (codes, `owner/name`, gamebanana.com or github.com links only); the copy with the later `updated` wins
   between the built-in one and the last one read. A change runs detection again. `games::GAMES` reads the table with
@@ -1327,8 +1355,13 @@ UI:
 - gachamod's own updates (`src-tauri/src/commands/app.rs`, Tauri's updater plugin; `app_update.rs` keeps version
   numbers). The feed is `releases/latest/download/latest.json` on imanimal/gachamod, and the updater only installs an
   installer signed with the key in `%USERPROFILE%\.tauri\gachamod.key` (its public half is in tauri.conf.json, plugins
-  > updater). With "app.updateCheck" on (default), it checks 12 s after start and every 6 hours, downloads a newer
-  version quietly and toasts "gachamod X is ready" with Restart now; at quit (`RunEvent::Exit`) it runs the installer
+  > updater). The version of the release GitHub marks Latest is the one every copy runs: any other version, higher or
+  lower, is an update (`app_update::is_update`, the updater's version comparator). latest.json's `gachamod` object
+  (`app_update::Meta`) says what it is (next, fix or revert: a revert reads "gachamod is going back to X") and whether
+  it's forced. A forced update downloads and installs at quit or in the background even under "tell", says nothing
+  before, and the new version toasts "gachamod went back to X" or "gachamod updated to X" once (`app_update_done`).
+  When the feed stops pointing at a downloaded version, the download is dropped. With "app.updateCheck" on (default),
+  it checks 12 s after start and every 6 hours, downloads an update quietly and toasts "gachamod X is ready" with Restart now; at quit (`RunEvent::Exit`) it runs the installer
   without reopening gachamod. Set to "tell" (Only tell me), it checks on the same schedule, downloads nothing and
   emits `app-update-found` once per version, which toasts "gachamod X is out" with Update now. "0" never checks by
   itself. Settings, About shows the state (`app_update_status`) with Check now and Update now or
@@ -1343,36 +1376,70 @@ UI:
 - `npm run release -- <version>` sets the version in tauri.conf.json, package.json, package-lock.json and Cargo.toml,
   builds the signed installer, writes latest.json, commits and pushes, and makes the GitHub release v<version>
   (scripts/release.mjs). Without --notes the notes are the commit subjects since the last release.
-- Uninstalling removes the program, its RUNASADMIN flag, and the `gachamod:` link and `.gachamod` file keys when they
+  - Releasing, by what it is to players. Copies look at start and every 6 hours. Set to Install, they move to whatever
+    release is Latest; set to Only tell me, they toast about it, unless it's forced. With updates off they never look,
+    forced or not.
+    - Next version: `npm run release -- 1.0.1 --notes "..."` (`--kind next` is the default).
+    - A fix: `npm run release -- 1.0.2 --kind fix --notes "..."`. Reads "gachamod 1.0.2 is out with fixes".
+    - A revert to a release already out: `npm run release -- --promote v1.0.0-alpha`. It builds nothing: it rewrites
+      the `gachamod` part of that release's latest.json to `"kind": "revert"` and marks the release Latest, so copies
+      go back to it and read "gachamod is going back to 1.0.0-alpha". `--dry-run` downloads and shows the new
+      latest.json and changes nothing on GitHub.
+    - A forced revert: add `--force` (`npm run release -- --promote v1.0.0-alpha --force`). Copies set to "Only tell
+      me" install it too, at quit or in the background, then say so in one toast. `--force` works on a new release
+      too.
+    - To move everyone forward again, release a new version, or promote the newer release with `--kind next`.
+  - latest.json: Tauri's `version`, `notes`, `pub_date`, `platforms`, plus
+    `"gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": <unix seconds> }`, which Tauri
+    ignores. Versions must be semver, since Tauri's updater parses them, but any label works (`1.0.0-alpha`,
+    `0.9.0-test`) and order doesn't matter.
+- Uninstalling removes the program, its RUNASADMIN flag, and the `gachamod:` link and `.gmod` file keys when they
   still open that copy (`hooks.nsh`). Mods stay where they are. NSIS's own "Delete the application data" also removes
   the data folder (settings, profiles, trash) and HKCU\Software\gachamod.
 - gachamod setup (`src-setup`, page in `src/setup`, `setup.html`): the window people download, install, repair and
   uninstall with. `gachamod-setup.exe` is the setup program with the NSIS installer appended (`payload.rs`;
-  `scripts/build-installer.mjs` makes it and copies named for each game). It runs that installer quietly (`/S /D=`), so
+  `scripts/build-installer.mjs` makes it; it's the only setup a release ships). It runs that installer quietly (`/S /D=`), so
   updates, the uninstall entry and `hooks.nsh` work as before, and any NSIS switch (`/S`, `/P`, `/D=`) passes straight
-  to it. Its look (`look.rs`): `--theme <id>`, else a game named in its own file name (`gachamod-setup-zzz.exe`), the
-  page that linked the download or the download's address (Windows' Zone.Identifier, `?theme=` or `?game=` too), else
-  the look gachamod last showed, else Default. The app writes that look to `look.json` in its data folder when the
+  to it. Its look (`look.rs`): `--theme <id>`, else a game named in its own file name (a renamed
+  `gachamod-setup (zzz).exe`), the page that linked the download or the download's address (Windows' Zone.Identifier,
+  `?theme=` or `?game=` too), else the look gachamod last showed, else Default. The shipped `gachamod-setup.exe`
+  names no game, so a fresh install from it opens in Default. The app writes that look to `look.json` in its data folder when the
   theme changes (`save_look`, from `lib/theme.ts`), so repair and uninstall show the theme of the game in use.
-  - Every setup installs the same gachamod, which manages all games. A fresh install from a game's own setup (named
-    by file, link or `--theme`, not by look.json) leaves `setup-game.json` in the data folder; the first start reads
-    it once (`setup_game`) and turns on one-game mode for that game. `gachamod-setup.exe` leaves none.
+  - A fresh install asks "Which games do you play?" on the card: a tile per XXMI game (Genshin, Star Rail, ZZZ,
+    WuWa, HI3, Endfield, in the app's order; Petit Planet joins once `curated/games.json` lists it, by adding it to
+    `games.rs` PICKS), each with only the game's colour as a small mark. `found_games` (`games.rs`) ticks the ones on
+    this PC: XXMI Launcher's game folders, HoYoPlay's and the CN launcher's `gamedata.dat`, Kuro's
+    `kr_starter_game.json`, GRYPHLINK's registry folders, the usual install folders, and the folders of exes this
+    Windows account ran (MuiCache, FeatureUsage), each checked for the game's exe. It's a short copy of gacha-core's
+    `discover` (no Steam libraries), since linking gacha-core would make the download several MB bigger. A game a
+    link or `--theme` named is ticked too. Install works with none ticked.
+  - The picks go to the first start: after a fresh install setup writes `setup-game.json` to the data folder,
+    `{"games":["zzz","gi"]}` (app order). The app reads it once (`setup_games`, which removes it). Two or more, before
+    `onboarded` is set: the backend shows exactly those games (`game_paths.shown`, the switch in Settings, Games) and
+    hides the rest, which stay set up and searchable; the window opens on the first (main.tsx sets `gm.game` and runs
+    the pre-paint again, the store picks the first shown game). One: one-game mode for it, as before. None: no note,
+    the usual first start. Either way the first start is the usual one from there (detection, the welcome toast or
+    the setup page, the search box intro).
   - Install: one button. A fresh install shows three check boxes on the card: Desktop shortcut, Quickstart shortcut
     and Start gachamod as administrator, all on by default (an update over a copy that never chose quickstart has it
     off). Options has them too, with the folder, opening when done and setup's own look. The choices go to
     HKCU\Software\gachamod (`adminAsked`, `admin`, `desktopShortcut`, `quickstartShortcut`), which `hooks.nsh` reads
-    instead of asking. An older install shows Update; the same or newer shows Open, Repair and
-    Uninstall. Versions compare with their beta part, so the beta.3 setup over beta.2 is an update.
-  - Over an installed copy, when setup carries nothing newer (the `setup.exe` next to gachamod, or an old download),
-    it asks GitHub for the newest version (`latest`, from `latest.json`, 10 second limit) and shows "Update to X" when
-    it's newer. `update` downloads that installer like Repair does, so a copy of gachamod that won't open can still be
-    updated. While it looks, a line says so; if GitHub can't be reached, a line says that with Try again.
+    instead of asking. GitHub's Latest release is what every copy should run, even when its number is lower. A setup
+    carrying another version than the installed one offers it: "Update to X" when X is higher (versions compare with
+    their beta part, so beta.3 over beta.2 is higher), else "Install X". The same version shows Open, Repair and
+    Uninstall.
+  - Over an installed copy, when setup carries the installed version (the `setup.exe` next to gachamod, or a download
+    of that version), it asks GitHub for the Latest release (`latest`: version and `gachamod.kind` from
+    `latest.json`, 10 second limit) and offers it when it differs: "Update to X" when higher, "Go back to X" when the
+    release says `revert` or is lower with no kind, else "Install X". `update` downloads that installer like Repair
+    does, so a copy of gachamod that won't open can still be updated. While it looks, a line says so; if GitHub
+    can't be reached, a line says that with Try again.
   - The installer puts `setup.exe` next to gachamod and points the uninstall entry at it (`UninstallString`
     `setup.exe --uninstall`, `ModifyPath` for Repair or Uninstall, `QuietUninstallString` stays NSIS's). Settings,
     About has Open setup when it's there. Run from the install folder it copies itself to `%TEMP%` first so the folder
     can go.
-  - Repair runs the installer inside setup when it's at least the installed version, else downloads the newest
-    `latest.json` installer and checks its signature with the updater key. Uninstall runs `uninstall.exe /S _?=<dir>`,
+  - Repair runs the installer inside setup when it carries the installed version, else downloads the Latest release's
+    installer and checks its signature with the updater key. Uninstall runs `uninstall.exe /S _?=<dir>`,
     then removes setup.exe and the empty folder; "Also delete gachamod's data" moves the data folders to the Recycle
     Bin and clears HKCU\Software\gachamod. The uninstall page has a Show folder button per data folder (`open_folder`,
     only the two data folders open), and the done page a Show Recycle Bin button. The look for a newer version on
@@ -1382,9 +1449,10 @@ UI:
     Without WebView2 it runs the installer passive, as the updater would.
   - NSIS's own windows (the plain installer, passive updates from versions before `--apply`, PCs without WebView2)
     carry the gachamod icon, a header image and a welcome-page sidebar: `src-tauri/windows/header.bmp` (150x57,
-    white like NSIS's header strip) and `sidebar.bmp` (164x314, the dark Default look), drawn from
-    `design/brand/icon-1024.png` with Manrope. NSIS keeps its own colours, fonts and wording; changing those means
-    replacing Tauri's whole installer template, which the updater depends on.
+    white like NSIS's header strip) and `sidebar.bmp` (164x314, Default's dark grey #101012), drawn from
+    `design/brand/icon-1024.png` with Manrope. Only the mark has colour; the text and background are neutral grey.
+    NSIS keeps its own colours, fonts and wording; changing those means replacing Tauri's whole installer template,
+    which the updater depends on.
   - Without WebView2 the download falls back to the plain NSIS installer (which installs WebView2, and offers to
     replace an older copy itself) and `--uninstall` to NSIS's uninstaller. Windows' Modify button opens the latest
     release page, whose setup carries the newest installer.
@@ -1478,11 +1546,11 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (not Fix
   each game's Mods folder with Detect again, Change and Install mod loader or Find it; the same folders are under Games
   and their folders. Run as administrator is a panel on Launch options and a row under In-game profile hotkeys (one
   shared state in `Feedback.tsx`). The rendering log is under Log files and next to Hardware acceleration. A copy has
-  no ids (`copy`), so a route lands on the one that has them: .gachamod files on Sharing (copy on Mods), 1-click installs
+  no ids (`copy`), so a route lands on the one that has them: .gmod files on Sharing (copy on Mods), 1-click installs
   on GameBanana (copy on Sharing), Testing the in-game menu on Feedback and privacy (copy on In game). Copies share one
   state.
-- Sharing (page "sharing", Online): ".gachamod files" (`PacksPanel` in modtools/ToolsPanels.tsx: share this game's
-  library, share every game, import a .gachamod) and, under Advanced settings, what opens 1-click links and .gachamod
+- Sharing (page "sharing", Online): ".gmod files" (`PacksPanel` in modtools/ToolsPanels.tsx: share this game's
+  library, share every game, import a .gmod) and, under Advanced settings, what opens 1-click links and .gmod
   files. Its keywords find it for "share", "send mods to a friend", "export", "import" and "pack".
 - Testing the in-game menu (panel "tester"): the Tester options switch (`ui.testerOk`, asks first in
   `ingame/TesterConfirm.tsx`) and, while it's on, "Test the in-game menu" for the game picked in the sidebar when its
@@ -1601,7 +1669,7 @@ key-clashes) and the rest is in Settings under the same ids: In game (ingame, ke
 makers (dev, migoto, hash) and AI helper (ai). `movedRoute` in `lib/store.ts` sends an old route there: the last page
 saved in "gm.view", the extension API's `go`, the dev console's `go`, or a link in an old file or note. A sidebar
 order saved with "tools" in it drops it. Ctrl+6 is Settings now, and Ctrl+7 still opens it with no hint. The
-palette commands Clear shader cache, Import a .gachamod and Share are registered by Settings.
+palette commands Clear shader cache, Import a .gmod and Share are registered by Settings.
 
 Mods › Problems › Fixes lists the fixer programs downloaded for the game (`fixers_list`: tool, file, size, age) with a button
 that opens each folder and one that deletes it (`fixers_remove`; it is downloaded again when a mod needs it). Settings ›

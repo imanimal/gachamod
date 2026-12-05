@@ -5,7 +5,8 @@
 // set up) runs down the left in the Character list and Three panes layouts and across under the top bar in the others.
 // Picking one, or [ and ], swaps the page in place, so Back still goes to where you came from. Every mod at once is
 // All mods (AllMods.tsx), a page of its own. The route holds it: { view: "library", tab: "all", kind } or
-// { view: "library", character, tab?: "online" | "ext:<id>" }, plus modId for the details. O marks a character as
+// { view: "library", character, tab?: "online" | "ext:<id>" }, plus modId for the details. A type has Installed and
+// Online too ({ tab: "online", kind } for Online), and Online lists that type on GameBanana. O marks a character as
 // owned. Owner: LIBRARY area (docs/spec.md, "Library").
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { errorText, type GameState, type ModEntry } from "../../lib/api";
@@ -71,10 +72,10 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   const c = char ? roster?.find((x) => same(x.name, char)) : undefined;
   const display = c?.name ?? char ?? type!.label;
 
-  // a character's tabs: Installed, Online and the ones extensions add
+  // the tabs: Installed, Online, and on a character's page the ones extensions add
   const extTabs = characterTabs(useExtensions(), gid);
   const extTab = char ? extTabs.find((e) => `ext:${e.id}` === route.tab) : undefined;
-  const tab = char && route.tab === "online" ? "online" : extTab ? route.tab! : "installed";
+  const tab = route.tab === "online" ? "online" : extTab ? route.tab! : "installed";
 
   // ── what is shown: the group's mods, then the filters (modFilters.ts) ──
   const { visible, kinds } = useVisible(mods);
@@ -106,9 +107,10 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   const hop = (to: Place | undefined) => {
     if (!to) return;
     const g = to.group;
-    // a character keeps the tab another character was on (Online stays Online)
-    replaceRoute(g.kind === "char" ? { view: "library", character: g.name, tab: char ? route.tab : undefined }
-      : { view: "library", tab: "all", kind: g.type });
+    // Online stays Online, and a character keeps the tab another character was on
+    const online = route.tab === "online";
+    replaceRoute(g.kind === "char" ? { view: "library", character: g.name, tab: online ? "online" : char ? route.tab : undefined }
+      : { view: "library", tab: online ? "online" : "all", kind: g.type });
     document.querySelector(".app .view")?.scrollTo({ top: 0 });
     document.querySelector(".library .lib-main")?.scrollTo({ top: 0 });
   };
@@ -187,7 +189,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     ) : (
       <Empty icon="mods" title={t("No mods yet")}
         actions={<>
-          <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
+          <Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: "online" })} title={t("Look for {type} mods on GameBanana", { type: display })}>{t("Find mods online")}</Button>
           <Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
         </>}>
         {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
@@ -198,7 +200,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   const content = extTab
     ? <div className="char-ext"><NeedsNote ext={extTab} /><ExtensionFrame ext={extTab} slot="characterTab" game={game} character={{ name: display, owned }} /></div>
     : tab === "online"
-      ? <GbBrowser game={gid} character={display} />
+      ? <GbBrowser game={gid} character={char ? display : undefined} kind={type?.value} />
       : failure ?? <ModGrid game={gid} mods={shown} all={mods} setMods={setMods} view={v.prefs.view} loading={!loaded && !mods.length} icons={icons} showCharacter={!char} empty={empty} />;
 
   return (
@@ -216,19 +218,17 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
           </Button>
           <h1 className="char-hero-name" title={type?.title}>{display}</h1>
           <span className="hint">{sub}</span>
-          {char && (
             <div className="char-hero-a">
-              <Tabs value={tab} onChange={(v) => patchRoute({ tab: v === "installed" ? undefined : v, modId: undefined })}
-                tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: failure ? undefined : own.length }, { value: "online", label: t("Online"), icon: "browse" },
-                  ...extTabs.map((e) => ({ value: `ext:${e.id}`, label: e.manifest!.characterTab!.title, icon: "puzzle" as const, title: t("From the {name} extension", { name: e.manifest!.name }) }))]} />
-              {on.length > 0 && <Button size="sm" variant="ghost" icon="undo" onClick={() => void defaultOutfit()} title={t("Turns off every mod for {name}", { name: display })}>{t("Default outfit")}</Button>}
-              <Button size="sm" variant="ghost" icon={owned ? "check" : "plus"} className={owned ? "char-owned on" : "char-owned"} aria-pressed={owned}
+              <Tabs value={tab} onChange={(v) => patchRoute({ tab: v === "installed" ? (char ? undefined : "all") : v, modId: undefined })}
+                tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: failure ? undefined : own.length }, { value: "online", label: t("Online"), icon: "browse", title: char ? t("{name} mods on GameBanana", { name: display }) : t("{type} mods on GameBanana", { type: display }) },
+                  ...(char ? extTabs : []).map((e) => ({ value: `ext:${e.id}`, label: e.manifest!.characterTab!.title, icon: "puzzle" as const, title: t("From the {name} extension", { name: e.manifest!.name }) }))]} />
+              {char && on.length > 0 && <Button size="sm" variant="ghost" icon="undo" onClick={() => void defaultOutfit()} title={t("Turns off every mod for {name}", { name: display })}>{t("Default outfit")}</Button>}
+              {char && <Button size="sm" variant="ghost" icon={owned ? "check" : "plus"} className={owned ? "char-owned on" : "char-owned"} aria-pressed={owned}
                 onClick={() => void toggleOwned(gid, display)}
                 title={owned ? t("You own {name}. Click to mark as not owned (O)", { name: display }) : t("Mark {name} as owned, for the Owned filter on {page} (O)", { name: display, page: many })}>
                 {owned ? t("Owned") : t("Mark as owned")}
-              </Button>
+              </Button>}
             </div>
-          )}
         </div>
         <div className="char-hero-nav">
           <IconButton icon="left" label={prev ? t("Previous: {name} ([)", { name: prev.label }) : t("Previous {noun} ([)", { noun: one.toLowerCase() })} disabled={!prev} onClick={() => hop(prev)} />

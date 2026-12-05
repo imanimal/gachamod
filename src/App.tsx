@@ -9,7 +9,7 @@ import { DropZone } from "./ui/DropZone";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Backdrop } from "./ui/Deco";
 import { ContextMenuHost, menuForFocus } from "./ui/ContextMenu";
-import { about as aboutApi, app as appApi, appUpdate, errorText, games as gamesApi, queue as queueApi, settings as settingsApi, shell as shellApi, type GoEvent, type Opened } from "./lib/api";
+import { about as aboutApi, app as appApi, appUpdate, errorText, games as gamesApi, isPackFile, queue as queueApi, settings as settingsApi, shell as shellApi, type GoEvent, type Opened } from "./lib/api";
 import { held } from "./lib/tauri";
 import { reviewUnsurePref } from "./screens/settings/automatic";
 import { allGames, back, currentGame, emitApp, forward, go, onRoute, currentRoute, patchGame, refreshGames, setGame, setOnlyGame, takeRestoreScroll, useDailyGames, useGame, useGames, useNav, useRoute, type View } from "./lib/store";
@@ -90,10 +90,13 @@ export function App() {
     setLoaded(true);
     void refreshGameData();
     const first =(await settingsApi.get("onboarded").catch(() => null)) !== "1";
-    // installed with a game's own setup (gachamod-setup-zzz.exe): start in one-game mode for that game
-    const named = await aboutApi.setupGame().catch(() => null);
+    // the games picked in setup, when main.tsx didn't take them: one is one-game mode, two or more are the sidebar
+    // (the backend showed them, so the list is read again), and gachamod opens on the first
+    const picked = await aboutApi.setupGames().catch(() => []);
+    const named = picked[0];
     if (first && named) {
-      setOnlyGame(named);
+      if (picked.length === 1) setOnlyGame(named);
+      else list = await refreshGames().catch(() => list);
       if (list.some((g) => g.id === named && g.shown)) setGame(named);
     }
     if (!first && list.some((g) => g.modsDir)) { setLooked(true); return; }
@@ -172,7 +175,7 @@ export function App() {
       if (o.kind === "go") goTo(o);
       else if (o.kind === "link" && isPlayLink(o.url)) void quickstart(o.url);
       else if (o.kind === "link") emitApp({ type: "open-gb-link", url: o.url });
-      else if (o.path.toLowerCase().endsWith(".gachamod")) emitApp({ type: "open-pack", path: o.path });
+      else if (isPackFile(o.path)) emitApp({ type: "open-pack", path: o.path });
       else emitApp({ type: "install-paths", paths: [o.path] });
     };
     // asked once the listeners are in place: from then on the backend sends events instead of keeping them
@@ -183,6 +186,12 @@ export function App() {
       appApi.onGo(goTo),
     ];
     void Promise.allSettled([...listening, overlaysUp.current!.promise]).then(() => appApi.startupOpened()).then((list) => list.forEach(open)).catch(() => {});
+    // a forced update installed this version without asking: say so once
+    appUpdate.done().then((n) => {
+      if (!n) return;
+      toast(n.kind === "revert" ? t("gachamod went back to {version}", { version: n.version }) : t("gachamod updated to {version}", { version: n.version }), "info",
+        { label: t("Release notes"), run: () => { shellApi.openUrl(`https://github.com/imanimal/gachamod/releases/tag/v${n.version}`).catch((e) => toast(errorText(e), true)); } });
+    }).catch(() => {});
     const offs = [
       ...listening.map(held),
       held(appApi.onToast((p) => {
@@ -213,15 +222,18 @@ export function App() {
         }
         toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId) : retry);
       })),
-      // a newer gachamod downloaded in the background (commands/app.rs)
+      // an update downloaded in the background (commands/app.rs); a revert goes back to an earlier version
       held(appUpdate.onReady((p) => {
-        toast(t("gachamod {version} is ready. It installs when you close gachamod", { version: p.version }), "info",
+        toast(p.kind === "revert" ? t("gachamod goes back to {version} when you close it", { version: p.version })
+          : t("gachamod {version} is ready. It installs when you close gachamod", { version: p.version }), "info",
           { label: t("Restart now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } });
       })),
-      // updates set to only tell: a newer gachamod is out, nothing downloaded
+      // updates set to only tell: an update is out, nothing downloaded
       held(appUpdate.onFound((p) => {
-        toast(t("gachamod {version} is out", { version: p.version }), "info",
-          { label: t("Update now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } },
+        toast(p.kind === "revert" ? t("gachamod is going back to {version}", { version: p.version })
+          : p.kind === "fix" ? t("gachamod {version} is out with fixes", { version: p.version })
+          : t("gachamod {version} is out", { version: p.version }), "info",
+          { label: p.kind === "revert" ? t("Go back now") : t("Update now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } },
           { label: t("View details"), run: () => go({ view: "settings", section: "updates" }) });
       })),
     ];

@@ -36,7 +36,7 @@
     <script>
       // The look on <html> before the first paint: what lib/theme.ts last applied for the game this window opens on
       // (localStorage "gm.paint"), else the same look worked out from the saved picks. main.tsx runs it again when a
-      // game's own setup names the game at the first start.
+      // fresh install's setup picked the games, for the first start.
       window.gmPaint = function () {
         var r = document.documentElement;
         var g = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };

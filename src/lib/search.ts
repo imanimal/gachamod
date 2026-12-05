@@ -48,8 +48,18 @@ export const commandSources = () => [...sources.entries()];
 const fold = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 /** Chinese and Japanese run words together without spaces, so a two-character word is worth looking for inside one. */
 const cjk = (s: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(s);
-/** A text's words as the matching sees them: lower case, accents and punctuation gone. */
-export const words = (s: string) => fold(s).split(" ").filter(Boolean);
+/** A text's words as the matching sees them: lower case, accents and punctuation gone. Cached, because the palette
+ *  scores the same mod titles and keywords on every key. */
+const wordCache = new Map<string, readonly string[]>();
+export const words = (s: string): readonly string[] => {
+  let w = wordCache.get(s);
+  if (!w) {
+    if (wordCache.size > 50000) wordCache.clear();
+    w = fold(s).split(" ").filter(Boolean);
+    wordCache.set(s, w);
+  }
+  return w;
+};
 
 function editWithin(a: string, b: string, max: number): boolean {
   if (Math.abs(a.length - b.length) > max) return false;
@@ -79,7 +89,7 @@ function subsequence(q: string, target: string): boolean {
 }
 
 /** How well one typed word matches a list of target words (0 = not at all). */
-function wordScore(q: string, targets: string[], joined: string): number {
+function wordScore(q: string, targets: readonly string[], joined: string): number {
   let best = 0;
   for (const w of targets) {
     if (w === q) return 10;
@@ -127,8 +137,9 @@ export function scoreCommand(query: string, c: Pick<Command, "title" | "keywords
     total += s;
   }
   const fq = fold(query);
-  if (fold(c.title).startsWith(fq)) total += 6;
-  else if (fold(c.title).includes(fq)) total += 3;
+  // joinedTitle is fold(c.title): fold leaves single spaces only
+  if (joinedTitle.startsWith(fq)) total += 6;
+  else if (joinedTitle.includes(fq)) total += 3;
   return total + (c.priority ?? 0) / 10;
 }
 

@@ -47,6 +47,9 @@ pub struct InstallOpts {
     /// The quickstart shortcut, which starts the game gachamod last had open, with mods.
     pub quickstart: bool,
     pub admin: bool,
+    /// The games picked on the card (ids), for a fresh install's note to gachamod (games.rs).
+    #[serde(default)]
+    pub games: Vec<String>,
 }
 
 fn mb(n: f64) -> String { format!("{:.0}", n / 1_048_576.0) }
@@ -132,11 +135,11 @@ pub fn install(app: &AppHandle, payload: &Payload, temp: &Path, o: &InstallOpts)
     finish(app, &dir, o.admin)
 }
 
-/// Put gachamod's files, shortcuts and registry entries back: the installer inside this setup when it's at least
-/// the installed version, else the newest one from GitHub, checked against the update key.
+/// Put gachamod's files, shortcuts and registry entries back: the installer inside this setup when it carries the
+/// installed version, else GitHub's Latest release (what every copy should run), checked against the update key.
 pub async fn repair(app: AppHandle, payload: Option<Payload>, temp: PathBuf, dir: PathBuf) -> Result<PathBuf, String> {
     let installed = sys::installed().and_then(|i| i.version);
-    let own = payload.filter(|p| installed.as_deref().map_or(true, |v| sys::version_cmp(&p.meta.version, v).is_ge()));
+    let own = payload.filter(|p| installed.as_deref().map_or(true, |v| sys::version_cmp(&p.meta.version, v).is_eq()));
     let size_now = std::fs::metadata(dir.join(sys::APP_EXE)).map(|m| m.len()).unwrap_or(0);
     let (exe, size) = match own {
         Some(p) => {
@@ -150,8 +153,8 @@ pub async fn repair(app: AppHandle, payload: Option<Payload>, temp: PathBuf, dir
     run_installer(app, exe, size, dir, "Putting back").await
 }
 
-/// Update to the newest release on GitHub, for when this setup has no newer installer inside it (the setup.exe next
-/// to gachamod, or an old download). It works without opening gachamod, so a copy that won't start can still update.
+/// Install GitHub's Latest release, higher or lower than the copy there, for when this setup has no other version
+/// inside it (the setup.exe next to gachamod, or a download of the installed version). It works without opening gachamod, so a copy that won't start can still update.
 pub async fn update(app: AppHandle, temp: PathBuf, dir: PathBuf) -> Result<PathBuf, String> {
     let size = std::fs::metadata(dir.join(sys::APP_EXE)).map(|m| m.len()).unwrap_or(0);
     let exe = download_newest(&app, &temp).await?;
@@ -213,7 +216,7 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().user_agent("gachamod-setup").connect_timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())
 }
 
-struct Release { version: String, url: String, sig: String }
+struct Release { version: String, kind: Option<String>, url: String, sig: String }
 
 /// The newest release's version and Windows installer, from the note the app's updater reads.
 async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, String> {
@@ -222,21 +225,26 @@ async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, Str
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| "Couldn't read GitHub's answer about the newest version.".to_string())?;
     let p = &v["platforms"]["windows-x86_64"];
     let (Some(url), Some(sig)) = (p["url"].as_str(), p["signature"].as_str()) else { return Err("The newest release has no Windows installer.".into()) };
-    Ok(Release { version: v["version"].as_str().unwrap_or("").trim_start_matches('v').to_string(), url: url.into(), sig: sig.into() })
+    // the release kind the app's updater reads too: next, fix or revert (missing on older releases)
+    let kind = v["gachamod"]["kind"].as_str().map(String::from);
+    Ok(Release { version: v["version"].as_str().unwrap_or("").trim_start_matches('v').to_string(), kind, url: url.into(), sig: sig.into() })
 }
 
-/// The newest version on GitHub, for the window to offer an update.
-pub async fn latest_version() -> Result<String, String> {
+/// GitHub's Latest release, for the window to offer when it differs from the installed copy.
+#[derive(Serialize)]
+pub struct Latest { pub version: String, pub kind: Option<String> }
+
+pub async fn latest_version() -> Result<Latest, String> {
     let r = newest(&client()?, Duration::from_secs(10)).await?;
-    if r.version.is_empty() { Err("GitHub's answer about the newest version has no version number.".into()) } else { Ok(r.version) }
+    if r.version.is_empty() { Err("GitHub's answer about the newest version has no version number.".into()) } else { Ok(Latest { version: r.version, kind: r.kind }) }
 }
 
 /// Download the newest release's installer (the one the app's updater uses) and check its signature.
 async fn download_newest(app: &AppHandle, temp: &Path) -> Result<PathBuf, String> {
-    report(app, "download", "Asking GitHub for the newest gachamod", None, Some(HOLD_NET));
+    report(app, "download", "Asking GitHub for the latest gachamod", None, Some(HOLD_NET));
     let client = client()?;
     let wait = Duration::from_secs(30);
-    let Release { version, url, sig } = newest(&client, wait).await?;
+    let Release { version, url, sig, .. } = newest(&client, wait).await?;
     let mut resp = tokio::time::timeout(wait, client.get(&url).send()).await.map_err(|_| "GitHub didn't answer for 30 seconds.".to_string())?
         .map_err(net_err)?.error_for_status().map_err(net_err)?;
     let total = resp.content_length().unwrap_or(0);

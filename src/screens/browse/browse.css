@@ -17,7 +17,7 @@
 .gbb-fp-t { gap: var(--s-2); }
 .gbb-fp-row { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .gbb-fp-row .gbb-fp-h { white-space: nowrap; }
-.gbb-fp-row .seg { flex: 0 1 auto; }
+.gbb-fp-row .seg { flex: 1 1 auto; }
 .gbb-fp .gbb-saved { padding: 0; }
 .gbb-fp-clear, .gbb-fp-hid { align-self: flex-start; }
 .gbb-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
@@ -206,6 +206,8 @@ html[data-idle] :is(.gb-stat-btn, .gb-card-like).nudge .i { animation: none; }
 .gb-desc :is(ul, ol) { padding-left: var(--s-6); }
 .gb-desc img { max-width: 100%; height: auto; border-radius: var(--radius-xs); margin: var(--s-2) 0; }
 .gb-desc img.gb-dimg { cursor: zoom-in; }
+/* a mod whose pictures are blurred: the description's pictures too, until Show pictures or a click on one */
+.gb-desc.is-nsfw img { filter: blur(1.4rem) saturate(.8); clip-path: inset(0 round var(--radius-xs)); cursor: pointer; }
 .gb-desc .gb-center { text-align: center; }
 .gb-desc .gb-center img { margin-inline: auto; }
 .gb-desc blockquote { padding-left: var(--s-3); border-left: 3px solid var(--line); color: var(--text-2); }

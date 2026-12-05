@@ -11,12 +11,6 @@
 // (screens/browse/sideScroll.ts) takes an up-and-down wheel as left and right, and turning the wheel back on a row
 // that handed the gesture on brings it back to the row.
 //
-// Steps. A box set up with wheelSteps (the Browse banner) turns the wheel into whole steps instead of scrolling: one
-// per notch, at most one every STEP_EVERY ms, or one per touchpad swipe, ignoring the rest of the swipe and its
-// inertia until the wheel goes quiet. It latches like any box, so only a gesture that starts on it steps, and a page
-// scrolled past it keeps scrolling. With no step left that way, the wheel goes on to the box around it for the rest
-// of the gesture, and turning the wheel back brings it back.
-//
 // Smooth notches. A notched mouse wheel jumps a whole step at once (WebView2 doesn't animate it), which is hard to
 // follow in a grid of pictures, so each notch here glides the same distance over a short ease instead. Off with
 // Smooth scrolling off in Settings, Appearance (html[data-motion-scroll]): a notch then jumps, to the same box.
@@ -40,12 +34,6 @@ const GAP = 450;
 const HOLD = 1500;
 /** The pointer moving this far from where a gesture started means it is aimed at something new. */
 const MOVED = 6;
-/** A notched wheel over a box that steps takes at most one step this often, so a fast spin doesn't run through them all. */
-const STEP_EVERY = 200;
-/** A touchpad swipe over a box that steps takes its step once it has moved this many px... */
-const SWIPE = 50;
-/** ...and ignores the rest of the swipe and its inertia until no wheel event has come for this long. */
-const QUIET = 180;
 
 const reduced = () => document.documentElement.dataset.motionScroll === "off";
 
@@ -229,65 +217,6 @@ function hold(view: HTMLElement, el: Element, block: ScrollLogicalPosition) {
   quiet = window.setTimeout(stop, 1500);
 }
 
-type Dir = 1 | -1;
-interface Stepper {
-  can: (dir: Dir) => boolean;
-  step: (dir: Dir) => void;
-  /** When it last stepped and when its last wheel event came (event timeStamps). */
-  stepped: number;
-  heard: number;
-  /** How far the touchpad swipe under way has moved, and whether it has stepped already. */
-  travel: number;
-  spent: boolean;
-}
-const steppers = new WeakMap<Element, Stepper>();
-
-/** Turn the wheel over `el` into whole steps: a gesture that starts on it calls `step` once per notch of a mouse wheel
- *  (at most one every STEP_EVERY ms) or once per touchpad swipe. Down and right are 1, up and left -1. When `can`
- *  says there is no step left that way, the wheel goes on to the box around it. Returns a function that stops it. */
-export function wheelSteps(el: Element, can: (dir: Dir) => boolean, step: (dir: Dir) => void): () => void {
-  const s: Stepper = { can, step, stepped: -Infinity, heard: -Infinity, travel: 0, spent: false };
-  steppers.set(el, s);
-  return () => {
-    if (steppers.get(el) === s) steppers.delete(el);
-    if (gesture?.box === el) gesture = null;
-  };
-}
-
-const dirOf = (d: number): Dir => (d > 0 ? 1 : -1);
-
-/** `row` has room left that way: a step, or scrolling sideways. */
-const canMove = (row: Element, dir: number) => steppers.get(row)?.can(dir > 0 ? 1 : -1) ?? canScroll(row, "x", dir);
-
-/** Whether a box that steps takes this wheel event: it steps, or it's the rest of a spin or swipe that just stepped.
- *  False when there is no step left that way, so the event goes on to the box around it. */
-function takes(s: Stepper, e: WheelEvent, d: number, size: number): boolean {
-  const dir = dirOf(d), now = e.timeStamp;
-  const fresh = now - s.heard >= QUIET;
-  s.heard = now;
-  if (isNotch(e)) {
-    s.travel = 0;
-    s.spent = false;
-    if (now - s.stepped < STEP_EVERY) return true;
-    if (!s.can(dir)) return false;
-    s.step(dir);
-    s.stepped = now;
-    return true;
-  }
-  // a touchpad: one step per swipe, once it has moved far enough
-  if (fresh) { s.travel = 0; s.spent = false; }
-  if (s.spent) return true;
-  if (!s.can(dir)) { s.travel = 0; return false; }
-  if (Math.sign(s.travel) !== dir) s.travel = 0;
-  s.travel += pixels(e, d, size);
-  if (Math.abs(s.travel) >= SWIPE) {
-    s.step(dir);
-    s.stepped = now;
-    s.spent = true;
-  }
-  return true;
-}
-
 interface Gesture {
   /** What it scrolls. */
   box: Element;
@@ -297,7 +226,7 @@ interface Gesture {
   /** Where the pointer was when it started. */
   x: number;
   y: number;
-  /** A sideways row (or a box that steps) it went past because the row was at its end, and which way the wheel
+  /** A sideways row it went past because the row was at its end, and which way the wheel
    *  turned then. */
   passed: { row: Element; dir: number } | null;
 }
@@ -306,12 +235,11 @@ let gesture: Gesture | null = null;
 let routed: { e: WheelEvent; box: Element | null; axis: Axis; d: number; sideways: boolean } | null = null;
 
 /** The box under the pointer that a wheel turned this way scrolls: the innermost one with room left that way, or one
- *  at its end that keeps the wheel to itself. A select keeps the wheel too, for the browser to handle, and a box that
- *  steps takes the gesture whole (act hands it on at its ends). */
+ *  at its end that keeps the wheel to itself. A select keeps the wheel too, for the browser to handle. */
 function pick(from: Element | null, sideways: boolean, dir: number) {
   let passed: Gesture["passed"] = null;
   for (let el = from; el && el !== document.documentElement; el = el.parentElement) {
-    if (el instanceof HTMLSelectElement || steppers.has(el)) return { box: el, passed };
+    if (el instanceof HTMLSelectElement) return { box: el, passed };
     const axis = axisOf(el, sideways);
     if (canScroll(el, axis, dir) || holdsOverscroll(el, axis)) return { box: el, passed };
     if (!passed && axis === "x" && !sideways) passed = { row: el, dir };
@@ -352,11 +280,11 @@ function route(e: WheelEvent) {
     return;
   }
   g.last = e.timeStamp;
-  if (g.passed && g.passed.dir !== dir && g.passed.row.contains(at) && canMove(g.passed.row, dir)) {
+  if (g.passed && g.passed.dir !== dir && g.passed.row.contains(at) && canScroll(g.passed.row, "x", dir)) {
     // turning the wheel back on the row that handed the gesture on
     g.box = g.passed.row;
     g.passed = null;
-  } else if (gap >= GAP && !steppers.has(g.box) && !canScroll(g.box, axisOf(g.box, sideways), dir)) {
+  } else if (gap >= GAP && !canScroll(g.box, axisOf(g.box, sideways), dir)) {
     // it ran out of room and the spin paused: on to the box around it
     const next = outward(g.box, sideways, dir);
     if (next) {
@@ -375,18 +303,8 @@ function act(e: WheelEvent) {
   // a Settings page turned, the 3D view zoomed: the next notch starts a new gesture
   if (e.defaultPrevented) { gesture = null; return; }
   const { d, sideways } = r;
-  let { box, axis } = r;
+  const { box, axis } = r;
   if (!box || box instanceof HTMLSelectElement) return;
-  const s = steppers.get(box);
-  if (s) {
-    if (takes(s, e, d, box.clientWidth)) { e.preventDefault(); return; }
-    // no step left that way: the box around it takes this and the rest of the gesture
-    const next = outward(box, sideways, Math.sign(d));
-    if (!next) return;
-    if (gesture?.box === box) { gesture.box = next; gesture.passed = { row: box, dir: Math.sign(d) }; }
-    box = next;
-    axis = axisOf(next, sideways);
-  }
   if (!isNotch(e) && (sideways || axis === "y")) return;
   // a box that ran out of room still takes the notch, so the rest of a fast spin doesn't scroll the page
   e.preventDefault();

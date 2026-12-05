@@ -26,7 +26,7 @@ function useAccountCard() {
           : { label: t("Your GameBanana page"), icon: "user", title: t("Your mods and uploads, in Browse"), onClick: () => go({ view: "browse", user: u.id }) },
         { label: t("Import GameBanana follows"), icon: "feed", title: t("Copies your GameBanana follows into gachamod"), onClick: () => void importFollowing() },
         "-",
-        ...(acc.via ? [{ label: t("Use another account"), icon: "user", title: t("Signs out here and opens GameBanana's sign-in page in a gachamod window"), onClick: () => void switchAccount() } satisfies MenuEntry] : []),
+        ...(acc.via ? [{ label: t("Switch account"), icon: "user", title: t("Signs out here and opens GameBanana's sign-in page in a gachamod window"), onClick: () => void switchAccount() } satisfies MenuEntry] : []),
         { label: t("Sign out"), icon: "power", title: t("Your follows in gachamod stay"), onClick: () => void signOut() },
       ]
     : [{ label: t("Sign in to GameBanana"), icon: "user", onClick: () => void signIn() }];

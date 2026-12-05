@@ -16,7 +16,8 @@
 import { errorEnglish, errorText, library, type GameId, type ModEntry } from "./api";
 import { hideFromAi, type AiTask } from "./ai";
 import { characterList, hqBar, hqScore, isAbort, listByCreators, listMods, type GbCard, type GbKind } from "./gamebanana";
-import { creatorsPref, hiddenModsPref, nsfwPref } from "./prefs";
+import { creatorsPref, hiddenModsPref } from "./prefs";
+import { adultView } from "./adult";
 import { allGames, currentGame, currentRoute, go } from "./store";
 import { toast } from "../ui/toast";
 import { t } from "./i18n";
@@ -78,14 +79,13 @@ export async function recommend(game: GameId, opts: { limit?: number; signal?: A
   if (got.every((g) => g.status === "rejected")) throw (got[0] as PromiseRejectedResult).reason;
 
   const hidden = new Set(hiddenModsPref.get());
-  const hideAdult = nsfwPref.get() === "hide";
   const seen = new Set<number>();
   const cards = got.flatMap((g) => (g.status === "fulfilled" ? g.value : [])).filter((c) => {
     if (seen.has(c.id)) return false;
     seen.add(c.id);
     if (me.have.has(c.id) || me.gone.has(c.id) || hidden.has(c.id)) return false;
     if (c.submitter && creators[String(c.submitter.id)]?.blocked) return false;
-    return !(hideAdult && c.nsfw);
+    return adultView(c) !== "hide";
   });
   const bar = await hqBar(gbGameId, signal).catch((e) => { if (isAbort(e)) throw e; return { bar: 300, median: 120 }; });
   const now = Date.now() / 1000;

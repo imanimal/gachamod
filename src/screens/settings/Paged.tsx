@@ -1,6 +1,8 @@
 // Settings as pages: the pages listed on the left in groups, one page on the right, which can hold a few panels that
 // belong together. Scrolling past the end of a page slides the next one up into view, as if they were one long page,
-// and scrolling up past the top brings back the one before. Ctrl+Page Down and Ctrl+Page Up turn pages from the
+// and scrolling up past the top brings back the one before. Past the end the page first gives a little and springs
+// back like a phone's list (pull.ts), while the next page's name at its end fills as you keep scrolling (.pg-end); it's
+// a button too. Ctrl+Page Down and Ctrl+Page Up turn pages from the
 // keyboard, a controller's triggers and right stick do it at the ends of a page, and the list works with all three. A
 // page, or anything with an id on one (a panel, a row), is a route: go({ view, section: "games" }) opens the page,
 // section: "storage" or "set-trash-days" also scrolls to that panel or row and flashes it. A page that renders nothing
@@ -20,11 +22,12 @@ import { Icon, type IconName } from "../../ui/Icon";
 import { SearchField, behindLayer } from "../../ui/kit";
 import { consumeRoute, keepOnPage, keptOnPage, useNav, useRoute } from "../../lib/store";
 import { setShownPage } from "../../lib/here";
-import { glide, scrollToElement, wheelBox } from "../../lib/smoothScroll";
+import { glide, glideTarget, scrollToElement, wheelBox } from "../../lib/smoothScroll";
 import { oxford } from "../../lib/notes";
 import "./paged.css";
 import { t } from "../../lib/i18n";
 import { SearchResults } from "./SearchResults";
+import { makePull, type Pull } from "./pull";
 
 // ── what's open: each page's Advanced settings ("more.<page>") and the folded group ("group") ──
 
@@ -50,15 +53,20 @@ function useOpen(key: string): boolean {
 }
 
 /** The row at the end of a page that shows the panels for tinkerers under it. They are the panels after it on the page,
- *  which paged.css hides while it's closed (they stay drawn, so a route still finds them by id), and `panels` names
- *  them for the tip. With nothing after it, it doesn't show. */
+ *  which paged.css hides while it's closed (they stay drawn, so a route still finds them by id). `panels` names them
+ *  under the row's name while it's closed, the way Android's Advanced row does, and in the tip while it's open, when the
+ *  row reads "Hide advanced settings" and the panels under it share a line down their left. With nothing after it, it
+ *  doesn't show. */
 export function More({ page, panels }: { page: string; panels: string[] }) {
   const open = useOpen(moreKey(page));
   const names = oxford(panels, 12);
   return (
     <button type="button" className={`pg-more${open ? " open" : ""}`} aria-expanded={open} data-more={page}
-      title={open ? t("Hides {panels}", { panels: names }) : t("Shows {panels}", { panels: names })} onClick={() => setOpen(moreKey(page), !open)}>
-      <span>{t("Advanced settings")}</span>
+      title={open ? t("Hides {panels}", { panels: names }) : undefined} onClick={() => setOpen(moreKey(page), !open)}>
+      <span className="pg-more-t">
+        <span>{open ? t("Hide advanced settings") : t("Advanced settings")}</span>
+        {!open && <span className="pg-more-s">{names}</span>}
+      </span>
       <Icon name="down" />
     </button>
   );
@@ -87,16 +95,14 @@ const lastPage = new Map<string, string>();
  *  search that showed. Their scroll comes back with the step too (data-keep-scroll). */
 interface Kept { page: string; query: string }
 
-/** How far a push past the edge goes before the page turns, so a light touch on a touchpad doesn't. A wheel notch is
- *  about 100. */
-const TURN_AT = 50;
 /** Wheel events further apart than this start a new gesture. */
 const QUIET = 250;
-/** A page that is still gliding to its end doesn't count as there yet. */
+/** A gesture starts at the end only when the page has sat there this long. */
 const SETTLE = 120;
-/** Spinning the wheel down a long page stops at its end. Scrolling on turns the page once it has sat there this long,
- *  unless the scroll is only winding down (a touchpad gliding on after the fingers lift, a free-spinning wheel). */
-const DWELL = 350;
+/** Spinning the wheel down a long page bounces off its end without turning the page, and
+ *  scrolling on turns it once the page has sat at its end this long, unless the scroll is only winding down (a
+ *  touchpad gliding on after the fingers lift, a free-spinning wheel). A gesture that starts at the end turns it at once. */
+const DWELL = 250;
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -156,6 +162,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
   const els = useRef(new Map<string, HTMLElement>());
   const bodies = useRef(new Map<string, HTMLElement>());
   const stage = useRef<HTMLDivElement>(null);
+  const pull = useRef<Pull | null>(null);
   const nav = useRef<HTMLElement>(null);
   const groupOpen = useOpen(GROUP);
   /** Every page with something on it. */
@@ -191,6 +198,12 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     const from = cur.current;
     const el = els.current.get(to);
     if (!el || to === from) return;
+    // a page pulled past its end leaves from where the pull left it, and the next one comes in without the pull
+    const old = els.current.get(from);
+    if (old) {
+      old.style.translate = getComputedStyle(old).translate;
+      pull.current?.stop();
+    }
     // a page at rest isn't laid out (data-rest in paged.css), so this one is drawn now to be measured and put in place
     el.style.contentVisibility = "visible";
     const ids = all.current.map((p) => p.id);
@@ -218,7 +231,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     if (!moving.current) return;
     moving.current = false;
     turnedAt.current = performance.now();
-    for (const [id, p] of els.current) if (id !== cur.current) p.style.contentVisibility = "";
+    for (const [id, p] of els.current) { p.style.translate = ""; if (id !== cur.current) p.style.contentVisibility = ""; }
     setTurning(null);
     const then = after.current;
     after.current = null;
@@ -339,8 +352,11 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     let last = 0;
     let lastDir: Dir = 1;
     let startedAtEdge = false;
-    let sum = 0;
     let speeds: number[] = [];
+    // past the end the page bounces (pull.ts); reduced motion keeps it still but fills the hint
+    const p = makePull(st, () => document.documentElement.dataset.motion === "reduced");
+    pull.current = p;
+    const letGo = () => p.letGo();
     /** The scroll is still going as fast as it was, not winding down. */
     const keepsUp = () => {
       if (speeds.length < 5) return true;
@@ -356,21 +372,27 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
       const fresh = gap > QUIET || dir !== lastDir;
       last = now;
       lastDir = dir;
-      if (fresh) { speeds = []; sum = 0; } else { speeds.push(Math.abs(dy) / Math.max(gap, 4)); if (speeds.length > 12) speeds.shift(); }
+      if (fresh) speeds = []; else { speeds.push(Math.abs(dy) / Math.max(gap, 4)); if (speeds.length > 12) speeds.shift(); }
       if (moving.current) return true;
-      if (searchRef.current) return false;
+      if (searchRef.current) { letGo(); return false; }
       const page = els.current.get(cur.current);
       const inner = page && (box === undefined ? innerScroll(target, page, dir) : !!box && box !== page && page.contains(box));
-      if (!page || inner) { sum = 0; startedAtEdge = false; return false; }
+      if (!page || inner) { letGo(); startedAtEdge = false; return false; }
       const resting = now - Math.max(movedAt.current, turnedAt.current);
-      const edge = atEdge(page, dir);
+      // the room left before the end, counting a wheel glide still under way, so a notch that runs past the end goes
+      // straight on into the bounce instead of stopping there
+      const at = glideTarget(page, "y");
+      const room = Math.max(0, dir > 0 ? page.scrollHeight - page.clientHeight - at : at);
+      const edge = room <= 2;
       if (fresh) startedAtEdge = edge && resting > SETTLE;
-      if (!edge || resting < SETTLE || !(startedAtEdge || (resting > DWELL && keepsUp()))) { sum = 0; return false; }
-      sum += Math.abs(dy);
-      if (sum < TURN_AT) return false;
+      const over = Math.abs(dy) - (edge ? 0 : room);
+      if (over <= 0) { letGo(); return false; }
       const to = neighbour(dir);
-      if (!to) return false;
-      sum = 0;
+      // past the end the page bounces and its next page's name fills; the first and last pages only bounce. A
+      // scroll that ran into the end holds short of turning until it has sat there a moment, and one winding down never
+      // turns it
+      const may = !!to && (startedAtEdge || (resting > DWELL && keepsUp()));
+      if (!p.push(dir, over, may) || !to) return edge;
       startedAtEdge = false;
       turn(to, { dir, at: dir > 0 ? "top" : "bottom" });
       return true;
@@ -387,6 +409,8 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     st.addEventListener("padscroll", onPad);
     st.addEventListener("scroll", onScroll, true);
     return () => {
+      p.stop();
+      pull.current = null;
       st.removeEventListener("wheel", onWheel);
       st.removeEventListener("padscroll", onPad);
       st.removeEventListener("scroll", onScroll, true);
@@ -458,6 +482,10 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     if (g) g[1].push(p); else groups.push([name, [p]]);
   }
   const onEnd = (e: AnimationEvent) => { if (e.target === e.currentTarget) finish(); };
+  // the pages scrolling on past either end of this one goes to, named in the hints at its ends
+  const at = listed.findIndex((p) => p.id === current);
+  const next = at < 0 ? undefined : listed[at + 1];
+  const prev = at < 0 ? undefined : listed[at - 1];
 
   return (
     <div className="pg">
@@ -504,9 +532,23 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
               <div className="pg-body" ref={(el) => { if (el) bodies.current.set(p.id, el); else bodies.current.delete(p.id); }}>
                 {children[p.id]}
               </div>
+              {/* the end of the page: room under the last panel, and what scrolling on opens, which fills as you pull */}
+              <div className="pg-end">
+                {on && next && (
+                  <button type="button" className="pg-next" onClick={() => turn(next.id, { dir: 1, focus: true })}
+                    title={t("Opens {page}. Ctrl+Page Down does it too", { page: next.label })}>
+                    <span>{next.label}</span><Icon name="down" />
+                    <i className="pg-next-bar" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </section>
           );
         })}
+        {/* above the page, shown only while it's pulled down past its top */}
+        {prev && !searching && (
+          <div className="pg-prev" aria-hidden="true"><Icon name="up" /><span>{prev.label}</span></div>
+        )}
         {/* after the pages, so a route's lookup by id finds the page's copy of a panel, not this one */}
         {searching && (
           <section ref={found} className="pg-page on pg-results" aria-label={t("Search results")} data-scroller="" data-keep-scroll="search">

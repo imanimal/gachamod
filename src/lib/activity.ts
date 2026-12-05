@@ -120,9 +120,9 @@ const EXACT: Record<string, Desc> = {
   conflicts_scan: [t("Looking for mods that clash"), HOLD.disk],
   lint_scan: [t("Checking mod files for problems"), HOLD.disk],
   install_local: [t("Installing from a file"), HOLD.archive],
-  pack_import: [t("Unpacking a .gachamod file"), HOLD.archive],
-  pack_export: [t("Packing a .gachamod file"), HOLD.archive],
-  pack_inspect: [t("Reading a .gachamod file"), HOLD.archive],
+  pack_import: [t("Unpacking a .gmod file"), HOLD.archive],
+  pack_export: [t("Packing a .gmod file"), HOLD.archive],
+  pack_inspect: [t("Reading a .gmod file"), HOLD.archive],
   pack_plan: [t("Working out what goes in the pack"), HOLD.disk],
   mods_merge: [t("Merging mods"), HOLD.disk],
   mods_remove: [t("Moving mods to the trash"), HOLD.disk],
@@ -135,6 +135,7 @@ const EXACT: Record<string, Desc> = {
   app_update_check: [t("Checking for a gachamod update"), HOLD.github],
   app_update_install: [t("Downloading the gachamod update"), HOLD.github],
   app_update_status: [t("Reading the update status"), HOLD.db],
+  app_update_done: [t("Reading the update status"), HOLD.db],
   extensions_repos: [t("Reading extension lists"), HOLD.github],
   extensions_fetch: [t("Reading an extension list"), HOLD.github],
   extensions_install: [t("Installing an extension"), HOLD.github],
@@ -146,7 +147,7 @@ const EXACT: Record<string, Desc> = {
   xxmi_uninstall: [t("Uninstalling the mod loaders"), t("A running game or XXMI Launcher can hold this up.")],
   app_reset: [t("Getting ready to start over"), HOLD.disk],
   app_relaunch: [t("Restarting gachamod"), HOLD.disk],
-  setup_game: [t("Reading what setup left"), HOLD.disk],
+  setup_games: [t("Reading what setup left"), HOLD.disk],
   fixes_apply: [t("Updating mods for the new game version"), HOLD.disk],
   settings_import: [t("Bringing in settings"), HOLD.disk],
   settings_export: [t("Saving your settings to a file"), HOLD.disk],
@@ -192,6 +193,7 @@ const PREFIX: Array<[string, Desc]> = [
   ["gb_subscribe", [t("Subscribing on GameBanana"), HOLD.gb]],
   ["gb_subscribed_mods", [t("Reading your GameBanana subscriptions"), HOLD.gb]],
   ["gb_thank", [t("Sending your thanks to GameBanana"), HOLD.gb]],
+  ["gb_remote_enroll", [t("Pairing with GameBanana"), HOLD.gb]],
   ["gb_", [t("Waiting on GameBanana"), HOLD.gb]],
   ["queue_", [t("Updating the download list"), HOLD.db]],
   ["extensions_", [t("Working on extensions"), HOLD.disk]],
@@ -230,7 +232,7 @@ const PREFIX: Array<[string, Desc]> = [
 
 /** Commands that wait on the person (a file dialog, a sign-in window), or run in the background where nobody waits on
  *  them (usage counts, log lines), and so never count as slow. */
-const WAITS_ON_PERSON = new Set(["gb_content_settings", "gb_mod_me", "gb_subscribed_mods","telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look"]);
+const WAITS_ON_PERSON = new Set(["gb_content_settings", "gb_mod_me", "gb_subscribed_mods", "gb_remote_queue","telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look"]);
 
 /** What a backend command does and what can hold it. */
 export function describeCall(cmd: string): Desc | null {

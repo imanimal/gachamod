@@ -45,6 +45,16 @@ pub fn safe_relative(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
+/// A Windows shortcut-like file (.url, .lnk, .scf, .library-ms and kin). Explorer reads its icon path when it shows
+/// the folder, and an icon on a network share sends the user's login hash there. Mods never need them.
+pub fn shell_link(rel: &Path) -> bool {
+    let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "url" | "lnk" | "scf" | "library-ms" | "searchconnector-ms" | "website")
+}
+
+/// Where an archive entry goes, or None for one that is never extracted: an unsafe path or a shell link.
+fn keep(name: &str) -> Option<PathBuf> { safe_relative(name).filter(|p| !shell_link(p)) }
+
 /// A name Windows keeps for a device (`con`, `nul.txt`, `COM1.ini`): writing to it reaches the device, not a file.
 fn reserved(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
@@ -59,13 +69,26 @@ pub const MAX_BYTES: u64 = 128 << 30;
 /// A .rar's files are read into memory before they're written, so one file in a .rar can't be bigger than this.
 const RAR_FILE_MAX: u64 = 512 << 20;
 
+/// Past this many unpacked bytes, an archive may unpack to at most MAX_RATIO times its own size. Real mods
+/// (textures, buffers) shrink a few times at most; a few MB that claim many GB is a bomb.
+const RATIO_FREE: u64 = 1 << 30;
+const MAX_RATIO: u64 = 200;
+
 pub const TOO_BIG: &str = "This archive unpacks to more than 200,000 files or 128 GB, too much for one mod";
+const TOO_DENSE: &str = "This archive says it unpacks to more than 200 times its own size, which no mod does";
 const RAR_TOO_BIG: &str = "This .rar holds a file over 512 MB, which gachamod can't unpack. Unpack it with 7-Zip, then drop the folder on gachamod";
 
-/// What an archive says it holds, checked against the limits and the free space under `dest`.
-fn budget(files: usize, bytes: u64, dest: &Path) -> Result<()> {
-    if files > MAX_FILES || bytes > MAX_BYTES { return Err(Error::Archive(TOO_BIG.into())); }
-    crate::platform::ensure_room(dest, bytes)
+/// What an archive says it holds, checked against the limits and the free space under `dest`. `written` is what
+/// lands on disk. `decoded` also counts entries that are unpacked and thrown away (unsafe names, and what a solid
+/// archive has to read through), which cost time but no space. `packed` is the archive's own size, None when it is
+/// split across several files.
+fn budget(files: usize, written: u64, decoded: u64, packed: Option<u64>, dest: &Path) -> Result<()> {
+    let decoded = decoded.max(written);
+    if files > MAX_FILES || decoded > MAX_BYTES { return Err(Error::Archive(TOO_BIG.into())); }
+    if packed.is_some_and(|p| decoded > RATIO_FREE && decoded > p.saturating_mul(MAX_RATIO)) {
+        return Err(Error::Archive(TOO_DENSE.into()));
+    }
+    crate::platform::ensure_room(dest, written)
 }
 
 /// Copy one entry, never more than the `claim` bytes the archive says it holds: more means a damaged or hostile file.
@@ -198,20 +221,20 @@ pub fn list(path: &Path) -> Result<Vec<String>> {
             let names = zip_names(&mut z)?;
             for (i, name) in names.iter().enumerate() {
                 let f = z.by_index_raw(i).map_err(zip_error)?;
-                if f.is_file() { if let Some(p) = safe_relative(name) { out.push(rel_string(&p)); } }
+                if f.is_file() { if let Some(p) = keep(name) { out.push(rel_string(&p)); } }
             }
         }
         Format::SevenZ => {
             let a = sevenz_rust2::Archive::open(path).map_err(sevenz_error)?;
             for e in &a.files {
-                if !e.is_directory() { if let Some(p) = safe_relative(e.name()) { out.push(rel_string(&p)); } }
+                if !e.is_directory() { if let Some(p) = keep(e.name()) { out.push(rel_string(&p)); } }
             }
         }
         Format::Rar => {
             let arch = unrar::Archive::new(path).open_for_listing().map_err(rar_error)?;
             for e in arch {
                 let e = e.map_err(rar_error)?;
-                if e.is_file() { if let Some(p) = safe_relative(&e.filename.to_string_lossy()) { out.push(rel_string(&p)); } }
+                if e.is_file() { if let Some(p) = keep(&e.filename.to_string_lossy()) { out.push(rel_string(&p)); } }
             }
         }
     }
@@ -228,6 +251,7 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
     if fs::symlink_metadata(dest)?.file_type().is_symlink() {
         return Err(Error::Invalid(format!("{} is a link, so nothing was unpacked into it", dest.display())));
     }
+    let packed = fs::metadata(path)?.len();
     let mut written = Vec::new();
     let mut made = HashSet::new();
     match format {
@@ -237,13 +261,14 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
             let (mut files, mut bytes) = (0usize, 0u64);
             for (i, name) in names.iter().enumerate() {
                 let f = z.by_index_raw(i).map_err(zip_error)?;
-                if f.is_file() && safe_relative(name).is_some() { files += 1; bytes = bytes.saturating_add(f.size()); }
+                if f.is_file() && keep(name).is_some() { files += 1; bytes = bytes.saturating_add(f.size()); }
             }
-            budget(files, bytes, dest)?;
+            // zip entries are read one by one, so skipped ones are never unpacked
+            budget(files, bytes, bytes, Some(packed), dest)?;
             for (i, name) in names.iter().enumerate() {
                 let mut f = z.by_index(i).map_err(zip_error)?;
                 if !f.is_file() { continue; }
-                let Some(rel) = safe_relative(name) else { continue };
+                let Some(rel) = keep(name) else { continue };
                 let Some(t) = target(dest, &rel, &mut made)? else { continue };
                 let claim = f.size();
                 let out = File::create(&t)?;
@@ -254,13 +279,16 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
         }
         Format::SevenZ => {
             let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(sevenz_error)?;
-            let wanted = |e: &sevenz_rust2::ArchiveEntry| !e.is_directory() && !e.is_anti_item() && safe_relative(e.name()).is_some();
-            let (files, bytes) = r.archive().files.iter().filter(|e| wanted(e)).fold((0usize, 0u64), |(n, b), e| (n + 1, b.saturating_add(e.size())));
-            budget(files, bytes, dest)?;
+            let wanted = |e: &sevenz_rust2::ArchiveEntry| !e.is_directory() && !e.is_anti_item() && keep(e.name()).is_some();
+            let all = &r.archive().files;
+            let (files, bytes) = all.iter().filter(|e| wanted(e)).fold((0usize, 0u64), |(n, b), e| (n + 1, b.saturating_add(e.size())));
+            // every entry with a stream is decoded, kept or not (skipped ones are drained below)
+            let decoded = all.iter().fold(0u64, |b, e| b.saturating_add(e.size()));
+            budget(files, bytes, decoded, Some(packed), dest)?;
             let mut err: Option<Error> = None;
             let res = r.for_each_entries(|entry, reader| {
                 // an entry without a stream is an empty file: it is written like any other (the reader is empty)
-                let t = if wanted(entry) { safe_relative(entry.name()).map(|rel| (target(dest, &rel, &mut made), rel)) } else { None };
+                let t = if wanted(entry) { keep(entry.name()).map(|rel| (target(dest, &rel, &mut made), rel)) } else { None };
                 let (t, rel) = match t {
                     Some((Ok(Some(t)), rel)) => (t, rel),
                     Some((Err(e), _)) => { err = Some(e); return Err(io::Error::other("stopped").into()); }
@@ -282,20 +310,25 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
             res.map_err(sevenz_error)?;
         }
         Format::Rar => {
-            let (mut files, mut bytes) = (0usize, 0u64);
+            let (mut files, mut bytes, mut decoded, mut split) = (0usize, 0u64, 0u64, false);
             for e in unrar::Archive::new(path).open_for_listing().map_err(rar_error)? {
                 let e = e.map_err(rar_error)?;
-                if !e.is_file() || safe_relative(&e.filename.to_string_lossy()).is_none() { continue; }
+                if !e.is_file() { continue; }
+                // a solid .rar unpacks skipped entries too, so every file counts toward what is decoded
+                decoded = decoded.saturating_add(e.unpacked_size);
+                split |= e.is_split();
+                if keep(&e.filename.to_string_lossy()).is_none() { continue; }
                 if e.unpacked_size > RAR_FILE_MAX { return Err(Error::Archive(RAR_TOO_BIG.into())); }
                 files += 1;
                 bytes = bytes.saturating_add(e.unpacked_size);
             }
-            budget(files, bytes, dest)?;
+            // a .rar in several parts is bigger than this first file, so the size ratio can't be judged from it
+            budget(files, bytes, decoded, (!split).then_some(packed), dest)?;
             let mut arch = unrar::Archive::new(path).open_for_processing().map_err(rar_error)?;
             while let Some(header) = arch.read_header().map_err(rar_error)? {
                 let entry = header.entry();
                 let claim = entry.unpacked_size;
-                let rel = entry.is_file().then(|| safe_relative(&entry.filename.to_string_lossy())).flatten();
+                let rel = entry.is_file().then(|| keep(&entry.filename.to_string_lossy())).flatten();
                 let t = match rel { Some(rel) => target(dest, &rel, &mut made)?.map(|t| (t, rel)), None => None };
                 if t.is_some() && claim > RAR_FILE_MAX { return Err(Error::Archive(RAR_TOO_BIG.into())); }
                 // read the entry and write it ourselves, as for zip and 7z: UnRAR's own extraction would follow
@@ -408,9 +441,37 @@ mod tests {
     #[test]
     fn limits_hold() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(budget(10, 1 << 20, dir.path()).is_ok());
-        assert_eq!(budget(MAX_FILES + 1, 0, dir.path()).unwrap_err().to_string(), TOO_BIG);
-        assert_eq!(budget(1, MAX_BYTES + 1, dir.path()).unwrap_err().to_string(), TOO_BIG);
+        assert!(budget(10, 1 << 20, 1 << 20, Some(1 << 10), dir.path()).is_ok());
+        assert_eq!(budget(MAX_FILES + 1, 0, 0, None, dir.path()).unwrap_err().to_string(), TOO_BIG);
+        assert_eq!(budget(1, MAX_BYTES + 1, 0, None, dir.path()).unwrap_err().to_string(), TOO_BIG);
+        // entries that are only drained still count toward the cap
+        assert_eq!(budget(1, 10, MAX_BYTES + 1, None, dir.path()).unwrap_err().to_string(), TOO_BIG);
+        // 2 GB from a 1 MB file is a bomb; from 100 MB, or split across parts, it isn't judged by ratio
+        assert_eq!(budget(1, 0, 2 << 30, Some(1 << 20), dir.path()).unwrap_err().to_string(), TOO_DENSE);
+        assert!(!budget(1, 0, 2 << 30, Some(100 << 20), dir.path()).is_err_and(|e| e.to_string() == TOO_DENSE));
+        assert!(!budget(1, 0, 2 << 30, None, dir.path()).is_err_and(|e| e.to_string() == TOO_DENSE));
+    }
+
+    #[test]
+    fn shell_links_are_left_out() {
+        for p in ["a/readme.url", "Visit.LNK", "x.scf", "lib.library-ms", "s.searchconnector-ms", "a.website"] {
+            assert!(shell_link(Path::new(p)), "{p}");
+            assert!(keep(p).is_none(), "{p}");
+        }
+        assert!(!shell_link(Path::new("mod.ini")) && keep("Mod/mod.ini").is_some());
+        let dir = tempfile::tempdir().unwrap();
+        let zp = dir.path().join("m.zip");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            for name in ["Mod/mod.ini", "Mod/GameBanana.url"] {
+                z.start_file(name, o).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        assert_eq!(list(&zp).unwrap(), ["Mod/mod.ini"]);
+        assert_eq!(extract(&zp, &dir.path().join("out")).unwrap(), ["Mod/mod.ini"]);
     }
 
     #[test]

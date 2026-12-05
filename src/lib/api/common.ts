@@ -19,7 +19,7 @@ export interface ToastEvent {
 
 export const app = {
   info: () => call<{ name: string; version: string }>("app_info"),
-  /** What the app was started with (a link or a .gachamod file), once. */
+  /** What the app was started with (a link or a .gmod file), once. */
   startupOpened: () => call<Opened[]>("startup_opened"),
   /** Bring the main window up, as after a quickstart that started gachamod hidden (src-tauri background.rs). */
   showWindow: () => call<void>("app_show"),

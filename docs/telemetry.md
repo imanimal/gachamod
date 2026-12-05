@@ -124,5 +124,5 @@ Past about 1 MB it becomes `gachamod.old.log`.
    when "Delete the application data" is ticked.
 3. Settings, Run as administrator, Always: writes and removes the same setting. Not switched on this machine, since
    that changes how Windows starts the program.
-4. While gachamod runs as administrator, a gachamod:// link or a double-clicked .gachamod file reaches it
+4. While gachamod runs as administrator, a gachamod:// link or a double-clicked .gmod file reaches it
    (`devtools::hand_to_elevated_copy`) instead of starting a second copy.

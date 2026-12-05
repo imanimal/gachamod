@@ -1,4 +1,4 @@
-// Mod internals (keys, variables, conflicts, problems), .gachamod packs and IMM. Owner: MODTOOLS area.
+// Mod internals (keys, variables, conflicts, problems), .gmod packs and IMM. Owner: MODTOOLS area.
 // Rust: commands/modtools.rs over ini.rs, pack.rs, imm.rs.
 import { call, listen } from "../tauri";
 import type { Backup } from "./common";
@@ -75,7 +75,7 @@ export interface ConflictGroup { mods: ConflictRef[]; hashes: string[]; characte
 export interface ModProblems { modId: string; name: string; enabled: boolean; source: ModSource | null; problems: Problem[] }
 export interface HashHit { modId: string; name: string; ini: string; section: string; enabled: boolean }
 
-/** What goes in a .gachamod file: "links" (GameBanana links and settings only, a few KB), "unlinked" (links, plus the
+/** What goes in a .gmod file: "links" (GameBanana links and settings only, a few KB), "unlinked" (links, plus the
  *  files of mods that have no link) or "files" (every mod's files, for a full copy). */
 export type PackFiles = "links" | "unlinked" | "files";
 /** "mods" (a selection), "profile" (one profile and its mods), "game" (a game's mods and profiles), "all" (every game). */
@@ -84,10 +84,17 @@ export interface ExportRequest {
   game: GameId; modIds: string[]; profileId: number | null; scope: PackScope; files: PackFiles;
   /** Picked options and key edits. */
   includeVars: boolean; title: string | null; dest: string;
+  only?: PackOnly;
+  /** Leave the profiles out (scopes "game" and "all"). */
+  skipProfiles?: boolean;
 }
+/** Which mods go in: all of them (""), only those turned on, or only those turned off. A profile file keeps all its own. */
+export type PackOnly = "" | "on" | "off";
 export interface ExportPlan {
   title: string; games: GameId[]; mods: number; linked: number; unlinked: number; unlinkedSize: number; totalSize: number;
   profiles: number; suggested: PackFiles;
+  /** Mods on and off, and profiles, before `only` and `skipProfiles` leave any out. */
+  allOn: number; allOff: number; allProfiles: number;
   /** Names of mods without a link (up to 30). */
   unlinkedNames: string[];
   /** One "Name: https://gamebanana.com/mods/1" line per linked mod. */
@@ -319,6 +326,11 @@ export const modKeys = {
   clashes: (game: GameId) => call<KeyClash[]>("keys_clashes", { game }),
   outline: (game: GameId, id: string) => call<IniOutline[]>("keys_outline", { game, id }),
 };
+
+/** Shared packs save as .gmod. Files from before the rename end in .gachamod and still open. */
+export const PACK_EXT = "gmod";
+export const PACK_EXTS = ["gmod", "gachamod"];
+export const isPackFile = (path: string) => PACK_EXTS.some((x) => path.toLowerCase().endsWith(`.${x}`));
 
 export const packs = {
   plan: (req: Omit<ExportRequest, "dest" | "files" | "title">) => call<ExportPlan>("pack_plan", { req: { ...req, files: "", dest: "", title: null } }),

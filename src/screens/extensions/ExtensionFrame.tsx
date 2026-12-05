@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { characters as charsApi, errorText, extensions as api, library, owned as ownedApi, settings, shell, type AppStatus, type GameId, type GameState, type InstalledExt } from "../../lib/api";
 import { setExtensionEnabled, usePageReloads } from "../../lib/extensions";
 import { accountState } from "../../lib/account";
+import { isAdult } from "../../lib/adult";
+import { modAdult } from "../library/Preview";
 import { moveFocusFrom, setFrameNav } from "../../lib/gamepad";
 import { go, movedRoute, VIEWS, type Route, type View } from "../../lib/store";
 import { subscribeTheme, THEME_TOKENS } from "../../lib/theme";
@@ -91,6 +93,11 @@ export function ExtensionFrame({ ext, slot, game, character }: Props) {
           .then((result) => send({ type: "reply", id, result: result ?? null }))
           .catch((err) => send({ type: "reply", id, error: errorText(err) }));
       } else if (msg.type === "key") {
+        // only a key the person pressed in the page: the frame has focus, and (Escape aside, which grants none) a key
+        // press just gave the window user activation. A page can't fire Ctrl+Enter or Ctrl+Z on its own.
+        if (document.activeElement !== frame) return;
+        const act = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+        if (msg.key !== "Escape" && act && !act.isActive) return;
         frame.dispatchEvent(new KeyboardEvent("keydown", { key: String(msg.key), code: String(msg.code), ctrlKey: !!msg.ctrl, altKey: !!msg.alt, shiftKey: !!msg.shift, metaKey: !!msg.meta, bubbles: true, cancelable: true }));
       } else if (msg.type === "leave") {
         moveFocusFrom(frame, Number(msg.dx) || 0, Number(msg.dy) || 0);
@@ -147,7 +154,7 @@ async function handle(ext: InstalledExt, game: GameId, method: string, params: u
       const who = typeof p.character === "string" ? p.character.toLowerCase() : null;
       return (await library.list(game)).filter((x) => !who || x.character?.toLowerCase() === who).map((x) => ({
         id: x.id, name: x.name, character: x.character, enabled: x.enabled, tags: x.tags, version: x.version, favorite: x.favorite,
-        nsfw: x.nsfw, installedAt: x.installedAt, gamebanana: x.source?.modId ?? null, url: x.source?.url ?? null,
+        nsfw: isAdult(modAdult(x)), installedAt: x.installedAt, gamebanana: x.source?.modId ?? null, url: x.source?.url ?? null,
       }));
     }
     case "player": {

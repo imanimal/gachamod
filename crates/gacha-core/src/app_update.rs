@@ -1,7 +1,9 @@
 //! gachamod's own updates: version numbers and what the About section shows. Owner: SYSTEM area.
 //!
 //! Finding, downloading and installing an update is Tauri's updater (src-tauri commands/app.rs): it reads the
-//! signed `latest.json` of the newest GitHub release and only installs an installer signed with the release key.
+//! `latest.json` of the release GitHub marks Latest and only installs an installer signed with the release key.
+//! Whatever version that release has is the version every copy should run: a different version, higher or lower, is
+//! an update (`is_update`). What kind of change it is comes from the `gachamod` object in latest.json (`Meta`).
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -71,9 +73,65 @@ impl Ord for Version {
 }
 impl PartialOrd for Version { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
 
-/// True when `latest` is a newer version than `current`. False when either can't be read.
+/// True when `latest` is a newer version than `current`. False when either can't be read. Not for gachamod's own
+/// updates, which go to whatever version the Latest release has (`is_update`).
 pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse_version(latest), parse_version(current)), (Some(l), Some(c)) if l > c)
+}
+
+/// The Latest release is an update for this copy: its version is any other version, higher or lower.
+pub fn is_update(latest: &str, current: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_start_matches(['v', 'V']).to_string();
+    norm(latest) != norm(current)
+}
+
+// ── what latest.json says about a release ──
+
+/// What a release is to the copies that get it. Decides the wording: a revert reads "going back to", never as an
+/// upgrade.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind { #[default] Next, Fix, Revert }
+
+impl Kind {
+    fn parse(s: &str) -> Option<Self> {
+        match s { "next" => Some(Self::Next), "fix" => Some(Self::Fix), "revert" => Some(Self::Revert), _ => None }
+    }
+}
+
+/// The `gachamod` object scripts/release.mjs writes into latest.json next to Tauri's fields, which Tauri ignores:
+/// `"gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": 1764950400 }`.
+/// Anything missing or unreadable reads as not given (older releases have no such object).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Meta {
+    pub kind: Option<Kind>,
+    /// Install without asking, even with updates set to only tell. Updates turned off still never look.
+    pub force: bool,
+    /// When the release became the one to run, in unix seconds.
+    pub published: Option<i64>,
+}
+
+impl Meta {
+    /// Read from the whole latest.json.
+    pub fn from_feed(json: &serde_json::Value) -> Self {
+        let Some(m) = json.get("gachamod") else { return Self::default() };
+        Meta {
+            kind: m.get("kind").and_then(|k| k.as_str()).and_then(Kind::parse),
+            force: m.get("force").and_then(|f| f.as_bool()).unwrap_or(false),
+            published: m.get("published").and_then(|p| p.as_i64()),
+        }
+    }
+
+    /// The kind to show on a copy running `current`. Without one in the feed, a lower version is a revert. A revert
+    /// to a version higher than this copy (one that missed updates) still moves it forward, so it reads as one.
+    pub fn kind_for(&self, latest: &str, current: &str) -> Kind {
+        match self.kind {
+            Some(Kind::Revert) if is_newer(latest, current) => Kind::Next,
+            Some(k) => k,
+            None if is_newer(current, latest) => Kind::Revert,
+            None => Kind::Next,
+        }
+    }
 }
 
 // ── what the About section shows ──
@@ -89,6 +147,12 @@ pub struct Release {
     /// Release notes (Markdown as written on GitHub).
     pub notes: String,
     pub published_at: Option<String>,
+    /// What the change is to this copy (`Meta::kind_for`).
+    #[serde(default)]
+    pub kind: Kind,
+    /// It installs without asking (`Meta::force`).
+    #[serde(default)]
+    pub force: bool,
 }
 
 impl Release {
@@ -100,6 +164,8 @@ impl Release {
             notes: notes.unwrap_or_default().trim().to_string(),
             published_at,
             version,
+            kind: Kind::Next,
+            force: false,
         }
     }
 }
@@ -110,9 +176,9 @@ pub struct UpdateCheck {
     pub current: String,
     /// The update feed answered.
     pub reachable: bool,
-    /// The release is newer than this copy.
+    /// The Latest release has another version than this copy, higher or lower.
     pub available: bool,
-    /// The newer version is downloaded and checked: it installs when gachamod closes, or right away on Restart.
+    /// That version is downloaded and checked: it installs when gachamod closes, or right away on Restart.
     pub ready: bool,
     pub release: Option<Release>,
 }
@@ -142,6 +208,36 @@ mod tests {
         assert!(!is_newer("1.0.0-beta", "1.0.0"));
         assert!(!is_newer("nightly", "0.1.0"));
         assert!(!is_newer("1.2.3.4", "0.1.0"));
+    }
+
+    #[test]
+    fn any_other_version_is_an_update() {
+        assert!(is_update("1.0.0-alpha", "0.1.1-beta.23"));
+        assert!(is_update("1.0.0-alpha", "1.0.1"), "going back counts");
+        assert!(is_update("1.0.0+2", "1.0.0"));
+        assert!(!is_update("v1.0.0-alpha", "1.0.0-alpha"));
+    }
+
+    #[test]
+    fn reads_the_release_meta() {
+        let feed = serde_json::json!({
+            "version": "1.0.0-alpha", "notes": "", "pub_date": "2026-12-05T00:00:00Z",
+            "platforms": { "windows-x86_64": { "signature": "s", "url": "https://example.com/a.exe" } },
+            "gachamod": { "kind": "revert", "force": true, "published": 1764950400 },
+        });
+        let m = Meta::from_feed(&feed);
+        assert_eq!(m, Meta { kind: Some(Kind::Revert), force: true, published: Some(1764950400) });
+        assert_eq!(m.kind_for("1.0.0-alpha", "1.0.1"), Kind::Revert);
+        assert_eq!(m.kind_for("1.0.0-alpha", "0.1.1-beta.23"), Kind::Next, "a copy that missed updates moves forward");
+
+        let old = Meta::from_feed(&serde_json::json!({ "version": "0.1.1" }));
+        assert_eq!(old, Meta::default());
+        assert_eq!(old.kind_for("0.1.0", "0.2.0"), Kind::Revert);
+        assert_eq!(old.kind_for("0.3.0", "0.2.0"), Kind::Next);
+
+        let odd = Meta::from_feed(&serde_json::json!({ "gachamod": { "kind": "sideways", "force": "yes" } }));
+        assert_eq!(odd, Meta::default());
+        assert_eq!(Meta { kind: Some(Kind::Fix), ..Meta::default() }.kind_for("0.9.0", "1.0.0"), Kind::Fix);
     }
 
     #[test]

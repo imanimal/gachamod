@@ -90,12 +90,45 @@ const NSFW_LABEL: Record<NsfwMode, string> = { hide: t("Hidden"), blur: t("Blurr
 const NSFW_UNDO: Record<NsfwMode, string> = { hide: t("Mods for adults: hidden"), blur: t("Mods for adults: blurred"), show: t("Mods for adults: shown") };
 export const nsfwPref = pref<NsfwMode>("ui.nsfw", "blur", (r) => (r === "hide" || r === "show" || r === "blur" ? r : undefined), (v) => v);
 export const useNsfw = () => nsfwPref.use();
-/** Change how mods for adults show, everywhere at once, with Undo. `say` toasts it, for a menu or command that closes
- *  and leaves mods hidden or shown with nothing on screen that says why. */
-export function setNsfw(v: NsfwMode, say = false) {
-  if (v === nsfwPref.get()) return;
-  void nsfwPref.set(v, NSFW_UNDO[v], say || undefined);
+/** GameBanana's content ratings set apart from the main switch (lib/adult.ts has the ratings and what they do). */
+export const ratingChoicesPref = jsonPref<Partial<Record<string, NsfwMode>>>("ui.nsfw.ratings", {});
+/** The ratings for adults, which the main switch sets all at once (lib/adult.ts RATINGS). */
+const ADULT_RATINGS = ["sa", "lp", "st", "sc", "pn", "nu", "ft", "rp"];
+/** What Hide nudity hides: nudity, sexual acts, fetish content, and mods whose ratings aren't confirmed yet. The
+ *  milder ratings (swimsuits, poses, innuendo) show. */
+const NUDITY = ["pn", "nu", "sc", "ft", "rp"];
+
+/** The main switch's quick choices: Hide all, Hide nudity, Blur, Show. "custom" when ratings are set one by one in
+ *  Settings in a way none of them matches. */
+export type AdultPreset = NsfwMode | "nudity";
+const PRESET_UNDO: Record<AdultPreset, string> = { ...NSFW_UNDO, hide: t("Mods for adults: all hidden"), nudity: t("Mods for adults: nudity hidden") };
+
+const otherChoices = (choices: Partial<Record<string, NsfwMode>>) => Object.fromEntries(Object.entries(choices).filter(([k]) => !ADULT_RATINGS.includes(k)));
+
+/** Which quick choice the settings match. */
+export function adultPresetOf(main = nsfwPref.get(), choices = ratingChoicesPref.get()): AdultPreset | "custom" {
+  const adult = ADULT_RATINGS.map((k) => choices[k] ?? main);
+  if (adult.every((v) => v === main)) return main;
+  return ADULT_RATINGS.every((k, i) => adult[i] === (NUDITY.includes(k) ? "hide" : "show")) ? "nudity" : "custom";
 }
+
+/** Pick one of the quick choices, everywhere at once, as one step for Undo: every rating for adults follows it, and
+ *  the ones set apart are dropped. `say` toasts it, for a menu or command that closes and leaves mods hidden or shown
+ *  with nothing on screen that says why. */
+export function setAdultPreset(p: AdultPreset, say = false) {
+  const before = { main: nsfwPref.get(), choices: ratingChoicesPref.get() };
+  const kept = otherChoices(before.choices);
+  const after = p === "nudity"
+    ? { main: "show" as NsfwMode, choices: { ...kept, ...Object.fromEntries(NUDITY.map((k) => [k, "hide" as NsfwMode])) } }
+    : { main: p, choices: kept };
+  if (after.main === before.main && JSON.stringify(after.choices) === JSON.stringify(before.choices)) return;
+  const apply = async (s: typeof before) => { await ratingChoicesPref.set(s.choices); await nsfwPref.set(s.main); };
+  void apply(after);
+  record({ label: PRESET_UNDO[p], undo: () => apply(before), redo: () => apply(after) }, !say);
+}
+
+/** Hide, blur or show every mod for adults (setAdultPreset). */
+export const setNsfw = (v: NsfwMode, say = false) => setAdultPreset(v, say);
 export const nsfwLabel = (v: NsfwMode) => NSFW_LABEL[v];
 
 // ── creators (GameBanana members): follow, favourite, prioritize, block ──

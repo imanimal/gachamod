@@ -1,4 +1,5 @@
-// Zenless Zone Zero: an old TV turning on. The tip glitches like a channel change and collapses to a point of light,
+// Zenless Zone Zero: an old TV turning on. The tip's icon is Fairy's eye, whose blue the set glows in: it opens ring
+// by ring, then looks around, blinks and turns its iris while the tip waits. On play the tip glitches like a channel change and collapses to a point of light,
 // the point stretches into a line across the screen, and the line opens into the picture (the app, squashed and
 // blown out at first) through a burst of static. The picture overshoots, settles, catches one last vertical roll,
 // and the scanlines and curved glass fade away. In another theme's colours (IntroCtx.tint) the black, white and blue
@@ -23,6 +24,26 @@ function tl(el: Element, keys: [number, Frame, string?][]): Animation {
   return el.animate(keys.map(([ms, f, easing]) => ({ ...f, offset: ms / D, easing: easing ?? "linear" })), { duration: D, fill: "both" });
 }
 
+/** Fairy's eye, drawn round 0,0: the blue disc with its white rim, the dark ring with four points (the iris, which
+    turns), the white ring, the pale and bright rings and the pupil (which look around), and the shine (which stays). */
+const EYE = `<svg viewBox="-50 -50 100 100" aria-hidden="true"><g class="zz-eye-lid">
+<circle class="zz-e1" r="42"/>
+<g class="zz-eye-iris"><path class="zz-e2" d="M33.4 20.1-20.1 33.4-33.4-20.1 20.1-33.4Z"/><circle class="zz-e2" r="33"/></g>
+<circle class="zz-e3" r="27"/>
+<g class="zz-eye-look"><circle class="zz-e4" r="18"/><circle class="zz-e5" r="11"/><circle class="zz-e6" r="7.6"/></g>
+<circle class="zz-e7" cx="8" cy="11" r="6.3"/>
+</g></svg>`;
+
+/** Puts Fairy's eye, with its halo of scanlines, in place of the tip's icon. */
+function eye(tip: HTMLElement) {
+  const e = document.createElement("div");
+  e.className = "zz-eye";
+  e.innerHTML = `<div class="zz-eye-halo"></div>${EYE}`;
+  const icon = tip.querySelector(".splash-tip-i");
+  if (icon) icon.replaceWith(e);
+  else tip.prepend(e);
+}
+
 function div(cls: string, parent: HTMLElement) {
   const e = document.createElement("div");
   e.className = cls;
@@ -37,6 +58,7 @@ function tintSet(stage: HTMLElement, t: IntroTint) {
   set("--zz-bg", t.bg);
   set("--zz-ink", t.ink);
   set("--zz-acc", t.mark);
+  set("--zz-eye", t.mark);
   set("--zz-shade", t.light ? t.ink : t.bg);
   set("--zz-sheen", t.light ? t.bg : t.ink);
   set("--zz-key", mixHex(t.bg, t.ink, 0.08));
@@ -109,7 +131,8 @@ export const intro: Intro = {
   bg: "#000",
   ink: "#f2f2f2",
 
-  build({ stage, tint }: IntroCtx) {
+  build({ stage, tip, tint }: IntroCtx) {
+    eye(tip);
     if (tint) tintSet(stage, tint);
     else stage.style.setProperty("--zz-acc", GLOW);
     div("zz-hold", stage);

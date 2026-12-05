@@ -9,7 +9,7 @@ export interface Tip { id: string; text: string; icon: IconName; weight: number;
 
 const TIPS: Tip[] = [
   { id: "search", icon: "search", weight: 3, text: t("[Ctrl+K] searches the whole app. Or just start typing") },
-  { id: "keep-on", icon: "layers", weight: 2, text: t("[Shift]+click a mod's switch to keep the character's other mods on too, without being asked") },
+  { id: "keep-on", icon: "layers", weight: 2, text: t("[Shift]+click a mod's switch to keep the character's other mods on too") },
   { id: "paste", icon: "link", weight: 1, text: t("Paste a GameBanana link anywhere to open it here") },
   { id: "drop", icon: "archive", weight: 1, text: t("Drop a mod's zip or folder onto the window to install it. A zip full of mods installs each one") },
   { id: "games", icon: "swap", weight: 1, text: t("[Ctrl+Tab] switches to your next game") },

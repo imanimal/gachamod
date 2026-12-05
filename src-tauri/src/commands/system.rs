@@ -152,16 +152,27 @@ pub async fn app_reset(st: State<'_, AppState>) -> Result<()> {
     blocking(move || gacha_core::reset::request(&data)).await
 }
 
-/// The game a fresh install's setup was named for (`gachamod-setup-zzz.exe`, src-setup look.rs), read once: the
-/// note is removed. The window turns on one-game mode for it at the first start.
+/// The games picked in a fresh install's setup (`{"games":["zzz","gi"]}`, src-setup games.rs), read once: the note
+/// is removed. Before the first start is done, two or more picks become the sidebar: those games are shown and the
+/// rest hidden (still set up and searchable, back from Settings, Games). One pick is left to the window, which turns
+/// on one-game mode for it.
 #[tauri::command]
-pub async fn setup_game(st: State<'_, AppState>) -> Result<Option<String>> {
+pub async fn setup_games(st: State<'_, AppState>) -> Result<Vec<String>> {
     let file = st.data_dir.join("setup-game.json");
+    let db = st.db.clone();
     blocking(move || {
-        let Ok(text) = std::fs::read_to_string(&file) else { return Ok(None) };
+        let Ok(text) = std::fs::read_to_string(&file) else { return Ok(vec![]) };
         let _ = std::fs::remove_file(&file);
         let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
-        Ok(v["game"].as_str().filter(|g| games::def(g).is_some()).map(String::from))
+        let picked: Vec<String> = v["games"].as_array().into_iter().flatten().filter_map(|g| g.as_str())
+            .filter(|g| games::def(g).is_some()).map(String::from).collect();
+        if picked.len() > 1 {
+            let d = lock(&db)?;
+            if d.setting("onboarded")?.as_deref() != Some("1") {
+                for g in games::all() { games::set_shown(&d, g.id, picked.iter().any(|p| p == g.id))?; }
+            }
+        }
+        Ok(picked)
     }).await
 }
 
@@ -288,7 +299,7 @@ pub async fn integrations_get() -> Result<Vec<Integration>> {
     blocking(|| platform::integrations(&std::env::current_exe()?)).await
 }
 
-/// Turn the gachamod link handler or the .gachamod file type on or off, and remember it for the next start.
+/// Turn the gachamod link handler or the .gmod file type on or off, and remember it for the next start.
 #[tauri::command]
 pub async fn integration_set(st: State<'_, AppState>, id: String, on: bool) -> Result<Vec<Integration>> {
     let db = st.db.clone();

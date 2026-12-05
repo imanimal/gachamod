@@ -1,7 +1,9 @@
 // Right-click menus for GameBanana mods ("gbmod") and GameBanana members ("creator"), the same on every screen.
 // Registered once, when the app loads OnlineOverlays. Owner: BROWSE area.
 import { imageToCover, type GbCard } from "../../lib/gamebanana";
-import { creatorOf, hideMod, hiddenModsPref, nsfwPref, setNsfw, type HiddenPic, type NsfwMode } from "../../lib/prefs";
+import { adultPresetOf, creatorOf, hideMod, hiddenModsPref, setAdultPreset, type HiddenPic } from "../../lib/prefs";
+import { isAdult } from "../../lib/adult";
+import { ADULT_PRESETS, nsfwTip } from "./AdultSwitch";
 import { allGames, currentRoute, go, goIn } from "../../lib/store";
 import { onCharacterPage } from "../../lib/here";
 import { registerMenu, type MenuEntry } from "../../ui/ContextMenu";
@@ -16,21 +18,12 @@ import type { SupportLink } from "../../lib/creatorSupport";
 import { supportItems } from "./SupportLinks";
 
 /** The small picture the list of hidden mods shows. */
-const hiddenPic = (card: GbCard): HiddenPic | null => { const src = imageToCover(card.image, 112, 70); return src ? { src, nsfw: card.nsfw } : null; };
+const hiddenPic = (card: GbCard): HiddenPic | null => { const src = imageToCover(card.image, 112, 70); return src ? { src, nsfw: isAdult(card) } : null; };
 
-const NSFW: Array<[NsfwMode, string, string]> = [
-  ["hide", t("Hide"), t("Mods for adults: leave them out of Browse, and blur the pictures of the ones you have")],
-  ["blur", t("Blur"), t("Mods for adults: blur their pictures until opened")],
-  ["show", t("Show"), t("Mods for adults: show their pictures unblurred")],
-];
-
-/** The hover tip for an adult mode, the same in Browse, the drawer, Settings and menus. */
-export const nsfwTip = (v: NsfwMode) => NSFW.find((x) => x[0] === v)![2];
-
-/** The adult mode switch as menu items (checked on the current one). */
+/** The quick choices as menu items (checked on the current one, none while ratings are set one by one in Settings). */
 export function nsfwItems(): MenuEntry[] {
-  const cur = nsfwPref.get();
-  return NSFW.map(([v, label]) => ({ label, title: nsfwTip(v), checked: cur === v, onClick: () => setNsfw(v, true) }));
+  const cur = adultPresetOf();
+  return ADULT_PRESETS.map(([v, label]) => ({ label, title: nsfwTip(v), checked: cur === v, onClick: () => setAdultPreset(v, true) }));
 }
 
 /** A creator's items: their page, follow, favourite, prioritize, block. The creator page's buttons use the same names.
@@ -112,7 +105,7 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
     inDrawer ? null : { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(card.url) },
     { label: t("Copy link"), icon: "link", onClick: () => copyText(card.url, t("Copied the link")) },
     "-",
-    card.nsfw ? { label: t("Mods for adults"), icon: "eye", items: nsfwItems() } : null,
+    isAdult(card) ? { label: t("Mods for adults"), icon: "eye", items: nsfwItems() } : null,
     hidden
       ? { label: t("Show in Browse again"), icon: "eye", onClick: () => hideMod(card.id, card.name, false) }
       : { label: t("Not interested"), icon: "hide", title: t("Hide this mod from Browse (Undo in the toast)"), onClick: () => hideMod(card.id, card.name, true, hiddenPic(card)) },

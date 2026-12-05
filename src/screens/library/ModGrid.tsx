@@ -12,14 +12,14 @@ import { aiShown, askAi, useAiShow } from "../../lib/ai";
 import { useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdOn, settleHolds, useHolds } from "../../lib/holds";
 import { usePortraitBatch, usePortraitsVersion, portraitNow } from "../../lib/portraits";
-import { useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
 import { useProgress } from "../../lib/progress";
 import { useTrashDays, useUnsourced } from "../settings/automatic";
 import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Skeleton, Waiting, behindLayer } from "../../ui/kit";
 import {
-  failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, renameMod, setFavourite, setParent, trashMods, updateDue, warmProfiles,
+  exportMods, failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, renameMod, setFavourite, setParent, trashMods, updateDue, warmProfiles,
 } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
 import { anchorFor, askOverlap } from "./overlap";
@@ -59,7 +59,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   // the Compact list layout (Settings, Appearance) shows every grid as dense rows, whatever the page asked for
   const dense = useModsFormat() === "rows";
   const view = dense ? "list" : asked;
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const health = useModHealth(game);
   const fixerBusy = useFixerBusy();
   const holds = useHolds(game);
@@ -392,7 +392,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
         <IconButton size="sm" icon="keyboard" label={t("Make toggles work only while the character is on screen")}
           onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
       )}
-      {/* sharing is in the menu already; the AI helper joins it, so the bar fits a small window */}
+      <IconButton size="sm" icon="share" label={t("Share these as a .gmod file")} onClick={() => exportMods(game, picked)} />
+      {/* the AI helper joins the menu, so the bar fits a small window */}
       <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [
         ...menuFor("mod", { game, mod: picked[0]!, selection: picked }),
         aiShown("useful", aiShow) && "-",
@@ -444,7 +445,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       <div ref={gridRef} className={`mod-grid ${view === "list" ? "is-list" : "cards"}${dense ? " is-dense" : ""}`} onKeyDown={onKey} onContextMenu={onContextMenu}
         onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
         {(more ? shown.slice(0, limit) : shown).map((m, i) => (
-          <ModCard key={m.id} game={game} mod={m} index={i} row={view === "list"} selected={selected.has(m.id)} nsfw={nsfw}
+          <ModCard key={m.id} game={game} mod={m} index={i} row={view === "list"} selected={selected.has(m.id)} adult={adult}
             showCharacter={showCharacter} health={health.get(m.id)} portrait={portraitOf(m)}
             parentName={m.parent ? names.get(m.parent) : undefined} held={holdOn(holds, m)?.kind ?? null}
             onOpen={onOpen} onToggle={onToggleCard} onMenu={onMenu} onUpdate={onUpdate}

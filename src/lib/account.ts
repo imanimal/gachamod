@@ -9,7 +9,8 @@ import { errorText, settings } from "./api";
 import { forgetModPage } from "./gamebanana";
 import { record } from "./history";
 import { t, tb, tn } from "./i18n";
-import { creatorsPref, jsonPref, nsfwPref, pref, setRemoteFollow, type CreatorFlags, type NsfwMode } from "./prefs";
+import { creatorsPref, jsonPref, nsfwPref, pref, ratingChoicesPref, setRemoteFollow, type CreatorFlags, type NsfwMode } from "./prefs";
+import { ratingOf } from "./adult";
 import { call, listen } from "./tauri";
 import { toast } from "../ui/toast";
 
@@ -56,7 +57,7 @@ function start() {
     const was = state.user;
     setAccountState({ ...s, signing: false, waitingIn: null });
     if (s.user && !was) {
-      if (s.via) toast(t("Signed in to GameBanana with your {browser} sign-in", { browser: s.via }), false, { label: t("Use another account"), run: () => void switchAccount() });
+      if (s.via) toast(t("Signed in to GameBanana through {browser}", { browser: s.via }), false, { label: t("Switch account"), run: () => void switchAccount() });
       else toast(t("Signed in to GameBanana"));
       void matchAdult("signin");
       void sendPendingLike();
@@ -134,21 +135,38 @@ const MATCHED: Record<NsfwMode, string> = {
   show: t("Mods for adults: shown, to match your GameBanana settings"),
 };
 
-/** Bring "Mods for adults" in line with the member's GameBanana content settings. At start it only acts when they
- *  changed there since last time; signing in always looks, but GameBanana's untouched defaults change nothing unless
- *  the person just turned matching on. */
+/** What GameBanana's choices for each rating come to here: "warn" blurs. Only ratings that differ from what they'd
+ *  follow anyway (the main switch for ratings for adults, Show for the others) are kept. */
+function choicesFrom(mode: NsfwMode, ratings: Record<string, string> | undefined): Partial<Record<string, NsfwMode>> {
+  const out: Partial<Record<string, NsfwMode>> = {};
+  for (const [key, b] of Object.entries(ratings ?? {})) {
+    const r = ratingOf(key);
+    const v: NsfwMode | null = b === "warn" ? "blur" : b === "hide" || b === "show" ? b : null;
+    if (r && v && v !== (r.adult ? mode : "show")) out[key] = v;
+  }
+  return out;
+}
+
+/** Bring "Mods for adults" in line with the member's GameBanana content settings, rating by rating. At start it only
+ *  acts when they changed there since last time; signing in always looks, but GameBanana's untouched defaults change
+ *  nothing unless the person just turned matching on. */
 async function matchAdult(when: "start" | "signin" | "asked") {
   try {
     await Promise.all([matchGbAdultPref.ready, gbAdultSeenPref.ready, nsfwPref.ready]);
     if (!matchGbAdultPref.get() || !state.user) return;
-    const r = await call<{ mode: string; untouched: boolean } | null>("gb_content_settings");
+    const r = await call<{ mode: string; untouched: boolean; ratings?: Record<string, string> } | null>("gb_content_settings");
     if (!r || !MODES.includes(r.mode)) return;
     const mode = r.mode as NsfwMode;
+    const choices = choicesFrom(mode, r.ratings);
+    const sig = JSON.stringify([mode, choices]);
     const seen = when === "start" ? gbAdultSeenPref.get() : "";
-    if (mode === seen) return;
-    await gbAdultSeenPref.set(mode);
+    // older versions kept the mode alone
+    if (sig === seen || (seen === mode && !Object.keys(choices).length)) return;
+    await gbAdultSeenPref.set(sig);
     if (r.untouched && !seen && when !== "asked") return;
-    if (mode === nsfwPref.get()) return;
+    const now = ratingChoicesPref.get();
+    if (mode === nsfwPref.get() && JSON.stringify(now) === JSON.stringify(choices)) return;
+    await ratingChoicesPref.set(choices);
     // a change past the switch the person used (or none at all, at start): say it
     await nsfwPref.set(mode, MATCHED[mode], true);
   } catch { /* the app's setting stays as it is */ }

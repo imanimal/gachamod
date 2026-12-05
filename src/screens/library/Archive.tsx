@@ -10,7 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
 import { queueLatest } from "../../lib/gamebanana";
 import { record } from "../../lib/history";
-import { useNsfw } from "../../lib/prefs";
+import { useAdult } from "../../lib/adult";
+import { modAdult } from "./Preview";
 import { useProgress } from "../../lib/progress";
 import { unsourcedPref, useTrashDays, useUnsourced } from "../settings/automatic";
 import { t, tn } from "../../lib/i18n";
@@ -51,7 +52,7 @@ function doneText(list: ArchiveEntry[], all: boolean, recycle: boolean): string 
 
 /** The page under Mods' header; `tabs` is the Installed/Trash switch, which goes first in the header's action row. */
 export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
-  const nsfw = useNsfw();
+  const adult = useAdult();
   const trashDays = useTrashDays();
   const mode = useUnsourced();
   const [items, setItems] = useState<ArchiveEntry[] | null>(null);
@@ -235,7 +236,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
         k.preventDefault(); void reinstall(e); return true;
       },
       menu: () => menu(e),
-      picture: { src: e.preview, icon: "archive", blur: e.nsfw && nsfw !== "show" },
+      picture: { src: e.preview, icon: "archive", blur: adult(modAdult(e)) !== "show" },
       badge: <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}><Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Record only")}</span>,
       sub: <>
         {e.character ? <CharLink game={game} name={e.character} /> : t("No character")}

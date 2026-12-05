@@ -10,7 +10,6 @@
 //   target/release/bundle/nsis/gachamod_<version>_x64-setup.exe   NSIS's installer, which updates run
 //   target/release/bundle/setup/gachamod-setup.exe                 what people download: gachamod setup (src-setup)
 //                                                                  with that installer inside (src-setup/src/payload.rs)
-//   target/release/bundle/setup/gachamod-setup-<game>.exe          the same file, named so it opens in a game's theme
 // The NSIS installer also puts setup.exe next to gachamod for repair and uninstall (src-tauri/windows/hooks.nsh).
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -86,7 +85,6 @@ const download = Buffer.concat([readFileSync(setupExe), nsis, meta, trailer]);
 const out = at("target/release/bundle/setup");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-// src-setup/src/look.rs reads the game from the file name. scripts/release.mjs uploads every file in this folder.
-const THEMED = ["genshin", "starrail", "zzz", "wuwa", "endfield"];
-for (const name of ["gachamod-setup.exe", ...THEMED.map((g) => `gachamod-setup-${g}.exe`)]) writeFileSync(join(out, name), download);
-console.log(`\nMade ${join(out, "gachamod-setup.exe")} (${(download.length / 1048576).toFixed(1)} MB) and a copy for each of ${THEMED.join(", ")}.`);
+// one download for every game: setup opens in the Default theme and asks which games the player plays
+writeFileSync(join(out, "gachamod-setup.exe"), download);
+console.log(`\nMade ${join(out, "gachamod-setup.exe")} (${(download.length / 1048576).toFixed(1)} MB).`);

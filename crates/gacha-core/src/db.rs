@@ -58,6 +58,16 @@ impl Db {
 
     pub fn memory() -> Result<Self> { Self::init(Connection::open_in_memory()?) }
 
+    /// A second, read-only connection to the same file. Scans that read a few rows and then every mod's files (Problems,
+    /// Conflicts) run on it instead of holding the shared lock, so toggles and lists don't wait on them. WAL lets it read
+    /// while the main connection writes.
+    pub fn reader(&self) -> Result<Db> {
+        let path = self.conn.path().filter(|p| !p.is_empty()).ok_or_else(|| Error::Db("the database has no file to read from".into()))?;
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Db { conn })
+    }
+
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -133,6 +143,17 @@ mod tests {
         assert_eq!(db.setting("a").unwrap().as_deref(), Some("1"));
         db.set_setting_json("j", &vec![1, 2]).unwrap();
         assert_eq!(db.setting_json::<Vec<i32>>("j").unwrap(), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn the_reader_sees_new_rows_and_cannot_write() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Db::open(&d.path().join("gachamod.sqlite")).unwrap();
+        let r = db.reader().unwrap();
+        db.set_setting("a", "1").unwrap();
+        assert_eq!(r.setting("a").unwrap().as_deref(), Some("1"));
+        assert!(r.set_setting("b", "2").is_err());
+        assert!(Db::memory().unwrap().reader().is_err());
     }
 
     #[test]

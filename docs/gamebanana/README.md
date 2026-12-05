@@ -12,6 +12,9 @@ http://localhost:1420/docs/gamebanana/posts.html), pick a game, read it, and use
   them. JASM, FlairX and Mod Manager Pro do the same.
 - Most of the text is shared. Each page changes the opening, the theme, the example names and the fixes part. Edit
   the text once in `posts.html` and every page follows.
+- To edit on the page, click any text in the summary or body, type, and press Save or Ctrl+S. The change goes into
+  the string it came from in `posts.html`, so shared text changes on every page. Under `npm run dev` Save writes the
+  file through the dev server; opened as a file, it asks for `posts.html` once (Chrome and Edge) or downloads a copy.
 - Each page ends with links to the others. Post all of them, put their addresses in `LINKS` at the top of
   `posts.html`, then paste every body again so each page links to the rest.
 - GameBanana's rule R.11 bans submitting the same thing to several games. Managers do it anyway and their pages stay
@@ -27,6 +30,10 @@ http://localhost:1420/docs/gamebanana/posts.html), pick a game, read it, and use
 - Body pictures: host them (the editor's image upload, imgur or postimg), add each address to `IMAGES`, then copy.
   The copied body says `[picture: ...]` wherever an address is missing. The editor keeps headings, lists, links,
   `<details>` and `<kbd>`, but drops tables and inline styles.
+- Other languages: GameBanana has one description per page, so each body opens with a line naming the other
+  languages and ends with a collapsed block for each language the app ships in (zh-CN, es, pt-BR, ru). They're
+  short versions, not full translations, and name buttons and pages by the app's own translated labels. Edit them
+  in `LANGS` in `posts.html`. Title and summary stay in English.
 - Credits: in GameBanana's credits module, not the text (rule R.23). List below.
 - Embedded media: a YouTube video if you make one.
 - Tags: Windows, development state, Rust and TypeScript.
@@ -54,7 +61,7 @@ The body uses `home`, `browse`, `profiles`, `mod-keys`, `mod-3d` and `tools`, na
 Moving pictures sell it better than another still. Worth making: a GIF from Install in Browse to the mod showing up in
 Mods (under 10 seconds), a clip of a profile hotkey changing skins in the game, and a key being rebound.
 
-`shots/` holds drafts from the browser demo: fake libraries, a stand-in 3D model, no Star Rail or HI3. They're
+`shots/` holds drafts from the browser demo: fake libraries, a stand-in 3D model, and empty libraries for Star Rail, HI3, Endfield and the community games. They're
 ignored by git. Retake them from the finished app with a real library. For the demo,
 `node docs/gamebanana/shoot.mjs docs/gamebanana/shots` takes them all at 1600×900 while `npm run dev` runs.
 
@@ -67,8 +74,11 @@ ignored by git. Retake them from the finished app with a real library. For the d
   before launch or the check never finds anything.
 - Switching skins without F10, GameBanana sign-in and extensions: check each one in the app, then add a line for it
   to the "Everything else" list.
-- After the first release, ask GameBanana staff for 1-click install (their wiki page 1999). Once approved, an
-  "install with gachamod" link shows on mod pages of the supported games.
+- After the first release, ask GameBanana staff for 1-click install and Remote Install (their wiki page 1999). The app
+  already handles both; `docs/research.md` section 2.6 has the formats. Tell them: scheme `gachamod`, link
+  `gachamod:<archive URL>,Mod,<modId>` (or `gachamod://gb/Mod/<modId>/<archive URL>`), Remote Install alias
+  `Gachamod`, every game in `games.rs` (their `gamebanana_id`s), any archive (zip, rar, 7z) with no required file. If they
+  pick another alias, change `REMOTE_ALIAS` in gb_account.rs and the alias in `docs/spec.md`.
 
 ## Credits
 

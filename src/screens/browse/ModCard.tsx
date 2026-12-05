@@ -7,6 +7,7 @@ import { memo, useEffect, useId, useState, type KeyboardEvent, type MouseEvent }
 import type { GameId } from "../../lib/api";
 import { imageAt, imageToCover, type GbCard } from "../../lib/gamebanana";
 import type { NsfwMode } from "../../lib/prefs";
+import { isAdult } from "../../lib/adult";
 import { Badge, IconButton, behindLayer, formatBytes, formatCount, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
@@ -25,7 +26,9 @@ import { LIKE_NUDGE_AFTER_S, checkLiked, toggleLike, useAccount, useLiked } from
 const BOX_RATIO = 11 / 16;
 
 export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noInstall, hint, className }: {
-  game: GameId; mod: GbCard; lib: LibIndex; nsfw: NsfwMode; prio?: boolean;
+  game: GameId; mod: GbCard; lib: LibIndex; prio?: boolean;
+  /** What the settings for mods for adults give this mod (lib/adult.ts `useAdult`). */
+  nsfw: NsfwMode;
   /** Show the install button with the first-start outline (shell/hints.ts). */
   hint?: boolean;
   /** A mod for a game that isn't set up here: no install button. */
@@ -35,7 +38,8 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const [busy, setBusy] = useState(false);
   // the state badge describes the card to screen readers (the name stays its label)
   const stateId = useId();
-  const blurred = mod.nsfw && nsfw === "blur";
+  // anything not shown is blurred: a card the settings hide can still come up some other way
+  const blurred = nsfw !== "show";
   const inst = lib.byMod.get(mod.id);
   const upd = inst?.find((m) => m.updateAvailable);
   const arch = !inst && lib.archived.get(mod.id);
@@ -71,8 +75,8 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
           ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
         {likeable && <CardLike mod={mod} inUse={inst!.some((m) => m.enabled && m.installedAt > 0 && Date.now() / 1000 - m.installedAt > LIKE_NUDGE_AFTER_S)} />}
-        {mod.nsfw && nsfw === "blur" && <span className="gb-nsfw-badge" title={t("Marked for adults on GameBanana")}>18+</span>}
-        {mod.nsfw && nsfw === "show" && <span className="gb-nsfw-mark" title={t("Marked for adults on GameBanana")}>18+</span>}
+        {blurred && <span className="gb-nsfw-badge" title={t("For adults")}>18+</span>}
+        {!blurred && isAdult(mod) && <span className="gb-nsfw-mark" title={t("For adults")}>18+</span>}
         <span className="gb-card-state" id={stateId}>
           {prio && <span className="gb-prio" title={t("From a creator you prioritized")} aria-label={t("From a creator you prioritized")} role="img"><Icon name="crown" /></span>}
           {q && !noInstall ? <QueueBadge item={q} />

@@ -8,7 +8,8 @@ import { useState } from "react";
 import { errorText, type GameState } from "../../lib/api";
 import { PULL_PITY, pullPref, pullsSince, pullWord } from "../../lib/fun";
 import { listMods, type GbCard, type GbSort } from "../../lib/gamebanana";
-import { hiddenModsPref, isBlocked, nsfwPref } from "../../lib/prefs";
+import { hiddenModsPref, isBlocked } from "../../lib/prefs";
+import { adultView } from "../../lib/adult";
 import { toast } from "../../ui/toast";
 import { libIndexNow, openGbMod } from "./state";
 import { t, tn } from "../../lib/i18n";
@@ -28,11 +29,18 @@ async function draw(game: GameState, stars: Stars): Promise<GbCard | null> {
   const { sort, pages } = POOL[stars];
   const hidden = new Set(hiddenModsPref.get());
   const have = libIndexNow(game.id).byMod;
-  const ok = (c: GbCard) => !hidden.has(c.id) && !have.has(c.id) && !isBlocked(c.submitter?.id) && !(c.nsfw && nsfwPref.get() === "hide");
+  const ok = (c: GbCard) => !hidden.has(c.id) && !have.has(c.id) && !isBlocked(c.submitter?.id) && adultView(c) !== "hide";
   // 4 star skips the first page (that's 5 star's)
   const first = stars === 4 ? 2 : 1;
   const page = first + Math.floor(Math.random() * (pages - first + 1));
-  const list = (await listMods({ gbGameId: game.gamebananaId, sort, page, perPage: 50 })).items.filter(ok);
+  const r = await listMods({ gbGameId: game.gamebananaId, sort, page, perPage: 50 });
+  let list = r.items.filter(ok);
+  // the settings can leave out most of a page (GameBanana has a lot of mods for adults): one more page before a
+  // lower rarity: the next page of the pool, or the one before at its end (5 star's pool is one page, so the next)
+  const next = page < pages || page === first ? page + 1 : page - 1;
+  if (list.length < 3 && (next < page || !r.complete)) {
+    list = [...list, ...(await listMods({ gbGameId: game.gamebananaId, sort, page: next, perPage: 50 })).items.filter(ok)];
+  }
   return list[Math.floor(Math.random() * list.length)] ?? null;
 }
 

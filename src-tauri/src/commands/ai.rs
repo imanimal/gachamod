@@ -125,7 +125,8 @@ pub async fn ai_run(app: AppHandle, st: State<'_, AppState>, id: String, tool: S
 #[tauri::command]
 pub async fn ai_mod_files(st: State<'_, AppState>, game: String, ids: Vec<String>, per_mod: usize) -> Result<Vec<ModFiles>> {
     let db = st.db.clone();
-    blocking(move || Ok(ai_files::mod_files(&db.lock().unwrap(), &game, &ids, per_mod))).await
+    // one mod per lock, so toggles and scans can go in between the folder reads of a big batch
+    blocking(move || Ok(ids.iter().flat_map(|id| ai_files::mod_files(&db.lock().unwrap(), &game, std::slice::from_ref(id), per_mod)).collect())).await
 }
 
 /// The providers with a saved API key: "gemini", "claude", "openai". The keys themselves never go back to the window.

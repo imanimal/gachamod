@@ -6,7 +6,7 @@ import { charNoun, gameName, gameShort } from "../lib/games";
 import { english, t, tn } from "../lib/i18n";
 import { canRedo, canUndo, record, redo, undo } from "../lib/history";
 import { settingPlace } from "../lib/where";
-import { nsfwPref, setNsfw, type NsfwMode } from "../lib/prefs";
+import { adultPresetOf, setAdultPreset, type AdultPreset } from "../lib/prefs";
 import { allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
 import { registerCommands, type Command } from "../lib/search";
 import { openKofi } from "../lib/support";
@@ -143,15 +143,17 @@ registerCommands("shell.pages", () => {
   }));
 });
 
-const NSFW: Array<[NsfwMode, string, string]> = [
-  ["hide", t("Hide mods for adults"), "nsfw 18+ adult lewd explicit hide filter safe sfw"],
+const NSFW: Array<[AdultPreset, string, string]> = [
+  ["hide", t("Hide all mods for adults"), "nsfw 18+ adult lewd explicit hide all filter safe sfw"],
+  ["nudity", t("Hide mods with nudity"), "nsfw 18+ adult nude nudity naked explicit sexual hide filter partial"],
   ["blur", t("Blur mods for adults"), "nsfw 18+ adult lewd explicit blur censor"],
   ["show", t("Show mods for adults"), "nsfw 18+ adult lewd explicit show uncensor unblur"],
 ];
 
 registerCommands("shell.actions", () => {
   const g = currentGame();
-  const nsfw = nsfwPref.get();
+  // none is on while ratings are set apart from the main switch in Settings
+  const nsfw = adultPresetOf();
   const list: Command[] = [
     { id: "act:undo", title: t("Undo"), section: "Actions", icon: "undo", keywords: "revert go back mistake oops", hint: "Ctrl+Z", run: () => void undo() },
     { id: "act:redo", title: t("Redo"), section: "Actions", icon: "redo", keywords: "again repeat", hint: "Ctrl+Y", run: () => void redo() },
@@ -162,7 +164,7 @@ registerCommands("shell.actions", () => {
     { id: "act:activity", title: t("Show what's running"), section: "Actions", icon: "clock", keywords: "loading waiting stuck hung frozen slow busy spinner progress background tasks", run: openActivity },
     { id: "act:kofi", title: t("Tip on Ko-fi"), section: "Actions", icon: "coffee", keywords: "kofi ko-fi tip donate support coffee money thanks developer", run: openKofi },
     ...NSFW.map(([v, title, keywords]) => ({ id: `act:nsfw:${v}`, title, section: "Actions", icon: (v === "show" ? "eye" : "hide") as Command["icon"], keywords,
-      hint: nsfw === v ? t("On now") : undefined, run: () => setNsfw(v, true) })),
+      hint: nsfw === v ? t("On now") : undefined, run: () => setAdultPreset(v, true) })),
   ];
   if (g) {
     list.push(
