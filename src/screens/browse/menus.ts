@@ -11,6 +11,9 @@ import { libIndexNow, openGbMod, openWithFilters } from "./state";
 import { activeFor, openVariantPicker } from "./cardQueue";
 import { getQueue } from "./useQueue";
 import { t } from "../../lib/i18n";
+import { accountState, isLiked, toggleLike } from "../../lib/account";
+import type { SupportLink } from "../../lib/creatorSupport";
+import { supportItems } from "./SupportLinks";
 
 /** The small picture the list of hidden mods shows. */
 const hiddenPic = (card: GbCard): HiddenPic | null => { const src = imageToCover(card.image, 112, 70); return src ? { src, nsfw: card.nsfw } : null; };
@@ -34,7 +37,7 @@ export function nsfwItems(): MenuEntry[] {
  *  `gone`: GameBanana no longer has the member, so Follow and Prioritize only show to turn them off. */
 /** `uber`: the page is wearing the member's Uberstyle, so the menu offers its setting. `page`: the menu is on the
  *  creator's page, whose buttons show the new state, so the changes don't toast (Block does anyway). */
-export function creatorItems(c: { id?: number | null; name: string; avatar?: string | null; modId?: number | null }, opts: { gone?: boolean; uber?: boolean; page?: boolean } = {}): MenuEntry[] {
+export function creatorItems(c: { id?: number | null; name: string; avatar?: string | null; modId?: number | null }, opts: { gone?: boolean; uber?: boolean; page?: boolean; support?: SupportLink[] } = {}): MenuEntry[] {
   const f = creatorOf(c.id);
   const say = !opts.page;
   const here = currentRoute();
@@ -44,10 +47,11 @@ export function creatorItems(c: { id?: number | null; name: string; avatar?: str
     onPage
       ? { label: t("View in Mods"), icon: "mods", title: t("Searches your mods for {name}", { name: c.name }), onClick: () => go({ view: "library", search: c.name }) }
       : { label: t("View creator"), icon: "user", title: t("Their mods in this game first, then other games"), onClick: () => void withCreator(c, (r) => openCreator(r.id)) },
+    supportItems(opts.support ?? [], c.name),
     "-",
     opts.gone && !f?.sub ? null : { label: t("Follow"), icon: "feed", checked: !!f?.sub, title: t("Their new mods show on Home"), onClick: () => flagCreator(c, "sub", !f?.sub, say) },
     { label: t("Favourite"), icon: "star", checked: !!f?.fav, title: t("Listed first among your creators"), onClick: () => flagCreator(c, "fav", !f?.fav, say) },
-    opts.gone && !f?.prio ? null : { label: t("Prioritize"), icon: "crown", checked: !!f?.prio, title: t("Their mods come first in Browse and always count as high quality"), onClick: () => flagCreator(c, "prio", !f?.prio, say) },
+    opts.gone && !f?.prio ? null : { label: t("Prioritize"), icon: "crown", checked: !!f?.prio, title: t("Their mods come first in Browse and always count as trending"), onClick: () => flagCreator(c, "prio", !f?.prio, say) },
     "-",
     f?.blocked
       ? { label: t("Unblock"), icon: "block", onClick: () => flagCreator(c, "blocked", false, say) }
@@ -57,8 +61,9 @@ export function creatorItems(c: { id?: number | null; name: string; avatar?: str
   ];
 }
 
-/** `inDrawer`: for the mod's own page, which already shows its details, its files and a GameBanana button. */
-export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard, inDrawer = false): MenuEntry[] {
+/** `inDrawer`: for the mod's own page, which already shows its details, its files and a GameBanana button.
+ *  `support`: the creator's support pages, when the page has looked them up. */
+export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard, inDrawer = false, support: SupportLink[] = []): MenuEntry[] {
   const idx = libIndexNow(game);
   const inst = idx.byMod.get(card.id);
   const arch = idx.archived.get(card.id);
@@ -96,7 +101,7 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
       : card.category ? { label: t("Browse {name} mods", { name: card.category.name }), icon: "browse", onClick: () => { openWithFilters(game, { category: card.category!, character: null }); go({ view: "browse" }); } }
       : null,
     foreign ? null : gbOutfitItem(game, card.character, card.name),
-    c ? { label: c.name, img: c.avatar, icon: "user", items: creatorItems({ ...c, modId: card.id }) } : null,
+    c ? { label: c.name, img: c.avatar, icon: "user", items: creatorItems({ ...c, modId: card.id }, { support }) } : null,
     "-",
     inDrawer ? null : { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(card.url) },
     { label: t("Copy link"), icon: "link", onClick: () => copyText(card.url, t("Copied the link")) },

@@ -118,6 +118,10 @@ export const useCreatorStyles = () => creatorStylesPref.use();
 /** A creator's page takes the colours, background and fonts of their GameBanana Uberstyle. */
 export const uberstylesPref = boolPref("gb.uberstyles", true);
 export const useUberstyles = () => uberstylesPref.use();
+/** A creator's page starts with their Patreon, Ko-fi and other support pages, from their profile and the descriptions
+ *  of their newest mods. Off, the descriptions aren't read for it. */
+export const supportLinksPref = boolPref("gb.supportLinks", true);
+export const useSupportLinks = () => supportLinksPref.use();
 
 // ── online lookups gachamod makes by itself (Settings, Feedback and privacy, Online lookups) ──
 

@@ -6,11 +6,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorText, type GameState, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
 import { downloadFixer, useFixerBusy, useFixerFiles } from "../../lib/fixes";
-import { gbLinkTarget, imageAt, isAbort, isNotFound, modPage, modUpdates, bestFile, isSourceFile, newestFile, queueModFile, sanitizeHtml, toolPage, type GbFile, type GbImage, type GbMod, type GbUpdate } from "../../lib/gamebanana";
+import { gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, modUpdates, bestFile, isSourceFile, newestFile, queueModFile, sanitizeHtml, toolPage, type GbFile, type GbImage, type GbMod, type GbUpdate } from "../../lib/gamebanana";
 import { detectKeybinds } from "../../lib/keybinds";
 import { likeMod, useAccount, useLiked } from "../../lib/account";
 import { markSeen } from "../../lib/subscriptions";
-import { useNsfw } from "../../lib/prefs";
+import { useNsfw, useSupportLinks } from "../../lib/prefs";
+import { pickSupport, supportInHtml, type SupportLink } from "../../lib/creatorSupport";
 import { jumpToElement } from "../../lib/smoothScroll";
 import { go, goIn, useGames } from "../../lib/store";
 import { DescKeys } from "../../ui/DescKeys";
@@ -23,6 +24,7 @@ import { toast } from "../../ui/toast";
 import { openCreator, openExternal, takeWantFiles } from "./actions";
 import { Comments } from "./Comments";
 import { gbModItems } from "./menus";
+import { SupportButton } from "./SupportLinks";
 import { AdultSwitch } from "./GbBrowser";
 import { Lightbox } from "./Lightbox";
 import { ModStats } from "./ModStats";
@@ -97,6 +99,9 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const descRef = useRef<HTMLDivElement>(null);
   const commentsRef = useRef<HTMLDivElement>(null);
   const [wantFiles] = useState(takeWantFiles);
+  const showSupport = useSupportLinks();
+  // the submitter's support pages: their profile's, and ones this description links that read as theirs
+  const [support, setSupport] = useState<{ mod: number; links: SupportLink[] } | null>(null);
 
   useEffect(() => {
     const c = new AbortController();
@@ -114,6 +119,17 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   useEffect(() => {
     if (mod && wantFiles && filesRef.current) jumpToElement(filesRef.current);
   }, [mod, wantFiles]);
+
+  useEffect(() => {
+    const by = mod?.submitter;
+    if (!showSupport || !mod || !by) return;
+    const c = new AbortController();
+    const here = [{ links: supportInHtml(mod.descriptionHtml, { id: mod.id, name: mod.name }) }];
+    const done = (profile: SupportLink[]) => { if (!c.signal.aborted) setSupport({ mod: mod.id, links: pickSupport(profile, here, by.name) }); };
+    memberProfile(by.id, c.signal).then((m) => done(m?.support ?? []), (e) => { if (!isAbort(e)) done([]); });
+    return () => c.abort();
+  }, [mod, showSupport]);
+  const supportLinks = showSupport && mod && support?.mod === mod.id ? support.links : [];
 
   useEffect(() => {
     if (!postsOpen || posts !== null || !mod) return;
@@ -212,8 +228,11 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
 
           <div className="gb-mod-head">
             {mod.submitter && (
-              <CreatorLink id={mod.submitter.id} name={mod.submitter.name} avatar={mod.submitter.avatar} modId={mod.id} className="gb-submitter"
-                style={mod.submitter.style} hoverAvatar={mod.submitter.hoverAvatar} />
+              <span className="gb-mod-by">
+                <CreatorLink id={mod.submitter.id} name={mod.submitter.name} avatar={mod.submitter.avatar} modId={mod.id} className="gb-submitter"
+                  style={mod.submitter.style} hoverAvatar={mod.submitter.hoverAvatar} />
+                <SupportButton links={supportLinks} name={mod.submitter.name} />
+              </span>
             )}
             <ModStats key={mod.id} mod={mod} act={!tool}
               onFiles={() => { if (filesRef.current) jumpToElement(filesRef.current); }}

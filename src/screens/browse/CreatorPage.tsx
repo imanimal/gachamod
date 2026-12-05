@@ -1,10 +1,13 @@
-// A GameBanana member's page inside the app ({ view: "browse", user: id }): who they are, follow / favourite /
-// prioritize / block, their mods for this game (most downloaded or newest first), then their mods for other games.
+// A GameBanana member's page inside the app ({ view: "browse", user: id }): who they are, their Patreon, Ko-fi and other
+// support pages, follow / favourite / prioritize / block, their mods for this game (newest or most downloaded first),
+// then their mods for other games.
 // Owner: BROWSE area.
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { errorText, type GameState } from "../../lib/api";
-import { isAbort, isNotFound, listMods, memberProfile, memberUberstyle, type GbCard, type GbMember } from "../../lib/gamebanana";
-import { setCreatorFlag, useCreatorStyles, useCreators, useNsfw, useHiddenMods, useUberstyles } from "../../lib/prefs";
+import { describedSupport, isAbort, isNotFound, listMods, memberProfile, memberUberstyle, type GbCard, type GbMember } from "../../lib/gamebanana";
+import { setCreatorFlag, useCreatorStyles, useCreators, useNsfw, useHiddenMods, useSupportLinks, useUberstyles } from "../../lib/prefs";
+import { pickSupport, type SupportLink } from "../../lib/creatorSupport";
+import { SupportRow } from "./SupportLinks";
 import { go, useGames } from "../../lib/store";
 import { tokenHex, useTheme } from "../../lib/theme";
 import { nameStyleProps, themeBg } from "../../lib/nameStyle";
@@ -70,8 +73,25 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
   }, [showUber, uberRead, theme]);
   const openUberSetting = () => go({ view: "settings", section: "set-uberstyles" });
 
+  // their support pages: what their profile lists, then links in the descriptions of their newest mods (the mod list
+  // below hands its cards up, and Settings, Creators turns the whole thing off)
+  const showSupport = useSupportLinks();
+  const [cards, setCards] = useState<{ id: number; list: GbCard[] } | null>(null);
+  const [described, setDescribed] = useState<{ id: number; found: Array<{ links: SupportLink[] }> } | null>(null);
+  const scan = showSupport && cards?.id === id ? cards.list : null;
+  useEffect(() => {
+    if (!scan?.length) return;
+    const c = new AbortController();
+    describedSupport(id, scan, c.signal).then((found) => { if (!c.signal.aborted) setDescribed({ id, found }); }).catch(() => {});
+    return () => c.abort();
+  }, [id, scan]);
+  const support = useMemo(
+    () => (showSupport && (member || error) ? pickSupport(member?.support ?? [], described?.id === id ? described.found : [], member?.name ?? name) : []),
+    [showSupport, member, error, described, id, name],
+  );
+
   // the menu matches the buttons: for a removed member, Follow and Prioritize only show to turn them off
-  const menu = () => creatorItems(ref, { gone, uber: !!uber, page: true });
+  const menu = () => creatorItems(ref, { gone, uber: !!uber, page: true, support });
 
   // what they set on GameBanana: name style (colour moved just far enough to read here, on their Uberstyle's page
   // when it has one), upic, hover avatar, Cubeatar, hover card style, signature. Settings, Creators turns it all off.
@@ -117,6 +137,7 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
             </div>
           )}
           {error && <p className="hint">{error} {!gone && <button type="button" className="link-btn" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</button>}</p>}
+          <SupportRow links={support} name={name} />
           <div className="gb-creator-act">
             {(!gone || flags?.sub) && (
               <Button variant={flags?.sub ? "secondary" : "primary"} icon={flags?.sub ? "check" : "feed"} onClick={() => flag("sub")}
@@ -126,13 +147,12 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
               title={flags?.fav ? t("Remove from favourite creators") : t("Listed first among your creators")}>{t("Favourite")}</Button>
             {(!gone || flags?.prio) && (
               <Button icon="crown" className={flags?.prio ? "is-on" : undefined} aria-pressed={!!flags?.prio} onClick={() => flag("prio")}
-                title={flags?.prio ? t("Stop prioritizing. Their mods come first in Browse and always count as high quality") : t("Their mods come first in Browse and always count as high quality")}>{t("Prioritize")}</Button>
+                title={flags?.prio ? t("Stop prioritizing") : t("Their mods come first in Browse and always count as trending")}>{t("Prioritize")}</Button>
             )}
             <Button variant={flags?.blocked ? "secondary" : "ghost"} icon="block" onClick={() => flag("blocked")}
               title={flags?.blocked ? t("Show their mods again") : t("Hide their mods everywhere (Undo in the toast)")}>{flags?.blocked ? t("Unblock") : t("Block")}</Button>
             <Button variant="ghost" icon="external" onClick={() => openExternal(url)}>{t("Open on GameBanana")}</Button>
           </div>
-          {flags?.blocked && <p className="hint">{t("You blocked {name}. Their mods are hidden everywhere else.", { name })}</p>}
           {member && <CreatorCard member={member} styled={showStyles} />}
           {showStyles && member?.sig && (
             <img key={member.sig} className="gb-sig" src={member.sig} alt="" title={t("{name}'s signature on GameBanana", { name })}
@@ -141,7 +161,7 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
         </div>
       </header>
 
-      <CreatorMods id={id} game={game} name={name} onName={setSeenName} />
+      <CreatorMods id={id} game={game} name={name} onName={setSeenName} onCards={(list) => setCards({ id, list })} />
     </div>
   );
 }
@@ -163,10 +183,11 @@ function OtherGame({ name, list, fallback }: { name: string; list: GbCard[]; fal
 }
 
 type CreatorSort = "popular" | "newest";
-/** The sort for creators' lists, kept while the app runs. */
-let creatorSort: CreatorSort = "popular";
+/** The sort for creators' lists, newest first until changed, kept while the app runs. */
+let creatorSort: CreatorSort = "newest";
 
-function CreatorMods({ id, game, name, onName }: { id: number; game: GameState; name: string; onName: (name: string | null) => void }) {
+/** `onCards`: their mods in every game (up to 50 most downloaded), for finding their support links. */
+function CreatorMods({ id, game, name, onName, onCards }: { id: number; game: GameState; name: string; onName: (name: string | null) => void; onCards: (list: GbCard[]) => void }) {
   const nsfw = useNsfw();
   const hidden = useHiddenMods();
   const lib = useLibIndex(game.id);
@@ -196,7 +217,7 @@ function CreatorMods({ id, game, name, onName }: { id: number; game: GameState; 
     const c = new AbortController();
     setElsewhere(null);
     listMods({ gbGameId: 0, submitterId: id, page: 1, perPage: 50, sort: "popular", signal: c.signal })
-      .then((r) => { if (!c.signal.aborted) { setElsewhere(r.items.filter((m) => m.game && m.game.id !== game.gamebananaId)); nameFrom(r.items); } })
+      .then((r) => { if (!c.signal.aborted) { setElsewhere(r.items.filter((m) => m.game && m.game.id !== game.gamebananaId)); nameFrom(r.items); onCards(r.items); } })
       .catch(() => { if (!c.signal.aborted) setElsewhere([]); });
     return () => c.abort();
   }, [id, game.gamebananaId, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -230,8 +251,8 @@ function CreatorMods({ id, game, name, onName }: { id: number; game: GameState; 
         <div className="row gb-creator-sec-h" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
           <h2 className="sub-h">{t("{name}'s mods for {game}", { name, game: gameName(game) })}</h2>
           <Segmented<CreatorSort> label={t("Sort")} size="sm" value={sort} onChange={pickSort} options={[
-            { value: "popular", label: t("Most downloaded"), title: t("Most downloaded of all time") },
             { value: "newest", label: t("New"), title: t("Newest first") },
+            { value: "popular", label: t("Most downloaded"), title: t("Most downloaded of all time") },
           ]} />
         </div>
         {error && !here ? <Empty icon="warn" title={t("Couldn't load their mods")} actions={<Button icon="refresh" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</Button>}>{error}</Empty>

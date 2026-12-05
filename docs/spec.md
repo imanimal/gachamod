@@ -993,7 +993,15 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
   "Ask your chatbot for ideas" (AI shown at "all"), a task of kind "recommend" with the library summary.
 - Creators: Follow, Favourite, Prioritize and Block (setCreatorFlag, with Undo). Prioritised creators' mods come
   first with a crown; blocked ones are hidden everywhere. "Following only" merges the followed creators' newest
-  mods. A creator page is `{ view: "browse", user: <id> }` (profile, their mods for this game, then other games).
+  mods. A creator page is `{ view: "browse", user: <id> }` (profile, support links, their mods for this game newest
+  first with Most downloaded one click away, then other games). Support links (`lib/creatorSupport.ts`) come from the
+  profile's donation methods and contact lines first, then from the descriptions of their six newest mods
+  (`describedSupport`). Only known sites count (Patreon, Ko-fi, Buy Me a Coffee, PayPal, Fanbox, Boosty, Afdian,
+  SubscribeStar, Gumroad, GitHub Sponsors, Liberapay, Amazon wishlists), one per site, each rebuilt from its handle.
+  A description link needs the profile to have nothing on that site, and a handle that reads as their name, matches
+  one on their profile, or shows in two of their descriptions, so a credited collaborator's Patreon isn't offered.
+  The mod page puts a support button by the submitter's name (their one page, or a menu of several) from the profile
+  and that mod's own description, and the same entries sit in its menu under the creator.
   What a member bought or set on GameBanana comes in as plain values, never their CSS: colours as hex
   (`styleColor`), fonts by GameBanana's name (`styleFont`), pictures only over https from *.gamebanana.com
   (`styleImage`). The name style (`parseNameStyle`: Subject Shaper colour, hover colour, font and Stroke, Drop

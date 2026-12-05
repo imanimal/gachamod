@@ -7,10 +7,12 @@ import type { GameId, ModEntry } from "./api";
 import { queue, type QueueItem, type QueueRequest } from "./api/online";
 import { currentGame } from "./store";
 import { HOLD, track } from "./activity";
+import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
 import { t } from "./i18n";
 import { note as noteUsage } from "./telemetry";
 import { attrStyle, inlineStyle } from "./inlineStyle";
+import { profileSupport, supportInHtml, type SupportLink } from "./creatorSupport";
 
 export const GB = "https://gamebanana.com/apiv11";
 
@@ -892,6 +894,8 @@ export interface GbMember extends GbMemberStats {
   card: GbCardStyle | null;
   /** The answers on their profile ("Cat or Dog": "Cat"). */
   about: Array<{ q: string; a: string }>;
+  /** Their Patreon, Ko-fi and other support pages from the donation and contact fields on their profile. */
+  support: SupportLink[];
 }
 
 /** A member's name style (GameBanana's Subject Shaper, plus their upic). Plain values only, never their CSS: colours
@@ -1212,6 +1216,7 @@ export async function memberProfile(id: number, signal?: AbortSignal): Promise<G
         const q = str(b?._sTitle)?.trim(), a = str(b?._sValue)?.trim();
         return q && a ? [{ q: q.slice(0, 80), a: a.slice(0, 200) }] : [];
       }).slice(0, 20),
+      support: profileSupport(o._aDonationMethods, o._aContactInfo),
     };
     statsTable()[String(id)] = { p: m.points, s: m.subs, at: Date.now() };
     saveStats();
@@ -1242,6 +1247,22 @@ export async function memberUberstyle(id: number, signal?: AbortSignal): Promise
       }
     }
     return null;
+  });
+}
+
+/** Support pages linked in the descriptions of a member's six newest mods among `cards`, newest first, for
+ *  pickSupport. The pages are read with modPage, so opening one of those mods next costs nothing. Kept 30 minutes. */
+export async function describedSupport(memberId: number, cards: GbCard[], signal?: AbortSignal): Promise<Array<{ links: SupportLink[] }>> {
+  const newest = cards.filter((c) => c.submitter?.id === memberId)
+    .sort((a, b) => Math.max(b.added, b.updated) - Math.max(a.added, a.updated)).slice(0, 6);
+  if (!newest.length) return [];
+  return cached(`support:${memberId}`, 30 * 60_000, async () => {
+    const pages = await Promise.allSettled(newest.map((c) => modPage(c.id, signal)));
+    if (signal?.aborted) throw abortError();
+    return pages.flatMap((p) => {
+      const m = p.status === "fulfilled" ? p.value : null;
+      return m ? [{ links: supportInHtml(m.descriptionHtml, { id: m.id, name: m.name }) }] : [];
+    });
   });
 }
 
@@ -1359,7 +1380,7 @@ export const cardHasWords = (c: GbCard, words: string[]) => {
 //           (0.7 (1 - e^(-age / 0.9)) + 0.3 (1 - e^(-age / 14))) * sqrt(1 + age / 365)
 //   r       A / shape, the attention a mod is on track for
 //   bar     the 80th percentile of r over the game's outfits aged 3 to 60 days among its newest 200 mods (kept a
-//           day); `median` is the 50th. Another type picked (tools, UI ...) is measured among its own kind
+//           day); `median` is the 50th. Other types (tools, UI ...) are measured among their own kind
 //   T       the creator's record: the median r of their mods in this game aged 3 days or more (kept 3 days). A creator
 //           with fewer than two here takes their best record from another game the app has measured, in units of
 //           that game's bar (top fifth in zzz counts as top fifth in ww); with none anywhere, the game's median. At
@@ -1368,9 +1389,9 @@ export const cardHasWords = (c: GbCard, words: string[]) => {
 //
 // A mod passes when est >= bar. Early on the record carries most of the weight: a new mod by a creator whose mods
 // usually land in the top fifth shows within the hour, one by a creator whose mods don't (none above 100 likes in
-// zzz, say) waits until its own numbers say otherwise. After a month the record is worth a fifth. Only outfits pass
-// unless another type is picked, and mods by creators the user prioritized always pass. About 20% of outfits pass
-// in each game measured.
+// zzz, say) waits until its own numbers say otherwise. After a month the record is worth a fifth. Each type is
+// judged against its own bar (outfits against outfits, UI against UI), and mods by creators the user prioritized
+// always pass. About 20% of outfits pass in each game measured.
 
 /** est / bar: a mod passes at 1 or more. */
 export const HQ_PASS = 1;
@@ -1517,10 +1538,10 @@ export async function filterHq(cards: GbCard[], gbGameId: number, prio: Set<numb
   const table = recordTable();
   for (const id of ids) {
     if (rec.get(id) != null) continue;
-    const b = borrowedRecord(table, keptBar, gbGameId, id, bar.bar);
+    const b = borrowedRecord(table, keptBar, gbGameId, id, (bars.get("outfit") ?? HQ_DEFAULT).bar);
     if (b != null) rec.set(id, b);
   }
-  return typed.filter((c) => (c.submitter && prio.has(c.submitter.id)) || hqScore(c, bar, c.submitter ? rec.get(c.submitter.id) : null, now) >= HQ_PASS);
+  return typed.filter((c) => (c.submitter && prio.has(c.submitter.id)) || hqScore(c, barOf(c), c.submitter ? rec.get(c.submitter.id) : null, now) >= HQ_PASS);
 }
 
 // ── updates ──

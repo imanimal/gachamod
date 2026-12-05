@@ -116,6 +116,9 @@
 .gb-creator-stats strong { color: var(--text); font-family: var(--font-num); }
 .gb-creator-act { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .gb-creator-act .is-on { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-ink); }
+/* their Patreon, Ko-fi and other support pages (SupportLinks.tsx), above the Follow row */
+.gb-creator-support { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.gb-creator-support-h { color: var(--text-2); margin-right: var(--s-1); }
 .gb-creator-sec { margin-top: var(--s-2); }
 /* the name style they set on GameBanana (Settings, Creators turns it off): their name picture, and the avatar they
    swap in on hover, which keyboard and controller users see while focus is in the header */
@@ -161,6 +164,7 @@
 .gb-mod-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
 .gb-submitter { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 650; }
 .gb-submitter .qlink-img { width: 1.9rem; height: 1.9rem; margin: 0; }
+.gb-mod-by { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
 .gb-drawer-adult { display: inline-flex; margin-right: var(--s-1); }
 .gb-tag-char { text-decoration: none; cursor: pointer; }
 .gb-stats { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); color: var(--text-2); }
