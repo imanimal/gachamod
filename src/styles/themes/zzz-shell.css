@@ -87,14 +87,21 @@
   /* view buttons: rows in a black well. Every state (hover, open, keyboard focus) is the same pill (::before), kept
      inside the well like the game's own round buttons */
   .side-nav { gap: 2px; padding: 4px; border-radius: 13px; background: var(--dots), var(--well); box-shadow: inset 0 0 0 2px var(--ink), inset 0 4px 10px rgb(0 0 0 / .4); }
-  .nv { isolation: isolate; padding: 0 1rem 0 .85rem; gap: .65rem; border-radius: 0; background: none; box-shadow: none; color: var(--well-text); font-weight: 800; font-style: italic; }
+  .nv { isolation: isolate; overflow: clip; padding: 0 1rem 0 .85rem; gap: .65rem; border-radius: 0; background: none; box-shadow: none; color: var(--well-text); font-weight: 800; font-style: italic; }
   .nv::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 999px; background: transparent; transition: background-color var(--dur-fast) var(--ease); }
   .nv .i { color: var(--text-3); --i-add: .9px; }
   .nv:hover:not(:disabled) { background: none; color: var(--acc-ink); }
   .nv:hover:not(:disabled)::before { background: var(--well-hi); }
   .nv:hover:not(:disabled) .i { color: var(--acc-ink); }
   .nv.on, .nv.on:hover:not(:disabled) { color: #0a0a0a; background: none; box-shadow: none; }
-  .nv.on::before, .nv.on:hover:not(:disabled)::before { background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc) 50%, var(--acc-lo)); clip-path: inset(0); animation: zzSnap var(--dur-slow) var(--ease-spring); }
+  .nv.on::before, .nv.on:hover:not(:disabled)::before { background: none; transition: none; }
+  /* the open one's orange pill (.nv-fill, under the pill above that draws focus) snaps in from the left. The box that
+     shows it slides right while the pill inside slides left by as much, so only the edge moves, and both run on the
+     GPU, so a page that takes a while to build doesn't stall it */
+  .nv-fill { display: block; position: absolute; top: 0; bottom: 0; left: -50%; right: 0; z-index: -2; overflow: hidden; pointer-events: none; visibility: hidden; }
+  .nv-fill::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(100% / 3); right: 0; border-radius: 999px; background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc) 50%, var(--acc-lo)); }
+  .nv.on .nv-fill { visibility: visible; animation: zzSnapBox var(--dur-slow) var(--ease-spring); }
+  .nv.on .nv-fill::before { animation: zzSnapPill var(--dur-slow) var(--ease-spring); }
   .nv.on .i, .nv.on:hover:not(:disabled) .i { color: #0a0a0a; }
   .nv:focus-visible, &.kbd .nv:focus { outline: none; }
   .nv:focus-visible::before, &.kbd .nv:focus::before { box-shadow: inset 0 0 0 2px var(--ring); }
@@ -106,7 +113,7 @@
   .nv.on .nv-b.t-run { background: #0a0a0a; }
   /* grid tiles: rounded squares, their corners following the well's (13px less the 4px gap) */
   &[data-nav="grid"] .nv { padding: 0 .75rem; }
-  &[data-nav="grid"] .nv::before { border-radius: 9px; }
+  &[data-nav="grid"] :is(.nv, .nv-fill)::before { border-radius: 9px; }
   &[data-nav="grid"] .nv:not(.on)::before { background: var(--well-hi); }
   /* profiles */
   .side-hk { border-radius: 50%; color: var(--text-3); }
@@ -203,7 +210,9 @@
 [data-theme="zzz"][data-idle] :is(.backdrop-row, .glyphs.run) { animation-play-state: paused; }
 
 @keyframes zzDrift { to { transform: translateX(-50%); } }
-@keyframes zzSnap { from { clip-path: inset(0 72% 0 0); } }
+/* the box is half as wide again as the pill, so -48% of it is the pill's 72%: the pill starts 28% shown */
+@keyframes zzSnapBox { from { transform: translateX(-48%); } }
+@keyframes zzSnapPill { from { transform: translateX(72%); } }
 /* the shell's grid tiles draw hover and open as rectangles; New Eridu's plates replace them */
 :root[data-theme="zzz"][data-nav="grid"] .nv:is(:hover, .on):not(:disabled) { background: none; box-shadow: none; }
 @keyframes zzNudge { 50% { transform: translateX(4px); } }

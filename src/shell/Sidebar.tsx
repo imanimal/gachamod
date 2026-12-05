@@ -228,16 +228,19 @@ function Nav({ disabled }: { disabled: boolean }) {
   const labelOf = (v: View) => VIEW_INFO[v].label;
   const sort = useDragSort<View, HTMLElement>(order, (next, v) => void navOrder.set(next, t("Moved {page} in the sidebar", { page: labelOf(v) })), disabled);
   const move = (v: View) => (): MenuEntry[] => [...moveMenu(sort, v),
-    custom && { label: t("First order"), icon: "undo", title: t("Puts the sidebar pages back in the order gachamod started with"),
-      onClick: () => void navOrder.set([], t("Put the sidebar pages back in their first order")) }];
-  // a hinted view looks like the selected one, faded: take the theme's own selection colour from the selected button
+    custom && { label: t("Reset order"), icon: "undo",
+      onClick: () => void navOrder.set([], t("Reset the sidebar order")) }];
+  // a hinted view looks like the selected one, faded: take the theme's own selection colour from the selected button,
+  // or from its fill when the theme draws one (.nv-fill)
   const navRef = sort.ref;
   useLayoutEffect(() => {
     const nav = navRef.current;
     const on = nav?.querySelector<HTMLElement>(".nv.on");
     if (!nav || !on || !(ringBrowse || ringDownloads)) return;
-    const bg = getComputedStyle(on).backgroundColor;
-    if (bg && bg !== "transparent" && !/,\s*0\)$/.test(bg)) nav.style.setProperty("--nv-on-bg", bg);
+    const fill = on.querySelector(".nv-fill");
+    const bg = [getComputedStyle(on).backgroundColor, fill ? getComputedStyle(fill, "::before").backgroundColor : ""]
+      .find((c) => c && c !== "transparent" && !/,\s*0\)$/.test(c));
+    if (bg) nav.style.setProperty("--nv-on-bg", bg);
   });
   return (
     <nav className="side-nav" aria-label={t("Views")} ref={navRef}>
@@ -264,7 +267,8 @@ function Nav({ disabled }: { disabled: boolean }) {
             onClick={(e) => (!(e.target as Element).closest(".nv-b") ? go(v) : fresh ? go({ view: "library", tab: "problems" }) : updates ? go({ view: "library", tab: "updates" }) : go(v))}
             title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates, fresh)} {...sort.item(v)}>
             <Icon name={VIEW_INFO[v].icon} /><span className="nv-t" title={label}>{label}</span>
-            {b && <span className={`nv-b t-${b.tone ?? "accent"}`}>{b.count ? b.count : ""}</span>}
+            {b && <span className={`nv-b t-${b.tone ?? "accent"}`}>{b.count ? <span>{b.count}</span> : null}</span>}
+            <span className="nv-fill" aria-hidden="true" />
           </button>
         );
       })}
@@ -275,6 +279,7 @@ function Nav({ disabled }: { disabled: boolean }) {
           <button key={e.id} type="button" className={`nv nv-ext${on ? " on" : ""}`} aria-current={on ? "page" : undefined} disabled={disabled}
             onClick={() => go({ view: "extensions", ext: e.id })} title={p.title === e.manifest!.name ? p.title : t("{page}, from {extension}", { page: p.title, extension: e.manifest!.name })} data-view="extensions">
             <Icon name={extIcon(p.icon)} /><span className="nv-t" title={p.title}>{p.title}</span>
+            <span className="nv-fill" aria-hidden="true" />
           </button>
         );
       })}

@@ -6,7 +6,7 @@
 // A toast can end its text with a place (lib/where.ts) as a link, "Settings › GameBanana › Browse", that opens it:
 // an Undo toast says where to change the thing back once the Undo is gone. The link is a button like the others for
 // Tab, F6 and the controller, and it counts toward the three lines.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { english, t, tb } from "../lib/i18n";
 import { onCallDone } from "../lib/tauri";
@@ -114,7 +114,9 @@ export function dismissToast(id: number) {
   removers.forEach((r) => r(id));
 }
 
-export function Toasts() {
+/** Drawn again only when its toasts change, not with every page change: each toast measures its text after drawing,
+ *  and a measure in the middle of a page change makes the browser lay out the new page then and there. */
+export const Toasts = memo(function Toasts() {
   const [list, setList] = useState<Toast[]>([]);
   // why each toast holds still: "hover", "focus", "open" (its whole text is out)
   const holds = useRef(new Map<number, Set<string>>());
@@ -188,7 +190,7 @@ export function Toasts() {
       ))}
     </div>
   );
-}
+});
 
 /** One toast. Its text is cut at three lines; when that hides some of it, or it has a detail, the chevron opens the
  *  rest in place. When its buttons would squeeze the text into a narrow column, they go on a row of their own under

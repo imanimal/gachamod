@@ -191,9 +191,10 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     const from = cur.current;
     const el = els.current.get(to);
     if (!el || to === from) return;
-    const ids = list.current.map((p) => p.id);
+    // a page at rest isn't laid out (data-rest in paged.css), so this one is drawn now to be measured and put in place
+    el.style.contentVisibility = "visible";
+    const ids = all.current.map((p) => p.id);
     const dir = o.dir ?? (ids.indexOf(to) > ids.indexOf(from) ? 1 : -1);
-    // the pages are laid out while hidden, so the new one can be put in place before it moves in
     if (o.row) {
       // a row sits in the middle; a panel taller than the page starts at its top
       const r = o.row.getBoundingClientRect();
@@ -217,6 +218,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     if (!moving.current) return;
     moving.current = false;
     turnedAt.current = performance.now();
+    for (const [id, p] of els.current) if (id !== cur.current) p.style.contentVisibility = "";
     setTurning(null);
     const then = after.current;
     after.current = null;
@@ -494,7 +496,8 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
           const out = !on && !searching && turning?.from === p.id;
           const motion = turning && (on || out) ? (turning.dir > 0 ? " fwd" : " back") : "";
           return (
-            <section key={p.id} data-page={p.id} aria-label={p.label} data-scroller={on ? "" : undefined}
+            <section key={p.id} data-page={p.id} aria-label={p.label} data-scroller={on ? "" : undefined} data-keep-scroll={on ? p.id : undefined}
+              data-rest={p.id === current || out ? undefined : ""}
               ref={(el) => { if (el) els.current.set(p.id, el); else els.current.delete(p.id); }}
               className={`pg-page${on ? " on" : ""}${out ? " out" : ""}${motion}`}
               inert={!on} aria-hidden={on ? undefined : true} onAnimationEnd={on ? onEnd : undefined}>

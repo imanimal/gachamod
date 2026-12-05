@@ -33,6 +33,9 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
   scrollbar-gutter: stable; scroll-behavior: smooth; scroll-padding-block: .5rem; visibility: hidden; }
 .pg-page.on, .pg-page.out { visibility: visible; }
 .pg-page.out { pointer-events: none; }
+/* the pages not showing (data-rest) skip styling and layout: laying out every page made opening Settings take about
+   twice as long. Their elements stay in the page, so a route still finds them by id */
+.pg-page[data-rest] { content-visibility: hidden; }
 /* a long line of settings is hard to follow across a wide window, so the column stops at 60rem */
 .pg-body { display: flex; flex-direction: column; gap: var(--stack-gap, var(--s-4)); width: 100%; max-width: 60rem; }
 

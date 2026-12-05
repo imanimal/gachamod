@@ -46,17 +46,25 @@
   &[data-nav="grid"] .side-nav::before, .side[data-collapsed] .side-nav::before { display: none; }
   .side-nav::before { content: "// NAVIGATION"; padding: .1rem .3rem .3rem; font-size: .62rem; font-weight: 600; letter-spacing: .16em; color: #7d7d7d;
     background: linear-gradient(rgb(255 255 255 / .14) 0 0) 0 100% / 100% 1px no-repeat; margin-bottom: .2rem; }
-  .nv { counter-increment: efnv; padding: 0 .6rem 0 .5rem; gap: .6rem; border-radius: 3px; color: #d6d6d6; font-weight: 500; }
+  .nv { counter-increment: efnv; isolation: isolate; padding: 0 .6rem 0 .5rem; gap: .6rem; border-radius: 3px; color: #d6d6d6; font-weight: 500; }
   .nv-t::before { content: counter(efnv, decimal-leading-zero); display: inline-block; width: 1.4rem; font-size: .66em; font-weight: 600; letter-spacing: .04em; color: #6f6f6f; vertical-align: .12em; }
   .nv::before { content: ""; position: absolute; left: 0; top: 50%; height: 0; width: 2px; background: var(--acc); transform: translateY(-50%); transition: height var(--dur-fast) var(--ease); }
   .nv .i { color: #8d8d8d; }
   .nv:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: #fff; }
   .nv:hover:not(:disabled)::before { height: 60%; }
   .nv:hover:not(:disabled) .i { color: #fff; }
-  .nv.on, .nv.on:hover:not(:disabled) { background: var(--acc); color: #111; font-weight: 600; animation: efWipe var(--dur-slow) var(--ease-out); }
+  .nv.on, .nv.on:hover:not(:disabled) { background: none; color: #111; font-weight: 600; }
+  /* the open one's fill (.nv-fill, over the button's own hover colour) wipes in from the left: its box slides in
+     from the left while the fill inside slides back by as much, so only the edge moves. Transforms keep the wipe smooth
+     while the new page is still being built */
+  .nv-fill { display: block; position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; visibility: hidden; }
+  .nv-fill::before { content: ""; position: absolute; inset: 0; border-radius: 3px; background: var(--acc); }
+  .nv.on .nv-fill { visibility: visible; animation: efWipeBox var(--dur-slow) var(--ease-out); }
+  .nv.on .nv-fill::before { animation: efWipeFill var(--dur-slow) var(--ease-out); }
   .nv.on::before { display: none; }
   &[data-nav="grid"] .nv.on::after { display: none; }
-  .nv.on::after { content: ""; position: absolute; right: -5px; top: 50%; width: 0; height: 0; border: 5px solid transparent; border-left-color: var(--acc); transform: translateY(-50%); }
+  .nv.on::after { content: ""; position: absolute; right: -5px; top: 50%; width: 0; height: 0; border: 5px solid transparent; border-left-color: var(--acc); transform: translateY(-50%);
+    animation: efArrow var(--dur-slow) linear; }
   .nv.on .i, .nv.on .nv-t::before { color: #111; }
   .nv-b { border-radius: 2px; background: #f4f4f4; color: #111; font-weight: 700; }
   .nv.on .nv-b { background: #111; color: var(--acc-text, var(--acc)); }
@@ -190,6 +198,9 @@
 
 @keyframes efBlink { 50% { opacity: 0; } }
 @keyframes efTurn { to { transform: rotate(360deg); } }
-@keyframes efWipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 -10px 0 0); } }
+@keyframes efWipeBox { from { transform: translateX(-100%); } }
+@keyframes efWipeFill { from { transform: translateX(100%); } }
+/* the arrow beside the open one shows once the wipe has nearly reached it */
+@keyframes efArrow { 0%, 45% { opacity: 0; } 70% { opacity: 1; } }
 @keyframes efMarch { to { background-position: 34px 0; } }
 @keyframes efView { from { opacity: 0; transform: translateY(6px); } }

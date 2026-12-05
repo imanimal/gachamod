@@ -48,11 +48,14 @@ function kindOf(url: string): Kind | null {
   return /^(asset:|https?:\/\/asset\.localhost\/)/i.test(url) ? "local" : "web";
 }
 
-/** The card the picture sits in when the card has `content-visibility: auto`, or else the picture. */
+/** The card the picture sits in when the card has `content-visibility: auto`, or else the picture. The four boxes above
+ *  the picture are read from the outside in: reading the style of anything inside a card that is skipped (off screen)
+ *  makes the browser style that card's insides on the spot, a few milliseconds a card, while the card itself is free. */
 function boxOf(img: Element): Element {
-  let p = img.parentElement;
-  for (let i = 0; p && i < 4; i++, p = p.parentElement) {
-    if (getComputedStyle(p).getPropertyValue("content-visibility") === "auto") return p;
+  const up: Element[] = [];
+  for (let p = img.parentElement; p && up.length < 4; p = p.parentElement) up.push(p);
+  for (let i = up.length - 1; i >= 0; i--) {
+    if (getComputedStyle(up[i]!).getPropertyValue("content-visibility") === "auto") return up[i]!;
   }
   return img;
 }

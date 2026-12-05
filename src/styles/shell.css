@@ -166,9 +166,13 @@ html.pad .side-g:focus { outline-offset: -3px; box-shadow: none; }
 .nv.on { background: var(--accent-soft); color: var(--text); }
 .nv.on .i { color: var(--accent-ink); }
 .nv:disabled { opacity: .4; }
+/* a theme's own fill for the open view, which sweeps in when it opens (zzz-shell.css, ef-shell.css). It moves by
+   transforms alone, so the sweep plays smoothly while the new page is still being built */
+.nv-fill { display: none; }
 .nv-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nv-b { position: static; flex: none; min-width: 1.3rem; height: 1.3rem; padding: 0 .36rem; display: grid; place-items: center; border-radius: 99px;
   font-size: var(--t-meta); font-weight: 800; font-variant-numeric: tabular-nums; background: var(--accent); color: var(--on-accent); }
+.nv-b > span { text-box: trim-both cap alphabetic; } /* the count sits in the middle, as in a tag (kit .badge-t) */
 .nv-b.t-bad { background: var(--bad); color: var(--on-bad); }
 .nv-b.t-warn { background: var(--warn); color: var(--on-warn, #000); }
 .nv-b.t-ok { background: var(--ok); color: var(--on-ok, #000); }
