@@ -267,18 +267,29 @@ export function App() {
   const shownRef = useLatest(shown);
   const routeRef = useLatest(route.view);
 
-  // Back and Forward bring the page back where it was scrolled (screens load in steps, so try for a moment)
+  // Back and Forward bring the page back where it was scrolled, panes that scroll by themselves too (data-keep-scroll).
+  // Screens load in steps and Settings turns to its page first, so try for a moment
   useLayoutEffect(() => {
     const want = takeRestoreScroll();
     const el = viewRef.current;
-    if (want === undefined || !el) return;
+    if (!want || !el) return;
     let raf = 0;
     const until = performance.now() + 1200;
+    const put = (box: HTMLElement | null, top: number) => {
+      if (!box) return false;
+      if (Math.abs(box.scrollTop - top) > 2) {
+        box.style.scrollBehavior = "auto";
+        box.scrollTop = top;
+        box.style.scrollBehavior = "";
+      }
+      return Math.abs(box.scrollTop - top) <= 2;
+    };
     const step = () => {
-      el.style.scrollBehavior = "auto";
-      el.scrollTop = want;
-      el.style.scrollBehavior = "";
-      if (Math.abs(el.scrollTop - want) > 2 && performance.now() < until) raf = requestAnimationFrame(step);
+      let done = put(el, want.top);
+      for (const [name, top] of Object.entries(want.parts)) {
+        if (!put(el.querySelector<HTMLElement>(`[data-keep-scroll="${CSS.escape(name)}"]`), top)) done = false;
+      }
+      if (!done && performance.now() < until) raf = requestAnimationFrame(step);
     };
     step();
     const stop = () => cancelAnimationFrame(raf);

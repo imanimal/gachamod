@@ -195,7 +195,11 @@ export interface Route {
   ext?: string;
 }
 
-interface Entry { game: GameId | null; route: Route; scroll?: number }
+/** How far a page was scrolled: the view, and each pane on it that scrolls by itself, by the name in its
+ *  data-keep-scroll (a Settings page, the Mods list). Panes at the top aren't listed. */
+export interface Scroll { top: number; parts: Record<string, number> }
+/** `keep`: what screens keep with the step (keepOnPage), like the Settings page that showed. */
+interface Entry { game: GameId | null; route: Route; scroll?: Scroll; keep?: Record<string, unknown> }
 
 /** The lists on Mods' Problems tab, which were Tools' Problems and Conflicts pages. */
 const PROBLEM_LISTS = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
@@ -228,7 +232,7 @@ let at = 0;
 const route = store<Route>(entries[0]!.route);
 const nav = store({ back: false, forward: false, n: 0 });
 /** Set while a page comes back from history, so the shell restores its scroll position. */
-let restoring: number | undefined;
+let restoring: Scroll | undefined;
 
 const sameRoute = (a: Route, b: Route) => {
   const ka = Object.keys(a).filter((k) => a[k as keyof Route] !== undefined).sort();
@@ -260,7 +264,15 @@ function push(e: Entry) {
   show();
 }
 
-const scrollOfView = () => (document.querySelector(".app .view") as HTMLElement | null)?.scrollTop ?? 0;
+function scrollOfView(): Scroll {
+  const view = document.querySelector<HTMLElement>(".app .view");
+  const parts: Record<string, number> = {};
+  view?.querySelectorAll<HTMLElement>("[data-keep-scroll]").forEach((el) => {
+    const name = el.dataset.keepScroll;
+    if (name && el.scrollTop > 0) parts[name] = el.scrollTop;
+  });
+  return { top: view?.scrollTop ?? 0, parts };
+}
 
 export const useRoute = () => useSyncExternalStore(route.sub, route.get);
 export const currentRoute = () => route.get();
@@ -286,6 +298,7 @@ export function replaceRoute(to: Route) {
   const r = clean(to);
   const e = entries[at];
   if (e && sameRoute(e.route, r)) return;
+  if (e && e.route.view !== r.view) delete e.keep;
   if (e) e.route = r; else entries.push({ game: current.get(), route: r });
   route.set(r);
   keep(LAST_VIEW, r.view);
@@ -337,12 +350,21 @@ export function consumeRoute(keys: Array<keyof Route>) {
 }
 
 /** The scroll position to put back after Back or Forward, once (the shell asks after the page renders). */
-export function takeRestoreScroll(): number | undefined { const s = restoring; restoring = undefined; return s; }
+export function takeRestoreScroll(): Scroll | undefined { const s = restoring; restoring = undefined; return s; }
+
+/** Keep a screen's own state with this step in the history, for Back and Forward to bring back: Settings keeps the
+ *  page it shows and its search, which aren't in the route. No history step. */
+export function keepOnPage(key: string, value: unknown) {
+  const e = entries[at];
+  if (e) (e.keep ??= {})[key] = value;
+}
+/** What a screen kept with this step (keepOnPage). Nothing on a step it hasn't shown on yet. */
+export const keptOnPage = <T>(key: string): T | undefined => entries[at]?.keep?.[key] as T | undefined;
 
 /** The last few pages, newest first, for the history menu on the Back key. */
-export function recentPages(dir: -1 | 1, n = 10): Array<{ index: number; game: GameId | null; route: Route }> {
-  const out: Array<{ index: number; game: GameId | null; route: Route }> = [];
-  for (let i = at + dir; i >= 0 && i < entries.length && out.length < n; i += dir) out.push({ index: i, game: entries[i]!.game, route: entries[i]!.route });
+export function recentPages(dir: -1 | 1, n = 10): Array<{ index: number; game: GameId | null; route: Route; keep?: Record<string, unknown> }> {
+  const out: Array<{ index: number; game: GameId | null; route: Route; keep?: Record<string, unknown> }> = [];
+  for (let i = at + dir; i >= 0 && i < entries.length && out.length < n; i += dir) out.push({ index: i, game: entries[i]!.game, route: entries[i]!.route, keep: entries[i]!.keep });
   return out;
 }
 /** Jump to a page from recentPages. */

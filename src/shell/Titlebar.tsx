@@ -31,7 +31,9 @@ function historyMenu(dir: -1 | 1): MenuEntry[] {
   let last = "";
   for (const p of list) {
     const g = allGames().find((x) => x.id === p.game);
-    const name = pageName(p.route, p.game);
+    // Settings' page isn't in the route, so the page the step kept names it ("Settings, Games")
+    const part = p.route.view === "settings" ? (p.keep?.settings as { page?: string } | undefined)?.page : undefined;
+    const name = pageName(part && !p.route.section ? { ...p.route, section: part } : p.route, p.game);
     const label = g && p.game !== here ? t("{page}, {game}", { page: name, game: gameShort(g) }) : name;
     // A run of the same page in the same game is one entry: it jumps to the nearest of them.
     const key = `${p.game ?? ""}|${name}`;

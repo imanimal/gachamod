@@ -1814,6 +1814,9 @@ so push that copy to the public repo when the docs change.
   window (opens the palette, Ctrl+K), then what's running, Undo, Redo, Help and the window keys. Both sides stay
   empty enough to drag the window. The search box grows in from a key when the app opens and after the first setup; on a
   narrow window it narrows before the breadcrumb does.
+- Back and Forward (`lib/store.ts`) bring a page back as it was left: scrolled to the same spot, panes that scroll by
+  themselves too (marked `data-keep-scroll`, like a Settings page or the Mods list), and Settings on the same page and
+  search (`keepOnPage`). So a link to a setting, then Back, lands where the link was.
 - What's running (`shell/Activity.tsx`, `lib/activity.ts`): every backend call and GameBanana request is noted
   with what it does and what can hold it up (`describeCall`, `HOLD`). Anything over 1.2 seconds shows in the title
   bar with its time ("Reading the Mods folder 4s"), turning to the warning colour past 10 seconds. Clicking it, or

@@ -29,6 +29,10 @@ type Dir = 1 | -1;
 /** The page each screen was on, so coming back to it in this session opens the same one. */
 const lastPage = new Map<string, string>();
 
+/** What each step in the history keeps (lib/store.ts keepOnPage), so Back and Forward bring back the page and the
+ *  search that showed. Their scroll comes back with the step too (data-keep-scroll). */
+interface Kept { page: string; query: string }
+
 /** How far a push past the edge goes before the page turns, so a light touch on a touchpad doesn't. A wheel notch is
  *  about 100. */
 const TURN_AT = 50;
@@ -185,7 +189,22 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
   // the page asked for left the list: settle on the one showing instead
   useEffect(() => { if (current !== active && !route.section) setActive(current); }, [current, active, route.section]);
 
-  // a page or a row from the route. A row whose list is still loading may not be there yet, so it waits a moment.
+  // the page and the search go with this step in the history. Back and Forward bring back what their step kept; a new
+  // step (a link to a setting) starts with what shows, so going back to it later doesn't leave the page that came after
+  useEffect(() => { keepOnPage(name, { page: current, query } satisfies Kept); }, [name, current, query]);
+  const seenN = useRef(navN);
+  useEffect(() => {
+    if (seenN.current === navN) return;
+    seenN.current = navN;
+    const k = keptOnPage<Kept>(name);
+    if (!k) { keepOnPage(name, { page: cur.current, query: queryRef.current } satisfies Kept); return; }
+    setQuery(k.query);
+    if (all.current.some((p) => p.id === k.page)) turn(k.page);
+  }, [navN, name, turn]);
+
+  // a page or a row from the route. A row whose list is still loading may not be there yet, so it waits a moment; a
+  // row that still isn't drawn then shows its panel. The closed group and a closed Advanced settings on the way open
+  // first (and stay open, as if opened by hand), and the scroll waits for what they show to be laid out.
   useEffect(() => {
     const id = route.section;
     if (!id) return;
@@ -391,7 +410,7 @@ export function Paged({ name, label, pages, fallback, onShow, children }: {
         })}
         {/* after the pages, so a route's lookup by id finds the page's copy of a panel, not this one */}
         {searching && (
-          <section ref={found} className="pg-page on pg-results" aria-label={t("Search results")} data-scroller="">
+          <section ref={found} className="pg-page on pg-results" aria-label={t("Search results")} data-scroller="" data-keep-scroll="search">
             <SearchResults query={query} shown={shown.map((p) => p.id)} onPick={pick} />
           </section>
         )}

@@ -58,7 +58,7 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
           <ModTools v={v} placeholder={t("Search mods")} scanning={scanning} rescan={rescan}
             after={<PickFilter game={gid} roster={roster} visible={visible} kinds={kinds} v={v} />} />
         </>} />
-      {docked ? <div className="lib-main">{content}</div> : content}
+      {docked ? <div className="lib-main" data-keep-scroll="mods">{content}</div> : content}
     </>
   );
 }

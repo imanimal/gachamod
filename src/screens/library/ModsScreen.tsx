@@ -219,7 +219,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
           {char && (
             <div className="char-hero-a">
               <Tabs value={tab} onChange={(v) => patchRoute({ tab: v === "installed" ? undefined : v, modId: undefined })}
-                tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: own.length }, { value: "online", label: t("Online"), icon: "browse" },
+                tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: failure ? undefined : own.length }, { value: "online", label: t("Online"), icon: "browse" },
                   ...extTabs.map((e) => ({ value: `ext:${e.id}`, label: e.manifest!.characterTab!.title, icon: "puzzle" as const, title: t("From the {name} extension", { name: e.manifest!.name }) }))]} />
               {on.length > 0 && <Button size="sm" variant="ghost" icon="undo" onClick={() => void defaultOutfit()} title={t("Turns off every mod for {name}", { name: display })}>{t("Default outfit")}</Button>}
               <Button size="sm" variant="ghost" icon={owned ? "check" : "plus"} className={owned ? "char-owned on" : "char-owned"} aria-pressed={owned}
@@ -241,7 +241,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
               after={char ? <OutfitChips game={gid} character={display} mods={own} /> : undefined}
               end={<>
                 <ProblemsKey />
-                <IconButton icon="trash" label={t("Trash: mods you removed, to put back or download again")} onClick={() => go({ view: "library", tab: "archive" })} />
+                <IconButton icon="trash" label={t("Trash: mods you removed")} onClick={() => go({ view: "library", tab: "archive" })} />
               </>} />
           </div>
         )}
@@ -250,7 +250,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
       <div ref={wrapRef} className={`char-strip-wrap${stripAll ? " is-all" : ""}`}>
         {side && !narrow && <SideSearch ref={field} value={find} onChange={setFind} list={stripRef} selector=".pchip" placeholder={t("Search {noun}", { noun: many.toLowerCase() })} />}
         <SideRow scroll={stripEdges}>
-          <div ref={stripRef} className={`pchips char-strip${stripAll ? " is-all" : ""}`} role="list" aria-label={t("Types and {noun}", { noun: many.toLowerCase() })}
+          <div ref={stripRef} className={`pchips char-strip${stripAll ? " is-all" : ""}`} role="list" aria-label={t("Types and {noun}", { noun: many.toLowerCase() })} data-keep-scroll="mods-side"
             onKeyDown={(e) => { if (!side) rowKeys(e, ".pchip"); else if (!upToField(e, stripRef.current, ".pchip", field.current)) moveInGrid(e, stripRef.current, ".pchip"); }}>
             {listed.map((p, i) => {
               const here = p.key === cur;
@@ -275,7 +275,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
         {!side && <ShowAll open={stripAll} onToggle={toggleStripAll} fits={!stripEdges.left && !stripEdges.right} label={t("Show all {n}", { n: places.length })} />}
       </div>
 
-      {side ? <div className="lib-main">{content}</div> : content}
+      {side ? <div className="lib-main" data-keep-scroll="mods">{content}</div> : content}
     </>
   );
 }
