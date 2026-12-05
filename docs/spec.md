@@ -935,7 +935,7 @@ arrow buttons, the dots, the wheel, a mouse drag and touch move whole slides; it
 day comes from the hand-picked list `curated/picks.json` (docs/picks.md), read from GitHub's `animal/game-themes`
 branch at most once a day (`PICKS_BRANCH`), with the built-in copy until then; the day picks it and it goes round the
 list. A game with no pick it can show gets one from TopSubs' month, 3-month, 6-month and year spans only when one
-passes every check: an outfit with a picture, not trending now, High quality (`filterHq`), not marked for adults, no
+passes every check: an outfit with a picture, not in the trending slides, passes Trending (`filterHq`), not marked for adults, no
 content ratings on its mod page and no adult words in its name (`adultName`); one not installed comes first. With
 none, there is no mod of the day. Either pick is kept for the day in `gm.motd.day.<game>`. The banner waits only for
 TopSubs ("Asking GameBanana for trending mods"), drawing at once from the kept copy when there is one; the mod of the
@@ -950,7 +950,7 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
   (fixed height, Expand keeps the filters because they live in the per-game store) and the character page list
   (character fixed). `GbStrip` is a Home section: a grid that wraps and shows its first rows with Show more under it
   (`big` for the main sections: larger heading and cards, two rows), with "See all".
-- Sort, type, High quality, Following and Hide installed are remembered per game in localStorage
+- Sort, type, Trending, Following and Hide installed are remembered per game in localStorage
   `gm.browse.filters.<game>` (`useFilters`, `setFilters`). The character, category and search last only while the
   browser stays open: a browser that mounts fresh drops them (`beginVisit`) unless something opened it to show them
   (`openWithFilters`: a category link, See all, Expand). Mods hidden with Not interested (`browse.hidden`, names in `browse.hidden.names`) are listed under Filters, View hidden mods, with Show again for one or all. Home strips and creator pages say how many mods they left out (hidden, blocked creator, for adults), and a creator page can show the hidden ones. A saved filter set keeps them on purpose. Saved filter sets rename in place: a double-click on the set, a slow second click on the one in use, or F2; Delete removes one. Sorts: Ripe (the default), For you, New, Updated, Popular this week, Popular this month, Most downloaded, Most
@@ -970,8 +970,8 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
   paint programs is a texture edit. In Other/Misc a mod is a tool when its name (without bracketed version notes)
   names a fix, remover, shader, ReShade, camera and so on. A picked type also narrows the GameBanana request to its
   top category where there is one (Skins, Other/Misc, UI).
-- High quality is about the top fifth of a game's outfits for their age, and only outfits unless a type is picked
-  (then the top fifth of that type). A = likes + views/100 + comments/2. shape(age) = (0.7(1 - e^(-age/0.9)) +
+- Trending is about the top fifth of each type of a game's mods for their age (outfits against outfits, UI against
+  UI; a picked type keeps only that type), and it leaves out mods you have. A = likes + views/100 + comments/2. shape(age) = (0.7(1 - e^(-age/0.9)) +
   0.3(1 - e^(-age/14))) * sqrt(1 + age/365), fitted on the 1,600 newest mods of ZZZ, GI, HSR and WW: a third of a
   mod's attention comes in its first day, about 70% within a week. bar and median are the 80th and 50th percentiles
   of A/shape over the type's mods aged 3 to 60 days among its 200 newest (kept a day, `gm.gb.hqbar.<gb id>[.kind]`).

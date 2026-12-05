@@ -22,7 +22,7 @@ export interface BrowseFilters {
   category: GbCategoryRef | null;
   /** A character's name. */
   character: string | null;
-  /** Only mods that pass the High quality filter. */
+  /** Only mods that pass the Trending filter, which also leaves out mods the user has. */
   hq: boolean;
   /** Leave out mods already in the library. */
   hideInstalled: boolean;

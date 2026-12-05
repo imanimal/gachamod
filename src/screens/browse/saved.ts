@@ -1,5 +1,5 @@
 // Saved filter sets for Browse, per game: one click puts a whole set back (sort, type, category or character, search,
-// High quality ...). Named after what they hold ("Ellen Joe, Outfits, High quality") and renamable. Kept in the
+// Trending ...). Named after what they hold ("Ellen Joe, Outfits, Trending") and renamable. Kept in the
 // window's storage; the filters themselves reset each visit. Owner: BROWSE area.
 import { useSyncExternalStore } from "react";
 import type { GameId } from "../../lib/api";
@@ -32,14 +32,14 @@ function write(game: GameId, list: SavedFilter[]) {
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const useSavedFilters = (game: GameId) => useSyncExternalStore(subscribe, () => read(game));
 
-/** A name from what the filters hold: "Ellen Joe, Outfits, High quality". `full` names the sort even when it's the
+/** A name from what the filters hold: "Ellen Joe, Outfits, Trending". `full` names the sort even when it's the
  *  default one. */
 export function describe(f: BrowseFilters, full = false): string {
   const parts = [
     f.search && `"${f.search}"`,
     f.character ?? f.category?.name,
     f.kind && kindLabel(f.kind),
-    f.hq && t("High quality"),
+    f.hq && t("Trending"),
     f.followed && t("Following"),
     f.hideInstalled && t("Not installed"),
     (full || f.sort !== DEFAULTS.sort) && f.sort !== "relevance" && sortLabel(f.sort),

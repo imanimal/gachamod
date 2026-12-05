@@ -5,7 +5,7 @@
 // The mod of the day comes from the hand-picked list, curated/picks.json (docs/picks.md), read from GitHub at most once
 // a day so a push changes it without a release; until then, and offline, the copy built into the app counts. When a
 // game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), the app picks one only
-// from the best: an outfit among GameBanana's most liked of the last year that passes High quality and has nothing for
+// from the best: an outfit among GameBanana's most liked of the last year that passes the Trending filter and has nothing for
 // adults (GameBanana's mark, its content ratings, words in its name). With none that pass, there is no mod of the day.
 // Either way the date picks it, and it stays the whole day. Owner: BROWSE area.
 import { useEffect, useState } from "react";
@@ -195,7 +195,7 @@ const ADULT_WORDS = new Set(["nsfw", "nude", "nudity", "naked", "topless", "lewd
 export const adultName = (name: string) => name.toLowerCase().split(/[^a-z0-9+]+/).some((w) => ADULT_WORDS.has(w));
 
 /** The day's mod when nobody picked one: an outfit with a picture from GameBanana's most liked of the last month to
- *  year, not trending now, that passes High quality and has nothing for adults: not GameBanana's mark, no words like
+ *  year, not in the trending slides, that passes the Trending filter and has nothing for adults: not GameBanana's mark, no words like
  *  "nude" in its name, and no content ratings on its page. One the user doesn't have comes first. Null when none
  *  passes. */
 async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerSlide | null> {
@@ -211,7 +211,7 @@ async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerS
   for (const card of order.slice(0, 4)) {
     const page = await modPage(card.id, signal).catch((e) => { if (isAbort(e)) throw e; return null; });
     if (page && !page.nsfw && !adultName(page.name)) {
-      return { card, tag: DAILY, icon: "gift", why: t("Picked for today from GameBanana's most liked outfits that pass High quality and have nothing for adults"), daily: true };
+      return { card, tag: DAILY, icon: "gift", why: t("One of GameBanana's best-liked outfits, picked for today"), daily: true };
     }
   }
   return null;

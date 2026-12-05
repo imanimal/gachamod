@@ -503,7 +503,7 @@ window to close.
 The menu has three tabs (Tab, Shift+Tab or the bumpers switch):
 
 - My mods: the characters and their skins, as above.
-- Browse: the app's own GameBanana browser (`browse/GbBrowser.tsx`), not a copy of it. Every sort, High quality, the
+- Browse: the app's own GameBanana browser (`browse/GbBrowser.tsx`), not a copy of it. Every sort, Trending, the
   Filters button (type, category, creators you follow, mods you have, mods for adults, saved filters), the character
   row, and more mods as the list scrolls. A card opens the mod's page (`browse/ModDrawer.tsx`: pictures, files with
   Install, description, comments), and a creator's name opens their page. Before 2026-11-15 this tab was a list of its

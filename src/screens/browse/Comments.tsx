@@ -81,7 +81,7 @@ export function Comments({ modId, model = "Mod", url, onLink }: { modId: number;
         <span className="grow" />
         <Segmented<CommentSort> label={t("Sort comments")} size="sm" value={sort} onChange={pickSort} options={[
           { value: "popular", label: t("Popular"), title: t("Most liked comments first") },
-          { value: "newest", label: t("Newest"), title: t("Newest comments first, such as reports after a game update") },
+          { value: "newest", label: t("Newest"), title: t("Newest comments first") },
         ]} />
         <Button size="sm" variant="ghost" icon="external" onClick={openSite} title={t("Comments are written on GameBanana")}>{t("Reply on GameBanana")}</Button>
       </div>

@@ -1,4 +1,4 @@
-// A section of GameBanana mods on Home ("For you", "New high-quality mods"). The mods sit in a grid that wraps and
+// A section of GameBanana mods on Home ("For you", "Trending new mods"). The mods sit in a grid that wraps and
 // shows its first rows (one, or two for a big section), with Show more under it (ui/GridRows.tsx); nothing scrolls
 // sideways. Arrow keys and a controller's D-pad move between the cards. "See all" opens Browse with the same filters.
 // Owner: BROWSE area.

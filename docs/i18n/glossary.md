@@ -89,7 +89,7 @@ Taimanin) keep their English names except in Chinese, where the official ones ar
 | App shortcuts (gachamod's fixed keys) | 应用快捷键 | Atajos de la app | Atalhos do app | Горячие клавиши приложения |
 | mods for adults | 成人 Mod | mods para adultos | mods adultos | моды для взрослых |
 | 1-click install | 一键安装 | instalación con un clic | instalação com um clique | установка в один клик |
-| High quality (Browse filter) | 高质量 | Alta calidad | Alta qualidade | Высокое качество |
+| Trending (Browse filter) | 热门 | En tendencia | Em alta | В тренде |
 | chatbot / AI helper | 聊天机器人 / AI 助手 | chatbot / asistente de IA | chatbot / assistente de IA | чат-бот / ИИ-помощник |
 | theme | 主题 | tema | tema | тема |
 | Undo / Redo | 撤销 / 重做 | Deshacer / Rehacer | Desfazer / Refazer | Отменить / Повторить |

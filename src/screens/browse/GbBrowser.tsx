@@ -70,7 +70,7 @@ interface Pages { items: GbCard[]; pinned: GbCard[]; page: number; complete: boo
 const START: Pages = { items: [], pinned: [], page: 0, complete: false, loading: true, error: null, dropped: 0 };
 
 /** Pages of mods for a query. Each fetch reads pages until `want` mods pass the filters (at most 4 pages a time, 6
- *  with High quality), so the browser can keep a batch ready below the ones it shows. */
+ *  with Trending), so the browser can keep a batch ready below the ones it shows. */
 function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) {
   const [st, setSt] = useState<Pages>(START);
   const ref = useRef(st);
@@ -355,8 +355,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   if (f.followed) chips.push({ key: "f", label: t("Creators you follow"), icon: "feed", clear: () => set({ followed: false }) });
   if (f.hideInstalled) chips.push({ key: "i", label: t("Not installed"), icon: "check", clear: () => set({ hideInstalled: false }) });
   if (showHidden) chips.push({ key: "h", label: t("Mods you hid"), icon: "eye", clear: () => setShowHidden(false) });
-  // filters inside the Filters button (High quality and the search show in the bar)
-  // any set that isn't the plain view can be saved, High quality or a sort on its own too
+  // filters inside the Filters button (Trending and the search show in the bar)
+  // any set that isn't the plain view can be saved, Trending or a sort on its own too
   const canSave = !embedded && !savedNow && !isPlain(f);
   // a search for a character's exact name offers the character filter, which finds their mods far better
   const charHit = !fixedChar && f.search && f.character?.toLowerCase() !== f.search.toLowerCase()
@@ -481,7 +481,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
           </div>
         )}
         {f.hq && pages.dropped > 0 && (items.length > 0 || pinned.length > 0) && (
-          <p className="hint gbb-note">{tn(pages.dropped, "High quality left out {n} mod.", "High quality left out {n} mods.")} <button type="button" className="link-btn" onClick={() => set({ hq: false })} title={t("Turn off High quality")}>{t("Show them")}</button></p>
+          <p className="hint gbb-note">{tn(pages.dropped, "Trending left out {n} mod.", "Trending left out {n} mods.")} <button type="button" className="link-btn" onClick={() => set({ hq: false })} title={t("Turn off Trending")}>{t("Show them")}</button></p>
         )}
       </div>
 
@@ -560,7 +560,7 @@ export function AdultSwitch({ value, size = "sm" }: { value: NsfwMode; size?: "s
 }
 
 
-/** Everything past sort and High quality, in one popover: type, category, two switches, mods for adults and saved
+/** Everything past sort and Trending, in one popover: type, category, two switches, mods for adults and saved
  *  sets. Each pick applies at once and leaves it open, so several can be set in a row. */
 function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick }: {
   game: GameId; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;

@@ -205,7 +205,7 @@ describe("listByCreators", () => {
   });
 });
 
-describe("the High quality score", () => {
+describe("the Trending score", () => {
   const now = 2_000_000_000;
   const mod = (ageHours: number, likes: number, views = likes * 60, featured = false) => ({ likes, views, comments: 0, added: now - ageHours * 3600, featured });
   // zzz in November 2026: the top fifth of outfits is on track for about 400, the median for about 156

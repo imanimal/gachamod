@@ -12,6 +12,6 @@ The app reads the file from the `animal/game-themes` branch on GitHub (`PICKS_BR
 `src/screens/browse/bannerPicks.ts`) at most once a day, so a push changes the picks without a release. Until it has
 read it, and when it can't, it uses the copy built into the app. A game's pick changes each day and goes through the
 list in order. A game with no picks, or whose picks are all hidden by the user's filters or gone from GameBanana, gets
-one only when one is good enough: an outfit among GameBanana's most liked mods of the last month to year, not trending
-now, that passes High quality, isn't marked for adults, has no content ratings on its page and no words like "nude" or
+one only when one is good enough: an outfit among GameBanana's most liked mods of the last month to year, not in the
+trending slides, that passes the Trending filter, isn't marked for adults, has no content ratings on its page and no words like "nude" or
 "nsfw" in its name. When none passes, the banner has no mod of the day that day.

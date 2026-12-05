@@ -1331,9 +1331,9 @@ export const cardHasWords = (c: GbCard, words: string[]) => {
   return words.every((w) => hay.includes(w.toLowerCase()));
 };
 
-// ── the High quality filter ──
+// ── the Trending filter ──
 //
-// High quality shows about the top fifth of a game's outfits, judged for their age. Measured on the 1,600 newest mods
+// Trending shows about the top fifth of each type of a game's mods, judged for their age. Measured on the 1,600 newest mods
 // of zzz, gi, hsr and ww (November 2026):
 //
 //   A       attention = likes + views / 100 + comments / 2           (views and comments in like-sized units)
@@ -1375,7 +1375,7 @@ export function hqOnTrack(c: Pick<GbCard, "likes" | "views" | "comments" | "adde
   return attention(c) / Math.max(0.05, hqShape(ageDays(c, now)));
 }
 
-/** A mod's High quality score, est / bar (it passes at HQ_PASS). `record` is the creator's record (T), null when not
+/** A mod's Trending score, est / bar (it passes at HQ_PASS). `record` is the creator's record (T), null when not
  *  known. `now` in unix seconds. */
 export function hqScore(c: Pick<GbCard, "likes" | "views" | "comments" | "added" | "featured">, bar: HqBar, record: number | null | undefined, now = Date.now() / 1000): number {
   const s = hqShape(ageDays(c, now));
@@ -1475,17 +1475,20 @@ export function borrowedRecord(records: Records, barOf: (gbGameId: number) => nu
 }
 const keptBar = (gbGameId: number) => storeRead<HqBar>(`gm.gb.hqbar.${gbGameId}`)?.value.bar ?? null;
 
-/** The cards that pass High quality, in the same order: outfits only, or `kind` when one is picked. `prio`: member
- *  ids whose mods (of that kind) always pass. */
+/** The cards that pass Trending, in the same order: every type, each judged against its own type's bar, or only
+ *  `kind` when one is picked. `prio`: member ids whose mods always pass. */
 export async function filterHq(cards: GbCard[], gbGameId: number, prio: Set<number>, signal?: AbortSignal, kind?: GbKind | null): Promise<GbCard[]> {
-  const want = kind ?? "outfit";
-  const typed = cards.filter((c) => (c.kind ?? "outfit") === want);
+  const typed = kind ? cards.filter((c) => (c.kind ?? "outfit") === kind) : cards;
   if (!typed.length) return typed;
-  const bar = await hqBar(gbGameId, signal, want).catch((e) => { if (isAbort(e)) throw e; return HQ_DEFAULT; });
+  // the outfits' bar always, for scaling records borrowed from other games
+  const kinds = [...new Set<GbKind>(["outfit", ...typed.map((c) => c.kind ?? "outfit")])];
+  const bars = new Map(await Promise.all(kinds.map(async (k) =>
+    [k, await hqBar(gbGameId, signal, k).catch((e) => { if (isAbort(e)) throw e; return HQ_DEFAULT; })] as const)));
+  const barOf = (c: GbCard) => bars.get(c.kind ?? "outfit") ?? HQ_DEFAULT;
   const now = Date.now() / 1000;
   // the record decides only young mods, so it's needed only where it could change the answer. Kept records cost
   // nothing; at most 16 more creators are looked up a call
-  const undecided = (c: GbCard) => hqScore(c, bar, 0, now) < HQ_PASS && hqScore(c, bar, bar.bar * 3, now) >= HQ_PASS;
+  const undecided = (c: GbCard) => { const b = barOf(c); return hqScore(c, b, 0, now) < HQ_PASS && hqScore(c, b, b.bar * 3, now) >= HQ_PASS; };
   const ids = [...new Set(typed.filter((c) => c.submitter && !prio.has(c.submitter.id) && undecided(c)).map((c) => c.submitter!.id))];
   const rec = new Map<number, number | null>();
   const look: number[] = [];
