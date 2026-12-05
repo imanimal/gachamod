@@ -178,6 +178,7 @@ function itemLabel(i: StorageItem): string {
     case "setup": return t("XXMI install downloads");
     case "nrmm-trash": return t("No Reload Mod Manager leftovers");
     case "webview": return t("Window cache");
+    case "webview-data": return t("Window data");
     case "browser-cache": return t("Saved online data");
     case "xxmi": return t("XXMI Launcher");
     default: return i.name ?? t("Other files");
@@ -497,16 +498,38 @@ function tipsFor(r: StorageReport): Tip[] {
   return out;
 }
 
-/** The one automatic cleanup: pictures gachamod can make again, when they haven't been used for a long time. */
-function TrimRow() {
+function CacheLimitRow() {
+  const v = cacheLimitPref.use();
+  const change = async (next: CacheLimit) => {
+    try { await cacheLimitPref.set(next); } catch (e) { toast(errorText(e), true); return; }
+    // over the new limit: the next start trims it, and the toast says how much that frees
+    const freed = await storage.clear("webview-trim", null).catch(() => 0);
+    toast(freed ? t("The new limit counts from the next start, which frees {size}", { size: formatBytes(freed) }) : t("The new limit counts from the next start"), false,
+      { label: t("Restart"), run: () => void about.relaunch().catch((e) => toast(errorText(e), true)) });
+  };
+  const options = CACHE_LIMITS.map((x) => ({ value: x, label: x === "auto" ? t("Automatic") : formatBytes(Number(x) * 1024 * 1024) }));
+  return (
+    <SetRow id="set-window-cache" label={t("Window cache limit")}
+      tip={t("Mod pictures you've seen are kept on disk so they load faster. Past the limit, the oldest go first. A smaller limit means more pictures download again")}>
+      <Select value={v} options={options} onChange={(x) => void change(x)} title={t("Window cache limit")} />
+    </SetRow>
+  );
+}
+
+/** The automatic cleanups: pictures gachamod can make again when they haven't been used for a long time, and the
+ *  window cache limit. On the Storage page under Advanced settings. */
+export function CachesPanel() {
   const on = trimPref.use();
   return (
-    <div className="set-rows st-auto">
-      <SetRow id="set-cache-trim" label={t("Delete old pictures at start")} hint={t("Thumbnails older than 60 days and .gachamod previews older than 30")}
-        tip={t("These are copies gachamod makes again when a mod or a file shows. Nothing you made is deleted")}>
-        <Toggle checked={on} onChange={(v) => void trimPref.set(v, v ? t("Deleting old pictures at start") : t("Keeping old pictures"))} />
-      </SetRow>
-    </div>
+    <Panel title={t("Picture and window caches")} icon="image" id="disk-cache">
+      <div className="set-rows">
+        <SetRow id="set-cache-trim" label={t("Delete old pictures at start")}
+          tip={t("Thumbnails older than 60 days and .gachamod previews older than 30. They're made again when needed")}>
+          <Toggle checked={on} onChange={(v) => void trimPref.set(v, v ? t("Deleting old pictures at start") : t("Keeping old pictures"))} />
+        </SetRow>
+        <CacheLimitRow />
+      </div>
+    </Panel>
   );
 }
 
@@ -598,12 +621,12 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
     case "extensions-trash": return <Button size="sm" variant="ghost" onClick={() => go({ view: "extensions" })} title={t("Opens Extensions")}>{t("View extensions")}</Button>;
     case "database": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "disk-backups" })} title={t("Shows the daily copies of the database, with the size of each")}>{t("View backups")}</Button>;
     case "logs": return <>
-      {clear("logs-old", null, false, t("Deletes the old log, crash files already sent and rendering incident files. The logs in use stay"), t("Deleting the old logs"),
+      {clear("logs-old", null, false, t("Deletes the old log, crash files already sent, and rendering incident files. The logs in use stay"), t("Deleting the old logs"),
         t("No old logs to clear. The logs in use stay"), t("Clear old"))}
-      <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "logs" })} title={t("Opens Settings, Feedback, privacy and logs: Log files")}>{t("Log settings")}</Button>
+      <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "logs" })} title={t("Opens Settings, Feedback and privacy: Log files")}>{t("Log settings")}</Button>
     </>;
     case "fixers": return <Button size="sm" variant="ghost" onClick={() => openProblems("fixes")} title={t("Opens Mods › Problems › Fixes")}>{t("Open Fixes")}</Button>;
-    case "ai": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-ai-key" })} title={t("Opens Settings, AI helper: the Gemini key")}>{t("AI helper settings")}</Button>;
+    case "ai": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-ai-key" })} title={t("Opens Settings, AI helper: API keys")}>{t("AI helper settings")}</Button>;
     case "login": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "account" })} title={t("Opens Settings, GameBanana: signing out deletes the sign-in")}>{t("GameBanana settings")}</Button>;
     case "setup": return clear("setup", null, false, t("Deletes files left by an XXMI Launcher install that stopped part way"), t("Deleting the files the XXMI Launcher install left"),
       t("Nothing to clear. An install in progress keeps the files"));
@@ -619,9 +642,12 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
         disabled={jobsNow.has(clearKey("extension-data-gone", null))} onYes={() => clearStored("extension-data", null, "extension-data", true)} />
     </>;
     case "archive": return <Button size="sm" variant="ghost" onClick={() => go({ view: "library", tab: "archive" })} title={t("Opens Mods > Trash")}>{t("View trash")}</Button>;
-    case "webview": return <JobButton job={clearKey("webview", null)} label={t("Clear")} title={t("Deletes the window's cached pictures and pages the next time gachamod starts. Saved settings stay")}
-      doing={t("Clearing")} doingTitle={t("Measuring the window's cache")} onClick={() => void clearWindowCache()} />;
-    case "browser-cache": return <Button size="sm" variant="ghost" onClick={clearBrowserCache} title={t("Deletes the saved portraits, icons, creator stats and recent searches. They load again when needed")}>{t("Clear")}</Button>;
+    case "webview": return <>
+      <JobButton job={clearKey("webview", null)} label={t("Clear")} title={t("Deletes the window's cached pictures and pages the next time gachamod starts. Saved settings stay")}
+        doing={t("Clearing")} doingTitle={t("Measuring the window's cache")} onClick={() => void clearWindowCache()} />
+      <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-window-cache" })} title={t("Goes to the window cache limit")}>{t("Set limit")}</Button>
+    </>;
+    case "browser-cache": return <Button size="sm" variant="ghost" onClick={clearBrowserCache} title={t("Deletes the saved portraits, icons, creator stats, and recent searches. They load again when needed")}>{t("Clear")}</Button>;
     case "others": return game ? <Button size="sm" variant="ghost" onClick={() => goIn(game, { view: "settings", section: "others" })} title={t("Opens Settings › Mods › Mods from other managers")}>{t("Move them in")}</Button> : null;
     default: return null;
   }
@@ -714,7 +740,6 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
           </div>
           {measuring && <Waiting className="st-wait" what={stepText(step)}><Button size="sm" onClick={skip} title={t("Stop measuring and show what's measured so far")}>{t("Skip")}</Button></Waiting>}
           <Tips report={report} />
-          <TrimRow />
 
           {view === "category" && (
             <ul className="st-rows">

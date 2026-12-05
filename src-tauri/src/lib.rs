@@ -58,14 +58,15 @@ fn fit_to_screen(w: &tauri::WebviewWindow) {
     if size.width > area.width || size.height > area.height { let _ = w.maximize(); }
 }
 
-/// Browser flags as this run started with them: hardware acceleration (setting "app.gpu", Settings > Appearance) and
-/// WebView2's own log (`--browser-log`). The windows that share the app's WebView2 folder (the main window, the menu
-/// over a game) must all start with the same flags, so a change counts from the next start.
+/// Browser flags as this run started with them: hardware acceleration (setting "app.gpu", Settings > Appearance),
+/// WebView2's own log (`--browser-log`) and the size of each cache (`storage::window_cache_flag` of the window cache
+/// limit, Settings > Storage; None lets WebView2 pick). The windows that share the app's WebView2 folder (the main
+/// window, the menu over a game) must all start with the same flags, so a change counts from the next start.
 #[derive(Clone, Copy)]
-pub struct Flags { pub gpu: bool, pub log: bool }
+pub struct Flags { pub gpu: bool, pub log: bool, pub cache: Option<u64> }
 
 impl Flags {
-    pub fn of<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Flags { app.try_state::<Flags>().map_or(Flags { gpu: true, log: false }, |f| *f) }
+    pub fn of<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Flags { app.try_state::<Flags>().map_or(Flags { gpu: true, log: false, cache: None }, |f| *f) }
 }
 
 /// Start gachamod with this to turn hardware acceleration off, for a window that draws black and can't reach
@@ -89,16 +90,18 @@ fn gpu_setting(db: &gacha_core::db::Shared, turn_off: bool) -> bool {
 /// WebView2 flags for every window. Passing any replaces wry's own, so those are repeated. WebView2 stops drawing a
 /// window it thinks other windows cover, and with more than one monitor it can get that wrong and leave the window
 /// black until the mouse moves over it, so that check is off. With hardware acceleration off, it also draws without
-/// the graphics card. `log` (`--browser-log`) has WebView2 write chrome_debug.log in its folder.
-pub fn browser_args(gpu: bool, log: bool) -> String {
+/// the graphics card. `log` (`--browser-log`) has WebView2 write chrome_debug.log in its folder. `cache` caps each of
+/// WebView2's caches, in bytes.
+pub fn browser_args(f: Flags) -> String {
     let mut a = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion");
-    if !gpu { a.push_str(" --disable-gpu --disable-gpu-compositing"); }
-    if log { a.push_str(" --enable-logging --v=0"); }
+    if !f.gpu { a.push_str(" --disable-gpu --disable-gpu-compositing"); }
+    if f.log { a.push_str(" --enable-logging --v=0"); }
+    if let Some(n) = f.cache { a.push_str(&format!(" --disk-cache-size={n}")); }
     a
 }
 
 pub fn browser_flags<'a, R: tauri::Runtime, M: Manager<R>>(b: tauri::WebviewWindowBuilder<'a, R, M>, f: Flags) -> tauri::WebviewWindowBuilder<'a, R, M> {
-    b.additional_browser_args(&browser_args(f.gpu, f.log))
+    b.additional_browser_args(&browser_args(f))
 }
 
 /// The main window (tauri.conf.json, "create": false), made here so its browser flags can follow the setting.
@@ -214,20 +217,35 @@ pub fn run() {
             // the console (src/dev/console) shows the log as it's written
             let logs_to = app.handle().clone();
             gacha_core::logs::set_sink(move |level, text| { let _ = logs_to.emit(events::APP_LOG, serde_json::json!({ "level": level.name(), "text": text })); });
-            app.manage(Flags { gpu, log });
+            app.manage(flags);
             if away {
                 background::started_away(app.handle());
             } else {
                 background::starting(app.handle());
-                let main = main_window(app.handle(), Flags { gpu, log }, !hidden)?;
+                let main = main_window(app.handle(), flags, !hidden)?;
                 // a hidden window gets its size when it's first shown (background::show)
                 if hidden { background::started_hidden(app.handle()); } else { fit_to_screen(&main); }
             }
             let sys = app.handle().clone();
-            std::thread::spawn(move || render::write_system(&sys, gpu, log));
+            std::thread::spawn(move || render::write_system(&sys, flags));
             render::start(app.handle().clone());
             *app.state::<Pending>().0.lock().unwrap() = opened;
             runner::start(app.handle().clone());
+            // SYSTEM: a window cache over its limit (Settings > Storage) is trimmed at the next start. Measured once,
+            // a minute in and off the main thread, so the start isn't slowed by it
+            if cache_limit.is_some() {
+                let data = app.state::<state::AppState>().data_dir.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    if let Err(e) = gacha_core::storage::queue_window_cache_trim(cache_limit, &data) { gacha_core::logs::warn(format!("Couldn't check the window cache size: {e}")); }
+                });
+            }
+            // SYSTEM: temporary files a crash or power cut left in Mods, XXMI's and gachamod's folders go a minute in
+            {
+                let st = app.state::<state::AppState>();
+                gacha_core::leftovers::init(&st.data_dir);
+                gacha_core::leftovers::sweep_later(st.db.clone(), st.data_dir.clone());
+            }
             // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive
             if let Ok(db) = app.state::<state::AppState>().db.lock() { let _ = gacha_core::library::purge_expired(&db); }
             // LIBRARY: each game's Mods folder is watched, so mods added, renamed or removed outside gachamod show up
@@ -555,7 +573,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{browser_args, opened_from_args, Opened};
+    use super::{browser_args, opened_from_args, Flags, Opened};
 
     fn kinds(args: &[&str]) -> Vec<String> {
         let all = std::iter::once("gachamod.exe").chain(args.iter().copied()).map(String::from);
@@ -577,12 +595,20 @@ mod tests {
         assert!(kinds(&["--disable-gpu", "https://gamebanana.com/mods/1", r"C:\notes.txt"]).is_empty());
     }
 
+    fn args(gpu: bool, log: bool) -> String { browser_args(Flags { gpu, log, cache: None }) }
+
     #[test]
     fn webview2_logs_only_when_asked() {
-        assert!(!browser_args(true, false).contains("--enable-logging"));
-        assert!(!browser_args(false, false).contains("--enable-logging"));
-        assert!(browser_args(true, true).contains("--enable-logging"));
-        assert!(browser_args(false, false).contains("--disable-gpu"));
-        assert!(!browser_args(true, false).contains("--disable-gpu"));
+        assert!(!args(true, false).contains("--enable-logging"));
+        assert!(!args(false, false).contains("--enable-logging"));
+        assert!(args(true, true).contains("--enable-logging"));
+        assert!(args(false, false).contains("--disable-gpu"));
+        assert!(!args(true, false).contains("--disable-gpu"));
+    }
+
+    #[test]
+    fn the_cache_size_is_passed_only_when_limited() {
+        assert!(!args(true, false).contains("--disk-cache-size"));
+        assert!(browser_args(Flags { gpu: true, log: false, cache: Some(196_608_000) }).ends_with(" --disk-cache-size=196608000"));
     }
 }

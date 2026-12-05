@@ -289,3 +289,14 @@ against mods people actually use:
   doesn't. That's what the tag's hover tip promises.
 - Not in the list yet: ZZZ 3.4's Robin (Cosmic Beat) and Sunbringer (Moonlit Promenade), out on 2026-12-02. Genshin's
   Night Hunt in Snow is left out on purpose (only worn in the shooter sections).
+
+### Still to check: the window cache limit
+
+The limit (Settings > Storage, docs/spec.md "storage.window-cache") has unit tests for the setting, the trim plan and
+the start's partial clear. Check it in the real app:
+- `--disk-cache-size` in WebView2: with the limit at 100 MB, browse GameBanana for a while and measure
+  `%LOCALAPPDATA%\app.gachamod.desktop\EBWebView\Default\Cache` and `Code Cache`. Each should stay near 75 MB. If they
+  grow past it, WebView2 ignores the flag and only the trim at the next start keeps the cache down.
+- Lower the limit with a big cache: the toast names what the next start frees, Restart frees it, and the Window cache
+  row shows the new size after Measure again. Saved settings (Window data) stay.
+- Pick Automatic: no `--disk-cache-size` in the WebView2 flags line of `logs/rendering/system.txt`.

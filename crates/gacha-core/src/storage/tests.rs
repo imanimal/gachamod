@@ -379,6 +379,53 @@ fn clearing_game_icons_keeps_the_quickstart_shortcut_icons() {
 }
 
 #[test]
+fn the_window_cache_limit_reads_its_setting() {
+    let db = Db::memory().unwrap();
+    assert_eq!(window_cache_limit(&db), Some(250 * MIB), "250 MB when never set");
+    for (v, want) in [("auto", None), ("100", Some(100 * MIB)), ("500", Some(500 * MIB)), ("junk", Some(250 * MIB)), ("5", Some(250 * MIB))] {
+        db.set_setting(WINDOW_CACHE_SETTING, v).unwrap();
+        assert_eq!(window_cache_limit(&db), want, "{v}");
+    }
+    assert_eq!(window_cache_flag(100 * MIB), 75 * MIB);
+}
+
+#[test]
+fn a_trim_deletes_the_biggest_cache_folders_until_the_rest_fits() {
+    let d = temp("trim");
+    let profile = d.path().join("EBWebView");
+    write(&profile.join("Default/Cache/Cache_Data/a"), 600);
+    write(&profile.join("Default/Code Cache/js/b"), 300);
+    write(&profile.join("GrShaderCache/c"), 50);
+    write(&profile.join("Default/Local Storage/keep"), 5000);
+    assert_eq!(trim_plan(&profile, 1000, Stop::Never), (vec![], 0), "it fits, and saved page data doesn't count");
+    assert_eq!(trim_plan(&profile, 400, Stop::Never), (vec!["Default/Cache"], 600));
+    assert_eq!(trim_plan(&profile, 100, Stop::Never), (vec!["Default/Cache", "Default/Code Cache"], 900));
+
+    // the next start deletes only the folders the note names, and keeps the debug log
+    let db = Db::memory().unwrap();
+    write(&profile.join("chrome_debug.log"), 5);
+    fs::write(d.path().join(WEBVIEW_CLEAR), format!("{}\nDefault/Cache\nDefault/Local Storage\n", profile.display())).unwrap();
+    on_start(&db, d.path());
+    assert!(!profile.join("Default/Cache").exists());
+    assert!(profile.join("Default/Code Cache/js/b").is_file() && profile.join("GrShaderCache/c").is_file());
+    assert!(profile.join("Default/Local Storage/keep").is_file(), "a folder that isn't a cache is never deleted, even when named");
+    assert!(profile.join("chrome_debug.log").is_file());
+    assert!(!d.path().join(WEBVIEW_CLEAR).exists());
+}
+
+#[test]
+fn a_trim_leaves_a_queued_clear_alone_and_drops_itself_without_a_limit() {
+    let d = temp("trim-note");
+    let note = d.path().join(WEBVIEW_CLEAR);
+    fs::write(&note, r"C:\somewhere\EBWebView").unwrap();
+    assert_eq!(queue_window_cache_trim(Some(1), d.path()).unwrap(), 0);
+    assert!(note.is_file(), "Clear asked for everything, which a trim doesn't undo");
+    fs::write(&note, "C:\\somewhere\\EBWebView\nDefault/Cache").unwrap();
+    assert_eq!(queue_window_cache_trim(None, d.path()).unwrap(), 0);
+    assert!(!note.exists(), "back to automatic, the trim asked for earlier is dropped");
+}
+
+#[test]
 fn the_window_cache_clear_uses_the_queued_folder_and_stays_queued_until_it_is_done() {
     let d = temp("webview");
     let p = d.path();
@@ -403,4 +450,18 @@ fn the_window_cache_clear_uses_the_queued_folder_and_stays_queued_until_it_is_do
     on_start(&db, p);
     assert!(!profile.join("Default/Cache").exists());
     assert!(p.join(WEBVIEW_CLEAR).is_file(), "the log could not be deleted, so the request is kept");
+}
+
+#[test]
+fn a_clear_note_that_names_another_folder_deletes_nothing() {
+    let d = temp("webview-odd");
+    let p = d.path();
+    let db = Db::memory().unwrap();
+    let other = p.join("Documents");
+    write(&other.join("Default/Cache/mine.bin"), 10);
+    write(&other.join("ShaderCache/mine.bin"), 10);
+    fs::write(p.join(WEBVIEW_CLEAR), other.to_string_lossy().as_bytes()).unwrap();
+    on_start(&db, p);
+    assert!(other.join("Default/Cache/mine.bin").is_file() && other.join("ShaderCache/mine.bin").is_file());
+    assert!(!p.join(WEBVIEW_CLEAR).exists(), "a note naming no window profile is dropped");
 }

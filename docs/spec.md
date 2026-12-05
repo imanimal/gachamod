@@ -1576,9 +1576,11 @@ Shared by all games: the database, thumbnails, other caches, logs, unpacked down
 removed mods' pictures, profile pictures (`media`), game icons, settings and database backups, the removed extensions
 (`extensions-trash`), the AI folder (`ai`), the GameBanana sign-in (`login`: `gb-login` and `gb-session.bin`), XXMI
 install downloads (`setup`), what No Reload Mod Manager left (`nrmm-trash`, `trash/nrmm`), and each other file or folder
-in the data folder as its own named `other` row that opens by itself, XXMI Launcher without the importer and Mods folders, the window's browser profile (`webview`, the
-`EBWebView` folder under the local app data folder), and one row the page adds itself, "Saved online data": the
-caches the window keeps in localStorage (`lib/cacheKeys.ts` lists the keys; Clear removes only those).
+in the data folder as its own named `other` row that opens by itself, XXMI Launcher without the importer and Mods folders, the window's browser profile (the
+`EBWebView` folder under the local app data folder) as two rows: "Window cache" (`webview`, the cache folders listed in
+`WEBVIEW_CACHES`) and "Window data" (`webview-data`, the rest: saved page data, WebView2's components and crash
+reports), and one row the page adds itself, "Saved online data": the caches the window keeps in localStorage
+(`lib/cacheKeys.ts` lists the keys; Clear removes only those).
 
 What gachamod can make again has a Clear (`storage_clear`, gacha-core `storage::clear`): thumbnails, other caches (pack
 pictures), unpacked downloads (not while a download is in the queue, and not files written in the last 10 minutes), game
@@ -1592,8 +1594,25 @@ restore those mods afterwards) and for extension data. "Clear unused" deletes on
 the library nor the trash, the saved data of extensions that aren't installed, and profile pictures no profile uses.
 A mod's original copies also go when its record is forgotten for good (`originals::forget`, from
 `forget_if_unused`), and an extension's saved data goes once the extension and its trash copy are gone.
-The setting `storage.trim` (default on, a row on the Storage page) deletes thumbnails not made in the last 60 days and
-pack pictures older than 30 days at start (`storage::prune_caches`); both are made again when needed.
+The setting `storage.trim` (default on, under Picture and window caches) deletes thumbnails not made in the last 60 days and
+pack pictures older than 30 days at start (`storage::prune_caches`); both are made again when needed. The same setting
+lets `leftovers.rs` remove, a minute after start, the temporary files a crash or power cut left behind: atomic-write
+temp files in Mods, importer and XXMI folders, `.part` and temp files in the data folder, sign-in cookie copies, setup
+and fixer scratch, exports beside a picked path (noted in `temp-files.txt` while written) and old fixer logs and
+update installers in the system temp folder. Only gachamod's own names older than 10 minutes go; the module lists
+what it leaves alone and why.
+
+The setting `storage.window-cache` ("Window cache limit", under Picture and window caches) caps the window cache: 100, 250
+(the default) or 500 MB, or "auto" for WebView2's own size (from the free space on the drive; on a PC with plenty free,
+each of its two caches, HTTP and compiled scripts, grows to about 320 MB). src-tauri passes three quarters of the limit
+as `--disk-cache-size` to every window (`storage::window_cache_flag`); the app's compiled scripts take a few MB outside
+development, so the two together stay under the limit. A minute after start, a thread measures the cache folders once;
+over the limit, it writes the clear note with the biggest folders to delete until the rest fits
+(`storage::queue_window_cache_trim`), which catches a WebView2 that ignores the flag and the dev server's scripts
+piling up under `npm run app`. A note with folder lines deletes only those (only names from `WEBVIEW_CACHES` count); a
+note with just the profile is a full Clear, which a trim never replaces. Changing the limit runs the same check
+(`storage_clear` kind `webview-trim`, measured without holding the database) and toasts how much the next start frees,
+with Restart. Each choice's hint says what it does to speed.
 
 - Panel "disk": the total, a game picker, and a breakdown by category (rows open to their items, each with Show in
   Explorer and its cleanup), by game (a row picks that game) or by character (a row opens Mods on that character).

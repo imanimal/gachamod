@@ -68,7 +68,9 @@ export interface StorageStep { step: "mods" | "data" | "loader" | "copies" | "ot
 
 /** What `storage.clear` deletes (gacha-core storage.rs `clear`). "webview" is deleted at the next start. */
 export type StorageClearKind = "thumbs" | "cache" | "staging" | "icons" | "log" | "originals" | "originals-gone"
-  | "extension-data" | "extension-data-gone" | "media-unused" | "logs-old" | "setup" | "nrmm-trash" | "webview";
+  | "extension-data" | "extension-data-gone" | "media-unused" | "logs-old" | "setup" | "nrmm-trash" | "webview"
+  /** The window's cache over its limit, trimmed at the next start (0 when it fits). */
+  | "webview-trim";
 
 export const storage = {
   /** `full` false reads the library only (instant); true measures every folder and compares copies. */

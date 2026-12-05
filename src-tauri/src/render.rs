@@ -60,8 +60,8 @@ fn screen_of<R: Runtime>(w: &WebviewWindow<R>) -> String {
 }
 
 /// What this run's windows started with, and the screens as gachamod sees them, for system.txt. Off the main thread.
-pub fn write_system<R: Runtime>(app: &AppHandle<R>, gpu: bool, log: bool) {
-    let flags = crate::browser_args(gpu, log);
+pub fn write_system<R: Runtime>(app: &AppHandle<R>, f: crate::Flags) {
+    let (gpu, flags) = (f.gpu, crate::browser_args(f));
     rl::write_system(&format!(
         "gachamod {} rendering details, {}\r\nHardware acceleration: {}\r\nWebView2 flags: {flags}",
         env!("CARGO_PKG_VERSION"), chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), if gpu { "on" } else { "off" },

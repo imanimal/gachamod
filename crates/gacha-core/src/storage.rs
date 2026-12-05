@@ -36,7 +36,8 @@ pub struct Item {
     /// pictures), "media" (profile pictures), "icons", "ai" (the Gemini key and AI run files), "login" (the GameBanana
     /// sign-in), "setup" (XXMI install downloads), "nrmm-trash" (what No Reload Mod Manager made, kept after a
     /// takeover), "backups", "originals", "fixers", "other" (a file or folder in the data folder with no row of its
-    /// own, named in `name`), "webview" (the window's browser profile) and "xxmi".
+    /// own, named in `name`), "webview" (the cache folders of the window's browser profile), "webview-data" (the
+    /// rest of that profile: saved page data and WebView2's own files) and "xxmi".
     pub key: String,
     /// The group it counts toward (`category_of`).
     pub category: String,
@@ -616,7 +617,14 @@ pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&
             say("data", None);
             let data = data_items(data_dir, stop);
             for it in data.app { push(&mut app, it); }
-            if let Some(w) = webview_dir(data_dir) { push(&mut app, item("webview", walk(&w, &no_skip, stop), Some(&w))); }
+            if let Some(w) = webview_dir(data_dir) {
+                // the cache (what the limit and Clear cover) apart from what the profile keeps for good
+                let caches = webview_cache_dirs(&w);
+                let mut cache = Use::default();
+                for d in &caches { cache.add(walk(d, &no_skip, stop)); }
+                push(&mut app, item("webview", cache, Some(&w)));
+                push(&mut app, item("webview-data", walk(&w, &|x| caches.iter().any(|d| same_path(d, x)), stop), Some(&w)));
+            }
             for (game, items) in data.games {
                 let list = per_game.entry(game).or_default();
                 for it in items { push(list, it); }
@@ -714,8 +722,14 @@ pub fn recycle_archives(data_dir: &Path, game: Option<&str>, busy: &[PathBuf]) -
 
 // ── things gachamod makes again ──
 
-/// A note in the data folder: the window's cache is deleted at the next start, before the window opens.
+/// A note in the data folder: the window's cache is deleted at the next start, before the window opens. The first line
+/// is the profile folder; lines after it name the cache folders to delete (a trim), and without any it's all of them.
 const WEBVIEW_CLEAR: &str = "webview-clear.pending";
+/// Setting: the most the window's cache may take, in MB, or "auto" for the size WebView2 picks from the free space on
+/// the drive (about 650 MB on most PCs). `WINDOW_CACHE_MB` when unset.
+pub const WINDOW_CACHE_SETTING: &str = "storage.window-cache";
+const WINDOW_CACHE_MB: u64 = 250;
+const MIB: u64 = 1024 * 1024;
 /// Folders of the window's browser profile (WebView2's) that only hold cached copies. Saved page data (localStorage,
 /// cookies) isn't in them.
 const WEBVIEW_CACHES: [&str; 10] = [
@@ -732,13 +746,69 @@ const STAGING_RECENT_SECS: u64 = 600;
 /// The window's browser profile folder, when it can be found: where WebView2 said it is, else the app's folder under
 /// the local app data folder.
 pub fn webview_dir(data_dir: &Path) -> Option<PathBuf> {
-    if let Some(p) = crate::render_log::webview_folder().filter(|p| p.is_dir()) { return Some(p); }
+    if let Some(p) = crate::render_log::webview_folder().filter(|p| p.is_dir() && is_profile(p)) { return Some(p); }
     let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(data_dir.file_name()?).join("EBWebView");
     p.is_dir().then_some(p)
 }
 
+/// WebView2's profile folder is always named EBWebView. Its caches are only ever deleted from a folder of that name,
+/// so a damaged note or a folder WebView2 hasn't made yet never points the clear at another folder.
+fn is_profile(p: &Path) -> bool { p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("EBWebView")) }
+
+fn cache_dir(profile: &Path, rel: &str) -> PathBuf { rel.split('/').fold(profile.to_path_buf(), |p, c| p.join(c)) }
+
 fn webview_cache_dirs(profile: &Path) -> Vec<PathBuf> {
-    WEBVIEW_CACHES.iter().map(|r| r.split('/').fold(profile.to_path_buf(), |p, c| p.join(c))).filter(|p| p.exists()).collect()
+    WEBVIEW_CACHES.iter().map(|r| cache_dir(profile, r)).filter(|p| p.exists()).collect()
+}
+
+/// The window cache limit in bytes, or None when WebView2 picks the size.
+pub fn window_cache_limit(db: &Db) -> Option<u64> {
+    match db.setting(WINDOW_CACHE_SETTING).ok().flatten().as_deref().map(str::trim) {
+        Some("auto") => None,
+        Some(v) => Some(v.parse::<u64>().ok().filter(|mb| *mb >= 50).unwrap_or(WINDOW_CACHE_MB) * MIB),
+        None => Some(WINDOW_CACHE_MB * MIB),
+    }
+}
+
+/// The size WebView2 is given for each of its caches (`--disk-cache-size`): three quarters of the limit. It keeps two,
+/// pictures and pages, and compiled scripts, which outside development is a few MB, so together they stay under it.
+pub fn window_cache_flag(limit: u64) -> u64 { limit / 4 * 3 }
+
+/// The window's cache over `limit`: ask the next start to delete its biggest folders until the rest fits (the window
+/// holds them open until then). Under the limit, a trim asked for earlier is dropped. A full Clear already queued stays
+/// as it is. Returns the bytes the next start frees. WebView2 keeps to `window_cache_flag` by itself; this catches a
+/// WebView2 that doesn't, and the compiled scripts piling up while gachamod is developed.
+pub fn queue_window_cache_trim(limit: Option<u64>, data_dir: &Path) -> Result<u64> {
+    let note = data_dir.join(WEBVIEW_CLEAR);
+    let queued = std::fs::read_to_string(&note).ok();
+    if queued.as_deref().is_some_and(|t| t.trim().lines().count() == 1) { return Ok(0); }
+    let (Some(limit), Some(w)) = (limit, webview_dir(data_dir)) else {
+        if queued.is_some() { std::fs::remove_file(&note)?; }
+        return Ok(0);
+    };
+    let (pick, freed) = trim_plan(&w, limit, Stop::now());
+    if pick.is_empty() {
+        if queued.is_some() { std::fs::remove_file(&note)?; }
+        return Ok(0);
+    }
+    let lines: Vec<String> = std::iter::once(w.to_string_lossy().into_owned()).chain(pick.iter().map(|r| r.to_string())).collect();
+    crate::xxmi::write_atomic(&note, lines.join("\n").as_bytes())?;
+    Ok(freed)
+}
+
+/// The cache folders of `profile` to delete, biggest first, until the rest fits in `limit`, and the bytes they hold.
+/// Nothing when it fits already.
+fn trim_plan(profile: &Path, limit: u64, stop: Stop) -> (Vec<&'static str>, u64) {
+    let mut sizes: Vec<(&'static str, u64)> = WEBVIEW_CACHES.iter().map(|r| (*r, walk(&cache_dir(profile, r), &no_skip, stop).bytes)).filter(|s| s.1 > 0).collect();
+    let total: u64 = sizes.iter().map(|s| s.1).sum();
+    sizes.sort_by(|a, b| b.1.cmp(&a.1));
+    let (mut left, mut pick) = (total, Vec::new());
+    for (rel, bytes) in sizes {
+        if left <= limit { break; }
+        left -= bytes;
+        pick.push(rel);
+    }
+    (pick, total - left)
 }
 
 /// Ask for the window's cache to be deleted at the next start (the window holds its files open until then). The note
@@ -747,28 +817,39 @@ fn webview_cache_dirs(profile: &Path) -> Vec<PathBuf> {
 fn queue_webview_clear(data_dir: &Path) -> Result<u64> {
     let Some(w) = webview_dir(data_dir) else { return Ok(0) };
     let bytes: u64 = webview_cache_dirs(&w).iter().map(|d| walk(d, &no_skip, Stop::now()).bytes).sum();
-    if bytes > 0 { std::fs::write(data_dir.join(WEBVIEW_CLEAR), w.to_string_lossy().as_bytes())?; }
+    if bytes > 0 { crate::xxmi::write_atomic(&data_dir.join(WEBVIEW_CLEAR), w.to_string_lossy().as_bytes())?; }
     Ok(bytes)
 }
 
-/// Delete the cache folders (and the debug log) of a browser profile, never the profile itself. Returns whether every
-/// one is gone now. A folder that is locked stays, so the caller can try again at the next start.
-fn clear_webview_profile(profile: &Path) -> bool {
+/// Delete cache folders of a browser profile, never the profile itself: the ones `only` names (`WEBVIEW_CACHES`
+/// entries), or with none named every one and the debug log. Returns whether they are all gone now. A folder that is
+/// locked stays, so the caller can try again at the next start.
+fn clear_webview_profile(profile: &Path, only: &[&str]) -> bool {
+    if !is_profile(profile) { return true; }
+    if !only.is_empty() {
+        let dirs: Vec<PathBuf> = only.iter().map(|r| cache_dir(profile, r)).collect();
+        for d in &dirs { let _ = std::fs::remove_dir_all(d); }
+        return dirs.iter().all(|d| !d.exists());
+    }
     for d in webview_cache_dirs(profile) { let _ = std::fs::remove_dir_all(d); }
     let log = profile.join("chrome_debug.log");
     if log.exists() { let _ = std::fs::remove_file(&log); }
     webview_cache_dirs(profile).is_empty() && !log.exists()
 }
 
-/// At start, before the window opens: finish a window cache clear, and drop thumbnails and pack pictures that
+/// At start, before the window opens: finish a window cache clear or trim, and drop thumbnails and pack pictures that
 /// weren't made lately (unless "storage.trim" is "0"). The note stays when something couldn't be deleted.
 pub fn on_start(db: &Db, data_dir: &Path) {
     let note = data_dir.join(WEBVIEW_CLEAR);
     if note.is_file() {
-        let queued = std::fs::read_to_string(&note).ok().map(|t| PathBuf::from(t.trim())).filter(|p| !p.as_os_str().is_empty() && p.is_dir());
+        let text = std::fs::read_to_string(&note).unwrap_or_default();
+        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        let queued = lines.next().map(PathBuf::from).filter(|p| p.is_dir() && is_profile(p));
+        // only folders the list knows, so a note can't name anything else in the profile
+        let only: Vec<&str> = lines.filter_map(|l| WEBVIEW_CACHES.iter().copied().find(|r| *r == l)).collect();
         // no window exists yet, so without the queued folder the usual place is a guess
         let profile = queued.or_else(|| webview_dir(data_dir));
-        if profile.as_deref().is_none_or(clear_webview_profile) { let _ = std::fs::remove_file(&note); }
+        if profile.as_deref().is_none_or(|p| clear_webview_profile(p, &only)) { let _ = std::fs::remove_file(&note); }
     }
     if db.setting("storage.trim").ok().flatten().as_deref() != Some("0") { prune_caches(data_dir); }
 }
@@ -848,8 +929,9 @@ fn importer_of(db: &Db, game: &str) -> Option<PathBuf> {
 /// game's or every game's, with `game` None), "originals-gone" (only copies of mods that no longer exist),
 /// "extension-data", "extension-data-gone", "media-unused", "logs-old" (old logs, sent crash files and rendering
 /// incidents), "setup" (what an XXMI install left in `xxmi-setup`, unless written to lately), "nrmm-trash" (moved to
-/// the Recycle Bin) and "webview" (the window's cache, deleted at the next start). Returns the bytes freed, or for
-/// "webview" the bytes the next start frees.
+/// the Recycle Bin), "webview" (the window's cache, deleted at the next start) and "webview-trim" (the window's cache
+/// over its limit, trimmed at the next start). Returns the bytes freed, or for the window's cache the bytes the next
+/// start frees.
 pub fn clear(db: &Db, data_dir: &Path, kind: &str, game: Option<&str>, busy: bool) -> Result<u64> {
     let cache = data_dir.join("cache");
     match kind {
@@ -874,6 +956,7 @@ pub fn clear(db: &Db, data_dir: &Path, kind: &str, game: Option<&str>, busy: boo
         "setup" => Ok(empty(&data_dir.join("xxmi-setup"), &|p| changed_within(p, STAGING_RECENT_SECS))),
         "nrmm-trash" => recycle_nrmm_trash(data_dir),
         "webview" => queue_webview_clear(data_dir),
+        "webview-trim" => queue_window_cache_trim(window_cache_limit(db), data_dir),
         _ => Err(Error::Invalid(format!("Don't know how to clear \"{kind}\""))),
     }
 }

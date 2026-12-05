@@ -86,6 +86,7 @@ async function report(full: boolean): Promise<StorageReport> {
     item("logs", 3.1 * MB, 9, `${DATA}\\logs`), item("archive", 9 * MB, 18, `${DATA}\\archive`), item("staging", APP.staging!, 6, `${DATA}\\staging`),
     item("icons", APP.icons!, 4, `${DATA}\\icons`), item("media", APP.media!, 3, `${DATA}\\media`), item("extension-data", APP["extension-data"]!, 2, `${DATA}\\extension-data`),
     item("webview", APP.webview!, 1900, "C:\\Users\\Player\\AppData\\Local\\app.gachamod.desktop\\EBWebView"),
+    item("webview-data", 46 * MB, 320, "C:\\Users\\Player\\AppData\\Local\\app.gachamod.desktop\\EBWebView"),
     item("login", 38 * MB, 410, `${DATA}\\gb-login`), item("ai", 1024, 1, `${DATA}\\ai`), item("extensions-trash", 2 * MB, 12, `${DATA}\\trash\\extensions`),
     item("nrmm-trash", APP["nrmm-trash"]!, 96, `${DATA}\\trash\\nrmm`), item("other", 2 * 1024, 1, `${DATA}\\look.json`, "look.json"),
   ].filter((i) => i.bytes > 0).sort((a, b) => b.bytes - a.bytes) : [];
@@ -151,6 +152,8 @@ export function registerStorageDemo() {
       const take = (table: Record<string, number>, key: string) => { const n = Math.round((table[key] ?? 0) * part); table[key] = (table[key] ?? 0) - n; return n; };
       const keyOf = String(kind).replace(/-gone$/, "").replace("media-unused", "media");
       if (kind === "webview") return APP.webview!;
+      // the demo's cache is 210 MB, so only the smallest limit trims it
+      if (kind === "webview-trim") return demoDb.settings.get("storage.window-cache") === "100" ? APP.webview! - 100 * MB : 0;
       if (kind === "log") { const x = EXTRA[String(game)]; const n = x?.[2] ?? 0; if (x) x[2] = 0; return n; }
       if (keyOf === "originals") {
         let n = 0;
