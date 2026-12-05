@@ -1,17 +1,17 @@
-// One tip on each opening screen (splash/splash.ts), for things people forget exist. The list stays short on
-// purpose so each one comes back often. [Ctrl+K] in a tip shows as a key; the icon sits above it. Owner: SHELL area.
+// One tip on each opening screen (splash/splash.ts), only for things even a power user could miss: a key, a gesture,
+// something nothing on screen shows. Never a control that's drawn where it works (a switch, a button) or a key every
+// app has (Ctrl+Z, right-click). The list stays short so each one comes back often. [Ctrl+K] in a tip shows as a key;
+// the icon sits above it. Owner: SHELL area.
 import { ICONS, type IconName } from "../ui/icons";
 import { t } from "../lib/i18n";
 
 export interface Tip { id: string; text: string; icon: IconName; weight: number; /** ms the tip stays at least (longer to read) */ hold?: number }
 
 const TIPS: Tip[] = [
-  { id: "right-click", icon: "mouse", weight: 3, text: t("Right-click works on anything: mods, characters, profiles, downloads") },
   { id: "search", icon: "search", weight: 3, text: t("[Ctrl+K] searches the whole app. Or just start typing") },
+  { id: "keep-on", icon: "layers", weight: 2, text: t("[Shift]+click a mod's switch to keep the character's other mods on too, without being asked") },
   { id: "paste", icon: "link", weight: 1, text: t("Paste a GameBanana link anywhere to open it here") },
   { id: "drop", icon: "archive", weight: 1, text: t("Drop a mod's zip or folder onto the window to install it. A zip full of mods installs each one") },
-  { id: "batches", icon: "downloads", weight: 1, text: t("In Downloads, turn a whole batch of new mods on or off at once") },
-  { id: "undo", icon: "undo", weight: 2, text: t("[Ctrl+Z] undoes your last change. [Ctrl+Shift+Z] or [Ctrl+Y] redoes it") },
   { id: "games", icon: "swap", weight: 1, text: t("[Ctrl+Tab] switches to your next game") },
   { id: "play", icon: "play", weight: 1, text: t("[Ctrl+Enter] starts the current game") },
   { id: "keys", icon: "keyboard", weight: 1, text: t("Press [?] to see every shortcut") },
