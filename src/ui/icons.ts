@@ -146,3 +146,11 @@ export const SOLID: Partial<Record<IconName, string>> = {
   /** star-fill */ star: "M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z",
   /** arrow-down-fill */ down: "M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72A8,8,0,0,1,56,136h64V40a8,8,0,0,1,16,0v96h64a8,8,0,0,1,5.66,13.66Z",
 };
+
+/** Phosphor draws its carets 8 units past the middle, toward where they point, so one in a round button (Play's
+ * start options, a banner's Next) sat about a pixel off. Icon moves these back to the middle of the box. */
+export const NUDGE: Partial<Record<IconName, string>> = {
+  caretDown: "translate(0 -8)",
+  chevron: "translate(-8 0)",
+  back: "translate(8 0)",
+};

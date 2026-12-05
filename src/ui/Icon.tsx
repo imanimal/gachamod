@@ -1,4 +1,4 @@
-import { ICONS, SOLID, type IconName } from "./icons";
+import { ICONS, NUDGE, SOLID, type IconName } from "./icons";
 
 export type { IconName } from "./icons";
 
@@ -15,8 +15,8 @@ export function Icon({ name, size, className = "", title }: { name: IconName; si
       role={title ? "img" : undefined}
       style={size ? ({ width: size, height: size, "--i-add": `${addFor(size).toFixed(2)}px` } as React.CSSProperties) : undefined}>
       {title && <title>{title}</title>}
-      <path className="i-o" d={ICONS[name]} vectorEffect="non-scaling-stroke" />
-      {solid && <path className="i-f" d={solid} vectorEffect="non-scaling-stroke" />}
+      <path className="i-o" d={ICONS[name]} transform={NUDGE[name]} vectorEffect="non-scaling-stroke" />
+      {solid && <path className="i-f" d={solid} transform={NUDGE[name]} vectorEffect="non-scaling-stroke" />}
     </svg>
   );
 }

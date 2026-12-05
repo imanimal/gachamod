@@ -104,7 +104,7 @@
   .home-quick-name { font-weight: 700; letter-spacing: 0; }
   .home-pchip { box-shadow: inset 0 0 0 1.5px var(--f-ring); background: var(--f-bg); color: var(--text); font-weight: 700; }
   .home-pchip:hover { box-shadow: inset 0 0 0 1.5px var(--text); }
-  .home-pchip.on { background: var(--b-fill); color: var(--b-ink); box-shadow: inset 3px 0 0 var(--p-color, var(--yellow)), 0 1px 3px rgb(8 12 22 / .25); }
+  .home-pchip.on { background: var(--b-fill); color: var(--b-ink); box-shadow: inset 0 0 0 1.5px var(--p-color, var(--yellow)), 0 1px 3px rgb(8 12 22 / .25); }
   .home-pchip.on .home-pchip-on { color: var(--yellow); }
   .home-tile-sub { color: var(--tan-ink); }
   .home-char { border-radius: 4px; }
@@ -148,6 +148,10 @@
   .set-row .seg { --seg-r: calc(.775rem + 3px); }
   .set-row .select select { height: var(--set-ctl); padding-block: 0; }
   .set-row .btn:not(.ibtn) { height: var(--set-ctl); }
+  /* a normal-size button cut to that height takes the small button's padding and icon cap, so the cap stays inside its ring */
+  .set-row .btn.btn-md:not(.btn-ghost) { padding: 0 .85rem; }
+  .set-row .btn.btn-md:not(.btn-ghost) > .i:first-child { padding: .3em; margin-left: -.64rem; }
+  .set-row .btn.btn-md:not(.btn-ghost) > .spin:first-child { margin-left: -.4rem; box-shadow: 0 0 0 .3em var(--cap); }
   .set-row .ibtn { width: var(--set-ctl); height: var(--set-ctl); }
   .set-row b { font-weight: 700; }
   .set-importer { border-radius: 999px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); font-weight: 600; }

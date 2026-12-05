@@ -94,8 +94,13 @@
   .btn > .i:first-child, .btn > .spin:first-child { box-sizing: content-box; width: 1.02em; height: 1.02em; padding: .4em; margin-left: -.86rem; border-radius: 50%; background: var(--cap); color: var(--yellow); --i-add: .9px; }
   .btn > .spin:first-child { width: .8em; height: .8em; padding: 0; border-width: 2px; margin: 0 .2rem 0 -.5rem; border-color: rgb(255 204 50 / .3); border-top-color: var(--yellow); background: none; box-shadow: 0 0 0 .45em var(--cap); }
   .btn.btn-sm > .i:first-child { padding: .3em; margin-left: -.64rem; }
+  /* a small button's spinner gets the small cap, centred on the pill's end like the icon's */
+  .btn.btn-sm > .spin:first-child { margin-left: -.4rem; box-shadow: 0 0 0 .3em var(--cap); }
   .btn.btn-lg > .i:first-child { padding: .45em; margin-left: -1.15rem; }
   .btn.btn-ghost > .i:first-child { background: none; color: inherit; padding: 0; margin-left: 0; }
+  .btn.btn-ghost > .spin:first-child { margin: 0; box-shadow: none; border-color: color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; }
+  /* with Buttons set to Icons only the label is hidden, so the cap sits in the middle, not pulled to the left end */
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
   .btn-primary, .ibtn.btn-primary { color: var(--b-ink); background: var(--b-fill); box-shadow: 0 1px 3px rgb(8 12 22 / .25); }
   .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { filter: none; transform: none; box-shadow: 0 0 0 2px #fff, 0 0 12px 2px rgb(255 255 255 / .4); }
   .btn-secondary, .ibtn.btn-secondary { color: var(--b-line-ink); background: color-mix(in srgb, var(--b-fill) 8%, transparent); box-shadow: inset 0 0 0 1.5px var(--b-line); }

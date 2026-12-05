@@ -114,6 +114,8 @@
   /* the search key in the title bar: a dark pill with a key hint */
   .tb-search { border-radius: 999px; background: #1c1c1c; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); color: #8d8d8d; }
   .tb-search:hover { color: #d6d6d6; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .4); }
+  /* the key cap stays clear of the pill's round end */
+  .tb-search .kbd { margin-right: .15rem; }
   .tb-k { border-radius: 50%; color: #a9a9a9; }
   .tb-k:hover:not(:disabled) { background: #f4f4f4; color: #111; }
   .crumb-b { border-radius: 2px; color: #a9a9a9; }
@@ -144,11 +146,14 @@
   .play.starting .play-btn .btn-t { background: var(--acc); padding: .15rem .5rem; border-radius: 2px; }
   .play-btn.play-setup { justify-content: center; font-size: .95em; text-transform: none; letter-spacing: 0; }
   .play-big .play-btn.btn { height: 3rem; }
-  .play-big .play-more { height: 3rem; width: 3rem; }
+  /* .ibtn: as specific as .play .ibtn.play-more above, so the disc matches the taller key */
+  .play-big .ibtn.play-more { height: 3rem; width: 3rem; }
 
   /* ── the view: a light sheet ── */
   .view { background: var(--cross) 0 0 / 160px, var(--scan), var(--sheet); animation: efView var(--dur-slow) var(--ease-out); scroll-padding-top: 7rem; }
-  .page { padding: 0 .85rem 1.4rem; }
+  /* a page that opens on its own card (Home, a character, a profile) keeps a gap above it so the card's frame isn't cut */
+  .page { padding: .85rem .85rem 1.4rem; }
+  .page:has(> .page-h) { padding-top: 0; }
   .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -.85rem .1rem; padding: .55rem .85rem .7rem; gap: .5rem; color: #f4f4f4;
     background: var(--contour) 80% 30% / 520px, rgb(27 27 27 / .97); box-shadow: 0 1px 0 #000, 0 4px 12px rgb(0 0 0 / .18); }
   .page-h::after { content: ""; position: absolute; left: .85rem; right: .85rem; bottom: 4px; height: 3px; color: rgb(255 255 255 / .22);

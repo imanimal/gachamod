@@ -32,7 +32,7 @@ export function CharLink({ game, name, icon, children, className, portrait, tabI
       onClick={open} onKeyDown={(e) => { if (e.key === "Enter") open(e); }}
       onMouseDown={stop} onContextMenu={menuHandler(() => menuFor("character", { game, name }))}>
       {portrait && <Portrait game={game} name={name} icon={icon} size="1.2em" className="qlink-img" />}
-      {children ?? name}
+      <span className="qlink-t">{children ?? name}</span>
     </span>
   );
 }
@@ -93,7 +93,7 @@ export function CategoryLink({ game, category, children, className, tabIndex = 0
       onClick={(e) => { stop(e); e.preventDefault(); open(); }}
       onKeyDown={(e) => { if (e.key === "Enter") { stop(e); e.preventDefault(); open(); } }}
       onMouseDown={stop} onContextMenu={menuHandler(() => [{ label: t("Browse {category} mods", { category: category.name }), icon: "browse", onClick: open }])}>
-      {children ?? category.name}
+      <span className="qlink-t">{children ?? category.name}</span>
     </span>
   );
 }

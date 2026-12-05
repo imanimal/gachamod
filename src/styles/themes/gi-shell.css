@@ -90,7 +90,7 @@
   .side-hk:hover { background: var(--slate-btn); color: var(--cream); }
   .side-p { border-radius: 999px; color: var(--ink); font-weight: 600; }
   .side-p:hover { background: rgb(59 66 85 / .08); color: var(--ink); }
-  .side:not([data-collapsed]) .side-p.on { background: var(--slate-btn); color: var(--cream); box-shadow: inset 3px 0 0 var(--p-color, var(--yellow)), 0 1px 3px rgb(40 30 10 / .25); }
+  .side:not([data-collapsed]) .side-p.on { background: var(--slate-btn); color: var(--cream); box-shadow: inset 0 0 0 1.5px var(--p-color, var(--yellow)), 0 1px 3px rgb(40 30 10 / .25); }
   .side-p.on .side-p-on { color: var(--yellow); }
   .side-p .pthumb-mini { border-radius: 50%; }
   .side-game-cur { border-radius: 4px; background: var(--paper); }

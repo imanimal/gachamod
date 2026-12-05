@@ -65,6 +65,9 @@
   .side-me { box-shadow: 0 0 0 2px #0b0d14, 0 0 0 3px var(--gold-line); }
   .side-nav { gap: 3px; padding-left: .55rem; position: relative; }
   .side-nav::before { content: ""; position: absolute; left: 0; top: .2rem; bottom: .2rem; width: 1px; background: linear-gradient(180deg, transparent, var(--line-2) 12%, var(--line-2) 88%, transparent); }
+  /* folded to a rail, the view keys sit in the middle like everything else */
+  .side[data-collapsed] { padding-inline: .45rem; }
+  .side[data-collapsed] .side-nav { padding-left: 0; }
   .nv { padding: 0 .7rem; gap: .7rem; border-radius: 3px; color: var(--text-2); font-weight: 700; }
   .nv .i { color: var(--text-3); --i-add: .5px; }
   .nv:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: var(--cream); }
@@ -74,6 +77,8 @@
   .nv-b { border-radius: 2px; background: none; color: var(--gold-hi); font-weight: 900; box-shadow: inset 0 0 0 1px rgb(206 185 156 / .45); }
   .nv.on .nv-b { color: #101113; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .4); }
   .nv-b.t-bad { min-width: 1.3rem; width: 1.3rem; height: 1.3rem; padding: 0; border-radius: 2px; background: var(--crimson); color: #fff; box-shadow: none; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); font-size: .68em; }
+  /* the rail's count is shorter than it is wide, which squashes the diamond; keep it square */
+  .side[data-collapsed] .nv-b.t-bad { height: 1.3rem; padding: 0; }
   .nv-b.t-warn { background: var(--warn); color: var(--on-warn); box-shadow: none; }
   .nv-b.t-ok { background: var(--ok); color: var(--on-ok); box-shadow: none; }
   .nv-b.t-run { background: var(--gold-hi); color: #101113; box-shadow: none; }

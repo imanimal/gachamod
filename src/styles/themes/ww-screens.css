@@ -38,6 +38,8 @@
   .mod-card.is-row .mod-card-hit { padding: 0; gap: .9rem; }
   .mod-card.is-row .mod-card-hit { align-self: stretch; }
   .mod-card.is-row .mod-card-img { border-radius: 4px 0 0 4px; width: 5rem; align-self: stretch; aspect-ratio: auto; height: auto; }
+  /* dense rows put the picture between the switch and the name, so it rounds every corner */
+  .mod-grid.is-dense .mod-card.is-row .mod-card-img { border-radius: 3px; }
   .mod-card.is-row.is-off :is(.mod-card-char, .qlink-char) { color: var(--text-2); }
   .mod-card.is-row .mod-card-body { background: none; }
   .mod-img-stand { background: radial-gradient(circle at 50% 42%, rgb(206 185 156 / .12), transparent 60%), var(--tile); }

@@ -35,6 +35,7 @@
   /* the breadcrumb: one black capsule; its buttons fit inside it */
   .crumb { align-self: center; margin-left: .4rem; padding: 2px .35rem; gap: 0; border-radius: 999px; background: var(--dots), #0c0c0c; border: 2px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim); font-weight: 800; font-style: italic; color: #9a9a9a; }
   .crumb-b, .crumb-sep-b { height: 1.5rem; border-radius: 999px; color: #d4d4d4; }
+  .crumb-sep-b { width: 1.5rem; }
   .crumb-b:hover, .crumb-sep-b:hover { background: #222; color: var(--acc-text, var(--acc)); }
   .crumb-game { color: #fff; }
   .crumb-view { color: var(--acc-text, var(--acc)); }

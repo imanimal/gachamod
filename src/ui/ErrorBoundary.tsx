@@ -81,7 +81,7 @@ ${info.componentStack ?? ""}`;
         <div className={slot} role="alert" data-tauri-drag-region
           style={windowKeys ? { display: "flex", alignItems: "center", gap: ".5rem", paddingLeft: ".7rem" } : undefined}>
           <span className="hint">{t("{where} hit an error", { where })}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={this.retry} title={t("Draws the {where} again", { where: where.toLowerCase() })}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={this.retry}>
             <Icon name="refresh" /><span className="btn-t">{t("Try again")}</span>
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => window.location.reload()} title={t("Reloads the whole window. Your files and settings stay")}>
@@ -104,7 +104,7 @@ ${info.componentStack ?? ""}`;
               </button>
               <button type="button" className="btn btn-secondary" data-t="crash-feedback" title={t("Opens the feedback form with this error filled in")}
                 onClick={() => this.feedback(error)}>
-                <Icon name="help" /><span className="btn-t">{t("Tell the developer")}</span>
+                <Icon name="help" /><span className="btn-t">{t("Tell me")}</span>
               </button>
             </div>
           </div>
@@ -124,7 +124,7 @@ ${info.componentStack ?? ""}`;
           </button>
           <button type="button" className="btn btn-secondary" data-t="crash-feedback" title={t("Opens the feedback form with this error filled in")}
             onClick={() => this.feedback(error)}>
-            <Icon name="help" /><span className="btn-t">{t("Tell the developer")}</span>
+            <Icon name="help" /><span className="btn-t">{t("Tell me")}</span>
           </button>
         </div>
       </div>

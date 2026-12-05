@@ -71,6 +71,8 @@
   .btn-primary > .i:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: #0a0a0a; color: var(--acc-text, var(--acc)); --i-add: 1.15px; }
   /* an icon button keeps the icon disc but not the text button's pull to the left, so the icon stays centred */
   .ibtn.btn-secondary > .i:first-child, .ibtn.btn-primary > .i:first-child, .ibtn.btn-secondary > .spin:first-child { margin-left: 0; }
+  /* buttons cut to their icon (Appearance, Buttons: icons) lose the pull too, so the disc stays centred */
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
   .btn-ghost { color: var(--text-2); border-color: transparent; }
   .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .btn-danger { color: #0a0a0a; border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--red-hi), var(--red)); box-shadow: 0 0 0 1.5px #7c150d, 0 3px 0 1px rgb(0 0 0 / .6); }
@@ -118,6 +120,7 @@
   &.pad .seg:has(> .seg-o.on:focus) { outline-width: 3px; outline-offset: 3px; }
   .seg-o.on:focus-visible, &.kbd .seg-o.on:focus { outline: none; }
   .seg-sm .seg-o { height: 1.55rem; }
+  .seg-o .badge { font-style: normal; } /* a count on a segment stands upright, like the tab and chip counts */
 
   /* ── tabs: real folder tabs; the open one is yellow and stands taller ── */
   .tabs { gap: .25rem; padding: .35rem .6rem 0; border-bottom: 3px solid var(--ink); align-items: flex-end; }
@@ -172,7 +175,9 @@
     background: #0a0a0a; color: #e6e6e6; border: 1.5px solid var(--ink); box-shadow: 0 0 0 1px #555; }
   .badge > * { transform: skewX(8deg); }
   .badge .i { --i-add: 1px; }
-  .badge[class*="t-"] { background: var(--tone); color: #0a0a0a; box-shadow: 0 2px 0 rgb(0 0 0 / .6); }
+  .badge[class*="t-"] { background: var(--tone); color: #0a0a0a; box-shadow: none; }
+  /* the drop under a tag lifts it off a picture. Beside text it made the tag look low, so only tags on pictures get it */
+  :is(.mod-card:not(.is-row) .mod-card-badges, .mod-drawer-badges, .gb-card-state, .tile-tl, .tile-tr) .badge[class*="t-"]:not(.t-muted) { box-shadow: 0 2px 0 rgb(0 0 0 / .6); }
   .badge.t-accent { color: #0a0a0a; }
   .badge.t-bad { color: var(--on-bad); }
   .badge.t-muted { background: #0a0a0a; color: #e6e6e6; box-shadow: 0 0 0 1px #555; }

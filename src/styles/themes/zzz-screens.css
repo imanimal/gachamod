@@ -23,9 +23,10 @@
   .mod-card.is-off .mod-card-char { color: var(--text-3); }
   .mod-card:hover { box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .1), 0 0 0 2px var(--acc), 0 3px 0 2px rgb(0 0 0 / .75); }
   .mod-card-foot .toggle { right: .5rem; bottom: .55rem; }
-  /* the card has a 5px rim, so the key and the badges sit that much further in, off the picture's edge */
+  /* the card has a 5px rim, so the key and the badges sit that much further in, off the picture's edge.
+     The badges also stop clear of the key's ring and their own lean. */
   .mod-card-more { top: calc(.35rem + 5px); right: calc(.35rem + 5px); background: #0c0c0c; color: #fff; box-shadow: 0 0 0 1.5px var(--rim); }
-  .mod-card-badges { top: calc(.45rem + 5px); left: calc(.45rem + 5px); right: calc(2.4rem + 5px); }
+  .mod-card-badges { top: calc(.45rem + 5px); left: calc(.45rem + 5px); right: calc(2.75rem + 5px); }
   .mod-card-fav { background: var(--yellow); color: #0a0a0a; box-shadow: 0 0 0 2px var(--ink); transform: rotate(-8deg); }
   .mod-card-update { cursor: pointer; }
   /* one row is 4.2rem x 2.6rem picture plus 3px: 24px is the full pill, and stays 24px if wrapped badges make the card taller */
@@ -65,6 +66,7 @@
   .portraits > .portrait.on { box-shadow: 0 0 0 3px var(--acc), 0 3px 0 3px rgb(0 0 0 / .75); }
   .portrait-n { font-weight: 800; font-style: italic; text-shadow: 0 1.5px 0 #000; background: linear-gradient(0deg, rgb(0 0 0 / .9), rgb(0 0 0 / 0)); }
   .portrait-c { border-radius: 6px; transform: skewX(-8deg); background: var(--yellow); color: #0a0a0a; box-shadow: 0 0 0 2px var(--ink); }
+  .portrait-c > span { transform: skewX(8deg); }
   .roster-tile-initials { font-style: italic; font-weight: 900; }
   /* type tiles (UI, Tools and fixes, Other): the icon in the text colour, like the names, not the orange accent */
   .roster-kind .roster-tile-initials { color: var(--text); }

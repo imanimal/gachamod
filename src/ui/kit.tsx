@@ -360,8 +360,9 @@ export type Tone = "accent" | "ok" | "warn" | "bad" | "info" | "muted";
  *  that says something is there takes you to it. */
 export function Badge({ tone = "muted", children, icon, title, onClick, className }: { tone?: Tone; children: ReactNode; icon?: IconName; title?: string; onClick?: (e: MouseEvent<HTMLButtonElement>) => void; className?: string }) {
   const cls = cx("badge", `t-${tone}`, className);
-  if (onClick) return <button type="button" className={cls} title={title} onClick={onClick}>{icon && <Icon name={icon} />}{children}</button>;
-  return <span className={cls} title={title}>{icon && <Icon name={icon} />}{children}</span>;
+  const label = children || children === 0 ? <span className="badge-t">{children}</span> : null;
+  if (onClick) return <button type="button" className={cls} title={title} onClick={onClick}>{icon && <Icon name={icon} />}{label}</button>;
+  return <span className={cls} title={title}>{icon && <Icon name={icon} />}{label}</span>;
 }
 
 /** 0..1, or null for an unknown amount. */

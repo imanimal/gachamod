@@ -44,7 +44,7 @@
   &:not([data-nav="grid"]) .nv:hover:not(:disabled), .side-p:hover { background: rgb(236 229 216 / .08); }
   &:not([data-nav="grid"]) .nv.on, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled), .side:not([data-collapsed]) .side-p.on {
     background: var(--cream); color: #3b4255; box-shadow: 0 1px 4px rgb(4 7 14 / .35); }
-  .side:not([data-collapsed]) .side-p.on { box-shadow: inset 3px 0 0 var(--p-color, var(--acc)), 0 1px 4px rgb(4 7 14 / .35); }
+  .side:not([data-collapsed]) .side-p.on { box-shadow: inset 0 0 0 1.5px var(--p-color, var(--acc)), 0 1px 4px rgb(4 7 14 / .35); }
   &:not([data-nav="grid"]) .nv.on .i, .side-p.on .side-p-on { color: #3b4255; }
 
   /* ── panels and dialogs: navy sheets with a faint gold hairline ── */

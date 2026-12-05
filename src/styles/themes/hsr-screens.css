@@ -210,7 +210,8 @@
   .home-quick { border-radius: var(--cut-lg); }
   .home-pchip { box-shadow: inset 0 0 0 1px var(--ctl-line); background: var(--ctl-fill); }
   .home-pchip:hover { box-shadow: inset 0 0 0 1px var(--text-2); }
-  .home-pchip.on { background: var(--ctl-on-bg); color: var(--ctl-on-fg); font-weight: 700; box-shadow: inset 0 0 0 3px var(--ctl-on-bg), inset 0 0 0 4px var(--p-color, var(--gold)); }
+  /* the ring sits on the edge: the round picture fills the pill's height, so a line set inside would run into it */
+  .home-pchip.on { background: var(--ctl-on-bg); color: var(--ctl-on-fg); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--p-color, var(--gold)); }
   .home-pchip.on .home-pchip-on { color: var(--ctl-on-fg); }
   .home-tile { border-radius: var(--cut); }
   .home-char { border-radius: var(--cut-sm); }
@@ -242,8 +243,10 @@
   .gb-comments { border-top: 0; position: relative; }
   .gb-comments::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9px; color: var(--line-2); background: var(--dot-line); }
 
-  /* ── Settings pages: their panels have no fill, so the stars and orbits behind them are blurred ── */
-  .pg-page > .pg-body > .panel { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* ── Settings pages: their panels and Advanced settings rows have no fill, so the stars and orbits behind them are blurred ── */
+  .pg-page > .pg-body > :is(.panel, .pg-more) { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  /* the page's outline runs down the panel's sides, so the title line stops short of it instead of ending on it */
+  .pg-page > .pg-body > .panel > .panel-h::after { left: var(--inset-panel); right: var(--inset-panel); }
 }
 
 [data-theme="hsr"][data-scheme="light"] {
