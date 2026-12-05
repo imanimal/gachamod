@@ -62,9 +62,10 @@ function Catalog() {
   ]);
 
   const errors = (repos ?? []).filter((r) => r.error);
+  const failed = errors.length > 0 || !!repoError;
   return (
     <div className="page extensions">
-      <PageHeader title={t("Extensions")} icon="puzzle" sub={t("Themes and extensions people made for gachamod")}
+      <PageHeader title={t("Extensions")} icon="puzzle"
         actions={<>
           <IconButton icon="refresh" label={t("Check the lists again")} onClick={() => void loadRepos(true)} disabled={loading} />
           <Button icon="import" busy={jobs.fromFile} onClick={() => void installFromDisk(false)}

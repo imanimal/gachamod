@@ -12,7 +12,7 @@ export function BrowseSection() {
     <Panel title={t("Browse")} icon="browse" id="browse">
       <div className="set-rows">
         <SetRow id="set-browse-banner" label={t("Banner at the top of Browse")}
-          hint={t("Mods trending on GameBanana, then the mod of the day, above the list when nothing is searched or filtered")}>
+          tip={t("Trending mods and the mod of the day, shown when nothing is searched or filtered")}>
           <BannerSwitch />
         </SetRow>
       </div>
@@ -20,11 +20,11 @@ export function BrowseSection() {
   );
 }
 
-/** The banner's on/off switch. `label` and `hint` for a place without a settings row (Browse's Filters). */
-export function BannerSwitch({ label, hint, size }: { label?: string; hint?: string; size?: "sm" }) {
+/** The banner's on/off switch. `label` and `title` for a place without a settings row (Browse's Filters). */
+export function BannerSwitch({ label, title, size }: { label?: string; title?: string; size?: "sm" }) {
   const on = bannerPref.use();
   return (
-    <Toggle size={size} checked={on} label={label} hint={hint}
+    <Toggle size={size} checked={on} label={label} title={title}
       onChange={(v) => void bannerPref.set(v, v ? t("Showing the Browse banner") : t("Hid the Browse banner"))} />
   );
 }

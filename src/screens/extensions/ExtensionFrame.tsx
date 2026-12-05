@@ -203,7 +203,7 @@ export function NeedsNote({ ext }: { ext: InstalledExt }) {
     <div className="ext-needs" role="note">
       {missing.map((a) => (
         <p key={a.name}>
-          <span>{t("{name} works with {app}, which isn't on this PC yet. Install it, then come back to this page.", { name: ext.manifest!.name, app: a.name })}</span>
+          <span>{t("{name} works with {app}, which isn't on this PC yet.", { name: ext.manifest!.name, app: a.name })}</span>
           {a.url && <Button size="sm" icon="external" onClick={() => void shell.openUrl(a.url!)} title={a.url}>{t("Get {app}", { app: a.name })}</Button>}
         </p>
       ))}

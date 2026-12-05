@@ -1612,7 +1612,7 @@ fn waiting_line(db: &Db, game: &str, groups: &[u32]) -> String {
     let key = crate::devtools::key_name(game);
     let manual = crate::devtools::keys_blocked(game) || db.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() == Some("0");
     if manual { format!("{who} changes after the game reloads mods. Press {key} in the game") }
-    else { format!("{who} changes when you go back to the game. gachamod presses {key} there to reload mods") }
+    else { format!("{who} changes when you go back to the game") }
 }
 
 /// Picks the game didn't get: live.ini asks for them at its next load. With the game closed they go into its saved

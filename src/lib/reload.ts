@@ -61,7 +61,7 @@ let busy = false;
 /** Bring the game to the front and load what changed: held live skins by keys, changed files by the game's reload key. */
 export async function reloadInGame(game?: GameState | null) {
   const g = game ?? target();
-  if (!g?.running) { toast(t("No game is running, so there's nothing to reload")); return; }
+  if (!g?.running) { toast(t("No game is running")); return; }
   if (busy) return;
   busy = true;
   try { await dev.reload(g.id); } catch (e) { toast(errorText(e), true); } finally { busy = false; }

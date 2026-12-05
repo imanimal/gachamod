@@ -27,7 +27,7 @@ export function FeedbackHost() {
 const PLACEHOLDER: Record<FeedbackKind, string> = {
   problem: t("What happened, and what did you expect? For example: a skin didn't change after I picked it in the game's menu."),
   idea: t("What would you like gachamod to do?"),
-  other: t("Anything you'd like the developer to know."),
+  other: t("Anything you'd like me to know."),
 };
 
 /** What was typed into the form, kept for the rest of the session so closing it (Esc, Cancel) loses nothing. Cleared on send. */
@@ -57,7 +57,7 @@ function FeedbackDialog({ start: s, onClose }: { start: Start; onClose: () => vo
     <Dialog title={t("Send feedback")} icon="help" onClose={onClose} locked={busy ? t("Sending your feedback") : undefined} footer={<>
       <Button variant="ghost" onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
       <Button variant="primary" icon="upload" busy={busy} disabled={busy || !text.trim()} onClick={() => void send()} data-t="feedback-send"
-        title={t("Sends it to gachamod's developer (Ctrl+Enter)")}>{t("Send")}</Button>
+        title={t("Sends it to me (Ctrl+Enter)")}>{t("Send")}</Button>
     </>}>
       <div className="feedback" onKeyDown={keys}>
         <Segmented label={t("What it is")} value={kind} onChange={pick} options={[
@@ -65,7 +65,7 @@ function FeedbackDialog({ start: s, onClose }: { start: Start; onClose: () => vo
         ]} />
         <TextField multiline rows={6} autoFocus label={t("Message")} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} />
         <TextField label={t("How to reach you (optional)")} value={contact} onChange={setContact} placeholder={t("A Discord name or an email, if you'd like an answer")} />
-        <span title={t("The end of gachamod.log and of the rendering log: what the app did, the errors it hit, your graphics card and screens. Your user folder's name is taken out first")}>
+        <span title={t("The end of gachamod.log and of the rendering log: what the app did, the errors it hit, and your graphics card and screens. Your user folder's name is taken out first")}>
           <Checkbox checked={logs} onChange={setLogs} label={t("Attach gachamod's logs")} />
         </span>
       </div>
@@ -87,20 +87,44 @@ function useReport(): ReportState | null {
   return useSyncExternalStore((f) => { reportSubs.add(f); return () => { reportSubs.delete(f); }; }, () => reportNow);
 }
 
-/** Feedback and testing: the form, Check this game and the tester options. */
+/** Feedback: the form. */
 export function FeedbackSection() {
   return (
-    <Panel title={t("Feedback and testing")} icon="help" id="feedback">
+    <Panel title={t("Feedback")} icon="help" id="feedback">
       <div className="set-rows">
-        <SetRow id="set-feedback" label={t("Send feedback")} hint={t("Tell the developer about a problem or an idea. It goes straight from here, no account needed")}>
+        <SetRow id="set-feedback" label={t("Send feedback")}>
           <Button size="sm" icon="help" onClick={() => openFeedback()} data-t="feedback-open" title={t("Opens a short form")}>{t("Send feedback")}</Button>
         </SetRow>
-        <SetRow id="set-gamecheck" label={t("Check this game")} hint={t("Walks through switching skins while you play, one step at a time, then sends what worked. About ten minutes with the game open")}>
-          <Button size="sm" icon="check" onClick={openGameCheck} data-t="gamecheck-open" title={t("Checks the game picked in the sidebar")}>{t("Check this game")}</Button>
-        </SetRow>
-        <TesterRow />
       </div>
     </Panel>
+  );
+}
+
+/** Testing the in-game menu: the tester options and, while they're on, the test for the game picked in the sidebar when
+ *  its menu isn't confirmed yet. On Feedback and privacy with the ids (the backend's "Turn on Tester options in
+ *  Settings, Feedback and privacy" leads there) and on In game as a `copy` without them. Both share one state. */
+export function TesterSection({ copy }: { copy?: boolean }) {
+  const game = useGame();
+  return (
+    <Panel title={t("Testing the in-game menu")} icon="check" id={copy ? undefined : "tester"}>
+      <div className="set-rows">
+        <TesterRow id={copy ? undefined : "set-tester"} />
+        {game && <MenuTestRow key={game.id} game={game} id={copy ? undefined : "set-gamecheck"} />}
+      </div>
+    </Panel>
+  );
+}
+
+/** Shows only with tester options on, in a game whose in-game menu isn't confirmed. */
+function MenuTestRow({ game, id }: { game: GameState; id?: string }) {
+  const shown = useMenuTestShown(game.id);
+  if (!shown) return null;
+  const name = gameShort(game);
+  return (
+    <SetRow id={id} label={t("Test the in-game menu")}
+      tip={t("I can't test every game myself. This walks you through trying the in-game menu in {game}, one step at a time, then sends me what worked and what didn't. About ten minutes with the game open", { game: name })}>
+      <Button size="sm" icon="check" onClick={openGameCheck} data-t="gamecheck-open" title={t("Opens the test for {game}, the game picked in the sidebar", { game: name })}>{t("Start test")}</Button>
+    </SetRow>
   );
 }
 
@@ -117,23 +141,24 @@ export function PrivacySection() {
   };
   return (
     <Panel title={t("Usage counts and crash reports")} icon="eye" id="privacy">
+      <p className="hint">{t("Neither one sends your mods or their files.")}</p>
       <div className="set-rows">
-        <SetRow id="set-usage" label={t("Usage counts")} hint={t("Sends anonymous counts of which screens and buttons get used, so the developer knows what to work on. No mod names, file paths or account details")}
-          tip={t("Each count has a random id for this install, the app version, the game's short name and whether the mouse, keyboard or a controller was used. The list of counts names every one")}>
+        <SetRow id="set-usage" label={t("Usage counts")}
+          tip={t("Sends me anonymous counts of which screens and buttons get used, with a random id for this install, the app version, the game's short name, and whether the mouse, keyboard, or a controller was used. Never your mods, their names or files, file paths, or account details")}>
           <span className="set-admin">
             <Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(TELEMETRY_DOC).catch((e) => toast(errorText(e), true))}
               title={t("Opens docs/telemetry.md in gachamod's source, which lists every count")}>{t("List of counts")}</Button>
             <Toggle checked={st?.usage ?? true} disabled={!st} onChange={(v) => set({ usage: v })} />
           </span>
         </SetRow>
-        <SetRow id="set-install-id" label={t("Install id")} hint={t("The random id every usage count and crash report carries. A new one means what is sent from now on can't be linked to what was sent before")}>
+        <SetRow id="set-install-id" label={t("Install id")} tip={t("The random id every usage count and crash report carries. A new one means what is sent from now on can't be linked to what was sent before")}>
           <span className="set-admin">
             <span className="set-path mono" title={t("Made once for this install. It isn't tied to you or your account")}>{st ? st.installId ?? t("None made yet") : ""}</span>
             <Button size="sm" variant="ghost" icon="refresh" disabled={!st?.installId} onClick={resetId}
               title={t("Throws this id away. The next count gets a new one")}>{t("Reset id")}</Button>
           </span>
         </SetRow>
-        <SetRow id="set-crashes" label={t("Crash reports")} hint={t("When gachamod crashes or the window goes black, sends what went wrong and the end of the log, with your user folder's name taken out")}>
+        <SetRow id="set-crashes" label={t("Crash reports")} tip={t("When gachamod crashes or the window goes black, sends me what went wrong and the end of the log, with your user folder's name taken out. Never your mods or their files")}>
           <Toggle checked={st?.crashes ?? true} disabled={!st} onChange={(v) => set({ crashes: v })} />
         </SetRow>
       </div>
@@ -147,7 +172,7 @@ export function LogsSection() {
   return (
     <Panel title={t("Log files")} icon="file" id="logs">
       <div className="set-rows">
-        <SetRow id="set-logs" label={t("Logs")} hint={t("gachamod.log lists what the app did and the errors it hit. Crash files sit next to it")}>
+        <SetRow id="set-logs" label={t("Logs")}>
           <Button size="sm" icon="folder" disabled={!st?.logsDir} title={st?.logsDir ?? undefined}
             onClick={() => { if (st?.logsDir) shell.openPath(st.logsDir).catch((e) => toast(errorText(e), true)); }}>{t("Open logs folder")}</Button>
         </SetRow>
@@ -161,13 +186,13 @@ export function LogsSection() {
 function ConsoleRow() {
   const on = consolePref.use();
   return (
-    <SetRow id="set-console" label={t("Developer console")} hint={t("Shift+` (the key left of 1) opens a panel with everything gachamod logs as it happens, and a line for commands. Useful when tracking down a problem")}>
+    <SetRow id="set-console" label={t("Developer console")} hint={t("Shift+` (the key left of 1) opens a panel with everything gachamod logs as it happens, and a line for commands")}>
       <Toggle checked={on} onChange={(v) => void consolePref.set(v, v ? t("Turned on the developer console") : t("Turned off the developer console"))} />
     </SetRow>
   );
 }
 
-const RENDER_TIP = t("Each problem gets an incident file with your graphics card, driver, screens and what the window showed. Attach gachamod's logs when you send feedback to include the newest one. If the window is black, press Win+R and open {folder}",
+const RENDER_TIP = t("Writes graphics errors to a log file. Each problem gets an incident file with your graphics card, driver, screens, and what the window showed. Attach gachamod's logs when you send feedback to include the newest one. If the window is black, press Win+R and open {folder}",
   { folder: String.raw`%APPDATA%\app.gachamod.desktop\logs\rendering` });
 
 /** Settings, under Log files and under Appearance (with Hardware acceleration): the rendering log and its folder. Both copies share the setting.
@@ -177,7 +202,7 @@ export function RenderLogRow({ id }: { id?: string }) {
   const [st, setSt] = useState<RenderState | null>(null);
   useEffect(() => { rendering.state().then(setSt).catch(() => {}); }, []);
   return (
-    <SetRow id={id} label={t("Rendering log")} tip={RENDER_TIP} hint={t("Writes graphics errors and GPU process restarts to a log file")}>
+    <SetRow id={id} label={t("Rendering log")} tip={RENDER_TIP}>
       <span className="set-admin">
         <Button size="sm" icon="folder" disabled={!st?.dir} title={st?.dir ?? undefined}
           onClick={() => { if (st?.dir) shell.openPath(st.dir).catch((e) => toast(errorText(e), true)); }}>{t("Open folder")}</Button>
@@ -187,19 +212,20 @@ export function RenderLogRow({ id }: { id?: string }) {
   );
 }
 
-/** Tester options: the menu the game draws, in the games that don't have it already (live.rs drawn_menu_open).
- *  Switching in game with the menu over the game works in every game without them. */
-function TesterRow() {
+/** Tester options: the menu the game draws, in the games that don't have it already (live.rs drawn_menu_open), and the
+ *  test that sends me how it went there. Switching in game with the menu over the game works in every game without
+ *  them. */
+function TesterRow({ id }: { id?: string }) {
   const on = useTester();
   return (
-    <SetRow id="set-tester" label={t("Tester options")}
-      hint={t("Adds the skin menu the game draws itself to Wuthering Waves, Endfield and the other games. Zenless Zone Zero, Genshin Impact, Star Rail and Honkai Impact 3rd always have it. Unlike gachamod's menu over the game, it opens in exclusive fullscreen. Try it, then use Check this game above to tell the developer if it worked")}>
+    <SetRow id={id} label={t("Tester options")}
+      tip={t("Adds the skin menu the game draws itself to Wuthering Waves, Endfield, and the other games, and a test that sends me how it went. Zenless Zone Zero, Genshin Impact, Star Rail, and Honkai Impact 3rd always have it. Unlike gachamod's menu over the game, it opens in exclusive fullscreen")}>
       <Toggle checked={on} onChange={(v) => void setTester(v)} />
     </SetRow>
   );
 }
 
-const ADMIN_TIP = t("Zenless Zone Zero and some other games run as administrator, and Windows keeps keys from programs that don't away from them. As administrator, gachamod switches skins without F10, the hotkeys work while you play and the menu opens over the game. Windows asks for permission each time gachamod starts, and dragging files in from Explorer doesn't work while it runs this way");
+const ADMIN_TIP = t("Windows asks for permission each time gachamod starts, and dragging files in from Explorer doesn't work while it runs this way");
 
 // the row shows on two pages (Games and mod loaders, In-game profile hotkeys), so its state is shared and both copies agree
 let adminNow: AdminState | null = null;
@@ -223,7 +249,7 @@ export function AdminRow({ id }: { id?: string }) {
   return (
     <div className="set-rows">
       <SetRow id={id} label={t("Run as administrator")} tip={ADMIN_TIP}
-        hint={st.elevated ? t("gachamod runs as administrator now, so it can send keys to games that do too") : t("Lets gachamod send keys to games that run as administrator, like Zenless Zone Zero")}>
+        hint={st.elevated ? t("gachamod is running as administrator now") : t("Needed for the in-game menu, profile hotkeys, and reloads in games that run as administrator, like Zenless Zone Zero")}>
         <span className="set-admin">
           {!st.elevated && <Button size="sm" onClick={restartAsAdmin} data-t="admin-restart" title={t("Closes gachamod and opens it again as administrator. Windows asks you first")}>{t("Restart as administrator")}</Button>}
           <Toggle checked={st.always} onChange={always} label={t("Always")} />

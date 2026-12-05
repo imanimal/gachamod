@@ -422,7 +422,7 @@ export function registerLibraryDemo() {
     demoDb.owned.set("ww", new Set(["Rover Female", "Jinhsi", "Changli", "Verina"]));
     // two profiles per game: what is on now, and a second one
     const second: Record<string, [string, string, string, string]> = {
-      zzz: ["Victoria Housekeeping", "🦈", "#3aa7a3", "Ellen, Lycaon's crew and the maid outfits"],
+      zzz: ["Victoria Housekeeping", "🦈", "#3aa7a3", "Ellen, Lycaon's crew, and the maid outfits"],
       gi: ["Fontaine nights", "🌊", "#4f7cff", "Furina and Arlecchino skins for the Fontaine quests"],
       ww: ["Beach day", "🏖️", "#ffb547", "Summer outfits only"],
     };
@@ -918,7 +918,7 @@ function registerOwnedDemo() {
       const { found, unknown } = demoResolve(g, parsed.names);
       if (!found.length) {
         throw err(unknown.length ? `None of those names matched a character, for example "${unknown[0]}"`
-          : "Found no characters in that. Try an export from an optimizer (GOOD, SROD, ZOD), an Enka.Network profile or a list of names");
+          : "Found no characters in that. Try an export from an optimizer (GOOD, SROD, ZOD), an Enka.Network profile, or a list of names");
       }
       const s = ownedOf(g);
       const added = found.filter((n) => !s.has(n));

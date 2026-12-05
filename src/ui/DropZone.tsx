@@ -71,8 +71,8 @@ export function DropZone() {
       <div className="dropzone-card">
         <Icon name="import" />
         <strong>{t("Drop to add")}</strong>
-        <span>{g ? t("Archives and folders install into {game}, zips inside zips too. A .gachamod file opens to show what is inside.", { game: gameName(g) })
-          : t("Archives and folders install into the current game, zips inside zips too. A .gachamod file opens to show what is inside.")}</span>
+        <span>{g ? t("Mods install into {game}.", { game: gameName(g) })
+          : t("Mods install into the current game.")}</span>
       </div>
     </div>
   );

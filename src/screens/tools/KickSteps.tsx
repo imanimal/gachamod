@@ -49,7 +49,7 @@ export function KickSteps({ dll, locked, onChange }: { dll: DllConfig; locked: R
           {gimi && <Button size="sm" variant="ghost" icon="folder" title={gimi} onClick={() => open(shell.openPath(gimi))}>{t("Open the GIMI folder")}</Button>}
         </Step>
         <Step n={4} done={dll.unsafeMode}>
-          <p>{t("Turn on Unsafe Mode in XXMI Launcher, then close it so gachamod can read the setting. XXMI signs this setting, so gachamod can't turn it on.")}</p>
+          <p>{t("Turn on Unsafe Mode in XXMI Launcher, then close XXMI Launcher.")}</p>
           {!dll.unsafeMode && <Button size="sm" variant="ghost" title={t("Open XXMI Launcher to turn on Unsafe Mode there")} onClick={openXxmi}>{t("Open XXMI Launcher")}</Button>}
         </Step>
         <Step n={5} done={mode === "DIRECT"}>

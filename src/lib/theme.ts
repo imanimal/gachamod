@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import { about, type GameState } from "./api";
 import { jsonPref } from "./prefs";
-import { t } from "./i18n";
+import { langChoice, t } from "./i18n";
 import { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, rgb, THEMES, type Scheme, type SchemeChoice } from "./theme-info";
 import { isMenuWindow } from "./tauri";
 export { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, THEMES } from "./theme-info";
@@ -248,6 +248,8 @@ function paint(game: GameState | null) {
     motionScroll: motion.scroll ? "on" : "off", motionBg: motion.bg ? "on" : "off", vars, layout,
     custom: on ? { id: on.id, css, layout: on.layout } : null,
     game: game ? { id: game.id, name: game.name, short: game.short, importer: game.importer, accent } : null,
+    // setup opens in the app's language too
+    lang: langChoice(),
   });
   state = { id: info.id, scheme, choice, mode: schemeMode(), accent, motion, custom: on?.id ?? null };
   emit();

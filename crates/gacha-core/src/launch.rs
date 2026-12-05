@@ -83,7 +83,7 @@ pub struct DllConfig {
 }
 
 const INJECT_MODES: &[&str] = &["HOOK", "DIRECT", "SKIP"];
-const XXMI_SIGNS_UNSAFE: &str = "XXMI Launcher signs this setting. Turn it on in XXMI Launcher";
+const XXMI_SIGNS_UNSAFE: &str = "Only XXMI Launcher can turn this on";
 
 /// XXMI importer keys shown as game extras when the importer's config has them. GIMI and HIMI still carry
 /// `disable_dcr` but XXMI no longer reads it: `configure_game` is what turns dynamic character resolution off.
@@ -176,7 +176,7 @@ pub fn set_kick_fix(db: &Db, done: bool) -> Result<()> {
     db.set_setting(GI_KICK_FIX, &value)
 }
 
-const XXMI_SIGNED: &str = "XXMI Launcher signs this command. Set it in XXMI Launcher";
+const XXMI_SIGNED: &str = "Only XXMI Launcher can set this";
 const XXMI_MISSING: &str = "Your XXMI Launcher version doesn't have this option";
 
 fn own_key(game: &str) -> String { format!("{game}.launch") }

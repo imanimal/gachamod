@@ -1,6 +1,6 @@
 // The question before tester options go on: the menu the game draws, in the games that don't have it already
 // (live.rs drawn_menu_open), with what it costs.
-// Every place with the switch (Settings, Check this game) asks through askTesterRisks, which mounts itself on first
+// Every place with the switch (Settings, Test the in-game menu) asks through askTesterRisks, which mounts itself on first
 // use. Owner: INGAME area.
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -33,12 +33,12 @@ function Host() {
   return (
     <Confirm title={t("Turn on tester options?")} yes={t("Turn on")} onYes={() => done(true)} onClose={() => done(false)}>
       <p>
-        {t("Tester options add the skin menu the game draws itself to {ww}, {ef} and the other games. {zzz}, {gi}, {hsr} and {hi3} always have it. Unlike gachamod's menu over the game, it opens in exclusive fullscreen.", {
+        {t("Tester options add the skin menu the game draws itself to {ww}, {ef}, and the other games. {zzz}, {gi}, {hsr}, and {hi3} always have it. Unlike gachamod's menu over the game, it opens in exclusive fullscreen.", {
           ww: t("Wuthering Waves"), ef: t("Endfield"), zzz: t("Zenless Zone Zero"), gi: t("Genshin Impact"), hsr: t("Star Rail"), hi3: t("Honkai Impact 3rd"),
         })}
       </p>
-      <p>{t("The menu's pictures load with the game's mods, so the game takes a little longer to load them and uses more memory.")}</p>
-      <p>{t("The Check this game walkthrough sends the developer what worked and what didn't.")}</p>
+      <p>{t("The game takes a little longer to load mods and uses more memory.")}</p>
+      <p>{t("I can't test every game myself, so Test the in-game menu then walks you through trying it and sends me what worked and what didn't.")}</p>
     </Confirm>
   );
 }

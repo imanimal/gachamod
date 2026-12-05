@@ -34,7 +34,7 @@ function Host() {
   if (!a) return null;
   const one = a.lost.length === 1;
   const first = a.lost.slice(0, 5).map((m) => m.name).join(", ");
-  const names = a.lost.length > 5 ? t("{names} and {n} more", { names: first, n: a.lost.length - 5 }) : first;
+  const names = a.lost.length > 5 ? t("{names}, and {n} more", { names: first, n: a.lost.length - 5 }) : first;
   const title = a.total === 1 ? t("Delete {mod}?", { mod: a.lost[0]!.name }) : tn(a.total, "Delete {n} mod?", "Delete {n} mods?");
   return (
     <Confirm danger yes={t("Delete")} title={title} onYes={() => done(true)} onClose={() => done(false)}>

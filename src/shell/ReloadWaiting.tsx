@@ -25,7 +25,7 @@ function Chip({ game }: { game: GameState }) {
   const now = shortcut ? t("Click to bring it to the front and reload now ({shortcut})", { shortcut }) : t("Click to bring it to the front and reload now");
   const menu = (at: { x: number; y: number } | Element) => openMenu(at, [
     { label: t("Reload now"), icon: "refresh", keys: shortcut || undefined, onClick: () => void reloadInGame(game) },
-    { label: t("Reload settings"), icon: "settings", title: t("Opens Settings, Mods: reloading after each change, and per game"), onClick: () => go({ view: "settings", section: "mods" }) },
+    { label: t("Reload settings"), icon: "settings", onClick: () => go({ view: "settings", section: "mods-reload" }) },
   ]);
   return (
     <button type="button" className="tb-act" title={t("{game} hasn't loaded your changes yet. {how} {now}", { game: name, how, now })}

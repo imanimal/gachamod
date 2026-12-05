@@ -182,9 +182,9 @@ const navMenu = (v: View, move: () => MenuEntry[], updates = 0, problems = 0) =>
   if (v === "library") {
     const g = currentGame();
     openMenu(at, [
-      g && problems > 0 && { label: t("View problems ({n})", { n: problems }), icon: "warn", title: t("Broken files, mods a game update broke, conflicts and key clashes"),
+      g && problems > 0 && { label: t("View problems ({n})", { n: problems }), icon: "warn", title: t("Broken files, mods a game update broke, conflicts, and key clashes"),
         onClick: () => go({ view: "library", tab: "problems" }) },
-      g && updates > 0 && { label: t("View updates ({n})", { n: updates }), icon: "update", title: t("Every mod with an update in one list, to pick which to update"),
+      g && updates > 0 && { label: t("View updates ({n})", { n: updates }), icon: "update",
         onClick: () => go({ view: "library", tab: "updates" }) },
       g && (checkingUpdates(g.id)
         ? { label: t("Checking for mod updates"), icon: "update", disabled: true }
@@ -255,7 +255,7 @@ function Nav({ disabled }: { disabled: boolean }) {
         const updates = v === "library" ? badges.library?.count ?? 0 : 0;
         // each part is a whole sentence of its own
         const tip = stops([t("{page} (Ctrl+{key})", { page: label, key }), count,
-          ring ? (v === "browse" ? t("Find mods on GameBanana and install them in one click") : t("See how your downloads are going")) : ""]
+          ring && v === "browse" ? t("Find mods on GameBanana and install them in one click") : ""]
           .filter(Boolean));
         // Extensions opens from Settings, so Settings stays marked there
         const on = route.view === v || (v === "settings" && route.view === "extensions" && !route.ext);
@@ -343,7 +343,7 @@ function ProfileList({ game }: { game: GameState }) {
         {list !== null && (
           <div role="listitem" className="side-p-split">
             <button type="button" className="side-p side-p-add" onClick={create} onContextMenu={createMenu}
-              title={t("New profile from the mods on now. The arrow beside it makes one with no mods, or lets you pick the name and icon first")}>
+              title={t("New profile from the mods on now")}>
               <span className="side-p-plus"><Icon name="plus" /></span>
               <span className="side-p-t">{t("New profile")}</span>
             </button>

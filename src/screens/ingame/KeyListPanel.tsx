@@ -14,11 +14,6 @@ import { menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { HotkeyField } from "../profiles/HotkeyField";
 import { keyHits, saveKeyList, useKeyList } from "./KeyListParts";
 
-const STYLE_HINT: Record<KeyListSettings["style"], (key: string) => string> = {
-  window: (key) => t("{key} opens gachamod's menu over the game on the Keys tab. In exclusive fullscreen the game draws the list in the top right corner instead. The game reloads once after a change here.", { key }),
-  game: (key) => t("The game draws the list in the top right corner, and it stays there while you play until you press {key} again. Works in exclusive fullscreen too. The game reloads once after a change here.", { key }),
-};
-
 const MENUS_TIP = t("Stops listing every mod that shows a key menu in game, now and for mods added later");
 const ALL_TIP = t("Stops listing every mod here. Tick Listed on a mod to show it again");
 
@@ -96,13 +91,10 @@ export function KeyListPanel({ game }: { game: GameId }) {
     <Panel id="keylist" title={t("Key list in game")} icon="keyboard" count={list.mods.length || undefined}>
       <div className="kl-all">
         <Toggle checked={s.on} disabled={busy === "settings"} onChange={(on) => void save({ ...s, on })} label={t("Show mod keys while playing")}
-          hint={s.on && !list.available ? t("{key} shows the toggle keys of the mods showing now, once Switch skins in game is on.", { key: s.key })
-            : s.on && s.own ? t("Press {key} while you play to see the toggle keys of the mods showing now.", { key: s.key })
-            : s.on ? t("Press {key} while you play to see the toggle keys of the mods showing now. Mods with a key menu are left out.", { key: s.key })
-            : t("Off: {key} does nothing in the game.", { key: s.key })} />
+          title={t("Press {key} in game to see the toggle keys of the mods showing", { key: s.key })} />
         {!list.available && (
           <div className="kl-off">
-            <p className="hint">{t("The key list opens from the menu while you play, which needs Switch skins in game turned on.")}</p>
+            <p className="hint">{t("Needs Switch skins in game turned on.")}</p>
             <Button size="sm" icon="swap" onClick={() => go({ view: "settings", section: "ingame" })} title={t("Opens Switch skins in game")}>{t("Switch skins in game")}</Button>
           </div>
         )}
@@ -122,18 +114,17 @@ export function KeyListPanel({ game }: { game: GameId }) {
               <Checkbox checked={s.own} disabled={busy === "settings"} onChange={(own) => void save({ ...s, own })} label={t("Also list mods with a key menu")}
                 title={t("Some mods show a key menu in game, like a picture that F1 opens. They're left out unless this is on. A pick for one mod below still wins")} />
             </div>
-            <p className="hint">{STYLE_HINT[s.style](s.key)}</p>
           </div>
           <div className="kl-h">
             <h3>{t("Mods with keys")}</h3>
             {list.mods.length > 0 && <>
               <Button size="sm" variant="ghost" icon="hide" disabled={!menusListed || !!busy} busy={busy === "menus"} onClick={() => void leaveOutMenus()} title={MENUS_TIP}>{t("Leave out mods with menus")}</Button>
               <Button size="sm" variant="ghost" icon="x" disabled={!anyListed || !!busy} busy={busy === "all"} onClick={() => void leaveOutAll()} title={ALL_TIP}>{t("Leave out all")}</Button>
-              <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a mod, character or key")} />
+              <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a mod, character, or key")} />
             </>}
           </div>
-          {!list.mods.length ? <p className="muted kl-none">{t("None of your mods for this game has keys.")}</p>
-            : !found.length ? <p className="muted kl-none">{t("No mod, character or key matches that.")}</p>
+          {!list.mods.length ? <p className="muted kl-none">{t("None of the mods that are on has keys.")}</p>
+            : !found.length ? <p className="muted kl-none">{t("No mod, character, or key matches that.")}</p>
             : (
               <ul className="kl-list">
                 {found.map((m) => <KeyModRow key={m.modId} m={m} own={s.own} busy={busy === m.modId} onChoose={(v) => void choose(m, v)} bulk={bulk} />)}

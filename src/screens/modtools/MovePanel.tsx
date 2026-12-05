@@ -174,18 +174,18 @@ export function MovePanel() {
             {m.running
               ? <Button icon="refresh" onClick={again} title={t("{name} is open. Close it, then check again", { name: m.name })}>{t("Check again")}</Button>
               : <>
-                <Button icon="swap" busy={busy === m.id} disabled={!!gameOpen} onClick={() => void bringIn(m, "copy")}
-                  title={gameOpen ?? (m.outside ? t("Copies the mods into Mods, so {name} keeps working. Undo is in the message after and in the Undo history (Ctrl+Z)", { name: m.name }) : t("Reads the details and presets. Undo is in the message after and in the Undo history (Ctrl+Z)"))}>{t("Bring in")}</Button>
+                <Button icon="swap" busy={busy === m.id} progress={brought} disabled={!!gameOpen} onClick={() => void bringIn(m, "copy")}
+                  title={gameOpen ?? (m.outside ? t("Copies the mods into Mods, so {name} keeps working. Presets become profiles. Undo with Ctrl+Z", { name: m.name }) : t("Brings in each mod's on or off state, options, link, and picture. Presets become profiles. Undo with Ctrl+Z"))}>{t("Bring in")}</Button>
                 {m.outside > 0 && (
                   <Button variant="ghost" size="sm" disabled={busy === m.id || !!gameOpen} onClick={() => void bringIn(m, "move")}
-                    title={gameOpen ?? t("Moves the mods instead of copying them, which saves {size}. {name} won't list them any more. Undo is in the message after and in the Undo history (Ctrl+Z)", { name: m.name, size: formatBytes(m.outsideBytes) })}>{t("Move instead")}</Button>
+                    title={gameOpen ?? t("Moves the mods instead of copying them, which saves {size}. {name} won't list them any more. Undo with Ctrl+Z", { name: m.name, size: formatBytes(m.outsideBytes) })}>{t("Move instead")}</Button>
                 )}
               </>}
           </li>
         ))}
       </ul>
       <div className="row tp-imm-pick">
-        <span className="hint grow">{picked ? t("Also looking in {path}", { path: picked }) : t("Choose SkinSelectImpact's folder or a Fairy's Secret Folder backup.")}</span>
+        <span className="hint grow">{picked ? t("Also looking in {path}", { path: picked }) : null}</span>
         <Button variant="ghost" size="sm" icon="folder" disabled={busy === "pick"} onClick={() => void choose(false)}
           title={t("SkinSelectImpact's folder, or any manager gachamod didn't find by itself")}>{t("Choose a folder")}</Button>
         <Button variant="ghost" size="sm" icon="file" disabled={busy === "pick"} onClick={() => void choose(true)}

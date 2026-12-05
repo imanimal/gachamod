@@ -182,20 +182,16 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
   const size = est ? formatBytes(est.size) : "";
   const note = !plan || !est ? "" : files === "links"
     ? (plan.unlinked
-      ? tn(plan.unlinked, "About {size}. The other PC downloads each mod from GameBanana and sets it up like yours. {n} mod without a GameBanana link only gets named, so send it another way: {names}.",
-        "About {size}. The other PC downloads each mod from GameBanana and sets it up like yours. {n} mods without a GameBanana link only get named, so send them another way: {names}.", { size, names: unnamed })
-      : t("About {size}. The other PC downloads each mod from GameBanana and sets it up like yours.", { size }))
+      ? tn(plan.unlinked, "About {size}. {n} mod without a GameBanana link goes in by name only: {names}.",
+        "About {size}. {n} mods without a GameBanana link go in by name only: {names}.", { size, names: unnamed })
+      : t("About {size}.", { size }))
     : files === "unlinked"
       ? (plan.unlinked
-        ? (est.upTo
-          ? tn(plan.unlinked, "Up to {size}. Mods from GameBanana go in as links, and the files of the {n} mod without one go in whole ({names}).",
-            "Up to {size}. Mods from GameBanana go in as links, and the files of the {n} mods without one go in whole ({names}).", { size, names: unnamed })
-          : tn(plan.unlinked, "About {size}. Mods from GameBanana go in as links, and the files of the {n} mod without one go in whole ({names}).",
-            "About {size}. Mods from GameBanana go in as links, and the files of the {n} mods without one go in whole ({names}).", { size, names: unnamed }))
-        : est.upTo ? t("Up to {size}. Mods from GameBanana go in as links.", { size }) : t("About {size}. Mods from GameBanana go in as links.", { size }))
+        ? (est.upTo ? t("Up to {size}, with the files of {names}.", { size, names: unnamed }) : t("About {size}, with the files of {names}.", { size, names: unnamed }))
+        : est.upTo ? t("Up to {size}.", { size }) : t("About {size}.", { size }))
       : plan.linked === 0
         ? t("Up to {size}. None of these mods have a GameBanana link, so their files go in.", { size })
-        : t("Up to {size}. Every mod's files go in, so the other PC doesn't download anything. Good for a backup.", { size });
+        : t("Up to {size}.", { size });
   const big = !!est && est.size > SMALL_FILE && files !== "links";
   const choices = !plan ? [] : ([
     plan.linked > 0 && { value: "links", label: t("Links only"), title: t("GameBanana links and your settings. The smallest file") },
@@ -219,8 +215,8 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
         <div className="pack-body stack" aria-busy="true"><Skeleton h="1.2rem" w="60%" /><Skeleton h="2.4rem" /><Skeleton h="2.4rem" /></div>
       ) : (
         <div className="pack-body stack">
-          <p className="pack-what">{t("{what}, in one .gachamod file. Open it in gachamod on another PC, or send it to a friend.", { what })}</p>
-          <TextField label={t("Title")} value={title} onChange={setTitle} placeholder={t("Ellen skins")} hint={t("Shown when the file is opened, and used as the file name.")} disabled={busy} />
+          <p className="pack-what">{t("{what}, in one .gachamod file.", { what })}</p>
+          <TextField label={t("Title")} value={title} onChange={setTitle} placeholder={t("Ellen skins")} disabled={busy} />
           <div className="pack-files">
             <span className="field-l">{t("What goes in the file")}</span>
             {choices.length > 1 && <Segmented<PackFiles> label={t("What goes in the file")} value={files} onChange={setFiles} options={choices} />}
@@ -229,7 +225,7 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
             </p>
           </div>
           <Toggle checked={vars} onChange={setVars} disabled={busy} label={t("Include options and key changes")}
-            hint={t("The jacket, colour and other picks made with each mod's toggles, and keys you rebound or turned off.")} />
+            title={t("The jacket, colour, and other picks made with each mod's toggles, and keys you rebound or turned off.")} />
           {busy && <Progress value={progress} label={t("Saving")} />}
         </div>
       )}
@@ -281,7 +277,6 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
   // what the button counts: Skip leaves out the mods already here
   const toImport = chosen.size - (onExisting === "skip" ? existing : 0);
   const fetched = picked.filter((m) => m.how === "download" && (!m.existing || onExisting !== "skip"));
-  const inside = picked.filter((m) => m.how === "inside");
   const several = (pack?.games.length ?? 0) > 1;
   const active = pack?.profiles.find((p) => p.active) ?? pack?.profiles[0];
   const canProfile = !!pack && pack.profiles.some((p) => ready.has(p.game));
@@ -340,12 +335,9 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
     return pack.createdAt ? t("{what} for {where}, made {when}.", { what, where, when: timeAgo(pack.createdAt) }) : t("{what} for {where}.", { what, where });
   })();
   const fetchSize = fetched.reduce((s, m) => s + m.size, 0);
-  const howNote = [
-    !fetched.length ? "" : fetchSize
-      ? tn(fetched.length, "{n} mod will download from GameBanana (about {size}) and get the sender's settings.", "{n} mods will download from GameBanana (about {size}) and get the sender's settings.", { size: formatBytes(fetchSize) })
-      : tn(fetched.length, "{n} mod will download from GameBanana and get the sender's settings.", "{n} mods will download from GameBanana and get the sender's settings."),
-    inside.length ? tn(inside.length, "{n} mod is inside the file.", "{n} mods are inside the file.") : "",
-  ].filter(Boolean).join(lang === "zh-CN" ? "" : " ");
+  const howNote = !fetched.length ? "" : fetchSize
+    ? tn(fetched.length, "{n} mod will download from GameBanana (about {size}).", "{n} mods will download from GameBanana (about {size}).", { size: formatBytes(fetchSize) })
+    : tn(fetched.length, "{n} mod will download from GameBanana.", "{n} mods will download from GameBanana.");
 
   return (
     <Dialog title={pack ? pack.title || t("Import mods") : t("Opening the file")} icon="import" size="lg" onClose={onClose} className="pack-dialog pack-import"
@@ -391,11 +383,11 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
           )}
           {canProfile && pack.profiles.length === 1 && (
             <Toggle checked={useProfile} onChange={setUseProfile} disabled={busy} label={t("Use the profile \"{name}\"", { name: pack.profiles[0]!.name })}
-              hint={t("Makes a profile with these mods and switches to it. Your other profiles stay as they are.")} />
+              title={t("Makes a profile with these mods and switches to it")} />
           )}
           {canProfile && pack.profiles.length > 1 && (
             <Toggle checked={useProfile} onChange={setUseProfile} disabled={busy} label={tn(pack.profiles.length, "Add the {n} profile", "Add the {n} profiles")}
-              hint={active ? t("Switches to \"{name}\", the one in use when the file was made. Your own profiles stay as they are.", { name: active.name }) : t("Your own profiles stay as they are.")} />
+              title={active ? t("Switches to \"{name}\", the one in use when the file was made", { name: active.name }) : undefined} />
           )}
           {busy && <Progress value={progress} label={t("Importing")} />}
           {!busy && howNote && <p className="hint">{howNote}</p>}

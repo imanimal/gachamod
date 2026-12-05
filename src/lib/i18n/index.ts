@@ -46,9 +46,20 @@ export function systemLang(): Lang {
   return "en";
 }
 
-function readChoice(): LangChoice {
+/** The language picked in this window and saved, if one was. */
+export function pickedLang(): LangChoice | null {
   try { const v = localStorage.getItem(KEY); if (v === "auto" || isLang(v)) return v; } catch { /* storage blocked */ }
-  return "auto";
+  return null;
+}
+
+// gachamod setup starts with fresh storage each run; src-setup passes the app's language in (main.rs run)
+const setupLang = (): LangChoice | null => {
+  const v = (globalThis as { __GM_SETUP__?: { lang?: unknown } }).__GM_SETUP__?.lang;
+  return v === "auto" || isLang(v) ? v : null;
+};
+
+function readChoice(): LangChoice {
+  return pickedLang() ?? setupLang() ?? "auto";
 }
 
 let choice: LangChoice = readChoice();
@@ -70,12 +81,13 @@ export function setLangChoice(v: LangChoice, save?: (v: LangChoice) => Promise<v
   void Promise.resolve(save?.(v)).catch(() => {}).finally(() => location.reload());
 }
 
-/** At start: when the saved setting disagrees with this window's copy (a settings import, cleared storage), take the
- *  setting and reload once. */
-export function adoptSavedChoice(saved: string | null | undefined) {
-  if (saved !== "auto" && !isLang(saved)) return;
-  if (saved === choice) return;
+/** At start: when the saved setting disagrees with this window's copy (a settings import, cleared storage, a pick in
+ *  gachamod setup), take the setting and reload once. True when the window is reloading. */
+export function adoptSavedChoice(saved: string | null | undefined): boolean {
+  if (saved !== "auto" && !isLang(saved)) return false;
+  if (saved === choice) return false;
   setLangChoice(saved);
+  return true;
 }
 
 // ── lookups ──

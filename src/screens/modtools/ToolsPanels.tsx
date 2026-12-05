@@ -282,7 +282,7 @@ export function KeyClashesPanel() {
                             t("Made the mod's toggles work only while on screen"))}>{t("Only while on screen")}</Button>
                       )}
                       <KeyChip line={{ label: k.label, field: k.field, original: null, originalLabel: null, off: false }} disabled={!!busy}
-                        title={t("Change this key in {name}: click, then press the new key, combination or controller buttons", { name: k.name })}
+                        title={t("Change this key in {name}: click, then press the new key, combination, or controller buttons", { name: k.name })}
                         onBinding={(b) => edit(`k${k.modId}`, k.modId, () => modKeys.rebind(game!, k.modId, { ini: k.ini, section: k.section, field: k.field, index: k.index }, b), t("That's already the key"), t("Changed the key"))} />
                     </span>
                   </li>
@@ -307,22 +307,21 @@ export function KeyClashesPanel() {
         </details>
       )}
       <div className="kc-foot">
-        <Button size="sm" icon="keyboard" busy={busy === "all-on"} disabled={!game || (!!busy && busy !== "all-on")}
-          title={t("For every mod with toggles: the toggles work only while the character is on screen. Mods that already do this are left alone")}
+        <Button size="sm" icon="keyboard" busy={busy === "all-on"} progress={changing} disabled={!game || (!!busy && busy !== "all-on")}
+          title={t("Make every mod's toggles work only while the character is on screen")}
           onClick={() => all(true)}>{t("Limit all toggles to on screen")}</Button>
-        <Button size="sm" variant="ghost" busy={busy === "all-off"} disabled={!game || (!!busy && busy !== "all-off")}
-          title={t("Take gachamod's on-screen check out of every mod again")}
+        <Button size="sm" variant="ghost" busy={busy === "all-off"} progress={changing} disabled={!game || (!!busy && busy !== "all-off")}
+          title={t("Let every mod's toggles work any time again")}
           onClick={() => all(false)}>{t("Remove on-screen check from all")}</Button>
       </div>
       {gated.list && gated.list.length > 0 && (
         <div className="kc-gated">
           <button type="button" className="kc-gated-t" aria-expanded={gatedOpen} onClick={() => setGatedOpen((o) => !o)}
-            title={t("The mods gachamod added the on-screen check to. Take it out of any one whose toggles stop working in game")}>
-            <Icon name={gatedOpen ? "down" : "chevron"} /><span>{t("Mods with gachamod's on-screen check")}</span><span className="muted">{gated.list.length}</span>
+            title={t("Take the check out of a mod whose toggles stop working in game")}>
+            <Icon name={gatedOpen ? "down" : "chevron"} /><span>{t("Mods with the on-screen check")}</span><span className="muted">{gated.list.length}</span>
           </button>
           {gatedOpen && (
             <>
-              <p className="hint">{t("If a mod's toggles stop working in game, take the check out of that mod. The mod's ini goes back to the copy gachamod kept from before.")}</p>
               <ul className="kc-gated-list">
                 {gated.list.map((g) => (
                   <li key={g.modId} className="kc-mod">
@@ -334,7 +333,7 @@ export function KeyClashesPanel() {
                     </span>
                     <span className="kc-acts">
                       <Button size="sm" variant="ghost" icon="undo" busy={busy === `out${g.modId}`} disabled={!!busy && busy !== `out${g.modId}`}
-                        title={t("Take the check out of {name}: the toggles work any time again and the ini goes back to how it was. Undo puts the check back", { name: g.name })}
+                        title={t("Take the check out of {name}, so the toggles work any time again. Undo puts it back", { name: g.name })}
                         onClick={() => edit(`out${g.modId}`, g.modId, () => modKeys.onScreen(game!, g.modId, false), t("Nothing to take out"), t("Took the on-screen check out of the mod"))}>{t("Take it out")}</Button>
                     </span>
                   </li>
@@ -393,10 +392,9 @@ export function HashLookupPanel() {
     <Panel id="hash" title={t("Find a hash")} icon="search" className="tp tp-hash">
       <form className="tp-hash-form row" onSubmit={find}>
         <div className="grow">
-          <TextField value={hash} onChange={setHash} mono placeholder="7a8b9c0d" label={t("Hash")}
-            hint={t("From a TextureOverride or ShaderOverride section. Shows which mods, on or off, change it.")} />
+          <TextField value={hash} onChange={setHash} mono placeholder="7a8b9c0d" label={t("Hash")} />
         </div>
-        <Button type="submit" variant="primary" icon="search" busy={busy} disabled={!hash.trim()}>{t("Find")}</Button>
+        <Button type="submit" variant="primary" icon="search" busy={busy} progress={found} disabled={!hash.trim()}>{t("Find")}</Button>
       </form>
       {hits && (hits.list.length === 0 ? (
         <p className="tp-none muted">{t("No mod uses {hash}.", { hash: hits.hash })}</p>

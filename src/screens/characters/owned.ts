@@ -10,7 +10,7 @@ import { currentGame, go, setGame } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { toast, type ToastAction } from "../../ui/toast";
-import { notesText } from "../../lib/notes";
+import { notesText, oxford } from "../../lib/notes";
 import { jsonPref } from "../../lib/prefs";
 
 // lowercased name -> name, per game
@@ -59,13 +59,12 @@ async function change(game: GameId, names: string[], on: boolean): Promise<strin
 
 const count = (game: GameId, n: number) => charCount(game, n);
 
-/** Up to this many things changed at once are named in a toast ("Ellen, Lycaon and Rina"); more are counted, and the
+/** Up to this many things changed at once are named in a toast ("Ellen, Lycaon, and Rina"); more are counted, and the
  *  toast gets a button that lists them. */
 const NAMED = 3;
 
-/** "Ellen", "Ellen and Lycaon", "Ellen, Lycaon and Rina". */
-const andList = (names: string[]) =>
-  names.length > 1 ? t("{names} and {last}", { names: names.slice(0, -1).join(", "), last: names[names.length - 1]! }) : names[0] ?? "";
+/** "Ellen", "Ellen and Lycaon", "Ellen, Lycaon, and Rina". */
+const andList = (names: string[]) => oxford(names);
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 

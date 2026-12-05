@@ -1,36 +1,47 @@
 // The first start, without a welcome window. When XXMI Launcher already has a game ready, the app opens straight to
 // it and one toast says what was found. When no game is ready, the main view is this page: the games found on this
 // PC and one button that installs XXMI Launcher and their mod loaders (lib/setup.ts). It keeps looking for games while
-// it's open, so a game installed meanwhile shows up by itself. Both ways offer the Mods layouts (FormatPicker.tsx), with
+// it's open, so a game installed meanwhile shows up by itself. Both ways end with a card that brings in every other
+// mod manager's mods and presets in one click (lib/bringIn.ts) and offers the Mods layouts (FormatPicker.tsx), with
 // the one resembling a mod manager found on this PC already picked. Sets "onboarded". Owner: SETTINGS/AI area.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button, Progress, Waiting, formatBytes } from "../../ui/kit";
 import { GameBadge } from "../../ui/GameBadge";
+import { Icon } from "../../ui/Icon";
+import { LanguagePicker } from "../../ui/LanguagePicker";
 import { toast } from "../../ui/toast";
 import { HOLD } from "../../lib/activity";
-import { imm, otherManagers, settings, type GameState } from "../../lib/api";
+import { imm, migrate, otherManagers, settings, type GameState } from "../../lib/api";
+import { bringInAll, findAll, foundNames, offerDownloads, type Found } from "../../lib/bringIn";
+import { record } from "../../lib/history";
 import { findOtherManagers } from "../../lib/otherManagers";
 import { layoutPick, setModsFormat, type ModsFormat } from "../../lib/theme";
 import { FormatPicker } from "./FormatPicker";
-import { allGames, go, useGames } from "../../lib/store";
-import { canInstallLoader, installLoaders, recheck, useSetup } from "../../lib/setup";
+import { allGames, emitApp, go, useGames } from "../../lib/store";
+import { canInstallLoader, installLoaders, lookAgain as lookForGames, lookedText, useSetup } from "../../lib/setup";
 import { startHints } from "../../shell/hints";
-import { oxford } from "../../lib/notes";
+import { notesText, oxford } from "../../lib/notes";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 import "./settings.css";
 
 const listNames = (list: GameState[]) => oxford(list.map((g) => gameName(g)), 12);
 
+/** The language list at the first start, saved to the settings like the one in Settings. */
+function FirstLang() {
+  return <span className="first-lang"><Icon name="web" /><LanguagePicker save={(v) => settings.set("ui.lang", v)} /></span>;
+}
+
 /** Called once the games are known at start. With a game ready and no first start yet, says what was found (and the
- *  usage data note) in a toast, offers loaders for other games on this PC, and points at mods IMM keeps. */
+ *  usage data note) in a toast, offers loaders for other games on this PC, and offers the card that brings in what other
+ *  mod managers left on this PC. */
 export async function welcome(list: GameState[] = allGames()) {
   if ((await settings.get("onboarded").catch(() => null)) === "1") return;
   void settings.set("onboarded", "1").catch(() => {});
   startHints();
   const ready = list.filter((g) => g.modsDir && g.shown);
   if (ready.length) {
-    toast(tn(ready.length, "Found {n} game. gachamod sends anonymous usage counts and crash reports to the developer", "Found {n} games. gachamod sends anonymous usage counts and crash reports to the developer"), false,
+    toast(tn(ready.length, "Found {n} game. gachamod sends me anonymous usage counts and crash reports, never your mods or their files", "Found {n} games. gachamod sends me anonymous usage counts and crash reports, never your mods or their files"), false,
       { label: t("Privacy settings"), run: () => go({ view: "settings", section: "privacy" }) });
   }
   const more = list.filter(canInstallLoader);
@@ -120,12 +131,7 @@ function SetupFormat() {
     <section className="setup-format">
       <h2>{t("How should Mods look?")}</h2>
       <FormatPicker />
-      <p className="hint setup-more">
-        {manager && <>{t("Picked to look like {manager}, which is on this PC.", { manager })} </>}
-        {tx("You can change this in {link}.", {
-          link: <button type="button" className="qlink" onClick={() => go({ view: "settings", section: "set-format" })} title={t("Opens Settings, Appearance at the Mods layout")}>{t("Settings, Appearance")}</button>,
-        })}
-      </p>
+      {manager && <p className="hint setup-more">{t("Picked to look like {manager}, which is on this PC.", { manager })}</p>}
     </section>
   );
 }
@@ -167,14 +173,15 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
 
   return (
     <div className="page setup-page">
+      <div className="first-lang-row"><FirstLang /></div>
       {error && can.length === 0 ? (
         <>
           <h1>{t("Couldn't read your games")}</h1>
-          <p>{t("gachamod couldn't read the list of games when it started. Your mods and files weren't touched.")}</p>
+          <p>{t("Your mods and files weren't touched.")}</p>
           <pre className="crash-msg">{error}</pre>
           <div className="row setup-go">
-            <Button variant="primary" size="lg" icon="refresh" busy={retrying} autoFocus onClick={() => void tryAgain()} title={t("Read the saved games again")}>{t("Try again")}</Button>
-            <Button size="lg" icon="search" busy={busy} onClick={() => void lookAgain()} title={t("Look for games and XXMI Launcher again")}>{t("Look again")}</Button>
+            <Button variant="primary" size="lg" icon="refresh" busy={retrying} autoFocus onClick={() => void tryAgain()}>{t("Try again")}</Button>
+            <Button size="lg" icon="search" busy={busy} onClick={() => void lookAgain()}>{t("Look again")}</Button>
           </div>
         </>
       ) : can.length > 0 ? (
@@ -185,25 +192,34 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
               <span key={g.id} className="setup-game" title={g.gameDir ?? undefined}><GameBadge game={g} size={48} /><b>{gameName(g)}</b></span>
             ))}
           </div>
-          <p>{t("One click installs XXMI Launcher and the mod loader for {games}. It downloads about 65 MB from GitHub and takes a minute or two.", { games: listNames(can) })}</p>
+          <p>{t("Installs XXMI Launcher and the mod loader for {games}. About 65 MB from GitHub.", { games: listNames(can) })}</p>
           {setup.running ? <Installing /> : (
             <>
               {setup.error && <SetupError error={setup.error} />}
               <div className="row setup-go">
                 <Button variant="primary" size="lg" icon={setup.error ? "refresh" : "install"} autoFocus onClick={install}
-                  title={t("Downloads XXMI Launcher and each game's mod loader from their GitHub pages and sets them up in {folder}", { folder: "%APPDATA%\\XXMI Launcher" })}>
+                  title={t("Installs them in {folder}", { folder: "%APPDATA%\\XXMI Launcher" })}>
                   {setup.error ? t("Try again") : t("Install mod loaders")}
                 </Button>
               </div>
             </>
           )}
         </>
+      ) : lookError ? (
+        <>
+          <h1>{t("Couldn't look for your games")}</h1>
+          <p>{t("gachamod keeps trying while this page is open.")}</p>
+          <pre className="crash-msg">{lookError}</pre>
+          <div className="row setup-go">
+            <Button variant="primary" size="lg" icon="search" busy={busy} autoFocus onClick={() => void lookAgain()}>{t("Look again")}</Button>
+          </div>
+        </>
       ) : (
         <>
           <h1>{t("No games found yet")}</h1>
-          <p>{t("gachamod looks in HoYoPlay, the Wuthering Waves launcher, GRYPHLINK, Steam and XXMI Launcher, and keeps looking while this page is open. Install a game and it shows up here.")}</p>
+          <p>{t("gachamod looks in HoYoPlay, the Wuthering Waves launcher, GRYPHLINK, Steam, and XXMI Launcher. Install a game and it shows up here.")}</p>
           <div className="row setup-go">
-            <Button variant="primary" size="lg" icon="search" busy={busy} autoFocus onClick={() => void lookAgain()} title={t("Look for games and XXMI Launcher again")}>{t("Look again")}</Button>
+            <Button variant="primary" size="lg" icon="search" busy={busy} autoFocus onClick={() => void lookAgain()}>{t("Look again")}</Button>
           </div>
         </>
       )}
@@ -212,18 +228,18 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
 
       {managers.length > 0 && (
         <div className="setup-note">
-          <span>{t("Found mods from {managers}. gachamod can import them with their on or off state, options and presets.", { managers: oxford(managers) })}</span>
-          <Button size="sm" icon="swap" onClick={() => go({ view: "settings", section: "others" })} title={t("Opens Settings › Mods, with a button for each manager")}>{t("Import mods")}</Button>
+          <span>{t("Found mods from {managers}.", { managers: oxford(managers) })}</span>
+          <Button size="sm" icon="swap" onClick={() => go({ view: "settings", section: "others" })}>{t("Import mods")}</Button>
         </div>
       )}
 
       <p className="hint setup-more">
-        {tx("Add mods from a folder XXMI doesn't use, or a game it doesn't support like Punishing: Gray Raven, in {link}.", {
-          link: <button type="button" className="qlink" onClick={() => go({ view: "settings", section: "games" })} title={t("Settings, Games: the folders for every game")}>{t("Settings, Games")}</button>,
+        {tx("To add a game that isn't listed, open {link}.", {
+          link: <button type="button" className="qlink" onClick={() => go({ view: "settings", section: "games" })}>{t("Settings, Games")}</button>,
         })}
       </p>
       <p className="hint setup-more">
-        {tx("gachamod sends anonymous usage counts and crash reports to the developer. {link} any time.", {
+        {tx("gachamod sends me anonymous usage counts and crash reports, never your mods or their files. {link} any time.", {
           link: <button type="button" className="qlink" onClick={() => go({ view: "settings", section: "privacy" })} title={t("Opens Settings, Feedback and privacy")}>{t("Turn them off")}</button>,
         })}
       </p>

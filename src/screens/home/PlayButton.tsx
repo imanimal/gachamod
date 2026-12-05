@@ -108,7 +108,7 @@ async function gaveUp(game: GameState, vanilla: boolean, needsYou?: () => void) 
   const text = open === true ? t("{game} didn't start. XXMI Launcher is still open and may be waiting for an answer", { game: name })
     : open === false ? t("{game} didn't start, and XXMI Launcher has closed", { game: name })
     : t("{game} didn't start. A launcher may be waiting for an answer", { game: name });
-  const detail = t("Nothing ran the game within a minute of pressing Play. A window waiting for an answer (an update, a login, an error) can hold it, so check the taskbar for one. Try again starts it once more.");
+  const detail = t("Nothing ran the game within a minute of pressing Play. A window waiting for an answer (an update, a login, an error) can hold it, so check the taskbar for one.");
   needsYou?.();
   toast(text, true,
     viaXxmi ? { label: t("Open XXMI Launcher"), run: () => { xxmi.open().catch((e) => toast(errorText(e), true)); } } : again,
@@ -160,7 +160,7 @@ export function PlayButton({ big = false }: { big?: boolean }) {
     return (
       <div className={cls}>
         {canInstallLoader(game)
-          ? <Button className="play-btn play-setup" variant="primary" size="lg" icon="install" busy={setup.running}
+          ? <Button className="play-btn play-setup" variant="primary" size="lg" icon="install" busy={setup.running} progress={setup.step?.overall}
               title={t("Installs XXMI Launcher and {game}'s mod loader", { game: gameShort(game) })} onClick={() => void installLoaders([game.id])}>{t("Set up")}</Button>
           : <Button className="play-btn play-setup" variant="secondary" size="lg" icon="settings" title={t("Find or pick {game}'s folders in Settings, Games", { game: gameName(game) })}
               onClick={() => go({ view: "settings", section: "games" })}>{t("Set up")}</Button>}
@@ -177,6 +177,8 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   const label = isRunning ? t("Running {time}", { time: elapsed(ranMs) }) : isStarting ? t("Starting") : t("Play");
   const tip = isRunning && ranMs >= 4 * 3600_000 ? tn(Math.floor(ranMs / 3600_000), "Running for {n} hour. Maybe drink some water", "Running for {n} hours. Maybe drink some water")
     : isRunning ? t("{game} is running ({time})", { game: name, time: elapsed(ranMs) })
+    // Home's big button shows HOLD.game under it, so the tip doesn't repeat it
+    : slow && big ? t("Starting {game} ({time})", { game: name, time: elapsed(waitMs) })
     : slow ? t("Starting {game} ({time}). {hold}", { game: name, time: elapsed(waitMs), hold: HOLD.game })
     : game.viaXxmi ? t("Start {game} with mods through XXMI (Ctrl+Enter)", { game: name }) : t("Start {game} (Ctrl+Enter)", { game: name });
   // the same entries for the More button and a right-click on Play
@@ -188,7 +190,7 @@ export function PlayButton({ big = false }: { big?: boolean }) {
     } }] : []),
     // on Settings' Launch page already: what else can keep mods from showing, Mods' Problems tab
     showsPage("settings", "launch")
-      ? { label: t("View problems"), icon: "warn" as const, hint: t("Broken mods, conflicts and key clashes in Mods › Problems"), onClick: () => { close(); openProblems(); } }
+      ? { label: t("View problems"), icon: "warn" as const, hint: t("Broken mods, conflicts, and key clashes in Mods › Problems"), onClick: () => { close(); openProblems(); } }
       : { label: t("Launch options"), icon: "play" as const, onClick: () => { close(); go({ view: "settings", section: "launch" }); } },
   ];
 
@@ -198,7 +200,7 @@ export function PlayButton({ big = false }: { big?: boolean }) {
       <Button className="play-btn" variant="primary" size="lg" icon={isRunning ? "zap" : "play"} busy={isStarting}
         disabled={isRunning} title={tip} onClick={() => void play(game)}>{label}</Button>
       <span ref={more} className="play-more-w">
-        <IconButton className="play-more" icon="menu" variant="primary" size="lg" label={t("More ways to start")} title={t("More ways to start: without mods, XXMI Launcher, launch options")} on={menu}
+        <IconButton className="play-more" icon="caretDown" variant="primary" size="lg" label={t("More ways to start")} title={t("More ways to start: without mods, XXMI Launcher, launch options")} on={menu}
           onClick={() => setMenu((m) => !m)} />
       </span>
       {big && slow && <p className="hint" role="status" style={{ flexBasis: "100%", maxWidth: "18rem", margin: 0 }}>{HOLD.game}</p>}

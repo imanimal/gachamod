@@ -92,7 +92,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
     return {
       key: m.id,
       title: m.name,
-      tip: t("{mod}. Space selects it, Enter opens the details, arrow keys move between mods", { mod: m.name }),
+      tip: t("{mod}. Space selects it, Enter opens the details", { mod: m.name }),
       on,
       open: () => openDetails(m),
       keys: (e) => { if (e.key !== " ") return false; e.preventDefault(); if (can) flip(m.id); return true; },
@@ -152,10 +152,10 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
             <span className="check-box" aria-hidden="true"><Icon name={picked.length && !every ? "minus" : "check"} /></span>
             <span className="check-t">{picked.length ? t("{n} selected", { n: picked.length }) : t("Select all")}</span>
           </button>
-          <Button size="sm" variant="primary" icon="downloads" busy={busy === "picked"} disabled={!picked.length || !!busy}
-            title={t("Download the newest version of each selected mod. Downloads shows them, and each new copy replaces the old one")}
+          <Button size="sm" variant="primary" icon="downloads" busy={busy === "picked"} progress={done} disabled={!picked.length || !!busy}
+            title={t("Download the newest version of each selected mod")}
             onClick={() => void run("picked")}>{busy === "picked" ? t("Finding files") : t("Update selected ({n})", { n: picked.length })}</Button>
-          <Button size="sm" icon="downloads" busy={busy === "all"} disabled={!due.length || !!busy}
+          <Button size="sm" icon="downloads" busy={busy === "all"} progress={done} disabled={!due.length || !!busy}
             title={t("Download the newest version of every mod with an update")}
             onClick={() => void run("all")}>{busy === "all" ? t("Finding files") : t("Update all ({n})", { n: due.length })}</Button>
           {going > 0 && (

@@ -84,7 +84,7 @@ function subModItem(game: GameId, mod: ModEntry): MenuEntry {
     .slice(0, 40);
   return {
     label: t("Make sub-mod of"), icon: "link",
-    title: t("For an add-on that goes with another mod, like a hair recolour for one outfit. It turns off with that mod, comes back with it, and never counts as another skin"),
+    title: t("For an add-on to another mod, like a hair recolour for one outfit. It turns on and off with that mod"),
     items: picks.map((m) => ({ label: m.name, title: m.enabled ? t("{name}, on", { name: m.character ?? t("No character") }) : t("{name}, off", { name: m.character ?? t("No character") }), onClick: () => void setParent(game, mod, m.id, all) })),
   };
 }
@@ -130,7 +130,7 @@ export function profileItems(game: GameId, list: ModEntry[]): MenuEntry[] {
     const all = list.every(inIt);
     const one = list.length === 1, profile = p.name;
     const title = all ? (one ? t("Take it out of {profile}", { profile }) : t("Take them out of {profile}", { profile }))
-      : p.active ? (one ? t("Add it to {profile} (turns them on, it's the profile in use)", { profile }) : t("Add them to {profile} (turns them on, it's the profile in use)", { profile }))
+      : p.active ? (one ? t("Add it to {profile}. It's the profile in use, so this turns the mod on", { profile }) : t("Add them to {profile}. It's the profile in use, so this turns them on", { profile }))
       : one ? t("Add it to {profile}", { profile }) : t("Add them to {profile}", { profile });
     return {
       label: p.name, checked: all, title,
@@ -180,22 +180,20 @@ registerMenu("mod", ({ game, mod, selection }) => {
     // away from its list (a profile, Updates, another character): its card in Mods
     !many && !listsMod(currentRoute(), mod) && { label: t("Show in Mods"), icon: "mods", title: t("Opens the mod's list in Mods, with the mod picked"),
       onClick: () => showInMods(game, mod, layoutPick().format === "panes") },
-    !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside it that turn on and off by themselves"), onClick: () => openDetails(mod, "parts") },
+    !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside the mod that turn on and off separately"), onClick: () => openDetails(mod, "parts") },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
     !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "conflict", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
     !many && outfitModsItem(game, mod),
-    !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "model", title: t("Turn the mod's model around, as the toggles are set now"), onClick: () => openDetails(mod, "model") },
+    !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "model", title: t("Shows the model with the toggles as they are now"), onClick: () => openDetails(mod, "model") },
     // mods being fixed already are left to that run
     broken.length > 0 && (broken.some((m) => !fixingNow(m.id))
-      ? { label: t("Attempt fix for the game update"), icon: "wand", title: stops(reasons.slice(0, 3)) || t("A game update broke it. Swaps the outdated hashes, or runs the fixer it needs"), onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
+      ? { label: t("Attempt fix for the game update"), icon: "wand", title: stops(reasons.slice(0, 3)) || t("A game update broke it. Updates the mod for the new version, or runs the fixer it needs"), onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
       : { label: t("Fixing for the game update"), icon: "wand", disabled: true }),
     canWait.length > 0 && { label: t("Wait for an update"), icon: "bell-off",
-      title: many ? t("Stops the game update warning until you install a newer version of them from their author. If that one is still broken, it warns again")
-        : t("Stops the game update warning until you install a newer version of it from the author. If that one is still broken, it warns again"),
+      title: t("Hide the game update warning until you install a newer version"),
       onClick: () => void holdMods(game, canWait, "update") },
     loud.length > 0 && { label: t("Ignore problems"), icon: "hide",
-      title: many ? t("Stops every warning about them: the red marks and Mods › Problems. Conflicts are ignored on both sides. Show problems again brings them back")
-        : t("Stops every warning about it: the red marks and Mods › Problems. Conflicts are ignored on both sides. Show problems again brings them back"),
+      title: many ? t("Hide every warning about these mods, conflicts included") : t("Hide every warning about this mod, conflicts included"),
       onClick: () => void holdMods(game, loud, "ignore") },
     // muted and turned off together: unmuting turns it back on too (tools/deadEnds.ts)
     heldList.length > 0 && (!many && holds[mod.id]?.off && !mod.enabled
@@ -276,7 +274,7 @@ export function characterMenu(game: GameId, name: string, roster = false): MenuE
     { label: t("Default outfit"), icon: "undo", disabled: known && !mods.some((m) => m.enabled), title: t("Turns off every mod for {name}", { name }), onClick: () => void forAll(false) },
     "-",
     { label: t("Owned"), keys: "O", checked: isOwned(game, name), title: t("Owned ones show under Owned in Mods"), onClick: () => void toggleOwned(game, name, roster && !!rosterViewPref.get().owned && isOwned(game, name)) },
-    { label: t("Set a picture"), icon: "image", title: t("A file, a link or one of {name}'s mod previews", { name }), onClick: () => askLib({ kind: "portrait", game, name }) },
+    { label: t("Set a picture"), icon: "image", title: t("A file, a link, or one of {name}'s mod previews", { name }), onClick: () => askLib({ kind: "portrait", game, name }) },
     hidden
       ? { label: t("Show in the roster"), icon: "eye", onClick: () => setCharHidden(game, name, false) }
       : { label: t("Hide from the roster"), icon: "hide", onClick: () => setCharHidden(game, name, true) },

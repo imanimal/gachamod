@@ -35,8 +35,8 @@ export function ReloadSection() {
   return (
     <Panel title={t("Reloading mods in game")} icon="refresh" id="reload">
       <div className="set-rows">
-        <SetRow label={t("Reload the game after each change")}
-          hint={t("Brings the running game to the front and presses {key} after every change you make in gachamod", { key: game.reloadKey || "F10" })}>
+        <SetRow label={t("Reload mods after each change")}
+          tip={t("Brings the game to the front and reloads the mods after every change you make in gachamod")}>
           <ReloadAfterChangeSwitch />
         </SetRow>
         <GoBackRow key={game.id} game={game} />
@@ -44,7 +44,7 @@ export function ReloadSection() {
       <div className="set-hotkeys">
         <HotkeyField label={t("Reload mods in game")} value={reload} bareF reloadKey="" reset="F10"
           onChange={(v) => void reloadShortcutPref.set(v, v ? t("Reload mods in game: {key}", { key: v }) : t("Reload mods in game has no key"))}
-          hint={t("Works in gachamod's window: brings the running game to the front and presses the game's reload key. View + X does it on a controller")} />
+          hint={t("Works in gachamod's window: brings the running game to the front and reloads the mods. View + X does it on a controller")} />
       </div>
     </Panel>
   );
@@ -56,7 +56,7 @@ function GoBackRow({ game }: { game: GameState }) {
   const on = auto.use();
   return (
     <SetRow label={t("Reload when you go back")}
-      hint={t("{game} only. When you switch back to it after a change, gachamod presses {key} there", { game: gameShort(game), key: game.reloadKey || "F10" })}>
+      tip={t("When you switch back to the game after a change, gachamod reloads the mods there")}>
       <Toggle checked={on}
         onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
     </SetRow>

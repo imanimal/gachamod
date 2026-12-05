@@ -125,7 +125,7 @@ export function registerIngameDemo() {
       for (const id of ids as string[]) {
         const m = byId.get(id);
         if (!m || groups.some((x) => x.slots.some((s) => s.modId === id))) continue;
-        if (!m.character) { out.skipped.push({ modId: id, name: m.name, reason: "it has no character, so there's no group to put it in" }); continue; }
+        if (!m.character) { out.skipped.push({ modId: id, name: m.name, reason: "it has no character" }); continue; }
         let grp = groups.find((x) => x.character.toLowerCase() === m.character!.toLowerCase());
         if (!grp) {
           let n = 1;
@@ -212,7 +212,7 @@ export function registerIngameDemo() {
       await demoWait(150);
       const g = String(game);
       const grp = groupsOf(g).find((x) => x.n === Number(group));
-      if (!grp) fail("That character isn't switched live any more");
+      if (!grp) fail("That character doesn't switch in game any more");
       grp!.active = Number(slot);
       syncRows(g, [grp!]);
       return { reload: false, send: true };
@@ -221,9 +221,9 @@ export function registerIngameDemo() {
       await demoWait(150);
       const g = String(game);
       const grp = groupsOf(g).find((x) => x.n === Number(group));
-      if (!grp) fail("That character isn't switched live any more");
+      if (!grp) fail("That character doesn't switch in game any more");
       const s = grp!.slots.find((x) => x.slot === Number(slot));
-      if (Number(slot) !== 0 && !s) fail("That mod isn't switched live any more");
+      if (Number(slot) !== 0 && !s) fail("That mod doesn't switch in game any more");
       const shown = grp!.slots.find((x) => x.slot === grp!.active);
       const m = s ? modsOf(g).find((x) => x.id === s.modId) : undefined;
       const reload = !!m && !loaded(m);

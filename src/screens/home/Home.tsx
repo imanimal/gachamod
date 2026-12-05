@@ -100,7 +100,7 @@ function HomeFor({ game }: { game: GameState }) {
         const to = setShown(from, id, false);
         put(to);
         record({ label: t("Hid {widget} from Home", { widget: titleOf(id) }), undo: async () => homeLayoutPref.set(from), redo: async () => homeLayoutPref.set(to),
-          place: place(t("Home › Customise Home"), () => { go("home"); setHomeEditing(true); }, t("Show, hide and reorder what's on Home")) });
+          place: place(t("Home › Customise Home"), () => { go("home"); setHomeEditing(true); }, t("Show, hide, and reorder what's on Home")) });
       } },
       // customising already: the way out of it
       editing
@@ -137,7 +137,7 @@ function HomeFor({ game }: { game: GameState }) {
       {editing && (
         <div className="home-edit-bar" role="toolbar" aria-label={t("Customise Home")}>
           <Icon name="layout" />
-          <span className="home-edit-t">{t("Show, hide and move what Home shows. Alt+Up and Alt+Down move the focused one.")}</span>
+          <span className="home-edit-t">{t("Customise Home")}</span>
           <span className="grow" />
           <Button size="sm" variant="ghost" icon="undo" onClick={() => put(DEFAULT_LAYOUT)} title={t("Every widget, in the order Home started with")}>{t("Reset")}</Button>
           <Button size="sm" variant="primary" icon="check" onClick={finish} title={t("Done (Esc)")}>{t("Done")}</Button>
@@ -169,7 +169,7 @@ function HomeFor({ game }: { game: GameState }) {
       })}
       {!editing && (
         <div className="home-foot">
-          <Button size="sm" variant="ghost" icon="layout" onClick={() => setHomeEditing(true)} title={t("Show, hide and reorder what's on Home")}>{t("Customise Home")}</Button>
+          <Button size="sm" variant="ghost" icon="layout" onClick={() => setHomeEditing(true)} title={t("Show, hide, and reorder what's on Home")}>{t("Customise Home")}</Button>
         </div>
       )}
     </div>

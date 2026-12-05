@@ -42,7 +42,7 @@ const lightNative = () => new Intl.ListFormat(lang, { type: "conjunction" }).for
 const modeOptions = (): Array<{ value: SchemeMode; label: string; icon?: "moon" | "sun" | "controller"; title?: string }> => [
   { value: "game", label: t("Match the game"), icon: "controller", title: t("Light or dark like each game's menus: {themes} light, the rest dark", { themes: lightNative() }) },
   { value: "dark", label: t("Dark"), icon: "moon", title: t("Every theme dark") },
-  { value: "light", label: t("Light"), icon: "sun", title: t("Every theme light, even the one set in space") },
+  { value: "light", label: t("Light"), icon: "sun", title: t("Every theme light") },
   { value: "system", label: t("System"), title: t("Dark or light as Windows is set") },
 ];
 
@@ -85,28 +85,28 @@ export function AppearanceSection() {
       </div>
       <div className="set-rows">
         {accents.length > 1 && !theme.custom && (
-          <SetRow id="set-accent" label={t("Accent")} hint={t("The colour {theme} uses for what is picked or on", { theme: themeName })}>
+          <SetRow id="set-accent" label={t("Accent")}>
             <span className="set-accents" role="radiogroup" aria-label={t("Accent")}>
               {accents.map((a) => (
                 <button key={a.id} type="button" role="radio" aria-checked={accent === a.id} className={`swatch${accent === a.id ? " on" : ""}`} title={a.name} aria-label={a.name}
-                  style={{ "--c": a.color } as CSSProperties} onClick={() => { setAccentPick(theme.id, a.id, currentGame()); setAccent(a.id); }} />
+                  style={{ "--c": swatchColor(a) } as CSSProperties} onClick={() => { setAccentPick(theme.id, a.id, currentGame()); setAccent(a.id); }} />
               ))}
-              <AccentPicker value={isAccentHex(accent) ? accent : null} fallback={accents.find((a) => a.id === accent)?.color ?? accents[0]!.color}
+              <AccentPicker value={isAccentHex(accent) ? accent : null} fallback={swatchColor(accents.find((a) => a.id === accent) ?? accents[0]!)}
                 onPick={(hex) => { setAccentPick(theme.id, hex, currentGame()); setAccent(hex); }} />
             </span>
           </SetRow>
         )}
         {theme.custom ? (
-          <SetRow id="set-scheme" label={t("Light or dark")} hint={t("Saved in your custom theme")}>
+          <SetRow id="set-scheme" label={t("Light or dark")} tip={t("Saved in your custom theme")}>
             <Segmented<SchemeChoice> value={theme.choice} onChange={(v) => setScheme(v, currentGame())} label={t("Light or dark")} options={SCHEME_OPTIONS} />
           </SetRow>
         ) : (
           <>
-            <SetRow id="set-scheme" label={t("Light or dark")} hint={theme.mode === "game" ? t("Like each game's menus: {themes} are light, the rest dark", { themes: lightNative() }) : theme.mode === "system" ? t("Follows Windows, for every theme") : theme.mode === "light" ? t("Every theme is light") : t("Every theme is dark")}>
+            <SetRow id="set-scheme" label={t("Light or dark")}>
               <Segmented<SchemeMode> value={theme.mode} onChange={(v) => setSchemeMode(v, currentGame())} label={t("Light or dark")} options={modeOptions()} />
             </SetRow>
             {theme.mode === "game" && (
-              <SetRow label={t("Just {theme}", { theme: themeName })} hint={themeInfo?.native === "light" ? t("The game's menus are light. A pick here counts only for {theme}", { theme: themeName }) : t("The game's menus are dark. A pick here counts only for {theme}", { theme: themeName })}>
+              <SetRow label={t("Just {theme}", { theme: themeName })} tip={t("A pick here counts only for {theme}", { theme: themeName })}>
                 <Segmented<SchemeChoice> value={ownSchemeChoice(theme.id)} onChange={(v) => setScheme(v, currentGame())} label={t("Light or dark for {theme}", { theme: themeName })} options={SCHEME_OPTIONS} size="sm" />
               </SetRow>
             )}
@@ -134,20 +134,15 @@ function AccentPicker({ value, fallback, onPick }: { value: string | null; fallb
   );
 }
 
-/** The language, the opening screen and the first-start hints (Settings > General). */
+/** The language and the opening screen (Settings > General). */
 export function GeneralSection() {
   return (
     <Panel title={t("Language and startup")} icon="web" id="general">
       <div className="set-rows">
-        <SetRow id="set-lang" label={t("Language")} hint={t("Changing it reloads the window")}>
-          <LanguagePicker />
+        <SetRow id="set-lang" label={t("Language")} tip={t("Changing it reloads the window")}>
+          <LanguagePicker save={(c) => settings.set("ui.lang", c)} />
         </SetRow>
-        <SetRow id="set-intro" label={t("Opening screen")} hint={t("An intro with a one-line tip while gachamod starts. Match the theme plays the one that goes with the theme in use. A click or Escape skips it")}>
-          <IntroPicker />
-        </SetRow>
-        <SetRow id="set-hints" label={t("First-start hints")} hint={t("Right after setup, Browse, Install and Downloads look faintly selected until you've used them once")}>
-          <HintsSwitch />
-        </SetRow>
+        <IntroRows />
       </div>
     </Panel>
   );
@@ -162,19 +157,18 @@ export function LayoutSection() {
     return () => window.removeEventListener("pm-text-size", h);
   }, []);
   return (
-    <Panel title={t("Layout, text size and animations")} icon="layout" id="layout">
+    <Panel title={t("Layout, text size, and animations")} icon="layout" id="layout">
       <div className="set-format" id="set-format">
         <div className="field-l">{t("Mods layout")}</div>
-        <span className="hint">{t("How Mods and each character's page are laid out. Every layout has the same features")}</span>
         <FormatPicker />
       </div>
       <div className="set-rows">
         <LayoutRows />
-        <SetRow id="set-text-size" label={t("Text size")} hint={t("Changes only the text. Zoom makes pictures and spacing bigger too")}>
+        <SetRow id="set-text-size" label={t("Text size")} tip={t("Changes only the text. Zoom makes pictures and spacing bigger too")}>
           <Select value={String(size)} onChange={(v) => { setTextSize(Number(v)); setSize(Number(v)); }}
             options={SIZES.map((s) => ({ value: String(s), label: t("{size} px", { size: s }) }))} />
         </SetRow>
-        <SetRow id="set-zoom" label={t("Zoom")} hint={t("Makes the whole window bigger or smaller. Ctrl+= and Ctrl+- work anywhere, Ctrl+0 resets")}>
+        <SetRow id="set-zoom" label={t("Zoom")} tip={t("Ctrl+= and Ctrl+- work anywhere. Ctrl+0 resets")}>
           <ZoomControl />
         </SetRow>
         <MotionRows />
@@ -183,23 +177,13 @@ export function LayoutSection() {
   );
 }
 
-/** The app's language: Windows' language by default. Saved in the settings too, so it travels with a settings export. */
-function LanguagePicker() {
-  const sys = LANGS.find((l) => l.id === systemLang())!;
-  const options: Array<{ value: LangChoice; label: string }> = [
-    { value: "auto", label: t("Match Windows ({language})", { language: sys.name }) },
-    ...LANGS.map((l) => ({ value: l.id, label: l.name })),
-  ];
-  return <Select<LangChoice> value={langChoice()} options={options} onChange={(v) => setLangChoice(v, (c) => settings.set("ui.lang", c))} />;
-}
-
 /** How the window is drawn, for when it goes black or flickers. The rendering log also shows under Log files. */
 export function GraphicsSection() {
   return (
     <Panel title={t("Hardware acceleration and rendering log")} icon="sliders" id="graphics">
       <div className="set-rows">
-        <SetRow id="set-gpu" label={t("Hardware acceleration")} hint={t("Draws gachamod with the graphics card. Turn it off if the window goes black or flickers. Counts from the next start")}
-          tip={t("When the window is too broken to reach this, start gachamod.exe with --disable-gpu to turn it off")}>
+        <SetRow id="set-gpu" label={t("Hardware acceleration")}
+          tip={t("Turn it off if the window goes black or flickers. It changes on the next start. If you can't reach this setting, start gachamod.exe with --disable-gpu")}>
           <GpuSwitch />
         </SetRow>
         <RenderLogRow />
@@ -266,14 +250,14 @@ function MotionRows() {
   const { motion } = useTheme();
   return (
     <>
-      <SetRow id="set-motion" label={t("Interface animations")} hint={t("Pages, menus and windows slide and fade in. Off makes every change instant")}>
+      <SetRow id="set-motion" label={t("Interface animations")}>
         <Toggle checked={motion.ui} onChange={(v) => setMotion("ui", v, currentGame())} />
       </SetRow>
-      <SetRow id="set-motion-scroll" label={t("Smooth scrolling")} hint={t("Each notch of the mouse wheel glides instead of jumping")}>
+      <SetRow id="set-motion-scroll" label={t("Smooth scrolling")}>
         <Toggle checked={motion.scroll} onChange={(v) => setMotion("scroll", v, currentGame())} />
       </SetRow>
       <SetRow id="set-motion-bg" label={t("Theme background motion")}
-        hint={t("Moving backgrounds in game themes, like the drifting words behind New Eridu, and seasonal touches from Fun")}>
+        tip={t("Moving backgrounds in game themes, like the drifting words behind New Eridu, and seasonal touches from Fun")}>
         <span className="set-admin">
           <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-seasonal" })} title={t("Opens Seasonal touches in Fun")}>{t("Seasonal touches")}</Button>
           <Toggle checked={motion.bg} ariaLabel={t("Theme background motion")} onChange={(v) => setMotion("bg", v, currentGame())} />
@@ -286,12 +270,12 @@ function MotionRows() {
 // ── layout ──
 
 const NOT_SET = { value: "", label: t("Not set") };
-const LAYOUT_ROWS: Array<{ key: keyof LayoutPrefs; id?: string; label: string; hint?: string; options: Array<{ value: string; label: string }> }> = [
-  { key: "density", id: "set-layout", label: t("Spacing"), hint: t("Compact fits more on screen"),
+const LAYOUT_ROWS: Array<{ key: keyof LayoutPrefs; id?: string; label: string; options: Array<{ value: string; label: string }> }> = [
+  { key: "density", id: "set-layout", label: t("Spacing"),
     options: [{ value: "compact", label: t("Compact") }, { value: "cozy", label: t("Cozy") }, { value: "roomy", label: t("Roomy") }] },
   { key: "sidebar", label: t("Sidebar side"), options: [{ value: "left", label: t("Left") }, { value: "right", label: t("Right") }] },
-  { key: "nav", label: t("Views in the sidebar"), hint: t("Grid puts two on each row"), options: [{ value: "list", label: t("List") }, { value: "grid", label: t("Grid") }] },
-  { key: "buttons", label: t("Buttons"), hint: t("Icons only keeps each name as the button's tip. Buttons in dialogs and menus keep their names"),
+  { key: "nav", label: t("Views in the sidebar"), options: [{ value: "list", label: t("List") }, { value: "grid", label: t("Grid") }] },
+  { key: "buttons", label: t("Buttons"),
     options: [{ value: "both", label: t("Icon and name") }, { value: "icons", label: t("Icons only") }, { value: "text", label: t("Names only") }] },
 ];
 
@@ -303,7 +287,7 @@ function LayoutRows() {
   return (
     <>
       {LAYOUT_ROWS.map((r) => (
-        <SetRow key={r.key} id={r.id} label={r.label} hint={lay.fromTheme.includes(r.key) ? t("Set by your theme {theme}", { theme: lay.themeName ?? "" }) : r.hint}>
+        <SetRow key={r.key} id={r.id} label={r.label} hint={lay.fromTheme.includes(r.key) ? t("Set by your theme {theme}", { theme: lay.themeName ?? "" }) : undefined}>
           <Segmented value={lay.layout[r.key]} onChange={(v) => setLayout({ [r.key]: v } as LayoutPrefs, currentGame())} label={r.label} options={r.options} size="sm" />
         </SetRow>
       ))}
@@ -440,13 +424,12 @@ export function CustomThemesSection() {
     aiShown("useful", aiShow) && { label: t("Edit with AI"), icon: "ai", title: th.pkg ? t("This theme comes from a package, so the changes go in a copy") : t("Describe what should change and your chatbot rewrites the theme"),
       onClick: () => askAi({ kind: "theme-edit", game: game?.id, theme: th.id }) },
     !th.pkg && { label: t("Duplicate"), icon: "copy", onClick: () => setEdit({ theme: duplicateOf(th, list), isNew: true }) },
-    { label: t("Copy as text"), icon: "share", title: t("To share it: whoever gets it imports it here"), onClick: () => copyTheme(th) },
+    { label: t("Copy as text"), icon: "share", title: t("Copies the theme so someone else can import it"), onClick: () => copyTheme(th) },
     !th.pkg && { label: t("Share to the theme list"), icon: "upload", title: t("Saves it as a package and opens the page where you send it in, so anyone can install it from Extensions"), onClick: () => void shareTheme(th) },
     !!th.pkg && { label: t("View in Extensions"), icon: "puzzle", title: t("This theme came from a package"), onClick: () => go({ view: "extensions", tab: "installed" }) },
   ];
-  const cardText = (th: CustomTheme) => !game ? t("On {theme}.", { theme: baseName(th.base) })
-    : inUse === th.id ? t("On {theme}. In use for {game}", { theme: baseName(th.base), game: gameName(game) })
-    : t("On {theme}. Click to use it for {game}", { theme: baseName(th.base), game: gameName(game) });
+  const cardText = (th: CustomTheme) => game && inUse === th.id ? t("On {theme}. In use for {game}", { theme: baseName(th.base), game: gameName(game) })
+    : t("On {theme}.", { theme: baseName(th.base) });
 
   return (
     <Panel title={t("Custom themes")} icon="wand" id="themes">
@@ -458,7 +441,6 @@ export function CustomThemesSection() {
           ))}
         </div>
       )}
-      {!list.length && !edit && <p className="hint ctheme-intro">{t("Your own colours, corners and spacing on top of any theme above. Themes other people share can be imported here.")}</p>}
       {edit
         ? <ThemeEditor key={`${edit.theme.id}:${edit.isNew}`} start={edit.theme} isNew={edit.isNew} note={edit.note} onClose={() => setEdit(null)} />
         : (
@@ -466,7 +448,7 @@ export function CustomThemesSection() {
             <Button icon="plus" onClick={startNew} title={t("Starts from the theme you're using now")}>{t("New theme")}</Button>
             <Button variant="ghost" icon="import" onClick={(e) => importMenu(e.currentTarget)} title={t("From a file, or text someone shared")}>{t("Import")}</Button>
             <Button variant="ghost" icon="puzzle" onClick={() => go({ view: "extensions", section: "themes" })} title={t("Install themes other people made")}>{t("Get more themes")}</Button>
-            {aiShown("useful", aiShow) && <Button variant="ghost" icon="ai" onClick={() => askAi({ kind: "theme", game: game?.id })} title={t("Describe a look and your chatbot writes the theme")}>{t("Describe it to your chatbot")}</Button>}
+            {aiShown("useful", aiShow) && <Button variant="ghost" icon="ai" onClick={() => askAi({ kind: "theme", game: game?.id })} title={t("Describe a look and your chatbot writes the theme")}>{t("Make with AI")}</Button>}
           </div>
         )}
       <input ref={file} type="file" accept=".json,.txt,application/json,text/plain" hidden
@@ -488,7 +470,7 @@ const COLORS: Array<{ token: string; label: string; tip: string; reset: (base: s
     } },
   { token: "--bg", label: t("Background"), tip: t("The window behind everything"), reset: (base) => t("Use {theme}'s background", { theme: base }),
     derive: (h) => ({ "--bg": h, "--bg-2": `color-mix(in srgb, ${h} 86%, #000)` }) },
-  { token: "--surface", label: t("Panels"), tip: t("Panels, cards and lists"), reset: (base) => t("Use {theme}'s panels", { theme: base }),
+  { token: "--surface", label: t("Panels"), tip: t("Panels, cards, and lists"), reset: (base) => t("Use {theme}'s panels", { theme: base }),
     derive: (h) => ({ "--surface": h, "--surface-2": `color-mix(in srgb, ${h} 92%, var(--text))`, "--surface-3": `color-mix(in srgb, ${h} 85%, var(--text))`, "--raised": `color-mix(in srgb, ${h} 88%, var(--text))` }) },
   { token: "--text", label: t("Text"), tip: t("Main text. Fainter text is mixed from it"), reset: (base) => t("Use {theme}'s text", { theme: base }),
     derive: (h) => ({ "--text": h, "--text-2": `color-mix(in srgb, ${h} 78%, var(--surface))`, "--text-3": `color-mix(in srgb, ${h} 62%, var(--surface))` }) },
@@ -618,7 +600,7 @@ function ThemeEditor({ start, isNew, note, onClose }: { start: CustomTheme; isNe
       <div className="ctheme-layout">
         {LAYOUT_ROWS.map((r) => (
           <div key={r.key} className="ctheme-line">
-            <span className="field-l" title={r.key === "density" ? t("Not set keeps what you picked under Layout, text size and animations") : undefined}>{r.label}</span>
+            <span className="field-l" title={r.key === "density" ? t("Not set keeps what you picked under Layout, text size, and animations") : undefined}>{r.label}</span>
             <Segmented value={draft.layout[r.key] ?? ""} onChange={(v) => setLay(r.key, v)} label={r.label} options={[NOT_SET, ...r.options]} size="sm" />
           </div>
         ))}
@@ -636,7 +618,7 @@ function ThemeEditor({ start, isNew, note, onClose }: { start: CustomTheme; isNe
               <span id={`${textId}-note`} className="hint ctheme-err">{textErr}</span>
               <Button size="sm" variant="ghost" onClick={resetText} title={t("Puts back the text for the theme as it is now, without what you typed here")}>{t("Reset the text")}</Button>
             </span>
-          ) : <span id={`${textId}-note`} className="hint">{t("\"tokens\" takes any name from Tokens you can set, below. The stylesheet has a separate box")}</span>}
+          ) : <span id={`${textId}-note`} className="hint">{t("\"tokens\" takes any name from Tokens you can set, below")}</span>}
         </div>
         <label className="field mono">
           <span className="field-l">{t("Stylesheet")}</span>

@@ -77,9 +77,9 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
   const reference = files && [
     "Reference files come with this request: gachamod's own stylesheets and the screen showing now. Read the ones you need before writing CSS, and take selectors from them instead of guessing:",
     "- styles/base.css: the token names and text defaults. styles/themes/default.css: the Default look's token values, dark and light.",
-    "- styles/kit.css: every kit part (buttons, fields, chips, toggles, panels, dialogs, menus, toasts) as the Default look draws it. styles/shell.css: the title bar, sidebar, page header and command palette.",
+    "- styles/kit.css: every kit part (buttons, fields, chips, toggles, panels, dialogs, menus, toasts) as the Default look draws it. styles/shell.css: the title bar, sidebar, page header, and command palette.",
     "- screens/<screen>/<screen>.css: each screen's own layout (library is the Mods screen, browse is GameBanana, settings is Settings).",
-    "- styles/themes/<game>*.css: the built-in game themes (zzz, gi, hsr, ww, ef, each split into kit, shell and screens files). They are complete examples of the depth asked for here: read one or two before you start.",
+    "- styles/themes/<game>*.css: the built-in game themes (zzz, gi, hsr, ww, ef, each split into kit, shell, and screens files). They are complete examples of the depth asked for here: read one or two before you start.",
     "- app/screen.html: the HTML of the screen showing now, to see how the classes nest.",
     showing ? "- app/current-theme.json: the custom theme showing now. If the description asks to change it, start from it and keep what the description doesn't mention." : "",
   ].filter(Boolean).join("\n");
@@ -88,15 +88,15 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
     editing
       ? `Change the theme "${editing.name}" for gachamod, a Windows app that manages game mods, as asked: "${want}". The theme as it is now is at the end. Keep everything the request doesn't mention, and reply with the whole theme (every field and the whole stylesheet), not only the changes.`
       : `Make a theme for gachamod, a Windows app that manages game mods, from this description: "${want}".`,
-    "How themes work here: a theme is a base theme, token values, a layout and a stylesheet. The built-in game themes are 60 to 100 KB of CSS each. They define their own materials as custom properties (surfaces, ink, rims, textures made from gradients or inline SVG) and then restyle every part with them: buttons, toggles, chips, tabs, fields, panels, cards, dialogs, menus, toasts, the title bar, the sidebar, page headers, each screen, decoration and motion. Work at that depth. When the description names a style, a material, a game or a mood, give every part in the map below a deliberate look in that style, not just new colours. A small request (\"a pink accent\") only needs tokens.",
+    "How themes work here: a theme is a base theme, token values, a layout, and a stylesheet. The built-in game themes are 60 to 100 KB of CSS each. They define their own materials as custom properties (surfaces, ink, rims, textures made from gradients or inline SVG) and then restyle every part with them: buttons, toggles, chips, tabs, fields, panels, cards, dialogs, menus, toasts, the title bar, the sidebar, page headers, each screen, decoration, and motion. Work at that depth. When the description names a style, a material, a game, or a mood, give every part in the map below a deliberate look in that style, not just new colours. A small request (\"a pink accent\") only needs tokens.",
     `"base" is the built-in theme it sits on:\n${THEMES.map((x) => `${x.id}: ${x.look}`).join("\n")}\n` +
       `Use "default" unless the description asks for one of those games' looks. The game themes keep drawing their own menus (shapes, textures) under yours, so your CSS would have to override them.`,
-    `Showing now: ${nowName} (${now.scheme})${game ? ` for ${game.name}` : ""}${gameAccent ? `, game colour ${gameAccent}` : ""}. Tokens (only these go in "tokens") with their current values. Colours: #hex, rgb(), hsl(), oklch(), color-mix() or var(--token).\n${tokens}`,
+    `Showing now: ${nowName} (${now.scheme})${game ? ` for ${game.name}` : ""}${gameAccent ? `, game colour ${gameAccent}` : ""}. Tokens (only these go in "tokens") with their current values. Colours: #hex, rgb(), hsl(), oklch(), color-mix(), or var(--token).\n${tokens}`,
     [
       "Token rules:",
       "- --bg-2, --bg, --surface, --surface-2, --surface-3, --raised are one ramp in one hue with small steps: lighter each step in dark; in light --surface is lightest.",
       "- --line and --line-2 sit just past --surface-2. --text, --text-2, --text-3 go strong to faint.",
-      "- With --accent also set --on-accent, --accent-soft (accent at 12-18% alpha), --accent-ink (accent readable on --surface) and --ring.",
+      "- With --accent also set --on-accent, --accent-soft (accent at 12-18% alpha), --accent-ink (accent readable on --surface), and --ring.",
       "- Keep --ok green, --warn amber, --bad red.",
       "- Contrast at least 7:1 for --text on --bg and --surface, 4.5:1 for --text-3 on --surface and --on-accent on --accent.",
       "- Leave out tokens the description gives no reason to change.",
@@ -106,13 +106,13 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
       "- Write a plain stylesheet. gachamod scopes every rule to this theme, so `.btn { }` applies only while the theme is on and beats the base theme's rules. Don't add prefixes.",
       "- `:root` is the window's root element. Declare your materials there as custom properties (`:root { --rim: #4c4c4c; --dots: radial-gradient(circle at 1px 1px, #fff2 .8px, transparent 1px) 0 0 / 4px 4px; }`) and build every part from them. Key light and dark on its attributes: `:root[data-scheme=\"light\"] .panel { }`.",
       "- Use the tokens for colour where they fit, so the palette stays in one place.",
-      "- Effects follow the description: gradients, textures, glows and patterns when the look calls for them, flat colour when it doesn't. One accent colour for state (picked, on, the main button). No purple unless asked.",
-      "- Nesting, ::before and ::after, @keyframes, @font-face, @media, @supports and @container all work. No @import. url() only takes data: images and fonts; inline SVG works as url(\"data:image/svg+xml,...\") with # written as %23.",
-      `- Fonts on hand: ${fonts ? `${fonts}, and ` : ""}Windows fonts like Segoe UI Variable, Bahnschrift, Georgia and Cascadia Mono.`,
+      "- Effects follow the description: gradients, textures, glows, and patterns when the look calls for them, flat colour when it doesn't. One accent colour for state (picked, on, the main button). No purple unless asked.",
+      "- Nesting, ::before and ::after, @keyframes, @font-face, @media, @supports, and @container all work. No @import. url() only takes data: images and fonts; inline SVG works as url(\"data:image/svg+xml,...\") with # written as %23.",
+      `- Fonts on hand: ${fonts ? `${fonts}, and ` : ""}Windows fonts like Segoe UI Variable, Bahnschrift, Georgia, and Cascadia Mono.`,
       "- Icons are inline SVG drawn with currentColor: colour them with color, thicken them with --i-add (px, like --i-add: .8px), not stroke-width.",
       "- Keep every state clear: :hover, :active, :disabled, .on (picked), and a visible :focus-visible ring on anything you can press (people use the keyboard and game controllers).",
       "- Motion is short (80 to 300 ms). Under :root[data-motion=\"reduced\"] stop every animation and transition you add, and stop moving backgrounds under :root[data-motion-bg=\"off\"].",
-      "- Keep the layout working: don't hide or move controls, and don't change the shell's grid, sizes or positions beyond padding, borders, corners and gaps. The layout field moves the sidebar and sets density.",
+      "- Keep the layout working: don't hide or move controls, and don't change the shell's grid, sizes, or positions beyond padding, borders, corners, and gaps. The layout field moves the sidebar and sets density.",
       "- A few sizes are set inline (.gbadge, .avatar, .spin, icons in toasts, where menus open): change those with !important or leave them. Everything else needs no !important.",
       "- If \"scheme\" is system, style dark and light both.",
       `- At most ${CUSTOM_CSS_MAX.toLocaleString("en-US")} characters.`,
@@ -120,7 +120,7 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
     `Parts of the window:\n${anatomyText()}`,
     reference ?? "",
     editing ? `The theme "${editing.name}" as it is now:\n${themeBlocks(editing)}` : "",
-    `Reply with a json code block, then a css code block with the whole stylesheet, and nothing after them. "scheme" is dark, light or system. "layout" may set density (compact, cozy, roomy), sidebar (left, right), nav (list, grid), buttons (both, icons, text), only what's asked. If you run out of room, end the css block after a complete rule and say so; when asked to go on, put the rest in a new css block.`,
+    `Reply with a json code block, then a css code block with the whole stylesheet, and nothing after them. "scheme" is dark, light, or system. "layout" may set density (compact, cozy, roomy), sidebar (left, right), nav (list, grid), buttons (both, icons, text), only what's asked. If you run out of room, end the css block after a complete rule and say so; when asked to go on, put the rest in a new css block.`,
     "```json\n" + `{"name":"Navy and gold","base":"default","scheme":"dark","tokens":{"--bg":"#0b1222","--surface":"#121b30","--accent":"#d8b25a","--on-accent":"#1a1408","--radius":"3px","--radius-sm":"2px"},"layout":{"density":"compact"}}` + "\n```",
     "```css\n:root { --gilt: color-mix(in srgb, var(--accent) 55%, transparent); }\n.panel { border: 1px solid var(--gilt); }\n```",
   ].filter(Boolean).join("\n\n");
@@ -131,7 +131,7 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
     shares: files
       ? [t("What you typed"), t("The theme settings gachamod supports and the colours of the theme showing now"), t("gachamod's stylesheets, and the screen showing now as HTML with the text"),
           ...(editing ? [t("The theme {name} as it is now", { name: editing.name })] : showing ? [t("The custom theme showing now")] : [])]
-      : [t("What you typed"), t("The theme settings gachamod supports, the colours of the theme showing now and the names of the window's parts (nothing about your mods or files)"),
+      : [t("What you typed"), t("The theme settings gachamod supports, the colours of the theme showing now, and the names of the window's parts (nothing about your mods or files)"),
           ...(editing ? [t("The theme {name} as it is now", { name: editing.name })] : [])],
     parse: parseThemeReply,
     read(parsed) {
@@ -155,7 +155,7 @@ export async function buildThemeTask(task: AiTask, input: TaskInput): Promise<Bu
             lines: [
               { label: t("Size"), after: tn(theme.css.split("\n").length, "{kb} KB, {n} line", "{kb} KB, {n} lines", { kb: Math.max(1, Math.round(theme.css.length / 1024)) }) },
               ...(reach.styled.length ? [{ label: t("Restyles"), after: reach.styled.join(", ") }] : []),
-              ...(reach.left.length ? [{ label: t("Left to the base"), after: reach.left.join(", ") }] : []),
+              ...(reach.left.length ? [{ label: t("Not restyled"), after: reach.left.join(", ") }] : []),
             ],
           }] : []),
         ],
@@ -183,7 +183,7 @@ const AREA_NAMES: Record<string, string> = {
   sidebar: t("Sidebar"), header: t("Page header"), buttons: t("Buttons"), fields: t("Fields"), pickers: t("Pickers"),
   boxes: t("Boxes"), overlays: t("Overlays"), feedback: t("Feedback"), library: t("Mods screen"),
   browse: t("Browse screen"), characters: t("Characters screen"), downloads: t("Downloads screen"),
-  settings: t("Settings"), home: t("Home and Profiles"), deco: t("Decoration (hidden until a theme gives it display)"),
+  settings: t("Settings"), home: t("Home and Profiles"), deco: t("Decoration"),
 };
 
 /** Which areas of the parts map a stylesheet touches (it names one of their classes), and which it leaves alone. */

@@ -173,7 +173,6 @@ export function Profiles() {
   return (
     <div className="page profiles">
       <PageHeader title={t("Profiles")} icon="profiles"
-        sub={t("A profile remembers which mods are on and their options. Switching turns mods on and off to match.")}
         actions={<>
           <Button icon="plus" onClick={() => startNewProfile(gid, "empty")} title={t("A profile with every mod off, for playing without mods")}>{t("Empty profile")}</Button>
           <Button variant="primary" icon="plus" onClick={() => startNewProfile(gid)} title={t("Saves the mods on now as a new profile")}>{t("New profile")}</Button>

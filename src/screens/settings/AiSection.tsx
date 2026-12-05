@@ -16,6 +16,9 @@ import { RunOptions } from "../ai/RunOptions";
 const KEY_TITLE: Record<KeyProvider, () => string> = {
   gemini: () => t("Free Gemini key"), claude: () => t("Claude API key"), openai: () => t("OpenAI API key"),
 };
+const SHOW_TIP: Record<AiShow, () => string> = {
+  off: () => t("No AI button, menu item, or hint anywhere"), useful: () => t("Only where it saves work, like fixing toggles or renaming many mods"), all: () => t("Also small extras, like mod ideas"),
+};
 
 export function AiSection() {
   const show = useAiShow();
@@ -62,9 +65,9 @@ export function AiSection() {
   return (
     <Panel title={t("AI helper")} icon="ai" id="ai">
       <div className="set-rows">
-        <SetRow id="set-ai-show" label={t("Show AI buttons")} hint={show === "off" ? t("No AI button, menu item or hint anywhere") : show === "useful" ? t("Only where it saves work, like fixing toggles or renaming many mods") : t("Also small extras, like mod ideas")}>
+        <SetRow id="set-ai-show" label={t("Show AI buttons")}>
           <Segmented<AiShow> value={show} onChange={(v) => void aiShowPref.set(v, t("AI buttons: {level}", { level: AI_SHOW_LABEL[v].toLowerCase() }))} label={t("Show AI buttons")}
-            options={(["off", "useful", "all"] as AiShow[]).map((v) => ({ value: v, label: AI_SHOW_LABEL[v] }))} />
+            options={(["off", "useful", "all"] as AiShow[]).map((v) => ({ value: v, label: AI_SHOW_LABEL[v], title: SHOW_TIP[v]() }))} />
         </SetRow>
         {show !== "off" && (
           <div className="set-row set-row-col" id="set-ai-chatbot">
@@ -85,7 +88,7 @@ export function AiSection() {
             {bot === "other" && (
               <TextField label={t("Web address (optional)")} value={draft} placeholder="https://chat.example.com" mono
                 onChange={setDraft} onBlur={saveUrl}
-                hint={t("Leave empty to only copy the prompt. An address without https:// gets it added")} />
+                hint={t("Leave empty to only copy the prompt")} />
             )}
             {clis !== null && !tool && (info?.clis ? !!installCli && !localCli : usable.length === 0) && (
               <div className="set-ai-cli">
@@ -98,7 +101,7 @@ export function AiSection() {
                       title={t("Opens the install steps for {name} in your browser", { name: CLI_NAME[installCli] })}>{t("Get {name}", { name: CLI_NAME[installCli] })}</Button>
                   )}
                   <Button size="sm" variant="ghost" icon="refresh" busy={looking} onClick={look}
-                    title={t("Looks for Claude Code, Codex, Antigravity CLI and Gemini CLI again")}>{t("Look again")}</Button>
+                    title={t("Looks for Claude Code, Codex, Antigravity CLI, and Gemini CLI again")}>{t("Look again")}</Button>
                 </div>
               </div>
             )}
@@ -135,7 +138,7 @@ export function AiSection() {
         )}
         {show !== "off" && (
           <SetRow id="set-ai-adult" label={t("Hide adult mods from the chatbot")}
-            hint={hideAdult ? t("Adult mods are left out of prompts and explicit words in ini names are swapped out. Chatbots often refuse a whole request over one of them") : t("Every mod and name is sent as it is. Chatbots often refuse requests with explicit words in them")}>
+            tip={hideAdult ? t("Adult mods are left out of prompts and explicit words in ini names are swapped out. Chatbots often refuse a whole request over one of them") : t("Every mod and name is sent as it is. Chatbots often refuse requests with explicit words in them")}>
             <Toggle checked={hideAdult} onChange={(v) => void aiHideAdultPref.set(v, v ? t("Adult mods hidden from the chatbot") : t("Adult mods sent to the chatbot"))} ariaLabel={t("Hide adult mods from the chatbot")} />
           </SetRow>
         )}

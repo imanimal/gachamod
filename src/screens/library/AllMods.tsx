@@ -43,9 +43,9 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
     <Empty icon="mods" title={t("No mods yet")}
       actions={<>
         <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
-        <Button icon="refresh" busy={scanning} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
+        <Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
       </>}>
-      {t("Get mods from Browse, or drop a .zip, .7z or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
+      {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
     </Empty>
   ) : <NoMatch v={v} />;
 
@@ -128,7 +128,7 @@ function PickFilter({ game, roster, visible, kinds, v }: {
       <button ref={chip} type="button" className={`chip pick-chip${picks.length ? " on" : ""}`} aria-haspopup="dialog" aria-expanded={!!anchor}
         title={picks.length
           ? t("Showing the mods of {names}. Click to change", { names: names.join(", ") })
-          : t("Show only the mods of the {noun} and types you pick, as many as you like", { noun })}
+          : t("Show only the mods of the {noun} and types you pick", { noun })}
         onClick={(e) => (anchor ? close() : setAnchor(e.currentTarget))}>
         <Icon name="characters" />
         {/* a new name fades in while the chip grows to it */}
@@ -140,7 +140,7 @@ function PickFilter({ game, roster, visible, kinds, v }: {
         <Popover anchor={anchor} onClose={close} label={t("Show the mods of")} width="19em" align="start" stay>
           <div className="pick">
             <SearchField value={find} onChange={setFind} placeholder={t("Search {noun}", { noun })}
-              title={t("Narrows the list. Arrow down goes into it, Enter ticks the first one")}
+              title={t("Arrow down goes into the list, Enter ticks the first one")}
               onDown={() => list.current?.querySelector<HTMLElement>(".menu-i")?.focus()}
               onEnter={() => { if (listed[0]) toggle(listed[0].key); }} />
             {/* always there, so the list below doesn't move down at the first pick */}

@@ -34,7 +34,7 @@ export async function warmUp(game: GameState): Promise<void> {
     console.warn("character list:", e);
   }
   try {
-    // Settings, Mod update checks and rescans, "Rescan mods when Mods opens" off: leave the folder alone
+    // Settings, Mods, Watching the Mods folders, "Rescan mods when Mods opens" off: leave the folder alone
     if ((await settings.get("library.autoScan").catch(() => null)) === "0") return;
     await library.scan(game.id);
     emitApp({ type: "library-refresh", game: game.id });

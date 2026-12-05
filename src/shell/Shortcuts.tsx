@@ -44,8 +44,8 @@ function InGame({ game }: { game: GameId }) {
           <KeyRows rows={OVERLAY_SHORTCUTS} />
         </>
       )}
-      <p className="hint row"><span>{t("The in-game keys can be changed in Settings, Hotkeys.")}</span>
-        <Button size="sm" variant="ghost" icon="keyboard" onClick={open} title={t("Opens Settings, Hotkeys, with the skin menu's keys and the profile hotkeys")}>{t("Hotkey settings")}</Button></p>
+      <p className="hint row">
+        <Button size="sm" variant="ghost" icon="keyboard" onClick={open} title={t("Change the in-game keys")}>{t("Hotkey settings")}</Button></p>
     </>
   );
 }

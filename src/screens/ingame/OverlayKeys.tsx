@@ -71,7 +71,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
     <div className="ov-empty"><p>{t("The key list is turned off for this game.")}</p>
       <Button size="sm" icon="settings" onClick={onSettings} title={t("Opens Settings › In game in the main gachamod window")}>{t("Key list settings")}</Button></div>
   ) : !list.mods.length ? (
-    <p className="muted ov-empty">{t("None of your mods for this game has keys.")}</p>
+    <p className="muted ov-empty">{t("None of the mods that are on has keys.")}</p>
   ) : !showing.length ? (
     <div className="ov-empty"><p className="muted">{t("None of the mods showing now has keys. Turn one on in My mods.")}</p>
       <Button size="sm" icon="mods" onClick={onMine} title={t("Your characters and their mods (Tab switches)")}>{t("My mods")}</Button></div>
@@ -85,9 +85,9 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
       {empty ?? (
         <>
           <div className="ov-kbar">
-            <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a character, mod or key")} onEnter={toFirst} />
+            <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a character, mod, or key")} onEnter={toFirst} />
           </div>
-          {!groups.length && <p className="muted ov-none">{t("No character, mod or key matches that.")}</p>}
+          {!groups.length && <p className="muted ov-none">{t("No character, mod, or key matches that.")}</p>}
           {groups.map((g) => (
             <section key={g.name} className="ov-kwho">
               <h2 className="ov-kwho-h">

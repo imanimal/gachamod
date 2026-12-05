@@ -17,7 +17,7 @@ import { gameName } from "../../lib/games";
 // ── the window's own choices (kept in localStorage, not the database) ──
 
 const isUiKey = (k: string) => k.startsWith("gm.theme.") || k.startsWith("gm.accent.") || k === "gm.scheme" || k.startsWith("gm.scheme.")
-  || k === "gm.motion" || k.startsWith("gm.motion.") || k === "gm.layout" || k === "pm.textSize" || k === "gm.zoom" || k === "gm.onlyGame" || k === "gm.schemeMode" || k === "gm.intro";
+  || k === "gm.motion" || k.startsWith("gm.motion.") || k === "gm.layout" || k === "pm.textSize" || k === "gm.zoom" || k === "gm.onlyGame" || k === "gm.schemeMode" || k === "gm.intro" || k === "gm.introTint";
 
 function readUi(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -101,7 +101,6 @@ export function TransferSection() {
 
   return (
     <Panel title={t("Back up or move your settings")} icon="export" id="transfer">
-      <p className="hint set-note">{t("One file with your settings and each game's folders, theme and launch options, to set up gachamod on another PC or keep a copy. Folders that don't exist on the other PC are skipped.")}</p>
       <div className="row">
         <Button icon="export" busy={busy === "export"} disabled={busy === "import"} onClick={() => void exportNow()} title={t("Save a .json file with your settings")}>{t("Export settings")}</Button>
         <Button icon="import" busy={busy === "import"} disabled={busy === "export"} onClick={() => void importNow()} title={t("Apply a settings file. Undo puts your current settings back")}>{t("Import settings")}</Button>
@@ -118,7 +117,7 @@ function changeLines(plan: ImportSummary, ui: boolean): string[] {
   if (plan.games.length) lines.push(t("Folders or options change for {games}", { games: oxford(plan.games.map((name) => gameName({ name })), 20) }));
   if (plan.newProfiles.length) lines.push(t("New profiles: {profiles}", { profiles: plan.newProfiles.join(", ") }));
   if (plan.replacedProfiles.length) lines.push(t("Profiles that get the file's mods and values: {profiles}. Switch to one to apply it", { profiles: plan.replacedProfiles.join(", ") }));
-  if (ui) lines.push(t("Themes, colours and text size follow the file"));
+  if (ui) lines.push(t("Themes, colours, and text size follow the file"));
   return lines;
 }
 
@@ -183,10 +182,10 @@ export function UpdateRow() {
   const r = state?.available ? state.release : null;
   const ready = !!state?.ready;
   const downloading = !!progress && !ready;
-  const hint = installing ? t("gachamod closes, updates and opens again")
+  const hint = installing ? t("gachamod closes, updates, and opens again")
     : ready ? (auto ? t("It installs when you close gachamod, or restart now to get it") : t("Restart gachamod to install it"))
     : downloading ? t("New versions download in the background and install when you close gachamod")
-    : t("gachamod closes, updates and opens again");
+    : t("gachamod closes, updates, and opens again");
   // the same steps gachamod setup shows once gachamod closes, so the update reads as one thing
   const steps: StepItem[] | null = ready || downloading || installing ? [
     { id: "download", state: ready ? "ok" : "now",
@@ -198,15 +197,12 @@ export function UpdateRow() {
   return (
     <div className="set-rows set-update">
       <div className="set-row" id="set-app-updates">
-        <span><b className="set-tip" title={t("gachamod looks for a new version at start and every 6 hours. Off, it never looks by itself: use Check now")}>{t("Update gachamod automatically")}</b>
-          <span className="hint">{mode === "1" ? t("New versions download in the background and install when you close gachamod")
-            : mode === "tell" ? t("A message says when a new version is out. Nothing downloads until you pick Update now")
-            : t("gachamod doesn't look for new versions by itself")}</span></span>
+        <span><b className="set-tip" title={t("gachamod looks for a new version at start and every 6 hours. Off, it never looks by itself: use Check now")}>{t("Update gachamod automatically")}</b></span>
         <Segmented size="sm" label={t("Update gachamod automatically")} value={mode} options={UPDATE_MODES}
           onChange={(v) => { if (v !== mode) void appUpdateModePref.set(v, MODE_SAID[v]); }} />
       </div>
       <div className="set-row" id="set-app-check">
-        <span><b>{t("Check for updates")}</b><span className="hint">{mode !== "0" ? t("Look now instead of waiting for the next check") : t("gachamod doesn't look for new versions by itself")}</span></span>
+        <span><b>{t("Check for updates")}</b></span>
         <Button size="sm" busy={checking} onClick={() => void checkNow()} title={t("Look for a newer gachamod now")}>{t("Check now")}</Button>
       </div>
       {r && (
@@ -217,7 +213,7 @@ export function UpdateRow() {
           </span>
           <Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(r.url).catch((e) => toast(errorText(e), true))} title={t("Open the release notes on GitHub")}>{t("See what's new")}</Button>
           <Button size="sm" variant="primary" icon="install" busy={installing || downloading} onClick={() => void install()}
-            title={ready ? t("Close gachamod, install the update and open it again") : t("Download the update, then close gachamod, install it and open it again")}>
+            title={ready ? t("Close gachamod, install the update, and open it again") : t("Download the update, then close gachamod, install it, and open it again")}>
             {ready ? t("Restart to update") : t("Update now")}
           </Button>
         </div>

@@ -37,6 +37,9 @@ export interface Preview {
    *  next answer can be pasted after it. */
   cut?: string;
 }
+/** The summary when the answer had changes but every one was skipped. The list of reasons opens under it. */
+const allSkipped = (n: number) => tn(n, "Skipped the only change", "Skipped all {n} changes");
+
 export interface Built {
   prompt: string;
   /** What the prompt contains, in plain words, shown before copying. */
@@ -122,10 +125,10 @@ const GOAL_TEXT: Record<string, string> = {
 
 /** What to look at for each goal when the mods' files come along. */
 const RICH_GOAL_TEXT: Record<string, string> = {
-  clean: "A good name says the character and what the mod is (outfit, hair, recolor, weapon), judging by the name, folder, what it draws and its readme. \"creator\" is who uploaded it to GameBanana: keep their name out of the mod's name.",
-  characters: "Judge by the name, the folder, what it draws (section names usually start with the character) and its readme. A mod that draws several characters, or none, gets no character.",
-  tags: "Judge by what it draws (hair, body, face, weapon or UI sections), its readme and its file names.",
-  other: "Use what each mod draws, its readme and its files when they help.",
+  clean: "A good name says the character and what the mod is (outfit, hair, recolor, weapon), judging by the name, folder, what it draws, and its readme. \"creator\" is who uploaded it to GameBanana: keep their name out of the mod's name.",
+  characters: "Judge by the name, the folder, what it draws (section names usually start with the character), and its readme. A mod that draws several characters, or none, gets no character.",
+  tags: "Judge by what it draws (hair, body, face, weapon, or UI sections), its readme, and its file names.",
+  other: "Use what each mod draws, its readme, and its files when they help.",
 };
 
 const CHANGE_SHAPE = `{"changes":[{"mod":1,"name":"Ellen - Maid Outfit","character":"Ellen","tags":["outfit"],"why":"few words"}]}`;
@@ -258,8 +261,8 @@ const modsTask: TaskDef = {
       files: ctx?.files,
       shares: [
         total > all.length
-          ? tn(mods.length, "Names, folder names, characters and tags of {n} mod (from the first {first} of {total})", "Names, folder names, characters and tags of {n} mods (from the first {first} of {total})", { first: all.length, total })
-          : tn(mods.length, "Names, folder names, characters and tags of {n} mod", "Names, folder names, characters and tags of {n} mods"),
+          ? tn(mods.length, "Names, folder names, characters, and tags of {n} mod (from the first {first} of {total})", "Names, folder names, characters, and tags of {n} mods (from the first {first} of {total})", { first: all.length, total })
+          : tn(mods.length, "Names, folder names, characters, and tags of {n} mod", "Names, folder names, characters, and tags of {n} mods"),
         ...(ctx ? [FILES_SHARE(), t("Who uploaded each mod to GameBanana")] : []),
         ...(sendNames ? [t("{game}'s character list", { game: gameName(game) })] : []),
         ...(input.goal === "other" && input.text.trim() ? [t("What you typed")] : []),
@@ -280,7 +283,7 @@ const modsTask: TaskDef = {
 
 const customTask: TaskDef = {
   title: (task) => (task.modIds?.length ? tn(task.modIds.length, "Ask about {n} mod", "Ask about {n} mods") : t("Ask your chatbot")),
-  text: { label: t("Your question or request"), examples: [t("Which of these are duplicates?"), t("Rename these so the outfit comes first"), t("Sort these into outfits, recolors and hair"), t("Which characters have the most mods?"), t("Which of these look like two versions of the same mod?")], required: true },
+  text: { label: t("Your question or request"), examples: [t("Which of these are duplicates?"), t("Rename these so the outfit comes first"), t("Sort these into outfits, recolors, and hair"), t("Which characters have the most mods?"), t("Which of these look like two versions of the same mod?")], required: true },
   async build(task, input) {
     const game = gameOf(task);
     const { mods: all, total } = task.modIds?.length ? await modsFor(task, game, 200) : { mods: [] as ModEntry[], total: 0 };
@@ -345,7 +348,7 @@ const DRAW_SHAPE = `{"mods":[{"mod":1,"draw":[{"file":"Ellen.ini","section":"Tex
 
 const keysTask: TaskDef = {
   title: (task) => (task.modIds && task.modIds.length > 1 ? tn(task.modIds.length, "Toggles only while on screen for {n} mod", "Toggles only while on screen for {n} mods") : t("Toggles only while on screen")),
-  note: t("This takes a strong chatbot, like Claude Opus 5.5. Weaker ones often pick the wrong sections. If a toggle stops working in game, Undo puts it back."),
+  note: t("This takes a strong chatbot, like Claude Opus 5.5. Weaker ones often pick the wrong sections."),
   async build(task, input) {
     const game = gameOf(task);
     const { mods: picked } = await modsFor(task, game, 8);
@@ -368,7 +371,7 @@ const keysTask: TaskDef = {
     });
     const ctx = await contextFor(input.rich, game, todo.map((f) => f.mod));
     const prompt = [
-      `These 3DMigoto mods for ${game.name} have hotkeys that also work while their character isn't on screen, so they clash with other mods using the same keys. gachamod can fix that itself once it knows which sections draw the character: it sets a flag in those sections, clears it every frame in [Present] and adds a condition on the key sections.`,
+      `These 3DMigoto mods for ${game.name} have hotkeys that also work while their character isn't on screen, so they clash with other mods using the same keys. gachamod can fix that itself once it knows which sections draw the character: it sets a flag in those sections, clears it every frame in [Present], and adds a condition on the key sections.`,
       "For each mod, pick the TextureOverride sections that run only while the character's model is drawn in the world: the body, position or blend buffer, or the main index buffer. Not a texture that can also show in menus, not a weapon on its own, not a section with override_vertex_count. The sections must be in the same file as the keys, or in a file that has a namespace. Leave out a mod if none fits.",
       blocks.join("\n\n"),
       ctx ? "Each mod's whole ini files are in the reference files under mods/<number>/ (the mod's number above). Read them when the outline isn't enough: what a section's draw and match lines do, which resources it uses, and how [Present] and the key sections are written." : "",
@@ -471,7 +474,7 @@ const recommendTask: TaskDef = {
     ].filter(Boolean).join("\n\n");
     return {
       prompt,
-      shares: [library.length ? tn(library.length, "Names, folders, characters, tags and creators of your {n} mod", "Names, folders, characters, tags and creators of your {n} mods") : t("A summary of your mods: top characters, creators you keep and up to 40 mod names"),
+      shares: [library.length ? tn(library.length, "Names, folders, characters, tags, and creators of your {n} mod", "Names, folders, characters, tags, and creators of your {n} mods") : t("A summary of your mods: top characters, creators you keep, and up to 40 mod names"),
         ...(names.length ? [t("{game}'s character list", { game: gameName(game) })] : []),
         ...(input.text.trim() ? [t("What you typed")] : [])],
       read(reply) {
@@ -486,7 +489,7 @@ const recommendTask: TaskDef = {
           else if (search) links.push({ label: t("Search \"{search}\"", { search }), hint: why, run: () => go({ view: "browse", search }) });
           else skipped.push(t("Idea {n}: not a search or a GameBanana mod link.", { n: i + 1 }));
         });
-        return { summary: links.length ? tn(links.length, "{n} idea. Each opens in Browse", "{n} ideas. Each opens in Browse") : t("No ideas in the answer"), rows: [], skipped, text: [], links };
+        return { summary: links.length ? tn(links.length, "{n} idea", "{n} ideas") : t("No ideas in the answer"), rows: [], skipped, text: [], links };
       },
     };
   },
@@ -496,7 +499,7 @@ const THEME_EXAMPLES = [
   t("Navy and gold with sharp corners"), t("Soft pastel pink with rounded cards"), t("Black and neon green, like an old terminal"),
   t("Warm paper and ink, like a notebook"), t("Frosted glass over a deep blue background"), t("Red and black, sharp and loud"),
   t("Forest green and wood brown, cozy"), t("High contrast black and white with big text"), t("Sunset orange fading into night blue"),
-  t("Clean light grey, like a phone's settings"), t("Retro arcade: dark blue, pixel edges and bright yellow"), t("Cherry blossom pink on charcoal"),
+  t("Clean light grey, like a phone's settings"), t("Retro arcade: dark blue, pixel edges, and bright yellow"), t("Cherry blossom pink on charcoal"),
 ];
 
 const THEME_EDIT_EXAMPLES = [

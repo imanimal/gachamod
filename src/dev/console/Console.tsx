@@ -49,7 +49,7 @@ const FLOWS: Array<{ title: string; demo?: boolean; items: Array<[label: string,
     ["Mods > Problems", "problems"],
   ] },
   { title: "Search and layouts", items: [
-    ["Settings (Ctrl+F, / or typing searches it)", "go settings"],
+    ["Settings (Ctrl+F, /, or typing searches it)", "go settings"],
     ["Cards", "layout cards"], ["Character list", "layout chars"], ["Three panes", "layout panes"], ["Compact list", "layout rows"],
   ] },
   { title: "Language", items: [
@@ -66,7 +66,7 @@ const FLOWS: Array<{ title: string; demo?: boolean; items: Array<[label: string,
 const SCEN_LABELS: Array<[keyof Scen, string]> = [
   ["imm", "Integrated Mod Manager has mods (Zenless, Genshin)"],
   ["nrmm", "No Reload Mod Manager has mods (Zenless)"],
-  ["others", "XX Mod Manager, WZMM, JASM and GIMM are installed"],
+  ["others", "XX Mod Manager, WZMM, JASM, and GIMM are installed"],
   ["running", "GIMM is open"],
   ["blockedSplit", "Splitting a merged mod is refused"],
   ["newChecks", "Mods have the new problems (library copy, missing library, FPS cost)"],

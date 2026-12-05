@@ -1,7 +1,7 @@
 # gachamod
 
 A mod manager for gacha games that load model mods through 3DMigoto: Genshin Impact, Honkai: Star Rail, Zenless Zone
-Zero, Wuthering Waves, Honkai Impact 3rd and Arknights: Endfield through XXMI Launcher, plus games with their own
+Zero, Wuthering Waves, Honkai Impact 3rd, and Arknights: Endfield through XXMI Launcher, plus games with their own
 3DMigoto loader like Punishing: Gray Raven and Identity V. You browse GameBanana inside the app, install with one
 click, and switch skins per character. It works alongside XXMI Launcher and starts the game through it.
 
@@ -16,11 +16,11 @@ two desktop shortcuts and whether gachamod starts as administrator. The quicksta
 played last, with mods, without opening gachamod's window. Settings, General can put either shortcut back later.
 
 The first time you close gachamod it asks whether to keep running in the background. If you say yes, it waits in the
-tray using almost no memory, so quickstart, the in-game menu and updates work without the window. You can change this
+tray using almost no memory, so quickstart, the in-game menu, and updates work without the window. You can change this
 in Settings, General.
 
 If the setup file's name has a game in it, setup uses that game's theme. `gachamod-setup-zzz.exe` opens in the Zenless Zone Zero
-theme, and the release has one for Genshin, Star Rail, Wuthering Waves and Endfield too, so a link like
+theme, and the release has one for Genshin, Star Rail, Wuthering Waves, and Endfield too, so a link like
 `https://github.com/imanimal/gachamod/releases/latest/download/gachamod-setup-genshin.exe` opens in Genshin's theme.
 
 gachamod updates itself. A new version downloads in the background and installs when you close the app, or right
@@ -28,13 +28,13 @@ away if you click Restart in the toast. Settings, Automatic can turn that off.
 
 To repair or uninstall, use Open setup in Settings, About, or pick gachamod in Windows Settings, Apps, Installed apps.
 If gachamod won't open, setup can update it too: it offers Update when GitHub has a newer version.
-Setup opens in the theme gachamod last showed. Repair puts the program, its shortcuts and its Windows entries back.
-Uninstall leaves your mods in their folders; tick "Also delete gachamod's data" to move its settings, profiles and
+Setup opens in the theme gachamod last showed. Repair puts the program, its shortcuts, and its Windows entries back.
+Uninstall leaves your mods in their folders; tick "Also delete gachamod's data" to move its settings, profiles, and
 trash to the Recycle Bin too.
 
 Switching skins while you play has only been checked in Zenless Zone Zero so far. If you play Genshin, Star Rail,
-Wuthering Waves or Endfield, start your game, open Help, Check this game, and go through the steps. It takes about ten minutes
-and sends the answers to the developer (docs/testing.md).
+Wuthering Waves, or Endfield, start your game, open Help, Check this game, and go through the steps. It takes about ten minutes
+and sends the answers to me (docs/testing.md).
 
 ## What it does
 
@@ -42,17 +42,17 @@ and sends the answers to the developer (docs/testing.md).
 - Turns mods on and off by renaming folders the way 3DMigoto expects (`DISABLED Ellen - Bunny`), so nothing breaks
   if you stop using it. With one skin per character on, wearing a new skin takes off the old one.
 - Keeps each mod's toggles (the values you set with its hotkeys) when you turn it off and on again.
-- Profiles: save which mods are on and their options as a loadout with a name, colour, icon and banner, and switch
+- Profiles: save which mods are on and their options as a loadout with a name, colour, icon, and banner, and switch
   between them.
-- Shows a mod's hotkeys, options, missing files and conflicts with other mods, read from its .ini files.
+- Shows a mod's hotkeys, options, missing files, and conflicts with other mods, read from its .ini files.
 - Checks GameBanana for newer files of the mods you have.
-- Edits XXMI's launch settings (arguments, priority, FPS unlock and the like) and 3DMigoto's debug options, and can
+- Edits XXMI's launch settings (arguments, priority, FPS unlock, and the like) and 3DMigoto's debug options, and can
   press F10 in the game for you after a change.
 - Moves mods out of Integrated Mod Manager's folders if you used it before.
 
 ## .gachamod files
 
-A `.gachamod` file is a zip with some mods, their option values and optionally a profile. Export one from the
+A `.gachamod` file is a zip with some mods, their option values, and optionally a profile. Export one from the
 library or a profile, send it to another computer, and double-click it there to import. The format is described in
 `crates/gacha-core/src/pack.rs`.
 
@@ -85,7 +85,7 @@ in `target/release/bundle/setup`. It's slow and only needed to hand the app to s
 the setup window from source while `npm run dev` runs.
 
 `npm run release -- 0.1.1` publishes version 0.1.1: it sets the version, builds the installer, signs the update with
-`%USERPROFILE%\.tauri\gachamod.key`, pushes and makes the GitHub release that installed copies update from. Keep a
+`%USERPROFILE%\.tauri\gachamod.key`, pushes, and makes the GitHub release that installed copies update from. Keep a
 backup of that key. Without it, installed copies can't take another update.
 
 ## Licence

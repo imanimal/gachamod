@@ -31,6 +31,15 @@ export function Browse() {
 
   if (!game) return null;
   if (route.user) return <CreatorPage key={route.user} id={route.user} game={game} />;
+  // no GameBanana page yet (Petit Planet before launch): asking for game 0 would list every game's mods
+  if (!game.gamebananaId) {
+    return (
+      <div className="page gb-browse">
+        <PageHeader title={t("Browse")} icon="browse" sub={t("Mods for {game} on GameBanana", { game: gameName(game) })} />
+        <Empty icon="browse" title={t("GameBanana has no {game} page yet", { game: gameName(game) })} />
+      </div>
+    );
+  }
   return (
     <div className="page gb-browse">
       <PageHeader title={t("Browse")} icon="browse" sub={t("Mods for {game} on GameBanana", { game: gameName(game) })}

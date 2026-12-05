@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import { dialogs, errorText, hotkeys, library, type Character, type GameId, type ModEntry, type Profile } from "../../lib/api";
 import { charNoun } from "../../lib/games";
-import { t, tb, tn } from "../../lib/i18n";
+import { t, tb } from "../../lib/i18n";
 import { currentGame, go, goIn } from "../../lib/store";
 import { onColor as inkOn } from "../../lib/theme";
 import { Icon } from "../../ui/Icon";
@@ -92,7 +92,6 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
   const iconBtn = useRef<HTMLButtonElement>(null);
   const bannerBtn = useRef<HTMLButtonElement>(null);
   const shownName = name.trim() || (profile?.name ?? baseName(start));
-  const onNow = making ? knownProfiles(game)?.find((p) => p.active)?.modCount : undefined;
   // another profile with this combo loses it on save (one press, one profile), so the field says so first
   const holder = hotkey && hotkey !== (profile?.hotkey ?? "") ? knownProfiles(game)?.find((p) => p.id !== profile?.id && p.hotkey === hotkey) : undefined;
 
@@ -178,15 +177,12 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
               { value: "now", label: t("The mods on now"), title: t("Saves which mods are on now and their options") },
               { value: "empty", label: t("No mods"), title: t("Every mod off, for playing without mods") },
             ]} />
-            <span className="hint">{start !== "now" ? t("Switching to it turns every mod off, like a clean game.")
-              : onNow === undefined ? t("Saves the mods on now and their options.")
-              : tn(onNow, "Saves {n} mod on now, with the options.", "Saves {n} mods on now and their options.")}</span>
           </div>
         )}
         <TextField label={t("Description")} multiline rows={2} value={description} onChange={setDescription} placeholder={t("What this loadout is for")} />
         <div ref={keyRef}><HotkeyField label={t("In-game hotkey")} value={hotkey} onChange={(v) => { setHotkey(v); setTaken(null); }} taken={taken}
           hint={holder ? (making ? t("{name} uses {key}. Creating moves it here", { name: holder.name, key: hotkey }) : t("{name} uses {key}. Saving moves it here", { name: holder.name, key: hotkey }))
-            : keysOn ? t("Switches to this profile while the game runs and reloads mods, like Ctrl+Alt+1")
+            : keysOn ? undefined
             : <>{t("Profile hotkeys are turned off, so this key does nothing.")} <button type="button" className="link-btn" onClick={() => { onClose(); openHotkeySettings(); }}>{t("Hotkey settings")}</button></>} /></div>
       </div>
 
@@ -252,7 +248,7 @@ export function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
           {picture && <ProfileIcon profile={{ icon, name, color }} chars={chars} size={56} />}
           <span className="pe-file-t">
             <Button icon="image" variant={picture ? "secondary" : "primary"} onClick={() => void pick()}>{picture ? t("Pick another picture") : t("Pick a picture")}</Button>
-            <span className="hint">{picture ? pictureName(picture) : t("PNG, JPG, WebP or GIF. A square one fits best.")}</span>
+            <span className="hint">{picture ? pictureName(picture) : t("A square picture fits best.")}</span>
           </span>
           {picture && <Button size="sm" variant="ghost" icon="x" onClick={() => onIcon("")} title={t("Use the name's first letters instead")}>{t("Remove")}</Button>}
         </div>
@@ -350,14 +346,14 @@ function BannerPicker({ game, banner, onPick }: { game: GameId; banner: string; 
       ) : <p className="hint">{t("No mod previews in this game yet.")}</p>)}
       {tab === "link" && (
         <div className="banner-link">
-          <TextField value={link} onChange={setLink} placeholder="https://images.gamebanana.com/img/ss/mods/..." hint={t("Any image link, like one from a GameBanana mod page")} />
+          <TextField value={link} onChange={setLink} placeholder="https://images.gamebanana.com/img/ss/mods/..." />
           <Button onClick={useLink}>{t("Use")}</Button>
         </div>
       )}
       {tab === "file" && (
         <div className="banner-link">
           <Button icon="image" variant={banner ? "secondary" : "primary"} onClick={() => void pickFile()}>{banner ? t("Pick another picture") : t("Pick a picture")}</Button>
-          <span className="hint">{banner && !/^https?:/.test(banner) ? pictureName(banner) : t("PNG, JPG, WebP or GIF. A wide one fits best.")}</span>
+          <span className="hint">{banner && !/^https?:/.test(banner) ? pictureName(banner) : t("A wide picture fits best.")}</span>
         </div>
       )}
     </div>

@@ -48,14 +48,14 @@ export function InGamePanel({ game }: { game: GameId }) {
       {info && (
         <div className="live-all">
           <Toggle checked={on} disabled={!!busy} onChange={(v) => void run("all", () => setAll(game, v))} label={t("Pick skins with {key} while you play", { key: info.menu.key })}
-            hint={on ? t("Every character's mods stay loaded, so a skin you pick shows without pressing {key}: at once from the menu in the game, and when you go back to the game for one picked in gachamod. New mods join by themselves. With many mods the game takes longer to load them.", { key: reloadKeyOf(game) })
-              : t("Off: {key} does nothing in the game, and each character shows one skin until you change it in Mods.", { key: info.menu.key })} />
+            title={t("A skin you pick shows at once, without pressing {key}. With many mods the game takes longer to load.", { key: reloadKeyOf(game) })} />
+          {busy === "all" && <Fill value={switching} />}
         </div>
       )}
-      {on && <div className="live-all"><ReloadAfterChangeSwitch size="sm" label={t("Reload the game after each change")} /></div>}
+      {on && <div className="live-all"><ReloadAfterChangeSwitch size="sm" label={t("Reload mods after each change")} /></div>}
       {on && info?.blocked && <Blocked game={game} menu={info.menu} drawn={info.allowed} />}
       {on && <KeyClashNote game={game} />}
-      {on && info && <MenuOptions game={game} name={name} menu={info.menu} blocked={info.blocked} drawn={info.allowed} checked={info.checked} />}
+      {on && info && <MenuOptions game={game} name={name} menu={info.menu} drawn={info.allowed} checked={info.checked} />}
       {info === null && <div className="live-list"><Skeleton h="4.5rem" /><Skeleton h="4.5rem" /></div>}
       {info && info.groups.length > 0 && (
         <div className="live-list">
@@ -75,9 +75,9 @@ export function InGamePanel({ game }: { game: GameId }) {
                   <CharLink game={game} name={r.character} portrait />
                   <span className="hint">{live ? tn(r.mods.length, "{n} new mod", "{n} new mods") : tn(r.mods.length, "{n} mod", "{n} mods")}</span>
                   <span className="grow" />
-                  <Button size="sm" variant={live ? "secondary" : "primary"} icon="swap" busy={busy === `add-${r.character}`} disabled={!!busy}
+                  <Button size="sm" variant={live ? "secondary" : "primary"} icon="swap" busy={busy === `add-${r.character}`} progress={adding} disabled={!!busy}
                     title={live ? t("Add {mods} to {character}'s live skins", { mods: r.mods.map((m) => m.name).join(", "), character: r.character })
-                      : t("Every {character} mod stays loaded and you pick which one shows. The game reloads once to start", { character: r.character })}
+                      : t("Pick which {character} mod shows while you play. The game reloads once to start", { character: r.character })}
                     onClick={() => void run(`add-${r.character}`, () => makeLive(game, r.mods.map((m) => m.modId), `${r.character}`))}>
                     {live ? t("Add to live skins") : t("Switch in game")}
                   </Button>
@@ -111,8 +111,8 @@ function Blocked({ game, menu, drawn }: { game: GameId; menu: MenuSettings; draw
         <Icon name="warn" />
         <p>
           {drawn
-            ? t("This game runs as administrator and gachamod doesn't, so Windows keeps gachamod's keys away from it. {key} opens the plainer menu the game draws, not gachamod's menu over the game. After a change here, press {reload} in the game to load it. Running gachamod as administrator fixes both.", { key: menu.key, reload: reloadKeyOf(game) })
-            : t("This game runs as administrator and gachamod doesn't, so Windows keeps gachamod's keys away from it. {key} can't open gachamod's menu over the game. After a change here, press {reload} in the game to load it. Running gachamod as administrator fixes both.", { key: menu.key, reload: reloadKeyOf(game) })}
+            ? t("This game runs as administrator, so {key} opens the menu the game draws instead of the one over the game, and you press {reload} in the game after each change. Running gachamod as administrator fixes this.", { key: menu.key, reload: reloadKeyOf(game) })
+            : t("This game runs as administrator, so {key} can't open the menu over the game, and you press {reload} in the game after each change. Running gachamod as administrator fixes this.", { key: menu.key, reload: reloadKeyOf(game) })}
         </p>
       </div>
       <AdminRow />
@@ -123,8 +123,8 @@ function Blocked({ game, menu, drawn }: { game: GameId; menu: MenuSettings; draw
 /** How the menu opens while playing: gachamod's window over the game, or the plainer one the game draws. `drawn`: the
  *  game has the drawn menu (live.rs drawn_menu_open, or tester options on); `checked`: it has it without tester
  *  options, so it isn't marked as one. */
-function MenuOptions({ game, name, menu, blocked, drawn, checked }:
-  { game: GameId; name: string; menu: MenuSettings; blocked: boolean; drawn: boolean; checked: boolean }) {
+function MenuOptions({ game, name, menu, drawn, checked }:
+  { game: GameId; name: string; menu: MenuSettings; drawn: boolean; checked: boolean }) {
   // each change starts from the one before it, so quick changes don't put each other back
   const set = (patch: Partial<MenuSettings>) => void patchMenu(game, menu, patch);
   return (
@@ -133,25 +133,24 @@ function MenuOptions({ game, name, menu, blocked, drawn, checked }:
         <div className="live-menu-row">
           <span className="live-menu-l">{t("Menu while you play")}</span>
           <Segmented label={t("Menu while you play")} size="sm" value={menu.style} onChange={(style) => set({ style })} options={[
-            { value: "window", label: t("Over the game"), title: t("gachamod's menu on top of the game. Better, but needs borderless or windowed") },
+            { value: "window", label: t("Over the game"), title: t("Has pictures and search. Needs borderless or windowed mode") },
             { value: "game", label: t("Inside the game"), title: checked ? t("A plainer menu the game draws itself. Works in exclusive fullscreen")
               : t("A plainer menu the game draws itself. Works in exclusive fullscreen. A tester option in {game}", { game: name }) },
           ]} />
           {!checked && <Badge tone="info" onClick={openGameCheck}
-            title={t("In {game} the menu the game draws is a tester option. Click to check this game and send what works", { game: name })}>{t("Tester option")}</Badge>}
+            title={t("In {game} the menu the game draws is a tester option. Click to test it and send me what worked", { game: name })}>{t("Tester option")}</Badge>}
         </div>
       )}
       <MenuKeyFields game={game} menu={menu} />
       {drawn && <Checkbox checked={menu.fastSave} onChange={(fastSave) => set({ fastSave })} label={t("Show skins picked in the game right away")}
-        title={t("The game saves the values every second instead of every minute (settings_auto_save_interval in d3dx.ini), so a skin picked in the game's menu shows here at once. Starts after the game reloads mods")} />}
-      <p className="hint">{MENU_HINT[menu.style](menu.key, drawn)} {blocked ? t("Press {key} in the game after a change here.", { key: reloadKeyOf(game) }) : t("The game reloads once after a change here.")}</p>
+        title={t("A skin picked in the game's menu shows here within a second, not a minute. Changes the save interval in d3dx.ini")} />}
       {!drawn && (
-        <p className="hint row"><span>{t("For exclusive fullscreen, tester options add the menu the game draws.")}</span>
+        <p className="hint row"><span>{t("The menu over the game needs borderless or windowed mode. For exclusive fullscreen, turn on tester options.")}</span>
           <Button size="sm" variant="ghost" icon="settings" onClick={() => void setTester(true)}
             title={t("Turns on tester options. It asks first and says what they risk")}>{t("Tester options")}</Button></p>
       )}
-      <p className="hint live-keys">{t("The menu's Keys tab lists the toggle keys of the mods showing now. Click a key there to rebind it.")}
-        <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "settings", section: "keylist" })} title={t("Opens Key list in game: the key, where it shows and which mods it lists")}>{t("Key list settings")}</Button></p>
+      <p className="hint live-keys">
+        <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "settings", section: "keylist" })} title={t("Opens Key list in game: the key, where it shows, and which mods it lists")}>{t("Key list settings")}</Button></p>
     </div>
   );
 }
@@ -162,7 +161,7 @@ function LiveRow({ game, g, busy, run }: { game: GameId; g: LiveGroup; busy: str
     <div className="live-row">
       <div className="live-row-h">
         <CharLink game={game} name={g.character} portrait />
-        {g.waiting && <span className="hint" title={t("gachamod couldn't send the pick to the game, so the game shows it at the next reload")}>
+        {g.waiting && <span className="hint">
           {t("Shows after the game reloads mods ({key})", { key: reloadKeyOf(game) })}</span>}
         <span className="grow" />
         <IconButton size="sm" icon="x" label={t("Stop switching {name} in game. The skin showing stays on, the others turn off", { name: g.character })}

@@ -247,7 +247,6 @@
 .gb-lightbox-next { right: 1rem; }
 
 /* the variant picker */
-.gb-picker-hint { margin-bottom: var(--s-3); }
 .gb-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--s-3); }
 .gb-variant { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2); }
 .gb-variant-img { display: grid; place-items: center; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); overflow: hidden; background: var(--img-bg); color: var(--text-3); }

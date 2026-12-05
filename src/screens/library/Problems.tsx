@@ -19,7 +19,7 @@ import { FixesPanel } from "../tools/FixesPanel";
 import type { ProblemsSection } from "./problemsPlace";
 
 /** What the tab lists, for its hover tip and the page's subtitle. */
-export const problemsTip = () => t("Broken files, mods a game update broke, conflicts and key clashes");
+export const problemsTip = () => t("Broken files, mods a game update broke, conflicts, and key clashes");
 
 /** The panel each folded list is in. The list only draws once its panel has loaded, and not at all when it's empty. */
 const IN_PANEL: Partial<Record<ProblemsSection, ProblemsSection>> = { "fixes-muted": "fixes", "fixes-dismissed": "fixes" };

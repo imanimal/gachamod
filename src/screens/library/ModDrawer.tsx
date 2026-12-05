@@ -229,8 +229,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
       footer={<>
         <Button variant="danger" icon="trash" onClick={() => { onClose(); void trashMods(game, [mod]); }}
           title={trashDaysPref.get() > 0
-            ? tn(trashDaysPref.get(), "The files stay on your PC for {n} day. A short record stays in Mods, Trash so you can download it again", "The files stay on your PC for {n} days. A short record stays in Mods, Trash so you can download it again")
-            : t("The files are deleted right away. A short record stays in Mods, Trash so you can download it again")}>{t("Move to trash")}</Button>
+            ? tn(trashDaysPref.get(), "The files stay on your PC for {n} day. Undo or Mods, Trash puts it back", "The files stay on your PC for {n} days. Undo or Mods, Trash puts it back")
+            : t("The files are deleted right away. Undo or Mods, Trash can download it again from GameBanana")}>{t("Move to trash")}</Button>
         <span className="grow" />
         <Button variant="ghost" onClick={onClose}>{t("Close")}</Button>
       </>}>
@@ -362,9 +362,6 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           <Icon name={hold.kind === "update" ? "bell-off" : "hide"} />
           <div className="mod-drawer-health-t">
             <strong>{hold.kind === "update" ? t("Waiting for an update from the author") : t("Ignoring this mod's problems")}</strong>
-            <span>{hold.kind === "update"
-              ? t("The game update warning is hidden until you install a newer version. If that one is still broken, it warns again.")
-              : t("No red marks and nothing in Mods › Problems for this mod.")}</span>
             <span className="mod-drawer-health-a">
               {hold.kind === "update" && mod.source && (<>
                 <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
@@ -497,7 +494,7 @@ function GbStats({ mod, modId }: { mod: ModEntry; modId: number }) {
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif"];
 const extOfPath = (p: string) => p.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase() ?? "";
 const extOfType = (type: string) => ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[type] ?? null;
-const NOT_AN_IMAGE = t("Use a PNG, JPG, WebP or GIF image");
+const NOT_AN_IMAGE = t("Use a PNG, JPG, WebP, or GIF image");
 
 /** Setting the mod's own preview: pick a file, drop one on the preview (Tauri gives paths, the browser gives
  *  files) or paste one while the drawer is open. */

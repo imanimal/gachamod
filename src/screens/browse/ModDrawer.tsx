@@ -143,7 +143,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const foot = !newest ? null
     : queued?.state === "needsChoice" ? { icon: "layers" as const, label: t("Pick parts"), tip: t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
     : queued ? { icon: "downloads" as const, label: t("Show in Downloads"), tip: queueLabel(queued), run: () => go("downloads") }
-    : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
+    : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags, and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
     : installed.length ? { icon: "mods" as const, label: t("Show in Mods"), tip: openInMods, run: () => showInMods() }
     : archived ? { icon: "install" as const, label: t("Reinstall"), tip: t("Download {file} again. Your settings for it come back", { file: newest.name }), run: () => install(newest, undefined, true) }
     : { icon: "install" as const, label: t("Install"), tip: t("Download {file} and add it to Mods", { file: newest.name }), run: () => install(newest, undefined, true) };
@@ -187,7 +187,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
       </>}
       actions={<>
         {mod?.nsfw && <span className="gb-drawer-adult"><AdultSwitch value={nsfw} /></span>}
-        {mod && !tool && <IconButton icon="more" label={t("More actions (right-click or Shift+F10)")} onClick={(e) => openMenu(e.currentTarget, gbModItems(target?.id ?? here.id, mod, true))} />}
+        {mod && !tool && <IconButton icon="more" label={t("More actions (right-click or Shift+F10)")} onClick={(e) => openMenu(e.currentTarget, gbModItems(target?.id ?? here.id, mod, true, supportLinks))} />}
         {mod && !tool && <LikeButton id={mod.id} name={mod.name} />}
         <IconButton icon="external" label={t("Open on GameBanana")} onClick={() => openExternal(url)} />
       </>}>
@@ -196,7 +196,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             {installed.length > 0 && <Button variant="primary" icon="mods" title={switches ? t("Open your copy in Mods (switches to {game})", { game: switches }) : t("Open your copy in Mods")} onClick={() => showInMods()}>{t("Show in Mods")}</Button>}
             <Button icon="refresh" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</Button>
           </>}>
-            {installed.length > 0 ? t("GameBanana no longer has this mod's page. Your installed copy stays in Mods.") : t("GameBanana no longer has this mod's page.")}
+            {installed.length > 0 && t("Your installed copy stays in Mods.")}
           </Empty>
         : <Empty icon="warn" title={tool ? t("Couldn't load this fixer") : t("Couldn't load this mod")} actions={<Button icon="refresh" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</Button>}>{error}</Empty>)}
       {!mod && !error && (
@@ -233,7 +233,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             {installed.length > 0 && (target?.id === here.id
               ? <>
                 <Badge tone="ok" icon="check" title={t("In your mods. Click to see it there")} onClick={() => go({ view: "library", modId: installed[0]!.id })}>{t("Installed")}</Badge>
-                <span className="gb-mod-on" title={installed[0]!.enabled ? t("Turn it off") : t("Turn it on. Settings, Mods decides whether new mods start on")}>
+                <span className="gb-mod-on" title={installed[0]!.enabled ? t("Turn it off") : t("Turn it on")}>
                   <Toggle size="sm" checked={installed[0]!.enabled} onChange={(v) => void setOn(here.id, [installed[0]!], v)} label={installed[0]!.enabled ? t("On") : t("Off")} ariaLabel={mod.name} />
                 </span>
               </>
@@ -250,7 +250,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
               <ToolFiles tool={mod} game={target ?? here} older={older} setOlder={setOlder} />
             ) : (
               <>
-                {!target && mod.game && <p className="hint">{t("This is a mod for {game}, which isn't set up in gachamod.", { game: mod.game.name })}</p>}
+                {!target && mod.game && <p className="hint">{t("This is a mod for {game}, which gachamod doesn't manage.", { game: mod.game.name })}</p>}
                 <FileList mod={mod} game={target} installed={installed} archived={!!archived} snap={snap} older={older} setOlder={setOlder}
                   onInstall={install} onShow={showInMods} showTitle={openInMods} onMenu={(el, file, base, same) => setMenu({ el, file, base, same })} />
               </>
@@ -306,7 +306,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             { label: t("Move to trash"), icon: "trash", danger: true, hint: t("Remove it from Mods. It stays in the trash, with Undo in the toast"), onClick: () => { const m = menu; setMenu(null); if (target) void trashMods(target.id, [m.same!]); } },
           ] : [
             { label: t("Install alongside"), icon: "plus", hint: t("Add this file as a separate mod and keep {name}", { name: menu.base.name }), onClick: () => { const m = menu; setMenu(null); void install(m.file); } },
-            { label: t("Replace {name}", { name: menu.base.name }), icon: "swap", hint: t("Replace the installed file with this one. Options, tags and on/off state stay"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.base.id); } },
+            { label: t("Replace {name}", { name: menu.base.name }), icon: "swap", hint: t("Replace the installed file with this one. Options, tags, and on/off state stay"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.base.id); } },
           ]} />
         </Popover>
       )}
@@ -397,7 +397,7 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
       action = (
         <div className="row">
           <Badge tone="ok" icon="check" title={onShow ? (showTitle ?? t("Open it in Mods")) : undefined} onClick={onShow && (() => onShow(same))}>{t("Installed")}</Badge>
-          <IconButton icon="more" label={t("Reinstall, install alongside or move to trash")} onClick={(e) => onMenu(e.currentTarget, f, same, same)} />
+          <IconButton icon="more" label={t("Reinstall, install alongside, or move to trash")} onClick={(e) => onMenu(e.currentTarget, f, same, same)} />
         </div>
       );
     } else if (base) {
@@ -406,13 +406,13 @@ function FileList({ mod, game, installed, archived, snap, older, setOlder, onIns
       action = (
         <div className="row">
           <Button variant={f === newest && isNewer ? "primary" : "secondary"} icon={isNewer ? "update" : "swap"}
-            title={isNewer ? t("Replace {name} with this file. Options, tags and on/off state stay", { name: base.name }) : t("Install this file in place of {name}. Options, tags and on/off state stay", { name: base.name })}
+            title={isNewer ? t("Replace {name} with this file. Options, tags, and on/off state stay", { name: base.name }) : t("Install this file in place of {name}. Options, tags, and on/off state stay", { name: base.name })}
             onClick={() => onInstall(f, base.id)}>{isNewer ? t("Update") : t("Use this file")}</Button>
           <IconButton icon="more" label={t("Install alongside, or replace the installed copy")} onClick={(e) => onMenu(e.currentTarget, f, base)} />
         </div>
       );
     } else if (archived) {
-      action = <Button variant={f === newest ? "primary" : "secondary"} icon="install" title={t("Download it again. Your settings, tags and profile places for it come back")}
+      action = <Button variant={f === newest ? "primary" : "secondary"} icon="install" title={t("Download it again. Your settings, tags, and profile places for it come back")}
         onClick={() => onInstall(f)}>{t("Reinstall")}</Button>;
     } else {
       action = <Button variant={f === newest ? "primary" : "secondary"} icon="install" onClick={() => onInstall(f)} title={t("Download this file and add it to Mods")}
@@ -479,7 +479,7 @@ function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameSta
   };
   return (
     <>
-      <p className="hint">{t("You don't need to download it yourself. Fix on a broken mod gets the fixer it needs and runs it on that mod.")}</p>
+      <p className="hint">{t("You don't need to download it yourself. Attempt fix on a broken mod gets the fixer it needs and runs it on that mod.")}</p>
       <FileList mod={tool} game={game} installed={[]} archived={false} snap={NO_QUEUE} older={older} setOlder={setOlder}
         onInstall={() => {}} onMenu={() => {}} actionFor={action} />
     </>

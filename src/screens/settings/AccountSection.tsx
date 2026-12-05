@@ -36,11 +36,11 @@ function SubToastRow() {
   return (
     <>
       <SetRow id="set-gb-subcheck" label={t("Check subscribed mods every hour")}
-        hint={t("Asks GameBanana every hour whether a mod you subscribed to (the bell on a mod's page) has an update, and marks it Updated on Home. Off: gachamod asks nothing")}>
+        tip={t("Asks GameBanana every hour whether a mod you subscribed to (the bell on a mod's page) has an update, and marks it Updated on Home. Off: gachamod asks nothing")}>
         <Toggle checked={check} onChange={(v) => { void subCheckPref.set(v, v ? t("Turned on the hourly check for subscribed mods") : t("Turned off the hourly check for subscribed mods")).then(() => { if (v) void checkModSubs(); }); }} />
       </SetRow>
       <SetRow id="set-gb-subtoast" label={t("Tell me when subscribed mods update")}
-        hint={check ? t("Shows a message when the hourly check finds an update") : t("Needs the hourly check above")}>
+        hint={check ? undefined : t("Needs the hourly check above")}>
         <Toggle checked={on} disabled={!check} onChange={(v) => void subToastPref.set(v, v ? t("Turned on update messages for subscribed mods") : t("Turned off update messages for subscribed mods"))} />
       </SetRow>
     </>

@@ -131,9 +131,9 @@ export const chatbotOf = (id: ChatbotId | "" | null | undefined): Chatbot | unde
 /** A chatbot's hover tip: what answers in the app (`tool`, from botTool), or where it opens and whether the prompt is
  *  typed in for you. */
 export function chatbotTip(bot: Chatbot, installed: boolean, tool?: AppTool): string {
-  if (tool === "gemini-api") return t("Asks Gemini with your free key. The answer shows here, with nothing to copy or paste");
-  if (isKeyTool(tool)) return t("Asks {name} with your API key, billed to that account. The answer shows here, with nothing to copy or paste", { name: CLI_NAME[tool] });
-  if (tool) return t("Runs {name} on this PC with {plan}. The answer shows here, with nothing to copy or paste", { name: CLI_NAME[tool], plan: cliPlan(tool) });
+  if (tool === "gemini-api") return t("Asks Gemini with your free key. The answer shows here");
+  if (isKeyTool(tool)) return t("Asks {name} with your API key, billed to that account. The answer shows here", { name: CLI_NAME[tool] });
+  if (tool) return t("Runs {name} on this PC with {plan}. The answer shows here", { name: CLI_NAME[tool], plan: cliPlan(tool) });
   if (bot.id === "other") return t("Any other chatbot. The prompt is copied for you to paste");
   const site = new URL(bot.url).host;
   const how = bot.prefill ? t("Opens {site} with the prompt typed in", { site }) : t("Opens {site} and copies the prompt for you to paste", { site });
@@ -257,7 +257,7 @@ export const MODELS: Record<AppTool, ModelChoice[]> = {
     { value: "claude-fable-5-2", label: "Fable", title: t("Claude's most capable model, at twice the price of Opus") },
   ],
   "openai-api": [
-    { value: "", label: "Terra", title: t("GPT-6.1 Terra, the default here. Fast, and fine for renames, tags and themes") },
+    { value: "", label: "Terra", title: t("GPT-6.1 Terra, the default here. Fast, and fine for renames, tags, and themes") },
     { value: "gpt-6-luna", label: "Luna", title: t("About a tenth of Terra's price. Fine for renames and tags, weaker at themes") },
     { value: "gpt-6.2-sol", label: "Sol", title: t("OpenAI's everyday model, at twice Terra's price. Better at hard themes and odd inis") },
   ],
@@ -300,7 +300,7 @@ export function runOptsText(tool: AppTool, o: RunOpts): string {
 }
 
 /** The rules a CLI gets on top of the prompt, which already says everything about the job. */
-export const CLI_SYSTEM = "You are the AI helper inside gachamod, a mod manager for gacha games. Answer the request in one reply, exactly in the format it asks for, and don't ask questions back. The request may come with reference files (the app's stylesheets, a screen's HTML, mods' ini files): use them to get details right, like exact selectors, section names and what a mod draws. Never change, create or delete files, and never run commands.";
+export const CLI_SYSTEM = "You are the AI helper inside gachamod, a mod manager for gacha games. Answer the request in one reply, exactly in the format it asks for, and don't ask questions back. The request may come with reference files (the app's stylesheets, a screen's HTML, mods' ini files): use them to get details right, like exact selectors, section names, and what a mod draws. Never change, create, or delete files, and never run commands.";
 
 /** A file sent with a request for a chatbot that answers in the app: a CLI that can read files gets them in a folder
  *  of copies, the others as much as fits pasted after the request. `about` says what it is in a few words. */

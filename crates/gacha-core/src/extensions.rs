@@ -193,7 +193,7 @@ fn package_file(root: Option<&Path>, rel: &str, exts: &[&str], what: &str) -> Re
 pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
     if m.format > FORMAT { return Err(bad(format!("\"{}\" needs a newer gachamod", m.name))); }
     m.format = FORMAT;
-    if !valid_id(&m.id) { return Err(bad("The package id must be 2 to 40 lower case letters, digits and dashes, like \"build-notes\"")); }
+    if !valid_id(&m.id) { return Err(bad("The package id must be 2 to 40 lower case letters, digits, and dashes, like \"build-notes\"")); }
     m.name = m.name.trim().to_string();
     if m.name.is_empty() || m.name.chars().count() > 60 { return Err(bad("The package needs a name of up to 60 characters")); }
     if parse_version(&m.version).is_none() { return Err(bad(format!("\"{}\" isn't a version like 1.0.0", m.version))); }
@@ -219,7 +219,7 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
         }
     }
     if m.themes.is_empty() && m.character_tab.is_none() && m.page.is_none() {
-        return Err(bad("The package adds nothing. List themes, a characterTab or a page"));
+        return Err(bad("The package adds nothing. List themes, a characterTab, or a page"));
     }
     let mut net = Vec::new();
     for o in &m.permissions.net {
@@ -228,13 +228,13 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
     }
     m.permissions.net = net;
     for f in &m.permissions.files {
-        if !env_path_ok(f) { return Err(bad(format!("\"{f}\" in permissions.files must start with %LOCALAPPDATA%, %APPDATA%, %USERPROFILE% or another known folder"))); }
+        if !env_path_ok(f) { return Err(bad(format!("\"{f}\" in permissions.files must start with %LOCALAPPDATA%, %APPDATA%, %USERPROFILE%, or another known folder"))); }
     }
     for a in &mut m.needs {
         a.name = a.name.trim().to_string();
         if a.name.is_empty() { return Err(bad("Each app in \"needs\" needs a name")); }
         if let Some(u) = &a.url { if !https(u) { return Err(bad(format!("The link to {} must be https", a.name))); } }
-        if let Some(p) = a.paths.iter().find(|p| !env_path_ok(p)) { return Err(bad(format!("\"{p}\" must start with %LOCALAPPDATA%, %PROGRAMFILES% or another known folder"))); }
+        if let Some(p) = a.paths.iter().find(|p| !env_path_ok(p)) { return Err(bad(format!("\"{p}\" must start with %LOCALAPPDATA%, %PROGRAMFILES%, or another known folder"))); }
         if let Some(r) = &a.running {
             let o = origin_of(r).ok_or_else(|| bad(format!("\"running\" for {} must be an http link on this PC or an https link", a.name)))?;
             if !m.permissions.net.contains(&o) { return Err(bad(format!("Add {o} to permissions.net to check whether {} runs", a.name))); }

@@ -36,7 +36,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".view > .page; .home, .library, .characters, .settings", what: "scrolling area, then the screen's column with the screen's name" },
       { sel: ".nogame", what: "first-load wait and crash page" },
       { sel: ".hint, .muted, .sub-h", what: "faint text, small headings" },
-      { sel: "a, .qlink, .link-btn", what: "links; .qlink opens a character, creator or category" },
+      { sel: "a, .qlink, .link-btn", what: "links; .qlink opens a character, creator, or category" },
       { sel: "kbd, .kbd", what: "key caps" },
       { sel: "::-webkit-scrollbar-thumb, ::selection, :focus-visible", what: "scrollbar, selection, focus ring (outline in --ring)" },
     ],
@@ -63,7 +63,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".side; [data-collapsed]", what: "the sidebar; folded to an icon rail" },
       { sel: ".side-top > .player-card (.player-banner, .player-av, .player-name, .player-title) | .side-me, .side-fold", what: "GameBanana account (a picture when folded), fold key" },
       { sel: ".side-game > .side-game-cur (.gbadge, .side-game-t, .side-game-s), .side-games (.side-g); .running", what: "current game card, row of other games" },
-      { sel: ".side-nav > .nv (.i, .nv-t, .nv-b); .on, :disabled, [data-view]", what: "view buttons; .on is open; data-view is home, browse, library, characters, downloads, tools or settings" },
+      { sel: ".side-nav > .nv (.i, .nv-t, .nv-b); .on, :disabled, [data-view]", what: "view buttons; .on is open; data-view is home, browse, library, characters, downloads, tools, or settings" },
       { sel: ".nv-b; .t-bad, .t-warn, .t-ok, .t-run", what: "count badge; an empty .t-run is a pulsing dot" },
       { sel: ".side-prof > .side-prof-h (.side-h, .side-hk), .side-prof-list (.side-p)", what: "profiles heading and list" },
       { sel: ".side-p > .pthumb-mini, .side-p-t, .side-p-on; .on, .side-p-add", what: "a profile, --p-color is the colour; .on is active" },
@@ -101,7 +101,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".check > .check-box (.i), .check-t; .on, .off", what: "checkbox" },
       { sel: ".swatch; .on", what: "round colour button, --c is the colour" },
       { sel: ".pchips .pchip (.pchip-img, .pchip-t, .pchip-n); .on", what: "row of round character pictures" },
-      { sel: ".side-row > .ibtn.btn-secondary.side-arrow; .is-l, .is-r, .is-on", what: "frame of a row that scrolls sideways, with a small arrow at each end, shown (.is-on) while there is more that way. The row fades out at that end ([data-more-l], [data-more-r], --side-fade)" },
+      { sel: ".side-row > .ibtn.btn-secondary.side-arrow; .is-l, .is-r, .is-on", what: "frame of a row that scrolls sideways, with a small arrow at each end, shown (.is-on) while there's more that way. The row fades at that end ([data-more-l], [data-more-r], --side-fade)" },
     ],
   },
   {
@@ -176,7 +176,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
   {
     id: "downloads", name: "Downloads screen", parts: [
       { sel: ".dl-list > .dl-item > .dl-thumb, .dl-main (.dl-name, .dl-line, .progress), .dl-act", what: "one download" },
-      { sel: ".dl-item; .is-done, .is-cancelled", what: "is-<state>: waiting, downloading, installing, needsChoice, done, failed or cancelled" },
+      { sel: ".dl-item; .is-done, .is-cancelled", what: "is-<state>: waiting, downloading, installing, needsChoice, done, failed, or cancelled" },
       { sel: ".dl-group-h", what: "a game's heading when all games show" },
     ],
   },

@@ -26,14 +26,14 @@ export function MenuKeyFields({ game, menu, open }: { game: GameId; menu: MenuSe
       <div className="live-menu-row">
         <HotkeyField label={t("Key that opens it")} value={menu.key} bareF keep reloadKey={reloadKeyOf(game)} reset="F7" onChange={(key) => { if (key && key !== menu.key) set({ key }); }} />
         <Checkbox checked={ask !== "0"} onChange={(v) => setAsk(v ? "1" : "0")} label={t("Say when another app uses this key")}
-          title={t("When Medal, OBS, Steam or another recorder listens for the key that opens the skin menu, gachamod says so and offers a free key. The note on this page shows either way")} />
+          title={t("When Medal, OBS, Steam, or another recorder listens for the key that opens the skin menu, gachamod says so and offers a free key. The note on this page shows either way")} />
         <Checkbox checked={menu.pad} onChange={(pad) => set({ pad })} label={t("Use a controller in the menu")}
-          title={t("Both sticks pressed in open it, the D-pad moves, A shows a skin and B closes it. Menu keys changes the buttons")} />
+          title={t("Both sticks pressed in open it, the D-pad moves, A shows a skin, and B closes it. Menu keys changes the buttons")} />
       </div>
       <KeptKeys />
       <MenuKeys menu={menu} open={open} onChange={(update, label, say) => void patchMenu(game, menu, (m) => ({ binds: update(m.binds) }), label, say)} />
       <details className="live-binds">
-        <summary title={t("Keys in gachamod's menu over the game that stay the same, and the game's reload key")}>{t("Other keys")}</summary>
+        <summary title={t("Keys in the menu over the game that can't be changed, and the game's reload key")}>{t("Other keys")}</summary>
         <KeyRows rows={[reloadShortcut(reloadKeyOf(game)), ...OVERLAY_SHORTCUTS]} />
       </details>
     </>

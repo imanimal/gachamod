@@ -141,7 +141,7 @@ function GamesSection() {
       {community.length > 0 && <>
         <h3 className="sub-h" id="set-community">{t("Community games")}</h3>
         <p className="hint set-note" title={t("3DMigoto is the program that loads mods into the game. XXMI Launcher bundles one per game for the games above")}>
-          {t("XXMI Launcher doesn't support these. Each needs a separate 3DMigoto loader: get it from the link, then pick the folder (the one with d3dx.ini). Installing, turning mods on and off, profiles and Browse work the same.")}</p>
+          {t("XXMI Launcher doesn't support these. Each needs a separate 3DMigoto loader: get it from the link, then pick the folder (the one with d3dx.ini).")}</p>
         <div className="set-games">{community.map((g) => <GameRow key={g.id} game={g} />)}</div>
       </>}
     </Panel>
@@ -274,7 +274,6 @@ function ModFoldersSection() {
   const pick = (g: GameState) => pickModsFolder(g.id);
   return (
     <Panel title={t("Mods folders")} icon="folder" id="mod-folders" actions={<Button icon="search" busy={busy} onClick={() => void detect()} title={t("Look for XXMI Launcher and each game's Mods folder again")}>{t("Detect again")}</Button>}>
-      <p className="hint set-note">{t("gachamod finds each game's Mods folder from the mod loader. Pick another one here when your mods are somewhere else.")}</p>
       <div className="set-games">
         {list.map((g) => {
           const dir = g.modsDir;
@@ -376,7 +375,7 @@ function XxmiSection() {
       {asking && st && (
         <Confirm title={t("Uninstall XXMI Launcher?")} yes={t("Uninstall")} danger onClose={() => setAsking(false)}
           onYes={async () => { if (await uninstallLoaders()) load(); }}>
-          <p>{t("XXMI Launcher, every game's mod loader and their shortcuts go to the Recycle Bin.")}</p>
+          <p>{t("XXMI Launcher, every game's mod loader, and their shortcuts go to the Recycle Bin.")}</p>
           <p className="hint">{t("Your Mods folders and saved mod settings stay in {folder}. Installing again picks them up.", { folder: st.root ?? "" })}</p>
         </Confirm>
       )}
@@ -469,26 +468,26 @@ function RepairSection() {
   const dir = useDataDir();
   useEffect(() => { about.setupAvailable().then(setSetup).catch(() => {}); }, []);
   return (
-    <Panel title={t("Repair, reset or uninstall")} icon="tool" id="repair">
+    <Panel title={t("Repair, reset, or uninstall")} icon="tool" id="repair">
       <div className="set-rows">
         {setup && (
           <div className="set-row">
-            <span><b>{t("Repair or uninstall")}</b><span className="hint">{t("Opens gachamod setup in this theme. Repair puts gachamod's files and shortcuts back and keeps your mods and settings")}</span></span>
-            <Button size="sm" icon="tool" onClick={() => about.openSetup().catch((e) => toast(errorText(e), true))} title={t("Opens gachamod setup. A repair closes gachamod while it works")}>{t("Open setup")}</Button>
+            <span><b>{t("Repair or uninstall")}</b></span>
+            <Button size="sm" icon="tool" onClick={() => about.openSetup().catch((e) => toast(errorText(e), true))} title={t("Opens gachamod setup. Repair keeps your mods and settings, and closes gachamod while it works")}>{t("Open setup")}</Button>
           </div>
         )}
         <div className="set-row" id="set-reset">
-          <span><b>{t("Reset gachamod")}</b><span className="hint">{t("Starts over as if just installed. Your mods stay in their Mods folders, and the old settings, profiles and library go to a backup in the data folder")}</span></span>
+          <span><b>{t("Reset gachamod")}</b></span>
           <Button size="sm" variant="ghost" icon="undo" onClick={() => setAsking(true)} title={t("Asks first, then restarts gachamod")}>{t("Reset")}</Button>
         </div>
       </div>
       {asking && (
         <Confirm title={t("Reset gachamod?")} yes={t("Reset and restart")} danger onClose={() => setAsking(false)} onYes={resetApp}>
-          <p>{t("gachamod restarts with nothing set up: no settings, profiles, tags, favourites or GameBanana sign-in.")}</p>
-          <p className="hint">{t("Your mods, games and XXMI Launcher aren't touched. The old data moves to a backup folder, and downloads and caches are deleted. Logs and earlier backups stay until you delete them.")}</p>
+          <p>{t("gachamod restarts with nothing set up: no settings, profiles, tags, favourites, or GameBanana sign-in.")}</p>
+          <p className="hint">{t("Your mods, games, and XXMI Launcher aren't touched. The old data moves to a backup folder, and downloads and caches are deleted. Logs and earlier backups stay until you delete them.")}</p>
           <div className="row">
             {dir && <Button size="sm" variant="ghost" icon="folder" onClick={() => shell.openPath(dir).catch((e) => toast(errorText(e), true))} title={t("Open {path}", { path: dir })}>{t("Show data folder")}</Button>}
-            <Button size="sm" variant="ghost" icon="history" onClick={() => { setAsking(false); go({ view: "settings", section: "disk-backups" }); }} title={t("Shows each backup: what it is, when it was made and the size")}>{t("View backups")}</Button>
+            <Button size="sm" variant="ghost" icon="history" onClick={() => { setAsking(false); go({ view: "settings", section: "disk-backups" }); }} title={t("Shows each backup: what it is, when it was made, and the size")}>{t("View backups")}</Button>
           </div>
         </Confirm>
       )}

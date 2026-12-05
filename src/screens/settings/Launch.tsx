@@ -26,19 +26,19 @@ import "../tools/tools.css";
 type ExtraInfo = { label: string; hint?: string; max?: number };
 /** Plain labels for XXMI's game switches, in the order they show. Anything else shows under "Other" with its raw key. */
 const EXTRA_LABELS: Record<string, ExtraInfo> = {
-  configure_game: { label: t("Set in-game graphics for mods"), hint: t("XXMI sets the graphics options mods need before each start") },
+  configure_game: { label: t("Set in-game graphics for mods") },
   disable_wounded_fx: { label: t("Turn off wounded effect"), hint: t("Most mods' textures break after a few hits while it's on") },
   force_max_lod_bias: { label: t("LOD bias on Ultra High"), hint: t("Mod textures are made for this setting") },
   mesh_lod_distance_lod_base_fov: { label: t("Mesh LOD base FOV"), hint: t("Higher keeps the full character model, the one mods replace, at farther camera distances. 165 by default") },
   resource_tier: { label: t("Client resource quality"), hint: t("Pick a tier you have installed. A missing one crashes the game while loading") },
-  unlock_fps: { label: t("Raise FPS limit"), hint: t("Sets the game's frame rate limit to the value below before each start") },
-  unlock_fps_value: { label: t("FPS limit"), hint: t("120, 180 or 240 cause the fewest glitches") },
+  unlock_fps: { label: t("Raise FPS limit") },
+  unlock_fps_value: { label: t("FPS limit"), hint: t("120, 180, or 240 cause the fewest glitches") },
   enable_hdr: { label: t("HDR"), hint: t("Needs an HDR display with HDR on in Windows") },
 };
 /** Where XXMI does something different for one game. */
 const GAME_LABELS: Record<string, Record<string, ExtraInfo>> = {
   gi: {
-    configure_game: { label: t("Turn off dynamic character resolution"), hint: t("XXMI turns it off before each start. Mods break with it on") },
+    configure_game: { label: t("Turn off dynamic character resolution"), hint: t("Mods break with it on") },
     unlock_fps: { label: t("Raise FPS limit"), hint: t("Starts the game through an FPS unlocker that stays open in the background") },
     unlock_fps_value: { label: t("FPS limit"), max: 120,
       hint: t("120 at most. Above 120 Genshin Impact stops the game with \"Illegal tool detected\" (10612-4001), so gachamod sets a higher limit back to 120 before each start") },
@@ -288,7 +288,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
     <Panel title={t("Launch options")} icon="play" id="launch" actions={<>{picker}<SavedTag at={l.savedAt} /></>}>
       <Blocked l={l} />
       <div className="tools-grid">
-        {game.xxmi && <Field label={t("Start with")} hint={lock("via") ?? (viaXxmi ? t("XXMI Launcher loads the mods and applies these settings") : t("gachamod starts the game's exe. Mods need another loader"))}>
+        {game.xxmi && <Field label={t("Start with")} hint={lock("via") ?? (viaXxmi ? undefined : t("gachamod starts the game's exe. Mods need another loader"))}>
           <Segmented value={cfg.via} onChange={(v) => update({ via: v })} label={t("Start with")} disabled={!!cfg.locked.via}
             options={[{ value: "xxmi", label: "XXMI" }, { value: "direct", label: t("Game exe") }]} />
         </Field>}
@@ -299,7 +299,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
             onChange={(v) => update({ customExe: v || null })} disabled={!!lock("customExe")} hint={lock("customExe")} />
         )}
         <Select label={t("Priority")} value={cfg.processPriority || "NORMAL"} onChange={(v) => update({ processPriority: v })} disabled={!!cfg.locked.processPriority}
-          options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] ?? p }))} hint={lock("processPriority") ?? t("Which programs Windows runs first when the CPU is busy. It doesn't raise FPS. Normal is best: High and Realtime can make sound, input and other apps stutter")} />
+          options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] ?? p }))} hint={lock("processPriority") ?? t("Which programs Windows runs first when the CPU is busy. It doesn't raise FPS. Normal is best: High and Realtime can make sound, input, and other apps stutter")} />
         <Select label={t("Window")} value={cfg.windowMode || "BORDERLESS"} onChange={(v) => update({ windowMode: v })}
           options={WINDOW_MODES} hint={lock("windowMode")} disabled={!!cfg.locked.windowMode} />
       </div>
@@ -312,8 +312,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
           <h3 className="sub-h">{t("{game} options", { game: gameShort(game) })}</h3>
           {known.map(([k, v]) => <Extra key={k} k={k} v={v} info={infoOf(k)} locked={extraLock(k)} onChange={(nv) => update({ extras: { ...cfg.extras, [k]: nv } })} />)}
           {game.id === "gi" && "unlock_fps_value" in cfg.extras && (
-            <Toggle checked={!capOff} onChange={(v) => { setFpsCap(v ? "1" : "0"); if (v) update({}); }} label={t("Keep the FPS limit at 120 or lower")}
-              hint={t("On: a higher limit is set back to 120 when you save it and before each start, in XXMI Launcher too. Off: the value stays as you set it")} />
+            <Toggle checked={!capOff} onChange={(v) => { setFpsCap(v ? "1" : "0"); if (v) update({}); }} label={t("Keep the FPS limit at 120 or lower")} />
           )}
         </div>
       )}
@@ -336,7 +335,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
       )}
       {game.id === "zzz" && viaXxmi && (
         <Toggle checked={steamPrep !== "0"} onChange={(v) => setSteamPrep(v ? "1" : "0")} label={t("Restart Steam when Play needs it")}
-          hint={t("The Steam copy only starts from Steam. Play switches XXMI Launcher's Game Launch to Steam and, when Steam holds other launch options, closes Steam, sets them and starts it again. Off: Play leaves Steam and XXMI Launcher alone, and the game may not start")} />
+          hint={t("The Steam copy only starts from Steam, so Play may close Steam and start it again. Off: the game may not start")} />
       )}
       <Toggle checked={cfg.closeOnLaunch} onChange={(v) => update({ closeOnLaunch: v })} label={t("Close gachamod when the game starts")}
         hint={background ? t("gachamod moves to the tray, so automatic reloads keep working") : t("Automatic reloads stop while gachamod is closed")} />
@@ -361,8 +360,7 @@ function KickFix({ name, children }: { name: string; children?: ReactNode }) {
       </p>
       {children}
       <Toggle checked={on} onChange={(v) => void setKickFixDone(v)} label={t("I did this fix")} hint={hint} />
-      <Toggle checked={warn !== "0"} onChange={(v) => setWarn(v ? "1" : "0")} label={t("Warn before starting with mods")}
-        hint={t("Shows the warning before each start of {game} with mods while the fix isn't done. Off: Play starts the game straight away", { game: name })} />
+      <Toggle checked={warn !== "0"} onChange={(v) => setWarn(v ? "1" : "0")} label={t("Warn before starting with mods")} />
     </div>
   );
 }

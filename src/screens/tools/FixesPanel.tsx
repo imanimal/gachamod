@@ -104,7 +104,7 @@ export function FixesPanel({ game }: { game: GameId }) {
           <div className="row">
             <span className="grow">{dead.length === 1 ? t("{mod} needs an update from the author", { mod: dead[0]!.name }) : tn(dead.length, "{n} mod needs an update from their author", "{n} mods need an update from their author")}</span>
             <Button size="sm" icon="bell-off" busy={busy === "mute"} disabled={!!busy}
-              title={t("Turns them off and stops warning about them. Undo or Unmute turns them back on. A newer version from the author shows up again if it's still broken")}
+              title={t("Turns them off and stops warning about them. Unmute turns them back on")}
               onClick={() => void run("mute", () => muteDeadEnds(game, dead))}>{dead.some((r) => r.enabled) ? t("Turn off and mute") : t("Mute")}</Button>
           </div>
           <Checkbox checked={autoMute} label={t("Always turn off and mute mods that need their author")}
@@ -183,14 +183,14 @@ function DownloadedFixers({ game }: { game: GameId }) {
   return (
     <details className="tp-ignored fx-sources">
       <summary className="hint" title={t("Programs gachamod downloaded to fix mods. They only run when you choose a fix")}>{t("Downloaded fixers ({n})", { n: files.length })}</summary>
-      <p className="hint">{t("{size} on disk. A deleted fixer is downloaded again the next time a mod needs it.", { size: formatBytes(total) })}</p>
+      <p className="hint">{t("{size} on disk.", { size: formatBytes(total) })}</p>
       <ul className="tp-list">
         {files.map((f) => (
           <li key={f.fileId} className="fx-source">
             <div className="row">
               <span className="grow">{f.tool}</span>
               <Button size="sm" variant="ghost" icon="folder" title={t("Open the folder in File Explorer")} onClick={() => void open(f)}>{t("Open folder")}</Button>
-              <Button size="sm" variant="ghost" icon="trash" busy={busy.has(`remove:${f.fileId}`)} title={t("Delete this fixer's folder")} onClick={() => void removeFixer(game, f)}>{t("Delete")}</Button>
+              <Button size="sm" variant="ghost" icon="trash" busy={busy.has(`remove:${f.fileId}`)} title={t("Delete this fixer. It downloads again when a mod needs it")} onClick={() => void removeFixer(game, f)}>{t("Delete")}</Button>
             </div>
             <span className="hint">{stops([f.file, f.size ? formatBytes(f.size) : "", timeAgo(f.at)].filter(Boolean))}</span>
           </li>

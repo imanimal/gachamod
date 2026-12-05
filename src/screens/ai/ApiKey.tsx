@@ -12,19 +12,19 @@ import { t } from "../../lib/i18n";
 function words(p: KeyProvider) {
   switch (p) {
     case "claude": return {
-      about: t("Claude can answer here with an API key from the Claude Console. Click Create key there, copy the key and paste it below. Each request is billed to your Anthropic account by how much it sends and gets back."),
+      about: t("Claude can answer here with an API key from the Claude Console. Each request is billed to your Anthropic account."),
       saved: t("A Claude API key is saved, so Claude answers here in gachamod."),
       get: t("Get a key"), getTip: t("Opens the Claude Console. Sign in and click Create key"),
       saveTip: t("Checks the key with Anthropic and saves it (Enter)"),
     };
     case "openai": return {
-      about: t("ChatGPT can answer here with an OpenAI API key. Click Create new secret key there, copy the key and paste it below. Each request is billed to your OpenAI account by how much it sends and gets back."),
+      about: t("ChatGPT can answer here with an OpenAI API key. Each request is billed to your OpenAI account."),
       saved: t("An OpenAI API key is saved, so ChatGPT answers here in gachamod."),
       get: t("Get a key"), getTip: t("Opens OpenAI's API keys page. Sign in and click Create new secret key"),
       saveTip: t("Checks the key with OpenAI and saves it (Enter)"),
     };
     default: return {
-      about: t("Gemini can answer here with a free key from Google AI Studio. Click Create API key there, copy the key and paste it below. Free keys have a daily limit, and Google may use what you send to improve Google's models."),
+      about: t("Gemini can answer here with a free key from Google AI Studio. Free keys have a daily limit, and Google may use what you send to improve Google's models."),
       saved: t("A free Gemini key is saved, so Gemini answers here in gachamod."),
       get: t("Get a free key"), getTip: t("Opens Google AI Studio. Sign in with any Google account and click Create API key"),
       saveTip: t("Checks the key with Google and saves it (Enter)"),

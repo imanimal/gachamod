@@ -67,16 +67,12 @@ export function ColorPicker({ anchor, value, onPick, onClose, label }: { anchor:
   return (
     <Popover anchor={anchor} onClose={onClose} label={label} width="19em">
       <div className="cpick">
-        <div className="cpick-prev">
+        <div className="cpick-prev" title={moved ? t("Text in this colour is shown a shade lighter or darker where it would be hard to read")
+          : faint ? t("Buttons in this colour get a thin edge so they stand out") : undefined}>
           <span className="cpick-fill" style={{ background: hex, color: onColor(hex) } as CSSProperties}>Aa</span>
           <span className="cpick-ink cpick-dark" style={{ color: onDark }}>Aa</span>
           <span className="cpick-ink cpick-light" style={{ color: onLight }}>Aa</span>
         </div>
-        {(moved || faint) && (
-          <p className="hint cpick-note">
-            {moved ? t("Text in this colour is shown a shade lighter or darker where it would be hard to read") : t("Buttons in this colour get a thin edge so they stand out")}
-          </p>
-        )}
         <div className="cpick-presets" role="group" aria-label={t("Colours")}>
           {PRESETS.map((p) => (
             <button key={p} type="button" className={`swatch cpick-sw${p === hex ? " on" : ""}`} style={{ "--c": p } as CSSProperties}

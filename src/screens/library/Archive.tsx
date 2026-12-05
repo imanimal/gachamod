@@ -209,14 +209,14 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     const step = queuedStep && updateInQueue(queuedStep);
     // what the Files on PC or Record only tag means, also in the item's tip so keyboard and controller users see it
     const kept = !files
-      ? t("The mod's files were deleted from your PC. Only the name, settings and GameBanana link are kept, so Download again gets it back with the settings")
+      ? t("The mod's files were deleted from your PC. Only the name, settings, and GameBanana link are kept, so Download again gets it back with the settings")
       : e.filesUntil
         ? t("The mod's files are still on your PC until {date}. Put back restores them as they were", { date: new Date(e.filesUntil * 1000).toLocaleDateString() })
         : t("The mod's files are still on your PC. Put back restores them as they were");
     return {
       key: e.key,
       title: e.name,
-      tip: files ? t("{mod}. {kept}. Enter puts it back, arrow keys move between mods", { mod: e.name, kept }) : t("{mod}. {kept}. Enter downloads it again, arrow keys move between mods", { mod: e.name, kept }),
+      tip: files ? t("{mod}. {kept}. Enter puts it back", { mod: e.name, kept }) : t("{mod}. {kept}. Enter downloads it again", { mod: e.name, kept }),
       keys: (k) => {
         // Delete: the selection when this one is in it, else this one
         if (k.key === "Delete" && !k.ctrlKey && !k.altKey && !k.metaKey) { k.preventDefault(); if (picked.has(e.key) && sel.length > 1) forgetMany(sel); else forget(e); return true; }
@@ -355,7 +355,6 @@ function RecycleChoice({ list, all, onChoose, onClose }:
           <Checkbox checked={remember} onChange={setRemember} label={t("Remember my choice")}
             title={t("Stops asking and does the same next time")} />
         </p>
-        <p className="hint">{t("You can change this later in Settings, under Trash and removed mods.")}</p>
         <Button size="sm" variant="ghost" icon="settings" title={t("Opens Settings, Trash and removed mods")}
           onClick={() => { onClose(); go({ view: "settings", section: "set-trash-unsourced" }); }}>{t("Open setting")}</Button>
       </div>

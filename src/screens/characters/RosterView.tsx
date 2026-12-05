@@ -10,8 +10,10 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEven
 import { dialogs, fileUrl, type GameId, type ModEntry } from "../../lib/api";
 import { charCount, charNoun } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
+import { oxford } from "../../lib/notes";
 import { usePortrait, usePortraitBatch } from "../../lib/portraits";
 import { useNsfw } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { consumeRoute, emitApp, go, useRoute } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { menuHandler } from "../../ui/ContextMenu";
@@ -103,7 +105,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
         actions={<>
           {tabs}
           <SearchField value={search} onChange={setSearch} className="library-search" placeholder={t("Search {noun} or mods", { noun: noun.toLowerCase() })}
-            title={t("Finds {noun} by name, and by their mods' names, tags and creators. Enter goes to the first one", { noun: noun.toLowerCase() })}
+            title={t("Finds {noun} by name, and by their mods' names, tags, and creators. Enter goes to the first one", { noun: noun.toLowerCase() })}
             onEnter={() => ref.current?.querySelector<HTMLElement>(".roster-tile")?.focus()} />
           <Toggle checked={view.onlyWithMods} onChange={(v) => setView({ onlyWithMods: v })} label={t("Only with mods")}
             title={t("Leave out {noun} with no mods installed", { noun: noun.toLowerCase() })} />
@@ -137,7 +139,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
               <Button variant="primary" icon="mods" onClick={() => go({ view: "library", tab: "all", search: q })}
                 title={t("Opens All mods with this search")}>{tn(hits, "Show {n} matching mod", "Show {n} matching mods")}</Button>
             )}>
-            {q ? t("Try part of the name, like \"ell\".") : view.onlyWithMods ? t("Turn off \"Only with mods\" to see everyone.") : t("They come from GameBanana's list for this game and from the mods you have.")}
+            {!q && view.onlyWithMods ? t("Turn off \"Only with mods\" to see everyone.") : null}
           </Empty>
         )
       ) : (

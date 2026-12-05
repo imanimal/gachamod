@@ -73,7 +73,7 @@ pub fn listed(prompt: &str, files: &[Written]) -> String {
     if files.is_empty() {
         return prompt.to_string();
     }
-    let mut out = format!("{prompt}\n\nReference files in the current folder. Read the ones that help with your file tools (Read, Glob, Grep). They are copies for this request only: don't change, create or delete files.\n");
+    let mut out = format!("{prompt}\n\nReference files in the current folder. Read the ones that help with your file tools (Read, Glob, Grep). They are copies for this request only: don't change, create, or delete files.\n");
     for f in files {
         let _ = write!(out, "\n- {} ({}){}", f.path, size(f.size), if f.about.is_empty() { String::new() } else { format!(": {}", f.about) });
     }

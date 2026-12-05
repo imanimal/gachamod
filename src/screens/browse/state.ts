@@ -49,15 +49,15 @@ export const sortLabel = (s: BrowseSort) => SORTS.find((x) => x.value === s)?.la
 /** `en`: the English label, to match GameBanana's category names. */
 export const KINDS: Array<{ value: GbKind; en: string; label: string; title: string }> = [
   { value: "outfit", en: "Outfits", label: t("Outfits"), title: t("Character outfits and model edits") },
-  { value: "texture", en: "Recolors and textures", label: t("Recolors and textures"), title: t("Recolors, makeup, face and texture edits") },
+  { value: "texture", en: "Recolors and textures", label: t("Recolors and textures"), title: t("Recolors, makeup, face, and texture edits") },
   { value: "weapon", en: "Weapons", label: t("Weapons"), title: t("Weapon models") },
-  { value: "tool", en: "Tools and fixes", label: t("Tools and fixes"), title: t("Shaders, effect removers, camera mods and other fixes") },
-  { value: "ui", en: "UI", label: t("UI"), title: t("Menus, icons and loading screens") },
-  { value: "other", en: "Other", label: t("Other"), title: t("NPCs, objects and the rest") },
+  { value: "tool", en: "Tools and fixes", label: t("Tools and fixes"), title: t("Shaders, effect removers, camera mods, and other fixes") },
+  { value: "ui", en: "UI", label: t("UI"), title: t("Menus, icons, and loading screens") },
+  { value: "other", en: "Other", label: t("Other"), title: t("NPCs, objects, and the rest") },
 ];
 /** A type's tip for one game (Other names Bangboo in Zenless Zone Zero). */
 export const kindTitle = (k: { value: GbKind; title: string }, game: GameId) =>
-  k.value === "other" && game === "zzz" ? t("NPCs, Bangboo, objects and the rest") : k.title;
+  k.value === "other" && game === "zzz" ? t("NPCs, Bangboo, objects, and the rest") : k.title;
 export const kindLabel = (k: GbKind | null) => (k ? KINDS.find((x) => x.value === k)?.label ?? t("All types") : t("All types"));
 
 /** What a visit starts with: GameBanana's Ripe feed (new and just updated mods getting attention), nothing filtered.

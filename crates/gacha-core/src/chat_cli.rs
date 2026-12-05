@@ -673,7 +673,7 @@ fn ask_in(tool: &str, exe: &Path, prompt: &str, system: &str, job: &Path, sys_fi
         request
     } else {
         let how = if reads {
-            "Read the reference files listed in the request when they help, with your read-only file tools. Don't change, create or delete files."
+            "Read the reference files listed in the request when they help, with your read-only file tools. Don't change, create, or delete files."
         } else {
             "Answer directly from the request below and do not call tools."
         };

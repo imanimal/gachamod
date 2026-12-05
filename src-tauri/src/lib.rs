@@ -203,11 +203,15 @@ pub fn run() {
             }
             gacha_core::devtools::accept_hand_offs(&app.config().identifier);
             let state = state::AppState::new(data_dir)?;
+            // SYSTEM: a language picked in gachamod setup becomes the Language setting
+            commands::system::adopt_setup_lang(&state);
             // SYSTEM: the window opens once hardware acceleration is known, before anything else can open one
             let gpu = gpu_setting(&state.db, std::env::args().any(|a| a == NO_GPU_ARG));
             // SYSTEM: the rendering log (render.rs) watches the windows from the moment they open
             gacha_core::render_log::init(&logs_dir, render::setting(&state.db));
             let log = std::env::args().any(|a| a == BROWSER_LOG_ARG);
+            let cache_limit = state.db.lock().ok().and_then(|d| gacha_core::storage::window_cache_limit(&d));
+            let flags = Flags { gpu, log, cache: cache_limit.map(gacha_core::storage::window_cache_flag) };
             // SYSTEM: a quickstart start keeps the window hidden while it starts the game, and --background (an
             // update installed in the background) starts with no window at all (background.rs)
             let opened = opened_from_args(std::env::args());

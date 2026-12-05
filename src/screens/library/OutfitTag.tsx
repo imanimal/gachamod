@@ -51,7 +51,7 @@ export function OutfitField({ game, mod }: { game: GameId; mod: ModEntry }) {
         hint={mod.outfitSet
           ? <>{t("You picked this.")} <button type="button" className="link-btn" onClick={() => void setOutfit(game, [mod], "")}
               title={t("Forget your pick and let gachamod tell from the mod's files and name")}>{t("Find it again")}</button></>
-          : t("gachamod read this from the mod's files and name")} />
+          : undefined} />
     </div>
   );
 }

@@ -50,9 +50,12 @@ async function boot() {
   if (!(import.meta.env.PROD && import.meta.env.TAURI_ENV_PLATFORM) && !inTauri()) (await import("./lib/demo")).installDemo();
   // the page's language picks the right Chinese or Japanese glyphs and the system font for scripts Manrope lacks
   document.documentElement.lang = lang;
-  void settings.get("ui.lang").then(adoptSavedChoice).catch(() => {});
+  const reloading = settings.get("ui.lang").then(adoptSavedChoice).catch(() => false);
+  // the first start in this window takes a language picked in gachamod setup before anything draws
+  if (!pickedLang() && await Promise.race([reloading, new Promise<boolean>((res) => setTimeout(() => res(false), 800))])) return;
   installTips();
   installIdle();
+  installReveal();
 
   // dev only: #kit shows every kit component in each theme (src/dev/KitShowcase.tsx)
   if (import.meta.env.DEV && location.hash === "#kit") {

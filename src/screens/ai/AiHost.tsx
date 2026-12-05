@@ -408,14 +408,14 @@ function RunDetails({ steps, thinking, usage, took, asking }: { steps: CliStatus
   const pct = usage?.context && usage.window ? Math.max(1, Math.round((usage.context / usage.window) * 100)) : null;
   return (
     <details className="ai-run" open={open} onToggle={(e) => { detailsOpen = e.currentTarget.open; setOpen(detailsOpen); }}>
-      <summary title={t("What the chatbot did: the files it read, the thinking and the tokens it used")}>
+      <summary title={t("What the chatbot did: the files it read, the thinking, and the tokens it used")}>
         {summary.length ? summary.join(", ") : t("What it's doing")}
       </summary>
       {(usage || took !== null) && (
         <dl className="ai-run-facts">
           {usage?.model && <><dt>{t("Model")}</dt><dd className="selectable">{usage.model}</dd></>}
           {usage?.context != null && (
-            <><dt title={t("The most the model held in mind at once: the prompt, the files it read and the answer")}>{t("Context")}</dt>
+            <><dt title={t("The most the model held in mind at once: the prompt, the files it read, and the answer")}>{t("Context")}</dt>
               <dd>{usage.window ? t("{used} of {max} tokens ({pct}%)", { used: n(usage.context), max: n(usage.window), pct: pct! }) : t("{n} tokens", { n: n(usage.context) })}</dd></>
           )}
           {usage?.input != null && (
@@ -557,17 +557,16 @@ function AiIntro() {
         <Icon name="ai" />
         <b>{t("Use a chatbot you already have")}</b>
       </div>
-      <p className="hint">{t("gachamod writes the prompt, opens the chatbot and applies the answer with Undo. No account or key. It can:")}</p>
+      <p className="hint">{t("gachamod writes the prompt, opens the chatbot, and applies the answer with Undo. You don't need a key. It can:")}</p>
       <ul>
         <li>{t("Make a theme from \"navy and gold, sharp corners\"")}</li>
         <li>{t("Tidy 200 messy mod names at once")}</li>
-        <li>{t("Make a mod's toggles work only while the character is on screen")}</li>
       </ul>
       <span className="field-l">{t("Which one do you use?")}</span>
       <BotPicker value="" onPick={pick} />
       <div className="row ai-intro-a">
         <Button size="sm" variant="ghost" onClick={() => void aiIntroPref.set("done", t("Hid the chatbot intro"), true, undefined, settingPlace("set-ai-chatbot"))}
-          title={t("Hide this for good. Settings, AI helper has it")}>{t("No thanks")}</Button>
+          title={t("Hides this for good. The chatbot choice is in Settings, AI helper")}>{t("No thanks")}</Button>
         <Button size="sm" variant="ghost" onClick={() => { void aiShowPref.set("off", t("Turned the AI helper off"), true, undefined, settingPlace("set-ai-show")); void aiIntroPref.set("done"); }}
           title={t("Hides every AI button and menu item. Turn it back on in Settings")}>{t("Turn AI off")}</Button>
       </div>

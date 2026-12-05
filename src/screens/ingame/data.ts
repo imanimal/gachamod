@@ -266,7 +266,7 @@ export function markShown(game: GameId, modId: string) {
 
 /** What to do when a new skin looks wrong. */
 export const newSkinTip = (character: string) =>
-  t("The first time a new skin shows, {character} can look wrong. Switch to another character and back to fix it. If it still looks wrong after that, the mod itself has a problem.", { character });
+  t("The first time a new skin shows, {character} can look wrong. Switch to another character and back to fix it.", { character });
 
 const nameOf = (g: LiveGroup, slot: number) => g.mods.find((m) => m.slot === slot)?.name ?? t("that mod");
 

@@ -42,7 +42,7 @@ function ShuffleRow() {
     try { await shuffleOutfits(game.id); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
   return (
-    <SetRow id="set-shuffle" label={t("Shuffle outfits")} hint={t("For every character with two or more mods, one goes on at random and the others off. Undo puts them back")}>
+    <SetRow id="set-shuffle" label={t("Shuffle outfits")} tip={t("For every character with two or more mods, one goes on at random and the others off. Undo puts them back")}>
       <span className="set-shuffle">
         <Segmented<ShuffleWhen> value={when} onChange={(v) => void shuffleWhenPref.set(v, v === "off" ? t("Stopped shuffling outfits") : v === "play" ? t("Shuffling outfits at each Play") : t("Shuffling outfits once a day"))}
           label={t("When to shuffle")} options={SHUFFLE_OPTIONS} size="sm" />
@@ -55,7 +55,7 @@ function ShuffleRow() {
 /** "Reload the game after each change". Also in Settings' In game page and Files and logs, and Switch skins in game. */
 export function ReloadAfterChangeSwitch({ size, label }: { size?: "sm"; label?: string }) {
   const on = reloadAfterChangePref.use();
-  return <Toggle size={size} label={label} checked={on} title={label ? t("Brings the game to the front and presses the game's reload key after every change you make in gachamod") : undefined}
+  return <Toggle size={size} label={label} checked={on} title={label ? t("Brings the game to the front and reloads the mods after every change you make in gachamod") : undefined}
     onChange={(v) => void reloadAfterChangePref.set(v, v ? t("The game reloads after each change") : t("Changes wait until you go back to the game"))} />;
 }
 
@@ -100,7 +100,7 @@ export function AdultSection() {
   return (
     <Panel title={t("Mods for adults")} icon="eye" id="adult">
       <div className="set-rows">
-        <SetRow id="set-nsfw" label={t("Mods marked for adults")} hint={t("Marked NSFW on GameBanana or by you. Hide leaves them out of Browse, and mods you already have still show with blurred pictures. Blur blurs their pictures until opened")}>
+        <SetRow id="set-nsfw" label={t("Mods marked for adults")} tip={t("Marked NSFW on GameBanana or by you. Hide leaves them out of Browse, and mods you have show blurred")}>
           <Segmented value={nsfw} onChange={setNsfw} label={t("Mods for adults")}
             options={[{ value: "hide", label: t("Hide"), title: nsfwTip("hide") }, { value: "blur", label: t("Blur"), title: nsfwTip("blur") }, { value: "show", label: t("Show"), title: nsfwTip("show") }]} />
         </SetRow>
@@ -196,19 +196,19 @@ export function BrokenModsSection() {
   return (
     <Panel title={t("Mods a game update broke")} icon="wand" id="broken-mods">
       <div className="set-rows">
-        <SetRow id="set-fix-updates" label={t("Look for new mod fixers")} tip={t("When a game update breaks mods, people post fixer tools on GameBanana. Fixes in Mods › Problems checks for new ones (at most once an hour) and lists them. Nothing is downloaded")}
-          hint={t("Fixer tools that people post on GameBanana after a game update")}>
+        <SetRow id="set-fix-updates" label={t("Look for new mod fixers")}
+          tip={t("When a game update breaks mods, people post fixer tools on GameBanana. Fixes in Mods › Problems checks for new ones (at most once an hour) and lists them. Nothing is downloaded")}>
           <Switch p={fixesAutoUpdatePref} on={t("Looking for new mod fixers")} off={t("Stopped looking for new mod fixers")} />
         </SetRow>
-        <SetRow id="set-fix-warn" label={t("Warn about broken mods")} hint={t("On mod cards, in a mod's details and in Mods › Problems")}
+        <SetRow id="set-fix-warn" label={t("Warn about broken mods")}
           tip={t("Same as Mute in Mods › Problems › Fixes. Off hides the warnings, and nothing changes in the mods")}>
           <Switch p={fixWarningsPref} on={t("Showing the broken mod warnings")} off={t("Muted the broken mod warnings")} />
         </SetRow>
-        <SetRow id="set-fix-automute" label={t("Turn off mods that need their author")} hint={t("Mods no fix here can repair go off and stop warning, without asking")}
-          tip={t("Same as Always turn off and mute mods that need their author in Mods › Problems › Fixes. Undo turns them back on, and Muted there lists them")}>
+        <SetRow id="set-fix-automute" label={t("Turn off mods that need their author")}
+          tip={t("Mods that no fixer can repair turn off and stop warning, without asking. Undo turns them back on")}>
           <Switch p={autoMutePref} on={t("Turning off mods that need their author")} off={t("Listing mods that need their author again")} />
         </SetRow>
-        <SetRow label={t("Fixes")} hint={t("The fixers, the broken mods and the muted ones, in Mods › Problems")}>
+        <SetRow label={t("Fixes")}>
           <Button size="sm" icon="wand" onClick={() => openProblems("fixes")} title={t("Opens Mods › Problems › Fixes")}>{t("Open Fixes")}</Button>
         </SetRow>
       </div>
@@ -248,7 +248,7 @@ export function StorageSection() {
     <Panel title={t("Trash and removed mods")} icon="archive" id="storage">
       <div className="set-rows">
         <SetRow id="set-trash-days" label={t("Keep removed mods' files")}
-          hint={days
+          tip={days
             ? t("Removed mods stay on your PC for a while so Put back works without downloading. Mods, Trash keeps their GameBanana link either way")
             : t("Off: removing a mod deletes the files. Mods, Trash keeps the GameBanana link and settings so you can download it again")}>
           <span className="set-inline">
@@ -258,11 +258,10 @@ export function StorageSection() {
           </span>
         </SetRow>
         <SetRow id="set-trash-unsourced" label={t("Deleting a mod that isn't on GameBanana")}
-          hint={t("Mods you added yourself can't be downloaded again. The Recycle Bin keeps their files until you empty it")}
           tip={t("Used by Delete and Empty trash in Mods, Trash. Files that leave the trash by themselves go to the Recycle Bin unless this is Delete for good")}>
           <Select value={unsourced} onChange={(v) => void unsourcedPref.set(v)} options={UNSOURCED_OPTIONS} />
         </SetRow>
-        <SetRow label={t("Disk space")} hint={t("How much space mods, the trash, downloads and backups take")}>
+        <SetRow label={t("Disk space")}>
           <Button size="sm" icon="box" onClick={() => go({ view: "settings", section: "disk" })} title={t("Opens Settings > Storage")}>{t("View storage")}</Button>
         </SetRow>
       </div>
@@ -278,7 +277,7 @@ export function StorageSection() {
 // ── creators ──
 
 const LISTS: Array<{ flag: CreatorFlag; title: string; remove: string; tip: string }> = [
-  { flag: "prio", title: t("Prioritized"), remove: t("Stop prioritizing"), tip: t("Their mods come first in Browse and always count as high quality") },
+  { flag: "prio", title: t("Prioritized"), remove: t("Stop prioritizing"), tip: t("Their mods come first in Browse and always count as trending") },
   { flag: "fav", title: t("Favourites"), remove: t("Remove from favourites"), tip: t("Listed first among your creators") },
   { flag: "sub", title: t("Following"), remove: t("Stop following"), tip: t("Their new mods show on Home") },
   { flag: "blocked", title: t("Blocked"), remove: t("Unblock"), tip: t("Their mods never show") },
@@ -294,15 +293,19 @@ export function CreatorsSection() {
     <Panel title={t("Creators")} icon="user" id="creators">
       <div className="set-rows">
         <SetRow id="set-creator-styles" label={t("Name styles from GameBanana")}
-          hint={t("Creator names on mods, comments and their pages use the colour, font and glow they set on GameBanana, with their name picture, hover avatar, Cubeatar and signature")}>
+          tip={t("Creator names use the colour, font, and glow they set on GameBanana")}>
           <Switch p={creatorStylesPref} on={t("Showing creators' name styles")} off={t("Stopped showing creators' name styles")} />
         </SetRow>
         <SetRow id="set-uberstyles" label={t("Uberstyles on creator pages")}
-          hint={t("A creator's page takes the colours, background and fonts of the Uberstyle they made for their GameBanana profile")}>
+          tip={t("A creator's page uses the colours and background of the Uberstyle on their GameBanana profile")}>
           <Switch p={uberstylesPref} on={t("Showing Uberstyles")} off={t("Stopped showing Uberstyles")} />
         </SetRow>
+        <SetRow id="set-support-links" label={t("Creator support links")}
+          tip={t("Shows a creator's Patreon, Ko-fi, or other support pages at the top of their page and by their name on their mods. They come from their GameBanana profile and mod descriptions")}>
+          <Switch p={supportLinksPref} on={t("Showing support links")} off={t("Stopped showing support links")} />
+        </SetRow>
       </div>
-      {!any && <p className="hint">{t("Right-click a creator's name anywhere to follow, favourite, prioritize or block them.")}</p>}
+      {!any && <p className="hint">{t("Right-click a creator's name anywhere to follow, favourite, prioritize, or block them.")}</p>}
       {LISTS.map((l) => {
         const people = list.filter((c) => c[l.flag]).sort((a, b) => a.name.localeCompare(b.name));
         if (!people.length) return null;

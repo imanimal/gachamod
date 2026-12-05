@@ -485,7 +485,7 @@ pub fn set_always_admin(on: bool) -> Result<()> {
     let exe = std::env::current_exe()?.to_string_lossy().into_owned();
     let flags = with_runas(&win::reg_value(LAYERS, &exe).unwrap_or_default(), on);
     if !win::set_reg_value(LAYERS, &exe, flags.as_deref()) {
-        return Err(Error::Invalid("Windows didn't let gachamod change how it starts. Right-click gachamod.exe, open Properties, Compatibility and tick Run this program as an administrator".into()));
+        return Err(Error::Invalid("Windows didn't let gachamod change how it starts. Right-click gachamod.exe, open Properties, Compatibility, and tick Run this program as an administrator".into()));
     }
     win::set_reg_value(OWN_KEY, "admin", Some(if on { "1" } else { "0" }));
     Ok(())

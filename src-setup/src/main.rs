@@ -188,9 +188,10 @@ fn run(s: Setup) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(s)
-        .invoke_handler(tauri::generate_handler![info, data_size, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer])
+        .invoke_handler(tauri::generate_handler![info, data_size, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer, keep_lang])
         .setup(move |app| {
-            let init = format!("window.__GM_SETUP__ = {};", json!({ "look": look }));
+            // the page opens in gachamod's language (src/lib/i18n reads it from here)
+            let init = format!("window.__GM_SETUP__ = {};", json!({ "look": look, "lang": look::app_lang() }));
             let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("setup.html".into()))
                 .title(title)
                 .inner_size(800.0, 520.0)
@@ -381,6 +382,10 @@ fn open_app(s: State<'_, Setup>, dir: Option<String>) -> Result<(), String> {
     let dir = dir.map(PathBuf::from).or_else(|| s.dir.clone()).unwrap_or_else(sys::default_dir);
     sys::launch(&dir.join(sys::APP_EXE))
 }
+
+/// The language picked in setup, for gachamod to start in (look.rs leave_lang_note).
+#[tauri::command]
+fn keep_lang(lang: String) -> Result<(), String> { look::leave_lang_note(&lang) }
 
 #[tauri::command]
 fn open_page(url: String) -> Result<(), String> {

@@ -454,7 +454,7 @@ export function registerModtoolsDemo() {
       const t = target as KeyTarget;
       const b = String(binding).trim();
       const keysOnly = b.split(/\s+/).filter((x) => !["ctrl", "alt", "shift", "windows"].includes(x.toLowerCase()));
-      if (!keysOnly.length) fail("invalid", "Pick a key. Ctrl, Alt or Shift alone can't be a key");
+      if (!keysOnly.length) fail("invalid", "Pick a key. Ctrl, Alt, or Shift alone can't be a key");
       if (keysOnly.length === 1 && keysOnly[0]!.toUpperCase() === "VK_F10") fail("invalid", "F10 reloads mods in game, so a mod can't use it. Pick another key");
       const m = findMod(String(game), String(id));
       const e = demoKeysOf(String(game), String(id)).keys.find((k) => k.section === t.section);

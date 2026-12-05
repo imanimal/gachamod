@@ -47,7 +47,7 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
   return (
     <>
       <SearchField value={v.search} onChange={v.setSearch} className="library-search" placeholder={placeholder}
-        title={t("Finds mods by name, character, tag or creator. Arrow down or Enter goes to the first match")}
+        title={t("Finds mods by name, character, tag, or creator. Arrow down or Enter goes to the first match")}
         onEnter={() => document.querySelector<HTMLElement>(".library .mod-grid .mod-card-hit")?.focus()} />
       {after}
       <Segmented size="sm" label={t("Show")} value={v.show} onChange={v.setShow}

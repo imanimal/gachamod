@@ -9,7 +9,6 @@ import { backups, errorText, library, modKeys, type Backup, type GameId, type Ke
 import { modPage } from "../lib/gamebanana";
 import { record } from "../lib/history";
 import { detectKeybinds, type DescKey } from "../lib/keybinds";
-import { useGame } from "../lib/store";
 import { MOUSE_TOKEN, PAD_TOKEN, bindingLabel, heldOf, modifierOf, sameKeys, tokenOf, type Modifier } from "../screens/modtools/keyNames";
 import { Icon } from "./Icon";
 import { Button, Panel, Skeleton, Toggle } from "./kit";
@@ -224,10 +223,10 @@ export function KeyChip({ line, onBinding, disabled, title }:
     });
   };
   const tip = live !== null
-    ? t("Press the new key, combination or controller buttons. Esc or B cancels")
+    ? t("Press the new key, combination, or controller buttons. Esc or B cancels")
     : title ?? (line.original
       ? t("You changed this key. The mod's original key is {key}. Click to change it again", { key: line.originalLabel ?? line.original })
-      : t("Change this key: click, then press the new key, combination or controller buttons"));
+      : t("Change this key: click, then press the new key, combination, or controller buttons"));
   return (
     <button type="button" className={`ke-chip${live !== null ? " capturing" : ""}${line.original ? " changed" : ""}${line.off ? " off" : ""}`}
       onClick={start} disabled={disabled} title={tip} aria-label={live !== null ? t("Waiting for keys") : line.field === "back" ? t("Back key {key}. Change", { key: line.label }) : t("Key {key}. Change", { key: line.label })}>
@@ -281,7 +280,6 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
   const [busy, setBusy] = useState<string | null>(null);
   const [mod, setMod] = useState<ModEntry | null>(null);
   const [desc, setDesc] = useState<DescKey[]>([]);
-  const running = !!useGame()?.running;
   useAiShow();
   const current = useRef(`${game}|${modId}`);
   current.current = `${game}|${modId}`;
@@ -354,7 +352,7 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
         hint={onScreen === "own" ? t("The mod does this itself")
           : onScreen === "cant" || onScreen === "partial" ? keys.onScreenNote ?? undefined
           : onScreen === "on" ? t("Added by gachamod. Turn it off if a toggle stops working in game")
-          : compact ? undefined : who ? t("Toggles do nothing while {name} isn't on screen", { name: who }) : t("Toggles do nothing while the character isn't on screen")}
+          : undefined}
         onChange={(on) => run("os", () => modKeys.onScreen(game, modId, on), on ? t("The toggles already work only while on screen") : t("Nothing to take out"),
           on ? t("Made the mod's toggles work only while on screen") : t("Made the mod's toggles work any time"), true)} />
       {showAi && (
@@ -367,7 +365,6 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
   const body = (
     <>
       {onScreenRow}
-      {running && !compact && <p className="ke-running hint">{t("Changes load when you press F10 in game.")}</p>}
       <ul className="ke-list">
         {keys.keys.map((e) => {
           const said = descFor(e, desc);
@@ -398,14 +395,13 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
           );
         })}
       </ul>
-      <p className="ke-tip hint">{t("Click a key to rebind it")}</p>
     </>
   );
 
   const ours =keys.changed || onScreen === "on" || onScreen === "partial";
   const reset = ours && (
     <Button size="sm" variant="ghost" icon="undo" busy={busy === "reset"} disabled={busy !== null && busy !== "reset"}
-      title={t("Take out every change gachamod made to this mod: changed keys, toggles turned off and the on-screen check. Each ini goes back to the copy gachamod kept from before the first change. Undo brings the changes back")}
+      title={t("Puts back the author's ini files, taking out every key and toggle change gachamod made")}
       onClick={() => run("reset", () => modKeys.putBack(game, modId), t("The files are already the author's"), t("Put back the original files"))}>{t("Put back original files")}</Button>
   );
 

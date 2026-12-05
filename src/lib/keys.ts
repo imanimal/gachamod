@@ -15,7 +15,7 @@ Object.defineProperty(viewKeys, 1, {
 });
 
 // The reload line shows the key picked in Settings, Hotkeys. It's read each time the list draws.
-const reloadKeys = ["", t("Reload mods in the running game: brings the game to the front and presses the reload key in game")] as [string, string];
+const reloadKeys = ["", t("Reload mods in the running game")] as [string, string];
 Object.defineProperty(reloadKeys, 0, { enumerable: true, get: () => reloadShortcutPref.get() || t("No key") });
 
 export const SHORTCUTS: Array<[string, string]> = [
@@ -28,9 +28,9 @@ export const SHORTCUTS: Array<[string, string]> = [
   ["Ctrl+Enter", t("Play the current game")],
   reloadKeys,
   ["Ctrl+B", t("Fold the sidebar to icons, or unfold it")],
-  ["F6, Shift+F6", t("Move between the page, messages, title bar and sidebar")],
+  ["F6, Shift+F6", t("Move between the page, messages, title bar, and sidebar")],
   [t("Shift+F10, Menu key"), t("The focused thing's right-click menu")],
-  ["Escape", t("Close the top window, drawer or menu")],
+  ["Escape", t("Close the top window, drawer, or menu")],
   ["Ctrl+Z", t("Undo")],
   ["Ctrl+Y, Ctrl+Shift+Z", t("Redo")],
   ["Ctrl+=, Ctrl+-, Ctrl+0", t("Zoom in, zoom out, reset the zoom")],
@@ -84,7 +84,7 @@ export const gameShortcuts = (k: { menu?: string; list?: string; reload: string 
 /** Keys in gachamod's menu over the game that can't be changed (screens/ingame/Overlay.tsx). The menu's other keys
  *  are the player's to pick (screens/ingame/MenuKeys.tsx). */
 export const OVERLAY_SHORTCUTS: Array<[string, string]> = [
-  [t("Arrow keys"), t("Move between characters, skins and mods")],
+  [t("Arrow keys"), t("Move between characters, skins, and mods")],
   ["Enter", t("Pick the skin, or press what has focus")],
   ["Shift+Enter", t("Turn a mod on next to the others")],
   ["Tab, Shift+Tab", t("Next or previous tab: My mods, Keys, Browse, Downloads")],

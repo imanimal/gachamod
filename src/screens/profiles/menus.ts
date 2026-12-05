@@ -24,7 +24,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
       ? { label: t("All profiles"), icon: "profiles", keys: "Ctrl+5", onClick: () => go("profiles") }
       : { label: t("View mods"), icon: "mods", title: t("See the mods in this profile, and add or take out mods"), onClick: () => go({ view: "profiles", profile: p.id }) },
     "-",
-    { label: t("Edit"), icon: "edit", title: t("Name, icon, colour, banner and hotkey"), onClick: () => requestEdit(p.id) },
+    { label: t("Edit"), icon: "edit", title: t("Name, icon, colour, banner, and hotkey"), onClick: () => requestEdit(p.id) },
     { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => requestEdit(p.id, "rename") },
     { label: t("Change icon and colour"), icon: "palette", onClick: () => requestEdit(p.id, "icon") },
     { label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) },
@@ -46,7 +46,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
 export const newProfileMenu = (game: GameId): MenuEntry[] => [
   { label: t("New profile from the mods on now"), icon: "plus", onClick: () => void quickNewProfile(game) },
   { label: t("New profile with no mods"), icon: "plus", title: t("Every mod off, for playing without mods"), onClick: () => startNewProfile(game, "empty") },
-  { label: t("New profile with options..."), icon: "edit", title: t("Pick the name, icon, colour and hotkey first"), onClick: () => startNewProfile(game) },
+  { label: t("New profile with options..."), icon: "edit", title: t("Pick the name, icon, colour, and hotkey first"), onClick: () => startNewProfile(game) },
 ];
 
 registerCommands("profiles", async () => {

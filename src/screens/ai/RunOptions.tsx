@@ -39,8 +39,7 @@ export function RunOptions({ tool }: { tool: AppTool }) {
             ]} />
         ) : <span className="hint">{models[0]?.title}</span>}
         {typing && (
-          <TextField label={t("Model name")} value={draft} onChange={setDraft} onBlur={saveDraft} mono placeholder={EXAMPLE[tool]}
-            hint={t("Spelled the way {name} names it. A name it doesn't know makes the request fail", { name })} />
+          <TextField label={t("Model name")} value={draft} onChange={setDraft} onBlur={saveDraft} mono placeholder={EXAMPLE[tool]} />
         )}
       </div>
       <div className="ai-opt">

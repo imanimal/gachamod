@@ -219,7 +219,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     label: trashDays > 0 ? t("Move to trash") : t("Delete"), icon: "trash", danger: true, keys,
     title: trashDays > 0
       ? tn(trashDays, "Removes it from every profile. The files stay on your PC for {n} day, and Undo or Mods, Trash puts it back", "Removes it from every profile. The files stay on your PC for {n} days, and Undo or Mods, Trash puts it back")
-      : t("Deletes the files, from every profile. Mods from GameBanana can be downloaded again from Undo or Mods, Trash"),
+      : t("Deletes the files and takes it out of every profile. Undo or Mods, Trash can download a GameBanana mod again"),
     onClick: () => void trash(list),
   });
 
@@ -543,7 +543,6 @@ function VersionsDialog({ game, p, onClose }: { game: GameId; p: Profile; onClos
           </Empty>
         ) : (
           <>
-            <p className="hint">{t("The mods {name} had before each change, newest first. Restoring one keeps what it has now as another version.", { name: p.name })}</p>
             <ol className="pv-list">
               {list.map((v) => (
                 <li key={v.id} className="pv-row">

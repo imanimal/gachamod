@@ -30,18 +30,18 @@ export function FunSection() {
   return (
     <Panel title={t("Fun extras")} icon="sparkle" id="fun">
       <div className="set-rows">
-        <SetRow id="set-chill" label={t("Chill mode")} hint={t("Lower-case text in menus. Mod names stay as written")}>
+        <SetRow id="set-chill" label={t("Chill mode")} tip={t("Lower-case text in menus. Mod names stay as written")}>
           <Segmented<"off" | "on"> size="sm" label={t("Chill mode")} value={chill ? "on" : "off"}
             onChange={(v) => void chillPref.set(v === "on", v === "on" ? t("Turned on chill mode") : t("Turned off chill mode"))}
-            options={[{ value: "off", label: t("Off"), title: t("I like my UI uptight.") }, { value: "on", label: t("On"), title: t("chillax text") }]} />
+            options={[{ value: "off", label: t("Off") }, { value: "on", label: t("On") }]} />
         </SetRow>
         <SetRow id="set-pull" label={t("{pull} button", { pull: word })}
-          hint={pull && pulls
+          tip={pull && pulls
             ? t("Takes the place of Surprise me in Browse and on Home. It opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one ({pulls} so far)", { pity: PULL_PITY, pulls })
             : t("Takes the place of Surprise me in Browse and on Home. It opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one", { pity: PULL_PITY })}>
           <Toggle checked={pull} onChange={(v) => void pullPref.set(v, v ? t("Turned on the {pull} button", { pull: word }) : t("Turned off the {pull} button", { pull: word }))} />
         </SetRow>
-        <SetRow id="set-seasonal" label={t("Seasonal touches")} hint={t("A small pattern along the bottom of the title bar and on the logo, drawn to match the theme. By the date: Halloween from 24 October, winter from 20 December to 2 January, Lunar New Year for two weeks, Valentine's Day on 14 February. The light along it stays still while Theme background motion is off")}>
+        <SetRow id="set-seasonal" label={t("Seasonal touches")} tip={t("A small pattern along the bottom of the title bar and on the logo, drawn to match the theme. By the date: Halloween from 24 October, winter from 20 December to 2 January, Lunar New Year for two weeks, Valentine's Day on 14 February. The light along it stays still while Theme background motion is off")}>
           <span className="set-btns">
             <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-motion-bg" })} title={t("Opens Theme background motion in Appearance")}>{t("Background motion")}</Button>
             <Select<SeasonPick> value={season} onChange={(v) => {
@@ -51,10 +51,10 @@ export function FunSection() {
           </span>
         </SetRow>
         <SetRow id="set-motd" label={t("Mod of the day")}
-          hint={t("Reads the mods the developer picks, once a day, for the Mod of the day in Browse's banner. Off, the banner shows a pick from GameBanana's most liked mods instead")}>
-          <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by the developer") : t("Mod of the day: picked from GameBanana"))} />
+          tip={t("Reads the mods I pick, once a day, for the Mod of the day in Browse's banner. Off, the banner shows a pick from GameBanana's most liked mods instead")}>
+          <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by me") : t("Mod of the day: picked from GameBanana"))} />
         </SetRow>
-        <SetRow id="set-year" label={t("Your {year} in mods", { year: String(new Date().getFullYear()) })} hint={t("What you installed, who you installed it for and how long you played")}>
+        <SetRow id="set-year" label={t("Your {year} in mods", { year: String(new Date().getFullYear()) })}>
           <Button size="sm" icon="calendar" onClick={() => setYear(true)}>{t("See your year")}</Button>
         </SetRow>
         <PlayTimeRow />
@@ -84,8 +84,8 @@ function PlayTimeRow() {
     } catch (e) { toast(errorText(e), true); }
   };
   return (
-    <SetRow id="set-playtime" label={t("Count play time")}
-      hint={`${t("Adds up the hours each game is open, even while gachamod runs in the background. It stays on this PC and is never sent. Turning it off keeps what is already counted")}${counted ? `. ${counted}` : ""}`}>
+    <SetRow id="set-playtime" label={t("Count play time")} hint={counted || undefined}
+      tip={t("Adds up the hours each game is open, even while gachamod runs in the background. It stays on this PC and is never sent. Turning it off keeps what is already counted")}>
       <span className="set-btns">
         <Button size="sm" variant="ghost" icon="trash" disabled={!secs} onClick={() => void reset()}
           title={secs ? t("Erases the {hours} h counted so far", { hours: hours(secs) }) : t("Nothing is counted yet")}>{t("Reset play time")}</Button>

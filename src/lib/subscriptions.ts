@@ -54,7 +54,7 @@ async function remote(id: number, on: boolean): Promise<boolean> {
     forgetModPage(id);
     return true;
   } catch (e) {
-    toast(on ? t("GameBanana didn't take the subscription: {error}", { error: errorText(e) }) : t("GameBanana didn't take the unsubscribe: {error}", { error: errorText(e) }), true);
+    toast(on ? t("Couldn't subscribe on GameBanana: {error}", { error: errorText(e) }) : t("Couldn't unsubscribe on GameBanana: {error}", { error: errorText(e) }), true);
     return false;
   }
 }

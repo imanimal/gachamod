@@ -73,8 +73,7 @@ function RenameDialog({ game, mod }: { game: GameId; mod: ModEntry }) {
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <label className="field">
           <span className="field-l">{t("Name")}</span>
-          <input ref={input} value={name} autoFocus onChange={(e) => setName(e.target.value)} />
-          <span className="hint">{t("Only the name shown here changes. The folder stays as it is.")}</span>
+          <input ref={input} value={name} autoFocus onChange={(e) => setName(e.target.value)} title={t("The folder name stays the same")} />
         </label>
       </form>
     </Dialog>

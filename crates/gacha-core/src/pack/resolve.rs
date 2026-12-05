@@ -76,7 +76,7 @@ pub(crate) fn apply(reqs: &mut Vec<QueueRequest>, info: &HashMap<u64, RemoteMod>
         if r.meta.preview_url.is_none() { r.meta.preview_url = m.image.clone(); }
         true
     });
-    let list = |v: &[String]| if v.len() > 3 { format!("{} and {} more", v[..3].join(", "), v.len() - 3) } else { v.join(", ") };
+    let list = |v: &[String]| if v.len() > 3 { format!("{}, and {} more", v[..3].join(", "), v.len() - 3) } else { v.join(", ") };
     let mut notes = Vec::new();
     if newer > 0 {
         notes.push(if newer == 1 { "1 shared file isn't on GameBanana anymore, so gachamod got the mod's newest file".into() }

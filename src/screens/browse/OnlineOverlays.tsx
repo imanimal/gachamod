@@ -277,16 +277,14 @@ function VariantPicker({ item, candidates, onClose }: { item: QueueItem; candida
       footer={<>
         <Button variant="ghost" onClick={() => setPicked(all ? new Set() : new Set(candidates.map((c) => c.key)))}>{all ? t("Pick none") : t("Pick all")}</Button>
         <Button variant="ghost" icon="layers" disabled={busy} onClick={() => void always()}
-          title={t("Installs all of these now, and from now on every archive with several parts installs all of them without this window. Settings, Downloads and installing turns it off")}>{t("Always install all")}</Button>
+          title={t("Install all of these, and every part of later downloads without asking")}>{t("Always install all")}</Button>
         <span className="sp" />
         <Button variant="ghost" disabled={busy} onClick={() => void cancel()} title={t("Cancels this download. Esc closes the window and keeps it waiting in Downloads")}>{t("Don't install")}</Button>
-        <Button variant="primary" icon="install" busy={busy} disabled={!keys.length} onClick={() => void choose()}>
+        <Button variant="primary" icon="install" busy={busy} disabled={!keys.length} onClick={() => void choose()}
+          title={t("The parts install as one mod. You can turn each one on or off later in the mod's details")}>
           {keys.length > 1 ? t("Install {n}", { n: keys.length }) : t("Install chosen")}
         </Button>
       </>}>
-      <p className="hint gb-picker-hint">
-        {t("Pick the parts you want. They install as one mod, and you can turn each part on or off in the mod's details.")}
-      </p>
       <div ref={grid} className="gb-picker-grid">
         {candidates.map((c) => {
           const on = picked.has(c.key);

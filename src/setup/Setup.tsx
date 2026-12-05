@@ -13,8 +13,9 @@ import { Button, Card, Checkbox, formatBytes, Segmented, Select, Spinner, Toggle
 import { Steps, type StepItem } from "../ui/Steps";
 import { api, type SetupInfo, type Step } from "./api";
 import { applyLook, schemeOf } from "./look";
-import { t, tb } from "../lib/i18n";
-import { gameName, gameShort } from "../lib/games";
+import { pickedLang, t, tb } from "../lib/i18n";
+import { gameShort } from "../lib/games";
+import { LanguagePicker } from "../ui/LanguagePicker";
 
 /** apply: an update gachamod downloaded and handed over. */
 type Job = "install" | "update" | "apply" | "repair" | "uninstall";
@@ -129,6 +130,7 @@ export function Setup() {
       else if (job === "install" || job === "update") out = await api.install({ dir, desktop, quickstart, admin });
       else if (job === "repair") out = await api.repair();
       else await api.uninstall(deleteData);
+      if (job !== "uninstall") await keepLang();
       const version = job === "apply" ? info.apply?.version ?? undefined : job === "update" ? (online ? newerOnline(latest, info) ?? undefined : info.version) : undefined;
       setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, version });
       if (opensAfter(job, info, openAfter)) {
@@ -151,7 +153,7 @@ export function Setup() {
   }, [info, run]);
   // shown once the error is on the page, so a quiet update never fails unseen
   useEffect(() => { if (view.k === "error" && info?.apply?.quiet) void api.win("show"); }, [view.k, info]);
-  useEffect(() => { if (view.k === "uninstall" && dataSize === null) void api.dataSize().then(setDataSize).catch(() => setDataSize(0)); }, [view.k, dataSize]);
+  useEffect(() => { if (view.k === "uninstall" && dataSize === null) void api.dataSize().then(setDataSize).catch(() => setDataSize(-1)); }, [view.k, dataSize]);
 
   const busy = view.k === "work";
   const close = useCallback(() => { if (!busy) void api.win("close"); }, [busy]);
@@ -228,8 +230,17 @@ function Hero({ title, sub, icon }: { title: string; sub?: ReactNode; icon?: Ico
   );
 }
 
-const QUICKSTART_TIP = t("A second desktop icon that starts the game you played last, with mods. Settings, General can make it again.");
-const ADMIN_TIP = t("Lets it switch skins in games that run as administrator, like Zenless Zone Zero, without you pressing F10. Windows asks for permission each time it starts.");
+const QUICKSTART_TIP = t("A desktop icon that starts the game you played last, with mods.");
+const ADMIN_TIP = t("Needed for the in-game menu, profile hotkeys, and reloads in games that run as administrator, like Zenless Zone Zero. Windows asks for permission each time gachamod starts.");
+
+/** A language picked here goes to gachamod too, for its next start. */
+const keepLang = () => { const l = pickedLang(); return l ? api.keepLang(l).catch(() => undefined) : Promise.resolve(); };
+const openApp = (dir?: string) => keepLang().then(() => api.openApp(dir));
+
+/** The language list, at the end of a start card's buttons. */
+function SetupLang() {
+  return <span className="setup-lang"><Icon name="web" /><LanguagePicker /></span>;
+}
 
 function Install(p: {
   info: SetupInfo; latest: Latest; checkLatest: () => void; skipLatest: () => void; open: boolean; setOpen: (v: boolean) => void; go: (job: Job) => void; uninstall: () => void;
@@ -253,9 +264,10 @@ function Install(p: {
         <div className="setup-actions">
           {newer && <UpdateButton version={newer} go={() => p.go("update")} />}
           <Button variant={newer ? undefined : "primary"} size={newer ? undefined : "lg"} icon="play" autoFocus={!newer}
-            onClick={() => void api.openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
-          <Button icon="refresh" onClick={() => p.go("repair")} title={t("Put gachamod's files, shortcuts and Windows settings back. Your mods and settings stay")}>{t("Repair")}</Button>
+            onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
+          <Button icon="refresh" onClick={() => p.go("repair")} title={t("Puts back gachamod's files and shortcuts. Your mods and settings stay")}>{t("Repair")}</Button>
           <Button variant="ghost" icon="trash" onClick={p.uninstall}>{t("Uninstall")}</Button>
+          <SetupLang />
         </div>
         <LatestNote latest={p.latest} retry={p.checkLatest} skip={p.skipLatest} />
       </Panel>
@@ -278,12 +290,7 @@ function Install(p: {
   return (
     <Panel>
       <Hero title="gachamod" sub={sub} />
-      {!p.open ? (
-        <p className="setup-p">{!game
-          ? t("Browse GameBanana, install with one click and switch skins per character in Genshin Impact, Star Rail, Zenless Zone Zero, Wuthering Waves and other 3DMigoto games.")
-          : named ? t("Browse GameBanana, install with one click and switch {game} skins per character. It handles your other games too, and starts with only {short} in the sidebar.", { game: gameName(game), short: gameShort(game) })
-          : t("Browse GameBanana, install with one click and switch {game} skins per character.", { game: gameName(game) })}</p>
-      ) : null}
+      {!p.open && named && game ? <p className="setup-p">{t("Starts with only {game} in the sidebar. You can add your other games later.", { game: gameShort(game) })}</p> : null}
       {/* a fresh install asks on the card itself; Options has the same choices with more words */}
       {!p.open && !update && (
         <div className="setup-picks" role="group" aria-label={t("Shortcuts and administrator")}>
@@ -301,8 +308,8 @@ function Install(p: {
             </div>
           )}
           <Toggle checked={p.desktop} onChange={p.setDesktop} label={t("Desktop shortcut")} />
-          <Toggle checked={p.quickstart} onChange={p.setQuickstart} label={t("Quickstart shortcut")} hint={QUICKSTART_TIP} />
-          <Toggle checked={p.admin} onChange={p.setAdmin} label={t("Start gachamod as administrator")} hint={ADMIN_TIP} />
+          <Toggle checked={p.quickstart} onChange={p.setQuickstart} label={t("Quickstart shortcut")} title={QUICKSTART_TIP} />
+          <Toggle checked={p.admin} onChange={p.setAdmin} label={t("Start gachamod as administrator")} title={ADMIN_TIP} />
           <Toggle checked={p.openAfter} onChange={p.setOpenAfter} label={update ? t("Open gachamod when it's updated") : t("Open gachamod when it's installed")} />
           <div className="setup-row setup-look" title={t("Only changes how setup looks")}>
             <Select label={t("Theme")} value={themeNow} options={themes.map((th) => ({ value: th.id, label: th.name }))} onChange={(v) => p.setPick({ ...p.pick, theme: v })} />
@@ -316,12 +323,13 @@ function Install(p: {
           {fix ? t("Repair") : update ? t("Update to {version}", { version: info.version }) : t("Install")}
         </Button>
         <Button variant="ghost" icon="sliders" onClick={() => p.setOpen(!p.open)} aria-expanded={p.open}
-          title={p.open ? t("Back (Esc)") : t("Folder, shortcuts, administrator and theme")}>{p.open ? t("Hide options") : t("Options")}</Button>
+          title={p.open ? t("Back (Esc)") : t("Folder, shortcuts, administrator, and theme")}>{p.open ? t("Hide options") : t("Options")}</Button>
+        <SetupLang />
       </div>
-      {(!p.open || info.running) && (
-        <p className="setup-note" title={where}>
-          {!p.open && (update ? t("Your mods, profiles and settings stay.") : t("Installs for your Windows account in {folder}. No administrator rights needed.", { folder: where }))}
-          {info.running && <>{!p.open && " "}{t("gachamod is open, so it closes first.")}</>}
+      {((!p.open && update) || info.running) && (
+        <p className="setup-note">
+          {!p.open && update && t("Your mods, profiles, and settings stay.")}
+          {info.running && <>{!p.open && update && " "}{t("gachamod is open, so it closes first.")}</>}
         </p>
       )}
     </Panel>
@@ -353,9 +361,9 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
         {inst.ok ? t("It's in {folder}.", { folder: inst.dir }) : t("gachamod.exe is missing from {folder}. Repair puts it back.", { folder: inst.dir })}
       </p>
       <div className="setup-choices">
-        <Card onClick={repair} className="setup-choice" title={t("Downloads gachamod again when this PC doesn't have a copy of the installer")}>
+        <Card onClick={repair} className="setup-choice">
           <span className="setup-choice-h"><Icon name="refresh" /> {t("Repair")}</span>
-          <span className="setup-choice-p">{t("Puts gachamod's files, shortcuts and Windows settings back. Your mods and settings stay.")}</span>
+          <span className="setup-choice-p">{t("Puts back gachamod's files and shortcuts. Your mods and settings stay.")}</span>
         </Card>
         <Card onClick={uninstall} className="setup-choice">
           <span className="setup-choice-h"><Icon name="trash" /> {t("Uninstall")}</span>
@@ -364,7 +372,8 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
       </div>
       <div className="setup-actions">
         {newer && <UpdateButton version={newer} go={update} />}
-        <Button icon="play" disabled={!inst.ok} onClick={() => void api.openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
+        <Button icon="play" disabled={!inst.ok} onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
+        <SetupLang />
       </div>
       <LatestNote latest={latest} retry={checkLatest} skip={skipLatest} />
     </Panel>
@@ -374,7 +383,7 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
 function UpdateButton({ version, go }: { version: string; go: () => void }) {
   return (
     <Button variant="primary" size="lg" icon="update" autoFocus onClick={go}
-      title={t("Download the newest gachamod from GitHub and install it over this copy. Your mods and settings stay")}>{t("Update to {version}", { version })}</Button>
+      title={t("Downloads the new version from GitHub. Your mods and settings stay")}>{t("Update to {version}", { version })}</Button>
   );
 }
 
@@ -430,8 +439,9 @@ function Uninstall({ info, deleteData, setDeleteData, dataSize, go, repair, canc
       </div>
       <div className="setup-actions">
         <Button variant="danger" size="lg" icon="trash" onClick={go}>{t("Uninstall")}</Button>
-        <Button icon="refresh" onClick={repair} title={t("Put gachamod's files back instead, if it isn't working")}>{t("Repair instead")}</Button>
+        <Button icon="refresh" onClick={repair} title={t("Puts back gachamod's files, for when it isn't working")}>{t("Repair instead")}</Button>
         <Button variant="ghost" autoFocus onClick={cancel} title="Esc">{t("Cancel")}</Button>
+        <SetupLang />
       </div>
       {info.running && <p className="setup-note">{t("gachamod is open, so it closes first.")}</p>}
     </Panel>
@@ -496,7 +506,7 @@ function Done({ view, opening, background, close }: { view: Extract<View, { k: "
         {view.dataGone && <p className="setup-p">{t("gachamod's data is in the Recycle Bin if you want it back.")}</p>}
         <div className="setup-actions">
           <Button variant="primary" autoFocus onClick={close}>{t("Close")}</Button>
-          {view.dataGone && <Button icon="trash" onClick={() => { api.openRecycleBin().catch(() => {}); }} title={t("Opens the Recycle Bin, where the data folders are")}>{t("Show Recycle Bin")}</Button>}
+          {view.dataGone && <Button icon="trash" onClick={() => { api.openRecycleBin().catch(() => {}); }}>{t("Show Recycle Bin")}</Button>}
         </div>
       </Panel>
     );
@@ -507,7 +517,7 @@ function Done({ view, opening, background, close }: { view: Extract<View, { k: "
       <Hero title={title} icon="check" sub={opening ? t("Opening it now.") : job === "apply" && !background ? t("It opens with the new version next time.") : undefined} />
       {!opening && job !== "apply" && (
         <div className="setup-actions">
-          <Button variant="primary" size="lg" icon="play" autoFocus onClick={() => void api.openApp(view.dir).then(close)}>{t("Open gachamod")}</Button>
+          <Button variant="primary" size="lg" icon="play" autoFocus onClick={() => void openApp(view.dir).then(close)}>{t("Open gachamod")}</Button>
           <Button onClick={close}>{t("Close")}</Button>
         </div>
       )}
@@ -522,10 +532,10 @@ function Failed({ view, info, retry, close }: { view: Extract<View, { k: "error"
       <div className="setup-actions">
         <Button variant="primary" icon="refresh" autoFocus onClick={retry}>{t("Try again")}</Button>
         {(view.job === "apply" || (info.payload && view.job !== "uninstall" && !fromGitHub(view.job, info))) && (
-          <Button icon="package" onClick={() => void api.plainInstaller()} title={t("Windows' plain installer window, which asks each question itself")}>{t("Use the plain installer")}</Button>
+          <Button icon="package" onClick={() => void api.plainInstaller()} title={t("Opens the standard installer window instead")}>{t("Use the plain installer")}</Button>
         )}
         {view.job === "apply" && info.installed?.ok && (
-          <Button icon="play" onClick={() => void api.openApp(info.installed?.dir).then(close)} title={t("Open the version you have, without the update")}>{t("Open gachamod")}</Button>
+          <Button icon="play" onClick={() => void openApp(info.installed?.dir).then(close)} title={t("Open the version you have, without the update")}>{t("Open gachamod")}</Button>
         )}
         {view.job !== "apply" && (view.job === "repair" ? !info.payload : fromGitHub(view.job, info)) && (
           <Button icon="external" onClick={() => void api.openPage(`${info.homepage}/releases/latest`)} title={t("The latest release on GitHub")}>{t("Download the installer")}</Button>

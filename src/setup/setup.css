@@ -24,6 +24,9 @@
 .setup-wait { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--text-2); }
 
 .setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+/* the language list sits at the far end of the buttons */
+.setup-lang { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); }
+.setup-lang .field { width: auto; }
 
 .setup-opts { display: grid; gap: var(--s-3); }
 .setup-picks { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }

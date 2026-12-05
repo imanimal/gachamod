@@ -48,14 +48,14 @@ fn normalize_with(combo: &str, bare_f: bool) -> Result<String> {
             "shift" => shift = true,
             "win" | "super" | "meta" => win = true,
             _ => {
-                if key.is_some() { return Err(Error::Invalid(format!("{combo} has more than one key. Use one key with Ctrl, Alt or Win"))); }
-                key = Some(key_name(part).ok_or_else(|| Error::Invalid(format!("{part} can't be used in a hotkey. Try a letter, a number or F1 to F12")))?);
+                if key.is_some() { return Err(Error::Invalid(format!("{combo} has more than one key. Use one key with Ctrl, Alt, or Win"))); }
+                key = Some(key_name(part).ok_or_else(|| Error::Invalid(format!("{part} can't be used in a hotkey. Try a letter, a number, or F1 to F12")))?);
             }
         }
     }
-    let key = key.ok_or_else(|| Error::Invalid("A hotkey needs a key as well as Ctrl, Alt or Win".into()))?;
+    let key = key.ok_or_else(|| Error::Invalid("A hotkey needs a key as well as Ctrl, Alt, or Win".into()))?;
     let f_key = key.len() > 1 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
-    if !(ctrl || alt || win) && !(bare_f && f_key && !shift) { return Err(Error::Invalid(format!("{key} needs Ctrl, Alt or Win with it, like Ctrl+Alt+{key}"))); }
+    if !(ctrl || alt || win) && !(bare_f && f_key && !shift) { return Err(Error::Invalid(format!("{key} needs Ctrl, Alt, or Win with it, like Ctrl+Alt+{key}"))); }
     if key == "F10" { return Err(Error::Invalid("F10 is the game's reload key. Pick another key".into())); }
     let mut out = Vec::new();
     if ctrl { out.push("Ctrl".to_string()); }

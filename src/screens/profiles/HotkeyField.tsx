@@ -44,7 +44,7 @@ export function HotkeyField({ label, value, onChange, taken, hint, bareF, keep, 
     if (!m.length && (e.key === "Backspace" || e.key === "Delete")) { if (!keep) { onChange(""); setProblem(""); } return; }
     const key = keyOf(e.code);
     if (!key) { setPartial(m.length ? `${m.join("+")}+` : ""); return; }
-    if (!m.some((x) => x !== "Shift") && !(bareF && !m.length && /^F\d+$/.test(key))) { setProblem(t("Hold Ctrl, Alt or Win with {key}, like Ctrl+Alt+{key}", { key })); return; }
+    if (!m.some((x) => x !== "Shift") && !(bareF && !m.length && /^F\d+$/.test(key))) { setProblem(t("Hold Ctrl, Alt, or Win with {key}, like Ctrl+Alt+{key}", { key })); return; }
     const combo = [...m, key].join("+");
     if (combo.toLowerCase() === reloadKey.toLowerCase()) { setProblem(t("{key} is the game's reload key. Pick another key", { key: reloadKey })); return; }
     setProblem("");

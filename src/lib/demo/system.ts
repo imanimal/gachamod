@@ -76,7 +76,7 @@ function launchConfig(game: string): LaunchConfig {
   if (saved) return saved;
   const g = demoDb.games.find((x) => x.id === game);
   const viaXxmi = !!g?.viaXxmi;
-  const signed = "XXMI Launcher signs this command. Set it in XXMI Launcher";
+  const signed = "Only XXMI Launcher can set this";
   const c: LaunchConfig = {
     via: viaXxmi ? "xxmi" : "direct",
     args: game === "ww" ? "-SkipSplash" : "",
@@ -91,7 +91,7 @@ function launchConfig(game: string): LaunchConfig {
     closeOnLaunch: false,
     locked: viaXxmi
       ? { preLaunch: signed, postLoad: signed, customExe: "Set a custom launch in XXMI Launcher", "migoto.callsLogging": "Your XXMI Launcher version doesn't have this option", "migoto.debugLogging": "Your XXMI Launcher version doesn't have this option",
-        "dll.unsafeMode": "XXMI Launcher signs this setting. Turn it on in XXMI Launcher" }
+        "dll.unsafeMode": "Only XXMI Launcher can turn this on" }
       : { via: "XXMI Launcher doesn't manage this game here", processPriority: "Only XXMI Launcher can set this", windowMode: "Only XXMI Launcher can set this", postLoad: "Only XXMI Launcher can run this", "migoto.logLevel": "Use calls and debug logging instead" },
     xxmiAvailable: viaXxmi,
   };
@@ -183,7 +183,7 @@ export function registerSystemDemo() {
       await demoWait(150);
       const prev = launchConfig(String(game));
       const next: LaunchConfig = { ...prev, dll: prev.dll && { ...prev.dll, unsafeMode: false },
-        locked: { ...prev.locked, "dll.unsafeMode": "XXMI Launcher signs this setting. Turn it on in XXMI Launcher" } };
+        locked: { ...prev.locked, "dll.unsafeMode": "Only XXMI Launcher can turn this on" } };
       configs.set(String(game), next);
       return next;
     },
@@ -230,7 +230,7 @@ export function registerSystemDemo() {
     app_update_install: async () => {
       const total = 9_400_000;
       for (let done = 0; done <= total; done += total / 10) { demoEmit("app-update-progress", { done, total }); await demoWait(150); }
-      throw { kind: "invalid", message: "The demo can't install updates. The app would close, update and open again now" };
+      throw { kind: "invalid", message: "The demo can't install updates. The app would close, update, and open again now" };
     },
   });
 }

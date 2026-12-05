@@ -56,6 +56,8 @@ export const api = {
   /** Show one of the folders in `dataDirs` in Explorer. */
   openFolder: (path: string) => call<void>("open_folder", { path }),
   openRecycleBin: () => call<void>("open_recycle_bin"),
+  /** Leave the language picked here for gachamod's next start. */
+  keepLang: (lang: string) => call<void>("keep_lang", { lang }),
   plainInstaller: () => call<void>("plain_installer"),
   async onStep(f: (s: Step) => void): Promise<() => void> {
     if (!inTauri()) { demoListeners.add(f); return () => demoListeners.delete(f); }

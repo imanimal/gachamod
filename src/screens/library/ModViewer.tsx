@@ -6,7 +6,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { errorText, modtools, type GameId, type ModMesh } from "../../lib/api";
 import { Button, IconButton } from "../../ui/kit";
-import { lang, stops, t, tb } from "../../lib/i18n";
+import { stops, t, tb } from "../../lib/i18n";
+import { placeFor } from "../../lib/places";
 
 const bytes = (b64: string) => {
   const s = atob(b64);
@@ -26,7 +27,7 @@ interface View {
   snap: () => Promise<Blob | null>;
 }
 
-const TIP = t("Drag to turn, scroll to zoom, right-drag to move. Arrow keys turn it, + and - zoom, Home resets the view");
+const TIP = t("Shows only the parts the mod replaces. Drag to turn, scroll to zoom, right-drag to move. Arrow keys turn it, + and - zoom, Home resets the view");
 
 export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: {
   game: GameId; modId: string; onClose: () => void; onSnapshot: (png: Blob) => void; saving?: boolean;
@@ -229,11 +230,8 @@ export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: 
           <IconButton size="sm" variant="secondary" className="on-img" icon="x" label={t("Close the 3D view (Esc)")} onClick={onClose} />
         </div>
       </div>
-      {ready && (
-        <p className="hint mod-viewer-note">
-          {t("The parts this mod replaces, as the toggles are set now ({n} triangles).", { n: ready.triangles })}
-          {ready.notes.length > 0 && (lang === "zh-CN" ? "" : " ") + stops(ready.notes.map((n) => tb(n)), true)}
-        </p>
+      {ready && ready.notes.length > 0 && (
+        <p className="hint mod-viewer-note">{stops(ready.notes.map((n) => tb(n)), true)}</p>
       )}
     </div>
   );

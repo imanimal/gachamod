@@ -139,7 +139,7 @@ export function Titlebar() {
         <span className="sp" data-tauri-drag-region><Glyphs run /></span>
       </div>
 
-      <button key={introN} type="button" className="tb-search intro" onClick={() => openPalette()} title={t("Search pages, mods, characters, settings and actions (Ctrl+K, or just start typing)")}>
+      <button key={introN} type="button" className="tb-search intro" onClick={() => openPalette()} title={t("Search pages, mods, characters, settings, and actions (Ctrl+K, or just start typing)")}>
         <Icon name="search" /><span className="tb-search-t">{t("Search anything")}</span><kbd className="kbd">Ctrl K</kbd>
       </button>
 

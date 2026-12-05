@@ -75,16 +75,16 @@ export function seconds(s: number): string {
 // ── what each backend command does, and what can hold it ──
 
 export const HOLD = {
-  disk: t("This reads and writes files on disk. A cloud-synced folder (OneDrive, Google Drive) still fetching files, an antivirus scan, or a sleeping external drive can hold it."),
-  db: t("This waits on gachamod's database. Another task that is saving a lot (a mod scan, a big install) holds it until it's done."),
-  gb: t("This waits on GameBanana. A slow or dropped connection, a VPN, or GameBanana being down can hold it. It gives up after 30 seconds without an answer."),
-  github: t("This waits on GitHub. A slow or dropped connection or a VPN can hold it. It gives up after 30 seconds without an answer."),
-  web: t("This waits on a website. A slow or dropped connection or a VPN can hold it. It gives up after 30 seconds without an answer."),
-  detect: t("This looks through XXMI Launcher, game launchers and every Steam library. A disconnected network drive or a sleeping USB drive listed as a Steam library can hold it."),
-  xxmi: t("This reads or starts XXMI Launcher. An XXMI Launcher window waiting for an answer (an update, an installer, an error) can hold it. Check the taskbar for one."),
-  game: t("This starts the game. A launcher window waiting for an answer (an update, a login, an error) can hold it. Check the taskbar for one."),
-  archive: t("This unpacks or packs an archive. A big archive on a slow drive takes a while, and an antivirus scanning each file slows it more."),
-  dialog: t("This waits on a window that asks you something. Look for it behind gachamod or on another screen."),
+  disk: t("A sleeping drive, an antivirus scan, or OneDrive still syncing can hold this up."),
+  db: t("Another task, like a mod scan or a big install, can hold this up."),
+  gb: t("A slow connection, a VPN, or GameBanana being down can hold this up. It gives up after 30 seconds."),
+  github: t("A slow connection or a VPN can hold this up. It gives up after 30 seconds."),
+  web: t("A slow connection or a VPN can hold this up. It gives up after 30 seconds."),
+  detect: t("A Steam library on a sleeping or unplugged drive can hold this up."),
+  xxmi: t("An XXMI Launcher window may be waiting for an answer. Check the taskbar."),
+  game: t("A launcher window may be waiting for an answer, like a login or an update. Check the taskbar."),
+  archive: t("Big archives take a while, more so on a slow drive or with an antivirus scanning each file."),
+  dialog: t("A window is waiting for you. Look behind gachamod or on another screen."),
 } as const;
 
 type Desc = [what: string, hold: string];

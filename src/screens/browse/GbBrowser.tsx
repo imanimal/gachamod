@@ -261,10 +261,10 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
     if (c.submitter && creators[String(c.submitter.id)]?.blocked) return "blocked";
     if (!showHidden && hidden.includes(c.id)) return "hid";
     if (nsfw === "hide" && c.nsfw) return "adults";
-    if (f.hideInstalled && lib.byMod.has(c.id)) return "have";
+    if ((f.hideInstalled || f.hq) && lib.byMod.has(c.id)) return "have";
     if (f.kind && (c.kind ?? "outfit") !== f.kind) return "types";
     return null;
-  }, [creators, hidden, showHidden, nsfw, f.hideInstalled, f.kind, lib]);
+  }, [creators, hidden, showHidden, nsfw, f.hideInstalled, f.hq, f.kind, lib]);
   const shown = useCallback((c: GbCard) => leftOut(c) === null, [leftOut]);
 
   // Home's copy shows two rows and no more: it measures how many cards fit across, and Expand opens the rest in Browse
@@ -365,8 +365,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   const clearAll = () => { setClearText((n) => n + 1); setShowHidden(false); set({ search: "", character: fixedChar ? f.character : null, category: null, kind: null, hq: false, followed: false, hideInstalled: false }); };
 
   const hqTip = f.kind && f.kind !== "outfit"
-    ? t("The best-liked {kind} for their age, about the top fifth. Creators you prioritize always show", { kind: kindLabel(f.kind).toLowerCase() })
-    : t("The best-liked outfits for their age, about the top fifth. Recolors, tools and UI are left out unless you pick that type. Creators you prioritize always show");
+    ? t("The best-liked {kind} for how new they are, about the top fifth, leaving out mods you have. Creators you prioritize always show", { kind: kindLabel(f.kind).toLowerCase() })
+    : t("The best-liked mods for how new they are, about the top fifth of each type, leaving out mods you have. Creators you prioritize always show");
   const surprise = () => { void surpriseMe(game); };
   const surpriseMenu = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -391,9 +391,9 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
   };
   const emptyText = f.followed && !subIds.length ? t("Right-click a creator's name and pick Follow, and their mods show here.")
     : filteredOut > 0 ? tn(filteredOut, "{n} mod is hidden: {why}.", "{n} mods are hidden: {why}.", { why: outWhy() })
-    : f.hq && pages.dropped > 0 ? tn(pages.dropped, "{n} mod was left out by High quality.", "{n} mods were left out by High quality.")
+    : f.hq && pages.dropped > 0 ? tn(pages.dropped, "{n} mod was left out by Trending.", "{n} mods were left out by Trending.")
     : f.sort === "foryou" && !lib.byMod.size ? t("Install a few mods and this fills with ones that suit them.")
-    : search ? t("Try fewer or different words.") : t("Try another category or sort.");
+    : undefined;
 
   // the search box's ArrowDown, and Enter once the results are for what's typed, go to the first result
   const firstCard = () => document.querySelector<HTMLElement>(".gbb .gb-grid .gb-card")?.focus();
@@ -403,9 +403,9 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
       <div ref={bar} className="gbb-bar">
         <BrowseSearch search={f.search} set={set} clear={clearText} placeholder={t("Search {game} mods or creators", { game: gameShort(gs) })} firstCard={firstCard} />
         <Button className="gbb-sort" variant="secondary" icon="sort" iconRight="down" title={t("Sort")} onClick={(e) => setMenu(menu?.kind === "sort" ? null : { el: e.currentTarget, kind: "sort" })}>{sortLabel(f.sort)}</Button>
-        <Chip on={f.hq} icon="quality" onClick={() => set({ hq: !f.hq })} title={hqTip}>{t("High quality")}</Chip>
+        <Chip on={f.hq} icon="flame" onClick={() => set({ hq: !f.hq })} title={hqTip}>{t("Trending")}</Chip>
         <Button className={`gbb-filters${hidden_n ? " is-on" : ""}`} variant="secondary" icon="filter" iconRight="down"
-          title={t("Type, category, creators you follow, mods you have, mods for adults and saved filters")}
+          title={t("Type, category, creators you follow, mods you have, mods for adults, and saved filters")}
           onClick={(e) => setMenu(menu?.kind === "filters" ? null : { el: e.currentTarget, kind: "filters" })}>
           {savedNow ? savedNow.name : t("Filters")}{hidden_n > 0 && !savedNow && <span className="chip-n">{hidden_n}</span>}
         </Button>
@@ -437,7 +437,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
           {chips.length > 1 && <Button size="sm" variant="ghost" icon="x" className="gbb-clear" onClick={clearAll} title={t("Remove every filter")}>{t("Clear all")}</Button>}
           {canSave && (
             <Button size="sm" variant="ghost" icon="pin" className="gbb-clear" onClick={() => saveFilters(game, true)}
-              title={t("Keep this set of filters under Saved, to put it back in one click")}>{t("Save filters")}</Button>
+              title={t("Saved filters are listed under Filters")}>{t("Save filters")}</Button>
           )}
         </div>
       )}
@@ -455,7 +455,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar }: GbBrowserProp
             actions={chips.length || filteredOut > 0 ? <>
               {chips.length > 0 && <Button icon="x" onClick={clearAll}>{t("Clear filters")}</Button>}
               {!showHidden && [...pages.pinned, ...pages.items].some((c) => hidden.includes(c.id)) && (
-                <Button icon="eye" title={t("Show the mods you picked Not interested on. Their menu has Show in Browse again")} onClick={() => setShowHidden(true)}>{t("Show mods you hid")}</Button>
+                <Button icon="eye" title={t("Show the mods you picked Not interested on")} onClick={() => setShowHidden(true)}>{t("Show mods you hid")}</Button>
               )}
               {nsfw === "hide" && filteredOut > 0 && <Button icon="eye" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</Button>}
             </> : undefined}>{emptyText}</Empty>
@@ -600,7 +600,7 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
       </div>
       {cats.length > 0 && (
         <div className="gbb-fp-s" role="group" aria-label={t("GameBanana category")}>
-          <span className="gbb-fp-h" title={t("The section the creator filed the mod under on GameBanana. Type sorts mods by what they change, whatever their section")}>{t("GameBanana category")}</span>
+          <span className="gbb-fp-h" title={t("Where the creator filed the mod on GameBanana")}>{t("GameBanana category")}</span>
           <div className="gbb-fp-o">
             <Chip on={!f.category} onClick={() => set({ category: null })} title={t("Every category")}>{t("All")}</Chip>
             {cats.filter((c) => !KINDS.some((k) => k.en.toLowerCase() === c.name.toLowerCase())).map((c) => (
@@ -612,12 +612,11 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
       )}
       <div className="gbb-fp-s gbb-fp-t">
         <Toggle size="sm" checked={f.followed} onChange={onFollowed} label={t("Only creators you follow")}
-          hint={following ? undefined : t("Right-click a creator's name and pick Follow")} />
+          title={following ? undefined : t("Right-click a creator's name and pick Follow")} />
         <Toggle size="sm" checked={f.hideInstalled} onChange={(v) => set({ hideInstalled: v })} label={t("Hide mods you have")} />
-        {banner && <BannerSwitch size="sm" label={t("Show the banner")} hint={t("Trending mods, then the mod of the day, above the list when nothing is searched or filtered")} />}
+        {banner && <BannerSwitch size="sm" label={t("Show the banner")} title={t("Trending mods and the mod of the day, shown when nothing is searched or filtered")} />}
         {(hiddenCount > 0 || showHidden) && (
-          <Toggle size="sm" checked={showHidden} onChange={onShowHidden} label={t("Show mods you hid ({n})", { n: hiddenCount })}
-            hint={t("Mods you picked Not interested on. Right-click one and pick Show in Browse again to keep it")} />
+          <Toggle size="sm" checked={showHidden} onChange={onShowHidden} label={t("Show mods you hid ({n})", { n: hiddenCount })} />
         )}
         {hiddenCount > 0 && (
           <>
@@ -677,9 +676,7 @@ function SavedPanel({ game, f, onPick }: { game: GameId; f: BrowseFilters; onPic
     <div className="gbb-saved">
       <Button size="sm" variant="secondary" icon="plus" disabled={isPlain(f) || !!cur} onClick={() => saveFilters(game)}
         title={cur ? t("These are saved as \"{name}\"", { name: cur.name }) : isPlain(f) ? t("Pick some filters first") : t("Save as \"{name}\"", { name: describe(f) })}>{t("Save these filters")}</Button>
-      {list.length === 0
-        ? <p className="hint">{t("Saved sets show here. Picking one puts back the sort, type, character, search and the rest.")}</p>
-        : (
+      {list.length > 0 && (
           <ul className="gbb-saved-l">
             {list.map((s) => (
               <SavedRow key={s.id} s={s} on={cur?.id === s.id} editing={edit === s.id} onEdit={(v) => setEdit(v ? s.id : null)}

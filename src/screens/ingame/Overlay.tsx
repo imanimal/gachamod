@@ -467,7 +467,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
       const what = !on ? t("{name} is off.", p) : keep && m.character ? t("{name} is on, next to {character}'s other mods.", p)
         : off ? tn(off, "{name} is on, and another mod of {character} went off.", "{name} is on, and {n} other mods of {character} went off.", p)
         : t("{name} is on.", p);
-      say(t("{what} The game shows it after it reloads mods ({key}).", { what, key: reloadKeyOf(game) }));
+      say(t("{what} The change shows after a reload ({key}).", { what, key: reloadKeyOf(game) }));
       // back in the game, the app presses the reload key itself
       if (closeAfter) close();
     } catch (e) { say(errorText(e), true); } finally { setBusy(null); }
@@ -519,13 +519,13 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const tipFor = (character: string, fresh: boolean) => (on: boolean) => setHint(on && fresh ? newSkinTip(character) : null);
   const listKey = kl.list?.settings.key;
   /** The keys for what has the focus, along the bottom: [keys, what they do, a longer tip]. */
-  const tabsChip: [string, string, string] = ["Tab", t("Tabs"), keysOn ? t("Tab or the bumpers switch between My mods, Keys, Browse and Downloads")
-    : t("Tab or the bumpers switch between My mods, Browse and Downloads")];
+  const tabsChip: [string, string, string] = ["Tab", t("Tabs"), keysOn ? t("Tab or the bumpers switch between My mods, Keys, Browse, and Downloads")
+    : t("Tab or the bumpers switch between My mods, Browse, and Downloads")];
   const escChip: [string, string, string] = ["Esc", tab === "browse" && route.user ? t("Back") : t("Close"),
     tab === "browse" && route.user ? t("Esc or B goes back to the mods")
-      : tab === "keys" && listKey ? t("Esc, B or {key} or {list} closes the menu", { key, list: listKey }) : t("Esc, B or {key} closes the menu", { key })];
-  const menuChip: [string, string, string] = ["Menu", t("More"), t("Right-click, Shift+F10, the Menu key or the controller's menu button shows more")];
-  const chips: Array<[string, string, string]> = tab === "keys" ? [["Enter", t("Rebind"), t("A click, Enter or A on a key rebinds it")], tabsChip, escChip]
+      : tab === "keys" && listKey ? t("Esc, B, {key}, or {list} closes the menu", { key, list: listKey }) : t("Esc, B, or {key} closes the menu", { key })];
+  const menuChip: [string, string, string] = ["Menu", t("More"), t("Right-click, Shift+F10, the Menu key, or the controller's menu button shows more")];
+  const chips: Array<[string, string, string]> = tab === "keys" ? [["Enter", t("Rebind"), t("A click, Enter, or A on a key rebinds it")], tabsChip, escChip]
     : tab === "mine" ? [["Enter", t("Pick"), t("Enter or A picks")],
       ...(shiftOk ? [["Shift+Enter", t("With others"), t("Shift+click or Shift+Enter turns it on next to the others")] as [string, string, string]] : []),
       ["I", t("Details"), t("I shows the details")], menuChip, tabsChip, escChip]
@@ -542,11 +542,11 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
       <header className="ov-top">
         <Segmented size="sm" label={t("What to show")} value={tab} onChange={setTab}
           options={[
-            { value: "mine", label: t("My mods"), icon: "mods", title: t("Your characters, their skins and their other mods (Tab switches)") },
+            { value: "mine", label: t("My mods"), icon: "mods", title: t("Your characters, their skins, and their other mods (Tab switches)") },
             ...(keysOn ? [{ value: "keys" as const, label: t("Keys"), icon: "keyboard" as const,
               title: listKey ? t("The toggle keys of the mods showing now. {key} opens the menu on this tab (Tab switches)", { key: listKey })
                 : t("The toggle keys of the mods showing now (Tab switches)") }] : []),
-            { value: "browse", label: t("Browse"), icon: "browse", title: t("Every mod for this game on GameBanana, with every sort and filter (Tab switches)") },
+            { value: "browse", label: t("Browse"), icon: "browse", title: t("Mods for this game on GameBanana (Tab switches)") },
             { value: "downloads", label: downloading ? t("Downloads ({n})", { n: downloading }) : failed ? t("Downloads ({n} failed)", { n: failed }) : t("Downloads"), icon: "downloads",
               title: downloading ? tn(downloading, "{n} download running or waiting (Tab switches)", "{n} downloads running or waiting (Tab switches)")
                 : failed ? tn(failed, "{n} download failed. Retry is on this tab (Tab switches)", "{n} downloads failed. Retry is on this tab (Tab switches)")
@@ -661,7 +661,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
         <span className={`ov-say${hint ? " said" : note?.bad ? " bad" : note ? " said" : ""}`} role="status">{footText}</span>
         <div className="ov-quick">
           <Checkbox checked={closeAfter} onChange={(v) => void closePref.set(v)} label={t("Close after picking")}
-            title={t("Picking a skin or turning a mod on or off closes the menu and puts you back in the game. Off, the menu stays open and the cursor stays where it was")} />
+            title={t("Picking a skin or turning a mod on or off closes the menu and puts you back in the game")} />
           <span className="ov-quick-l">{t("Background")}</span>
           <Segmented<Cover> size="sm" label={t("Background")} value={cover} onChange={(v) => void coverPref.set(v)} options={[
             { value: "100", label: t("Solid"), title: t("The game doesn't show through the menu") },
@@ -735,7 +735,7 @@ function ModDetail({ game, m, group, busy, onShow, onTurn, onKeys, onTag }: {
           {m.character && <><Portrait game={game} name={m.character} size={22} /><span>{m.character}</span></>}
           {showing ? <Badge tone="ok" icon="check">{t("Showing")}</Badge> : m.enabled ? <Badge tone="ok">{t("On")}</Badge> : <Badge>{t("Off")}</Badge>}
           {m.updateAvailable && (m.source?.modId
-            ? <Badge tone="accent" icon="update" title={t("GameBanana has a newer file. Click to update. Options, tags and on/off state stay")}
+            ? <Badge tone="accent" icon="update" title={t("GameBanana has a newer file. Click to update. Options, tags, and on/off state stay")}
                 onClick={() => void installLatest(game, m.source!.modId, m.id)}>{t("Update")}</Badge>
             : <Badge tone="accent">{t("Update")}</Badge>)}
           {m.hasKeys && <Badge title={t("It has keys that change parts of it while you play. Click to see them")} onClick={onKeys}>{t("Toggles")}</Badge>}
@@ -750,7 +750,7 @@ function ModDetail({ game, m, group, busy, onShow, onTurn, onKeys, onTag }: {
             : <Button variant="primary" icon={m.enabled ? "block" : "check"} disabled={busy} onClick={() => onTurn(!m.enabled)}
                 title={t("The game shows the change after it reloads mods ({key})", { key: reloadKeyOf(game) })}>{m.enabled ? t("Turn off") : t("Turn on")}</Button>}
           {!!m.source?.modId && <Button icon="browse" onClick={() => openGbMod(m.source!.modId)}
-            title={t("The mod's page on GameBanana: pictures, description, files and comments")}>{t("GameBanana page")}</Button>}
+            title={t("The mod's page on GameBanana: pictures, description, files, and comments")}>{t("GameBanana page")}</Button>}
         </div>
       </div>
     </>

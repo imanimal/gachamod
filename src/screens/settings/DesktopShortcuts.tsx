@@ -44,12 +44,13 @@ export function DesktopShortcutsSection() {
   };
 
   /** One shortcut: Add to desktop, or Recreate and remove when it's there. `key` marks it busy. */
-  const row = (key: string, there: boolean, label: string, hint: string, id: string,
+  const row = (key: string, there: boolean, label: string, hint: string | undefined, id: string,
     add: () => Promise<ShortcutState>, take: () => Promise<ShortcutState>, tip?: string) => (
     <SetRow key={id} id={id} label={label} hint={hint} tip={tip}>
       <span className="set-admin">
         <Button size="sm" icon={there ? "refresh" : "plus"} busy={busy === key} disabled={!st} onClick={() => void make(key, add, there)}
-          title={there ? t("Replace it with a new one, for when it stopped working or still opens an old copy") : t("Put it on the desktop")}>
+          title={!st ? unread ?? t("Reading which shortcuts are on the desktop")
+            : there ? t("Replace it with a new one, for when it stopped working or still opens an old copy") : t("Put it on the desktop")}>
           {there ? t("Recreate") : t("Add to desktop")}
         </Button>
         {there && <IconButton size="sm" icon="trash" label={t("Remove from the desktop")} onClick={() => void remove(take)} />}
@@ -60,20 +61,24 @@ export function DesktopShortcutsSection() {
   const after: After = keep ? "tray" : "quit";
   return (
     <Panel title={t("Desktop shortcuts")} icon="link" id="desktop-shortcuts">
+      {unread && (
+        <p className="hint row"><span>{unread}</span>
+          <Button size="sm" icon="refresh" onClick={read} title={t("Look at the desktop again")}>{t("Try again")}</Button></p>
+      )}
       <div className="set-rows">
-        {row("app", st?.app ?? false, "gachamod", t("Opens gachamod"), "set-shortcut-app", () => shortcuts.create("app"), () => shortcuts.remove("app"))}
+        {row("app", st?.app ?? false, "gachamod", undefined, "set-shortcut-app", () => shortcuts.create("app"), () => shortcuts.remove("app"))}
         {row("quickstart", st?.quickstart ?? false, t("Quickstart"), game
           ? t("Starts the game you had open last, with mods. Now that's {game}", { game: gameName(game) })
           : t("Starts the game you had open last, with mods"), "set-shortcut-quickstart",
         () => shortcuts.create("quickstart"), () => shortcuts.remove("quickstart"), t("The icon is that game's icon, with quickstart's in the corner"))}
         {shown.map((g) => row(g.id, st?.games.includes(g.id) ?? false, t("{game} quickstart", { game: gameName(g) }),
-          t("Always starts {game}, with mods", { game: gameName(g) }), `set-shortcut-${g.id}`,
+          undefined, `set-shortcut-${g.id}`,
           () => shortcuts.createGame(g.id), () => shortcuts.removeGame(g.id)))}
-        <SetRow id="set-quickstart-opens" label={t("Open gachamod with quickstart")} hint={t("When it's off, only the game opens and gachamod stays in the tray")}
-          tip={t("The menu over the game and automatic reloads still work")}>
+        <SetRow id="set-quickstart-opens" label={t("Open gachamod with quickstart")}
+          tip={t("When it's off, only the game opens and gachamod stays in the tray. The menu over the game and automatic reloads still work")}>
           <Toggle checked={opens} onChange={(v) => void quickstartOpensPref.set(v, v ? t("Quickstart opens gachamod too") : t("Quickstart opens only the game"))} />
         </SetRow>
-        <SetRow id="set-quickstart-after" label={t("After playing")} hint={keep ? t("gachamod stays in the tray, using almost no memory") : t("gachamod quits when the game closes")}
+        <SetRow id="set-quickstart-after" label={t("After playing")}
           tip={t("The same setting as Keep running in the background, so closing gachamod's window does this too")}>
           <Segmented<After> value={after} label={t("After playing")}
             onChange={(v) => void backgroundPref.set(v === "tray", v === "tray" ? t("Closing gachamod leaves it in the tray") : t("Closing gachamod quits it"))}

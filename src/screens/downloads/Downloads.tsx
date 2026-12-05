@@ -533,15 +533,15 @@ export function Downloads() {
   const waiting = active.filter((i) => i.state === "waiting").length;
   const failedHere = done.filter((i) => i.state === "failed").length;
   const counts = [running && t("{n} running", { n: running }), waiting && t("{n} waiting", { n: waiting }), failedHere && t("{n} failed", { n: failedHere })].filter(Boolean);
-  const sub = counts.length ? counts.join(", ") : t("Mods you install from Browse, links and dropped files show up here");
+  const sub = counts.length ? counts.join(", ") : undefined;
   const toRetry = retryable(done).length;
   return (
     <div className="page dl-page" ref={pageRef} onKeyDown={onKeyDown}>
       <PageHeader title={t("Downloads")} icon="downloads" sub={sub}
         actions={<>
-          <span title={t("A mod turns on as soon as it installs, and the character's other skin turns off. Also in Settings, Mods")}><EnableNewSwitch size="sm" label={t("Turn on new mods")} /></span>
+          <span title={t("A mod turns on as soon as it installs, and the character's other skin turns off")}><EnableNewSwitch size="sm" label={t("Turn on new mods")} /></span>
           {game && <span title={t("Show the downloads of every game, grouped by game")}><Toggle size="sm" checked={all} onChange={setAll} label={t("All games")} /></span>}
-          <Button icon="import" busy={busy} disabled={!game} onClick={() => void addFiles()} title={t("Install .zip, .7z or .rar files from this PC (or drop them on the window)")}>{t("Install from files")}</Button>
+          <Button icon="import" busy={busy} disabled={!game} onClick={() => void addFiles()} title={t("Install .zip, .7z, or .rar files from this PC (or drop them on the window)")}>{t("Install from files")}</Button>
           {toRetry > 0 && <Button icon="refresh" onClick={() => retryAll(done)} title={t("Try every failed download on this page again")}>{t("Retry failed ({n})", { n: toRetry })}</Button>}
           <Button variant="ghost" icon="trash" disabled={!done.length} title={(all || !game ? t("Clear every finished download from the list. The mods stay installed") : t("Clear {game}'s finished downloads from the list. The mods stay installed", { game: shortName(game) })) + (done.some(dropsFile) ? " " + t("Failed and cancelled downloads lose their unfinished files.") : "")}
             onClick={() => clearRows(done)}>{t("Clear finished")}</Button>

@@ -115,8 +115,7 @@ function Options({ mod, vars, running, stillCurrent, onSaved }:
 
   return (
     <Panel title={t("Options")} icon="sliders" className="mi-panel mi-opts-panel">
-      {running && <p className="mi-running hint">{t("Close the game to change options. The game saves the values when it closes.")}</p>}
-      {!mod.enabled && <p className="mi-off hint">{t("This mod is off. Options you pick now apply when you turn it on.")}</p>}
+      {running && <p className="mi-running hint">{t("Close the game to change options.")}</p>}
       <fieldset className="mi-opts" disabled={running}>
         {vars.map((v) => {
           const k = varKey(v);
@@ -166,14 +165,15 @@ function Merged({ mod, info, running }: { mod: ModEntry; info: MergedInfo; runni
         brief: tn(r.mods.length, "Split the mod into {n} mod", "Split the mod into {n} mods"),
         undo: flip, redo: flip,
       });
+      if (r.notes.length) toast(r.notes.map((note) => tb(note)).join(". "), true);
     } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
-  const why = running ? t("Close the game first. Mods can't move while it has them open") : info.blocked ? tb(info.blocked) : null;
+  const why = running ? t("Close the game first") : info.blocked ? tb(info.blocked) : null;
   return (
     <Panel title={t("Merged mod")} icon="layers" className="mi-panel mi-merged">
-      <p className="hint">{tn(n, "Made from {n} mod with the merge script. A key switches between them:", "Made from {n} mods with the merge script. A key switches between them:")} {info.variants.map((v) => v.name).join(", ")}</p>
+      <p className="hint">{tn(n, "Made from {n} mod: {names}", "Made from {n} mods: {names}", { names: info.variants.map((v) => v.name).join(", ") })}</p>
       <div className="row">
-        <Button icon="layers" busy={busy} disabled={!!why} onClick={() => void split()}
+        <Button icon="layers" busy={busy} progress={splitFill} disabled={!!why} onClick={() => void split()}
           title={why ?? t("Each one becomes a separate mod with a card. The one showing now stays on. Undo puts the merged mod back")}>
           {tn(n, "Split into {n} mod", "Split into {n} mods")}
         </Button>
@@ -277,7 +277,6 @@ function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onD
           title={t("Turn off the other mods that change the same parts")}
           onClick={() => off(data.conflicts.map((c) => c.modId), data.conflicts.map((c) => c.name), "all")}>{t("Keep this one")}</Button>
       </>}>
-      <p className="hint mi-conf-hint">{t("These mods are on and change the same parts of the model, so only one of them shows.")}</p>
       <ul className="mi-conf-list">
         {data.conflicts.map((c) => (
           <li key={c.modId} className="mi-conf">

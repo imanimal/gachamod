@@ -81,7 +81,7 @@ pub fn import(db: &Db, game: &str, text: &str) -> Result<OwnedImport> {
     let mut res = resolve_best(db, game, &parsed)?;
     if res.names.is_empty() {
         return Err(Error::Invalid(if res.unknown.is_empty() {
-            "Found no characters in that. Try an export from an optimizer (GOOD, SROD, ZOD), an Enka.Network profile or a list of names".into()
+            "Found no characters in that. Try an export from an optimizer (GOOD, SROD, ZOD), an Enka.Network profile, or a list of names".into()
         } else {
             format!("None of those names matched a character, for example \"{}\"", res.unknown[0])
         }));
@@ -133,7 +133,7 @@ pub async fn fetch_profile(http: &reqwest::Client, game: &str, uid: &str) -> Res
         return Err(Error::Invalid("A UID is the 9 or 10 digit number on your in-game profile".into()));
     }
     let Some(url) = profile_url(game, uid) else {
-        return Err(Error::Invalid("Reading a profile by UID works for Genshin, Star Rail and Zenless".into()));
+        return Err(Error::Invalid("Reading a profile by UID works for Genshin, Star Rail, and Zenless".into()));
     };
     let r = http.get(&url).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|e| Error::unreachable("Enka.Network", e.without_url()))?;
     let status = r.status().as_u16();
@@ -145,7 +145,7 @@ pub async fn fetch_profile(http: &reqwest::Client, game: &str, uid: &str) -> Res
         _ => return Err(Error::Site { site: "Enka.Network".into(), status, message: "The profile didn't come. Try again in a few minutes".into() }),
     };
     if parse(&text).ids.is_empty() {
-        return Err(Error::Invalid("That profile shows no characters. Put the ones you own on your showcase in game, wait a few minutes and try again".into()));
+        return Err(Error::Invalid("That profile shows no characters. Put the ones you own on your showcase in game, wait a few minutes, and try again".into()));
     }
     Ok(text)
 }

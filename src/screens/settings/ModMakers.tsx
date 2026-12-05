@@ -104,7 +104,7 @@ function DevSection({ game }: { game: GameState }) {
           </div>
           <div className="tools-dev">
             <div className="tools-dev-row">
-              <span><b>{t("Reload mods in game")}</b><span className="hint">{t("Brings {game} to the front and presses {key}, the reload key in d3dx.ini. With When you go back on it also presses {key} by itself when you switch back to the game after a mod changed", { game: gameShort(game), key: game.reloadKey || "F10" })}</span></span>
+              <span><b>{t("Reload mods in game")}</b></span>
               <AutoReload key={game.id} game={game} />
               <Button icon="refresh" busy={busy === "reload"} disabled={!game.running}
                 title={!game.running ? t("{game} isn't running", { game: gameName(game) }) : reloadKey ? t("Bring the game to the front and press {key} ({shortcut})", { key: game.reloadKey || "F10", shortcut: reloadKey })

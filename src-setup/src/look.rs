@@ -119,6 +119,25 @@ pub fn leave_game_note(game: &str) {
     let _ = std::fs::write(dir.join(GAME_NOTE), json!({ "game": game }).to_string());
 }
 
+/// The languages gachamod has (src/lib/i18n), and "auto" for Windows' language.
+const LANGS: &[&str] = &["auto", "en", "zh-CN", "es", "pt-BR", "ru"];
+
+/// The language gachamod was last in (look.json), so setup opens in it.
+pub fn app_lang() -> Option<String> {
+    let file = crate::sys::roaming_appdata().join(crate::sys::IDENTIFIER).join("look.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    v["lang"].as_str().filter(|l| LANGS.contains(l)).map(String::from)
+}
+
+/// A language picked in setup: gachamod takes it as its Language setting at the next start (src-tauri
+/// commands::system::adopt_setup_lang).
+pub fn leave_lang_note(lang: &str) -> Result<(), String> {
+    if !LANGS.contains(&lang) { return Err(format!("gachamod has no language called {lang}.")); }
+    let dir = crate::sys::roaming_appdata().join(crate::sys::IDENTIFIER);
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("setup-lang.json"), json!({ "lang": lang }).to_string()))
+        .map_err(|e| format!("Couldn't save the language for gachamod: {e}"))
+}
+
 /// The look for installing.
 pub fn for_install(asked: Option<&str>) -> Value {
     if let Some(l) = asked.and_then(|t| by_name(t, "asked")) { return l; }

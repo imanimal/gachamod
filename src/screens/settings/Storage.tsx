@@ -127,7 +127,7 @@ function categoryLabel(c: StorageCategory): string {
     case "trash": return t("Trash");
     case "downloads": return t("Downloads");
     case "backups": return t("Backups");
-    case "loader": return t("Mod loaders, caches and logs");
+    case "loader": return t("Mod loaders, caches, and logs");
     case "others": return t("Mods in other managers");
     case "app": return t("gachamod data");
   }
@@ -139,10 +139,10 @@ function categoryTip(c: StorageCategory): string {
     case "off": return t("Mod folders that are turned off. The game skips them, but they stay on disk");
     case "trash": return t("Removed mods whose files are kept for a while, so Put back works without downloading");
     case "downloads": return t("Archives kept after installing, and downloads that didn't finish");
-    case "backups": return t("Copies gachamod keeps so a change can be undone: mod files from before a fix, key change or in-game switch, the author's copy of each mod file it changed, daily copies of the database, and settings from before an import");
-    case "loader": return t("XXMI Launcher, each game's mod loader folder, the shader cache, frame dumps, 3DMigoto log and the in-game menu's pictures");
+    case "backups": return t("Copies gachamod keeps so a change can be undone: mod files from before a fix, key change, or in-game switch; the author's copy of each mod file it changed; daily copies of the database; and settings from before an import");
+    case "loader": return t("XXMI Launcher, each game's mod loader folder, the shader cache, frame dumps, 3DMigoto log, and the in-game menu's pictures");
     case "others": return t("Mods another mod manager keeps outside the Mods folder, which gachamod doesn't list");
-    case "app": return t("The database, picture thumbnails and other caches, logs, extensions and the data they save, fix tools, game icons, profile pictures, the GameBanana sign-in, AI helper files, what No Reload Mod Manager left and the window's cache");
+    case "app": return t("The database, picture thumbnails and other caches, logs, extensions and the data they save, fix tools, game icons, profile pictures, the GameBanana sign-in, AI helper files, what No Reload Mod Manager left, and the window's cache");
   }
 }
 
@@ -191,34 +191,35 @@ function itemTip(i: StorageItem, game: GameId | null): string | undefined {
     case "archives": return t("Archives kept after installing. Settings, Downloads decides whether they stay");
     case "parts": return t("Downloads that stopped part way. Retry in Downloads picks them up");
     case "backups": return game
-      ? t("Copies of mod files from before a fix, key change or in-game switch, so the change can be undone")
+      ? t("Copies of mod files from before a fix, key change, or in-game switch, so the change can be undone")
       : t("Daily copies of gachamod's database, settings from before an import, and old data a reset moved aside");
     case "shader-cache": return t("The game rebuilds it on the next start");
     case "frame-dumps": return t("FrameAnalysis folders a frame dump made while making a mod");
     case "log": return t("A high log level makes this file grow on every start");
-    case "live-menu": return t("The pictures of the skin menu over the game, drawn by gachamod while Switch skins in game is on. They're drawn again when the list changes");
+    case "live-menu": return t("Pictures for the skin menu in game. They're made again when needed");
     case "originals": return t("The author's copy of each mod file gachamod changed. Put back original files uses them. They stay until the mod's record is deleted for good, or you clear them");
-    case "loader": return t("ShaderFixes, d3dx.ini and the loader's dll files. The game needs these");
+    case "loader": return t("ShaderFixes, d3dx.ini, and the loader's dll files. The game needs these");
     case "others": return t("Mods this manager keeps outside the Mods folder");
     case "staging": return t("Files unpacked from an archive while it installs. Left over when an install stopped part way");
     case "thumbs": return t("Small copies of mod pictures, so lists load fast. They're made again when a mod shows. Ones older than 60 days are deleted at start");
     case "cache": return t("Pictures taken out of .gachamod files for their preview. They're taken out again when a file is opened. Ones older than 30 days are deleted at start");
-    case "database": return t("Your library, settings and profiles. Daily copies are under Backups");
-    case "logs": return t("gachamod's log files, crash files and the rendering log. Clear deletes the old log, crash files already sent and rendering incident files. The logs in use stay");
+    case "database": return t("Your library, settings, and profiles. Daily copies are under Backups");
+    case "logs": return t("gachamod's logs and crash files");
     case "extensions": return t("The extensions you installed");
     case "extensions-trash": return t("A removed or replaced extension waits here for 14 days, so Undo in Extensions can bring it back");
-    case "extension-data": return t("What extensions saved, like their settings. It goes with a removed extension once the copy in the trash is gone");
-    case "ai": return t("The Gemini key you pasted and the working files of AI runs. Settings, AI helper can remove the key");
-    case "login": return t("The saved GameBanana sign-in and the window it signs in through. Signing out in Settings, GameBanana deletes both");
+    case "extension-data": return t("What extensions saved, like their settings");
+    case "ai": return t("The API keys you pasted and the files of AI runs");
+    case "login": return t("Your saved GameBanana sign-in. Signing out deletes it");
     case "setup": return t("Files the XXMI Launcher install downloads while it runs. The install deletes them when it finishes");
     case "nrmm-trash": return t("Everything No Reload Mod Manager made, moved here when gachamod took over the mods from it. Kept in case you want the files back");
     case "archive": return t("A small copy of each removed mod's picture, kept with the mod's record in Mods, Trash");
     case "media": return t("Banner pictures that profiles brought in from .gachamod files");
     case "icons": return t("Each game's icon, taken from the game's exe. It's taken again when needed. The icons of desktop quickstart shortcuts stay");
     case "fixers": return t("Fix tools gachamod downloaded to repair mods. They download again when a mod needs one");
-    case "webview": return t("Pictures and pages the window keeps so they load faster, plus saved settings. Clear deletes the cached copies the next time gachamod starts. Saved settings stay");
-    case "browser-cache": return t("Character portraits, game icons, creator stats and recent searches the window keeps. They load again when needed");
-    case "other": return t("A file or folder in gachamod's data folder that has no row, like the saved look or the game list that gachamod setup reads. Show in Explorer opens it");
+    case "webview": return t("Mod pictures and pages kept so they load faster. They stay under the window cache limit");
+    case "webview-data": return t("Saved settings and files the window needs to run. Clearing the cache leaves them alone");
+    case "browser-cache": return t("Character portraits, game icons, creator stats, and recent searches the window keeps. They load again when needed");
+    case "other": return t("Other files in gachamod's data folder");
     case "xxmi": return t("The launcher and the loaders of games gachamod doesn't manage");
     default: return undefined;
   }
@@ -227,7 +228,7 @@ function itemTip(i: StorageItem, game: GameId | null): string | undefined {
 function stepText(s: StorageStep | null): string {
   const game = s?.game ? gameShort(allGames().find((g) => g.id === s.game)) || s.game : "";
   switch (s?.step) {
-    case "data": return t("Measuring the trash, downloads and backups");
+    case "data": return t("Measuring the trash, downloads, and backups");
     case "loader": return t("Measuring {game} loader folder", { game });
     case "copies": return t("Comparing {game} mods that look alike", { game });
     case "others": return t("Looking for {game} mods in other managers", { game });
@@ -598,7 +599,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
     case "archives": return <JobButton job={archivesBusy(game)} label={t("Move to Recycle Bin")} title={t("Moves the kept archives to the Recycle Bin. Downloads in progress keep theirs")}
       doing={t("Moving")} doingTitle={t("Moving the archives to the Recycle Bin")} onClick={() => void recycleArchives(game)} />;
     case "parts": return <Button size="sm" variant="ghost" onClick={() => go("downloads")} title={t("Opens Downloads, where Retry picks them up")}>{t("Downloads")}</Button>;
-    case "backups": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "disk-backups" })} title={t("Shows each backup: what it is, when it was made and the size")}>{t("View backups")}</Button>;
+    case "backups": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "disk-backups" })} title={t("Shows each backup: what it is, when it was made, and the size")}>{t("View backups")}</Button>;
     case "shader-cache": return game ? <JobButton job={`shader:${game}`} label={t("Clear")} disabled={running} onClick={() => void clearCache(game)}
       title={running ? t("Close the game first") : t("Deletes the shader cache. The game rebuilds it on the next start")} doing={t("Clearing")} doingTitle={t("Deleting the shader cache")} /> : null;
     case "frame-dumps": return game ? <JobButton job={`dumps:${game}`} label={t("Move to Recycle Bin")} title={t("Moves the FrameAnalysis folders to the Recycle Bin")}
@@ -737,7 +738,7 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
             <span className="st-pick">
               {scopes.length > 2 && <Select value={sc} onChange={(v) => setScope(v)} options={scopes} title={t("Which games to count")} />}
               <Segmented value={view} onChange={setView} label={t("Break down by")} size="sm" options={[
-                { value: "category", label: t("Category"), title: t("Mods, the trash, downloads, backups, loaders and gachamod data") },
+                { value: "category", label: t("Category"), title: t("Mods, the trash, downloads, backups, loaders, and gachamod data") },
                 { value: "game", label: t("Game"), title: t("Each game with everything that belongs to it") },
                 { value: "character", label: t("Character"), title: t("Each character's mods") },
               ]} />
@@ -994,7 +995,7 @@ function backupTip(e: BackupEntry): string {
     case "mod": return t("The mod's files from before this change. Restore puts them back");
     case "database": return t("gachamod copies the database once a day and keeps the last five");
     case "settings": return t("Taken before settings were brought in from a file. gachamod keeps the last ten");
-    case "reset": return t("The database, trash and settings that Reset gachamod moved aside");
+    case "reset": return t("The database, trash, and settings that Reset gachamod moved aside");
     default: return t("Something else in the backups folder");
   }
 }

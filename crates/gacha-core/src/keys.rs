@@ -680,7 +680,7 @@ fn entry_name(section: &str, vars: &[KeyVar]) -> String {
         0 => from_section,
         1..=3 => names.join(", "),
         _ if section_says => from_section,
-        n => format!("{}, {} and {} more", names[0], names[1], n - 2),
+        n => format!("{}, {}, and {} more", names[0], names[1], n - 2),
     }
 }
 
@@ -833,7 +833,7 @@ pub(crate) fn clean_binding(binding: &str) -> Result<String> {
         let k = canon_key(t).ok_or_else(|| Error::Invalid(format!("\"{t}\" isn't a key name 3DMigoto knows")))?;
         if !keys.contains(&k) { keys.push(k); }
     }
-    if keys.is_empty() { return Err(Error::Invalid("Pick a key. Ctrl, Alt or Shift alone can't be a key".into())); }
+    if keys.is_empty() { return Err(Error::Invalid("Pick a key. Ctrl, Alt, or Shift alone can't be a key".into())); }
     if keys.len() == 1 && keys[0] == "VK_F10" { return Err(Error::Invalid("F10 reloads mods in game. Pick another key".into())); }
     let mut out: Vec<String> = MODS.iter().zip(held).filter(|(_, h)| *h).map(|(m, _)| m.to_string()).collect();
     out.extend(keys);
@@ -858,7 +858,7 @@ fn compose(old: &str, binding: &str) -> Result<String> {
             }
         }
     }
-    if keys.is_empty() { return Err(Error::Invalid("Pick a key. Ctrl, Alt or Shift alone can't be a key".into())); }
+    if keys.is_empty() { return Err(Error::Invalid("Pick a key. Ctrl, Alt, or Shift alone can't be a key".into())); }
     let f10 = keys.len() == 1 && keys[0] == "VK_F10";
     if f10 && (held.is_empty() || (held.contains(&"ctrl".to_string()) && held.contains(&"alt".to_string()))) {
         return Err(Error::Invalid("F10 reloads mods in game, so a mod can't use it. Pick another key".into()));

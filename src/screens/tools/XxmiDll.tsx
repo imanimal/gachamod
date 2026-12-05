@@ -32,20 +32,20 @@ export function XxmiDll({ dll, locked, onChange, onUnsafeOff }: {
   const noMods = mode === "SKIP" && !(dll.injectLibraries && list.length > 0);
   const libsOff = !dll.injectLibraries && !list.length;
   const modeTip = t("How XXMI puts the d3d11.dll into the game. Direct is more reliable. Hook is less reliable but may be less visible to anti-cheats. Skip leaves it out, for a d3d11.dll under Inject libraries");
-  const libsTip = list.length ? t("Also loads {files}. XXMI Launcher signs this list, so change it in XXMI Launcher", { files: list.join(", ") })
+  const libsTip = list.length ? t("Also loads {files}. Change the list in XXMI Launcher", { files: list.join(", ") })
     : t("Also loads the DLLs on a list, like ReShade. The list is empty: add DLLs to it in XXMI Launcher");
-  const unsafeTip = t("XXMI loads 3DMigoto DLLs it didn't ship with, like an older GIMI d3d11.dll. Use only ones from a source you trust. Once it's off, only XXMI Launcher can turn it on again");
+  const unsafeTip = t("XXMI loads 3DMigoto DLLs it didn't ship with, like an older GIMI d3d11.dll. Use only ones from a source you trust");
 
-  const modeHint = lock("dll.injectMode") ?? (noMods ? t("Skip with no libraries injected starts the game without mods") : modeTip);
+  const modeHint = lock("dll.injectMode") ?? (noMods ? t("Skip with no libraries injected starts the game without mods") : undefined);
 
   return (
     <div className="tools-extras">
       <h3 className="sub-h">{t("How XXMI loads mods")}</h3>
-      <Select label={t("Injection mode")} value={mode} options={modes} disabled={!!locked["dll.injectMode"]} onChange={(v) => onChange({ injectMode: v })} hint={modeHint} />
+      <Select label={t("Injection mode")} value={mode} options={modes} disabled={!!locked["dll.injectMode"]} onChange={(v) => onChange({ injectMode: v })} hint={modeHint} title={modeTip} />
       <Toggle checked={dll.injectLibraries} disabled={!!locked["dll.injectLibraries"] || libsOff}
         onChange={(v) => onChange({ injectLibraries: v })} label={t("Inject libraries")} hint={lock("dll.injectLibraries") ?? lockNote(libsTip)} />
-      <Toggle checked={dll.unsafeMode} disabled={!dll.unsafeMode}
-        onChange={(v) => { if (!v) onUnsafeOff(); }} label={t("Unsafe mode")} hint={lock("dll.unsafeMode") ?? unsafeTip} />
+      <Toggle checked={dll.unsafeMode} disabled={!dll.unsafeMode} title={unsafeTip}
+        onChange={(v) => { if (!v) onUnsafeOff(); }} label={t("Unsafe mode")} hint={lock("dll.unsafeMode") ?? t("Once it's off, only XXMI Launcher can turn it on again")} />
     </div>
   );
 }

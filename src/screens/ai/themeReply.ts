@@ -43,7 +43,7 @@ function braces(css: string): { depth: number; lastTop: number } {
   return { depth, lastTop };
 }
 
-export const CUT_NOTE = t("The stylesheet stops partway (the chatbot ran out of room). Apply uses what's here. For the rest, ask the chatbot to go on in a new css block, copy that answer and press Paste the rest.");
+export const CUT_NOTE = t("The stylesheet stops partway (the chatbot ran out of room). Apply uses what's here. For the rest, ask the chatbot to go on in a new css block, copy that answer, and press Paste the rest.");
 
 /** The theme in a pasted reply: its json block, with every css block joined as the stylesheet. Several answers pasted
     one after another work: a block that was cut off is joined with the next, or cut back to its last whole rule when
@@ -55,12 +55,12 @@ export function parseThemeReply(text: string): { theme: unknown; cut: boolean } 
   if (!blocks.length) return { theme: parseReply(text), cut: false };
   const json = blocks.find((b) => b.lang === "json") ?? blocks.find((b) => b.lang !== "css" && /^\s*\{/.test(b.body));
   if (!json) {
-    if (blocks.some((b) => b.cut)) throw new CutOff(t("The answer stops before the json code block (the chatbot ran out of room). Ask it to send the json block, copy that answer and press Paste the rest."));
+    if (blocks.some((b) => b.cut)) throw new CutOff(t("The answer stops before the json code block (the chatbot ran out of room). Ask it to send the json block, copy that answer, and press Paste the rest."));
     throw new ReplyError(t("There's no json code block in that answer. Copy the chatbot's whole reply, including the code blocks."));
   }
   let theme: unknown;
   try { theme = JSON.parse(json.body); } catch {
-    if (json.cut) throw new CutOff(t("The answer stops inside the json code block. Ask the chatbot to send the json block again, copy that answer and press Paste the rest."));
+    if (json.cut) throw new CutOff(t("The answer stops inside the json code block. Ask the chatbot to send the json block again, copy that answer, and press Paste the rest."));
     throw new ReplyError(t("The json code block isn't valid JSON. Ask the chatbot to send it again."));
   }
   if (!theme || typeof theme !== "object" || Array.isArray(theme)) throw new ReplyError(t("The json code block should be one theme object."));

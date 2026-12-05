@@ -19,7 +19,7 @@ export function ExtensionsSection() {
   const listed = useMemo(() => listedPackages(repos), [repos]);
   const n = list?.length ?? 0;
   const updates = (list ?? []).filter((e) => updateFor(e, listed)).length;
-  const summary = !n ? t("Get themes and extensions other people made")
+  const summary = !n ? undefined
     : updates ? t("{installed} installed, {updates} with an update", { installed: n, updates }) : t("{installed} installed", { installed: n });
   return (
     <Panel title={t("Extensions")} icon="puzzle" id="extensions">
@@ -32,7 +32,7 @@ export function ExtensionsSection() {
         </SetRow>
         <Sources />
         <ExtensionListsRow id="set-ext-auto" />
-        <SetRow id="set-ext-make" label={t("Make your own")} hint={t("A folder with extension.json and an HTML page. Link it to see your edits as you go, then share it to get it listed")}>
+        <SetRow id="set-ext-make" label={t("Make your own")} tip={t("A folder with extension.json and an HTML page")}>
           <span className="set-btns">
             <Button variant="ghost" icon="help" onClick={() => void shell.openUrl(DOCS_URL)}>{t("How to")}</Button>
             <Button variant="ghost" icon="link" onClick={() => void linkFolder()} title={t("Uses the folder where it is")}>{t("Link a folder")}</Button>
@@ -59,7 +59,7 @@ function Sources() {
   };
   return (
     <div className="set-row set-row-col" id="set-ext-sources">
-      <span><b>{t("Extension lists")}</b><span className="hint">{t("Where Extensions finds packages. Add another repo's index.json link to list the packages too")}</span></span>
+      <span><b title={t("Where Extensions finds packages. Add another repo's index.json link to list the packages too")} className="set-tip">{t("Extension lists")}</b></span>
       <div className="ext-sources">
         <p className="ext-src" title={DEFAULT_EXT_SOURCE}><span>{t("gachamod's list")}</span></p>
         {(list ?? []).map((u) => (

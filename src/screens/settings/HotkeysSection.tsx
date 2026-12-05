@@ -47,7 +47,7 @@ export function HotkeysSection() {
     <Panel title={t("In-game profile hotkeys")} icon="keyboard" id="hotkeys">
       <div className="set-rows">
         <div className="set-row" id="set-hotkeys-on">
-          <span><b>{t("Switch profiles with hotkeys")}</b><span className="hint">{t("A key switches profile while a game runs, then reloads mods")}</span></span>
+          <span><b>{t("Switch profiles with hotkeys")}</b></span>
           <Toggle checked={on} onChange={(v) => void set("on", v ? "1" : "0")} />
         </div>
       </div>
@@ -106,7 +106,7 @@ function MenuKeysPanel({ game, name }: { game: GameId; name: string }) {
             <span>{info.all ? t("The skin menu in {game}. Each game has separate keys.", { game: name })
               : t("Switching skins in game is off in {game}, so these keys do nothing there until it's on.", { game: name })}</span>
             <Button size="sm" variant={info.all ? "ghost" : "secondary"} icon="swap" onClick={() => go({ view: "settings", section: "ingame" })}
-              title={t("Opens Switch skins in game: the switch, how the menu opens and which characters are in it")}>{t("Switch skins in game")}</Button>
+              title={t("Opens Switch skins in game: the switch, how the menu opens, and which characters are in it")}>{t("Switch skins in game")}</Button>
           </p>
           {info.all && <KeyClashNote game={game} />}
           <div className="live-menu" id="set-hotkeys-menu">
@@ -137,7 +137,7 @@ export function ShortcutsSection() {
       <div className="set-hotkeys" id="set-reload-key">
         <HotkeyField label={t("Reload mods in game")} value={reload} bareF reloadKey="" reset="F10"
           onChange={(v) => void reloadShortcutPref.set(v, v ? t("Reload mods in game: {key}", { key: v }) : t("Reload mods in game has no key"))}
-          hint={t("Works in gachamod's window: brings the running game to the front and presses the game's reload key. View + X does it on a controller")} />
+          hint={t("Works in gachamod's window: brings the running game to the front and reloads the mods. View + X does it on a controller")} />
       </div>
       <p className="hint">{t("These work in gachamod's window. Press ? on any page to see them.")}</p>
       <ShortcutGroups />

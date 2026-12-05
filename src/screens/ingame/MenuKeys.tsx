@@ -19,7 +19,7 @@ const ROWS: Array<{ id: string; label: string; tip: string }> = [
   { id: "show", label: t("Show the skin"), tip: t("Shows the row's skin. On the list of characters it opens the character") },
   { id: "back", label: t("Back to characters"), tip: t("From a character's skins to the list of characters") },
   { id: "close", label: t("Close the menu"), tip: t("The key that opens the menu closes it too") },
-  { id: "open", label: t("Open with a controller"), tip: t("Controller buttons only, pressed together. The keyboard key is Key that opens it, above") },
+  { id: "open", label: t("Open with a controller"), tip: t("Controller buttons only, pressed together. The keyboard key is set above") },
   { id: "keys", label: t("Show the key list"), tip: t("Shows the keys of the mods on screen, from the skin menu") },
 ];
 
@@ -29,7 +29,7 @@ const same = (a: string[], b: readonly string[]) => a.length === b.length && a.e
 const PAD_ROW = "open";
 const padOnly = (binding: string) => binding.split(/\s+/).filter(Boolean).every((k) => k.startsWith("XB_"));
 /** What a chip asks for while it waits. */
-const waitTip = (pad: boolean) => (pad ? t("Press the controller buttons. Esc or B cancels") : t("Press the new key, combination or controller buttons. Esc or B cancels"));
+const waitTip = (pad: boolean) => (pad ? t("Press the controller buttons. Esc or B cancels") : t("Press the new key, combination, or controller buttons. Esc or B cancels"));
 
 /** Wait for the next keys the player presses (keyboard, mouse or controller). The label says what is held so far, null
  *  while nothing is being recorded; calling `start` again stops it. `pad`: only controller buttons count, and a
@@ -48,7 +48,7 @@ function useCapture(onBinding: (binding: string) => void, pad: boolean): [string
     void c.done.then((b) => {
       cancel.current = null;
       setLive(null);
-      if (b && pad && !padOnly(b)) setNote(t("Controller buttons only. The keyboard key is Key that opens it"));
+      if (b && pad && !padOnly(b)) setNote(t("Controller buttons only. The keyboard key is set above"));
       else if (b) onBinding(b);
     });
   };
@@ -62,7 +62,7 @@ function BindChip({ binding, what, pad, onBinding, onRemove }: { binding: string
     <span className="live-bind-c">
       <button type="button" className={`ke-chip${live !== null ? " capturing" : ""}`} onClick={start}
         title={live !== null ? waitTip(pad) : pad ? t("Change {key}: click, then press the controller buttons", { key: label })
-          : t("Change {key}: click, then press the new key, combination or controller buttons", { key: label })}
+          : t("Change {key}: click, then press the new key, combination, or controller buttons", { key: label })}
         aria-label={live !== null ? t("Waiting for keys") : t("{what}: {key}. Change", { what, key: label })}>
         {live !== null ? <span className="ke-chip-live" aria-live="polite">{live || t("Press keys")}</span>
           : <><span className="kbd">{label}</span><Icon name="edit" className="ke-chip-i" /></>}
@@ -102,7 +102,7 @@ export function MenuKeys({ menu, onChange, open }: { menu: MenuSettings; onChang
   const set = (id: string, f: (keys: string[]) => string[], label: string, say = false) => onChange((b) => ({ ...b, [id]: f(b[id] ?? []) }), label, say);
   return (
     <details className="live-binds" open={open}>
-      <summary title={t("Change the keys and controller buttons that move, pick and close in the skin menu")}>{t("Menu keys")}</summary>
+      <summary title={t("Change the keys and controller buttons that move, pick, and close in the skin menu")}>{t("Menu keys")}</summary>
       <ul className="live-binds-l">
         {ROWS.map((r) => {
           const keys = menu.binds[r.id] ?? [];
@@ -122,11 +122,8 @@ export function MenuKeys({ menu, onChange, open }: { menu: MenuSettings; onChang
           );
         })}
       </ul>
-      <p className="hint">
-        {menu.pad ? t("Click a key to rebind it. Keyboard keys work in both menus. In the menu over the game the arrow keys and Enter always work as well, and a controller moves in it the way it does in gachamod.")
-          : t("Click a key to rebind it. Keyboard keys work in both menus. In the menu over the game the arrow keys and Enter always work as well, and a controller moves in it the way it does in gachamod. Controller buttons are off: turn on Use a controller in the menu.")}
-      </p>
-      {!usual && <Button size="sm" variant="ghost" icon="undo" title={t("Arrow keys, Enter, the D-pad, A, B and both sticks, as the menu starts out")}
+      {!menu.pad && <p className="hint">{t("Controller buttons are off. Turn on Use a controller in the menu.")}</p>}
+      {!usual && <Button size="sm" variant="ghost" icon="undo" title={t("Arrow keys, Enter, the D-pad, A, B, and both sticks, as the menu starts out")}
         onClick={() => onChange(() => ({ ...MENU_BINDS }), t("Put back the usual menu keys"), true)}>{t("Use the usual keys")}</Button>}
     </details>
   );

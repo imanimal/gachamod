@@ -165,6 +165,17 @@ pub async fn setup_game(st: State<'_, AppState>) -> Result<Option<String>> {
     }).await
 }
 
+/// The language picked in gachamod setup (src-setup leaves setup-lang.json), read once at start into the Language
+/// setting, which the window takes when it opens (main.tsx).
+pub fn adopt_setup_lang(st: &AppState) {
+    let file = st.data_dir.join("setup-lang.json");
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let Some(lang) = v["lang"].as_str().filter(|l| matches!(*l, "auto" | "en" | "zh-CN" | "es" | "pt-BR" | "ru")) else { return };
+    if let Ok(db) = st.db.lock() { let _ = db.set_setting("ui.lang", lang); }
+}
+
 /// Close gachamod and open it again.
 #[tauri::command]
 pub fn app_relaunch(app: tauri::AppHandle) {
