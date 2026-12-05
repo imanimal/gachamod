@@ -320,7 +320,8 @@ function ProfileList({ game }: { game: GameState }) {
   return (
     <section className="side-prof" aria-label={t("Profiles")}>
       <div className="side-prof-h">
-        <span className="side-h">{t("Profiles")}</span>
+        {/* the heading opens the profiles page too; the button beside it is the keyboard and controller way there */}
+        <button type="button" className="side-h" tabIndex={-1} onClick={() => go("profiles")} title={t("Manage profiles (Ctrl+5)")}>{t("Profiles")}</button>
         <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+5)")}><Icon name="sliders" /></button>
       </div>
       <div className="side-prof-list" role="list" ref={sort.ref}>

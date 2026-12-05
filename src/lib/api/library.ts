@@ -149,21 +149,22 @@ export const profiles = {
   list: (game: GameId) => call<Profile[]>("profiles_list", { game }),
   create: (game: GameId, name: string, copyFrom: number | null) => call<Profile>("profile_create", { game, name, copyFrom }),
   update: (id: number, patch: ProfilePatch) => call<Profile>("profile_update", { id, patch }),
-  remove: (id: number) => call<void>("profile_delete", { id }),
+  /** Deleting the profile in use switches to the next one first: the report says what changed then, else null. */
+  remove: (id: number) => call<SwitchReport | null>("profile_delete", { id }),
   /** Put a game's profiles in this order (ids left out follow in their old order). Returns the new list. */
   reorder: (game: GameId, ids: number[]) => call<Profile[]>("profiles_reorder", { game, ids }),
   activate: (id: number) => call<SwitchReport>("profile_activate", { id }),
   capture: (id: number) => call<Profile>("profile_capture", { id }),
-  /** Library ids of the mods that are on in a profile. */
+  /** Library ids of the mods that are on in a profile (a mod it has no row for is off). */
   members: (id: number) => call<string[]>("profile_members", { id }),
   /** Everything about a profile (before deleting it, for Undo). */
   snapshot: (id: number) => call<ProfileSnapshot>("profile_snapshot", { id }),
   /** Put a deleted profile back from a snapshot: the same id when it is free, a numbered name when another profile
-   *  took it, active again when it was (no files change). */
+   *  took it. It comes back not in use, even when it was; `activate` puts its mods back. No files change. */
   restore: (snapshot: ProfileSnapshot) => call<Profile>("profile_restore", { snapshot }),
-  /** Put mods in a profile on, or (enabled false) keep them listed but off, without switching to it. On the active
-   *  profile this is a normal toggle (files renamed, one skin per character) and `change` says what moved; on another
-   *  profile only its list changes and `change` is empty. */
+  /** Turn mods on or off in a profile without switching to it. On the profile in use this is a normal toggle (files
+   *  renamed, one skin per character) and `change` says what moved; on another profile only its list changes and
+   *  `change` is empty. */
   setMods: (profileId: number, modIds: string[], enabled: boolean) => call<SwitchReport>("profile_set_mods", { profileId, modIds, enabled }),
   /** Earlier versions (the last 20), newest first, each with what changed after it. */
   versions: (id: number) => call<ProfileVersion[]>("profile_versions", { id }),

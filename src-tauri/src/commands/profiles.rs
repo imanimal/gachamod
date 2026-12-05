@@ -35,16 +35,21 @@ pub async fn profile_update(st: State<'_, AppState>, id: i64, patch: ProfilePatc
     blocking(move || profiles::update(&*lock(&db)?, id, &patch)).await
 }
 
+/// Deleting the profile in use switches to the next one first; the report says what changed then.
 #[tauri::command]
-pub async fn profile_delete(st: State<'_, AppState>, id: i64) -> Result<()> {
+pub async fn profile_delete(st: State<'_, AppState>, id: i64) -> Result<Option<SwitchReport>> {
     let db = st.db.clone();
-    blocking(move || profiles::delete(&*lock(&db)?, id)).await
+    blocking_job("profile_delete", move || {
+        let mut r = profiles::delete(&*lock(&db)?, id)?;
+        if let Some(r) = r.as_mut() { r.change.notes.extend(gacha_core::devtools::after_change(&db)); }
+        Ok(r)
+    }).await
 }
 
 #[tauri::command]
 pub async fn profile_activate(st: State<'_, AppState>, id: i64) -> Result<SwitchReport> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("profile_activate", move || {
         let mut r = profiles::activate(&*lock(&db)?, id)?;
         // live skins switch in the running game once the database is free, when it's in front
         r.change.notes.extend(gacha_core::devtools::after_change(&db));
@@ -77,11 +82,11 @@ pub async fn profile_restore(st: State<'_, AppState>, snapshot: profiles::Profil
     blocking(move || profiles::restore(&*lock(&db)?, &snapshot)).await
 }
 
-/// Put mods in a profile on (or listed but off) without switching to it.
+/// Turn mods on or off in a profile without switching to it.
 #[tauri::command]
 pub async fn profile_set_mods(st: State<'_, AppState>, profile_id: i64, mod_ids: Vec<String>, enabled: bool) -> Result<SwitchReport> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("profile_set_mods", move || {
         let mut r = profiles::set_mods(&*lock(&db)?, profile_id, &mod_ids, enabled)?;
         r.change.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
@@ -99,7 +104,7 @@ pub async fn profile_versions(st: State<'_, AppState>, id: i64) -> Result<Vec<pr
 #[tauri::command]
 pub async fn profile_restore_version(st: State<'_, AppState>, version_id: i64) -> Result<SwitchReport> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("profile_restore_version", move || {
         let mut r = profiles::restore_version(&*lock(&db)?, version_id)?;
         r.change.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)

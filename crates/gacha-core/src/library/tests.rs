@@ -544,11 +544,15 @@ fn profile_switch() {
     assert!(state(&maid) && state(&coca) && !state(&bunny));
     assert_eq!(r.change.changed.len(), 3);
 
-    // names stay unique, the last profile can't go, deleting the active one moves the marker
+    // names stay unique, the last profile can't go, deleting the one in use switches to the next
     let again = profiles::create(&d, "zzz", "bunny DAY", Some(bunny_day.id)).unwrap();
     assert_eq!(again.name, "bunny DAY (2)");
-    profiles::delete(&d, again.id).unwrap();
-    profiles::delete(&d, default.id).unwrap();
+    assert!(profiles::delete(&d, again.id).unwrap().is_none());
+    let r = profiles::delete(&d, default.id).unwrap().expect("a switch");
+    assert_eq!(r.profile.id, bunny_day.id);
+    let rows = list_rows(&d);
+    let state = |id: &str| rows.iter().find(|m| m.id == id).unwrap().enabled;
+    assert!(state(&bunny) && !state(&maid) && !state(&coca));
     let ps = profiles::list(&d, "zzz").unwrap();
     assert_eq!(ps.len(), 1);
     assert!(ps[0].active);
@@ -663,13 +667,18 @@ fn profile_set_mods_snapshot_and_restore() {
     let back = profiles::restore(&d, &snap).unwrap();
     assert_eq!((back.id, back.name.as_str(), back.active), (two.id, "Two", false));
     assert_eq!(profiles::members(&d, back.id).unwrap(), vec![gym.clone()]);
-    // the active one comes back active, under a free name when another took it
+    // deleting the one in use switches to the next (Gym Jane on again, Maid Ellen off); it comes back under a free
+    // name when another took it, and switching to it puts its mods back
     let snap = profiles::snapshot(&d, default.id).unwrap();
-    profiles::delete(&d, default.id).unwrap();
+    let r = profiles::delete(&d, default.id).unwrap().expect("a switch");
+    assert_eq!(r.profile.id, back.id);
+    assert!(t.mods.join("Jane Doe/Gym Jane").is_dir() && t.mods.join("Ellen Joe/DISABLED Maid Ellen").is_dir());
     profiles::update(&d, back.id, &crate::model::ProfilePatch { name: Some("Default".into()), ..Default::default() }).unwrap();
     let again = profiles::restore(&d, &snap).unwrap();
-    assert!(again.active);
+    assert!(!again.active);
     assert_eq!(again.name, "Default (2)");
+    profiles::activate(&d, again.id).unwrap();
+    assert!(t.mods.join("Jane Doe/DISABLED Gym Jane").is_dir() && t.mods.join("Ellen Joe/Maid Ellen").is_dir());
     assert!(!profiles::get(&d, back.id).unwrap().active);
 }
 

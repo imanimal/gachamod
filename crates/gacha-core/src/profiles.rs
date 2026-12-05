@@ -1,15 +1,16 @@
-//! Profiles: named loadouts per game (which mods are on, plus each mod's saved variable values), with a name,
-//! icon, colour, banner and description. Owner: LIBRARY area (docs/spec.md, "Profiles").
+//! Profiles: one on/off list of a game's mods each (plus each mod's saved variable values), with a name, icon,
+//! colour, banner and description. Owner: LIBRARY area (docs/spec.md, "Profiles").
 //!
-//! The active profile follows the library live: toggling a mod updates the active profile's row (`on_change`).
-//! Switching profile captures the outgoing profile's variable values from d3dx_user.ini (ini::user_vars), renames
-//! folders to match the incoming one (library::set_enabled without the one-skin rule) and writes its values back
-//! (ini::set_user_vars). Variable writes need the game closed; switching while it runs still renames folders and
-//! reports `vars_pending`, and the values are written by the next scan after the game closes.
+//! The profile in use is the game's state. Turning a mod on or off anywhere writes its row (`on_change`), and changing
+//! its rows turns mods on or off. Another profile's rows change only that list: no files move until you switch to it.
+//! Switching saves the outgoing profile's states and variable values (ini::user_vars), renames folders to match the
+//! incoming one (library::apply_states, no one-skin rule) and writes its values back (ini::set_user_vars). Variable
+//! writes need the game closed; switching while it runs still renames folders and reports `vars_pending`, and the
+//! values are written by the next scan after the game closes.
 //!
-//! A mod with no row in a profile keeps its current state on a switch when it was installed after the profile was
-//! last updated (it is new to that profile); otherwise it is turned off. Removed mods keep their rows, so a restore
-//! from the trash comes back in the same profiles.
+//! A mod with no row in a profile is off in it (it was installed while another profile was in use). Removed mods keep
+//! their rows, so a restore from the trash comes back on in the same profiles. Deleting the profile in use switches to
+//! the next one first, so the game never runs on a list that isn't the one in use.
 //!
 //! Versions: before a change to which mods a profile has on (or to its saved values), the rows it had are kept in
 //! `profile_versions`, the last 20 per profile. One or two mods turned on or off within ten minutes of the last such
@@ -256,24 +257,24 @@ pub fn update(db: &Db, id: i64, patch: &ProfilePatch) -> Result<Profile> {
     get(db, id)
 }
 
-/// Delete a profile. Deleting the active one makes the next one active without changing any mods; the last
-/// profile of a game can't be deleted.
-pub fn delete(db: &Db, id: i64) -> Result<()> {
+/// Delete a profile. Deleting the one in use switches to the next one first (its mods turn on and off), and the
+/// report says what changed; another profile's delete moves no files. The last profile of a game can't be deleted.
+pub fn delete(db: &Db, id: i64) -> Result<Option<SwitchReport>> {
     let p = get(db, id)?;
     let ids = ordered_ids(db, &p.game)?;
     if ids.len() <= 1 { return Err(Error::Conflict("This is the only profile. Make another one first, then delete this one".into())); }
-    let tx = db.conn.unchecked_transaction()?;
-    if p.active {
+    let switched = if p.active {
         let at = ids.iter().position(|&x| x == id).unwrap_or(0);
         let next = ids.get(at + 1).or_else(|| at.checked_sub(1).and_then(|i| ids.get(i))).copied();
-        if let Some(n) = next { tx.execute("UPDATE profiles SET active = 1 WHERE id = ?1", [n])?; }
-    }
+        match next { Some(n) => Some(activate(db, n)?), None => None }
+    } else { None };
+    let tx = db.conn.unchecked_transaction()?;
     tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profile_mods WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
     tx.commit()?;
     if db.setting(&pending_key(&p.game))?.as_deref() == Some(id.to_string().as_str()) { db.clear_setting(&pending_key(&p.game))?; }
-    Ok(())
+    Ok(switched)
 }
 
 fn profile_vars(db: &Db, id: i64) -> Result<HashMap<String, Vec<VarValue>>> {
@@ -313,13 +314,13 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
         keep_version(db, out, "switch", &before)?;
     }
     db.conn.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, game])?;
-    let (change, vars_pending) = apply_rows(db, id, &game, p.updated_at, running)?;
+    let (change, vars_pending) = apply_rows(db, id, &game, running)?;
     Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
 }
 
 /// Turn the game's mods on and off to match profile `id`'s rows and write its values (or leave them waiting while
-/// the game runs). A mod with no row keeps its state when it was installed after `since`, else it goes off.
-fn apply_rows(db: &Db, id: i64, game: &str, since: i64, running: bool) -> Result<(ModChange, bool)> {
+/// the game runs). A mod with no row is off.
+fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange, bool)> {
     let rows: HashMap<String, bool> = {
         let mut st = db.conn.prepare("SELECT mod_id, enabled FROM profile_mods WHERE profile_id = ?1")?;
         let v = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?.collect::<std::result::Result<HashMap<_, _>, _>>()?;
@@ -421,8 +422,8 @@ pub fn snapshot(db: &Db, id: i64) -> Result<ProfileSnapshot> {
 }
 
 /// Put a profile back from a snapshot: the same id when it is free, its name (numbered when another profile took it),
-/// look, hotkey, place in the list, mods with their on/off flags and saved values. A profile that was active is marked active again
-/// without changing any files (deleting it didn't change them either). Returns the profile.
+/// look, hotkey, place in the list, mods with their on/off flags and saved values. It comes back as a profile not in
+/// use, even when it was: switching to it (`activate`) puts its mods back, as Undo of deleting it does. Returns it.
 pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     let s = &snap.profile;
     games::require_def(&s.game)?;
@@ -449,15 +450,14 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
         tx.execute("INSERT OR REPLACE INTO profile_vars (profile_id, mod_id, ini, var, value) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id, v.mod_id, v.ini, v.var, v.value])?;
     }
-    if s.active { tx.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, s.game])?; }
     tx.commit()?;
     if let Some(h) = s.hotkey.as_deref().filter(|h| !h.trim().is_empty()) { let _ = crate::hotkeys::set_for_profile(db, id, Some(h)); }
     get(db, id)
 }
 
-/// Put mods in a profile turned on, or (with `on` false) keep them listed but off, without switching to it. For the
-/// active profile this is a normal toggle (files renamed, one skin per character); for another profile only its rows
-/// change. Ids that aren't mods of the profile's game are skipped.
+/// Turn mods on or off in a profile without switching to it. For the profile in use this is a normal toggle (files
+/// renamed, one skin per character); for another profile only its rows change. Ids that aren't mods of the profile's
+/// game are skipped.
 pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<SwitchReport> {
     let p = get(db, id)?;
     let known: std::collections::HashSet<String> = library::list(db, &p.game)?.into_iter().map(|m| m.id).collect();
@@ -624,8 +624,8 @@ pub fn restore_version(db: &Db, version: i64) -> Result<SwitchReport> {
     tx.commit()?;
     keep_version(db, id, "restore", &before)?;
     let (change, vars_pending) = if p.active {
-        // every mod has a row now, or is new to the version and keeps its state
-        apply_rows(db, id, &p.game, i64::MIN, launch::running(&p.game))?
+        // store_state gave every mod a row, so the mods the version doesn't name keep their state
+        apply_rows(db, id, &p.game, launch::running(&p.game))?
     } else {
         (ModChange::default(), false)
     };
@@ -749,6 +749,31 @@ mod tests {
 
         // a version that's gone says so
         assert!(restore_version(&d, -1).is_err());
+    }
+
+    #[test]
+    fn a_mod_a_profile_has_no_row_for_is_off_in_it() {
+        let (t, db, m) = tree("no-row", &["Alpha", "Beta"]);
+        let home = { let d = db.lock().unwrap(); list(&d, "zzz").unwrap()[0].id };
+        let other = { let d = db.lock().unwrap(); create(&d, "zzz", "Other", None).unwrap().id };
+        // installed (on) while Home is in use: Home has it on, Other never had it
+        let d = t.mods.join("Gamma");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("mod.ini"), "[TextureOverrideBody]
+hash = 0011aabb
+").unwrap();
+        library::scan(&db, "zzz").unwrap();
+        let d = db.lock().unwrap();
+        let gamma = library::list(&d, "zzz").unwrap().into_iter().find(|x| x.name == "Gamma").unwrap().id;
+        assert!(members(&d, home).unwrap().contains(&gamma));
+        assert!(!members(&d, other).unwrap().contains(&gamma));
+
+        activate(&d, other).unwrap();
+        assert!(t.mods.join("DISABLED Gamma").is_dir(), "off in Other");
+        assert!(t.mods.join("Alpha").is_dir() && t.mods.join("Beta").is_dir());
+        activate(&d, home).unwrap();
+        assert!(t.mods.join("Gamma").is_dir(), "back on in Home");
+        assert_eq!(members(&d, home).unwrap().len(), m.len() + 1);
     }
 
     #[test]

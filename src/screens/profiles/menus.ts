@@ -35,7 +35,8 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
       onClick: () => requestEdit(p.id, "hotkey") },
     { label: t("Share as .gachamod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
     "-",
-    { label: t("Delete"), icon: "trash", danger: true, keys: "Del", disabled: only, title: only ? t("The only profile can't be deleted") : t("Your mods stay installed. Undo brings it back"),
+    { label: t("Delete"), icon: "trash", danger: true, keys: "Del", disabled: only,
+      title: only ? t("The only profile can't be deleted") : p.active ? t("Switches to the next profile first. Your mods stay installed, and Undo brings it back") : t("Your mods stay installed. Undo brings it back"),
       onClick: () => void deleteProfile(game, p, list) },
   ];
 });

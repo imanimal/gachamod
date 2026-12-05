@@ -399,9 +399,8 @@ export async function keysOnlyOnScreen(game: GameId, list: ModEntry[]) {
 
 // ── profiles ──
 
-/** Put mods in a profile or take them out, with Undo. The active profile follows what is on, so for it this turns
- *  them on or off. Another profile is switched to and back (each switch saves the profile it leaves, so nothing on
- *  screen or in any profile is lost). */
+/** Put mods in a profile or take them out, with Undo. The profile in use is the mods that are on, so for it this
+ *  turns them on or off; another profile only has its list changed, and no files move until you switch to it. */
 export async function setInProfile(game: GameId, p: Profile, list: ModEntry[], on: boolean) {
   const label = on ? t("Added {mods} to {profile}", { mods: modsName(list), profile: p.name }) : t("Took {mods} out of {profile}", { mods: modsName(list), profile: p.name });
   const briefOf = (n: number) => on ? (n === 1 ? t("Added the mod to the profile") : tn(n, "Added {n} mod to the profile", "Added {n} mods to the profile"))
@@ -417,23 +416,9 @@ export async function setInProfile(game: GameId, p: Profile, list: ModEntry[], o
     const members = new Set(await profiles.members(p.id));
     const ids = list.filter((m) => members.has(m.id) !== on).map((m) => m.id);
     if (!ids.length) { toast(on ? t("Already in the profile") : t("Not in the profile")); return; }
-    const inside = async (states: Array<[string[], boolean]>) => {
-      const from = (await profiles.list(game)).find((x) => x.active);
-      await profiles.activate(p.id);
-      const changed: string[] = [];
-      try {
-        for (const [part, want] of states) if (part.length) changed.push(...(await library.setEnabled(game, part, want)).changed.map((m) => m.id));
-      } finally {
-        if (from && from.id !== p.id) await profiles.activate(from.id);
-        emitApp({ type: "library-refresh", game });
-        profilesChanged(game);
-      }
-      return changed;
-    };
-    const touched = await inside([[ids, on]]);
-    const all = [...new Set([...ids, ...touched])];
-    const back: Array<[string[], boolean]> = [[all.filter((id) => !members.has(id)), false], [all.filter((id) => members.has(id)), true]];
-    record({ label, brief: briefOf(ids.length), undo: () => inside(back), redo: () => inside([[ids, on]]) });
+    const put = async (want: boolean) => { await profiles.setMods(p.id, ids, want); profilesChanged(game); };
+    await put(on);
+    record({ label, brief: briefOf(ids.length), undo: () => put(!on), redo: () => put(on) });
   } catch (e) { fail(e); }
 }
 

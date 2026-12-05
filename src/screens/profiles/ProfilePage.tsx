@@ -141,7 +141,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const setIn = useCallback(async (list: ModEntry[], on: boolean, keep = false, loud = false) => {
     const ids = list.filter((m) => isIn(m) !== on).map((m) => m.id);
     if (!ids.length) return;
-    if (!on) setKept((k) => new Set([...k, ...ids]));
+    setKept((k) => new Set([...k, ...ids]));
     if (p.active) {
       // the profile in use: a normal switch, which asks about the character's other mods
       if (await setOn(game, mods.filter((m) => ids.includes(m.id)), on, mods, anchorFor(ids[0]!), keep)) profilesChanged(game);
@@ -330,7 +330,15 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const total = visible.length;
 
   const pickedIn = picked.filter(isIn), pickedOut = picked.filter((m) => !isIn(m));
-  const shownIn = shown.filter(isIn), shownOut = shown.filter((m) => !isIn(m));
+  const tabTotal = tab === "every" ? total - inCount : inCount;
+  const toOther = () => patchRoute({ tab: tab === "every" ? undefined : "every", modId: undefined });
+  const otherTab = (
+    <button type="button" className="link-btn" onClick={toOther}
+      title={tab === "every" ? t("Show the mods in {name} that match", { name: p.name }) : t("Show the mods to add that match")}>
+      {tab === "every" ? tn(elsewhere, "{n} more in this profile", "{n} more in this profile") : tn(elsewhere, "{n} more in Add mods", "{n} more in Add mods")}
+    </button>
+  );
+  const changes = [toOn > 0 && tn(toOn, "{n} mod turns on", "{n} mods turn on"), toOff > 0 && tn(toOff, "{n} mod turns off", "{n} mods turn off")].filter((x): x is string => !!x);
   const actions = (
     <>
       {pickedOut.length > 0 && (
@@ -364,22 +372,10 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
         <span className="check-box" aria-hidden="true"><Icon name={picked.length && !every ? "minus" : "check"} /></span>
         <span className="check-t">{picked.length ? t("{n} selected", { n: picked.length }) : t("Select all")}</span>
       </button>
-      {picked.length > 0 ? actions : <>
-        {shownOut.length > 0 && (
-          <Button size="sm" variant="ghost" icon="plus" onClick={() => void setIn(shownOut, true, false, shownOut.length > 1)}
-            title={tn(shownOut.length, "Adds the {n} mod shown that isn't in {name}. Undo takes it out again", "Adds the {n} mods shown that aren't in {name}. Undo takes them out again", { name: p.name })}>
-            {t("Add all")}
-          </Button>
-        )}
-        {shownIn.length > 0 && (
-          <Button size="sm" variant="ghost" icon="minus" onClick={() => removeFromProfile(shownIn)}
-            title={tn(shownIn.length, "Takes the {n} mod shown out of {name}. The files stay, and Undo puts it back", "Takes the {n} mods shown out of {name}. The files stay, and Undo puts them back", { name: p.name })}>
-            {t("Remove all")}
-          </Button>
-        )}
-      </>}
+      {picked.length > 0 && actions}
       <span className="hint mod-listbar-n">
-        {shown.length < (tab === "every" ? total : inCount) ? t("{n} of {total} mods", { n: shown.length, total: tab === "every" ? total : inCount }) : tn(shown.length, "{n} mod", "{n} mods")}
+        {shown.length < tabTotal ? t("{n} of {total} mods", { n: shown.length, total: tabTotal }) : tn(shown.length, "{n} mod", "{n} mods")}
+        {elsewhere > 0 && <>{" "}{otherTab}</>}
       </span>
     </div>
   );

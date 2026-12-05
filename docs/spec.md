@@ -276,11 +276,13 @@ Rust: `library.rs` and `profiles.rs` as stubbed. Notes:
 - infer_character: case- and punctuation-insensitive match of any hint against character names and their parts
   ("Ellen Joe" matches "ellen", "EllenJoe", "ellen_joe_bunny"); prefer the longest match; ignore matches of 3
   letters or less unless exact.
-- Profiles: see the module doc in profiles.rs. Creating the first profile "Default" happens in `list`. Activate does:
-  capture the outgoing profile's vars (ini::user_vars for each mod it has on), set enabled states to match the
-  incoming profile (mods not in the profile's rows keep their current state only if they were installed after the
-  profile was last updated; otherwise off), write the incoming vars (unless the game runs: `vars_pending`), mark
-  active. Mods added while a profile is active join it as they are (new installs are off).
+- Profiles: a profile is an on/off list of the game's mods (plus their option values); see the module doc in
+  profiles.rs. Creating the first profile "Default" happens in `list`. The profile in use is the game's state: a mod
+  turned on or off anywhere writes its row, and mods added while it is in use join it as they are (new installs are
+  off). Another profile's rows change only that list. Activate does: capture the outgoing profile's states and vars
+  (ini::user_vars for each mod it has on), set enabled states to match the incoming profile (a mod it has no row for
+  is off), write the incoming vars (unless the game runs: `vars_pending`), mark active. Deleting the profile in use
+  switches to the next one first and returns that SwitchReport, so the game never runs on a list that isn't in use.
 
 UI:
 - `screens/library/Library.tsx` (view "library", label "Mods") picks the page: the roster, All mods, Problems and
@@ -411,7 +413,7 @@ UI:
   (Esc clears) and a bar at the bottom deletes them as one step (`deleteProfiles`, one profile always stays). Every
   change goes through `profiles/actions.ts` with Undo: create, duplicate, rename, edit (`ProfileEditor`: name,
   description, icon, colour, banner, hotkey), save the mods on now into a profile, restore an earlier version, delete
-  (snapshot, delete, Undo restores it whole).
+  (snapshot, delete, Undo restores it whole; deleting the one in use switches to the next, Undo switches back).
   `menus.ts` registers the "profile" right-click menu (switch, edit, rename, duplicate, save the mods on now into it,
   restore an earlier version, hotkey, export, delete) and the search's profile commands ("Switch to Story mode", "New
   profile with no mods"; "loadout" and "preset" find them). While "hotkeys.enabled" is "0" (`useHotkeysOn` in
@@ -422,13 +424,16 @@ UI:
   initials) for the cards and the sidebar's mini thumbnails.
   - A profile's page (`ProfilePage.tsx`, keyed by the profile so another profile's page never shows the last one's
     mods while its own load): the heading renames on a click (`RenameTitle`), the icon opens the icon and colour
-    picker beside it (saved as one step when the picker closes). Tabs "In this profile" and "Add mods", search and a
-    sort (Character, Name, Newest first; setting "profiles.modSort"). Each card's switch puts the mod in the profile or
-    takes it out (on the profile in use that is turning it on or off). A row over the list: Select all (Ctrl+A),
-    and Add all / Remove all for the mods shown, or with a selection (Ctrl+click, Shift+click, Shift+arrows,
-    Ctrl+Space) Add to profile, Remove from profile, More (the mod menu) and Move to trash; the same bar floats at
-    the bottom once the row is scrolled away. In the item menus "Remove from profile" (Del) takes the place of the
-    mod menu's trash entry and "Move to trash" (Shift+Del, gone from every profile, back with Undo) comes after it.
+    picker beside it (saved as one step when the picker closes). Tabs "In this profile" (the default: the mods on in
+    it) and "Add mods" (the rest), search and a sort (Character, Name, Newest first; setting "profiles.modSort"). Each
+    card's switch puts the mod in the profile or takes it out (on the profile in use that is turning it on or off; on
+    another only its list changes). A mod added or taken out stays on screen until you leave the tab. A search names
+    the matches in the other tab ("3 more in Add mods", a link). On another profile the bar says what switching to it
+    will do ("Then 4 mods turn on and 7 mods turn off"). A row over the list: Select all (Ctrl+A), and with a selection
+    (Ctrl+click, Shift+click, Shift+arrows, Ctrl+Space) Add to profile, Remove from profile, More (the mod menu) and
+    Move to trash; the same bar floats at the bottom once the row is scrolled away. No Add all or Remove all: Select
+    all and the selection's buttons do that. In the item menus "Remove from profile" (Del) takes the place of the mod
+    menu's trash entry and "Move to trash" (Shift+Del, gone from every profile, back with Undo) comes after it.
     Several mods at once toast with Undo; one card's switch is quiet.
   - Earlier versions: the history button on the page and the menu's "Restore an earlier version" (`openVersions`,
     which goes to the page) open a dialog listing the kept versions, newest first: what changed after each ("Before
@@ -498,13 +503,15 @@ PrivateExtractIconsW, reads it as a 32-bit BI_RGB DIB (old icons without alpha u
 - `profile_members(id)`: ids of mods that are on in a profile.
 - `profile_snapshot(id)` -> `{ profile, mods: [{ modId, enabled }], vars: [{ modId, ini, var, value }], sort }` (rows
   of removed mods included). `profile_restore(snapshot)` recreates it with the same id when free, a numbered name when
-  another profile took the name, its hotkey, rows, values and place in the list; a profile that was active is marked
-  active again without touching files.
+  another profile took the name, its hotkey, rows, values and place in the list. It comes back not in use, even when
+  it was; Undo of deleting the one in use then switches to it (`profile_activate`).
 - `profiles_reorder(game, ids)` -> the new list: the sidebar and Profiles page drag profiles into this order (column
   `profiles.sort`). Ids left out follow in their old order; a new profile goes last. The in-game next and previous
   hotkeys and a settings export follow it.
-- `profile_set_mods(profileId, modIds, enabled)`: on the active profile a normal toggle (one skin per character,
-  files renamed); on another profile only its rows change. Returns a SwitchReport (`varsPending` false).
+- `profile_set_mods(profileId, modIds, enabled)`: turns mods on or off in a profile. On the active profile a normal
+  toggle (one skin per character, files renamed); on another profile only its rows change. Returns a SwitchReport
+  (`varsPending` false). The mod menu's Profiles submenu (ticked where a mod is in) uses it too, without switching.
+- `profile_delete(id)` -> SwitchReport or null: deleting the profile in use switches to the next one first.
 - Versions (`profile_versions`): before a change to which mods a profile has on or to its saved values, its rows are
   kept in `profile_versions` (`why`: "toggle" for one or two mods, "mods" for more, "switch" when switching away saved
   new values, "capture", "restore"), the last 20 per profile. A "toggle" within ten minutes of the newest version,

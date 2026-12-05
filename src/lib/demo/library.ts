@@ -376,6 +376,28 @@ function withFamily(game: string, ids: string[], on: boolean): { ids: string[]; 
   return { ids: out, notes };
 }
 
+/** Switch to a profile: save the one in use, then turn mods on and off to match (a mod with no row is off). */
+async function activate(id: number): Promise<SwitchReport> {
+  // the renames, as the real switch reports them
+  for (let i = 1; i <= 8; i++) { await demoWait(60); demoEmit("work-progress", { key: "profile_activate", value: i / 9 }); }
+  const p = findProfile(Number(id));
+  const list = profilesOf(p.game);
+  const out = list.find((x) => x.active && x.id !== p.id);
+  if (out) { const before = new Map(members.get(out.id) ?? []); capture(out); keepVersion(out, "switch", before); }
+  for (const x of list) x.active = x.id === p.id;
+  const rows = members.get(p.id) ?? new Map<string, boolean>();
+  const ons: string[] = [], offs: string[] = [];
+  for (const m of mods(p.game)) {
+    // a mod the profile has no row for is off in it
+    const want = rows.get(m.id) ?? false;
+    if (want !== m.enabled) (want ? ons : offs).push(m.id);
+  }
+  const a = setEnabled(p.game, offs, false, false);
+  const b = setEnabled(p.game, ons, true, false);
+  const running = demoDb.games.find((g) => g.id === p.game)?.running ?? false;
+  return { profile: stamp(p), change: { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] }, varsPending: running };
+}
+
 export function registerLibraryDemo() {
   if (!demoDb.mods.has("zzz")) {
     setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE)]);
@@ -637,39 +659,25 @@ export function registerLibraryDemo() {
       p.description = text(q.description, p.description);
       if (q.hotkey !== undefined) {
         const h = q.hotkey.trim();
-        if (h && !/(^|\+)(Ctrl|Alt|Win)\+/.test(h)) throw err(`${h} needs Ctrl, Alt or Win with it`);
+        if (h && !/(^|\+)(Ctrl|Alt|Win)\+/.test(h)) throw err(`${h} needs Ctrl, Alt, or Win with it`);
         if (h) for (const o of profilesOf(p.game)) if (o.hotkey === h) o.hotkey = null;
         p.hotkey = h || null;
       }
       return stamp(p);
     },
-    profile_delete: ({ id }) => {
+    profile_delete: async ({ id }): Promise<SwitchReport | null> => {
       const p = findProfile(Number(id));
       const list = profilesOf(p.game);
       if (list.length <= 1) throw err("This is the only profile. Make another one first, then delete this one", "conflict");
       const at = list.indexOf(p);
-      list.splice(at, 1);
-      if (p.active) list[Math.min(at, list.length - 1)]!.active = true;
+      // the profile in use: switch to the next one first, so the game matches the profile in use
+      const next = p.active ? list[at + 1] ?? list[at - 1] : undefined;
+      const r = next ? await activate(next.id) : null;
+      list.splice(list.indexOf(p), 1);
       members.delete(p.id);
+      return r;
     },
-    profile_activate: async ({ id }): Promise<SwitchReport> => {
-      await demoWait(260);
-      const p = findProfile(Number(id));
-      const list = profilesOf(p.game);
-      const out = list.find((x) => x.active && x.id !== p.id);
-      if (out) { const before = new Map(members.get(out.id) ?? []); capture(out); keepVersion(out, "switch", before); }
-      for (const x of list) x.active = x.id === p.id;
-      const rows = members.get(p.id) ?? new Map<string, boolean>();
-      const ons: string[] = [], offs: string[] = [];
-      for (const m of mods(p.game)) {
-        const want = rows.get(m.id) ?? (m.installedAt > p.updatedAt && m.enabled);
-        if (want !== m.enabled) (want ? ons : offs).push(m.id);
-      }
-      const a = setEnabled(p.game, offs, false, false);
-      const b = setEnabled(p.game, ons, true, false);
-      const running = demoDb.games.find((g) => g.id === p.game)?.running ?? false;
-      return { profile: stamp(p), change: { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] }, varsPending: running };
-    },
+    profile_activate: ({ id }) => activate(Number(id)),
     // pretend another app holds Ctrl+Alt+T, so the "taken" mark can be seen in the browser
     hotkeys_sync: () => {
       const all = [...demoDb.profiles.values()].flat().map((p) => p.hotkey);
@@ -694,8 +702,8 @@ export function registerLibraryDemo() {
       const taken = [...demoDb.profiles.values()].flat().some((x) => x.id === s.id);
       const id = !taken && s.id > 0 ? s.id : nextProfile++;
       nextProfile = Math.max(nextProfile, id + 1);
+      // back as a profile not in use; switching to it puts its mods back
       const p: Profile = { ...s, id, name: freeName(s.game, s.name), active: false, modCount: 0 };
-      if (s.active) { for (const x of list) x.active = false; p.active = true; }
       members.set(id, new Map(snap.mods.map((m) => [m.modId, m.enabled])));
       // back in its place in the list
       list.splice(typeof snap.sort === "number" ? Math.min(snap.sort, list.length) : list.length, 0, p);

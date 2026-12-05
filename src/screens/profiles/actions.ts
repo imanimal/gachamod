@@ -1,10 +1,11 @@
-// Everything you can do to a profile, each with Undo: make one (from the mods on now, or empty, through the
-// new-profile dialog any screen can open), duplicate, rename, change, save the mods on now into it, put an earlier
-// version back, delete. Deleting keeps a snapshot, so Undo puts it back with its mods, options and hotkey. Also the
+// Everything you can do to a profile (an on/off list of the game's mods), each with Undo: make one (from the mods on
+// now, or every mod off, through the new-profile dialog any screen can open), duplicate, rename, change, copy the mods
+// on now into it, put an earlier version back, delete. Deleting keeps a snapshot, so Undo puts it back with its mods,
+// options and hotkey; deleting the one in use switches to the next, and Undo switches back. Also the
 // "open the editor" and "show the earlier versions" requests that menus anywhere use (the Profiles screen answers them).
 // Owner: HOME/PROFILES area.
 import { useSyncExternalStore } from "react";
-import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion } from "../../lib/api";
+import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion, type SwitchReport } from "../../lib/api";
 import { record, undo } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
 import { currentRoute, emitApp, go } from "../../lib/store";
@@ -188,55 +189,74 @@ export async function saveInto(game: GameId, p: Profile) {
   } catch (e) { fail(e); }
 }
 
-/** Delete with Undo (no question first: the toast's Undo brings it back whole). True when it was deleted. */
-export async function deleteProfile(game: GameId, p: Profile, list: Profile[] | null): Promise<boolean> {
-  if ((list?.length ?? 2) <= 1) { toast(t("The only profile can't be deleted"), true); return false; }
-  try {
-    let snap = await profiles.snapshot(p.id);
-    let id = p.id;
-    await profiles.remove(id);
-    profilesChanged(game);
-    if (p.hotkey) syncKeys();
-    record({
-      label: p.active ? t("Deleted {name}. The next profile is on now, with the same mods", { name: p.name }) : t("Deleted {name}", { name: p.name }),
-      brief: p.active ? t("Deleted the profile. The next profile is on now, with the same mods") : t("Deleted the profile"),
-      undo: async () => { id = (await profiles.restore(snap)).id; profilesChanged(game); if (p.hotkey) syncKeys(); },
-      redo: async () => { snap = await profiles.snapshot(id); await profiles.remove(id); profilesChanged(game); if (p.hotkey) syncKeys(); },
-    });
-    return true;
-  } catch (e) { fail(e); return false; }
+/** What deleting the profile in use switched to: "Switched to Story mode. Turned on 3 mods and off 2". */
+function switchedParts(r: SwitchReport, names: boolean): string[] {
+  const notes = sayF10(r.change.notes);
+  return [
+    names ? t("Switched to {name}", { name: r.profile.name }) : t("Switched to the next profile"),
+    ...(r.change.changed.length ? [summarize(r.change, names)] : []),
+    ...(r.varsPending ? [t("Mod options apply after you close the game")] : []),
+    ...(names ? notes : briefNotes(notes)).map(tb),
+  ];
 }
 
-/** Delete several profiles as one step, with Undo that brings them all back. One has to stay. True when deleted. */
+/** Take profiles away by id (snapshots first, the one in use last so the one that takes over is one that stays).
+ *  Returns the snapshots and the switch, if deleting the one in use made one. */
+async function takeAway(game: GameId, ids: number[]) {
+  const snaps: ProfileSnapshot[] = [];
+  let switched: SwitchReport | null = null;
+  for (const id of ids) {
+    snaps.push(await profiles.snapshot(id));
+    const r = await profiles.remove(id);
+    if (r) { publish(game, r.change); switched = r; }
+  }
+  profilesChanged(game);
+  if (snaps.some((s) => s.profile.hotkey)) syncKeys();
+  return { snaps, switched };
+}
+
+/** Put deleted profiles back from their snapshots, in the reverse order they went, and switch back to the one that
+ *  was in use. Returns the new ids in the snapshots' order. */
+async function putBack(game: GameId, snaps: ProfileSnapshot[]): Promise<number[]> {
+  const ids: number[] = [];
+  let was: number | null = null;
+  for (const s of [...snaps].reverse()) {
+    const id = (await profiles.restore(s)).id;
+    ids.unshift(id);
+    if (s.profile.active) was = id;
+  }
+  if (was !== null) publish(game, (await profiles.activate(was)).change);
+  profilesChanged(game);
+  if (snaps.some((s) => s.profile.hotkey)) syncKeys();
+  return ids;
+}
+
+/** Delete with Undo (no question first: the toast's Undo brings it back whole). Deleting the profile in use switches
+ *  to the next one, so mods turn on and off to match it; Undo switches back. True when it was deleted. */
+export async function deleteProfile(game: GameId, p: Profile, list: Profile[] | null): Promise<boolean> {
+  return deleteProfiles(game, [p], list);
+}
+
+/** Delete profiles as one step, with Undo that brings them all back. One has to stay. True when deleted. */
 export async function deleteProfiles(game: GameId, gone: Profile[], list: Profile[] | null): Promise<boolean> {
-  if (gone.length === 1) return deleteProfile(game, gone[0]!, list);
   if (!gone.length) return false;
-  if (list && gone.length >= list.length) { toast(t("One profile has to stay. Leave one out of the selection"), true); return false; }
-  // the one in use goes last, so the profile that takes over is one that stays
-  const order = [...gone].sort((a, b) => Number(a.active) - Number(b.active));
-  const keys = order.some((p) => p.hotkey);
-  let ids = order.map((p) => p.id);
-  let snaps: ProfileSnapshot[] = [];
-  const take = async () => {
-    snaps = [];
-    for (const id of ids) { snaps.push(await profiles.snapshot(id)); await profiles.remove(id); }
-    profilesChanged(game);
-    if (keys) syncKeys();
-  };
+  if ((list?.length ?? gone.length + 1) <= gone.length) {
+    toast(gone.length === 1 ? t("The only profile can't be deleted") : t("One profile has to stay. Leave one out of the selection"), true);
+    return false;
+  }
+  let ids = [...gone].sort((a, b) => Number(a.active) - Number(b.active)).map((p) => p.id);
   try {
-    await take();
-    const active = order.find((p) => p.active);
+    const first = await takeAway(game, ids);
+    let snaps = first.snaps;
+    const one = gone.length === 1 ? gone[0]! : null;
+    const what = one ? t("Deleted {name}", { name: one.name }) : t("Deleted {n} profiles", { n: gone.length });
+    const whatBrief = one ? t("Deleted the profile") : t("Deleted {n} profiles", { n: gone.length });
+    const sw = first.switched;
     record({
-      label: active ? t("Deleted {n} profiles. The next profile is on now, with the same mods", { n: order.length }) : t("Deleted {n} profiles", { n: order.length }),
-      undo: async () => {
-        // back in the reverse order they went; the one that was in use is marked in use again
-        const back: number[] = [];
-        for (const s of [...snaps].reverse()) back.unshift((await profiles.restore(s)).id);
-        ids = back;
-        profilesChanged(game);
-        if (keys) syncKeys();
-      },
-      redo: take,
+      label: stops(sw ? [what, ...switchedParts(sw, true)] : [what]),
+      brief: stops(sw ? [whatBrief, ...switchedParts(sw, false)] : [whatBrief]),
+      undo: async () => { ids = await putBack(game, snaps); },
+      redo: async () => { snaps = (await takeAway(game, ids)).snaps; },
     });
     return true;
   } catch (e) { profilesChanged(game); fail(e); return false; }

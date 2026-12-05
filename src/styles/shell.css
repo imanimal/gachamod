@@ -191,6 +191,8 @@ html.pad .side-g:focus { outline-offset: -3px; box-shadow: none; }
 .side-prof { flex: 1 1 auto; min-height: 4.6rem; display: flex; flex-direction: column; gap: var(--s-1); }
 .side-prof-h { display: flex; align-items: center; gap: 1px; padding: 0 .1rem 0 .35rem; }
 .side-prof-h .side-h { flex: 1; }
+.side-prof-h > button.side-h { align-self: stretch; text-align: start; transition: color var(--dur-fast) var(--ease); }
+.side-prof-h > button.side-h:hover { color: var(--text); }
 .side-hk { width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border-radius: var(--radius-xs); color: var(--text-3);
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 .side-hk .i { width: .95rem; height: .95rem; }
