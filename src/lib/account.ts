@@ -1,7 +1,8 @@
 // Signing in to GameBanana from the app (the account card at the top of the sidebar), so following creators and liking
-// mods reach the user's GameBanana account. The user signs in on GameBanana's own page in a small window over
-// gachamod; the app never sees the password, and the session cookie stays in Rust (src-tauri commands/account.rs,
-// gacha-core gb_account.rs). One click on the account card is all it takes.
+// mods reach the user's GameBanana account. The user signs in on GameBanana's own page: in Firefox (or a browser built
+// on it) when that's the default browser, else in a small window over gachamod. A session Firefox already has is used
+// at once. The app never sees the password, and the session cookie stays in Rust (src-tauri commands/account.rs,
+// gacha-core gb_account.rs and gb_browser.rs). One click on the account card is all it takes.
 // Owner: ACCOUNT area.
 import { useSyncExternalStore } from "react";
 import { errorText, settings } from "./api";
@@ -17,8 +18,14 @@ export interface AccountState {
   /** False when sign-in is turned off in Settings. */
   available: boolean;
   user: GbAccount | null;
-  /** GameBanana's sign-in window is open (UI only). */
+  /** The browser whose GameBanana session the app uses ("Firefox"), when it came from one. */
+  via?: string | null;
+  /** The default browser, when signing in can happen there (Firefox and browsers built on it). */
+  browser?: string | null;
+  /** GameBanana's sign-in page is open, in the app's window or the browser (UI only). */
   signing?: boolean;
+  /** The browser the app waits on for the sign-in (UI only). */
+  waitingIn?: string | null;
 }
 
 let state: AccountState = { available: false, user: null };
@@ -64,14 +71,40 @@ export const useAccount = () => useSyncExternalStore((f) => { start(); subs.add(
 /** Hear every change to the sign-in state, outside React. */
 export function onAccount(f: () => void): () => void { start(); subs.add(f); return () => { subs.delete(f); }; }
 
-/** Open GameBanana's sign-in page over gachamod. It closes by itself once the user is in. */
-export async function signIn() {
+interface SignInRoute { route: "done" | "browser" | "window"; browser: string | null }
+
+/** Sign in to GameBanana. A GameBanana session that Firefox (or a browser built on it) already has signs in at once;
+ *  otherwise GameBanana's page opens in that browser when it's the default one, and gachamod picks the sign-in up
+ *  from there. Any other browser gets GameBanana's page in a small window over gachamod, which closes by itself once
+ *  the user is in. `here` goes straight to that window. */
+export async function signIn(opts: { here?: boolean } = {}) {
   start();
   try {
     if (!state.available) await settings.set(ON_KEY, "1");
-    setAccountState({ ...state, available: true, signing: true });
-    await call("gb_sign_in");
-  } catch (e) { setAccountState({ ...state, signing: false }); toast(errorText(e), true); }
+    setAccountState({ ...state, available: true, signing: true, waitingIn: null });
+    const r = await call<SignInRoute>("gb_sign_in", opts.here ? { here: true } : {});
+    if (r.route === "browser" && r.browser && !state.user) {
+      setAccountState({ ...state, signing: true, waitingIn: r.browser });
+      toast(t("Sign in on GameBanana's page in {browser}. gachamod signs in with it and comes back to the front", { browser: r.browser }), false,
+        { label: t("Sign in here instead"), run: () => void signIn({ here: true }) });
+    }
+  } catch (e) { pendingLike = null; setAccountState({ ...state, signing: false, waitingIn: null }); toast(errorText(e), true); }
+}
+
+/** Sign out, then sign in on GameBanana's page in gachamod's window, for an account other than the browser's. */
+export async function switchAccount() {
+  await signOut();
+  await signIn({ here: true });
+}
+
+/** What a Sign in button does, for its hover tip. */
+export function signInTip(a: AccountState): string {
+  if (a.signing) {
+    return a.waitingIn ? t("Waiting for you to sign in on GameBanana's page in {browser}", { browser: a.waitingIn })
+      : t("Finish signing in on GameBanana's page");
+  }
+  return a.browser ? t("Uses your GameBanana sign-in from {browser}, or opens GameBanana's sign-in page there", { browser: a.browser })
+    : t("Opens GameBanana's sign-in page over gachamod");
 }
 
 export async function signOut() {
@@ -82,7 +115,7 @@ export async function signOut() {
 
 /** Follow or unfollow on GameBanana. Errors are said once and don't undo the app's own follow. */
 async function followRemote(id: number, on: boolean): Promise<void> {
-  try { await call("gb_follow", { member: id, on }); } catch (e) { toast(on ? t("GameBanana didn't take the follow: {error}", { error: errorText(e) }) : t("GameBanana didn't take the unfollow: {error}", { error: errorText(e) }), true); }
+  try { await call("gb_follow", { member: id, on }); } catch (e) { toast(on ? t("Couldn't follow the creator: {error}", { error: errorText(e) }) : t("Couldn't unfollow the creator: {error}", { error: errorText(e) }), true); }
 }
 
 // ── content settings ──

@@ -1,26 +1,27 @@
 // Settings > GameBanana account: the same sign-in as the card at the top of the sidebar. Signed in, following a
 // creator in the app follows them on GameBanana too and mods get a Like button. Owner: ACCOUNT area.
 import { useState } from "react";
-import { importFollowing, matchGbAdultPref, setMatchGbAdult, signIn, signOut, useAccount } from "../../lib/account";
+import { importFollowing, matchGbAdultPref, setMatchGbAdult, signIn, signInTip, signOut, switchAccount, useAccount, type AccountState } from "../../lib/account";
 import { Button, Panel, Toggle } from "../../ui/kit";
 import { SetRow } from "./parts";
 import { checkModSubs, subCheckPref, subToastPref } from "../../lib/subscriptions";
 import { t } from "../../lib/i18n";
 
-const TIP = t("You sign in on GameBanana's site in a separate window, so gachamod never sees your password. It keeps the session encrypted for your Windows account");
-const MATCH_TIP = t("Uses what you picked on GameBanana for skimpy attire, sexual themes and content, lewd poses, nudity and fetishes. GameBanana's defaults change nothing here, and a choice you make here stays until you change yours there");
+/** The sign-in row's tip: where signing in happens, and that the password stays with GameBanana. */
+const rowTip = (a: AccountState) => a.browser
+  ? t("Uses the GameBanana account you're signed in to in {browser}, or opens GameBanana's sign-in page there. gachamod never sees your password and keeps the session encrypted for your Windows account", { browser: a.browser })
+  : t("Only Firefox and browsers built on it share their sign-ins with other apps, so you sign in on GameBanana's site in a small gachamod window. gachamod never sees your password and keeps the session encrypted for your Windows account");
+const MATCH_TIP = t("Uses what you picked on GameBanana for skimpy attire, sexual themes and content, lewd poses, nudity, and fetishes. GameBanana's defaults change nothing here, and a choice you make here stays until you change yours there");
 
 /** "Mods for adults" follows the content settings on GameBanana. Under Mods for adults and under the account, one state. */
 export function MatchGbAdultRow({ id }: { id?: string }) {
   const acc = useAccount();
   const on = matchGbAdultPref.use();
   return (
-    <SetRow id={id} label={t("Match my GameBanana settings")} tip={MATCH_TIP}
-      hint={acc.user ? t("Everything shown there shows here, everything hidden hides, and a mix blurs. Checked when you sign in and when gachamod starts") : t("After you sign in. Everything shown there shows here, everything hidden hides, and a mix blurs")}>
+    <SetRow id={id} label={t("Match my GameBanana settings")} tip={MATCH_TIP}>
       <span className="row">
         {!acc.user && (
-          <Button size="sm" icon="user" busy={acc.signing} onClick={() => void signIn()}
-            title={acc.signing ? t("Finish signing in on GameBanana's page") : t("Opens GameBanana's sign-in page over gachamod")}>{t("Sign in")}</Button>
+          <Button size="sm" icon="user" busy={acc.signing} onClick={() => void signIn()} title={signInTip(acc)}>{t("Sign in")}</Button>
         )}
         <Toggle checked={on} onChange={(v) => void setMatchGbAdult(v)} />
       </span>
@@ -60,23 +61,27 @@ export function AccountSection() {
           <div className="set-row" id="set-gb-signin">
             <span className="row acct-user">
               {u.avatar && <img src={u.avatar} alt="" width={32} height={32} className="acct-av" referrerPolicy="no-referrer" />}
-              <span><b>{u.name}</b><span className="hint">{t("Signed in. Following a creator here follows them on GameBanana too")}</span></span>
+              <span><b>{u.name}</b><span className="hint">{acc.via
+                ? t("Signed in with your {browser} sign-in. Following a creator here follows them on GameBanana too", { browser: acc.via })
+                : t("Signed in. Following a creator here follows them on GameBanana too")}</span></span>
             </span>
             <span className="row">
               <Button size="sm" icon="feed" busy={busy === "import"} disabled={!!busy} onClick={() => void run("import", importFollowing)}
-                title={t("Follows here everyone you follow on GameBanana")}>{t("Import GameBanana follows")}</Button>
+                title={t("Copies your GameBanana follows into gachamod")}>{t("Import GameBanana follows")}</Button>
+              {acc.via && (
+                <Button size="sm" variant="ghost" icon="user" disabled={!!busy} onClick={() => void run("switch", switchAccount)}
+                  title={t("Signs out here and opens GameBanana's sign-in page in a gachamod window")}>{t("Use another account")}</Button>
+              )}
               <Button size="sm" variant="ghost" icon="power" disabled={!!busy} onClick={() => void run("out", signOut)}
-                title={t("Forgets the session on this PC. Your follows here stay")}>{t("Sign out")}</Button>
+                title={t("Your follows in gachamod stay")}>{t("Sign out")}</Button>
             </span>
           </div>
         )}
         {u && <MatchGbAdultRow />}
         <SubToastRow />
         {!u && (
-          <SetRow id="set-gb-signin" label={t("Sign in to GameBanana")} tip={TIP}
-            hint={t("Then following a creator here follows them on GameBanana too, and mods get a Like button")}>
-            <Button size="sm" variant="primary" icon="user" busy={acc.signing} onClick={() => void signIn()}
-              title={acc.signing ? t("Finish signing in on GameBanana's page") : t("Opens GameBanana's sign-in page over gachamod")}>{t("Sign in")}</Button>
+          <SetRow id="set-gb-signin" label={t("Sign in to GameBanana")} tip={rowTip(acc)}>
+            <Button size="sm" variant="primary" icon="user" busy={acc.signing} onClick={() => void signIn()} title={signInTip(acc)}>{t("Sign in")}</Button>
           </SetRow>
         )}
       </div>

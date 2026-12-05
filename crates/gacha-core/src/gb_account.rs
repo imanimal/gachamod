@@ -1,5 +1,6 @@
-//! Signing in to GameBanana (docs/gb-account.md). The user signs in on GameBanana's own page in a separate window
-//! (src-tauri commands/account.rs); this keeps the session cookie that window ends up with, encrypted for the Windows
+//! Signing in to GameBanana (docs/gb-account.md). The user signs in on GameBanana's own page, in their browser when
+//! it's built on Firefox (gb_browser) or else in a separate window (src-tauri commands/account.rs); this keeps the
+//! session cookie that browser or window ends up with, encrypted for the Windows
 //! user (DPAPI), and makes the few calls a click asks for: follow or unfollow a creator, like, subscribe to or thank a
 //! mod, and list who the member follows. The cookie never leaves this module except in requests to gamebanana.com, and the UI only ever gets
 //! `{ id, name, avatar }`. Owner: ACCOUNT area.
@@ -26,6 +27,12 @@ pub struct AccountState {
     /// False while sign-in is turned off (it starts off).
     pub available: bool,
     pub user: Option<GbUser>,
+    /// The browser whose session the app uses ("Firefox"), when it came from one (gb_browser).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// The default browser, when signing in can happen there (a Firefox-like one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<String>,
 }
 
 pub fn is_signed_out(e: &Error) -> bool { matches!(e, Error::Invalid(m) if m == SIGNED_OUT) }

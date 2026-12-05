@@ -13,7 +13,10 @@ const state = () => ({ available: demoDb.settings.get("account.gbSignIn") !== "0
 export function registerAccountDemo() {
   registerDemo({
     gb_account: () => state(),
-    gb_sign_in: () => { void demoWait(1500).then(() => { user = ME; demoEmit("gb-account", state()); }); },
+    gb_sign_in: () => {
+      void demoWait(1500).then(() => { user = ME; demoEmit("gb-account", state()); });
+      return { route: "window", browser: null };
+    },
     gb_sign_out: () => { user = null; return state(); },
     gb_follow: () => undefined,
     gb_like: () => undefined,

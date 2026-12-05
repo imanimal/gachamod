@@ -49,6 +49,50 @@ Caveats, in order of weight:
    data folder. The server session stays valid until it expires (the site's logout call was not found, so don't invent
    one).
 
+### Sign-in through the browser
+
+Added Dec 2026. A click on Sign in tries these in order (`gb_sign_in`, `gacha_core::gb_browser`):
+
+1. **A session the browser already has.** Every Firefox-like browser's profiles (Firefox, Zen, LibreWolf, Waterfox,
+   Floorp; the default browser first, each browser's install default before its other profiles) are read for
+   `gamebanana.com` and `.gamebanana.com` cookies, one cookie set per container. The first set `whoami` accepts is
+   kept like a window sign-in, with `account.gbVia` set to the browser's name. The toast and Settings say which
+   browser, and offer "Use another account" (sign out, then the window).
+2. **GameBanana's page in the default browser**, when that's Firefox-like. The app watches the profile folders and
+   their `sessionstore-backups` (notify, no timer), and after each burst of changes to the cookie files checks any
+   cookie set it hasn't tried. Ten minutes without one ends the wait with `gb-login-closed`. "Sign in here instead"
+   on the toast stops the wait and opens the window. Once signed in, gachamod's window comes back in front of the
+   browser (`come_back` in commands/account.rs: show, unminimize, focus). When Windows keeps the focus on the
+   browser, the window is still put on top (always-on-top on, then off) and its taskbar button flashes until it's
+   picked. The toast before the wait says gachamod comes back by itself.
+3. **The window** described above, for every other browser.
+
+Where Firefox keeps cookies:
+
+- `cookies.sqlite` (table `moz_cookies`) holds cookies with an expiry date. Firefox keeps it open in WAL mode, so the
+  app copies it and its `-wal` into a folder of its own, reads the copy and deletes it. It never opens the browser's
+  file. `expiry` is in milliseconds now (seen Dec 2026).
+- Session cookies (no expiry) aren't in the database. They're in the session store,
+  `sessionstore-backups/recovery.jsonlz4` while Firefox runs (`sessionstore.jsonlz4` after a close with session
+  restore on): `mozLz40\0`, the size as a little-endian u32, then one LZ4 block of JSON with a top-level `cookies`
+  array of `{ host, name, value, originAttributes }`. Firefox rewrites it every 15 seconds or so.
+- `originAttributes` is `^userContextId=2&partitionKey=%28https%2Cgamebanana.com%29` in the database and an object in
+  the session store. Private-window cookies and ones partitioned under another site are skipped. Cloudflare's
+  `cf_clearance` comes partitioned under gamebanana.com itself and is kept.
+- The User-Agent sent with the session is Firefox's for the profile's Gecko version: `compatibility.ini`
+  `LastPlatformDir`, then that folder's `platform.ini` `Milestone`.
+
+Why only Firefox: Chrome 127 and Edge 127 encrypt cookies with a key that only the browser itself can get from a
+Windows service (app-bound encryption), so another app can't read them without admin rights and tricks that malware
+uses. gachamod doesn't do that. Opening GameBanana's page in Chrome would leave the session there, so Chrome and Edge
+users keep the window. GameBanana has no app sign-in (OAuth) that would hand a session back from any browser.
+
+The default browser is the https handler's ProgId (`HKCU\...\UrlAssociations\https\UserChoiceLatest` or
+`UserChoice`), matched by prefix (`FirefoxURL-...`).
+
+Unverified: which GameBanana cookie holds the session (the one profile looked at had only `rmc` and `cf_clearance`),
+whether it's a session cookie, and whether GameBanana minds a Firefox session sent from reqwest.
+
 ### Tauri 2 details
 
 - `Webview::cookies_for_url(url)` and `cookies()` exist from Tauri 2.4 (the repo has 2.12.5). On Windows they use
@@ -194,7 +238,9 @@ library. Not tested in WebView2 here, but it is Chromium like the Electron windo
 ## Never
 
 - Never ask for, read, type or store the GameBanana username or password. No form for them in the app, no
-  `Member/Authenticate` call from Rust.
+  `Member/Authenticate` call from Rust. No reading a browser's saved passwords either.
+- Never read a browser's cookies for any site but gamebanana.com, never without a click on Sign in, and never get
+  around a browser's own encryption (Chrome's and Edge's app-bound encryption stays untouched).
 - Never act without a user click on that exact action. No auto-subscribe, auto-like, bulk subscribe on import, retries
   that repeat a write, or "sync" jobs that push local flags up.
 - Never thank (it spends points) without showing the cost on the button and a click for each one.

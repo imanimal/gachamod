@@ -186,6 +186,7 @@ const EXACT: Record<string, Desc> = {
 /** By prefix, for everything not named above. */
 const PREFIX: Array<[string, Desc]> = [
   ["settings_", [t("Reading settings"), HOLD.db]],
+  ["gb_sign_in", [t("Looking for a GameBanana sign-in in your browser"), HOLD.gb]],
   ["gb_like", [t("Sending your like to GameBanana"), HOLD.gb]],
   ["gb_subscribe", [t("Subscribing on GameBanana"), HOLD.gb]],
   ["gb_subscribed_mods", [t("Reading your GameBanana subscriptions"), HOLD.gb]],
