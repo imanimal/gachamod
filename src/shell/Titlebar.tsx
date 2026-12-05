@@ -88,7 +88,7 @@ export function Titlebar() {
   ];
 
   const helpMenu = (): MenuEntry[] => [
-    { label: t("Keyboard and controller shortcuts"), icon: "keyboard", keys: "?", onClick: toggleHelp },
+    { label: t("Keyboard and controller shortcuts"), icon: "keyboard", keys: "F1", onClick: toggleHelp },
     { label: t("Search anything"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
     "-",
     { label: t("Send feedback"), icon: "help", title: t("Tell me about a problem or an idea. It goes straight from here"), onClick: () => openFeedback() },

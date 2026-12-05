@@ -158,7 +158,7 @@ registerCommands("shell.actions", () => {
     { id: "act:back", title: t("Back"), section: "Actions", icon: "left", keywords: "previous page return", hint: "Alt+Left", run: () => back() },
     { id: "act:forward", title: t("Forward"), section: "Actions", icon: "right", keywords: "next page", hint: "Alt+Right", run: () => forward() },
     { id: "act:sidebar", title: sideCollapsed() ? t("Expand the sidebar") : t("Collapse the sidebar"), section: "Actions", icon: "sidebar", keywords: "sidebar minimise minimize collapse expand hide menu rail compact", hint: "Ctrl+B", run: toggleSide },
-    { id: "act:shortcuts", title: t("Keyboard shortcuts"), section: "Actions", icon: "keyboard", keywords: "keys hotkeys help controller gamepad bindings", hint: "?", run: toggleHelp },
+    { id: "act:shortcuts", title: t("Keyboard shortcuts"), section: "Actions", icon: "keyboard", keywords: "keys hotkeys help controller gamepad bindings", hint: "F1", run: toggleHelp },
     { id: "act:activity", title: t("Show what's running"), section: "Actions", icon: "clock", keywords: "loading waiting stuck hung frozen slow busy spinner progress background tasks", run: openActivity },
     { id: "act:kofi", title: t("Tip on Ko-fi"), section: "Actions", icon: "coffee", keywords: "kofi ko-fi tip donate support coffee money thanks developer", run: openKofi },
     ...NSFW.map(([v, title, keywords]) => ({ id: `act:nsfw:${v}`, title, section: "Actions", icon: (v === "show" ? "eye" : "hide") as Command["icon"], keywords,

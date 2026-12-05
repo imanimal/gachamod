@@ -48,7 +48,7 @@ function pageItems(inSearch: boolean): MenuEntry[] {
     { label: t("Forward"), icon: "right", keys: "Alt+Right", disabled: !recentPages(1, 1).length, onClick: () => forward() },
     "-",
     inSearch
-      ? { label: t("Keyboard shortcuts"), icon: "keyboard", keys: "?", onClick: toggleHelp }
+      ? { label: t("Keyboard shortcuts"), icon: "keyboard", keys: "F1", onClick: toggleHelp }
       : { label: t("Search"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
     { label: t("Undo"), icon: "undo", keys: "Ctrl+Z", disabled: !canUndo(), onClick: () => void undo() },
     { label: t("Redo"), icon: "redo", keys: "Ctrl+Y", disabled: !canRedo(), onClick: () => void redo() },

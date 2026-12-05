@@ -156,7 +156,7 @@ export function ShortcutsSection() {
           onChange={(v) => void reloadShortcutPref.set(v, v ? t("Reload mods in game: {key}", { key: v }) : t("Reload mods in game has no key"))}
           hint={t("Works in gachamod's window: brings the running game to the front and reloads the mods. View + X does it on a controller")} />
       </div>
-      <p className="hint">{t("These work in gachamod's window. Press ? on any page to see them.")}</p>
+      <p className="hint">{t("These work in gachamod's window. Press F1 on any page to see them.")}</p>
       <ShortcutGroups />
     </Panel>
   );

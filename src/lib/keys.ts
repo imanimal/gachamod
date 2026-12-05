@@ -34,7 +34,7 @@ export const SHORTCUTS: Array<[string, string]> = [
   ["Ctrl+Z", t("Undo")],
   ["Ctrl+Y, Ctrl+Shift+Z", t("Redo")],
   ["Ctrl+=, Ctrl+-, Ctrl+0", t("Zoom in, zoom out, reset the zoom")],
-  ["?", t("The list of shortcuts")],
+  ["F1, ?", t("The list of shortcuts")],
   ["Shift+` (~)", t("Developer console, when it's turned on in Settings, Feedback and privacy")],
 ];
 
@@ -203,6 +203,12 @@ export function installKeys(opts: KeyActions): () => void {
     if (e.key === "BrowserForward") { e.preventDefault(); opts.forward(); return; }
     // the key picked in Settings, Hotkeys (F10 unless changed): reload mods in the running game. Never while typing
     if (!inField && isReloadKey(e)) { e.preventDefault(); void reloadInGame(); return; }
+    // F1 opens the shortcuts list like ? does, without needing Shift, from a field too
+    if (e.key === "F1" && !ctrl && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      if (!document.querySelector(".overlay, .ctx, .popover, .lightbox")) opts.help();
+      return;
+    }
     if (inField || ctrl || e.altKey) return;
     if (e.key === "/") { if (focusSearch()) e.preventDefault(); return; }
     // the shortcuts list opens over the screen, not over a window or menu that is already open
