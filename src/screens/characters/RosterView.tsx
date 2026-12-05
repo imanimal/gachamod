@@ -29,7 +29,7 @@ import { LIB_KINDS, libKind } from "../library/kinds";
 import { characterMenu } from "../library/menus";
 import { byUid, dismissForeign, forgetUid, forgetUnrecognised, importForeign, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useForeign, useOwned, useUnrecognised,
   type OwnedSource } from "./owned";
-import { rosterOrder, rosterViewPref, type RosterChar, type RosterSort } from "./roster";
+import { rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
 import "./characters.css";
 
 // the search box keeps its text when you come back from a character's page
@@ -41,10 +41,12 @@ export const rememberOpened = (game: GameId, name: string) => { opened.set(game,
 
 type KindTileData = (typeof LIB_KINDS)[number] & { mods: ModEntry[] };
 
-export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
+export function Roster({ game, roster, mods, loading, ready, notice, unread, tabs }: {
   game: GameId; roster: RosterChar[] | null; mods: ModEntry[]; loading: boolean; ready: boolean;
   /** Shown over the tiles: the Mods folder is missing, or couldn't be read. */
   notice?: ReactNode;
+  /** The mods couldn't be read and there's no list from before: `notice` says so, and no tile or count shows. */
+  unread?: boolean;
   /** The Mods page switch, first in the header. */
   tabs: ReactNode;
 }) {
@@ -95,7 +97,10 @@ export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
     tile.focus({ preventScroll: true });
   }, [game, shown]);
 
-  const sub = roster === null ? t("Loading the roster")
+  const chars = useCharacterListState(game);
+  // nobody to show yet while GameBanana's list loads, or when it couldn't be had: said, never "No agents yet"
+  const noList = !!roster && !roster.length && chars.state !== "ready";
+  const sub = unread ? undefined : roster === null ? t("Loading the roster")
     : ownedCount ? t("{n} of {total} have mods installed, you own {owned}", { n: withMods, total: roster.length, owned: ownedCount })
     : t("{n} of {total} have mods installed", { n: withMods, total: roster.length });
   const q = search.trim();
@@ -124,10 +129,15 @@ export function Roster({ game, roster, mods, loading, ready, notice, tabs }: {
       <Unrecognised game={game} />
       {ready && <OtherManagers game={game} />}
 
-      {roster === null || loading ? (
-        <Waiting what={roster === null ? t("Reading the character list") : t("Reading your mods")}>
+      {unread ? null : roster === null || loading || (noList && chars.state === "loading") ? (
+        <Waiting what={roster === null || noList ? t("Reading the character list") : t("Reading your mods")}>
           <div className="portraits roster">{Array.from({ length: 14 }, (_, i) => <Skeleton key={i} className="roster-skel" />)}</div>
         </Waiting>
+      ) : noList ? (
+        <Empty icon="warn" title={t("Couldn't get the {noun} list from GameBanana", { noun: one })}
+          actions={<Button icon="refresh" onClick={chars.retry} title={t("Asks GameBanana for the list again")}>{t("Try again")}</Button>}>
+          {t("Check your connection, then try again.")}
+        </Empty>
       ) : !shown.length && !kinds.length ? (
         view.owned && !q && !ownedCount ? (
           <Empty icon="characters" title={t("No owned {noun} yet", { noun: noun.toLowerCase() })} actions={<ImportOwned game={game} primary />}>
@@ -179,7 +189,7 @@ function Tile({ game, c }: { game: GameId; c: RosterChar }) {
           : <span className="roster-tile-initials">{initials}</span>}
       </span>
       {c.owned && <span className="roster-owned" aria-label={t("Owned")}><Icon name="check" /></span>}
-      {n > 0 && <span className="portrait-c">{n}</span>}
+      {n > 0 && <span className="portrait-c"><span>{n}</span></span>}
       <span className="portrait-n">{c.name}</span>
     </button>
   );
@@ -197,7 +207,7 @@ function KindTile({ k }: { k: KindTileData }) {
       onClick={() => go({ view: "library", tab: "all", kind: k.value })}>
       {showing && <span className="portrait-bg"><LazyImg src={fileUrl(showing.thumb ?? showing.preview)} alt="" decoding="async" /></span>}
       <span className="portrait-img is-soft"><span className="roster-tile-initials"><KindIcon kind={k.value} /></span></span>
-      <span className="portrait-c">{n}</span>
+      <span className="portrait-c"><span>{n}</span></span>
       <span className="portrait-n">{k.label}</span>
     </button>
   );
@@ -278,8 +288,7 @@ function ImportOwned({ game, primary }: { game: GameId; primary?: boolean }) {
             if ((e.target as HTMLElement).closest(".own-uid")) { e.preventDefault(); if (uidOk) void run({ uid }); }
             else if (e.ctrlKey && text.trim()) { e.preventDefault(); void run({ text }); }
           }}>
-            <Button variant="primary" icon="file" busy={busy === "file"} onClick={() => void pick()} title={t("Read the characters you own from a file an optimizer or scanner saved")}>{t("Choose an export file")}</Button>
-            <p className="hint">{t("Genshin Optimizer (GOOD), Star Rail Optimizer (SROD), Zenless Optimizer (ZOD), Enka.Network, HSR scanners, Fribbels, Inventory Kamera, wuwatracker, a file gachamod saved, or any JSON that lists them.")}</p>
+            <Button variant="primary" icon="file" busy={busy === "file"} onClick={() => void pick()} title={t("Genshin Optimizer (GOOD), Star Rail Optimizer (SROD), Zenless Optimizer (ZOD), Enka.Network, HSR scanners, Fribbels, Inventory Kamera, wuwatracker, a file gachamod saved, or any JSON that lists them.")}>{t("Choose an export file")}</Button>
             {enka && (
               <div className="own-uid">
                 <TextField label={t("Or read your profile by UID")} value={uid} onChange={(v) => setUid(v.replace(/\D/g, ""))} placeholder={t("9 or 10 digits")} />

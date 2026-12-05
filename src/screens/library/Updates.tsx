@@ -7,11 +7,12 @@
 // update, and stays while it is open. Owner: LIBRARY area (docs/spec.md, "Library").
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useSelectAllKey } from "../../ui/selectAll";
-import type { GameId, GameState, ModEntry } from "../../lib/api";
-import { newerFile, updatesAskedAt } from "../../lib/gamebanana";
+import { errorText, type GameId, type GameState, type ModEntry } from "../../lib/api";
+import { UPDATE_CHECK, newerFile, updatable, updatesAskedAt } from "../../lib/gamebanana";
 import { lang, t, tn } from "../../lib/i18n";
 import { withoutKeys } from "../../lib/menuHints";
 import { useNsfw } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { menuFor, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
@@ -19,7 +20,7 @@ import { Button, Checkbox, Empty, IconButton, PageHeader, SearchField, Waiting, 
 import { CharLink } from "../../ui/Links";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { checkForUpdates, getUpdate, openDetails, updateDue, updateInQueue, useUpdating } from "./actions";
-import { searchWords, useCheckingUpdates } from "./data";
+import { partlyChecked, searchWords, useCheckingUpdates, useLastCheck } from "./data";
 import { getUpdates } from "./menus";
 import { KindLink } from "./ModCard";
 import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "./ThumbList";
@@ -104,7 +105,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
       meta: <Versions mod={m} />,
       actions: <>
         <UpdateButton game={gid} mod={m} />
-        <IconButton icon="browse" size="sm" label={t("Open mod page: the update posts, files and comments in Browse")}
+        <IconButton icon="browse" size="sm" label={t("Open mod page in Browse")}
           onClick={() => go({ view: "browse", modId: m.source!.modId })} />
       </>,
     };
@@ -130,15 +131,24 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   if (failure) return <>{header}{failure}</>;
   if (!loaded && !mods.length) return <>{header}<Waiting what={t("Reading the Mods folder")} /></>;
   if (!every_.length) {
-    return (
-      <>
-        {header}
-        <Empty icon="check" title={t("Every mod is up to date")}
-          actions={<Button icon="refresh" busy={checking} disabled={!loaded} onClick={check} title={checkTip}>{checking ? t("Checking for mod updates") : t("Check for updates")}</Button>}>
-          {asked ? t("Checked {when}. Mods from GameBanana with a newer version show here.", { when: timeAgo(asked / 1000) }) : t("Mods from GameBanana with a newer version show here.")}
-        </Empty>
-      </>
+    const checkButton = (label: string) => (
+      <Button icon="refresh" busy={checking} progress={checkFill} disabled={!loaded} onClick={check} title={checkTip}>{checking ? t("Checking for mod updates") : label}</Button>
     );
+    // "up to date" only after a check GameBanana answered for every mod
+    const empty = !tracked
+      ? <Empty icon="update" title={t("None of your mods are from GameBanana")}>{t("Mods from GameBanana with a newer version show here.")}</Empty>
+      : checking
+        ? <Waiting what={tn(tracked, "Checking {n} mod on GameBanana", "Checking {n} mods on GameBanana")} />
+      : last && last.tracked && last.failed >= last.tracked
+        ? <Empty icon="warn" title={t("Couldn't check for updates")} actions={checkButton(t("Try again"))}>{errorText(last.error)}</Empty>
+      : last?.failed
+        ? <Empty icon="update" title={t("No updates found yet")} actions={checkButton(t("Check for updates"))}>{partlyChecked(last)}</Empty>
+      : asked
+        ? <Empty icon="check" title={t("Every mod is up to date")} actions={checkButton(t("Check for updates"))}>
+            {t("Checked {when}", { when: timeAgo(asked / 1000) })}
+          </Empty>
+        : <Empty icon="update" title={t("No updates found yet")} actions={checkButton(t("Check for updates"))}>{t("Mods from GameBanana with a newer version show here.")}</Empty>;
+    return <>{header}{empty}</>;
   }
 
   return (

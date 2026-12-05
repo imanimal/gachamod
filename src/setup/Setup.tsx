@@ -419,14 +419,15 @@ function Uninstall({ info, deleteData, setDeleteData, dataSize, go, repair, canc
       </Panel>
     );
   }
-  const size = dataSize === null ? t("counting") : formatBytes(dataSize);
+  // -1: the folders couldn't be measured, so the label leaves the size out rather than say 0 B
+  const size = dataSize === null ? t("counting") : dataSize < 0 ? null : formatBytes(dataSize);
   return (
     <Panel>
       <Hero title={t("Uninstall gachamod?")} sub={inst.version ? t("Version {version}, in {folder}", { version: inst.version, folder: inst.dir }) : inst.dir} />
       <p className="setup-p">{t("Your mods stay in their game folders and keep working with XXMI.")}</p>
       <div className="setup-check" title={info.dataDirs.join("\n")}>
-        <Checkbox checked={deleteData} onChange={setDeleteData} label={t("Also delete gachamod's data ({size})", { size })} />
-        <span className="hint">{t("Settings, profiles, downloads, backups and gachamod's trash. They go to the Recycle Bin. The size is both folders in full: Settings, Storage in gachamod lists the pieces.")}</span>
+        <Checkbox checked={deleteData} onChange={setDeleteData} label={size === null ? t("Also delete gachamod's data") : t("Also delete gachamod's data ({size})", { size })} />
+        <span className="hint">{t("Settings, profiles, downloads, backups, and removed mods. They go to the Recycle Bin.")}</span>
         <span className="hint">
           {info.dataDirs.map((d) => (
             <Button key={d} size="sm" variant="ghost" icon="folder" title={t("Open {path}", { path: d })}

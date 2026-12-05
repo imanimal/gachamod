@@ -90,6 +90,8 @@ pub struct Placed {
 pub struct MigrateUndo {
     pub game: String,
     pub manager: String,
+    /// The manager's name, for notes ("Integrated Mod Manager").
+    pub manager_name: String,
     pub placed: Vec<Placed>,
     pub profiles: Vec<i64>,
     pub sidecars: Vec<SidecarBack>,
@@ -1019,9 +1021,12 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     }
 
     // the rescan adopts the new folders with what other managers left in them (managers.rs)
-    match library::scan(db, game) {
+    match crate::progress::part(0.8, 0.95, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
-        Err(e) => out.notes.push(format!("The mods are in place, but the rescan failed: {e}")),
+        Err(e) => {
+            crate::logs::warn(format!("rescan after importing mods failed: {e}"));
+            out.notes.push("The mods are in place, but the list didn't refresh. Press Rescan in Mods".into());
+        }
     }
     let d = lock(db)?;
     let list = library::list(&d, game)?;
@@ -1159,7 +1164,12 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
         for p in u.placed.iter().filter(|p| p.moved) {
             let now = library::get(&d, game, &p.id).map(|e| PathBuf::from(e.path)).unwrap_or_else(|_| PathBuf::from(&p.at));
             let from = PathBuf::from(&p.from);
-            if !now.is_dir() || from.exists() { notes.push(format!("Left {} where it is", name_of(&now))); continue; }
+            if !now.is_dir() { notes.push(format!("Left {} where it is: it moved since the import", name_of(&now))); continue; }
+            if from.exists() {
+                let manager = if u.manager_name.is_empty() { "the other manager" } else { u.manager_name.as_str() };
+                notes.push(format!("Left {} where it is: {manager}'s folder already has a folder with the same name", name_of(&now)));
+                continue;
+            }
             if let Some(parent) = from.parent() { let _ = fs::create_dir_all(parent); }
             match crate::pack::move_dir(&now, &from) {
                 Ok(()) => { if p.link.is_some() && !make_link(&from, &now) { notes.push(format!("Moved {} back, but couldn't link it into Mods again", name_of(&from))); } }

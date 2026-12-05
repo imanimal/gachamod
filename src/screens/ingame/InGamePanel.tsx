@@ -13,7 +13,7 @@ import { CharLink } from "../../ui/Links";
 import { makeLive, patchMenu, pickLive, reloadLive, setAll, setTester, stopLive, useLive, useLiveError } from "./data";
 import "./ingame.css";
 import { LazyImg } from "../../ui/LazyImg";
-import { go, reloadKeyOf, useGames } from "../../lib/store";
+import { go, goIn, reloadKeyOf, useGames } from "../../lib/store";
 import { openGameCheck } from "../../lib/feedback";
 import { AdminRow } from "../settings/Feedback";
 import { ReloadAfterChangeSwitch } from "../settings/Sections";
@@ -88,19 +88,12 @@ export function InGamePanel({ game }: { game: GameId }) {
         </>
       )}
       {on && info && !info.groups.length && !info.ready.length && (
-        <p className="muted">{t("None of your mods has a character yet, so there's nothing to switch. Mods without a character always stay as they are.")}</p>
+        <p className="hint row"><span>{t("No character has two or more mods yet, so there's nothing to switch.")}</span>
+          <Button size="sm" variant="ghost" icon="mods" onClick={() => goIn(game, { view: "library" })} title={t("Opens Mods for this game")}>{t("View mods")}</Button></p>
       )}
     </Panel>
   );
 }
-
-/** `drawn`: the game has the menu it draws itself (live.rs `allowed`). */
-const MENU_HINT: Record<MenuSettings["style"], (key: string, drawn: boolean) => string> = {
-  window: (key, drawn) => drawn
-    ? t("Press {key} while you play and gachamod's menu opens over the game, with previews, search and every character. In exclusive fullscreen, or when gachamod misses the key, {key} opens the plainer menu the game draws.", { key })
-    : t("Press {key} while you play and gachamod's menu opens over the game, with previews, search and every character. It needs borderless or windowed mode.", { key }),
-  game: (key) => t("Press {key} while you play and the game draws a plain menu itself. Use this when you play in exclusive fullscreen. Borderless or windowed gets the better menu with Over the game.", { key }),
-};
 
 /** The game runs as administrator and gachamod doesn't: what that costs, and the setting that fixes it (restart now,
  *  or always, the same row as in Settings). */

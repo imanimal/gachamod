@@ -276,8 +276,10 @@ export async function restoreVersion(game: GameId, p: Profile, v: ProfileVersion
   try {
     const known = new Set((await profiles.versions(p.id)).map((x) => x.id));
     const r = await put(v.id);
-    // what it replaced, kept as the newest version; none when nothing differed
-    const back = (await profiles.versions(p.id).catch(() => [] as ProfileVersion[])).find((x) => !known.has(x.id) && x.why === "restore");
+    // what it replaced, kept as the newest version; none when nothing differed. The list may not read again (the
+    // restore still worked): then there's no Undo, and the toast says it was restored
+    const later = await profiles.versions(p.id).catch(() => null);
+    const back = later?.find((x) => !known.has(x.id) && x.why === "restore");
     const notes = sayF10(r.change.notes);
     const after = r.varsPending ? [t("Mod options apply after you close the game")] : [];
     const changed = (names: boolean) => (p.active ? [r.change.changed.length ? summarize(r.change, names) : t("No mods needed changing")] : []);
@@ -300,8 +302,10 @@ export async function restoreVersion(game: GameId, p: Profile, v: ProfileVersion
           undoId = (await profiles.versions(p.id)).find((x) => !seen.has(x.id))?.id ?? undoId;
         },
       });
-    } else {
+    } else if (later) {
       toast(t("{name} already has those mods", { name: p.name }));
+    } else {
+      toast(brief);
     }
     return true;
   } catch (e) { fail(e); return false; }

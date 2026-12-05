@@ -11,7 +11,7 @@ import {
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
 import { gameShort } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
-import { Badge, Button, Panel, Skeleton, TextField, Waiting } from "../../ui/kit";
+import { Badge, Button, Empty, Panel, Skeleton, TextField, Waiting } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { KeyChip, keysChanged, onKeysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import { toast } from "../../ui/toast";
@@ -231,8 +231,10 @@ export function KeyClashesPanel() {
         r.changed.forEach((c) => keysChanged(game, c.modId));
         // show which mods got it, so the check can come out of one that misbehaves
         if (on && live.current) setGatedOpen(true);
+      } else if (on && r.skipped.length) {
+        toast(tn(r.skipped.length, "Couldn't change {n} mod. Why is listed below", "Couldn't change {n} mods. Why is listed below"), true);
       } else {
-        toast(on ? t("Every mod with toggles already works this way") : t("No mod had gachamod's check to take out"));
+        toast(on ? t("Every mod with toggles already works this way") : t("No mod has the on-screen check"));
       }
       if (live.current) setSkipped(on ? r.skipped : []);
     } catch (e) {

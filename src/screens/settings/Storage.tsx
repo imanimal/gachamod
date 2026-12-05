@@ -17,20 +17,23 @@ import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
 import { pref } from "../../lib/prefs";
 import { SetRow } from "./parts";
 import { held } from "../../lib/tauri";
+import { useProgress } from "../../lib/progress";
 import { allGames, emitApp, go, goIn, useGames } from "../../lib/store";
 import { showDownloads } from "../../lib/toastGo";
 import { openProblems } from "../library/problemsPlace";
 import { record } from "../../lib/history";
+import { HOLD } from "../../lib/activity";
 import { registerCommands } from "../../lib/search";
 import { onPublish, publish, removeMods, searchWords } from "../library/data";
 import { gameName, gameShort } from "../../lib/games";
-import { t, tb, tn } from "../../lib/i18n";
+import { stops, t, tb, tn } from "../../lib/i18n";
 import "./storage.css";
 
 // ── the report, shared by the page's panels for the session ──
 
-interface State { report: StorageReport | null; measuring: boolean; step: StorageStep | null }
-let state: State = { report: null, measuring: false, step: null };
+/** `error`: why the library couldn't be read, while there's no report to show. */
+interface State { report: StorageReport | null; measuring: boolean; step: StorageStep | null; error: string | null }
+let state: State = { report: null, measuring: false, step: null, error: null };
 const subs = new Set<() => void>();
 const setState = (p: Partial<State>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 const useStorage = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
@@ -53,19 +56,28 @@ const useBrowserBytes = () => useSyncExternalStore((f) => { browserSubs.add(f); 
 /** Thumbnails and .gachamod previews that were made a long time ago go at start (backend setting "storage.trim"). */
 const trimPref = pref<boolean>("storage.trim", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
+/** The most the window's cache may take, in MB, or "auto" for WebView2's own size. src-tauri lib.rs reads it before the
+ *  window opens (gacha-core storage::window_cache_limit), so a change counts from the next start. */
+type CacheLimit = "auto" | "500" | "250" | "100";
+const CACHE_LIMITS: CacheLimit[] = ["auto", "500", "250", "100"];
+const cacheLimitPref = pref<CacheLimit>("storage.window-cache", "250", (r) => CACHE_LIMITS.find((x) => x === r), (v) => v);
+
 /** Read the library's sizes at once, then measure everything else. One measure runs at a time. */
 async function measure() {
   if (state.measuring) return;
   skipped = false;
-  setState({ measuring: true, step: null });
+  setState({ measuring: true, step: null, error: null });
   refreshBrowser();
   void loadBackups();
   const off = held(storage.onProgress((step) => setState({ step })));
   try {
     if (!state.report) setState({ report: await storage.measure(false) });
-    // Skip pressed while the library was read: the full pass doesn't start
+    // Skip pressed during the first pass: the full pass doesn't start
     if (!skipped) setState({ report: await storage.measure(true) });
-  } catch (e) { toast(errorText(e), true); }
+  } catch (e) {
+    // with nothing measured the panels say why in place of the wait; with a report the toast does
+    if (state.report) toast(errorText(e), true); else setState({ error: errorText(e) });
+  }
   finally { off(); setState({ measuring: false, step: null }); }
 }
 
@@ -297,13 +309,27 @@ async function clearDumps(game: GameId) {
 
 async function purgeOverdue() {
   await job("purge", async () => {
+    const viewTrash = { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) };
     try {
-      const n = await library.trashPurge(null);
-      if (n) toast(tn(n, "Deleted the files of {n} removed mod. Mods, Trash keeps the record", "Deleted the files of {n} removed mods. Mods, Trash keeps their records"), false,
-        { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) });
-      else toast(t("Nothing in the trash was older than the set days"), false,
+      let n = await library.trashPurge(null);
+      // that pass leaves alone files it can't delete; deleting what's still overdue one at a time says why
+      const now = Date.now() / 1000;
+      const left = (await library.archive(null)).filter((e) => e.trashId !== null && e.filesUntil !== null && e.filesUntil <= now
+        && (e.reason !== "replaced" || e.removedAt <= now - 600));
+      const failed: Array<{ name: string; error: string; bytes: number }> = [];
+      for (const e of left) {
+        try { await library.trashPurge(e.trashId); n++; } catch (err) { failed.push({ name: e.name, error: errorText(err), bytes: e.sizeBytes }); }
+      }
+      if (n) toast(tn(n, "Deleted the files of {n} removed mod. Mods, Trash keeps the record", "Deleted the files of {n} removed mods. Mods, Trash keeps their records"), false, viewTrash);
+      if (failed.length) {
+        // up to three by name, then a count
+        const why = stops([...failed.slice(0, 3).map((f) => t("{name}: {error}", { name: f.name, error: f.error })),
+          ...(failed.length > 3 ? [tn(failed.length - 3, "And {n} more", "And {n} more")] : [])]);
+        toast(tn(failed.length, "Couldn't delete the files of {n} removed mod. {why}", "Couldn't delete the files of {n} removed mods. {why}", { why }), true, viewTrash);
+      }
+      if (!n && !failed.length) toast(t("Nothing in the trash was older than the set days"), false,
         { label: t("Trash settings"), run: () => go({ view: "settings", section: "set-trash-days" }) });
-      patchReport((r) => ({ ...r, trashOverdue: 0 }));
+      patchReport((r) => ({ ...r, trashOverdue: failed.reduce((s, f) => s + f.bytes, 0) }));
     } catch (e) { toast(errorText(e), true); }
   });
 }
@@ -468,7 +494,7 @@ function tipsFor(r: StorageReport): Tip[] {
   if (r.trashOverdue >= 50 * MB) {
     out.push({
       id: "trash", bytes: r.trashOverdue,
-      text: t("{size} in the trash is past the days you set and wasn't deleted. A file was probably open at the time.", { size: formatBytes(r.trashOverdue) }),
+      text: t("{size} in the trash is past the days you set and wasn't deleted.", { size: formatBytes(r.trashOverdue) }),
       action: { label: t("Delete now"), title: t("Deletes those files as your trash setting says. Mods, Trash keeps each mod's record and GameBanana link"), run: () => void purgeOverdue(),
         job: "purge", doing: t("Deleting"), doingTitle: t("Deleting the trash files past the set days") },
       more: { label: t("Trash settings"), title: t("Opens Settings, Mods: Trash and removed mods"), run: () => go({ view: "settings", section: "storage" }) },
@@ -727,7 +753,7 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
     <Panel title={t("Disk space")} icon="box" id="disk"
       actions={<Button size="sm" variant="ghost" icon="refresh" busy={measuring} onClick={() => void measure()} title={t("Measure every folder again")}>{t("Measure again")}</Button>}>
       {!report
-        ? <Waiting what={stepText(step)}><Button size="sm" onClick={skip} title={t("Stop measuring and show what's measured so far")}>{t("Skip")}</Button></Waiting>
+        ? <NoReport />
         : <>
           <div className="st-head">
             <div className="st-total"><b>{formatBytes(total)}</b>
@@ -809,10 +835,20 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
 
 // ── the biggest mods ──
 
+/** What a panel shows before the first measure is back: the wait, or why the mods couldn't be read with Try again.
+ *  The first pass reads the library from the database, so there's nothing measured yet to skip to. */
+function NoReport() {
+  const { step, measuring, error } = useStorage();
+  if (error && !measuring) {
+    return <p className="hint row"><span>{t("Couldn't read the mod sizes: {error}", { error })}</span>
+      <Button size="sm" icon="refresh" onClick={() => void measure()} title={t("Measure every folder again")}>{t("Try again")}</Button></p>;
+  }
+  return <Waiting what={stepText(step)} hold={HOLD.db} />;
+}
+
 /** A panel shown before the first measure is back, so one drawn alone in search results isn't blank. */
 function Measuring({ title, icon, id }: { title: string; icon: "sort" | "layers"; id: string }) {
-  const { step } = useStorage();
-  return <Panel title={title} icon={icon} id={id}><Waiting what={stepText(step)}><Button size="sm" onClick={skip} title={t("Stop measuring and show what's measured so far")}>{t("Skip")}</Button></Waiting></Panel>;
+  return <Panel title={title} icon={icon} id={id}><NoReport /></Panel>;
 }
 
 /** The search box over a list, shown once the list is long enough to need one (or while it holds a search). */
@@ -949,8 +985,9 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
 
 /** The mod a backup belongs to, for its name and picture. `removed`: it's in Mods › Trash now. */
 interface BkMod { id: string; game: GameId; name: string; character: string | null; preview: string | null; thumb: string | null; nsfw: boolean; removed: boolean }
-interface Bk { list: BackupEntry[] | null; loading: boolean; mods: Map<string, BkMod> }
-let bk: Bk = { list: null, loading: false, mods: new Map() };
+/** `error`: why the last read of the backups folder failed. */
+interface Bk { list: BackupEntry[] | null; loading: boolean; mods: Map<string, BkMod>; error: string | null }
+let bk: Bk = { list: null, loading: false, mods: new Map(), error: null };
 const bkSubs = new Set<() => void>();
 const setBk = (p: Partial<Bk>) => { bk = { ...bk, ...p }; bkSubs.forEach((f) => f()); };
 const useBackups = () => useSyncExternalStore((f) => { bkSubs.add(f); return () => bkSubs.delete(f); }, () => bk);
@@ -974,11 +1011,16 @@ async function loadBackups() {
   setBk({ loading: true });
   try {
     const list = await backups.entries();
-    setBk({ list, mods: await backupMods(list) });
+    setBk({ list, mods: await backupMods(list), error: null });
   }
-  catch (e) { toast(errorText(e), true); setBk({ list: bk.list ?? [] }); }
+  // the panel says it with Try again; a list read before stays, since it isn't known to be wrong
+  catch (e) { setBk({ error: errorText(e) }); }
   finally { setBk({ loading: false }); }
 }
+
+/** The backups folder, from the measure (each backups row points at it), for when the folder can't be listed. */
+const backupsFolder = (r: StorageReport | null) =>
+  [...(r?.app ?? []), ...(r?.games.flatMap((g) => g.items) ?? [])].find((i) => i.key === "backups" && i.path)?.path ?? null;
 
 function backupTitle(e: BackupEntry): string {
   switch (e.kind) {
@@ -1043,7 +1085,8 @@ let lastBkSort: BkSort = "newest";
 const BK_ICON: Record<BackupEntry["kind"], IconName> = { mod: "mods", database: "database", settings: "settings", reset: "history", other: "file" };
 
 export function BackupsPanel({ onPage }: { onPage?: boolean }) {
-  const { list, mods } = useBackups();
+  const { list, mods, error, loading } = useBackups();
+  const { report } = useStorage();
   const sc = useScope();
   const nsfw = useNsfwMode();
   const [sort, setSortState] = useState<BkSort>(lastBkSort);
@@ -1066,7 +1109,8 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   const cut = age === "all" ? Infinity : Date.now() / 1000 - Number(age) * 86_400;
   const old = mine.filter((e) => e.at < cut);
   const oldBytes = old.reduce((s, e) => s + e.bytes, 0);
-  const folder = list?.[0]?.path.replace(/[\\/][^\\/]*$/, "");
+  const folder = list?.[0]?.path.replace(/[\\/][^\\/]*$/, "") ?? (error ? backupsFolder(report) : null);
+  const openFolder = () => { if (folder) shell.openPath(folder).catch((e) => toast(errorText(e), true)); };
   const run = async (key: string, f: () => Promise<void>) => { setBusy(key); try { await f(); } finally { setBusy(null); } };
 
   const items: ThumbItem[] = found.map((e) => {
@@ -1098,12 +1142,16 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
           { value: "biggest", label: t("Biggest"), title: t("Biggest first") },
         ]} />
         <ViewSwitch value={view} onChange={setView} />
-        {folder && <IconButton size="sm" icon="folder" label={t("Open the backups folder")} onClick={() => shell.openPath(folder).catch((e) => toast(errorText(e), true))} />}
+        {folder && <IconButton size="sm" icon="folder" label={t("Open the backups folder")} onClick={openFolder} />}
       </>}>
-      <p className="hint st-bk-intro">{t("Before gachamod changes a mod's files (a fix, a key change, an in-game switch), it copies them here so the change can be undone. It also keeps daily copies of the database.")}</p>
+      {error && (
+        <p className="hint row"><span>{t("Couldn't read the backups folder: {error}", { error })}</span>
+          <Button size="sm" icon="refresh" busy={loading} onClick={() => void loadBackups()} title={t("Read the backups folder again")}>{t("Try again")}</Button>
+          {folder && <Button size="sm" variant="ghost" icon="folder" onClick={openFolder}>{t("Open folder")}</Button>}</p>
+      )}
       <ListSearch count={mine.length} value={q} onChange={setQ} placeholder={t("Search backups")} />
       {!list
-        ? <Waiting what={t("Reading backups")} />
+        ? (error ? null : <Waiting what={t("Reading backups")} />)
         : !mine.length
           ? <p className="hint">{t("No backups.")}</p>
           : <>

@@ -9,7 +9,7 @@ pub enum Error {
     #[error("Cancelled")]
     Cancelled,
     /// The game is running and the change would be lost or blocked (d3dx_user.ini is rewritten by 3DMigoto on exit).
-    #[error("{0} is running. Close it first, or press F10 in game after the change")]
+    #[error("{0} is running. Close it, then try again")]
     GameRunning(String),
     /// Nothing is set up for this game yet (no Mods folder found).
     #[error("{0}")]
@@ -26,7 +26,9 @@ pub enum Error {
     /// A site is turning this PC away for now. `wait` is how long, like "an hour".
     #[error("{site} is limiting requests from this PC for a while. Try again in {wait}")]
     RateLimited { site: String, wait: &'static str },
-    #[error("Could not reach the server: {0}")]
+    /// A whole sentence about a connection that failed or dropped ("The connection to GameBanana dropped. Retry to
+    /// resume"). A bare `?` on a reqwest error makes "Could not reach the server: <its text>".
+    #[error("{0}")]
     Network(String),
     #[error("Unexpected answer from the server: {0}")]
     Decode(String),
@@ -35,7 +37,7 @@ pub enum Error {
     /// A file error with the file or folder it happened on. Made with `.at(path)`.
     #[error("{}", io_text_at(.path, .source))]
     IoAt { path: PathBuf, source: std::io::Error },
-    #[error("Local database: {0}")]
+    #[error("{}", db_text(.0))]
     Db(String),
     #[error("{0}")]
     Archive(String),
@@ -121,7 +123,8 @@ pub(crate) fn io_text(e: &std::io::Error) -> String {
         // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
         (Some(32 | 33), _) => "A file is in use by another program. Close the game or the tool using it, then try again".into(),
         (_, K::StorageFull | K::QuotaExceeded) => "The drive is full. Free some space, then try again".into(),
-        (_, K::PermissionDenied) => "Windows didn't allow access to a file. Close the game or the tool using it, then try again".into(),
+        // sharing violations are above: what's left is mostly a read-only file or a protected folder
+        (_, K::PermissionDenied) => "Windows didn't let gachamod change a file. If it's in a protected folder like Program Files, restart gachamod as administrator. Otherwise close any program using it and try again".into(),
         (_, K::InvalidFilename) => format!("A file name isn't allowed on Windows ({e})"),
         // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: Windows' text doesn't say which one
         (Some(2 | 3), _) | (_, K::NotFound) => "A file or folder isn't there anymore. It may have been moved or deleted".into(),
@@ -140,6 +143,21 @@ fn io_parts(e: &std::io::Error) -> (String, String) {
     (brief, raw)
 }
 
+/// A database error in words a player can act on. gachamod's own sentences ("The local database is stuck...") show
+/// as they are; SQLite's text keeps a prefix that says where it came from.
+fn db_text(raw: &str) -> String {
+    let low = raw.to_ascii_lowercase();
+    if low.contains("database is locked") || low.contains("database table is locked") || low.contains("database is busy") {
+        "gachamod's data is busy. Close any other copy of gachamod, then try again".into()
+    } else if low.contains("database or disk is full") {
+        "The drive is full. Free some space, then try again".into()
+    } else if raw.starts_with("The local database") {
+        raw.into()
+    } else {
+        format!("Local database: {raw}")
+    }
+}
+
 /// `io_text` with the file or folder named.
 fn io_text_at(path: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind as K;
@@ -151,7 +169,7 @@ fn io_text_at(path: &Path, e: &std::io::Error) -> String {
 
 impl From<reqwest::Error> for Error {
     fn from(e: reqwest::Error) -> Self {
-        if e.is_decode() { Error::Decode(e.to_string()) } else { Error::Network(e.without_url().to_string()) }
+        if e.is_decode() { Error::Decode(e.to_string()) } else { Error::Network(format!("Could not reach the server: {}", e.without_url())) }
     }
 }
 
@@ -213,5 +231,14 @@ mod tests {
         assert_eq!(e.to_string(), "gachamod couldn't reach GitHub. Check your connection, then try again");
         let e = Error::RateLimited { site: "GitHub".into(), wait: "an hour" };
         assert_eq!(e.kind(), "rate_limited");
+    }
+
+    #[test]
+    fn database_errors_read_plainly() {
+        assert_eq!(Error::Db("database is locked".into()).to_string(), "gachamod's data is busy. Close any other copy of gachamod, then try again");
+        assert_eq!(Error::Db("database or disk is full".into()).to_string(), "The drive is full. Free some space, then try again");
+        let stuck = "The local database is stuck after an earlier error. Restart gachamod";
+        assert_eq!(Error::Db(stuck.into()).to_string(), stuck);
+        assert_eq!(Error::Db("no such table: x".into()).to_string(), "Local database: no such table: x");
     }
 }

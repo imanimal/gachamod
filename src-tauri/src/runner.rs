@@ -378,6 +378,8 @@ impl Runner {
             }
             Ok(Installed::Placed(_, o)) => {
                 let ids: Vec<String> = o.installed.iter().map(|m| m.id.clone()).collect();
+                // the row also leads to a mod whose files the download replaced; it isn't new, so it isn't in `fresh`
+                let shown: Vec<String> = ids.iter().cloned().chain(o.replaced_in.as_ref().map(|m| m.id.clone())).collect();
                 let archive = item.archive.clone();
                 let keep = keep_archives(&self.db);
                 self.update(id, |i| {
@@ -385,9 +387,9 @@ impl Runner {
                     i.choose.clear();
                     if !keep && i.req.local_path.is_none() { i.archive = None; }
                     i.unsure = o.unsure.clone();
-                    i.state = ItemState::Done { mod_ids: ids.clone() };
+                    i.state = ItemState::Done { mod_ids: shown.clone() };
                 });
-                if !keep && item.req.local_path.is_none() { if let Some(a) = archive { let _ = std::fs::remove_file(a); } }
+                if !keep && item.req.local_path.is_none() { if let Some(a) = archive { remove_download(&self.data, Path::new(&a)); } }
                 self.emit();
                 let _ = self.app.emit(events::LIBRARY_CHANGED, serde_json::json!({ "game": item.req.game }));
                 let name = o.installed.first().map(|m| m.name.clone()).filter(|_| o.installed.len() == 1).unwrap_or_else(|| item.name());
@@ -397,10 +399,13 @@ impl Runner {
                     else if o.installed.len() > 1 { format!("{} variants of {name}", o.installed.len()) } else { name };
                 let character = if o.bundle { None } else { character };
                 let mut text = match character { Some(c) => format!("{verb} {what} for {c}"), None => format!("{verb} {what}") };
-                if !o.notes.is_empty() { text = format!("{text}. {}", o.notes.join(". ")); }
+                // nothing new went in (files that replaced a mod's own, or only a library the loader has): the notes say what happened
+                let nothing = o.installed.is_empty() && o.shader_fixes.is_none() && !o.notes.is_empty();
+                if nothing { text = o.notes.join(". "); }
+                else if !o.notes.is_empty() { text = format!("{text}. {}", o.notes.join(". ")); }
                 if !item.skipped.is_empty() { text = format!("{text}. Skipped {}, which had no mod in it", item.skipped.join(", ")); }
                 // the toast opens the mod; a new one (not an update) is turned on by the UI first (library/afterInstall.ts)
-                let open = o.installed.first().map(|m| serde_json::json!({ "game": item.req.game, "modId": m.id }));
+                let open = o.installed.first().or(o.replaced_in.as_ref()).map(|m| serde_json::json!({ "game": item.req.game, "modId": m.id }));
                 let fresh: Vec<&String> = if item.req.meta.replaces.is_none() { ids.iter().collect() } else { Vec::new() };
                 // files gachamod couldn't place: the toast asks to look at them (App.tsx), unless turned off
                 let review = o.unsure.as_ref().and_then(|_| o.installed.first()).map(|m| m.path.clone());
@@ -468,7 +473,13 @@ impl Runner {
         let outcome = tauri::async_runtime::spawn_blocking(move || install::with_progress(start, report, || {
             let o = install::place(&db, &data, &game, &s, &meta, &choose)?;
             match o.needs_choice {
-                Some(c) if all => install::place(&db, &data, &game, &s, &meta, &c.into_iter().map(|c| c.key).collect::<Vec<_>>()),
+                Some(c) if all => {
+                    // what the first call did on its own (shader fixes, a library left out) stays in the message
+                    let mut done = install::place(&db, &data, &game, &s, &meta, &c.into_iter().map(|c| c.key).collect::<Vec<_>>())?;
+                    done.notes.splice(0..0, o.notes);
+                    done.shader_fixes = done.shader_fixes.or(o.shader_fixes);
+                    Ok(done)
+                }
                 _ => Ok(o),
             }
         })).await

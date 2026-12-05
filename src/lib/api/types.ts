@@ -99,6 +99,9 @@ export interface ModEntry {
   outfit?: string | null;
   /** The user picked `outfit` (or the usual look) from the mod's menu. */
   outfitSet?: boolean;
+  /** Left out of fixes that run on many mods at once or by themselves (Fix all, game update fixes, fixer tools). A
+   *  fix started on this one mod still runs. */
+  noAutoFix?: boolean;
 }
 
 export interface ModChange { changed: ModEntry[]; removed: string[]; notes: string[] }

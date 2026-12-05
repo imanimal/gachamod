@@ -4,20 +4,22 @@
 // route to the tab with that section opens them; Undo toasts link there (library/problemsPlace.ts). Owner: FIXES area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, fixes, shell, type FixInfo, type FixerFile, type GameId, type ModHealthRow } from "../../lib/api";
-import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthRows } from "../../lib/fixes";
+import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, reloadHealth, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthError, useHealthRows } from "../../lib/fixes";
 import { useHolds } from "../../lib/holds";
 import { gameTools, gbToolId, type GbTool } from "../../lib/gamebanana";
 import { openGbTool } from "../browse/state";
 import { jsonPref } from "../../lib/prefs";
 import { go, useGames } from "../../lib/store";
-import { Badge, Button, Checkbox, Panel, Skeleton, formatBytes, timeAgo } from "../../ui/kit";
+import { Badge, Button, Checkbox, Panel, Skeleton, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { fixesAutoUpdatePref } from "../settings/automatic";
 import { muteDeadEnds, unmute, unmuteTurnsOn } from "./deadEnds";
 import { problemsPlace } from "../library/problemsPlace";
+import { useExcluded } from "../library/noAutoFix";
 import "../modtools/modtools.css";
 import { ModLink } from "../modtools/ModLink";
 import { sentences, stops, t, tb, tn } from "../../lib/i18n";
+import { useProgress } from "../../lib/progress";
 
 /** Words that make a GameBanana tool a fixer (docs/fixers.md). */
 const FIXER = /fix|hash|remap|repair|update|convert/i;
@@ -29,13 +31,18 @@ const dismissedPref = jsonPref<Record<string, number[]>>("fixes.dismissedTools",
 
 export function FixesPanel({ game }: { game: GameId }) {
   const rows = useHealthRows(game);
+  // the first check failed: said in place of the list, with Try again, instead of loading forever
+  const healthError = useHealthError(game);
   const [info, setInfo] = useState<FixInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const fixerBusy = useFixerBusy();
   const waiting = fixerBusy.has("waiting");
   const checking = useCheckingHealth(game);
+  const checkFill = useProgress(checking && "fixes_health");
+  const fixFill = useProgress("fixes_apply");
   const warn = fixWarningsPref.use();
   const holds = useHolds(game);
+  const excluded = useExcluded(game);
   const autoMute = autoMutePref.use();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -49,8 +56,8 @@ export function FixesPanel({ game }: { game: GameId }) {
   const stuck = (rows ?? []).filter((r) => r.status === "unfixable");
   const fixed = (rows ?? []).filter((r) => r.status === "fixed");
   // everything worth a first try: hash swaps here, and mods whose fixer it can get and run. A mod a fixer already
-  // failed on, or one whose model changed, is tried from its own row
-  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)];
+  // failed on, or one whose model changed, is tried from its own row, and so is one excluded from automatic fixes
+  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)].filter((r) => !excluded.has(r.modId));
   const all = [...broken, ...stuck].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   // shared with the fix buttons everywhere else, so it stays right after leaving the tab and coming back
   const fixing = waiting || all.some((r) => fixerBusy.has(`mod:${r.modId}`));
@@ -65,33 +72,35 @@ export function FixesPanel({ game }: { game: GameId }) {
     <Panel id="fixes" title={t("Fixes")} icon="wand" className="tp tp-fixes" count={rows && warn ? listed.length : undefined}
       actions={<>
         {!noData && <Button size="sm" variant="ghost" icon={warn ? "bell" : "bell-off"}
-          title={warn ? t("Stop warning about mods a game update broke, here, on mod cards and in a mod's details. Nothing changes in the mods")
+          title={warn ? t("Stop warning about mods a game update broke. The mods don't change")
             : t("Warn again about mods a game update broke")}
           onClick={() => void fixWarningsPref.set(!warn, warn ? t("Muted the broken mod warnings") : t("Showing the broken mod warnings again"))}>{warn ? t("Mute warnings") : t("Unmute warnings")}</Button>}
         {waiting && (
           <Button size="sm" variant="ghost" onClick={stopWaiting}
-            title={t("The fixer is open in a separate window. gachamod carries on by itself a few seconds after the fixer stops changing files. This carries on now, with what it changed so far")}>{t("Stop waiting")}</Button>
+            title={t("Carry on now with what the fixer changed so far")}>{t("Stop waiting")}</Button>
         )}
         {warn && !noData && fixable.length > 0 && (
-          <Button size="sm" variant="primary" icon="wand" busy={fixing} disabled={!!busy}
-            title={t("Outdated hashes are swapped, and a mod that needs more gets the fixer run on it. A fix isn't certain: a mod the fixer can't repair says so afterwards. Each gets a backup, and Undo puts it back")}
-            onClick={() => void fixMods(game, fixable.map((r) => r.modId))}>{fixing ? t("Fixing") : tn(fixable.length, "Attempt fix on {n} mod", "Attempt fix on {n} mods")}</Button>
+          <Button size="sm" variant="primary" icon="wand" busy={fixing} progress={fixFill} disabled={!!busy}
+            title={t("Updates these mods for the game update, or runs the fixer they need. Undo puts them back")}
+            onClick={() => void fixMods(game, fixable.map((r) => r.modId), false)}>{fixing ? t("Fixing") : tn(fixable.length, "Attempt fix on {n} mod", "Attempt fix on {n} mods")}</Button>
         )}
-        {warn && !noData && <Button size="sm" variant="ghost" icon="refresh" busy={checking} disabled={!!busy} title={t("Check every mod again")}
+        {warn && !noData && <Button size="sm" variant="ghost" icon="refresh" busy={checking} progress={checkFill} disabled={!!busy} title={t("Check every mod again")}
           onClick={() => void checkHealth(game)}>{checking ? t("Checking") : t("Check again")}</Button>}
       </>}>
       {noData ? (
         <p className="hint tp-intro">{t("gachamod has no hash fixes for this game, so it can't tell which mods a game update broke.")}</p>
       ) : !warn ? (
-        <p className="tp-none muted">{t("Warnings about mods a game update broke are muted. Unmute to see them and fix them.")}</p>
+        <p className="tp-none muted">{t("Broken mod warnings are muted.")}</p>
       ) : (<>
-      <p className="hint tp-intro">
-        {info?.currentVersion.split(" ")[0]
-          ? t("Mods that still use hashes from before {version} stop showing. gachamod swaps them, or runs the mod's fixer. A backup is kept, and Undo puts the files back.", { version: info.currentVersion.split(" ")[0]! })
-          : t("Mods that still use hashes from before the latest version stop showing. gachamod swaps them, or runs the mod's fixer. A backup is kept, and Undo puts the files back.")}
-      </p>
       {!rows ? (
-        <div className="tp-loading" aria-busy="true"><Skeleton h="2.6rem" /><Skeleton h="2.6rem" /></div>
+        healthError ? (
+          <p className="hint row"><span>{t("Couldn't check the mods: {error}", { error: healthError })}</span>
+            <Button size="sm" icon="refresh" busy={checking} progress={checkFill} onClick={() => void reloadHealth(game, true)} title={t("Check every mod again")}>{t("Try again")}</Button></p>
+        ) : (
+          <Waiting what={t("Checking mods against the game version")}>
+            <div className="tp-loading"><Skeleton h="2.6rem" /><Skeleton h="2.6rem" /></div>
+          </Waiting>
+        )
       ) : listed.length === 0 ? (
         dead.length ? null : <p className="tp-none muted">{fixed.length ? tn(fixed.length, "No broken mods left. gachamod fixed {n} mod.", "No broken mods left. gachamod fixed {n} mods.") : t("No mods with outdated hashes found.")}</p>
       ) : (

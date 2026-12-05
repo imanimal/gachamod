@@ -18,7 +18,8 @@ export interface InstallMeta {
 export interface Candidate { key: string; label: string; iniCount: number; size: number; preview: string | null }
 
 export interface InstallOutcome { installed: ModEntry[]; needsChoice: Candidate[] | null; notes: string[]; /** separate mods from one file, each installed on its own */ bundle?: boolean;
-  /** the game's ShaderFixes folder, when the file had shader fixes that went there */ shaderFixes?: string | null }
+  /** the game's ShaderFixes folder, when the file had shader fixes that went there */ shaderFixes?: string | null;
+  /** the mod whose files the download replaced (a texture from the same mod page), when it only had those */ replacedIn?: ModEntry | null }
 
 export interface QueueRequest {
   game: GameId; gbModId: number; fileId: number; url: string; fileName: string; size: number; md5?: string | null;

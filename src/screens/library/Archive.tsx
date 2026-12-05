@@ -7,16 +7,17 @@
 // Several can be selected (Ctrl+click, Shift+click, Ctrl+A) and put back, downloaded or deleted together from the bar
 // that shows with a selection. Owner: LIBRARY area.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
+import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
 import { queueLatest } from "../../lib/gamebanana";
 import { record } from "../../lib/history";
 import { useNsfw } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { unsourcedPref, useTrashDays, useUnsourced } from "../settings/automatic";
 import { t, tn } from "../../lib/i18n";
 import { go, onApp } from "../../lib/store";
 import { held } from "../../lib/tauri";
 import type { MenuEntry } from "../../ui/ContextMenu";
-import { Button, Checkbox, Confirm, Dialog, Empty, PageHeader, SearchField, Skeleton, formatBytes, timeAgo } from "../../ui/kit";
+import { Button, Checkbox, Confirm, Dialog, Empty, PageHeader, SearchField, Skeleton, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CharLink, CreatorLink } from "../../ui/Links";
 import { toast } from "../../ui/toast";
@@ -66,13 +67,21 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [askMany, setAskMany] = useState<ArchiveEntry[] | null>(null);
   const pending = useRef(new Map<string, number>());
+  // Empty trash is deleting files: its button fills as each removed mod goes
+  const [emptying, setEmptying] = useState(false);
+  const emptyFill = useProgress(emptying && "archive_forget");
 
+  const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
-    // the backend command may be missing in an older build: an empty archive then
-    try { setItems(await library.archive(game)); } catch { setItems((x) => x ?? []); }
+    try { setItems(await library.archive(game)); setError(null); } catch (e) {
+      // the backend command may be missing in an older build: an empty archive then. Any other failure is said
+      if (/command \S+ not found|No demo handler/i.test(errorEnglish(e))) { setItems((x) => x ?? []); return; }
+      setError(errorText(e));
+    }
   }, [game]);
   useEffect(() => {
     setItems(null);
+    setError(null);
     void load();
     const off = held(library.onChanged((p) => { if (p.game === game) void load(); }));
     const offApp = onApp((e) => { if (e.type === "library-refresh" && e.game === game) void load(); });
@@ -255,25 +264,29 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     <PageHeader title={t("Mods")} icon="mods" sub={t("Mods you removed")}
       actions={<>{tabs}<SearchField value={search} onChange={setSearch} placeholder={t("Search removed mods")} className="library-search" /><ViewSwitch value={view} onChange={setView} /></>} />
     <div className="archive">
-      {items !== null && items.length > 0 && (
+      {!error && items !== null && items.length > 0 && (
         <div className="archive-top">
           <span className="hint archive-hint">
             {trashDays > 0
               ? tn(trashDays, "Files of removed mods stay on your PC for {n} day, then they're deleted.", "Files of removed mods stay on your PC for {n} days, then they're deleted.")
               : mode === "delete" ? t("Removing a mod deletes the files.") : t("Removing a mod deletes the files, or moves them to the Recycle Bin when it isn't on GameBanana.")}
-            {" "}{t("Each mod's GameBanana link and settings stay here, so Download again gets it back as it was.")}
           </span>
-          <Button size="sm" variant="ghost" icon="trash" title={t("Deletes every removed mod's files and saved settings. You're asked first")}
+          <Button size="sm" variant="ghost" icon="trash" busy={emptying} progress={emptyFill} title={t("Deletes every removed mod's files and saved settings")}
             onClick={emptyTrash}>{t("Empty trash")}</Button>
           <Button size="sm" variant="ghost" icon="settings" title={t("Keep removed mods' files (Settings, Trash and removed mods)")}
             onClick={() => go({ view: "settings", section: "set-trash-days" })}>{trashDays > 0 ? t("Change") : t("Keep files")}</Button>
         </div>
       )}
-      {items === null ? (
-        <div className={view === "grid" ? "tiles archive-grid" : "tl-rows"}>{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className={view === "grid" ? "mod-card-skel" : "tl-skel"} />)}</div>
+      {error ? (
+        <Empty icon="warn" title={t("Couldn't read the trash")}
+          actions={<Button icon="refresh" onClick={() => void load()} title={t("Reads the trash again")}>{t("Try again")}</Button>}>{error}</Empty>
+      ) : items === null ? (
+        <Waiting what={t("Reading the trash")}>
+          <div className={view === "grid" ? "tiles archive-grid" : "tl-rows"}>{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className={view === "grid" ? "mod-card-skel" : "tl-skel"} />)}</div>
+        </Waiting>
       ) : !shown.length ? (
         <Empty icon="trash" title={items.length ? t("Nothing matches") : t("The trash is empty")}>
-          {items.length ? t("Try another search.") : t("Mods you remove show up here, so you can put them back or download them again with their settings.")}
+          {items.length ? null : t("Mods you remove show up here.")}
         </Empty>
       ) : (
         <ThumbList items={shown.map(tileOf)} view={view} label={t("Removed mods")} className="archive-list" min="13.5rem"
@@ -293,7 +306,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
             </Button>
           )}
           <Button size="sm" variant="danger" icon="trash" onClick={() => forgetMany(sel)}
-            title={t("Deletes the files still on your PC and the saved settings. Records without files can be undone from the toast")}>{t("Delete")}</Button>
+            title={t("Deletes the files still on your PC and the saved settings")}>{t("Delete")}</Button>
       </SelectionBar>
       {askMany && (
         <Confirm danger yes={t("Delete")} title={tn(askMany.length, "Delete {n} removed mod?", "Delete {n} removed mods?")}

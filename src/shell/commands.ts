@@ -2,7 +2,6 @@
 // register their own (characters, mods, profiles, creators, settings). `keywords` hold the words people use for a
 // thing, so "installed" finds Mods and "nsfw" finds the adult content switch. Owner: SHELL area.
 import { errorText, games as gamesApi, library, shell, type GameId, type GameState } from "../lib/api";
-import { checkUpdates } from "../lib/gamebanana";
 import { charNoun, gameName, gameShort } from "../lib/games";
 import { english, t, tn } from "../lib/i18n";
 import { canRedo, canUndo, record, redo, undo } from "../lib/history";
@@ -19,7 +18,7 @@ import { refreshGameIcon } from "../ui/GameBadge";
 import { sideCollapsed, toggleHelp, toggleSide } from "./state";
 import { openActivity } from "./Activity";
 import { shuffleOutfits } from "../screens/library/shuffle";
-import { checkingUpdates, scanMods, scanningMods, updateCheck } from "../screens/library/data";
+import { checkingUpdates, findUpdates, scanMods, scanningMods, updateCheck, updatesText } from "../screens/library/data";
 
 // ── actions shared by the palette, the game menu and the sidebar ──
 
@@ -42,13 +41,15 @@ export async function checkModUpdates(game: GameState, quiet = false) {
     // one toast that turns into the result
     const id = quiet ? null : toast(t("Checking for mod updates"));
     const say = (text: string, action?: ToastAction, bad = false) => { if (id === null || !retoast(id, text, action, bad)) toast(text, bad, action); };
+    const again = { label: t("Try again"), run: () => void checkModUpdates(game) };
     try {
-      const ids = await checkUpdates(await library.list(game.id));
-      await library.markUpdates(game.id, ids);
+      const r = await findUpdates(game.id, await library.list(game.id));
+      const said = updatesText(r);
+      if (said.bad) { say(said.text, again, true); return; }
+      await library.markUpdates(game.id, r.ids);
       emitApp({ type: "library-refresh", game: game.id });
-      say(ids.length ? tn(ids.length, "{n} mod has an update", "{n} mods have an update") : t("Every mod is up to date"),
-        ids.length ? { label: t("View updates"), run: () => { setGame(game.id); go({ view: "library", tab: "updates" }); } } : undefined);
-    } catch (e) { say(errorText(e), undefined, true); }
+      say(said.text, r.ids.length ? { label: t("View updates"), run: () => { setGame(game.id); go({ view: "library", tab: "updates" }); } } : undefined);
+    } catch (e) { say(errorText(e), again, true); }
   });
 }
 
@@ -102,7 +103,7 @@ registerMenu("game", ({ id }) => {
     cur && showsPage("settings", "games")
       ? { label: t("Launch options"), icon: "sliders", onClick: () => go({ view: "settings", section: "launch" }) }
       : { label: t("Game settings"), icon: "settings", onClick: () => { setGame(id); go({ view: "settings", section: "games" }); } },
-    { label: t("Reload the icon"), icon: "image", title: t("After setting the game folder, the icon comes from the game itself"), onClick: () => refreshGameIcon(id) },
+    { label: t("Reload the icon"), icon: "image", title: t("Takes the icon from the game folder again"), onClick: () => refreshGameIcon(id) },
     "-",
     shownCount > 1 && { label: t("Only show {game}", { game: gameShort(g) }), icon: "focus", checked: onlyGame()?.id === id,
       title: t("One-game mode: the sidebar and menus offer only this game. The others stay set up and search still finds them"),

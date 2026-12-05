@@ -251,7 +251,10 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
 
 pub fn read_manifest(dir: &Path) -> Result<Manifest> {
     let path = dir.join(MANIFEST);
-    let text = fs::read_to_string(&path).map_err(|_| bad(format!("There's no {MANIFEST} in that package")))?;
+    let text = fs::read_to_string(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2 | 3)) { bad(format!("There's no {MANIFEST} in that package")) }
+        else { bad(format!("{MANIFEST} can't be read: {}", crate::error::io_text(&e))) }
+    })?;
     let m: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| bad(format!("{MANIFEST} can't be read: {e}")))?;
     check(m, Some(dir))
 }

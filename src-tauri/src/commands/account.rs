@@ -96,9 +96,13 @@ fn read_cookies(w: &tauri::WebviewWindow) -> std::result::Result<String, String>
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(h)) if !h.is_empty() => Ok(h),
-        Ok(Ok(_)) => Err("the window had no GameBanana cookies".into()),
-        Ok(Err(e)) => Err(format!("couldn't read the window's cookies: {e}")),
-        Err(_) => Err("reading the window's cookies took too long".into()),
+        // these follow "Couldn't finish signing in to GameBanana." in a toast (lib/account.ts)
+        Ok(Ok(_)) => Err("The sign-in window had no GameBanana session to keep".into()),
+        Ok(Err(e)) => {
+            gacha_core::logs::warn(format!("GameBanana sign-in: couldn't read the window's cookies: {e}"));
+            Err("gachamod couldn't read the sign-in window's session".into())
+        }
+        Err(_) => Err("Reading the sign-in window's session took too long".into()),
     }
 }
 
@@ -111,7 +115,7 @@ impl Login {
     /// stored, the UI told and the window closed), Ok(false) when nobody is signed in there yet. Never logs the cookie.
     fn finish(&self, w: &tauri::WebviewWindow) -> std::result::Result<bool, String> {
         if self.done.load(Ordering::SeqCst) { return Ok(true); }
-        let Some(check) = ask_page(w) else { return Err("the GameBanana page didn't answer".into()) };
+        let Some(check) = ask_page(w) else { return Err("The GameBanana page didn't answer".into()) };
         if !check.signed_in {
             // a page that isn't GameBanana's own yet (a Cloudflare check) can't answer; the next page will
             if let Some(e) = check.error { gacha_core::logs::info(format!("GameBanana sign-in: the page couldn't check yet ({e})")); }
@@ -183,7 +187,7 @@ pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<()> {
         builder = builder.center();
     }
     let on_load = login.clone();
-    let window = builder
+    let built = builder
         .on_page_load(move |w, p| {
             let host = p.url().host_str().unwrap_or_default().to_ascii_lowercase();
             if p.event() != PageLoadEvent::Finished || !(host == "gamebanana.com" || host.ends_with(".gamebanana.com")) { return; }
@@ -195,8 +199,13 @@ pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<()> {
                 if let Err(e) = login.finish(&w) { gacha_core::logs::warn(format!("GameBanana sign-in: {e}")); }
             });
         })
-        .build()
-        .map_err(|e| Error::Invalid(format!("Couldn't open the sign-in window: {e}")))?;
+        .build();
+    let window = match built {
+        Ok(w) => w,
+        // a second click while the first one's window was opening: that window is the one
+        Err(_) if focus_open(&app) => return Ok(()),
+        Err(e) => return Err(Error::Invalid(format!("Couldn't open the sign-in window: {e}"))),
+    };
     // closing the window checks once more (the user may have signed in and closed it from GameBanana's home page),
     // then always closes
     let closing = Arc::new(AtomicBool::new(false));

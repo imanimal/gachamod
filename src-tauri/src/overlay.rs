@@ -113,6 +113,12 @@ fn fullscreen_text(game: &str) -> String {
     format!("{name} runs in exclusive fullscreen, where no window can show over it. Set the window mode to borderless to use the skin menu")
 }
 
+/// The same for the key list key.
+fn fullscreen_keys_text(game: &str) -> String {
+    let name = gacha_core::games::def(game).map_or("The game", |g| g.name);
+    format!("{name} runs in exclusive fullscreen, where no window can show over it. Set the window mode to borderless to see the key list")
+}
+
 /// Show the menu window over `game`, on `tab` ("keys") or where it was.
 fn open<R: Runtime>(app: &AppHandle<R>, game: &str, tab: Option<&str>) {
     let Some(w) = window(app) else { return };
@@ -150,7 +156,7 @@ pub fn toggle_keys<R: Runtime>(app: &AppHandle<R>, game: &str) {
     }
     if devtools::exclusive_fullscreen(game) {
         if !drawn_menu(app, game) {
-            let _ = app.emit(events::TOAST, serde_json::json!({ "text": fullscreen_text(game), "bad": true }));
+            let _ = app.emit(events::TOAST, serde_json::json!({ "text": fullscreen_keys_text(game), "bad": true }));
             return;
         }
         if let Err(e) = live::send_keys_toggle(game) {

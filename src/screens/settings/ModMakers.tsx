@@ -50,23 +50,30 @@ function AutoReload({ game }: { game: GameState }) {
   const on = auto.use();
   return <Toggle size="sm" label={t("When you go back")} checked={on}
     onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))}
-    title={t("Presses the reload key for you when you switch back to {game} after a change, so 3DMigoto loads the mods again", { game: gameName(game) })} />;
+    title={t("When you switch back to the game after a change, gachamod reloads the mods there")} />;
 }
 
 function DevSection({ game }: { game: GameState }) {
   const [st, setSt] = useState<DevStatus | null>(null);
+  // why the loader folder or the log couldn't be read, said where the sizes and the log would be
+  const [stError, setStError] = useState<string | null>(null);
   const [log, setLog] = useState<string | null>(null);
+  const [logError, setLogError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const reloadKey = reloadShortcutPref.use();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const load = useCallback(() => {
-    dev.status(game.id).then((s) => { if (live.current) setSt(s); }).catch(() => { if (live.current) setSt(null); });
+    dev.status(game.id).then((s) => { if (live.current) { setSt(s); setStError(null); } })
+      .catch((e) => { if (live.current) { setSt(null); setStError(errorText(e)); } });
   }, [game.id]);
   const loadLog = useCallback(() => {
-    dev.logTail(game.id, 400).then((text) => { if (live.current) setLog(text); }).catch((e) => toast(errorText(e), true));
+    dev.logTail(game.id, 400).then((text) => { if (live.current) { setLog(text); setLogError(null); } })
+      .catch((e) => { if (live.current) setLogError(errorText(e)); });
   }, [game.id]);
+  /** A size while the folder is read: "…", or nothing once the read failed (the note above says why). */
+  const pending = stError ? "" : "…";
   useEffect(() => { load(); loadLog(); }, [load, loadLog]);
 
   const run = async (key: string, job: () => Promise<unknown>) => {
@@ -96,6 +103,10 @@ function DevSection({ game }: { game: GameState }) {
       {noImporter
         ? <p className="hint">{t("Set {game}'s mod loader folder first.", { game: gameName(game) })} <Button size="sm" variant="ghost" icon="folder" onClick={() => go({ view: "settings", section: "games" })}>{t("Game folders")}</Button></p>
         : <>
+          {stError && (
+            <p className="hint row"><span>{t("Couldn't read the loader folder: {error}", { error: stError })}</span>
+              <Button size="sm" icon="refresh" onClick={load} title={t("Read the loader folder again")}>{t("Try again")}</Button></p>
+          )}
           <div className="toolbar tools-open">
             <Button icon="folder" onClick={() => open(game.importerDir)} disabled={!game.importerDir} title={t("Open the folder with d3dx.ini and Mods")}>{t("Loader folder")}</Button>
             <Button icon="file" onClick={() => open(st?.d3dxIni)} disabled={!st?.d3dxIni} title={t("3DMigoto's main settings")}>d3dx.ini</Button>
@@ -112,17 +123,17 @@ function DevSection({ game }: { game: GameState }) {
                 onClick={() => void run("reload", () => dev.reload(game.id))}>{t("Reload")}</Button>
             </div>
             <div className="tools-dev-row">
-              <span><b>{t("Reload the game after each change")}</b><span className="hint">{t("Brings the running game to the front and presses the game's reload key after every change you make in gachamod. The same setting as Settings, Mods")}</span></span>
+              <span><b>{t("Reload mods after each change")}</b></span>
               <ReloadAfterChangeSwitch size="sm" />
             </div>
             <div className="tools-dev-row">
-              <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. It rebuilds on the next start", "{size}, {n} files. It rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : "…"}</span></span>
+              <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. It rebuilds on the next start", "{size}, {n} files. It rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : pending}</span></span>
               <Button icon="folder" onClick={() => open(st?.shaderCache.path)} disabled={!st?.shaderCache.files} title={t("Open the ShaderCache folder")}>{t("Open")}</Button>
               <Button icon="trash" busy={busy === "cache"} disabled={!st?.shaderCache.bytes || game.running} title={game.running ? t("Close the game first") : t("Delete the shader cache. The game rebuilds it on the next start")}
                 onClick={() => void run("cache", () => dev.clearShaderCache(game.id))}>{t("Clear")}</Button>
             </div>
             <div className="tools-dev-row">
-              <span><b>{t("Frame dumps")}</b><span className="hint">{st ? t("{size} in FrameAnalysis folders in the loader folder", { size: formatBytes(st.frameDumps.bytes) }) : "…"}</span></span>
+              <span><b>{t("Frame dumps")}</b><span className="hint">{st ? t("{size} in FrameAnalysis folders in the loader folder", { size: formatBytes(st.frameDumps.bytes) }) : pending}</span></span>
               <Button icon="folder" onClick={() => open(st?.frameDumps.path)} disabled={!st?.frameDumps.bytes} title={t("Open the loader folder. The FrameAnalysis folders are in it")}>{t("Open")}</Button>
               <Button icon="trash" busy={busy === "dumps"} disabled={!st?.frameDumps.bytes} title={t("Move the FrameAnalysis folders to the Recycle Bin")}
                 onClick={() => void run("dumps", async () => { const b = await dev.clearFrameDumps(game.id); toast(t("Moved {size} of frame dumps to the Recycle Bin", { size: formatBytes(b) })); })}>{t("Delete")}</Button>
@@ -143,9 +154,10 @@ function DevSection({ game }: { game: GameState }) {
               <Button size="sm" variant="ghost" icon="refresh" onClick={loadLog} title={t("Read the log again")}>{t("Refresh")}</Button>
               <Button size="sm" variant="ghost" icon="external" disabled={!st?.log.bytes} onClick={() => open(st?.log.path)} title={t("Open the log file")}>{t("Open")}</Button>
               <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "migoto" })}
-                title={t("Goes to Mod maker switches below: the log level, hunting mode and the rest of 3DMigoto's switches")}>{t("Log settings")}</Button>
+                title={t("Goes to Mod maker switches below: the log level, hunting mode, and the rest of 3DMigoto's switches")}>{t("Log settings")}</Button>
             </div>
-            <pre className="tools-log-text selectable">{log === null ? "…" : log || t("No log yet. Pick a log level in Log settings, then start the game.")}</pre>
+            <pre className="tools-log-text selectable">{logError ? t("Couldn't read the log: {error}. Refresh reads it again.", { error: logError })
+              : log === null ? "…" : log || t("No log yet. Pick a log level in Log settings, then start the game.")}</pre>
           </div>
         </>}
     </Panel>

@@ -133,17 +133,18 @@ pub async fn fixers_run(st: State<'_, AppState>, game: String, file_id: u64, mod
 #[tauri::command]
 pub fn fixers_stop_waiting() { fixers::stop_waiting(); }
 
-/// Run a fixer that has its own window once for several mods.
+/// Run a fixer that has its own window once for several mods. Mods excluded from automatic fixes are left out, except
+/// `by_hand`, the one mod the player started the fix on.
 #[tauri::command]
-pub async fn fixers_run_all(st: State<'_, AppState>, game: String, file_id: u64, mod_ids: Vec<String>) -> Result<Vec<fixers::FixerRun>> {
+pub async fn fixers_run_all(st: State<'_, AppState>, game: String, file_id: u64, mod_ids: Vec<String>, by_hand: Option<String>) -> Result<Vec<fixers::FixerRun>> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
-    blocking(move || fixers::run_on_mods(&db, &data, &game, file_id, &mod_ids)).await
+    blocking(move || fixers::run_on_mods(&db, &data, &game, file_id, &mod_ids, by_hand.as_deref())).await
 }
 
 #[tauri::command]
 pub async fn hash_lookup(st: State<'_, AppState>, game: String, hash: String) -> Result<Vec<HashHit>> {
     let db = st.db.clone();
-    blocking(move || ini::hash_lookup(&db.lock().unwrap(), &game, &hash)).await
+    blocking_job("hash_lookup", move || ini::hash_lookup(&db.lock().unwrap(), &game, &hash)).await
 }
 
 /// What an export would hold (counts, sizes, the links as text), for the export window.

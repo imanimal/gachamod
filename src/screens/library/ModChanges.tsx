@@ -1,7 +1,7 @@
-// The fixes gachamod applied to one mod (a hash fix, an ORFix call, a fixer run), each with Undo, or Redo once undone.
-// A fix can break a mod, and its toast and Ctrl+Z don't last, so this stays folded under the mod's Problems in its
-// details once a fix was applied. In-game switching and other edits gachamod makes for itself aren't listed. Each fix
-// is a backup taken right before it (crates/gacha-core/src/backups.rs). Owner: LIBRARY area.
+// Every change gachamod made to one mod's files (a fix, a key change, in-game switching, a split, an edit the AI
+// helper picked), newest first, each with Undo, or Redo once undone. Each is a backup taken right before the change
+// (crates/gacha-core/src/backups.rs), and toasts and Ctrl+Z don't last, so this stays folded in the mod's details
+// for as long as the backups do. Owner: LIBRARY area.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backups, errorText, type Backup, type ModEntry } from "../../lib/api";
 import { record } from "../../lib/history";
@@ -13,6 +13,8 @@ import { toast } from "../../ui/toast";
 
 /** Restoring a backup first backs up what is there, labelled this way: restoring that one is the redo. */
 const REDO_PREFIX = "Before undoing: ";
+const isRedo = (b: Backup) => b.label.startsWith(REDO_PREFIX);
+const undoneLabel = (label: string) => { while (label.startsWith(REDO_PREFIX)) label = label.slice(REDO_PREFIX.length); return label; };
 
 /** `tick` reads the list again (a fix just applied); `onChanged` runs after an Undo or Redo here. */
 export function ModChanges({ mod, tick, onChanged }: { mod: ModEntry; tick?: number; onChanged?: () => void }) {
@@ -28,10 +30,12 @@ export function ModChanges({ mod, tick, onChanged }: { mod: ModEntry; tick?: num
   useEffect(() => { load(); }, [load, mod, tick]);
   useEffect(() => onApp((e) => { if (e.type === "library-refresh" && e.game === game) load(); }), [game, load]);
 
-  // fixes to the files installed now: an update's new files start with none
-  const fixes = list.filter((b) => b.fix && b.at >= (mod.installedAt || 0));
-  if (!fixes.length) return null;
+  // a redo copy is the Redo of the change it undid; one whose change is gone shows as a change of its own
+  const changes = list.filter((r) => !isRedo(r) || !list.some((b) => !isRedo(b) && b.label === undoneLabel(r.label) && b.at <= r.at));
+  if (!changes.length) return null;
   const redoOf = (b: Backup) => list.find((r) => r.label === REDO_PREFIX + b.label && r.at >= b.at);
+  // the files installed now came with the last update: backups from before it are of the older version
+  const updated = mod.installedAt || 0;
 
   const put = async (b: Backup, label: string) => {
     setBusy(b.id);
@@ -47,25 +51,31 @@ export function ModChanges({ mod, tick, onChanged }: { mod: ModEntry; tick?: num
 
   return (
     <details className="panel mi-panel mod-fixes">
-      <summary className="panel-h" title={t("Fixes gachamod applied to this mod. If the mod looks wrong after one, undo it here")}>
-        <h2 className="panel-t"><Icon name="undo" /><span>{t("Applied fixes")}</span><span className="panel-n">{fixes.length}</span></h2>
+      <summary className="panel-h" title={t("Every change gachamod made to this mod's files, with a backup to undo it")}>
+        <h2 className="panel-t"><Icon name="undo" /><span>{t("Changes")}</span><span className="panel-n">{changes.length}</span></h2>
         <Icon name="chevron" className="mod-fixes-chev" />
       </summary>
       <ul className="panel-b mod-fixes-list">
-        {fixes.map((b) => {
+        {changes.map((b) => {
           const what = tb(b.label);
           const redo = b.undone ? redoOf(b) : undefined;
+          const old = b.at < updated;
           return (
-            <li key={b.id} className={b.undone ? "is-undone" : undefined}>
+            <li key={b.id} className={b.undone || b.moved ? "is-undone" : undefined}>
               <span className="mod-fixes-t">{what}</span>
-              <span className="hint" title={new Date(b.at * 1000).toLocaleString()}>{b.undone ? t("Undone") : timeAgo(b.at)}</span>
-              {!b.undone && (
-                <Button size="sm" icon="undo" busy={busy === b.id} disabled={!!busy} onClick={() => void put(b, t("Undid {change}", { change: what }))}
-                  title={t("Put the files back as they were before this fix")}>{t("Undo")}</Button>
+              {old && (
+                <span className="hint" title={t("From before the mod was updated. Undo puts these old files over the new version")}>{t("Older version")}</span>
               )}
-              {redo && (
+              {b.moved
+                ? <span className="hint" title={t("The mod's files moved since (split, combined with other mods or a part turned off), so this backup no longer fits them")}>{t("Can't undo")}</span>
+                : <span className="hint" title={new Date(b.at * 1000).toLocaleString()}>{b.undone ? t("Undone") : timeAgo(b.at)}</span>}
+              {!b.undone && !b.moved && (
+                <Button size="sm" icon="undo" busy={busy === b.id} disabled={!!busy} onClick={() => void put(b, t("Undid {change}", { change: what }))}
+                  title={old ? t("Put the old files over the new version") : t("Put the files back as they were before this change")}>{t("Undo")}</Button>
+              )}
+              {redo && !redo.moved && (
                 <Button size="sm" variant="ghost" icon="redo" busy={busy === redo.id} disabled={!!busy} onClick={() => void put(redo, t("Redid {change}", { change: what }))}
-                  title={t("Apply this fix again")}>{t("Redo")}</Button>
+                  title={t("Make this change again")}>{t("Redo")}</Button>
               )}
             </li>
           );

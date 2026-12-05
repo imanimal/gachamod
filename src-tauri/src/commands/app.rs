@@ -125,8 +125,13 @@ fn status(app: &AppHandle, reachable: bool) -> UpdateCheck {
     UpdateCheck { current: app_version(app), reachable, available: release.is_some(), ready: is_ready, release }
 }
 
-/// Ask the feed. Never fails: no answer (offline, no release yet) is `reachable: false`.
-async fn find(app: &AppHandle) -> UpdateCheck {
+/// Where to get a new version by hand when the updater can't.
+const RELEASES_HINT: &str = "Get the newest version from gachamod's releases page on GitHub";
+
+/// Ask the feed. No answer (offline, GitHub busy, no release up yet) is `reachable: false`, since trying later can
+/// fix it; an answer the updater can't use is an error, since it won't.
+async fn ask(app: &AppHandle) -> Result<UpdateCheck> {
+    use tauri_plugin_updater::Error as U;
     let res = match app.updater_builder().timeout(Duration::from_secs(30)).build() {
         Ok(u) => u.check().await,
         Err(e) => Err(e),
@@ -134,14 +139,18 @@ async fn find(app: &AppHandle) -> UpdateCheck {
     match res {
         Ok(found) => {
             *app.state::<Updates>().found.lock().unwrap() = found;
-            status(app, true)
+            Ok(status(app, true))
         }
         Err(e) => {
             gacha_core::logs::info(format!("Update check: {e}"));
-            status(app, false)
+            if matches!(e, U::Reqwest(_) | U::Network(_) | U::ReleaseNotFound) { return Ok(status(app, false)); }
+            Err(Error::detailed(Error::Invalid(format!("gachamod couldn't read the update info. {RELEASES_HINT}")), e))
         }
     }
 }
+
+/// `ask` for the checks in the background, which only log.
+async fn find(app: &AppHandle) -> UpdateCheck { ask(app).await.unwrap_or_else(|_| status(app, false)) }
 
 /// Download and check the installer of `u`, keeping it for the restart or the quit.
 async fn download(app: &AppHandle, mut u: Update) -> Result<()> {
@@ -162,14 +171,32 @@ async fn download(app: &AppHandle, mut u: Update) -> Result<()> {
         }
     }, || {}).await;
     up.downloading.store(false, Ordering::SeqCst);
-    let bytes = res.map_err(|e| Error::Network(format!("The update didn't download: {e}")))?;
+    let bytes = res.map_err(update_download_error)?;
     *up.ready.lock().unwrap() = Some((u, bytes));
     Ok(())
 }
 
+/// Why the update didn't download, in words a player can act on. The updater's own text goes to the log.
+fn update_download_error(e: tauri_plugin_updater::Error) -> Error {
+    use tauri_plugin_updater::Error as U;
+    gacha_core::logs::warn(format!("Update download: {e}"));
+    match e {
+        U::Minisign(_) | U::SignedVersionMismatch { .. } | U::MissingSignedVersion | U::Base64(_) | U::SignatureUtf8(_) =>
+            Error::Invalid(format!("The downloaded update didn't pass gachamod's signature check, so it won't be installed. {RELEASES_HINT}")),
+        U::Reqwest(r) => Error::unreachable("GitHub", r.without_url()),
+        // "Download request failed with status: 404 Not Found"
+        U::Network(m) => match m.rsplit("status: ").next().and_then(|s| s.get(..3)).and_then(|s| s.parse::<u16>().ok()) {
+            Some(status) => Error::Site { site: "GitHub".into(), status, message: format!("The update didn't download. {RELEASES_HINT}") },
+            None => Error::detailed(Error::Invalid(format!("The update didn't download. {RELEASES_HINT}")), m),
+        },
+        U::Io(io) => Error::Io(io),
+        other => Error::detailed(Error::Invalid(format!("The update didn't download. {RELEASES_HINT}")), other),
+    }
+}
+
 /// Look for a newer gachamod now.
 #[tauri::command]
-pub async fn app_update_check(app: AppHandle) -> Result<UpdateCheck> { Ok(find(&app).await) }
+pub async fn app_update_check(app: AppHandle) -> Result<UpdateCheck> { ask(&app).await }
 
 /// What the last check found and whether it's downloaded, without going online.
 #[tauri::command]

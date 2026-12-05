@@ -1,4 +1,4 @@
-//! Anonymous usage counts, crash reports and feedback, sent to the developer's PostHog project. Owner: SYSTEM area.
+//! Anonymous usage counts, crash reports and feedback, sent to my PostHog project. Owner: SYSTEM area.
 //!
 //! Usage counts and crash reports each have a switch in Settings, both on unless the player turns them off. Feedback
 //! goes only when the player sends it. Events carry fixed names (a screen, a command, a setting's key) and short plain
@@ -193,9 +193,22 @@ fn take_crashes(db: &Db) -> Option<(Value, Vec<std::path::PathBuf>)> {
     Some((json!({ "api_key": KEY, "batch": events }), files))
 }
 
-async fn post(http: &reqwest::Client, body: &Value) -> std::result::Result<(), String> {
-    let r = http.post(format!("{HOST}/batch/")).json(body).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
-    if r.status().is_success() { Ok(()) } else { Err(format!("the server answered {}", r.status())) }
+/// Why a post didn't go: no connection (with reqwest's text, for the log), or the server's answer.
+enum Unsent { Offline(String), Answered(u16) }
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unsent::Offline(e) => f.write_str(e),
+            Unsent::Answered(code) => write!(f, "the server answered {code}"),
+        }
+    }
+}
+
+async fn post(http: &reqwest::Client, body: &Value) -> std::result::Result<(), Unsent> {
+    let r = http.post(format!("{HOST}/batch/")).json(body).timeout(Duration::from_secs(15)).send().await
+        .map_err(|e| Unsent::Offline(e.without_url().to_string()))?;
+    if r.status().is_success() { Ok(()) } else { Err(Unsent::Answered(r.status().as_u16())) }
 }
 
 /// Send the noted usage and any crash files not sent yet. The app calls this every few minutes and when it quits.
@@ -221,7 +234,7 @@ pub fn note_start(db: &Db) {
     note(db, vec![UiEvent::new("app started", json!({ "games": shown, "always_admin": crate::devtools::always_admin() }))]);
 }
 
-/// A message from the player to the developer.
+/// A message from the player to me.
 #[derive(serde::Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Feedback {
@@ -252,7 +265,13 @@ pub(crate) fn hand_sent(db: &Db, event: &str, props: Map<String, Value>) -> Valu
 /// Post what `hand_sent` made. `what` names it in the error ("Your feedback").
 pub(crate) async fn post_hand_sent(http: &reqwest::Client, body: &Value, what: &str) -> Result<()> {
     if !configured() { return Err(Error::Invalid("This copy of gachamod was built without an address to send to".into())); }
-    post(http, body).await.map_err(|e| Error::Invalid(format!("{what} wasn't sent ({e}). Check your connection and try again")))
+    post(http, body).await.map_err(|e| {
+        logs::warn(format!("{what} wasn't sent: {e}"));
+        Error::Invalid(match e {
+            Unsent::Offline(_) => format!("{what} wasn't sent. Check your connection and try again"),
+            Unsent::Answered(code) => format!("{what} wasn't sent. The server answered {code}, so try again later"),
+        })
+    })
 }
 
 /// Text that may go in a hand-sent event, trimmed and cut to `max` bytes.
@@ -283,7 +302,7 @@ fn feedback_body(db: &Db, f: &Feedback) -> Value {
 /// Send feedback now. Works with usage counts off; it's the player's own choice to send.
 pub async fn send_feedback(http: &reqwest::Client, db: &Shared, f: Feedback) -> Result<()> {
     if f.text.trim().is_empty() { return Err(Error::Invalid("Write something first".into())); }
-    let body = { let d = db.lock().map_err(|_| Error::Invalid("The database is busy. Try again".into()))?; feedback_body(&d, &f) };
+    let body = { let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?; feedback_body(&d, &f) };
     post_hand_sent(http, &body, "Your feedback").await?;
     logs::info("feedback sent");
     Ok(())

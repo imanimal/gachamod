@@ -124,12 +124,14 @@ pub async fn install_local(app: tauri::AppHandle, st: State<'_, AppState>, game:
     let paths: Vec<String> = paths.into_iter().filter(|p| !p.trim().is_empty()).collect();
     if paths.is_empty() { return Err(Error::Invalid("Nothing to install".into())); }
     let one = paths.len() == 1;
-    let mut added = 0;
+    // what was queued, by name, and what wasn't there: the rest still installs
+    let (mut added, mut missing): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for p in &paths {
         let path = std::path::Path::new(p);
-        if !path.exists() { return Err(Error::Invalid(format!("\"{p}\" isn't there anymore"))); }
+        if !path.exists() { missing.push(format!("\"{p}\" isn't there anymore")); continue; }
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let name = if path.is_dir() { file_name.clone() } else { path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
+        added.push(name.clone());
         let req = QueueRequest {
             game: game.clone(), file_name, local_path: Some(p.clone()),
             size: std::fs::metadata(path).map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0),
@@ -144,9 +146,10 @@ pub async fn install_local(app: tauri::AppHandle, st: State<'_, AppState>, game:
             item
         };
         persist(&st.db, &item);
-        added += 1;
     }
+    // a dropped file or folder can hold any number of mods, so the note names what was dropped rather than counting
+    let Some(first) = added.first() else { return Err(Error::Invalid(missing.swap_remove(0))) };
     done(&app, &st);
-    let note = if added == 1 { "Installing 1 mod".to_string() } else { format!("Installing {added} mods") };
-    Ok(InstallOutcome { notes: vec![note], ..Default::default() })
+    let note = if added.len() == 1 { format!("Installing {first}") } else { format!("Installing {first} and {} more", added.len() - 1) };
+    Ok(InstallOutcome { notes: std::iter::once(note).chain(missing).collect(), ..Default::default() })
 }

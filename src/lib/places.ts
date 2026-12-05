@@ -5,15 +5,16 @@
 // message that sends people somewhere gets a line here. A toast that carries its own place (lib/where.ts, the link
 // at the end of an Undo toast) already says where to go, so it takes no button from here. Nor does a message shown
 // on the page its button opens: "Mods folders" on Settings' Mods page would only open the page already there.
-import { errorText, xxmi } from "./api";
+import { errorText, shell, xxmi } from "./api";
 import { showsPage } from "./here";
-import { currentRoute, go, type Route } from "./store";
+import { currentGame, currentRoute, go, type Route } from "./store";
 import { toast, toastHelper, type ToastAction } from "../ui/toast";
 import { english, t } from "./i18n";
 import { sectionOf } from "../screens/settings/settingsSearch";
 
 /** The page each button opens, to leave the button off while that page shows. */
 const opens = new Map<() => void, Route>();
+const RELEASES = "https://github.com/imanimal/gachamod/releases";
 const open = (to: Route) => { const run = () => go(to); opens.set(run, to); return run; };
 const settings = (section: string) => open({ view: "settings", section });
 
@@ -40,6 +41,12 @@ const PLACES: Array<[RegExp, ToastAction]> = [
     { label: t("Open XXMI Launcher"), run: () => xxmi.open().catch((e) => { toast(errorText(e), true); }) }],
   [/no Mods folder/i, { label: t("Mods folders"), run: settings("mod-folders") }],
   [/The drive is full/i, { label: t("View storage"), run: settings("disk") }],
+  [/Not enough free space/i, { label: t("View storage"), run: settings("disk") }],
+  // a file in a protected folder like Program Files (error.rs io_text)
+  [/restart gachamod as administrator/i, { label: t("Run as administrator"), run: settings("set-admin") }],
+  [/hardware acceleration/i, { label: t("Hardware acceleration"), run: settings("set-gpu") }],
+  // an update that didn't download or install (commands/app.rs)
+  [/releases page on GitHub/i, { label: t("Open releases"), run: () => { shell.openUrl(RELEASES).catch((e) => { toast(errorText(e), true); }); } }],
   [/game folder (isn't set|is gone)|game folder again in Settings|loader folder in Settings|yet\. Settings, Games|isn't set up|Set up a game first/i,
     { label: t("Game folders"), run: settings("games") }],
   [/Hide adult mods from the chatbot/i, { label: t("AI helper settings"), run: settings("set-ai-adult") }],
@@ -54,6 +61,12 @@ const PLACES: Array<[RegExp, ToastAction]> = [
   [/Restart Steam when Play needs it|Steam restarted first|through Steam, since the Steam copy|FPS limit was .+, now /i, { label: t("Launch options"), run: settings("launch") }],
   [/Settings, Appearance/i, { label: t("Appearance"), run: settings("appearance") }],
   [/Settings, Custom themes/i, { label: t("Custom themes"), run: settings("themes") }],
+  // a mod that moved or went away outside gachamod ("Jane's folder is gone. Rescan to refresh the list"), or a list that
+  // didn't refresh after a move ("Press Rescan in Mods"): the button rescans, which is what the message asks for
+  [/\bPress Rescan in Mods\b|\bRescan to (refresh|update) the list\b/i, { label: t("Rescan"), run: () => {
+    const game = currentGame();
+    if (game) void import("../shell/commands").then((c) => c.rescan(game));
+  } }],
   // an update check's result ("3 mods have an update"): the Updates tab in Mods
   [/\b\d+ mods? (has|have) an update\b/i, { label: t("View updates"), run: open({ view: "library", tab: "updates" }) }],
 ];

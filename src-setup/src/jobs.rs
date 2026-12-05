@@ -19,7 +19,7 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 const HOLD_COPY: &str = "Windows security may be checking the new files, or gachamod is slow to close.";
 const HOLD_CLOSE: &str = "gachamod is finishing what it was doing before it closes.";
 const HOLD_NET: &str = "The connection to GitHub is slow or blocked.";
-const HOLD_REMOVE: &str = "gachamod or a file in its folder may still be open.";
+const HOLD_REMOVE: &str = "gachamod or a file in the gachamod folder may still be open.";
 const HOLD_DATA: &str = "There's a lot to move. Windows asks first if something is too big for the Recycle Bin.";
 
 #[derive(Clone, Serialize)]
@@ -94,7 +94,7 @@ fn nsis_failure(code: i32, dir: &Path) -> String {
     if sys::running_in(dir) { return "gachamod is open and didn't close. Close it, then try again.".into(); }
     match code {
         1 => "The installer was cancelled.".into(),
-        2 => "The installer stopped partway. A newer gachamod may be installed, or a file in its folder is in use.".into(),
+        2 => "The installer stopped partway. A newer gachamod may be installed, or a file in the gachamod folder is in use.".into(),
         c => format!("The installer stopped with code {c}."),
     }
 }
@@ -187,7 +187,7 @@ pub async fn apply(app: AppHandle, exe: PathBuf, sig: Option<PathBuf>, dir: Path
 /// Check an installer on disk against the update key, with its signature file.
 pub fn verify_file(exe: &Path, sig: Option<&Path>) -> Result<(), String> {
     let bytes = std::fs::read(exe).map_err(|e| format!("Couldn't read the update in {}: {e}", exe.display()))?;
-    let sig = sig.and_then(|s| std::fs::read_to_string(s).ok()).ok_or("The update came without its signature, so it wasn't used.")?;
+    let sig = sig.and_then(|s| std::fs::read_to_string(s).ok()).ok_or("The update came without a signature, so it wasn't used.")?;
     verify(&bytes, &sig)
 }
 
@@ -219,7 +219,7 @@ struct Release { version: String, url: String, sig: String }
 async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, String> {
     let text = tokio::time::timeout(wait, async { client.get(LATEST_JSON).send().await?.error_for_status()?.text().await }).await
         .map_err(|_| format!("GitHub didn't answer for {} seconds.", wait.as_secs()))?.map_err(net_err)?;
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| "GitHub's note about the newest version didn't make sense.".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| "Couldn't read GitHub's answer about the newest version.".to_string())?;
     let p = &v["platforms"]["windows-x86_64"];
     let (Some(url), Some(sig)) = (p["url"].as_str(), p["signature"].as_str()) else { return Err("The newest release has no Windows installer.".into()) };
     Ok(Release { version: v["version"].as_str().unwrap_or("").trim_start_matches('v').to_string(), url: url.into(), sig: sig.into() })
@@ -228,7 +228,7 @@ async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, Str
 /// The newest version on GitHub, for the window to offer an update.
 pub async fn latest_version() -> Result<String, String> {
     let r = newest(&client()?, Duration::from_secs(10)).await?;
-    if r.version.is_empty() { Err("GitHub's note about the newest version has no version in it.".into()) } else { Ok(r.version) }
+    if r.version.is_empty() { Err("GitHub's answer about the newest version has no version number.".into()) } else { Ok(r.version) }
 }
 
 /// Download the newest release's installer (the one the app's updater uses) and check its signature.

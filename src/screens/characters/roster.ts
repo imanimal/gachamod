@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { characters as charactersApi, library, type Character, type GameId, type ModEntry } from "../../lib/api";
 import { characterList, useCharacterList } from "../../lib/gamebanana";
 import { jsonPref } from "../../lib/prefs";
-import { goIn } from "../../lib/store";
+import { allGames, goIn } from "../../lib/store";
 import { place } from "../../lib/where";
 import { charNoun } from "../../lib/games";
 import { useOwned } from "./owned";
@@ -119,6 +119,23 @@ export function useRoster(game: GameId, mods: ModEntry[]): RosterChar[] | null {
     }
     return [...out.values()];
   }, [game, known, gb, mods, hiddenAll, owned]);
+}
+
+/** Whether GameBanana's character list for a game came in: "loading", "failed" (it came back empty, which GameBanana
+ *  never sends for a game with characters: offline or no answer) or "ready". A game with no character list on
+ *  GameBanana is "ready" at once. `retry` asks again; the roster hears the list through useCharacterList. */
+export function useCharacterListState(game: GameId): { state: "loading" | "failed" | "ready"; retry: () => void } {
+  const has = !!allGames().find((g) => g.id === game)?.gbCharacterCategory;
+  const [state, setState] = useState<"loading" | "failed" | "ready">(has ? "loading" : "ready");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!has) { setState("ready"); return; }
+    let live = true;
+    setState("loading");
+    void characterList(game).then((l) => { if (live) setState(l.length ? "ready" : "failed"); });
+    return () => { live = false; };
+  }, [game, has, attempt]);
+  return { state, retry: () => setAttempt((a) => a + 1) };
 }
 
 /** The roster as the user set it up: hidden ones and (optionally) ones without mods left out, sorted. */

@@ -133,15 +133,16 @@ pub fn nested_picture(dir: &Path) -> Option<String> {
 pub async fn download(http: &reqwest::Client, link: &str) -> Result<(Vec<u8>, String)> {
     let u = url::Url::parse(link.trim()).map_err(|_| Error::Invalid("That isn't a web link".into()))?;
     if u.scheme() != "https" { return Err(Error::Invalid("Only https links can be used for a preview".into())); }
-    let mut resp = http.get(u).timeout(std::time::Duration::from_secs(30)).send().await?;
+    let site = crate::download::site_of(u.as_str());
+    let mut resp = http.get(u).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| Error::unreachable(&site, e.without_url()))?;
     if !resp.status().is_success() {
-        return Err(Error::Network(format!("The picture didn't load (HTTP {})", resp.status().as_u16())));
+        return Err(Error::Site { site, status: resp.status().as_u16(), message: "The picture didn't load".into() });
     }
     let ctype = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let ext = ext_for_type(&ctype).ok_or_else(|| Error::Invalid("That link isn't a PNG, JPG, WebP or GIF picture".into()))?;
+    let ext = ext_for_type(&ctype).ok_or_else(|| Error::Invalid("That link isn't a PNG, JPG, WebP, or GIF picture".into()))?;
     if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) { return Err(Error::Invalid("That picture is over 25 MB".into())); }
     let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::unreachable(&site, e.without_url()))? {
         bytes.extend_from_slice(&chunk);
         if bytes.len() > MAX_BYTES { return Err(Error::Invalid("That picture is over 25 MB".into())); }
     }

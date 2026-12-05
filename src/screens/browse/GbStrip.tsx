@@ -15,12 +15,13 @@ import { CardSkeleton, ModCard } from "./ModCard";
 import { openWithFilters, useLibIndex } from "./state";
 import "./browse.css";
 import "./gb-inline.css";
-import { t, tn, tx } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
+import { placeFor } from "../../lib/places";
 
 export interface GbStripQuery {
   /** "foryou": mods that suit the library (lib/recommend.ts). */
   sort?: "new" | "updated" | "popular" | "liked" | "foryou";
-  /** Only mods that pass the High quality filter. */
+  /** Only mods that pass the Trending filter, leaving out the ones the user has. */
   hq?: boolean;
   /** Only creators the user follows. */
   followed?: boolean;
@@ -93,6 +94,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   // what the settings leave out, counted by reason
   const out = { blocked: 0, hid: 0, adults: 0 };
   const kept = (items ?? []).filter((m) => {
+    if (query.hq && lib.byMod.has(m.id)) return false;
     if (m.submitter && creators[String(m.submitter.id)]?.blocked) { out.blocked++; return false; }
     if (hidden.includes(m.id)) { out.hid++; return false; }
     if (nsfw === "hide" && m.nsfw) { out.adults++; return false; }
@@ -112,7 +114,9 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       ].filter(Boolean).flatMap((x, i) => (i ? [", ", x] : [x]))}
     </>
   );
-  if (!gs) return null;
+  if (!gs || !gs.gamebananaId) return null;
+  // the error's own button: signed out of GameBanana opens its settings (lib/places.ts)
+  const fix = placeFor(error);
 
   const seeAll = more ?? (() => {
     openWithFilters(game, { sort, hq: !!query.hq, followed: !!query.followed, character: query.character ?? null, search: "" });
@@ -127,7 +131,10 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
         {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={t("Open these in Browse")}>{t("See all")}</Button>}
       </header>
       {error ? (
-        <div className="gb-strip-msg hint">{tx("Couldn't load GameBanana. {retry}", { retry: <button type="button" className="link-btn" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</button> })}</div>
+        <div className="gb-strip-msg hint">
+          {error}{" "}<button type="button" className="link-btn" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</button>
+          {fix && <>{" "}<button type="button" className="link-btn" onClick={fix.run}>{fix.label}</button></>}
+        </div>
       ) : items && !shown.length ? (
         <div className="gb-strip-msg hint">
           {query.followed && !subIds.length ? t("Follow creators (right-click a creator's name) and their new mods show here.") : t("Nothing new here right now.")}

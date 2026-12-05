@@ -17,7 +17,7 @@ import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
   cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails,
-  openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
+  noAutoFixTip, openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
@@ -49,24 +49,29 @@ export const knownMod = (game: GameId, id: string) => lastMods.get(game)?.find((
 export const isBroken = (h: ModHealth | undefined) => h?.status === "broken" || (h?.status === "unfixable" && !!h.tool);
 
 /** Download the update of each of these mods that has one and isn't downloading yet, with one toast for all of them. */
-export async function getUpdates(game: GameId, list: ModEntry[]) {
+export async function getUpdates(game: GameId, list: ModEntry[], onStep?: (done: number, total: number) => void) {
   const queued = queuedNow(game);
   const due = list.filter((m) => updateDue(m, queued));
   if (due.length === 1) return getUpdate(game, due[0]!);
   if (!due.length) return;
+  // a mod whose page has no newer file is named; a download that couldn't start (offline, no Mods folder, a full
+  // drive) is counted apart, with the first reason
   const missed: string[] = [];
-  for (const m of due) {
+  let failed = 0, firstError: unknown = null;
+  for (const [n, m] of due.entries()) {
+    onStep?.(n, due.length);
     try { if (!(await queueLatest(game, m.source!.modId, m.id))) missed.push(m.name); }
-    catch { missed.push(m.name); }
+    catch (e) { if (!failed++) firstError = e; }
   }
-  const got = due.length - missed.length;
+  const got = due.length - missed.length - failed;
   const first = missed.slice(0, 3).join(", ");
-  const names = missed.length > 3 ? t("{names} and {n} more", { names: first, n: missed.length - 3 }) : first;
+  const names = missed.length > 3 ? t("{names}, and {n} more", { names: first, n: missed.length - 3 }) : first;
   const downloading = tn(got, "Downloading {n} update", "Downloading {n} updates");
-  const text = !missed.length ? downloading
+  const found = !missed.length ? (got ? downloading : null)
     : got ? t("{text}. Couldn't find a newer file for {names}", { text: downloading, names })
     : t("Couldn't find a newer file for {names}", { names });
-  toast(text, !got, got ? showDownloads() : undefined);
+  const broke = failed ? tn(failed, "Couldn't download {n} update: {error}", "Couldn't download {n} updates: {error}", { error: errorText(firstError) }) : null;
+  toast(stops([found, broke].filter((x): x is string => !!x)), !got, got ? showDownloads() : undefined);
 }
 
 /** "Make sub-mod of" with the mods it could go with (the same character's first), or "Unlink" for a sub-mod. */
@@ -75,7 +80,7 @@ function subModItem(game: GameId, mod: ModEntry): MenuEntry {
   if (mod.parent) {
     const p = all.find((m) => m.id === mod.parent);
     return { label: p ? t("Unlink from {mod}", { mod: p.name }) : t("Unlink from the mod"), icon: "link",
-      title: t("Make it a separate mod again, so turning it on asks about the character's other mods"), onClick: () => void setParent(game, mod, "", all) };
+      title: t("Make it a separate mod again"), onClick: () => void setParent(game, mod, "", all) };
   }
   if (all.some((m) => m.parent === mod.id)) return { label: t("Make sub-mod of"), icon: "link", disabled: true, title: t("It already has sub-mods") };
   const same = (m: ModEntry) => !!mod.character && m.character?.toLowerCase() === mod.character.toLowerCase();
@@ -144,6 +149,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
   const many = list.length > 1;
   const allOn = list.every((m) => m.enabled);
   const allFav = list.every((m) => m.favorite);
+  const allKept = list.every((m) => m.noAutoFix);
   const broken = list.filter((m) => isBroken(healthOf(game, m.id)));
   const fromGb = list.filter((m) => m.source);
   const queued = queuedNow(game);
@@ -208,6 +214,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     outfitItem(game, list),
     { label: t("Tags"), icon: "tag", onClick: () => askLib({ kind: "tags", game, mods: list }) },
     { label: t("Favourite"), icon: "star", checked: allFav, onClick: () => void setFavourite(game, list, !allFav) },
+    { label: t("Exclude from automatic fixes"), icon: "lock", checked: allKept, title: noAutoFixTip(many), onClick: () => void setNoAutoFix(game, list, !allKept) },
     { label: t("Profiles"), icon: "profiles", items: profileItems(game, list) },
     !many && subModItem(game, mod),
     "-",

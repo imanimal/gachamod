@@ -2,15 +2,17 @@
 // and the red count on Mods all read, the problems the user chose to ignore, and the one-click fixes. Owner: MODTOOLS
 // area.
 import { useMemo, useSyncExternalStore } from "react";
-import { errorKind, errorText, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
-import { bestFile, modPage, queueModFile } from "../../lib/gamebanana";
+import { errorKind, errorText, library, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
+import { archiveFiles, bestFile, modPage, queueModFile } from "../../lib/gamebanana";
 import { holdsNow, holdsPref, releaseMods } from "../../lib/holds";
 import { jsonPref } from "../../lib/prefs";
 import { emitApp, go } from "../../lib/store";
 import { onKeysChanged, recordBackups } from "../../ui/KeyEditor";
-import { t, tb, tn } from "../../lib/i18n";
+import { stops, t, tb, tn } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
+import { setOn } from "../library/actions";
+import { excludedMods } from "../library/noAutoFix";
 import { problemSeenKey } from "./toolsBadge";
 
 // ── ignoring ──
@@ -78,27 +80,37 @@ export function unignore(game: GameId, m: ModProblems) {
 
 // ── the lint result, one per game ──
 
-type Snap = { game: GameId | null; list: ModProblems[] | null };
-let snap: Snap = { game: null, list: null };
+/** `error`: the last check failed. The list stays the last good one (null when there is none), so a failed check never
+ *  reads as "No problems found" or clears the red count. */
+type Snap = { game: GameId | null; list: ModProblems[] | null; error: string | null };
+let snap: Snap = { game: null, list: null, error: null };
 const subs = new Set<() => void>();
 const set = (s: Snap) => { snap = s; subs.forEach((f) => f()); };
 const loading = new Map<GameId, Promise<void>>();
+const useSnap = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => snap);
 
 /** The last lint result for `game`, or null until it has loaded. */
 export function useLint(game: GameId | null): ModProblems[] | null {
-  const s = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => snap);
+  const s = useSnap();
   return game && s.game === game ? s.list : null;
 }
 
-/** Scan `game`'s mods for problems. `loud`: say so when it fails (the Problems panel asked); the count stays quiet. */
-export function loadLint(game: GameId, loud = false): Promise<void> {
+/** Why the last check of `game` failed, or null. */
+export function useLintError(game: GameId | null): string | null {
+  const s = useSnap();
+  return game && s.game === game ? s.error : null;
+}
+
+/** Scan `game`'s mods for problems. A failure is kept for the Problems panel to show; the count stays as it was. */
+export function loadLint(game: GameId): Promise<void> {
   const busy = loading.get(game);
   if (busy) return busy;
   const job = modtools.lint(game)
-    .then((list) => set({ game, list }))
+    .then((list) => set({ game, list, error: null }))
     .catch((e) => {
-      if (loud && errorKind(e) !== "todo") toast(errorText(e), true);
-      if (snap.game !== game || !snap.list) set({ game, list: [] });
+      // a build without the command has nothing to check
+      if (errorKind(e) === "todo") set({ game, list: [], error: null });
+      else set({ game, list: snap.game === game ? snap.list : null, error: errorText(e) });
     })
     .finally(() => loading.delete(game));
   loading.set(game, job);
@@ -110,8 +122,11 @@ onKeysChanged((game) => { if (snap.game === game) void loadLint(game); });
 
 // ── fixing ──
 
-/** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). */
-export function fixLabel(f: ProblemFix): string {
+/** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). `m` is the mod, for "page". */
+export function fixLabel(f: ProblemFix, m?: ModProblems): string {
+  if (f.kind === "page") return m?.source ? t("View mod page") : t("Find on GameBanana");
+  if (f.kind === "on") return t("Turn on {name}", { name: f.to ?? "" });
+  if (f.kind === "find") return t("Find {name}", { name: f.to ?? "" });
   if (f.kind === "orfix") return t("Add ORFix call");
   if (f.kind === "keep") { const ini = f.ini ?? f.inis[0]; return ini ? t("Keep {ini} on", { ini }) : t("Keep one on"); }
   if (f.kind === "off") return t("Turn this copy off");
@@ -119,15 +134,40 @@ export function fixLabel(f: ProblemFix): string {
   return t("Use {file}", { file: to });
 }
 
-export function fixHint(f: ProblemFix): string {
+export function fixHint(f: ProblemFix, m?: ModProblems): string {
+  if (f.kind === "page") {
+    return m?.source ? t("Opens the mod's page on GameBanana. An add-on's page says which mod it goes into")
+      : t("This mod isn't linked to GameBanana. Search for it there by name");
+  }
+  if (f.kind === "on") return t("Turns on {name}, which this mod needs. Undo turns it off again", { name: f.to ?? "" });
+  if (f.kind === "find") return t("Search GameBanana for {name}", { name: f.to ?? "" });
   if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which fixes wrong outline and reflection colors. A backup is kept and Undo puts it back");
   if (f.kind === "keep") return t("Turn off the others by renaming them DISABLED_. Undo puts them back");
   if (f.kind === "off") return t("Renames {ini} DISABLED_, so the loader uses the other copy. Undo puts it back", { ini: f.ini ?? "" });
-  return t("The same file is at {file}. Changes {ini} to load it from there. Undo puts the old line back", { file: (f.to ?? "").replace(/\\/g, "/"), ini: f.ini ?? "" });
+  return t("Changes {ini} to load {file}, which is in the mod. Undo puts the old line back", { file: (f.to ?? "").replace(/\\/g, "/"), ini: f.ini ?? "" });
+}
+
+/** Turn on the library an "on" fix names, with Undo (the toggle's own). True when it's on. */
+async function turnOnLibrary(game: GameId, fix: ProblemFix): Promise<boolean> {
+  try {
+    const all = await library.list(game);
+    const lib = all.find((x) => x.id === fix.modId);
+    // removed since the check; the check runs again below
+    if (!lib) { toast(t("{name} isn't in your mods any more", { name: fix.to ?? "" }), true); return false; }
+    return await setOn(game, [lib], true, all, null, true);
+  } catch (e) {
+    toast(errorText(e), true);
+    return false;
+  } finally {
+    void loadLint(game);
+  }
 }
 
 /** Make a fix, with Undo. True when it worked. */
 export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): Promise<boolean> {
+  if (fix.kind === "find") { go({ view: "browse", search: fix.to ?? "" }); return true; }
+  if (fix.kind === "page") { if (m.source) go({ view: "browse", modId: m.source.modId }); else findOnline(m); return true; }
+  if (fix.kind === "on") return turnOnLibrary(game, fix);
   try {
     const backup = await modtools.fix(game, m.modId, fix);
     recordBackups(t("{name}: {what}", { name: m.name, what: tb(backup.label) }), [{ game, modId: m.modId, backup }], { brief: t("Fixed the problem in the mod") });
@@ -142,29 +182,44 @@ export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): P
 }
 
 /** Fixes "Fix all" makes: every one that needs no choice ("keep" asks which variant stays). "orfix" goes in: it adds one
- *  line to each part and keeps a backup. */
-export const autoFixes = (list: ModProblems[], ign: Ignored, game: GameId) =>
-  list.flatMap((m) => shownProblems(ign, game, m).filter((p) => p.fix && p.fix.kind !== "keep").map((p) => ({ m, fix: p.fix! })));
+ *  line to each part and keeps a backup. Mods in `skip` (excluded from automatic fixes) are left out; their own fix
+ *  buttons still work. */
+export const autoFixes = (list: ModProblems[], ign: Ignored, game: GameId, skip: ReadonlySet<string> = NO_SKIP) =>
+  list.flatMap((m) => (skip.has(m.modId) ? [] : shownProblems(ign, game, m).filter((p) => p.fix && !NOT_AUTO.has(p.fix.kind)).map((p) => ({ m, fix: p.fix! }))));
+const NO_SKIP: ReadonlySet<string> = new Set();
+/** Fixes "Fix all" leaves to a click of their own: "keep" asks which variant stays, "find" and "page" open Browse, and
+ *  "on" turns on another mod, which changes the whole game (RabbitFX also removes the censor). */
+const NOT_AUTO = new Set(["keep", "find", "page", "on"]);
 
-/** Make every automatic fix, as one Undo step. */
-export async function fixAll(game: GameId, list: ModProblems[], ign: Ignored) {
+/** Make every automatic fix, as one Undo step. `onStep` hears how many of how many are made, for the button's fill. */
+export async function fixAll(game: GameId, list: ModProblems[], ign: Ignored, onStep?: (done: number, total: number) => void) {
   const taken: Array<{ game: string; modId: string; backup: Backup }> = [];
-  let failed: unknown = null;
-  for (const { m, fix } of autoFixes(list, ign, game)) {
-    try { taken.push({ game, modId: m.modId, backup: await modtools.fix(game, m.modId, fix) }); } catch (e) { failed ??= e; }
+  let failed = 0;
+  let reason: unknown = null;
+  // read now, not from the list on screen: a mod excluded a moment ago is never changed
+  let skip: ReadonlySet<string>;
+  try { skip = await excludedMods(game); } catch (e) { toast(errorText(e), true); return; }
+  const todo = autoFixes(list, ign, game, skip);
+  const left = new Set(autoFixes(list, ign, game).filter((x) => skip.has(x.m.modId)).map((x) => x.m.modId)).size;
+  for (const [i, { m, fix }] of todo.entries()) {
+    onStep?.(i, todo.length);
+    try { taken.push({ game, modId: m.modId, backup: await modtools.fix(game, m.modId, fix) }); } catch (e) { failed++; reason ??= e; }
   }
+  const leftNote = left ? tn(left, "Left out {n} mod excluded from automatic fixes", "Left out {n} mods excluded from automatic fixes") : null;
   if (taken.length) {
     const fixed = tn(taken.length, "Fixed {n} problem", "Fixed {n} problems");
-    recordBackups(taken.length === 1 ? tb(taken[0]!.backup.label) : fixed, taken, { brief: fixed });
-  }
-  if (failed) toast(errorText(failed), true);
+    recordBackups(taken.length === 1 ? tb(taken[0]!.backup.label) : fixed, taken, { brief: leftNote ? stops([fixed, leftNote]) : fixed });
+  } else if (leftNote && !failed) toast(leftNote);
+  if (failed === 1) toast(errorText(reason), true);
+  else if (failed) toast(t("Couldn't make {n} of the fixes. The first one failed with: {error}", { n: failed, error: errorText(reason) }), true);
   emitApp({ type: "library-refresh", game });
   void loadLint(game);
 }
 
 /** Download the mod's GameBanana file again (the same file when it is still there, else the newest). Its settings
- *  stay, like any update. */
-export async function downloadAgain(game: GameId, m: ModProblems) {
+ *  stay, like any update. When the only reason is missing files and GameBanana's list of the download has none of
+ *  them, it says so instead: the author shipped the mod without them, and a new download changes nothing. */
+export async function downloadAgain(game: GameId, m: ModProblems, shown: Problem[] = []) {
   const s = m.source;
   if (!s) return;
   try {
@@ -173,6 +228,18 @@ export async function downloadAgain(game: GameId, m: ModProblems) {
     const same = mod.files.find((f) => f.id === s.fileId);
     const file = same ?? bestFile(mod);
     if (!file) { toast(t("The mod has no file to download on GameBanana"), true); return; }
+    const reasons = shown.filter((p) => !p.fix && (p.severity === "bad" || p.kind === "missing_file"));
+    const wanted = reasons.flatMap((p) => p.files ?? []);
+    if (wanted.length && reasons.every((p) => p.kind === "missing_file" && p.files?.length)) {
+      const inside = await archiveFiles(file.id).catch(() => null);
+      if (inside && !wanted.some((f) => inside.has(f.toLowerCase()))) {
+        const text = wanted.length === 1
+          ? t("{file} isn't in the GameBanana download either. Only the mod's author can fix this", { file: wanted[0]! })
+          : t("The missing files aren't in the GameBanana download either. Only the mod's author can fix this");
+        toast(text, true, { label: t("View mod"), run: () => go({ view: "browse", modId: s.modId }) });
+        return;
+      }
+    }
     await queueModFile(game, mod, file, m.modId, !same);
     toast(t("Downloading the mod again"), false, showDownloads());
   } catch (e) { toast(errorText(e), true); }

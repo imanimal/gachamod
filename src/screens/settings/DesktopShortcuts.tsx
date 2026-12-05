@@ -3,7 +3,7 @@
 // (screens/home/quickstart.ts), and opens gachamod too only when its switch here says so. Each game can have a
 // quickstart of its own. Background: closing the window keeps gachamod in the tray or quits (src-tauri background.rs);
 // Desktop shortcuts shows the same setting as what happens after playing. Owner: SYSTEM area.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { errorText, shortcuts, type ShortcutState } from "../../lib/api";
 import { backgroundPref, quickstartOpensPref } from "../../lib/prefs";
 import { useGame, useShownGames } from "../../lib/store";
@@ -21,15 +21,20 @@ export function DesktopShortcutsSection() {
   const opens = quickstartOpensPref.use();
   const keep = backgroundPref.use();
   const [st, setSt] = useState<ShortcutState | null>(null);
+  // why the desktop couldn't be read, said above the rows (their buttons wait for a read that works)
+  const [stError, setStError] = useState<string | null>(null);
   // "app", "quickstart" or a game's id
   const [busy, setBusy] = useState<string | null>(null);
   // read again when the window comes back, so one deleted from the desktop meanwhile shows as gone
+  const read = useCallback(() => {
+    shortcuts.state().then((s) => { setSt(s); setStError(null); }).catch((e) => setStError(errorText(e)));
+  }, []);
   useEffect(() => {
-    const read = () => { shortcuts.state().then(setSt).catch(() => {}); };
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, []);
+  }, [read]);
+  const unread = stError ? t("Couldn't read which shortcuts are on the desktop: {error}", { error: stError }) : null;
 
   // adding or removing one flips the row's button; replacing one changes nothing on screen, so only that says so
   const make = async (key: string, run: () => Promise<ShortcutState>, replacing = false) => {

@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { fileUrl, shell, type ExtPermissions, type InstalledExt } from "../../lib/api";
 import { extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
-  setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
+  setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useExtensionsError, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
 import { go, patchRoute, useGame, useGames, useRoute } from "../../lib/store";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon, type IconName } from "../../ui/Icon";
@@ -96,41 +96,46 @@ function Catalog() {
               {r.name ? `${r.name}: ` : ""}{stops([r.error ? tb(r.error) : ""], true)}{r.fetchedAt ? (lang === "zh-CN" ? "" : " ") + t("Showing the list from {when}.", { when: timeAgo(r.fetchedAt) }) : ""}
             </p>
           ))}
-          {!repos && loading ? (
+          {repoError && <p className="hint ext-err">{repoError}</p>}
+          {!repos && (loading || (auto && !repoError)) ? (
             <Waiting what={t("Reading extension lists")}>
               <div className="ext-grid">{[0, 1, 2].map((i) => <Skeleton key={i} h="9.5rem" />)}</div>
             </Waiting>
           )
-            : !repos && !auto ? (
-              <Empty icon="puzzle" title={t("The lists aren't checked on their own")}
+            : !repos && !auto && !repoError ? (
+              <Empty icon="puzzle" title={t("Checking extension lists is off")}
                 actions={<>
                   <Button variant="primary" icon="refresh" onClick={() => void loadRepos(true)}>{t("Check the lists")}</Button>
                   <Button variant="ghost" icon="settings" onClick={() => go({ view: "settings", section: "set-ext-auto" })} title={t("Opens the switch in Settings, Extensions")}>{t("Open settings")}</Button>
-                </>}>
-                {t("You turned off checking the extension lists when this page opens. Check them now to see what's available.")}
-              </Empty>
+                </>} />
             )
             : shownListed.length ? (
               <div className="ext-grid">
                 {shownListed.map((p) => <ListedCard key={`${p.source}:${p.id}`} p={p} have={list?.find((e) => e.id === p.id) ?? null} />)}
               </div>
             ) : (
-              <Empty icon="puzzle" title={q || kind !== "all" ? t("Nothing matches") : errors.length ? t("Couldn't load the extension list") : t("Nothing listed yet")}
-                actions={errors.length ? <Button icon="refresh" busy={loading} onClick={() => void loadRepos(true)}>{t("Try again")}</Button> : undefined}>
-                {q ? t("Try other words.") : ""}
-              </Empty>
+              <Empty icon="puzzle" title={q || kind !== "all" ? t("Nothing matches") : failed ? t("Couldn't load the extension list") : t("Nothing listed yet")}
+                actions={failed ? <Button icon="refresh" busy={loading} onClick={() => void loadRepos(true)}>{t("Try again")}</Button> : undefined} />
             )}
         </>
-      ) : list === null ? <Waiting className="ext-wait" what={t("Reading your extensions")} />
+      ) : list === null ? (listError ? <ListError error={listError} /> : <Waiting className="ext-wait" what={t("Reading your extensions")} />)
         : shownInstalled.length ? (
           <div className="ext-grid">{shownInstalled.map((e) => <InstalledCard key={e.id} e={e} update={updateFor(e, listed)} />)}</div>
         ) : (
           <Empty icon="puzzle" title={list.length ? t("Nothing matches") : t("No extensions yet")}
-            actions={!list.length ? <Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: undefined })}>{t("See what's available")}</Button> : undefined}>
-            {list.length ? t("Try other words.") : t("Themes and extensions you install show up here.")}
-          </Empty>
+            actions={!list.length ? <Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: undefined })}>{t("See what's available")}</Button> : undefined} />
         )}
     </div>
+  );
+}
+
+/** The installed list couldn't be read: why, and Try again. */
+function ListError({ error }: { error: string }) {
+  return (
+    <Empty icon="puzzle" title={t("Couldn't read your extensions")}
+      actions={<Button icon="refresh" onClick={() => void reloadExtensions()} title={t("Read the installed extensions again")}>{t("Try again")}</Button>}>
+      {error}
+    </Empty>
   );
 }
 
@@ -275,15 +280,20 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
 
 function ExtensionPage({ id }: { id: string }) {
   const list = useExtensions();
+  const listError = useExtensionsError();
   const game = useGame();
   const e = list?.find((x) => x.id === id);
-  if (!list) return <Waiting className="ext-wait" what={t("Reading your extensions")} />;
+  if (!list) return listError ? <div className="page"><ListError error={listError} /></div> : <Waiting className="ext-wait" what={t("Reading your extensions")} />;
   const m = e?.manifest;
   if (!e || !m?.page || !e.enabled || !game) {
+    const off = !!e && !e.enabled && !!m;
     return (
       <div className="page">
         <Empty icon="puzzle" title={!e ? t("That extension isn't installed") : !e.enabled ? t("{name} is turned off", { name: extName(e) }) : t("That extension has no page")}
-          actions={<Button icon="puzzle" onClick={() => go({ view: "extensions", tab: "installed" })}>{t("View extensions")}</Button>} />
+          actions={<>
+            {off && e && <Button variant="primary" icon="power" onClick={() => void setExtensionEnabled(e, true)} title={t("Turns {name} on and shows the extension's page here", { name: extName(e) })}>{t("Turn on")}</Button>}
+            <Button icon="puzzle" onClick={() => go({ view: "extensions", tab: "installed" })}>{t("View extensions")}</Button>
+          </>} />
       </div>
     );
   }

@@ -100,7 +100,7 @@ fn classify(code: u16, body: &str, retry: Option<u64>) -> (&'static str, Problem
 fn into_reply(p: Problem) -> Reply {
     match p {
         Problem::Key => Reply::failed("key", "Anthropic didn't accept the Claude key."),
-        Problem::Limit(at) => Reply { resets_at: at, ..Reply::failed("limit", "The Claude key hit its rate limit.") },
+        Problem::Limit(at) => Reply { resets_at: at, ..Reply::failed("limit", "The Claude key hit the rate limit.") },
         Problem::Busy => Reply::failed("busy", "Claude is overloaded right now."),
         Problem::Model => Reply::failed("failed", "Anthropic has no such Claude model for this key."),
         Problem::Credit => Reply::failed("credit", "The Claude key's account has no credit left."),

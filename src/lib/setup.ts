@@ -50,7 +50,7 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
     const ready = list.filter((g) => hasMods(g) && !before.has(g.id));
     toast(ready.length === 1 ? t("The game is ready for mods")
       : ready.length ? tn(ready.length, "{n} game is ready for mods", "{n} games are ready for mods")
-      : t("XXMI Launcher is installed. Games you install later get their mod loader here"));
+      : t("XXMI Launcher is installed, ready for games you install later"));
     return list;
   } catch (e) {
     const msg = errorText(e);
@@ -61,17 +61,40 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
 }
 
 let lastCheck = 0;
-let checking: Promise<GameState[] | null> | null = null;
+let checking: Promise<GameState[]> | null = null;
 
-/** Look for games again (XXMI, launchers, Steam). Quiet: at most every 15 seconds unless `force`. */
-export function recheck(force = false): Promise<GameState[] | null> {
-  if (state.running) return Promise.resolve(null);
-  if (checking) return checking;
-  if (!force && Date.now() - lastCheck < 15_000) return Promise.resolve(null);
-  lastCheck = Date.now();
-  checking = refreshGames(true).catch(() => null).finally(() => { checking = null; });
+/** One look at a time: a second caller shares the one running. Rejects when the games can't be read. */
+function look(): Promise<GameState[]> {
+  if (!checking) {
+    lastCheck = Date.now();
+    checking = refreshGames(true).finally(() => { checking = null; });
+  }
   return checking;
 }
+
+/** Look for games again (XXMI, launchers, Steam). Quiet: at most every 15 seconds unless `force`. Null when it didn't
+ *  look (a mod loader install runs, or it looked moments ago) or the look failed; lookAgain() tells those apart. */
+export function recheck(force = false): Promise<GameState[] | null> {
+  if (state.running) return Promise.resolve(null);
+  if (!checking && !force && Date.now() - lastCheck < 15_000) return Promise.resolve(null);
+  return look().catch(() => null);
+}
+
+/** What a look someone asked for found: the games, why it couldn't read them, or `installing` while a mod loader
+ *  install runs (that install looks for the games itself when it's done). */
+export type Looked = { games: GameState[] } | { error: string } | { installing: true };
+
+/** Look for games because someone asked ("Detect again", "Look again"), so a failure or a running install is never
+ *  read as "found nothing". */
+export async function lookAgain(): Promise<Looked> {
+  if (state.running) return { installing: true };
+  try { return { games: await look() }; } catch (e) { return { error: errorText(e) }; }
+}
+
+/** What a look that couldn't happen says, for a toast. */
+export const lookedText = (r: { error: string } | { installing: true }) => ("error" in r
+  ? t("Couldn't look for games: {error}", { error: r.error })
+  : t("The mod loaders are still installing. Games show up when that's done"));
 
 /** Something to look for: no game has a Mods folder, or a game in the sidebar has none. */
 const missing = () => { const l = allGames(); return !l.some(hasMods) || l.some((g) => g.shown && !hasMods(g)); };
@@ -92,10 +115,16 @@ export async function getReady(id: GameId): Promise<boolean> {
   if (!g) return false;
   if (hasMods(g)) return true;
   if (canInstallLoader(g)) return has(await installLoaders([id]));
-  if (has(await recheck(true))) return true;
-  toast(g.xxmi ? t("Still no Mods folder for this game. Pick it, or open the game once with XXMI Launcher")
-    : t("Still no Mods folder for this game. Install a 3DMigoto loader for it, then pick the Mods folder next to the loader's d3dx.ini"), false,
-    { label: t("Pick folder"), run: () => void pickModsFolder(id) });
+  const r = await lookAgain();
+  if (!("games" in r)) { toast(lookedText(r), "error" in r); return false; }
+  if (has(r.games)) return true;
+  const pick = { label: t("Pick folder"), run: () => void pickModsFolder(id) };
+  if (g.xxmi) {
+    toast(t("Still no Mods folder for this game. Pick it, or open the game once with XXMI Launcher"), false, pick,
+      { label: t("Open XXMI Launcher"), run: () => void xxmi.open().catch((e) => toast(errorText(e), true)) });
+  } else {
+    toast(t("Still no Mods folder for this game. Install a 3DMigoto loader for it, then pick the Mods folder next to the loader's d3dx.ini"), false, pick);
+  }
   return false;
 }
 

@@ -27,24 +27,30 @@ function store<T>(initial: T) {
 // ── installed ──
 
 const installed = store<InstalledExt[] | null>(null);
+/** Why the installed list couldn't be read, until a read works. */
+const installedError = store<string | null>(null);
 let loading: Promise<InstalledExt[]> | null = null;
 let synced = false;
 
 export function reloadExtensions(): Promise<InstalledExt[]> {
   loading = api.list().then((list) => {
     installed.set(list);
+    installedError.set(null);
     if (!synced) { synced = true; void syncAllThemes(list); }
     return list;
-  }).catch((e) => { toast(errorText(e), true); installed.set(installed.get() ?? []); return installed.get() ?? []; });
+  // a failed read keeps what was there (null when nothing was read yet), so no screen says "none installed"
+  }).catch((e) => { toast(errorText(e), true); installedError.set(errorText(e)); return installed.get() ?? []; });
   return loading;
 }
 const ensure = () => { if (!loading) void reloadExtensions(); };
 
-/** Installed packages (null until loaded). */
+/** Installed packages (null until loaded, and while the first read failed: useExtensionsError says why). */
 export function useExtensions(): InstalledExt[] | null {
   useEffect(ensure, []);
   return useSyncExternalStore(installed.sub, installed.get);
 }
+/** Why the installed list couldn't be read, or null. reloadExtensions() reads it again. */
+export const useExtensionsError = (): string | null => useSyncExternalStore(installedError.sub, installedError.get);
 export const extensionsNow = (): InstalledExt[] => { ensure(); return installed.get() ?? []; };
 
 /** Turned on, readable and meant for this game. */
@@ -61,14 +67,16 @@ export const usePageReloads = () => useSyncExternalStore(reloads.sub, reloads.ge
 
 // ── repos ──
 
-interface RepoState { repos: ExtRepo[] | null; loading: boolean }
-const repoStore = store<RepoState>({ repos: null, loading: false });
+/** `error`: why the lists couldn't be read at all (one repo that can't be reached sets its own `error` instead). */
+interface RepoState { repos: ExtRepo[] | null; loading: boolean; error: string | null }
+const repoStore = store<RepoState>({ repos: null, loading: false, error: null });
 
 export async function loadRepos(refresh = false) {
   if (repoStore.get().loading) return;
   repoStore.set({ ...repoStore.get(), loading: true });
-  try { repoStore.set({ repos: await api.repos(refresh), loading: false }); }
-  catch (e) { repoStore.set({ repos: repoStore.get().repos ?? [], loading: false }); toast(errorText(e), true); }
+  try { repoStore.set({ repos: await api.repos(refresh), loading: false, error: null }); }
+  // the lists read before stay (null when none were), so a failure never reads as "nothing listed"
+  catch (e) { repoStore.set({ ...repoStore.get(), loading: false, error: errorText(e) }); toast(errorText(e), true); }
 }
 /** The repos' lists. They load when a screen first asks, unless Settings, Online lookups turned that off: then only
  *  "Check the lists again" (loadRepos(true)) reaches the network. */

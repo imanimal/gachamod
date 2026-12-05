@@ -127,10 +127,12 @@ export function MovePanel() {
 
   return (
     <Panel id="others" title={t("Mods from other managers")} icon="swap" className="tp tp-imm">
-      <p className="hint tp-intro">
-        {t("Brings in each mod with the on or off state, option values, GameBanana link and picture. Presets become profiles. Nothing is deleted.")}
-      </p>
-      {others === null && immInfo === null
+      {failed ? (
+        <p className="hint tp-error row">
+          <span className="grow">{t("Couldn't look for other mod managers: {error}", { error: failed })}</span>
+          <Button size="sm" variant="ghost" icon="refresh" onClick={again}>{t("Try again")}</Button>
+        </p>
+      ) : others === null && immInfo === null
         ? <p className="hint">{t("Looking for other mod managers")}</p>
         : empty && <p className="hint">{t("No other mod manager has {game} mods on this PC.", { game: gameShort(g) })}</p>}
       <ul className="tp-list tp-imm-list">

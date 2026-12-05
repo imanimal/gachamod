@@ -208,7 +208,8 @@ export function registerOnlineDemo() {
       }
       pump();
       emit();
-      return { installed: [], needsChoice: null, notes: [list.length === 1 ? "Installing 1 mod" : `Installing ${list.length} mods`] };
+      const first = list[0]?.split(/[\\/]/).pop() ?? "";
+      return { installed: [], needsChoice: null, notes: [list.length === 1 ? `Installing ${first}` : `Installing ${first} and ${list.length - 1} more`] };
     },
   });
 }

@@ -496,7 +496,8 @@ fn swap_doc(doc: &mut crate::keys::Doc, plan: &HashMap<&str, &Hop>) -> usize {
     edits.len()
 }
 
-/// Fix these mods (the ones with hashes gachamod can swap). Each changed mod gets its own backup.
+/// Fix these mods (the ones with hashes gachamod can swap). Each changed mod gets its own backup. A mod excluded from
+/// automatic fixes is only fixed on its own (the player started the fix on it), never as one of several.
 pub fn fix(shared: &crate::db::Shared, game: &str, ids: &[String]) -> Result<FixAll> {
     let lock = || shared.lock().map_err(|_| Error::Db("The local database is stuck. Restart gachamod".into()));
     let Some(idx) = Index::get(game) else { return Ok(FixAll::default()) };

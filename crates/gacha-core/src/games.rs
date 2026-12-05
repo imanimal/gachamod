@@ -225,7 +225,7 @@ fn not_set_up(id: &str, what: &str) -> Error {
 /// fail together show one toast: installing the loader gives the game its Mods folder too.
 pub fn mods_dir(db: &Db, id: &str) -> Result<PathBuf> {
     let p = paths(db, id)?;
-    let missing = if p.importer_dir.is_none() { "model importer folder" } else { "Mods folder" };
+    let missing = if p.importer_dir.is_none() { "mod loader folder" } else { "Mods folder" };
     let dir = p.mods_dir.as_deref().map(PathBuf::from).ok_or_else(|| not_set_up(id, missing))?;
     if dir.is_dir() { return Ok(dir); }
     if loader_there(&dir) && std::fs::create_dir(&dir).is_ok() { return Ok(dir); }
@@ -242,7 +242,7 @@ fn loader_there(mods: &Path) -> bool {
 /// The Mods folder is saved but isn't on disk. Worded so the message gets its "Mods folders" button (lib/places.ts).
 pub(crate) fn mods_gone(id: &str, dir: &Path) -> Error {
     let name = def(id).map(|g| g.name).unwrap_or(id);
-    Error::NotSetUp(format!("{name} has no Mods folder at {} anymore. Pick it again, or install the mod loader again if it was removed", dir.display()))
+    Error::NotSetUp(format!("{name} has no Mods folder at {} right now. If it's on a drive that isn't plugged in, plug it in. Otherwise pick it again, or install the mod loader again", dir.display()))
 }
 
 /// The saved Mods folder isn't on disk and `mods_dir` won't make it again.

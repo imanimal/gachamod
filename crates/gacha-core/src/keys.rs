@@ -937,15 +937,16 @@ pub(crate) fn carry_key_choices(doc: &mut Doc, choices: &[KeyChoice]) -> bool {
 
 fn find_section<'a>(secs: &'a [Sec], name: &str) -> Option<&'a Sec> { secs.iter().find(|s| s.name.eq_ignore_ascii_case(name)) }
 
-fn not_found(section: &str, ini: &str) -> Error {
-    Error::Invalid(format!("[{section}] isn't in {ini} any more. The mod may have changed; open it again"))
+/// The section or key line the list named isn't in the file now.
+fn not_found(ini: &str) -> Error {
+    Error::Invalid(format!("{ini} changed since this list was read. Close the mod and open it again"))
 }
 
 /// Rebind one line. Returns the old and new readable keys.
 fn rebind_doc(doc: &mut Doc, rel: &str, t: &KeyTarget, binding: &str) -> Result<(String, String)> {
     let secs = sections(doc);
-    let sec = find_section(&secs, &t.section).filter(|s| is_key_section(&s.lower)).ok_or_else(|| not_found(&t.section, rel))?;
-    let line = key_lines(doc, sec).into_iter().find(|l| l.field == t.field && l.index == t.index).ok_or_else(|| not_found(&t.section, rel))?;
+    let sec = find_section(&secs, &t.section).filter(|s| is_key_section(&s.lower)).ok_or_else(|| not_found(rel))?;
+    let line = key_lines(doc, sec).into_iter().find(|l| l.field == t.field && l.index == t.index).ok_or_else(|| not_found(rel))?;
     if line.off { return Err(Error::Invalid("Turn this toggle on first".into())); }
     let old_value = line_value(&line.raw);
     let new_value = compose(&old_value, binding)?;
@@ -964,7 +965,7 @@ fn rebind_doc(doc: &mut Doc, rel: &str, t: &KeyTarget, binding: &str) -> Result<
 /// Turn every key line of a section off or on.
 fn set_off_doc(doc: &mut Doc, rel: &str, section: &str, off: bool) -> Result<()> {
     let secs = sections(doc);
-    let sec = find_section(&secs, section).filter(|s| is_key_section(&s.lower)).ok_or_else(|| not_found(section, rel))?;
+    let sec = find_section(&secs, section).filter(|s| is_key_section(&s.lower)).ok_or_else(|| not_found(rel))?;
     for l in key_lines(doc, sec) {
         if l.off == off { continue; }
         doc.lines[l.at] = if off { format!("{KEY_OFF}{}", l.raw) } else { l.raw };

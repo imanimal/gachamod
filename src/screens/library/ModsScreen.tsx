@@ -174,23 +174,23 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   };
   const owned = !!c?.owned;
   const size = useMemo(() => own.reduce((n, m) => n + m.sizeBytes, 0), [own]);
-  const sub = !loaded && !mods.length ? t("Reading the Mods folder")
+  const scanFill = useProgress(scanning && "library_scan");
+  // the mods couldn't be read: `failure` says so below, so no count or "No mods installed yet" here
+  const sub = failure ? null : !loaded && !mods.length ? t("Reading the Mods folder")
     : char ? (!own.length ? t("No mods installed yet") : on.length ? tn(own.length, "{n} mod, {on} on", "{n} mods, {on} on", { on: on.length }) : tn(own.length, "{n} mod, default outfit", "{n} mods, default outfit"))
     : tn(own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: on.length, size: formatBytes(size) });
 
   const empty = !own.length ? (
     char ? (
       <Empty icon="mods" title={t("No mods for {name} yet", { name: display })}
-        actions={<Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: "online" })} title={t("Look for {name} mods on GameBanana", { name: display })}>{t("Find mods online")}</Button>}>
-        {t("Mods you install for {name} show up here.", { name: display })}
-      </Empty>
+        actions={<Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: "online" })} title={t("Look for {name} mods on GameBanana", { name: display })}>{t("Find mods online")}</Button>} />
     ) : (
       <Empty icon="mods" title={t("No mods yet")}
         actions={<>
           <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
-          <Button icon="refresh" busy={scanning} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
+          <Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
         </>}>
-        {t("Get mods from Browse, or drop a .zip, .7z or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
+        {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
       </Empty>
     )
   ) : <NoMatch v={v} />;

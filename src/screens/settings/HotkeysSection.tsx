@@ -114,16 +114,34 @@ function MenuKeysPanel({ game, name }: { game: GameId; name: string }) {
           </div>
         </>
       )}
+    </Panel>
+  );
+}
+
+/** The key that shows the key list in the game picked in the sidebar. */
+export function KeyListKeySection() {
+  const game = useGame();
+  if (!game) return null;
+  return <KeyListKeyPanel key={game.id} game={game.id} />;
+}
+
+function KeyListKeyPanel({ game }: { game: GameId }) {
+  const kl = useKeyList(game);
+  const s = kl.list?.settings;
+  return (
+    <Panel title={t("Key list key")} icon="keyboard" id="keylist-key">
       <div className="live-menu" id="set-hotkeys-keylist">
         {s ? (
           <div className="live-menu-row">
             <HotkeyField label={t("Key that shows the key list")} value={s.key} bareF keep onChange={(key) => { if (key && key !== s.key) void saveKeyList(game, s, { ...s, key }, kl.settle); }}
               hint={s.on ? undefined : t("The key list is off, so this key does nothing.")} />
             <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "settings", section: "keylist" })}
-              title={t("Opens Key list in game: the key, where it shows and which mods it lists")}>{t("Key list settings")}</Button>
+              title={t("Opens Key list in game: the key, where it shows, and which mods it lists")}>{t("Key list settings")}</Button>
           </div>
-        ) : kl.error ? <p className="hint">{t("Couldn't read the key list: {error}", { error: kl.error })}</p>
-          : <Waiting what={t("Reading the key list")} />}
+        ) : kl.error ? (
+          <p className="hint row"><span>{t("Couldn't read the key list: {error}", { error: kl.error })}</span>
+            <Button size="sm" icon="refresh" onClick={() => void kl.reload()} title={t("Read the mods' keys again")}>{t("Try again")}</Button></p>
+        ) : <Waiting what={t("Reading the key list")} />}
       </div>
     </Panel>
   );

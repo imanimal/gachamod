@@ -122,7 +122,8 @@ function demoLint(game: string): ModProblems[] {
       detail: "ORFix.ini is a copy of ORFix, which the loader already loads from Core\\GIMI\\Libraries. Two copies of a library break the mods that use it. Turn this copy off",
       fix: { kind: "off", ini: "ORFix.ini", from: null, to: null, inis: [] } }]);
     if (list[8]) add(list[8], [{ kind: "missing_library", severity: "warn", ini: iniOf(list[8]),
-      detail: `${iniOf(list[8])} uses RabbitFX (CommandList\\RabbitFX\\Run), which isn't installed, so that step is skipped. RabbitFX is a shared library or another mod`, fix: null }]);
+      detail: `${iniOf(list[8])} uses RabbitFX, which isn't installed, so the parts of the mod that use it don't work`,
+      fix: { kind: "find", ini: iniOf(list[8]), from: null, to: "RabbitFX", inis: [] } }]);
     if (list[9]) add(list[9], [{ kind: "global_trigger", severity: "warn", ini: iniOf(list[9]),
       detail: `[ShaderRegexBody] in ${iniOf(list[9])} runs CheckTextureOverride on ps-t0 for every matching shader in the game, which costs FPS everywhere, not only while this mod's model is on screen`, fix: null }]);
   }
@@ -628,7 +629,7 @@ export function registerModtoolsDemo() {
       const on = merged!.variants.find((v) => v.value === value) ?? merged!.variants[0]!;
       return {
         backup: { id: `split-${demoId()}`, game: g, modId: `${m.id}-split`, modDir: m.path, files: ["merged.ini", ".gachamod.json"], created: [], label: `Split ${m.name} into ${merged!.variants.length} mods`, at: demoNow() },
-        mods: merged!.variants.map((v) => v.name), on: m.enabled ? on.name : null, copiedFiles: merged!.copyFiles, copiedBytes: merged!.copyBytes,
+        mods: merged!.variants.map((v) => v.name), on: m.enabled ? on.name : null, copiedFiles: merged!.copyFiles, copiedBytes: merged!.copyBytes, notes: [],
       };
     },
     fixes_info: async ({ game }): Promise<FixInfo> => {
@@ -646,6 +647,7 @@ export function registerModtoolsDemo() {
       const out: FixAll = { changed: [], skipped: [] };
       for (const row of demoHealth(g).filter((r) => (ids as string[]).includes(r.modId))) {
         const m = findMod(g, row.modId);
+        if (m.noAutoFix && (ids as string[]).length > 1) { out.skipped.push({ modId: m.id, name: m.name, reason: "Excluded from automatic fixes" }); continue; }
         if (row.status === "unfixable") { out.skipped.push({ modId: m.id, name: m.name, reason: row.reasons[0] ?? "" }); continue; }
         if (row.status !== "broken") continue;
         const key = `${g}|${m.id}`;
@@ -668,9 +670,12 @@ export function registerModtoolsDemo() {
     fixers_remove: async ({ game, fileId }) => { fixerFiles.set(String(game), (fixerFiles.get(String(game)) ?? []).filter((x) => x.fileId !== fileId)); },
     fixers_stop_waiting: async () => {},
     fixers_run: async ({ game, fileId, modId }) => demoFixerRun(game, fileId, modId),
-    fixers_run_all: async ({ game, fileId, modIds }): Promise<FixerRun[]> => {
+    fixers_run_all: async ({ game, fileId, modIds, byHand }): Promise<FixerRun[]> => {
+      // mods excluded from automatic fixes are left out, except the one the fix was started on
+      const ids = (modIds as string[]).filter((id) => id === byHand || !findMod(String(game), id).noAutoFix);
+      if (!ids.length && (modIds as string[]).length) throw new Error("Those mods are excluded from automatic fixes");
       const out: FixerRun[] = [];
-      for (const modId of modIds as string[]) out.push(await demoFixerRun(game, fileId, modId));
+      for (const modId of ids) out.push(await demoFixerRun(game, fileId, modId));
       return out;
     },
     fixers_download: async ({ game, req }) => {

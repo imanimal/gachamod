@@ -20,30 +20,39 @@ pub async fn extensions_list(st: State<'_, AppState>) -> Result<Vec<Installed>> 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Cached { at: i64, text: String }
 
-/// Every repo's list. Fetched lists are kept, so a repo that can't be reached shows its last list with `error` set.
-/// Without `refresh`, a list fetched in the last 6 hours is used as it is.
+/// Every repo's list. Lists that read are kept, so a repo that can't be reached, or sends a list this version can't
+/// read, shows its last good list with `error` set. Without `refresh`, a list fetched in the last 6 hours is used as it is.
 #[tauri::command]
 pub async fn extensions_repos(st: State<'_, AppState>, refresh: bool) -> Result<Vec<Repo>> {
     let sources = ext::sources(&*lock(&st.db)?);
     let mut out = Vec::new();
     for source in sources {
         let key = ext::cache_key(&source);
-        let cached = |ttl: i64| -> Option<Cached> { lock(&st.db).ok()?.cache_get(&key, ttl).ok()?.and_then(|t| serde_json::from_str(&t).ok()) };
-        let (text, at, error) = match cached(6 * 3600).filter(|_| !refresh) {
-            Some(c) => (Some(c.text), c.at, None),
+        // a kept list that no longer reads (an older one, or one this version can't take) counts as none
+        let cached = |ttl: i64| -> Option<(ext::Index, i64)> {
+            let c: Cached = lock(&st.db).ok()?.cache_get(&key, ttl).ok()?.and_then(|t| serde_json::from_str(&t).ok())?;
+            ext::parse_index(&c.text).ok().map(|ix| (ix, c.at))
+        };
+        let last_good = |error: String| match cached(30 * 86400) {
+            Some((ix, at)) => (Some(ix), at, Some(error)),
+            None => (None, 0, Some(error)),
+        };
+        let (ix, at, error) = match cached(6 * 3600).filter(|_| !refresh) {
+            Some((ix, at)) => (Some(ix), at, None),
             None => match ext::fetch_index(&st.http, &source).await {
-                Ok(text) => {
-                    let at = gacha_core::db::now();
-                    if let Ok(d) = lock(&st.db) { let _ = d.cache_put(&key, &serde_json::to_string(&Cached { at, text: text.clone() })?); }
-                    (Some(text), at, None)
-                }
-                Err(e) => match cached(30 * 86400) {
-                    Some(c) => (Some(c.text), c.at, Some(e.to_string())),
-                    None => (None, 0, Some(e.to_string())),
+                // only a list that reads is kept, so one that doesn't never hides the last good one
+                Ok(text) => match ext::parse_index(&text) {
+                    Ok(ix) => {
+                        let at = gacha_core::db::now();
+                        if let Ok(d) = lock(&st.db) { let _ = d.cache_put(&key, &serde_json::to_string(&Cached { at, text })?); }
+                        (Some(ix), at, None)
+                    }
+                    Err(e) => last_good(e.to_string()),
                 },
+                Err(e) => last_good(e.to_string()),
             },
         };
-        let ix = text.as_deref().map(ext::parse_index).transpose().unwrap_or_default().unwrap_or_default();
+        let ix = ix.unwrap_or_default();
         let name = if ix.name.trim().is_empty() { url::Url::parse(&source).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default() } else { ix.name };
         out.push(Repo { source, name, submit: ix.submit, packages: ix.packages, error, fetched_at: at });
     }

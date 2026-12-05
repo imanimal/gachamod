@@ -18,7 +18,8 @@ fn run(data: &[u8], seal: bool) -> Result<Vec<u8>> {
         }
     };
     if ok == 0 || out.pbData.is_null() {
-        return Err(Error::Invalid("Windows couldn't protect the saved key".into()));
+        let text = if seal { "Windows couldn't encrypt the key, so it wasn't saved" } else { "Windows couldn't decrypt the saved key. Enter it again" };
+        return Err(Error::Invalid(text.into()));
     }
     // SAFETY: on success the system set pbData to cbData readable bytes
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };

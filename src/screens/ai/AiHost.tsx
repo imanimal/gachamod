@@ -464,7 +464,7 @@ function CliFailure({ r, name, tool, onGo }: { r: CliReply; name: string; tool: 
           title={t("Opens {name} in a separate window to sign in", { name })}>{t("Sign in")}</Button>
       )}
       {r.problem === "node" && <Button size="sm" icon="external" onClick={() => void shell.openUrl("https://nodejs.org/")}>{t("Get Node.js")}</Button>}
-      {r.problem === "key" && isKeyTool(tool) && <ApiKey provider={keyOf(tool)} />}
+      {r.problem === "key" && isKeyTool(tool) && <ApiKey provider={keyOf(tool)} unreadable={keyUnreadable(r, tool)} />}
       {r.problem === "credit" && billing && (
         <Button size="sm" icon="external" onClick={() => void shell.openUrl(billing)} title={t("Opens {url} in your browser", { url: new URL(billing).host })}>{t("Add credit")}</Button>
       )}
@@ -514,8 +514,9 @@ function PreviewView({ p }: { p: Preview }) {
         </div>
       )}
       {p.skipped.length > 0 && (
-        <details className="ai-skipped">
-          <summary><Badge tone="warn">{t("{n} skipped", { n: p.skipped.length })}</Badge> {p.skipped.length === 1 ? t("A part of the answer that can't be used. Click to see them") : t("Parts of the answer that can't be used. Click to see them")}</summary>
+        // open from the start when the skipped parts are all there is, so the reasons show
+        <details className="ai-skipped" open={!p.apply && !p.rows.length && !p.text.length && !p.links.length}>
+          <summary><Badge tone="warn">{t("{n} skipped", { n: p.skipped.length })}</Badge> {p.skipped.length === 1 ? t("One part of the answer can't be used") : t("Parts of the answer can't be used")}</summary>
           <ul>{p.skipped.map((s, i) => <li key={i}>{s}</li>)}</ul>
         </details>
       )}

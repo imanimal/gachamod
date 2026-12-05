@@ -681,6 +681,23 @@ export function modPage(id: number, signal?: AbortSignal): Promise<GbMod | null>
   return itemPage("Mod", id, signal);
 }
 
+/** The names of the files in a download (File/<id>, from GameBanana's own look inside the archive), lowercased.
+ *  Null when GameBanana didn't list them. */
+export async function archiveFiles(fileId: number, signal?: AbortSignal): Promise<Set<string> | null> {
+  const r = (await getJson(`${GB}/File/${fileId}`, signal)) as { _aArchiveFileTree?: unknown } | null;
+  const tree = r?._aArchiveFileTree;
+  if (!tree || typeof tree !== "object") return null;
+  const out = new Set<string>();
+  // folders are objects, files are strings in arrays or under number keys
+  const walk = (t: unknown) => {
+    if (typeof t === "string") out.add(t.toLowerCase());
+    else if (Array.isArray(t)) t.forEach(walk);
+    else if (t && typeof t === "object") Object.values(t).forEach(walk);
+  };
+  walk(tree);
+  return out.size ? out : null;
+}
+
 /** Read a mod's page fresh next time, after a like, subscription or thanks changed its counts. */
 export function forgetModPage(id: number) { memo.delete(`mod:${id}`); }
 
@@ -1542,12 +1559,27 @@ export function updatesAskedAt(mods: ModEntry[]): number | null {
   return at;
 }
 
-/** Library ids of mods that have a newer file on GameBanana than the one installed. */
-export async function checkUpdates(mods: ModEntry[]): Promise<string[]> {
+/** A mod the update check can ask GameBanana about: it came from a mod page there. */
+export const updatable = (m: ModEntry) => m.source?.site === "gamebanana" && (m.source.modId ?? 0) > 0;
+
+/** What an update check found. `ids`: library ids of mods with a newer file on GameBanana than the one installed.
+ *  `tracked`: how many of the mods came from GameBanana. `failed`: how many of those GameBanana didn't answer for
+ *  (offline, a timeout, a busy server), with `error` the first reason; they keep the flag they had. */
+export interface UpdateCheck { ids: string[]; tracked: number; failed: number; error: unknown }
+
+/** Ask GameBanana which of these mods have a newer file. Doesn't throw: what GameBanana didn't answer is counted. */
+/** The key the mod update check's progress goes under (lib/progress.ts). */
+export const UPDATE_CHECK = "gb_update_check";
+
+export async function lookForUpdates(mods: ModEntry[]): Promise<UpdateCheck> {
+  const tracked = mods.filter(updatable);
+  const now = Date.now();
+  const need = [...new Set(tracked.map((m) => m.source!.modId))].filter((id) => { const c = remoteFiles.get(id); return !c || now - c.at > 3_600_000; });
+  const missed = new Set<number>();
+  let error: unknown = null;
+  // the Check for updates buttons fill as the batches come back (useProgress(UPDATE_CHECK))
+  const job = need.length > 50 ? localJob(UPDATE_CHECK) : null;
   try {
-    const tracked = mods.filter((m) => m.source?.site === "gamebanana" && (m.source.modId ?? 0) > 0);
-    const now = Date.now();
-    const need = [...new Set(tracked.map((m) => m.source!.modId))].filter((id) => { const c = remoteFiles.get(id); return !c || now - c.at > 3_600_000; });
     for (let i = 0; i < need.length; i += 50) {
       const batch = need.slice(i, i + 50);
       try {
@@ -1562,14 +1594,15 @@ export async function checkUpdates(mods: ModEntry[]): Promise<string[]> {
         }
       } catch (e) {
         console.warn("GameBanana update check:", e);
+        error ??= e;
+        for (const id of batch) missed.add(id);
       }
+      job?.step(i + batch.length, need.length);
     }
-    // A mod GameBanana didn't answer for (offline, a failed batch) keeps the flag it had.
-    return tracked.filter((m) => { const c = remoteFiles.get(m.source!.modId); return c ? hasNewerFile(m, c.files) : !!m.updateAvailable; }).map((m) => m.id);
-  } catch (e) {
-    console.warn("GameBanana update check:", e);
-    return mods.filter((m) => m.updateAvailable).map((m) => m.id);
-  }
+  } finally { job?.end(); }
+  // A mod GameBanana didn't answer for keeps the flag it had.
+  const ids = tracked.filter((m) => { const c = remoteFiles.get(m.source!.modId); return c && !missed.has(m.source!.modId) ? hasNewerFile(m, c.files) : !!m.updateAvailable; }).map((m) => m.id);
+  return { ids, tracked: tracked.length, failed: tracked.filter((m) => missed.has(m.source!.modId)).length, error };
 }
 
 // ── queueing ──

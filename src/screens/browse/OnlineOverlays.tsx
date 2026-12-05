@@ -200,7 +200,7 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
     // the mod's own game, when it isn't the one on screen (lib/gbLinks.ts)
     const where = linkGame(mod, games, here);
     if (where.kind === "other") {
-      toast(where.name ? t("That mod is for {game}, which isn't set up in gachamod", { game: where.name }) : t("That mod is for a game that isn't set up here"), true);
+      toast(where.name ? t("That mod is for {game}, which gachamod doesn't manage", { game: where.name }) : t("That mod is for a game gachamod doesn't manage"), true);
       return;
     }
     if (where.kind === "none") { toast(t("Set up a game first, then open the link again"), true); return; }
@@ -215,7 +215,9 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
     }
     if (plan.kind === "setup") {
       // nothing downloads into nowhere: set the game up, then the same link goes on
-      toast(t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: gameShort(game) }), true, {
+      toast(game.modsDir
+        ? t("{game} has no Mods folder there right now. If it's on a drive that isn't plugged in, plug it in. Otherwise pick it again, or install the mod loader again", { game: gameShort(game) })
+        : t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: gameShort(game) }), true, {
         label: canInstallLoader(game) ? t("Install mod loader") : t("Find Mods folder"),
         run: () => void getReady(game.id).then((ok) => { if (ok) void openLink(url, allGames()); }),
       });

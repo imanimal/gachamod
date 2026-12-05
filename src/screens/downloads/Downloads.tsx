@@ -454,8 +454,8 @@ export function Downloads() {
   });
 
   const gameName = (id: string) => { const g = games.find((x) => x.id === id); return g ? shortName(g) : id; };
-  /** The game a failed download had nowhere to go in (no Mods folder yet), or null. */
-  const noFolder = (i: QueueItem) => { const g = games.find((x) => x.id === i.req.game); return g && !g.modsDir ? g : null; };
+  /** The game a failed download had nowhere to go in (no Mods folder yet, or the saved one is gone), or null. */
+  const noFolder = (i: QueueItem) => { const g = games.find((x) => x.id === i.req.game); return g && (!g.modsDir || g.modsMissing) ? g : null; };
   /** Failed rows a plain Retry can help (not the ones still missing a Mods folder). */
   const retryable = (list: QueueItem[]) => list.filter((i) => i.state === "failed" && !noFolder(i));
   const retryAll = (list: QueueItem[]) => act(() => Promise.all(retryable(list).map((i) => queue.retry(i.id))));

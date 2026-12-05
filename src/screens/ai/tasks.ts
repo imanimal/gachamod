@@ -272,7 +272,7 @@ const modsTask: TaskDef = {
         const { rows, skipped, patches } = readChanges(r.changes, mods, names, game);
         const label = tn(patches.length, "Changed {n} mod with the AI helper", "Changed {n} mods with the AI helper");
         return {
-          summary: patches.length ? tn(patches.length, "{n} mod changes", "{n} mods change") : t("Nothing to change"),
+          summary: patches.length ? tn(patches.length, "{n} mod changes", "{n} mods change") : skipped.length ? allSkipped(skipped.length) : t("Nothing to change"),
           rows, skipped, text: [], links: [],
           apply: patches.length ? applyPatches(game, patches, label) : undefined,
         };
@@ -305,16 +305,16 @@ const customTask: TaskDef = {
       prompt,
       files: ctx?.files,
       shares: [t("What you typed"), ...(mods.length ? [total > all.length
-        ? tn(mods.length, "Names, folder names, characters and tags of {n} mod (from the first {first})", "Names, folder names, characters and tags of {n} mods (from the first {first})", { first: all.length })
-        : tn(mods.length, "Names, folder names, characters and tags of {n} mod", "Names, folder names, characters and tags of {n} mods")] : []),
+        ? tn(mods.length, "Names, folder names, characters, and tags of {n} mod (from the first {first})", "Names, folder names, characters, and tags of {n} mods (from the first {first})", { first: all.length })
+        : tn(mods.length, "Names, folder names, characters, and tags of {n} mod", "Names, folder names, characters, and tags of {n} mods")] : []),
       ...(ctx ? [FILES_SHARE()] : []),
-      ...(library.length ? [tn(library.length, "Names, folders, characters, tags and creators of your {n} mod", "Names, folders, characters, tags and creators of your {n} mods")] : [])],
+      ...(library.length ? [tn(library.length, "Names, folders, characters, tags, and creators of your {n} mod", "Names, folders, characters, tags, and creators of your {n} mods")] : [])],
       read(reply) {
         const r = obj(reply, t("The answer"), ["answer", "changes"]);
         const { rows, skipped, patches } = mods.length ? readChanges(r.changes, mods, names, game) : { rows: [], skipped: [], patches: [] };
         const answer = optStr(r.answer, 6000);
         return {
-          summary: patches.length ? tn(patches.length, "{n} mod changes", "{n} mods change") : answer ? t("The chatbot's answer") : t("Nothing in the answer"),
+          summary: patches.length ? tn(patches.length, "{n} mod changes", "{n} mods change") : answer ? t("The chatbot's answer") : skipped.length ? allSkipped(skipped.length) : t("Nothing in the answer"),
           rows, skipped, text: answer ? answer.split(/\n+/) : [], links: [],
           apply: patches.length ? applyPatches(game, patches, tn(patches.length, "Changed {n} mod with the AI helper", "Changed {n} mods with the AI helper")) : undefined,
         };
@@ -425,7 +425,7 @@ function readDraws(reply: unknown, game: GameState, mods: Array<{ mod: ModEntry;
     picks.push({ mod: it.mod, draw });
   });
   return {
-    summary: picks.length ? tn(picks.length, "Toggles of {n} mod will work only while on screen", "Toggles of {n} mods will work only while on screen") : t("Nothing to change"),
+    summary: picks.length ? tn(picks.length, "Toggles of {n} mod will work only while on screen", "Toggles of {n} mods will work only while on screen") : skipped.length ? allSkipped(skipped.length) : t("Nothing to change"),
     rows, skipped, text: [], links: [],
     apply: picks.length ? async () => {
       const done: Array<{ game: string; modId: string; backup: Backup }> = [];

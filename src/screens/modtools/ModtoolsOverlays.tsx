@@ -16,6 +16,7 @@ import { Badge, Button, Checkbox, Dialog, Progress, Segmented, Skeleton, TextFie
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
+import { placeFor } from "../../lib/places";
 import { notesText, oxford } from "../../lib/notes";
 import { conflictKey, fileName, fixSeenKey, markModSeen, markProblemsSeen, setProblemsCount } from "./toolsBadge";
 import { useBrokenOn } from "../../lib/fixes";
@@ -354,9 +355,15 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
       ) : (
         <div className="pack-body stack">
           <p className="pack-what">{summary}</p>
-          {pack.games.filter((g) => !g.ready).map((g) => (
-            <p key={g.game} className="hint pack-skip"><Icon name="warn" /> {g.note ? tb(g.note) : t("{game} isn't set up here.", { game: gameName(g) })} {tn(g.mods, "{n} mod stays out.", "{n} mods stay out.")}</p>
-          ))}
+          {pack.games.filter((g) => !g.ready).map((g) => {
+            const why = g.note ? tb(g.note) : t("{game} isn't set up here.", { game: gameName(g) });
+            // the setting it names ("Game folders"), which closes this; the file opens again once the game is set up
+            const place = placeFor(why);
+            return (
+              <p key={g.game} className="hint pack-skip"><Icon name="warn" /> <span className="grow">{why} {tn(g.mods, "{n} mod stays out.", "{n} mods stay out.")}</span>
+                {place && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { onClose(); void place.run(); }}>{place.label}</Button>}</p>
+            );
+          })}
           <ul ref={modList} className="pack-mods" aria-label={t("Mods in the file")}>
             {pack.mods.map((m, i) => (
               <PackRow key={m.index} m={m}

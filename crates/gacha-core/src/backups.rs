@@ -36,14 +36,18 @@ pub struct Backup {
     /// yet. One left like this by a run that never finished (the app was closed) is trimmed when backups are listed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
-    /// Taken before a fix (a hash swap, an ORFix call, a fixer run). The mod's details list these with Undo, since a
-    /// fix can break a mod; the edits gachamod makes for itself (in-game switching, key changes) aren't listed.
+    /// Taken before a fix (a hash swap, an ORFix call, a fixer run), as opposed to an edit gachamod makes for itself
+    /// (in-game switching, key changes). The mod's details list both with Undo.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix: bool,
     /// The mod's files are as they were before this change, so it is undone. Only filled in by `list` for one mod,
     /// never saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undone: bool,
+    /// The mod's files moved since (it was split, combined with other mods or a part turned off), so the copies no
+    /// longer fit its folder and `restore` refuses them. Only filled in by `list` for one mod, never saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// Open backups a change in this run of the app is still working on.
@@ -113,7 +117,37 @@ pub fn take_open(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[Str
     b.open = true;
     b.fix = true;
     active().insert(b.id.clone());
-    std::fs::write(root(db).join(&b.id).join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
+    write_manifest(&root(db).join(&b.id), &b)?;
+    Ok(b)
+}
+
+/// A backup of renames already made, taken afterwards (an install turned some of the mod's inis off before the mod
+/// had an id). Each file is saved under its old name and its new name counts as created, so a restore renames it
+/// back. Listed with the mod's fixes.
+pub fn take_renamed(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, renamed: &[(String, String)], label: &str) -> Result<Backup> {
+    let news: Vec<String> = renamed.iter().map(|(_, to)| to.replace('\\', "/")).collect();
+    let mut b = take(db, game, mod_id, mod_dir, &news, label)?;
+    let dir = root(db).join(&b.id);
+    let moved = (|| {
+        b.files.clear();
+        b.created.clear();
+        for (from, to) in renamed {
+            let (from, to) = (from.replace('\\', "/"), to.replace('\\', "/"));
+            let saved = inside(&dir, &to)?;
+            if !saved.is_file() { continue; }
+            let dst = inside(&dir, &from)?;
+            if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
+            std::fs::rename(&saved, &dst)?;
+            b.files.push(from);
+            b.created.push(to);
+        }
+        b.fix = true;
+        write_manifest(&dir, &b)
+    })();
+    if let Err(e) = moved {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
     Ok(b)
 }
 
@@ -155,8 +189,14 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
 
 fn read_manifest(root: &Path, id: &str) -> Result<Backup> {
     if id.contains(['/', '\\', '.']) { return Err(Error::Invalid("Bad backup id".into())); }
-    let text = std::fs::read(root.join(id).join("manifest.json")).map_err(|_| Error::Invalid("That backup is gone".into()))?;
-    Ok(serde_json::from_slice(&text)?)
+    let text = std::fs::read(root.join(id).join("manifest.json")).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { Error::Invalid("That backup is gone".into()) } else { e.into() }
+    })?;
+    let mut b: Backup = serde_json::from_slice(&text).map_err(|_| Error::Invalid("That backup is damaged, so it can't be restored".into()))?;
+    // the folder's name is the id: one written in the file ("", "..") could point trimming and pruning at the whole
+    // backups folder
+    b.id = id.to_string();
+    Ok(b)
 }
 
 /// Put a backup's files back. Returns the backup of what was there before, so the restore can be undone.
@@ -173,27 +213,70 @@ fn restore_in(root: &Path, id: &str, current_dir: Option<PathBuf>) -> Result<Bac
     let b = read_manifest(root, id)?;
     let mod_dir = current_dir.unwrap_or_else(|| PathBuf::from(&b.mod_dir));
     if !mod_dir.is_dir() { return Err(Error::Invalid("The mod's folder is gone".into())); }
+    if !fits(&b, &mod_dir) {
+        return Err(Error::Invalid("The mod's files moved since this change (split, combined with other mods or a part turned off), so gachamod leaves them as they are".into()));
+    }
     let touched: Vec<String> = b.files.iter().chain(&b.created).cloned().collect();
     let before = take_in(root, &b.game, &b.mod_id, &mod_dir, &touched, &format!("Before undoing: {}", b.label))?;
-    for rel in &b.files {
-        let dst = inside(&mod_dir, rel)?;
-        if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
-        std::fs::copy(inside(&root.join(id), rel)?, &dst)?;
-    }
-    for rel in &b.created {
-        let p = inside(&mod_dir, rel)?;
-        if p.is_file() { std::fs::remove_file(p)?; }
+    if let Err(e) = put_back(root, &b, &mod_dir) {
+        // a restore cut short (a file in use) puts back what was there, so the mod is never left half one way
+        if put_back(root, &before, &mod_dir).is_ok() { let _ = std::fs::remove_dir_all(root.join(&before.id)); }
+        return Err(e);
     }
     Ok(before)
+}
+
+/// `mod_dir` still holds what the backup was taken of. Copies put back after the mod moved into a folder with others
+/// (or was split) would land beside the files they belong to, and copies of a part turned off since would bring back
+/// a live folder with only those files in it.
+fn fits(b: &Backup, mod_dir: &Path) -> bool {
+    let moved = Path::new(&b.mod_dir) != mod_dir;
+    let here = |r: &String| inside(mod_dir, r).ok();
+    (!moved || b.files.iter().chain(&b.created).filter_map(here).any(|p| p.exists()))
+        && b.files.iter().filter_map(here).all(|p| p.parent().is_some_and(Path::is_dir))
+}
+
+/// Copy a backup's files into `mod_dir` and remove the ones its change created.
+fn put_back(root: &Path, b: &Backup, mod_dir: &Path) -> Result<()> {
+    for rel in &b.files {
+        let dst = inside(mod_dir, rel)?;
+        if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
+        copy_over(&inside(&root.join(&b.id), rel)?, &dst)?;
+    }
+    for rel in &b.created {
+        let p = inside(mod_dir, rel)?;
+        if p.is_file() { std::fs::remove_file(p)?; }
+    }
+    Ok(())
+}
+
+/// Copy `src` over `dst` through a file next to it, so a copy cut short (a full disk) never leaves `dst` half
+/// written. A link is written through, like the change was.
+fn copy_over(src: &Path, dst: &Path) -> Result<()> {
+    let dst = match std::fs::symlink_metadata(dst) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(dst)?,
+        _ => dst.to_path_buf(),
+    };
+    let mut name = dst.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".gachamod-tmp");
+    let tmp = dst.with_file_name(name);
+    let copied = std::fs::copy(src, &tmp).and_then(|_| std::fs::OpenOptions::new().write(true).open(&tmp)?.sync_all());
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    if let Err(e) = crate::ini::rename_retry(&tmp, &dst) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Trim a backup taken before a change whose files weren't known in advance: keep the copies of `changed`, note
 /// `created` (removed on restore) and drop the rest. None, with the backup gone, when nothing changed.
 pub fn keep_only(db: &Db, mut b: Backup, changed: &[String], created: &[String]) -> Result<Option<Backup>> {
     let dir = root(db).join(&b.id);
-    for rel in b.files.iter().filter(|r| !changed.contains(r)) {
-        let _ = std::fs::remove_file(inside(&dir, rel)?);
-    }
+    let dropped: Vec<String> = b.files.iter().filter(|r| !changed.contains(r)).cloned().collect();
     b.files.retain(|r| changed.contains(r));
     b.open = false;
     active().remove(&b.id);
@@ -202,11 +285,17 @@ pub fn keep_only(db: &Db, mut b: Backup, changed: &[String], created: &[String])
         let _ = std::fs::remove_dir_all(&dir);
         return Ok(None);
     }
-    std::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&b)?)?;
+    // the manifest first: when it can't be written (a full disk), every copy is still there for Undo
+    write_manifest(&dir, &b)?;
+    for rel in &dropped {
+        if let Ok(p) = inside(&dir, rel) { let _ = std::fs::remove_file(p); }
+    }
     Ok(Some(b))
 }
 
-/// Backups, newest first, optionally for one game or one mod. For one mod, each says whether it is undone.
+/// Backups, newest first, optionally for one game or one mod. For one mod, each says whether it is undone or no
+/// longer fits the mod's folder. A merged mod's split is kept under "<id>-split" (merged.rs, so a restore goes to the
+/// folder it was taken in) and lists with the mod that kept the id.
 pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Backup>> {
     let root = root(db);
     let mut out = vec![];
@@ -214,7 +303,8 @@ pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Bac
     for e in rd.flatten() {
         let Some(id) = e.file_name().to_str().map(String::from) else { continue };
         let Ok(mut b) = read_manifest(&root, &id) else { continue };
-        if game.is_some_and(|g| g != b.game) || mod_id.is_some_and(|m| m != b.mod_id) { continue; }
+        let of = |m: &str| m == b.mod_id || b.mod_id.strip_suffix("-split") == Some(m);
+        if game.is_some_and(|g| g != b.game) || mod_id.is_some_and(|m| !of(m)) { continue; }
         b.fix |= fix_label(&b.label);
         // left open by a run that never finished: trim it now (one a run is still working on is left out)
         if b.open {
@@ -228,7 +318,8 @@ pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Bac
     if mod_id.is_some() {
         for b in &mut out {
             let dir = crate::library::mod_path(db, &b.game, &b.mod_id).ok().filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(&b.mod_dir));
-            b.undone = is_undone(&root.join(&b.id), &dir, b);
+            b.moved = !fits(b, &dir);
+            b.undone = !b.moved && is_undone(&root.join(&b.id), &dir, b);
         }
     }
     Ok(out)
@@ -470,6 +561,77 @@ mod tests {
         assert!(!root.join(&b.id).exists() && !root.join("before-reset-2026-11-18 165959").exists());
         assert!(m.join("a.ini").is_file(), "the mod's own files stay");
         assert_eq!(entries_in(&root).len(), 2);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_manifest_never_names_another_folder() {
+        let base = temp("id");
+        let (root, m) = (base.join("backups"), base.join("mod"));
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("a.ini"), "a").unwrap();
+        let b = take_in(&root, "zzz", "7", &m, &["a.ini".into()], "Fix").unwrap();
+        // a manifest edited by hand (or damaged) whose id is the whole backups folder
+        let manifest = root.join(&b.id).join("manifest.json");
+        let text = std::fs::read_to_string(&manifest).unwrap().replace(&format!("\"{}\"", b.id), "\"\"");
+        std::fs::write(&manifest, text).unwrap();
+        assert_eq!(read_manifest(&root, &b.id).unwrap().id, b.id);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_backup_cut_short_leaves_nothing() {
+        let base = temp("short");
+        let (root, m) = (base.join("backups"), base.join("mod"));
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("a.ini"), "a").unwrap();
+        assert!(take_in(&root, "zzz", "7", &m, &["a.ini".into(), "../x.ini".into()], "Fix").is_err());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_restore_cut_short_puts_the_files_back_as_they_were() {
+        let base = temp("rollback");
+        let (root, m) = (base.join("backups"), base.join("mod"));
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("a.ini"), "old a").unwrap();
+        std::fs::write(m.join("b.ini"), "old b").unwrap();
+        let b = take_in(&root, "zzz", "7", &m, &["a.ini".into(), "b.ini".into()], "Fix").unwrap();
+        std::fs::write(m.join("a.ini"), "new a").unwrap();
+        // b.ini can't be written now: a folder took its place
+        std::fs::remove_file(m.join("b.ini")).unwrap();
+        std::fs::create_dir_all(m.join("b.ini")).unwrap();
+        assert!(restore_in(&root, &b.id, None).is_err());
+        assert_eq!(std::fs::read_to_string(m.join("a.ini")).unwrap(), "new a");
+        assert!(m.join("b.ini").is_dir());
+        let left: Vec<String> = std::fs::read_dir(&m).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left.len(), 2, "no copies left beside the files: {left:?}");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "the copy taken before the restore goes with it");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A mod combined with others moves into a new folder: its old backups would put copies beside it.
+    #[test]
+    fn a_backup_that_no_longer_fits_the_mod_is_refused() {
+        let base = temp("moved");
+        let (root, m) = (base.join("backups"), base.join("mod"));
+        std::fs::create_dir_all(m.join("Part")).unwrap();
+        std::fs::write(m.join("a.ini"), "old a").unwrap();
+        std::fs::write(m.join("Part/b.ini"), "old b").unwrap();
+        let b = take_in(&root, "zzz", "7", &m, &["a.ini".into()], "Fix").unwrap();
+        let p = take_in(&root, "zzz", "7", &m, &["Part/b.ini".into()], "Fix").unwrap();
+        let top = base.join("top");
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::rename(&m, top.join("mod")).unwrap();
+        assert!(restore_in(&root, &b.id, Some(top.clone())).is_err());
+        assert!(!top.join("a.ini").exists());
+        // a folder only renamed (turned off, moved to another group) still has the files
+        assert!(restore_in(&root, &b.id, Some(top.join("mod"))).is_ok());
+        // a part turned off since: its file would bring the part back with nothing else in it
+        std::fs::rename(top.join("mod/Part"), top.join("mod/DISABLED Part")).unwrap();
+        assert!(restore_in(&root, &p.id, Some(top.join("mod"))).is_err());
+        assert!(!top.join("mod/Part").exists());
         let _ = std::fs::remove_dir_all(base);
     }
 

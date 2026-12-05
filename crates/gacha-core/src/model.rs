@@ -112,6 +112,10 @@ pub struct Sidecar {
     /// for the character's usual look. Wins over what outfits.rs finds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outfit: Option<String>,
+    /// The player fixed the mod by hand: fixes that run on many mods at once or by themselves leave its files alone
+    /// (Fix all, game update fixes, fixer tools). A fix started on this one mod still runs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_auto_fix: bool,
 }
 
 pub const SIDECAR_FILE: &str = ".gachamod.json";
@@ -178,6 +182,9 @@ pub struct ModEntry {
     /// The user picked `outfit` (or picked the usual look), so it isn't a guess.
     #[serde(default)]
     pub outfit_set: bool,
+    /// Left out of fixes that run on many mods at once or by themselves (Sidecar::no_auto_fix).
+    #[serde(default)]
+    pub no_auto_fix: bool,
 }
 
 impl ModEntry {

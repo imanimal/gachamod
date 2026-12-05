@@ -87,15 +87,21 @@ async fn send_with(http: &reqwest::Client, cookie: &str, method: reqwest::Method
     if method != reqwest::Method::GET {
         req = req.header("Content-Type", "application/json").body(body.map_or_else(|| "{}".to_string(), Value::to_string));
     }
-    let r = req.send().await?;
+    let r = req.send().await.map_err(|e| Error::unreachable("GameBanana", e.without_url()))?;
     let status = r.status().as_u16();
     let text = r.text().await.unwrap_or_default();
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let code = body.get("_sErrorCode").and_then(Value::as_str).unwrap_or_default();
     if status == 401 || code == "LOGIN_REQUIRED" { return Err(Error::Invalid(SIGNED_OUT.into())); }
     if !(200..300).contains(&status) || !code.is_empty() {
-        let msg = body.get("_sErrorMessage").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or("Try again in a minute");
-        return Err(Error::Http { status, message: msg.to_string() });
+        if let Some(msg) = body.get("_sErrorMessage").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+            return Err(Error::Http { status, message: msg.to_string() });
+        }
+        return Err(match status {
+            404 | 410 => Error::Invalid("GameBanana doesn't have that anymore".into()),
+            429 | 500..=599 => Error::Http { status, message: "Try again in a minute".into() },
+            _ => Error::Http { status, message: "It didn't go through. Try it on GameBanana's site".into() },
+        });
     }
     Ok(body)
 }
@@ -105,21 +111,28 @@ fn user_from(id: u64, page: &Value) -> GbUser {
     GbUser { id, name: s("_sName").unwrap_or_else(|| format!("Member {id}")), avatar: s("_sHdAvatarUrl").or_else(|| s("_sAvatarUrl")) }
 }
 
-/// Who the cookie signs in as, or None when it doesn't. GameBanana's own pages read the member from
-/// `apiv13/Member/UiConfig` (`_bIsLoggedIn`, `_idMemberRow`, `_sAvatarUrl`); `apiv11/Member/Session` only says
-/// whether someone is signed in, so it is the fallback.
+/// Who the cookie signs in as, or None when GameBanana answers that it doesn't. GameBanana's own pages read the member
+/// from `apiv13/Member/UiConfig` (`_bIsLoggedIn`, `_idMemberRow`, `_sAvatarUrl`); `apiv11/Member/Session` only says
+/// whether someone is signed in, so it is the fallback. A request that fails (offline, turned away) is an error, not
+/// None.
 pub async fn whoami(http: &reqwest::Client, cookie: &str) -> Result<Option<GbUser>> {
+    let session = move || async move {
+        match send(http, cookie, reqwest::Method::GET, &format!("{API11}/Member/Session")).await {
+            Err(e) if is_signed_out(&e) => Ok(None),
+            r => r.map(Some),
+        }
+    };
     let ui = match send(http, cookie, reqwest::Method::GET, &format!("{API13}/Member/UiConfig")).await {
         Ok(v) => v,
         Err(e) if is_signed_out(&e) => return Ok(None),
-        Err(_) => send(http, cookie, reqwest::Method::GET, &format!("{API11}/Member/Session")).await.unwrap_or(Value::Null),
+        Err(_) => match session().await? { Some(v) => v, None => return Ok(None) },
     };
     if ui.get("_bIsLoggedIn").and_then(Value::as_bool) == Some(false) { return Ok(None); }
     let id = ["_idMemberRow", "_idRow"].iter().find_map(|k| ui.get(*k).and_then(id_of))
         .or_else(|| ui.get("_aMember").and_then(|m| m.get("_idRow")).and_then(id_of));
     let Some(id) = id else {
         // signed in, but the answer doesn't say who: ask the session the other way before giving up
-        let s = send(http, cookie, reqwest::Method::GET, &format!("{API11}/Member/Session")).await.unwrap_or(Value::Null);
+        let Some(s) = session().await? else { return Ok(None) };
         let Some(id) = s.get("_idMemberRow").and_then(id_of) else { return Ok(None) };
         let page = send(http, cookie, reqwest::Method::GET, &format!("{API11}/Member/{id}/ProfilePage")).await.unwrap_or(Value::Null);
         return Ok(Some(user_from(id, &page)));
@@ -342,7 +355,11 @@ mod dpapi {
                 CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
             }
         };
-        if ok == 0 || out.pbData.is_null() { return Err(Error::Invalid("Windows couldn't protect the GameBanana session".into())); }
+        if ok == 0 || out.pbData.is_null() {
+            let text = if seal { "Windows couldn't encrypt the GameBanana session, so you'll need to sign in again" }
+                else { "Windows couldn't decrypt the GameBanana session, so you'll need to sign in again" };
+            return Err(Error::Invalid(text.into()));
+        }
         // SAFETY: on success the system set pbData to cbData readable bytes
         let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
         unsafe { LocalFree(out.pbData as _) };

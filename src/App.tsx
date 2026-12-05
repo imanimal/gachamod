@@ -204,12 +204,14 @@ export function App() {
             run: () => void getReady(f.game).then((ok) => { if (ok) queueApi.retry(f.item).catch((e) => toast(errorText(e), true)); }) });
           return;
         }
+        // a failed download or install can be tried again from the toast, as from its row in Downloads
+        const retry = f ? { label: t("Retry"), run: () => { queueApi.retry(f.item).catch((e) => toast(errorText(e), true)); } } : undefined;
         const show = f?.file ?? p.reveal;
         if (!o && show) {
-          toast(p.text, !!p.bad, { label: f?.file ? t("Show file") : t("Show folder"), run: () => { shellApi.revealPath(show).catch((e) => toast(errorText(e), true)); } });
+          toast(p.text, !!p.bad, { label: f?.file ? t("Show file") : t("Show folder"), run: () => { shellApi.revealPath(show).catch((e) => toast(errorText(e), true)); } }, retry);
           return;
         }
-        toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId) : undefined);
+        toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId) : retry);
       })),
       // a newer gachamod downloaded in the background (commands/app.rs)
       held(appUpdate.onReady((p) => {

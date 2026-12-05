@@ -131,12 +131,15 @@ function onScreenNames(info: LiveInfo | null): Seen {
   return { here, lead: here.length ? here : last ? [last] : [] };
 }
 
-/** The game's installed mods (null while reading), read again each time the menu opens and when the library changes. */
-function useMods(game: GameId, opened: number): [ModEntry[] | null, () => Promise<void>] {
+/** The game's installed mods (null while reading), read again each time the menu opens and when the library changes.
+ *  The third value is why the last read failed, or null. */
+function useMods(game: GameId, opened: number): [ModEntry[] | null, () => Promise<void>, string | null] {
   const [mods, setMods] = useState<ModEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
   const load = useCallback(
-    () => library.list(game).then((l) => { if (live.current) setMods(l); }).catch(() => { if (live.current) setMods((m) => m ?? []); }),
+    () => library.list(game).then((l) => { if (live.current) { setMods(l); setError(null); } })
+      .catch((e) => { if (live.current) { setMods((m) => m ?? []); setError(errorText(e)); } }),
     [game]);
   useEffect(() => {
     live.current = true;
@@ -144,12 +147,12 @@ function useMods(game: GameId, opened: number): [ModEntry[] | null, () => Promis
     const off = held(library.onChanged((p) => { if (p.game === game) void load(); }));
     return () => { live.current = false; off(); };
   }, [game, opened, load]);
-  return [mods, load];
+  return [mods, load, error];
 }
 
 function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState | null; opened: number; openTab: "keys" | null }) {
   const info = useLive(game);
-  const [mods, reloadMods] = useMods(game, opened);
+  const [mods, reloadMods, modsError] = useMods(game, opened);
   const kl = useKeyList(game, opened);
   const keysOn = kl.list?.settings.on ?? true;
   const tabList = keysOn ? TABS : TABS.filter((x) => x !== "keys");
@@ -565,7 +568,12 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
           : (<>
             <div className="ov-side">
               <SearchField className="ov-find" value={q} onChange={setQ} placeholder={t("Find a character")} onEnter={toSkins} />
-              {!shown.length ? <p className="muted ov-none">{words ? t("No character or skin has that name.") : t("No mods yet. Find some in Browse.")}</p> : (
+              {!shown.length ? (modsError && !mods?.length
+                ? <div className="ov-empty bad">
+                    <p>{t("Couldn't read your mods: {error}", { error: modsError })}</p>
+                    <Button size="sm" icon="refresh" onClick={() => void reloadMods()} title={t("Read the mods again")}>{t("Try again")}</Button>
+                  </div>
+                : <p className="muted ov-none">{words ? t("No character or skin has that name.") : t("No mods yet. Find some in Browse.")}</p>) : (
             <nav className="ov-rail" aria-label={t("Characters")}>
               {shown.map((w, i) => (
                 <button key={w.name} type="button" className={`ov-who${w === who ? " on" : ""}`} style={{ "--i": Math.min(i, 14) } as React.CSSProperties}

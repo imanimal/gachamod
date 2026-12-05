@@ -162,7 +162,7 @@ fn body(db: &Db, r: &Report) -> Result<Value> {
 
 /// Send the results now. Works with usage counts off; it's the player's own choice to send.
 pub async fn send(http: &reqwest::Client, db: &Shared, r: Report) -> Result<()> {
-    let b = { let d = db.lock().map_err(|_| Error::Invalid("The database is busy. Try again".into()))?; body(&d, &r)? };
+    let b = { let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?; body(&d, &r)? };
     telemetry::post_hand_sent(http, &b, "The check").await?;
     logs::info(format!("game check sent for {}", r.game));
     Ok(())

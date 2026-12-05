@@ -154,7 +154,10 @@ export async function importOwned(game: GameId, from: OwnedSource): Promise<Owne
     return r.unknown.length ? t("{text}, {n} not recognised", { text: there, n: r.unknown.length }) : there;
   };
   if (!r.added.length) {
-    toast(more(r.already === 1 ? t("That one was already marked as owned") : t("All {n} were already marked as owned", { n: r.already })));
+    // nothing in it matched a character: say that, never "All 0 were already marked"
+    toast(r.already ? more(r.already === 1 ? t("That one was already marked as owned") : t("All {n} were already marked as owned", { n: r.already }))
+      : r.unknown.length ? tn(r.unknown.length, "Didn't recognise the name in it", "Didn't recognise any of the {n} names in it")
+      : t("Found no {noun} in it", { noun: charNoun(r.game).toLowerCase() }), !r.already);
     return r;
   }
   const named = r.added.length <= NAMED;

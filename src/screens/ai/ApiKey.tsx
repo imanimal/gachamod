@@ -32,7 +32,8 @@ function words(p: KeyProvider) {
   }
 }
 
-export function ApiKey({ provider }: { provider: KeyProvider }) {
+/** `unreadable`: the saved key can't be opened on this PC (the helper said so above), so it isn't called working. */
+export function ApiKey({ provider, unreadable }: { provider: KeyProvider; unreadable?: boolean }) {
   const saved = useAiKeys().includes(provider);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +56,7 @@ export function ApiKey({ provider }: { provider: KeyProvider }) {
   if (saved) {
     return (
       <div className="ai-key">
-        <span className="hint">{w.saved}</span>
+        {!unreadable && <span className="hint">{w.saved}</span>}
         <div className="row">
           <Button size="sm" variant="ghost" icon="trash" onClick={() => void removeAiKey(provider).catch((e) => toast(errorText(e), true))}
             title={t("Forgets the {name} key", { name: KEYS[provider].name })}>{t("Remove key")}</Button>

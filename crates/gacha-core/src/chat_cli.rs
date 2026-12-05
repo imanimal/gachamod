@@ -622,10 +622,22 @@ fn is_usage_limit(message: &str) -> bool {
     .any(|w| m.contains(w))
 }
 
+/// What the CLIs say when they aren't signed in or their key is bad, as whole phrases: a bare "token" or "401" would
+/// also match "Unexpected token" in a JSON error or "exceeds the maximum number of tokens".
+const SIGNED_OUT: &[&str] = &[
+    "not logged in", "not signed in", "please log in", "please login", "please sign in", "log in again", "sign in again",
+    "login required", "failed to login", "failed to log in", "run /login", "codex login", "logged out",
+    "authentication required", "authentication failed", "authentication_error", "not authenticated", "unauthenticated",
+    "failed to authenticate", "please authenticate", "re-authenticate", "auth method", "gemini_api_key",
+    "invalid api key", "invalid_api_key", "incorrect api key", "api key not valid", "invalid x-api-key",
+    "status 401", "status: 401", "status code 401", "401 unauthorized", "error: 401",
+    "token has expired", "could not be refreshed",
+];
+
 /// What usually went wrong, from the CLI's words.
 fn problem_of(message: &str) -> &'static str {
     let m = message.to_lowercase();
-    if ["login", "log in", "sign in", "authenticat", "auth method", "api key", "gemini_api_key", "credential", "unauthorized", "401", "oauth", "token"].iter().any(|k| m.contains(k)) {
+    if SIGNED_OUT.iter().any(|k| m.contains(k)) {
         "signin"
     } else if m.contains("unknown option") || m.contains("unexpected argument") || m.contains("unrecognized") {
         "outdated"
@@ -962,6 +974,29 @@ mod tests {
         assert_eq!(problem_of("Something odd"), "failed");
         let reply = Reader::default().finish(false, "first\nlast line\n\n");
         assert_eq!(reply.error.as_deref(), Some("last line"));
+    }
+
+    #[test]
+    fn reads_sign_in_problems_by_whole_phrases() {
+        for signed_out in [
+            "Not logged in · Please run /login",
+            "Invalid API key · Please run /login",
+            "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"OAuth token has expired.\"}}",
+            "stream error: unexpected status 401 Unauthorized",
+            "API key not valid. Please pass a valid API key.",
+            "Please set an Auth method in your settings.json or specify GEMINI_API_KEY",
+            "Your access token could not be refreshed. Please log out and sign in again.",
+        ] {
+            assert_eq!(problem_of(signed_out), "signin", "{signed_out}");
+        }
+        for other in [
+            "Unexpected token < in JSON at position 0",
+            "prompt is too long: 250000 tokens > 200000 maximum",
+            "input exceeds the maximum number of tokens",
+            "Error reading credentials file at line 4010",
+        ] {
+            assert_eq!(problem_of(other), "failed", "{other}");
+        }
     }
 
     #[test]

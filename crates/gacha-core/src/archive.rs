@@ -60,27 +60,68 @@ fn writing(e: &io::Error) -> bool {
 
 fn rel_string(p: &Path) -> String { p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/") }
 
+/// The entry names of a zip as the author's PC wrote them. Windows' own zip on a Chinese, Japanese or Korean PC
+/// stores names in that PC's code page without saying so, and they'd read as DOS text ("头发" as "═╖╖ó"). When
+/// every such name reads cleanly in one of those code pages, that one is used for all of them.
+fn zip_names<R: io::Read + io::Seek>(z: &mut zip::ZipArchive<R>) -> Result<Vec<String>> {
+    let mut names = Vec::with_capacity(z.len());
+    let mut legacy: Vec<(usize, Vec<u8>)> = Vec::new();
+    for i in 0..z.len() {
+        let f = z.by_index_raw(i).map_err(zip_error)?;
+        let (raw, name) = (f.name_raw(), f.name().to_string());
+        // plain ASCII, or a name from the zip's own Unicode field (CJK that DOS text can't make)
+        if raw.is_ascii() || name.chars().any(|c| c > '\u{2fff}') { names.push(name); continue; }
+        match std::str::from_utf8(raw) {
+            Ok(s) => names.push(s.to_string()),
+            Err(_) => { legacy.push((i, raw.to_vec())); names.push(name); }
+        }
+    }
+    if let Some(enc) = legacy_encoding(&legacy) {
+        for (i, raw) in &legacy {
+            if let Some(s) = enc.decode_without_bom_handling_and_without_replacement(raw) { names[*i] = s.into_owned(); }
+        }
+    }
+    Ok(names)
+}
+
+/// The code page every one of `names` reads cleanly in. Japanese names nearly always have kana, and Chinese names
+/// read as Shift_JIS turn into half-width katakana, so Shift_JIS wins only with kana and none of those. GBK comes
+/// before EUC-KR, since mods made on Chinese PCs are far more common.
+fn legacy_encoding(names: &[(usize, Vec<u8>)]) -> Option<&'static encoding_rs::Encoding> {
+    use encoding_rs::{EUC_KR, GBK, SHIFT_JIS};
+    if names.is_empty() { return None; }
+    let clean = |e: &'static encoding_rs::Encoding| -> Option<Vec<String>> {
+        names.iter().map(|(_, r)| e.decode_without_bom_handling_and_without_replacement(r).map(|s| s.into_owned())).collect()
+    };
+    if let Some(all) = clean(SHIFT_JIS) {
+        let has = |lo: char, hi: char| all.iter().any(|s| s.chars().any(|c| (lo..=hi).contains(&c)));
+        if has('\u{3040}', '\u{30ff}') && !has('\u{ff61}', '\u{ff9f}') { return Some(SHIFT_JIS); }
+    }
+    [GBK, EUC_KR].into_iter().find(|e| clean(e).is_some())
+}
+
 /// The file paths in an archive (directories left out), without extracting.
 pub fn list(path: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     match detect(path)? {
         Format::Zip => {
-            let mut z = zip::ZipArchive::new(File::open(path)?).map_err(damaged)?;
-            for i in 0..z.len() {
-                let f = z.by_index_raw(i).map_err(damaged)?;
-                if f.is_file() { if let Some(p) = safe_relative(f.name()) { out.push(rel_string(&p)); } }
+            let mut z = zip::ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+            let names = zip_names(&mut z)?;
+            for (i, name) in names.iter().enumerate() {
+                let f = z.by_index_raw(i).map_err(zip_error)?;
+                if f.is_file() { if let Some(p) = safe_relative(name) { out.push(rel_string(&p)); } }
             }
         }
         Format::SevenZ => {
-            let a = sevenz_rust2::Archive::open(path).map_err(damaged)?;
+            let a = sevenz_rust2::Archive::open(path).map_err(sevenz_error)?;
             for e in &a.files {
                 if !e.is_directory() { if let Some(p) = safe_relative(e.name()) { out.push(rel_string(&p)); } }
             }
         }
         Format::Rar => {
-            let arch = unrar::Archive::new(path).open_for_listing().map_err(damaged)?;
+            let arch = unrar::Archive::new(path).open_for_listing().map_err(rar_error)?;
             for e in arch {
-                let e = e.map_err(damaged)?;
+                let e = e.map_err(rar_error)?;
                 if e.is_file() { if let Some(p) = safe_relative(&e.filename.to_string_lossy()) { out.push(rel_string(&p)); } }
             }
         }
@@ -219,6 +260,29 @@ mod tests {
         let out = dir.path().join("out");
         extract(&p, &out).unwrap();
         assert_eq!(fs::read(out.join("r6/scripts/X/a.reds")).unwrap(), b"func x() {}");
+    }
+
+    #[test]
+    fn a_password_is_not_damage() {
+        use zip::unstable::write::FileOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let zp = dir.path().join("locked.zip");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&zp).unwrap());
+            z.start_file("a.ini", zip::write::SimpleFileOptions::default().with_deprecated_encryption(b"pw")).unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let e = extract(&zp, &dir.path().join("out")).unwrap_err().to_string();
+        assert!(e.starts_with("This archive has a password") && !e.starts_with(DAMAGED), "{e}");
+
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.ini"), b"x").unwrap();
+        let p = dir.path().join("locked.7z");
+        sevenz_rust2::compress_to_path_encrypted(&src, &p, "pw".into()).unwrap();
+        let e = extract(&p, &dir.path().join("out7")).unwrap_err().to_string();
+        assert!(e.starts_with("This archive has a password"), "{e}");
     }
 
     #[test]

@@ -99,6 +99,8 @@ pub struct MetaPatch {
     /// The official outfit it is for (an id from outfits.json), "default" for the usual look, or "" to let gachamod
     /// find it again.
     pub outfit: Option<String>,
+    /// Leave it out of fixes that run on many mods at once or by themselves (Sidecar::no_auto_fix).
+    pub no_auto_fix: Option<bool>,
 }
 
 /// A character name with its GameBanana category and icon, as the UI found it in GameBanana's category tree.
@@ -447,6 +449,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         parent: sc.parent.clone().filter(|p| !p.is_empty() && *p != sc.id),
         outfit: None,
         outfit_set: false,
+        no_auto_fix: sc.no_auto_fix,
     };
     // the official outfit it needs equipped (outfits.rs)
     (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &qf.hashes);
@@ -723,7 +726,13 @@ pub fn list(db: &Db, game: &str) -> Result<Vec<ModEntry>> {
 pub fn get(db: &Db, game: &str, id: &str) -> Result<ModEntry> {
     let data: Option<String> = db.conn.query_row("SELECT data FROM mods WHERE game = ?1 AND id = ?2", params![game, id], |r| r.get(0)).optional()?;
     let data = data.ok_or_else(|| Error::Invalid("That mod isn't in the library anymore. Rescan to refresh the list".into()))?;
-    Ok(serde_json::from_str(&data)?)
+    serde_json::from_str(&data).map_err(|e| {
+        crate::logs::warn(format!("couldn't read the library row of mod {id}: {e}"));
+        // the row may still hold a readable name even when the rest doesn't fit
+        let name = serde_json::from_str::<serde_json::Value>(&data).ok()
+            .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string)).filter(|n| !n.trim().is_empty());
+        Error::Invalid(format!("gachamod's record of {} is damaged. Rescan to read it again", name.as_deref().unwrap_or("this mod")))
+    })
 }
 
 fn save_row(db: &Db, e: &ModEntry) -> Result<()> {
@@ -1203,6 +1212,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     if let Some(n) = &patch.notes { sc.notes = text(n); }
     if let Some(f) = patch.favorite { sc.favorite = f; }
     if let Some(n) = patch.nsfw { sc.nsfw = n; }
+    if let Some(n) = patch.no_auto_fix { sc.no_auto_fix = n; }
     if let Some(v) = &patch.version { sc.version = text(v); }
     if let Some(p) = &patch.parent {
         sc.parent = match text(p) {
@@ -1219,6 +1229,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     e.notes = sc.notes.clone();
     e.favorite = sc.favorite;
     e.nsfw = sc.nsfw;
+    e.no_auto_fix = sc.no_auto_fix;
     e.version = sc.version.clone();
     e.parent = sc.parent.clone();
     if patch.outfit.is_some() || patch.character.is_some() || patch.name.is_some() {

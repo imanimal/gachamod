@@ -144,12 +144,14 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
   const [managers, setManagers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  // why the last look for games failed, so "No games found yet" isn't said about a look that couldn't happen
+  const [lookError, setLookError] = useState<string | null>(null);
   const ready = all.filter((g) => g.modsDir).map((g) => g.id).join();
   useEffect(() => { findOtherManagers(allGames()).then(setManagers).catch(() => {}); }, [ready]);
 
   // keep looking while this page is open: every 10 seconds and when the window comes back to the front
   useEffect(() => {
-    const look = () => { if (document.visibilityState === "visible") void recheck(true); };
+    const look = () => { if (document.visibilityState === "visible") void lookForGames().then((r) => setLookError("error" in r ? r.error : null)); };
     const timer = window.setInterval(look, 10_000);
     window.addEventListener("focus", look);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", look); };
@@ -160,9 +162,11 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
   const can = all.filter(canInstallLoader);
   const lookAgain = async () => {
     setBusy(true);
-    const list = await recheck(true);
+    const r = await lookForGames();
     setBusy(false);
-    if (list && !list.some((g) => g.modsDir || canInstallLoader(g))) toast(t("Still no games. gachamod keeps looking while this page is open"), "info");
+    setLookError("error" in r ? r.error : null);
+    if ("installing" in r) toast(lookedText(r));
+    else if ("games" in r && !r.games.some((g) => g.modsDir || canInstallLoader(g))) toast(t("Still no games. gachamod keeps looking while this page is open"), "info");
   };
   const tryAgain = async () => {
     if (!retry) return;

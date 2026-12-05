@@ -4,7 +4,7 @@
 import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModEntry, type Profile } from "../../lib/api";
 import { keysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import type { MetaPatch } from "../../lib/api/library";
-import { checkUpdates, modPage, queueLatest } from "../../lib/gamebanana";
+import { modPage, queueLatest, updatable } from "../../lib/gamebanana";
 import { fixMods } from "../../lib/fixes";
 import { record } from "../../lib/history";
 import { currentGame, currentRoute, emitApp, go, goIn, patchRoute, replaceRoute } from "../../lib/store";
@@ -15,11 +15,11 @@ import { useSyncExternalStore } from "react";
 import { retoast, toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { profilesChanged } from "../profiles/data";
-import { changeStates, checkingUpdates, publish, removeMods, toggleMods, updateCheck } from "./data";
+import { changeStates, checkingUpdates, findUpdates, partlyChecked, publish, removeMods, toggleMods, updateCheck } from "./data";
 import { previewChanged } from "./Preview";
 import { askOverlap } from "./overlap";
 import { notesText } from "../../lib/notes";
-import { english, t, tn } from "../../lib/i18n";
+import { english, stops, t, tn } from "../../lib/i18n";
 import type { IconName } from "../../ui/Icon";
 import { openVariantPicker, queuedNow, type QueueStep } from "../browse/cardQueue";
 
@@ -96,6 +96,7 @@ function oldValues(m: ModEntry, p: MetaPatch): MetaPatch {
   if (p.notes !== undefined) o.notes = m.notes ?? "";
   if (p.favorite !== undefined) o.favorite = m.favorite;
   if (p.nsfw !== undefined) o.nsfw = m.nsfw;
+  if (p.noAutoFix !== undefined) o.noAutoFix = !!m.noAutoFix;
   if (p.version !== undefined) o.version = m.version ?? "";
   // the user's pick, or "" when gachamod found it
   if (p.outfit !== undefined) o.outfit = m.outfitSet ? m.outfit ?? USUAL_LOOK : "";
@@ -192,6 +193,22 @@ export function gbOutfitItem(game: GameId, character: string | null | undefined,
   if (!o || !character) return null;
   return { label: t("View {outfit} mods", { outfit: o.name }), icon: "shirt" as const,
     title: t("Your mods for {name}'s {outfit} outfit", { name: character, outfit: o.name }), onClick: () => showOutfitMods(game, character, o.id) };
+}
+
+/** The hover tip of "Exclude from automatic fixes": the switch in a mod's details and the menu entry. */
+export const noAutoFixTip = (many = false) => (many
+  ? t("gachamod won't change these mods' files when it fixes many mods at once (Fix all, game update fixes, fixer tools). You can still fix one by hand")
+  : t("gachamod won't change this mod's files when it fixes many mods at once (Fix all, game update fixes, fixer tools). You can still fix it by hand here"));
+
+/** Leave mods out of fixes that run on many mods at once or by themselves. For one mod the switch shows it, so this is
+ *  quiet; several at once toast a count, like favourites. */
+export function setNoAutoFix(game: GameId, list: ModEntry[], on: boolean) {
+  const n = list.filter((m) => !!m.noAutoFix !== on).length;
+  const say = list.length > 1
+    ? (on ? tn(n, "Excluded {n} mod from automatic fixes", "Excluded {n} mods from automatic fixes") : tn(n, "Included {n} mod in automatic fixes", "Included {n} mods in automatic fixes"))
+    : undefined;
+  return patchMods(game, list, (m) => (!!m.noAutoFix === on ? null : { noAutoFix: on }),
+    on ? t("Excluded {mods} from automatic fixes", { mods: modsName(list) }) : t("Included {mods} in automatic fixes", { mods: modsName(list) }), say);
 }
 
 export function setAdult(game: GameId, list: ModEntry[], on: boolean) {
@@ -292,7 +309,7 @@ export async function resetPreview(game: GameId, m: ModEntry) {
 /** Check some mods for updates now, keeping the marks on the others. A toast says what it's waiting on, and the
  *  result replaces it. */
 export async function checkForUpdates(game: GameId, list: ModEntry[]) {
-  const withSource = list.filter((m) => m.source);
+  const withSource = list.filter(updatable);
   if (!withSource.length) { toast(t("Only mods from GameBanana can be checked")); return; }
   // one check per game at a time: asking while one runs waits for it, and that one says the result
   if (checkingUpdates(game)) toast(t("Checking for mod updates"));
@@ -301,18 +318,25 @@ export async function checkForUpdates(game: GameId, list: ModEntry[]) {
     let waitId = toast(waitText);
     // keep the wait showing until the answer comes (a toast times out by itself)
     const hold = window.setInterval(() => { if (!retoast(waitId, waitText)) waitId = toast(waitText); }, 4000);
-    const say = (text: string, action?: Parameters<typeof toast>[2]) => { if (!retoast(waitId, text, action)) toast(text, false, action); };
+    const say = (text: string, action?: Parameters<typeof toast>[2], bad = false) => { if (!retoast(waitId, text, action, bad)) toast(text, bad, action); };
     try {
-      const found = new Set(await checkUpdates(withSource));
+      const r = await findUpdates(game, withSource);
+      if (r.failed >= r.tracked) {
+        window.clearInterval(hold);
+        say(t("Couldn't check for updates: {error}", { error: errorText(r.error) }), { label: t("Try again"), run: () => void checkForUpdates(game, list) }, true);
+        return;
+      }
+      const found = new Set(r.ids);
       const all = await library.list(game);
       const asked = new Set(withSource.map((m) => m.id));
       const marks = all.filter((m) => (asked.has(m.id) ? found.has(m.id) : m.updateAvailable)).map((m) => m.id);
       await library.markUpdates(game, marks);
       emitApp({ type: "library-refresh", game });
       const hits = withSource.filter((m) => found.has(m.id));
+      const part = partlyChecked(r);
       window.clearInterval(hold);
-      if (!hits.length) say(withSource.length === 1 ? t("The mod is up to date") : t("They're all up to date"));
-      else say(withSource.length === 1 ? t("The mod has an update") : tn(hits.length, "{n} mod has an update", "{n} mods have an update"),
+      if (!hits.length) say(part ?? (withSource.length === 1 ? t("The mod is up to date") : t("They're all up to date")));
+      else say(stops([withSource.length === 1 ? t("The mod has an update") : tn(hits.length, "{n} mod has an update", "{n} mods have an update"), ...(part ? [part] : [])]),
         { label: t("Get it"), run: () => void Promise.all(hits.map((m) => getUpdate(game, m))) });
     } catch (e) {
       window.clearInterval(hold);

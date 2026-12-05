@@ -54,6 +54,9 @@ pub struct SplitResult {
     pub on: Option<String>,
     pub copied_files: u32,
     pub copied_bytes: u64,
+    /// What went wrong after the split itself worked ("the list didn't refresh").
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// One variant as found on disk.
@@ -345,13 +348,17 @@ fn steps(p: &Plan, current: &str) -> Steps {
 /// mod's sidecar go. The variant that stays on keeps the mod's id, so profiles and favourites follow it. Everything
 /// is in one backup whose restore puts the merged mod back.
 pub fn split(db: &Shared, game: &str, id: &str) -> Result<SplitResult> {
-    let result = {
+    let mut result = {
         let db = db.lock().unwrap_or_else(|e| e.into_inner());
-        split_locked(&db, game, id)?
+        crate::progress::part(0.0, 0.3, || split_locked(&db, game, id))?
     };
-    match library::scan(db, game) {
+    // the split is done and its backup made: a failed rescan is a note, so the result and its undo still come back
+    match crate::progress::part(0.3, 1.0, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
-        Err(e) => return Err(Error::Invalid(format!("The mod was split, but the rescan failed: {e}"))),
+        Err(e) => {
+            crate::logs::warn(format!("rescan after splitting a merged mod failed: {e}"));
+            result.notes.push("The mod was split, but the list didn't refresh. Press Rescan in Mods".into());
+        }
     }
     Ok(result)
 }
@@ -426,17 +433,19 @@ fn split_with(db: &Db, game: &str, m: &crate::model::ModEntry, dir: &Path, curre
     files.dedup();
     let label = format!("Split {} into {} mods", m.name, p.info.variants.len());
     let backup = crate::backups::take(db, game, &format!("{}-split", m.id), &dir, &files, &label)?;
-
-    for c in &p.copies {
-        if let Some(parent) = c.to.parent() { std::fs::create_dir_all(parent)?; }
-        std::fs::copy(&c.from, &c.to)?;
+    // a step that fails (a file in use) puts back what the steps before it did, so the mod is never half split
+    if let Err(e) = split_files(&dir, &p, &s, &sidecars) {
+        match crate::backups::restore(db, &backup.id) {
+            // back as it was: neither the backup nor the copy of the half split mod is a change for the mod's page
+            // to offer (keep_only drops one left with nothing in it)
+            Ok(half) => {
+                for mut b in [half, backup] { b.created.clear(); let _ = crate::backups::keep_only(db, b, &[], &[]); }
+            }
+            // the backup stays, so Undo on the mod's page can still put the merged mod back
+            Err(back) => crate::logs::warn(format!("putting a half split merged mod back failed: {back}")),
+        }
+        return Err(e);
     }
-    for (from, to) in &s.renames { rename(from, to)?; }
-    for (folder, sc) in &sidecars { library::write_sidecar(folder, sc)?; }
-    let own = dir.join(side);
-    if own.is_file() { std::fs::remove_file(own)?; }
-    // the backup holds the merged ini, so Undo brings it back
-    std::fs::remove_file(&p.merged)?;
     if m.loaded() { crate::devtools::mark_changed(game); }
 
     Ok(SplitResult {
@@ -445,6 +454,7 @@ fn split_with(db: &Db, game: &str, m: &crate::model::ModEntry, dir: &Path, curre
         on: m.enabled.then(|| p.info.variants[s.chosen].name.clone()),
         copied_files: p.copies.len() as u32,
         copied_bytes: p.copies.iter().map(|c| c.bytes).sum(),
+        notes: Vec::new(),
     })
 }
 

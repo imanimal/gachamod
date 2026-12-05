@@ -228,6 +228,9 @@ function Seen({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 type Answer = (key: string, value: string, extra?: CheckSteps) => void;
 
+/** The game's reload key from d3dx.ini ("VK_F10" reads as F10). */
+const reloadKeyName = (setup: CheckSetup) => setup.reloadKey?.match(/VK_(\w+)/i)?.[1]?.toUpperCase() ?? "F10";
+
 function PickStep({ game, setup, group, groups, onGroup, note, answer }:
   { game: GameState; setup: CheckSetup; group: LiveGroup; groups: LiveGroup[]; onGroup: (n: number) => void; note: (p: CheckSteps) => void; answer: Answer }) {
   const [picked, setPicked] = useState<{ slot: number; at: number; send: boolean } | null>(null);
@@ -275,7 +278,7 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
       })}
     </div>
     {picked && !picked.send && setup.running && (
-      <Seen ok={false}>{t("gachamod couldn't press keys in {game}, so press F10 in the game to load the pick.", { game: name })}</Seen>
+      <Seen ok={false}>{t("gachamod couldn't press keys in {game}, so press {key} in the game to load the pick.", { game: name, key: reloadKeyName(setup) })}</Seen>
     )}
     {saved === "wait" && <Waiting what={t("Waiting for {game} to save the pick", { game: name })} hold={t("The loader saves picks to d3dx_user.ini 5 to 15 seconds after they change. If the skin didn't change, there's nothing for it to save.")} />}
     {saved === "yes" && <Seen ok>{t("{game} saved the pick, so the game took it.", { game: name })}</Seen>}
@@ -323,7 +326,7 @@ function MenuPickStep({ game, info, answer }: { game: GameState; info: LiveInfo 
 }
 
 function ReloadStep({ setup, answer, chosen }: { setup: CheckSetup; answer: Answer; chosen?: string | number | boolean }) {
-  const key = setup.reloadKey?.match(/VK_(\w+)/i)?.[1]?.toUpperCase() ?? "F10";
+  const key = reloadKeyName(setup);
   return <>
     <p>{tx("In the game, press {key} to reload mods. Wait for the game to catch up (it can stutter for a moment).", { key: <kbd className="kbd">{key}</kbd> })}</p>
     <Ask question={t("Does each character still wear the skin picked last?")} answers={YES_NO} chosen={chosen} onAnswer={(v) => answer("reload_kept", v)} />

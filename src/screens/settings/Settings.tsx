@@ -4,9 +4,14 @@
 // "storage" or "set-trash-days". Page names are a word or two ("Mods") with a tip listing what is on them. Panel names
 // say what is in them ("Downloads and installing"): a panel holds one kind of setting, and a new kind gets its own
 // panel with its own name rather than a row under a vague heading.
+// What most people change shows first. A page's panels for tinkerers sit after its "Advanced settings" row (`more`),
+// closed until opened, and pages only tinkerers need are in the Advanced group at the end of the list, also closed.
+// The search finds everything either way, and a route opens what's on the way. settingsSearch.ts marks the same
+// panels `more`, and settingsSearch.test.ts checks the two agree. A panel shown on two pages (`copy`) has its ids on
+// one of them only.
 // Owner: SETTINGS/AI area.
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
-import { Badge, Button, Confirm, PageHeader, Panel, Select, Toggle } from "../../ui/kit";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Badge, Button, Confirm, PageHeader, Panel, Select, Toggle, Waiting } from "../../ui/kit";
 import { GameBadge } from "../../ui/GameBadge";
 import { toast } from "../../ui/toast";
 import { about, app, dialogs, errorText, games, integrations, settings, shell, xxmi, type GameId, type GameState, type Integration, type XxmiStatus } from "../../lib/api";
@@ -16,31 +21,31 @@ import { oxford } from "../../lib/notes";
 import { go, refreshGames, setGames, useGames, useOnlyGame } from "../../lib/store";
 import { focusGame } from "../../shell/commands";
 import { openKofi } from "../../lib/support";
-import { Paged } from "./Paged";
+import { More, Paged } from "./Paged";
 import "./settings.css";
 import { AccountSection } from "./AccountSection";
-import { HotkeysSection, MenuKeysSection, ShortcutsSection } from "./HotkeysSection";
+import { HotkeysSection, KeyListKeySection, MenuKeysSection, ShortcutsSection } from "./HotkeysSection";
 import { TransferSection, UpdateRow } from "./SettingsTransfer";
 import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection, LayoutSection } from "./Appearance";
-import { AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsSection, StorageSection } from "./Sections";
+import { AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, RescansSection, StorageSection } from "./Sections";
 import { BrowseSection } from "../browse/BrowseSettings";
 import { AiSection } from "./AiSection";
 import { LaunchSections } from "./Launch";
 import { ExtensionsSection } from "../extensions/ExtensionsSection";
-import { PAGES, sectionOf } from "./settingsSearch";
-import { registerPanels } from "./menuSearch";
+import { ADVANCED, PAGES, morePanels, sectionOf } from "./settingsSearch";
+import { panelFor, registerPanels, underMore } from "./menuSearch";
 import { SetRow, openXxmi, useSetting } from "./parts";
 import { FunSection } from "./FunSection";
 import { BackgroundSection, DesktopShortcutsSection } from "./DesktopShortcuts";
-import { AdminRow, FeedbackSection, LogsSection, PrivacySection } from "./Feedback";
+import { AdminRow, FeedbackSection, LogsSection, PrivacySection, TesterSection } from "./Feedback";
 import { OnlineLookupsSection } from "./OnlineLookups";
 import { Installing, SetupError } from "./Onboarding";
 import { MovePanel } from "../modtools/MovePanel";
 import { HashLookupPanel, PacksPanel } from "../modtools/ToolsPanels";
 import { InGameSection, KeyListSection, ReloadSection } from "./InGame";
 import { FilesAndLogsSection, MakerSwitchesSection } from "./ModMakers";
-import { BackupsPanel, BiggestModsPanel, DuplicatesPanel, StoragePage, StoragePanel, storageShown } from "./Storage";
-import { canInstallLoader, getReady, installLoaders, pickModsFolder, recheck, useSetup } from "../../lib/setup";
+import { BackupsPanel, BiggestModsPanel, CachesPanel, DuplicatesPanel, StoragePanel, storageShown } from "./Storage";
+import { canInstallLoader, getReady, installLoaders, lookAgain, lookedText, pickModsFolder, recheck, useSetup } from "../../lib/setup";
 
 export { SetRow, openXxmi, useSetting };
 
@@ -103,10 +108,11 @@ function useDetect(list: GameState[]): [boolean, () => Promise<void>] {
     setBusy(true);
     try {
       const before = list.filter((g) => g.modsDir).length;
-      const after = ((await recheck(true)) ?? list).filter((g) => g.modsDir).length;
+      const r = await lookAgain();
+      if (!("games" in r)) { toast(lookedText(r), "error" in r); return; }
+      const after = r.games.filter((g) => g.modsDir).length;
       toast(after > before ? tn(after - before, "Found {n} more Mods folder", "Found {n} more Mods folders") : t("Nothing new found"));
-    } catch (e) { toast(errorText(e), true); }
-    finally { setBusy(false); }
+    } finally { setBusy(false); }
   };
   return [busy, detect];
 }
@@ -164,7 +170,7 @@ function OnlyGameRow({ list }: { list: GameState[] }) {
   if (shown.length < 2 && !only) return null;
   return (
     <div className="set-rows">
-      <SetRow id="set-only-game" label={t("One-game mode")} hint={t("Only this game shows in the sidebar and menus. The others stay set up, and search still finds them")}>
+      <SetRow id="set-only-game" label={t("One-game mode")} tip={t("Only this game shows in the sidebar and menus. The others stay set up, and search still finds them")}>
         <Select value={only?.id ?? ""} onChange={(v) => focusGame(v ? (v as GameId) : null)}
           options={[{ value: "", label: t("Off") }, ...shown.map((g) => ({ value: g.id, label: gameName(g) }))]} />
       </SetRow>
@@ -304,9 +310,13 @@ function ModFoldersSection() {
 function XxmiSection() {
   const setup = useSetup();
   const [st, setSt] = useState<XxmiStatus | null>(null);
+  const [stError, setStError] = useState<string | null>(null);
   const [root, setRoot] = useState("");
+  // a failed read is said in place of the wait while nothing was read; after that, the last read stays and a toast says it
+  const read = useRef(false);
   const load = useCallback(() => {
-    xxmi.status().then(setSt).catch((e) => toast(errorText(e), true));
+    xxmi.status().then((s) => { read.current = true; setSt(s); setStError(null); })
+      .catch((e) => { if (read.current) toast(errorText(e), true); else setStError(errorText(e)); });
     settings.get("xxmi.root").then((v) => setRoot(v ?? "")).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -335,9 +345,12 @@ function XxmiSection() {
 
   return (
     <Panel title={t("XXMI Launcher")} icon="package" id="xxmi">
-      {!st ? <p className="hint">{t("Looking…")}</p> : !st.found ? (
+      {!st ? (stError
+        ? <p className="hint row"><span>{t("Couldn't read XXMI Launcher's settings: {error}", { error: stError })}</span>
+          <Button size="sm" icon="refresh" onClick={load} title={t("Look for XXMI Launcher again")}>{t("Try again")}</Button></p>
+        : <Waiting what={t("Looking for XXMI Launcher")} />) : !st.found ? (
         <div className="set-xxmi-missing">
-          <p>{t("XXMI Launcher loads mods into Genshin Impact, Star Rail, Zenless Zone Zero, Wuthering Waves, Honkai Impact 3rd and Endfield. gachamod starts games through it.")}</p>
+          <p>{t("XXMI Launcher loads mods into Genshin Impact, Star Rail, Zenless Zone Zero, Wuthering Waves, Honkai Impact 3rd, and Endfield. gachamod starts games through it.")}</p>
           <div className="row">
             <Button variant="primary" icon="install" busy={setup.running} onClick={() => void installLoaders().then(load)}
               title={t("Downloads XXMI Launcher and the mod loaders of the games on this PC from their GitHub pages (about 65 MB)")}>{t("Install XXMI Launcher")}</Button>
@@ -391,21 +404,42 @@ const LINKS: Record<string, { row: string; on: string }> = {
   "file:.gachamod": { row: "set-files", on: t("Double-clicking a mod pack opens it here") },
 };
 
-function IntegrationsSection() {
-  const [list, setList] = useState<Integration[] | null>(null);
-  useEffect(() => { integrations.get().then(setList).catch(() => setList([])); }, []);
+// the panel shows on GameBanana and on Sharing, so what it read is shared and both copies agree. Each time Settings
+// opens it reads again, since another app can take the links over meanwhile
+const links = { list: null as Integration[] | null, error: null as string | null, reading: false };
+const linkSubs = new Set<() => void>();
+const linkPing = () => linkSubs.forEach((f) => f());
+const linkSub = (f: () => void) => { linkSubs.add(f); return () => { linkSubs.delete(f); }; };
+function readLinks() {
+  if (links.reading) return;
+  links.reading = true;
+  links.error = null;
+  linkPing();
+  integrations.get().then((l) => { links.list = l; }, (e) => { links.error = errorText(e); })
+    .finally(() => { links.reading = false; linkPing(); });
+}
+
+/** What opens GameBanana's 1-click links and .gachamod files. On GameBanana with the row ids, and on Sharing as a
+ *  `copy` without them. */
+function IntegrationsSection({ copy }: { copy?: boolean }) {
+  const list = useSyncExternalStore(linkSub, () => links.list);
+  const error = useSyncExternalStore(linkSub, () => links.error);
+  useEffect(readLinks, []);
   const set = async (i: Integration, on: boolean) => {
-    try { setList(await integrations.set(i.id, on)); }
+    try { links.list = await integrations.set(i.id, on); linkPing(); }
     catch (e) { toast(errorText(e), true); }
   };
   return (
-    <Panel title={t("1-click installs and .gachamod files")} icon="link" id="integrations">
+    <Panel title={t("1-click installs and .gachamod files")} icon="link" id={copy ? undefined : "integrations"}>
       <div className="set-rows">
-        {list === null && <p className="hint">{t("Checking…")}</p>}
+        {error ? (
+          <p className="hint row"><span>{t("Couldn't read what opens GameBanana links and .gachamod files: {error}", { error })}</span>
+            <Button size="sm" icon="refresh" onClick={readLinks} title={t("Read them again")}>{t("Try again")}</Button></p>
+        ) : list === null && <Waiting what={t("Checking what opens GameBanana links and .gachamod files")} />}
         {list?.length === 0 && <p className="hint">{t("Only available in the Windows app.")}</p>}
         {list?.map((i) => (
-          <SetRow key={i.id} id={LINKS[i.id]?.row} label={tb(i.label)}
-            hint={i.ours ? LINKS[i.id]?.on : i.owner ? t("{app} has these now. Turn on to take them back", { app: i.owner }) : t("Off")}>
+          <SetRow key={i.id} id={copy ? undefined : LINKS[i.id]?.row} label={tb(i.label)} tip={LINKS[i.id]?.on}
+            hint={!i.ours && i.owner ? t("{app} has these now. Turn on to take them back", { app: i.owner }) : undefined}>
             <Toggle checked={i.ours} disabled={!i.supported} onChange={(v) => void set(i, v)} />
           </SetRow>
         ))}

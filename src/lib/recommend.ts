@@ -7,13 +7,13 @@
 //
 //   score = quality * (0.5 + character) * (1 + 0.6 * creator) * type
 //
-// quality is the High quality score (1 = the top fifth for its age, capped at 2.5); character is how many of your
+// quality is the Trending score (1 = the top fifth for its age, capped at 2.5); character is how many of your
 // mods are for its character (enabled ones count double) against your top character, 0 to 1; creator is 1 for
 // creators you follow or favourite and 0.6 for creators whose mods you have; type favours outfits (recolors 0.55,
 // tools 0.5). With an empty library it comes down to quality. Mods you have, removed before, hid, or by blocked
 // creators never show, and each further pick for the same character or creator counts 18% less so one favourite
 // doesn't fill the list.
-import { errorText, library, type GameId, type ModEntry } from "./api";
+import { errorEnglish, errorText, library, type GameId, type ModEntry } from "./api";
 import { hideFromAi, type AiTask } from "./ai";
 import { characterList, hqBar, hqScore, isAbort, listByCreators, listMods, type GbCard, type GbKind } from "./gamebanana";
 import { creatorsPref, hiddenModsPref, nsfwPref } from "./prefs";
@@ -127,7 +127,9 @@ export async function surpriseMe(game?: GameId | null): Promise<GbCard | null> {
   if (!g) return null;
   let recs: GbCard[];
   try { recs = await recommend(g, { limit: 40 }); } catch (e) {
-    toast(t("Couldn't reach GameBanana: {error}", { error: errorText(e) }), true, { label: t("Try again"), run: () => void surpriseMe(g) });
+    // an error that already names GameBanana says it alone ("GameBanana answered with an error")
+    const text = /GameBanana/i.test(errorEnglish(e)) ? errorText(e) : t("Couldn't reach GameBanana: {error}", { error: errorText(e) });
+    toast(text, true, { label: t("Try again"), run: () => void surpriseMe(g) });
     return null;
   }
   let pool = recs.filter((c) => !surprised.includes(c.id)).slice(0, 25);

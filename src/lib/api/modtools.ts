@@ -27,13 +27,22 @@ export interface Problem {
   severity: "bad" | "warn" | "info" | string;
   /** A change gachamod can make that fixes it (modtools.fix). */
   fix: ProblemFix | null;
+  /** "missing_file": the names of the missing files ("Body.dds"). */
+  files?: string[];
 }
 /** "point": in `ini`, the `filename = <from>` lines change to `<to>`, the same file found elsewhere in the mod.
  *  "keep": `ini` stays on and the other `inis` are renamed DISABLED_<name>. Set `ini` to the one to keep.
  *  "off": `ini` is renamed DISABLED_<name> (a copy of a library the loader already loads).
  *  "orfix": the missing ORFix call (`run = CommandList\global\ORFix\ORFix`, or `\NNFix` for a part with no normal map)
- *  is added after the texture bindings of each part in `inis`, the mod's .ini files that need it. */
-export interface ProblemFix { kind: "point" | "keep" | "off" | "orfix" | string; ini: string | null; from: string | null; to: string | null; inis: string[] }
+ *  is added after the texture bindings of each part in `inis`, the mod's .ini files that need it.
+ *  "on": turn on the mod `modId`, a library the mod uses that is installed but off; `to` is the library's name.
+ *  "find": search GameBanana for `to`, a library the mod uses that isn't installed.
+ *  "page": open the mod's page (an add-on's ini installed without the mod it goes into; the page says which).
+ *  "on", "find" and "page" change no files, so the app makes them itself (problems.ts), not modtools.fix. */
+export interface ProblemFix {
+  kind: "point" | "keep" | "off" | "orfix" | "on" | "find" | "page" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
+  modId?: string | null;
+}
 /** `parts`: the shared parts by their section names ("ZhuYuan.Body.IB (6619364f)"), at most 40. */
 /** In a mod's details, `hashes` are the ones it shares with this mod (a group lists them once instead). */
 export interface ConflictRef { modId: string; name: string; shared: number; parts?: string[]; hashes?: string[] }
@@ -59,6 +68,8 @@ export interface SplitResult {
   /** The new mods' names in swap order, and the one left on (null when the merged mod was off). */
   mods: string[]; on: string | null;
   copiedFiles: number; copiedBytes: number;
+  /** What went wrong after the split itself worked ("the list didn't refresh"). */
+  notes: string[];
 }
 export interface ConflictGroup { mods: ConflictRef[]; hashes: string[]; character: string | null; ignored?: boolean }
 export interface ModProblems { modId: string; name: string; enabled: boolean; source: ModSource | null; problems: Problem[] }
@@ -208,6 +219,13 @@ export interface FixerRun {
   /** Still running at the time limit, so it was stopped. */
   stopped: boolean;
   output: string;
+  /** Not one of the mods asked about: a fixer with a window of its own went through the whole Mods folder and
+   *  changed this one too. `backup` undoes it. */
+  other?: boolean;
+  /** Excluded from automatic fixes, so gachamod put back the files the fixer changed. No backup. */
+  putBack?: boolean;
+  /** Files the fixer changed that gachamod had no copy of (another mod's files other than its inis). */
+  unsaved?: number;
 }
 
 export const fixers = {
@@ -220,8 +238,11 @@ export const fixers = {
   github: (game: GameId, source: string, tool: string) => call<FixerFile>("fixers_github", { game, source, tool }),
   /** Run a downloaded fixer on one mod from inside its folder, with a backup first. */
   run: (game: GameId, fileId: number, modId: string) => call<FixerRun>("fixers_run", { game, fileId, modId }),
-  /** Run a fixer that has its own window once for several mods. Each mod gets its own result and backup. */
-  runAll: (game: GameId, fileId: number, modIds: string[]) => call<FixerRun[]>("fixers_run_all", { game, fileId, modIds }),
+  /** Run a fixer that has its own window once for several mods. Each mod gets its own result and backup, and so does
+   *  any other mod the window changed. Mods excluded from automatic fixes are left out (and put back if the window
+   *  changed them), except `byHand`: the one mod the player started the fix on. */
+  runAll: (game: GameId, fileId: number, modIds: string[], byHand?: string) =>
+    call<FixerRun[]>("fixers_run_all", { game, fileId, modIds, byHand: byHand ?? null }),
   /** Stop watching a fixer's window: runAll returns with what it changed so far. */
   stopWaiting: () => call<void>("fixers_stop_waiting"),
 };

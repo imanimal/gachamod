@@ -6,12 +6,12 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorKind, errorText, library, type GameId, type ModChange, type ModEntry } from "../../lib/api";
 import { held } from "../../lib/tauri";
-import { checkUpdates, queueLatest } from "../../lib/gamebanana";
+import { lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
 import { onApp, recountMods } from "../../lib/store";
 import { record, undo } from "../../lib/history";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
-import { t, tn } from "../../lib/i18n";
+import { stops, t, tn } from "../../lib/i18n";
 import { notesText } from "../../lib/notes";
 import { autoRescanPref, trashDaysPref, unsourcedPref, watchModsPref } from "../settings/automatic";
 import { confirmDelete } from "./confirmDelete";
@@ -69,6 +69,31 @@ export function updateCheck(game: GameId, job: () => Promise<void>): Promise<voi
   checks.set(game, p);
   busyChanged();
   return p;
+}
+
+/** Each game's last update check this session, so Mods' Updates tab knows whether one ran and how it went. */
+const lastChecks = new Map<GameId, UpdateCheck>();
+export const useLastCheck = (game: GameId) => useSyncExternalStore(onBusy, () => lastChecks.get(game) ?? null);
+
+/** Ask GameBanana which of these mods have a newer file (lib/gamebanana.ts), and keep how it went. */
+export async function findUpdates(game: GameId, mods: ModEntry[]): Promise<UpdateCheck> {
+  const r = await lookForUpdates(mods);
+  lastChecks.set(game, r);
+  busyChanged();
+  return r;
+}
+
+/** "Checked 40 of 52 mods. GameBanana didn't answer for the rest", or null when it answered for every one. */
+export const partlyChecked = (r: UpdateCheck) => (r.failed && r.failed < r.tracked
+  ? t("Checked {checked} of {total} mods. GameBanana didn't answer for the rest", { checked: r.tracked - r.failed, total: r.tracked }) : null);
+
+/** A whole game's update check said in a toast. `bad` when GameBanana answered for none of the mods. */
+export function updatesText(r: UpdateCheck): { text: string; bad: boolean } {
+  if (!r.tracked) return { text: t("None of your mods are from GameBanana"), bad: false };
+  if (r.failed >= r.tracked) return { text: t("Couldn't check for updates: {error}", { error: errorText(r.error) }), bad: true };
+  const part = partlyChecked(r);
+  const found = r.ids.length ? tn(r.ids.length, "{n} mod has an update", "{n} mods have an update") : part ? null : t("Every mod is up to date");
+  return { text: stops([found, part].filter((x): x is string => !!x)), bad: false };
 }
 
 // ── changes made anywhere (actions, undo, profile switches) reach every screen showing that game's mods ──
@@ -162,16 +187,21 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
       toast(linked.length === l.length
         ? tn(l.length, "Found {n} mod. Checking it for updates on GameBanana", "Found {n} mods. Checking them for updates on GameBanana")
         : t("Found {found}. Checking {linked} for updates on GameBanana", { found: count(l.length), linked: count(linked.length) }));
-      await updateCheck(game, async () => {
+      const check = (list: ModEntry[]): Promise<void> => updateCheck(game, async () => {
+        const again = { label: t("Try again"), run: () => void library.list(game).then(check, (e) => toast(errorText(e), true)) };
         try {
-          const ids = await checkUpdates(l);
-          await library.markUpdates(game, ids);
-          const want = new Set(ids);
-          if (mine()) setMods((now) => now.map((m) => (m.updateAvailable === want.has(m.id) ? m : { ...m, updateAvailable: want.has(m.id) })));
-          recountMods(game);
-          toast(ids.length ? tn(ids.length, "{n} mod has an update", "{n} mods have an update") : t("Every mod is up to date"));
-        } catch (e) { toast(t("Couldn't check for updates: {error}", { error: errorText(e) }), true); }
+          const r = await findUpdates(game, list);
+          const said = updatesText(r);
+          if (r.failed < r.tracked) {
+            await library.markUpdates(game, r.ids);
+            const want = new Set(r.ids);
+            if (mine()) setMods((now) => now.map((m) => (m.updateAvailable === want.has(m.id) ? m : { ...m, updateAvailable: want.has(m.id) })));
+            recountMods(game);
+          }
+          toast(said.text, said.bad, said.bad ? again : undefined);
+        } catch (e) { toast(t("Couldn't check for updates: {error}", { error: errorText(e) }), true, again); }
       });
+      await check(l);
     } catch (e) {
       if (!mine()) { if (!joined) toast(errorText(e), true); }
       else if (joined) { setError({ kind: errorKind(e), text: errorText(e) }); setLoaded(true); }
@@ -364,7 +394,7 @@ export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModCha
     undo: async () => {
       const trash = await library.trash(game);
       const back: string[] = [];
-      const fetch: number[] = [];
+      const fetch: ModEntry[] = [];
       const stuck: string[] = [];
       for (const id of gone) {
         const tr = trash.find((x) => x.modId === id);
@@ -376,14 +406,26 @@ export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModCha
         }
         // its files were deleted (Keep removed mods' files is off): download it again, its settings come back
         const m = list.find((x) => x.id === id);
-        if (m?.source) fetch.push(m.source.modId);
+        if (m?.source) fetch.push(m);
         else stuck.push(m?.name ?? id);
       }
-      for (const gb of fetch) await queueLatest(game, gb);
-      if (fetch.length) toast(tn(fetch.length, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, showDownloads());
+      // only what went into the queue is counted: a mod whose page has no file left, or a download that couldn't be
+      // queued, is said apart
+      let queued = 0, failed = 0, firstError: unknown = null;
+      const noFile: string[] = [];
+      for (const m of fetch) {
+        try { if (await queueLatest(game, m.source!.modId)) queued++; else noFile.push(m.name); }
+        catch (e) { if (!failed++) firstError = e; }
+      }
+      const namesOf = (list: string[]) => {
+        const first = list.slice(0, 3).join(", ");
+        return list.length > 3 ? t("{names}, and {n} more", { names: first, n: list.length - 3 }) : first;
+      };
+      if (queued) toast(tn(queued, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, showDownloads());
+      if (noFile.length) toast(t("Couldn't find a file of {names} on GameBanana", { names: namesOf(noFile) }), true);
+      if (failed) toast(tn(failed, "Couldn't download {n} mod again: {error}", "Couldn't download {n} mods again: {error}", { error: errorText(firstError) }), true);
       if (stuck.length) {
-        const first = stuck.slice(0, 3).join(", ");
-        const names = stuck.length > 3 ? t("{names} and {n} more", { names: first, n: stuck.length - 3 }) : first;
+        const names = namesOf(stuck);
         toast(binned
           ? stuck.length === 1
             ? t("Couldn't bring back {names}. There's no GameBanana link, but the files are in the Recycle Bin", { names })

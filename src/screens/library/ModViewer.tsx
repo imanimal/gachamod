@@ -215,12 +215,14 @@ export default function ModViewer({ game, modId, onClose, onSnapshot, saving }: 
 
   // the model came and the view started: a renderer that failed leaves `mesh` set with an error
   const ready = mesh && !error ? mesh : null;
+  // "hardware acceleration turned off" comes with the button to that setting
+  const place = placeFor(error);
   return (
     <div className="mod-viewer-wrap">
       <div ref={box} className={`mod-viewer${ready ? "" : " is-wait"}`} tabIndex={0} title={ready ? TIP : undefined}
         aria-label={ready ? t("3D view. {tip}", { tip: TIP }) : t("3D view")} onKeyDown={onKey}>
         {!mesh && !error && <span className="mod-viewer-msg"><span className="spin" aria-hidden="true" />{t("Reading the model")}</span>}
-        {error && <span className="mod-viewer-msg">{error}</span>}
+        {error && <span className="mod-viewer-msg">{error}{place && <Button size="sm" variant="ghost" onClick={() => void place.run()}>{place.label}</Button>}</span>}
         <div className="mod-drawer-picact">
           {ready && (
             <Button size="sm" className="on-img" icon="camera" busy={saving} onClick={() => void snap()}

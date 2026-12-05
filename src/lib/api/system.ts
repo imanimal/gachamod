@@ -183,7 +183,7 @@ export interface UpdateCheck {
 }
 
 export const appUpdate = {
-  /** Never fails: no answer from the update feed is `reachable: false`. */
+  /** No answer from the update feed is `reachable: false`. Throws when the feed answered with something unreadable. */
   check: () => call<UpdateCheck>("app_update_check"),
   /** What the last check found, without going online. */
   status: () => call<UpdateCheck>("app_update_status"),

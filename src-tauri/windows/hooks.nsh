@@ -58,7 +58,7 @@
   ${AndIf} $UpdateMode != 1
     WriteRegStr HKCU "Software\gachamod" "adminAsked" "1"
     WriteRegStr HKCU "Software\gachamod" "admin" "0"
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "Run gachamod as administrator?$\r$\n$\r$\nZenless Zone Zero and some other games run as administrator. gachamod can only send them keys (switching skins without pressing F10) when it runs as administrator too. Windows asks for permission each time gachamod starts.$\r$\n$\r$\nYou can change this later in Settings." /SD IDNO IDNO gachamod_admin_no
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "Run gachamod as administrator?$\r$\n$\r$\nNeeded for the in-game menu, profile hotkeys, and reloads in games that run as administrator, like Zenless Zone Zero. Windows asks for permission each time gachamod starts.$\r$\n$\r$\nYou can change this later in Settings." /SD IDNO IDNO gachamod_admin_no
       WriteRegStr HKCU "Software\gachamod" "admin" "1"
     gachamod_admin_no:
   ${EndIf}

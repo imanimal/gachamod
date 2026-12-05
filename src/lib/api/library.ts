@@ -15,6 +15,8 @@ export interface MetaPatch {
   /** The official outfit it is for (an id from lib/outfits.ts), "default" for the usual look, or "" to let gachamod
    *  find it again. */
   outfit?: string;
+  /** Leave it out of fixes that run on many mods at once or by themselves. */
+  noAutoFix?: boolean;
 }
 
 /** A folder inside a mod with its own inis. `folder` is its name now (with DISABLED when off). */

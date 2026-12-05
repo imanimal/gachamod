@@ -53,12 +53,27 @@ export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (pro
 
   const shown = data && data.modId === mod.id ? data : null;
   useEffect(() => { onCertain?.(shown?.problems.filter(certain) ?? []); }, [shown, onCertain]);
-  if (failed) return <p className="mi mi-failed muted">{failed}</p>;
+  // the backups don't need the mod read, so they show while it loads or when reading it failed
+  const changes = <ModChanges mod={mod} tick={reload} onChanged={() => setReload((n) => n + 1)} />;
+  if (failed) {
+    return (
+      <>
+        <div className="mi mi-failed">
+          <p className="muted">{failed}</p>
+          <Button size="sm" variant="ghost" icon="refresh" onClick={() => setReload((n) => n + 1)}>{t("Try again")}</Button>
+        </div>
+        {changes}
+      </>
+    );
+  }
   if (!shown) {
     return (
-      <Waiting className="mi mi-loading" what={t("Reading the mod's files")}>
-        <Skeleton h="1.2rem" w="40%" /><Skeleton h="2.4rem" /><Skeleton h="2.4rem" />
-      </Waiting>
+      <>
+        <Waiting className="mi mi-loading" what={t("Reading the mod's files")}>
+          <Skeleton h="1.2rem" w="40%" /><Skeleton h="2.4rem" /><Skeleton h="2.4rem" />
+        </Waiting>
+        {changes}
+      </>
     );
   }
 
@@ -75,7 +90,7 @@ export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (pro
       )}
       {shown.merged && <Merged mod={mod} info={shown.merged} running={running} />}
       {rest.length > 0 && <Problems mod={mod} problems={rest} onFixed={() => setReload((n) => n + 1)} />}
-      <ModChanges mod={mod} tick={reload} onChanged={() => setReload((n) => n + 1)} />
+      {changes}
       {shown.conflicts.length > 0 && (
         <Conflicts mod={mod} data={shown} onDone={() => { emitApp({ type: "library-refresh", game: mod.game }); setReload((n) => n + 1); }} />
       )}
@@ -197,8 +212,10 @@ function Problems({ mod, problems, onFixed }: { mod: ModEntry; problems: Problem
     try { await job(); } finally { if (live.current) setBusy(null); }
   };
   const m = { modId: mod.id, name: mod.name, enabled: mod.enabled, source: mod.source, problems };
+  // warnings don't count, the same as the red count on Mods
+  const broken = problems.filter((p) => p.severity === "bad").length;
   return (
-    <Panel title={t("Problems")} icon="warn" className="mi-panel mi-problems" count={problems.length}>
+    <Panel title={t("Problems")} icon="warn" className="mi-panel mi-problems" count={broken || undefined}>
       <ul className="mi-prob-list">
         {problems.map((p, i) => (
           <li key={`${p.kind}-${i}`} className={`mi-prob mi-prob-${p.severity}`}>

@@ -505,6 +505,7 @@ export function registerLibraryDemo() {
       if (p.notes !== undefined) m.notes = text(p.notes);
       if (p.favorite !== undefined) m.favorite = p.favorite;
       if (p.nsfw !== undefined) m.nsfw = p.nsfw;
+      if (p.noAutoFix !== undefined) m.noAutoFix = p.noAutoFix;
       if (p.version !== undefined) m.version = text(p.version);
       if (p.outfit !== undefined) { if (p.outfit) outfitPicks.set(m.id, p.outfit); else outfitPicks.delete(m.id); }
       if (p.outfit !== undefined || p.character !== undefined || p.name !== undefined) demoOutfit(String(game), m);

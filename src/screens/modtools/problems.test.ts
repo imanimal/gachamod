@@ -31,9 +31,10 @@ describe("problem fixes of kind orfix", () => {
   });
 
   it("go in Fix all", () => {
-    const auto = block(problems, /export const autoFixes/);
-    expect(auto).toContain('p.fix.kind !== "keep"');
-    expect(auto).not.toContain("orfix");
+    expect(block(problems, /export const autoFixes/)).toContain("!NOT_AUTO.has(p.fix.kind)");
+    const notAuto = block(problems, /const NOT_AUTO/);
+    expect(notAuto).toContain('"keep"');
+    expect(notAuto).not.toContain("orfix");
   });
 
   it("go through modtools.fix, with the backup and Undo the other fixes get", () => {

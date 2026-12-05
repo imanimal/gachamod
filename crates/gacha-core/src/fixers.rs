@@ -183,21 +183,39 @@ pub fn place(data_dir: &Path, game: &str, req: &FixerRequest, downloaded: &Path)
     Ok(entry)
 }
 
+/// Put the unpacked folder `new` where `dir` is. A copy already there is moved aside to `old` first and deleted only
+/// once the new one is in place, so a copy in use (the fixer still running) stays whole and the error says so.
+fn swap_in(new: &Path, dir: &Path, old: &Path) -> Result<()> {
+    if let Some(up) = dir.parent() { std::fs::create_dir_all(up)?; }
+    if std::fs::symlink_metadata(dir).is_err() { return crate::ini::rename_retry(new, dir); }
+    crate::ini::rename_retry(dir, old)?;
+    if let Err(e) = crate::ini::rename_retry(new, dir) {
+        let _ = std::fs::rename(old, dir);
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
 /// The program to point at: the only .exe, else the only .bat or .cmd, else the only .py. Two of a kind (or none)
 /// means the folder.
 fn main_of(dir: &Path) -> PathBuf {
+    match programs(dir).as_slice() {
+        [one] => one.clone(),
+        _ => dir.to_path_buf(),
+    }
+}
+
+/// The programs of the first kind a folder has: its .exe files, else .bat or .cmd, else .py. Empty when it has none.
+fn programs(dir: &Path) -> Vec<PathBuf> {
     let files: Vec<PathBuf> = walkdir::WalkDir::new(dir).max_depth(4).into_iter().flatten()
         .filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
     let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     for kinds in [&["exe"][..], &["bat", "cmd"][..], &["py", "pyw"][..]] {
-        let found: Vec<&PathBuf> = files.iter().filter(|p| kinds.contains(&ext(p).as_str())).collect();
-        match found.len() {
-            0 => continue,
-            1 => return found[0].clone(),
-            _ => break,
-        }
+        let found: Vec<PathBuf> = files.iter().filter(|p| kinds.contains(&ext(p).as_str())).cloned().collect();
+        if !found.is_empty() { return found; }
     }
-    dir.to_path_buf()
+    Vec::new()
 }
 
 // ── fixers that live on GitHub ──
@@ -265,10 +283,20 @@ pub struct FixerRun {
     pub stopped: bool,
     /// The end of what it printed.
     pub output: String,
+    /// Not one of the mods the run was for: a fixer with a window of its own went through the whole Mods folder and
+    /// changed this one too. `backup` undoes that.
+    pub other: bool,
+    /// The mod is excluded from automatic fixes, so gachamod put back the files the fixer changed in it. No backup.
+    pub put_back: bool,
+    /// Files the fixer changed that gachamod had no copy of, so Undo can't put them back (another mod's files other
+    /// than its inis).
+    pub unsaved: usize,
 }
 
 /// A console fixer that's still running after this waits for a key press nobody can give it.
 const CONSOLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Most a console fixer may print before it's stopped.
+const OUTPUT_LIMIT: u64 = 32 * 1024 * 1024;
 /// How long a fixer with its own window is watched for.
 const WINDOW_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// A window fixer is done once the Mods folder has stayed the same this long after it changed something.
@@ -304,20 +332,45 @@ fn is_window_exe(p: &Path) -> bool {
     b.get(pe + 24 + 68..pe + 24 + 70).is_some_and(|s| u16::from_le_bytes([s[0], s[1]]) == 2)
 }
 
-/// Python to run a .py fixer with: the py launcher, else a python.exe that isn't the Store's placeholder.
+/// Python to run a .py fixer with: the py launcher, else a python.exe on PATH. The python.exe in WindowsApps is
+/// Microsoft Store Python when that is installed and a placeholder that only opens the Store when it isn't, so it
+/// counts only when it answers `--version`.
 fn find_python() -> Option<(PathBuf, Vec<&'static str>)> {
     let path = std::env::var_os("PATH")?;
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     if let Some(p) = dirs.iter().map(|d| d.join("py.exe")).find(|p| p.is_file()) { return Some((p, vec!["-3"])); }
-    dirs.iter().filter(|d| !d.to_string_lossy().to_ascii_lowercase().contains("windowsapps"))
-        .map(|d| d.join("python.exe")).find(|p| p.is_file()).map(|p| (p, vec![]))
+    let store = |d: &PathBuf| d.to_string_lossy().to_ascii_lowercase().contains("windowsapps");
+    if let Some(p) = dirs.iter().filter(|d| !store(d)).map(|d| d.join("python.exe")).find(|p| p.is_file()) { return Some((p, vec![])); }
+    dirs.iter().filter(|d| store(d)).map(|d| d.join("python.exe")).find(|p| std::fs::symlink_metadata(p).is_ok() && answers_version(p)).map(|p| (p, vec![]))
+}
+
+/// `python.exe --version` ran and succeeded within a few seconds. The Store's placeholder fails it without opening
+/// anything.
+fn answers_version(python: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(python);
+    cmd.arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(5) {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => return false,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 struct Ran { window: bool, stopped: bool, output: String }
 
 /// Start `main` in `cwd` and wait for it. A console program runs hidden: its questions get the folder and then Enter.
 fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::process::{Command, Stdio};
     let ext = main.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let window = ext == "exe" && is_window_exe(main);
@@ -325,11 +378,13 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
         "exe" => Command::new(main),
         "bat" | "cmd" => { let mut c = Command::new("cmd"); c.arg("/C").arg(main); c }
         "py" | "pyw" => {
-            let (py, args) = find_python().ok_or_else(|| Error::Invalid(format!("{tool} is a Python script, and Python isn't installed on this PC")))?;
+            let (py, args) = find_python().ok_or_else(|| Error::Invalid("gachamod couldn't find Python. Install it from python.org, then try again".into()))?;
             let mut c = Command::new(py);
             c.args(args).arg(main);
             c
         }
+        // main_of gave the folder: it has several programs of one kind, or none gachamod can run
+        _ if programs(main).is_empty() => return Err(Error::Invalid(format!("{tool} has no program gachamod can run (.exe, .bat, or .py). Open the tool's folder to run it yourself"))),
         _ => return Err(Error::Invalid(format!("{tool} has more than one program in it, so gachamod can't tell which to run"))),
     };
     cmd.current_dir(cwd);
@@ -411,7 +466,71 @@ fn settle(shared: &crate::db::Shared, game: &str, r: Readied, after: &Snapshot, 
     if backup.is_some() && r.m.loaded() { crate::devtools::mark_changed(game); }
     let _ = crate::fixes::note_attempt(&*lock(shared)?, game, &r.m.id, tool, n);
     crate::logs::info(format!("Ran {tool} on {}: {n} files changed{}", r.m.name, if stopped { ", stopped at the time limit" } else { "" }));
-    Ok(FixerRun { mod_id: r.m.id.clone(), name: r.m.name.clone(), backup, changed: n, stopped, output: output.into() })
+    Ok(FixerRun { mod_id: r.m.id.clone(), name: r.m.name.clone(), backup, changed: n, stopped, output: output.into(), ..Default::default() })
+}
+
+/// A run that ended in an error: the fixer may have changed files before it stopped, so the backup keeps the copies
+/// of those (Undo still works) and is dropped only when nothing changed.
+fn trim(shared: &crate::db::Shared, backup: crate::backups::Backup, dir: &Path, before: &Snapshot) {
+    let (touched, created) = diff(before, &snapshot(dir));
+    let Ok(db) = lock(shared) else { return };
+    let changed = crate::backups::differing(&crate::backups::folder(&db, &backup.id), dir, &touched);
+    let _ = crate::backups::keep_only(&db, backup, &changed, &created);
+}
+
+/// Another mod a fixer with a window of its own may change while it goes through the whole Mods folder, with a copy
+/// of its inis taken first (every file of one excluded from automatic fixes, so all of it can be put back).
+struct Guarded { m: crate::model::ModEntry, dir: PathBuf, before: Snapshot, backup: crate::backups::Backup }
+
+fn is_ini(rel: &str) -> bool { rel.to_ascii_lowercase().ends_with(".ini") }
+
+/// Copy the other mods of the game (every one not in `skip`) before a fixer that works through the whole Mods folder.
+/// A mod whose copy fails is left out and logged: the run goes on for the rest.
+fn guard_others(shared: &crate::db::Shared, game: &str, mods: Vec<crate::model::ModEntry>, skip: &[&str], tool: &str) -> Vec<Guarded> {
+    let mut out = Vec::new();
+    for m in mods.into_iter().filter(|m| !skip.contains(&m.id.as_str())) {
+        let dir = PathBuf::from(&m.path);
+        if !dir.is_dir() { continue; }
+        let before = snapshot(&dir);
+        let files: Vec<String> = before.keys().filter(|r| m.no_auto_fix || is_ini(r)).cloned().collect();
+        let taken = lock(shared).and_then(|db| crate::backups::take_open(&db, game, &m.id, &dir, &files, &format!("Ran {tool} on {}", m.name)));
+        match taken {
+            Ok(backup) => out.push(Guarded { m, dir, before, backup }),
+            Err(e) => crate::logs::warn(format!("couldn't copy {} before running {tool}: {e}", m.name)),
+        }
+    }
+    out
+}
+
+/// What the fixer did to one of the other mods: the backup keeps what changed, and a mod excluded from automatic fixes
+/// gets its files put back. None when the fixer left it alone.
+fn settle_other(shared: &crate::db::Shared, game: &str, g: Guarded, tool: &str) -> Result<Option<FixerRun>> {
+    let after = snapshot(&g.dir);
+    let (touched, created) = diff(&g.before, &after);
+    let (saved, unsaved): (Vec<String>, Vec<String>) = touched.into_iter().partition(|r| g.backup.files.contains(r));
+    let copies = crate::backups::folder(&*lock(shared)?, &g.backup.id);
+    let changed = crate::backups::differing(&copies, &g.dir, &saved);
+    let backup = crate::backups::keep_only(&*lock(shared)?, g.backup, &changed, &created)?;
+    let n = changed.len() + created.len() + unsaved.len();
+    if n == 0 { return Ok(None); }
+    let mut run = FixerRun { mod_id: g.m.id.clone(), name: g.m.name.clone(), changed: n, other: true, unsaved: unsaved.len(), ..Default::default() };
+    if g.m.no_auto_fix {
+        if let Some(b) = &backup {
+            let put = crate::backups::restore(&*lock(shared)?, &b.id);
+            match put {
+                Ok(_) => {
+                    crate::logs::info(format!("{tool} changed {} files in {}, which is excluded from automatic fixes: put them back", n, g.m.name));
+                    run.put_back = true;
+                    return Ok(Some(run));
+                }
+                Err(e) => crate::logs::warn(format!("couldn't put back {} after {tool} changed it: {e}", g.m.name)),
+            }
+        }
+    }
+    if backup.is_some() && g.m.loaded() { crate::devtools::mark_changed(game); }
+    crate::logs::info(format!("{tool} also changed {n} files in {}{}", g.m.name, if unsaved.is_empty() { String::new() } else { format!(", {} without a copy", unsaved.len()) }));
+    run.backup = backup;
+    Ok(Some(run))
 }
 
 /// Open a fixer that has its own window and watch what it does. Nobody has to close it: it is done when it has
@@ -442,14 +561,15 @@ fn launch_window(main: &Path, cwd: &Path, tool: &str, watch: &Path) -> Result<()
 pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_id: &str) -> Result<FixerRun> {
     let fixer = fixer_of(data_dir, game, file_id)?;
     if fixer.window {
-        let mut runs = run_on_mods(shared, data_dir, game, file_id, &[mod_id.to_string()])?;
-        return runs.pop().ok_or_else(|| Error::Invalid("That mod isn't there any more".into()));
+        // started on this one mod, so it runs even when the mod is excluded from automatic fixes
+        let runs = run_on_mods(shared, data_dir, game, file_id, &[mod_id.to_string()], Some(mod_id))?;
+        return runs.into_iter().find(|r| r.mod_id == mod_id).ok_or_else(|| Error::Invalid("That mod isn't there any more".into()));
     }
     let r = ready(shared, game, mod_id, &fixer.tool)?;
     let main = PathBuf::from(&fixer.main);
     let mut ran = match launch(&main, &r.dir, &fixer.tool) {
         Ok(ran) => ran,
-        Err(e) => { let _ = crate::backups::keep_only(&*lock(shared)?, r.backup, &[], &[]); return Err(e); }
+        Err(e) => { trim(shared, r.backup, &r.dir, &r.before); return Err(e); }
     };
     let mut after = snapshot(&r.dir);
     let alone = walkdir::WalkDir::new(&fixer.dir).into_iter().flatten().filter(|e| e.file_type().is_file()).count() == 1;
@@ -471,25 +591,53 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
 /// folder there, so opening it again for each mod would only show the same window again. Every mod is copied first,
 /// the fixer opens once, and each mod gets its own result and its own backup of what changed in it. The window
 /// doesn't have to be closed (`launch_window`).
-pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_ids: &[String]) -> Result<Vec<FixerRun>> {
+///
+/// Mods excluded from automatic fixes are left out, except `by_hand`: the one mod the player started this fix on.
+/// Since the window can change any mod in the folder, every other mod's inis are copied too (every file of an excluded
+/// one): what the fixer changed in them gets a backup of its own (`other` runs), and an excluded mod's files are put
+/// back once the run is done.
+pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_ids: &[String], by_hand: Option<&str>) -> Result<Vec<FixerRun>> {
     let fixer = fixer_of(data_dir, game, file_id)?;
-    let mut readied: Vec<Readied> = Vec::new();
-    for id in mod_ids {
-        // a mod that is gone doesn't stop the others
-        if let Ok(r) = ready(shared, game, id, &fixer.tool) { readied.push(r); }
+    let all = crate::library::list(&*lock(shared)?, game)?;
+    let excluded = |id: &str| by_hand != Some(id) && all.iter().any(|m| m.id == id && m.no_auto_fix);
+    let wanted: Vec<&String> = mod_ids.iter().filter(|id| !excluded(id)).collect();
+    if wanted.is_empty() && !mod_ids.is_empty() {
+        return Err(Error::Invalid("Those mods are excluded from automatic fixes".into()));
     }
-    let Some(first) = readied.first() else { return Err(Error::Invalid("None of those mods are there any more".into())) };
+    let mut readied: Vec<Readied> = Vec::new();
+    let mut first_error = None;
+    for id in wanted {
+        // a mod that is gone (or whose backup failed) doesn't stop the others
+        match ready(shared, game, id, &fixer.tool) {
+            Ok(r) => readied.push(r),
+            Err(e) => { first_error.get_or_insert(e); }
+        }
+    }
+    // none could be readied: say why the first one couldn't
+    let Some(first) = readied.first() else {
+        return Err(first_error.unwrap_or_else(|| Error::Invalid("None of those mods are there any more".into())));
+    };
     let main = PathBuf::from(&fixer.main);
+    let first_dir = first.dir.clone();
+    // the window goes through the whole Mods folder: the other mods are copied too
+    let guarded = if fixer.window {
+        // trims backups an earlier run never finished, once for the whole game
+        let _ = crate::backups::list(&*lock(shared)?, Some(game), None);
+        let ready_ids: Vec<&str> = readied.iter().map(|r| r.m.id.as_str()).collect();
+        guard_others(shared, game, all, &ready_ids, &fixer.tool)
+    } else { Vec::new() };
     let started = if fixer.window {
-        let watch = crate::games::mods_dir(&*lock(shared)?, game).unwrap_or_else(|_| first.dir.clone());
-        launch_window(&main, &first.dir, &fixer.tool, &watch).map(|()| (false, String::new()))
+        let watch = crate::games::mods_dir(&*lock(shared)?, game).unwrap_or_else(|_| first_dir.clone());
+        launch_window(&main, &first_dir, &fixer.tool, &watch).map(|()| (false, String::new()))
     } else {
-        launch(&main, &first.dir, &fixer.tool).map(|ran| (ran.stopped, ran.output))
+        launch(&main, &first_dir, &fixer.tool).map(|ran| (ran.stopped, ran.output))
     };
     let (stopped, output) = match started {
         Ok(x) => x,
         Err(e) => {
-            for r in readied { let _ = crate::backups::keep_only(&*lock(shared)?, r.backup, &[], &[]); }
+            for r in readied { trim(shared, r.backup, &r.dir, &r.before); }
+            // an excluded mod the fixer reached before it stopped still gets its files back
+            for g in guarded { let _ = settle_other(shared, game, g, &fixer.tool); }
             return Err(e);
         }
     };
@@ -502,6 +650,14 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
             // one mod whose backup couldn't be finished doesn't hide what the fixer did to the others
             Err(e) if mod_ids.len() > 1 => out.push(FixerRun { mod_id, name, stopped, output: e.to_string(), ..Default::default() }),
             Err(e) => return Err(e),
+        }
+    }
+    for g in guarded {
+        let name = g.m.name.clone();
+        match settle_other(shared, game, g, &fixer.tool) {
+            Ok(Some(run)) => out.push(run),
+            Ok(None) => {}
+            Err(e) => crate::logs::warn(format!("couldn't finish the copy of {name} after running {}: {e}", fixer.tool)),
         }
     }
     Ok(out)

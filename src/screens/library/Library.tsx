@@ -18,7 +18,7 @@ import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
 import { Archive } from "./Archive";
 import { Problems, problemsTip } from "./Problems";
 import { useProblemsCount } from "../modtools/toolsBadge";
-import { updateCheck, useMods, type ModsError } from "./data";
+import { findUpdates, updateCheck, useMods, type ModsError } from "./data";
 import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModDrawerHost } from "./ModDrawer";
 import { ModsScreen, type Group } from "./ModsScreen";
@@ -84,11 +84,12 @@ export function Library() {
     const run = () => updateCheck(gid, async () => {
       try {
         if ((await settings.get("updates.check")) === "0") return;
-        const ids = await checkUpdates(modsRef.current);
+        // a check GameBanana didn't answer is shown on the Updates tab (useLastCheck), and the marks stay as they were
+        const r = await findUpdates(gid, modsRef.current);
+        if (!live || r.failed >= r.tracked) return;
+        await library.markUpdates(gid, r.ids);
         if (!live) return;
-        await library.markUpdates(gid, ids);
-        if (!live) return;
-        const want = new Set(ids);
+        const want = new Set(r.ids);
         setMods((l) => l.map((m) => (m.updateAvailable === want.has(m.id) ? m : { ...m, updateAvailable: want.has(m.id) })));
         recountMods(gid);
       } catch { /* offline: try again next time */ }
@@ -125,7 +126,8 @@ export function Library() {
           : tab === "updates"
             ? <Updates game={game} mods={mods} loaded={loaded} failure={failure} tabs={tabs} />
           : tab === "roster"
-            ? <Roster game={gid} roster={roster} mods={mods} loading={!loaded && !mods.length} ready={loaded && !!game.modsDir} notice={failure} tabs={tabs} />
+            ? <Roster game={gid} roster={roster} mods={mods} loading={!loaded && !mods.length} ready={loaded && !!game.modsDir} notice={failure}
+                unread={!!error && error.kind !== "not_set_up" && !mods.length} tabs={tabs} />
             : tab === "problems"
               ? <Problems game={gid} tabs={tabs} />
               : <Archive game={gid} tabs={tabs} />}

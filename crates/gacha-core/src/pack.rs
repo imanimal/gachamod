@@ -704,9 +704,11 @@ fn read_manifest(z: &mut zip::ZipArchive<File>) -> Result<Manifest> {
 
 /// The game must be known and have a Mods folder.
 fn check_game(db: &Db, game: &str) -> Result<()> {
-    if crate::games::def(game).is_none() { return Err(Error::Invalid(format!("This pack is for a game gachamod doesn't know (\"{game}\")"))); }
+    if crate::games::def(game).is_none() {
+        return Err(Error::Invalid(format!("This .gachamod file is for a game this version of gachamod doesn't know (\"{game}\"). Update gachamod, then open it again")));
+    }
     if crate::games::paths(db, game)?.mods_dir.is_none() {
-        return Err(Error::NotSetUp(format!("This pack is for {}, which isn't set up yet. Set it up in Settings, then open the pack again", game_name(game))));
+        return Err(Error::NotSetUp(format!("This .gachamod file is for {}, which isn't set up yet. Set it up in Settings, then open the file again", game_name(game))));
     }
     Ok(())
 }

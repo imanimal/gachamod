@@ -1,17 +1,20 @@
-// One profile's page: its mods as cards, where each card's switch puts the mod in the profile or takes it out. Two
-// tabs: the mods in it, and every mod to add from. On the profile in use the switch turns the mod on or off (the same
-// thing); on another profile only its list changes and no files move until you switch to it. A mod taken out stays on
-// screen until you leave the tab, so a slip is one click to put back. The name renames on a click and the icon opens
-// its picker. Many mods can be selected (Ctrl+click, Shift+click, Ctrl+A) and added, removed from the profile or moved
-// to the trash at once, and earlier versions of the profile can be put back. Route: { view: "profiles", profile,
-// tab?: "every", modId? }. Keys: arrows move, Enter opens the details, Space adds or takes out, Del takes out of the
+// One profile's page: its mods as cards, where each card's switch puts the mod in the profile or takes it out (a
+// profile is an on/off list, so "in" is on in it). Two tabs: the mods in it, and the rest to add from. On the profile
+// in use the switch turns the mod on or off (the same thing); on another profile only its list changes and no files
+// move until you switch to it, and the bar says what that switch will turn on and off. A mod added or taken out stays
+// on screen until you leave the tab, so a slip is one click to put back. A search also counts matches in the other
+// tab. The name renames on a click and the icon opens its picker. Many mods can be selected (Ctrl+click, Shift+click,
+// Ctrl+A) and added, removed from the profile or moved to the trash at once, and earlier versions of the profile can
+// be put back. Route: { view: "profiles", profile, tab?: "every" (Add mods), modId? }. Keys: arrows move, Enter opens the details, Space adds or takes out, Del takes out of the
 // profile, Shift+Del moves to the trash, Ctrl+Space selects, Esc clears. Owner: HOME/PROFILES area.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { errorText, library, profiles, type GameId, type ModEntry, type Profile, type ProfileVersion } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
+import { placeFor } from "../../lib/places";
 import { portraitNow, usePortraitBatch, usePortraitsVersion } from "../../lib/portraits";
 import { jsonPref, useNsfw } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { closeRoute, patchRoute, useRoute } from "../../lib/store";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { withoutKeys } from "../../lib/menuHints";
@@ -66,7 +69,9 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
 }) {
   const route = useRoute();
   const tab = route.tab === "every" ? "every" : "in";
-  const { mods, loaded } = useMods(game);
+  const { mods, loaded, error: modsError, scanning, rescan } = useMods(game, { showsErrors: true });
+  const scanFill = useProgress(scanning && "library_scan");
+  const switchFill = useProgress(busy && "profile_activate");
   const nsfw = useNsfw();
   const trashDays = useTrashDays();
   const sort = sortPref.use();
@@ -86,34 +91,51 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   // the profile in use holds exactly the mods that are on; another one keeps its own list. Another profile's page
   // starts empty, so the last one's mods never show under this name.
   const stamp = `${p.updatedAt}:${p.modCount}`;
-  useEffect(() => { setMembersState(null); }, [p.id]);
+  // a list that couldn't be read is said in place of the mods, never shown as an empty profile
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { setMembersState(null); setMembersError(null); }, [p.id]);
   useEffect(() => {
     if (p.active) return;
     let live = true;
-    profiles.members(p.id).then((ids) => { if (live) setMembersState(new Set(ids)); })
-      .catch((e) => { if (live) { setMembersState(new Set()); toast(errorText(e), true); } });
+    profiles.members(p.id).then((ids) => { if (live) { setMembersState(new Set(ids)); setMembersError(null); } })
+      .catch((e) => { if (live) { setMembersState(null); setMembersError(errorText(e)); } });
     return () => { live = false; };
-  }, [p.id, p.active, stamp]);
+  }, [p.id, p.active, stamp, attempt]);
 
   // "Restore an earlier version" from a menu anywhere opens here
   const asked = useVersionsRequest();
   useEffect(() => { if (asked === p.id) { takeVersionsRequest(); setVersionsOpen(true); } }, [asked, p.id]);
 
   const inIds = useMemo(() => (p.active ? new Set(mods.filter((m) => m.enabled).map((m) => m.id)) : members), [p.active, mods, members]);
-  const ready = loaded && !!inIds;
+  // the game's mods couldn't be read (with no list from before, or the Mods folder is missing): said in place of
+  // them, with no counts
+  const unread = !!modsError && (!mods.length || modsError.kind === "not_set_up");
+  const failedText = unread ? modsError.text : membersError;
+  const failPlace = placeFor(failedText);
+  const ready = loaded && !!inIds && !failedText;
   const isIn = useCallback((m: ModEntry) => !!inIds?.has(m.id), [inIds]);
   const real = useCallback((m: ModEntry) => mods.find((x) => x.id === m.id) ?? m, [mods]);
 
-  // every installed mod shows; the cards blur the pictures of mods for adults unless the setting is Show
+  // every installed mod is in one tab or the other; the cards blur the pictures of mods for adults unless the setting is Show
   const visible = mods;
   const inCount = useMemo(() => visible.filter(isIn).length, [visible, isIn]);
-  const shown = useMemo(() => {
+  const hits = useCallback((m: ModEntry) => {
     const q = query.trim().toLowerCase();
-    const list = visible.filter((m) => (tab === "every" || isIn(m) || kept.has(m.id))
-      && (!q || m.name.toLowerCase().includes(q) || m.character?.toLowerCase().includes(q) || m.tags.some((tag) => tag.toLowerCase().includes(q))));
+    return !q || m.name.toLowerCase().includes(q) || !!m.character?.toLowerCase().includes(q) || m.tags.some((tag) => tag.toLowerCase().includes(q));
+  }, [query]);
+  // In this profile: the mods in it. Add mods: the rest. Either keeps what changed during this visit to the tab
+  const here = useCallback((m: ModEntry) => (tab === "every" ? !isIn(m) : isIn(m)) || kept.has(m.id), [tab, isIn, kept]);
+  const shown = useMemo(() => {
+    const list = visible.filter((m) => here(m) && hits(m));
     // the card's switch shows whether it's in this profile
     return list.sort(SORTS[sort] ?? SORTS.character).map((m) => (m.enabled === isIn(m) ? m : { ...m, enabled: isIn(m) }));
-  }, [visible, tab, isIn, kept, query, sort]);
+  }, [visible, here, hits, isIn, sort]);
+  // a search's matches in the other tab, to point at them
+  const elsewhere = useMemo(() => (query.trim() && inIds ? visible.filter((m) => !here(m) && hits(m)).length : 0), [query, inIds, visible, here, hits]);
+  // what switching to another profile will do: mods in it that are off now turn on, the others that are on turn off
+  const toOn = useMemo(() => (p.active || !inIds ? 0 : visible.filter((m) => inIds.has(m.id) && !m.enabled).length), [p.active, inIds, visible]);
+  const toOff = useMemo(() => (p.active || !inIds ? 0 : visible.filter((m) => !inIds.has(m.id) && m.enabled).length), [p.active, inIds, visible]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
 
@@ -356,7 +378,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
       )}
       <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, itemsFor(picked[0]!))} />
       <Button size="sm" variant="danger" icon="trash" onClick={() => void trash(picked)}
-        title={trashDays > 0 ? t("Moves them to the trash, out of every profile. Undo puts them back (Shift+Del)") : t("Deletes their files, from every profile (Shift+Del)")}>
+        title={trashDays > 0 ? t("Moves them to the trash, out of every profile. Undo puts them back (Shift+Del)") : t("Deletes their files and takes them out of every profile (Shift+Del)")}>
         {trashDays > 0 ? t("Move to trash") : t("Delete")}
       </Button>
       <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setSelected(new Set())} />
@@ -391,52 +413,62 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
           <RenameTitle className="char-hero-name" value={p.name} maxLength={60} label={t("Profile name")} onRename={(n) => void renameProfile(game, p, n)}
             editing={renaming} onEditing={onRenaming} />
           <span className="hint">
-            {p.updatedAt ? tn(inCount, "{n} mod, changed {when}", "{n} mods, changed {when}", { when: timeAgo(p.updatedAt) }) : tn(inCount, "{n} mod", "{n} mods")}
+            {p.updatedAt ? tn(ready ? inCount : p.modCount, "{n} mod, changed {when}", "{n} mods, changed {when}", { when: timeAgo(p.updatedAt) }) : tn(ready ? inCount : p.modCount, "{n} mod", "{n} mods")}
             {p.description ? `. ${p.description}` : ""}
           </span>
           <div className="char-hero-a">
             <Tabs value={tab} onChange={(v) => patchRoute({ tab: v === "every" ? "every" : undefined, modId: undefined })}
-              tabs={[{ value: "in", label: t("In this profile"), icon: "profiles", count: ready ? inCount : undefined },
-                { value: "every", label: t("Add mods"), icon: "plus", count: ready ? total - inCount : undefined }]} />
+              tabs={[{ value: "in", label: t("In this profile"), icon: "profiles", count: ready ? inCount : undefined, title: t("The mods on in {name}", { name: p.name }) },
+                { value: "every", label: t("Add mods"), icon: "plus", count: ready ? total - inCount : undefined, title: t("The mods not in {name}, to add", { name: p.name }) }]} />
           </div>
         </div>
         <div className="char-hero-nav">
           {p.active
             ? <Badge tone="accent" icon="check" title={t("The profile in use. Turning mods on or off anywhere saves here")}>{t("On now")}</Badge>
-            : <Button variant="primary" icon="swap" busy={busy} onClick={onSwitch} title={t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch to it")}</Button>}
+            : <Button variant="primary" icon="swap" busy={busy} progress={switchFill} onClick={onSwitch} title={t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch to it")}</Button>}
           <IconButton icon="history" label={t("Restore an earlier version")} title={t("Restore an earlier version: the mods {name} had before a change", { name: p.name })}
             onClick={() => setVersionsOpen(true)} />
-          <IconButton icon="edit" label={t("Edit")} title={t("Edit the name, icon, colour, banner and hotkey")} onClick={() => onEdit()} />
+          <IconButton icon="edit" label={t("Edit")} title={t("Edit the name, icon, colour, banner, and hotkey")} onClick={() => onEdit()} />
           <IconButton icon="more" label={t("More")} title={t("More (right-click the header works too)")} onClick={(e) => openMenu(e.currentTarget, withoutKeys(menuFor("profile", { game, id: p.id })))} />
         </div>
       </header>
 
       <div className="profile-page-bar">
-        <SearchField value={query} onChange={setQuery} placeholder={tab === "every" ? t("Search every mod") : t("Search {name}", { name: p.name })} />
+        <SearchField value={query} onChange={setQuery} placeholder={tab === "every" ? t("Search mods to add") : t("Search {name}", { name: p.name })} />
         <Button size="sm" variant="ghost" icon="sort" iconRight="down" title={t("Sort the mods")}
           onClick={(e) => openMenu(e.currentTarget, (["character", "name", "newest"] as Sort[]).map((s) => ({ label: sortLabel(s), checked: sort === s, onClick: () => void sortPref.set(s) })))}>
           {sortLabel(sort)}
         </Button>
         <span className="hint">
-          {p.active ? t("It's the profile in use, so a switch here turns the mod on or off right away.")
-            : t("Switches here only change {name}'s list. Mods turn on and off when you switch to it.", { name: p.name })}
+          {p.active || !ready ? null
+            : !changes.length ? t("Changes here wait until you switch to {name}.", { name: p.name })
+            : t("Changes here wait until you switch to {name}. Then {changes}.", { name: p.name,
+                changes: changes.length === 2 ? t("{a} and {b}", { a: changes[0]!, b: changes[1]! }) : changes[0]! })}
         </span>
       </div>
 
       <div ref={boxRef} className="mod-grid-wrap">
-        {!ready ? (
+        {failedText ? (
+          <Empty icon="warn" title={unread ? t("Couldn't read your mods") : t("Couldn't read the mods in {name}", { name: p.name })}
+            actions={<>
+              {unread
+                ? <Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan(true)} title={t("Reads the Mods folder again")}>{t("Try again")}</Button>
+                : <Button icon="refresh" onClick={() => { setMembersError(null); setAttempt((a) => a + 1); }}>{t("Try again")}</Button>}
+              {failPlace && <Button onClick={failPlace.run}>{failPlace.label}</Button>}
+            </>}>
+            {failedText}
+          </Empty>
+        ) : !ready ? (
           <Waiting what={t("Reading the mods in {name}", { name: p.name })}>
             <div className="mod-grid is-loading" aria-busy="true">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="mod-card-skel" />)}</div>
           </Waiting>
         ) : !shown.length ? (
-          query ? <Empty icon="search" title={t("Nothing matches")}>{tab === "every"
-              ? t("No mod has \"{q}\" in the name, character or tags.", { q: query.trim() })
-              : t("No mod in {name} has \"{q}\" in the name, character or tags.", { name: p.name, q: query.trim() })}</Empty>
-          : tab === "every" ? <Empty icon="mods" title={t("No mods installed yet")}>{t("Mods you install show up here to add to {name}.", { name: p.name })}</Empty>
+          query ? <Empty icon="search" title={t("Nothing matches")} actions={elsewhere > 0 ? otherTab : undefined} />
+          : tab === "every" ? (total
+            ? <Empty icon="check" title={t("Every mod is in {name}", { name: p.name })} />
+            : <Empty icon="mods" title={t("No mods installed yet")} />)
           : <Empty icon="profiles" title={t("Nothing in {name} yet", { name: p.name })}
-              actions={<Button variant="primary" icon="plus" onClick={() => patchRoute({ tab: "every" })}>{t("Add mods")}</Button>}>
-              {p.active ? t("Mods you turn on while it's in use are saved here.") : t("Add mods to it here, or switch to it and turn mods on.")}
-            </Empty>
+              actions={<Button variant="primary" icon="plus" onClick={() => patchRoute({ tab: "every" })}>{t("Add mods")}</Button>} />
         ) : (
           <>
             {row}
@@ -552,7 +584,7 @@ function VersionsDialog({ game, p, onClose }: { game: GameId; p: Profile; onClos
                       {tn(v.mods, "{n} mod, {when}", "{n} mods, {when}", { when: timeAgo(v.at) })}
                     </span>
                   </span>
-                  <Button size="sm" icon="history" busy={going === v.id} disabled={going !== null && going !== v.id} onClick={() => void restore(v)}
+                  <Button size="sm" icon="history" busy={going === v.id} progress={goingFill} disabled={going !== null && going !== v.id} onClick={() => void restore(v)}
                     title={p.active ? tn(v.mods, "Puts {name} back to these {n} mod. It's on now, so mods turn on and off", "Puts {name} back to these {n} mods. It's on now, so mods turn on and off", { name: p.name })
                       : tn(v.mods, "Puts {name} back to these {n} mod", "Puts {name} back to these {n} mods", { name: p.name })}>
                     {t("Restore")}

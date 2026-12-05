@@ -363,12 +363,17 @@ export function askCli(tool: AppTool, prompt: string, onText: (text: string) => 
   // listening before asking, so the first words aren't missed
   const done = Promise.all([off, offStatus, offThink])
     .then(() => call<CliReply>("ai_run", { id, tool, prompt, system: CLI_SYSTEM, files: opts.files ?? [], opts: runOpts(tool) }))
-    .finally(() => { for (const u of [off, offStatus, offThink]) void u.then((f) => f()); });
+    .finally(() => { for (const u of [off, offStatus, offThink]) void u.then((f) => f()).catch(() => {}); });
   return { done, stop: () => void call("ai_cancel", { id }).catch(() => {}) };
 }
 
 /** Opens a chat CLI in a window of its own so the user can sign in. */
 export const cliSignIn = (cli: CliId) => call<void>("ai_cli_sign_in", { tool: cli });
+
+/** A key run that failed before anything was sent: the backend had no key to send ("No Claude key is saved."). */
+const keyUnsent = (r: CliReply) => r.problem === "key" && /^No \w+ key is saved\.?$/.test(r.error ?? "");
+/** The key file is there but can't be opened: it was sealed for another Windows user or PC, so it reads as no key. */
+export const keyUnreadable = (r: CliReply, tool: AppTool) => keyUnsent(r) && isKeyTool(tool) && (keysSaved ?? []).includes(keyOf(tool));
 
 /** What went wrong, in words, with a hint for what to do. */
 export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: string; hint?: string } {
@@ -385,10 +390,13 @@ export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: st
       const at = r.resetsAt ? new Date(r.resetsAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
       return { text: at ? t("{name} hit the usage limit. It resets at {time}.", { name, time: at }) : t("{name} hit the usage limit.", { name }), hint: t("Pick another chatbot above to keep going.") };
     }
-    case "key":
+    case "key": {
+      if (keyUnreadable(r, tool)) return { text: t("The saved key can't be read on this PC."), hint: t("Remove it and paste it again.") };
+      if (keyUnsent(r) && isKeyTool(tool)) return { text: t("No {name} key is saved.", { name: KEYS[keyOf(tool)].name }), hint: t("Paste one below.") };
       return tool === "claude-api" ? { text: t("Anthropic didn't accept the Claude key."), hint: t("Paste a new one from the Claude Console.") }
         : tool === "openai-api" ? { text: t("OpenAI didn't accept the key."), hint: t("Paste a new one from OpenAI's API keys page.") }
         : { text: t("Google didn't accept the Gemini key."), hint: t("Remove it and paste a new one from Google AI Studio.") };
+    }
     case "credit": return { text: t("The {name} key's account has no credit left.", { name }), hint: t("Add credit to the account, or pick another chatbot above.") };
     case "blocked":
       return {

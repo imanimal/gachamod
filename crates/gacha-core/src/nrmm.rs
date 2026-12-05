@@ -339,8 +339,9 @@ struct Plan {
 /// A file from the author's version and what was written, for originals.rs.
 pub(crate) struct Kept { pub rel: String, pub clean: Vec<u8>, pub after: Vec<u8> }
 
+/// `rewrote`: each moved mod whose inis were put back, for its backup (id, `from_rel`, the inis, name).
 #[derive(Default)]
-struct Moved { ids: Vec<String>, notes: Vec<String>, kept: Vec<(String, Vec<Kept>)> }
+struct Moved { ids: Vec<String>, notes: Vec<String>, kept: Vec<(String, Vec<Kept>)>, rewrote: Vec<(String, String, Vec<String>, String)> }
 
 /// A free path for a mod: `parent/base`, else "base (2)" ..., counting both its on and off names as taken.
 fn free_rel(mods_dir: &Path, parent: Option<&str>, base: &str, on: bool, taken: &mut HashSet<String>) -> String {
@@ -491,6 +492,7 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, slots: &HashMap<u32, u
         match library::write_sidecar(&to, &sc) {
             Ok(()) => {
                 if !kept.is_empty() { out.kept.push((sc.id.clone(), kept)); }
+                if !p.inis.is_empty() { out.rewrote.push((sc.id.clone(), p.from_rel.clone(), p.inis.iter().map(|f| f.rel.clone()).collect(), sc.name.clone())); }
                 out.ids.push(sc.id);
             }
             Err(e) => out.notes.push(format!("Moved {}, but couldn't write the details: {e}", p.name)),
@@ -535,10 +537,20 @@ pub fn takeover(db: &Shared, game: &str) -> Result<crate::pack::ImportResult> {
             let writes: Vec<crate::originals::Write> = kept.iter().map(|k| crate::originals::Write { rel: &k.rel, before: &k.after, clean: &k.clean, after: &k.after }).collect();
             let _ = crate::originals::keep(&d, game, id, &writes);
         }
+        // the inis as NRMM left them (fixed by hand since, maybe) are in the trash: a backup of those copies lists on
+        // the mod's page, so Undo puts them back. The mod had no id before it moved, so it is taken now.
+        for (id, from_rel, inis, name) in &out.rewrote {
+            if let Err(e) = crate::backups::take(&d, game, id, &trash.join(from_rel), inis, &format!("Moved {name} out of No Reload Mod Manager")) {
+                crate::logs::warn(format!("couldn't back up {name}'s inis from No Reload Mod Manager: {e}"));
+            }
+        }
     }
-    match library::scan(db, game) {
+    match crate::progress::part(0.8, 0.95, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
-        Err(e) => notes.push(format!("The mods moved, but the rescan failed: {e}")),
+        Err(e) => {
+            crate::logs::warn(format!("rescan after moving mods from No Reload Mod Manager failed: {e}"));
+            notes.push("The mods moved, but the list didn't refresh. Press Rescan in Mods".into());
+        }
     }
     if !out.ids.is_empty() {
         let n = out.ids.len();
@@ -624,6 +636,9 @@ mod tests {
         assert!(text.contains("; gachamod changed this key. It was: key = VK_F5\r\nkey = VK_F7\r\n"), "{text}");
         assert!(text.contains("; gachamod turned this key off: key = h\r\n"), "{text}");
         assert_eq!(out.kept.len(), 2);
+        // takeover backs up each moved mod's inis from their trash copies, so its page can undo the move
+        assert_eq!(out.rewrote.len(), 2);
+        assert!(out.rewrote.iter().all(|(id, from, inis, _)| out.ids.contains(id) && !inis.is_empty() && inis.iter().all(|i| trash.join(from).join(i).is_file())));
         // NRMM's files are in the trash, with each ini as NRMM left it
         assert!(!b.join("modname").exists() && !b.join("mod.ini_managed_backup").exists());
         assert!(trash.join("_MANAGED_/group_1/Bunny B/mod.ini_managed_backup").is_file());

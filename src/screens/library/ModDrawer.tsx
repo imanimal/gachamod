@@ -34,7 +34,7 @@ import { ModInsides, TopProblems } from "../modtools/ModInsides";
 import { characterNames } from "../characters/roster";
 import {
   addTag, fixForUpdate, getUpdate, openDetails, openFolder, openOnGb, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
-  clearDrawerSection, drawerSectionFor, ownPreview, previewSaved, resetPreview, setFavourite, setOn, setParent, trashMods,
+  clearDrawerSection, drawerSectionFor, noAutoFixTip, ownPreview, previewSaved, resetPreview, setFavourite, setNoAutoFix, setOn, setParent, trashMods,
   updateInQueue, useUpdating,
 } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";

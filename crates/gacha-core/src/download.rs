@@ -86,14 +86,17 @@ pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file
     let mut size: Option<u64> = None;
     // said once bytes flow again after a move, so the row keeps saying why the server changed
     let mut moved = String::new();
+    let site = site_of(url);
     loop {
         let watch = switch.filter(|s| moves < s.most);
         let from = other.as_ref().map_or(url, |u| u.as_str());
         let host = Url::parse(from).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "the server".into());
         note(format!("Connecting to {host}"));
-        let step = try_download(http, from, &part, other.is_some(), size, watch, &mut progress, &mut || note(moved.clone())).await;
+        let step = try_download(http, from, &part, other.is_some(), size, watch, (&site, file_name), &mut progress, &mut || note(moved.clone())).await;
         match step {
             Ok(Step::Done) => break,
+            // the saved part was from another copy of the file and is deleted: start over right away
+            Ok(Step::Again) => {}
             Ok(Step::Slow { at, total, rate }) => {
                 size = size.or(total);
                 left.insert(origin(&at));
@@ -117,13 +120,18 @@ pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file
                     left.insert(origin(&failed));
                     moved = "Back on the first server, the other one stopped".into();
                 }
-                None if matches!(e, Error::Network(_)) && attempt < 5 => {
+                None if worth_again(&e) && attempt < 5 => {
                     attempt += 1;
                     // a cancel is otherwise only seen when bytes arrive: ask before and after the pause, so a dead
                     // connection doesn't keep the download's place for minutes
                     let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
                     if !progress(have, size) { return Err(Error::Invalid(CANCELLED.into())); }
-                    note(format!("The connection dropped. Trying again in {} s (try {attempt} of 5)", pause_secs(attempt)));
+                    let secs = pause_secs(attempt);
+                    note(match &e {
+                        Error::Unreachable { site, .. } => format!("{site} didn't answer. Trying again in {secs} s (try {attempt} of 5)"),
+                        Error::Site { site, status, .. } => format!("{site} answered {status}. Trying again in {secs} s (try {attempt} of 5)"),
+                        _ => format!("The connection dropped. Trying again in {secs} s (try {attempt} of 5)"),
+                    });
                     pause(attempt).await;
                     if !progress(have, size) { return Err(Error::Invalid(CANCELLED.into())); }
                 }
@@ -167,18 +175,22 @@ async fn hash_file(p: &Path) -> Result<(u64, String)> {
 
 enum Step {
     Done,
+    /// The saved part didn't match the file and is deleted, so the next try starts from the beginning.
+    Again,
     /// Slower than the switch allows. `at` is where the bytes came from, `total` the full size it gave.
     Slow { at: Url, total: Option<u64>, rate: u64 },
 }
 
 /// One request: from the start, or the rest of a `.part` left by an earlier try. `strict` is for a server other than
-/// the file's own link: it fails instead of starting over or sending a file of another `size`.
+/// the file's own link: it fails instead of starting over or sending a file of another `size`. `(site, name)` name the
+/// site the link is on and the file, for the errors.
+#[allow(clippy::too_many_arguments)]
 async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bool, size: Option<u64>, watch: Option<&Switch>,
-                      progress: &mut impl FnMut(u64, Option<u64>) -> bool, flowing: &mut impl FnMut()) -> Result<Step> {
+                      (site, name): (&str, &str), progress: &mut impl FnMut(u64, Option<u64>) -> bool, flowing: &mut impl FnMut()) -> Result<Step> {
     let have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
     let mut req = http.get(url);
     if have > 0 { req = req.header("Range", format!("bytes={have}-")); }
-    let resp = req.send().await.map_err(|e| Error::Network(format!("{}. Retry to resume", e.without_url())))?;
+    let resp = req.send().await.map_err(|e| Error::unreachable(site, e.without_url()))?;
     // asked for the rest of a file that is already complete: only when the part is the size the server has
     // ("Content-Range: bytes */<size>"), else the part is from another file or another copy
     if have > 0 && resp.status().as_u16() == 416 {
@@ -187,13 +199,13 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
         if full.is_none_or(|n| n == have) { progress(have, Some(have)); return Ok(Step::Done); }
         if strict { return Err(Error::Network("the copy is another size".into())); }
         let _ = tokio::fs::remove_file(part).await;
-        return Err(Error::Network("The saved part didn't fit the file. Retry starts it again".into()));
+        return Ok(Step::Again);
     }
-    // a busy or restarting server: worth another try, unlike a link that is gone
+    // with the status the server sent, so a busy server (408, 5xx: tried again by itself) reads apart from a file that is gone
     let code = resp.status().as_u16();
-    if matches!(code, 408 | 429 | 500..=599) { return Err(Error::Network(format!("The server answered {code}. Retry to resume"))); }
+    if code == 429 { return Err(Error::RateLimited { site: site.into(), wait: "a few minutes" }); }
     if !resp.status().is_success() {
-        return Err(Error::Http { status: resp.status().as_u16(), message: "The link expired. Try the file again".into() });
+        return Err(Error::Site { site: site.into(), status: code, message: format!("{name} didn't download") });
     }
     let resumed = have > 0 && resp.status().as_u16() == 206;
     let mut received = if resumed { have } else { 0 };
@@ -239,7 +251,7 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
     drop(file);
     if total.is_some_and(|t| t != received) {
         // keep the part: the next try asks for the rest
-        return Err(Error::Network(format!("Stopped early at {received} of {} bytes. Retry to resume", total.unwrap_or(0))));
+        return Err(Error::Network(format!("The download stopped at {} of {} MB. Retry to resume", mb(received), mb(total.unwrap_or(0)))));
     }
     Ok(Step::Done)
 }

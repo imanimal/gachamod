@@ -496,7 +496,7 @@ pub fn load_backup(data_dir: &Path, path: &Path) -> Result<Snapshot> {
     let dir = backup_dir(data_dir).canonicalize().map_err(|_| gone())?;
     let p = path.canonicalize().map_err(|_| gone())?;
     if p.parent() != Some(dir.as_path()) { return Err(gone()); }
-    Ok(serde_json::from_slice(&std::fs::read(&p)?)?)
+    serde_json::from_slice(&std::fs::read(&p)?).map_err(|_| Error::Invalid("The backup from before the import is damaged, so it can't be undone".into()))
 }
 
 #[cfg(test)]

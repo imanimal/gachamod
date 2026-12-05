@@ -1,7 +1,7 @@
 // Home: what people do most, in the fewest clicks. A stack of widgets the user can hide and reorder (Customise). Play
 // with the profiles and quick actions comes first, then the two main sections, For you and From creators you follow,
-// with larger headings and bigger cards. Below them: updates, subscribed mods, new high-quality mods, your characters,
-// recent installs and a small GameBanana browser. Each section is a grid that wraps and shows its first rows (two for
+// with larger headings and bigger cards. Below them: updates, subscribed mods, trending new mods, your characters,
+// recent installs, a small GameBanana browser, and last the mods on now that you haven't liked. Each section is a grid that wraps and shows its first rows (two for
 // the main ones, one for the rest) with Show more under it (ui/GridRows.tsx), so nothing scrolls sideways and the
 // wheel always scrolls the page. The profile chips show what fits on one line and a +N chip for the rest. A widget
 // with nothing to show is left out (in Customise it says so instead), except From creators you follow, which says how
@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { dialogs, errorText, fileUrl, type GameState, type ModEntry, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
 import { place } from "../../lib/where";
+import { placeFor } from "../../lib/places";
 import { useCreators, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { useModSubs } from "../../lib/subscriptions";
 import { surpriseMe } from "../../lib/recommend";
@@ -121,8 +122,9 @@ function HomeFor({ game }: { game: GameState }) {
       case "followed": return following ? <GbStrip game={game.id} title={WIDGETS.followed.title} query={{ followed: true }} big />
         : <Nothing title={WIDGETS.followed.title} big>{t("Follow a creator (right-click their name) and their new mods show here.")}</Nothing>;
       case "characters": return <Characters game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} />;
-      case "recent": return <Recent game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} />;
+      case "recent": return <Recent game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} lib={lib} />;
       case "browser": return <section className="home-w-browser" aria-label="GameBanana"><GbBrowser game={game.id} embedded onExpand={() => go("browse")} /></section>;
+      case "likes": return <LikeThese game={game} mods={lib.mods} loaded={lib.loaded} editing={editing} />;
     }
   };
 
@@ -339,7 +341,7 @@ function ProfileRow({ game }: { game: GameState }) {
           </button>
         )}
       <button type="button" className="home-pchip add" onClick={() => void quickNewProfile(game.id)} onContextMenu={menuHandler(() => newProfileMenu(game.id))}
-        title={t("Save the mods on now as a new profile. The arrow beside it makes one with no mods, or lets you pick the name and icon first")} aria-label={t("New profile")}>
+        title={t("Save the mods on now as a new profile")} aria-label={t("New profile")}>
         <Icon name="plus" />
       </button>
       <button type="button" className="home-pchip add is-menu" aria-haspopup="menu" aria-label={t("More ways to make a profile")}
@@ -463,10 +465,26 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
   );
 }
 
-function Recent({ game, mods, loaded, editing }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean }) {
+function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean;
+  /** The list's read: a failed one is said with Try again, never as "No mods yet". */
+  lib: Pick<ReturnType<typeof useMods>, "error" | "scanning" | "rescan"> }) {
   const nsfw = useNsfw();
+  const scanFill = useProgress(lib.scanning && "library_scan");
   const recent = [...mods].sort((a, b) => b.installedAt - a.installedAt).slice(0, 16);
   if (!loaded) return null;
+  if (lib.error && !mods.length) {
+    const fix = placeFor(lib.error.text);
+    return (
+      <section className="home-section home-first">
+        <header className="home-section-h"><h3 className="sub-h">{t("Couldn't read your mods")}</h3></header>
+        <p className="hint">{lib.error.text}</p>
+        <span className="row">
+          <Button icon="refresh" busy={lib.scanning} progress={scanFill} onClick={() => void lib.rescan(true)} title={t("Reads the Mods folder again")}>{t("Try again")}</Button>
+          {fix && <Button onClick={fix.run}>{fix.label}</Button>}
+        </span>
+      </section>
+    );
+  }
   if (!recent.length) {
     return editing ? <Nothing title={WIDGETS.recent.title}>{t("Mods you install show here.")}</Nothing> : mods.length ? null : (
       <section className="home-section home-first">
