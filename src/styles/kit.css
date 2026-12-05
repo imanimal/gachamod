@@ -250,6 +250,15 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .progress { position: relative; height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
 .progress-bar { display: block; height: 100%; border-radius: inherit; background-color: var(--tone, var(--accent)); transition: width 240ms var(--ease); }
 .progress.indet .progress-bar { width: 38%; animation: indet 1.15s var(--ease) infinite; }
+/* a wait's progress as a tint inside the button, chip or row that started it (kit Fill). The host keeps its own
+   position when it has one; isolation keeps the tint above its background and below its content */
+:where(:has(> .wait-fill)) { position: relative; isolation: isolate; }
+.wait-fill { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.wait-fill-bar { position: absolute; inset: 0; transform-origin: left center; background: color-mix(in srgb, var(--fill-tone, var(--accent)) 22%, transparent); transition: transform 240ms var(--ease); }
+[dir="rtl"] .wait-fill-bar { transform-origin: right center; }
+.btn-primary > .wait-fill, .chip.on > .wait-fill { --fill-tone: var(--on-accent); }
+/* a disabled button that is filling is busy, not unavailable: dim it no more than a busy one */
+.ibtn:disabled:has(> .wait-fill) { opacity: .85; filter: none; cursor: progress; }
 .spin { display: inline-block; flex: none; width: 1em; height: 1em; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; animation: spin .7s linear infinite; }
 .skel { display: block; border-radius: var(--radius-sm); background: linear-gradient(100deg, var(--surface-2) 30%, color-mix(in srgb, var(--text) 9%, var(--surface-2)) 50%, var(--surface-2) 70%); background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
 .skel.round { border-radius: 50%; }

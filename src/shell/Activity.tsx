@@ -3,7 +3,8 @@
 // could be holding it. Owner: SHELL area.
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "../ui/Popover";
-import { Spinner } from "../ui/kit";
+import { Fill, Spinner } from "../ui/kit";
+import { useProgress } from "../lib/progress";
 import { Icon } from "../ui/Icon";
 import { SLOW_MS, STUCK_MS, seconds, useActivity, type Task } from "../lib/activity";
 import { t, tn } from "../lib/i18n";
@@ -19,6 +20,8 @@ export function Activity() {
   useEffect(() => { opener = () => setOpen(true); return () => { opener = null; }; }, []);
   const now = Date.now();
   const slow = all.filter((task) => now - task.started >= SLOW_MS);
+  // how far the first wait is, when its command says (lib/progress.ts)
+  const filled = useProgress(slow[0]?.cmd);
   if (!slow.length && !open) return null;
 
   const first = slow[0];
@@ -36,6 +39,7 @@ export function Activity() {
         <span className="tb-act-t" title={first ? first.what : t("Done")}>{first ? first.what : t("Done")}</span>
         {first && <span className="tb-act-s">{seconds(Math.floor((now - first.started) / 1000))}</span>}
         {slow.length > 1 && <span className="tb-act-n">+{slow.length - 1}</span>}
+        <Fill value={filled} />
       </button>
       {open && (
         <Popover anchor={ref.current} onClose={() => setOpen(false)} label={t("What gachamod is waiting on")} width="26em">
@@ -52,10 +56,12 @@ export function Activity() {
 function Row({ task, now }: { task: Task; now: number }) {
   const s = Math.floor((now - task.started) / 1000);
   const long = now - task.started >= STUCK_MS;
+  const filled = useProgress(task.cmd);
   return (
     <div className={`act-row${long ? " is-long" : ""}`}>
       <div className="act-head"><Spinner /><b>{task.what}</b><span className="act-s">{seconds(s)}</span></div>
       <p className="act-hold">{long ? t("Taking longer than usual. {hold}", { hold: task.hold }) : task.hold}</p>
+      <Fill value={filled} />
     </div>
   );
 }

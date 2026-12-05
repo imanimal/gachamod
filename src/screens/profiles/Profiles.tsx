@@ -10,6 +10,7 @@ import { go, useGame, useRoute } from "../../lib/store";
 import { useHistory } from "../../lib/history";
 import { english, t, tn } from "../../lib/i18n";
 import { Badge, Button, Empty, IconButton, PageHeader, Skeleton, timeAgo, Waiting } from "../../ui/kit";
+import { useProgress } from "../../lib/progress";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { moveMenu, useDragSort, type DragSort } from "../../ui/dragSort";
 import { moveInGrid } from "../library/gridNav";
@@ -127,6 +128,7 @@ export function Profiles() {
   // a switch from anywhere (menu, search, sidebar) shows on its card, and holds the other Switch buttons
   const sw = useSwitching();
   const busy = sw?.game === gid ? sw.id : null;
+  const filled = useProgress(busy !== null && "profile_activate");
   const pick = (p: Profile) => { if (!p.active && !sw) void switchTo(gid, p, list); };
 
   const editor = editing && <ProfileEditor game={gid} profile={editing.p} chars={chars} focus={editing.focus} onClose={() => setEditing(null)} />;
@@ -192,7 +194,7 @@ export function Profiles() {
       ) : (
         <div ref={gridRef} className="profile-grid">
           {list.map((p) => (
-            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} held={!!sw} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
+            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} filled={busy === p.id ? filled : null} held={!!sw} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
               selected={picked.has(p.id)}
               selecting={list.length > 1 ? [
                 { label: picked.has(p.id) ? t("Unselect") : t("Select"), icon: "select", keys: "Ctrl+Space", onClick: () => flipPick(p.id) },
@@ -229,8 +231,10 @@ export function Profiles() {
   );
 }
 
-function ProfileCard({ game, p, chars, busy, held, renaming, sort, selected, selecting, onPick, onOpen, onKey, onRenamed, onEdit }: {
+function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selected, selecting, onPick, onOpen, onKey, onRenamed, onEdit }: {
   game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean; held: boolean; renaming: boolean;
+  /** How far its switch is (0..1), drawn on its Switch button. */
+  filled: number | null;
   /** The grid's dragging, when there are cards to move between. */
   sort: DragSort<number, HTMLDivElement> | null;
   /** Picked to delete with others, and the menu entries that select. */
@@ -284,8 +288,8 @@ function ProfileCard({ game, p, chars, busy, held, renaming, sort, selected, sel
           : p.hotkey ? <kbd className="kbd" title={t("Switches to this profile while the game runs")}>{p.hotkey}</kbd>
           : <button type="button" className="link-btn hint" onClick={() => onEdit("hotkey")} title={t("A key combo that switches to it in game, like Ctrl+Alt+1")}>{t("No hotkey")}</button>}
         <span className="grow" />
-        {!p.active && <Button size="sm" icon="swap" disabled={held} onClick={onPick} title={held && !busy ? t("Waiting for the other switch to finish") : t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch")}</Button>}
-        <IconButton icon="edit" size="sm" label={t("Edit")} title={t("Edit the name, icon, colour, banner and hotkey")} onClick={() => onEdit()} />
+        {!p.active && <Button size="sm" icon="swap" disabled={held} busy={busy} progress={filled} onClick={onPick} title={held && !busy ? t("Waiting for the other switch to finish") : t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch")}</Button>}
+        <IconButton icon="edit" size="sm" label={t("Edit")} title={t("Edit the name, icon, colour, banner, and hotkey")} onClick={() => onEdit()} />
         <IconButton icon="more" size="sm" label={t("More")} title={t("More (right-click the card works too)")} onClick={(e) => openMenu(e.currentTarget, menu())} />
       </span>
     </article>

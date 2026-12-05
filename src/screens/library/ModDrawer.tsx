@@ -14,6 +14,7 @@ import { openGbMod } from "../browse/state";
 import { nsfwLabel, setNsfw, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { trashDaysPref } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
+import { useProgress } from "../../lib/progress";
 import { closeRoute, go, useRoute } from "../../lib/store";
 import { useModsFormat } from "../../lib/theme";
 import { listsMod, showInMods } from "./reveal";
@@ -76,7 +77,7 @@ export function ModDrawerHost({ game, mods, loaded, docked }: { game: GameId; mo
     return mod ? <ModDrawer key={mod.id} game={game} mod={mod} mods={mods} docked onClose={() => closeRoute(["modId"])} /> : (
       <aside className="drawer is-docked mod-pane is-empty" aria-label={t("Mod details")}>
         <Icon name="mods" />
-        <p className="hint">{t("Click a mod to see the details here: the picture, toggles, conflicts and files. Enter does it from the keyboard")}</p>
+        <p className="hint">{t("Pick a mod to see the details here")}</p>
       </aside>
     );
   }
@@ -205,6 +206,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const blurred = mod.nsfw && nsfw !== "show" && !reveal;
   const broken = health && (health.status === "broken" || health.status === "unfixable");
   const fixerBusy = useFixerBusy();
+  const fixFill = useProgress("fixes_apply");
   // opened away from its list in Mods (a profile, Updates, another character): a way to it
   const route = useRoute();
   const panes = useModsFormat() === "panes";
@@ -250,7 +252,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <div className="mod-drawer-picact">
           {!blurred && mod.iniCount > 0 && (
             <Button size="sm" className="on-img" icon="model" onClick={() => setModel(true)}
-              title={t("Turn the mod's model around, as the toggles are set now")}>{t("View in 3D")}</Button>
+              title={t("Shows the model with the toggles as they are now")}>{t("View in 3D")}</Button>
           )}
           {!mod.preview && mod.source && (
             <Button size="sm" className="on-img" icon="downloads" busy={fetching} onClick={() => void getPreview()} title={t("Download the first picture from the GameBanana page")}>
@@ -258,10 +260,10 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             </Button>
           )}
           <IconButton size="sm" variant="secondary" className="on-img" icon="edit" disabled={pic.busy} onClick={() => void pic.pick()}
-            label={mod.customPreview ? t("Change the preview: pick an image, drop one here or paste one with Ctrl+V") : t("Set the preview: pick an image, drop one here or paste one with Ctrl+V")} />
+            label={mod.customPreview ? t("Change the preview: pick an image, drop one here, or paste one with Ctrl+V") : t("Set the preview: pick an image, drop one here, or paste one with Ctrl+V")} />
           {mod.customPreview && (
             <Button size="sm" className="on-img" icon="undo" disabled={pic.busy} onClick={() => void pic.clear()}
-              title={t("Go back to the picture the mod came with. Also in the mod's menu")}>{t("Reset preview")}</Button>
+              title={t("Go back to the picture the mod came with")}>{t("Reset preview")}</Button>
           )}
         </div>
         {pic.over && <span className="mod-drawer-drop" aria-hidden="true">{t("Drop to use as the preview")}</span>}
@@ -291,13 +293,13 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             ? <span>{tx("Sub-mod of {mod}", { mod: <button type="button" className="link-btn" onClick={() => openDetails(parentMod)} title={t("Open {parent}. {mod} turns off with it and comes back with it", { parent: parentMod.name, mod: mod.name })}>{parentMod.name}</button> })}</span>
             : <span className="hint">{t("The mod it went with isn't installed anymore")}</span>}
           <Button size="sm" variant="ghost" onClick={() => void setParent(game, mod, "", mods)}
-            title={t("Make it a separate mod again, so turning it on asks about the character's other mods")}>{t("Unlink")}</Button>
+            title={t("Make it a separate mod again")}>{t("Unlink")}</Button>
         </div>
       )}
       {subs.length > 0 && (
         <div className="mod-drawer-family">
           <Icon name="link" />
-          <span className="hint" title={t("Add-ons that go with this mod. They turn off with it and come back when it is turned on")}>{t("Sub-mods")}</span>
+          <span className="hint" title={t("Add-ons that turn on and off with this mod")}>{t("Sub-mods")}</span>
           {subs.map((s) => (
             <span key={s.id} className="mod-drawer-sub">
               <Toggle size="sm" checked={s.enabled} onChange={(v, shift) => void setOn(game, [s], v, mods, undefined, shift)} label={<span className="sr-only">{s.enabled ? t("{mod} is on", { mod: s.name }) : t("{mod} is off", { mod: s.name })}</span>} />
@@ -318,8 +320,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             {triedNote(health) && <span>{stops([triedNote(health)!], true)}</span>}
             <span className="mod-drawer-health-a">
               {health.status === "broken" && (
-                <Button size="sm" variant="primary" icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
-                  title={t("Rewrites the .ini with the new hashes. A backup is kept and Undo puts it back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
+                <Button size="sm" variant="primary" icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}
+                  title={t("Updates the mod's .ini for the game update. Undo puts the old one back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
               {health.status === "unfixable" && health.tool && (
                 <Button size="sm" variant={health.tried || health.needsAuthor ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
@@ -332,7 +334,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
               )}
               {fixerBusy.has("waiting") && fixerBusy.has(`mod:${mod.id}`) && (
                 <Button size="sm" variant="ghost" onClick={stopWaiting}
-                  title={t("The fixer is open in a separate window. gachamod carries on by itself a few seconds after the fixer stops changing files. This carries on now, with what it changed so far")}>{t("Stop waiting")}</Button>
+                  title={t("Carry on now with what the fixer changed so far")}>{t("Stop waiting")}</Button>
               )}
               {(health.tried || health.needsAuthor) && mod.source && (<>
                 <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
@@ -345,9 +347,9 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
               )}
               <Button size="sm" variant="ghost" icon="wand" onClick={() => openProblems("fixes")} title={t("Open Fixes in Mods › Problems")}>{t("Mod fixers")}</Button>
               <Button size="sm" variant="ghost" icon="bell-off" onClick={() => void holdMods(game, [mod], "update")}
-                title={t("Stops this warning until you install a newer version from the author. If that one is still broken, it warns again")}>{t("Wait for an update")}</Button>
+                title={t("Hide this warning until you install a newer version")}>{t("Wait for an update")}</Button>
               <Button size="sm" variant="ghost" icon="hide" onClick={() => void holdMods(game, [mod], "ignore")}
-                title={t("Stops every warning about this mod: the red marks and Mods › Problems. Conflicts with it are ignored too")}>{t("Ignore problems")}</Button>
+                title={t("Hide every warning about this mod, conflicts included")}>{t("Ignore problems")}</Button>
             </span>
           </div>
         </div>
@@ -428,6 +430,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <div className="mod-drawer-flags">
           <Toggle checked={mod.favorite} onChange={(v) => void setFavourite(game, [mod], v)} label={t("Favourite")} />
           <span title={t("Marks it for adults, so the picture is blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
+          <span title={noAutoFixTip()}><Toggle checked={!!mod.noAutoFix} onChange={(v) => void setNoAutoFix(game, [mod], v)} label={t("Exclude from automatic fixes")} /></span>
         </div>
       </div>
 
@@ -483,7 +486,7 @@ function GbStats({ mod, modId }: { mod: ModEntry; modId: number }) {
   }, [modId]);
   if (page === null) return null;
   if (!page) return <p className="mod-drawer-gb hint"><Spinner /> {t("Asking GameBanana for the likes")}</p>;
-  const old = mod.installedAt > 0 && Date.now() / 1000 - mod.installedAt > NUDGE_AFTER_S;
+  const old = mod.installedAt > 0 && Date.now() / 1000 - mod.installedAt > LIKE_NUDGE_AFTER_S;
   return (
     <div className="mod-drawer-gb">
       <ModStats mod={page} act nudge={old} onFiles={() => openGbMod(modId)} onComments={() => openGbMod(modId)} />

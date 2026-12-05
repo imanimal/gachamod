@@ -972,10 +972,14 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     let mut out = MigrateResult { manager: src.name.into(), ..Default::default() };
     out.undo.game = game.into();
     out.undo.manager = src.id.into();
+    // "Another mod manager" (a link to an unknown one) reads as "the other manager" in notes
+    if src.id != "linked" { out.undo.manager_name = src.name.into(); }
     let mut placed: Vec<Placed> = Vec::new();
     let (mut linked_left, mut copies_left) = (0u32, 0u32);
 
-    for o in &src.outside {
+    // copying or moving the mods fills most of the bar, the rescan and the presets the rest
+    for (n, o) in src.outside.iter().enumerate() {
+        crate::progress::step(n * 8, src.outside.len() * 10);
         match (&o.shown, mode) {
             (Some(_), Mode::Copy) => { if o.link { linked_left += 1; } }
             (Some(_), Mode::Move) if !o.link => copies_left += 1,

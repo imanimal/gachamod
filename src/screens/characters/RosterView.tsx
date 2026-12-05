@@ -336,14 +336,15 @@ function Unrecognised({ game }: { game: GameId }) {
 function OtherManagers({ game }: { game: GameId }) {
   const f = useForeign(game, true);
   const [busy, setBusy] = useState(false);
+  const filled = useProgress("foreign_import");
   if (!f?.fillable) return null;
   const names = f.managers.map((m) => m.manager);
-  const who = names.length > 1 ? t("{names} and {last}", { names: names.slice(0, -1).join(", "), last: names[names.length - 1]! }) : names[0] ?? t("another mod manager");
+  const who = names.length ? oxford(names) : t("another mod manager");
   return (
     <div className="char-note">
       <Icon name="import" />
-      <span>{tn(f.fillable, "{n} mod has a name, {noun} or link saved by {who}.", "{n} mods have a name, {noun} or link saved by {who}.", { noun: charNoun(game, true).toLowerCase(), who })}</span>
-      <Button size="sm" busy={busy} title={t("Reads their files and fills in what each mod is missing. Their files stay as they are")}
+      <span>{tn(f.fillable, "{n} mod has a name, {noun}, or link saved by {who}.", "{n} mods have a name, {noun}, or link saved by {who}.", { noun: charNoun(game, true).toLowerCase(), who })}</span>
+      <Button size="sm" busy={busy} progress={filled} title={t("Reads their files and fills in what each mod is missing. Their files stay as they are")}
         onClick={() => { setBusy(true); void importForeign(game, () => emitApp({ type: "library-refresh", game })).finally(() => setBusy(false)); }}>
         {t("Import mods")}
       </Button>

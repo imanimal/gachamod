@@ -291,7 +291,9 @@ fn write_vars(db: &Db, id: i64, game: &str) -> Result<()> {
     let vars = profile_vars(db, id)?;
     if vars.is_empty() { return Ok(()); }
     let importer = games::importer_dir(db, game).ok();
-    for (mod_id, vals) in vars {
+    let total = vars.len();
+    for (n, (mod_id, vals)) in vars.into_iter().enumerate() {
+        crate::progress::step(n, total);
         let Ok(m) = library::get(db, game, &mod_id) else { continue };
         if m.loaded() {
             if let Some(imp) = &importer { let _ = ini::set_user_vars(imp, &m.rel_path, &vals); }
@@ -330,11 +332,12 @@ fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange,
     let mut ons = Vec::new();
     for m in library::list(db, game)? {
         if library::is_imm_rel(&m.rel_path) { continue; }
-        let want = rows.get(&m.id).copied().unwrap_or(m.installed_at > since && m.enabled);
+        let want = rows.get(&m.id).copied().unwrap_or(false);
         if want != m.enabled { if want { ons.push((m.id, true)); } else { offs.push((m.id, false)); } }
     }
     offs.extend(ons);
-    let change = if offs.is_empty() { ModChange::default() } else { library::apply_states(db, game, &offs)? };
+    // the renames are the long part; the values after them are quick
+    let change = if offs.is_empty() { ModChange::default() } else { crate::progress::part(0.0, 0.9, || library::apply_states(db, game, &offs))? };
 
     let has_vars = db.conn.query_row("SELECT 1 FROM profile_vars WHERE profile_id = ?1 LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
     let vars_pending = has_vars && running;

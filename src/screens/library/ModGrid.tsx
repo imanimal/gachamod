@@ -13,6 +13,7 @@ import { useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdOn, settleHolds, useHolds } from "../../lib/holds";
 import { usePortraitBatch, usePortraitsVersion, portraitNow } from "../../lib/portraits";
 import { useNsfw } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { useTrashDays, useUnsourced } from "../settings/automatic";
 import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
@@ -79,6 +80,12 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   usePortraitsVersion();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
+  // the bar's action running now and how far it is. On, off and trash change the cards at once, so their buttons only
+  // turn busy once the backend says how far it is (a long one); updates count the mods asked about GameBanana
+  const [bulk, setBulk] = useState<"on" | "off" | "trash" | "update" | null>(null);
+  const [updated, setUpdated] = useState<number | null>(null);
+  const bulkFill = useProgress(bulk === "on" || bulk === "off" ? "mods_set_enabled" : bulk === "trash" && "mods_remove");
+  const fixFill = useProgress("fixes_apply");
   const openId = useRoute().modId;
   const anchor = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -222,6 +229,12 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     await trashMods(game, list);
     setSelected(new Set());
   }, [game]);
+
+  /** One of the bar's actions, with its button showing how far it is. */
+  const runBulk = (what: NonNullable<typeof bulk>, job: () => Promise<unknown>) => {
+    setBulk(what);
+    void job().finally(() => { setBulk(null); setUpdated(null); });
+  };
 
   /** Delete from the keyboard: then focus goes to the next card that stays (the one before at the end), so the
    *  arrows and Delete keep working. */
@@ -382,35 +395,35 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const allFav = picked.length > 0 && picked.every((m) => m.favorite);
   const actions = (
     <>
-      <Button size="sm" icon="power" onClick={() => void toggle(picked, true)}>{t("Turn on")}</Button>
-      <Button size="sm" icon="power" variant="ghost" onClick={() => void toggle(picked, false)}>{t("Turn off")}</Button>
+      <Button size="sm" icon="power" busy={bulk === "on" && bulkFill !== null} progress={bulkFill} onClick={() => runBulk("on", () => toggle(picked, true))}>{t("Turn on")}</Button>
+      <Button size="sm" icon="power" variant="ghost" busy={bulk === "off" && bulkFill !== null} progress={bulkFill} onClick={() => runBulk("off", () => toggle(picked, false))}>{t("Turn off")}</Button>
       <Button size="sm" variant="ghost" icon="profiles" iconRight="down" title={t("Add them to a profile, or take them out")}
         onClick={(e) => openMenu(e.currentTarget, profileItems(game, picked))}>{t("Profile")}</Button>
       <Button size="sm" variant="ghost" icon="characters" onClick={() => askLib({ kind: "character", game, mods: picked })} title={t("Set which character these mods are for")}>{t("Character")}</Button>
       <Button size="sm" variant="ghost" icon="tag" onClick={() => askLib({ kind: "tags", game, mods: picked })} title={t("Add or remove tags on these mods")}>{t("Tags")}</Button>
       <IconButton size="sm" icon="star" on={allFav} label={allFav ? t("Remove from favourites") : t("Add to favourites")} onClick={() => void setFavourite(game, picked, !allFav)} />
       {broken.length > 0 && (
-        <Button size="sm" variant="ghost" icon="wand" busy={!toFix.length} title={t("A game update broke these. Swaps their outdated hashes, or runs the fixer they need. A backup is kept and Undo puts them back")} onClick={() => void fixForUpdate(game, toFix)}>
+        <Button size="sm" variant="ghost" icon="wand" busy={!toFix.length} progress={fixFill} title={t("Updates these mods for the game update, or runs the fixer they need. Undo puts them back")} onClick={() => void fixForUpdate(game, toFix)}>
           {!toFix.length ? t("Fixing") : toFix.length === picked.length ? t("Attempt fix") : t("Attempt fix on {n}", { n: toFix.length })}
         </Button>
       )}
       {due.length > 0 && (
-        <Button size="sm" variant="ghost" icon="downloads" title={due.length === 1 ? t("Download the newest version of {mod}", { mod: due[0]!.name }) : t("Download the newest version of each")}
-          onClick={() => void getUpdates(game, due)}>{due.length === picked.length ? t("Update") : t("Update {n}", { n: due.length })}</Button>
+        <Button size="sm" variant="ghost" icon="downloads" busy={bulk === "update"} progress={updated} title={due.length === 1 ? t("Download the newest version of {mod}", { mod: due[0]!.name }) : t("Download the newest version of each")}
+          onClick={() => runBulk("update", () => getUpdates(game, due, (n, of) => setUpdated(n / of)))}>{due.length === picked.length ? t("Update") : t("Update {n}", { n: due.length })}</Button>
       )}
       {picked.some((m) => m.hasKeys) && (
-        <IconButton size="sm" icon="keyboard" label={t("Toggles only while on screen: their toggles only work while their character is on screen")}
+        <IconButton size="sm" icon="keyboard" label={t("Make toggles work only while the character is on screen")}
           onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
       )}
       {/* sharing is in the menu already; the AI helper joins it, so the bar fits a small window */}
       <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [
         ...menuFor("mod", { game, mod: picked[0]!, selection: picked }),
         aiShown("useful", aiShow) && "-",
-        aiShown("useful", aiShow) && { label: t("Ask the AI helper"), icon: "ai", title: t("Rename, tag or sort these"), onClick: () => askAi({ kind: "mods", game, modIds: picked.map((m) => m.id) }) },
+        aiShown("useful", aiShow) && { label: t("Ask the AI helper"), icon: "ai", title: t("Rename, tag, or sort these"), onClick: () => askAi({ kind: "mods", game, modIds: picked.map((m) => m.id) }) },
       ])} />
       {trashDays > 0
-        ? <Button size="sm" variant="danger" icon="trash" title={t("Move to trash (Delete). Undo puts them back")} onClick={() => void trash(picked)}>{t("Trash")}</Button>
-        : <Button size="sm" variant="danger" icon="trash" title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin")} onClick={() => void trash(picked)}>{t("Delete")}</Button>}
+        ? <Button size="sm" variant="danger" icon="trash" busy={bulk === "trash" && bulkFill !== null} progress={bulkFill} title={t("Move to trash (Delete). Undo puts them back")} onClick={() => runBulk("trash", () => trash(picked))}>{t("Trash")}</Button>
+        : <Button size="sm" variant="danger" icon="trash" busy={bulk === "trash" && bulkFill !== null} progress={bulkFill} title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin")} onClick={() => runBulk("trash", () => trash(picked))}>{t("Delete")}</Button>}
       <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setSelected(new Set())} />
     </>
   );
@@ -428,16 +441,17 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
         <span className="check-box" aria-hidden="true"><Icon name={picked.length && !every ? "minus" : "check"} /></span>
         <span className="check-t">{picked.length ? t("{n} selected", { n: picked.length }) : t("Select all")}</span>
       </button>
+      {/* the cards switch at once, so a button stays while its job runs to show how far the files are */}
       {picked.length > 0 ? actions : <>
-        {offShown.length > 0 && (
-          <Button size="sm" variant="ghost" icon="power" onClick={() => void toggle(shown, true)}
-            title={tn(offShown.length, "Turn on the {n} mod shown that is off. Undo turns it off again", "Turn on the {n} mods shown that are off. Undo turns them off again")}>
+        {(offShown.length > 0 || bulk === "on") && (
+          <Button size="sm" variant="ghost" icon="power" busy={bulk === "on" && bulkFill !== null} progress={bulkFill} onClick={() => runBulk("on", () => toggle(shown, true))}
+            title={offShown.length ? tn(offShown.length, "Turn on the {n} mod shown that is off", "Turn on the {n} mods shown that are off") : undefined}>
             {t("Turn all on")}
           </Button>
         )}
-        {onShown.length > 0 && (
-          <Button size="sm" variant="ghost" icon="power" onClick={() => void toggle(shown, false)}
-            title={tn(onShown.length, "Turn off the {n} mod shown that is on. Undo turns it on again", "Turn off the {n} mods shown that are on. Undo turns them on again")}>
+        {(onShown.length > 0 || bulk === "off") && (
+          <Button size="sm" variant="ghost" icon="power" busy={bulk === "off" && bulkFill !== null} progress={bulkFill} onClick={() => runBulk("off", () => toggle(shown, false))}
+            title={onShown.length ? tn(onShown.length, "Turn off the {n} mod shown that is on", "Turn off the {n} mods shown that are on") : undefined}>
             {t("Turn all off")}
           </Button>
         )}

@@ -15,7 +15,7 @@ pub async fn migrate_detect(st: State<'_, AppState>, game: String, picked: Optio
 #[tauri::command]
 pub async fn migrate_import(st: State<'_, AppState>, game: String, manager: String, options: MigrateOptions) -> Result<MigrateResult> {
     let db = st.db.clone();
-    blocking(move || migrate::import(&db, &game, &manager, &options)).await
+    blocking_job("migrate_import", move || migrate::import(&db, &game, &manager, &options)).await
 }
 
 #[tauri::command]

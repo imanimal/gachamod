@@ -7,6 +7,7 @@ import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { errorText, library, type ModEntry, type QueueItem } from "../../lib/api";
 import { held } from "../../lib/tauri";
+import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { onPublish, toggleMods } from "../library/data";
 import { t, tn } from "../../lib/i18n";
@@ -99,13 +100,14 @@ const onCount = (mods: ModEntry[]) => mods.filter((m) => m.enabled).length;
 /** Turn all on / Turn all off, for a row's mods or a batch's. */
 export function AllSwitches({ mods, all, from }: { mods: ModEntry[]; all: Map<string, ModEntry>; from: "download" | "batch" }) {
   const [busy, setBusy] = useState<"on" | "off" | null>(null);
+  const filled = useProgress(busy !== null && "mods_set_enabled");
   const on = onCount(mods);
   const run = (v: boolean) => { setBusy(v ? "on" : "off"); void setMods(mods, v, all).finally(() => setBusy(null)); };
   return (
     <>
-      <Button size="sm" icon="power" busy={busy === "on"} disabled={on === mods.length || !!busy} onClick={() => run(true)}
+      <Button size="sm" icon="power" busy={busy === "on"} progress={filled} disabled={on === mods.length || !!busy} onClick={() => run(true)}
         title={from === "batch" ? t("Turn on every mod from this batch. A character's other skins turn off as usual") : t("Turn on every mod from this download. A character's other skins turn off as usual")}>{t("Turn all on")}</Button>
-      <Button size="sm" variant="ghost" busy={busy === "off"} disabled={on === 0 || !!busy} onClick={() => run(false)}
+      <Button size="sm" variant="ghost" busy={busy === "off"} progress={filled} disabled={on === 0 || !!busy} onClick={() => run(false)}
         title={from === "batch" ? t("Turn off every mod from this batch") : t("Turn off every mod from this download")}>{t("Turn all off")}</Button>
     </>
   );

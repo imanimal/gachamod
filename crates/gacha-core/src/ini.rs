@@ -1695,7 +1695,9 @@ fn mods_or_empty(db: &Db, game: &str) -> Result<Vec<crate::model::ModEntry>> {
 fn enabled_hashes(mods: &[crate::model::ModEntry]) -> (Vec<usize>, HashMap<String, Vec<usize>>) {
     let mut by_hash: HashMap<String, Vec<usize>> = HashMap::new();
     let mut on = Vec::new();
+    let total = mods.iter().filter(|m| m.enabled).count();
     for (i, m) in mods.iter().enumerate().filter(|(_, m)| m.enabled) {
+        crate::progress::step(on.len(), total);
         on.push(i);
         for h in quick_facts(Path::new(&m.path)).active { by_hash.entry(h).or_default().push(i); }
     }
@@ -1836,7 +1838,8 @@ pub fn drop_overrides(db: &Db, game: &str, id: &str, hashes: &[String]) -> Resul
 pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
     let mods = mods_or_empty(db, game)?;
     let ignored = ignored_pairs(db, game);
-    let (_, by_hash) = enabled_hashes(&mods);
+    // reading every mod's hashes is most of the wait; naming the shared parts of each group is the rest
+    let (_, by_hash) = crate::progress::part(0.0, 0.8, || enabled_hashes(&mods));
     let mut groups: BTreeMap<Vec<usize>, Vec<String>> = BTreeMap::new();
     for (h, mut list) in by_hash {
         list.sort_unstable();
@@ -1846,7 +1849,9 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
     }
     // a mod is the first of many groups: its folder is walked once, not once per group
     let mut parts_of: HashMap<usize, HashMap<String, Vec<String>>> = HashMap::new();
-    let mut out: Vec<ConflictGroup> = groups.into_iter().map(|(idx, mut hashes)| {
+    let total = groups.len();
+    let mut out: Vec<ConflictGroup> = groups.into_iter().enumerate().map(|(n, (idx, mut hashes))| {
+        crate::progress::step(n, total);
         hashes.sort();
         let n = hashes.len() as u32;
         let first = mods[idx[0]].character.clone();
@@ -1865,9 +1870,11 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
 /// Problems for every mod, on or off. Mods without problems are left out.
 pub fn lint(db: &Db, game: &str) -> Result<Vec<ModProblems>> {
     let mods = mods_or_empty(db, game)?;
-    let ctx = LintCtx::of_game(db, game);
+    let off = mods.iter().filter(|m| !m.loaded()).map(|m| (m.id.clone(), PathBuf::from(&m.path))).collect();
+    let ctx = LintCtx::of_game(db, game).with_off(off);
     let mut out = Vec::new();
-    for m in &mods {
+    for (n, m) in mods.iter().enumerate() {
+        crate::progress::step(n, mods.len());
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let problems = lint_mod_ctx(dir, &read_mod(dir), &ctx, m.character.is_some());
@@ -1885,7 +1892,8 @@ pub fn hash_lookup(db: &Db, game: &str, hash: &str) -> Result<Vec<HashHit>> {
     };
     let mods = mods_or_empty(db, game)?;
     let mut out = Vec::new();
-    for m in &mods {
+    for (n, m) in mods.iter().enumerate() {
+        crate::progress::step(n, mods.len());
         for (abs, rel) in mod_inis(Path::new(&m.path)) {
             let Some(f) = cached_facts(&abs) else { continue };
             for (section, h, _) in &f.hashes {

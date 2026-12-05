@@ -40,3 +40,9 @@ impl AppState {
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> gacha_core::Result<T> + Send + 'static) -> gacha_core::Result<T> {
     tauri::async_runtime::spawn_blocking(f).await.unwrap_or_else(|e| Err(gacha_core::Error::Invalid(e.to_string())))
 }
+
+/// `blocking` for a command whose work reports how far it is (gacha_core::progress): the UI fills the button that
+/// called `key` (the command's name) as it goes.
+pub async fn blocking_job<T: Send + 'static>(key: &'static str, f: impl FnOnce() -> gacha_core::Result<T> + Send + 'static) -> gacha_core::Result<T> {
+    blocking(move || gacha_core::progress::scope(key, f)).await
+}

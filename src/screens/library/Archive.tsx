@@ -80,11 +80,12 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   }, [game, load]);
 
   // forgetting waits a few seconds so the toast's Undo can stop it; leaving the screen does it at once. `recycle`
-  // sends the files of mods with no GameBanana link to the Recycle Bin, `said` is the toast once it's done.
+  // sends the files of mods with no GameBanana link to the Recycle Bin, `said` is the toast once it's done. Returns the
+  // call, so Empty trash can stay busy until it ends.
   const commit = useCallback((keys: string[], recycle = false, said?: string) => {
     for (const k of keys) { window.clearTimeout(pending.current.get(k)); pending.current.delete(k); }
     if (!keys.length) return;
-    library.archiveForget(keys, recycle)
+    return library.archiveForget(keys, recycle)
       .then(() => { if (said) toast(said); })
       .catch((e) => {
         toast(errorText(e), true);
@@ -98,7 +99,8 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const drop = (list: ArchiveEntry[], all: boolean, recycle: boolean) => {
     const keys = list.map((x) => x.key);
     setLeaving((s) => { const n = new Set(s); keys.forEach((k) => n.add(k)); return n; });
-    commit(keys, recycle, doneText(list, all, recycle));
+    const job = commit(keys, recycle, doneText(list, all, recycle));
+    if (all && job) { setEmptying(true); void job.finally(() => setEmptying(false)); }
   };
 
   /** Records only (no files): they go after a few seconds, so the toast's Undo can keep them. */

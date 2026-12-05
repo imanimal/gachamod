@@ -102,7 +102,7 @@ export function KitShowcase() {
           {nav.map((n) => (
             <button key={n.id} type="button" className={`nv${view === n.id ? " on" : ""}`} onClick={() => { setView(n.id); setViewKey((k) => k + 1); }} title={n.label}>
               <Icon name={n.icon} /><span className="nv-t">{n.label}</span>
-              {n.badge && <span className={`nv-b t-${n.badge.tone}`}>{n.badge.count ?? ""}</span>}
+              {n.badge && <span className={`nv-b t-${n.badge.tone}`}>{n.badge.count ? <span>{n.badge.count}</span> : null}</span>}
             </button>
           ))}
         </div>
@@ -192,6 +192,7 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
           <Button variant={v} icon="install">Install</Button>
           <Button variant={v} size="lg" iconRight="chevron">Large</Button>
           <Button variant={v} busy>Working</Button>
+          <Button variant={v} busy progress={prog}>Switching</Button>
           <Button variant={v} disabled icon="trash">Disabled</Button>
           <IconButton variant={v} icon="star" label={`${v} icon button`} size="sm" />
           <IconButton variant={v} icon="heart" label={`${v} icon button`} />
@@ -363,7 +364,7 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
               <button key={c} type="button" className={`portrait${char === i ? " on" : ""}${i === 5 ? " dim" : ""}`} onClick={() => setChar(i)}>
                 {i % 2 === 0 && <span className="portrait-bg"><img src={ARTS[i]} alt="" /></span>}
                 <span className="portrait-img"><img src={PEOPLE[i]} alt="" /></span>
-                {i < 5 && <span className="portrait-c">{i + 1}</span>}
+                {i < 5 && <span className="portrait-c"><span>{i + 1}</span></span>}
                 <span className="portrait-n">{c}</span>
               </button>
             ))}

@@ -185,6 +185,7 @@ export const EVENTS = {
   gameState: "game-state",
   reloadWaiting: "reload-waiting",
   thumbsMade: "thumbs-made",
+  workProgress: "work-progress",
   deepLink: "deep-link",
   openFile: "open-file",
   toast: "toast",

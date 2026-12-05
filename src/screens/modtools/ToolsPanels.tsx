@@ -2,6 +2,7 @@
 // Problems panel exported here), and hash lookup and .gachamod files for Settings. Owner: MODTOOLS area.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { inTauri } from "../../lib/tauri";
+import { useProgress } from "../../lib/progress";
 import { currentGame, emitApp, onApp, useGame, useGames } from "../../lib/store";
 import {
   dialogs, errorKind, errorText, library, modKeys, modtools, shell, type ConflictGroup, type HashHit, type KeyClash, type KeyEdit,
@@ -34,30 +35,38 @@ function useMounted() {
   return live;
 }
 
-/** Load a list for the current game; Todo (a part not built yet) quietly gives an empty list. */
+/** Load a list for the current game; Todo (a part not built yet) quietly gives an empty list. A load that fails keeps
+ *  the last list for this game and says why in `error`, so a failed check never reads as "nothing found". */
 /** `loading` is true until the latest load (the first, or one asked for by `reload`) answers. */
-function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; loading: boolean; reload: () => void } {
+function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; error: string | null; loading: boolean; reload: () => void } {
   const game = useGame()?.id ?? null;
   const [tick, setTick] = useState(0);
   // the load that answered last, so a reload still running shows while the old list stays up
-  const [state, setState] = useState<{ game: string | null; list: T[] | null; tick: number }>({ game: null, list: null, tick: -1 });
+  const [state, setState] = useState<{ game: string | null; list: T[] | null; error: string | null; tick: number }>({ game: null, list: null, error: null, tick: -1 });
   const loadRef = useRef(load);
   loadRef.current = load;
   useEffect(() => {
     if (!game) return;
     let live = true;
     loadRef.current(game)
-      .then((list) => { if (live) setState({ game, list, tick }); })
+      .then((list) => { if (live) setState({ game, list, error: null, tick }); })
       .catch((e) => {
         if (!live) return;
-        if (errorKind(e) !== "todo") toast(errorText(e), true);
-        setState({ game, list: [], tick });
+        if (errorKind(e) === "todo") setState({ game, list: [], error: null, tick });
+        else setState((s) => ({ game, list: s.game === game ? s.list : null, error: errorText(e), tick }));
       });
     return () => { live = false; };
   }, [game, tick]);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const mine = state.game === game;
-  return { game, list: mine ? state.list : null, loading: !!game && (!mine || state.tick !== tick), reload };
+  return { game, list: mine ? state.list : null, error: mine ? state.error : null, loading: !!game && (!mine || state.tick !== tick), reload };
+}
+
+/** A check that failed: why, and a way to run it again. With a list from an earlier check, a line above that list. */
+function Failed({ error, stale, busy, progress, retry }: { error: string; stale: boolean; busy: boolean; progress?: number | null; retry: () => void }) {
+  return stale
+    ? <p className="hint tp-error">{t("Couldn't check the mods again: {error}. This list is from the last check.", { error })}</p>
+    : <Empty icon="warn" title={t("Couldn't check the mods")} actions={<Button icon="refresh" busy={busy} progress={progress} onClick={retry}>{t("Try again")}</Button>}>{error}</Empty>;
 }
 
 /** "Couldn't read it" -> "couldn't read it", for a reason after a colon. */
@@ -70,7 +79,8 @@ const Loading = ({ what }: { what: string }) => <Waiting what={what} className="
 // ── conflicts ──
 
 export function ConflictsPanel() {
-  const { game, list, loading, reload } = useGameList<ConflictGroup>(modtools.conflicts);
+  const { game, list, error, loading, reload } = useGameList<ConflictGroup>(modtools.conflicts);
+  const checked = useProgress("conflicts_scan");
   const [busy, setBusy] = useState<string | null>(null);
   const live = useMounted();
   const shown = list?.filter((g) => !g.ignored) ?? null;
@@ -102,11 +112,11 @@ export function ConflictsPanel() {
             title={t("Stop listing every conflict here. Nothing in the mods changes, and they move to Ignored below")}
             onClick={() => game && act("i:all", () => ignoreConflicts(game, shown.map(ids)))}>{t("Ignore all")}</Button>
         )}
-        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} disabled={!list}
+        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} progress={checked} disabled={!list && !error}
           title={loading ? t("Looking for mods that clash") : t("Look for conflicts again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
-      <p className="hint tp-intro">{t("Mods that are on and change the same parts of a model. Only one of them shows in game. Keep one, take the shared parts out of one so each shows the rest, or ignore it.")}</p>
-      {!shown ? <Loading what={t("Looking for mods that clash")} /> : shown.length === 0 ? (
+      {error && <Failed error={error} stale={!!list} busy={loading} progress={checked} retry={reload} />}
+      {!shown ? !error && <Loading what={t("Looking for mods that clash")} /> : shown.length === 0 ? (
         <p className="tp-none muted">{ignored.length ? t("No conflicts between the mods that are on, apart from the ones you ignore.") : t("No conflicts between the mods that are on.")}</p>
       ) : (
         <ul className="tp-list tp-conflict-list">
@@ -187,7 +197,9 @@ function ignoreClashes(game: string, list: KeyClash[]) {
 }
 
 export function KeyClashesPanel() {
-  const { game, list, loading, reload } = useGameList<KeyClash>(modKeys.clashes);
+  const { game, list, error, loading, reload } = useGameList<KeyClash>(modKeys.clashes);
+  const checked = useProgress("keys_clashes");
+  const changing = useProgress("keys_on_screen_all");
   const gated = useGameList<OnScreenMod>(modKeys.onScreenMods);
   const reloadGated = gated.reload;
   const [gatedOpen, setGatedOpen] = useState(false);
@@ -238,11 +250,11 @@ export function KeyClashesPanel() {
             title={t("Stop listing every clash here. Nothing in the mods changes, and they move to Ignored below")}
             onClick={() => game && ignoreClashes(game, shown)}>{t("Ignore all")}</Button>
         )}
-        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} disabled={!list}
+        <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} progress={checked} disabled={!list && !error}
           title={loading ? t("Reading mod keys") : t("Look for key clashes again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
-      <p className="hint tp-intro">{t("Keys that two mods that are on both use, at times when both can react. Mods for different characters only clash when one of them takes keys while the character isn't on screen.")}</p>
-      {!shown ? <Loading what={t("Reading mod keys")} /> : shown.length === 0 ? (
+      {error && <Failed error={error} stale={!!list} busy={loading} progress={checked} retry={reload} />}
+      {!shown ? !error && <Loading what={t("Reading mod keys")} /> : shown.length === 0 ? (
         <p className="tp-none muted">{ignored.length ? t("No two mods that are on react to the same key, apart from the clashes you ignore.") : t("No two mods that are on react to the same key.")}</p>
       ) : (
         <ul className="kc-list">
@@ -361,6 +373,7 @@ export function HashLookupPanel() {
   const [hash, setHash] = useState("");
   const [hits, setHits] = useState<{ hash: string; list: HashHit[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const found = useProgress("hash_lookup");
   const live = useMounted();
   // results name the last game's mods: a game switch clears them
   useEffect(() => setHits(null), [game]);

@@ -1821,6 +1821,13 @@ so push that copy to the public repo when the docs change.
   kit's `Waiting` (a line saying what it's for, a counter after 3 seconds, and past 10 seconds what could be holding
   it), never a bare spinner. Network requests time out (30 seconds without an answer) so a dead connection becomes
   an error instead of a wait.
+- How far a wait is (`lib/progress.ts`, gacha-core `progress.rs`): a command whose work has a count (mods renamed
+  in a profile switch, folders read in a rescan) runs through `blocking_job("its_command", ...)` and calls
+  `progress::step(done, total)` as it goes (`progress::part` gives a stage its slice). The window hears
+  `work-progress` { key, value } and `useProgress("its_command")` returns 0..1 while that call runs. The button,
+  chip or row that started it shows it as a faint accent tint filling from the left (kit `Button progress`, or
+  `Fill` as the last child of anything else), and so does its line in what's running. Loops the UI runs itself
+  pass their own done/total. No count, no fill: the spinner stays alone, never a fill that guesses from time.
 - Help menu: Keyboard and controller shortcuts (?), Search anything, Report a problem (GitHub issues).
 - Sidebar views, Ctrl+1 to Ctrl+6 (`KEY_VIEWS` in `shell/names.ts`): Home, Browse, Mods, Downloads,
   Profiles, Settings. Profiles has no view button: its list sits under the views, with "Manage profiles"

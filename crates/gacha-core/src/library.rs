@@ -646,35 +646,39 @@ pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
 
     let mut entries = Vec::with_capacity(w.found.len());
     let mut hashes = Vec::with_capacity(w.found.len());
-    for (i, (f, sc)) in w.found.iter().zip(sidecars).enumerate() {
-        let (sc, write) = match sc {
-            Some(mut s) => {
-                let mut write = false;
-                if !valid_id(&s.id) || keeper.get(&s.id) != Some(&i) { s.id = new_id(); write = true; }
-                if s.name.trim().is_empty() { s.name = f.name_hint.clone(); write = true; }
-                (s, write)
-            }
-            None => {
-                let hints = hints_for(&f.rel, &f.name_hint);
-                let mut sc = Sidecar {
-                    format: 1, id: new_id(), name: f.name_hint.clone(), character: chars.best(&hints),
-                    installed_at: folder_time(&f.dir), ..Default::default()
-                };
-                // what another mod manager knew about it: name, character, GameBanana link, picture ...
-                if let Some(fm) = managers::read(&f.dir) { managers::merge(&mut sc, &fm, &chars, &f.name_hint, true); }
-                (sc, true)
-            }
-        };
-        if write { let _ = write_sidecar(&f.dir, &sc); }
-        let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
-            fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
-        } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
-        let qf = ini::quick_facts(&f.dir);
-        let mut e = build_entry(game, &root, &f.rel, enabled, &sc, &qf, &chars);
-        if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
-        hashes.push(qf.active);
-        entries.push(e);
-    }
+    // Rescan's fill: the walk above has no count, so reading each mod found fills most of the bar
+    crate::progress::part(0.1, 0.95, || {
+        for (i, (f, sc)) in w.found.iter().zip(sidecars).enumerate() {
+            crate::progress::step(i, w.found.len());
+            let (sc, write) = match sc {
+                Some(mut s) => {
+                    let mut write = false;
+                    if !valid_id(&s.id) || keeper.get(&s.id) != Some(&i) { s.id = new_id(); write = true; }
+                    if s.name.trim().is_empty() { s.name = f.name_hint.clone(); write = true; }
+                    (s, write)
+                }
+                None => {
+                    let hints = hints_for(&f.rel, &f.name_hint);
+                    let mut sc = Sidecar {
+                        format: 1, id: new_id(), name: f.name_hint.clone(), character: chars.best(&hints),
+                        installed_at: folder_time(&f.dir), ..Default::default()
+                    };
+                    // what another mod manager knew about it: name, character, GameBanana link, picture ...
+                    if let Some(fm) = managers::read(&f.dir) { managers::merge(&mut sc, &fm, &chars, &f.name_hint, true); }
+                    (sc, true)
+                }
+            };
+            if write { let _ = write_sidecar(&f.dir, &sc); }
+            let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
+                fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
+            } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
+            let qf = ini::quick_facts(&f.dir);
+            let mut e = build_entry(game, &root, &f.rel, enabled, &sc, &qf, &chars);
+            if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
+            hashes.push(qf.active);
+            entries.push(e);
+        }
+    });
     // live skins that aren't showing count as off (live.rs)
     let (live, ignored) = lock(db).map(|d| {
         crate::live::overlay(&d, game, &mut entries);
@@ -1125,7 +1129,8 @@ fn apply(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     let mut seen: HashSet<&str> = HashSet::new();
     let mut turned_on: Vec<String> = Vec::new();
     let mut moved: Vec<ModEntry> = Vec::new();
-    for (id, on) in targets {
+    for (n, (id, on)) in targets.iter().enumerate() {
+        crate::progress::step(n, targets.len());
         if !seen.insert(id.as_str()) { continue; }
         let Some(e) = rows.get_mut(id) else { continue };
         if *on { turned_on.push(id.clone()); }
@@ -1427,10 +1432,15 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
     let _hold = crate::watch::hold(game);
     let cx = ctx(db, game)?;
     let mut change = ModChange::default();
-    let mut errors: Vec<Error> = Vec::new();
-    for id in ids {
-        let e = match get(db, game, id) { Ok(e) => e, Err(err) => { errors.push(err); continue; } };
-        if is_imm_rel(&e.rel_path) { errors.push(imm_error()); continue; }
+    // each error with the mod's name, when its row could be read
+    let mut errors: Vec<(Option<String>, Error)> = Vec::new();
+    // "trash.days" at 0 deletes the files after the move: the moves fill the first half of the bar, the deleting the rest
+    let delete_now = trash_days(db) == 0;
+    let steps = if delete_now { ids.len() * 2 } else { ids.len() };
+    for (n, id) in ids.iter().enumerate() {
+        crate::progress::step(n, steps);
+        let e = match get(db, game, id) { Ok(e) => e, Err(err) => { errors.push((None, err)); continue; } };
+        if is_imm_rel(&e.rel_path) { errors.push((Some(e.name.clone()), imm_error())); continue; }
         let Some(rel) = safe_rel(&e.rel_path) else { continue };
         let old = cx.root.join(rel);
         if !old.is_dir() {

@@ -1089,26 +1089,28 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
     let mut store = load_synced(db, game);
     let mut out = LiveChange::default();
     let (mut touched, mut made): (HashSet<u32>, Vec<u32>) = (HashSet::new(), Vec::new());
-    for id in ids {
+    for (n, id) in ids.iter().enumerate() {
+        // writing each mod's gates fills most of the bar, turning folders on the rest
+        crate::progress::step(n * 9, ids.len() * 10);
         let Some(m) = by_id.get(id.as_str()).copied() else { continue };
         let skip = |reason: String| ModSkip { mod_id: m.id.clone(), name: m.name.clone(), reason };
         if store.groups.iter().any(|g| g.slots.iter().any(|s| s.mod_id == m.id)) { continue; }
         let Some(ch) = m.character.as_deref().filter(|c| !c.trim().is_empty()) else {
-            out.skipped.push(skip("it has no character, so there's no group to put it in".into()));
+            out.skipped.push(skip("it has no character".into()));
             continue;
         };
         let gi = match store.groups.iter().position(|g| g.character.eq_ignore_ascii_case(ch)) {
             Some(i) => i,
             None => {
                 let n = (1..=MAX_GROUPS).find(|n| !store.groups.iter().any(|g| g.n == *n));
-                let Some(n) = n else { out.skipped.push(skip("there are too many live characters already".into())); continue };
+                let Some(n) = n else { out.skipped.push(skip("too many characters switch in game already".into())); continue };
                 store.groups.push(GroupRec { n, character: ch.to_string(), active: 0, next: 1, slots: Vec::new() });
                 made.push(n);
                 store.groups.len() - 1
             }
         };
         let (n, slot) = (store.groups[gi].n, store.groups[gi].next.max(1));
-        if slot > MAX_SLOTS { out.skipped.push(skip(format!("{ch} has too many live mods already"))); continue; }
+        if slot > MAX_SLOTS { out.skipped.push(skip(format!("{ch} has too many mods that switch in game already"))); continue; }
         let raise = group_raises(store.groups[gi].slots.iter().filter_map(|s| by_id.get(s.mod_id.as_str()).copied()).chain(std::iter::once(m)));
         let written = plan(m, n, slot, &raise).and_then(|edits| write_edits(db, game, m, &edits, &format!("Before switching {} in game", m.name)));
         let backup = match written {
@@ -1144,7 +1146,7 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
     for g in store.groups.iter().filter(|g| touched.contains(&g.n)) { save_active(db, game, g); }
     if !out.turned_on.is_empty() {
         let on: Vec<(String, bool)> = out.turned_on.iter().map(|i| (i.clone(), true)).collect();
-        crate::library::apply_folders(db, game, &on)?;
+        crate::progress::part(0.9, 1.0, || crate::library::apply_folders(db, game, &on))?;
     }
     sync_rows(db, game, &store, &touched);
     // a skin that joined may need a bigger buffer than the ones already there asked for

@@ -264,6 +264,9 @@ pub fn run() {
             // LIBRARY: cards shown before their thumbnail existed switch to it as it's made
             let thumbs = app.handle().clone();
             gacha_core::previews::on_thumbs(move |made| { let _ = thumbs.emit(events::THUMBS_MADE, made); });
+            // every long command's progress, for the fill on the button that started it (lib/progress.ts)
+            let steps = app.handle().clone();
+            gacha_core::progress::set_sink(move |key, value| { let _ = steps.emit(events::WORK_PROGRESS, serde_json::json!({ "key": key, "value": value })); });
             // SYSTEM: game start/stop events and automatic F10 reloads; links and .gachamod files nobody else holds
             let handle = app.handle().clone();
             let notes = app.handle().clone();

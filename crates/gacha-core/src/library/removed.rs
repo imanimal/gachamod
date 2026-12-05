@@ -278,7 +278,8 @@ pub fn archive_list(db: &Db, game: Option<&str>) -> Result<Vec<ArchiveEntry>> {
 /// instead of being deleted; the rest are deleted either way. Returns how many went.
 pub fn archive_forget(db: &Db, keys: &[String], recycle: bool) -> Result<u64> {
     let mut n = 0;
-    for k in keys {
+    for (i, k) in keys.iter().enumerate() {
+        crate::progress::step(i, keys.len());
         let id: Option<i64> = k.get(1..).and_then(|s| s.parse().ok());
         let Some(id) = id else { continue };
         if k.starts_with('t') {

@@ -28,15 +28,27 @@ export function MovePanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [tick, setTick] = useState(0);
+  // why a look failed, shown in the panel: a toast would come back every time the window gets focus
+  const [failed, setFailed] = useState<string | null>(null);
+  // how far each move is, per mod
+  const immMoved = useProgress("imm_takeover");
+  const nrmmMoved = useProgress("nrmm_takeover");
+  const brought = useProgress("migrate_import");
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   useEffect(() => {
     if (!game) return;
     let on = true;
-    imm.detect().then((i) => { if (on) setImm(i); }).catch((e) => { if (on && !quiet(e)) toast(errorText(e), true); });
-    nrmm.detect().then((i) => { if (on) setNrmm(i); }).catch((e) => { if (on && !quiet(e)) toast(errorText(e), true); });
-    migrate.detect(game, picked).then((l) => { if (on) setOthers(l); }).catch((e) => { if (on && !quiet(e)) toast(errorText(e), true); });
+    void Promise.allSettled([
+      imm.detect().then((i) => { if (on) setImm(i); }),
+      nrmm.detect().then((i) => { if (on) setNrmm(i); }),
+      migrate.detect(game, picked).then((l) => { if (on) setOthers(l); }),
+    ]).then((all) => {
+      if (!on) return;
+      const bad = all.find((r): r is PromiseRejectedResult => r.status === "rejected" && !quiet(r.reason));
+      setFailed(bad ? errorText(bad.reason) : null);
+    });
     return () => { on = false; };
   }, [game, picked, tick]);
 
@@ -130,7 +142,7 @@ export function MovePanel() {
                 ? tn(immGame.mods, "{n} mod, {on} on, {linked} linked to GameBanana", "{n} mods, {on} on, {linked} linked to GameBanana", { on: immGame.enabled, linked: immGame.withSource })
                 : tn(immGame.mods, "{n} mod, {on} on", "{n} mods, {on} on", { on: immGame.enabled })}</span>
             </span>
-            <Button icon="swap" busy={busy === "imm"} disabled={!!immWait} onClick={() => setAsk({
+            <Button icon="swap" busy={busy === "imm"} progress={immMoved} disabled={!!immWait} onClick={() => setAsk({
               title: tn(immGame.mods, "Move {n} mod from IMM?", "Move {n} mods from IMM?"),
               body: t("The mods move out of IMM's folders into the Mods folder, so IMM won't list them any more. Nothing is deleted."),
               yes: t("Move them"),
@@ -144,7 +156,7 @@ export function MovePanel() {
               <strong>{t("No Reload Mod Manager")}</strong>
               <span className="hint"> {tn(nrmmGame.mods, "{n} mod in {groups} groups", "{n} mods in {groups} groups", { groups: nrmmGame.groups })}</span>
             </span>
-            <Button icon="swap" busy={busy === "nrmm"} disabled={!!nrmmWait} onClick={() => setAsk({
+            <Button icon="swap" busy={busy === "nrmm"} progress={nrmmMoved} disabled={!!nrmmWait} onClick={() => setAsk({
               title: tn(nrmmGame.mods, "Move {n} mod from No Reload Mod Manager?", "Move {n} mods from No Reload Mod Manager?"),
               body: t("Each mod gets a separate ini again and moves to Mods/Character/Mod name. The mod showing in each group stays on. NRMM's files go to gachamod's trash."),
               yes: t("Move them"),

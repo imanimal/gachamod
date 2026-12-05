@@ -112,11 +112,13 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
   const due = own.filter((m) => updateDue(m, queued));
   const going = own.filter((m) => m.updateAvailable && m.source && queued.has(m.source.modId)).length;
   const [updating, setUpdating] = useState(false);
+  // how many of the mods asked about are done, for the fill on Update all
+  const [updated, setUpdated] = useState<number | null>(null);
   const updateAll = async () => {
     setUpdating(true);
-    try { await getUpdates(gid, due); } finally { setUpdating(false); }
+    try { await getUpdates(gid, due, (n, of) => setUpdated(n / of)); } finally { setUpdating(false); setUpdated(null); }
   };
 
-  return { gid, prefs, setPrefs, show, setShow, flag, setFlag, search, setSearch, picks, setPicks, own, has, counts, shown, filtersOn, clearFilters, due, going, updating, updateAll };
+  return { gid, prefs, setPrefs, show, setShow, flag, setFlag, search, setSearch, picks, setPicks, own, has, counts, shown, filtersOn, clearFilters, due, going, updating, updated, updateAll };
 }
 export type ModsView = ReturnType<typeof useModsView>;

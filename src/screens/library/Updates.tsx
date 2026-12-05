@@ -41,6 +41,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   const nsfw = useNsfw();
   const queued = useQueuedMods(gid);
   const checking = useCheckingUpdates(gid);
+  const checkFill = useProgress(checking && UPDATE_CHECK);
   const every_ = useMemo(() => withUpdates(mods).sort(byName), [mods]);
   const [q, setQ] = useState("");
   const [view, setView] = useListView("mods.updates");
@@ -50,18 +51,22 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   // every row starts selected, so only the ones taken off are kept (a row that comes later is selected too)
   const [off, setOff] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"picked" | "all" | null>(null);
+  // how many of the mods asked about are done, for the fill on the busy button
+  const [done, setDone] = useState<number | null>(null);
   const due = list.filter((m) => updateDue(m, queued));
   const picked = due.filter((m) => !off.has(m.id));
   const going = list.length - due.length;
   const every = due.length > 0 && picked.length === due.length;
   const asked = updatesAskedAt(mods);
+  const last = useLastCheck(gid);
+  const tracked = useMemo(() => mods.filter(updatable).length, [mods]);
   const checkedText = checking ? t("Checking for mod updates") : asked ? t("Checked {when}", { when: timeAgo(asked / 1000) }) : "";
 
   const flip = (id: string) => setOff((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const flipAll = () => setOff(every ? new Set(due.map((m) => m.id)) : new Set());
   const run = async (which: "picked" | "all") => {
     setBusy(which);
-    try { await getUpdates(gid, which === "all" ? due : picked); } finally { setBusy(null); }
+    try { await getUpdates(gid, which === "all" ? due : picked, (n, of) => setDone(n / of)); } finally { setBusy(null); setDone(null); }
   };
   const check = () => void checkForUpdates(gid, mods);
 
@@ -113,7 +118,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
         {tabs}
         {/* the empty page has the same button in the middle */}
         {every_.length > 0 && (
-          <Button size="sm" variant="ghost" icon="refresh" busy={checking} onClick={check} title={checkTip}>
+          <Button size="sm" variant="ghost" icon="refresh" busy={checking} progress={checkFill} onClick={check} title={checkTip}>
             {checking ? t("Checking for mod updates") : t("Check for updates")}
           </Button>
         )}

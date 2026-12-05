@@ -270,4 +270,7 @@ pub mod events {
     /// `[[preview, thumbnail], ...]`: card thumbnails made in the background since the list was read
     /// (previews::on_thumbs).
     pub const THUMBS_MADE: &str = "thumbs-made";
+    /// `{ key, value }`: how far a long command is (value 0..1), for the fill on the button that started it
+    /// (progress.rs). `key` is the command's name.
+    pub const WORK_PROGRESS: &str = "work-progress";
 }

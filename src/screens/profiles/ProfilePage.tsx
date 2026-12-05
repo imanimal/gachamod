@@ -517,6 +517,7 @@ function VersionsDialog({ game, p, onClose }: { game: GameId; p: Profile; onClos
   const [list, setList] = useState<ProfileVersion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [going, setGoing] = useState<number | null>(null);
+  const goingFill = useProgress(going !== null && "profile_restore_version");
   const stamp = `${p.updatedAt}:${p.modCount}`;
   useEffect(() => {
     let live = true;

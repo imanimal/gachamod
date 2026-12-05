@@ -435,7 +435,8 @@ pub fn health(shared: &crate::db::Shared, game: &str) -> Result<Vec<ModHealth>> 
     let mt = matcher(game, &mods);
     let mut who = Who::new(&mt);
     let mut out = Vec::new();
-    for m in &mods {
+    for (n, m) in mods.iter().enumerate() {
+        crate::progress::step(n, mods.len());
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let c = check_dir(idx, dir, m.character.as_deref(), &mut who);
@@ -504,9 +505,11 @@ pub fn fix(shared: &crate::db::Shared, game: &str, ids: &[String]) -> Result<Fix
     let mut who = Who::new(&mt);
     let mut out = FixAll::default();
     let mut any_on = false;
-    for id in ids {
+    for (n, id) in ids.iter().enumerate() {
+        crate::progress::step(n, ids.len());
         let Some(m) = mods.iter().find(|m| m.id == *id) else { continue };
         let skip = |reason: String| ModSkip { mod_id: m.id.clone(), name: m.name.clone(), reason };
+        if m.no_auto_fix && ids.len() > 1 { out.skipped.push(skip("Excluded from automatic fixes".into())); continue; }
         let dir = Path::new(&m.path);
         if !dir.is_dir() { out.skipped.push(skip("The mod's folder isn't there any more".into())); continue; }
         let c = check_dir(idx, dir, m.character.as_deref(), &mut who);

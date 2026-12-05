@@ -6,6 +6,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNo
 import type { GameState, ModEntry } from "../../lib/api";
 import { charNoun, gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
+import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { Icon, type IconName } from "../../ui/Icon";
 import { Button, Empty, PageHeader, SearchField, formatBytes } from "../../ui/kit";
@@ -34,6 +35,7 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
   const v = useModsView(gid, visible, kinds, true);
   const icons = useMemo(() => new Map((roster ?? []).map((x) => [x.name.toLowerCase(), x.icon])), [roster]);
   const size = useMemo(() => v.own.reduce((n, m) => n + m.sizeBytes, 0), [v.own]);
+  const scanFill = useProgress(scanning && "library_scan");
   const sub = failure ? undefined : !loaded && !mods.length ? t("Reading the Mods folder")
     : tn(v.own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: v.counts.on, size: formatBytes(size) });
 

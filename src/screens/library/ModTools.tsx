@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { errorText } from "../../lib/api";
 import { t, tn } from "../../lib/i18n";
+import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { useModsFormat } from "../../lib/theme";
 import { openPalette } from "../../shell/state";
@@ -36,6 +37,7 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
   scanning: boolean; rescan: (quiet?: boolean) => Promise<void>;
 }) {
   const format = useModsFormat();
+  const scanFill = useProgress(scanning && "library_scan");
   const { counts, has, flag, setFlag, prefs, setPrefs, due, going, updating } = v;
   // shown while the group has something to show, or while it is the filter that is on
   const flagChips = ([
@@ -60,7 +62,7 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
           onClick={() => setFlag(flag === f.id ? null : f.id)}>{f.label}</Chip>
       ))}
       {flag === "updates" && (due.length > 0 || updating
-        ? <Button size="sm" icon="downloads" className="lib-update-all" busy={updating} onClick={() => void v.updateAll()}
+        ? <Button size="sm" icon="downloads" className="lib-update-all" busy={updating} progress={v.updated} onClick={() => void v.updateAll()}
             title={t("Download the newest version of every mod with an update")}>{t("Update all ({n})", { n: due.length })}</Button>
         : going > 0 && <Button size="sm" variant="ghost" icon="downloads" className="lib-update-all" onClick={() => go("downloads")}
             title={t("Getting the new versions. Click to see them in Downloads")}>{tn(going, "Downloading {n} update", "Downloading {n} updates")}</Button>)}
@@ -69,9 +71,9 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
       {format !== "rows" && <Segmented size="sm" label={t("Layout")} value={prefs.view} onChange={(view) => setPrefs({ view })}
         options={[{ value: "grid", label: "", icon: "grid", title: t("Grid") }, { value: "list", label: "", icon: "list", title: t("List") }]} />}
       <span className="mods-tools-end">
-        <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} disabled={scanning} onClick={() => void rescan()}
-          label={scanning ? t("Reading the Mods folder") : t("Rescan: read the Mods folder again for changes made outside gachamod, then check every mod for updates on GameBanana")} />
-        <IconButton icon="dice" label={t("Shuffle outfits: one random mod on for each character with two or more. Undo puts them back. Right-click to shuffle at each Play")}
+        <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} disabled={scanning} progress={scanFill} onClick={() => void rescan()}
+          label={scanning ? t("Reading the Mods folder") : t("Rescan: read the Mods folder again and check for updates")} />
+        <IconButton icon="dice" label={t("Shuffle outfits: turn on one random mod for each character. Right-click to shuffle at each Play")}
           onClick={() => void shuffleOutfits(v.gid).catch((e) => toast(errorText(e), true))} onContextMenu={menuHandler(shuffleMenu)} />
         {end}
       </span>

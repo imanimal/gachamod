@@ -1,5 +1,5 @@
 //! Owned characters and other managers' mod details. Owner: LIBRARY area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::managers::{self, ForeignImport, ForeignInfo, SidecarBack};
 use gacha_core::owned::{self, OwnedImport};
 use gacha_core::Result;
@@ -67,7 +67,7 @@ pub async fn foreign_detect(st: State<'_, AppState>, game: String) -> Result<For
 #[tauri::command]
 pub async fn foreign_import(st: State<'_, AppState>, game: String) -> Result<ForeignImport> {
     let db = st.db.clone();
-    blocking(move || managers::import(&db, &game)).await
+    blocking_job("foreign_import", move || managers::import(&db, &game)).await
 }
 
 #[tauri::command]

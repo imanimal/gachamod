@@ -2,6 +2,7 @@
 // in-memory demo backend instead, so the UI can be worked on and tested without the Rust side.
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { describeCall, track } from "./activity";
+import { callEnded, callStarted, noteProgress } from "./progress";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -28,7 +29,10 @@ export function onCallDone(f: (c: CallDone) => void): () => void { callDone.add(
 export function call<T>(cmd: string, args: InvokeArgs = {}): Promise<T> {
   const d = describeCall(cmd);
   watcher?.ran(cmd, args as Record<string, unknown>);
-  const p = d ? track(run<T>(cmd, args), d[0], d[1]) : run<T>(cmd, args);
+  hearProgress();
+  callStarted(cmd);
+  const job = run<T>(cmd, args).finally(() => callEnded(cmd));
+  const p = d ? track(job, d[0], d[1], cmd) : job;
   if (watcher) p.catch((e) => watcher?.failed(cmd, e));
   if (callDone.size) {
     const t0 = performance.now();
@@ -36,6 +40,14 @@ export function call<T>(cmd: string, args: InvokeArgs = {}): Promise<T> {
     p.then((result) => tell({ ok: true, result }), (error) => tell({ ok: false, error }));
   }
   return p;
+}
+
+// how far long commands are (gacha-core progress.rs), heard once for every window
+let hearing = false;
+function hearProgress() {
+  if (hearing) return;
+  hearing = true;
+  void listen<{ key: string; value: number }>("work-progress", (p) => noteProgress(p.key, p.value));
 }
 
 async function run<T>(cmd: string, args: InvokeArgs): Promise<T> {

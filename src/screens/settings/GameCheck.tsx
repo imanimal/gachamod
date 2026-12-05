@@ -11,22 +11,23 @@ import { closeGameCheck, useGameCheckOpen } from "../../lib/feedback";
 import { restartAsAdmin } from "../../lib/elevation";
 import { emitApp, go, useGame } from "../../lib/store";
 import { reloadLive, setAll, setTester, useLive } from "../ingame/data";
+import { useProgress } from "../../lib/progress";
 import { play } from "../home/PlayButton";
 import "../ingame/ingame.css";
 import { LazyImg } from "../../ui/LazyImg";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 
-/** Where the check shows (once, in App). It checks the game picked in the sidebar when it opened. */
+/** Where the test shows (once, in App). It tests the game picked in the sidebar when it opened. */
 export function GameCheckHost() {
   const open = useGameCheckOpen();
   return open ? <Opened /> : null;
 }
 
-/** Closes the check and opens Settings, In game, where the menu's settings are. */
+/** Closes the test and opens Settings, In game, where the menu's settings are. */
 function OpenInGame() {
   return (
-    <Button size="sm" icon="swap" title={t("Closes the check and opens Settings › In game")}
+    <Button size="sm" icon="swap" title={t("Closes the test and opens Settings › In game")}
       onClick={() => { closeGameCheck(); go({ view: "settings", section: "ingame" }); }}>{t("Switch skins in game")}</Button>
   );
 }
@@ -123,18 +124,18 @@ function Check({ game, onClose }: { game: GameState; onClose: () => void }) {
     <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
     <Button variant="ghost" onClick={() => setAt("send")} disabled={!setup} title={t("Skip the steps and send only what gachamod read about the game")}>{t("Send what was found")}</Button>
     <Button variant="primary" icon="play" onClick={next} disabled={!ready} data-t="gamecheck-start"
-      title={ready ? t("Goes through the steps one at a time") : !setup?.running ? t("Start {game} first", { game: name }) : t("A character has to switch in game first")}>{t("Start the check")}</Button>
+      title={ready ? t("Goes through the steps one at a time") : !setup?.running ? t("Start {game} first", { game: name }) : t("A character has to switch in game first")}>{t("Start the test")}</Button>
   </> : at === "send" ? <>
     <Button variant="ghost" onClick={back} disabled={sending}>{t("Back")}</Button>
     <Button variant="primary" icon="upload" busy={sending} disabled={sending || !setup} onClick={() => void send()} data-t="gamecheck-send"
-      title={t("Sends the answers and what gachamod read to gachamod's developer")}>{t("Send")}</Button>
+      title={t("Sends me the answers and what gachamod read")}>{t("Send")}</Button>
   </> : <>
     <Button variant="ghost" onClick={back}>{t("Back")}</Button>
     {skip}
   </>;
 
   return (
-    <Dialog title={t("Check {game}", { game: name })} icon="check" size="lg" onClose={onClose} locked={sending ? t("Sending the results") : undefined} footer={footer}>
+    <Dialog title={t("Test the in-game menu in {game}", { game: name })} icon="check" size="lg" onClose={onClose} locked={sending ? t("Sending the results") : undefined} footer={footer}>
       <div className="check-game">
         <p className="hint check-at">{at === "start" || at === "send" ? TITLES[at] : t("Step {step} of {steps}: {title}", { step: i, steps: STEPS.length - 2, title: TITLES[at] })}</p>
         {at === "send" ? (
@@ -170,14 +171,15 @@ function Facts({ setup }: { setup: CheckSetup }) {
 
 function Start({ setup, info, hasGroup, game }: { setup: CheckSetup; info: LiveInfo | null; hasGroup: boolean; game: GameState }) {
   const [busy, setBusy] = useState(false);
+  const switching = useProgress("live_set_all");
   const name = gameName(setup);
-  // checking a game where the drawn menu is a tester option is testing it: the button turns tester options on first
+  // in a game where the drawn menu is a tester option, the button turns tester options on first
   const every = async () => {
     setBusy(true);
     try { if (info && !info.allowed && !(await setTester(true))) return; await setAll(game.id, true); } finally { setBusy(false); }
   };
   return <>
-    <p>{t("This goes through switching skins in {game} while you play, then sends what worked to gachamod's developer. It takes about ten minutes, and every step can be skipped.", { game: name })}</p>
+    <p>{t("I can't test the in-game menu in every game myself. This walks you through trying it in {game} while you play, one step at a time, then sends me what worked and what didn't. It takes about ten minutes, and you can skip any step.", { game: name })}</p>
     <Facts setup={setup} />
     {!setup.running && (
       <div className="check-need">
@@ -188,7 +190,7 @@ function Start({ setup, info, hasGroup, game }: { setup: CheckSetup; info: LiveI
     {!hasGroup && info && (info.ready.length > 0 ? (
       <div className="check-need">
         <Icon name="swap" /><span>{t("No character switches in game yet. This keeps every character's skins loaded, so any one shows at once. Undo takes it back.")}</span>
-        <Button size="sm" variant="primary" icon="swap" busy={busy} disabled={busy} onClick={() => void every()}
+        <Button size="sm" variant="primary" icon="swap" busy={busy} progress={switching} disabled={busy} onClick={() => void every()}
           title={t("The same as the switch in Settings › In game. The game reloads once to start it")}>{t("Switch every character in game")}</Button>
       </div>
     ) : (
@@ -198,8 +200,8 @@ function Start({ setup, info, hasGroup, game }: { setup: CheckSetup; info: LiveI
     ))}
     {setup.running && setup.gameAdmin && !setup.appAdmin && (
       <div className="check-need">
-        <Icon name="warn" /><span>{t("{game} runs as administrator and gachamod doesn't, so Windows keeps gachamod's keys away from it. That's worth checking too. Restart gachamod as administrator first if you'd rather check that way.", { game: name })}</span>
-        <Button size="sm" onClick={restartAsAdmin} title={t("Closes gachamod and opens it again as administrator. Windows asks you first. Start the check again after")}>{t("Restart as administrator")}</Button>
+        <Icon name="warn" /><span>{t("{game} runs as administrator and gachamod doesn't, so the menu key and the reload key may not work in the game. You can test it like this, or restart gachamod as administrator first.", { game: name })}</span>
+        <Button size="sm" onClick={restartAsAdmin} title={t("Closes gachamod and opens it again as administrator. Windows asks you first. Start the test again after")}>{t("Restart as administrator")}</Button>
       </div>
     )}
   </>;

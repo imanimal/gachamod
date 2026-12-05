@@ -35,11 +35,15 @@ function Catalog() {
   const kind: Kind = route.section === "themes" ? "theme" : route.section === "extensions" ? "extension" : "all";
   const [q, setQ] = useState("");
   const list = useExtensions();
-  const { repos, loading } = useRepos();
+  const listError = useExtensionsError();
+  const { repos, loading, error: repoError } = useRepos();
   const auto = onlineExtensionsPref.use();
   const listed = useMemo(() => listedPackages(repos), [repos]);
   const updates = (list ?? []).flatMap((e) => updateFor(e, listed) ?? []);
   const jobs = useExtJobs();
+  // Update all's fill: the ones done of the ones it started with (still waiting or updating don't count)
+  const [allOf, setAllOf] = useState(0);
+  const allDone = jobs.all && allOf ? Math.max(0, allOf - jobs.queued.size - jobs.now.size) / allOf : null;
 
   const match = (name: string, author: string, desc: string, k: string) =>
     (kind === "all" || k === kind) && (!q.trim() || `${name} ${author} ${desc}`.toLowerCase().includes(q.trim().toLowerCase()));
@@ -77,7 +81,7 @@ function Catalog() {
           <SearchField value={q} onChange={setQ} placeholder={t("Search extensions")} className="ext-search" />
           {tab === "installed" && (updates.length > 1 || jobs.all) && (
             // one Undo step and one toast for the lot
-            <Button variant="primary" size="sm" icon="update" busy={jobs.all} onClick={() => void updatePackages(updates)}
+            <Button variant="primary" size="sm" icon="update" busy={jobs.all} progress={allDone} onClick={() => { setAllOf(updates.length); void updatePackages(updates); }}
               title={jobs.all ? t("Updating them one at a time. One Undo puts them all back") : t("One Undo puts them all back")}>
               {jobs.all ? t("Updating") : t("Update all ({n})", { n: updates.length })}</Button>
           )}

@@ -37,10 +37,11 @@ pub fn package_repo(code: &str) -> Option<&'static str> {
 #[derive(Debug, Clone)]
 pub struct Target { pub code: String, pub game_dir: Option<PathBuf> }
 
-/// What the install is doing, for the UI ("xxmi-setup" event). `total` is the download size when known.
+/// What the install is doing, for the UI ("xxmi-setup" event). `total` is the download size when known; `overall` is
+/// how far the whole install is (0..1), for the fill on the button that started it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetupProgress { pub step: String, pub done: u64, pub total: Option<u64> }
+pub struct SetupProgress { pub step: String, pub done: u64, pub total: Option<u64>, pub overall: Option<f64> }
 
 #[derive(Deserialize)]
 struct Release { assets: Vec<Asset> }

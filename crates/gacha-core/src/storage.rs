@@ -875,7 +875,9 @@ fn remove_older(dir: &Path, days: u64) {
 /// Returns the bytes freed.
 fn empty(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> u64 {
     let mut freed = 0;
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    let all: Vec<std::fs::DirEntry> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    for (n, e) in all.iter().enumerate() {
+        crate::progress::step(n, all.len());
         let p = e.path();
         if keep(&p) { continue; }
         let bytes = walk(&p, &no_skip, Stop::now()).bytes;
@@ -903,8 +905,8 @@ fn unused_media(db: &Db, data_dir: &Path) -> Result<u64> {
 fn clear_old_logs(data_dir: &Path) -> u64 {
     let logs = data_dir.join("logs");
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let top = empty(&logs, &|p| { let n = name(p); !(n == "gachamod.old.log" || n.ends_with(".sent.json")) });
-    let rendering = empty(&logs.join("rendering"), &|p| { let n = name(p); !(n == "rendering.old.log" || n.starts_with("incident-")) });
+    let top = crate::progress::part(0.0, 0.5, || empty(&logs, &|p| { let n = name(p); !(n == "gachamod.old.log" || n.ends_with(".sent.json")) }));
+    let rendering = crate::progress::part(0.5, 1.0, || empty(&logs.join("rendering"), &|p| { let n = name(p); !(n == "rendering.old.log" || n.starts_with("incident-")) }));
     top + rendering
 }
 

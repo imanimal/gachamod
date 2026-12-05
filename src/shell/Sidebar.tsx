@@ -14,6 +14,8 @@ import { allGames, currentGame, currentRoute, go, setGame, useBadges, useDailyGa
 import { showsPage } from "../lib/here";
 import { jsonPref } from "../lib/prefs";
 import { Icon } from "../ui/Icon";
+import { Fill } from "../ui/kit";
+import { useProgress } from "../lib/progress";
 import { GameBadge, gameIconNow } from "../ui/GameBadge";
 import { menuFor, openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { moveMenu, useDragSort } from "../ui/dragSort";
@@ -291,6 +293,8 @@ function ProfileList({ game }: { game: GameState }) {
   // a switch started anywhere (this list, Home, a menu, search) shows here
   const sw = useSwitching();
   const busy = sw?.game === game.id ? sw.id : null;
+  // how far the switch is: its button fills as the mods are renamed
+  const filled = useProgress(busy !== null && "profile_activate");
 
   const pick = (p: Profile) => {
     if (p.active) { go({ view: "profiles", profile: p.id }); return; }
@@ -329,7 +333,7 @@ function ProfileList({ game }: { game: GameState }) {
         {(list ?? []).map((p) => (
           // the list item adds no box, so the button stays the list's flex item
           <div key={p.id} role="listitem" style={{ display: "contents" }}>
-            <SideProfile game={game} p={p} busy={busy === p.id} collapsed={collapsed} sort={sort}
+            <SideProfile game={game} p={p} busy={busy === p.id} filled={busy === p.id ? filled : null} collapsed={collapsed} sort={sort}
               // Windows: a slow second click on the name of the one that's on, with its page open, renames it
               selected={p.active && route.view === "profiles" && route.profile === p.id}
               renaming={renaming === p.id && !collapsed} onPick={() => pick(p)} onMenu={ctx(p)} onRename={() => rename(p)}
@@ -357,8 +361,8 @@ function ProfileList({ game }: { game: GameState }) {
 
 /** One profile in the sidebar's list. Its name turns into a field to rename it (F2, a double-click on the one that's
  *  on, or a slow second click while its page is open); Enter saves, Esc puts the old name back. */
-function SideProfile({ game, p, busy, collapsed, sort, selected, renaming, onPick, onMenu, onRename, onRenamed }: {
-  game: GameState; p: Profile; busy: boolean; collapsed: boolean; sort: DragSort<number, HTMLDivElement>; selected: boolean; renaming: boolean;
+function SideProfile({ game, p, busy, filled, collapsed, sort, selected, renaming, onPick, onMenu, onRename, onRenamed }: {
+  game: GameState; p: Profile; busy: boolean; filled: number | null; collapsed: boolean; sort: DragSort<number, HTMLDivElement>; selected: boolean; renaming: boolean;
   onPick: () => void; onMenu: (e: ReactMouseEvent) => void; onRename: () => void; onRenamed: (name: string | null) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -385,6 +389,7 @@ function SideProfile({ game, p, busy, collapsed, sort, selected, renaming, onPic
       {thumb}
       <span className="side-p-t" title={p.name} {...(p.active ? renameClick : {})}>{p.name}</span>
       {busy ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="side-p-on" /> : p.hotkey ? <kbd className="side-p-k">{p.hotkey}</kbd> : null}
+      <Fill value={filled} />
     </button>
   );
 }

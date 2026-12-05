@@ -457,7 +457,9 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, slots: &HashMap<u32, u
     let mut out = Moved { notes, ..Default::default() };
     let left_behind = !out.notes.is_empty();
     let mut failed = false;
-    for p in &plans {
+    for (n, p) in plans.iter().enumerate() {
+        // moving the mods fills most of the bar, the rescan the rest (takeover)
+        crate::progress::step(n * 8, plans.len() * 10);
         let kept = match restore_mod(p, trash) {
             Ok(k) => k,
             Err(e) => { out.notes.push(format!("Couldn't put back {}'s files: {e}", p.name)); failed = true; continue; }

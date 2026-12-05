@@ -9,8 +9,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { library, settings, type GameId, type GameState, type ModEntry } from "../../lib/api";
 import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
-import { checkUpdates } from "../../lib/gamebanana";
 import { modsStartPref } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { currentRoute, patchRoute, recountMods, replaceRoute, useGame, useRoute, type Route } from "../../lib/store";
 import { Badge, Button, Empty, Segmented } from "../../ui/kit";
 import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
@@ -148,13 +148,13 @@ function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: n
       onChange={(v) => { if (v === "roster" || v === "all") void modsStartPref.set(v); patchRoute({ tab: v, modId: undefined, character: undefined, kind: undefined }); }}
       options={[
         { value: "roster", label: noun, icon: "characters", title: t("Every {noun} with their mods and the skin each one wears", { noun: noun.toLowerCase() }) },
-        { value: "all", label: t("All mods"), icon: "mods", title: t("Every mod in one list. Filter by several {noun} at once, sort, and change many together", { noun: noun.toLowerCase() }) },
+        { value: "all", label: t("All mods"), icon: "mods", title: t("Every mod in one list") },
         ...(updates > 0 || tab === "updates" ? [{ value: "updates" as const, icon: "update" as const,
           label: <>{t("Updates")}{updates > 0 && <Badge tone="accent" className="lib-tab-n">{updates}</Badge>}</>,
-          title: updates ? tn(updates, "{n} mod has a newer version on GameBanana. Pick which to update", "{n} mods have a newer version on GameBanana. Pick which to update") : t("Mods with a newer version on GameBanana") }] : []),
+          title: updates ? tn(updates, "{n} mod has a newer version on GameBanana", "{n} mods have a newer version on GameBanana") : t("Mods with a newer version on GameBanana") }] : []),
         { value: "problems", icon: "warn", label: fresh > 0 ? <Badge tone="bad" className="lib-tab-n">{fresh}</Badge> : "",
           title: fresh ? t("Problems: {tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh }) : t("Problems: {tip}", { tip: problemsTip() }) },
-        { value: "archive", label: "", icon: "trash", title: t("Trash: mods you removed, to put back or download again") },
+        { value: "archive", label: "", icon: "trash", title: t("Trash: mods you removed") },
       ]} />
   );
 }
@@ -164,18 +164,21 @@ function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: n
  *  went missing hides the old cards before any scan runs. */
 function useFailure(game: GameState, mods: ModEntry[], error: ModsError | null, scanning: boolean, rescan: (quiet?: boolean) => Promise<void>): ReactNode | null {
   const setup = useSetup();
+  const scanFill = useProgress(scanning && "library_scan");
+  // the install's current download, when its size is known
+  const setupFill = setup.step?.overall ?? null;
   const gid = game.id, name = gameName(game), short = gameShort(game);
   const gameSaysMissing = !game.modsDir || !!game.modsMissing;
   const notSetUp = error?.kind === "not_set_up" || gameSaysMissing;
   if (!notSetUp && !(error && !mods.length)) return null;
   const missingText = error?.kind === "not_set_up" ? error.text : game.modsDir
-    ? t("{game} has no Mods folder there anymore. Pick it again, or install the mod loader again if it was removed", { game: name })
+    ? t("{game} has no Mods folder there right now. If it's on a drive that isn't plugged in, plug it in. Otherwise pick it again, or install the mod loader again", { game: name })
     : t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: name });
   const loader = canInstallLoader(game);
   return notSetUp ? (
     <Empty icon="folder" title={game.modsDir ? t("Mods folder not found") : t("No Mods folder yet")}
       actions={<>
-        <Button variant="primary" icon={loader ? "install" : "search"} busy={setup.running}
+        <Button variant="primary" icon={loader ? "install" : "search"} busy={setup.running} progress={setupFill}
           title={loader ? t("Installs XXMI Launcher and {game}'s mod loader, which makes the Mods folder", { game: short }) : t("Looks for {game}'s Mods folder again", { game: short })}
           onClick={() => void getReady(gid).then((ok) => { if (ok) void rescan(true); })}>
           {loader ? t("Install mod loader") : t("Find Mods folder")}
@@ -187,7 +190,7 @@ function useFailure(game: GameState, mods: ModEntry[], error: ModsError | null, 
     </Empty>
   ) : (
     <Empty icon="warn" title={t("Couldn't read your mods")}
-      actions={<Button icon="refresh" busy={scanning} onClick={() => void rescan(true)} title={t("Reads the Mods folder again")}>{t("Try again")}</Button>}>
+      actions={<Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan(true)} title={t("Reads the Mods folder again")}>{t("Try again")}</Button>}>
       {error?.text}
     </Empty>
   );

@@ -4,7 +4,8 @@
 // option outside those two, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
 import { useState } from "react";
 import { fileUrl, type GameId, type LiveGroup, type LiveMod, type MenuSettings } from "../../lib/api";
-import { Badge, Button, Checkbox, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
+import { Badge, Button, Checkbox, Fill, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
+import { useProgress } from "../../lib/progress";
 import { KeyClashNote } from "./KeyClash";
 import { MenuKeyFields } from "./MenuKeyFields";
 import { Icon } from "../../ui/Icon";
@@ -27,6 +28,9 @@ export function InGamePanel({ game }: { game: GameId }) {
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (key: string, job: () => Promise<unknown>) => { setBusy(key); try { await job(); } finally { setBusy(null); } };
   const error = useLiveError(game);
+  // how many mods got their gates written (or taken out) so far
+  const switching = useProgress("live_set_all");
+  const adding = useProgress("live_add");
 
   if (error) {
     return (

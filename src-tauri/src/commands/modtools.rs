@@ -1,6 +1,6 @@
 //! Mod internals, .gachamod, IMM and No Reload Mod Manager commands. Owner: MODTOOLS area.
 use crate::runner::{emit_snapshot, lk, persist};
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::imm::{self, ImmInfo};
 use gacha_core::merged::{self, SplitResult};
 use gacha_core::nrmm::{self, NrmmInfo};
@@ -39,7 +39,7 @@ pub async fn mod_set_var(st: State<'_, AppState>, game: String, id: String, valu
 #[tauri::command]
 pub async fn conflicts_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ConflictGroup>> {
     let db = st.db.clone();
-    blocking(move || ini::conflicts(&db.lock().unwrap(), &game)).await
+    blocking_job("conflicts_scan", move || ini::conflicts(&db.lock().unwrap(), &game)).await
 }
 
 /// Ignore a conflict between these mods, or stop ignoring it. Nothing in the mods changes.
@@ -59,7 +59,7 @@ pub async fn conflict_drop(st: State<'_, AppState>, game: String, id: String, ha
 #[tauri::command]
 pub async fn lint_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ModProblems>> {
     let db = st.db.clone();
-    blocking(move || ini::lint(&db.lock().unwrap(), &game)).await
+    blocking_job("lint_scan", move || ini::lint(&db.lock().unwrap(), &game)).await
 }
 
 /// Make a fix `lint_scan` offered; the backup undoes it.
@@ -73,7 +73,7 @@ pub async fn lint_fix(st: State<'_, AppState>, game: String, id: String, fix: Pr
 #[tauri::command]
 pub async fn merged_split(st: State<'_, AppState>, game: String, id: String) -> Result<SplitResult> {
     let db = st.db.clone();
-    blocking(move || merged::split(&db, &game, &id)).await
+    blocking_job("merged_split", move || merged::split(&db, &game, &id)).await
 }
 
 /// The fix data and fixers known for a game (Mods > Problems > Fixes).
@@ -86,14 +86,14 @@ pub async fn fixes_info(game: String) -> Result<FixInfo> {
 #[tauri::command]
 pub async fn fixes_health(st: State<'_, AppState>, game: String) -> Result<Vec<ModHealth>> {
     let db = st.db.clone();
-    blocking(move || fixes::health(&db, &game)).await
+    blocking_job("fixes_health", move || fixes::health(&db, &game)).await
 }
 
 /// Swap outdated hashes in these mods; each changed mod's backup undoes it.
 #[tauri::command]
 pub async fn fixes_apply(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<FixAll> {
     let db = st.db.clone();
-    blocking(move || fixes::fix(&db, &game, &ids)).await
+    blocking_job("fixes_apply", move || fixes::fix(&db, &game, &ids)).await
 }
 
 /// Fixers downloaded for a game (Mods > Problems > Fixes).
@@ -198,7 +198,7 @@ pub async fn imm_detect(st: State<'_, AppState>) -> Result<ImmInfo> {
 #[tauri::command]
 pub async fn imm_takeover(st: State<'_, AppState>, game: String) -> Result<ImportResult> {
     let db = st.db.clone();
-    blocking(move || imm::takeover(&db, &game)).await
+    blocking_job("imm_takeover", move || imm::takeover(&db, &game)).await
 }
 
 #[tauri::command]
@@ -210,7 +210,7 @@ pub async fn nrmm_detect(st: State<'_, AppState>) -> Result<NrmmInfo> {
 #[tauri::command]
 pub async fn nrmm_takeover(st: State<'_, AppState>, game: String) -> Result<ImportResult> {
     let db = st.db.clone();
-    blocking(move || nrmm::takeover(&db, &game)).await
+    blocking_job("nrmm_takeover", move || nrmm::takeover(&db, &game)).await
 }
 
 // ── keys: rebinding, turning keys off, "only while on screen" and clashes ──
@@ -254,13 +254,13 @@ pub async fn keys_on_screen(st: State<'_, AppState>, game: String, id: String, o
 #[tauri::command]
 pub async fn keys_on_screen_all(st: State<'_, AppState>, game: String, on: bool) -> Result<OnScreenAll> {
     let db = st.db.clone();
-    blocking(move || keys::on_screen_all(&db, &game, on)).await
+    blocking_job("keys_on_screen_all", move || keys::on_screen_all(&db, &game, on)).await
 }
 
 #[tauri::command]
 pub async fn keys_clashes(st: State<'_, AppState>, game: String) -> Result<Vec<KeyClash>> {
     let db = st.db.clone();
-    blocking(move || keys::clashes(&db.lock().unwrap(), &game)).await
+    blocking_job("keys_clashes", move || keys::clashes(&db.lock().unwrap(), &game)).await
 }
 
 #[tauri::command]

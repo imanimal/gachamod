@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { emitApp, go, useGame } from "../../lib/store";
 import { backups, errorKind, errorText, modtools, type MergedInfo, type ModEntry, type ModInspect, type Problem, type VarInfo } from "../../lib/api";
 import { record } from "../../lib/history";
+import { useProgress } from "../../lib/progress";
 import { Badge, Button, IconButton, Panel, Segmented, Select, Skeleton, Toggle, Waiting, formatBytes, type Tone } from "../../ui/kit";
 import { t, tb, tn } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
@@ -151,6 +152,7 @@ function Options({ mod, vars, running, stillCurrent, onSaved }:
 /** A mod made of several by the merge script: what's inside, and splitting it back into separate mods. */
 function Merged({ mod, info, running }: { mod: ModEntry; info: MergedInfo; running: boolean }) {
   const [busy, setBusy] = useState(false);
+  const splitFill = useProgress(busy && "merged_split");
   const n = info.variants.length;
   const split = async () => {
     setBusy(true);

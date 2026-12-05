@@ -1,5 +1,5 @@
 //! Switching skins in game without a reload (gacha-core live.rs, docs/ingame.md). Owner: INGAME area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::keylist::{self, KeyList, KeyListSettings, ModKeyList};
 use gacha_core::live::{self, LiveChange, LiveInfo, MenuSettings, Picked};
 use gacha_core::Result;
@@ -18,7 +18,7 @@ pub async fn live_info(st: State<'_, AppState>, game: String) -> Result<LiveInfo
 #[tauri::command]
 pub async fn live_add(app: tauri::AppHandle, st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<LiveChange> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("live_add", move || {
         let out = live::add(&*lock(&db)?, &game, &ids)?;
         menu_key(&app);
         Ok(out)
@@ -28,7 +28,7 @@ pub async fn live_add(app: tauri::AppHandle, st: State<'_, AppState>, game: Stri
 #[tauri::command]
 pub async fn live_remove(app: tauri::AppHandle, st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<LiveChange> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("live_remove", move || {
         let out = live::remove(&*lock(&db)?, &game, &ids)?;
         menu_key(&app);
         Ok(out)
@@ -39,7 +39,7 @@ pub async fn live_remove(app: tauri::AppHandle, st: State<'_, AppState>, game: S
 #[tauri::command]
 pub async fn live_set_all(app: tauri::AppHandle, st: State<'_, AppState>, game: String, on: bool) -> Result<LiveChange> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("live_set_all", move || {
         let out = live::set_all(&*lock(&db)?, &game, on)?;
         menu_key(&app);
         Ok(out)

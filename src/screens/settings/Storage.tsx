@@ -370,7 +370,12 @@ function JobButton({ job: which, label, title, doing, doingTitle, onClick, disab
   { job?: Job; label: string; title: string; doing?: string; doingTitle?: string; onClick: () => void; disabled?: boolean; variant?: ButtonVariant }) {
   const running = useJobs();
   const on = !!which && (typeof which === "string" ? running.has(which) : which(running));
-  return <Button size="sm" variant={variant} busy={on} disabled={disabled} onClick={onClick} title={on ? doingTitle ?? title : title}>{on ? doing ?? label : label}</Button>;
+  // a clear says how far it is while it's the only one running, since they all report as storage_clear
+  const clears = [...running].filter((k) => k.startsWith("clear:"));
+  const cleared = useProgress(typeof which === "string" && clears.length === 1 && clears[0] === which ? "storage_clear"
+    // emptying the overdue trash: its first pass deletes them all in one call that reports
+    : which === "purge" && on ? "trash_purge" : null);
+  return <Button size="sm" variant={variant} busy={on} progress={cleared} disabled={disabled} onClick={onClick} title={on ? doingTitle ?? title : title}>{on ? doing ?? label : label}</Button>;
 }
 
 /** A Clear that asks first, for copies that can't be made again. */

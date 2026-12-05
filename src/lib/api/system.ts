@@ -75,7 +75,8 @@ export const games = {
 };
 
 /** One step of installing XXMI and the mod loaders; `total` is the download's size when known. */
-export interface SetupProgress { step: string; done: number; total: number | null }
+/** `total` is the download size when known; `overall` is how far the whole install is (0..1). */
+export interface SetupProgress { step: string; done: number; total: number | null; overall?: number | null }
 
 export const xxmi = {
   status: () => call<XxmiStatus>("xxmi_status"),

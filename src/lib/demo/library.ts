@@ -1,7 +1,7 @@
 // Demo handlers for the LIBRARY area's commands (lib/api/library.ts): mods, characters, trash and profiles, kept in
 // demoDb so other areas' demos see the same library. Mods, previews, submitters and character icons are real
 // GameBanana entries (fetched 2026-11-13), so "Open on GameBanana" leads somewhere. Owner: LIBRARY area.
-import { registerDemo } from "../tauri";
+import { demoEmit, registerDemo } from "../tauri";
 import type { Character, ForeignImport, ForeignInfo, ModChange, ModEntry, OwnedImport, Profile, ProfilePatch, ProfileVersion } from "../api/types";
 import type { ArchiveEntry, CharacterRef, MetaPatch, ModPart, ProfileSnapshot, SwitchReport, TrashEntry } from "../api/library";
 import { demoDb, demoId, demoNow, demoWait } from "./db";
@@ -448,7 +448,16 @@ export function registerLibraryDemo() {
   registerOwnedDemo();
   registerDemo({
     library_list: ({ game }) => mods(String(game)).map(withParts),
-    library_scan: async ({ game }) => { await demoWait(450); return mods(String(game)).map(withParts); },
+    library_scan: async ({ game }) => {
+      // the backend reads each mod found in turn, and Rescan's button fills as it goes
+      const list = mods(String(game));
+      for (let i = 0; i < list.length; i++) {
+        demoEmit("work-progress", { key: "library_scan", value: 0.1 + (0.85 * i) / list.length });
+        await demoWait(450 / list.length);
+      }
+      if (!list.length) await demoWait(450);
+      return list.map(withParts);
+    },
     mod_get: ({ game, id }) => withParts(findMod(String(game), String(id))),
     mod_parts: ({ game, id }) => partsOf(findMod(String(game), String(id))).map((p) => ({ ...p })),
     mods_merge: async ({ game, ids }) => {

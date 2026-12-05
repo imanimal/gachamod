@@ -13,6 +13,7 @@ import { characterTabs, useExtensions } from "../../lib/extensions";
 import { charNoun, gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { modsStartPref } from "../../lib/prefs";
+import { useProgress } from "../../lib/progress";
 import { back, go, patchRoute, previousRoute, replaceRoute, useRoute } from "../../lib/store";
 import { useModsFormat } from "../../lib/theme";
 import { menuFor, menuHandler } from "../../ui/ContextMenu";

@@ -1297,7 +1297,9 @@ pub fn on_screen_all(shared: &crate::db::Shared, game: &str, on: bool) -> Result
     let lock = || shared.lock().map_err(|_| Error::Db("The local database is stuck. Restart gachamod".into()));
     let mods = { crate::library::list(&*lock()?, game)? };
     let mut out = OnScreenAll::default();
-    for m in mods {
+    let total = mods.len();
+    for (n, m) in mods.into_iter().enumerate() {
+        crate::progress::step(n, total);
         let dir = PathBuf::from(&m.path);
         if !dir.is_dir() { continue; }
         let mut docs = load(&dir);
@@ -1505,7 +1507,9 @@ fn on_key(mods: &[ModEntry], want: &Combo) -> Vec<String> {
 
 fn find_clashes(mods: &[ModEntry]) -> Vec<KeyClash> {
     let mut lines: Vec<ClashLine> = Vec::new();
-    for m in mods.iter().filter(|m| m.enabled && m.has_keys) {
+    let total = mods.iter().filter(|m| m.enabled && m.has_keys).count();
+    for (n, m) in mods.iter().filter(|m| m.enabled && m.has_keys).enumerate() {
+        crate::progress::step(n, total);
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let k = keys_in(&m.id, dir);

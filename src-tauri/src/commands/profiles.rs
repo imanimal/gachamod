@@ -1,5 +1,5 @@
 //! Profile commands. Owner: LIBRARY area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::model::{Profile, ProfilePatch};
 use gacha_core::profiles::{self, SwitchReport};
 use gacha_core::Result;

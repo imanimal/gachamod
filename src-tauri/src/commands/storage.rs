@@ -1,5 +1,5 @@
 //! Settings › Storage: measuring disk space and the cleanups it offers (gacha-core storage.rs). Owner: SYSTEM area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::model::ModChange;
 use gacha_core::storage::{self, Options, Report};
 use gacha_core::{Error, Result};
@@ -53,9 +53,13 @@ pub async fn storage_recycle_archives(st: State<'_, AppState>, game: Option<Stri
 pub async fn storage_clear(st: State<'_, AppState>, kind: String, game: Option<String>) -> Result<u64> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
+    // measuring the window's cache doesn't need the database, so it isn't held meanwhile
+    if kind == "webview-trim" {
+        return blocking(move || { let limit = storage::window_cache_limit(&*lock(&db)?); storage::queue_window_cache_trim(limit, &data) }).await;
+    }
     let busy = if kind == "staging" {
         let q = st.queue.lock().map_err(|_| Error::Invalid("The download list stopped responding. Restart gachamod".into()))?;
         q.items.iter().any(|i| !i.state.finished())
     } else { false };
-    blocking(move || storage::clear(&*lock(&db)?, &data, &kind, game.as_deref(), busy)).await
+    blocking_job("storage_clear", move || storage::clear(&*lock(&db)?, &data, &kind, game.as_deref(), busy)).await
 }

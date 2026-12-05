@@ -560,7 +560,11 @@ pub fn detect(db: &Shared, game: &str) -> Result<ForeignInfo> {
 pub fn import(db: &Shared, game: &str) -> Result<ForeignImport> {
     let (root, m) = { let d = lock(db)?; (crate::games::mods_dir(&d, game)?, library::matcher(&d, game)?) };
     let mut out = ForeignImport::default();
-    for (dir, rel) in library::mod_dirs(&root) {
+    let dirs = library::mod_dirs(&root);
+    let total = dirs.len();
+    // the mods fill most of the bar, the rescan after them the rest
+    for (n, (dir, rel)) in dirs.into_iter().enumerate() {
+        crate::progress::step(n * 9, total * 10);
         let Some(f) = read(&dir) else { continue };
         for x in &f.managers { if !out.managers.iter().any(|y| y == x) { out.managers.push(x.to_string()); } }
         let Some(before) = library::read_sidecar(&dir) else { out.changed += 1; continue };
@@ -572,7 +576,7 @@ pub fn import(db: &Shared, game: &str) -> Result<ForeignImport> {
             Err(e) => out.notes.push(format!("Couldn't update {}: {e}", sc.name)),
         }
     }
-    library::scan(db, game)?;
+    crate::progress::part(0.9, 1.0, || library::scan(db, game))?;
     Ok(out)
 }
 

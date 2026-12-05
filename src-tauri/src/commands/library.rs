@@ -1,5 +1,5 @@
 //! Library and character commands. Owner: LIBRARY area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::library::{self, CharacterRef, MetaPatch, TrashEntry};
 use gacha_core::model::{Character, ModChange, ModEntry};
 use gacha_core::Result;
@@ -13,7 +13,7 @@ fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_c
 #[tauri::command]
 pub async fn library_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ModEntry>> {
     let db = st.db.clone();
-    blocking(move || library::scan(&db, &game)).await
+    blocking_job("library_scan", move || library::scan(&db, &game)).await
 }
 
 #[tauri::command]
@@ -40,7 +40,7 @@ pub async fn mods_overlapping(st: State<'_, AppState>, game: String, ids: Vec<St
 /// "<game>.oneSkin" setting).
 pub async fn mods_set_enabled(st: State<'_, AppState>, game: String, ids: Vec<String>, on: bool, turn_off_others: Option<bool>) -> Result<ModChange> {
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("mods_set_enabled", move || {
         let mut c = library::set_enabled_with(&*lock(&db)?, &game, &ids, on, turn_off_others)?;
         // live skins switch in the running game once the database is free, when it's in front
         c.notes.extend(gacha_core::devtools::after_change(&db));
@@ -65,7 +65,7 @@ pub async fn mod_set_part(st: State<'_, AppState>, game: String, id: String, fol
 #[tauri::command]
 pub async fn mods_merge(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<ModChange> {
     let db = st.db.clone();
-    blocking(move || library::merge(&*lock(&db)?, &game, &ids)).await
+    blocking_job("mods_merge", move || library::merge(&*lock(&db)?, &game, &ids)).await
 }
 
 #[tauri::command]
@@ -78,7 +78,7 @@ pub async fn mod_update_meta(st: State<'_, AppState>, game: String, id: String, 
 pub async fn mods_remove(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<ModChange> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
-    blocking(move || library::remove(&*lock(&db)?, &data, &game, &ids, "removed")).await
+    blocking_job("mods_remove", move || library::remove(&*lock(&db)?, &data, &game, &ids, "removed")).await
 }
 
 #[tauri::command]
@@ -96,7 +96,7 @@ pub async fn trash_restore(st: State<'_, AppState>, id: i64) -> Result<ModChange
 #[tauri::command]
 pub async fn trash_purge(st: State<'_, AppState>, id: Option<i64>) -> Result<u64> {
     let db = st.db.clone();
-    blocking(move || library::trash_purge(&*lock(&db)?, id)).await
+    blocking_job("trash_purge", move || library::trash_purge(&*lock(&db)?, id)).await
 }
 
 #[tauri::command]
@@ -166,5 +166,5 @@ pub async fn archive_list(st: State<'_, AppState>, game: Option<String>) -> Resu
 #[tauri::command]
 pub async fn archive_forget(st: State<'_, AppState>, keys: Vec<String>, recycle: Option<bool>) -> Result<u64> {
     let db = st.db.clone();
-    blocking(move || library::archive_forget(&*lock(&db)?, &keys, recycle.unwrap_or(false))).await
+    blocking_job("archive_forget", move || library::archive_forget(&*lock(&db)?, &keys, recycle.unwrap_or(false))).await
 }

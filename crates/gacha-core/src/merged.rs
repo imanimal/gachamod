@@ -371,6 +371,23 @@ fn split_locked(db: &Db, game: &str, id: &str) -> Result<SplitResult> {
     split_with(db, game, &m, &dir, &current)
 }
 
+/// The file steps of a split, after its backup: copies, renames, sidecars, then the merged ini and the mod's sidecar
+/// go (the backup holds them, so Undo brings them back).
+fn split_files(dir: &Path, p: &Plan, s: &Steps, sidecars: &[(PathBuf, crate::model::Sidecar)]) -> Result<()> {
+    for (n, c) in p.copies.iter().enumerate() {
+        crate::progress::step(n, p.copies.len());
+        if c.to.exists() { return Err(Error::Invalid(format!("{} is already there. Check the mod's folder", rel_of(dir, &c.to)))); }
+        if let Some(parent) = c.to.parent() { std::fs::create_dir_all(parent)?; }
+        std::fs::copy(&c.from, &c.to)?;
+    }
+    for (from, to) in &s.renames { rename(from, to)?; }
+    for (folder, sc) in sidecars { library::write_sidecar(folder, sc)?; }
+    let own = dir.join(crate::model::SIDECAR_FILE);
+    if own.is_file() { std::fs::remove_file(own)?; }
+    std::fs::remove_file(&p.merged)?;
+    Ok(())
+}
+
 /// The split itself, with the swap value the mod shows now.
 fn split_with(db: &Db, game: &str, m: &crate::model::ModEntry, dir: &Path, current: &str) -> Result<SplitResult> {
     let dir = dir.to_path_buf();

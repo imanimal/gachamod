@@ -35,9 +35,10 @@ async function demoInstall(games: string[] | null): Promise<GameState[]> {
   const want = demoDb.games.filter((g) => g.xxmi && (games?.length ? games.includes(g.id) : g.installed) && !g.modsDir);
   for (const g of want) steps.push([`Downloading ${g.importer} for ${g.name}`, 900_000]);
   steps.push(["Writing XXMI Launcher's settings", 0]);
-  for (const [step, total] of steps) {
-    if (!total) { demoEmit("xxmi-setup", { step, done: 0, total: null }); await demoWait(500); continue; }
-    for (let i = 0; i <= 10; i++) { demoEmit("xxmi-setup", { step, done: Math.round((total * i) / 10), total }); await demoWait(120); }
+  for (const [n, [step, total]] of steps.entries()) {
+    const overall = (f: number) => (n + f) / steps.length;
+    if (!total) { demoEmit("xxmi-setup", { step, done: 0, total: null, overall: overall(0) }); await demoWait(500); continue; }
+    for (let i = 0; i <= 10; i++) { demoEmit("xxmi-setup", { step, done: Math.round((total * i) / 10), total, overall: overall(i / 10) }); await demoWait(120); }
   }
   xxmiFound = true;
   for (const g of want) {

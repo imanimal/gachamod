@@ -625,16 +625,19 @@ fn takeover_in(db: &crate::db::Shared, game: &str, cfg: &Config, discard: &dyn F
     };
     let mut out = move_out(&mods_dir, importer_dir.as_deref(), cfg, &matcher)?;
     let mut notes = std::mem::take(&mut out.notes);
-    if let Some(p) = &out.prefs_dir {
+    for (p, lay) in &out.prefs_dirs {
         // 3DMigoto would still load it, setting values of folders that are gone
         match discard(p) {
-            Ok(()) => prune_empty(&mods_dir.join(LINKS)),
+            Ok(()) => prune_empty(&mods_dir.join(lay.links)),
             Err(e) => notes.push(format!("Couldn't send IMM's {PREFS} folder to the Recycle Bin: {e}")),
         }
     }
-    match library::scan(db, game) {
+    match crate::progress::part(0.8, 0.95, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
-        Err(e) => notes.push(format!("The mods moved, but the rescan failed: {e}")),
+        Err(e) => {
+            crate::logs::warn(format!("rescan after moving mods from IMM failed: {e}"));
+            notes.push("The mods moved, but the list didn't refresh. Press Rescan in Mods".into());
+        }
     }
     let mut values = out.values;
     let mut profiles = Vec::new();

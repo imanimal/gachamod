@@ -235,15 +235,17 @@ interface RowProps {
   other: boolean;
   all: boolean;
   gameShort: string;
-  /** The game a failed row had nowhere to go in (no Mods folder yet). */
+  /** The game a failed row had nowhere to go in (no Mods folder yet, or the saved one is gone). */
   nf: Game | null;
   setupRunning: boolean;
+  /** How far the mod loader install's current download is, when its size is known (failed rows only). */
+  setupFill?: number | null;
   installed: Map<string, ModEntry>;
   /** Its game's mod list has loaded, so a missing mod was removed rather than not read yet. */
   loaded: boolean;
 }
 
-const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, moveSlow, other, all, gameShort: short, nf, setupRunning, installed, loaded }: RowProps) {
+const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, moveSlow, other, all, gameShort: short, nf, setupRunning, setupFill, installed, loaded }: RowProps) {
   const c = ctx.current!;
   const thumb = fileUrl(i.req.thumb ?? i.req.meta.previewUrl ?? null);
   const name = i.req.meta.name || i.req.fileName || t("Mod");
@@ -365,7 +367,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
           : <Button size="sm" icon="install" onClick={() => reinstall(i)} title={gb ? t("Download it from GameBanana and install it again") : t("Install it again from the same file")}>{t("Reinstall")}</Button>)}
         {failed && (fixable
           ? <>
-              <Button size="sm" variant="primary" icon={canInstallLoader(fixable) ? "install" : "search"} busy={setupRunning}
+              <Button size="sm" variant="primary" icon={canInstallLoader(fixable) ? "install" : "search"} busy={setupRunning} progress={setupFill}
                 title={canInstallLoader(fixable) ? t("Installs XXMI Launcher and {game}'s mod loader, then installs this mod (Enter)", { game: shortName(fixable) }) : t("Looks for {game}'s Mods folder again, then installs this mod (Enter)", { game: shortName(fixable) })}
                 onClick={() => fixFolder(i)}>
                 {canInstallLoader(fixable) ? t("Install mod loader") : t("Find Mods folder")}
@@ -506,6 +508,7 @@ export function Downloads() {
         aheadDownloading={aheadDownloading} aheadInstalling={aheadInstalling} moveSlow={moveSlow}
         other={!!game && i.req.game !== game.id} all={all} gameShort={gameName(i.req.game)}
         nf={i.state === "failed" || i.state === "cancelled" ? noFolder(i) : null} setupRunning={setup.running}
+        setupFill={i.state === "failed" || i.state === "cancelled" ? setup.step?.overall ?? null : null}
         installed={installed} loaded={loaded.has(i.req.game)} />
     );
   };

@@ -262,6 +262,8 @@ function ProfileRow({ game }: { game: GameState }) {
   // a switch started anywhere (here, the sidebar, a menu, search) shows on its chip
   const sw = useSwitching();
   const busy = sw?.game === game.id ? sw.id : null;
+  // how far the switch is: its chip fills as the mods are renamed
+  const filled = useProgress(busy !== null && "profile_activate");
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // the profiles whose chips fit on the first line; null while the chips are measured
@@ -326,6 +328,7 @@ function ProfileRow({ game }: { game: GameState }) {
           <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={26} />
           <span className="home-pchip-t">{p.name}</span>
           {busy === p.id ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="home-pchip-on" /> : null}
+          <Fill value={busy === p.id ? filled : null} />
         </button>
       ))}
       {open
@@ -402,19 +405,23 @@ function UpdateTileButton({ game, mod }: { game: GameState["id"]; mod: ModEntry 
 function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; editing: boolean }) {
   const nsfw = useNsfw();
   const [busy, setBusy] = useState(false);
+  // how many of the updates being fetched are done, of how many
+  const [done, setDone] = useState<[number, number]>([0, 0]);
   const queued = useQueuedMods(game.id);
   const list = mods.filter((m) => m.updateAvailable && m.source);
   // the ones the download queue isn't getting already
   const due = list.filter((m) => !queued.has(m.source!.modId));
-  if (!list.length) return editing ? <Nothing title={WIDGETS.updates.title}>{t("Every mod is up to date. Mods with a newer version show here.")}</Nothing> : null;
+  if (!list.length) return editing ? <Nothing title={WIDGETS.updates.title}>{t("Every mod is up to date.")}</Nothing> : null;
   const all = async () => {
+    const todo = [...due];
     setBusy(true);
-    try { for (const m of due) await getUpdate(game.id, m); } finally { setBusy(false); }
+    setDone([0, todo.length]);
+    try { for (const [i, m] of todo.entries()) { await getUpdate(game.id, m); setDone([i + 1, todo.length]); } } finally { setBusy(false); }
   };
   return (
     <Row title={WIDGETS.updates.title} count={list.length}
       actions={(due.length > 1 || busy) && (
-        <Button size="sm" icon="downloads" busy={busy} onClick={() => void all()} title={t("Download every update listed here")}>
+        <Button size="sm" icon="downloads" busy={busy} progress={done[1] ? done[0] / done[1] : null} onClick={() => void all()} title={t("Download every update listed here")}>
           {busy ? t("Finding files") : t("Update all {n}", { n: due.length })}
         </Button>
       )}

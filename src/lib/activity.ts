@@ -11,6 +11,8 @@ export interface Task {
   /** What can hold it up, shown once it runs long. */
   hold: string;
   started: number;
+  /** The backend command it waits on, whose progress (lib/progress.ts) fills its row. */
+  cmd?: string;
 }
 
 /** A wait shorter than this never shows in the title bar. */
@@ -31,16 +33,16 @@ const changed = () => {
 };
 
 /** Note a wait; the function it returns ends it. */
-export function begin(what: string, hold: string): () => void {
+export function begin(what: string, hold: string, cmd?: string): () => void {
   const id = ++n;
-  tasks.set(id, { id, what, hold, started: Date.now() });
+  tasks.set(id, { id, what, hold, started: Date.now(), cmd });
   changed();
   return () => { if (tasks.delete(id)) changed(); };
 }
 
 /** Note a wait for as long as `p` runs. */
-export function track<T>(p: Promise<T>, what: string, hold: string): Promise<T> {
-  const end = begin(what, hold);
+export function track<T>(p: Promise<T>, what: string, hold: string, cmd?: string): Promise<T> {
+  const end = begin(what, hold, cmd);
   return p.finally(end);
 }
 
@@ -90,22 +92,23 @@ const EXACT: Record<string, Desc> = {
   games_detect: [t("Looking for games and XXMI Launcher"), HOLD.detect],
   games_list: [t("Reading your games"), HOLD.db],
   report_reset_id: [t("Resetting the install id"), HOLD.db],
-  dev_reload: [t("Bringing the game to the front to reload mods"), t("This waits for Windows to bring the game's window to the front. A game that is still starting or loading can be slow to answer.")],
+  dev_reload: [t("Bringing the game to the front to reload mods"), t("A game that is still starting or loading can be slow to come to the front.")],
   dev_reload_waiting: [t("Checking which games wait for a reload"), HOLD.db],
   dev_wipe_user_config: [t("Resetting saved mod options"), HOLD.disk],
   dev_unwipe_user_config: [t("Putting back saved mod options"), HOLD.disk],
   game: [t("Reading this game's setup"), HOLD.db],
-  game_launch: [t("Starting the game"), t("This starts the game. A Steam copy first waits up to 90 seconds for Steam to start and sign in, and Steam may close and start again to take the game's launch options. A Steam or launcher window waiting for an answer (a sign-in, an update, an error) can hold it. Check the taskbar for one.")],
+  game_launch: [t("Starting the game"), t("Steam games wait up to 90 seconds for Steam to sign in, and Steam may restart once. A launcher window may also be waiting for an answer. Check the taskbar.")],
   game_kick_check: [t("Checking Genshin Impact's d3d11.dll"), HOLD.disk],
   launch_unsafe_off: [t("Turning off Unsafe Mode in XXMI's settings"), HOLD.disk],
   game_kick_fix_done: [t("Saving that you did the fix"), HOLD.db],
   game_set_paths: [t("Saving the game's folders"), HOLD.disk],
   xxmi_status: [t("Reading XXMI Launcher's settings"), HOLD.xxmi],
   xxmi_open: [t("Opening XXMI Launcher"), HOLD.xxmi],
-  xxmi_install: [t("Installing XXMI Launcher and the mod loaders"), t("This downloads about 65 MB from GitHub and unpacks it into XXMI Launcher's folder. A slow connection, a VPN or an antivirus scanning the new files can hold it.")],
+  xxmi_install: [t("Installing XXMI Launcher and the mod loaders"), t("This downloads about 65 MB from GitHub. A slow connection, a VPN, or an antivirus scan can hold it up.")],
   imm_detect: [t("Looking for Integrated Mod Manager"), HOLD.disk],
   imm_takeover: [t("Moving mods out of Integrated Mod Manager"), HOLD.disk],
   migrate_detect: [t("Looking for other mod managers"), HOLD.disk],
+  migrate_download: [t("Looking up the presets' mods on GameBanana"), HOLD.gb],
   migrate_import: [t("Bringing in mods from the other manager"), HOLD.disk],
   migrate_undo: [t("Putting the other manager's mods back"), HOLD.disk],
   nrmm_detect: [t("Looking for No Reload Mod Manager"), HOLD.disk],
@@ -137,9 +140,9 @@ const EXACT: Record<string, Desc> = {
   fixers_download: [t("Downloading a fix tool"), HOLD.github],
   fixers_github: [t("Downloading a fix tool from GitHub"), HOLD.github],
   fixers_remove: [t("Deleting a fix tool"), HOLD.disk],
-  fixers_run_all: [t("Watching what the fixer changes"), t("The fixer opened in a separate window. Run it there. gachamod carries on a few seconds after it stops changing files, or when you choose Stop waiting. The window can stay open.")],
-  fixers_run: [t("Running the fixer on the mod"), t("A fixer that opens a window waits until you close it. One that waits for a key press is stopped after 2 minutes.")],
-  xxmi_uninstall: [t("Uninstalling the mod loaders"), t("This moves files to the Recycle Bin. A game or XXMI Launcher that has the files open can hold it.")],
+  fixers_run_all: [t("Watching what the fixer changes"), t("Run the fixer in the window it opened. gachamod carries on once the fixer stops changing files, or when you choose Stop waiting.")],
+  fixers_run: [t("Running the fixer on the mod"), t("If the fixer opened a window, close it to carry on. A fixer waiting for a key press stops after 2 minutes.")],
+  xxmi_uninstall: [t("Uninstalling the mod loaders"), t("A running game or XXMI Launcher can hold this up.")],
   app_reset: [t("Getting ready to start over"), HOLD.disk],
   app_relaunch: [t("Restarting gachamod"), HOLD.disk],
   setup_game: [t("Reading what setup left"), HOLD.disk],
@@ -147,25 +150,25 @@ const EXACT: Record<string, Desc> = {
   settings_import: [t("Bringing in settings"), HOLD.disk],
   settings_export: [t("Saving your settings to a file"), HOLD.disk],
   trash_purge: [t("Emptying the trash"), HOLD.disk],
-  archive_forget: [t("Deleting removed mods"), t("This deletes files or moves them to the Recycle Bin. A game or program that has the files open can hold it.")],
-  storage_measure: [t("Measuring disk space"), t("This adds up the size of every file in the Mods folders, the trash, downloads, backups and loader folders. A big library on a slow or sleeping drive takes a while. Skip shows what's measured so far.")],
+  archive_forget: [t("Deleting removed mods"), t("A program that has the files open can hold this up.")],
+  storage_measure: [t("Measuring disk space"), t("A big library on a slow or sleeping drive takes a while. Skip shows what's measured so far.")],
   storage_cancel: [t("Stopping the measure"), HOLD.disk],
   storage_remove_copies: [t("Moving copies to the trash"), HOLD.disk],
-  storage_recycle_archives: [t("Moving archives to the Recycle Bin"), t("This moves files to the Recycle Bin. A download or an antivirus scan that has the files open can hold it.")],
-  storage_clear: [t("Clearing saved copies"), t("This deletes files gachamod can make again. A game, a download or an antivirus scan that has the files open can hold it.")],
+  storage_recycle_archives: [t("Moving archives to the Recycle Bin"), t("A download or an antivirus scan using the files can hold this up.")],
+  storage_clear: [t("Clearing saved copies"), t("A game or an antivirus scan using the files can hold this up.")],
   backup_entries: [t("Reading backups"), HOLD.disk],
   backup_list: [t("Reading backups"), HOLD.disk],
-  backup_recycle: [t("Moving backups to the Recycle Bin"), t("This moves files to the Recycle Bin. An antivirus scan that has the files open can hold it.")],
+  backup_recycle: [t("Moving backups to the Recycle Bin"), t("An antivirus scan using the files can hold this up.")],
   profile_activate: [t("Switching profile"), HOLD.disk],
   profile_versions: [t("Reading earlier versions of the profile"), HOLD.db],
   profile_restore_version: [t("Restoring an earlier version of the profile"), HOLD.disk],
   ai_chatbots_installed: [t("Looking for AI apps"), HOLD.disk],
-  ai_clis: [t("Looking for Claude Code, Codex, Antigravity CLI and Gemini CLI"), HOLD.disk],
+  ai_clis: [t("Looking for Claude Code, Codex, Antigravity CLI, and Gemini CLI"), HOLD.disk],
   ai_keys: [t("Reading the saved API keys"), HOLD.disk],
   ai_key_set: [t("Checking the key with the provider"), HOLD.web],
   ai_key_remove: [t("Removing the API key"), HOLD.disk],
   ai_mod_files: [t("Reading the mods' files for the chatbot"), HOLD.disk],
-  ai_run: [t("Waiting on the chatbot's answer"), t("The chatbot is still writing. Long answers, like hundreds of mod names or a whole theme, take a minute or two. It stops after 10 minutes, and Stop in the AI helper ends it now.")],
+  ai_run: [t("Waiting on the chatbot's answer"), t("Long answers, like a whole theme, take a minute or two. It stops after 10 minutes, or press Stop in the AI helper.")],
   ai_cancel: [t("Stopping the chatbot"), HOLD.disk],
   ai_cli_sign_in: [t("Opening the sign-in window"), HOLD.disk],
   feedback_send: [t("Sending your feedback"), HOLD.web],
@@ -199,7 +202,7 @@ const PREFIX: Array<[string, Desc]> = [
   ["keylist_choose_many", [t("Saving which mods the key list shows"), HOLD.db]],
   ["keylist_", [t("Reading mod keys"), HOLD.disk]],
   ["otherkeys_move", [t("Changing gachamod's key"), HOLD.disk]],
-  ["otherkeys_change", [t("Changing the other app's key"), t("This writes one value in the other app's settings, after a copy of them. The app still closing, or an antivirus scan, can hold it.")]],
+  ["otherkeys_change", [t("Changing the other app's key"), t("The other app still closing or an antivirus scan can hold this up.")]],
   ["otherkeys_keep", [t("Saving which key stays"), HOLD.db]],
   ["otherkeys_", [t("Reading other apps' keys"), HOLD.disk]],
   ["live_", [t("Talking to the running game"), HOLD.disk]],
@@ -225,11 +228,11 @@ const PREFIX: Array<[string, Desc]> = [
 
 /** Commands that wait on the person (a file dialog, a sign-in window), or run in the background where nobody waits on
  *  them (usage counts, log lines), and so never count as slow. */
-const WAITS_ON_PERSON = new Set(["gb_sign_in", "gb_content_settings", "gb_mod_me", "gb_subscribed_mods","telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look"]);
+const WAITS_ON_PERSON = new Set(["gb_content_settings", "gb_mod_me", "gb_subscribed_mods","telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look"]);
 
 /** What a backend command does and what can hold it. */
 export function describeCall(cmd: string): Desc | null {
   if (WAITS_ON_PERSON.has(cmd)) return null;
   const hit = EXACT[cmd] ?? PREFIX.find(([p]) => cmd.startsWith(p))?.[1];
-  return hit ?? [t("Working"), t("gachamod's backend is still on it. It may be waiting for another task to finish with the database or the Mods folder.")];
+  return hit ?? [t("Working"), t("It may be waiting for another task, like a mod scan, to finish.")];
 }

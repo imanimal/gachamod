@@ -19,25 +19,41 @@ export type Size = "sm" | "md" | "lg";
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant; size?: Size; icon?: IconName; iconRight?: IconName; busy?: boolean;
+  /** How far the busy job is (0..1), drawn as a tint filling the button. From `useProgress` (lib/progress.ts). */
+  progress?: number | null;
 };
 
 /** A button with text. `primary` is for the one main action of a screen or dialog. */
-export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, children, className, disabled, type = "button", ...rest }: BtnProps) {
+export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, progress, children, className, disabled, type = "button", ...rest }: BtnProps) {
   return (
     <button type={type} className={cx("btn", `btn-${variant}`, `btn-${size}`, busy && "busy", className)} disabled={disabled || busy} aria-busy={busy || undefined} {...rest}>
       {busy ? <Spinner /> : icon && <Icon name={icon} />}
       {children !== undefined && <span className="btn-t">{children}</span>}
       {iconRight && <Icon name={iconRight} className="btn-ir" />}
+      {busy && <Fill value={progress} />}
     </button>
   );
 }
 
-/** An icon-only button. `label` is its tooltip and accessible name. */
-export function IconButton({ icon, label, variant = "ghost", size = "md", on, className, type = "button", ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean }) {
+/** How far a wait is, as a tint filling whatever it sits in (a button, a chip, a row) from the start edge. Put it
+ *  last among the children; nothing shows while the amount is unknown. The parent gets its place from CSS. */
+export function Fill({ value, tone }: { value: number | null | undefined; tone?: string }) {
+  if (value === null || value === undefined) return null;
+  const v = Math.max(0, Math.min(1, value));
+  return (
+    <span className="wait-fill" aria-hidden="true" style={tone ? ({ "--fill-tone": tone } as CSSProperties) : undefined}>
+      <span className="wait-fill-bar" style={{ transform: `scaleX(${v})` }} />
+    </span>
+  );
+}
+
+/** An icon-only button. `label` is its tooltip and accessible name. `progress` (0..1) fills it while its job runs. */
+export function IconButton({ icon, label, variant = "ghost", size = "md", on, progress, className, type = "button", ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean; progress?: number | null }) {
   return (
     <button type={type} className={cx("ibtn", `btn-${variant}`, `btn-${size}`, on && "on", className)} aria-label={label} title={label} aria-pressed={on} {...rest}>
       <Icon name={icon} />
+      <Fill value={progress} />
     </button>
   );
 }
