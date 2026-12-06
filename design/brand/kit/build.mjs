@@ -541,7 +541,10 @@ for src, dst in zip(sys.argv[1::2], sys.argv[2::2]):
   const uri = (x) => `url("data:image/svg+xml,${x.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/#/g, "%23").replace(/"/g, "'")}")`;
   const mark = (plate, c) => uri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>${plate}${flatCapsule(c, "'")}</svg>`);
   writeFileSync(join(tmp, "marks.css"), [
-    `default: ${mark(`<rect x='8' y='8' width='240' height='240' rx='64' fill='${INK}'/>`, FLAT)}`,
+    // Default draws the lid separately (shell.css .brand-mark::before) so it can take the game's colour
+    `default: ${uri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><rect x='8' y='8' width='240' height='240' rx='64' fill='${INK}'/>${flatCapsule(FLAT, "'").replace(/<path[^>]*fill='[^']*'\/>(<path[^>]*\/>)?$/, "")}</svg>`)}`,
+    `default-lid: ${uri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><path d='${opened({ ...ICON, N: 18 }).lid}'/></svg>`)}`,
+    `default-lid-in: ${uri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><path d='${opened({ ...ICON, N: 18 }).inner}' fill='#000' fill-opacity='.32'/></svg>`)}`,
     `zzz: ${mark(`<rect x='10' y='10' width='236' height='236' rx='64' fill='#0a0a0a' stroke='#5c5c5c' stroke-width='10'/>`, { base: "#fff", mouth: "#8a8a8a", lid: "#ff7a1c", lidIn: "#b34f0a" })}`,
     `hsr: ${mark(`<circle cx='128' cy='128' r='118' fill='#17171a' stroke='#e0be78' stroke-width='8'/>`, { base: "#f4f4f4", mouth: "#8f8f8f", lid: "#e0be78", lidIn: "#9c7f43" })}`,
   ].join("\n\n") + "\n");

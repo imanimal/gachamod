@@ -13,6 +13,7 @@
 .setup-hero { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
 .setup-hero-t { min-width: 0; }
 .setup-logo.brand-mark { width: 3.6rem; height: 3.6rem; background-image: url("../../design/brand/icon.svg"); }
+.setup-logo.brand-mark::before { content: none; }
 .setup-ico { width: 3.2rem; height: 3.2rem; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); }
 .setup-ico .i { width: 1.6rem; height: 1.6rem; }
 .setup-ico.t-ok { color: var(--ok); }

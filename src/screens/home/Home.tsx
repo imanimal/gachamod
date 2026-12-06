@@ -203,6 +203,11 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
   const pull = usePull(game);
   const scanning = useScanning(game.id);
   const checking = useCheckingUpdates(game.id);
+  // Under Hide the switch is left out, so nothing here brings up mods for adults (Settings still has it). Picking
+  // Hide on it keeps it in place until Home closes, so the choice shows and can be changed back.
+  const hideAdult = adultPresetOf(nsfw, ratingChoicesPref.use()) === "hide";
+  const [adultSwitch, setAdultSwitch] = useState(!hideAdult);
+  if (!hideAdult && !adultSwitch) setAdultSwitch(true);
 
   useEffect(() => {
     if (!game.gamebananaId) { setBanner(null); return; }
@@ -255,8 +260,7 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
           {pull.on
             ? <IconButton icon="gem" label={pull.word} title={pull.tip} disabled={pull.busy} onClick={pull.run} />
             : <IconButton icon="dice" label={t("Surprise me")} title={t("Open a random mod you might like")} disabled={busy === "dice"} onClick={() => void job("dice", () => surpriseMe(game.id))()} />}
-          {/* left out under Hide, so nothing here brings up mods for adults (Settings still has it) */}
-          {adultPresetOf(nsfw, ratingChoicesPref.use()) !== "hide" && <AdultSwitch />}
+          {adultSwitch && <AdultSwitch />}
         </div>
       </div>
     </section>
