@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -158 960 214" width="960" height="214"><defs>
+  <linearGradient id="k6-lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a396ff"/><stop offset="1" stop-color="#7464f2"/></linearGradient>
+  <linearGradient id="k6-lidin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a2da3"/><stop offset="1" stop-color="#6252dc"/></linearGradient>
+  <radialGradient id="k6-base" cx=".3" cy="0" r="1.1"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#efebff"/><stop offset=".8" stop-color="#c8bfff"/><stop offset="1" stop-color="#a497ff"/></radialGradient>
+  <linearGradient id="k6-basein" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a49aea"/><stop offset="1" stop-color="#5a50a0"/></linearGradient>
+  <radialGradient id="k6-baseink" cx=".3" cy="0" r="1.1"><stop offset="0" stop-color="#4d4669"/><stop offset=".6" stop-color="#272338"/><stop offset="1" stop-color="#16141f"/></radialGradient>
+  <linearGradient id="k6-baseinkin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9d90ff"/><stop offset="1" stop-color="#3a2f80"/></linearGradient>
+  <radialGradient id="k6-gfill" gradientUnits="userSpaceOnUse" cx="30" cy="-50" r="105"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#efebff"/><stop offset=".8" stop-color="#c8bfff"/><stop offset="1" stop-color="#a497ff"/></radialGradient>
+  <radialGradient id="k6-gfillink" gradientUnits="userSpaceOnUse" cx="30" cy="-50" r="105"><stop offset="0" stop-color="#4d4669"/><stop offset=".6" stop-color="#272338"/><stop offset="1" stop-color="#16141f"/></radialGradient>
+  <filter id="k6-soft" x="-20%" y="-300%" width="140%" height="700%"><feGaussianBlur stdDeviation="4"/></filter></defs><path d="M2 -44 A48 48 0 0 0 98 -44 Z" fill="#16141f"/>
+    <ellipse cx="50" cy="-44" rx="48" ry="6" fill="#4a4370"/>
+    <path d="M87 -42 V8 A31 31 0 0 1 56 39 H30" fill="none" stroke="#16141f" stroke-width="22" stroke-linecap="round"/>
+    <path d="M2 -64 A48 48 0 0 1 98 -64 A48 6 0 0 1 2 -64 Z" fill="#8b7cff"/><g fill="none" stroke="#16141f" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="166" cy="-50" r="39"/><path d="M205 -89 V-11"/>
+  <path d="M307.07 -79.88 A39 39 0 1 0 307.07 -20.12"/>
+  <path d="M345 -139 V-11 M345 -50 A39 39 0 0 1 423 -50 V-11"/>
+  <circle cx="502" cy="-50" r="39"/><path d="M541 -89 V-11"/>
+  <path d="M581 -89 V-11 M581 -60 A30 30 0 0 1 641 -60 V-11 M641 -60 A30 30 0 0 1 701 -60 V-11"/>
+  <circle cx="780" cy="-50" r="39"/>
+  <circle cx="896" cy="-50" r="39"/><path d="M935 -139 V-11"/></g></svg>

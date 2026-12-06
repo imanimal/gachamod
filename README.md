@@ -1,4 +1,9 @@
-# gachamod
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/brand/kit/logo/logo-on-dark.svg">
+  <img src="design/brand/kit/logo/logo-on-light.svg" alt="gachamod" width="360">
+</picture>
+</h1>
 
 A mod manager for gacha games that load model mods through 3DMigoto: Genshin Impact, Honkai: Star Rail, Zenless Zone
 Zero, Wuthering Waves, Honkai Impact 3rd, and Arknights: Endfield through XXMI Launcher, plus games with their own
