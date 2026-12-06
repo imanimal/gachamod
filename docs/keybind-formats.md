@@ -1,7 +1,7 @@
 # Keybind formats in GameBanana descriptions
 
 How mod authors write their key lists, measured on real descriptions, so the Keys tab reader
-(`src/lib/keybinds.ts`) knows what to expect. Test cases are in `src/lib/keybinds.fixtures.ts` (100 cases, 25 of
+(`src/lib/keybinds.ts`) knows what to expect. Test cases are in `src/lib/keybinds.fixtures.ts` (131 cases, 30 of
 them "show nothing").
 
 ## What was measured
@@ -98,6 +98,9 @@ carries no meaning. Raw newlines in the HTML are not line breaks. Text pasted fr
 | KEY > ACTION, KEY -> ACTION | `[→] -> Panty` | 6 |
 | Label with key, then action | `Toggle key: Num 1 Hair accessories` | a handful |
 | Table row | `NUMPAD1 \| Visor \| On / Off` | 4 |
+| VERB KEYS, no separator | `toggle ],[`, `Toggle jacket H`, `chest toggle alt t` | found in the 2026-12-05 sweep |
+| ACTION: KEY, KEY | `Toggles: H, J, K`, `Toggle: 8 (Gloves), 9 (Bow)` | found in the 2026-12-05 sweep |
+| Two-line pair | `Dress` then `key = 9` on the next line | found in the 2026-12-05 sweep |
 
 About 70% of list descriptions put the key first, 30% the action first. A description sticks to one shape, so decide
 per block. Emoji or symbol bullets in front of key lines are rare (about 4% of lines, mostly `-`, `•`, `>>`); the
@@ -149,6 +152,18 @@ Spellings seen, with the number of descriptions:
 - Whole in-game panels: UI mods list 2 to 4 keys plus mouse use ("Left or right mouse button - interact with the
   menu").
 - Author changes keys: "change the key in the ini" appears in about 70 descriptions, usually beside a real key.
+
+### Sweep of 2026-12-05
+
+1464 descriptions (the four games, most downloaded, newest and latest modified pages 1 to 3) were read with the old
+and new reader and every verb line that gave no key was checked by hand. The new shapes added 88 key entries and
+dropped none that were right. Still missed, on purpose or for later:
+
+- Keys in the middle of a sentence with no press word: `Burnice's OG mod, P to hide the flamethrower`.
+- Two keys held together: `Glasses toggle: hold 0 and hit left`.
+- Several actions with `use KEY` in one sentence: `for the stockings use "8" and to cycle the hair use "h"`.
+- A keys heading and a key line split only by a raw newline in the HTML (`KEYS` then `9 - Toggle ...`), which
+  the page shows as one line.
 
 ## Normalisation
 

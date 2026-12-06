@@ -299,6 +299,7 @@ const RX = {
   glyphWord: R("\\s*(up|down|left|right)(?![a-z])"),
   arrowTail: R("\\s*arrow(?:\\s*key)?s?(?![a-z])"),
   punctName: R("(minus|hyphen|dash|comma|period|full\\s*stop|dot|forward\\s*slash|back\\s*slash|backslash|slash|apostrophe|quote|equals?|plus|semicolon|tilde|grave|backtick)\\s*key(?![a-z])"),
+  punctShown: R("(?:minus|hyphen|dash|comma|period|full\\s*stop|dot|forward\\s*slash|back\\s*slash|backslash|slash|apostrophe|quote|equals?|plus|semicolon|tilde|grave|backtick)\\s*[(（]\\s*([-,./\\\\'=+;~`])\\s*[)）]"),
   named: R("(?:space\\s*bar|spacebar|space|tab|enter|return|escape|esc|backspace|delete|del|insert|ins|home|end|page\\s*up|pg\\s*up|pgup|page\\s*down|pg\\s*dn|pgdn|pg\\s*down|caps\\s*lock|capslock|print\\s*screen|prt\\s*sc|pause|scroll\\s*lock)(?![a-z])"),
   mod: R("[lr]?(ctrl|control|ctl|strg|alt|shift)(?![a-z])"),
   range: /(\d)(?:[-~]|\s+(?:~|to)\s+)(\d)(?![\d])(?![.,]\d)/iy,
@@ -394,6 +395,8 @@ function atom(s: string, i: number, padCtx: boolean): Atom | null {
     const v = PUNCT_NAME[m[1]!.toLowerCase().replace(/\s+/g, " ")];
     if (v) return { end: after(m), kind: "symbol", value: v, lvl: 1 };
   }
+  // "Period ( . )", "Comma (,)": the name, then the symbol itself
+  if ((m = at(RX.punctShown, s, i))) return { end: after(m), kind: "symbol", value: m[1]!, lvl: 1 };
   if ((m = at(RX.named, s, i))) {
     const w = m[0];
     const v = NAMED.find(([re]) => re.test(w))?.[1] ?? cap(w);
@@ -511,12 +514,21 @@ function parseExpr(s: string, i: number): Expr | null {
       const next = parseCombo(s, after(sp));
       if (next) { alts.push(next.alt); seps.push("/"); end = next.end; continue; }
     }
+    // symbol keys written side by side: "[ ] - cycle", but not "] - cycle", `"[" / "]"` or "[ , ] . . . hair"
+    if (prev.kind === "symbol" && !prev.mods.length && sp) {
+      const k = after(sp);
+      if (/[[\]\\;',.`]/.test(s[k] ?? "") && (k + 1 >= s.length || /^(?:\s*[-–—:=~|>]\s|\s*[-–—:=~|>]$|\u0007)/.test(s.slice(k + 1)))) {
+        const next = parseCombo(s, k);
+        if (next && next.alt.kind === "symbol" && next.end === k + 1) { alts.push(next.alt); seps.push("/"); end = next.end; continue; }
+      }
+    }
     const m = at(RX.altSep, s, end);
     if (!m) break;
     const kind = m[1] ? "/" : m[2] ? "," : "or";
     const next = parseCombo(s, after(m));
     if (!next) break;
-    if (kind === "," && !(next.alt.mods.length && prev.mods.length) && !(next.alt.kind === prev.kind && next.alt.lvl === 2)) break;
+    // a comma joins keys of one strong kind ("F6, F7"), keys with modifiers, or symbols ("],[")
+    if (kind === "," && !(next.alt.mods.length && prev.mods.length) && !(next.alt.kind === prev.kind && (next.alt.lvl === 2 || prev.kind === "symbol"))) break;
     alts.push(next.alt);
     seps.push(kind);
     end = next.end;
@@ -553,6 +565,30 @@ function fmtAlt(a: Alt): string {
 }
 const fmt = (e: Expr) => [...new Set(e.alts.map(fmtAlt))].join(" / ");
 
+/** Only keys from `i` to the end, split by commas, slashes or spaces: "],[", "H, J, K", "1 2 3", "Left Right". */
+function keyList(s: string, i: number): Expr | null {
+  const alts: Alt[] = [];
+  let j = i;
+  let delimited = true;
+  for (;;) {
+    const e = parseExpr(s, j);
+    if (!e) return null;
+    alts.push(...e.alts);
+    delimited &&= e.delimited;
+    j = e.end;
+    if (j >= s.length) break;
+    const m = at(/\s*[,，、/]\s*|\s+/y, s, j);
+    if (!m || after(m) >= s.length) return null;
+    j = after(m);
+  }
+  // "Up" alone is a direction word ("move up"); two of them are the arrow keys
+  if (alts.some((a) => a.kind === "dir")) {
+    if (alts.length < 2) return null;
+    for (const a of alts) if (a.kind === "dir") { a.kind = "arrow"; a.lvl = 2; }
+  }
+  return { alts, end: j, delimited: delimited && alts.length === 1, lvl: Math.max(...alts.map((a) => (a.mods.length && a.kind !== "mod" ? 2 : a.lvl))) };
+}
+
 // ── 3. line shapes ──
 
 interface Entry {
@@ -575,8 +611,10 @@ const hasVerb = (s: string) => VERB.test(s);
 const startsVerb = (s: string) => VERB.exec(s)?.index === 0;
 const HEAD = /\b(?:toggles?|toggle\s+keys?|controls?|controles|keybinds?|key\s*binds?|hotkeys?|shortcuts?|keys|how\s+to\s+(?:toggle|use)|instructions?|usage|tasten|steuerung|teclas)\b|切换键|按键|快捷键|操作|キー|조작|단축키|키/i;
 
+const HEAD_ALL = new RegExp(HEAD.source, "gi");
+
 const PRESS = "press(?:ing)?|hold(?:ing)?|use|using|hit|tap|push|请按|按下|按|pulsa|presiona|pulse|appuyez\\s+sur|appuie\\s+sur|drücke|drücken\\s+sie|нажмите|нажми";
-const PRESS_START = new RegExp(`(?:${PRESS})(?:\\s+|(?<=[按下])\\s*)`, "iy");
+const PRESS_START = new RegExp(`(?:${PRESS})(?:\\s+(?:the\\s+(?=\\S+\\s+(?:key|button|arrow)|number|[^\\s\\w]))?|(?<=[按下])\\s*)`, "iy");
 const PRESS_MID = new RegExp(`(?:^|[\\s,.;:!?(（，。：、])(?=(?:${PRESS})(?:\\s|(?<=[按下])))`, "giu");
 const WORD_PREFIX = R("(?:数字键|数字|taste|tecla|touche)\\s*");
 const SEP_PUNCT = /\s*(?:==>|=>|-->|->|→|⇒|➔|➜|--|—|–|-|:|=|~|\||>|》|»)\s*/y;
@@ -599,7 +637,7 @@ function normAction(a: string): string {
     const c = s.search(/[，,。；;]/);
     if (c >= 2) s = s.slice(0, c);
   }
-  s = s.replace(/[\s.。!！,，;；:：]+$/, "").trim();
+  s = s.replace(/[\s.。!！,，;；:：\-–—~|=>]+$/, "").trim();
   if (s && s[0] !== s[0]!.toUpperCase()) s = s[0]!.toUpperCase() + s.slice(1);
   return s;
 }
@@ -631,7 +669,14 @@ function keyFirst(t: string, i: number, ctx: Ctx = {}): Found[] | null {
   else if ((m = at(/\s+/y, t, j))) { sep = "space"; j = after(m); }
   else if (j >= t.length) sep = "end";
   else return null;
-  const rest = t.slice(j);
+  let rest = t.slice(j);
+  // "the "q" key or the X button on the controller ...": another way to do it follows, so the action is the part
+  // after "to" ("Press 0 or click the panel to bring up the menu"), or there is none
+  if (sep === "space" && /^(?:or|and)\b/i.test(rest)) {
+    const to = /^or\b.*?\s(?:to|for)\s+(.+)$/i.exec(rest);
+    if (!to) return null;
+    rest = to[1]!;
+  }
   const action = normAction(rest);
   const lowA = e.alts.length === 1 && e.alts[0]!.kind === "letter" && /^[ai]$/.test(t.slice(keyStart, e.end).trim());
   if (explicit === "press" && lowA) return null;
@@ -657,32 +702,50 @@ function keyFirst(t: string, i: number, ctx: Ctx = {}): Found[] | null {
   return [{ keys: fmt(e), action, lvl: e.lvl, verb: hasVerb(rest) || hasVerb(t.slice(i, keyStart)), label: ctx.label }];
 }
 
-/** "Jacket: H", "Toggle form - [ALT]+[SHIFT]+[R]", "Open Key UI: 0 (see the readme)". */
+/** "Jacket: H", "Toggle form - [ALT]+[SHIFT]+[R]", "Open Key UI: 0 (see the readme)", "Skintone -- Toggle P (p key)",
+ *  "Side hat toggle: Alt + C turns it on or off", "Toggle: 8 (Shirt Sleeve), 9 (Back Ribbon)". */
 function actionFirst(t: string, i: number): Found[] | null {
   const body = t.slice(i);
-  const seps = [...body.matchAll(/\s*(?:=>|->|→|=|—|–|-|:|~|\|)\s*/g)].reverse();
+  const seps = [...body.matchAll(/[\s\u0007]*(?:=>|->|→|=|—|–|-|:|~|\|)[\s\u0007]*/g)].reverse();
   for (const m of seps) {
     const left = body.slice(0, m.index).trim();
     if (!left || left.length > 90) continue;
-    const start = m.index! + m[0].length;
-    const e = parseExpr(body, start);
+    // a short name and a plain separator, where a list of keys can follow ("→" is a key itself)
+    const plain = /^[\s\u0007]*[:=|~\-–—][\s\u0007]*$/.test(m[0]) && left.length <= 40;
+    let start = m.index! + m[0].length;
+    // "-- Toggle P", ": key ]": a word that only leads into the key
+    const lead = plain ? at(R("(?:toggle|press|key|hotkey|button)\\s+(?=\\S)"), body, start) : null;
+    if (lead && parseExpr(body, after(lead))) start = after(lead);
+    let e = parseExpr(body, start);
     if (!e) continue;
-    if (!/^(?:\s*[(（][^)）]*[)）])*\s*[.。!]?\s*$/.test(body.slice(e.end))) continue;
+    const tail = body.slice(e.end);
+    if (!/^(?:\s*[(（][^)）]*[)）])*\s*[.。!]?\s*$/.test(tail)) {
+      if (!plain) continue;
+      // "Side hat toggle: Alt + C turns it on or off, and ..."
+      if (!(m[0].includes(":") && e.lvl >= 1 && /^\s+(?:turns?|toggles?|switch(?:es)?|swaps?|cycles?|hides?|shows?)\b/i.test(tail))) {
+        // "Toggle: 8 (Shirt Sleeve), 9 (Back Ribbon)"
+        const pairs = multiPairs(body, start);
+        if (pairs && pairs.length > 1) return pairs;
+        // "Toggles: H, J, K", "Hair - 1 2 3", "Toggle: 7, 8, 9 (just press those)"
+        e = keyList(body.replace(/(?:\s*[(（][^)）]*[)）])+\s*[.。!]?$|(?<=[A-Za-z0-9])[.。!]$/, ""), start);
+      }
+    }
+    if (!e) continue;
     const action = normAction(left);
     if (!action) continue;
-    return [{ keys: fmt(e), action, lvl: e.lvl, verb: hasVerb(left) }];
+    return [{ keys: fmt(e), action, lvl: e.lvl, verb: hasVerb(left) || start !== m.index! + m[0].length }];
   }
   return null;
 }
 
-/** "Hair toggle (Alt + right)". */
+/** "Hair toggle (Alt + right)", "Dark tights (toggle key ])". */
 function parenShape(t: string, i: number): Found[] | null {
-  const m = /^(.+?)\s*[(（]\s*([^()（）]{1,30}?)\s*[)）]\s*[.。]?\s*$/.exec(t.slice(i));
+  const m = /^(.+?)\s*[(（]\s*((?:toggle\s+)?(?:key|hotkey|button)\s*[:=]?\s*)?([^()（）]{1,30}?)\s*[)）]\s*[.。]?\s*$/i.exec(t.slice(i));
   if (!m) return null;
-  const e = parseExpr(m[2]!, 0);
-  if (!e || e.end !== m[2]!.length) return null;
+  const e = parseExpr(m[3]!, 0);
+  if (!e || e.end !== m[3]!.length) return null;
   const action = normAction(m[1]!);
-  return action ? [{ keys: fmt(e), action, lvl: e.lvl, verb: hasVerb(m[1]!) }] : null;
+  return action ? [{ keys: fmt(e), action, lvl: e.lvl, verb: hasVerb(m[1]!) || !!m[2] }] : null;
 }
 
 /** "Hold "Ctrl" and press "← →" to cycle ...". */
@@ -723,7 +786,8 @@ function boldMulti(t: string, bold: boolean[], i: number): Found[] | null {
   for (let k = 0; k < segs.length; k++) {
     const raw = t.slice(segs[k]!.end, segs[k + 1]?.start ?? t.length).replace(/\s*(?:,|;|\band\b|\bund\b|\by\b|\bet\b|和|、)\s*$/i, "");
     const action = normAction(raw);
-    if (!action || /^(?:or|\/)\b/i.test(raw.trim())) return null;
+    // `"<b>[</b>" and "<b>]</b>"`: the words between are a joiner or quotes, so the keys are one set, not two
+    if (!/[\p{L}\p{N}]/u.test(action) || /^["'“”‘’\s]*(?:or|and|\/|,)\b/i.test(raw.trim())) return null;
     out.push({ keys: fmt(segs[k]!.e), action, lvl: segs[k]!.e.lvl, verb: hasVerb(raw) });
   }
   return out;
@@ -732,12 +796,16 @@ function boldMulti(t: string, bold: boolean[], i: number): Found[] | null {
 /** "Toggle between jacket and no jacket with P." */
 function withShape(t: string, i: number): Found[] | null {
   const body = t.slice(i);
-  const ms = [...body.matchAll(/\s(?:with|using|via|by\s+pressing|by\s+using)\s+/gi)].reverse();
+  // "with P", "using the keys "[" and "]"", "by pressing the number 5 (not the numpad 5)", "with " ; " and " ' " keys"
+  const ms = [...body.matchAll(/\s(?:with|using|via|by\s+pressing|by\s+using)\s+(?:the\s+)?(?:(?:keys?|buttons?)\s+)?/gi)].reverse();
   for (const m of ms) {
-    const left = body.slice(0, m.index);
+    let left = body.slice(0, m.index);
     if (!hasVerb(left)) continue;
+    // "She comes with 2 variants: (Switch between them with "9")": the part in the bracket says it
+    const inner = /[(（]([^()（）]*)$/.exec(left);
+    if (inner && hasVerb(inner[1]!)) left = inner[1]!;
     const e = parseExpr(body, m.index! + m[0].length);
-    if (!e || !/^\s*[.!。]?\s*$/.test(body.slice(e.end))) continue;
+    if (!e || !/^(?:\s*(?:keys?|buttons?)\b)?(?:\s*[(（][^)）]*[)）])*\s*[)）]?\s*[.!。]?\s*$/i.test(body.slice(e.end))) continue;
     if (e.alts.length === 1 && e.alts[0]!.kind === "letter" && /^[ai]$/.test(body.slice(m.index! + m[0].length, e.end).trim())) continue;
     return [{ keys: fmt(e), action: normAction(left), lvl: e.lvl, verb: true, sentence: true }];
   }
@@ -753,12 +821,40 @@ function keyIsShape(t: string, i: number): Found[] | null {
   return [{ keys: fmt(e), action: "", lvl: e.lvl, verb: true }];
 }
 
+/** Words that can't sit right before a key: "Swap to version 2", "Toggle the A", "Turn off at 5". */
+const NOT_BEFORE_KEY = /^(?:the|a|an|of|to|in|at|for|from|by|your|my|this|that|these|those|and|or|is|are|was|than|version|ver|v|part|step|page|chapter|phase|act|season|day|level|lvl|tier|vol|no|number|about|around|only|over|under)$/i;
+
+/** "toggle ],[", "Cycle hair 1 2", "Toggle jacket H", "chest toggle alt t": a control verb first or last, then only
+ *  keys. */
+function verbKeys(t: string, i: number): Found[] | null {
+  const body = t.slice(i).replace(/(?<=[A-Za-z0-9])[.!]$/, "");
+  if (body.length > 60 || /^\S+ed\b/i.test(body)) return null;
+  const first = startsVerb(body);
+  for (const m of body.matchAll(/\s+/g)) {
+    const left = body.slice(0, m.index).trim();
+    if (left.split(/\s+/).length > 5) return null;
+    const last = /\S+$/.exec(left)![0];
+    if (NOT_BEFORE_KEY.test(last)) continue;
+    if (!first && !/^(?:toggles?|switch|swap|cycle)$/i.test(last)) continue;
+    const p = m.index! + m[0].length;
+    const e = keyList(body, p);
+    if (!e) continue;
+    if (e.alts.length === 1 && e.alts[0]!.kind === "letter" && /^[ai]$/.test(body.slice(p).trim())) return null;
+    // "Switch variations on Arrow keys", "Toggle tail pressing 9": the words that only lead into the key go
+    let words = left.replace(/\s+(?:keys?|buttons?|hotkeys?|with|using|by|(?:by\s+)?press(?:ing)?)$/i, "");
+    if (words.split(/\s+/).length >= 3) words = words.replace(/\s+on$/i, "");
+    const action = normAction(words);
+    return action ? [{ keys: fmt(e), action, lvl: e.lvl, verb: true }] : null;
+  }
+  return null;
+}
+
 /** `Keys : "," (Back) "." (Forward)` */
 function multiPairs(t: string, i: number): Found[] | null {
   const out: Found[] = [];
   let j = i;
   for (;;) {
-    const sp = at(/\s*/y, t, j);
+    const sp = at(out.length ? /[\s,;，、]*/y : /\s*/y, t, j);
     if (sp) j = after(sp);
     if (j >= t.length) break;
     const e = parseExpr(t, j);
@@ -802,7 +898,7 @@ function tableRow(L: Line): Found[] | null {
 
 // filters: lines that are never key lines
 const URL_RE = /https?:\/\/|www\.\w/i;
-const INI_RE = /^\s*\[[a-z][\w.-]{3,}\]\s*$|^\s*\$\w+\s*=|^\s*(?:hash|back|type|condition|run|handling|drawindexed|format|stride|vb\d|ib|ps-t\d+|vs-t\d+)\s*=|\b\w+_\w+\s*=\s*\S|\bkey\s*=/i;
+const INI_RE = /^\s*\[[a-z][\w.-]{3,}\]\s*$|^\s*\$\w+\s*=|^\s*(?:hash|back|type|condition|run|handling|drawindexed|format|stride|vb\d|ib|ps-t\d+|vs-t\d+|key)\s*=|\b\w+_\w+\s*=\s*\S|(?<![A-Za-z]\s+)\bkey\s*=/i;
 const LIKES_RE = /\b\d+\s*(?:likes?|❤|♥)/i;
 const RELOAD_RE = /reload|refresh|apply|recarg|刷新|重载|重新加载/i;
 const EMOTICON = /(^|\s)(?::D|:3|:P|:p|:\)|:\(|;\)|;-;|;_;|xD|XD|:O|:o|<3|\^\^|\^_\^|T_T|:'\)|:'\(|>_<|uwu|owo|:v)(?=\s|$|[!.,])/g;
@@ -833,7 +929,34 @@ function readLine(L: Line, qa: boolean): Found[] {
     return multiPairs(t, j) ?? holdShape(t, j) ?? keyFirst(t, j, { label: true, bold: L.bold }) ?? [];
   }
   return holdShape(t, i) ?? boldMulti(t, L.bold, i) ?? keyFirst(t, i, { bold: L.bold }) ?? actionFirst(t, i) ?? parenShape(t, i)
-    ?? pressAnywhere(t, i) ?? withShape(t, i) ?? keyIsShape(t, i) ?? [];
+    ?? pressAnywhere(t, i) ?? withShape(t, i) ?? keyIsShape(t, i) ?? verbKeys(t, i) ?? [];
+}
+
+/** The text of a line without its bullet, numbering and edge decoration, for the two-line pairs. */
+function bareText(L: Line): string {
+  if (L.img || L.details || L.cells) return "";
+  const t = L.text.replace(new RegExp(GAP, "g"), " ").replace(/^([=#~*_-])\1+|([=#~*_-])\2+$/g, "").trim();
+  const b = BULLET.exec(t);
+  return (b ? t.slice(b[0].length) : t).trim();
+}
+
+/** Action on one line, its keys alone on the next: "Toggle jacket" then "H", "Cycle hair:" then "],[", "Dress" then
+ *  "key = 9". */
+function twoLinePair(lines: Line[], k: number): Found | null {
+  let t = bareText(lines[k]!).replace(/(?<=[A-Za-z0-9])[.!]$/, "");
+  // "key = 9" says it is a key, so the line above needs no verb
+  const said = /^(?:toggle\s+)?(?:key|hotkey|keybind|button)\s*[=:：]\s*/i.exec(t);
+  if (said) t = t.slice(said[0].length);
+  if (!t || t.length > 30 || URL_RE.test(t)) return null;
+  const e = keyList(t, 0);
+  if (!e || (e.alts.length === 1 && e.alts[0]!.kind === "letter" && /^[ai]$/.test(t))) return null;
+  const prev = k > 0 ? bareText(lines[k - 1]!).replace(/\s*(?:[.…·]\s*){2,}.*$/, "") : "";
+  if (!prev || prev.length > 60 || URL_RE.test(prev) || INI_RE.test(prev) || keyList(prev, 0)) return null;
+  // a keys heading above a lone key line says nothing about what the key does
+  const head = !prev.replace(HEAD_ALL, "").replace(/[^\p{L}\p{N}]/gu, "");
+  if (!head && !said && !hasVerb(prev) && !/[:：]\s*$/.test(prev)) return null;
+  const action = head ? "" : normAction(prev.replace(/[:：]\s*$/, ""));
+  return { keys: fmt(e), action, lvl: e.lvl, verb: (!!said || hasVerb(prev)) && (e.lvl >= 1 || e.alts.length > 1 || !!said), label: head || undefined };
 }
 
 // ── 4. blocks, acceptance, anchors ──
@@ -851,7 +974,14 @@ function detect(html: string): DescKeys {
   const lines = toLines(html);
   const qa = lines.some((l) => /^\s*Q\s*[:.]/i.test(l.text));
   const entries: Entry[] = [];
-  lines.forEach((L, k) => { for (const f of readLine(L, qa)) entries.push({ ...f, line: k }); });
+  const found = lines.map((L) => readLine(L, qa));
+  lines.forEach((_L, k) => {
+    for (const f of found[k]!) entries.push({ ...f, line: k });
+    if (!found[k]!.length && !found[k - 1]?.length) {
+      const pair = twoLinePair(lines, k);
+      if (pair) entries.push({ ...pair, line: k });
+    }
+  });
   if (!entries.length) return { keys: [], html, anchor: null };
 
   // blocks: key lines at most two other lines apart

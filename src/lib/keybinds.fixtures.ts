@@ -754,4 +754,180 @@ $swapvar = 0</pre>`,
     html: `Princess dress (ice theme) - Num023<br>Maiden dress - Num065`,
     expect: [],
   },
+  // ── verb then keys, with no separator ──
+  {
+    name: "verb then a bare symbol pair",
+    html: `<b>toggle ],[</b><br>&gt; Update posts 1`,
+    expect: [{ keys: "] / [", action: "Toggle" }],
+  },
+  {
+    name: "verb and part, then a letter",
+    html: `Toggle jacket H<br>Toggle hat Y.`,
+    expect: [
+      { keys: "H", action: "Toggle jacket" },
+      { keys: "Y", action: "Toggle hat" },
+    ],
+  },
+  {
+    name: "verb then digits split by spaces",
+    html: `Cycle hair 1 2 3`,
+    expect: [{ keys: "1 / 2 / 3", action: "Cycle hair" }],
+  },
+  {
+    name: "verb then two direction words",
+    html: `Swap colors Left Right`,
+    expect: [{ keys: "Left / Right", action: "Swap colors" }],
+  },
+  {
+    name: "action then symbols joined by a comma",
+    html: `Cycle: ],[`,
+    expect: [{ keys: "] / [", action: "Cycle" }],
+  },
+  {
+    name: "action then a comma list of letters",
+    html: `Toggles: H, J, K`,
+    expect: [{ keys: "H / J / K", action: "Toggles" }],
+  },
+  {
+    name: "symbol pair with a space, key first",
+    html: `[ ] - cycle outfit<br>; ' - cycle hair`,
+    expect: [
+      { keys: "[ / ]", action: "Cycle outfit" },
+      { keys: "; / '", action: "Cycle hair" },
+    ],
+  },
+  // ── two-line pairs ──
+  {
+    name: "two-line pairs: action, then the key alone",
+    html: `Toggle jacket<br>H<br>Toggle hat<br>Y`,
+    expect: [
+      { keys: "H", action: "Toggle jacket" },
+      { keys: "Y", action: "Toggle hat" },
+    ],
+  },
+  {
+    name: "two-line pair under a keys heading",
+    html: `<b>Toggle keys:</b><br>],[`,
+    expect: [{ keys: "] / [", action: "" }],
+  },
+  {
+    name: "two-line pair: action with a colon, then a strong key",
+    html: `Open the menu:<br>Ctrl + M`,
+    expect: [{ keys: "Ctrl+M", action: "Open the menu" }],
+  },
+  {
+    name: "two-line pair: a name, then key = under it",
+    html: `Dress<br>key = 9<br>Headband<br>key = 8`,
+    expect: [
+      { keys: "9", action: "Dress" },
+      { keys: "8", action: "Headband" },
+    ],
+  },
+  {
+    name: "noun then the verb, then a combo",
+    html: `cape toggle alt c`,
+    expect: [{ keys: "Alt+C", action: "Cape toggle" }],
+  },
+  {
+    name: "verb phrase ends in a word that leads into the key",
+    html: `Switch colors on Arrow keys<br>Toggle ears pressing 9`,
+    expect: [
+      { keys: "Arrows", action: "Switch colors" },
+      { keys: "9", action: "Toggle ears" },
+    ],
+  },
+  // ── shapes the sweep of real descriptions turned up ──
+  {
+    name: "toggle key = symbol is not an ini line",
+    html: `Toggle key = .`,
+    expect: [{ keys: ".", action: "Toggle key" }],
+  },
+  {
+    name: "no: a how-to sentence quoting ini text",
+    html: `Swap the "key = e" text for the key you want, then press Ctrl + H to replace it everywhere`,
+    expect: [],
+  },
+  {
+    name: "both keys bold inside quotes",
+    html: `Swap outfits using " <b>[</b> " and " <b>]</b> "`,
+    expect: [{ keys: "[ / ]", action: "Swap outfits" }],
+  },
+  {
+    name: "with the keys, keys after",
+    html: `You can cycle colors with the keys " ; " and " ' " keys`,
+    expect: [{ keys: "; / '", action: "You can cycle colors" }],
+  },
+  {
+    name: "with inside a bracket after a sentence",
+    html: `<b>Two variants: </b>(Switch between them with " 7 ")`,
+    expect: [{ keys: "7", action: "Switch between them" }],
+  },
+  {
+    name: "press the glyph button",
+    html: `press the ↓ button to switch the skirt.`,
+    expect: [{ keys: "Down", action: "Switch the skirt" }],
+  },
+  {
+    name: "by pressing the number, with a numpad note",
+    html: `You can hide the cape by pressing the number 4 (not the numpad 4).`,
+    expect: [{ keys: "4", action: "You can hide the cape" }],
+  },
+  {
+    name: "action, double dash, toggle KEY (note)",
+    html: `Eye color (3 options) -- Toggle P (p key)`,
+    expect: [{ keys: "P", action: "Eye color (3 options)" }],
+  },
+  {
+    name: "action colon key, then a sentence about it",
+    html: `Hood toggle: Alt + C turns it on or off, and the game keeps your choice.`,
+    expect: [{ keys: "Alt+C", action: "Hood toggle" }],
+  },
+  {
+    name: "action with double colon and a wide space",
+    html: `Toggle Menu::&nbsp;&nbsp;&nbsp;/`,
+    expect: [{ keys: "/", action: "Toggle Menu" }],
+  },
+  {
+    name: "toggle key inside the bracket",
+    html: `White socks (toggle key ])`,
+    expect: [{ keys: "]", action: "White socks" }],
+  },
+  {
+    name: "punctuation named, then shown in brackets",
+    html: `Period ( . ) or Comma ( , ) to toggle the veil`,
+    expect: [{ keys: ". / ,", action: "Toggle the veil" }],
+  },
+  {
+    name: "label then key (part) pairs with commas",
+    html: `Toggle: 8 (Gloves), 9 (Bow)`,
+    expect: [
+      { keys: "8", action: "Gloves" },
+      { keys: "9", action: "Bow" },
+    ],
+  },
+  {
+    name: "key or another way, then to ACTION",
+    html: `Press 0 or click the panel in the corner to bring up the menu`,
+    expect: [{ keys: "0", action: "Bring up the menu" }],
+  },
+  {
+    name: "no: key or a controller button, no action",
+    html: `Pressing the "q" key or the X button on the controller will swap outfits mid-burst.`,
+    expect: [],
+  },
+  {
+    name: "no: verb then a counted noun",
+    html: `Swap to version 2<br>Move up`,
+    expect: [],
+  },
+  {
+    name: "no: past tense changelog line",
+    html: `Changed 2`,
+    expect: [],
+  },
+  {
+    name: "no: a lone letter under a question",
+    html: `Choose your outfit:<br>A`,
+    expect: [],
+  },
 ];
