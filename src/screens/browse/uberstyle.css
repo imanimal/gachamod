@@ -1,13 +1,60 @@
 /* uberstyle.css: a creator page wearing the member's Uberstyle. CreatorPage sets uberVars() (lib/uberstyle.ts) as the
    inline style of .gb-creator, adds .uber, and sets color-scheme from uberScheme(). The tokens it overrides (--bg,
-   --surface, --text, --accent-ink, --font...) need nothing here, since every rule on the page already reads them.
-   These rules paint what tokens alone can't: the page background, section headings and link hover.
+   --surface, --text, --accent, --accent-ink, --font...) need nothing here, since every rule on the page already reads
+   them. These rules paint what tokens alone can't: the page background, headings, glows, card and button edges.
+   No theme rule reaches inside .uber (styles/themeScope.ts filters them at build time), so the page is the plain kit
+   in the member's colours, whichever theme the app wears.
 
-   --uber-bg          the page: a plain colour, or the member's picture under a veil of their colour, over the colour
-                      behind it. Always set when the Uberstyle has a page colour, picture, content colour or panels.
-   --uber-heading     section heading colour (3:1 on the page), when the member set one
-   --uber-link-hover  link hover colour (4.5:1), when the member set one */
+   A look the member didn't set must leave the theme's own alone, so each optional rule only applies when its variable
+   is in the inline style ([style*="--uber-x:"]); a var() fallback would replace the theme's value with a default.
+
+   --uber-bg                the page: a plain colour, or a veil of their colour over their stickers and wallpaper,
+                            over the colour behind them
+   --uber-heading           section heading colour (3:1 on the page)
+   --uber-title             their name's colour, from their page title (3:1)
+   --uber-link-hover        link hover colour (4.5:1)
+   --uber-*-shadow          text and box shadows (glows), plain lengths and colours
+   --uber-*-case/-spacing   text-transform and letter-spacing
+   --uber-heading-rule      the line under section headings, `2px solid #c55a95`
+   --uber-btn-border        border of filled buttons; the fill itself is --accent, its text --on-accent
+   --uber-card-*            mod card border, and border and shadow on hover
+   --uber-chip(-text)       badges
+   --uber-sel(-text)        selected text
+   --uber-title-font        their name's font, from their page title
+   --uber-cursor(-pointer, -text)  cursors, `url("https://…") 4 4, auto`, over the page, over things to click and
+                            over text fields */
 
 .gb-creator.uber { background: var(--uber-bg, var(--bg)); color: var(--text); font-family: var(--font); }
-.gb-creator.uber :is(.sub-h, .gb-creator-name) { color: var(--uber-heading, var(--text)); font-family: var(--font-display); }
+.gb-creator.uber .sub-h { color: var(--uber-heading, var(--text)); font-family: var(--font-display); }
+.gb-creator.uber .gb-creator-name { font-family: var(--sh-font, var(--uber-title-font, var(--font-display))); }
+/* a name style of their own (colour, outline, glow) comes first */
+.gb-creator.uber .gb-creator-name:not(.has-c) { color: var(--uber-title, var(--uber-heading, var(--text))); }
 .gb-creator.uber :is(a, .link-btn):hover { color: var(--uber-link-hover, var(--accent-ink)); }
+
+.gb-creator.uber[style*="--uber-text-shadow:"] { text-shadow: var(--uber-text-shadow); }
+.gb-creator.uber[style*="--uber-heading-shadow:"] .sub-h { text-shadow: var(--uber-heading-shadow); }
+.gb-creator.uber[style*="--uber-heading-case:"] .sub-h { text-transform: var(--uber-heading-case); }
+.gb-creator.uber[style*="--uber-heading-spacing:"] .sub-h { letter-spacing: var(--uber-heading-spacing); }
+.gb-creator.uber[style*="--uber-heading-rule:"] .sub-h { border-bottom: var(--uber-heading-rule); padding-bottom: .3em; }
+.gb-creator.uber[style*="--uber-title-shadow:"] .gb-creator-name:not([class*="fx-"]) { text-shadow: var(--uber-title-shadow); }
+.gb-creator.uber[style*="--uber-title-case:"] .gb-creator-name { text-transform: var(--uber-title-case); }
+.gb-creator.uber[style*="--uber-title-spacing:"] .gb-creator-name { letter-spacing: var(--uber-title-spacing); }
+
+.gb-creator.uber[style*="--uber-panel-shadow:"] :is(.card, .gb-creator-card) { box-shadow: inset 0 0 0 1px var(--line), var(--uber-panel-shadow); }
+.gb-creator.uber[style*="--uber-card-border:"] .gb-card { box-shadow: inset 0 0 0 1px var(--uber-card-border), var(--uber-panel-shadow, var(--shadow)); }
+.gb-creator.uber:is([style*="--uber-card-hover-border:"], [style*="--uber-card-hover-shadow:"]) .gb-card:hover {
+  box-shadow: inset 0 0 0 1px var(--uber-card-hover-border, var(--uber-card-border, var(--line-2))), var(--uber-card-hover-shadow, var(--uber-panel-shadow, var(--shadow)));
+}
+
+.gb-creator.uber[style*="--uber-btn-border:"] :is(.btn-primary, .btn-secondary):not(.is-on) { box-shadow: inset 0 0 0 1px var(--uber-btn-border), var(--shadow); }
+.gb-creator.uber[style*="--uber-btn-hover-shadow:"] :is(.btn-primary, .btn-secondary):not(.is-on):hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--uber-btn-border, var(--line-2)), var(--uber-btn-hover-shadow);
+}
+.gb-creator.uber[style*="--uber-btn-case:"] .btn:not(.btn-ghost) { text-transform: var(--uber-btn-case); }
+
+.gb-creator.uber[style*="--uber-chip:"] .gb-creator-stats .badge { background: var(--uber-chip); color: var(--uber-chip-text); }
+.gb-creator.uber[style*="--uber-sel:"] ::selection { background: var(--uber-sel); color: var(--uber-sel-text); }
+
+.gb-creator.uber[style*="--uber-cursor:"] { cursor: var(--uber-cursor); }
+.gb-creator.uber[style*="--uber-cursor-pointer:"] :is(a, button, [role="button"], .card-btn, .link-btn, summary, label) { cursor: var(--uber-cursor-pointer); }
+.gb-creator.uber[style*="--uber-cursor-text:"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea) { cursor: var(--uber-cursor-text); }

@@ -1,8 +1,9 @@
 // A GameBanana member's Uberstyle (the stylesheet GameBanana puts on their profile page) read into gachamod's own
 // tokens for the creator page. Their CSS is never injected: uberTheme() reads it with the small parser below and
-// keeps only colours, font names, one https picture and a few lengths, each checked and written out again here.
-// uberVars() turns that into token overrides for .gb-creator that stay readable. Pure: no DOM, no network (the
-// caller fetches the sheet from Member/UiConfig's _sUberstyleUrl). screens/browse/uberstyle.css draws the result.
+// keeps only colours, font names, https pictures and fonts, shadows and a few lengths, each checked and written out
+// again here. uberVars() turns that into token overrides for .gb-creator that stay readable. Pure: no DOM, no network
+// (the caller fetches the sheet from Member/UiConfig's _sUberstyleUrl and loads `fonts` with the FontFace API).
+// screens/browse/uberstyle.css draws the result.
 import { BRAND_ACCENT, contrastOf, onColor, readableOn, type Scheme } from "./theme-info";
 
 /** What an Uberstyle sets that the creator page can show. Colours are #rrggbb or #rrggbbaa; null when not set. */
@@ -32,7 +33,59 @@ export interface UberTheme {
   panelBorder: string | null;
   /** Corner size in px, 0 to 20. */
   panelRadius: number | null;
+  /** Module box shadow (often a glow), rebuilt as plain lengths and colours. */
+  panelShadow: string | null;
+  /** text-shadow on all text (body), on module titles and on the page title. */
+  textShadow: string | null;
+  headingShadow: string | null;
+  /** Module title look: text-transform, letter-spacing in px, and the line under it (`2px solid #c55a95`). */
+  headingCase: string | null;
+  headingSpacing: number | null;
+  headingRule: string | null;
+  /** The page title (#PageTitle), which the creator's name stands in for. */
+  title: string | null;
+  titleShadow: string | null;
+  titleCase: string | null;
+  titleSpacing: number | null;
+  /** Buttons: fill (gradients averaged), text, border, text-transform and hover shadow. */
+  button: string | null;
+  buttonText: string | null;
+  buttonBorder: string | null;
+  buttonCase: string | null;
+  buttonHoverShadow: string | null;
+  /** Submission cards: border, and border and shadow on hover. */
+  cardBorder: string | null;
+  cardHoverBorder: string | null;
+  cardHoverShadow: string | null;
+  /** Pills and chips (.Pill, .Chip, .StatusTag). */
+  chip: string | null;
+  chipText: string | null;
+  /** ::selection colours. */
+  selection: string | null;
+  selectionText: string | null;
+  /** Small pictures drawn once on the page (GIFs and stickers on body::before and the like). */
+  stickers: UberSticker[];
+  /** Web fonts from @font-face that `font` or `headingFont` use. Both lists name them by `face` first. */
+  fonts: UberFont[];
+  /** Google Fonts stylesheets the sheet @imports, with the families from them it uses. The caller fetches each and
+   *  reads its faces with uberSheetFonts(); the font lists already name them by face. */
+  fontSheets: UberFontSheet[];
+  /** The page title's font, for the creator's name. */
+  titleFont: string | null;
+  /** Cursors as CSS values with gachamod's own fallback, `url("https://…") 4 4, auto`: the page's, the one over links
+   *  and buttons, and the one over text fields. */
+  cursor: string | null;
+  cursorPointer: string | null;
+  cursorText: string | null;
 }
+
+export interface UberFontSheet { url: string; families: string[] }
+
+export interface UberSticker { url: string; size: string; position: string; attachment: string }
+
+/** One @font-face, registered under `face` (never the member's own name, so it can't replace a font the app uses).
+ *  `src` is a CSS src list of https urls with formats, `url("https://…/x.woff2") format("woff2")`. */
+export interface UberFont { family: string; face: string; src: string; weight: string; style: string; unicodeRange?: string }
 
 // ── a small CSS reader ──
 
@@ -47,7 +100,14 @@ const GROUPS = new Set(["media", "supports", "layer", "container", "document", "
 /** The style rules in `css`, in order. Rules inside @media, @supports, @layer and @container come too, marked
  *  nested; @import, @font-face, @keyframes and the other at-rules are skipped. */
 export function cssRules(css: string): CssRule[] {
-  const out: CssRule[] = [];
+  return parse(css).rules;
+}
+
+interface Parsed { rules: CssRule[]; faces: CssDecl[][]; imports: string[] }
+
+/** The style rules, plus the declarations of each @font-face. */
+function parse(css: string): Parsed {
+  const out: Parsed = { rules: [], faces: [], imports: [] };
   block(stripComments(css.slice(0, MAX_CSS)), false, 0, out);
   return out;
 }
@@ -99,14 +159,20 @@ function closing(s: string, open: number): number {
   return s.length;
 }
 
-function block(s: string, nested: boolean, depth: number, out: CssRule[]): void {
+function block(s: string, nested: boolean, depth: number, out: Parsed): void {
   let i = 0;
-  while (i < s.length && out.length < MAX_RULES) {
+  while (i < s.length && out.rules.length < MAX_RULES) {
     const stop = seek(s, i, "{;}", false);
     if (stop >= s.length) return;
     const prelude = s.slice(i, stop).trim();
     // a statement (@import, @charset) or a stray brace
-    if (s[stop] !== "{") { i = stop + 1; continue; }
+    if (s[stop] !== "{") {
+      // only the address is kept, and only a Google Fonts one is ever used (see uberTheme)
+      const imp = /^@import\s+(?:url\(\s*)?(["']?)(https:\/\/[^"'\s()]+)\1/i.exec(prelude);
+      if (imp && !nested && out.imports.length < 16) out.imports.push(imp[2]!);
+      i = stop + 1;
+      continue;
+    }
     const end = closing(s, stop);
     const body = s.slice(stop + 1, end);
     i = end + 1;
@@ -115,9 +181,10 @@ function block(s: string, nested: boolean, depth: number, out: CssRule[]): void 
       const query = prelude.slice(name.length + 1).toLowerCase();
       const print = name === "media" && /\bprint\b/.test(query) && !/\b(screen|all)\b/.test(query);
       if (depth < MAX_DEPTH && GROUPS.has(name) && !print) block(body, true, depth + 1, out);
+      else if (name === "font-face" && out.faces.length < 32) out.faces.push(decls(body));
       continue;
     }
-    if (prelude) out.push({ selectors: split(prelude, ","), decls: decls(body), nested });
+    if (prelude) out.rules.push({ selectors: split(prelude, ","), decls: decls(body), nested });
   }
 }
 
@@ -324,9 +391,13 @@ function gradientColor(args: string): RGBA | null {
   return [ch(0), ch(1), ch(2), weight / stops.length];
 }
 
+interface Pic { url: string; repeat: string; size: string; position: string; attachment: string }
+
 interface Bg {
   color: RGBA;
   url: string | null;
+  /** every https picture layer, top first */
+  pics: Pic[];
   /** gradient layers above the picture (a veil drawn in the background itself), as one colour */
   veil: RGBA | null;
   /** gradient layers when there is no picture, as one colour */
@@ -339,7 +410,7 @@ function background(raw: string): Bg | undefined {
   if (raw.length > 4000) return undefined;
   const layers = split(raw, ",");
   if (!layers.length || layers.length > 12) return undefined;
-  const out: Bg = { color: [...CLEAR], url: null, veil: null, gradient: null, repeat: "repeat", size: "auto", position: "0% 0%", attachment: "scroll" };
+  const out: Bg = { color: [...CLEAR], url: null, pics: [], veil: null, gradient: null, repeat: "repeat", size: "auto", position: "0% 0%", attachment: "scroll" };
   // gradients above the picture, or all of them when there is none (those under a picture never show)
   const above: RGBA[] = [];
   for (const layer of layers) {
@@ -366,6 +437,9 @@ function background(raw: string): Bg | undefined {
     if (pos.length > 4 || size.length > 2 || repeat.length > 2) return undefined;
     // a small gradient drawn once (`top left / 16px 2px no-repeat`) is an ornament, not a colour of the page
     const ornament = size.some((s) => /(px|em)$/.test(s)) && repeat.includes("no-repeat");
+    if (url && out.pics.length < 12) {
+      out.pics.push({ url, repeat: repeat.join(" ") || "repeat", size: size.join(" ") || "auto", position: pos.join(" ") || "0% 0%", attachment: attach || "scroll" });
+    }
     if (url && !out.url) {
       out.url = url;
       out.repeat = repeat.join(" ") || "repeat";
@@ -379,6 +453,146 @@ function background(raw: string): Bg | undefined {
   if (out.url) out.veil = stack(above);
   else out.gradient = stack(above);
   return out;
+}
+
+/** A text-shadow (or with `box`, box-shadow) list rebuilt from plain lengths and colours: at most four shadows,
+ *  offsets and spread within 20px, blur within 40px, each colour's alpha at most `maxAlpha`. "none" stays "none". */
+function shadows(raw: string, box: boolean, maxAlpha = 1): string | undefined {
+  const v = raw.trim().toLowerCase();
+  if (v === "none") return "none";
+  if (v.length > 800) return undefined;
+  const out: string[] = [];
+  for (const item of split(raw, ",")) {
+    let inset = false, col: RGBA | null = null;
+    const lens: number[] = [];
+    for (const tok of split(item, " ")) {
+      const t = tok.toLowerCase();
+      if (box && t === "inset" && !inset) { inset = true; continue; }
+      const m = /^(-?(?:\d+\.?\d*|\.\d+))(px|em|rem)?$/.exec(t);
+      if (m && (m[2] || parseFloat(m[1]!) === 0)) { lens.push(parseFloat(m[1]!) * (m[2] && m[2] !== "px" ? 16 : 1)); continue; }
+      const c: RGBA | null = col ? null : color(tok);
+      if (!c) return undefined;
+      col = c;
+    }
+    if (lens.length < 2 || lens.length > (box ? 4 : 3) || !col) return undefined;
+    if (col[3] < 0.004) continue;
+    const r = (n: number, lo: number, hi: number) => `${Math.round(clamp(n, lo, hi)) || 0}px`;
+    const parts = [r(lens[0]!, -20, 20), r(lens[1]!, -20, 20), r(lens[2] ?? 0, 0, 40)];
+    if (lens[3] !== undefined) parts.push(r(lens[3], -20, 20));
+    out.push(`${inset ? "inset " : ""}${parts.join(" ")} ${hex(withAlpha(col, Math.min(col[3], maxAlpha)))}`);
+    if (out.length >= 4) break;
+  }
+  return out.length ? out.join(", ") : "none";
+}
+
+const FONT_FORMATS: Record<string, string> = { woff2: "woff2", woff: "woff", truetype: "truetype", ttf: "truetype", opentype: "opentype", otf: "opentype" };
+
+/** A font's address that can be loaded from the app. A font needs CORS: files.gamebanana.com redirects without it,
+ *  and images.gamebanana.com serves the same files with it. Dropbox share links are a page, and
+ *  dl.dropboxusercontent.com serves the file itself with CORS. */
+function fontUrl(url: string): string {
+  const u = new URL(url);
+  if (u.hostname === "files.gamebanana.com") u.hostname = "images.gamebanana.com";
+  if (u.hostname === "www.dropbox.com" || u.hostname === "dropbox.com") {
+    u.hostname = "dl.dropboxusercontent.com";
+    u.searchParams.delete("dl");
+    u.searchParams.delete("raw");
+  }
+  return u.href;
+}
+
+const RANGE = /^u\+[0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?$/i;
+const DATA_FONT = /^data:(?:font|application)\/(?:x-)?(woff2|woff|ttf|otf|truetype|opentype|font-woff2?|font-ttf|font-otf|font-sfnt|x-font-\w+|octet-stream)(?:;charset=[\w-]+)?;base64,([A-Za-z0-9+/]+={0,2})$/i;
+const DATA_FONT_MAX = 2_000_000;
+
+/** A font embedded in the sheet as base64, `url(data:font/ttf;base64,…)`, with its format, or null. */
+function dataFont(token: string): { url: string; format?: string } | null {
+  const m = /^url\(\s*(["']?)([\s\S]*?)\1\s*\)$/i.exec(token);
+  const raw = m?.[2]?.replace(/\s+/g, "");
+  if (!raw || raw.length > DATA_FONT_MAX) return null;
+  const d = DATA_FONT.exec(raw);
+  if (!d) return null;
+  const kind = d[1]!.toLowerCase().replace(/^(x-font-|font-)/, "");
+  return { url: raw, format: FONT_FORMATS[kind === "woff2" || kind === "woff" ? kind : kind === "sfnt" ? "ttf" : kind] };
+}
+
+/** One @font-face with a plain family name and https or base64 sources in a font format (svg and eot are dropped). */
+function fontFace(ds: CssDecl[]): UberFont | null {
+  const get = (p: string) => [...ds].reverse().find((d) => d.prop === p)?.value;
+  const fam = fontList(get("font-family") ?? "");
+  if (!fam || fam.includes(",") || !fam.startsWith('"')) return null;
+  const family = fam.slice(1, -1);
+  const srcs: string[] = [];
+  for (const item of split(get("src") ?? "", ",")) {
+    const toks = split(item, " ");
+    const named = /^format\(\s*["']?([\w-]+)["']?\s*\)$/i.exec(toks[1] ?? "")?.[1];
+    const data = toks[0] ? dataFont(toks[0]) : null;
+    if (data) {
+      // octet-stream says nothing, so the format() hint decides; the browser sniffs the file either way
+      const f = FONT_FORMATS[(named ?? "").toLowerCase()] ?? data.format ?? "truetype";
+      srcs.push(`url("${data.url}") format("${f}")`);
+      if (srcs.length >= 3) break;
+      continue;
+    }
+    const raw = toks[0] ? httpsUrl(toks[0]) : null;
+    if (!raw) continue;
+    const url = fontUrl(raw);
+    const ext = /\.(woff2|woff|ttf|otf)$/i.exec(new URL(url).pathname)?.[1];
+    const f = FONT_FORMATS[(named ?? ext ?? "").toLowerCase()];
+    if (!f) continue;
+    srcs.push(`url("${url}") format("${f}")`);
+    if (srcs.length >= 3) break;
+  }
+  if (!srcs.length) return null;
+  const w = (get("font-weight") ?? "").toLowerCase();
+  const s = (get("font-style") ?? "").toLowerCase();
+  const weightOk = /^(normal|bold|\d{1,4}(?: \d{1,4})?)$/.test(w) && w.split(" ").every((n) => !/\d/.test(n) || (+n >= 1 && +n <= 1000));
+  const ranges = split(get("unicode-range") ?? "", ",").map((r) => r.toLowerCase());
+  const out: UberFont = {
+    family, face: `gm uber ${family}`, src: srcs.join(", "),
+    weight: weightOk ? w : "normal",
+    style: /^(normal|italic|oblique)$/.test(s) ? s : "normal",
+  };
+  if (ranges.length && ranges.length <= 64 && ranges.every((r) => RANGE.test(r))) out.unicodeRange = ranges.join(", ");
+  return out;
+}
+
+/** The families a Google Fonts stylesheet address asks for (`family=Cormorant:ital,wght@1,613`, or the old
+ *  `family=Roboto:400,700|Open+Sans`), or null for any other address. */
+function googleFamilies(url: string): { url: string; families: string[] } | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== "https:" || u.hostname !== "fonts.googleapis.com" || !/^\/css2?$/.test(u.pathname) || !URL_OK.test(u.href)) return null;
+  const families = u.searchParams.getAll("family").flatMap((f) => f.split("|")).map((f) => f.split(":")[0]!.trim())
+    .filter((f) => f && f.length <= 60 && FONT_NAME.test(f));
+  return families.length ? { url: u.href, families: [...new Set(families)].slice(0, 8) } : null;
+}
+
+/** The faces in a Google Fonts stylesheet (fetched by the caller from a UberTheme's fontSheets) for `families`, with
+ *  their unicode ranges, registered under the same face names the theme's font lists use. */
+export function uberSheetFonts(css: string, families: string[]): UberFont[] {
+  const want = new Set(families.map((f) => f.toLowerCase()));
+  const out: UberFont[] = [];
+  for (const ds of parse(css).faces) {
+    const f = fontFace(ds);
+    if (f && want.has(f.family.toLowerCase()) && out.length < 32) out.push(f);
+  }
+  return out;
+}
+
+/** A `cursor` value with an https picture, rebuilt as `url("…") x y, <fallback>`; the member's own fallback keyword
+ *  is dropped for gachamod's. Hot spot numbers are kept within 0 to 128. */
+function cursorValue(raw: string, fallback: string): string | undefined {
+  if (raw.length > 2100) return undefined;
+  for (const item of split(raw, ",")) {
+    const toks = split(item, " ");
+    const url = toks[0] ? httpsUrl(toks[0]) : null;
+    if (!url) continue;
+    const spot = toks.slice(1).map((t) => /^\d{1,3}$/.test(t) ? Math.min(128, +t) : NaN);
+    const xy = spot.length === 2 && spot.every((n) => !Number.isNaN(n)) ? ` ${spot[0]} ${spot[1]}` : "";
+    return `url("${url}")${xy}, ${fallback}`;
+  }
+  return undefined;
 }
 
 /** The first item of a comma list, checked token by token. */
@@ -406,22 +620,35 @@ const Q = String.raw`(?:[.#][\w-]+|\[[^\]]*\])*`;
 const sel = (s: string) => new RegExp(`^(?:${s})$`);
 const ROOT = sel(String.raw`(?::root|html|body)${Q}|\*`);
 const BODY = sel(`body${Q}`), HTML = sel(`(?::root|html)${Q}`), ANY = sel(String.raw`\*`);
-const BOX = String.raw`(?:\.pagemodule|module|modulegroup)`;
+const BOX = String.raw`(?:\.pagemodule|\.module|module|modulegroup)`;
 const PANEL_BOX = sel(String.raw`${BOX}[ >](?:div)?\.content`);
-const PANEL = sel(BOX), RECORD = sel(String.raw`#submissionslist \.record`), COLUMN = sel("(?:row>)?column");
+const PANEL = sel(String.raw`${BOX}|#[\w-]+module`), RECORD = sel(String.raw`#submissionslist \.record`), COLUMN = sel("(?:row>)?column");
 // GameBanana's page is body > #BodyWrapper > #MainContent > #MainContentWrapper > #ContentGrid > row > column,
 // and sheets name these with or without their parents
 const WRAP = "(?:(?:#bodywrapper|#maincontent|#maincontentwrapper)[ >])*";
 const AREAS = sel(`${WRAP}(?:#bodywrapper|#maincontent|#maincontentwrapper|#contentgrid|(?:#contentgrid[ >])?(?:row>)?column)`);
-const BOX_H = sel(String.raw`${BOX}[ >]h2`), H2 = sel("h2"), H13 = sel("h1|h3");
+const BOX_H = sel(String.raw`${BOX}[ >]h2|\.moduletitle`), H2 = sel("h2"), H13 = sel("h1|h3");
 const TITLE = sel("(?:(?:#maincontentheader|#headlinewrapper|#headline)[ >])*#pagetitle");
 const IN = String.raw`(?:${BOX}|\.richtext|#maincontent|\.content)[ >]`;
 const LINK = sel(String.raw`a|a:link|a:any-link|\.linklike`), LINK_IN = sel(`${IN}(?:a|a:link)`), VISITED = sel("a:visited");
 const HOVER = sel(String.raw`(?:a|a:link|a:any-link|\.linklike):hover`), HOVER_IN = sel(`${IN}a(?::link)?:hover`);
 const MUTED = sel(String.raw`${BOX}[ >](?:p|div)?\.description|\.greycolor`), SMALL = sel("small|dt");
 
+const BUTTON = sel(String.raw`button|\.button|input\[type=["']?submit["']?\]`), BUTTON_HOVER = sel(String.raw`(?:button|\.button):hover`);
+const CARD_ALT = String.raw`\.recordcard|\.submissioncard|(?:${BOX}[ >])?\.record|#submissionslist \.record`;
+const CARD = sel(CARD_ALT), CARD_HOVER = sel(`(?:${CARD_ALT}):hover`);
+const CHIP = sel(String.raw`\.pill|\.chip|\.statustag`);
+const SELECTION = sel(String.raw`(?:\*|body)?::(?:-moz-)?selection`);
+// html::before, body::after: members draw a wallpaper that stays put, or stickers, on these
+const PSEUDO = sel(String.raw`(?::root|html|body)${Q}::?(?:before|after)`);
+
 const PANELS: Tiers = [[PANEL_BOX, 0], [PANEL, 1], [RECORD, 1], [COLUMN, 2]];
 const HEADINGS: Tiers = [[BOX_H, 0], [H2, 1], [H13, 2], [TITLE, 3]];
+const SECTIONS: Tiers = [[BOX_H, 0], [H2, 1]];
+const TITLES: Tiers = [[TITLE, 0]];
+const BODY_TEXT: Tiers = [[BODY, 0], [ANY, 1], [HTML, 1]];
+const BORDER_PROPS = ["border", "border-color", "border-top", "border-right", "border-bottom", "border-left",
+  "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"];
 // the page from the bottom up, each drawn over the one before
 const LAYERS: Array<{ tiers: Tiers; v?: string }> = [
   { tiers: [[BODY, 0], [HTML, 1]], v: "--BodyBackground" },
@@ -433,10 +660,25 @@ const LAYERS: Array<{ tiers: Tiers; v?: string }> = [
 const BG_PROPS = ["background", "background-color", "background-image", "background-repeat", "background-size", "background-position", "background-attachment"];
 const VAR_TIER = 50;
 
-/** A selector as the tier tables read it: lower case, single spaces, no spaces around combinators, and without a
- *  leading html/body/:root scope ("body #MainContent" is "#maincontent"). */
+/** `s` without its :not(...) filters, which only narrow what a selector matches. */
+function dropNot(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length;) {
+    if (!s.startsWith(":not(", i)) { out += s[i++]; continue; }
+    let depth = 0, j = i + 4;
+    for (; j < s.length; j++) if (s[j] === "(") depth++; else if (s[j] === ")" && --depth === 0) break;
+    i = j + 1;
+  }
+  return out;
+}
+
+/** A selector as the tier tables read it: lower case, single spaces, no spaces around combinators, without :not()
+ *  filters and without a leading html/body/:root scope ("body #MainContent" is "#maincontent"). A selector with
+ *  :has() picks a box by what it holds ("module:has(module)" is a module of modules) and matches nothing here. */
 function norm(s: string): string {
-  let out = s.toLowerCase().replace(/\s+/g, " ").replace(/ ?([>+~]) ?/g, "$1").trim();
+  let out = dropNot(s.toLowerCase());
+  if (out.includes(":has(")) return "";
+  out = out.replace(/\s+/g, " ").replace(/ ?([>+~]) ?/g, "$1").trim();
   const scope = new RegExp(String.raw`^(?::root|html|body)${Q}[ >](?=\S)`);
   for (let k = 0; k < 3 && scope.test(out); k++) out = out.replace(scope, "");
   return out;
@@ -483,7 +725,8 @@ function resolveVars(v: string, vars: Map<string, string>, depth = 0): string {
 /** The values gachamod can show from a member's Uberstyle, or null when it sets nothing usable (a sheet that only
  *  @imports others, say: imports are never followed). */
 export function uberTheme(css: string): UberTheme | null {
-  const rules = cssRules(css).map((r, order) => ({ ...r, order, sels: r.selectors.map((s) => ({ s: norm(s), spec: specificity(s) })) }));
+  const parsed = parse(css);
+  const rules = parsed.rules.map((r, order) => ({ ...r, order, sels: r.selectors.map((s) => ({ s: norm(s), spec: specificity(s) })) }));
 
   // the sheet's own custom properties, cascaded
   const raw = new Map<string, Cand>();
@@ -558,8 +801,67 @@ export function uberTheme(css: string): UberTheme | null {
     };
   };
 
+  /** Every picture layer of one element, with the longhand lists applied layer by layer. `sizeUnread` says a
+   *  background-size was set but couldn't be read (a calc() or a variable of the element's own). */
+  const pictures = (tiers: Tiers): Array<Pic & { sizeUnread: boolean }> => {
+    const cs = cands(tiers, BG_PROPS, [], false);
+    const pics = pick(cs.filter((c) => c.prop === "background" || c.prop === "background-image"), (c) => {
+      const b = bgOf(c.value);
+      return b?.pics.length ? b.pics : undefined;
+    }) ?? [];
+    const list = (prop: string, ok: (t: string) => boolean, max: number) => {
+      const set = cs.filter((c) => c.prop === prop);
+      const got = pick(set, (c) => {
+        const items = split(c.value, ",").map((item) => {
+          const toks = split(item, " ").map((t) => t.toLowerCase());
+          return toks.length && toks.length <= max && toks.every(ok) ? toks.join(" ") : null;
+        });
+        return items.length && items.every((x) => x !== null) ? (items as string[]) : undefined;
+      });
+      return { got, unread: set.length > 0 && !got };
+    };
+    const size = list("background-size", sizeToken, 2), pos = list("background-position", posToken, 4), rep = list("background-repeat", (t) => REPEAT.test(t), 2);
+    const at = (l: string[] | undefined, i: number) => l?.[i % l.length];
+    return pics.map((p, i) => ({
+      ...p, size: at(size.got, i) ?? p.size, position: at(pos.got, i) ?? p.position, repeat: at(rep.got, i) ?? p.repeat, sizeUnread: size.unread,
+    }));
+  };
+
+  // pictures and colours on html::before, body::after and the like. A positioned one drawn once at a fixed size is a
+  // sticker; otherwise it is a wallpaper or a veil over the page colour (GameBanana draws html::before at z-index -2
+  // there, above the page colour and under the content).
+  const stickers: UberSticker[] = [];
+  let wall: Pic | null = null, wallColour: RGBA | null = null;
+  const pseudoRank = (s: string) => (/^(?::root|html)/.test(s) ? 0 : 2) + (/after$/.test(s) ? 1 : 0);
+  const pseudoKeys = [...new Set(rules.flatMap((r) => r.sels.map((x) => x.s)).filter((s) => PSEUDO.test(s)))].sort((a, b) => pseudoRank(a) - pseudoRank(b));
+  for (const key of pseudoKeys.slice(0, 8)) {
+    const tiers: Tiers = [[new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), 0]];
+    const one = (prop: string) => pick(cands(tiers, [prop]), (c) => c.value.toLowerCase());
+    const content = one("content"), position = one("position");
+    if (!content || /^(none|normal)$/.test(content) || one("display") === "none") continue;
+    if (position !== "fixed" && position !== "absolute") continue;
+    const attachment = position === "fixed" ? "fixed" : "scroll";
+    for (const p of pictures(tiers)) {
+      const sizes = p.size.split(" ");
+      const width = px(sizes[0]!, 10000);
+      const once = /^no-repeat(?: no-repeat)?$/.test(p.repeat);
+      if (once && width !== undefined && width > 0 && width <= 800 && sizes.every((s) => s === "auto" || px(s, 10000) !== undefined)) {
+        if (stickers.length < 8) stickers.push({ url: p.url, size: p.size, position: p.position, attachment });
+      } else if (!wall) {
+        // sized to the element (a calc() of the viewport, say): it covers the page
+        wall = { ...p, attachment, size: p.sizeUnread ? "cover" : p.size };
+      }
+    }
+    const covers = one("inset") === "0" || one("inset") === "0px" || /^100(%|vh)$/.test(one("height") ?? "");
+    if (covers && !wallColour) wallColour = layer(tiers).color;
+  }
+
   // the page: find the top picture, then the colours over it (content) and under it (background)
   const layers = LAYERS.map((l) => layer(l.tiers, l.v));
+  if (wall || wallColour) {
+    const w = wall as Pic | null;
+    layers.splice(1, 0, { color: wallColour, url: w?.url ?? null, veil: null, repeat: w?.repeat ?? null, size: w?.size ?? null, position: w?.position ?? null, attachment: w?.attachment ?? null });
+  }
   const stack = (ls: typeof layers) => ls.reduce<RGBA | null>((acc, l) => (l.color ? (acc ? over(l.color, acc) : l.color) : acc), null);
   const top = layers.map((l) => !!l.url).lastIndexOf(true);
   const pic = top >= 0 ? layers[top]! : null;
@@ -579,19 +881,40 @@ export function uberTheme(css: string): UberTheme | null {
     }) ?? null;
 
   const panelLayer = layer(PANELS);
-  const borderProps = ["border", "border-color", "border-top", "border-right", "border-bottom", "border-left",
-    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"];
   const noBorder = pick(cands(PANELS, ["border", "border-style", "border-width"]), (c) => {
     const toks = split(c.value.toLowerCase(), " ");
     if (toks.some((t) => t === "none" || t === "hidden") || (toks.length === 1 && px(toks[0]!, 1) === 0)) return true;
     return c.prop === "border" ? false : undefined;
   });
-  const panelBorder = noBorder ? null : pick(cands(PANELS, borderProps, [["--ModuleBorderColor", "border-color"]]), (c) => {
+  const panelBorder = noBorder ? null : pick(cands(PANELS, BORDER_PROPS, [["--ModuleBorderColor", "border-color"]]), (c) => {
     for (const t of split(c.value, " ")) {
       const got = color(t);
       if (got) return got[3] > 0.004 && !isDefault(c, hex(got)) ? hex(got) : undefined;
     }
     return undefined;
+  }) ?? null;
+
+  const shadowOf = (tiers: Tiers, box = false) => pick(cands(tiers, [box ? "box-shadow" : "text-shadow"]), (c) => shadows(c.value, box)) ?? null;
+  const caseOf = (tiers: Tiers) =>
+    pick(cands(tiers, ["text-transform"]), (c) => (/^(uppercase|lowercase|capitalize|none)$/i.test(c.value) ? c.value.toLowerCase() : undefined)) ?? null;
+  const spacingOf = (tiers: Tiers) => pick(cands(tiers, ["letter-spacing"]), (c) => (/^normal$/i.test(c.value) ? 0 : px(c.value, 8))) ?? null;
+  const borderOf = (tiers: Tiers, props = BORDER_PROPS) => pick(cands(tiers, props), (c) => {
+    for (const t of split(c.value, " ")) {
+      const got = color(t);
+      if (got) return got[3] > 0.004 ? hex(got) : undefined;
+    }
+    return undefined;
+  }) ?? null;
+  const cursorOf = (tiers: Tiers, v: string, fallback: string) =>
+    pick(cands(tiers, ["cursor"], [[v, "cursor"]]), (c) => cursorValue(c.value, fallback)) ?? null;
+  const fill = (tiers: Tiers) => { const c = layer(tiers).color; return c ? hex(c) : null; };
+  // the line under module titles, as `2px solid #c55a95`
+  const rule = pick(cands(SECTIONS, ["border-bottom", "border"]), (c) => {
+    const toks = split(c.value.toLowerCase(), " ");
+    if (toks.some((t) => t === "none" || t === "hidden")) return null;
+    const col = toks.map((t) => color(t)).find(Boolean);
+    const w = toks.map((t) => px(t, 4)).find((n) => n !== undefined) ?? 1;
+    return col && col[3] > 0.004 && w > 0 ? `${w}px solid ${hex(col)}` : undefined;
   }) ?? null;
 
   const theme: UberTheme = {
@@ -616,8 +939,58 @@ export function uberTheme(css: string): UberTheme | null {
     }) ?? null,
     panelBorder,
     panelRadius: pick(cands(PANELS, ["border-radius"]), (c) => px(split(c.value, " ")[0] ?? "", 20)) ?? null,
+    panelShadow: shadowOf(PANELS, true),
+    textShadow: shadowOf(BODY_TEXT),
+    headingShadow: shadowOf(SECTIONS),
+    headingCase: caseOf(SECTIONS),
+    headingSpacing: spacingOf(SECTIONS),
+    headingRule: rule,
+    title: colourOf(TITLES, [["--PageTitleColor", "color"]]),
+    titleFont: fontOf(TITLES, "--PageTitleFontFamily"),
+    titleShadow: shadowOf(TITLES),
+    titleCase: caseOf(TITLES),
+    titleSpacing: spacingOf(TITLES),
+    button: (() => { const c = layer([[BUTTON, 0]], "--ButtonBackground").color; return c ? hex(c) : null; })(),
+    buttonText: colourOf([[BUTTON, 0]]),
+    buttonBorder: borderOf([[BUTTON, 0]]),
+    buttonCase: caseOf([[BUTTON, 0]]),
+    buttonHoverShadow: shadowOf([[BUTTON_HOVER, 0]], true),
+    cardBorder: borderOf([[CARD, 0]]),
+    cardHoverBorder: borderOf([[CARD_HOVER, 0]]),
+    cardHoverShadow: shadowOf([[CARD_HOVER, 0]], true),
+    chip: fill([[CHIP, 0]]),
+    chipText: colourOf([[CHIP, 0]]),
+    selection: fill([[SELECTION, 0]]),
+    selectionText: colourOf([[SELECTION, 0]]),
+    stickers,
+    fonts: [],
+    fontSheets: [],
+    // GameBanana's own cursor variables, which sheets set on :root, or `cursor` on the page and on links
+    cursor: cursorOf([[BODY, 0], [ANY, 0], [HTML, 1]], "--defaultCursor", "auto"),
+    cursorPointer: cursorOf([[LINK, 0], [BUTTON, 0], [HOVER, 1]], "--pointerCursor", "pointer"),
+    cursorText: cursorOf([[sel(String.raw`input|textarea|input\[type=["']?(?:text|search)["']?\]`), 0]], "--textCursor", "text"),
   };
-  return Object.values(theme).some((v) => v !== null) ? theme : null;
+
+  // web fonts the page uses, registered under names of gachamod's own; the font lists name those first. They come from
+  // the sheet's @font-face rules and from Google Fonts stylesheets it imports (other imports are never followed).
+  const lists = [theme.font, theme.headingFont, theme.titleFont];
+  const used = (name: string) => lists.some((l) => l && split(l, ",").some((n) => n.toLowerCase() === `"${name}"`.toLowerCase()));
+  for (const ds of parsed.faces) {
+    const f = fontFace(ds);
+    if (f && used(f.family) && theme.fonts.length < 6 && !theme.fonts.some((x) => x.family === f.family && x.src === f.src && x.weight === f.weight && x.style === f.style)) theme.fonts.push(f);
+  }
+  for (const url of parsed.imports) {
+    const g = googleFamilies(url);
+    const families = g?.families.filter(used) ?? [];
+    if (g && families.length && theme.fontSheets.length < 4) theme.fontSheets.push({ url: g.url, families });
+  }
+  const faced = new Set([...theme.fonts.map((f) => f.family), ...theme.fontSheets.flatMap((s) => s.families)].map((f) => `"${f}"`.toLowerCase()));
+  const withFaces = (list: string | null) => list && split(list, ",").map((n) => (faced.has(n.toLowerCase()) ? `"gm uber ${n.slice(1, -1)}", ${n}` : n)).join(", ");
+  theme.font = withFaces(theme.font);
+  theme.headingFont = withFaces(theme.headingFont);
+  theme.titleFont = withFaces(theme.titleFont);
+
+  return Object.values(theme).some((v) => v !== null && !(Array.isArray(v) && !v.length)) ? theme : null;
 }
 
 // ── tokens for the creator page ──
@@ -638,8 +1011,52 @@ const isDark = (c: RGBA) => onColor(h6(c)) === "#ffffff";
 const lum = (c: RGBA) => contrast(c, BLACK) * 0.05 - 0.05;
 const passes = (fg: RGBA, bgs: RGBA[], min: number) => bgs.every((b) => contrast(fg, b) >= min);
 
-/** `c` moved toward white or black until it reads at `min` on every one of `bgs` (all on the same side). */
+// OKLab (Björn Ottosson's), to change a colour's lightness and keep its hue: dark red text on black becomes a red
+// that reads, where mixing it with white would turn it a dusty pink
+const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const gam = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.max(0, v) ** (1 / 2.4) - 0.055);
+function toLab(c: RGBA): [number, number, number] {
+  const [r, g, b] = [lin(c[0]), lin(c[1]), lin(c[2])];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+/** Linear sRGB of an OKLab colour, possibly out of gamut. */
+function fromLab(L: number, a: number, b: number): [number, number, number] {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186168 * m + 1.707614701 * s];
+}
+/** The colour at lightness L with c's hue, as much of its chroma as fits in sRGB. */
+function atLightness(c: RGBA, L: number): RGBA {
+  const [, a, b] = toLab(c);
+  const fits = (k: number) => fromLab(L, a * k, b * k).every((v) => v >= -1e-4 && v <= 1 + 1e-4);
+  let lo = 0, hi = 1;
+  if (fits(1)) lo = 1;
+  else for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+  const rgb = fromLab(L, a * lo, b * lo).map((v) => clamp(gam(clamp(v, 0, 1)), 0, 255));
+  return [rgb[0]!, rgb[1]!, rgb[2]!, 1];
+}
+/** `c` (opaque) made lighter or darker, keeping its hue, just enough to read at `min` on all of `bgs`; null when even
+ *  the lightest (or darkest) shade of that hue doesn't. */
+function shade(c: RGBA, bgs: RGBA[], min: number): RGBA | null {
+  const L0 = toLab(c)[0];
+  const up = contrast(WHITE, bgs[0]!) >= contrast(BLACK, bgs[0]!);
+  const end = up ? 1 : 0;
+  if (!passes(atLightness(c, end), bgs, min)) return null;
+  let lo = L0, hi = end;
+  for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (passes(atLightness(c, mid), bgs, min)) hi = mid; else lo = mid; }
+  return atLightness(c, hi);
+}
+
+/** `c` made lighter or darker until it reads at `min` on every one of `bgs` (all on the same side), keeping its hue
+ *  where it can, else moved toward white or black. */
 function fix(c: RGBA, bgs: RGBA[], min: number): RGBA {
+  if (passes(c, bgs, min)) return c;
+  const kept = shade(c, bgs, min);
+  if (kept) return kept;
   let x = c;
   for (let k = 0; k < 4 && !passes(x, bgs, min); k++) for (const b of bgs) x = color(readableOn(h6(x), h6(b), min))!;
   if (passes(x, bgs, min)) return x;
@@ -692,6 +1109,54 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
     Object.assign(vars, { "--radius": `${r}px`, "--radius-sm": `${Math.round(r * 0.7)}px`, "--radius-lg": `${Math.min(24, Math.round(r * 1.2))}px` });
   }
 
+  // their type and glow: shadows, letter case and spacing need no contrast check (the text glow is softened, since it
+  // sits under every line)
+  const look: Array<[string, string | null | undefined]> = [
+    ["--uber-text-shadow", t.textShadow && shadows(t.textShadow, false, 0.5)],
+    ["--uber-heading-shadow", t.headingShadow],
+    ["--uber-title-shadow", t.titleShadow],
+    ["--uber-panel-shadow", t.panelShadow],
+    ["--uber-btn-hover-shadow", t.buttonHoverShadow],
+    ["--uber-card-hover-shadow", t.cardHoverShadow],
+    ["--uber-heading-case", t.headingCase],
+    ["--uber-title-case", t.titleCase],
+    ["--uber-btn-case", t.buttonCase],
+    ["--uber-heading-spacing", t.headingSpacing !== null ? `${t.headingSpacing}px` : null],
+    ["--uber-title-spacing", t.titleSpacing !== null ? `${t.titleSpacing}px` : null],
+    ["--uber-title-font", t.titleFont && withGeneric(t.titleFont)],
+    ["--uber-cursor", t.cursor],
+    ["--uber-cursor-pointer", t.cursorPointer],
+    ["--uber-cursor-text", t.cursorText],
+  ];
+  for (const [k, v] of look) if (v) vars[k] = v;
+
+  /** Fills that carry their own text (buttons, chips, selection) and border colours, on the opaque page `base`.
+   *  The member's text colour on a fill stays when it reads at 4.5:1, else black or white. */
+  const decor = (base: RGBA, surface: RGBA) => {
+    const filled = (bgc: string | null, fgc: string | null, bgVar: string, fgVar: string) => {
+      const b = C(bgc);
+      if (!b || b[3] < 0.3) return null;
+      const f = flat(b, base), fg = C(fgc);
+      vars[bgVar] = h6(f);
+      vars[fgVar] = fg && contrast(flat(fg, f), f) >= 4.5 ? h6(flat(fg, f)) : onColor(h6(f));
+      return f;
+    };
+    const btn = filled(t.button, t.buttonText, "--accent", "--on-accent");
+    if (btn) vars["--accent-soft"] = hex(withAlpha(btn, 0.16));
+    filled(t.chip, t.chipText, "--uber-chip", "--uber-chip-text");
+    filled(t.selection, t.selectionText, "--uber-sel", "--uber-sel-text");
+    const edge = (v: string | null, k: string, under: RGBA) => {
+      const c = C(v);
+      if (c && c[3] > 0.05) vars[k] = h6(flat(c, under));
+    };
+    edge(t.buttonBorder, "--uber-btn-border", base);
+    edge(t.cardBorder, "--uber-card-border", surface);
+    edge(t.cardHoverBorder, "--uber-card-hover-border", surface);
+    const r = t.headingRule ? /^(\d+px) solid (#[0-9a-f]+)$/.exec(t.headingRule) : null;
+    const rc = r ? color(r[2]!) : null;
+    if (r && rc) vars["--uber-heading-rule"] = `${r[1]} solid ${h6(flat(rc, base))}`;
+  };
+
   const panel = C(t.panel);
   const pageSet = !!(t.background || t.image || t.content || (panel && panel[3] > 0.05));
   const link = C(t.link), linkHover = C(t.linkHover), heading = C(t.heading), muted = C(t.muted), text0 = C(t.text);
@@ -711,6 +1176,9 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
     }
     if (linkHover) vars["--uber-link-hover"] = h6(fix(flat(linkHover, pBg), bgs, 4.5));
     if (heading) vars["--uber-heading"] = h6(fix(flat(heading, pBg), [pBg], 3));
+    const title = C(t.title);
+    if (title) vars["--uber-title"] = h6(fix(flat(title, pBg), [pBg], 3));
+    decor(pBg, pSurface);
     return { vars, scheme };
   }
 
@@ -720,12 +1188,16 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
   const behind = C(t.background) ? flat(C(t.background)!, pBg) : null;
   let content = C(t.content);
   if (content && content[3] < 0.004) content = null;
-  const pic = t.image && !(content && content[3] >= 0.98) ? t.image : null;
+  const hidden = !!content && content[3] >= 0.98;
+  const pic = t.image && !hidden ? t.image : null;
+  const stickers = hidden ? [] : t.stickers;
+  // a wallpaper or stickers: the page becomes a veil over them
+  const pictured = !!pic || stickers.length > 0;
   const start = content ? content[3] : 0;
   let base: RGBA = content ? flat(content, behind ?? pBg) : behind ?? pBg;
   // which way the page moves to make room for a colour: away from it, darker for light text, lighter for dark
   const awayFrom = (fg: RGBA) => (lum(fg) > lum(base) ? BLACK : WHITE);
-  if (pic && text0 && (behind || content) && start < 0.5) {
+  if (pictured && text0 && (behind || content) && start < 0.5) {
     // their page colour mostly hides behind the picture, so it gives way to the text they picked: skyblue behind a
     // wallpaper with white text turns a deeper blue rather than the text turning grey. Dark red text on black
     // can't be helped this way and gets lighter below. (With room for panels, a step toward the text.)
@@ -733,13 +1205,13 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
     for (let i = 1; i <= 10 && contrast(fg, mix(base, fg, 0.1)) < 4.5; i++) base = mix(from, away, i / 10);
   }
   // a mid-tone page reads dark when their text is the lighter of the two
-  const dark = text0 ? lum(withAlpha(text0, 1)) > lum(base) : isDark(base);
+  const wantDark = text0 ? lum(withAlpha(text0, 1)) > lum(base) : isDark(base);
 
-  let text = text0 ? flat(text0, base) : isDark(pBg) === dark ? pText : color(PALETTES[dark ? "dark" : "light"].text)!;
+  let text = text0 ? flat(text0, base) : isDark(pBg) === wantDark ? pText : color(PALETTES[wantDark ? "dark" : "light"].text)!;
   text = fix(text, [base], 4.5);
   // a veil leaves at least a quarter of the picture showing, or as much as their own veil did
   const most = Math.max(start, 0.75);
-  if (pic) {
+  if (pictured) {
     // a mid-tone veil would have to hide the picture to keep text readable on it, so it deepens away from the text
     const away = awayFrom(text), from = base;
     for (let i = 0; i <= 10; i++) {
@@ -747,18 +1219,22 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
       if (veilAlpha(base, [[text, 4.5]], start) <= most) break;
     }
   }
+  // the side the page ends up on, once their text has been made to read on it
+  const dark = lum(text) > lum(base);
   const accent = link ? flat(link, base) : null;
   let ink = fix(accent ?? pAccent, [base], 4.5);
   let hover = linkHover ? fix(flat(linkHover, base), [base], 4.5) : null;
   let head = heading ? fix(flat(heading, base), [base], 3) : null;
-  if (pic) {
+  let title = C(t.title) ? fix(flat(C(t.title)!, base), [base], 3) : null;
+  if (pictured) {
     // colours that would still need a thicker veil move toward white (or black) instead
     const ends = veilEnds(base, most);
-    const lift = (c: RGBA, min: number) => settle(c, lum(c) > lum(base) ? WHITE : BLACK, ends, min + VEIL_MARGIN);
+    const lift = (c: RGBA, min: number) => (passes(c, ends, min + VEIL_MARGIN) ? c : shade(c, ends, min + VEIL_MARGIN) ?? settle(c, lum(c) > lum(base) ? WHITE : BLACK, ends, min + VEIL_MARGIN));
     text = lift(text, 4.5);
     ink = lift(ink, 4.5);
     if (hover) hover = lift(hover, 4.5);
     if (head) head = lift(head, 3);
+    if (title) title = lift(title, 3);
   }
 
   // panels: theirs, or a step up from the page; pulled toward the page until text and links read on them
@@ -774,8 +1250,11 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
   // the veil: from their own alpha up, until text, links and headings read over a white or a black picture
   let pageBgs = [base];
   let veil = "";
-  if (pic) {
-    const needs: Array<[RGBA, number]> = [[text, 4.5], [ink, 4.5], ...(hover ? [[hover, 4.5]] as Array<[RGBA, number]> : []), ...(head ? [[head, 3]] as Array<[RGBA, number]> : [])];
+  if (pictured) {
+    const needs: Array<[RGBA, number]> = [[text, 4.5], [ink, 4.5]];
+    if (hover) needs.push([hover, 4.5]);
+    if (head) needs.push([head, 3]);
+    if (title) needs.push([title, 3]);
     const a = veilAlpha(base, needs, start);
     pageBgs = veilEnds(base, a);
     veil = hex(withAlpha(base, a));
@@ -809,10 +1288,18 @@ function build(t: UberTheme, scheme: Scheme, given?: Partial<UberPalette>): { va
   if (accent) Object.assign(vars, { "--accent": h6(accent), "--on-accent": onColor(h6(accent)), "--accent-soft": hex(withAlpha(accent, 0.16)) });
   if (hover) vars["--uber-link-hover"] = h6(hover);
   if (head) vars["--uber-heading"] = h6(head);
-  vars["--uber-bg"] = pic
-    ? `linear-gradient(${veil}, ${veil}), url("${pic}") ${t.imagePosition ?? "0% 0%"} / ${t.imageSize ?? "auto"} ${t.imageRepeat ?? "repeat"} ${t.imageAttachment ?? "scroll"}, ${h6(behind ?? base)}`
+  if (title) vars["--uber-title"] = h6(title);
+  decor(base, surface);
+  // the veil on top, then the stickers and the wallpaper under it, then the colour behind them
+  vars["--uber-bg"] = pictured
+    ? [
+      `linear-gradient(${veil}, ${veil})`,
+      ...stickers.map((s) => `url("${s.url}") ${s.position} / ${s.size} no-repeat ${s.attachment}`),
+      ...(pic ? [`url("${pic}") ${t.imagePosition ?? "0% 0%"} / ${t.imageSize ?? "auto"} ${t.imageRepeat ?? "repeat"} ${t.imageAttachment ?? "scroll"}`] : []),
+      h6(behind ?? base),
+    ].join(", ")
     : h6(base);
-  return { vars, scheme: dark ? "dark" : "light" };
+  return { vars, scheme: lum(text) > lum(base) ? "dark" : "light" };
 }
 
 /** Custom properties to set as the inline style of `.gb-creator`, so the page wears the member's colours, fonts and

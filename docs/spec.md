@@ -1050,11 +1050,22 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
   avatar on a CSS 3D cube, standing at a three-quarter view when animations are off). `Member/Multi` refuses the
   style fields. Pref `gb.creatorStyles` (default on, Settings, Creators) turns all of it off. The member's
   Uberstyle (`memberUberstyle`: `Member/UiConfig` gives the sheet's address, read from images.gamebanana.com since
-  the files host redirects without CORS) is never injected: `lib/uberstyle.ts` reads its page colour, wallpaper,
-  content veil, text, link and heading colours, fonts and panel look (`uberTheme`) and writes them as the page's own
-  tokens on `.gb-creator.uber` (`uberVars`, with the theme's colours as the palette; text and links 4.5:1, headings
-  3:1, over a black or a white wallpaper), plus `color-scheme` from `uberScheme`. `screens/browse/uberstyle.css`
-  paints the background, headings and link hover. Web fonts don't load (CSP), so a font shows only when installed.
+  the files host redirects without CORS) is never injected: `lib/uberstyle.ts` reads its page colour, wallpaper
+  (also from a positioned `html::before`/`body::after`), stickers (small no-repeat pictures on those), content veil,
+  text, link, heading and title colours, fonts, glows (text and box shadows), heading case, spacing and underline,
+  panel look, buttons, card borders, chips, selection and cursors (`cursor` on body or html, and GameBanana's
+  `--defaultCursor`, `--pointerCursor` and `--textCursor`; https pictures only) (`uberTheme`; `:not()` filters are
+  read through, `:has()` selectors skipped) and writes them as the page's own tokens on `.gb-creator.uber`
+  (`uberVars`, with the theme's colours as the palette; text and links 4.5:1, headings 3:1, over a black or a white
+  wallpaper, stickers under the veil; a colour that fails is moved in OKLab lightness so it keeps its hue), plus
+  `color-scheme` from `uberScheme`. `screens/browse/uberstyle.css` paints the background, headings, glows, edges and
+  cursors; each optional rule applies only when its variable is in the inline style. The Uberstyle wins over the
+  app's theme: a PostCSS step (`styles/themeScope.ts`, in `vite.config.ts`) adds `:where(:not(.uber *))` to the
+  element every `[data-theme=...]` rule styles, so no theme rule reaches inside the page and it shows the plain kit. Fonts the sheet uses load
+  through the FontFace API under `gm uber <name>` (CSP `font-src https: data:`), so they never replace an app font:
+  `@font-face` with https or base64 sources (files.gamebanana.com and Dropbox share links are rewritten to the hosts
+  that send CORS), and Google Fonts `@import`s, whose stylesheet is fetched and its faces read with their
+  `unicode-range` (`uberSheetFonts`). Other `@import`s, such as snippet sheets on other sites, are never fetched.
   An Uberstyle badge on the page and the page menu open the setting; pref `gb.uberstyles` (default on) turns it off.
   The `gm-find-creator` window event `{ name, modId }` finds a member id and opens that page.
 - Any route with a numeric `modId` (Browse, Home, Downloads, character pages) opens the GameBanana drawer on top

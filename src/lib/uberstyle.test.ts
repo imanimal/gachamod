@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contrastOf } from "./theme-info";
-import { cssRules, uberScheme, uberTheme, uberVars, type UberTheme } from "./uberstyle";
+import { cssRules, uberScheme, uberSheetFonts, uberTheme, uberVars, type UberTheme } from "./uberstyle";
 
 // Trimmed from real Uberstyles (Member/UiConfig's _sUberstyleUrl), keeping the rules that matter here and the
 // mistakes they shipped with (a missing semicolon, an invalid `solid #161616`, GameBanana's defaults copied in).
@@ -183,7 +183,75 @@ row > column { background: linear-gradient(to bottom, #000000, #333333) !importa
 const SKY = `:root { --DefaultTextColor: #FFFFFF; --LinkColor: #FFFFFF; }
 #BodyWrapper { background: skyblue url('https://files.catbox.moe/rsi2a1.png'); background-size: 100% auto; background-attachment: fixed; background-repeat: repeat-y; }`;
 
-const SAMPLES = { STEAM, WALLPAPER, TUTORIAL, FLAT, GRADIENT, MODULES, OWN_VARS, CARDS, SKY };
+/** Pink glass: a wallpaper GIF on html::before, stickers on body::before and ::after, a web font, glows, and module
+ *  selectors full of :not() and :has(). */
+const PINK = `@import url("https://example.com/grid.css");
+@font-face { font-family: 'super_joyfulregular'; src: url('https://example.com/f/super_joyful.woff2') format('woff2'), url('https://example.com/f/super_joyful.woff') format('woff'), url('https://example.com/f/super_joyful.svg') format('svg'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'unused'; src: url('https://example.com/f/unused.woff2'); }
+:root {
+  --hx-bg-url: url("https://i.pinimg.com/originals/27/14/29/271429a1b1cb41ff1403ed57bd9b1a7d.gif");
+  --hx-red: #ffc5e5; --hx-red-dim: #a03e5f; --hx-red-deep: #c55a95; --hx-black: #e7b1e9;
+  --hx-panel-bg: rgba(230, 78, 149, 0.616);
+  --hx-glow: 0 0 10px rgba(255, 26, 152, 0.55);
+  --BodyBackground: var(--hx-black) !important;
+  --BodyWrapperBackground: transparent !important;
+}
+row, column { background: transparent !important; }
+::selection { background: var(--hx-red); color: #fff; }
+body { background: var(--hx-black) !important; font-family: 'super_joyfulregular', sans-serif !important; color: #e9d9da; text-shadow: 0 0 10px rgba(255, 205, 248, 0.623); }
+html::before { --w: calc(75vh * 2.664); content: ""; position: fixed; top: 0; left: 0; z-index: -2; height: 100vh; width: var(--w); background-image: var(--hx-bg-url); background-size: var(--w) 100%; background-position: center center; }
+#PageTitle { font-weight: 800; letter-spacing: 3px; text-transform: uppercase; color: #fff; text-shadow: var(--hx-glow); }
+a, .Linklike { color: var(--hx-red); }
+a:hover, .Linklike:hover { color: #c25378; text-shadow: var(--hx-glow); }
+module:not(:has(module)):not(:empty):not(#SubNavigator *), .PageModule:not(:has(.PageModule)):not(:empty):not(#SubNavigator *) {
+  background: var(--hx-panel-bg) !important; border: 1px solid var(--hx-red-dim) !important; box-shadow: var(--hx-glow), inset 0 0 30px rgba(255, 77, 196, 0.096) !important; border-radius: 2px !important;
+}
+.PageModule:not(:has(.PageModule)):not(:empty) h2, .ModuleTitle { color: var(--hx-red); text-transform: uppercase; letter-spacing: 2px; border-bottom: 2px solid var(--hx-red-deep); }
+module:empty, .PageModule:empty { background: transparent !important; border: none !important; }
+module:has(module), .PageModule:has(.PageModule) { background: transparent !important; border: none !important; box-shadow: none !important; }
+.RecordCard, .SubmissionCard { border: 1px solid var(--hx-red-deep) !important; }
+.RecordCard:hover { border-color: var(--hx-red) !important; box-shadow: var(--hx-glow) !important; }
+.Pill, .Chip { background: var(--hx-red-deep) !important; color: #fff !important; }
+button:not(#SubNavigator *), .Button { background: linear-gradient(180deg, var(--hx-red-dim), var(--hx-red-deep)) !important; border: 1px solid var(--hx-red) !important; color: #fff !important; text-transform: uppercase; }
+button:not(#SubNavigator *):hover { box-shadow: var(--hx-glow) !important; }
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none; background-image: url("https://example.com/s/cat.gif"); background-repeat: no-repeat; background-size: 400px auto; background-position: 2px 194px; }
+body::before { content: ""; position: absolute; inset: 0; background-image: url("https://example.com/s/a.gif"), url("https://example.com/s/b.gif"), url("javascript:x");
+  background-repeat: no-repeat; background-size: 70px auto, 175px auto; background-position: 590px 94px, 860px 855px; }
+#SiteLogo:after { content: url('https://example.com/logo.png'); }`;
+
+/** Dark red text on a wallpaper, a Google Fonts import, a font on GameBanana's file host, cursors in variables. */
+const SAKURA = `@import url("https://files.gamebanana.com/bitpit/doc.css");
+@import url('https://fonts.googleapis.com/css2?family=Cormorant:ital,wght@1,613&display=swap');
+@font-face { src:url("https://files.gamebanana.com/bitpit/sparkling_valentine.ttf"); font-family:Sparkling Valentine; }
+:root {
+  --defaultCursor: url("https://cdn.cursors-4u.net/css-previews/animated-nyan-cat-ba0b6490-css.webp"),default !important;
+  --textCursor: url("http://www.rw-designer.com/cursor-extern.php?id=34831"), text !important;
+  --pointerCursor: url("https://cdn.cursors-4u.net/css-previews/animated-rainbow-nyan-cat-a2bd0111-css.webp"),default !important;
+  --BodyBackground:url(https://files.gamebanana.com/bitpit/ikari_inu-5654_19019.jpg);
+  --BodyWrapperBackground:#0000007d;
+  --ButtonBackground:#4a3b5b00;
+  --DefaultTextFontFamily: "Cormorant", serif;
+  --DefaultTextColor: #9f0000d1;
+  --DefaultGreyColor: #cab6efcf;
+  --LinkColor: #a890d391;
+  --LinkHoverColor: #9a64ffcf;
+}
+#PageTitle { color: #1c0000; font-family: Sparkling Valentine; text-align: center; }
+*:not(maticon) { font-family: "Cormorant", serif; text-shadow: 0px 0px 5px #570000; }
+module > h2 { font-family: "Cormorant", serif !important; }
+body { background-position: center; background-size:cover; background-attachment:fixed; }
+module > div.Content { background:linear-gradient(0deg, rgb(88 72 97 / 29%) 8%, rgba(0, 0, 0, 0.25) 69%, rgb(16 4 28 / 50%) 100%); border-radius:70px; }`;
+
+const SAMPLES = { STEAM, WALLPAPER, TUTORIAL, FLAT, GRADIENT, MODULES, OWN_VARS, CARDS, SKY, PINK, SAKURA };
+
+/** The newer fields, for sheets that set none of them. */
+const UNSET = {
+  panelShadow: null, textShadow: null, headingShadow: null, headingCase: null, headingSpacing: null, headingRule: null,
+  title: null, titleShadow: null, titleCase: null, titleSpacing: null,
+  button: null, buttonText: null, buttonBorder: null, buttonCase: null, buttonHoverShadow: null,
+  cardBorder: null, cardHoverBorder: null, cardHoverShadow: null, chip: null, chipText: null, selection: null, selectionText: null,
+  stickers: [], fonts: [], fontSheets: [], titleFont: null, cursor: null, cursorPointer: null, cursorText: null,
+} satisfies Partial<UberTheme>;
 
 const theme = (css: string) => {
   const t = uberTheme(css);
@@ -227,6 +295,7 @@ describe("uberTheme", () => {
       text: "#969696", muted: null, link: "#ffffff", linkHover: "#56a1cc", heading: "#ffffff",
       font: `"Motiva Sans", "Arial", "Helvetica", sans-serif`, headingFont: null,
       panel: "#0000004d", panelBorder: null, panelRadius: 3,
+      ...UNSET,
     } satisfies UberTheme);
   });
 
@@ -253,7 +322,102 @@ describe("uberTheme", () => {
       text: "#943131", muted: "#7e5353", link: "#7e1414", linkHover: "#690b3d", heading: "#832020",
       font: null, headingFont: null,
       panel: "#121212", panelBorder: "#b82020", panelRadius: 8,
+      ...UNSET,
+      // #PageTitle's colour and shadow, for the creator's name
+      title: "#832020", titleShadow: "2px 5px 0px #6464644d",
     } satisfies UberTheme);
+  });
+
+  it("reads html::before wallpapers, body::after stickers, :not() modules, web fonts and glows", () => {
+    expect(theme(PINK)).toEqual({
+      background: "#e7b1e9",
+      // sized to the element with a calc(), so it covers the page; position: fixed keeps it put
+      image: "https://i.pinimg.com/originals/27/14/29/271429a1b1cb41ff1403ed57bd9b1a7d.gif",
+      imageRepeat: "repeat", imageSize: "cover", imagePosition: "center center", imageAttachment: "fixed",
+      content: null,
+      text: "#e9d9da", muted: null, link: "#ffc5e5", linkHover: "#c25378", heading: "#ffc5e5",
+      font: `"gm uber super_joyfulregular", "super_joyfulregular", sans-serif`, headingFont: null,
+      // `module:has(module)` and `module:empty` are other boxes: the module's own colour stands
+      panel: "#e64e959d", panelBorder: "#a03e5f", panelRadius: 2,
+      panelShadow: "0px 0px 10px #ff1a988c, inset 0px 0px 30px #ff4dc418",
+      textShadow: "0px 0px 10px #ffcdf89f", headingShadow: null,
+      headingCase: "uppercase", headingSpacing: 2, headingRule: "2px solid #c55a95",
+      title: "#ffffff", titleShadow: "0px 0px 10px #ff1a988c", titleCase: "uppercase", titleSpacing: 3,
+      // the gradient averaged
+      button: "#b34c7a", buttonText: "#ffffff", buttonBorder: "#ffc5e5", buttonCase: "uppercase", buttonHoverShadow: "0px 0px 10px #ff1a988c",
+      cardBorder: "#c55a95", cardHoverBorder: "#ffc5e5", cardHoverShadow: "0px 0px 10px #ff1a988c",
+      chip: "#c55a95", chipText: "#ffffff", selection: "#ffc5e5", selectionText: "#ffffff",
+      // html first, then body::before's layers (the javascript: one dropped), then body::after
+      stickers: [
+        { url: "https://example.com/s/a.gif", size: "70px auto", position: "590px 94px", attachment: "scroll" },
+        { url: "https://example.com/s/b.gif", size: "175px auto", position: "860px 855px", attachment: "scroll" },
+        { url: "https://example.com/s/cat.gif", size: "400px auto", position: "2px 194px", attachment: "fixed" },
+      ],
+      // the svg source and the font nothing uses are left out
+      fonts: [{
+        family: "super_joyfulregular", face: "gm uber super_joyfulregular", weight: "400", style: "normal",
+        src: `url("https://example.com/f/super_joyful.woff2") format("woff2"), url("https://example.com/f/super_joyful.woff") format("woff")`,
+      }],
+      fontSheets: [], titleFont: null, cursor: null, cursorPointer: null, cursorText: null,
+    } satisfies UberTheme);
+  });
+
+  it("reads Google Fonts imports, fonts on GameBanana's file host and cursors", () => {
+    const t = theme(SAKURA);
+    expect(t).toMatchObject({
+      font: `"gm uber Cormorant", "Cormorant", serif`,
+      titleFont: `"gm uber Sparkling Valentine", "Sparkling Valentine"`,
+      // the same file from the host that sends CORS headers, which fonts need
+      fonts: [{ family: "Sparkling Valentine", src: `url("https://images.gamebanana.com/bitpit/sparkling_valentine.ttf") format("truetype")`, weight: "normal", style: "normal" }],
+      // doc.css is never fetched
+      fontSheets: [{ url: "https://fonts.googleapis.com/css2?family=Cormorant:ital,wght@1,613&display=swap", families: ["Cormorant"] }],
+      cursor: `url("https://cdn.cursors-4u.net/css-previews/animated-nyan-cat-ba0b6490-css.webp"), auto`,
+      cursorPointer: `url("https://cdn.cursors-4u.net/css-previews/animated-rainbow-nyan-cat-a2bd0111-css.webp"), pointer`,
+      // an http cursor isn't used
+      cursorText: null,
+    });
+    expect(theme(`body { cursor: url(https://example.com/c.png) 4 200, none } a { cursor: pointer }`)).toMatchObject({ cursor: `url("https://example.com/c.png") 4 128, auto`, cursorPointer: null });
+    expect(theme(`@import url("https://fonts.googleapis.com/css2?family=Inter"); body { color: red }`).fontSheets).toEqual([]);
+  });
+
+  it("reads fonts embedded as base64 and fonts shared from Dropbox", () => {
+    const b64 = "AAEAAAALAIAAAwAwT1MvMg8SBfAAAAC8AAAAYGNtYXAXVtKNAAABHAAAAFRnYXNw";
+    const t = theme(`@font-face { font-family: "league_script"; src: url(data:font/truetype;charset=utf-8;base64,${b64}) format('truetype'); }
+@font-face { font-family: Rainy; src: url("https://www.dropbox.com/scl/fi/abc/rainy.woff2?rlkey=k1&st=s1&dl=0") format("woff2"); }
+body { font-family: Rainy } h2 { font-family: "league_script", sans-serif }`);
+    expect(t.fonts).toEqual([
+      { family: "league_script", face: "gm uber league_script", src: `url("data:font/truetype;charset=utf-8;base64,${b64}") format("truetype")`, weight: "normal", style: "normal" },
+      { family: "Rainy", face: "gm uber Rainy", src: `url("https://dl.dropboxusercontent.com/scl/fi/abc/rainy.woff2?rlkey=k1&st=s1") format("woff2")`, weight: "normal", style: "normal" },
+    ]);
+    // anything but a font, or base64 that isn't, is dropped
+    expect(theme(`@font-face { font-family: X; src: url(data:text/html;base64,PGI+) } body { font-family: X }`).fonts).toEqual([]);
+    expect(theme(`@font-face { font-family: X; src: url("data:font/ttf;base64,AA\\"),url(x") } body { font-family: X }`).fonts).toEqual([]);
+  });
+
+  it("reads a Google Fonts stylesheet's faces with their ranges, for the families asked", () => {
+    const css = `/* cyrillic */
+@font-face { font-family: 'Cormorant'; font-style: italic; font-weight: 613; font-display: swap;
+  src: url(https://fonts.gstatic.com/s/cormorant/v24/a.woff2) format('woff2'); unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4; }
+/* latin */
+@font-face { font-family: 'Cormorant'; font-style: italic; font-weight: 613;
+  src: url(https://fonts.gstatic.com/s/cormorant/v24/b.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131; }
+@font-face { font-family: 'Other'; src: url(https://fonts.gstatic.com/s/other/c.woff2) format('woff2'); }
+@font-face { font-family: 'Cormorant'; src: url(https://fonts.gstatic.com/x.woff2) format('woff2'); unicode-range: U+00-FF; color: red }`;
+    const got = uberSheetFonts(css, ["Cormorant"]);
+    expect(got.map((f) => [f.face, f.weight, f.style, f.unicodeRange])).toEqual([
+      ["gm uber Cormorant", "613", "italic", "u+0460-052f, u+1c80-1c8a, u+20b4"],
+      ["gm uber Cormorant", "613", "italic", "u+0000-00ff, u+0131"],
+      ["gm uber Cormorant", "normal", "normal", "u+00-ff"],
+    ]);
+    expect(uberSheetFonts(`@font-face { font-family: X; src: url(https://e.com/x.woff2); unicode-range: U+0-FF; } ;}{`, ["x"])[0]?.unicodeRange).toBe("u+0-ff");
+    expect(uberSheetFonts(`@font-face { font-family: X; src: url(https://e.com/x.woff2); unicode-range: "bad" }`, ["X"])[0]?.unicodeRange).toBeUndefined();
+  });
+
+  it("needs content and a position before it reads a ::before", () => {
+    expect(theme(`body { color: #fff } body::before { background: url(https://example.com/a.png) }`).image).toBeNull();
+    expect(theme(`body { color: #fff } body::before { content: none; position: fixed; background: url(https://example.com/a.png) }`).image).toBeNull();
+    const t = theme(`body::before { content: ""; position: fixed; inset: 0; background: rgba(0, 0, 0, .5) url(https://example.com/a.png) }`);
+    expect(t).toMatchObject({ image: "https://example.com/a.png", imageSize: "auto", imageAttachment: "fixed", background: "#00000080" });
   });
 
   it("keeps a transparent module box as a choice and reads `border: 0` as no border", () => {
@@ -285,7 +449,10 @@ describe("uberTheme", () => {
   it("resolves the sheet's own variables and skips ornaments", () => {
     expect(theme(OWN_VARS)).toMatchObject({
       text: "#b8ffcf", muted: "#3b4a40", link: "#4ade80", linkHover: "#eafff0", heading: "#b8ffcf",
-      font: `"Share Tech Mono", "Courier New", monospace`, headingFont: `"Black Ops One", "Impact", sans-serif`,
+      // both come from the Google Fonts import, so the lists name gachamod's faces for them first
+      font: `"gm uber Share Tech Mono", "Share Tech Mono", "Courier New", monospace`,
+      headingFont: `"gm uber Black Ops One", "Black Ops One", "Impact", sans-serif`,
+      fontSheets: [{ url: "https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Share+Tech+Mono&display=swap", families: ["Black Ops One", "Share Tech Mono"] }],
       panel: "#021209bd", panelBorder: "#4ade8047", panelRadius: 0,
       image: null,
     });
@@ -296,7 +463,7 @@ describe("uberTheme", () => {
   it("reads submission cards, id chains and font names in any script", () => {
     expect(theme(CARDS)).toMatchObject({
       background: "#1a1a1a", text: "#ffffff", heading: "#19cfff",
-      headingFont: `"league_script", "微软雅黑", sans-serif`,
+      headingFont: `"gm uber league_script", "league_script", "微软雅黑", sans-serif`,
       panel: "#0a0f1ecc", panelBorder: "#87ceeb", panelRadius: 12,
     });
   });
@@ -370,7 +537,10 @@ const SAFE_VALUE = new RegExp([
   String.raw`\d+px`,
   "none",
   String.raw`(?:(?:"[\p{L}\p{N} _-]+"|[a-z-]+)(?:, |$))+`,
-  String.raw`linear-gradient\((#[0-9a-f]{6,8}), \1\), url\("https://[^"\s()\\;{}<>]+"\) [a-z0-9%. -]+ / [a-z0-9%. -]+ [a-z -]+ [a-z]+, #[0-9a-f]{6}`,
+  String.raw`linear-gradient\((#[0-9a-f]{6,8}), \1\)(?:, url\("https://[^"\s()\\;{}<>]+"\) [a-z0-9%. -]+ / [a-z0-9%. -]+ [a-z -]+ [a-z]+)+, #[0-9a-f]{6}`,
+  String.raw`(?:(?:inset )?-?\d+px -?\d+px \d+px(?: -?\d+px)? #[0-9a-f]{6}(?:[0-9a-f]{2})?(?:, |$))+`,
+  String.raw`\d+px solid #[0-9a-f]{6}`,
+  String.raw`url\("https://[^"\s()\\;{}<>]+"\)(?: \d+ \d+)?, (?:auto|pointer|text)`,
 ].map((p) => `^(?:${p})$`).join("|"), "u");
 
 function rgba(h: string): [number, number, number, number] {
@@ -433,6 +603,34 @@ describe("uberVars", () => {
     expect(uberVars(theme(WALLPAPER), "dark")["--uber-bg"]).toContain(`url("https://i.pinimg.com/originals/b0/d3/72/b0d3728ddd1616ee3903525291f3be60.gif") center center / cover no-repeat fixed`);
   });
 
+  it("draws stickers under the veil, buttons in their colour and the scheme the text ends up on", () => {
+    const v = uberVars(theme(PINK), "light");
+    expect(v["--uber-bg"]).toMatch(/^linear-gradient\((#[0-9a-f]{8}), \1\), url\("https:\/\/example\.com\/s\/a\.gif"\) 590px 94px \/ 70px auto no-repeat scroll, .*cat\.gif"\) 2px 194px \/ 400px auto no-repeat fixed, url\("https:\/\/i\.pinimg\.com\/.*"\) center center \/ cover repeat fixed, #e7b1e9$/);
+    expect(v).toMatchObject({
+      "--text": "#e9d9da", "--accent": "#b34c7a", "--on-accent": "#ffffff", "--uber-title": "#ffffff",
+      "--uber-heading-rule": "2px solid #c55a95", "--uber-heading-case": "uppercase", "--uber-btn-border": "#ffc5e5",
+      // the glow under every line is softened
+      "--uber-text-shadow": "0px 0px 10px #ffcdf880",
+    });
+    // white on the chip's pink is under 4.5:1
+    expect(contrastOf(v["--uber-chip-text"]!, v["--uber-chip"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(uberScheme(theme(PINK), "light")).toBe("dark");
+    // a sheet that sets no fonts, glows or buttons adds none of their variables
+    expect(Object.keys(uberVars(theme(FLAT), "dark")).filter((k) => /shadow|case|spacing|rule|btn|chip|sel|title/.test(k))).toEqual([]);
+  });
+
+  it("keeps the hue of text it has to lighten: dark red on black reads as red, not grey", () => {
+    const v = uberVars(theme(SAKURA), "dark");
+    const [r, g, b] = rgba(v["--text"]!);
+    expect(r).toBeGreaterThan(g + 80);
+    expect(r).toBeGreaterThan(b + 80);
+    // the lavender links stay bluer than they are green
+    const ink = rgba(v["--accent-ink"]!);
+    expect(ink[2]).toBeGreaterThan(ink[1] + 25);
+    expect(v["--uber-cursor"]).toBe(`url("https://cdn.cursors-4u.net/css-previews/animated-nyan-cat-ba0b6490-css.webp"), auto`);
+    expect(v["--uber-title-font"]).toBe(`"gm uber Sparkling Valentine", "Sparkling Valentine", system-ui, sans-serif`);
+  });
+
   it("deepens a light page colour behind a picture instead of greying the member's white text", () => {
     const v = uberVars(theme(SKY), "dark");
     expect(v["--text"]).toBe("#ffffff");
@@ -469,7 +667,7 @@ describe("uberVars", () => {
     expect(v["--font"]).toBe(`"daggersquare", system-ui, sans-serif`);
     expect(v["--font-display"]).toBe(v["--font"]);
     expect(v).toMatchObject({ "--radius": "12px", "--radius-sm": "8px", "--radius-lg": "14px" });
-    expect(uberVars(theme(OWN_VARS), "dark")["--font-display"]).toBe(`"Black Ops One", "Impact", sans-serif`);
+    expect(uberVars(theme(OWN_VARS), "dark")["--font-display"]).toBe(`"gm uber Black Ops One", "Black Ops One", "Impact", sans-serif`);
   });
 
   it("draws hidden module boxes as a plain step up from the page", () => {

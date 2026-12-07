@@ -12,7 +12,7 @@ import { SupportRow } from "./SupportLinks";
 import { go, useGames } from "../../lib/store";
 import { tokenHex, useTheme } from "../../lib/theme";
 import { nameStyleProps, themeBg } from "../../lib/nameStyle";
-import { uberScheme, uberTheme, uberVars } from "../../lib/uberstyle";
+import { uberScheme, uberSheetFonts, uberTheme, uberVars, type UberFont, type UberFontSheet } from "../../lib/uberstyle";
 import { CreatorCard } from "./CreatorCard";
 import { Cubeatar } from "../../ui/Cubeatar";
 import "./uberstyle.css";
@@ -67,6 +67,11 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
     return () => c.abort();
   }, [id, showUber]);
   const uberRead = useMemo(() => (uberCss && uberCss.id === id ? uberTheme(uberCss.css) : null), [uberCss, id]);
+  useEffect(() => {
+    if (!showUber || !uberRead) return;
+    loadUberFonts(uberRead.fonts);
+    for (const sheet of uberRead.fontSheets) loadFontSheet(sheet);
+  }, [showUber, uberRead]);
   const uber = useMemo(() => {
     if (!showUber || !uberRead) return null;
     const palette = { bg: tokenHex("--bg"), surface: tokenHex("--surface"), text: tokenHex("--text"), accent: tokenHex("--accent") };
@@ -165,6 +170,37 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
       <CreatorMods id={id} game={game} name={name} onName={setSeenName} onCards={(list) => setCards({ id, list })} />
     </div>
   );
+}
+
+const uberFaces = new Set<string>();
+
+/** Adds an Uberstyle's web fonts to the page under gachamod's own family names (`face`), once each, so they can't
+ *  replace a font the app uses. Text shows in the fallback until a font arrives; one that fails stays the fallback. */
+function loadUberFonts(fonts: UberFont[]) {
+  if (typeof FontFace === "undefined") return;
+  for (const f of fonts) {
+    const key = `${f.face}|${f.src}|${f.weight}|${f.style}`;
+    if (uberFaces.has(key)) continue;
+    uberFaces.add(key);
+    try {
+      const face = new FontFace(f.face, f.src, { weight: f.weight, style: f.style, display: "swap", ...(f.unicodeRange ? { unicodeRange: f.unicodeRange } : {}) });
+      document.fonts.add(face);
+      face.load().catch(() => {});
+    } catch { /* a source the browser won't parse */ }
+  }
+}
+
+const uberSheets = new Set<string>();
+
+/** Reads a Google Fonts stylesheet an Uberstyle imports and adds its faces for the families the page uses. Only
+ *  @font-face rules are read from it, the same way as the Uberstyle's own; a sheet that fails leaves the fallback. */
+function loadFontSheet(sheet: UberFontSheet) {
+  if (uberSheets.has(sheet.url)) return;
+  uberSheets.add(sheet.url);
+  fetch(sheet.url, { signal: AbortSignal.timeout(15000) })
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    .then((css) => loadUberFonts(uberSheetFonts(css, sheet.families)))
+    .catch(() => { uberSheets.delete(sheet.url); });
 }
 
 /** Their mods for another game: installable when that game is set up here. */

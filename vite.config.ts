@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { themeScope } from "./src/styles/themeScope.ts";
 
 // Dev server only: docs/gamebanana/posts.html sends its edited script here, and this writes it into that file. The
 // page sends the script it loaded too, so a file changed on disk since then is refused instead of overwritten.
@@ -56,6 +57,7 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
+  css: { postcss: { plugins: [themeScope()] } },
   build: { target: "es2022", sourcemap: false },
   test: { environment: "node", include: ["src/**/*.test.ts"] },
 });
