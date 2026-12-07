@@ -82,10 +82,66 @@ ignored by git. Retake them from the finished app with a real library. For the d
 
 ## Credits
 
-For the credits module on every page:
+For the credits module on every page. One group per heading, one entry per line as `name: role (link)`. Checked
+against the code and data on 2026-12-05. three.js pulls in neither meshoptimizer nor genshin-db (meshoptimizer is
+only in the dev-only three.js type package, genshin-db isn't used), so they're not credited.
 
-- Fix data: petrascyll, leotorrez, CaveRabbit, SilentNightSound, HummyCatte, shaojiang, ConfoundedHermit,
-  Vonksdesu, ZumwaltDDG1000, EnteleJiang, hefengchang (GreenLzz), Satan1c, the-sea-man, Moonholder, Gustav0_,
-  Nooble_, zlevir, sora_, golanah921, LeoMods_, ZaRe4p3r, Sanddino, solomoncyj, agungmubarak1453, Aksell94,
-  KatTheDev, WuDunYaKuSya, Wo_ju, ZesilinaVT and the AGMG community
-- XXMI Launcher and the model importers: SpectrumQT, SilentNightSound, leotorrez and their contributors
+### Mod loading
+
+- SpectrumQT: XXMI Launcher, which gachamod installs and launches games through (github.com/SpectrumQT/XXMI-Launcher)
+- SilentNightSound, leotorrez, Gustav0_ and contributors: the model importers XXMI loads (GIMI, SRMI, ZZMI, WWMI,
+  HIMI, EFMI)
+- bo3b, Chiri, DarkStarSword and contributors: 3DMigoto, the mod loader under every importer (github.com/bo3b/3Dmigoto)
+
+### Fix data (hashes and rules gachamod's fixer uses)
+
+- SilentNightSound, leotorrez and contributors: GI-Model-Importer-Assets hash history (Genshin)
+- leotorrez, petrascyll, SilentNightSound and contributors: SR-Model-Importer-Assets hash history (Star Rail)
+- leotorrez, Satan1c and contributors: ZZ-Model-Importer-Assets (Zenless cross-check)
+- petrascyll: HSR fix scripts, hash facts and rule parameters (Star Rail), and the original ZZZ fix scripts
+- zlevir and sora_: thanked in petrascyll's HSR fix
+- Vonksdesu: ZZZ-Mod-Fixer community update, the main Zenless data (github.com/Vonksdesu/ZZZ-Mod-Fixer)
+- HummyCatte, shaojiang, ConfoundedHermit and EnteleJiang: earlier ZZZ fixer work the Vonksdesu update continues
+- hefengchang (GreenLzz): ZZZ-Model-Hash table and ZZZ-Model-Fix-Tool rules (Zenless)
+- Satan1c: ZZMI_tools rules (Zenless)
+- the-sea-man: ZZZ Mod Hub database (Zenless cross-check)
+- Moonholder: Wuwa Mod Fixer, the Wuthering Waves data and character list (github.com/Moonholder/Wuwa_Mod_Fixer)
+- ZaRe4p3r: Genshin 5.7 fix (rule description)
+- golanah921 and LeoMods_: ORFix applier (Genshin rule description)
+- Sanddino: Face Fix Updated (Genshin)
+- solomoncyj: RabbitFX slot converter (Star Rail rule description)
+
+### Fixers gachamod links to
+
+- Gustav0_: Genshin and Endfield fixes, HSR pipeline convert fix
+- Wo_ju: WuWa MOD WojuFixer
+- Nooble_: WWMI mod updater
+- wxt01: WWMI Mod Repair Assistant
+- agungmubarak1453: Universal HSR Mod Fixer
+- KatTheDev, Aksell94 and WuDunYaKuSya: Endfield fix tools
+- CaveRabbit, ZumwaltDDG1000 and ZesilinaVT: kept from the first credits list (not traced to a file in the data)
+- the AGMG community
+
+### Libraries
+
+- Tauri contributors: the app framework (tauri.app, MIT / Apache-2.0)
+- Meta and React contributors: React, the interface (MIT)
+- three.js authors (mrdoob and contributors): the 3D view (MIT)
+- Alexander Roshal: UnRAR source, used through the unrar crate to open .rar mods
+- SQLite authors (public domain), bundled through rusqlite: the mod library database
+- The zip, image, reqwest, tokio and serde crate authors, and every other crate in Cargo.lock
+
+### Fonts and icons
+
+- Phosphor Icons (Helena Zhang and Tobias Fried): every icon (MIT)
+- Fonts, all SIL Open Font License 1.1: Rubik, Manrope, Geist (Vercel), JetBrains Mono (JetBrains), Space Grotesk
+  (Florian Karsten), Space Mono, Anton, Doto (Oliver Lalan), Figtree (Erik Kennedy), Laila (Indian Type Foundry),
+  Lato (Lukasz Dziedzic) and Sofia Sans (Lettersoup)
+
+### Pictures and lists
+
+- Community wikis for character portraits and outfit lists: genshin-impact, honkai-star-rail, zenless-zone-zero,
+  wutheringwaves, honkaiimpact3, punishing-gray-raven, megamitensei and id5 on fandom.com, endfield.wiki.gg and
+  iopwiki.com
+- game8.co: Genshin outfit list cross-check
+- GameBanana: mod listings, categories and character icons through its API
