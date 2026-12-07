@@ -26,7 +26,7 @@ export function MenuKeyFields({ game, menu, open }: { game: GameId; menu: MenuSe
       <div className="live-menu-row">
         <HotkeyField label={t("Key that opens it")} value={menu.key} bareF keep reloadKey={reloadKeyOf(game)} reset="F7" onChange={(key) => { if (key && key !== menu.key) set({ key }); }} />
         <Checkbox checked={ask !== "0"} onChange={(v) => setAsk(v ? "1" : "0")} label={t("Say when another app uses this key")}
-          title={t("When Medal, OBS, Steam, or another recorder listens for the key that opens the skin menu, gachamod says so and offers a free key. The note on this page shows either way")} />
+          title={t("When Medal, OBS, Steam, or another recorder uses the skin menu key, gachamod says so and offers a free key")} />
         <Checkbox checked={menu.pad} onChange={(pad) => set({ pad })} label={t("Use a controller in the menu")}
           title={t("Both sticks pressed in open it, the D-pad moves, A shows a skin, and B closes it. Menu keys changes the buttons")} />
       </div>

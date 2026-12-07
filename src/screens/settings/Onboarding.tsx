@@ -178,7 +178,7 @@ function BringInAll({ found }: { found: Found[] }) {
       {step && <Waiting what={step} />}
       <div className="row fmt-intro-a">
         <Button size="sm" variant="primary" icon="swap" busy={!!step} onClick={() => void run()}
-          title={t("Brings in each mod with the on or off state, options, and link it had. Mods kept where the game can't load them (Integrated Mod Manager, No Reload Mod Manager) move into Mods")}>{t("Bring them in")}</Button>
+          title={t("Brings in each mod with the on or off state, options, and link it had. Mods the game can't load where they are move into Mods")}>{t("Bring them in")}</Button>
       </div>
     </>
   );

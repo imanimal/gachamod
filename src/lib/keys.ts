@@ -237,10 +237,25 @@ export function installTips(): () => void {
   let cur: HTMLElement | null = null;
   // the element just clicked: its tip stays away until the pointer leaves it
   let clicked: HTMLElement | null = null;
+  // Titles moved to data-tip: the element's and every one above it, since the system tip falls back to the nearest
+  // title (a card's, under the tip of a button inside it). `shown` is for the current tip, `held` for the clicked one.
+  let shown: HTMLElement[] = [], held: HTMLElement[] = [];
+  const stash = (el: HTMLElement) => {
+    const out: HTMLElement[] = [];
+    for (let a: HTMLElement | null = el; a; a = a.parentElement) {
+      const title = a.getAttribute("title");
+      if (title) { a.dataset.tip = title; a.removeAttribute("title"); out.push(a); }
+    }
+    return out;
+  };
+  // a title React changed meanwhile stays as it is
+  const restore = (els: HTMLElement[]) => {
+    for (const a of els) if (a.dataset.tip !== undefined) { if (!a.getAttribute("title")) a.setAttribute("title", a.dataset.tip); delete a.dataset.tip; }
+  };
   const tipped = (target: EventTarget | null) => (target as Element | null)?.closest?.(TIPPED) as HTMLElement | null;
   const hide = () => {
     clearTimeout(timer);
-    if (cur?.dataset.tip !== undefined && !cur.getAttribute("title")) { cur.setAttribute("title", cur.dataset.tip); delete cur.dataset.tip; }
+    restore(shown); shown = [];
     cur = null;
     tip?.remove(); tip = null;
   };
@@ -253,7 +268,7 @@ export function installTips(): () => void {
     if (!text) return;
     hide();
     cur = el;
-    if (el.hasAttribute("title") || el.dataset.tip) { el.dataset.tip = text; el.removeAttribute("title"); }
+    shown = stash(el);
     timer = window.setTimeout(() => {
       if (cur !== el || !el.isConnected) return;
       tip = document.createElement("div");
@@ -276,9 +291,14 @@ export function installTips(): () => void {
   const focus = (e: FocusEvent) => { const el = tipped(e.target); if (el && document.documentElement.classList.contains("kbd")) show(el); };
   const out = (e: MouseEvent) => {
     if (cur && !cur.contains(e.relatedTarget as Node)) hide();
-    if (clicked && !clicked.contains(e.relatedTarget as Node)) clicked = null;
+    if (clicked && !clicked.contains(e.relatedTarget as Node)) { clicked = null; restore(held); held = []; }
   };
-  const down = (e: MouseEvent) => { hide(); clicked = tipped(e.target); };
+  // the clicked element keeps its titles aside too, or the system tip shows while the pointer rests on it
+  const down = (e: MouseEvent) => {
+    hide(); restore(held);
+    clicked = tipped(e.target);
+    held = clicked ? stash(clicked) : [];
+  };
   // keyboard or controller in use: focus shows tips and rings; the mouse puts it back
   // Shift+F10, the Menu key and F6 move focus too, so they turn the rings on before the menu or region takes it
   const kbd = (e: KeyboardEvent) => {

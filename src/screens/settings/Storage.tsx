@@ -1162,7 +1162,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
             <SelectionBar count={found.filter((e) => picked.has(e.id)).length} onClear={() => setPicked(new Set())} label={t("Selected backups")}>
               <Button size="sm" variant="danger" icon="trash" busy={busy === "sel"}
                 onClick={() => { const sel = found.filter((e) => picked.has(e.id)); setPicked(new Set()); void run("sel", () => recycleBackups(sel)); }}
-                title={t("Moves these backups to the Recycle Bin, where Windows can still put them back. Changes they belong to can't be undone in gachamod after that")}>{t("Move to Recycle Bin")}</Button>
+                title={t("Moves these backups to the Recycle Bin. gachamod can't undo their changes after that")}>{t("Move to Recycle Bin")}</Button>
             </SelectionBar>
             <div className="st-bk-clear">
               <Select value={age} onChange={setAge} title={t("Which backups to move to the Recycle Bin")} options={[
@@ -1172,7 +1172,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
               ]} />
               <span className="hint">{old.length ? tn(old.length, "{n} backup, {size}", "{n} backups, {size}", { size: formatBytes(oldBytes) }) : t("None")}</span>
               <Button size="sm" disabled={!old.length} busy={busy === "old"} onClick={() => void run("old", () => recycleBackups(old))}
-                title={t("Moves these backups to the Recycle Bin, where Windows can still put them back. Changes they belong to can't be undone in gachamod after that")}>{t("Move to Recycle Bin")}</Button>
+                title={t("Moves these backups to the Recycle Bin. gachamod can't undo their changes after that")}>{t("Move to Recycle Bin")}</Button>
             </div>
           </>}
     </Panel>

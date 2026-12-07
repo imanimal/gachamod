@@ -117,7 +117,7 @@ export function FixesPanel({ game }: { game: GameId }) {
               onClick={() => void run("mute", () => muteDeadEnds(game, dead))}>{dead.some((r) => r.enabled) ? t("Turn off and mute") : t("Mute")}</Button>
           </div>
           <Checkbox checked={autoMute} label={t("Always turn off and mute mods that need their author")}
-            title={t("When a check finds another mod that no fix here can repair, gachamod turns it off and stops warning about it, without asking. Undo turns it back on")}
+            title={t("Turns off mods that no fix here can repair, without asking. Undo turns them back on")}
             onChange={(v) => void autoMutePref.set(v, v ? t("Turning off mods that need their author") : t("Listing mods that need their author again"))} />
           <details className="tp-ignored">
             <summary className="hint">{t("Show them")}</summary>
