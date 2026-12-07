@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- One character, two looks: split down the middle, with the cowlick every gacha lead seems to have -->
+  <defs>
+    <clipPath id="left"><rect x="0" y="0" width="128" height="256"/></clipPath>
+    <clipPath id="right"><rect x="128" y="0" width="128" height="256"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <g clip-path="url(#left)" fill="#f4f2ff">
+    <circle cx="128" cy="108" r="42"/>
+    <path d="M58 222 C58 176 90 158 128 158 C166 158 198 176 198 222 Z"/>
+  </g>
+  <g clip-path="url(#right)" fill="#8b7cff">
+    <circle cx="128" cy="108" r="42"/>
+    <path d="M58 222 C58 176 90 158 128 158 C166 158 198 176 198 222 Z"/>
+  </g>
+  <path d="M136 70 C130 50 144 34 164 38 C151 44 145 54 146 70 Z" fill="#8b7cff"/>
+  <rect x="124" y="30" width="8" height="200" fill="#16141f"/>
+</svg>

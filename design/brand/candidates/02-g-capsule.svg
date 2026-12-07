@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- A lowercase g whose bowl is a capsule with its lid lifting off -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <path d="M66 105 A58 58 0 0 0 182 105 Z" fill="#f4f2ff"/>
+  <path d="M169 106 V162 A50 50 0 0 1 119 212 H96" fill="none" stroke="#f4f2ff" stroke-width="26" stroke-linecap="round"/>
+  <path d="M66 95 A58 58 0 0 1 182 95 Z" fill="#8b7cff" transform="rotate(-12 66 95)"/>
+</svg>

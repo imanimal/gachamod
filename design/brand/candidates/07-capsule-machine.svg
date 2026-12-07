@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- A capsule toy machine, the thing the word gacha comes from -->
+  <defs>
+    <clipPath id="dome"><circle cx="128" cy="100" r="60"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <circle cx="128" cy="100" r="64" fill="#2a2640"/>
+  <g clip-path="url(#dome)">
+    <g transform="rotate(20 102 132)">
+      <path d="M82 132 A20 20 0 0 1 122 132 Z" fill="#8b7cff"/>
+      <path d="M82 134 A20 20 0 0 0 122 134 Z" fill="#f4f2ff"/>
+    </g>
+    <g transform="rotate(-25 152 136)">
+      <path d="M132 136 A20 20 0 0 1 172 136 Z" fill="#f4f2ff"/>
+      <path d="M132 138 A20 20 0 0 0 172 138 Z" fill="#8b7cff"/>
+    </g>
+    <g transform="rotate(8 130 96)">
+      <path d="M112 96 A18 18 0 0 1 148 96 Z" fill="#8b7cff"/>
+      <path d="M112 98 A18 18 0 0 0 148 98 Z" fill="#f4f2ff"/>
+    </g>
+  </g>
+  <circle cx="128" cy="100" r="64" fill="none" stroke="#f4f2ff" stroke-opacity=".35" stroke-width="8"/>
+  <path d="M84 82 A48 48 0 0 1 110 56" fill="none" stroke="#ffffff" stroke-opacity=".7" stroke-width="8" stroke-linecap="round"/>
+  <path d="M76 156 H180 L192 214 Q194 224 184 224 H72 Q62 224 64 214 Z" fill="#8b7cff"/>
+  <circle cx="104" cy="188" r="15" fill="#f4f2ff"/>
+  <rect x="96" y="185" width="16" height="6" rx="3" fill="#8b7cff"/>
+  <rect x="138" y="178" width="34" height="24" rx="8" fill="#16141f"/>
+</svg>

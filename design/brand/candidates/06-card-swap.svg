@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Two character cards: the same character, the new look in front -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <rect x="58" y="54" width="104" height="144" rx="16" fill="#3b3652" transform="rotate(-12 110 126)"/>
+  <g transform="rotate(8 150 134)">
+    <rect x="98" y="62" width="104" height="144" rx="16" fill="#f4f2ff"/>
+    <circle cx="150" cy="108" r="19" fill="#8b7cff"/>
+    <path d="M116 190 V178 C116 156 132 144 150 144 C168 144 184 156 184 178 V190 Z" fill="#8b7cff"/>
+  </g>
+</svg>

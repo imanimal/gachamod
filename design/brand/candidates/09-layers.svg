@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Mods stacked over the game: the game at the bottom, untouched -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <g stroke="#16141f" stroke-width="10" stroke-linejoin="round">
+    <path d="M128 122 L208 164 L128 206 L48 164 Z" fill="#3f3a58"/>
+    <path d="M128 88 L208 130 L128 172 L48 130 Z" fill="#f4f2ff"/>
+    <path d="M128 54 L208 96 L128 138 L48 96 Z" fill="#8b7cff"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Today's popped capsule, finished: a hollow base, the lid's underside, and what came out of it -->
+  <defs>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a396ff"/>
+      <stop offset="1" stop-color="#7464f2"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d4cdff"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <path d="M56 146 A72 72 0 0 0 200 146 Z" fill="url(#base)"/>
+  <ellipse cx="128" cy="146" rx="72" ry="9" fill="#0c0a12"/>
+  <g transform="rotate(-24 56 140)">
+    <path d="M56 140 A72 72 0 0 1 200 140 Z" fill="url(#lid)"/>
+    <ellipse cx="128" cy="140" rx="72" ry="9" fill="#5544d0"/>
+  </g>
+  <path d="M158 94 Q161 115 182 118 Q161 121 158 142 Q155 121 134 118 Q155 115 158 94 Z" fill="#ffffff"/>
+  <path d="M198 96 Q199 103 206 104 Q199 105 198 112 Q197 105 190 104 Q197 103 198 96 Z" fill="#ffffff"/>
+</svg>

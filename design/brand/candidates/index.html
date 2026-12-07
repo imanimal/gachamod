@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App icon candidates</title>
+<style>
+  :root {
+    --bg: #111016; --panel: #1a1922; --line: #2a2834; --text: #e9e7f2; --dim: #9b98a8;
+    --bar-dark: #202020; --bar-light: #f3f3f3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  p { margin: 0 0 10px; }
+  .lead { color: var(--dim); max-width: 70ch; }
+  .strip { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; margin: 6px 0; }
+  .strip.dark { background: var(--bar-dark); }
+  .strip.light { background: var(--bar-light); }
+  .strip figure { margin: 0; display: grid; justify-items: center; gap: 2px; }
+  .strip figcaption { font-size: 11px; color: #888; }
+  .card { display: grid; grid-template-columns: 200px 1fr; gap: 24px; padding: 24px 0; border-top: 1px solid var(--line); }
+  .big { width: 200px; height: 200px; border-radius: 14px; background: var(--panel); display: grid; place-items: center; }
+  .big img { width: 168px; height: 168px; }
+  dl { display: grid; grid-template-columns: 92px 1fr; gap: 4px 12px; margin: 10px 0 0; }
+  dt { color: var(--dim); }
+  dd { margin: 0; }
+  .pick { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 6px; background: #2c2840; color: #c8c0ff; margin-left: 8px; vertical-align: 2px; }
+  .file { color: var(--dim); font-size: 12px; }
+  img { image-rendering: auto; }
+  @media (max-width: 640px) {
+    .card { grid-template-columns: 1fr; }
+    .big { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>App icon candidates</h1>
+  <p class="lead">Ten replacements for the popped capsule, next to the one shipping today. They all sit on today's plate
+  (the same rounded tile, the same dark, purple and lilac) so the quickstart badges and tray icon still match, and the
+  only thing being compared is the mark. At 32 px and under, a candidate uses its small drawing when it has one, the
+  way Windows icons do.</p>
+
+  <h2 style="margin-top:24px">On a taskbar, 24 px</h2>
+  <div class="strip dark" id="bar-dark"></div>
+  <div class="strip light" id="bar-light"></div>
+
+  <div id="list"></div>
+</main>
+
+<script>
+const icons = [
+  {
+    id: "00", name: "Today's icon", file: "../icon.svg",
+    idea: "Two halves of a capsule with the lid tipped open.",
+    why: "The capsule is a good idea: it's what you pull in a gacha game, and it's already in people's taskbars from 1.0.0-alpha.",
+    small: "Clean at every size.",
+    catch: "It's two flat half circles with nothing that hints at what came out or what the app does. And because the gap cuts across the left side, it reads as a lowercase e, which isn't the app's letter.",
+  },
+  {
+    id: "01", name: "Capsule, opened", file: "01-capsule-open.svg", smallFile: "01-capsule-open-small.svg",
+    idea: "Today's icon, finished: the base is hollow, you can see the underside of the lid, and something is coming out.",
+    why: "Keeps everything people already recognise and adds the part that was missing, the thing you got. In gachamod that thing is the mod.",
+    small: "Falls back to today's two shapes at 32 px and under, so nobody's taskbar changes.",
+    catch: "The only candidate with gradients. The sparkle is the most generic piece here, and sparkles now mostly mean AI features.",
+  },
+  {
+    id: "02", name: "g capsule", file: "02-g-capsule.svg", pick: "Second pick",
+    idea: "A lowercase g whose bowl is a capsule, with the lid lifting off.",
+    why: "If the icon is going to read as a letter, it should be the right one. The capsule stays, and with taskbar labels off the icon is the only name the app has.",
+    small: "Reads as a g from 24 px up. At 16 px it's a ball with a hook, which still matches the bigger sizes.",
+    catch: "A filled round bowl with a stem can pass for a music note at a glance. Letter icons are safe more than they're striking.",
+  },
+  {
+    id: "03", name: "Swapped star", file: "03-swapped-star.svg", pick: "My pick",
+    idea: "A rarity star with one point taken out and replaced by a purple one.",
+    why: "The five-star rating is the one symbol nearly every game gachamod supports uses for its best pulls, so it says gacha without a capsule. The swapped point says what a mod does: it replaces one part of something you already own (one character's outfit), and leaves the rest alone. It also follows the Default look's rule, with the purple as one small mark on white.",
+    small: "A star is about the most legible shape there is at 16 px, and the purple point survives as a spot of colour.",
+    catch: "Stars also mean favourites and reviews. The broken point is what makes it this app, so that point can't get any smaller than it is.",
+  },
+  {
+    id: "04", name: "Switch capsule", file: "04-switch-capsule.svg",
+    idea: "A capsule on its side that's also an on/off switch, flipped on.",
+    why: "Turning mods on and off is what people do in gachamod more than anything, and a capsule and a switch are the same shape. The two-tone halves keep it a capsule.",
+    small: "A pill and a dot. Reads at every size.",
+    catch: "In a Start menu full of Windows settings it can look like a toggle setting. The tilt is doing most of the work to stop that.",
+  },
+  {
+    id: "05", name: "Hanger", file: "05-hanger.svg",
+    idea: "A clothes hanger with a purple hook.",
+    why: "Most mods for these games are outfits, and a hanger is the plainest way to say change what they're wearing.",
+    small: "Thick strokes hold up down to 16 px.",
+    catch: "It says clothes shop or wardrobe planner as much as games. Nothing in it says gacha.",
+  },
+  {
+    id: "06", name: "Card swap", file: "06-card-swap.svg", smallFile: "06-card-swap-small.svg",
+    idea: "Two character cards for the same character, with the new look in front.",
+    why: "Characters in these games are collected like cards, and giving one a different look is gachamod's main job. Profiles are whole sets of looks you flip between, which is what the fanned cards suggest.",
+    small: "The small drawing keeps the two cards and a purple name plate. The figure is mush below 32 px.",
+    catch: "The figure is a generic person shape, and fanned cards also mean wallets, contacts and flashcards.",
+  },
+  {
+    id: "07", name: "Capsule machine", file: "07-capsule-machine.svg", smallFile: "07-capsule-machine-small.svg",
+    idea: "A capsule toy machine with a glass dome.",
+    why: "The word gacha comes from gachapon, these machines (gacha for the crank, pon for the capsule dropping out). It's the most literal answer, and the glass dome nods to the grey glass look.",
+    small: "Dome, one capsule and the base.",
+    catch: "The busiest drawing here, and it says gacha far more than mod. It could pass for a toy shop.",
+  },
+  {
+    id: "08", name: "Glass window", file: "08-glass-window.svg", smallFile: "08-glass-window-small.svg",
+    idea: "The Default look in miniature: colours blurred to grey behind, today's capsule sharp on top.",
+    why: "Ties the icon to the window people open. Someone who uses the app sees the same blur and the same mark.",
+    small: "Blur is mud at 16 px, so the small drawing is a lighter plate and a bigger mark.",
+    catch: "The blurred colours are made up rather than any game's art. At 48 to 64 px the blur can look like a smudge instead of glass.",
+  },
+  {
+    id: "09", name: "Layers", file: "09-layers.svg",
+    idea: "Three stacked layers: the game at the bottom in grey, mods on top.",
+    why: "Mods load over the game without changing its files, and the app already draws a stack for the Default profile.",
+    small: "Chevrons read fine at 16 px.",
+    catch: "The most generic one here. Design tools and map apps use the same shape, and nothing in it says gacha.",
+  },
+  {
+    id: "10", name: "Split character", file: "10-split-character.svg",
+    idea: "One character split down the middle into two looks, with the cowlick every gacha lead seems to have.",
+    why: "Putting a new look on a character is the main thing people do. The split is before and after in one shape, and the cowlick is the shortest way to say anime character.",
+    small: "The bust holds up. The cowlick is one pixel at 16 px.",
+    catch: "Without the cowlick it's the default avatar from every account page.",
+  },
+];
+
+const sizes = [64, 48, 32, 24, 16];
+const at = (i, s) => (s <= 32 && i.smallFile) ? i.smallFile : i.file;
+const img = (src, s, alt) => `<img src="${src}" width="${s}" height="${s}" alt="${alt}">`;
+const strip = (i, cls) => `<div class="strip ${cls}">${sizes.map(s =>
+  `<figure>${img(at(i, s), s, i.name + " at " + s + " px")}<figcaption>${s}</figcaption></figure>`).join("")}</div>`;
+
+for (const id of ["bar-dark", "bar-light"]) {
+  document.getElementById(id).innerHTML = icons.map(i =>
+    `<figure title="${i.id} ${i.name}">${img(at(i, 24), 24, i.name)}<figcaption>${i.id}</figcaption></figure>`).join("");
+}
+
+document.getElementById("list").innerHTML = icons.map(i => `
+  <section class="card">
+    <div class="big">${img(i.file, 168, i.name)}</div>
+    <div>
+      <h2>${i.id} ${i.name}${i.pick ? `<span class="pick">${i.pick}</span>` : ""}</h2>
+      <div class="file">${i.file}${i.smallFile ? " and " + i.smallFile : ""}</div>
+      ${strip(i, "dark")}
+      ${strip(i, "light")}
+      <dl>
+        <dt>Idea</dt><dd>${i.idea}</dd>
+        <dt>Why</dt><dd>${i.why}</dd>
+        <dt>Small</dt><dd>${i.small}</dd>
+        <dt>The catch</dt><dd>${i.catch}</dd>
+      </dl>
+    </div>
+  </section>`).join("");
+</script>
+</body>
+</html>

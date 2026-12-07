@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- A rarity star with one point swapped out for a new one -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <path d="M122 52 L143.2 108.9 L156.2 149.1 L172.5 207.6 L122 174 L71.5 207.6 L87.8 149.1 L40.2 111.4 L100.8 108.9 Z"
+        fill="#f4f2ff" stroke="#f4f2ff" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M143.2 108.9 L203.8 111.4 L156.2 149.1 Z" transform="translate(19 -6.2)"
+        fill="#8b7cff" stroke="#8b7cff" stroke-width="12" stroke-linejoin="round"/>
+</svg>

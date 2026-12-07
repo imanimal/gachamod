@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The app's own Default look in miniature: game art blurred to grey, a crisp mark on top -->
+  <defs>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="64"/></clipPath>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <g clip-path="url(#tile)">
+    <g filter="url(#blur)">
+      <circle cx="74" cy="70" r="60" fill="#ff9f7a"/>
+      <circle cx="196" cy="88" r="44" fill="#5fd4c4"/>
+      <circle cx="150" cy="210" r="62" fill="#7a6cf0"/>
+    </g>
+    <rect x="8" y="8" width="240" height="240" fill="#1b1926" fill-opacity=".55"/>
+  </g>
+  <rect x="9" y="9" width="238" height="238" rx="63" fill="none" stroke="#ffffff" stroke-opacity=".14" stroke-width="2"/>
+  <path d="M74 140 A54 54 0 0 0 182 140 Z" fill="#f4f2ff"/>
+  <path d="M74 128 A54 54 0 0 1 182 128 Z" fill="#8b7cff" transform="rotate(-16 74 128)"/>
+</svg>

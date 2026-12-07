@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="32" height="32">
+  <!-- 07 at 16 to 32 px: dome, one capsule, base -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <circle cx="128" cy="98" r="68" fill="none" stroke="#f4f2ff" stroke-width="16"/>
+  <path d="M100 104 A28 28 0 0 1 156 104 Z" fill="#8b7cff"/>
+  <path d="M100 108 A28 28 0 0 0 156 108 Z" fill="#f4f2ff"/>
+  <path d="M70 160 H186 L196 216 Q198 226 188 226 H68 Q58 226 60 216 Z" fill="#8b7cff"/>
+</svg>

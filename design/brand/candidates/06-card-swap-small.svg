@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="32" height="32">
+  <!-- 06 at 16 to 32 px: the cards only, bigger; the figure turns to mush below 32 px -->
+  <rect x="8" y="8" width="240" height="240" rx="64" fill="#16141f"/>
+  <rect x="48" y="46" width="112" height="156" rx="18" fill="#4a4466" transform="rotate(-12 104 124)"/>
+  <rect x="96" y="56" width="112" height="156" rx="18" fill="#f4f2ff" transform="rotate(8 152 134)"/>
+  <rect x="112" y="170" width="80" height="22" rx="11" fill="#8b7cff" transform="rotate(8 152 134)"/>
+</svg>
