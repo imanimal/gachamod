@@ -296,7 +296,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     // a route (a result's Open button, the global search) leaves the search for the page it names
     setQuery("");
     const t0 = performance.now();
-    let raf = 0;
+    let raf = 0, consumed = false;
     const step = () => {
       const isPage = pages.some((p) => p.id === id);
       const late = performance.now() - t0 >= 1000;
@@ -304,6 +304,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
       if (!el && !isPage && late) { const up = near?.(id); el = up ? document.getElementById(up) : null; }
       const page = isPage ? id : el?.closest<HTMLElement>("[data-page]")?.dataset.page;
       if ((!page || !all.current.some((p) => p.id === page)) && !late) { raf = requestAnimationFrame(step); return; }
+      consumed = true;
       consumeRoute(["section"]);
       const to = page ?? fallback?.(id);
       if (!to || !all.current.some((p) => p.id === to)) return;
@@ -319,7 +320,9 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
       raf = requestAnimationFrame(shows);
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    // clearing the route re-runs this effect, so once it's cleared the wait for Advanced settings to open has to
+    // outlive this cleanup, or the page would open them and never scroll down
+    return () => { if (!consumed) cancelAnimationFrame(raf); };
   }, [route.section, pages, fallback, near, under, fold, reveal]);
 
   // the screen opens with the focus in its search, so typing finds a setting at once. Not when a route names a part
