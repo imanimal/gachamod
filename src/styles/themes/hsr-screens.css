@@ -158,7 +158,7 @@
   .profile-card-desc { color: var(--text-2); font-weight: 500; }
   .profile-card.is-active { --cell-line: var(--gold); outline-color: #fff; }
   .pe-tile:not(.pe-portrait) { border-radius: var(--cut-sm); background: var(--row); }
-  .pe-emoji.on, .pe-portrait.on, .pe-banner-tile.on { box-shadow: inset 0 0 0 2px var(--orange); }
+  .pe-portrait.on, .pe-banner-tile.on { box-shadow: inset 0 0 0 2px var(--orange); }
   .pe-portrait { background: var(--row); }
   .pe-banner-tile { border-radius: var(--cut-sm); }
   .swatch[aria-checked="true"] { outline: 2px solid var(--text); }

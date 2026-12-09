@@ -53,7 +53,7 @@
   .nv:hover:not(:disabled) { background: rgb(255 255 255 / .07); color: #fff; }
   .nv:hover:not(:disabled)::before { height: 60%; }
   .nv:hover:not(:disabled) .i { color: #fff; }
-  .nv.on, .nv.on:hover:not(:disabled) { background: none; color: #111; font-weight: 600; }
+  .nv.on, .nv.on:hover:not(:disabled) { background: none; color: var(--on-accent); font-weight: 600; }
   /* the open one's fill (.nv-fill, over the button's own hover colour) wipes in from the left: its box slides in
      from the left while the fill inside slides back by as much, so only the edge moves. Transforms keep the wipe smooth
      while the new page is still being built */
@@ -65,7 +65,7 @@
   &[data-nav="grid"] .nv.on::after { display: none; }
   .nv.on::after { content: ""; position: absolute; right: -5px; top: 50%; width: 0; height: 0; border: 5px solid transparent; border-left-color: var(--acc); transform: translateY(-50%);
     animation: efArrow var(--dur-slow) linear; }
-  .nv.on .i, .nv.on .nv-t::before { color: #111; }
+  .nv.on .i, .nv.on .nv-t::before { color: var(--on-accent); }
   .nv-b { border-radius: 2px; background: #f4f4f4; color: #111; font-weight: 700; }
   .nv.on .nv-b { background: #111; color: var(--acc-text, var(--acc)); }
   .nv-b.t-bad { background: var(--red); color: #fff; }
@@ -88,7 +88,7 @@
   .side-game-cur:hover { background: #2e2e2e; box-shadow: 0 0 0 1px rgb(255 255 255 / .3), inset 3px 0 0 var(--g-accent, var(--acc)); }
   .side-game-t { font-weight: 600; }
   .side-game-add { border-radius: 1.3rem; color: var(--acc-text, var(--acc)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); }
-  .side-game-add:hover { background: var(--acc); color: #111; box-shadow: none; }
+  .side-game-add:hover { background: var(--acc); color: var(--on-accent); box-shadow: none; }
   .side-g { border-radius: 4px; }
   .side-g.running::after { border-radius: 1px; background: var(--lime); border-color: var(--stage); }
   .side-h { font-size: .62rem; font-weight: 600; letter-spacing: .16em; color: #7d7d7d; }
@@ -144,7 +144,7 @@
   /* .ibtn in these selectors outranks ef.css's .ibtn.btn-primary, which loads after this file */
   .play .ibtn.play-more { width: 2.85rem; height: 2.85rem; border-radius: 50%; background: #f4f4f4; color: #111; outline: 1px solid transparent; outline-offset: 2px; box-shadow: none; filter: none; }
   .play .ibtn.play-more::before { display: none; }
-  .play .ibtn.play-more:hover:not(:disabled), .play .ibtn.play-more.on { background: var(--acc); color: #111; box-shadow: none; outline-color: transparent; }
+  .play .ibtn.play-more:hover:not(:disabled), .play .ibtn.play-more.on { background: var(--acc); color: var(--on-accent); box-shadow: none; outline-color: transparent; }
   .play .ibtn.play-more:focus-visible, &.kbd .play .ibtn.play-more:focus { outline: 2px solid var(--ring); }
   .play.running .play-btn:disabled { color: #111; background: var(--stripes); background-size: 34px 34px; animation: efMarch 1.2s linear infinite; outline: 1px solid var(--lime); font-size: 1em; letter-spacing: .02em; text-transform: none; }
   .play.running .play-btn .btn-t { background: var(--lime); padding: .15rem .5rem; border-radius: 2px; }
@@ -170,7 +170,7 @@
   .page-h-t { display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
   .page-h h1 { font-size: 1.3rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; gap: .55rem; line-height: 1; align-self: center; }
   .page-h h1 > span::before { content: "// "; color: #8d8d8d; letter-spacing: 0; }
-  .page-h h1 .i { width: 1.8rem; height: 1.8rem; padding: .38rem; border-radius: 3px; background: var(--acc); color: #111; box-shadow: none; --i-add: .15px; }
+  .page-h h1 .i { width: 1.8rem; height: 1.8rem; padding: .38rem; border-radius: 3px; background: var(--acc); color: var(--on-accent); box-shadow: none; --i-add: .15px; }
   .page-h-sub { margin: 0; color: #9a9a9a; font-weight: 500; font-size: .86em; }
   .page-h-a { gap: .5rem; }
   .page-h-ghost { display: flex; align-items: center; position: absolute; right: 1rem; top: 0; bottom: 0; max-width: calc(100% - 2rem); overflow: hidden; z-index: -1; font-size: 5rem; font-weight: 700; line-height: 1; text-transform: uppercase; white-space: nowrap;

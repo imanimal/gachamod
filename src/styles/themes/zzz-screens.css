@@ -51,8 +51,8 @@
   .home-quick-bar { background: var(--dots), var(--well); border-top: 2px solid var(--ink); }
   .home-pchip { height: 2.2rem; background: var(--dots), #0c0c0c; color: #e4e4e4; font-weight: 800; font-style: italic; border: 2.5px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim); }
   .home-pchip:hover { color: var(--acc-text, var(--acc)); box-shadow: 0 0 0 1.5px var(--acc); }
-  .home-pchip.on { color: #0a0a0a; background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--acc-dk); }
-  .home-pchip.on .home-pchip-on { color: #0a0a0a; }
+  .home-pchip.on { color: var(--on-accent); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--acc-dk); }
+  .home-pchip.on .home-pchip-on { color: var(--on-accent); }
   .home-char { border-radius: 13px; font-weight: 800; font-style: italic; }
   .home-char:hover { background: var(--hover); }
   .home-char-n { color: var(--yellow-ink); font-style: normal; font-weight: 700; }

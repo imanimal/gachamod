@@ -85,7 +85,7 @@
   .side-p { border-radius: 999px; color: var(--ink-2); font-weight: 500; }
   .side-p:hover { background: var(--hover); color: var(--ink); }
   .side-p.on { background: var(--cocoa-2); color: var(--cream); font-weight: 600; box-shadow: none; }
-  .side-p.on .side-p-on { color: var(--acc); }
+  .side-p.on .side-p-on { color: var(--acc-text, var(--acc)); }
   .side-p .pthumb-mini { border-radius: 50%; }
   .side-p-k { color: inherit; }
   .side[data-collapsed] .side-p.on { background: none; }

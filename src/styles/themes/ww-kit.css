@@ -39,8 +39,8 @@
   &, :is(.card, .tile, .home-tile, .portraits > .portrait, .popover, .apptip, .toast, .badge, .mod-img, .codeblock, .hero, .lightbox, .gallery-main, .floatbar) {
     --bg: #07080d; --bg-2: #04050a; --surface: #1d1f25; --surface-2: #272a32; --surface-3: #31343e; --raised: #3a3d48;
     --line: rgb(255 255 255 / .085); --line-2: rgb(206 185 156 / .34);
-    --text: #ebe6e2; --text-2: #b9bcc4; --text-3: #8a8f9c;
-    --accent: var(--gold); --on-accent: #16181b; --accent-soft: color-mix(in srgb, var(--gold) 14%, transparent); --accent-ink: var(--gold-hi); --accent-2: var(--gold-line);
+    --text: #ebe6e2; --text-2: #b9bcc4; --text-3: #969ba7;
+    --accent: var(--gold); --on-accent: var(--gold-on, #16181b); --accent-soft: color-mix(in srgb, var(--gold) 14%, transparent); --accent-ink: var(--gold-hi); --accent-2: var(--gold-line);
     --ok: #8fd16a; --warn: #f0b64a; --bad: #ee5f79; --info: #7fc4e0; --on-bad: #fff; --on-ok: #16181b; --on-warn: #16181b; --on-info: #16181b;
     --ring: #fff; --hover: rgb(255 255 255 / .08);
     --sheet: rgb(6 7 11 / .64); --sheet-2: rgb(255 255 255 / .045); --stat: rgb(32 38 54 / .82);

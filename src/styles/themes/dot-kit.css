@@ -61,7 +61,7 @@
 [data-theme="dot"][data-accent="cyan"] { --sig: #34c8ff; --sig-fill: #0a6fa0; }
 [data-theme="dot"][data-accent="mono"] { --sig: var(--w0); --sig-fill: #d71921; }
 /* any colour from the picker (lib/theme.ts sets --accent-pick and text that reads on it); danger stays red */
-[data-theme="dot"][data-accent^="#"] { --sig: var(--accent-pick); }
+[data-theme="dot"][data-accent^="#"] { --sig: var(--accent-pick-hi); }
 
 /* ── kit classes ── */
 

@@ -8,13 +8,13 @@
 
   /* the stage parts read the sheet's dark text */
   :is(.titlebar, .side, .page-h, .dialog-h, .drawer-h, .tabs, .home-quick, .home-hero, .hero, .codeblock) {
-    --text: #1c1c1c; --text-2: #4a4a4a; --text-3: #6f6f6f; --line: rgb(0 0 0 / .1); --line-2: rgb(0 0 0 / .22);
+    --text: #1c1c1c; --text-2: #4a4a4a; --text-3: #666666; --line: rgb(0 0 0 / .1); --line-2: rgb(0 0 0 / .22);
     --hover: rgb(0 0 0 / .06); --ring: var(--ink); --accent-ink: var(--acc-ink); --img-bg: #d5d3d3; --br-c: #1c1c1c;
     --bg: var(--stage); --bg-2: var(--stage-lo); --surface: #fff; --surface-2: #ececec; --surface-3: #e0e0e0; --raised: #fff;
     --accent-soft: var(--acc-wash);
   }
   :is(.tile-body, .mod-card-body, .gb-card, .home-tile, .char-skin, .char-tile-name, .portrait-n) {
-    --text: #1c1c1c; --text-2: #4a4a4a; --text-3: #6f6f6f; --hover: rgb(0 0 0 / .06); --line: rgb(0 0 0 / .1); --accent-ink: var(--acc-ink);
+    --text: #1c1c1c; --text-2: #4a4a4a; --text-3: #666666; --hover: rgb(0 0 0 / .06); --line: rgb(0 0 0 / .1); --accent-ink: var(--acc-ink);
   }
   :is(.tile-body, .mod-card-body, .gb-card.gb-card, .home-tile, .char-skin, .char-tile-name, .portrait-n, .gb-ch.on, .hero, .home-quick) { color: #1c1c1c; }
   :is(.mod-card, .gb-card, .home-tile, .char-skin) { box-shadow: 0 0 0 1px rgb(0 0 0 / .1); }

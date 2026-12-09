@@ -66,7 +66,7 @@
   .btn-secondary > .i:first-child, .btn-secondary > .spin:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: var(--yellow); color: #0a0a0a; --i-add: 1.15px; }
   .btn-secondary.btn-sm > .i:first-child { margin-left: -.5rem; padding: .2em; }
   .btn-secondary:hover:not(:disabled) > .i:first-child { background: var(--acc); }
-  .btn-primary, .ibtn.btn-primary { color: #0a0a0a; border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc) 55%, var(--acc-lo)); box-shadow: 0 0 0 1.5px var(--acc-dk), 0 3px 0 1px rgb(0 0 0 / .6); }
+  .btn-primary, .ibtn.btn-primary { color: var(--on-accent); border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc) 55%, var(--acc-lo)); box-shadow: 0 0 0 1.5px var(--acc-dk), 0 3px 0 1px rgb(0 0 0 / .6); }
   .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 0 0 2px #fff, 0 4px 0 1px rgb(0 0 0 / .6); }
   .btn-primary > .i:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: #0a0a0a; color: var(--acc-text, var(--acc)); --i-add: 1.15px; }
   /* an icon button keeps the icon disc but not the text button's pull to the left, so the icon stays centred */
@@ -82,7 +82,7 @@
   .ibtn { border-color: transparent; }
   .ibtn.btn-ghost { color: var(--text-2); }
   .ibtn.btn-ghost:hover:not(:disabled) { background: #0c0c0c; color: var(--acc-text, var(--acc)); box-shadow: 0 0 0 1.5px var(--rim); }
-  .ibtn.on, .ibtn.on:hover:not(:disabled) { background: var(--acc); color: #0a0a0a; border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--acc-dk); }
+  .ibtn.on, .ibtn.on:hover:not(:disabled) { background: var(--acc); color: var(--on-accent); border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--acc-dk); }
   .ibtn .i { --i-add: .9px; }
 
   /* ── toggle: a capsule track with a puck ── */
@@ -92,16 +92,16 @@
   .toggle-sm .toggle-knob { top: 4px; left: 4.5px; width: calc(1.25rem - 8px); height: calc(1.25rem - 8px); }
   .toggle:hover:not(.off) .toggle-track { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px #fff; }
   .toggle.on .toggle-track { background: var(--dots-ink), var(--acc); box-shadow: inset 0 0 0 2.5px var(--ink), 0 0 0 1.5px var(--acc-dk); }
-  .toggle.on .toggle-knob { background: #0a0a0a; transform: translateX(1.2rem); }
+  .toggle.on .toggle-knob { background: var(--on-accent); transform: translateX(1.2rem); }
   .toggle-sm.on .toggle-knob { transform: translateX(1rem); }
   .toggle-t, .check-t { font-weight: 700; }
   .check-box { border-radius: 6px; background: #0a0a0a; box-shadow: inset 0 0 0 2px var(--ring-g), 0 0 0 1.5px var(--rim); }
-  .check.on .check-box { background: var(--acc); color: #0a0a0a; box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 1.5px var(--acc-dk); }
+  .check.on .check-box { background: var(--acc); color: var(--on-accent); box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 1.5px var(--acc-dk); }
 
   /* ── chips: small capsules; on = lime ── */
   .chip { height: 1.85rem; padding: 0 .75rem; font-weight: 800; font-style: italic; font-size: .9em; color: #e4e4e4; background: var(--dots), #0c0c0c; border: 2.5px solid var(--ring-g); box-shadow: 0 0 0 1.5px #4e4e4e; }
   .chip:hover { background: var(--dots), #0c0c0c; color: var(--acc-text, var(--acc)); box-shadow: 0 0 0 1.5px var(--acc); }
-  .chip.on { color: #0a0a0a; border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: 0 0 0 1.5px var(--acc-dk); }
+  .chip.on { color: var(--on-accent); border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: 0 0 0 1.5px var(--acc-dk); }
   .chip-img { width: 1.5rem; height: 1.5rem; margin-left: -.62rem; box-shadow: 0 0 0 1.5px #4e4e4e; }
   .chip.on .chip-img { box-shadow: 0 0 0 1.5px var(--ink); }
   .chip-n { font-style: normal; font-weight: 800; background: #2c2c2c; color: #fff; padding: .12rem .42rem; margin-right: -.3rem; }
@@ -111,10 +111,10 @@
   .seg { gap: 2px 0; padding: 3px; border-radius: var(--seg-r); background: var(--dots), #0c0c0c; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); }
   .seg-o { height: 1.85rem; padding: 0 1rem; border-radius: 999px; color: #d4d4d4; font-weight: 800; font-style: italic; }
   .seg-o:hover { color: var(--acc-text, var(--acc)); }
-  .seg-o.on { color: #0a0a0a; background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: none; clip-path: polygon(.55rem 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 0; padding: 0 1.2rem; }
+  .seg-o.on { color: var(--on-accent); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: none; clip-path: polygon(.55rem 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 0; padding: 0 1.2rem; }
   .seg-o.on:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 999px 0 0 999px; }
   .seg-o.on:last-child { clip-path: polygon(.55rem 0, 100% 0, 100% 100%, 0 100%); border-radius: 0 999px 999px 0; }
-  .seg-o.on .i { color: #0a0a0a; }
+  .seg-o.on .i { color: var(--on-accent); }
   .seg-sm .seg-o { padding: 0 .7rem; }
   .seg-sm .seg-o.on { padding: 0 .9rem; }
   /* the slanted block's clip-path would cut its own focus ring, so the whole capsule takes it */
@@ -180,7 +180,7 @@
   .badge[class*="t-"] { background: var(--tone); color: #0a0a0a; box-shadow: none; }
   /* the drop under a tag lifts it off a picture. Beside text it made the tag look low, so only tags on pictures get it */
   :is(.mod-card:not(.is-row) .mod-card-badges, .mod-drawer-badges, .gb-card-state, .tile-tl, .tile-tr) .badge[class*="t-"]:not(.t-muted) { box-shadow: 0 2px 0 rgb(0 0 0 / .6); }
-  .badge.t-accent { color: #0a0a0a; }
+  .badge.t-accent { color: var(--on-accent); }
   .badge.t-bad { color: var(--on-bad); }
   .badge.t-muted { background: #0a0a0a; color: #e6e6e6; box-shadow: 0 0 0 1px #555; }
   .dot { box-shadow: 0 0 0 2px var(--ink); }
@@ -226,8 +226,8 @@
   .menu hr { border-top: 1.5px dashed var(--line); margin: .2rem .5rem; }
   .menu-i { padding: .42rem .7rem; border-radius: 7px; color: var(--well-text); font-weight: 800; font-style: italic; }
   .menu-i .i { color: var(--text-3); --i-add: .9px; }
-  .menu-i:hover:not(:disabled) { background: var(--dots-ink), var(--acc); color: #0a0a0a; }
-  .menu-i:hover:not(:disabled) .i { color: #0a0a0a; }
+  .menu-i:hover:not(:disabled) { background: var(--dots-ink), var(--acc); color: var(--on-accent); }
+  .menu-i:hover:not(:disabled) .i { color: var(--on-accent); }
   .menu-i.danger, .menu-i.danger .i { color: var(--red-hi); }
   .menu-i.danger:hover:not(:disabled) { background: var(--red); color: #0a0a0a; }
   .menu-i.danger:hover:not(:disabled) .i { color: #0a0a0a; }
@@ -236,7 +236,7 @@
   .toast { border-radius: 1.7rem; padding: .45rem .5rem .45rem .5rem; gap: .6rem; background: var(--dots), #0c0c0c; border: 3px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim), 0 4px 0 1px #000, 0 14px 30px rgb(0 0 0 / .55); font-weight: 700; animation: zzToast var(--dur-slow) var(--ease-spring); }
   .toast > .i { box-sizing: content-box; width: 1.05rem; height: 1.05rem; padding: .32rem; border-radius: 50%; background: var(--green); color: #0a0a0a; --i-add: 1.3px; }
   .toast.bad > .i { background: var(--red); color: #0a0a0a; }
-  .toast-act { font-style: italic; font-weight: 800; border-radius: 999px; padding: .3rem .8rem; color: #0a0a0a; background: var(--acc); }
+  .toast-act { font-style: italic; font-weight: 800; border-radius: 999px; padding: .3rem .8rem; color: var(--on-accent); background: var(--acc); }
   .toast-act:hover { background: var(--acc-hi); }
   .toast-x { border-radius: 50%; }
   .t-life { left: 1.2rem; right: 1.2rem; width: auto; bottom: 1px; height: 2px; background: var(--acc); }
@@ -264,7 +264,7 @@
   .list-row { border-radius: 1.7rem; padding: .3rem .7rem .3rem .35rem; font-weight: 600; }
   .list-row:not(:has(> .list-row-img)) { padding-left: .7rem; }
   button.list-row:hover, .list-row.click:hover { background: var(--well-hi); }
-  .list-row.sel { background: var(--dots-ink), var(--acc); color: #0a0a0a; box-shadow: none; }
+  .list-row.sel { background: var(--dots-ink), var(--acc); color: var(--on-accent); box-shadow: none; }
   .list-row.sel .list-row-sub { color: rgb(0 0 0 / .7); }
   .list-row-img { border-radius: 50%; box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px #555; }
   .list-row-t { font-weight: 800; }
@@ -292,7 +292,7 @@
 [data-theme="zzz"] ::-webkit-scrollbar { width: 10px; height: 10px; }
 [data-theme="zzz"] ::-webkit-scrollbar-thumb { background: #5a5a5a; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 [data-theme="zzz"] ::-webkit-scrollbar-thumb:hover { background: var(--acc); background-clip: padding-box; border: 3px solid transparent; }
-[data-theme="zzz"] ::selection { background: var(--acc); color: #0a0a0a; }
+[data-theme="zzz"] ::selection { background: var(--acc); color: var(--on-accent); }
 /* black controls on the dark sheets need a lighter rim to stand out at 3:1 */
 [data-theme="zzz"]:not([data-scheme="light"]) :is(.toggle-track, .check-box, .search, .field input, .field textarea, .select select, .seg) { --rim: #828282; }
 
@@ -345,3 +345,5 @@
   --acc: var(--accent-pick); --acc-hi: color-mix(in srgb, var(--accent-pick) 72%, #fff); --acc-lo: color-mix(in srgb, var(--accent-pick) 86%, #000);
   --acc-dk: var(--accent-pick-dk); --on-accent: var(--accent-pick-on);
 }
+/* a pick that hardly shows on the panels (black on dark, white on light): the edge round its fills turns grey */
+[data-theme="zzz"][data-accent-faint] { --acc-dk: #808080; }

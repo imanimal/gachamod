@@ -126,7 +126,7 @@
   .profile-card.is-active .profile-card-banner { background: var(--r5); }
   .profile-editor-banner { border-radius: 4px 4px 2rem 4px; }
   .pe-tile:not(.pe-portrait) { border-radius: 4px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); }
-  .pe-emoji.on, .pe-portrait.on, .pe-banner-tile.on { box-shadow: 0 0 0 2px var(--ink); }
+  .pe-portrait.on, .pe-banner-tile.on { box-shadow: 0 0 0 2px var(--ink); }
   .portrait.on { outline: 2px solid var(--ink); }
 
   /* ── settings: rows are paper bars, like the game's option rows. Every box on a page shares one corner, made from

@@ -44,7 +44,7 @@
 [data-theme="clay"][data-scheme="light"] {
   --bg: #faf9f5; --bg-2: #f5f4ed; --surface: #ffffff; --surface-2: #f5f4ed; --surface-3: #ece9e0; --raised: #ffffff;
   --line: #e6e3da; --line-2: #d4d0c5; --line-3: #8a867d;
-  --text: #141413; --text-2: #3d3d3a; --text-3: #73726c;
+  --text: #141413; --text-2: #3d3d3a; --text-3: #6b6a64;
   --accent: #c96442; --on-accent: #fff; --accent-soft: rgb(201 100 66 / .1); --accent-ink: #b0532f; --accent-2: #c96442;
   --ok: #2f7d45; --warn: #9a6200; --bad: #b8402a; --info: #2d6aa6;
   --on-ok: #fff; --on-warn: #fff; --on-bad: #fff; --on-info: #fff;

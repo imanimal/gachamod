@@ -240,7 +240,7 @@
   .menu-i { padding: .45rem .85rem; border-radius: 12px; color: var(--cream); font-weight: 500; }
   .menu-i .i { color: var(--cream-3); --i-add: .5px; }
   .menu-i:hover:not(:disabled) { background: var(--cocoa-3); color: #fff; }
-  .menu-i:hover:not(:disabled) .i { color: var(--acc); }
+  .menu-i:hover:not(:disabled) .i { color: var(--acc-text, var(--acc)); }
   .menu-i:hover:not(:disabled) :is(.menu-k, .menu-sub) { color: var(--cream); }
   .menu-i.danger, .menu-i.danger .i { color: #ff9a8a; }
   .menu-i.danger:hover:not(:disabled) { background: rgb(200 70 60 / .35); color: #ffd6cf; }
@@ -252,7 +252,7 @@
   .menu-h { color: var(--cream-3); font-weight: 600; letter-spacing: .02em; text-transform: none; }
   .menu .menu-k { color: var(--cream-3); font-family: var(--font); background: none; box-shadow: none; padding: 0; }
   .menu-sub { color: var(--cream-3); }
-  .menu-c { color: var(--acc); }
+  .menu-c { color: var(--acc-text, var(--acc)); }
   .menu-img { border-radius: 8px; box-shadow: 0 0 0 1.5px rgb(255 252 224 / .25); }
   .qlink { text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
   .qlink-img { border-radius: 6px; }
@@ -353,5 +353,5 @@
    a shade that reads as text on dark panels; --acc-on is the text on the accent, so a dark pick gets light text) */
 [data-theme="pp"][data-accent^="#"] {
   --acc: var(--accent-pick); --acc-lo: color-mix(in srgb, var(--accent-pick) 86%, #000); --acc-hi: color-mix(in srgb, var(--accent-pick) 45%, #fff);
-  --acc-ink: var(--accent-pick-dk); --acc-on: var(--accent-pick-on); --on-accent: var(--accent-pick-on);
+  --acc-ink: var(--accent-pick-dk); --acc-on: var(--accent-pick-on); --on-accent: var(--accent-pick-on); --acc-text: var(--accent-pick-hi);
 }

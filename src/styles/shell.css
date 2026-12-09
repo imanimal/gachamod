@@ -332,7 +332,6 @@ html.pad .side-prof-list .side-p:focus:not(.on) { box-shadow: none; }
 .pthumb-face { display: grid; place-items: center; width: 100%; height: 100%; }
 .profile-icon.is-default { display: inline-grid; place-items: center; border-radius: 30%; color: var(--on-accent); background: var(--p-color, var(--accent)); overflow: visible; }
 .profile-icon.is-default .i { width: 58%; height: 58%; }
-.profile-icon.is-emoji { overflow: visible; line-height: 1; border-radius: 30%; background: var(--surface-2); }
 /* a line icon in the profile's colour (the colour is set inline; without one it sits on a plain tile) */
 .profile-icon.is-glyph, .profile-icon.is-initials { display: inline-grid; place-items: center; border-radius: 30%; background: var(--surface-2); color: var(--text-2); font-style: normal; }
 .profile-icon.is-glyph .i { width: 58%; height: 58%; --i-add: .8px; }

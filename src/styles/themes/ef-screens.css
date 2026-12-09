@@ -16,7 +16,7 @@
   .mod-card .toggle-track { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .18); background: #2b2b2b; }
   .mod-card .toggle.on .toggle-track { background: var(--acc); box-shadow: none; }
   .mod-card .toggle-knob { background: #9a9a9a; }
-  .mod-card .toggle.on .toggle-knob { background: #111; }
+  .mod-card .toggle.on .toggle-knob { background: var(--on-accent); }
   .mod-card-foot .toggle { right: .5rem; bottom: .55rem; }
   .mod-card.is-off .mod-card-img { opacity: 1; filter: none; border-bottom-color: #9a9a9a; }
   .mod-card.is-off .mod-card-img img { filter: grayscale(.85) brightness(.85) contrast(.9); }
@@ -29,9 +29,9 @@
   .mod-card.sel { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
   /* .mod-card .ibtn: above ef.css's ghost button colour, which would put pale grey on this white plate */
   .mod-card .ibtn.mod-card-more { background: #f4f4f4; color: #111; box-shadow: 0 0 0 1px rgb(0 0 0 / .4); }
-  .mod-card .ibtn.mod-card-more:hover:not(:disabled) { background: var(--acc); color: #111; }
+  .mod-card .ibtn.mod-card-more:hover:not(:disabled) { background: var(--acc); color: var(--on-accent); }
   /* favourite: a notched yellow corner tag */
-  .mod-card-fav { border-radius: 0; width: 1.5rem; height: 1.3rem; background: var(--acc); color: #111; clip-path: polygon(0 0, 100% 0, 100% 100%, 30% 100%, 0 70%); }
+  .mod-card-fav { border-radius: 0; width: 1.5rem; height: 1.3rem; background: var(--acc); color: var(--on-accent); clip-path: polygon(0 0, 100% 0, 100% 100%, 30% 100%, 0 70%); }
   .mod-card-fav .i { width: .85em; height: .85em; --i-solid: 1; }
   .mod-card.is-row { border-radius: 3px; padding: 0; }
   .mod-card.is-row .mod-card-hit { padding: 0; }
@@ -144,7 +144,7 @@
   .gb-card.gb-card { background: var(--plate-2); color: #fff; }
   .gb-card-img { background: var(--hatch), var(--well); }
   .gb-card.is-prio { box-shadow: 0 0 0 1.5px var(--acc), 0 1px 2px rgb(0 0 0 / .14); }
-  .gb-prio { border-radius: 2px; background: var(--acc); color: #111; }
+  .gb-prio { border-radius: 2px; background: var(--acc); color: var(--on-accent); }
   .gb-nsfw-mark { border-radius: 2px; background: rgb(20 20 20 / .78); color: #d6d6d6; }
   .gb-ch { border-radius: 3px; color: var(--text-2); }
   .gb-ch-img { border-radius: 4px; }
@@ -200,7 +200,7 @@
   .profile-rename { border-radius: 999px; background: var(--pill); color: var(--pill-ink); box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
   .profile-card.is-active { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
   .pe-tile:not(.pe-portrait) { border-radius: 3px; background: var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .1); }
-  .pe-emoji.on, .pe-portrait.on, .pe-banner-tile.on { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
+  .pe-portrait.on, .pe-banner-tile.on { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
   .pe-portrait, .pe-portrait img, .portrait, .portrait img { border-radius: 4px; }
   .portrait.on, .player-swatch.on { outline: 0; box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); }
   .pe-banner-tile { border-radius: 3px; }
