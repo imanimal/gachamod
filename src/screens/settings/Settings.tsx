@@ -20,7 +20,8 @@ import { t, tb, tn } from "../../lib/i18n";
 import { oxford } from "../../lib/notes";
 import { go, refreshGames, setGames, useGames, useOnlyGame } from "../../lib/store";
 import { focusGame } from "../../shell/commands";
-import { openKofi } from "../../lib/support";
+import { openKofi, openKofiTiers } from "../../lib/support";
+import { useSupporters } from "../../lib/supporters";
 import { More, Paged } from "./Paged";
 import "./settings.css";
 import { AccountSection } from "./AccountSection";
@@ -486,13 +487,33 @@ function AboutSection() {
       <div className="set-rows set-update">
         <div className="set-row">
           <span><b>{t("Tip jar")}</b><span className="hint">{t("gachamod is free and has no ads. If it saves you some time, a tip on Ko-fi helps keep it going")}</span></span>
-          <Button size="sm" icon="coffee" onClick={openKofi} title={t("Opens {url} in your browser", { url: "ko-fi.com/aanimal" })}>{t("Tip on Ko-fi")}</Button>
+          <span className="row">
+            <Button size="sm" icon="coffee" onClick={openKofi} title={t("Opens {url} in your browser", { url: "ko-fi.com/aanimal" })}>{t("Tip on Ko-fi")}</Button>
+            <Button size="sm" variant="ghost" onClick={openKofiTiers} title={t("Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first", { url: "ko-fi.com/aanimal/tiers" })}>{t("Join monthly")}</Button>
+          </span>
         </div>
+        <SupportersRow />
       </div>
       <p className="hint set-note">{t("Mods and previews come from GameBanana. XXMI Launcher and the model importers are separate projects by other authors.")}{" "}
         {t("Fonts: {fonts}, under the SIL Open Font License.", { fonts: oxford(["Manrope", "Rubik", "Anton", "JetBrains Mono"]) })}{" "}
         {t("Icons: {name}, under the MIT License.", { name: "Phosphor Icons" })}</p>
     </Panel>
+  );
+}
+
+/** The monthly supporters who asked to be named (curated/supporters.json), each name opening their link when it has one. */
+function SupportersRow() {
+  const list = useSupporters();
+  return (
+    <div className="set-row" id="set-supporters">
+      <span><b>{t("Supporters")}</b>
+        <span className="hint">{list.length ? list.map((p, i) => (
+          <span key={`${i}:${p.name}`}>{i > 0 && ", "}{p.link
+            ? <button type="button" className="qlink" onClick={() => void shell.openUrl(p.link!).catch((e) => toast(errorText(e), true))} title={t("Opens {url} in your browser", { url: p.link })}>{p.name}</button>
+            : p.name}</span>
+        )) : t("Nobody yet. Monthly supporters on Ko-fi can have their name here")}</span>
+      </span>
+    </div>
   );
 }
 

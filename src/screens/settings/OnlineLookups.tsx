@@ -1,10 +1,10 @@
 // Settings, Feedback and privacy, Online lookups: the requests gachamod makes by itself to sites other than
 // GameBanana's mod lists (App Store icons, game wiki portraits, the daily character list, the remote game data,
-// extension lists, the hand-picked mods for the mod of the day), each with a switch, who is asked and what is sent. Every one is on until
+// extension lists, the hand-picked mods for the mod of the day, the supporters list), each with a switch, who is asked and what is sent. Every one is on until
 // turned off. The same switches show where they are used (Extensions, Fun extras) and share one state.
 // Owner: SETTINGS/AI area.
 import { handPicksPref } from "../browse/bannerPicks";
-import { onlineCharactersPref, onlineExtensionsPref, onlineGameDataPref, onlinePicturesPref } from "../../lib/prefs";
+import { onlineCharactersPref, onlineExtensionsPref, onlineGameDataPref, onlinePicturesPref, onlineSupportersPref } from "../../lib/prefs";
 import { refreshGameData } from "../../lib/remoteGames";
 import { go } from "../../lib/store";
 import { t } from "../../lib/i18n";
@@ -16,6 +16,7 @@ export function OnlineLookupsSection() {
   const characters = onlineCharactersPref.use();
   const motd = handPicksPref.use();
   const gameData = onlineGameDataPref.use();
+  const supporters = onlineSupportersPref.use();
   return (
     <Panel title={t("Online lookups")} icon="web" id="lookups">
       <div className="set-rows">
@@ -41,6 +42,10 @@ export function OnlineLookupsSection() {
         <SetRow id="set-lookups-motd" label={t("Mod of the day")}
           tip={t("Reads my list of picked mods from GitHub (raw.githubusercontent.com) once a day, for the Mod of the day in Browse's banner. Nothing is sent but the request. Off: nothing is read and the banner shows a pick from GameBanana instead")}>
           <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by me") : t("Mod of the day: picked from GameBanana"))} />
+        </SetRow>
+        <SetRow id="set-lookups-supporters" label={t("Supporters list")}
+          tip={t("Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with")}>
+          <Toggle checked={supporters} onChange={(v) => void onlineSupportersPref.set(v, v ? t("Turned on the supporters list") : t("Turned off the supporters list"))} />
         </SetRow>
         <div className="set-note row">
           <span className="hint">{t("Checks for new versions of gachamod and your mods have their own switches")}</span>

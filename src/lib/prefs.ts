@@ -195,6 +195,8 @@ export const onlineCharactersPref = boolPref("online.characters", true);
 export const onlineExtensionsPref = boolPref("online.extensions", true);
 /** Reading the remote game data from GitHub every 6 hours at most (lib/remoteGames.ts). */
 export const onlineGameDataPref = boolPref("online.gameData", true);
+/** Reading the supporters list from GitHub once a day for Settings, About (lib/supporters.ts). */
+export const onlineSupportersPref = boolPref("online.supporters", true);
 
 /** The quickstart shortcut opens gachamod's window too. Off, only the game comes up (src-tauri background.rs reads
  *  "quickstart.open"). */

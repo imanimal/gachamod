@@ -2857,7 +2857,6 @@
  "Any colour": "Любой цвет",
  "From this PC": "С этого ПК",
  "Icons": "Значки",
- "Emoji": "Эмодзи",
  "Pick another picture": "Выбрать другую картинку",
  "Pick a picture": "Выбрать картинку",
  "Use the name's first letters instead": "Использовать первые буквы названия",
@@ -7549,5 +7548,13 @@
  "Liked": "Лайкнуто",
  "Like": "Лайк",
  "Hide advanced settings": "Скрыть дополнительные настройки",
- "Opens {page}. Ctrl+Page Down does it too": "Открывает {page}. То же делает Ctrl+Page Down"
+ "Opens {page}. Ctrl+Page Down does it too": "Открывает {page}. То же делает Ctrl+Page Down",
+ "Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first": "Открывает {url} в браузере. Ежемесячные спонсоры могут указать здесь своё имя и читать посты только для участников, а их запросы функций я читаю первыми",
+ "Join monthly": "Поддерживать ежемесячно",
+ "Supporters": "Спонсоры",
+ "Nobody yet. Monthly supporters on Ko-fi can have their name here": "Пока никого. Ежемесячные спонсоры на Ko-fi могут указать здесь своё имя",
+ "Supporters list": "Список спонсоров",
+ "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "Раз в день читает с GitHub (raw.githubusercontent.com) мой список спонсоров для страницы «О программе». Кроме самого запроса ничего не отправляется. Если выключено, страница «О программе» показывает список, который был в этой версии",
+ "Turned on the supporters list": "Список спонсоров включён",
+ "Turned off the supporters list": "Список спонсоров выключен"
 }

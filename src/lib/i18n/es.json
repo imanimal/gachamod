@@ -2724,7 +2724,6 @@
  "Any colour": "Cualquier color",
  "From this PC": "Desde esta PC",
  "Icons": "Íconos",
- "Emoji": "Emoji",
  "Pick another picture": "Elegir otra imagen",
  "Pick a picture": "Elegir una imagen",
  "Use the name's first letters instead": "Usar las iniciales del nombre",
@@ -7245,5 +7244,13 @@
  "Liked": "Te gusta",
  "Like": "Me gusta",
  "Hide advanced settings": "Ocultar configuración avanzada",
- "Opens {page}. Ctrl+Page Down does it too": "Abre {page}. Ctrl+Av Pág también lo hace"
+ "Opens {page}. Ctrl+Page Down does it too": "Abre {page}. Ctrl+Av Pág también lo hace",
+ "Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first": "Abre {url} en tu navegador. Quienes apoyan cada mes pueden poner su nombre aquí, ver publicaciones solo para miembros y que lea primero sus pedidos de funciones",
+ "Join monthly": "Apoyar cada mes",
+ "Supporters": "Quienes apoyan",
+ "Nobody yet. Monthly supporters on Ko-fi can have their name here": "Nadie todavía. Quienes apoyan cada mes en Ko-fi pueden tener su nombre aquí",
+ "Supporters list": "Lista de quienes apoyan",
+ "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "Lee de GitHub (raw.githubusercontent.com) mi lista de quienes apoyan, una vez al día, para la página Acerca de. No se envía nada más que la solicitud. Desactivado: la página Acerca de muestra la lista que trae esta versión",
+ "Turned on the supporters list": "Se activó la lista de quienes apoyan",
+ "Turned off the supporters list": "Se desactivó la lista de quienes apoyan"
 }

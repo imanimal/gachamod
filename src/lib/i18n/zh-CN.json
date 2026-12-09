@@ -2193,7 +2193,6 @@
  "Any colour": "任意颜色",
  "From this PC": "从这台电脑",
  "Icons": "图标",
- "Emoji": "表情",
  "Pick another picture": "选择其他图片",
  "Pick a picture": "选择图片",
  "Use the name's first letters instead": "改用名称的首字母",
@@ -6243,5 +6242,13 @@
  "Liked": "已点赞",
  "Like": "点赞",
  "Hide advanced settings": "隐藏高级设置",
- "Opens {page}. Ctrl+Page Down does it too": "打开{page}。Ctrl+Page Down 也可以"
+ "Opens {page}. Ctrl+Page Down does it too": "打开{page}。Ctrl+Page Down 也可以",
+ "Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first": "在浏览器中打开 {url}。每月支持者可以把名字列在这里，查看仅限会员的帖子，功能请求也会优先被我看到",
+ "Join monthly": "每月支持",
+ "Supporters": "支持者",
+ "Nobody yet. Monthly supporters on Ko-fi can have their name here": "还没有人。Ko-fi 上的每月支持者可以把名字列在这里",
+ "Supporters list": "支持者名单",
+ "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "每天从 GitHub（raw.githubusercontent.com）读取一次我的支持者名单，用于“关于”页面。除请求本身外不发送任何内容。关闭时：“关于”页面显示此版本自带的名单",
+ "Turned on the supporters list": "已开启支持者名单",
+ "Turned off the supporters list": "已关闭支持者名单"
 }

@@ -59,6 +59,7 @@ Taimanin) keep their English names except in Chinese, where the official ones ar
 | Delete for good (skip the Recycle Bin) | 永久删除 | Eliminar para siempre | Excluir de vez | Удалить навсегда |
 | Other managers (other mod managers) | 其他管理器 | Otros gestores | Outros gerenciadores | Другие менеджеры |
 | Support links (a creator's Patreon, Ko-fi) | 支持链接 | Enlaces de apoyo | Links de apoio | Ссылки поддержки |
+| Supporters (people who tip gachamod monthly on Ko-fi) | 支持者 | quienes apoyan | apoiadores | спонсоры |
 | Test the in-game menu | 测试游戏内菜单 | Probar el menú en el juego | Testar o menu no jogo | Протестировать внутриигровое меню |
 | Put back / Forget (in the trash) | 恢复 / 忘记 | Restaurar / Olvidar | Restaurar / Esquecer | Вернуть / Забыть |
 | toggles (key-switched options inside a mod) | 切换项 | opciones | opções | переключатели |

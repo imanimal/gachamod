@@ -424,8 +424,9 @@ UI:
   `profiles/data.ts`) the card's key reads "(off)" and opens Settings, Hotkeys; the editor's hint and the menu's tip
   say the key does nothing. `requestEdit(id, "all" | "rename" | "hotkey")` lets a menu anywhere open the editor: it
   goes to Profiles, which answers it (Rename on a profile's own page turns its heading into a field instead).
-  `ProfileIcon`'s `profileFace` picks the fallback picture (emoji, character portrait, the layers glyph for "Default",
-  initials) for the cards and the sidebar's mini thumbnails.
+  `ProfileIcon`'s `profileFace` picks the fallback picture (line icon, character portrait, the layers glyph for
+  "Default", initials) for the cards and the sidebar's mini thumbnails. An emoji stored by an older version shows as
+  the closest line icon (`profileIconValue`), and one it doesn't know as no icon.
   - A profile's page (`ProfilePage.tsx`, keyed by the profile so another profile's page never shows the last one's
     mods while its own load): the heading renames on a click (`RenameTitle`), the icon opens the icon and colour
     picker beside it (saved as one step when the picker closes). Tabs "In this profile" (the default: the mods on in
