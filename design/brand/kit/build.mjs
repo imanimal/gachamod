@@ -189,11 +189,12 @@ const lockupV = (look, width, opts = {}) => {
     ${iconAt(id, look, 346, -454, 256)}${wordmarkBody(id, look, opts)}</svg>`;
 };
 
-// The g on its own tile, for avatars and places too small for the wordmark.
-const gMarkSvg = (size, { tile = true, edition = "flat" } = {}) => {
-  const id = nextId(), k = tile ? 1.25 : 1.05;
-  const body = `<g transform="translate(${128 - 55 * k} ${128 + 29 * k}) scale(${k})">${gGlyph(id, "dark", { edition })}</g>`;
-  return svg("0 0 256 256", size, size, (tile ? TILE : `<rect width="256" height="256" fill="${INK}"/>`) + body, id);
+// The capsule without its tile or shadow on a plain plate, for profile pictures cut to a circle. The drawing spans
+// about x 40 to 213 and y 24 to 226, so at this scale it keeps clear of the circle's edge.
+const avatarCircleSvg = (size) => {
+  const id = nextId(), k = 0.94;
+  const body = `<g transform="translate(${f(128 - 127 * k)} ${f(128 - 125 * k)}) scale(${k})">${capsule(id, { shadow: false })}</g>`;
+  return svg("0 0 256 256", size, size, `<rect width="256" height="256" fill="${INK}"/>` + body, id);
 };
 
 // ---- Logo files ----
@@ -202,8 +203,6 @@ const files = {
   "icon.svg": iconSvg(1024),
   "icon-small.svg": iconSmallSvg(32),
   "icon-one-colour.svg": iconMonoSvg(1024, LILAC, INK),
-  "g-mark.svg": gMarkSvg(1024),
-  "g-mark-shaded.svg": gMarkSvg(1024, { edition: "shaded" }),
   "wordmark-shaded-on-dark.svg": wordmarkSvg("dark", 960, { edition: "shaded" }),
   "wordmark-shaded-on-light.svg": wordmarkSvg("light", 960, { edition: "shaded" }),
   "logo-shaded-on-dark.svg": lockupH("dark", 1226, { edition: "shaded" }),
@@ -269,8 +268,8 @@ const promos = [
       <p class="at games" style="left:96px;bottom:80px;font-size:24px">${GAMES}</p>`,
   },
   {
-    file: "avatar-g-512", w: 512, h: 512, use: "Profile picture where it's cut to a circle (Discord, GameBanana, Reddit). The g stays inside the circle.",
-    body: gMarkSvg(512, { tile: false }),
+    file: "avatar-circle-512", w: 512, h: 512, use: "Profile picture where it's cut to a circle (Discord, GameBanana, Reddit). The capsule stays inside the circle.",
+    body: avatarCircleSvg(512),
   },
   {
     file: "avatar-icon-512", w: 512, h: 512, use: "Profile picture where it stays square, and the app's store or download page.",
@@ -298,22 +297,21 @@ for (const p of promos) {
   writeFileSync(html, page(p.w, p.h, p.body));
   shoot(html, join(promo, p.file + ".png"), p.w, p.h);
 }
-for (const [name, size] of [["icon-1024", 1024], ["g-mark-1024", 1024]]) {
-  const html = join(promo, name + ".html");
-  const body = name.startsWith("icon") ? iconSvg(size) : gMarkSvg(size);
-  writeFileSync(html, `<!doctype html><style>html,body{margin:0;background:transparent}</style>${body}`);
-  shoot(html, join(promo, name + ".png"), size, size, true);
+{
+  const html = join(promo, "icon-1024.html");
+  writeFileSync(html, `<!doctype html><style>html,body{margin:0;background:transparent}</style>${iconSvg(1024)}`);
+  shoot(html, join(promo, "icon-1024.png"), 1024, 1024, true);
 }
 
 {
   const html = join(promo, "g-editions.html");
-  writeFileSync(html, page(1200, 900, `
-    <div class="at" style="left:60px;top:60px;width:520px;display:grid;justify-items:center;gap:36px">${gMarkSvg(260)}${wordmarkSvg("dark", 500)}<p class="games" style="font-size:22px">Flat</p></div>
-    <div class="at" style="left:620px;top:60px;width:520px;display:grid;justify-items:center;gap:36px">${gMarkSvg(260, { edition: "shaded" })}${wordmarkSvg("dark", 500, { edition: "shaded" })}<p class="games" style="font-size:22px">Shaded</p></div>
-    <div class="at" style="left:0;top:640px;width:1200px;height:260px;background:${PAPER}"></div>
-    <div class="at" style="left:60px;top:700px">${wordmarkSvg("light", 500)}</div>
-    <div class="at" style="left:640px;top:700px">${wordmarkSvg("light", 500, { edition: "shaded" })}</div>`));
-  shoot(html, join(promo, "g-editions.png"), 1200, 900);
+  writeFileSync(html, page(1200, 560, `
+    <div class="at" style="left:60px;top:80px;width:520px;display:grid;justify-items:center;gap:36px">${wordmarkSvg("dark", 500)}<p class="games" style="font-size:22px">Flat</p></div>
+    <div class="at" style="left:620px;top:80px;width:520px;display:grid;justify-items:center;gap:36px">${wordmarkSvg("dark", 500, { edition: "shaded" })}<p class="games" style="font-size:22px">Shaded</p></div>
+    <div class="at" style="left:0;top:340px;width:1200px;height:220px;background:${PAPER}"></div>
+    <div class="at" style="left:70px;top:394px">${wordmarkSvg("light", 500)}</div>
+    <div class="at" style="left:630px;top:394px">${wordmarkSvg("light", 500, { edition: "shaded" })}</div>`));
+  shoot(html, join(promo, "g-editions.png"), 1200, 560);
 }
 
 if (process.argv[2] === "try") {
@@ -387,25 +385,22 @@ const sheet = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 
   <h2>The g</h2>
   <p>Every letter is drawn from one circle and one stroke width, so the wordmark is never typed in a font. The g's
-  bowl is the capsule from the icon, with its lid tipped a little open. On its own it's the avatar and the mark for
-  spaces too small for the full name.</p>
-  <div class="row">
-    <div class="panel dark" style="display:grid;place-items:center">${gMarkSvg(240)}</div>
-    <div class="panel dark" style="display:grid;place-items:center">
-      <svg ${NS} viewBox="-30 -170 200 240" width="240" height="288">
-        <g stroke="#ffffff22" stroke-width="1.5"><path d="M-30 0 H170 M-30 -100 H170 M-30 -150 H170 M-30 50 H170"/></g>
-        ${(() => { const id = nextId(); return `<defs>${paints(id)}</defs>${gGlyph(id, "dark")}`; })()}
-        <g fill="#7c8598" font-size="11" font-family="Manrope"><text x="110" y="-4">baseline</text><text x="110" y="-104">x-height</text><text x="110" y="-154">ascender</text><text x="110" y="46">descender</text></g>
-      </svg>
-    </div>
+  bowl is the capsule from the icon, with its lid tipped a little open. The g only ever appears inside the wordmark,
+  never on its own. Where the full name doesn't fit, use the icon.</p>
+  <div class="panel dark" style="display:grid;place-items:center">
+    <svg ${NS} viewBox="-30 -170 200 240" width="240" height="288">
+      <g stroke="#ffffff22" stroke-width="1.5"><path d="M-30 0 H170 M-30 -100 H170 M-30 -150 H170 M-30 50 H170"/></g>
+      ${(() => { const id = nextId(); return `<defs>${paints(id)}</defs>${gGlyph(id, "dark")}`; })()}
+      <g fill="#7c8598" font-size="11" font-family="Manrope"><text x="110" y="-4">baseline</text><text x="110" y="-104">x-height</text><text x="110" y="-154">ascender</text><text x="110" y="46">descender</text></g>
+    </svg>
   </div>
 
   <h2>Two editions of the g</h2>
   <p>Flat, with plain fills, is the one to use. Shaded, where the bowl and the stem share one gradient like the icon, is there for
   big prints next to the icon.</p>
   <div class="row">
-    <div class="panel dark" style="display:grid;place-items:center;gap:28px">${gMarkSvg(200)}${wordmarkSvg("dark", 420)}<span class="dim">Flat</span></div>
-    <div class="panel dark" style="display:grid;place-items:center;gap:28px">${gMarkSvg(200, { edition: "shaded" })}${wordmarkSvg("dark", 420, { edition: "shaded" })}<span class="dim">Shaded</span></div>
+    <div class="panel dark" style="display:grid;place-items:center;gap:28px">${wordmarkSvg("dark", 420)}<span class="dim">Flat</span></div>
+    <div class="panel dark" style="display:grid;place-items:center;gap:28px">${wordmarkSvg("dark", 420, { edition: "shaded" })}<span class="dim">Shaded</span></div>
   </div>
   <div class="row" style="margin-top:14px">
     <div class="panel light">${wordmarkSvg("light", 420)}</div>
@@ -441,7 +436,7 @@ const sheet = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 
   <h2>Space and size</h2>
   <p>Keep a gap around the logo at least as tall as the a. Below 120 px wide the wordmark gets hard to read, so use the
-  g or the icon instead.</p>
+  icon instead.</p>
 
   <h2>Don't</h2>
   <div class="dont">
