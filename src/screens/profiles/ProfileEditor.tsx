@@ -17,20 +17,18 @@ import { isAdult } from "../../lib/adult";
 import { closeNewProfile, makeProfile, patchProfile, requestEdit, useNewProfileRequest, type NewStart } from "./actions";
 import { knownProfiles, openHotkeySettings, useCharacters, useHotkeysOn } from "./data";
 import { HotkeyField } from "./HotkeyField";
-import { PROFILE_GLYPHS, ProfileIcon } from "./ProfileIcon";
+import { PROFILE_GLYPHS, ProfileIcon, profileIconValue } from "./ProfileIcon";
 import { LazyImg } from "../../ui/LazyImg";
 
-const EMOJIS = ["⭐", "🔥", "🌙", "☀️", "🌸", "🌊", "⚡", "❄️", "🍀", "🎀", "💎", "🗡️", "🛡️", "🎮", "🎧", "🎵", "📸", "🏖️", "🎃", "🎄",
-  "🦈", "🐱", "🐰", "🦊", "🐺", "🐉", "🦋", "🍓", "🍜", "☕", "💜", "💙", "💚", "🧡", "🖤", "🤍", "👑", "🌈", "🚀", "🏆"];
 /** Preset profile colours. */
 export const PROFILE_COLORS = ["#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#eab308", "#f97316", "#ef4444", "#ec4899", "#64748b"];
 
-type IconTab = "picture" | "icons" | "emoji" | "character";
+type IconTab = "picture" | "icons" | "character";
 type BannerTab = "file" | "mods" | "link";
 type Open = "icon" | "banner" | null;
 
-const tabOf = (icon: string): IconTab => (!icon || icon.startsWith("img:") ? "picture" : icon.startsWith("char:") ? "character"
-  : icon.startsWith("icon:") ? "icons" : "emoji");
+/** `icon` as profileIconValue() reads it. */
+const tabOf = (icon: string): IconTab => (icon.startsWith("char:") ? "character" : icon.startsWith("icon:") ? "icons" : "picture");
 const PICTURE_TYPES = ["png", "jpg", "jpeg", "webp", "gif"];
 
 /** A picture from the user's PC: its path in the app, or (in the browser demo, which can't see paths) its data. Null
@@ -215,7 +213,9 @@ function useFocusIn(ref: RefObject<HTMLElement | null>) {
 /** The icon and colour picker: the editor's, and the one a profile's page opens from its icon. */
 export function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
   { game: GameId; icon: string; color: string; name: string; chars: Character[]; onIcon: (v: string) => void; onColor: (v: string) => void }) {
-  const [tab, setTab] = useState<IconTab>(() => tabOf(icon));
+  // an emoji from an older version counts as the line icon that replaced it, so that tile shows picked
+  const cur = profileIconValue(icon);
+  const [tab, setTab] = useState<IconTab>(() => tabOf(cur));
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
   useFocusIn(box);
@@ -243,7 +243,7 @@ export function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
         </label>
       </div>
       <Tabs<IconTab> value={tab} onChange={setTab} tabs={[{ value: "picture", label: t("From this PC") }, { value: "icons", label: t("Icons") },
-        { value: "emoji", label: t("Emoji") }, { value: "character", label: charNoun(game, true) }]} />
+        { value: "character", label: charNoun(game, true) }]} />
       {tab === "picture" && (
         <div className="pe-file">
           {picture && <ProfileIcon profile={{ icon, name, color }} chars={chars} size={56} />}
@@ -256,22 +256,15 @@ export function IconPicker({ game, icon, color, name, chars, onIcon, onColor }:
       )}
       {tab === "icons" && (
         <div className="pe-grid" role="radiogroup" aria-label={t("Icon")} style={fill}>
-          <button type="button" role="radio" aria-checked={!icon} className={`pe-tile pe-initials${!icon ? " on" : ""}`} title={/^default$/i.test(name.trim()) ? t("No icon: the layers mark") : t("No icon: the name's first letters")} onClick={() => onIcon("")}>Aa</button>
+          <button type="button" role="radio" aria-checked={!cur} className={`pe-tile pe-initials${!cur ? " on" : ""}`} title={/^default$/i.test(name.trim()) ? t("No icon: the layers mark") : t("No icon: the name's first letters")} onClick={() => onIcon("")}>Aa</button>
           {PROFILE_GLYPHS.map((g) => {
             const v = `icon:${g}`;
             return (
-              <button key={g} type="button" role="radio" aria-checked={icon === v} className={`pe-tile${icon === v ? " on" : ""}`} title={g.charAt(0).toUpperCase() + g.slice(1)} onClick={() => onIcon(v)}>
+              <button key={g} type="button" role="radio" aria-checked={cur === v} className={`pe-tile${cur === v ? " on" : ""}`} title={g.charAt(0).toUpperCase() + g.slice(1)} onClick={() => onIcon(v)}>
                 <Icon name={g} />
               </button>
             );
           })}
-        </div>
-      )}
-      {tab === "emoji" && (
-        <div className="pe-grid" role="radiogroup" aria-label={t("Emoji")}>
-          {EMOJIS.map((e) => (
-            <button key={e} type="button" role="radio" aria-checked={icon === e} className={`pe-tile pe-emoji${icon === e ? " on" : ""}`} onClick={() => onIcon(e)}>{e}</button>
-          ))}
         </div>
       )}
       {tab === "character" && (

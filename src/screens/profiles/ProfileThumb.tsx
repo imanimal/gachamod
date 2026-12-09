@@ -9,7 +9,7 @@ import { modAdult } from "../library/Preview";
 import { onApp } from "../../lib/store";
 import { held } from "../../lib/tauri";
 import { useCharacters } from "./data";
-import { ProfileIcon } from "./ProfileIcon";
+import { ProfileIcon, profileIconValue } from "./ProfileIcon";
 import { LazyImg } from "../../ui/LazyImg";
 
 const TTL = 20_000;
@@ -103,7 +103,7 @@ export function ProfileThumb({ game, profileId, size = "card", className, profil
 
   if (size === "mini") {
     // an icon the user picked wins over the mods' pictures
-    const first = p?.icon ? undefined : ok[0];
+    const first = profileIconValue(p?.icon) ? undefined : ok[0];
     return (
       <span className={`pthumb pthumb-mini${first ? " has-img" : ""}${className ? ` ${className}` : ""}`} style={{ ...color, width: px, height: px }}>
         {first ? <LazyImg src={pick(first)} alt="" decoding="async" draggable={false} onError={() => lose(pick(first))} />

@@ -150,7 +150,8 @@ export interface Profile {
   id: number;
   game: GameId;
   name: string;
-  /** An emoji, or "char:<Character name>". */
+  /** "icon:<name>" (a line icon), "img:<path>" or "char:<Character name>". Older versions stored an emoji, which
+   *  profileIconValue() in screens/profiles/ProfileIcon.tsx reads as a line icon. */
   icon: string | null;
   color: string | null;
   banner: string | null;

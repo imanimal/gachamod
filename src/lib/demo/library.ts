@@ -422,14 +422,14 @@ export function registerLibraryDemo() {
     demoDb.owned.set("ww", new Set(["Rover Female", "Jinhsi", "Changli", "Verina"]));
     // two profiles per game: what is on now, and a second one
     const second: Record<string, [string, string, string, string]> = {
-      zzz: ["Victoria Housekeeping", "🦈", "#3aa7a3", "Ellen, Lycaon's crew, and the maid outfits"],
-      gi: ["Fontaine nights", "🌊", "#4f7cff", "Furina and Arlecchino skins for the Fontaine quests"],
-      ww: ["Beach day", "🏖️", "#ffb547", "Summer outfits only"],
+      zzz: ["Victoria Housekeeping", "icon:fish", "#3aa7a3", "Ellen, Lycaon's crew, and the maid outfits"],
+      gi: ["Fontaine nights", "icon:waves", "#4f7cff", "Furina and Arlecchino skins for the Fontaine quests"],
+      ww: ["Beach day", "icon:umbrella", "#ffb547", "Summer outfits only"],
     };
     for (const game of ["zzz", "gi", "ww"]) {
       const list = profilesOf(game);
       const first = list[0]!;
-      first.icon = "⭐"; first.color = "#8b5cf6"; first.description = "What I play with most days";
+      first.icon = "icon:star"; first.color = "#8b5cf6"; first.description = "What I play with most days";
       first.banner = mods(game).find((m) => m.enabled)?.preview ?? null;
       const [name, icon, color, description] = second[game]!;
       const p = newProfile(game, name, { icon, color, description, banner: mods(game)[1]?.preview ?? null, updatedAt: demoNow() - 86400 * 4 });

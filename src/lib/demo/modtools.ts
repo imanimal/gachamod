@@ -295,7 +295,7 @@ function demoPackInspect(path: string): PackPreview {
       });
     }
     part.profiles.forEach((name, i) => profiles.push({
-      game: part.game, name, icon: i === 0 ? "🌙" : null, color: i === 0 ? "#7a5cff" : null, description: null, active: i === 0, mods: part.mods.length,
+      game: part.game, name, icon: i === 0 ? "icon:moon" : null, color: i === 0 ? "#7a5cff" : null, description: null, active: i === 0, mods: part.mods.length,
     }));
     games.push({ game: part.game, name: g?.name ?? part.game, ready: !!g?.modsDir, note: g?.modsDir ? null : `${g?.name ?? part.game} isn't set up here.`, mods: part.mods.length, profiles: part.profiles.length });
   }

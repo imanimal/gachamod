@@ -571,7 +571,7 @@ mod tests {
         db.set_setting("zzz.profileVarsPending", "3").unwrap();
         db.set_setting("gb.apiToken", "hidden").unwrap();
         let p = crate::profiles::create(&db, "zzz", "Summer", None).unwrap();
-        crate::profiles::update(&db, p.id, &crate::model::ProfilePatch { color: Some("#ff8800".into()), icon: Some("🌞".into()), ..Default::default() }).unwrap();
+        crate::profiles::update(&db, p.id, &crate::model::ProfilePatch { color: Some("#ff8800".into()), icon: Some("icon:sun".into()), ..Default::default() }).unwrap();
         db
     }
 

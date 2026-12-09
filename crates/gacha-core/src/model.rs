@@ -235,7 +235,8 @@ pub struct Profile {
     pub id: i64,
     pub game: GameId,
     pub name: String,
-    /// An emoji, or "char:<Character name>" to use that character's icon.
+    /// "icon:<name>" (a line icon from the app's set), "img:<path>" (a picture), or "char:<Character name>" to use
+    /// that character's icon. Older versions stored an emoji; the UI reads those as the closest line icon.
     pub icon: Option<String>,
     /// #rrggbb
     pub color: Option<String>,
