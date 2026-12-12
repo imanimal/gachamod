@@ -1072,6 +1072,7 @@ mod ef {
 
 /// A Windows font: a face name, a size in pixels, a weight, italic, and extra space between letters.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Font { face: &'static str, size: u32, weight: u32, italic: bool, track: i32 }
 
 impl Look {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { RowLabel } from "../../ui/kit";
 import { errorText, settings, xxmi } from "../../lib/api";
 import { toast } from "../../ui/toast";
+import { runsHere } from "../../lib/platform";
 
 // ── a setting with a default, saved on change ──
 
@@ -22,7 +23,12 @@ export function useSetting(key: string, fallback: string): [string, (v: string) 
 
 /** One row: a label, an optional short hint under it, the control on the right. `tip` is a hover tip on the label
  *  for terms a basic modder may not know. */
-export function SetRow({ id, label, hint, tip, children }: { id?: string; label: string; hint?: string; tip?: string; children: ReactNode }) {
+type RowProps = { id?: string; label: string; hint?: string; tip?: string; children: ReactNode };
+
+/** A row that needs Windows (lib/platform.ts) isn't drawn anywhere else. */
+export function SetRow(props: RowProps) { return runsHere(props.id) ? <Row {...props} /> : null; }
+
+function Row({ id, label, hint, tip, children }: RowProps) {
   const labelId = useId();
   const row = useRef<HTMLDivElement>(null);
   // A row whose only control is a switch flips it when its name is clicked, like a checkbox label

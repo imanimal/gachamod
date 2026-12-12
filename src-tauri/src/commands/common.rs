@@ -45,8 +45,15 @@ pub fn reveal_path(path: String) -> Result<()> {
         std::process::Command::new("explorer").raw_arg(format!("/select,\"{path}\"")).spawn()?;
         Ok(())
     }
+    // Linux file managers don't share a way to select a file, so the folder it's in opens
     #[cfg(not(windows))]
-    open_with_shell(&path)
+    {
+        let p = std::path::Path::new(&path);
+        match p.parent() {
+            Some(dir) if !p.is_dir() => open_with_shell(&dir.to_string_lossy()),
+            _ => open_with_shell(&path),
+        }
+    }
 }
 
 /// Open a web link in the default browser.

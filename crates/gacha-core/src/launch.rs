@@ -756,7 +756,7 @@ fn start_from_explorer(file: &Path, params: &str, dir: &Path) -> windows::core::
 #[derive(Debug, Clone)]
 pub struct Proc { pub pid: u32, pub name: String }
 
-/// Every running process (one Toolhelp snapshot, a few milliseconds).
+/// Every running process (one Toolhelp snapshot, a few milliseconds; on Linux one pass over /proc).
 pub fn processes() -> Vec<Proc> {
     #[cfg(windows)]
     {
@@ -779,8 +779,32 @@ pub fn processes() -> Vec<Proc> {
         }
         out
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+        let mut out = Vec::with_capacity(256);
+        for e in dir.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let cmdline = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+            let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+            let name = proc_name(&cmdline, &comm);
+            if !name.is_empty() { out.push(Proc { pid, name }); }
+        }
+        out
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     { Vec::new() }
+}
+
+/// A process's name from its /proc files: the file name of the program in `cmdline`, else `comm`. A game under
+/// Wine or Proton has its Windows path there ("Z:\games\Genshin Impact game\GenshinImpact.exe"), so the name is
+/// the exe's, as on Windows. `comm` alone won't do: Linux cuts it to 15 characters ("GenshinImpact.e").
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+fn proc_name(cmdline: &[u8], comm: &str) -> String {
+    let first = cmdline.split(|&b| b == 0).next().unwrap_or_default();
+    let first = String::from_utf8_lossy(first);
+    let name = first.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    if name.is_empty() { comm.trim().to_string() } else { name.to_string() }
 }
 
 /// Exe names match without regard to case ("genshinimpact.EXE" is "GenshinImpact.exe").
@@ -844,12 +868,23 @@ mod tests {
     fn snapshot_is_quick_and_sees_itself() {
         let t = std::time::Instant::now();
         let procs = processes();
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "linux")) {
             // generous: other test threads and a busy PC share this time (a snapshot alone takes a few ms)
             assert!(t.elapsed().as_millis() < 1500, "took {:?}", t.elapsed());
             let me = std::process::id();
             assert!(procs.iter().any(|p| p.pid == me));
         }
+    }
+
+    #[test]
+    fn names_a_linux_process_by_its_program_file() {
+        assert_eq!(proc_name(b"/usr/bin/steam\0-silent\0", "steam\n"), "steam");
+        assert_eq!(proc_name(br"Z:\games\Genshin Impact game\GenshinImpact.exe", "GenshinImpact.e\n"), "GenshinImpact.exe");
+        assert_eq!(proc_name(b"C:\\users\\steamuser\\AppData\\Roaming\\XXMI Launcher\\Resources\\Bin\\XXMI Launcher.exe\0--nogui\0", "XXMI Launcher.e\n"), "XXMI Launcher.exe");
+        // a kernel thread has no command line
+        assert_eq!(proc_name(b"", "kworker/0:1\n"), "kworker/0:1");
+        let procs = vec![p(7, &proc_name(br"Z:\g\ZenlessZoneZero.exe", "ZenlessZoneZero\n"))];
+        assert_eq!(running_in(&procs), vec!["zzz"]);
     }
 
     #[test]

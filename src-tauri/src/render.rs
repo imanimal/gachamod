@@ -7,7 +7,9 @@
 //! hidden and shown (`recover`). Owner: SYSTEM area.
 use gacha_core::render_log as rl;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
+#[cfg(windows)]
+use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
 
@@ -112,6 +114,7 @@ pub fn probe<R: Runtime>(w: &WebviewWindow<R>) -> (String, Option<Vec<u8>>) {
         }
     }
     out.push_str(&format!("Last key press or mouse move: {:.1} s ago\r\n", rl::idle().as_secs_f32()));
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut picture = None;
     #[cfg(windows)]
     {

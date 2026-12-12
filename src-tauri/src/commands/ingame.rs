@@ -68,7 +68,10 @@ pub async fn live_menu_set(app: tauri::AppHandle, st: State<'_, AppState>, game:
 /// the window that asked. False: the player said no, and gachamod carries on as it was.
 #[tauri::command]
 pub async fn app_restart_admin(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<bool> {
+    #[cfg(windows)]
     let owner = window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(not(windows))]
+    let owner = 0;
     let r = blocking(move || gacha_core::devtools::restart_elevated(owner)).await;
     if !matches!(r, Ok(true)) {
         // Windows' prompt took the keyboard and owned the window for a while: make sure the window takes clicks and

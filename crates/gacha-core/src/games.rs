@@ -533,6 +533,7 @@ fn steam_app_dirs(app: u32) -> Vec<PathBuf> {
     }).collect()
 }
 
+#[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 fn gryphlink_paths(g: &GameDef) -> Vec<PathBuf> {
     let mut out = Vec::new();
     #[cfg(windows)]
@@ -573,6 +574,7 @@ pub fn gryphlink_launcher(game_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Value names from Windows' MuiCache and FeatureUsage keys: full exe paths of programs this user ran.
+#[cfg_attr(not(windows), allow(unused_mut))]
 fn registry_exe_folders() -> Vec<String> {
     let mut out = Vec::new();
     #[cfg(windows)]

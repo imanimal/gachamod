@@ -113,8 +113,8 @@ pub fn tail(max: usize) -> String {
 
 /// Take the user's own folder and account name out of text that leaves the computer.
 pub fn scrub(text: &str) -> String {
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let user = std::env::var("USERNAME").unwrap_or_default();
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
     scrub_with(text, &home, &user)
 }
 

@@ -1,0 +1,53 @@
+# Checks that gachamod compiles and its tests pass on Linux (docs/linux.md, phase 1). The Linux build only ever runs
+# here, so this is where a Windows-only call that slipped past a cfg shows up.
+name: Linux
+
+on:
+  push:
+    paths:
+      - "crates/**"
+      - "src-tauri/**"
+      - "src/**"
+      - "curated/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "index.html"
+      - ".github/workflows/linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what Tauri needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential pkg-config
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      # before cargo: the app embeds dist/ when it compiles
+      - run: npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # gachamod-setup is the Windows installer and is left out
+      - run: cargo check --workspace --exclude gachamod-setup
+      - run: cargo test -p gacha-core

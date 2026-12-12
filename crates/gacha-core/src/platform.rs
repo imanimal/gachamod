@@ -22,9 +22,12 @@ pub struct Integration {
 
 pub const SCHEME_ID: &str = "scheme:gachamod";
 pub const FILE_ID: &str = "file:.gachamod";
+#[cfg_attr(not(windows), allow(dead_code))]
 const PROG_ID: &str = "gachamod.pack";
 /// The pack extensions the file id covers: the current one first, which decides the status.
+#[cfg_attr(not(windows), allow(dead_code))]
 const PACK_EXTS: [&str; 2] = [".gmod", ".gachamod"];
+#[cfg_attr(not(windows), allow(dead_code))]
 const CLASSES: &str = r"Software\Classes";
 
 /// The exe path in a shell open command like `"C:\Apps\gachamod.exe" "%1"`.

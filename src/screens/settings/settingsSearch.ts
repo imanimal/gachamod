@@ -18,6 +18,7 @@ import { english, t } from "../../lib/i18n";
 import { gameShort } from "../../lib/games";
 import { nameSettingRows } from "../../lib/where";
 import { menuTestShown } from "../ingame/data";
+import { runsHere } from "../../lib/platform";
 
 /** Search words for "Mods from other managers": the names people know their old manager by. */
 export const MOVE_KEYWORDS = "other mod manager move switch from import migrate take over imm integrated mod manager no reload nrmm jasm ssi skinselectimpact xxmm xx mod manager zzz mod manager peaky gimm gmm wzmm emmm fairy's secret folder flairx wuwa mod manager hestia presets";
@@ -139,8 +140,8 @@ export const SECTIONS: SectionInfo[] = [
 /** The names of the panels under a page's "Advanced settings", and of the copies of other pages' panels drawn there
  *  too (`also`), for the row's tip. */
 export const morePanels = (page: string, ...also: string[]): string[] => [
-  ...SECTIONS.filter((s) => s.page === page && s.more).map((s) => s.label),
-  ...also.flatMap((id) => SECTIONS.filter((s) => s.id === id).map((s) => s.label)),
+  ...SECTIONS.filter((s) => s.page === page && s.more && runsHere(s.id)).map((s) => s.label),
+  ...also.flatMap((id) => SECTIONS.filter((s) => s.id === id && runsHere(id)).map((s) => s.label)),
 ];
 
 /** Single settings: [row id (a route section), the section it sits in, title, keywords, icon]. */
@@ -291,7 +292,7 @@ registerCommands("settings", () => {
   const g = currentGame();
   // the menu test is offered only to testers, and only in a game whose in-game menu isn't confirmed
   const menuTest = menuTestShown(g?.id);
-  const list: Command[] = SECTIONS.map((s) => {
+  const list: Command[] = SECTIONS.filter((s) => runsHere(s.id)).map((s) => {
     const page = PAGES.find((p) => p.id === s.page);
     return {
       id: `settings:${s.id}`, title: s.label, section: "Settings", icon: s.icon, keywords: `settings ${s.keywords}`,
@@ -302,6 +303,7 @@ registerCommands("settings", () => {
   for (const [section, panel, title, keywords, icon] of SETTINGS) {
     if (section.startsWith("set-ai-") && section !== "set-ai-show" && !aiShown("useful")) continue;
     if (section === "set-gamecheck" && !menuTest) continue;
+    if (!runsHere(section) || !runsHere(panel)) continue;
     // the id stays English: recent picks are remembered by it
     list.push({ id: `settings:${section}:${en(title)}`, title, section: "Settings", icon, keywords: `setting ${keywords}`, where: settingsWhere(panel),
       run: () => go({ view: "settings", section }) });

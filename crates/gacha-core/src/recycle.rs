@@ -1,5 +1,5 @@
-//! Deleting through the Recycle Bin, for files the user might want back (an uninstalled mod loader's files, a
-//! config they edited). Owner: SYSTEM.
+//! Deleting through the Recycle Bin (the desktop's trash on Linux), for files the user might want back (an
+//! uninstalled mod loader's files, a config they edited). Owner: SYSTEM.
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -101,12 +101,14 @@ fn imp(paths: &[&PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// Linux and macOS: the desktop's trash (on Linux the freedesktop one, `~/.local/share/Trash` or `.Trash-<uid>` on
+/// the path's own drive). A path it can't take is left where it is.
 #[cfg(not(windows))]
 fn imp(paths: &[&PathBuf]) -> Result<()> {
-    for p in paths {
-        if p.is_dir() { std::fs::remove_dir_all(p)?; } else { std::fs::remove_file(p)?; }
-    }
-    Ok(())
+    trash::delete_all(paths).map_err(|e| {
+        let still: Vec<String> = paths.iter().filter(|p| p.exists()).map(|p| name(p)).collect();
+        Error::Invalid(if still.is_empty() { format!("Couldn't move the files to the trash ({e})") } else { format!("Couldn't move {} to the trash ({e})", still.join(", ")) })
+    })
 }
 
 fn name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()) }

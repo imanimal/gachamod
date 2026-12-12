@@ -150,6 +150,7 @@ fn key_name(raw: &str) -> Option<String> {
 }
 
 /// A Windows virtual-key code as a key name.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn vk_name(vk: u32) -> Option<String> {
     Some(match vk {
         0x30..=0x39 | 0x41..=0x5A => char::from_u32(vk)?.to_string(),
@@ -465,6 +466,7 @@ pub(crate) fn obs(text: &str) -> Vec<OtherKey> {
 
 /// AMD Software: text values under `Software\AMD\DVR` like "Ctrl+Shift,I" (modifiers, a comma, the key) or "none".
 /// `HotkeysDisabled` turns them all off.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn amd(values: &[(String, String)], disabled: bool) -> Vec<OtherKey> {
     if disabled { return vec![]; }
     values.iter().filter(|(n, _)| n.ends_with("Hotkey") || n == "ToggleUpscaling").filter_map(|(name, value)| {
@@ -486,6 +488,7 @@ pub(crate) fn amd(values: &[(String, String)], disabled: bool) -> Vec<OtherKey> 
 /// Xbox Game Bar: the player's own shortcuts under `Software\Microsoft\Windows\CurrentVersion\GameDVR`, in pairs:
 /// `VKTakeScreenshot` holds a virtual-key code and `VKMTakeScreenshot` its modifiers (Ctrl 1, Alt 2, Shift 4, Win 8).
 /// 0 means none. The Win+Alt shortcuts it ships with aren't stored and can't clash.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn game_bar(values: &[(String, u32)]) -> Vec<OtherKey> {
     values.iter().filter(|(n, v)| n.starts_with("VK") && !n.starts_with("VKM") && *v != 0).filter_map(|(name, vk)| {
         let what = &name[2..];
@@ -505,6 +508,7 @@ pub(crate) fn game_bar(values: &[(String, u32)]) -> Vec<OtherKey> {
 /// NVIDIA App and GeForce Experience: binary values under `...\ShadowPlay\NVSPCAPS`. `DVRHKeyCount` says how many
 /// keys the combo has, and `DVRHKey0`, `DVRHKey1`... each hold one virtual-key code, modifiers first. The keys it
 /// ships with all have Alt and aren't written until changed.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn nvidia(values: &[(String, Vec<u8>)]) -> Vec<OtherKey> {
     let num = |name: &str| values.iter().find(|(n, _)| n == name).and_then(|(_, b)| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?)));
     values.iter().filter_map(|(name, _)| name.strip_suffix("Count").filter(|p| p.ends_with("HKey"))).filter_map(|prefix| {
@@ -557,6 +561,7 @@ pub(crate) fn steam(text: &str) -> Vec<OtherKey> {
 }
 
 /// Bandicam: its key names in the registry aren't known, so these are the keys it ships with.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn bandicam() -> Vec<OtherKey> {
     [("starts or stops recording", "F12"), ("takes a screenshot", "F11"), ("shows or hides the FPS counter", "F9")]
         .into_iter().map(|(does, key)| other("bandicam", "Bandicam", does, key.to_string(), true)).collect()

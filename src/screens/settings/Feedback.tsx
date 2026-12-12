@@ -10,6 +10,7 @@ import { restartAsAdmin } from "../../lib/elevation";
 import { closeFeedback, openFeedback, openGameCheck, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
 import { currentGame, currentRoute, useGame } from "../../lib/store";
 import { SetRow } from "./parts";
+import { onWindows } from "../../lib/platform";
 import { setTester, useMenuTestShown, useTester } from "../ingame/data";
 import { consolePref } from "../../dev/console/setting";
 import { t } from "../../lib/i18n";
@@ -247,7 +248,7 @@ export function AdminRow({ id }: { id?: string }) {
     // the row's own Restart as administrator button is right beside the switch, so no toast offers it again
     admin.setAlways(on).then(setAdmin).catch((e) => toast(errorText(e), true));
   };
-  if (!st) return null;
+  if (!st || !onWindows) return null;
   return (
     <div className="set-rows">
       <SetRow id={id} label={t("Run as administrator")} tip={ADMIN_TIP}

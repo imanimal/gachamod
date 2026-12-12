@@ -1,8 +1,10 @@
 # Linux support plan
 
-Not started. This is the plan to follow when told to "implement Linux". The goal is for gachamod to be the best
-supported mod manager on Linux, not a port that merely runs. The maintainer doesn't run Linux, so every Linux build
-and test runs in CI, and anything that touches a real game needs a Linux tester or a Steam Deck.
+Phase 1 (Build) is in: the app compiles for Linux and the core tests run there on every push. Phases 2 to 5 are
+not started, and nothing has run on a Linux desktop yet. This is the plan to follow when told to "implement Linux".
+The goal is for gachamod to be the best supported mod manager on Linux, not a port that merely runs. The maintainer
+doesn't run Linux, so every Linux build and test runs in CI, and anything that touches a real game needs a Linux
+tester or a Steam Deck.
 
 ## How the games run on Linux
 
@@ -13,22 +15,58 @@ through whatever runs it. Wine matches file names case-insensitively, Linux does
 
 IMM already ships deb, rpm, AppImage and flatpak builds (`docs/research.md`).
 
-## State of the code (2026-12-05)
+## State of the code (2026-12-12)
 
-- Tauri 2, Rust and React all build for Linux. The bundle is NSIS only (`src-tauri/tauri.conf.json`).
-- Windows-only code sits behind `#[cfg(windows)]` in about 25 files. Some `cfg(not(windows))` fallbacks exist
-  (`launch::shell_open` uses xdg-open, `launch::shell_start` spawns directly, `launch::processes` returns nothing).
-- Never compiled for Linux. There's no Linux target or WSL on the dev PC, so expect compile errors.
+- `.github/workflows/linux.yml` runs on ubuntu-22.04 for every push that touches the app: `npx tsc --noEmit`,
+  `npm run build`, `cargo check --workspace --exclude gachamod-setup` and `cargo test -p gacha-core`. `gachamod-setup`
+  is the Windows installer and has no Linux build.
+- The bundle is NSIS only (`src-tauri/tauri.conf.json`). No AppImage is built yet.
+- Windows-only code sits behind `#[cfg(windows)]`, each with a `cfg(not(windows))` twin in the same module that does
+  nothing or returns a plain error ("Saving keys works on Windows only").
+- Working Linux code so far:
+  - Data folder: Tauri's `app_data_dir`, which is `$XDG_DATA_HOME/app.gachamod.desktop` (`~/.local/share/...`).
+    `GACHAMOD_DATA` moves it, as on Windows.
+  - Trash: `recycle::to_recycle_bin` uses the `trash` crate (freedesktop trash).
+  - Processes: `launch::processes` reads `/proc/<pid>/cmdline` and names a process by its program file, so a game
+    under Wine shows as `GenshinImpact.exe`. `comm` is only the fallback because Linux cuts it to 15 characters.
+  - Logs sent as feedback have `$HOME` and `$USER` taken out (`logs::scrub`).
+  - `launch::shell_open` uses `xdg-open`. "Show in folder" opens the folder, since file managers don't share a
+    way to select a file.
+- Settings hides what needs Windows (`src/lib/platform.ts`, `WINDOWS_ONLY`): desktop shortcuts, 1-click links and
+  `.gmod` file types, hardware acceleration, the rendering log, the window cache limit and Run as administrator. A
+  hidden panel or row is also left out of both searches. Take an id out of that list when its Linux code lands.
+
+### Checking Linux from the Windows PC
+
+`node scripts/check-linux.mjs` type-checks the core, the app and their tests for `x86_64-unknown-linux-gnu`. It
+needs `rustup target add x86_64-unknown-linux-gnu`, MinGW's gcc and g++ on PATH and `npm run build` first. It only
+finds compile errors: nothing links or runs, so test failures show up in the Linux workflow and nowhere else.
+
+### Still shows on Linux and doesn't work yet
+
+These compile and fail with a plain message or do nothing. They belong to the phase named.
+
+- Game detection finds nothing: it reads the registry and Windows folders (phase 3). Picking a folder by hand is
+  phase 2.
+- XXMI: `xxmi::default_root` is `%APPDATA%\XXMI Launcher`, so XXMI is never found or installed (phase 3).
+- Launching a game spawns the exe directly, which can't work without Wine (phase 3).
+- GameBanana sign-in: `gb_browser` looks for Firefox under `%APPDATA%` and the session is sealed with DPAPI, so
+  signing in says "Signing in to GameBanana works on Windows only". Same for saved AI API keys (`dpapi.rs`).
+- Keys sent to the game (reload after a change, profile hotkeys, the menu over the game) go nowhere:
+  `devtools::win` is empty off Windows.
+- Other apps' keys lists nothing, which is right: those apps are Windows programs.
+- The update check finds no `linux-x86_64` entry in `latest.json` until phase 4.
+- App text says "Recycle Bin", "Explorer" and "Windows" in places.
 
 | Area | Files | On Linux |
 | --- | --- | --- |
-| Data folder | `extensions.rs`, `chat_cli.rs`, anything reading `APPDATA` | XDG dirs (`~/.local/share/gachamod`) |
+| Data folder | `src-tauri/src/lib.rs` (`app_data_dir`) | Done: `~/.local/share/app.gachamod.desktop`. `extensions.rs` and `chat_cli.rs` read `APPDATA` only to find other programs |
 | Game detection | `games.rs` (registry, `C:\Program Files`, HoYoPlay/Kuro/Gryphlink configs, Steam libraries) | Scan Steam `libraryfolders.vdf` under `~/.local/share/Steam` and `~/.steam`, compatdata prefixes, Lutris/Heroic configs; then the same config files inside each prefix's `drive_c` |
 | XXMI | `xxmi.rs` (`default_root` is `%APPDATA%\XXMI Launcher`) | `<prefix>/drive_c/users/<user>/AppData/Roaming/XXMI Launcher`; paths XXMI writes are Windows paths inside the prefix and need mapping |
 | Launching | `launch.rs`, `steam.rs` | `steam steam://rungameid/<id>` for Steam/Proton, the launcher's own command otherwise; XXMI started with the prefix's Wine |
-| Processes | `launch::processes` | Read `/proc/*/comm` and `cmdline` (game exes show as `GenshinImpact.exe` under Wine) |
+| Processes | `launch::processes` | Done: `/proc/*/cmdline`, then `comm` (game exes show as `GenshinImpact.exe` under Wine) |
 | Links and files | `platform.rs` (registry `gachamod:` scheme, `.gmod`) | `.desktop` file with `MimeType=x-scheme-handler/gachamod`, `xdg-mime default` |
-| Trash | `recycle.rs` | freedesktop trash (`trash` crate) |
+| Trash | `recycle.rs` | Done: freedesktop trash (`trash` crate) |
 | Secrets | `dpapi.rs` | Secret Service via the `keyring` crate, plain file fallback with 0600 |
 | Shortcuts | `shortcuts.rs` | `.desktop` files in `~/.local/share/applications` and the desktop folder |
 | GameBanana sign-in | `gb_browser.rs` | Firefox profiles live in `~/.mozilla/firefox`, flatpak Firefox in `~/.var/app/org.mozilla.firefox` |
@@ -40,7 +78,7 @@ IMM already ships deb, rpm, AppImage and flatpak builds (`docs/research.md`).
 
 ## Phases
 
-1. **Build.** Add a GitHub Actions job on ubuntu with the Tauri Linux deps (webkit2gtk-4.1, libayatana-appindicator,
+1. **Build (done).** Add a GitHub Actions job on ubuntu with the Tauri Linux deps (webkit2gtk-4.1, libayatana-appindicator,
    librsvg) running `cargo check`, `cargo test -p gacha-core`, `npx tsc --noEmit` and `npm run build`. Fix errors
    with cfg splits. Data folder, trash and `/proc` get real Linux code now; the rest returns a plain "not on Linux"
    and its UI hides. Windows build and tests must still pass.

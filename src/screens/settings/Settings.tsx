@@ -10,7 +10,7 @@
 // panels `more`, and settingsSearch.test.ts checks the two agree. A panel shown on two pages (`copy`) has its ids on
 // one of them only.
 // Owner: SETTINGS/AI area.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Badge, Button, Confirm, PageHeader, Panel, Select, Toggle, Waiting } from "../../ui/kit";
 import { GameBadge } from "../../ui/GameBadge";
 import { toast } from "../../ui/toast";
@@ -36,6 +36,7 @@ import { ExtensionsSection } from "../extensions/ExtensionsSection";
 import { ADVANCED, PAGES, morePanels, sectionOf } from "./settingsSearch";
 import { panelFor, registerPanels, underMore } from "./menuSearch";
 import { SetRow, openXxmi, useSetting } from "./parts";
+import { onWindows } from "../../lib/platform";
 import { FunSection } from "./FunSection";
 import { BackgroundSection, DesktopShortcutsSection } from "./DesktopShortcuts";
 import { AdminRow, FeedbackSection, LogsSection, PrivacySection, TesterSection } from "./Feedback";
@@ -75,7 +76,13 @@ registerPanels({
 
 /** A page's "Advanced settings" row: the panels after it show once it's open. Its tip names them, with the copies of
  *  other pages' panels drawn there too (`also`). */
-const more = (page: string, ...also: string[]) => <More page={page} panels={morePanels(page, ...also)} />;
+const more = (page: string, ...also: string[]) => {
+  const panels = morePanels(page, ...also);
+  return panels.length ? <More page={page} panels={panels} /> : null;
+};
+
+/** A panel that needs Windows (lib/platform.ts): not drawn anywhere else. */
+const win = (panel: ReactNode) => (onWindows ? panel : null);
 
 export function Settings() {
   return (
@@ -83,7 +90,7 @@ export function Settings() {
       <PageHeader title={t("Settings")} icon="settings" />
       <Paged name="settings" label={t("Settings pages")} pages={PAGES} fallback={sectionOf} near={panelFor} under={underMore} fold={ADVANCED} onShow={storageShown}>
         {{
-          general: <><GeneralSection /><BackgroundSection /><DesktopShortcutsSection />{more("general")}<GraphicsSection /></>,
+          general: <><GeneralSection /><BackgroundSection />{win(<DesktopShortcutsSection />)}{more("general")}{win(<GraphicsSection />)}</>,
           appearance: <><AppearanceSection /><LayoutSection />{more("appearance")}<CustomThemesSection /></>,
           hotkeys: <><MenuKeysSection /><ShortcutsSection />{more("hotkeys")}<HotkeysSection /><KeyListKeySection /></>,
           fun: <FunSection />,
@@ -92,13 +99,13 @@ export function Settings() {
           ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
           disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
-          gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection /><IntegrationsSection /><CreatorsSection /></>,
-          sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
+          gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection />{win(<IntegrationsSection />)}<CreatorsSection /></>,
+          sharing: <><PacksPanel />{more("sharing", "integrations")}{win(<IntegrationsSection copy />)}</>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
           feedback: <><FeedbackSection /><PrivacySection />{more("feedback")}<TesterSection /><OnlineLookupsSection /><LogsSection /></>,
           about: <><AboutSection /><UpdatesSection />{more("about")}<TransferSection /><RepairSection /></>,
-          launch: <><LaunchSections /><GameStartSection /></>,
+          launch: <><LaunchSections />{win(<GameStartSection />)}</>,
           makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
         }}
       </Paged>

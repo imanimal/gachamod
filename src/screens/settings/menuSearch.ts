@@ -10,6 +10,7 @@ import { aiShown } from "../../lib/ai";
 import { t } from "../../lib/i18n";
 import { currentGame } from "../../lib/store";
 import { menuTestShown } from "../ingame/data";
+import { runsHere } from "../../lib/platform";
 import { closestPages, foldsFor, matchMenus, type MatchMenu } from "./searchMatch";
 
 // ── the panels, by route id ──
@@ -36,7 +37,7 @@ export function searchSettings(query: string, withProblems: boolean): Found[] {
   const ai = aiShown("useful");
   const menuTest = menuTestShown(currentGame()?.id);
   const menus = withProblems ? [settingsMenu(), problemsMenu()] : [settingsMenu()];
-  const skip = (id: string) => (!ai && AI_ROWS.has(id)) || (!menuTest && id === "set-gamecheck");
+  const skip = (id: string) => (!ai && AI_ROWS.has(id)) || (!menuTest && id === "set-gamecheck") || !runsHere(id);
   return matchMenus(query, menus, skip).flatMap((h): Found[] => {
     if (h.menu === "problems") return [{ kind: "problems", lists: PROBLEM_LISTS.filter((l) => h.panels.includes(l.id)) }];
     const page = PAGES.find((p) => p.id === h.page);
