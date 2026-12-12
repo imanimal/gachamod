@@ -386,7 +386,10 @@ pub fn unpack_nested(dir: &Path) {
     let mut done = 0;
     for _ in 1..NESTED_DEPTH {
         if is_mod_dir(dir) { break; }
-        let found: Vec<PathBuf> = walkdir::WalkDir::new(dir).into_iter()
+        // by name whatever the case, the order Windows lists a folder in: Linux lists it in no order at all
+        let found: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+            .sort_by(|a, b| a.file_name().to_ascii_lowercase().cmp(&b.file_name().to_ascii_lowercase()))
+            .into_iter()
             .filter_entry(|e| e.depth() == 0 || !e.file_type().is_dir() || (!skipped(&name_of(e.path())) && !is_mod_dir(e.path())))
             .flatten()
             .filter(|e| e.file_type().is_file() && ARCHIVE_EXT.contains(&ext_of(e.path()).as_str()) && !later_volume(e.path()))

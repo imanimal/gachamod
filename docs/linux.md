@@ -57,6 +57,12 @@ These compile and fail with a plain message or do nothing. They belong to the ph
 - Other apps' keys lists nothing, which is right: those apps are Windows programs.
 - The update check finds no `linux-x86_64` entry in `latest.json` until phase 4.
 - App text says "Recycle Bin", "Explorer" and "Windows" in places.
+- Reading other managers' data (`migrate.rs`, `imm.rs`, `nrmm.rs`) looks under `%APPDATA%` and expects Windows
+  paths in their files. On Linux those managers run under Wine, so their data is inside a prefix (phase 3).
+
+Tests that only run on Windows, besides the ones for Win32 calls: `platform::reads_commands_and_holders` (registry
+commands hold Windows paths) and `migrate::hoyomm_store_and_playlists` (HoyoModManagerGo saves its store with a
+drive letter).
 
 | Area | Files | On Linux |
 | --- | --- | --- |

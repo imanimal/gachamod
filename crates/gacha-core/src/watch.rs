@@ -473,12 +473,15 @@ mod tests {
 
     fn ms(n: u64) -> Duration { Duration::from_millis(n) }
 
+    /// A path written the Windows way, with this system's separator, so the same cases run on Linux.
+    fn win(s: &str) -> PathBuf { PathBuf::from(if cfg!(windows) { s.to_string() } else { s.replace('\\', "/") }) }
+
     #[test]
     fn noise_is_what_a_scan_never_reads() {
         for p in [".gachamod.json", "Ellen/.gachamod.json", "Ellen\\.gachamod.json", "gachamod live/live.ini", "GACHAMOD LIVE",
                   "ShaderCache/abc.bin", "d3dx_user.ini", "Ellen/d3dx.log", "x/~$draft.ini", "Ellen/mod.ini.tmp", "Ellen/Thumbs.db",
                   "a/.git/index", "Ellen/big.zip.crdownload"] {
-            assert!(is_noise(Path::new(p)), "{p} is noise");
+            assert!(is_noise(&win(p)), "{p} is noise");
         }
         for p in ["", "Ellen", "DISABLED Ellen", "Ellen/mod.ini", "Ellen/preview.png", "Group/Ellen/Body.buf", "Ellen/DISABLED_mod.ini"] {
             assert!(!is_noise(Path::new(p)), "{p} counts");
@@ -500,25 +503,25 @@ mod tests {
 
     #[test]
     fn routes_to_the_deepest_mods_folder_ignoring_case() {
-        let roots = vec![("zzz".to_string(), PathBuf::from(r"D:\ZZMI\Mods")), ("gi".to_string(), PathBuf::from(r"D:\ZZMI\Mods\inner\"))];
-        let (g, rel) = route(&roots, Path::new(r"d:\zzmi\mods\Ellen\mod.ini")).unwrap();
+        let roots = vec![("zzz".to_string(), win(r"D:\ZZMI\Mods")), ("gi".to_string(), win(r"D:\ZZMI\Mods\inner\"))];
+        let (g, rel) = route(&roots, &win(r"d:\zzmi\mods\Ellen\mod.ini")).unwrap();
         assert_eq!((g, rel), ("zzz", PathBuf::from("Ellen").join("mod.ini")));
-        assert_eq!(route(&roots, Path::new(r"D:\ZZMI\Mods\Inner\x")).unwrap().0, "gi");
-        assert_eq!(route(&roots, Path::new(r"D:\ZZMI\Mods")).unwrap(), ("zzz", PathBuf::new()));
-        assert!(route(&roots, Path::new(r"D:\ZZMI\d3dx_user.ini")).is_none());
-        assert!(route(&roots, Path::new(r"D:\ZZMI\Mods2\x")).is_none(), "a sibling with the same start is another folder");
+        assert_eq!(route(&roots, &win(r"D:\ZZMI\Mods\Inner\x")).unwrap().0, "gi");
+        assert_eq!(route(&roots, &win(r"D:\ZZMI\Mods")).unwrap(), ("zzz", PathBuf::new()));
+        assert!(route(&roots, &win(r"D:\ZZMI\d3dx_user.ini")).is_none());
+        assert!(route(&roots, &win(r"D:\ZZMI\Mods2\x")).is_none(), "a sibling with the same start is another folder");
     }
 
     #[test]
     fn plans_each_folder_and_the_one_above() {
-        let roots = vec![("zzz".to_string(), PathBuf::from(r"D:\ZZMI\Mods")), ("gi".to_string(), PathBuf::from(r"D:\GIMI\Mods"))];
+        let roots = vec![("zzz".to_string(), win(r"D:\ZZMI\Mods")), ("gi".to_string(), win(r"D:\GIMI\Mods"))];
         assert_eq!(plan(&roots), vec![
-            (PathBuf::from(r"D:\ZZMI\Mods"), true), (PathBuf::from(r"D:\GIMI\Mods"), true),
-            (PathBuf::from(r"D:\ZZMI"), false), (PathBuf::from(r"D:\GIMI"), false),
+            (win(r"D:\ZZMI\Mods"), true), (win(r"D:\GIMI\Mods"), true),
+            (win(r"D:\ZZMI"), false), (win(r"D:\GIMI"), false),
         ]);
         // a parent inside another game's Mods folder is covered by that watch
-        let nested = vec![("zzz".to_string(), PathBuf::from(r"D:\Mods")), ("gi".to_string(), PathBuf::from(r"D:\Mods\GI\Mods"))];
-        assert_eq!(plan(&nested), vec![(PathBuf::from(r"D:\Mods"), true), (PathBuf::from(r"D:\Mods\GI\Mods"), true), (PathBuf::from(r"D:\"), false)]);
+        let nested = vec![("zzz".to_string(), win(r"D:\Mods")), ("gi".to_string(), win(r"D:\Mods\GI\Mods"))];
+        assert_eq!(plan(&nested), vec![(win(r"D:\Mods"), true), (win(r"D:\Mods\GI\Mods"), true), (win(r"D:\"), false)]);
     }
 
     #[test]

@@ -383,6 +383,7 @@ mod icon {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn reads_commands_and_holders() {
         assert_eq!(command_exe(r#""C:\Apps\gachamod\gachamod.exe" "%1""#).as_deref(), Some(r"C:\Apps\gachamod\gachamod.exe"));

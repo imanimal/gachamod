@@ -1688,6 +1688,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn hoyomm_store_and_playlists() {
         let root = temp("hoyo");
