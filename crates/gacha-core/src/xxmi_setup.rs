@@ -484,7 +484,8 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(root.join(CONFIG_FILE)).unwrap()).unwrap();
         assert_eq!(v["Launcher"]["enabled_importers"], json!(["ZZMI"]));
         assert_eq!(v["Launcher"]["active_importer"], json!("ZZMI"));
-        assert_eq!(v["Importers"]["ZZMI"]["Importer"]["game_folder"], json!(game.to_string_lossy()));
+        // the folder as XXMI reads it: the path itself on Windows, a Z:\ path on Linux
+        assert_eq!(v["Importers"]["ZZMI"]["Importer"]["game_folder"], json!(crate::wine::for_config(&game, &root)));
     }
 
     #[test]

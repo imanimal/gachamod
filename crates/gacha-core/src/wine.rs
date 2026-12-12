@@ -175,12 +175,18 @@ pub fn prefixes_in(home: &Path, extra: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Every prefix on this PC. Empty on Windows.
+/// Every prefix on this PC. Empty on Windows. Looked for again after five seconds: one pass of game detection asks
+/// many times, and each search walks the home folder's game folders.
 pub fn prefixes() -> Vec<PathBuf> {
     if cfg!(windows) { return Vec::new(); }
+    static FOUND: std::sync::Mutex<Option<(std::time::Instant, Vec<PathBuf>)>> = std::sync::Mutex::new(None);
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = found.as_ref() { if at.elapsed() < std::time::Duration::from_secs(5) { return list.clone(); } }
     let Some(home) = home() else { return Vec::new() };
     let extra: Vec<PathBuf> = std::env::var_os("WINEPREFIX").map(PathBuf::from).into_iter().collect();
-    prefixes_in(&home, &extra)
+    let list = prefixes_in(&home, &extra);
+    *found = Some((std::time::Instant::now(), list.clone()));
+    list
 }
 
 /// The Roaming folders of every Windows user in a prefix (`drive_c/users/<name>/AppData/Roaming`), where Windows
