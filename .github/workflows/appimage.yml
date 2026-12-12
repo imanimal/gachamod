@@ -1,0 +1,70 @@
+# Builds the Linux AppImage (scripts/build-appimage.mjs).
+#
+# When a release is published (scripts/release.mjs makes it from the Windows PC) the AppImage is built from the
+# release's commit, signed with the update key, added to the release, and its entry is added to the release's
+# latest.json so Linux copies update to it. That needs the repository secret TAURI_SIGNING_PRIVATE_KEY (and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD when the key has one): the contents of the key file release.mjs signs with.
+#
+# Run by hand with no tag, it only builds one to download from the run's page, signed when the secret is there.
+name: AppImage
+
+on:
+  release:
+    types: [published]
+  # a Linux work branch gets a test AppImage on every push, to download from the run's page
+  push:
+    branches: ["animal/linux-*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to add the AppImage to, like v1.2.3. Empty: only build one to download from this run"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appimage-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+      - name: Install what Tauri needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential pkg-config patchelf file xdg-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Build the AppImage
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GACHAMOD_POSTHOG_KEY: ${{ secrets.GACHAMOD_POSTHOG_KEY }}
+          GACHAMOD_POSTHOG_HOST: ${{ secrets.GACHAMOD_POSTHOG_HOST }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then node scripts/build-appimage.mjs --tag "$RELEASE_TAG"; else node scripts/build-appimage.mjs; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gachamod-appimage
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error

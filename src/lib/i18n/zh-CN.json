@@ -6250,5 +6250,8 @@
  "Supporters list": "支持者名单",
  "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "每天从 GitHub（raw.githubusercontent.com）读取一次我的支持者名单，用于“关于”页面。除请求本身外不发送任何内容。关闭时：“关于”页面显示此版本自带的名单",
  "Turned on the supporters list": "已开启支持者名单",
- "Turned off the supporters list": "已关闭支持者名单"
+ "Turned off the supporters list": "已关闭支持者名单",
+ "Wine and Proton": "Wine 和 Proton",
+ "Start command": "启动命令",
+ "Leave empty to use the Proton of the game's Steam prefix, or Wine. Or type a command of your own, like \"umu-run\" or \"WINEPREFIX=/home/me/prefix wine\". The exe goes at the end.": "留空则使用游戏 Steam 前缀的 Proton，或 Wine。也可以填写自己的命令，例如 \"umu-run\" 或 \"WINEPREFIX=/home/me/prefix wine\"。exe 会加在命令末尾。"
 }

@@ -323,7 +323,7 @@ fn restored(f: &IniFix) -> Result<(Vec<u8>, Vec<u8>)> {
 /// A name Windows takes for a folder.
 fn clean_name(s: &str) -> String {
     let c: String = s.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).take(120).collect();
-    c.trim().trim_end_matches(['.', ' ']).to_string()
+    crate::platform::fit_name(c.trim()).trim_end_matches(['.', ' ']).to_string()
 }
 
 struct Plan {

@@ -1,5 +1,6 @@
 //! Windows hooks, all per user under HKCU\Software\Classes (no admin): the `gachamod:` link handler and opening
 //! `.gmod` files (and `.gachamod`, their name before) with the app. Owner: SYSTEM area (docs/spec.md, "Links and files").
+//! On Linux the same two are a desktop entry and a default in mimeapps.list (platform/xdg.rs).
 //!
 //! GameBanana's 1-click buttons call a manager's own scheme, so `gachamod:` is the one to hold.
 
@@ -61,6 +62,9 @@ pub fn holder(cmd: Option<&str>, exe: &Path) -> (bool, Option<String>) {
     let name = Path::new(&target).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(target.clone());
     (false, Some(name))
 }
+
+#[cfg_attr(windows, allow(dead_code))]
+mod xdg;
 
 #[cfg(windows)]
 mod reg {
@@ -165,7 +169,10 @@ pub fn integrations(exe: &Path) -> Result<Vec<Integration>> {
     #[cfg(windows)]
     { Ok(reg::status(&reg::hkcu(), CLASSES, exe)) }
     #[cfg(not(windows))]
-    { let _ = exe; Ok(vec![]) }
+    {
+        let Some((data, config)) = xdg::homes() else { return Ok(vec![]) };
+        Ok(xdg::status(&data, &config, &xdg::program(exe)))
+    }
 }
 
 /// Turn one integration (by id) on or off. On points it at this exe, taking it from another program; off removes
@@ -179,7 +186,12 @@ pub fn set(exe: &Path, id: &str, on: bool) -> Result<Vec<Integration>> {
         integrations(exe)
     }
     #[cfg(not(windows))]
-    { let _ = (exe, id, on); Err(Error::Invalid("Links and file types are Windows only".into())) }
+    {
+        let (data, config) = xdg::homes().ok_or_else(|| Error::Invalid("Linux didn't say where the home folder is".into()))?;
+        let program = xdg::program(exe);
+        if on { xdg::register(&data, &config, &program, id)? } else { xdg::unregister(&data, &config, &program, id)? }
+        integrations(exe)
+    }
 }
 
 /// Register everything that is free or held by another copy of gachamod, except what the user turned off.
@@ -195,8 +207,25 @@ pub fn register_free(exe: &Path, off: &[&str]) -> Result<()> {
         if any { reg::notify_shell(); }
     }
     #[cfg(not(windows))]
-    let _ = (exe, off);
+    if let Some((data, config)) = xdg::homes() {
+        let program = xdg::program(exe);
+        for i in xdg::status(&data, &config, &program) {
+            if !i.ours && i.owner.is_none() && !off.contains(&i.id.as_str()) { xdg::register(&data, &config, &program, &i.id)?; }
+        }
+    }
     Ok(())
+}
+
+// ── names ──
+
+/// A file or folder name short enough for this system. Windows counts characters, and the callers cut to its limit
+/// already. Linux counts bytes, 255 of them, and a Chinese character is three: the name is cut to 200 bytes there,
+/// which leaves room for "DISABLED " in front and " (2)" behind.
+pub fn fit_name(name: &str) -> &str {
+    if cfg!(windows) || name.len() <= 200 { return name; }
+    let mut end = 200;
+    while !name.is_char_boundary(end) { end -= 1; }
+    &name[..end]
 }
 
 // ── safe moves and free space ──

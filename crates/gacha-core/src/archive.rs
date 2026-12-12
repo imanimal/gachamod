@@ -111,6 +111,11 @@ fn target(dest: &Path, rel: &Path, made: &mut HashSet<PathBuf>) -> Result<Option
     for c in rel.parent().into_iter().flat_map(Path::components) {
         dir.push(c);
         if made.contains(&dir) { continue; }
+        // Linux would keep `Textures` and `textures` apart, and the game under Wine would see two folders with one
+        // name: a folder that is there in another case takes the files
+        if cfg!(not(windows)) && fs::symlink_metadata(&dir).is_err() {
+            if let Some(same) = same_name(&dir) { dir = same; if made.contains(&dir) { continue; } }
+        }
         match fs::symlink_metadata(&dir) {
             Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
             Ok(_) => return Ok(None),
@@ -119,11 +124,18 @@ fn target(dest: &Path, rel: &Path, made: &mut HashSet<PathBuf>) -> Result<Option
         }
         made.insert(dir.clone());
     }
-    let t = dest.join(rel);
+    let t = match rel.file_name() { Some(name) => dir.join(name), None => dest.join(rel) };
     match fs::symlink_metadata(&t) {
         Ok(m) if !m.is_file() || m.file_type().is_symlink() => Ok(None),
         _ => Ok(Some(t)),
     }
+}
+
+/// A folder beside `path` with the same name in another case.
+fn same_name(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    fs::read_dir(path.parent()?).ok()?.flatten().map(|e| e.path())
+        .find(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == name))
 }
 
 /// How a damaged archive's error starts, so a caller can tell it from others (and fetch the file again).

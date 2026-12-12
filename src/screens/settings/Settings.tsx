@@ -31,12 +31,12 @@ import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection
 import { AdultRatingsSection, AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, RescansSection, StorageSection } from "./Sections";
 import { BrowseSection } from "../browse/BrowseSettings";
 import { AiSection } from "./AiSection";
-import { LaunchSections } from "./Launch";
+import { LaunchSections, RunnerSection } from "./Launch";
 import { ExtensionsSection } from "../extensions/ExtensionsSection";
 import { ADVANCED, PAGES, morePanels, sectionOf } from "./settingsSearch";
 import { panelFor, registerPanels, underMore } from "./menuSearch";
 import { SetRow, openXxmi, useSetting } from "./parts";
-import { onWindows } from "../../lib/platform";
+import { onLinux, onWindows } from "../../lib/platform";
 import { FunSection } from "./FunSection";
 import { BackgroundSection, DesktopShortcutsSection } from "./DesktopShortcuts";
 import { AdminRow, FeedbackSection, LogsSection, PrivacySection, TesterSection } from "./Feedback";
@@ -57,7 +57,7 @@ export const XXMI_RELEASES = "https://github.com/SpectrumQT/XXMI-Launcher/releas
 registerPanels({
   general: GeneralSection, "desktop-shortcuts": DesktopShortcutsSection, background: BackgroundSection,
   games: GamesSection, xxmi: XxmiSection,
-  launch: LaunchSections, "game-start": GameStartSection,
+  launch: LaunchSections, "game-start": GameStartSection, runner: RunnerSection,
   others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "adult-ratings": AdultRatingsSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
   "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection, rescans: RescansSection,
   "broken-mods": BrokenModsSection, storage: StorageSection,
@@ -83,6 +83,8 @@ const more = (page: string, ...also: string[]) => {
 
 /** A panel that needs Windows (lib/platform.ts): not drawn anywhere else. */
 const win = (panel: ReactNode) => (onWindows ? panel : null);
+/** A panel only Linux has. */
+const linux = (panel: ReactNode) => (onLinux ? panel : null);
 
 export function Settings() {
   return (
@@ -99,13 +101,13 @@ export function Settings() {
           ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
           disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
-          gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection />{win(<IntegrationsSection />)}<CreatorsSection /></>,
-          sharing: <><PacksPanel />{more("sharing", "integrations")}{win(<IntegrationsSection copy />)}</>,
+          gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection /><IntegrationsSection /><CreatorsSection /></>,
+          sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
           feedback: <><FeedbackSection /><PrivacySection />{more("feedback")}<TesterSection /><OnlineLookupsSection /><LogsSection /></>,
           about: <><AboutSection /><UpdatesSection />{more("about")}<TransferSection /><RepairSection /></>,
-          launch: <><LaunchSections />{win(<GameStartSection />)}</>,
+          launch: <><LaunchSections />{win(<GameStartSection />)}{linux(<RunnerSection />)}</>,
           makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
         }}
       </Paged>

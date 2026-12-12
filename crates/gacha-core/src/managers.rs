@@ -441,7 +441,9 @@ fn picture_in(dir: &Path, p: &str) -> Option<String> {
     let p = p.trim().replace('\\', "/");
     if p.starts_with("https://") { return Some(p); }
     let name = p.rsplit('/').next()?.to_string();
-    (library::preview_ext(&name).is_some() && dir.join(&name).is_file()).then_some(name)
+    if library::preview_ext(&name).is_none() { return None; }
+    // the name as the disk spells it, which Linux needs
+    crate::ini::find_ci(dir, &name).filter(|f| f.is_file()).and_then(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
 /// A picture path relative to the mod's folder, which may be in a subfolder ("⬢HESTIA/gb_1_1.jpg"), when it is there.
@@ -450,8 +452,10 @@ fn picture_rel(dir: &Path, p: &str) -> Option<String> {
     if p.starts_with("https://") { return Some(p); }
     let parts: Vec<&str> = p.split('/').filter(|x| !x.is_empty() && *x != ".").collect();
     if parts.is_empty() || parts.iter().any(|x| *x == ".." || x.contains(':')) { return None; }
-    let rel = parts.join("/");
-    (library::preview_ext(parts[parts.len() - 1]).is_some() && dir.join(&rel).is_file()).then_some(rel)
+    if library::preview_ext(parts[parts.len() - 1]).is_none() { return None; }
+    let found = crate::ini::find_ci(dir, &parts.join("/")).filter(|f| f.is_file())?;
+    let rel = found.strip_prefix(dir).ok()?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    Some(rel.join("/"))
 }
 
 /// Fill a sidecar from another manager's details. Fields the user (or gachamod) already set stay as they are; while

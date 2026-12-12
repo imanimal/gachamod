@@ -7221,5 +7221,8 @@
  "Supporters list": "Lista de apoiadores",
  "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "Lê do GitHub (raw.githubusercontent.com) a minha lista de apoiadores, uma vez por dia, para a página Sobre. Nada é enviado além do pedido. Desativado: a página Sobre mostra a lista que veio com esta versão",
  "Turned on the supporters list": "Lista de apoiadores ativada",
- "Turned off the supporters list": "Lista de apoiadores desativada"
+ "Turned off the supporters list": "Lista de apoiadores desativada",
+ "Wine and Proton": "Wine e Proton",
+ "Start command": "Comando de início",
+ "Leave empty to use the Proton of the game's Steam prefix, or Wine. Or type a command of your own, like \"umu-run\" or \"WINEPREFIX=/home/me/prefix wine\". The exe goes at the end.": "Deixe vazio para usar o Proton do prefixo do jogo na Steam, ou o Wine. Ou digite seu próprio comando, como \"umu-run\" ou \"WINEPREFIX=/home/me/prefix wine\". O exe vai no final."
 }

@@ -50,12 +50,31 @@ pub fn game_for_code(code: &str) -> Option<&'static str> {
     crate::games::GAMES.iter().find(|g| g.xxmi && g.importer.eq_ignore_ascii_case(code)).map(|g| g.id)
 }
 
-pub fn default_root() -> Option<PathBuf> { std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("XXMI Launcher")) }
+/// Where XXMI Launcher is when nobody picked a folder: `%APPDATA%\XXMI Launcher` on Windows. On Linux it is the
+/// first folder that holds it in a Wine or Proton prefix or in the home folder (wine.rs), looked for again every
+/// 20 seconds at most, since the search walks every prefix.
+pub fn default_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    { std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("XXMI Launcher")) }
+    #[cfg(not(windows))]
+    {
+        static FOUND: Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = Mutex::new(None);
+        let mut found = FOUND.lock().ok()?;
+        if let Some((at, root)) = found.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(20) && root.as_deref().map_or(true, looks_right) { return root.clone(); }
+        }
+        let root = crate::wine::home().and_then(|h| crate::wine::xxmi_roots_in(&h, &crate::wine::prefixes(), &looks_right).into_iter().next());
+        *found = Some((std::time::Instant::now(), root.clone()));
+        root
+    }
+}
+
+/// A folder that holds XXMI Launcher: its settings file or its exe is there.
+fn looks_right(p: &Path) -> bool { p.join(CONFIG_FILE).is_file() || p.join("Resources").join("Bin").join(EXE_NAME).is_file() }
 
 /// XXMI's folder: a folder the user set (setting "xxmi.root") when it holds XXMI, else %APPDATA%\XXMI Launcher when
 /// its config is there.
 pub fn find_root(custom: Option<&str>) -> Option<PathBuf> {
-    let looks_right = |p: &Path| p.join(CONFIG_FILE).is_file() || p.join("Resources").join("Bin").join(EXE_NAME).is_file();
     if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty()) {
         let p = PathBuf::from(c);
         if looks_right(&p) { return Some(p); }
@@ -100,14 +119,15 @@ pub fn status_from(root: &Path, cfg: &Value) -> XxmiStatus {
         for (code, block) in map {
             let imp = &block["Importer"];
             let folder = imp["importer_folder"].as_str().map(|s| s.trim_end_matches(['/', '\\'])).filter(|s| !s.is_empty()).unwrap_or(code);
-            let dir = { let p = PathBuf::from(folder); if p.is_absolute() { p } else { root.join(p) } };
+            // XXMI under Wine writes Windows paths (`C:\XXMI\ZZMI`, `Z:\home\...`): wine.rs maps them
+            let dir = crate::wine::from_config(folder, root).unwrap_or_else(|| crate::wine::join_rel(root, folder));
             importers.push(ImporterInfo {
                 code: code.clone(),
                 game: game_for_code(code).map(String::from),
                 enabled: enabled.iter().any(|e| e.eq_ignore_ascii_case(code)),
                 deployed_version: text_opt(&pk[code]["deployed_version"]),
                 latest_version: text_opt(&pk[code]["latest_version"]),
-                game_folder: text_opt(&imp["game_folder"]),
+                game_folder: text_opt(&imp["game_folder"]).map(|g| crate::wine::from_config(&g, root).map(|p| p.to_string_lossy().into_owned()).unwrap_or(g)),
                 importer_dir: Some(dir.to_string_lossy().into_owned()),
             });
         }
@@ -163,6 +183,13 @@ pub fn launch(custom_root: Option<&str>, importer: &str) -> Result<()> {
     let exe = exe_path(&root);
     if !exe.is_file() { return Err(Error::NotSetUp("XXMI Launcher's exe is missing. Reinstall XXMI Launcher, or pick the folder in Settings".into())); }
     let bin = root.join("Resources").join("Bin");
+    // XXMI outside a prefix runs in the one Steam made for the game
+    #[cfg(not(windows))]
+    {
+        let near = game_for_code(importer).and_then(crate::games::def).and_then(|g| g.steam_app).and_then(crate::wine::app_prefix);
+        return crate::wine::start(&exe, &["--nogui".to_string(), "--xxmi".to_string(), importer.to_string()], &bin, near.as_deref());
+    }
+    #[cfg(windows)]
     crate::launch::shell_start(&exe, &format!("--nogui --xxmi {importer}"), &bin)
 }
 

@@ -153,6 +153,10 @@ struct Pending(std::sync::Mutex<Vec<Opened>>);
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
+    // SYSTEM: Linux. WebKitGTK's DMA-BUF renderer leaves the window blank with some NVIDIA drivers, and its older
+    // path draws everywhere. Set before the first window; a value the user set stays.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1"); }
     // started again as administrator: wait for the copy that asked to be gone
     gacha_core::devtools::after_restart(&std::env::args().collect::<Vec<_>>());
     // a start that isn't an administrator's while an administrator's copy runs: hand that copy the link or file and
@@ -203,6 +207,8 @@ pub fn run() {
             }
             gacha_core::devtools::accept_hand_offs(&app.config().identifier);
             let state = state::AppState::new(data_dir)?;
+            // SYSTEM: Linux, the user's own command for starting Windows programs (wine.rs)
+            gacha_core::wine::set_custom_runner(state.db.lock().ok().and_then(|d| d.setting(gacha_core::wine::RUNNER_SETTING).ok().flatten()));
             // SYSTEM: a language picked in gachamod setup becomes the Language setting
             commands::system::adopt_setup_lang(&state);
             // SYSTEM: the window opens once hardware acceleration is known, before anything else can open one

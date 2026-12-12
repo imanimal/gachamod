@@ -66,10 +66,20 @@ fn pick<'a>(rel: &'a Release, ok: impl Fn(&str) -> bool) -> Option<&'a Asset> {
     rel.assets.iter().find(|a| ok(&a.name.to_ascii_lowercase()))
 }
 
-/// The root XXMI uses or will use: a folder the user set, the one it's in now, else %APPDATA%\XXMI Launcher.
+/// The root XXMI uses or will use: a folder the user set, the one it's in now, else %APPDATA%\XXMI Launcher. On
+/// Linux a new one goes in `C:\XXMI Launcher` of the first Wine or Proton prefix (Steam's come first), since XXMI
+/// has to run in one.
 pub fn root_for(custom: Option<&str>) -> Result<PathBuf> {
-    xxmi::find_root(custom).or_else(xxmi::default_root)
-        .ok_or_else(|| Error::Invalid("Windows didn't say where the AppData folder is".into()))
+    #[cfg(windows)]
+    {
+        xxmi::find_root(custom).or_else(xxmi::default_root)
+            .ok_or_else(|| Error::Invalid("Windows didn't say where the AppData folder is".into()))
+    }
+    #[cfg(not(windows))]
+    {
+        xxmi::find_root(custom).or_else(|| crate::wine::prefixes().into_iter().next().map(|p| p.join("drive_c").join("XXMI Launcher")))
+            .ok_or_else(|| Error::NotSetUp("gachamod found no Wine or Proton prefix to put XXMI Launcher in. Install and start the game once, or pick the XXMI Launcher folder in Settings".into()))
+    }
 }
 
 /// An importer code is a short name of letters and digits ("ZZMI"), so it can't name a folder outside the ones meant.
@@ -88,8 +98,7 @@ fn importer_dir(root: &Path, code: &str) -> PathBuf {
         .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
     let folder = cfg.as_ref().and_then(|c| c["Importers"][code]["Importer"]["importer_folder"].as_str().map(str::to_string))
         .map(|s| s.trim_end_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| code.to_string());
-    let p = PathBuf::from(folder);
-    let p = if p.is_absolute() { p } else { root.join(p) };
+    let p = crate::wine::from_config(&folder, root).unwrap_or_else(|| crate::wine::join_rel(root, &folder));
     let (r, d) = (low(root), low(&p));
     let odd = p.parent().is_none() || p.components().any(|c| matches!(c, std::path::Component::ParentDir))
         || r == d || r.starts_with(&format!("{d}\\"));
@@ -280,8 +289,9 @@ pub fn write_config(root: &Path, targets: &[Target]) -> Result<()> {
     if active.is_empty() || active.eq_ignore_ascii_case("XXMI") { sets.push((vec!["Launcher", "active_importer"], json!(codes[0]))); }
     for (t, code) in targets.iter().zip(&codes) {
         let Some(dir) = &t.game_dir else { continue };
-        let set = cfg["Importers"][code.as_str()]["Importer"]["game_folder"].as_str().is_some_and(|s| !s.trim().is_empty() && Path::new(s).is_dir());
-        if !set { sets.push((vec!["Importers", code.as_str(), "Importer", "game_folder"], json!(dir.to_string_lossy()))); }
+        let set = cfg["Importers"][code.as_str()]["Importer"]["game_folder"].as_str().is_some_and(|s| !s.trim().is_empty() && crate::wine::from_config(s, root).is_some_and(|p| p.is_dir()));
+        // XXMI reads this as a Windows program: on Linux the folder is written the way its prefix sees it
+        if !set { sets.push((vec!["Importers", code.as_str(), "Importer", "game_folder"], json!(crate::wine::for_config(dir, root)))); }
     }
     xxmi::write_paths(&path, &sets)
 }

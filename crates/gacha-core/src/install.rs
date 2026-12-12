@@ -201,8 +201,8 @@ fn outside_files(inner: &Path) -> Vec<PathBuf> {
             let Some((_, v)) = l.split_once('=') else { continue };
             let v = v.trim().trim_matches('"');
             if !v.contains("..") || Path::new(v).is_absolute() { continue; }
-            let p = norm(base.join(v.replace('\\', "/")));
-            if !p.starts_with(inner) && p.exists() && !out.contains(&p) { out.push(p); }
+            let Some(p) = crate::ini::find_ci(&base, v).map(norm) else { continue };
+            if !p.starts_with(inner) && !out.contains(&p) { out.push(p); }
         }
     }
     out
@@ -488,8 +488,8 @@ pub fn clean_staging(data_dir: &Path, keep: &[PathBuf]) {
 /// device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9), at most 80 characters. Never empty.
 pub fn sanitize_name(name: &str) -> String {
     let s: String = name.chars().filter(|c| !"<>:\"/\\|?*".contains(*c) && !c.is_control()).collect();
-    let mut s: String = s.trim().chars().take(80).collect();
-    s = s.trim_end_matches(['.', ' ']).trim_start().to_string();
+    let s: String = s.trim().chars().take(80).collect();
+    let mut s = crate::platform::fit_name(&s).trim_end_matches(['.', ' ']).trim_start().to_string();
     let stem = s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit() && stem.as_bytes()[3] != b'0');

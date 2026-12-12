@@ -28,7 +28,7 @@ pub fn load(dir: &Path, provider: &str) -> Option<String> {
 
 pub fn save(dir: &Path, provider: &str, key: &str) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    crate::xxmi::write_atomic(&file(dir, provider), &dpapi::protect(key.as_bytes())?)
+    dpapi::write_private(&file(dir, provider), &dpapi::protect(key.as_bytes())?)
 }
 
 pub fn remove(dir: &Path, provider: &str) -> Result<()> {

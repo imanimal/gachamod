@@ -202,12 +202,19 @@ fn safe_rel(rel: &str) -> Option<PathBuf> {
 }
 
 /// A free name in `parent`: `base`, else "base (2)", "base (3)" ... Windows names are case-insensitive, and so is
-/// `exists` on Windows, so "coca cola" and "Coca Cola" clash as they should.
+/// `exists` on Windows, so "coca cola" and "Coca Cola" clash as they should. Linux would keep both, and the game
+/// under Wine would then see two folders with one name, so there the names in `parent` are compared in any case.
 fn unique_child(parent: &Path, base: &str) -> PathBuf {
-    let mut cand = parent.join(base);
+    let names: Vec<String> = if cfg!(windows) { Vec::new() } else {
+        fs::read_dir(parent).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()
+    };
+    let taken = |name: &str, at: &Path| names.contains(&name.to_lowercase()) || at.exists() || fs::symlink_metadata(at).is_ok();
+    let mut name = base.to_string();
+    let mut cand = parent.join(&name);
     let mut n = 2;
-    while cand.exists() || fs::symlink_metadata(&cand).is_ok() {
-        cand = parent.join(format!("{base} ({n})"));
+    while taken(&name, &cand) {
+        name = format!("{base} ({n})");
+        cand = parent.join(&name);
         n += 1;
     }
     cand
@@ -442,7 +449,8 @@ fn pick_preview(dir: &Path, files: &[String], sc: &Sidecar) -> Option<String> {
     if let Some(p) = sc.preview.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         if p.starts_with("http://") || p.starts_with("https://") { return Some(p.to_string()); }
         if let Some(rel) = safe_rel(p) {
-            let full = dir.join(rel);
+            // a pack made on Windows may spell the name in another case than the file
+            let full = crate::ini::find_ci(dir, p).unwrap_or_else(|| dir.join(rel));
             if full.is_file() && !previews::looks_like_texture(p) { return Some(full.to_string_lossy().into_owned()); }
         }
     }
@@ -549,7 +557,7 @@ fn attach_thumbs(cache: &Path, entries: &mut [ModEntry], now: bool) {
 fn custom_preview_path(dir: &Path, sc: &Sidecar) -> Option<PathBuf> {
     let name = sc.custom_preview.as_deref().map(str::trim)?;
     if name.contains(['/', '\\', ':']) || !previews::is_preview_name(name) { return None; }
-    let full = dir.join(name);
+    let full = crate::ini::find_ci(dir, name).unwrap_or_else(|| dir.join(name));
     full.is_file().then_some(full)
 }
 

@@ -470,7 +470,8 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     let paths = games::paths(db, game)?;
     if !vanilla && cfg.xxmi_available && cfg.via == "xxmi" {
         let root = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
-        let app = paths.game_dir.as_deref().and_then(|d| steam_only(g, Path::new(d)));
+        // Windows only: on Linux XXMI starts the game inside its prefix, and Steam keeps no notes gachamod can read
+        let app = paths.game_dir.as_deref().and_then(|d| steam_only(g, Path::new(d))).filter(|_| cfg!(windows));
         // the player can leave Steam and XXMI Launcher alone: then a start never rewrites XXMI's config or restarts Steam
         let restart = setting_on(db, STEAM_PREP_SETTING);
         let needs_steam = app.is_some() && crate::xxmi::starts_exe(root.as_deref(), g.importer);
@@ -544,7 +545,7 @@ pub fn start(plan: Plan) -> Result<Started> {
                 if !processes().iter().any(|p| name_matches(&p.name, &name)) { shell_start(&l, "", &at)?; }
             }
             // a Steam that is still starting drops the -applaunch
-            if let Some(app) = steam { crate::steam::get_ready(app, None); }
+            if let Some(app) = steam.filter(|_| cfg!(windows)) { crate::steam::get_ready(app, None); }
             shell_start(&exe, &args, &dir)?;
         }
     }
@@ -686,7 +687,10 @@ pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
     }
     #[cfg(not(windows))]
     {
-        std::process::Command::new(file).args(params.split_whitespace()).current_dir(dir).spawn()?;
+        let args: Vec<String> = params.split_whitespace().map(String::from).collect();
+        // a Windows program runs in its Wine or Proton prefix (wine.rs)
+        if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { return crate::wine::start(file, &args, dir, None); }
+        std::process::Command::new(file).args(&args).current_dir(dir).spawn()?;
         Ok(())
     }
 }

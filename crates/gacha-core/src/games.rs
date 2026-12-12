@@ -362,6 +362,8 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
         if g.id == "ww" { cands.extend(kuro_paths()); cands.extend(default_dirs(g, &[r"C:\Program Files\Wuthering Waves", r"C:\Wuthering Waves", r"D:\Wuthering Waves"])); }
         if g.id == "ef" { cands.extend(gryphlink_paths(g)); cands.extend(default_dirs(g, &[r"C:\Program Files\GRYPHLINK\games", r"D:\GRYPHLINK\games"])); }
         for exe in g.exe_names { cands.extend(folders_from_value_names(&mui, exe)); }
+        // on Linux the anime game launchers keep each game in a folder of their own, outside the prefix
+        cands.extend(crate::wine::anime_launcher_games());
         // a Steam copy may keep the game a folder further down, beside the launcher Steam starts
         let steam = g.steam_app.map(steam_app_dirs).unwrap_or_default();
         let found = cands.into_iter().find_map(|c| find_game_dir(g, &c)).or_else(|| steam.iter().find_map(|c| find_game_dir_deep(g, c)));
@@ -421,8 +423,12 @@ pub fn find_game_dir_deep(g: &GameDef, dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The game's folder names under each of `bases`, the folders a launcher installs into unless told otherwise. On
+/// Linux each base is looked for in every prefix.
 fn default_dirs(g: &GameDef, bases: &[&str]) -> Vec<PathBuf> {
-    bases.iter().flat_map(|b| g.folder_names.iter().map(move |n| PathBuf::from(b).join(n))).collect()
+    let under = |b: PathBuf| g.folder_names.iter().map(move |n| b.join(n));
+    if cfg!(windows) { return bases.iter().flat_map(|b| under(PathBuf::from(b))).collect(); }
+    crate::wine::prefixes().iter().flat_map(|p| bases.iter().filter_map(move |b| crate::wine::to_host(b, Some(p)))).flat_map(under).collect()
 }
 
 /// `"installPath":"..."` and `"persistentInstallPath":"..."` values in HoYoPlay's gamedata.dat (a binary store with
@@ -447,14 +453,24 @@ pub fn parse_hoyoplay(data: &[u8]) -> Vec<PathBuf> {
     out
 }
 
+/// A folder a launcher wrote in its settings, as a path on this system: on Linux the launcher runs in a prefix and
+/// writes Windows paths (wine.rs).
+fn launcher_path(p: PathBuf, prefix: Option<&Path>) -> Option<PathBuf> {
+    if cfg!(windows) { return Some(p); }
+    crate::wine::to_host(&p.to_string_lossy(), prefix)
+}
+
 fn hoyoplay_paths() -> Vec<PathBuf> {
-    let Some(appdata) = std::env::var_os("APPDATA") else { return vec![] };
-    // HoYoPlay keeps its data under Cognosphere, the CN launcher (米哈游启动器) under miHoYo
-    let bases = [PathBuf::from(&appdata).join("Cognosphere").join("HYP"), PathBuf::from(&appdata).join("miHoYo").join("HYP")];
-    bases.into_iter().flat_map(|b| walkdir::WalkDir::new(b).max_depth(4).into_iter().flatten())
-        .filter(|e| e.file_name().eq_ignore_ascii_case("gamedata.dat"))
-        .filter_map(|e| std::fs::read(e.path()).ok())
-        .flat_map(|d| parse_hoyoplay(&d)).collect()
+    let mut out = Vec::new();
+    for (appdata, prefix) in crate::wine::roaming_dirs() {
+        // HoYoPlay keeps its data under Cognosphere, the CN launcher (米哈游启动器) under miHoYo
+        let bases = [appdata.join("Cognosphere").join("HYP"), appdata.join("miHoYo").join("HYP")];
+        out.extend(bases.into_iter().flat_map(|b| walkdir::WalkDir::new(b).max_depth(4).into_iter().flatten())
+            .filter(|e| e.file_name().eq_ignore_ascii_case("gamedata.dat"))
+            .filter_map(|e| std::fs::read(e.path()).ok())
+            .flat_map(|d| parse_hoyoplay(&d)).filter_map(|p| launcher_path(p, prefix.as_deref())));
+    }
+    out
 }
 
 /// The `path` in Kuro's kr_starter_game.json.
@@ -464,11 +480,14 @@ pub fn parse_kuro(text: &str) -> Option<PathBuf> {
 }
 
 fn kuro_paths() -> Vec<PathBuf> {
-    let Some(appdata) = std::env::var_os("APPDATA") else { return vec![] };
-    walkdir::WalkDir::new(PathBuf::from(appdata).join("KRLauncher")).max_depth(5).into_iter().flatten()
-        .filter(|e| e.file_name().eq_ignore_ascii_case("kr_starter_game.json"))
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .filter_map(|t| parse_kuro(&t)).collect()
+    let mut out = Vec::new();
+    for (appdata, prefix) in crate::wine::roaming_dirs() {
+        out.extend(walkdir::WalkDir::new(appdata.join("KRLauncher")).max_depth(5).into_iter().flatten()
+            .filter(|e| e.file_name().eq_ignore_ascii_case("kr_starter_game.json"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|t| parse_kuro(&t)).filter_map(|p| launcher_path(p, prefix.as_deref())));
+    }
+    out
 }
 
 /// Library folders in Steam's libraryfolders.vdf (`"path"  "D:\\SteamLibrary"`).
@@ -510,15 +529,22 @@ fn steam_root() -> Option<PathBuf> {
             if let Ok(p) = k.get_value::<String, _>("SteamPath") { return Some(PathBuf::from(p.replace('/', "\\"))); }
         }
     }
-    let p = PathBuf::from(r"C:\Program Files (x86)\Steam");
-    p.exists().then_some(p)
+    #[cfg(not(windows))]
+    { crate::wine::home().and_then(|h| crate::wine::steam_roots(&h).into_iter().next()) }
+    #[cfg(windows)]
+    {
+        let p = PathBuf::from(r"C:\Program Files (x86)\Steam");
+        p.exists().then_some(p)
+    }
 }
 
 /// The folder is in a Steam library (`...\steamapps\common\...`).
 pub fn in_steam_library(dir: &Path) -> bool { dir.to_string_lossy().to_lowercase().contains("steamapps") }
 
-/// steam.exe, when Steam is installed.
-pub fn steam_exe() -> Option<PathBuf> { steam_root().map(|r| r.join("steam.exe")).filter(|p| p.is_file()) }
+/// steam.exe, when Steam is installed. On Linux, the `steam` command.
+pub fn steam_exe() -> Option<PathBuf> {
+    if cfg!(windows) { steam_root().map(|r| r.join("steam.exe")).filter(|p| p.is_file()) } else { crate::wine::on_path("steam") }
+}
 
 fn steam_app_dirs(app: u32) -> Vec<PathBuf> {
     let Some(root) = steam_root() else { return vec![] };

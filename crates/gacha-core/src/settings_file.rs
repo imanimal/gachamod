@@ -124,10 +124,14 @@ fn split_game_key(key: &str) -> Option<(&'static str, &str)> {
     games::def(g).map(|d| (d.id, rest)).filter(|_| !rest.is_empty())
 }
 
-fn looks_like_path(v: &str) -> bool {
+/// A full path on one of this PC's drives: `C:\x` on Windows, and on Linux `/x` too.
+fn local_path(v: &str) -> bool {
     let b = v.as_bytes();
-    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || v.starts_with("\\\\")
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        || (cfg!(not(windows)) && v.starts_with('/') && !v.starts_with("//"))
 }
+
+fn looks_like_path(v: &str) -> bool { local_path(v) || v.starts_with("\\\\") }
 
 /// A profile picture from a file: a web address or a picture on one of this PC's drives. A network path
 /// (`\\host\share`, `//host`) is refused before anything touches it, since even checking it makes Windows sign in to
@@ -135,8 +139,7 @@ fn looks_like_path(v: &str) -> bool {
 fn picture_ok(v: &str, http: bool) -> bool {
     let v = v.trim();
     if v.starts_with("https://") || (http && v.starts_with("http://")) { return true; }
-    let b = v.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') && Path::new(v).exists()
+    local_path(v) && Path::new(v).exists()
 }
 
 /// Mod folder path without DISABLED prefixes, lower case, for matching.

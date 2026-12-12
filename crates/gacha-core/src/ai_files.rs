@@ -39,7 +39,8 @@ fn safe_rel(path: &str) -> Option<PathBuf> {
         if clean.is_empty() || clean == "." || clean == ".." {
             continue;
         }
-        out.push(clean.chars().take(120).collect::<String>());
+        let clean: String = clean.chars().take(120).collect();
+        out.push(crate::platform::fit_name(&clean));
     }
     (!out.as_os_str().is_empty()).then_some(out)
 }

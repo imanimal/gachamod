@@ -73,6 +73,14 @@ pub fn safe_file_name(name: &str) -> String {
         let stem: String = s.chars().take(150 - ext.len().min(16) - 1).collect();
         s = if ext.is_empty() { stem } else { format!("{}.{ext}", stem.trim_end_matches(['.', ' '])) };
     }
+    // Linux counts bytes: the middle goes there too, and the extension stays
+    if crate::platform::fit_name(&s).len() < s.len() {
+        let ext: String = Path::new(&s).extension().map(|e| e.to_string_lossy().chars().take(16).collect()).unwrap_or_default();
+        let stem = crate::platform::fit_name(&s);
+        let stem = &stem[..stem.len().saturating_sub(ext.len() + 1)];
+        let stem = { let mut end = stem.len(); while !stem.is_char_boundary(end) { end -= 1; } &stem[..end] };
+        s = if ext.is_empty() { stem.to_string() } else { format!("{}.{ext}", stem.trim_end_matches(['.', ' '])) };
+    }
     let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || matches!(n, "¹" | "²" | "³"));
     if port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") { s.insert(0, '_'); }

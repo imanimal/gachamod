@@ -248,9 +248,8 @@ fn resources(ini: &Ini, base: &Path) -> HashMap<String, Res> {
             let Some(v) = v else { continue };
             match k.as_str() {
                 "filename" => {
-                    let rel = v.trim_matches('"').replace('\\', "/");
-                    let p = base.join(rel.trim_start_matches("./"));
-                    if p.is_file() { r.file = Some(p); }
+                    // in any case: the ini was written for Windows, where `Body.DDS` finds `body.dds`
+                    if let Some(p) = crate::ini::find_ci(base, v.trim_matches('"')).filter(|p| p.is_file()) { r.file = Some(p); }
                 }
                 "stride" => r.stride = v.parse().unwrap_or(0),
                 "format" => r.format = v.to_ascii_uppercase(),

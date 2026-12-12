@@ -381,7 +381,7 @@ fn clean_rel(rel: &str) -> String {
 /// A name Windows accepts as a folder name.
 fn safe_name(s: &str) -> String {
     let cleaned: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let t = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    let t = crate::platform::fit_name(cleaned.trim()).trim_end_matches(['.', ' ']).to_string();
     if t.is_empty() || t == "." || t == ".." { "Mod".into() } else { t }
 }
 

@@ -15,16 +15,19 @@ use std::path::{Path, PathBuf};
 pub struct Browser {
     pub name: &'static str,
     dir: &'static str,
+    /// The same folder on Linux, under the home folder: the plain install, then flatpak and snap.
+    linux: &'static [&'static str],
     /// How its link handler's ProgId starts, lowercased ("FirefoxURL-308046B0AF4A39CB").
     prog: &'static str,
 }
 
 const BROWSERS: [Browser; 5] = [
-    Browser { name: "Firefox", dir: "Mozilla/Firefox", prog: "firefox" },
-    Browser { name: "Zen", dir: "zen", prog: "zen" },
-    Browser { name: "LibreWolf", dir: "librewolf", prog: "librewolf" },
-    Browser { name: "Waterfox", dir: "Waterfox", prog: "waterfox" },
-    Browser { name: "Floorp", dir: "Floorp", prog: "floorp" },
+    Browser { name: "Firefox", dir: "Mozilla/Firefox", prog: "firefox",
+        linux: &[".mozilla/firefox", ".config/mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox", "snap/firefox/common/.mozilla/firefox"] },
+    Browser { name: "Zen", dir: "zen", prog: "zen", linux: &[".zen", ".var/app/app.zen_browser.zen/.zen"] },
+    Browser { name: "LibreWolf", dir: "librewolf", prog: "librewolf", linux: &[".librewolf", ".var/app/io.gitlab.librewolf-community/.librewolf"] },
+    Browser { name: "Waterfox", dir: "Waterfox", prog: "waterfox", linux: &[".waterfox", ".var/app/net.waterfox.waterfox/.waterfox"] },
+    Browser { name: "Floorp", dir: "Floorp", prog: "floorp", linux: &[".floorp", ".var/app/one.ablaze.floorp/.floorp"] },
 ];
 
 /// One profile folder of one browser.
@@ -45,7 +48,8 @@ pub struct Candidate {
 /// The browser that opens web links, when it's built on Firefox. None for Chrome, Edge and the rest.
 pub fn default_browser() -> Option<Browser> {
     let prog = default_prog_id()?.to_ascii_lowercase();
-    BROWSERS.into_iter().find(|b| prog.starts_with(b.prog))
+    // Windows names the handler "FirefoxURL-..."; Linux names a desktop entry ("org.mozilla.firefox.desktop")
+    BROWSERS.into_iter().find(|b| if cfg!(windows) { prog.starts_with(b.prog) } else { prog.contains(b.prog) })
 }
 
 #[cfg(windows)]
@@ -59,27 +63,32 @@ fn default_prog_id() -> Option<String> {
         .find_map(|k| hkcu.open_subkey(k).ok()?.get_value::<String, _>("ProgId").ok().filter(|v| !v.is_empty()))
 }
 
+/// Linux: the desktop entry that opens web links, as `xdg-settings` reports it.
 #[cfg(not(windows))]
-fn default_prog_id() -> Option<String> { None }
+fn default_prog_id() -> Option<String> {
+    let out = std::process::Command::new("xdg-settings").args(["get", "default-web-browser"]).stdin(std::process::Stdio::null()).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
+}
 
-fn app_data() -> Option<PathBuf> { std::env::var_os("APPDATA").map(PathBuf::from) }
+/// The folders that may hold a browser's profiles.ini: one under %APPDATA% on Windows, a few under the home folder
+/// on Linux.
+fn roots(b: Browser) -> Vec<PathBuf> {
+    if cfg!(windows) { return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(b.dir)).into_iter().collect(); }
+    crate::wine::home().map(|h| b.linux.iter().map(|rel| h.join(rel)).collect()).unwrap_or_default()
+}
 
 /// Every profile of every Firefox-like browser on the PC: the default browser's first, and each browser's own default
 /// profile before its others.
 pub fn profiles() -> Vec<Profile> {
-    let Some(root) = app_data() else { return Vec::new() };
     let first = default_browser();
     let mut order: Vec<Browser> = first.into_iter().collect();
     order.extend(BROWSERS.into_iter().filter(|b| Some(*b) != first));
-    order.into_iter()
-        .flat_map(|b| profile_dirs(&root.join(b.dir)).into_iter().map(move |dir| Profile { browser: b.name, dir }))
-        .collect()
+    order.into_iter().flat_map(profiles_of).collect()
 }
 
 /// One browser's profiles.
 pub fn profiles_of(browser: Browser) -> Vec<Profile> {
-    let Some(root) = app_data() else { return Vec::new() };
-    profile_dirs(&root.join(browser.dir)).into_iter().map(|dir| Profile { browser: browser.name, dir }).collect()
+    roots(browser).iter().flat_map(|root| profile_dirs(root)).map(|dir| Profile { browser: browser.name, dir }).collect()
 }
 
 /// The profile folders profiles.ini under `root` lists that exist. The profile each install opens (`[Install...]`

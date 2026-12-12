@@ -22,6 +22,10 @@
 //
 // Needs the GitHub CLI (gh) signed in, and for a new release a clean working tree. Without --notes, the notes list
 // the commits since the last release.
+//
+// Linux: publishing the release starts the AppImage workflow (.github/workflows/appimage.yml), which builds the
+// AppImage from the release's commit, adds it to the release and adds "linux-x86_64" to this latest.json
+// (scripts/build-appimage.mjs). --promote keeps that entry, since it only rewrites the "gachamod" block.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -223,3 +227,4 @@ run("gh", ["release", "create", tag, ...setups, join(out, update), join(out, `${
   "-R", REPO, "--target", sha, "--title", `gachamod ${version}`, "--notes-file", body, "--latest"], { show: true });
 run("git", ["fetch", "--tags", "origin"], { ok: true });
 console.log(`\nReleased https://github.com/${REPO}/releases/tag/${tag}`);
+console.log(`The Linux AppImage is being built on GitHub and joins the release in about 20 minutes: https://github.com/${REPO}/actions/workflows/appimage.yml`);

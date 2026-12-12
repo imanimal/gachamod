@@ -25,6 +25,8 @@ pub async fn settings_set(st: State<'_, AppState>, key: String, value: String) -
         if key == "trash.days" { let _ = gacha_core::library::purge_expired(&d); }
         // the rendering log stops or starts at once (WebView2's own log follows from the next start)
         if key == "render.log" { gacha_core::render_log::set_on(value != "0"); }
+        // Linux: the command that starts Windows programs
+        if key == gacha_core::wine::RUNNER_SETTING { gacha_core::wine::set_custom_runner(Some(value.clone())); }
         Ok(())
     }).await
 }

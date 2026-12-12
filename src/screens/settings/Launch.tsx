@@ -84,6 +84,23 @@ registerCommands("settings.launch", () => {
 });
 
 /** Launch options for one game, with a game picker when more than one shows in the sidebar. */
+/** The setting that holds the Linux start command (gacha-core wine.rs RUNNER_SETTING). */
+const RUNNER = "linux.runner";
+
+/** Linux: the command that starts XXMI Launcher and the games, for when gachamod picks the wrong Wine or Proton.
+ *  Saved when the field is left. */
+export function RunnerSection() {
+  const [kept, keep] = useSetting(RUNNER, "");
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <Panel title={t("Wine and Proton")} icon="play" id="runner">
+      <TextField label={t("Start command")} mono value={typed ?? kept} placeholder="umu-run" onChange={setTyped}
+        onBlur={() => { if (typed !== null && typed.trim() !== kept) keep(typed.trim()); }}
+        hint={t("Leave empty to use the Proton of the game's Steam prefix, or Wine. Or type a command of your own, like \"umu-run\" or \"WINEPREFIX=/home/me/prefix wine\". The exe goes at the end.")} />
+    </Panel>
+  );
+}
+
 export function LaunchSections() {
   const current = useGame();
   const list = useGames().filter((g) => g.shown || g.id === current?.id);

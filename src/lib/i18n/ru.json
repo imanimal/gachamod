@@ -7556,5 +7556,8 @@
  "Supporters list": "Список спонсоров",
  "Reads my list of supporters from GitHub (raw.githubusercontent.com) once a day, for the About page. Nothing is sent but the request. Off: the About page shows the list this version shipped with": "Раз в день читает с GitHub (raw.githubusercontent.com) мой список спонсоров для страницы «О программе». Кроме самого запроса ничего не отправляется. Если выключено, страница «О программе» показывает список, который был в этой версии",
  "Turned on the supporters list": "Список спонсоров включён",
- "Turned off the supporters list": "Список спонсоров выключен"
+ "Turned off the supporters list": "Список спонсоров выключен",
+ "Wine and Proton": "Wine и Proton",
+ "Start command": "Команда запуска",
+ "Leave empty to use the Proton of the game's Steam prefix, or Wine. Or type a command of your own, like \"umu-run\" or \"WINEPREFIX=/home/me/prefix wine\". The exe goes at the end.": "Оставьте пустым, чтобы использовать Proton из префикса игры в Steam или Wine. Или введите свою команду, например \"umu-run\" или \"WINEPREFIX=/home/me/prefix wine\". Путь к exe добавляется в конец."
 }

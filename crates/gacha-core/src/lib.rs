@@ -61,6 +61,7 @@ pub mod steam;
 pub mod storage;
 pub mod telemetry;
 pub mod watch;
+pub mod wine;
 pub mod xxmi;
 pub mod xxmi_setup;
 

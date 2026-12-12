@@ -1,6 +1,10 @@
 //! Windows' data protection (DPAPI): bytes only this Windows user can read back, for secrets kept on disk like the
-//! AI helper's Gemini key. Owner: SETTINGS/AI area.
-use crate::error::{Error, Result};
+//! AI helper's Gemini key. Linux has no such call that is always there, so the bytes stay as they are and the file
+//! is made readable by this user alone (`write_private`), the way `~/.netrc` and SSH keys are kept.
+//! Owner: SETTINGS/AI area.
+#[cfg(windows)]
+use crate::error::Error;
+use crate::error::Result;
 
 #[cfg(windows)]
 fn run(data: &[u8], seal: bool) -> Result<Vec<u8>> {
@@ -28,8 +32,25 @@ fn run(data: &[u8], seal: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(not(windows))]
-fn run(_: &[u8], _: bool) -> Result<Vec<u8>> {
-    Err(Error::Invalid("Saving keys works on Windows only".into()))
+fn run(data: &[u8], _: bool) -> Result<Vec<u8>> { Ok(data.to_vec()) }
+
+/// Write a secret's file: whole or not at all, and on Linux readable by this user only from the moment it exists.
+pub fn write_private(path: &std::path::Path, sealed: &[u8]) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp = path.with_extension("tmp");
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(sealed)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    { crate::xxmi::write_atomic(path, sealed) }
 }
 
 pub fn protect(data: &[u8]) -> Result<Vec<u8>> {
@@ -47,5 +68,19 @@ mod tests {
         let sealed = super::protect(b"AIza-test").unwrap();
         assert_ne!(sealed, b"AIza-test");
         assert_eq!(super::unprotect(&sealed).unwrap(), b"AIza-test");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    #[test]
+    fn a_secret_file_is_this_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("key.bin");
+        super::write_private(&file, &super::protect(b"AIza-test").unwrap()).unwrap();
+        super::write_private(&file, &super::protect(b"AIza-two").unwrap()).unwrap();
+        assert_eq!(super::unprotect(&std::fs::read(&file).unwrap()).unwrap(), b"AIza-two");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

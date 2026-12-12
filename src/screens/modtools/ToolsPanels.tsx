@@ -421,7 +421,9 @@ async function openIni(game: string | null, h: HashHit) {
   if (!game) return;
   try {
     const m = await library.get(game, h.modId);
-    await shell.openPath(`${m.path.replace(/[\\/]+$/, "")}\\${h.ini.replace(/\//g, "\\")}`);
+    // joined the way the mod's own path is written: with / on Linux
+    const sep = m.path.includes("\\") ? "\\" : "/";
+    await shell.openPath(`${m.path.replace(/[\\/]+$/, "")}${sep}${h.ini.replace(/[\\/]/g, sep)}`);
   } catch (e) { toast(errorText(e), true); }
 }
 

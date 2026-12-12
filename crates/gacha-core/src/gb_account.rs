@@ -53,8 +53,7 @@ pub fn login_data_dir(data_dir: &Path) -> PathBuf { data_dir.join("gb-login") }
 
 pub fn save_cookie(data_dir: &Path, header: &str) -> Result<()> {
     let sealed = dpapi::protect(header.as_bytes())?;
-    std::fs::write(session_file(data_dir), sealed)?;
-    Ok(())
+    crate::dpapi::write_private(&session_file(data_dir), &sealed)
 }
 
 pub fn load_cookie(data_dir: &Path) -> Option<String> {
@@ -383,8 +382,7 @@ pub fn pairing_from_link(url: &str) -> Option<RemotePairing> {
 
 pub fn save_pairing(data_dir: &Path, p: &RemotePairing) -> Result<()> {
     let sealed = dpapi::protect(serde_json::to_string(p)?.as_bytes())?;
-    std::fs::write(pairing_file(data_dir), sealed)?;
-    Ok(())
+    crate::dpapi::write_private(&pairing_file(data_dir), &sealed)
 }
 
 pub fn load_pairing(data_dir: &Path) -> Option<RemotePairing> {
@@ -453,11 +451,12 @@ mod dpapi {
     pub fn unprotect(data: &[u8]) -> Result<Vec<u8>> { run(data, false) }
 }
 
+// Linux: the bytes as they are, in a file only this user can read (crate::dpapi::write_private)
 #[cfg(not(windows))]
 mod dpapi {
-    use crate::error::{Error, Result};
-    pub fn protect(_: &[u8]) -> Result<Vec<u8>> { Err(Error::Invalid("Signing in to GameBanana works on Windows only".into())) }
-    pub fn unprotect(_: &[u8]) -> Result<Vec<u8>> { Err(Error::Invalid("Signing in to GameBanana works on Windows only".into())) }
+    use crate::error::Result;
+    pub fn protect(data: &[u8]) -> Result<Vec<u8>> { Ok(data.to_vec()) }
+    pub fn unprotect(data: &[u8]) -> Result<Vec<u8>> { Ok(data.to_vec()) }
 }
 
 #[cfg(test)]
