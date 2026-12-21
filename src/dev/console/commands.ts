@@ -181,6 +181,16 @@ export const COMMANDS: Command[] = [
       if (lang === "en") print("The window is in English. lang ru (or zh-CN, es, pt-BR) shows the translation");
       else { const out = tb(en); print(out === en ? "Stays English: no translation for it" : `${lang}: ${out}`, out === en ? "warn" : "info"); }
     } },
+  { name: "onscreen", args: "[on|off]", help: "Record what the on-screen detector says (onscreen.log in the logs folder), or say whether it records",
+    complete: () => ["on", "off"],
+    run: async ([v]) => {
+      const { settings } = await import("../../lib/api");
+      const now = (await settings.get("live.onScreenLog")) === "1";
+      const next = v === undefined ? now : onOff(v, now);
+      if (next !== now) await settings.set("live.onScreenLog", next ? "1" : "0");
+      print(next ? "Recording to %APPDATA%\\app.gachamod.desktop\\logs\\onscreen.log: a line each time who is on screen changes and each press of the menu or key list key"
+        : "Not recording what the on-screen detector says");
+    } },
   { name: "eval", args: "<js>", help: "Run JavaScript in the window and print the result",
     run: async (a) => { const r: unknown = await (0, eval)(a.join(" ")); print(show(r)); } },
 ];

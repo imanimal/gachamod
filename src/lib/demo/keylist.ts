@@ -39,7 +39,7 @@ function listOf(game: string): ModKeyList[] {
       return {
         modId: m.id, name: m.name, character: m.character, preview: m.preview, live: live.has(m.id), showing: m.enabled,
         ownHelp, helpKey: ownHelp ? OWN_HELP[i] ?? null : null, choice, listed: choice ?? (!ownHelp || s.own),
-        rows: rowsOf(game, m.id),
+        rows: rowsOf(game, m.id), gbId: m.source?.site === "gamebanana" ? m.source.modId : null,
       };
     })
     .filter((m) => m.rows.length > 0)

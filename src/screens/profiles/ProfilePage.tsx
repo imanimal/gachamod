@@ -261,8 +261,8 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     const ins = list.filter(isIn), outs = list.filter((x) => !isIn(x));
     const every = shownRef.current;
     const selecting: MenuEntry[] = [
-      { label: selected.has(m.id) ? t("Unselect") : t("Select"), icon: "select", keys: "Ctrl+Space", onClick: () => flip(m.id) },
-      every.length > 1 && sel.length < every.length && { label: t("Select all shown"), icon: "select", keys: "Ctrl+A", onClick: selectAll },
+      { label: selected.has(m.id) ? t("Unselect") : t("Select"), icon: "select", more: !selected.has(m.id), keys: "Ctrl+Space", onClick: () => flip(m.id) },
+      every.length > 1 && sel.length < every.length && { label: t("Select all shown"), icon: "select", more: true, keys: "Ctrl+A", onClick: selectAll },
       sel.length > 0 && { label: t("Clear the selection"), icon: "x", keys: "Esc", onClick: () => setSelected(new Set()) },
     ];
     // the mod menu without its own on/off (the card's switch means in or out here) and trash (it follows Remove

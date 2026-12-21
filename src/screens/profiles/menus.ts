@@ -5,7 +5,7 @@ import type { GameId } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { registerCommands, type Command } from "../../lib/search";
 import { currentGame, currentRoute, go } from "../../lib/store";
-import { menuFor, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { menuFor, rare, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { deleteProfile, duplicateProfile, exportProfile, openVersions, quickNewProfile, requestEdit, saveInto, startNewProfile, switchTo } from "./actions";
 import { hotkeysOn, knownProfiles, loadProfiles, switchingNow } from "./data";
 
@@ -26,14 +26,16 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
     "-",
     { label: t("Edit"), icon: "edit", title: t("Name, icon, colour, banner, and hotkey"), onClick: () => requestEdit(p.id) },
     { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => requestEdit(p.id, "rename") },
-    { label: t("Change icon and colour"), icon: "palette", onClick: () => requestEdit(p.id, "icon") },
     { label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) },
     { label: t("Replace with the mods on now"), icon: "pin", disabled: p.active,
       title: p.active ? t("It's on now, so it follows your changes already") : t("Replaces {name}'s mods with the ones on now", { name: p.name }), onClick: () => void saveInto(game, p) },
-    { label: t("Restore an earlier version"), icon: "history", title: t("Puts back the mods it had before a change. The last 20 versions are kept"), onClick: () => openVersions(p.id) },
-    { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),
-      onClick: () => requestEdit(p.id, "hotkey") },
-    { label: t("Share as .gmod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
+    ...rare(
+      { label: t("Change icon and colour"), icon: "palette", onClick: () => requestEdit(p.id, "icon") },
+      { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),
+        onClick: () => requestEdit(p.id, "hotkey") },
+      { label: t("Restore an earlier version"), icon: "history", title: t("Puts back the mods it had before a change. The last 20 versions are kept"), onClick: () => openVersions(p.id) },
+      { label: t("Share as .gmod"), icon: "share", title: t("A small file with links to the mods and your settings, to send to a friend or another PC"), onClick: () => exportProfile(game, p) },
+    ),
     "-",
     { label: t("Delete"), icon: "trash", danger: true, keys: "Del", disabled: only,
       title: only ? t("The only profile can't be deleted") : p.active ? t("Switches to the next profile first. Your mods stay installed, and Undo brings it back") : t("Your mods stay installed. Undo brings it back"),

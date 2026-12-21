@@ -14,7 +14,7 @@ import { useSupportLinks, type NsfwMode } from "../../lib/prefs";
 import { isAdult, ratingOf, useAdult } from "../../lib/adult";
 import { pickSupport, supportInHtml, type SupportLink } from "../../lib/creatorSupport";
 import { jumpToElement } from "../../lib/smoothScroll";
-import { go, goIn, useGames } from "../../lib/store";
+import { go, useGames } from "../../lib/store";
 import { DescKeys } from "../../ui/DescKeys";
 import { Badge, Button, Drawer, Empty, IconButton, Menu, Progress, Toggle, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
@@ -34,6 +34,7 @@ import { getQueue, subscribeQueue } from "./useQueue";
 import { openVariantPicker, useQueueItem, useQueueStep } from "./cardQueue";
 import { setOn, trashMods } from "../library/actions";
 import { GbOutfitTag } from "../library/OutfitTag";
+import { showInMods as revealInMods } from "../library/reveal";
 import { reveal, rowKeys, useSideScroll } from "./sideScroll";
 import { ShowAll, useRowOpen } from "../../ui/ShowAll";
 import { SideRow } from "../../ui/SideRow";
@@ -147,7 +148,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   // tool ids are their own numbers: a mod with the same id is a different thing
   const installed = tool ? [] : lib.byMod.get(modId) ?? [];
   const archived = installed.length || tool ? undefined : lib.archived.get(modId);
-  const showInMods = (m: ModEntry | undefined = installed[0]) => { if (m && target) goIn(target.id, { view: "library", modId: m.id }); };
+  const showInMods = (m: ModEntry | undefined = installed[0]) => { if (m && target) revealInMods(target.id, m); };
   // set when the mod is for another game set up here: showing it in Mods switches to that game
   const switches = target && target.id !== here.id ? gameShort(target) : null;
   const openInMods = switches ? t("Open it in Mods (switches to {game})", { game: switches }) : t("Open it in Mods");
@@ -258,7 +259,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             <RatingTags mod={mod} view={view} />
             {installed.length > 0 && (target?.id === here.id
               ? <>
-                <Badge tone="ok" icon="check" title={t("In your mods. Click to see it there")} onClick={() => go({ view: "library", modId: installed[0]!.id })}>{t("Installed")}</Badge>
+                <Badge tone="ok" icon="check" title={t("In your mods. Click to see it there")} onClick={() => showInMods()}>{t("Installed")}</Badge>
                 <span className="gb-mod-on" title={installed[0]!.enabled ? t("Turn it off") : t("Turn it on")}>
                   <Toggle size="sm" checked={installed[0]!.enabled} onChange={(v) => void setOn(here.id, [installed[0]!], v)} label={installed[0]!.enabled ? t("On") : t("Off")} ariaLabel={mod.name} />
                 </span>

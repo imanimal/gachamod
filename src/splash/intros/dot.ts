@@ -253,7 +253,7 @@ export const intro: Intro = {
       let raf = 0;
       const tick = () => {
         if (signal.aborted) return res();
-        const t = performance.now() - t0;
+        const t = (performance.now() - t0) * ctx.rate;
         draw(Math.min(t, T));
         if (t >= T) return res();
         raf = requestAnimationFrame(tick);

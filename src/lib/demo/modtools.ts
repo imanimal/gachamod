@@ -3,6 +3,7 @@
 import { demoEmit, registerDemo } from "../tauri";
 import { demoDb, demoId, demoNow, demoWait } from "./db";
 import { demoLog, onDemoReset, scenario } from "./scenario";
+import { demoChanged } from "./system";
 import type {
   Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
   KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix,
@@ -161,7 +162,10 @@ function demoHealth(game: string): ModHealthRow[] {
   const out: ModHealthRow[] = [];
   const broken = list[5], stuck = list[6], old = list[7], remade = list[8];
   const who = (m: ModEntry) => m.character ?? "the character";
-  const more = { needsAuthor: false, tried: null };
+  // Star Rail's swaps come from the assets history nobody checked against a fixer, and no fixer run has been checked on
+  // a real mod (fixes.rs `reviewed`), so those show as possible fixes
+  const more = { needsAuthor: false, tried: null, reviewed: game !== "hsr" };
+  const unchecked = { needsAuthor: false, tried: null, reviewed: false };
   if (broken) {
     out.push(fixDone.has(`${game}|${broken.id}`)
       ? { modId: broken.id, name: broken.name, enabled: broken.enabled, status: "fixed", reasons: ["gachamod swapped the outdated hashes"], since: null, tool: null, swaps: 0, ...more }
@@ -170,11 +174,11 @@ function demoHealth(game: string): ModHealthRow[] {
   if (stuck) {
     out.push(fixDone.has(`${game}|${stuck.id}`)
       ? { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "fixed", reasons: [`${f.tool.name} fixed it`], since: null, tool: null, swaps: 0, ...more }
-      : { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(stuck)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, ...more });
+      : { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(stuck)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, ...unchecked });
   }
   // one the fixer finds nothing in, and one whose model the game changed
-  if (old) out.push({ modId: old.id, name: old.name, enabled: old.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(old)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: false, tried: fixTried.get(`${game}|${old.id}`) ?? null });
-  if (remade) out.push({ modId: remade.id, name: remade.name, enabled: remade.enabled, status: "unfixable", reasons: [`The ${f.version} update changed ${who(remade)}'s model, so this mod needs an update from the author`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: true, tried: fixTried.get(`${game}|${remade.id}`) ?? null });
+  if (old) out.push({ modId: old.id, name: old.name, enabled: old.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(old)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: false, tried: fixTried.get(`${game}|${old.id}`) ?? null, reviewed: false });
+  if (remade) out.push({ modId: remade.id, name: remade.name, enabled: remade.enabled, status: "unfixable", reasons: [`The ${f.version} update changed ${who(remade)}'s model, so this mod needs an update from the author`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: true, tried: fixTried.get(`${game}|${remade.id}`) ?? null, reviewed: false });
   return out;
 }
 
@@ -636,6 +640,8 @@ export function registerModtoolsDemo() {
       const bid = `lint-${demoId()}`;
       lintBackups.set(bid, key);
       const label = f.kind === "keep" ? `Kept ${f.ini} on and turned off ${f.inis.length - 1} others` : f.kind === "orfix" ? `Added the ORFix call to ${f.ini}` : `${f.ini} now uses ${(f.to ?? "").replace(/\\/g, "/")}`;
+      // an ini edit needs the reload key, like the backend's: the steady line asks for it
+      demoChanged(String(game));
       return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: [f.ini ?? ""], created: [], label, at: demoNow() };
     },
     hash_lookup: async ({ game, hash }) => { await demoWait(200); return demoHash(String(game), String(hash)); },
@@ -658,7 +664,7 @@ export function registerModtoolsDemo() {
       const f = FIXERS[String(game)];
       return {
         game: String(game), currentVersion: f ? "3.3" : "", pairs: f ? 778 : 0,
-        sources: f ? [{ id: "demo", name: f.tool.name, author: "The community", url: f.tool.url, license: "MIT", checked: "2026-11-13", used: "data and rules" }] : [],
+        sources: f ? [{ id: "demo", name: f.tool.name, author: "The community", url: f.tool.url, license: "MIT", checked: "2026-11-13", used: "data and rules", reviewed: game === "hsr" ? "" : "The fixer's own data, taken as it is", tested: "" }] : [],
       };
     },
     fixes_health: async ({ game }) => { await demoWait(240); return demoHealth(String(game)); },
@@ -677,6 +683,8 @@ export function registerModtoolsDemo() {
         fixBackups.set(bid, key);
         out.changed.push({ modId: m.id, name: m.name, backup: { id: bid, game: g, modId: m.id, modDir: m.path, files: [iniOf(m)], created: [], label: `Fixed ${m.name} for the game update (3 hashes)`, at: demoNow() } });
       }
+      // one reload for the whole batch, asked for by the steady line, never pressed
+      if (out.changed.length) demoChanged(g);
       return out;
     },
     fixers_list: async ({ game }) => { await demoWait(60); return fixerFiles.get(String(game)) ?? []; },

@@ -9,7 +9,8 @@ const fs = nodeFs as unknown as {
 
 // Reads the source rather than importing problems.ts, which pulls in the app's store, API and screens.
 // An "orfix" fix adds the missing ORFix call to a mod's inis. It goes through modtools.fix like "point" and "off",
-// with a backup and Undo, and it is part of "Fix all".
+// with a backup and Undo. Nobody has checked it on a real mod yet (docs/testing.md), so it is a possible fix: its own
+// quieter button only, never part of "Fix all", and its Undo stays where it was made.
 const SRC = new URL("../../", import.meta.url);
 const read = (f: string) => fs.readFileSync(new URL(f, SRC), "utf8").replaceAll("\r\n", "\n");
 const problems = read("screens/modtools/problems.ts");
@@ -24,17 +25,30 @@ const block = (text: string, start: RegExp) => {
 };
 
 describe("problem fixes of kind orfix", () => {
-  it("are labelled Add ORFix call and explained", () => {
-    expect(block(problems, /export function fixLabel/)).toContain('f.kind === "orfix") return t("Add ORFix call")');
+  it("are labelled as a possible fix and say they are unchecked", () => {
+    expect(block(problems, /export function fixLabel/)).toContain('f.kind === "orfix") return t("Possible fix: add ORFix call")');
     expect(block(problems, /export function fixHint/)).toContain(
-      'f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which fixes wrong outline and reflection colors. A backup is kept and Undo puts it back")');
+      'f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. It hasn\'t been checked on a real mod yet. A backup is kept and Undo puts it back")');
+    expect(block(problems, /export const POSSIBLE/)).toContain('"orfix"');
   });
 
-  it("go in Fix all", () => {
-    expect(block(problems, /export const autoFixes/)).toContain("!NOT_AUTO.has(p.fix.kind)");
-    const notAuto = block(problems, /const NOT_AUTO/);
-    expect(notAuto).toContain('"keep"');
-    expect(notAuto).not.toContain("orfix");
+  it("stay out of Fix all", () => {
+    const auto = block(problems, /export const autoFixes/);
+    expect(auto).toContain("!NOT_AUTO.has(p.fix.kind)");
+    expect(auto).toContain("!POSSIBLE.has(p.fix.kind)");
+    expect(block(problems, /const NOT_AUTO/)).toContain('"keep"');
+  });
+
+  it("show as a quieter button with its note, never the primary one", () => {
+    const button = read("screens/modtools/FixButton.tsx");
+    expect(button).toContain('variant={possible ? "secondary"');
+    expect(button).toContain("possibleFixNote()");
+  });
+
+  it("keep their Undo where they were made", () => {
+    const apply = block(problems, /export async function applyFix/);
+    expect(apply).toContain("noteFix(game, m.modId");
+    expect(apply).toContain("possible: isPossibleFix(fix)");
   });
 
   it("go through modtools.fix, with the backup and Undo the other fixes get", () => {

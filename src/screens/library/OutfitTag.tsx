@@ -1,12 +1,14 @@
-// The official in-game outfit a mod needs (lib/outfits.ts): a tag on its card and in its details, and the chips on a
-// character's page that show the mods for one outfit. Most mods are for the usual outfit and show nothing. Browse
-// cards use GbOutfitTag, which only has the mod's name to go on. Owner: LIBRARY area (docs/spec.md, "Characters").
-import { useMemo } from "react";
+// The official in-game outfit a mod needs (lib/outfits.ts): a tag and a field in its details, and the tabs on a
+// character's page, one per outfit, that each list the mods for it. Most mods are for the usual outfit and show no
+// tag. Browse's details use GbOutfitTag, which only has the mod's name to go on. Owner: LIBRARY area (docs/spec.md,
+// "Characters").
+import { useMemo, type KeyboardEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitFromName, outfitsOf, type Outfit } from "../../lib/outfits";
-import { patchRoute, useRoute } from "../../lib/store";
-import { Badge, Chip, Select } from "../../ui/kit";
+import { usePortrait } from "../../lib/portraits";
+import { Badge, Select } from "../../ui/kit";
+import { Portrait } from "../../ui/Portrait";
 import { setOutfit, showOutfitMods } from "./actions";
 import "./outfit.css";
 
@@ -56,29 +58,46 @@ export function OutfitField({ game, mod }: { game: GameId; mod: ModEntry }) {
   );
 }
 
-/** On a character's page: one chip for the usual outfit and one for each official outfit that has mods, which narrow
- *  the list to that outfit (the route's `outfit`). Nothing for a character whose mods are all for the usual outfit. */
-export function OutfitChips({ game, character, mods }: { game: GameId; character: string; mods: ModEntry[] }) {
-  const pick = useRoute().outfit;
-  const outfits = outfitsOf(game, character);
-  const counts = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const x of mods) { const k = x.outfit ?? USUAL_LOOK; m.set(k, (m.get(k) ?? 0) + 1); }
-    return m;
-  }, [mods]);
-  const shown = outfits.filter((o) => counts.has(o.id) || pick === o.id);
-  if (!shown.length && !pick) return null;
-  const flip = (id: string) => patchRoute({ outfit: pick === id ? undefined : id });
+/** On a character's page with official outfits: a tab for the usual outfit, then one per official outfit
+ *  (lib/outfits.ts skinTabsOf), each with its picture and how many of the mods showing are under it. The outfit's
+ *  picture is the wiki's for its name, found the way portraits are (lib/portraits.ts), and the character's while there
+ *  is none. Left and Right move along them and pick, Home and End go to the ends; Q and E, and the controller's
+ *  bumpers, work anywhere on the page (ModsScreen.tsx). */
+export function SkinTabs({ game, character, icon, tabs, value, counts, onPick }: {
+  game: GameId; character: string;
+  /** GameBanana's icon for the character, the last fallback for every picture. */
+  icon?: string | null;
+  tabs: Outfit[]; value: string; counts: Map<string, number>; onPick: (id: string) => void;
+}) {
+  const face = usePortrait(game, character, icon).src;
+  const ids = [USUAL_LOOK, ...tabs.map((o) => o.id)];
+  const keys = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = ids.indexOf(value);
+    const to = e.key === "ArrowRight" ? (at + 1) % ids.length : e.key === "ArrowLeft" ? (at - 1 + ids.length) % ids.length
+      : e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1;
+    if (to < 0 || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onPick(ids[to]!);
+    e.currentTarget.querySelectorAll<HTMLElement>(".skin-tab")[to]?.focus();
+  };
   return (
-    <>
-      <Chip icon="shirt" on={pick === USUAL_LOOK} count={counts.get(USUAL_LOOK) ?? 0} onClick={() => flip(USUAL_LOOK)}
-        title={pick === USUAL_LOOK ? t("Mods for {name}'s usual outfit, the one every player has. Click again for every outfit", { name: character })
-          : t("Mods for {name}'s usual outfit, the one every player has", { name: character })}>{t("Usual outfit")}</Chip>
-      {shown.map((o) => (
-        <Chip key={o.id} icon="shirt" on={pick === o.id} count={counts.get(o.id) ?? 0} onClick={() => flip(o.id)}
-          title={pick === o.id ? t("Mods that only show while {name} wears {outfit} in game. Click again for every outfit", { name: character, outfit: o.name })
-            : t("Mods that only show while {name} wears {outfit} in game", { name: character, outfit: o.name })}>{o.name}</Chip>
-      ))}
-    </>
+    <div className="tabs skin-tabs" role="tablist" aria-label={t("{name}'s outfits", { name: character })} onKeyDown={keys}>
+      {ids.map((id) => {
+        const o = tabs.find((x) => x.id === id);
+        const n = counts.get(id) ?? 0;
+        const on = id === value;
+        return (
+          <button key={id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1}
+            className={`tab skin-tab${on ? " on" : ""}${n ? "" : " is-empty"}`} onClick={() => onPick(id)}
+            title={o ? t("Mods that only show while {name} wears {outfit} in game (Q and E switch)", { name: character, outfit: o.name })
+              : t("Mods for {name}'s default outfit, the one every player has, and mods that work on more than one (Q and E switch)", { name: character })}>
+            {o ? <Portrait game={game} name={o.name} icon={face} size="1.9rem" /> : <Portrait game={game} name={character} icon={icon} size="1.9rem" />}
+            <span>{o ? o.name : t("Default")}</span>
+            <span className="tab-n">{n}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

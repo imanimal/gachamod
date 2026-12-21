@@ -11,11 +11,36 @@
 //! `; gachamod:added` before an added line) so taking a mod out again removes exactly what was added. Files are read
 //! byte for byte (each byte one char), so text in any encoding comes back unchanged.
 //!
+//! With "every character" on, a mod with no character and a sub-mod are live too, each in a group of its own
+//! (`GroupRec::solo`, no menu page); a sub-mod's gate also needs its parent's slot, so it goes with its parent. So
+//! turning any live mod off is a key send, never a reload. What the running game loaded (`note_loaded`) says when a
+//! pick can't show or hide without one (gates written after its start, a folder turned on since): the app then asks for
+//! one reload. `loads.ini` beside live.ini counts the game's loads, which tells the app a reload happened. With
+//! "<game>.livePreload" at "soon" only the skins the player may switch to soon stay loaded.
+//!
 //! The player picks a skin in one of two menus (the game's setting "<game>.liveMenu"): gachamod's own window over
 //! the game ("window", src-tauri overlay.rs), or a plainer menu the game draws itself ("game", menu.rs), which is
 //! also what opens when the game holds the screen in exclusive fullscreen. Owner: INGAME area.
 
 mod menu;
+
+/// A list the app's threads share. Tests run side by side, so there each thread keeps its own.
+macro_rules! shared_list {
+    ($name:ident, $t:ty) => {
+        fn $name<R>(f: impl FnOnce(&mut Vec<$t>) -> R) -> R {
+            #[cfg(not(test))]
+            {
+                static L: std::sync::Mutex<Vec<$t>> = std::sync::Mutex::new(Vec::new());
+                f(&mut L.lock().unwrap_or_else(|e| e.into_inner()))
+            }
+            #[cfg(test)]
+            {
+                thread_local! { static L: std::cell::RefCell<Vec<$t>> = const { std::cell::RefCell::new(Vec::new()) }; }
+                L.with(|l| f(&mut l.borrow_mut()))
+            }
+        }
+    };
+}
 
 use crate::backups;
 use crate::db::Db;
@@ -104,6 +129,9 @@ struct Store {
     waiting: Vec<u32>,
     #[serde(default)]
     ask: u32,
+    /// Characters seen on screen or switched lately, newest first (`soon`).
+    #[serde(default)]
+    recent: Vec<String>,
 }
 
 /// The saved value that says which request in live.ini the game took last.
@@ -118,6 +146,11 @@ struct GroupRec {
     /// Slots are never reused while the group lives, so a mod's number never changes under it.
     next: u32,
     slots: Vec<SlotRec>,
+    /// One mod on its own: a mod with no character, or a sub-mod (which also shows only while its parent does). Its
+    /// one slot is its on and off, so turning it off is live too. It has no page in the menus and never counts as one
+    /// of a character's skins. `character` holds the mod's name.
+    #[serde(default)]
+    solo: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -480,6 +513,31 @@ pub fn wrap(text: &str, group: u32, slot: u32) -> std::result::Result<Option<Str
     wrap_with(text, group, slot, &HashMap::new(), !has_mesh(text))
 }
 
+/// Where a mod's sections are gated: its group and slot, and for a sub-mod in a group of its own whose parent switches
+/// in game, the parent's group and slot too, so it draws only while its parent shows. `seen`: its draws tell the menu
+/// the character is on screen (a group of its own has no page in the menu, so no `CommandListSeen` of its own).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Gating { group: u32, slot: u32, parent: Option<(u32, u32)>, seen: bool }
+
+impl Gating {
+    fn of(store: &Store, g: &GroupRec, slot: u32, m: &ModEntry) -> Gating {
+        let parent = if g.solo { m.parent.as_deref().and_then(|p| slot_of(store, p)) } else { None };
+        Gating { group: g.n, slot, parent, seen: !g.solo }
+    }
+    /// The condition draws run under.
+    fn draw(&self) -> String {
+        match self.parent {
+            Some((pg, ps)) => format!("{} && {}", gate(self.group, self.slot), gate(pg, ps)),
+            None => gate(self.group, self.slot),
+        }
+    }
+}
+
+/// The group and slot a mod has.
+fn slot_of(store: &Store, id: &str) -> Option<(u32, u32)> {
+    store.groups.iter().find_map(|g| g.slots.iter().find(|s| s.mod_id == id).map(|s| (g.n, s.slot)))
+}
+
 /// A TextureOverride that draws the character's model: it binds or draws a buffer, or matches part of an index
 /// buffer. These tell that the character is on screen. One that only swaps a texture doesn't: a texture can also
 /// show in the game's menus or on other characters (the same rule as `keys::draw_sections`).
@@ -508,9 +566,15 @@ fn has_mesh(text: &str) -> bool {
 /// every gated TextureOverride tells the menu the character is on screen, for a mod with no section that draws a
 /// model (a recolour); otherwise only the ones that draw one do.
 fn wrap_with(text: &str, group: u32, slot: u32, raise: &HashMap<String, u32>, seen_all: bool) -> std::result::Result<Option<String>, String> {
+    wrap_gated(text, Gating { group, slot, parent: None, seen: true }, raise, seen_all)
+}
+
+/// `wrap_with` for any `Gating`.
+fn wrap_gated(text: &str, gating: Gating, raise: &HashMap<String, u32>, seen_all: bool) -> std::result::Result<Option<String>, String> {
+    let (group, slot) = (gating.group, gating.slot);
     let text = unwrap(text);
     let nl = if text.contains("\r\n") || !text.contains('\n') { "\r\n" } else { "\n" };
-    let g = gate(group, slot);
+    let g = gating.draw();
     let kg = key_gate(group, slot);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     // (header index or None for the lines before the first header, body range)
@@ -573,7 +637,7 @@ fn wrap_with(text: &str, group: u32, slot: u32, raise: &HashMap<String, u32>, se
                 Some(last) => {
                     gated += 1;
                     out.push_str(&format!("{BEGIN}{nl}"));
-                    if name.starts_with("textureoverride") && (seen_all || mesh(&name, body)) { out.push_str(&format!("{SEEN}{group}{nl}")); }
+                    if gating.seen && name.starts_with("textureoverride") && (seen_all || mesh(&name, body)) { out.push_str(&format!("{SEEN}{group}{nl}")); }
                     out.push_str(&format!("if {g}{nl}"));
                     for &j in rest.iter().filter(|&&j| j <= last) { out.push_str(&with_nl(&line(j))); }
                     out.push_str(&format!("endif{nl}{END}{nl}"));
@@ -634,8 +698,8 @@ fn group_raises<'a>(mods: impl Iterator<Item = &'a ModEntry>) -> HashMap<String,
     raises(texts.iter().map(String::as_str))
 }
 
-/// The new text of each of a mod's inis, gated on (group, slot).
-fn plan(m: &ModEntry, group: u32, slot: u32, raise: &HashMap<String, u32>) -> std::result::Result<Vec<Edit>, String> {
+/// The new text of each of a mod's inis, gated as `gating` says.
+fn plan(m: &ModEntry, gating: Gating, raise: &HashMap<String, u32>) -> std::result::Result<Vec<Edit>, String> {
     let dir = Path::new(&m.path);
     let mut inis = Vec::new();
     for (abs, rel) in crate::ini::mod_inis(dir) {
@@ -651,7 +715,7 @@ fn plan(m: &ModEntry, group: u32, slot: u32, raise: &HashMap<String, u32>) -> st
     let mut out = Vec::new();
     let mut any = false;
     for (abs, rel, text) in inis {
-        let new = wrap_with(&text, group, slot, raise, seen_all).map_err(|e| format!("in {rel}, {e}"))?;
+        let new = wrap_gated(&text, gating, raise, seen_all).map_err(|e| format!("in {rel}, {e}"))?;
         if let Some(new) = new {
             any |= new.contains(BEGIN);
             // already gated this way: nothing to write
@@ -715,16 +779,86 @@ pub fn note_elevation(db: &Db, game: &str) {
     let key = format!("{game}.elevated");
     if db.setting(&key).ok().flatten().as_deref() != Some(now) { let _ = db.set_setting(&key, now); }
     menu_sync(db, game);
+    write_counter(db, game);
+    note_loaded(db, game);
 }
 
 /// gachamod started: switching in game is on in the checked games unless the player turned it off, and live.ini of
 /// every game says who holds the menu key for this run (gachamod may run with other rights than last time), before a
-/// game loads it.
+/// game loads it. Every game gets its load counter.
 pub fn on_start(db: &Db) {
     for g in CHECKED {
         if let Err(e) = start_on(db, g) { crate::logs::warn(format!("Couldn't turn on switching skins in game for {g}: {e}")); }
     }
-    for g in crate::games::GAMES { menu_sync(db, g.id); }
+    for g in crate::games::GAMES {
+        menu_sync(db, g.id);
+        write_counter(db, g.id);
+    }
+}
+
+// ── what the running game has loaded ──
+
+/// The file beside live.ini that counts the game's loads of mods: at its start and at each reload `$n` goes up by
+/// one, and the game saves it in d3dx_user.ini (at its next save, within `settings_auto_save_interval` seconds: one
+/// while `fast_saves` is on, 60 as the loaders ship). That is how the app knows a reload happened.
+const COUNTER: &str = "loads.ini";
+const COUNTER_INI: &str = "; gachamod counts the game's loads of mods here, to know when a change was loaded. Your changes here are replaced.\r\n\
+namespace = gachamod\\loads\r\n\r\n[Constants]\r\nglobal persist $n = 0\r\nglobal $fresh = 1\r\n\r\n[Present]\r\nif $fresh == 1\r\n  $fresh = 0\r\n  $n = $n + 1\r\nendif\r\n";
+
+/// Put the load counter in the game's Mods folder (once; the game reads it at its next load).
+fn write_counter(db: &Db, game: &str) {
+    let Ok(mods) = crate::games::mods_dir(db, game) else { return };
+    if !mods.is_dir() { return; }
+    let file = mods.join(DIR).join(COUNTER);
+    if std::fs::read(&file).ok().as_deref() == Some(COUNTER_INI.as_bytes()) { return; }
+    let wrote = std::fs::create_dir_all(mods.join(DIR)).map_err(Error::from).and_then(|()| crate::xxmi::write_atomic(&file, COUNTER_INI.as_bytes()));
+    if let Err(e) = wrote { crate::logs::warn(format!("{game}: couldn't write the load counter: {e}")); }
+}
+
+/// How many times the game loaded mods, as it last saved. None when the counter isn't in its Mods folder (the app
+/// can't tell when it reloads).
+pub fn loads(db: &Db, game: &str) -> Option<u32> {
+    if !crate::games::mods_dir(db, game).ok()?.join(DIR).join(COUNTER).is_file() { return None; }
+    let imp = crate::games::importer_dir(db, game).ok()?;
+    let n = crate::ini::user_values(&imp, "gachamod\\loads\\").into_iter().find(|(k, _)| k == "n").and_then(|(_, v)| v.parse::<f64>().ok());
+    Some(n.map_or(0, |v| v.max(0.0) as u32))
+}
+
+/// What a running game loaded at its start or its last reload (`note_loaded`): the mods whose folders were on, and
+/// of those the ones whose gates were written since (`stale`: it draws them as they were, ungated or gated the old way).
+#[derive(Debug, Clone, Default)]
+struct InGame { game: String, loaded: HashSet<String>, stale: HashSet<String> }
+
+// A game the app didn't see start has no entry, and every mod counts as loaded as it is.
+shared_list!(in_game_now, InGame);
+
+/// The game started or reloaded: what is on now is what it has.
+pub fn note_loaded(db: &Db, game: &str) {
+    let loaded: HashSet<String> = crate::library::list(db, game).unwrap_or_default().into_iter().filter(|m| m.loaded()).map(|m| m.id).collect();
+    in_game_now(|l| {
+        l.retain(|s| s.game != game);
+        l.push(InGame { game: game.to_string(), loaded, stale: HashSet::new() });
+    });
+}
+
+/// A pick of this mod shows in the running game now. False for a mod whose folder came on or whose gates were
+/// written after the game's last load: it shows after the game reloads.
+fn shows_in_game(game: &str, id: &str) -> bool {
+    !crate::launch::running(game) || in_game_now(|l| l.iter().find(|s| s.game == game).is_none_or(|s| s.loaded.contains(id) && !s.stale.contains(id)))
+}
+
+/// Picking none of this mod's group hides it in the running game now. False for a mod the game loaded before its
+/// gates were written: it draws it regardless until the game reloads. A mod the game never loaded hides as it is.
+fn hides_in_game(game: &str, id: &str) -> bool {
+    !crate::launch::running(game) || in_game_now(|l| l.iter().find(|s| s.game == game).is_none_or(|s| !s.stale.contains(id)))
+}
+
+/// The running game doesn't have these mods as they are now (their gates were just written).
+fn not_in_game(game: &str, ids: &[String]) {
+    if ids.is_empty() || !crate::launch::running(game) { return; }
+    in_game_now(|l| if let Some(s) = l.iter_mut().find(|s| s.game == game) {
+        for id in ids { if s.loaded.contains(id) { s.stale.insert(id.clone()); } }
+    });
 }
 
 /// Once per game, the first time this version starts: switching in game goes on, also where it was off. It is on by
@@ -741,9 +875,9 @@ fn start_on(db: &Db, game: &str) -> Result<()> {
     Ok(())
 }
 
-/// The groups in the order the menu lists them: by character name.
+/// The groups in the order the menu lists them: by character name. Groups of one mod (`solo`) have no page.
 fn by_name(store: &Store) -> Vec<&GroupRec> {
-    let mut v: Vec<&GroupRec> = store.groups.iter().collect();
+    let mut v: Vec<&GroupRec> = store.groups.iter().filter(|g| !g.solo).collect();
     v.sort_by(|a, b| a.character.to_lowercase().cmp(&b.character.to_lowercase()).then(a.n.cmp(&b.n)));
     v
 }
@@ -824,7 +958,9 @@ fn screen_height() -> u32 {
 #[cfg(not(windows))]
 fn screen_height() -> u32 { 1080 }
 
-/// Write live.ini and the menu's pictures. True when a file changed (the game has to reload to see it).
+/// Write live.ini and the menu's pictures. True when live.ini changed (the game has to reload to see it). A picture
+/// drawn again (a new thumbnail, a renamed mod) doesn't count: it is only a look, and goes in with the next reload
+/// rather than asking for one of its own.
 fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
     let dir = crate::games::mods_dir(db, game)?.join(DIR);
     let file = dir.join("live.ini");
@@ -836,8 +972,9 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
     }
     std::fs::create_dir_all(&dir)?;
     let mut set = menu_settings(db, game);
-    // where the drawn menu is a tester option and they are off, only the window over the game opens
-    if !allowed(db, game) { set.style = "off".into(); }
+    // where the drawn menu is a tester option and they are off, only the window over the game opens; with no
+    // character live (only mods of their own) there is no menu to draw
+    if !allowed(db, game) || by_name(store).is_empty() { set.style = "off".into(); }
     let lay = menu::Layout::for_game(screen_height(), game);
     let reach = reaches(db, game);
     let sheets = if set.style == "off" { Vec::new() } else { key_sheets(db, game, store) };
@@ -861,10 +998,13 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
         let rest = |t: &str| t.lines().filter(|l| !l.starts_with("global persist $g")).collect::<Vec<_>>().join("\n");
         changed = old.is_none_or(|o| rest(&String::from_utf8_lossy(&o)) != rest(&text));
     }
-    if set.style == "off" { return Ok(menu::clear(&dir) || changed); }
+    if set.style == "off" {
+        menu::clear(&dir);
+        return Ok(changed);
+    }
     // the pictures are a nicety: a pick must not fail because one couldn't be drawn
     let key = crate::keylist::settings(db, game).key;
-    if menu::write_key_assets(&dir, &sheets, &lay, &key).unwrap_or(false) { changed = true; }
+    let _ = menu::write_key_assets(&dir, &sheets, &lay, &key);
     let mods = crate::library::list(db, game).unwrap_or_default();
     let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
     let pages: Vec<menu::Page> = by_name(store).into_iter().map(|g| menu::Page {
@@ -874,7 +1014,8 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
             menu::Row { name: m.map_or_else(|| "A mod that's gone".to_string(), |m| m.name.clone()), preview: m.and_then(|m| m.thumb.clone().or(m.preview.clone())) }
         }).collect(),
     }).collect();
-    Ok(menu::write_assets(&dir, &pages, &lay, &hint_keys(&set)).unwrap_or(false) || changed)
+    let _ = menu::write_assets(&dir, &pages, &lay, &hint_keys(&set));
+    Ok(changed)
 }
 
 /// The key list's sheets: each live skin the key list shows, with its keys, in the menu's order.
@@ -972,13 +1113,13 @@ pub(crate) fn fast_saves(db: &Db, game: &str) {
 
 /// The games whose menu the app opens (style "window") with the key each one uses, for the app's hotkeys.
 pub fn menu_keys(db: &Db) -> Vec<(String, MenuSettings)> {
-    crate::games::GAMES.iter().filter(|g| !load(db, g.id).groups.is_empty())
+    crate::games::GAMES.iter().filter(|g| !by_name(&load(db, g.id)).is_empty())
         .map(|g| (g.id.to_string(), menu_settings(db, g.id))).filter(|(g, s)| s.style == "window" && reaches(db, g)).collect()
 }
 
 /// Every game with live characters, and whether gachamod's keys reach it (the key list's keys hang on this).
 pub fn menu_keys_all(db: &Db) -> Vec<(String, bool)> {
-    crate::games::GAMES.iter().filter(|g| !load(db, g.id).groups.is_empty()).map(|g| (g.id.to_string(), reaches(db, g.id))).collect()
+    crate::games::GAMES.iter().filter(|g| !by_name(&load(db, g.id)).is_empty()).map(|g| (g.id.to_string(), reaches(db, g.id))).collect()
 }
 
 /// With the game closed, the saved value is what it loads next time (it wins over live.ini's default).
@@ -1020,6 +1161,10 @@ fn load_synced(db: &Db, game: &str) -> Store {
     let mut saved: HashMap<String, String> = HashMap::new();
     for (k, v) in crate::ini::user_values(&imp, "gachamod\\live\\") { saved.entry(format!("gachamod\\live\\{k}")).or_insert(v); }
     let number = |saved: &HashMap<String, String>, name: &str| saved.get(name).and_then(|v| v.parse::<f64>().ok());
+    // the drawn menu reopens after a reload (live.ini keeps `$open`), not at the game's next start
+    if !running && number(&saved, "gachamod\\live\\open").is_some_and(|x| x >= 0.5) {
+        let _ = crate::ini::set_user_value(&imp, "gachamod\\live\\open", "0");
+    }
     let mut moved = false;
     if !store.waiting.is_empty() {
         if number(&saved, ASKED).is_some_and(|v| v as u32 == store.ask) {
@@ -1063,24 +1208,6 @@ fn load_synced(db: &Db, game: &str) -> Store {
     store
 }
 
-/// A list the app's threads share. Tests run side by side, so there each thread keeps its own.
-macro_rules! shared_list {
-    ($name:ident, $t:ty) => {
-        fn $name<R>(f: impl FnOnce(&mut Vec<$t>) -> R) -> R {
-            #[cfg(not(test))]
-            {
-                static L: std::sync::Mutex<Vec<$t>> = std::sync::Mutex::new(Vec::new());
-                f(&mut L.lock().unwrap_or_else(|e| e.into_inner()))
-            }
-            #[cfg(test)]
-            {
-                thread_local! { static L: std::cell::RefCell<Vec<$t>> = const { std::cell::RefCell::new(Vec::new()) }; }
-                L.with(|l| f(&mut l.borrow_mut()))
-            }
-        }
-    };
-}
-
 // When the app last keyed a pick into each game.
 shared_list!(sent, (String, std::time::SystemTime));
 
@@ -1102,15 +1229,34 @@ shared_list!(on_screen_was, (String, Vec<u32>));
 /// The game saved its values and who is on screen changed since the last look. The menu over the game asks again
 /// then, so a character switched in just before it opened still comes first.
 pub fn on_screen_moved(db: &Db, game: &str) -> bool {
-    let groups: Vec<u32> = load(db, game).groups.iter().map(|g| g.n).collect();
+    let groups: Vec<u32> = load(db, game).groups.iter().filter(|g| !g.solo).map(|g| g.n).collect();
     if groups.is_empty() { return false; }
     let Ok(imp) = crate::games::importer_dir(db, game) else { return false };
     let now = on_screen(&imp, &groups).0;
-    on_screen_was(|l| match l.iter_mut().find(|(g, _)| g == game) {
+    let moved = on_screen_was(|l| match l.iter_mut().find(|(g, _)| g == game) {
         Some((_, was)) if *was == now => false,
-        Some((_, was)) => { *was = now; true }
-        None => { l.push((game.to_string(), now)); true }
-    })
+        Some((_, was)) => { *was = now.clone(); true }
+        None => { l.push((game.to_string(), now.clone())); true }
+    });
+    if moved { note_recent(db, game, &now); }
+    moved
+}
+
+/// How many characters `Store::recent` keeps.
+const RECENT: usize = 8;
+
+/// These groups' characters were on screen or switched just now: they go first on the recent list.
+fn note_recent(db: &Db, game: &str, groups: &[u32]) {
+    let mut store = load(db, game);
+    let names: Vec<String> = groups.iter().rev().filter_map(|n| store.groups.iter().find(|g| g.n == *n && !g.solo)).map(|g| g.character.clone()).collect();
+    if names.is_empty() { return; }
+    let before = store.recent.clone();
+    for c in names {
+        store.recent.retain(|r| !r.eq_ignore_ascii_case(&c));
+        store.recent.insert(0, c);
+    }
+    store.recent.truncate(RECENT);
+    if store.recent != before { let _ = save(db, game, &store); }
 }
 
 /// Mark live skins as on (the one showing) or on standby (off, but the folder stays on to switch in at once). A mod
@@ -1155,7 +1301,7 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
     let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
     let running = crate::launch::running(game);
     let live: HashSet<&str> = store.groups.iter().flat_map(|g| g.slots.iter().map(|s| s.mod_id.as_str())).collect();
-    let groups = store.groups.iter().map(|g| LiveGroup {
+    let groups = store.groups.iter().filter(|g| !g.solo).map(|g| LiveGroup {
         group: g.n, character: g.character.clone(), active: g.active,
         mods: g.slots.iter().map(|s| live_mod(by_id.get(s.mod_id.as_str()).copied(), &s.mod_id, s.slot)).collect(),
         // picks held for the player's return to the game aren't stuck: they go in by keys then
@@ -1175,7 +1321,7 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
     // fresh only while the game saves every second (`fast_saves`); its windows ask each time they open, and the menu
     // over the game again when it changes (`on_screen_moved`)
     let (on_screen, last_seen) = match crate::games::importer_dir(db, game) {
-        Ok(imp) if running => on_screen(&imp, &store.groups.iter().map(|g| g.n).collect::<Vec<_>>()),
+        Ok(imp) if running => on_screen(&imp, &store.groups.iter().filter(|g| !g.solo).map(|g| g.n).collect::<Vec<_>>()),
         _ => (Vec::new(), None),
     };
     Ok(LiveInfo {
@@ -1184,9 +1330,14 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
     })
 }
 
-/// Make mods live: each joins its character's group (made when missing). Mods that are off get turned on, since
-/// every live mod has to be loaded; the one that was on stays the one showing. Takes a reload to start working.
+/// Make mods live: each joins its character's group (made when missing), or a group of its own when it has no
+/// character or is a sub-mod (`GroupRec::solo`). A character's mods that are off get turned on, since a mod has to be
+/// loaded to switch in (with "<game>.livePreload" at "soon" only the ones the player can switch to soon, `soon`; a
+/// mod of its own only then too); the one that was on stays the one showing. Takes a reload to start working.
 pub fn add(db: &Db, game: &str, ids: &[String]) -> Result<LiveChange> { add_some(db, game, ids, true) }
+
+/// A mod on its own in game: no character, or a sub-mod (it goes with its parent, never as one of the skins).
+fn solo_kind(m: &ModEntry) -> bool { m.parent.is_some() || m.character.as_deref().is_none_or(|c| c.trim().is_empty()) }
 
 /// `strict`: nothing could be added and something was refused is an error (the player asked for these mods). Not
 /// strict is for "every character", where mods that can't be gated are just left as they are.
@@ -1194,6 +1345,7 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
     let mods = crate::library::list(db, game)?;
     let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut store = load_synced(db, game);
+    let (all, soon_ids) = (preload_all(db, game), soon(db, game, &store, &mods));
     let mut out = LiveChange::default();
     let (mut touched, mut made): (HashSet<u32>, Vec<u32>) = (HashSet::new(), Vec::new());
     for (n, id) in ids.iter().enumerate() {
@@ -1202,16 +1354,16 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
         let Some(m) = by_id.get(id.as_str()).copied() else { continue };
         let skip = |reason: String| ModSkip { mod_id: m.id.clone(), name: m.name.clone(), reason };
         if store.groups.iter().any(|g| g.slots.iter().any(|s| s.mod_id == m.id)) { continue; }
-        let Some(ch) = m.character.as_deref().filter(|c| !c.trim().is_empty()) else {
-            out.skipped.push(skip("it has no character".into()));
-            continue;
-        };
-        let gi = match store.groups.iter().position(|g| g.character.eq_ignore_ascii_case(ch)) {
+        let solo = solo_kind(m);
+        let ch = m.character.as_deref().filter(|c| !c.trim().is_empty()).unwrap_or(&m.name);
+        let found = if solo { None } else { store.groups.iter().position(|g| !g.solo && g.character.eq_ignore_ascii_case(ch)) };
+        let gi = match found {
             Some(i) => i,
             None => {
                 let n = (1..=MAX_GROUPS).find(|n| !store.groups.iter().any(|g| g.n == *n));
-                let Some(n) = n else { out.skipped.push(skip("too many characters switch in game already".into())); continue };
-                store.groups.push(GroupRec { n, character: ch.to_string(), active: 0, next: 1, slots: Vec::new() });
+                let Some(n) = n else { out.skipped.push(skip("too many mods switch in game already".into())); continue };
+                let character = if solo { m.name.clone() } else { ch.to_string() };
+                store.groups.push(GroupRec { n, character, active: 0, next: 1, slots: Vec::new(), solo });
                 made.push(n);
                 store.groups.len() - 1
             }
@@ -1219,7 +1371,8 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
         let (n, slot) = (store.groups[gi].n, store.groups[gi].next.max(1));
         if slot > MAX_SLOTS { out.skipped.push(skip(format!("{ch} has too many mods that switch in game already"))); continue; }
         let raise = group_raises(store.groups[gi].slots.iter().filter_map(|s| by_id.get(s.mod_id.as_str()).copied()).chain(std::iter::once(m)));
-        let written = plan(m, n, slot, &raise).and_then(|edits| write_edits(db, game, m, &edits, &format!("Before switching {} in game", m.name)));
+        let gating = Gating::of(&store, &store.groups[gi], slot, m);
+        let written = plan(m, gating, &raise).and_then(|edits| write_edits(db, game, m, &edits, &format!("Before switching {} in game", m.name)));
         let backup = match written {
             Ok(b) => b,
             Err(reason) => {
@@ -1233,11 +1386,13 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
         g.slots.push(SlotRec { slot, mod_id: m.id.clone() });
         if m.loaded() && g.active == 0 { g.active = slot; }
         touched.insert(n);
-        if !m.loaded() { out.turned_on.push(m.id.clone()); }
+        if !m.loaded() && ((all && !solo) || soon_ids.contains(&m.id)) { out.turned_on.push(m.id.clone()); }
         out.changed.push(m.id.clone());
         out.backups.extend(backup);
         store.out.retain(|o| o != &m.id);
     }
+    // the running game has the ones it had loaded without their gates: switching them needs its next reload
+    not_in_game(game, &out.backups.iter().map(|b| b.mod_id.clone()).collect::<Vec<_>>());
     if out.changed.is_empty() {
         if strict { if let Some(s) = out.skipped.first() { return Err(Error::Invalid(format!("{} can't be switched in game: {}", s.name, s.reason))); } }
         return Ok(out);
@@ -1262,17 +1417,85 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool) -> Result<LiveCha
     Ok(out)
 }
 
+/// The setting "<game>.livePreload": "soon" keeps loaded only the mods the player can switch to soon (`soon`), so a
+/// reload reads fewer mods; the others of a character load when picked, after one reload the
+/// app asks for. Anything else (the default): every mod of a live character stays loaded.
+pub const PRELOAD: &str = "livePreload";
+
+fn preload_all(db: &Db, game: &str) -> bool { db.setting(&format!("{game}.{PRELOAD}")).ok().flatten().as_deref() != Some("soon") }
+
+/// The mods the player can switch to soon: the ones on now and their sub-mods, favourites, every profile's mods, and
+/// every mod of the characters on screen or seen or switched lately (`Store::recent`).
+fn soon(db: &Db, game: &str, store: &Store, mods: &[ModEntry]) -> HashSet<String> {
+    let mut ids: HashSet<String> = mods.iter().filter(|m| m.enabled || m.favorite).map(|m| m.id.clone()).collect();
+    // the profile in use lists what is on now, standby skins too: the others are where the player switches to
+    for p in crate::profiles::list(db, game).unwrap_or_default().into_iter().filter(|p| !p.active) { ids.extend(crate::profiles::members(db, p.id).unwrap_or_default()); }
+    let mut chars: HashSet<String> = store.recent.iter().map(|c| c.to_lowercase()).collect();
+    if crate::launch::running(game) {
+        if let Ok(imp) = crate::games::importer_dir(db, game) {
+            let groups: Vec<u32> = store.groups.iter().filter(|g| !g.solo).map(|g| g.n).collect();
+            let (on, last) = on_screen(&imp, &groups);
+            for n in on.into_iter().chain(last) {
+                if let Some(g) = store.groups.iter().find(|g| g.n == n) { chars.insert(g.character.to_lowercase()); }
+            }
+        }
+    }
+    for m in mods {
+        if m.parent.is_none() && m.character.as_deref().is_some_and(|c| chars.contains(&c.to_lowercase())) { ids.insert(m.id.clone()); }
+    }
+    let parents = ids.clone();
+    ids.extend(mods.iter().filter(|m| m.parent.as_ref().is_some_and(|p| parents.contains(p))).map(|m| m.id.clone()));
+    ids
+}
+
+/// With "<game>.livePreload" at "soon" and the game closed: the live mods the player can switch to soon are loaded and
+/// the others on standby are not, so its next start reads only those. Nothing moves while it runs (it would need a
+/// reload to matter). True when a folder changed.
+fn trim_preloads(db: &Db, game: &str) -> bool {
+    if preload_all(db, game) || crate::launch::running(game) { return false; }
+    let store = load(db, game);
+    if store.groups.is_empty() { return false; }
+    let Ok(mods) = crate::library::list(db, game) else { return false };
+    let keep = soon(db, game, &store, &mods);
+    let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
+    let mut targets: Vec<(String, bool)> = Vec::new();
+    for g in &store.groups {
+        for s in g.slots.iter().filter(|s| s.slot != g.active) {
+            let Some(m) = by_id.get(s.mod_id.as_str()) else { continue };
+            let want = keep.contains(&m.id);
+            if m.standby && !want { targets.push((m.id.clone(), false)); }
+            if !m.loaded() && want && !stuck(|l| l.contains(&m.id)) { targets.push((m.id.clone(), true)); }
+        }
+    }
+    if targets.is_empty() { return false; }
+    let changed = crate::library::apply_folders(db, game, &targets).is_ok_and(|c| !c.changed.is_empty());
+    let all: HashSet<u32> = store.groups.iter().map(|g| g.n).collect();
+    sync_rows(db, game, &store, &all);
+    changed
+}
+
 /// "<game>.liveAll" is "1": every mod with a character switches in game, and new ones join after a scan.
 pub fn all_on(db: &Db, game: &str) -> bool { db.setting(&format!("{game}.liveAll")).ok().flatten().as_deref() == Some("1") }
 
-/// The mods "every character" would add: they have a character and an ini, aren't a sub-mod (that goes with its
-/// parent), aren't live yet and weren't taken out by hand.
+/// The mods "every character" would add: they have an ini, aren't live yet and weren't taken out by hand. A
+/// character's skins come first, then the mods of their own (`solo_kind`), so a sub-mod finds its parent's slot. A
+/// mod folder inside another mod's folder is left out: the outer mod's gates already reach its inis.
 fn candidates(db: &Db, game: &str, store: &Store) -> Vec<String> {
     let live: HashSet<&str> = store.groups.iter().flat_map(|g| g.slots.iter().map(|s| s.mod_id.as_str())).collect();
-    crate::library::list(db, game).unwrap_or_default().into_iter()
-        .filter(|m| m.character.as_deref().is_some_and(|c| !c.trim().is_empty()) && m.ini_count > 0 && m.parent.is_none())
-        .filter(|m| !live.contains(m.id.as_str()) && !store.out.contains(&m.id))
-        .map(|m| m.id).collect()
+    let mods = crate::library::list(db, game).unwrap_or_default();
+    let nested = |m: &ModEntry| {
+        let own = format!("{}/", m.rel_path.to_lowercase());
+        mods.iter().any(|o| o.id != m.id && {
+            let other = o.rel_path.to_lowercase();
+            other.starts_with(&own) || own.starts_with(&format!("{other}/"))
+        })
+    };
+    let (mut skins, mut own): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for m in mods.iter().filter(|m| m.ini_count > 0 && !live.contains(m.id.as_str()) && !store.out.contains(&m.id)) {
+        if !solo_kind(m) { skins.push(m.id.clone()); } else if !nested(m) { own.push(m.id.clone()); }
+    }
+    skins.extend(own);
+    skins
 }
 
 /// Turn switching skins in game on or off for the whole game: the panel's one switch. On makes every mod with a
@@ -1306,8 +1529,9 @@ pub(crate) fn settle(db: &Db, game: &str) -> bool {
     let regated = regate(db, game);
     // after the gates: a skin that couldn't be gated has left its group by now, and stays off
     let opened = open_folders(db, game);
+    let trimmed = trim_preloads(db, game);
     menu_sync(db, game);
-    joined || regated || opened
+    joined || regated || opened || trimmed
 }
 
 // Groups whose pick was just read back from the game (made in its own menu), until `open_folders` looks at them.
@@ -1336,13 +1560,20 @@ fn open_folders(db: &Db, game: &str) -> bool {
     let is_off = |id: &str| crate::library::get(db, game, id).is_ok_and(|m| !m.loaded() && Path::new(&m.path).is_dir());
     let running = crate::launch::running(game);
     let (mut on, mut cleared): (Vec<(String, bool)>, Vec<u32>) = (Vec::new(), Vec::new());
+    // which mods on standby stay loaded (`add_some`'s rule), read only when one is found off
+    let mut keep: Option<(bool, HashSet<String>)> = None;
+    let snapshot = store.clone();
+    let mut wanted = |id: &str, solo: bool| {
+        let (all, ids) = keep.get_or_insert_with(|| (preload_all(db, game), soon(db, game, &snapshot, &crate::library::list(db, game).unwrap_or_default())));
+        (*all && !solo) || ids.contains(id)
+    };
     for g in &mut store.groups {
         let mut clear = false;
         for s in g.slots.iter().filter(|s| is_off(&s.mod_id)) {
             if s.slot == g.active && !picked.contains(&g.n) {
                 // while the game runs it keeps its own pick, which draws nothing with the folder off
                 clear = !running;
-            } else if !stuck(|l| l.contains(&s.mod_id)) {
+            } else if !stuck(|l| l.contains(&s.mod_id)) && (s.slot == g.active || wanted(&s.mod_id, g.solo)) {
                 on.push((s.mod_id.clone(), true));
             }
         }
@@ -1441,6 +1672,9 @@ fn remove_with(db: &Db, game: &str, ids: &[String], keep_on: bool) -> Result<Liv
         let Ok(mut e) = crate::library::get(db, game, id) else { continue };
         if e.standby { (e.enabled, e.standby) = (true, false); let _ = crate::library::put_row(db, &e); }
     }
+    not_in_game(game, &out.changed);
+    // a sub-mod of one that left shows by itself now: its gate loses the parent's part
+    if store.groups.iter().any(|g| g.solo) { regate(db, game); }
     crate::devtools::mark_changed(game);
     match failed {
         Some(reason) => Err(Error::Invalid(reason)),
@@ -1456,11 +1690,16 @@ pub(crate) fn switch(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<
     let mut want: HashMap<u32, u32> = HashMap::new();
     let mut change = ModChange::default();
     let mut asked = HashSet::new();
+    // a pick the running game can't show or hide yet (`shows_in_game`, `hides_in_game`): the steady line asks for
+    // one reload
+    let (mut shows_later, mut hides_later, mut picked) = (false, false, Vec::new());
     for (id, on) in targets {
         let Some(g) = store.groups.iter().find(|g| g.slots.iter().any(|s| &s.mod_id == id)) else { continue };
         let slot = g.slots.iter().find(|s| &s.mod_id == id).map_or(0, |s| s.slot);
         let now = want.get(&g.n).copied().unwrap_or(g.active);
         asked.insert(g.n);
+        if *on { shows_later |= !shows_in_game(game, id); } else if now == slot { hides_later |= !hides_in_game(game, id); }
+        if *on && !g.solo { picked.push(g.n); }
         if *on { want.insert(g.n, slot); } else if now == slot { want.insert(g.n, 0); } else if targets.len() == 1 {
             // turning off a skin the game doesn't show: it showed another since (picked in its own menu)
             change.notes.push(not_showing(db, game, g, id));
@@ -1502,15 +1741,30 @@ pub(crate) fn switch(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<
         // a skin whose folder was off has to load first
         let c = crate::library::apply_folders(db, game, &folders_on)?;
         change.notes.extend(c.notes);
-        if running && !c.changed.is_empty() { change.notes.push("It shows after the game reloads".into()); }
+        if running && !c.changed.is_empty() { shows_later = true; }
         folders = c.changed;
+    }
+    if running && (shows_later || hides_later) {
+        change.notes.push(if shows_later { "It shows after the game reloads" } else { "It goes away after the game reloads" }.into());
+        crate::devtools::mark_changed(game);
     }
     // rows whose folders were renamed (new paths), then the picks over them
     change.changed = folders;
     for e in sync_rows(db, game, &store, &asked) {
         match change.changed.iter_mut().find(|c| c.id == e.id) { Some(c) => *c = e, None => change.changed.push(e) }
     }
+    note_recent(db, game, &picked);
     Ok(change)
+}
+
+/// Mods about to go to the trash: a live one showing goes off by keys first, so the running game stops drawing it at
+/// once (it keeps what it loaded until a reload, also once the folder is gone). Its place in its group stays for when
+/// it comes back.
+pub(crate) fn before_remove(db: &Db, game: &str, ids: &[String]) {
+    let live = groups_by_mod(db, game);
+    let offs: Vec<(String, bool)> = ids.iter().filter(|id| live.contains_key(*id)).map(|id| (id.clone(), false)).collect();
+    if offs.is_empty() { return; }
+    if let Err(e) = switch(db, game, &offs) { crate::logs::warn(format!("{game}: couldn't switch mods off before the trash: {e}")); }
 }
 
 /// "Coca Cola isn't showing. Ellen Joe wears Bunny in the game".
@@ -1527,7 +1781,7 @@ fn not_showing(db: &Db, game: &str, g: &GroupRec, id: &str) -> String {
 /// skin showing. The live skin rows that went off.
 pub(crate) fn hide_group(db: &Db, game: &str, character: &str, with: &ModEntry) -> Vec<ModEntry> {
     let mut store = load_synced(db, game);
-    let Some(g) = store.groups.iter_mut().find(|g| g.character.eq_ignore_ascii_case(character) && g.active != 0) else { return Vec::new() };
+    let Some(g) = store.groups.iter_mut().find(|g| !g.solo && g.character.eq_ignore_ascii_case(character) && g.active != 0) else { return Vec::new() };
     // a mod that changes other parts (a hair recolour next to an outfit) leaves the skin showing
     let shown = g.slots.iter().find(|s| s.slot == g.active).and_then(|s| crate::library::get(db, game, &s.mod_id).ok());
     if shown.is_some_and(|s| !crate::library::share_parts(&s, with)) { return Vec::new(); }
@@ -1574,22 +1828,30 @@ pub(crate) fn regate(db: &Db, game: &str) -> bool {
     let Ok(mods) = crate::library::list(db, game) else { return false };
     let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
     let (mut wrote, mut offs, mut left, mut touched) = (false, Vec::new(), Vec::new(), HashSet::new());
+    let (mut rewritten, mut vanished): (Vec<String>, Vec<(u32, String)>) = (Vec::new(), Vec::new());
+    // a sub-mod's gate names its parent's slot: read before the groups change below
+    let before = store.clone();
     for g in &mut store.groups {
         let mut keep = Vec::new();
         let raise = group_raises(g.slots.iter().filter_map(|s| by_id.get(s.mod_id.as_str()).copied()));
+        let (n, solo) = (g.n, g.solo);
         for s in std::mem::take(&mut g.slots) {
             let Some(m) = by_id.get(s.mod_id.as_str()).copied() else {
                 // a mod in the trash keeps its place (it comes back live); one that's gone for good leaves the list
                 if crate::library::in_trash(db, &s.mod_id) { keep.push(s); } else {
-                    if g.active == s.slot { g.active = 0; }
-                    touched.insert(g.n);
+                    if g.active == s.slot { g.active = 0; vanished.push((n, s.mod_id.clone())); }
+                    touched.insert(n);
                 }
                 continue;
             };
-            match plan(m, g.n, s.slot, &raise) {
+            let gating = Gating::of(&before, &GroupRec { n, solo, ..GroupRec::default() }, s.slot, m);
+            match plan(m, gating, &raise) {
                 Ok(edits) => {
                     // a failed write is tried again at the next scan
-                    if let Ok(Some(_)) = write_edits(db, game, m, &edits, &format!("Before switching {} in game again", m.name)) { wrote = true; }
+                    if let Ok(Some(_)) = write_edits(db, game, m, &edits, &format!("Before switching {} in game again", m.name)) {
+                        wrote = true;
+                        rewritten.push(m.id.clone());
+                    }
                     keep.push(s);
                 }
                 Err(_) => {
@@ -1616,6 +1878,10 @@ pub(crate) fn regate(db: &Db, game: &str) -> bool {
             if e.standby { (e.enabled, e.standby) = (true, false); let _ = crate::library::put_row(db, &e); }
         }
     }
+    // a mod showing whose folder went (deleted outside gachamod) may still draw from what the game loaded: its group
+    // picks none now, by keys, so it goes away without a reload
+    if crate::launch::running(game) { for (n, _) in &vanished { queue_send(game, *n, 0); } }
+    not_in_game(game, &rewritten);
     crate::devtools::mark_changed(game);
     true
 }
@@ -1740,7 +2006,7 @@ fn waiting_line(db: &Db, game: &str, groups: &[u32]) -> String {
         [first, rest @ ..] => format!("{first}'s skin and {} more", rest.len()),
     };
     let key = crate::devtools::key_name(game);
-    let manual = crate::devtools::keys_blocked(game) || db.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() == Some("0");
+    let manual = crate::devtools::keys_blocked(game) || !crate::devtools::auto_reload_on(db, game);
     if manual { format!("{who} changes after the game reloads mods. Press {key} in the game") }
     else { format!("{who} changes when you go back to the game") }
 }
@@ -1830,6 +2096,9 @@ mod win {
 
 #[cfg(not(windows))]
 mod win { pub fn tap(_group: u32, _number: u32) {} }
+
+#[cfg(test)]
+mod reload_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1968,7 +2237,7 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
         let no_pad = MenuSettings { pad: false, ..set.clone() };
         assert_eq!(no_pad.binds_of("up"), ["W"]);
         assert!(no_pad.binds_of("close").is_empty() && no_pad.binds_of("open").is_empty());
-        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![] }], ..Default::default() };
+        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![], solo: false }], ..Default::default() };
         let t = live_ini(&s, &MenuSettings { style: "game".into(), ..set.clone() }, &menu::Layout::new(1080), true, None);
         assert!(t.contains("[KeyMenuUp]\r\ncondition = $open == 1\r\nkey = W\r\nkey = XB_DPAD_UP\r\nrun = CommandListMenuUp\r\n") && !t.contains("VK_UP"));
         // a key can do one thing, the menu key included, and F10 stays the game's
@@ -1991,7 +2260,7 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
 
     #[test]
     fn live_ini_reads_the_keys() {
-        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![] }], ..Default::default() };
+        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![], solo: false }], ..Default::default() };
         let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, None);
         // the app's own key can open the game's menu, and the game binds no key of its own for it
         assert!(t.contains("if $cg == 0 && $cv == 1\r\n  run = CommandListMenuToggle\r\nendif\r\n$cg = 0\r\n") && !t.contains("[KeyMenuOpen]"));
@@ -2014,7 +2283,7 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
 
     #[test]
     fn live_ini_has_the_key_list_when_a_sheet_exists() {
-        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![SlotRec { slot: 4, mod_id: "m".into() }] }], waiting: vec![2], ask: 3, ..Default::default() };
+        let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![SlotRec { slot: 4, mod_id: "m".into() }], solo: false }], waiting: vec![2], ask: 3, ..Default::default() };
         let kl = menu::KeyListIni { sheets: vec![menu::IniSheet { n: 2, slot: 4, h: 150 }], key: None, menu: vec!["XB_Y".into()] };
         let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&kl));
         // the number 2 with no group shows or hides it
@@ -2070,7 +2339,7 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
             [imp.to_string_lossy().into_owned(), imp.join("Mods").to_string_lossy().into_owned()]).unwrap();
         let original = "[Loader]\r\ntarget = ZenlessZoneZero.exe\r\n\r\n[System]\r\nsettings_auto_save_interval = 60\r\n";
         std::fs::write(imp.join("d3dx.ini"), original).unwrap();
-        let live = Store { groups: vec![GroupRec { n: 1, character: "Ellen".into(), active: 1, next: 2, slots: vec![SlotRec { slot: 1, mod_id: "m".into() }] }], ..Default::default() };
+        let live = Store { groups: vec![GroupRec { n: 1, character: "Ellen".into(), active: 1, next: 2, slots: vec![SlotRec { slot: 1, mod_id: "m".into() }], solo: false }], ..Default::default() };
         save(&db, "zzz", &live).unwrap();
         fast_saves(&db, "zzz");
         let now = std::fs::read_to_string(imp.join("d3dx.ini")).unwrap();

@@ -9,6 +9,7 @@ import { registerIngameDemo } from "./ingame";
 import { registerKeylistDemo } from "./keylist";
 import { demoDb } from "./db";
 import { registerLibraryDemo } from "./library";
+import { registerNestingDemo } from "./nesting";
 import { registerMigrateDemo } from "./migrate";
 import { registerModtoolsDemo } from "./modtools";
 import { registerOnlineDemo } from "./online";
@@ -35,6 +36,7 @@ export function installDemo() {
   });
   registerSystemDemo();
   registerLibraryDemo();
+  registerNestingDemo();
   registerModtoolsDemo();
   registerMigrateDemo();
   registerOnlineDemo();

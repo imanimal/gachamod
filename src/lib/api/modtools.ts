@@ -174,7 +174,13 @@ export const modtools = {
 // ── mod fixes after a game update (crates/gacha-core/src/fixes.rs) ──
 
 /** A community fixer the bundled data comes from, or one gachamod links to. */
-export interface FixSource { id: string; name: string; author: string; url: string; license: string; checked: string; used: string }
+export interface FixSource {
+  id: string; name: string; author: string; url: string; license: string; checked: string; used: string;
+  /** How its hash pairs were checked; empty when nobody checked them. */
+  reviewed: string;
+  /** When a run of this fixer was checked on a real broken mod; empty when never. */
+  tested: string;
+}
 export interface ToolLink { name: string; url: string }
 /** What a game update did to one installed mod. */
 export interface ModHealthRow {
@@ -190,6 +196,8 @@ export interface ModHealthRow {
   needsAuthor: boolean;
   /** The last fixer run on it that left it broken. */
   tried: FixTried | null;
+  /** The fix it gets was checked (reviewed hash data, or a fixer tested on a real mod). False: a possible fix. */
+  reviewed: boolean;
 }
 /** A fixer run that didn't fix a mod. `changed` is how many files it changed (0: it found nothing it knows). */
 export interface FixTried { tool: string; at: number; changed: number }

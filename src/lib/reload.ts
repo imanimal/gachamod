@@ -1,9 +1,10 @@
-// Changes a running game hasn't loaded yet, and "Reload mods in game". A change made in gachamod's window never takes
-// the game's window: it waits until the player goes back to the game, where gachamod presses the reload key (unless
-// that game's "Reload when you go back" is off), or asks for a reload: the shortcut (F10 in gachamod's window unless
-// changed in Settings, Hotkeys), View + X on a controller, the palette, or the title bar's button
-// (shell/ReloadWaiting.tsx). "Reload the game after each change" (Settings, Mods) brings the game forward after every
-// change instead. Backend: gacha-core devtools.rs. Owner: SYSTEM area.
+// Changes a running game hasn't loaded yet, and "Reload mods in game". Turning mods on and off is live; a change that
+// needs the game's reload key (a fix, an ini edit, a mod the game didn't load) never takes the game's window and never
+// presses the key by default: the title bar shows one steady "Press F10 in game to load the change" line until the
+// game reloaded (shell/ReloadWaiting.tsx). The player reloads with the game's key, or asks gachamod to: the shortcut
+// (F10 in gachamod's window unless changed in Settings, Hotkeys), View + X on a controller, the palette, or the line.
+// Opt-in: "Reload when you go back" presses the key when the game is next in front, and "Reload the game after each
+// change" (Settings, Mods) brings it forward. Backend: gacha-core devtools.rs. Owner: SYSTEM area.
 import { useSyncExternalStore } from "react";
 import { dev, errorText, type GameId, type GameState } from "./api";
 import { allGames, currentGame, useGames } from "./store";
@@ -40,10 +41,25 @@ export function useReloadWaiting(): GameState[] {
   return games.filter((g) => g.running && set.has(g.id)).sort((a, b) => Number(b.id === cur) - Number(a.id === cur));
 }
 
+/** The saved "<game>.autoReload": only "1" is on. Installs that never changed it (nothing saved) get the default, off. */
+export const autoReloadOf = (raw: string): boolean => raw === "1";
+
 /** A game's "Reload when you go back": gachamod presses the reload key when the game is next in front after a change.
- *  The same setting on Settings' Mods and In game pages and in Files and logs. */
+ *  Off unless the player turned it on: on/off is live, and other changes show the steady "Press F10" line until the
+ *  game reloaded. The same setting on Settings' Mods and In game pages and in Files and logs. */
 export const autoReloadPref = (game: GameId) =>
-  pref<boolean>(`${game}.autoReload`, true, (r) => r !== "0", (v) => (v ? "1" : "0"));
+  pref<boolean>(`${game}.autoReload`, false, autoReloadOf, (v) => (v ? "1" : "0"));
+
+/** A game's "Load only skins you'll switch to soon" ("<game>.livePreload" = "soon", gacha-core live.rs `PRELOAD`):
+ *  the game loads the mods on now, favourites, profile members and the on-screen and recent characters' skins, and
+ *  any other skin loads when picked, after one reload the app asks for. Off by default (every skin stays loaded). */
+export const preloadSoonPref = (game: GameId) =>
+  pref<boolean>(`${game}.livePreload`, false, (r) => r === "soon", (v) => (v ? "soon" : "all"));
+
+/** The title bar's steady line for a game with changes waiting: what loads them. */
+export function waitingLine(auto: boolean, key: string): string {
+  return auto ? t("Changes load when you go back to the game") : t("Press {key} in game to load the change", { key });
+}
 
 // ── reloading ──
 

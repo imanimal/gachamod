@@ -3,13 +3,18 @@
 // registered by the area that owns it (`registerMenu`), so the same thing has the same menu wherever it shows.
 // Anything without its own menu still gets a useful one from the shell (App.tsx: copy and paste in fields, back,
 // search, undo). Shift+F10, the Menu key and the controller's right stick press open the focused thing's menu.
-// Owner: skeleton.
+//
+// Every menu and submenu shows its first MENU_ROWS items and a Show more row that opens the rest in place, so a
+// builder puts the items players use most first and wraps the rarely used ones in `rare(...)`, which keeps them behind
+// Show more however short the menu is. A key shown on a hidden item still works. A menu taller than the window
+// scrolls inside itself; only a scroll outside it closes it. Owner: skeleton.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { GameId, ModEntry } from "../lib/api";
 import type { GbCard } from "../lib/gamebanana";
 import { Icon, type IconName } from "./Icon";
 import { LazyImg } from "./LazyImg";
+import { t } from "../lib/i18n";
 
 export interface MenuItem {
   label: string;
@@ -27,9 +32,49 @@ export interface MenuItem {
   items?: MenuEntry[];
   /** Picture at the start instead of an icon (a portrait, an avatar). */
   img?: string | null;
+  /** Rarely used: behind Show more even when the menu is short. Set it with `rare(...)`. */
+  more?: boolean;
 }
 /** "-" draws a line; `{ header }` a small title; falsy entries are skipped (so `cond && item` works). */
 export type MenuEntry = MenuItem | "-" | { header: string } | null | false | undefined;
+
+/** Items a menu shows before its Show more row. */
+export const MENU_ROWS = 7;
+
+/** These entries behind Show more, however short the menu (lines and headers pass through as they are). */
+export function rare(...entries: MenuEntry[]): MenuEntry[] {
+  return entries.map((e) => (e && e !== "-" && !("header" in e) ? { ...e, more: true } : e));
+}
+
+type Row = MenuItem | "-" | { header: string };
+const isItem = (r: Row): r is MenuItem => r !== "-" && !("header" in r);
+/** No line first, last or twice in a row, and no header without an item right under it. */
+function tidy(rows: Row[]): Row[] {
+  const out = rows.filter((r, n) => r === "-" || isItem(r) || (n + 1 < rows.length && isItem(rows[n + 1]!)));
+  return out.filter((r, n, a) => r !== "-" || (n > 0 && n < a.length - 1 && a[n - 1] !== "-"));
+}
+
+/** A menu's rows split for Show more: the first `max` items not marked rare, in their order, and the rest. A header
+ *  goes with the item under it, a line with both sides. `rest` is empty when everything fits. */
+export function splitMore(rows: Row[], max = MENU_ROWS): { shown: Row[]; rest: Row[] } {
+  const items = rows.filter(isItem);
+  if (items.length <= max && !items.some((i) => i.more)) return { shown: rows, rest: [] };
+  const front = new Set(items.filter((i) => !i.more).slice(0, max));
+  if (front.size === items.length) return { shown: rows, rest: [] };
+  const shown: Row[] = [], rest: Row[] = [];
+  let header: Row | null = null;
+  for (const r of rows) {
+    if (r === "-") { shown.push(r); rest.push(r); }
+    else if (!isItem(r)) header = r;
+    else {
+      const side = front.has(r) ? shown : rest;
+      if (header) side.push(header);
+      header = null;
+      side.push(r);
+    }
+  }
+  return { shown: tidy(shown), rest: tidy(rest) };
+}
 
 // ── shared builders for things that show on many screens ──
 
@@ -135,16 +180,33 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [sub, setSub] = useState<{ index: number; x: number; y: number; left: number; byKey: boolean } | null>(null);
   const hoverTimer = useRef(0);
+  // Show more pressed: the rest of the items open under the first ones. `reveal` says where focus goes then: the
+  // first new item (keys, controller) or the menu itself (the pointer), since the Show more row is gone
+  const [more, setMore] = useState(false);
+  const reveal = useRef<"item" | "menu" | null>(null);
+  const placed = useRef<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight, pad = 6;
     let left = x, top = y;
-    if (left + w > vw - pad) left = flipLeft !== undefined ? Math.max(pad, flipLeft - w) : Math.max(pad, vw - w - pad);
-    if (top + h > vh - pad) top = depth ? Math.max(pad, vh - h - pad) : Math.max(pad, y - h);
+    // grown by Show more: it stays where it is, moved up and left only as far as the window needs
+    if (more && placed.current) {
+      left = Math.max(pad, Math.min(placed.current.left, vw - w - pad));
+      top = Math.max(pad, Math.min(placed.current.top, vh - h - pad));
+    }
+    else {
+      if (left + w > vw - pad) left = flipLeft !== undefined ? Math.max(pad, flipLeft - w) : Math.max(pad, vw - w - pad);
+      if (top + h > vh - pad) top = depth ? Math.max(pad, vh - h - pad) : Math.max(pad, y - h);
+    }
+    placed.current = { left, top };
     setPos({ left, top });
-  }, [x, y, depth, flipLeft]);
+    const to = reveal.current;
+    reveal.current = null;
+    if (to === "item") ref.current?.querySelector<HTMLElement>(":scope > .menu > [data-rest]:not(:disabled)")?.focus();
+    else if (to === "menu") ref.current?.focus({ preventScroll: true });
+  }, [x, y, depth, flipLeft, more]);
 
   useEffect(() => {
     if (depth) return;
@@ -156,11 +218,14 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
       onClose();
     };
     const away = () => onClose();
+    // the page scrolling away from under the menu closes it; the menu or a submenu scrolling through its own items
+    // (the wheel, its scroll bar, the arrow keys in a long one) does not
+    const scrolled = (e: Event) => { if (!(e.target instanceof Element && e.target.closest(".ctx"))) onClose(); };
     document.addEventListener("mousedown", down, true);
     window.addEventListener("blur", away);
     window.addEventListener("resize", away);
-    document.addEventListener("scroll", away, true);
-    return () => { document.removeEventListener("mousedown", down, true); window.removeEventListener("blur", away); window.removeEventListener("resize", away); document.removeEventListener("scroll", away, true); };
+    document.addEventListener("scroll", scrolled, true);
+    return () => { document.removeEventListener("mousedown", down, true); window.removeEventListener("blur", away); window.removeEventListener("resize", away); document.removeEventListener("scroll", scrolled, true); };
   }, [depth, onClose]);
 
   // The menu itself takes focus with nothing picked, so a key shown on an item does it (Enter opens Details, not
@@ -176,6 +241,10 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
 
   const list = items.filter((i): i is MenuItem | "-" | { header: string } => !!i)
     .filter((i, n, a) => i !== "-" || (n > 0 && n < a.length - 1 && a[n - 1] !== "-"));
+  const { shown, rest } = splitMore(list);
+  const later = new Set(rest);
+  const rows = !rest.length ? shown : more ? tidy([...shown, "-", ...rest]) : shown;
+  const hiddenCount = rest.filter(isItem).length;
 
   const openSub = (index: number, el: HTMLElement, byKey = false) => {
     const r = el.getBoundingClientRect();
@@ -201,7 +270,7 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
     else if (e.key === "ArrowRight") {
       const el = document.activeElement as HTMLElement | null;
       const idx = Number(el?.dataset.idx ?? -1);
-      const it = list[idx];
+      const it = rows[idx];
       if (el && it && it !== "-" && !("header" in it) && it.items) { e.preventDefault(); e.stopPropagation(); openSub(idx, el, true); }
     } else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey) {
       // type a letter to jump to the next item starting with it
@@ -216,8 +285,8 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
   return (
     <div ref={ref} className="popover ctx" role="menu" tabIndex={-1} onKeyDown={onKey} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden", zIndex: 95 + depth }}>
-      <div className="menu">
-        {list.map((it, n) => {
+      <div className="menu" onScroll={() => { if (sub) setSub(null); }}>
+        {rows.map((it, n) => {
           if (it === "-") return <hr key={`-${n}`} />;
           if ("header" in it) return <div key={`h${n}`} className="menu-h">{it.header}</div>;
           const hasSub = !!it.items && visible(it.items);
@@ -227,7 +296,7 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
           const lead = it.img ? <LazyImg className="menu-img" src={it.img} alt="" /> : it.icon ? <Icon name={it.icon} /> : check ?? <span className="menu-ni" aria-hidden="true" />;
           const trail = (it.img || it.icon) ? check : null;
           return (
-            <button key={`${it.label}-${n}`} type="button" role={it.checked !== undefined ? "menuitemcheckbox" : "menuitem"} data-idx={n} className={`menu-i${it.danger ? " danger" : ""}${it.checked !== undefined ? " has-check" : ""}${sub?.index === n ? " on" : ""}`}
+            <button key={`${it.label}-${n}`} type="button" role={it.checked !== undefined ? "menuitemcheckbox" : "menuitem"} data-idx={n} data-rest={later.has(it) ? "" : undefined} className={`menu-i${it.danger ? " danger" : ""}${it.checked !== undefined ? " has-check" : ""}${sub?.index === n ? " on" : ""}`}
               disabled={it.disabled || (!!it.items && !hasSub)} title={it.title} aria-haspopup={hasSub ? "menu" : undefined} aria-checked={it.checked}
               onMouseEnter={(e) => {
                 window.clearTimeout(hoverTimer.current);
@@ -254,9 +323,24 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
             </button>
           );
         })}
+        {!more && hiddenCount > 0 && (
+          <button type="button" role="menuitem" className="menu-i menu-more" aria-expanded={false} title={t("The other things you can do here")}
+            onMouseEnter={() => { window.clearTimeout(hoverTimer.current); hoverTimer.current = window.setTimeout(() => setSub(null), 160); }}
+            onMouseLeave={() => window.clearTimeout(hoverTimer.current)}
+            onClick={(e) => {
+              // Enter, Space or A is a click with no mouse press (detail 0): focus goes on to the first new item
+              reveal.current = e.detail === 0 || document.documentElement.classList.contains("pad") ? "item" : "menu";
+              setSub(null);
+              setMore(true);
+            }}>
+            <Icon name="more" />
+            <span className="menu-t">{t("Show more")}</span>
+            <span className="menu-k">{hiddenCount}</span>
+          </button>
+        )}
       </div>
       {sub && (() => {
-        const it = list[sub.index];
+        const it = rows[sub.index];
         if (!it || it === "-" || "header" in it || !it.items) return null;
         return <Panel key={`${sub.index}${sub.byKey ? "k" : ""}`} items={it.items} x={sub.x} y={sub.y} depth={depth + 1} flipLeft={sub.left} byKey={sub.byKey} onClose={onClose}
           onBack={() => { const i = sub.index; setSub(null); window.setTimeout(() => ref.current?.querySelector<HTMLElement>(`[data-idx="${i}"]`)?.focus(), 0); }} />;

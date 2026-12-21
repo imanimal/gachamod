@@ -71,6 +71,10 @@ export interface ArchiveEntry {
 /** Everything about a profile, to put it back after a delete (Undo). */
 export interface ProfileSnapshot { profile: Profile; mods: Array<{ modId: string; enabled: boolean }>; vars: Array<{ modId: string; ini: string; var: string; value: string }>; sort?: number | null }
 
+/** "`modId` looks like an add-on for `parentId`": inside its folder, its name plus an add-on word, or a few of its
+ *  parts (hashes). */
+export interface ParentSuggestion { modId: string; parentId: string; reason: "folder" | "name" | "hashes" }
+
 export const library = {
   scan: (game: GameId) => call<ModEntry[]>("library_scan", { game }),
   list: (game: GameId) => call<ModEntry[]>("library_list", { game }),
@@ -88,6 +92,11 @@ export const library = {
     call<ModChange>("mods_set_enabled", { game, ids, on, turnOffOthers: turnOffOthers ?? null }),
   /** Of `others`, the mods that change the same parts as any of `ids` (a hash both override). */
   overlapping: (game: GameId, ids: string[], others: string[]) => call<string[]>("mods_overlapping", { game, ids, others }),
+  /** Mods that look like an add-on for another installed mod (library/nesting.rs), best parent each, without the
+   *  pairs the player dismissed. */
+  suggestParents: (game: GameId) => call<ParentSuggestion[]>("mods_suggest_parents", { game }),
+  /** Never suggest `parentId` for `modId` again, anywhere. */
+  dismissParent: (game: GameId, modId: string, parentId: string) => call<void>("mods_dismiss_parent", { game, modId, parentId }),
   updateMeta: (game: GameId, id: string, patch: MetaPatch) => call<ModEntry>("mod_update_meta", { game, id, patch }),
   remove: (game: GameId, ids: string[]) => call<ModChange>("mods_remove", { game, ids }),
   trash: (game: GameId) => call<TrashEntry[]>("trash_list", { game }),

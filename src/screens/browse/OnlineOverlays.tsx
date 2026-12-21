@@ -20,6 +20,7 @@ import { record, undo as undoStep } from "../../lib/history";
 import { registerBrowseCommands } from "./commands";
 import { registerBrowseMenus } from "./menus";
 import { ModDrawer } from "./ModDrawer";
+import { showInMods } from "../library/reveal";
 import { closeGbTool, gbModOfRoute, openGbTool } from "./state";
 import { useQueue } from "./useQueue";
 import { setDownloadsCounts } from "./downloadsTip";
@@ -232,7 +233,7 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
     }
     if (plan.kind === "installed") {
       const have = plan.mod;
-      toast(t("{name} is already in Mods", { name: have.name }), false, { label: t("Show in Mods"), run: () => into({ view: "library", modId: have.id }) });
+      toast(t("{name} is already in Mods", { name: have.name }), false, { label: t("Show in Mods"), run: () => showInMods(game.id, have) });
       return;
     }
     await queueModFile(game.id, mod, plan.file, plan.replaces?.id);

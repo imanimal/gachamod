@@ -1,7 +1,8 @@
 // One installed mod in a grid or list: preview, name, character (a link to its page), badges, an on/off switch and
 // a "..." menu. The card's main button opens the details (Ctrl/Shift click selects). The name opens them too, and a
 // double-click on it, or a slow second click while its details are open, renames it (renaming.ts says where). While
-// renaming, the name is a field. Owner: LIBRARY area.
+// renaming, the name is a field. For a few seconds after turning on another mod turned this one off (a swap), Keep
+// both comes first among the badges (actions.ts, keepBoth). Owner: LIBRARY area.
 import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import type { ModHealth } from "../../lib/fixes";
@@ -12,13 +13,12 @@ import { Badge, IconButton, Toggle, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { useLiveCharacter, useLiveWaiting } from "../ingame/data";
-import { openDetails, setFavourite, updateInQueue, useUpdating } from "./actions";
+import { keepBoth, openDetails, setFavourite, updateInQueue, useKeepBoth, useUpdating } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
 import { Preview, modAdult, type NsfwMode } from "./Preview";
 import type { AdultInfo } from "../../lib/adult";
 import { noteNameClick } from "./renaming";
 import { NameField, useRenameClick } from "../../ui/Rename";
-import { OutfitTag } from "./OutfitTag";
 import { stops, t, tn } from "../../lib/i18n";
 
 export interface ModCardProps {
@@ -85,6 +85,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
   const step = useQueueStep(game, mod.updateAvailable && mod.source ? mod.source.modId : 0);
   const inQueue = step && updateInQueue(step);
   const renameClick = useRenameClick(!!open, () => onRename?.(mod));
+  const offerKeep = useKeepBoth(game, mod.id) && !mod.enabled;
   return (
     <div className={cls} data-pad-x data-mod={mod.id}>
       {/* the button holds the picture; its ::after covers the whole card, so a click anywhere opens it. The text sits
@@ -107,6 +108,11 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         {row && <span className="mod-card-meta">{formatBytes(mod.sizeBytes)}{mod.version ? ` · v${mod.version.replace(/^v/i, "")}` : ""}</span>}
       </span>
       <span className="mod-card-badges">
+        {offerKeep && (
+          <button type="button" className="badge t-accent mod-card-keep mb-keep"
+            title={t("Turning on another mod turned this one off. Click to turn it back on next to it")}
+            onClick={() => void keepBoth(game, mod)}><Icon name="layers" /><span className="badge-t">{t("Keep both")}</span></button>
+        )}
         {broken && (
           <button type="button" className={`mod-card-health mb-hp${health.status === "unfixable" ? " is-bad" : ""}`} aria-label={t("Broken by a game update")}
             title={brokenTip(health)}
@@ -142,7 +148,6 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         {(mod.parts ?? 0) > 0 && <Badge tone="muted" icon="layers" className="mb-parts" onClick={() => openDetails(mod, "parts")} title={t("Folders inside the mod that turn on and off separately. Click to switch them")}>{tn(mod.parts ?? 0, "{n} part", "{n} parts")}</Badge>}
         {mod.parent && parentName && <Badge tone="muted" icon="link" className="mb-sub" onClick={() => openDetails({ id: mod.parent! })}
           title={t("Turns on and off with {mod}. Click to open {mod}", { mod: parentName })}>{t("Sub-mod")}</Badge>}
-        <OutfitTag game={game} mod={mod} />
         {mod.hasKeys && <Badge tone="muted" icon="key" className="mb-keys" onClick={() => openDetails(mod, "keys")} title={t("Has toggles or options. Click to see them")}>{t("Toggles")}</Badge>}
         {live && !waiting && <Badge tone="muted" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
           title={t("Turning it on switches {name}'s skin in game without pressing {key}. Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Live")}</Badge>}

@@ -96,3 +96,10 @@
 .tp-imm-pick { margin-top: var(--s-2); flex-wrap: wrap; }
 /* in a narrow window the hint takes a line of its own and the two buttons wrap under it, none cut off */
 .tp-imm-pick .hint { min-width: 12rem; }
+/* a possible fix: its button with the line that says nobody checked it, stacked (FixButton.tsx) */
+.tp-fix-possible { display: flex; flex-direction: column; align-items: flex-end; gap: .15rem; flex: none; align-self: center; max-width: 16rem; text-align: right; }
+.tp-fix-possible .fx-possible { font-size: var(--t-meta); }
+/* Mods > Problems: the search and filters above the panels, in the mod screens' row style (characters.css .mods-tools)
+   without its line on top, which here would sit under the page header's own */
+.lib-problems-tools { border-top: 0; padding-top: 0; }
+.lib-problems-tools .field { margin: 0; }

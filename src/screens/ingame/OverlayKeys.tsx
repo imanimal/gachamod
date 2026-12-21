@@ -5,20 +5,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, modKeys, type GameId, type KeyLine, type KeyList, type KeyRow, type ModKeyList } from "../../lib/api";
 import { t, tn } from "../../lib/i18n";
+import type { DescKey } from "../../lib/keybinds";
+import { pref } from "../../lib/prefs";
 import { Icon } from "../../ui/Icon";
 import { KeyChip, recordEdit } from "../../ui/KeyEditor";
-import { Button, SearchField, Waiting } from "../../ui/kit";
+import { Button, SearchField, Segmented, Waiting } from "../../ui/kit";
 import { TilePic } from "./TilePic";
 import { Portrait } from "../../ui/Portrait";
 import { byCharacter, keyHits, rowNote, rowTip } from "./KeyListParts";
+import { descName, useDescKeys } from "./keyDesc";
 import "../../ui/key-editor.css";
 
-export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSettings, onSay, blurOf }: {
+/** Which mods the tab lists: the ones of the characters on screen, or every mod that is on. */
+type Scope = "here" | "all";
+const scopePref = pref<Scope>("overlay.keysScope", "here", (r) => (r === "all" || r === "here" ? r : undefined), (v) => v);
+
+export function KeysTab({ game, list, error, order, onScreen, query, onRetry, onMine, onSettings, onSay, blurOf }: {
   game: GameId; list: KeyList | null; error: string | null;
   /** What the search starts with: a mod's name when its Toggles tag opened this tab. */
   query?: string;
   /** Characters in the order they were played last (the same order as My mods). */
   order: string[];
+  /** The characters on screen now, or the one seen last (none: the game can't tell). */
+  onScreen: string[];
   onRetry: () => void; onMine: () => void; onSettings: () => void;
   /** Whether a mod's picture blurs as a mod for adults. */
   blurOf: (modId: string, name: string) => boolean;
@@ -26,15 +35,24 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
   onSay: (text: string, bad?: boolean) => void;
 }) {
   const [q, setQ] = useState(query ?? "");
+  const scope = scopePref.use();
   const root = useRef<HTMLDivElement>(null);
   const words = q.trim().toLowerCase();
-  const showing = useMemo(() => list?.mods.filter((m) => m.showing) ?? [], [list]);
+  // on screen: the skins showing of the characters the game sees, and mods with no character (always on). With
+  // nobody seen (a menu or a loading screen) every skin showing
+  const here = useMemo(() => new Set(onScreen), [onScreen]);
+  const showing = useMemo(() => list?.mods.filter((m) => m.showing && (!here.size || !m.character || here.has(m.character))) ?? [], [list, here]);
   const listed = useMemo(() => showing.filter((m) => m.listed), [showing]);
   const hidden = showing.length - listed.length;
-  const groups = useMemo(() => {
-    const found = listed.flatMap((m) => { const rows = keyHits(m, words); return rows ? [{ ...m, rows }] : []; });
-    return byCharacter(found, order);
-  }, [listed, words, order]);
+  // all mods: every mod that is on, standby skins and mods left out of the key list too
+  const all = useMemo(() => list?.mods ?? [], [list]);
+  const pool = scope === "all" ? all : listed;
+  const desc = useDescKeys(pool);
+  const named = (m: ModKeyList) => (r: KeyRow) => descName(r, desc.get(m.modId));
+  const find = (mods: ModKeyList[]) => mods.flatMap((m) => { const rows = keyHits(m, words, named(m)); return rows ? [{ ...m, rows }] : []; });
+  const groups = useMemo(() => byCharacter(find(pool), order), [pool, words, order, desc]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Matches the other scope has that this one doesn't, for a way there. */
+  const elsewhere = useMemo(() => (scope === "here" && words ? find(all).length - find(listed).length : 0), [scope, words, all, listed, desc]); // eslint-disable-line react-hooks/exhaustive-deps
   // one rebind at a time. The keys stay enabled meanwhile, so the one in focus keeps the focus
   const busy = useRef(false);
   /** Write the keys the player pressed to the mod's ini. The list reads itself again when the keys change. */
@@ -74,7 +92,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
       <Button size="sm" icon="settings" onClick={onSettings} title={t("Opens Settings › In game in the main gachamod window")}>{t("Key list settings")}</Button></div>
   ) : !list.mods.length ? (
     <p className="muted ov-empty">{t("None of the mods that are on has keys.")}</p>
-  ) : !showing.length ? (
+  ) : scope === "all" ? null : !showing.length ? (
     <div className="ov-empty"><p className="muted">{t("None of the mods showing now has keys. Turn one on in My mods.")}</p>
       <Button size="sm" icon="mods" onClick={onMine} title={t("Your characters and their mods (Tab switches)")}>{t("My mods")}</Button></div>
   ) : !listed.length ? (
@@ -87,9 +105,19 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
       {empty ?? (
         <>
           <div className="ov-kbar">
-            <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a character, mod, or key")} onEnter={toFirst} />
+            <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a character, mod, key, or what a key does")} onEnter={toFirst} />
+            <Segmented<Scope> size="sm" label={t("Which mods")} value={scope} onChange={(v) => void scopePref.set(v)} options={[
+              { value: "here", label: t("On screen"), title: t("The mods of the characters on screen now") },
+              { value: "all", label: t("All mods"), title: t("Every mod that is on, also skins on standby and mods you left out of the key list") },
+            ]} />
           </div>
           {!groups.length && <p className="muted ov-none">{t("No character, mod, or key matches that.")}</p>}
+          {elsewhere > 0 && (
+            <p className="muted ov-khidden">
+              {tn(elsewhere, "{n} more mod matches in All mods.", "{n} more mods match in All mods.")}
+              <Button size="sm" variant="ghost" onClick={() => void scopePref.set("all")} title={t("Search every mod that is on")}>{t("All mods")}</Button>
+            </p>
+          )}
           {groups.map((g) => (
             <section key={g.name} className="ov-kwho">
               <h2 className="ov-kwho-h">
@@ -97,11 +125,11 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
                 <span>{g.name}</span>
               </h2>
               <div className="ov-kgrid">
-                {g.mods.map((m, i) => <KeyCard key={m.modId} m={m} i={i} blur={blurOf(m.modId, m.name)} onBinding={(r, l, b) => void rebind(m, r, l, b)} />)}
+                {g.mods.map((m, i) => <KeyCard key={m.modId} m={m} i={i} desc={desc.get(m.modId)} blur={blurOf(m.modId, m.name)} onBinding={(r, l, b) => void rebind(m, r, l, b)} />)}
               </div>
             </section>
           ))}
-          {hidden > 0 && !words && (
+          {hidden > 0 && !words && scope === "here" && (
             <p className="muted ov-khidden">
               {tn(hidden, "{n} mod showing now isn't listed: you left it out.", "{n} mods showing now aren't listed: you left them out.")}
               <Button size="sm" variant="ghost" onClick={onSettings} title={t("Choose which mods the key list shows. Opens Settings › In game in the main gachamod window")}>{t("Choose mods")}</Button>
@@ -113,7 +141,7 @@ export function KeysTab({ game, list, error, order, query, onRetry, onMine, onSe
   );
 }
 
-function KeyCard({ m, i, blur, onBinding }: { m: ModKeyList; i: number; blur: boolean; onBinding: (r: KeyRow, l: KeyLine, binding: string) => void }) {
+function KeyCard({ m, i, desc, blur, onBinding }: { m: ModKeyList; i: number; desc: DescKey[] | undefined; blur: boolean; onBinding: (r: KeyRow, l: KeyLine, binding: string) => void }) {
   return (
     <div className="ov-kmod" role="group" aria-label={t("Keys of {name}", { name: m.name })} style={{ "--i": Math.min(i, 16) } as React.CSSProperties}>
       <div className="ov-kmod-h">
@@ -126,6 +154,7 @@ function KeyCard({ m, i, blur, onBinding }: { m: ModKeyList; i: number; blur: bo
       <ul className="ov-krows">
         {m.rows.map((r, n) => {
           const note = rowNote(r);
+          const said = descName(r, desc);
           return (
             <li key={n}>
               <span className="ov-kchips">
@@ -136,7 +165,9 @@ function KeyCard({ m, i, blur, onBinding }: { m: ModKeyList; i: number; blur: bo
                   </span>
                 ))}
               </span>
-              <span className="ov-kwhat" title={rowTip(r, m.character)}>{r.what}{note && <span className="ov-knote">{note}</span>}</span>
+              <span className="ov-kwhat" title={said ? [t("The mod's page says: {what}", { what: said }), r.what, rowTip(r, m.character)].filter(Boolean).join(". ") : rowTip(r, m.character)}>
+                {said ?? r.what}{note && <span className="ov-knote">{note}</span>}
+              </span>
             </li>
           );
         })}

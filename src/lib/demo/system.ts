@@ -16,6 +16,16 @@ function gamesNow(): GameState[] {
 
 const running = new Set<string>();
 
+// Running games with changes they haven't loaded: the title bar's steady "Press F10" line shows until a reload.
+const waiting = new Set<string>();
+/** A change the running game needs its reload key for (a fix, an ini edit): nothing presses it, the line shows. */
+export function demoChanged(game: string) {
+  if (!running.has(game) || waiting.has(game)) return;
+  waiting.add(game);
+  demoEmit("reload-waiting", { game, waiting: true });
+}
+const demoLoaded = (game: string) => { if (waiting.delete(game)) demoEmit("reload-waiting", { game, waiting: false }); };
+
 /** `?fresh` in the address: a PC with games but no XXMI Launcher or mod loader yet, to try the first start and the
  *  one-click setup. The loaders' folders come back when "Install mod loaders" runs. */
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
@@ -151,7 +161,7 @@ export function registerSystemDemo() {
       if (running.has(id)) throw { kind: "conflict", message: `${g.name} is already running` };
       await demoWait(400);
       setTimeout(() => { running.add(id); demoEmit("game-state", { game: id, running: true }); }, 2000);
-      setTimeout(() => { running.delete(id); demoEmit("game-state", { game: id, running: false }); }, 95_000);
+      setTimeout(() => { running.delete(id); demoLoaded(id); demoEmit("game-state", { game: id, running: false }); }, 95_000);
     },
     xxmi_status: () => xxmiStatus(),
     xxmi_install: ({ games }) => demoInstall((games as string[] | null) ?? null),
@@ -202,8 +212,9 @@ export function registerSystemDemo() {
     dev_clear_frame_dumps: () => { const b = frameDumps; frameDumps = 0; return b; },
     dev_reload: ({ game }) => {
       if (!running.has(String(game))) throw { kind: "invalid", message: `${demoDb.games.find((g) => g.id === game)?.name ?? "The game"} isn't running` };
+      demoLoaded(String(game));
     },
-    dev_reload_waiting: () => [],
+    dev_reload_waiting: () => [...waiting],
     dev_wipe_user_config: () => true,
     dev_unwipe_user_config: () => undefined,
     app_data_dir: () => ROOT.replace("XXMI Launcher", "gachamod"),

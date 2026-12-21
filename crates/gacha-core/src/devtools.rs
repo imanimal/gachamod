@@ -7,6 +7,12 @@
 //! player goes back to the game, where the watcher (`watch`) presses the key for them, or asks for a reload
 //! (`reload_in_game`: a button, the "Reload mods in game" shortcut). With "Reload the game after each change" on
 //! (`AFTER_CHANGE`) the game comes to the front after each change instead.
+//!
+//! Turning mods on and off is live (live.rs) and needs no reload. Fixes, ini edits and other changes to files do: the
+//! app never presses the key for them by default ("<game>.autoReload" is opt-in, `auto_reload_on`). The window shows
+//! one steady "Press F10 in game" line instead, until the game reloaded: live.rs counts the game's loads in
+//! d3dx_user.ini (`live::loads`), and the watcher clears the line once that count moves. One user action is at most
+//! one reload: every mark waits until no job runs and nothing was marked for `SETTLE` (`may_press`).
 
 use crate::db::{Db, Shared};
 use crate::error::{Error, Result};
@@ -203,6 +209,10 @@ pub const AFTER_CHANGE: &str = "reload.afterChange";
 /// "Reload the game after each change" is on.
 pub fn after_change_on(db: &Db) -> bool { db.setting(AFTER_CHANGE).ok().flatten().as_deref() == Some("1") }
 
+/// A game's "Reload when you go back" is on: "<game>.autoReload" is "1". Off unless the player turned it on, also on
+/// installs that never changed it (they used to count as on): the app tells the player to press the key instead.
+pub fn auto_reload_on(db: &Db, game: &str) -> bool { db.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() == Some("1") }
+
 /// After a change made in gachamod's window, once the database is free: live picks go to a game that is in front, and
 /// wait for the others (`live::hold_sends`) unless "Reload the game after each change" brings the game forward. The
 /// notes are for the caller's message.
@@ -224,11 +234,17 @@ static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 fn tried(game: &str) -> bool { TRIED.lock().map(|t| t.iter().any(|g| g == game)).unwrap_or(true) }
 
 /// Note that a game's mod files changed (a toggle, an install, an option). While the game runs the change waits for
-/// it to reload mods: the watcher started by `watch` presses the reload key the next time the game window is in
-/// front (unless "<game>.autoReload" is "0"), or brings it forward with "Reload the game after each change" on.
-/// Cheap; call it after every change.
+/// it to reload mods: the window shows it, and the watcher started by `watch` presses the reload key the next time
+/// the game window is in front only when "<game>.autoReload" is "1", or brings it forward with "Reload the game after
+/// each change" on. Cheap; call it after every change.
 pub fn mark_changed(game: &str) {
     with_pending(|p| { p.insert(game.to_string()); });
+    if let Ok(mut m) = MARKED.lock() {
+        m.retain(|(g, _)| g != game);
+        m.push((game.to_string(), Instant::now()));
+    }
+    #[cfg(test)]
+    MARKS.with(|l| l.borrow_mut().push((game.to_string(), Instant::now())));
     if let Ok(mut t) = TRIED.lock() { t.retain(|g| g != game); }
     tell_waiting(game);
 }
@@ -236,7 +252,50 @@ pub fn mark_changed(game: &str) {
 /// The changed files of a game were loaded, or the game closed.
 fn clear_changed(game: &str) {
     with_pending(|p| { p.remove(game); });
+    if let Ok(mut l) = LOADS_AT.lock() { l.retain(|(g, ..)| g != game); }
     tell_waiting(game);
+}
+
+/// When each game's changes were last marked: an automatic reload waits until they settled (`may_press`).
+static MARKED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+/// Marks closer together than this are one action (a toggle, then the scan and the menu's pictures after it).
+const SETTLE: Duration = Duration::from_secs(2);
+
+fn marked_at(game: &str) -> Option<Instant> { MARKED.lock().ok().and_then(|m| m.iter().find(|(g, _)| g == game).map(|(_, t)| *t)) }
+
+// Every `mark_changed` a test thread made, with its time (`reload_requests`).
+#[cfg(test)]
+thread_local! { static MARKS: std::cell::RefCell<Vec<(String, Instant)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+/// Tests: the reload requests this thread made since the last call, oldest first.
+#[cfg(test)]
+pub(crate) fn reload_requests() -> Vec<(String, Instant)> { MARKS.with(|l| std::mem::take(&mut *l.borrow_mut())) }
+
+/// Each waiting game's load count (`live::loads`) when the watcher first saw its changes waiting, and when its
+/// d3dx_user.ini was last read for it. The count moving means the game reloaded and has the changes.
+static LOADS_AT: Mutex<Vec<(String, u32, Option<std::time::SystemTime>)>> = Mutex::new(Vec::new());
+
+/// The game reloaded since its changes started waiting: its load count moved. None when the app can't tell (no
+/// counter in its Mods folder): the caller falls back to the game coming to the front.
+fn reloaded_since(db: &Db, game: &str) -> Option<bool> {
+    let user = crate::games::importer_dir(db, game).ok()?.join("d3dx_user.ini");
+    let at = std::fs::metadata(&user).and_then(|m| m.modified()).ok();
+    let mut l = LOADS_AT.lock().ok()?;
+    match l.iter_mut().find(|(g, ..)| g == game) {
+        // nothing saved since the last look: no news
+        Some((_, _, seen)) if *seen == at => Some(false),
+        Some((_, base, seen)) => {
+            *seen = at;
+            let base = *base;
+            drop(l);
+            Some(crate::live::loads(db, game)? > base)
+        }
+        None => {
+            let now = crate::live::loads(db, game)?;
+            l.push((game.to_string(), now, at));
+            Some(false)
+        }
+    }
 }
 
 type WaitingHook = Box<dyn Fn(&str, bool) + Send + Sync>;
@@ -273,8 +332,11 @@ pub(crate) fn in_front(game: &str) -> bool {
 
 /// Automatic reloads stay rare: at most one every 10 seconds and three a minute for each game. A change made meanwhile
 /// waits and goes in with the next one, so a burst of changes is one reload, and nothing can make the app press the
-/// key over and over. `times`: when it last pressed it for the game.
-fn may_press(times: &mut Vec<Instant>, now: Instant) -> bool {
+/// key over and over. `times`: when it last pressed it for the game. One action is one reload: nothing is pressed
+/// while a job runs (`working`, a profile switch or a fix on several mods) or within `SETTLE` of the game's last
+/// mark (`marked`), so the follow-ups of a change (the scan, the menu's pictures) go in with it.
+fn may_press(times: &mut Vec<Instant>, marked: Option<Instant>, working: bool, now: Instant) -> bool {
+    if working || marked.is_some_and(|m| now.saturating_duration_since(m) < SETTLE) { return false; }
     times.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(60));
     times.len() < 3 && !times.last().is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_secs(10))
 }
@@ -327,28 +389,36 @@ pub fn watch(
                     clear_changed(&game);
                     continue;
                 }
-                let (auto, after) = db.lock().map(|d| (d.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() != Some("0"), after_change_on(&d)))
-                    .unwrap_or((true, false));
+                let (auto, after) = db.lock().map(|d| (auto_reload_on(&d, &game), after_change_on(&d))).unwrap_or((false, false));
+                let files = with_pending(|p| p.contains(&game)).unwrap_or(false);
+                // the player presses the key: the window shows the change until the game's load count says it reloaded
+                // (or, with no count to read, until the game is in front)
+                let reloaded = || db.lock().ok().and_then(|d| reloaded_since(&d, &game));
+                let gone_when_seen = |pids: &[u32]| match reloaded() {
+                    Some(r) => r,
+                    None => win::foreground_in(pids),
+                };
                 // a game that runs as administrator never sees keys from an app that doesn't: say so once. Held picks
-                // wait for the player's own press, and the window stops showing changes once the game is in front
+                // wait for the player's own press
                 if !self_elevated() && pids.iter().any(|p| win::elevated(Some(*p))) {
                     if let Some(n) = db.lock().ok().and_then(|d| f10_note(&d, &game)) { on_note(&game, n); }
                     if crate::live::held(&game) { crate::live::send_held(&db, &game); }
-                    if win::foreground_in(&pids) { clear_changed(&game); }
+                    if files && gone_when_seen(&pids) { loaded(&db, &game); }
                     continue;
                 }
+                if files && !(auto || after) && gone_when_seen(&pids) { loaded(&db, &game); }
+                let settled = !crate::progress::working() && marked_at(&game).is_none_or(|m| m.elapsed() >= SETTLE);
                 if !win::foreground_in(&pids) {
-                    // "Reload the game after each change": bring it forward, once for the changes waiting now
-                    if !after || tried(&game) { continue; }
+                    // "Reload the game after each change": bring it forward, once for the changes waiting now, after
+                    // the action that made them is done
+                    if !after || tried(&game) || !settled { continue; }
                     if let Ok(mut t) = TRIED.lock() { t.push(game.clone()); }
                     if let Err(e) = focus(&game, "carry on") { on_note(&game, e.to_string()); continue; }
                 }
                 let picks = crate::live::held(&game);
                 let files = with_pending(|p| p.contains(&game)).unwrap_or(false);
-                // with automatic reloads off the player presses the key: the window stops showing the change here
-                if files && !(auto || after) { clear_changed(&game); }
                 let times = pressed.entry(game.clone()).or_default();
-                let press = files && (auto || after) && may_press(times, Instant::now());
+                let press = files && (auto || after) && may_press(times, marked_at(&game), crate::progress::working(), Instant::now());
                 if !picks && !press { continue; }
                 // let the window settle after coming to the front, then key in held picks and press the reload key
                 std::thread::sleep(Duration::from_millis(300));
@@ -358,12 +428,19 @@ pub fn watch(
                     let key = db.lock().ok().map(|d| reload_key(&d, &game)).unwrap_or_default();
                     win::press(key.code, &key.held);
                     times.push(Instant::now());
-                    clear_changed(&game);
+                    loaded(&db, &game);
                 }
             }
         }
     });
     if spawned.is_err() { /* no watcher: reloads stay manual, nothing else depends on it */ }
+}
+
+/// The game reloaded mods (its reload key was pressed, or its load count moved): nothing waits any more, and what is
+/// on now is what it has loaded (`live::note_loaded`).
+fn loaded(db: &Shared, game: &str) {
+    clear_changed(game);
+    if let Ok(d) = db.lock() { crate::live::note_loaded(&d, game); }
 }
 
 /// Bring the running game's window to the front (keys sent after this reach it). `then` finishes the error text
@@ -376,6 +453,7 @@ fn focus(game: &str, then: &str) -> Result<()> {
         return Err(Error::Invalid(format!("Couldn't find {}'s window. Click the game and {then}", g.name)));
     };
     if win::foreground_in(&pids) { return Ok(()); }
+    if let Ok(mut at) = BROUGHT_FORWARD.lock() { *at = Some(Instant::now()); }
     // Windows now and then refuses the first try (another window just took the keyboard), so try twice
     for _ in 0..2 {
         win::bring_forward(w);
@@ -386,6 +464,15 @@ fn focus(game: &str, then: &str) -> Result<()> {
         return Err(Error::Invalid(format!("Windows didn't let gachamod bring {} to the front. Click the game and {then}", g.name)));
     }
     Ok(())
+}
+
+/// When gachamod last brought a game's window to the front itself (`focus`: key taps, a reload).
+static BROUGHT_FORWARD: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// gachamod brought a game's window to the front within the last `ms`: the menu window over the game stays open
+/// through that (a profile switch sends its keys and reload that way).
+pub fn brought_forward_within(ms: u64) -> bool {
+    BROUGHT_FORWARD.lock().ok().and_then(|at| *at).is_some_and(|at| at.elapsed() < Duration::from_millis(ms))
 }
 
 /// Bring the game to the front for a key tap (live switching).
@@ -451,17 +538,17 @@ pub fn key_name(game: &str) -> String {
 static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The line that says a change waits for the reload key in the game: once per game each time gachamod starts, and only
-/// when the app can't press it itself (the game runs as administrator, or automatic reloads are off).
+/// when the game runs as administrator, so the app can't press keys in it at all. Otherwise the window's steady
+/// "Press F10 in game" line says it (src/shell/ReloadWaiting.tsx), not a message per change.
 pub fn f10_note(db: &crate::db::Db, game: &str) -> Option<String> {
     let blocked = keys_blocked(game);
-    if !blocked && db.setting(&format!("{game}.autoReload")).ok().flatten().as_deref() != Some("0") { return None; }
+    if !blocked { return None; }
     let mut told = TOLD.lock().ok()?;
     if told.iter().any(|g| g == game) { return None; }
     told.push(game.to_string());
     drop(told);
     crate::telemetry::note(db, vec![crate::telemetry::UiEvent::new("f10 note", serde_json::json!({ "game": game, "blocked": blocked }))]);
     let key = reload_key(db, game).name;
-    if !blocked { return Some(format!("Press {key} in the game to load changes")); }
     let name = crate::games::def(game).map_or("The game", |g| g.name);
     // the window's toast adds "Restart as administrator" to this line (src/lib/elevation.ts looks for its start)
     Some(format!("Press {key} in the game to load changes. {name} runs as administrator, so gachamod can't press it for you"))
@@ -608,8 +695,12 @@ pub fn reload_in_game(db: &Shared, game: &str) -> Result<()> {
     let picks = crate::live::held(game);
     if picks { crate::live::send_held(db, game); }
     // a pick that couldn't be keyed in waits for this load too (it marks the files changed)
-    if !picks || with_pending(|p| p.contains(game)).unwrap_or(false) { win::press(key.code, &key.held); }
-    clear_changed(game);
+    if !picks || with_pending(|p| p.contains(game)).unwrap_or(false) {
+        win::press(key.code, &key.held);
+        loaded(db, game);
+    } else {
+        clear_changed(game);
+    }
     Ok(())
 }
 
@@ -1063,26 +1154,57 @@ mod tests {
 }
 
 #[cfg(test)]
-mod press_tests {
+pub(crate) mod press_tests {
     use super::may_press;
     use std::time::{Duration, Instant};
+
+    /// The reloads the watcher would press for one action with automatic reloads on and the game in front: `marks`
+    /// are its `mark_changed` times, the job ran until `job_end`. Looks every 700 ms, as the watcher does.
+    pub(crate) fn presses(marks: &[Instant], job_end: Instant) -> u32 {
+        let Some(&first) = marks.iter().min() else { return 0 };
+        let (mut times, mut pending, mut n, mut at) = (Vec::new(), false, 0, first);
+        while at < job_end + Duration::from_secs(70) {
+            let marked = marks.iter().copied().filter(|m| *m <= at).max();
+            // a mark since the last press waits for the next one
+            if marks.iter().any(|m| *m <= at && times.last().is_none_or(|t| m > t)) { pending = true; }
+            if pending && may_press(&mut times, marked, at < job_end, at) { times.push(at); pending = false; n += 1; }
+            at += Duration::from_millis(700);
+        }
+        n
+    }
 
     #[test]
     fn automatic_reloads_are_spaced_and_capped() {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
         let mut times = Vec::new();
-        assert!(may_press(&mut times, at(0)));
+        assert!(may_press(&mut times, None, false, at(0)));
         times.push(at(0));
         // a second change right after waits for the next allowed press
-        assert!(!may_press(&mut times, at(3)));
-        assert!(may_press(&mut times, at(10)));
+        assert!(!may_press(&mut times, None, false, at(3)));
+        assert!(may_press(&mut times, None, false, at(10)));
         times.push(at(10));
-        assert!(may_press(&mut times, at(20)));
+        assert!(may_press(&mut times, None, false, at(20)));
         times.push(at(20));
         // three in a minute: no more until the first is a minute old
-        assert!(!may_press(&mut times, at(40)));
-        assert!(!may_press(&mut times, at(59)));
-        assert!(may_press(&mut times, at(61)));
+        assert!(!may_press(&mut times, None, false, at(40)));
+        assert!(!may_press(&mut times, None, false, at(59)));
+        assert!(may_press(&mut times, None, false, at(61)));
+    }
+
+    #[test]
+    fn one_action_is_one_reload() {
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        // a fix on three mods: each mod's run marks the game when it ends, seconds apart, inside one job
+        assert_eq!(presses(&[ms(0), ms(4_000), ms(8_500)], ms(9_000)), 1);
+        // a toggle, then the scan after it and the menu's pictures drawn again a second later, with no job around them
+        assert_eq!(presses(&[ms(0), ms(900), ms(1_800)], ms(0)), 1);
+        // two actions half a minute apart are two
+        assert_eq!(presses(&[ms(0), ms(30_000)], ms(0)), 2);
+        // without the wait for the job and the settle, the same fix pressed the key twice (10 s spacing only)
+        let mut times = Vec::new();
+        let old: Vec<bool> = [ms(700), ms(11_200)].iter().map(|at| { let p = may_press(&mut times, None, false, *at); if p { times.push(*at); } p }).collect();
+        assert_eq!(old, [true, true]);
     }
 }

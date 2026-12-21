@@ -1,6 +1,6 @@
 // Demo handlers for Settings › Storage (lib/api/storage.ts): sizes from the demo library plus believable numbers for the
 // folders around it. Owner: SYSTEM area.
-import type { BackupEntry, ModChange, ModEntry, StorageCategory, StorageDuplicate, StorageGame, StorageItem, StorageMod, StorageReport, StorageStep } from "../api";
+import type { BackupEntry, CleanupAuto, CleanupCandidate, CleanupReason, ModChange, ModEntry, StorageCategory, StorageDuplicate, StorageGame, StorageItem, StorageMod, StorageReport, StorageStep, UnusedSetting } from "../api";
 import { call, demoEmit, registerDemo } from "../tauri";
 import { demoDb, demoNow, demoWait } from "./db";
 
@@ -116,22 +116,95 @@ async function report(full: boolean): Promise<StorageReport> {
   };
 }
 
+// ── Mods cleanup ──
+
+/** "Clear unused mods after". The demo started keeping track 200 days ago, so its old mods count as unused. */
+let unusedSetting: UnusedSetting = { days: 0, since: null, allowed: false, lastRun: null, tracked: null };
+
+async function demoMods(game: string | null): Promise<ModEntry[]> {
+  const out: ModEntry[] = [];
+  for (const g of demoDb.games.filter((x) => x.modsDir && (!game || x.id === game))) out.push(...await call<ModEntry[]>("library_list", { game: g.id }));
+  return out;
+}
+
+/** The demo's mods to clean up: off ones by when they were installed, two copies, an older version and a broken mod. */
+async function demoCandidates(days: number, game: string | null, onlyUnused = false): Promise<CleanupCandidate[]> {
+  const now = demoNow();
+  const mods = await demoMods(game);
+  const found = new Map<string, CleanupCandidate>();
+  const add = (m: ModEntry, r: Omit<CleanupReason, "days" | "other" | "otherName" | "detail"> & Partial<CleanupReason>) => {
+    const c = found.get(m.id) ?? { game: m.game, id: m.id, name: m.name, character: m.character, enabled: m.enabled, bytes: m.sizeBytes, path: m.path,
+      installedAt: m.installedAt, lastOn: m.enabled ? now : null, preview: m.preview, thumb: m.thumb ?? null, nsfw: m.nsfw, favorite: m.favorite, reasons: [] };
+    c.reasons.push({ days: null, other: null, otherName: null, detail: null, ...r });
+    found.set(m.id, c);
+  };
+  const tracked = unusedSetting.tracked ?? now - 200 * 86_400;
+  const base = Math.max(tracked, unusedSetting.since ?? 0);
+  if (days > 0) {
+    for (const m of mods.filter((x) => !x.enabled && !x.favorite)) {
+      const idle = Math.floor((now - Math.max(base, m.installedAt)) / 86_400);
+      if (idle >= days) add(m, { kind: "unused", days: idle });
+    }
+  }
+  if (!onlyUnused) {
+    const zzz = mods.filter((m) => m.game === "zzz").sort((a, b) => b.sizeBytes - a.sizeBytes);
+    const pair = (keep: ModEntry | undefined, gone: ModEntry | undefined, kind: "copy" | "older", detail: string | null) => {
+      if (keep && gone) add(gone, { kind, other: keep.id, otherName: keep.name, detail });
+    };
+    pair(zzz[2], zzz[5], "copy", "same");
+    pair(zzz[8], zzz[11], "copy", "download");
+    pair(zzz[3], zzz[14], "older", null);
+    const broken = mods.find((m) => m.game === "gi" && !m.enabled);
+    if (broken) add(broken, { kind: "broken", detail: "mod.ini needs Body.dds, which isn't in the mod folder" });
+  }
+  return [...found.values()].sort((a, b) => b.bytes - a.bytes);
+}
+
 export function registerStorageDemo() {
   registerDemo({
     storage_measure: async ({ full }) => {
       cancelled = false;
-      const say = (step: StorageStep["step"], game: string | null = null) => demoEmit("storage-progress", { step, game } satisfies StorageStep);
+      const say = (step: StorageStep["step"], game: string | null, done: number, total: number) => demoEmit("storage-progress", { step, game, done, total } satisfies StorageStep);
+      say("mods", null, 0, full ? 8 : 1);
       if (full) {
         const steps: Array<[StorageStep["step"], string | null]> = [["data", null], ["loader", "zzz"], ["loader", "gi"], ["copies", "zzz"], ["copies", "gi"], ["others", "gi"], ["xxmi", null]];
-        for (const [s, g] of steps) {
+        for (const [n, [s, g]] of steps.entries()) {
           if (cancelled) break;
-          say(s, g);
+          say(s, g, n + 1, steps.length + 1);
           await demoWait(700);
         }
       }
       return report(!!full);
     },
     storage_cancel: () => { cancelled = true; },
+    storage_unused: async ({ days, allowed }) => {
+      await demoWait(120);
+      if (days !== null && days !== undefined) {
+        const d = [30, 60, 90, 180].includes(Number(days)) ? Number(days) : 0;
+        unusedSetting = { ...unusedSetting, days: d, since: unusedSetting.since ?? (d ? demoNow() - 120 * 86_400 : null) };
+      }
+      if (allowed !== null && allowed !== undefined) unusedSetting = { ...unusedSetting, allowed: !!allowed };
+      return unusedSetting;
+    },
+    storage_cleanup_list: async ({ days, game }) => {
+      await demoWait(900);
+      return demoCandidates(Number(days), (game as string | null) ?? null);
+    },
+    storage_cleanup_auto: async () => {
+      const none: CleanupAuto = { days: 0, ask: false, keepsFiles: true, candidates: [], moved: [] };
+      const now = demoNow();
+      if (!unusedSetting.days || (unusedSetting.lastRun && now - unusedSetting.lastRun < 82_800)) return none;
+      unusedSetting = { ...unusedSetting, lastRun: now };
+      const keepsFiles = Number(demoDb.settings.get("trash.days") ?? 0) > 0;
+      const candidates = await demoCandidates(unusedSetting.days, null, true);
+      const out: CleanupAuto = { days: unusedSetting.days, ask: false, keepsFiles, candidates, moved: [] };
+      if (!candidates.length) return out;
+      if (!unusedSetting.allowed || !keepsFiles) return { ...out, ask: true };
+      for (const g of [...new Set(candidates.map((c) => c.game))]) {
+        out.moved.push({ game: g, change: await call<ModChange>("mods_remove", { game: g, ids: candidates.filter((c) => c.game === g).map((c) => c.id) }) });
+      }
+      return out;
+    },
     backup_entries: async () => {
       await demoWait(300);
       // the mods are read first, so the backups can name them

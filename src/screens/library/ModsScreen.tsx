@@ -37,8 +37,8 @@ import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModGrid } from "./ModGrid";
 import { useModsView, useVisible } from "./modFilters";
 import { ModTools, NoMatch } from "./ModTools";
-import { OutfitChips } from "./OutfitTag";
-import { USUAL_LOOK } from "../../lib/outfits";
+import { SkinTabs } from "./OutfitTag";
+import { USUAL_LOOK, findOutfit, pickedSkin, skinOf, skinTabsOf } from "../../lib/outfits";
 import { problemsTip } from "./Problems";
 import { openProblems } from "./problemsPlace";
 import { SideSearch, matcher, upToField, useNarrow } from "./SideSearch";
@@ -83,9 +83,18 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     [visible, kinds, group]);
   const v = useModsView(gid, base, kinds);
   const own = v.own;
-  // a character's page can show the mods for one official outfit (the outfit chips, a mod's Needs tag)
-  const outfitPick = char ? route.outfit : undefined;
-  const shown = useMemo(() => (outfitPick ? v.shown.filter((m) => (m.outfit ?? USUAL_LOOK) === outfitPick) : v.shown), [v.shown, outfitPick]);
+  // a character with official outfits has a tab for each (OutfitTag.tsx SkinTabs), Default first; the route's outfit
+  // says which is picked, so Back comes back to it, and a mod for the default outfit and another is under Default
+  const skinTabs = useMemo(() => (char ? skinTabsOf(gid, display, own) : []), [gid, char, display, own]);
+  const skin = pickedSkin(route.outfit, skinTabs);
+  const skinned = skinTabs.length > 0 && own.length > 0;
+  const shown = useMemo(() => (skinned ? v.shown.filter((m) => skinOf(m, skinTabs) === skin) : v.shown), [v.shown, skinned, skinTabs, skin]);
+  const skinCounts = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const m of v.shown) { const k = skinOf(m, skinTabs); n.set(k, (n.get(k) ?? 0) + 1); }
+    return n;
+  }, [v.shown, skinTabs]);
+  const pickSkin = (id: string) => patchRoute({ outfit: id === USUAL_LOOK ? undefined : id });
   const icons = useMemo(() => new Map((roster ?? []).map((x) => [x.name.toLowerCase(), x.icon])), [roster]);
 
   // ── the list: the types with mods, then the characters as the roster is set up ──
@@ -120,23 +129,38 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   sides.current = { prev, next };
   const ownedRef = useRef<(() => void) | null>(null);
   ownedRef.current = char ? () => void toggleOwned(gid, display) : null;
+  // Q and E, and the controller's bumpers, step through the outfit tabs
+  const skinStep = useRef<((by: 1 | -1) => void) | null>(null);
+  skinStep.current = skinned && tab === "installed" && !failure ? (by) => {
+    const ids = [USUAL_LOOK, ...skinTabs.map((o) => o.id)];
+    pickSkin(ids[(ids.indexOf(skin) + by + ids.length) % ids.length]!);
+  } : null;
   // the roster gives this character's tile focus back
   useEffect(() => { if (char) rememberOpened(gid, display); }, [gid, char, display]);
 
-  // [ and ] go to the previous and next place, O marks a character as owned, unless typing or a window is open
+  // [ and ] go to the previous and next place, O marks a character as owned, Q and E pick the previous and next outfit
+  // tab, unless typing or a window is open
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      if ((key !== "[" && key !== "]" && key !== "o") || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!["[", "]", "o", "q", "e"].includes(key) || e.ctrlKey || e.altKey || e.metaKey) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      if (document.querySelector(".overlay, .ctx, .popover")) return;
+      if (document.querySelector(".overlay, .ctx, .popover, .lightbox")) return;
       if (key === "o") { if (!ownedRef.current) return; e.preventDefault(); ownedRef.current(); return; }
+      if (key === "q" || key === "e") { if (!skinStep.current) return; e.preventDefault(); skinStep.current(key === "q" ? -1 : 1); return; }
       e.preventDefault();
       hopRef.current(key === "[" ? sides.current.prev : sides.current.next);
     };
+    // the controller's bumpers ask first (App.tsx), and go to the next page when nothing takes them
+    const pad = (e: Event) => {
+      if (!skinStep.current || document.querySelector(".overlay, .ctx, .popover, .lightbox")) return;
+      e.preventDefault();
+      skinStep.current((e as CustomEvent<number>).detail < 0 ? -1 : 1);
+    };
     window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
+    window.addEventListener("padtabs", pad);
+    return () => { window.removeEventListener("keydown", h); window.removeEventListener("padtabs", pad); };
   }, []);
 
   // the way back: to All mods when it was the page before (a card's character link), else to the roster: Back when it
@@ -182,6 +206,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     : char ? (!own.length ? t("No mods installed yet") : on.length ? tn(own.length, "{n} mod, {on} on", "{n} mods, {on} on", { on: on.length }) : tn(own.length, "{n} mod, default outfit", "{n} mods, default outfit"))
     : tn(own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: on.length, size: formatBytes(size) });
 
+  const skinName = findOutfit(gid, display, skin)?.name;
   const empty = !own.length ? (
     char ? (
       <Empty icon="mods" title={t("No mods for {name} yet", { name: display })}
@@ -195,13 +220,21 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
         {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
       </Empty>
     )
+  ) : skinned && !own.some((m) => skinOf(m, skinTabs) === skin) ? (
+    <Empty icon="shirt" title={skinName ? t("No mods for {outfit} yet", { outfit: skinName }) : t("No mods for {name}'s default outfit yet", { name: display })}
+      actions={<Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: "online" })} title={t("Look for {name} mods on GameBanana", { name: display })}>{t("Find mods online")}</Button>}>
+      {skinName ? t("A mod for {outfit} only shows while {name} wears it in game.", { outfit: skinName, name: display }) : undefined}
+    </Empty>
   ) : <NoMatch v={v} />;
 
   const content = extTab
     ? <div className="char-ext"><NeedsNote ext={extTab} /><ExtensionFrame ext={extTab} slot="characterTab" game={game} character={{ name: display, owned }} /></div>
     : tab === "online"
       ? <GbBrowser game={gid} character={char ? display : undefined} kind={type?.value} />
-      : failure ?? <ModGrid game={gid} mods={shown} all={mods} setMods={setMods} view={v.prefs.view} loading={!loaded && !mods.length} icons={icons} showCharacter={!char} empty={empty} />;
+      : failure ?? <>
+        {skinned && <SkinTabs game={gid} character={display} icon={c?.icon} tabs={skinTabs} value={skin} counts={skinCounts} onPick={pickSkin} />}
+        <ModGrid game={gid} mods={shown} all={mods} setMods={setMods} view={v.prefs.view} loading={!loaded && !mods.length} icons={icons} showCharacter={!char} empty={empty} />
+      </>;
 
   return (
     <>
@@ -238,7 +271,6 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
         {tab === "installed" && (
           <div className="mods-tools">
             <ModTools v={v} placeholder={char ? t("Search {name}'s mods", { name: display }) : t("Search {type}", { type: display })} scanning={scanning} rescan={rescan}
-              after={char ? <OutfitChips game={gid} character={display} mods={own} /> : undefined}
               end={<>
                 <ProblemsKey />
                 <IconButton icon="trash" label={t("Trash: mods you removed")} onClick={() => go({ view: "library", tab: "archive" })} />

@@ -33,7 +33,7 @@ const root = () => document.getElementById("root")!;
 /** A fresh install hands over the games picked in setup (src-setup games.rs). At the first start in this window
  *  (nothing kept yet) gachamod opens on the first of them from its opening screen on: one pick turns on one-game mode
  *  for it, two or more are the sidebar already (the backend's setup_games showed them), and index.html's pre-paint
- *  runs again for that game. App does the same when the setup's note is still there later. Waits 800 ms at most; a
+ *  runs again for that game. App does the same when the setup's note is still there later. Waits 640 ms at most; a
  *  later answer still takes effect. */
 async function adoptSetupGames() {
   try { if (localStorage.getItem("gm.game") || localStorage.getItem("gm.onlyGame")) return; } catch { return; }
@@ -48,7 +48,7 @@ async function adoptSetupGames() {
       (window as Window & { gmPaint?: () => void }).gmPaint?.();
     } else void refreshGames().then((list) => { if (list.some((g) => g.id === first && g.shown)) setGame(first); }).catch(() => {});
   };
-  const early = await Promise.race([asked, new Promise<null>((res) => setTimeout(() => res(null), 800))]);
+  const early = await Promise.race([asked, new Promise<null>((res) => setTimeout(() => res(null), 640))]);
   if (early) take(early, false);
   else void asked.then((a) => take(a, true));
 }
@@ -60,7 +60,7 @@ async function boot() {
   document.documentElement.lang = lang;
   const reloading = settings.get("ui.lang").then(adoptSavedChoice).catch(() => false);
   // the first start in this window takes a language picked in gachamod setup before anything draws
-  if (!pickedLang() && await Promise.race([reloading, new Promise<boolean>((res) => setTimeout(() => res(false), 800))])) return;
+  if (!pickedLang() && await Promise.race([reloading, new Promise<boolean>((res) => setTimeout(() => res(false), 640))])) return;
   installTips();
   installIdle();
   installReveal();

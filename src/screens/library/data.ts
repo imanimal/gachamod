@@ -301,8 +301,8 @@ export function briefNotes(notes: string[]): string[] {
 }
 
 /** What a switch changed besides the mods asked for, counted: "Turned off 1 other mod for this character". */
-function othersText(change: ModChange, asked: Set<string>, before: Map<string, boolean>, prior: ModEntry[]): string[] {
-  const others = change.changed.filter((m) => !asked.has(m.id) && before.get(m.id) !== m.enabled);
+function othersText(change: ModChange, asked: Set<string>, before: Map<string, boolean>, prior: ModEntry[], sayOffs = true): string[] {
+  const others = change.changed.filter((m) => !asked.has(m.id) && before.get(m.id) !== m.enabled && (sayOffs || m.enabled));
   if (!others.length) return [];
   const on = others.filter((m) => m.enabled), off = others.filter((m) => !m.enabled);
   const who = new Set([...prior.filter((m) => asked.has(m.id)), ...others].map((m) => (m.character ?? "").toLowerCase()));
@@ -324,9 +324,10 @@ export async function restoreStates(game: GameId, prior: Map<string, boolean>, i
 
 /** Turn mods on or off with an Undo step. `prior` is every mod's state before. A switch shows its own new state, so
  *  only several mods at once, mods it changed besides the ones asked for, and notes get a toast.
- *  `turnOffOthers`: the user's answer about the character's other mods (overlap.ts). Throws on failure (the caller
- *  shows it and undoes its optimistic change). */
-export async function toggleMods(game: GameId, ids: string[], on: boolean, prior: ModEntry[], turnOffOthers?: boolean): Promise<ModChange> {
+ *  `turnOffOthers`: the user's answer about the character's other mods (overlap.ts). `sayOffs` false: the cards of the
+ *  mods a swap turned off offer Keep both (actions.ts noteSwap), so the toast doesn't count them. Throws on failure
+ *  (the caller shows it and undoes its optimistic change). */
+export async function toggleMods(game: GameId, ids: string[], on: boolean, prior: ModEntry[], turnOffOthers?: boolean, sayOffs = true): Promise<ModChange> {
   const change = await library.setEnabled(game, ids, on, turnOffOthers);
   noteUsage("mods toggled", { game, on, count: ids.length });
   publish(game, change);
@@ -343,7 +344,7 @@ export async function toggleMods(game: GameId, ids: string[], on: boolean, prior
   const rest = sayF10(change.notes);
   const asked = new Set(ids);
   const mine = change.changed.filter((m) => asked.has(m.id) && before.get(m.id) !== m.enabled);
-  const brief = notesText([...(mine.length > 1 ? [summarize({ ...change, changed: mine }, false)] : []), ...othersText(change, asked, before, prior), ...briefNotes(rest)]);
+  const brief = notesText([...(mine.length > 1 ? [summarize({ ...change, changed: mine }, false)] : []), ...othersText(change, asked, before, prior, sayOffs), ...briefNotes(rest)]);
   record({
     label: notesText([main, ...rest]),
     brief: brief || undefined,

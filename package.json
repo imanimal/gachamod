@@ -12,6 +12,8 @@
     "preapp": "node scripts/trim-target.mjs",
     "app": "tauri dev",
     "preapp:attach": "node scripts/trim-target.mjs",
+    "preinstaller": "node scripts/trim-target.mjs",
+    "prerelease": "node scripts/trim-target.mjs",
     "app:attach": "tauri dev --config src-tauri/tauri.attach.conf.json",
     "installer": "node scripts/build-installer.mjs",
     "release": "node scripts/release.mjs",

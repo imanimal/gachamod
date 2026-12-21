@@ -62,6 +62,9 @@ pub struct ModKeyList {
     /// It shows in the key lists.
     pub listed: bool,
     pub rows: Vec<KeyRow>,
+    /// The mod's GameBanana id, whose description names its keys (the Keys tab shows those names).
+    #[serde(default)]
+    pub gb_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -230,6 +233,7 @@ fn of_mod(m: &ModEntry, live: bool, picks: &HashMap<String, bool>, own: bool) ->
     Some(ModKeyList {
         mod_id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), preview: m.preview.clone(), thumb: m.thumb.clone(),
         live, showing: m.enabled, own_help, help_key, choice, listed: choice.unwrap_or(own || !own_help), rows,
+        gb_id: m.source.as_ref().filter(|s| s.site == "gamebanana" && s.mod_id > 0).map(|s| s.mod_id),
     })
 }
 

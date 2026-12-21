@@ -18,6 +18,16 @@ A game update changes buffer and texture hashes, and sometimes buffer layouts. T
 - `rules[]` entry: `kind` (`duplicate_section|remap_vertex_groups|stride_change|texture_slot|other`), `character`, `detail` (exact steps), `auto` (true = our engine can do it from the data alone), `binary` (true = rewrites a `.buf` or `.dds`), `tool`. Extra fields hold the data: `pairs`, `stubs`, `map`, `old`/`new` index lists, `trigger_hash`, `texcoord_hashes`, `replacements`.
 - Back up every file before writing. Check the buffer size before converting, as the upstream tools do (they never guess).
 
+## Review
+
+A fix counts as reviewed only when someone checked it, and everything else is a possible fix. A possible fix is never the main or automatic action: it gets a quieter "Possible fix" button with the line "Not tested on this mod yet. If it goes wrong, Undo puts the files back", it stays out of "Attempt fix on N mods" and "Fix all", and once made its Undo stays in the same place (`src/screens/tools/MadeFixes.tsx`). The fix still goes in the mod's history and its backup.
+
+- A source's `reviewed` (in `sources[]`) says how its pairs were checked. A hash swap is reviewed when every pair it uses comes from a reviewed source (`fixes::Index`, `Hop.reviewed`). Reviewed now: zzz `vonks-zzz-mod-fixer` and `hefeng-zzz-model-hash`, ww `moonholder-wuwa-mod-fixer`, hsr `petrascyll-hsr-fix`, gi `gi-assets-history`. Not reviewed: hsr `sr-assets-history` (3.2 and later, 806 pairs from a dump diff nobody has checked against a fix script).
+- A source's `tested` says a run of its fixer was checked on a real broken mod. No source has it yet (docs/testing.md), so every fixer run is a possible fix.
+- Problem fixes from the ini check: `point`, `keep`, `off` and `on` are certain; `orfix` (the ORFix call) is a possible fix until it is checked on a real mod (`POSSIBLE` in `src/screens/modtools/problems.ts`).
+
+Set `reviewed` or `tested` on a source only after the check, and say what was checked.
+
 ## What the operations are
 
 | Operation | Ini only | Rewrites a buffer | Where |

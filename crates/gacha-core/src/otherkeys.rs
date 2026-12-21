@@ -44,6 +44,9 @@ pub struct OtherKey {
     pub by_default: bool,
     /// gachamod can give the app another key here (`change_other_with`).
     pub change: bool,
+    /// The app has the key but it does nothing now (its switch is off), or it is one the app ships with: never a
+    /// clash, but never suggested either, since the app can start using it at any time.
+    pub quiet: bool,
 }
 
 /// Another app's key that is also one of gachamod's.
@@ -209,7 +212,7 @@ fn plus_combo(text: &str) -> Option<String> {
 }
 
 fn other(app_id: &'static str, app: &'static str, does: &str, key: String, by_default: bool) -> OtherKey {
-    OtherKey { app_id, app, does: does.to_string(), key, by_default, change: false }
+    OtherKey { app_id, app, does: does.to_string(), key, by_default, change: false, quiet: false }
 }
 
 /// F1 to F24 with nothing held.
@@ -249,34 +252,53 @@ fn medal_form(combo: &str) -> Option<String> {
     Some(mods.iter().map(|m| m.to_ascii_uppercase()).chain([key]).collect::<Vec<_>>().join(" + "))
 }
 
-/// Medal's keys. It leaves a key out when its switch is off (ScreenshotEnabled for the screenshot key), so those
-/// are skipped here too. Without a stored list these are the keys Medal ships with. `stored`: the list is from
-/// Medal's database, where gachamod can change a key it can write back exactly the way Medal wrote it.
+/// The list Medal ships with (docs/other-app-keys.md), as (action, key). Older versions start a recording with a
+/// long press of F8 instead of Alt+F7.
+const MEDAL_SHIPS: [(&str, &str); 6] = [
+    ("clip", "F8"), ("bookmark", "F8"), ("segment_toggle", "Alt+F7"), ("screenshot", "F7"), ("switch_game", "F10"), ("callback", "Alt+Shift+D"),
+];
+
+fn medal_does(action: &str) -> &'static str {
+    match action {
+        "clip" => "saves a clip",
+        "screenshot" => "takes a screenshot",
+        "segment_toggle" => "starts or stops a recording",
+        "bookmark" => "adds a bookmark",
+        "ptt_hold" => "is the push to talk key",
+        _ => SHORTCUT,
+    }
+}
+
+/// Medal's keys, every entry of its list: a short or a long press, a clip, a recording, a screenshot, push to talk
+/// or anything else. Medal leaves a key out when its switch is off (ScreenshotEnabled for the screenshot key), so
+/// those come back `quiet`: no clash, but never suggested. Without a stored list these are the keys Medal ships
+/// with. `stored`: the list is from Medal's database, where gachamod can change a key it can write back exactly the
+/// way Medal wrote it.
 fn medal_keys(set: &MedalSet, stored: bool) -> Vec<OtherKey> {
     let key = |does: &str, key: &str, by_default: bool| other("medal", "Medal", does, key.to_string(), by_default);
     let shots = set.shots != Some(false);
     let Some(list) = &set.hotkeys else {
-        let mut out = vec![key("saves a clip", "F8", true)];
-        if shots { out.push(key("takes a screenshot", "F7", true)); }
-        return out;
+        return MEDAL_SHIPS.iter().map(|(action, k)| OtherKey { quiet: *action == "screenshot" && !shots, ..key(medal_does(action), k, true) }).collect();
     };
     list.iter().filter_map(|h| {
         let action = h.get("action")?.as_str()?.split(';').next()?.trim();
-        let does = match action {
-            "clip" => "saves a clip",
-            "screenshot" if shots => "takes a screenshot",
-            "screenshot" => return None,
-            // on unless turned off, and off unless turned on
-            "switch_game" if set.game_switch == Some(false) => return None,
-            "ptt_hold" if set.talk != Some(true) => return None,
-            "segment_toggle" => "starts or stops a recording",
-            "bookmark" => "adds a bookmark",
-            _ => SHORTCUT,
+        // on unless turned off, and off unless turned on
+        let quiet = match action {
+            "screenshot" => !shots,
+            "switch_game" => set.game_switch == Some(false),
+            "ptt_hold" => set.talk != Some(true),
+            _ => false,
         };
         let combo = medal_entry_key(h)?;
         let change = stored && medal_form(&combo).as_deref() == h.get("inputs").and_then(|i| i.as_str());
-        Some(OtherKey { change, ..key(does, &combo, false) })
+        Some(OtherKey { change, quiet, ..key(medal_does(action), &combo, false) })
     }).collect()
+}
+
+/// The keys Medal ships with, kept out of suggestions while Medal is on this PC: its list may be in a file gachamod
+/// didn't read (another account's database), and a player who set Medal up long ago may not know it has them.
+fn medal_reserved() -> Vec<OtherKey> {
+    MEDAL_SHIPS.iter().map(|(action, k)| OtherKey { quiet: true, ..other("medal", "Medal", medal_does(action), k.to_string(), true) }).collect()
 }
 
 /// Medal before it had a database: `%APPDATA%\Medal\store\settings.json`, with the list in
@@ -317,7 +339,17 @@ fn medal_db_path(dir: &Path) -> Option<PathBuf> {
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
         .map(|id| dir.join(format!("medal-{id}.db")))
         .filter(|p| p.is_file());
-    user.or_else(|| guest.is_file().then_some(guest))
+    if user.is_some() { return user; }
+    // signed out says the guest database; with no answer, the account database Medal wrote last
+    let signed_out = medal_open(&guest, false).and_then(|c| medal_value(&c, "User")).and_then(|u| u.get("guest").and_then(|g| g.as_bool())) == Some(true);
+    if signed_out { return Some(guest); }
+    let newest = std::fs::read_dir(dir).ok().into_iter().flatten().filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_str().and_then(|n| n.strip_prefix("medal-")).and_then(|n| n.strip_suffix(".db"))
+            .is_some_and(|id| id != "guest" && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(_, p)| medal_db(p).is_some_and(|s| s.hotkeys.is_some()))
+        .max_by_key(|(t, _)| *t).map(|(_, p)| p);
+    newest.or_else(|| guest.is_file().then_some(guest))
 }
 
 /// Medal's settings from its database: the rows `Hotkeys`, `ScreenshotEnabled`, `GameSwitchHotkeyEnabled` and
@@ -332,10 +364,15 @@ fn medal_db(path: &Path) -> Option<MedalSet> {
     })
 }
 
-/// Medal's keys from its folder: the database, or the older settings.json when there is none.
+/// Medal's keys from its folder: the database, or the older settings.json when there is none. While Medal is on this
+/// PC the keys it ships with are kept out of suggestions too (`medal_reserved`).
 pub(crate) fn medal_found(dir: &Path) -> Vec<OtherKey> {
-    if let Some(set) = medal_db_path(dir).and_then(|p| medal_db(&p)) { return medal_keys(&set, true); }
-    read(&dir.join("store").join("settings.json")).map(|t| medal(&t)).unwrap_or_default()
+    let mut out = match medal_db_path(dir).and_then(|p| medal_db(&p)) {
+        Some(set) => medal_keys(&set, true),
+        None => read(&dir.join("store").join("settings.json")).map(|t| medal(&t)).unwrap_or_default(),
+    };
+    if dir.is_dir() { out.extend(medal_reserved()); }
+    out
 }
 
 static BACKED_UP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -679,6 +716,8 @@ pub(crate) struct Ours {
     pub list: Vec<(String, String, bool)>,
     /// Profile hotkeys.
     pub combos: Vec<String>,
+    /// Keys the mods that are on use, written like gachamod's own ("F9", "Ctrl+H"), in the games that have the menu.
+    pub mod_keys: Vec<String>,
 }
 
 fn ours(db: &Db) -> Ours {
@@ -693,12 +732,37 @@ fn ours(db: &Db) -> Ours {
     o
 }
 
+/// Every key the mods that are on use in the games with the menu (`Ours::mod_keys`). It reads each mod's inis, so
+/// only the clash list asks for it.
+fn mod_keys(db: &Db, ours: &mut Ours) {
+    let mut keys: HashSet<String> = HashSet::new();
+    for g in crate::games::GAMES.iter().filter(|g| live::has_groups(db, g.id)) {
+        for m in crate::library::list(db, g.id).unwrap_or_default().iter().filter(|m| m.has_keys && m.loaded()) {
+            let k = crate::keys::keys_in(&m.id, Path::new(&m.path));
+            for l in k.keys.iter().filter(|e| !e.off).flat_map(|e| e.lines.iter()).filter(|l| !l.off && !l.pad && !l.label.is_empty()) {
+                keys.insert(l.label.clone());
+            }
+        }
+    }
+    ours.mod_keys = keys.into_iter().collect();
+}
+
+/// A mod key fires on `key` too: the same key with no modifier `key` lacks ("F9" fires on Ctrl+F9, since an ini key
+/// only ignores modifiers it names with no_).
+fn mod_fires_on(mod_key: &str, key: &str) -> bool {
+    let split = |k: &str| { let mut p: Vec<String> = k.split('+').map(|s| s.trim().to_ascii_lowercase()).collect(); let last = p.pop().unwrap_or_default(); (p, last) };
+    let ((mods, base), (want_mods, want)) = (split(mod_key), split(key));
+    base == want && mods.iter().all(|m| want_mods.contains(m))
+}
+
 /// One entry per app and key. A key with two jobs keeps the first that has a name, and can be changed only when
-/// both can.
+/// both can. A quiet key gives way to one that is in use.
 fn merged(others: &[OtherKey]) -> Vec<OtherKey> {
     let mut out: Vec<OtherKey> = Vec::new();
     for o in others {
         match out.iter_mut().find(|x| x.app_id == o.app_id && x.key == o.key) {
+            Some(x) if o.quiet && !x.quiet => {}
+            Some(x) if x.quiet && !o.quiet => *x = o.clone(),
             Some(x) => {
                 if x.does == SHORTCUT && o.does != SHORTCUT { x.does = o.does.clone(); }
                 x.change &= o.change;
@@ -709,11 +773,12 @@ fn merged(others: &[OtherKey]) -> Vec<OtherKey> {
     out
 }
 
-/// A key nothing uses: a bare F key first, then one with Ctrl. Alt is left out (NVIDIA's keys all have it, and they
-/// can't be read until changed), and so are F1 to F5, which the games use themselves.
-fn suggest(used: &HashSet<String>) -> Option<String> {
+/// A key nothing uses: not another app's (quiet ones too), not gachamod's, and no mod that is on fires on it. A bare
+/// F key first, then one with Ctrl. Alt is left out (NVIDIA's keys all have it, and they can't be read until
+/// changed), and so are F1 to F5, which the games use themselves.
+fn suggest(used: &HashSet<String>, mod_keys: &[String]) -> Option<String> {
     ["F9", "F11", "F8", "Ctrl+F9", "Ctrl+F8", "Ctrl+F7", "Ctrl+Alt+F9", "Ctrl+Alt+F8", "Ctrl+Alt+F7"]
-        .iter().map(|k| k.to_string()).find(|k| !used.contains(k))
+        .iter().map(|k| k.to_string()).find(|k| !used.contains(k) && !mod_keys.iter().any(|m| mod_fires_on(m, k)))
 }
 
 fn game_name(id: &str) -> &'static str { crate::games::def(id).map_or("this game", |g| g.name) }
@@ -727,14 +792,14 @@ pub(crate) fn clashes_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> V
     // two apps on one key get the same suggestion
     let mut free: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
-    for o in merged(others) {
+    for o in merged(others).into_iter().filter(|o| !o.quiet) {
         let hit = |list: &[(String, String, bool)]| list.iter().filter(|(_, k, on)| *on && *k == o.key).map(|(g, _, _)| g.clone()).collect::<Vec<_>>();
         let (menu_games, key_list_games) = (hit(&ours.menu), hit(&ours.list));
         let profile = ours.combos.contains(&o.key);
         let id = format!("{}|{}", o.app_id, o.key);
         if (menu_games.is_empty() && key_list_games.is_empty() && !profile) || kept.contains(&id) { continue; }
         if !free.contains_key(&o.key) {
-            if let Some(s) = suggest(&used) { used.insert(s.clone()); free.insert(o.key.clone(), s); }
+            if let Some(s) = suggest(&used, &ours.mod_keys) { used.insert(s.clone()); free.insert(o.key.clone(), s); }
         }
         let free_key = free.get(&o.key).cloned();
         // either gachamod takes the free key or the other app does. The other app only gets a bare F key, the one
@@ -762,7 +827,11 @@ pub(crate) fn clashes_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> V
 fn kept(db: &Db) -> Vec<String> { db.setting_json(KEPT).ok().flatten().unwrap_or_default() }
 
 /// The clashes between gachamod's keys and `others` (from `found`), the ones the player keeps left out.
-pub fn clashes_with(db: &Db, others: &[OtherKey]) -> Vec<Clash> { clashes_in(&ours(db), others, &kept(db)) }
+pub fn clashes_with(db: &Db, others: &[OtherKey]) -> Vec<Clash> {
+    let mut o = ours(db);
+    mod_keys(db, &mut o);
+    clashes_in(&o, others, &kept(db))
+}
 
 /// The clashes on this PC.
 pub fn clashes(db: &Db) -> Vec<Clash> { clashes_with(db, &found()) }
@@ -906,7 +975,7 @@ mod tests {
 
     fn ours_with(menu: &[(&str, &str, bool)], list: &[(&str, &str, bool)], combos: &[&str]) -> Ours {
         let own = |l: &[(&str, &str, bool)]| l.iter().map(|(g, k, on)| (g.to_string(), k.to_string(), *on)).collect();
-        Ours { menu: own(menu), list: own(list), combos: combos.iter().map(|c| c.to_string()).collect() }
+        Ours { menu: own(menu), list: own(list), combos: combos.iter().map(|c| c.to_string()).collect(), mod_keys: Vec::new() }
     }
 
     #[test]
@@ -938,17 +1007,21 @@ mod tests {
             ("F7", "takes a screenshot"), ("Alt+Shift+D", SHORTCUT),
         ]);
         assert!(got.iter().all(|o| o.app == "Medal" && !o.by_default));
-        // screenshots turned off: its key does nothing, and the same for the key that switches games
+        // screenshots turned off: its key does nothing, and the same for the key that switches games. Both stay
+        // known, quiet: no clash, never suggested
         let off = MEDAL.replace("\"screenshotEnabled\":true", "\"screenshotEnabled\":false,\"gameSwitchEnabled\":false");
-        assert!(!medal(&off).iter().any(|o| o.key == "F7" || o.key == "F10"));
+        assert!(!medal(&off).iter().any(|o| !o.quiet && (o.key == "F7" || o.key == "F10")));
+        assert!(["F7", "F10"].iter().all(|k| medal(&off).iter().any(|o| o.quiet && o.key == *k)));
         // push to talk is off until turned on
         let talk = r#"{"recorder":{"triggerHotkeys":[{"action":"ptt_hold","device":"keyboard","inputs":"F9"}]}}"#;
-        assert!(medal(talk).is_empty());
-        assert_eq!(keys(&medal(&talk.replace("{\"trigger", "{\"pushToTalkKeyEnabled\":true,\"trigger"))), vec![("F9", SHORTCUT)]);
+        assert!(medal(talk).iter().all(|o| o.quiet && o.key == "F9") && medal(talk).len() == 1);
+        assert_eq!(keys(&medal(&talk.replace("{\"trigger", "{\"pushToTalkKeyEnabled\":true,\"trigger"))), vec![("F9", "is the push to talk key")]);
         // an older file without the list: the keys Medal ships with
         let old = medal(r#"{"recorder":{"triggerKey":119}}"#);
-        assert_eq!(keys(&old), vec![("F8", "saves a clip"), ("F7", "takes a screenshot")]);
-        assert!(old.iter().all(|o| o.by_default));
+        assert_eq!(keys(&merged(&old)), vec![
+            ("F8", "saves a clip"), ("Alt+F7", "starts or stops a recording"), ("F7", "takes a screenshot"), ("F10", SHORTCUT), ("Alt+Shift+D", SHORTCUT),
+        ]);
+        assert!(old.iter().all(|o| o.by_default && !o.quiet));
         // odd files are nothing found
         for odd in ["", "not json", "[]", "{}", r#"{"recorder":7}"#, r#"{"recorder":{"triggerHotkeys":[7,{"action":7},{"action":"clip"},{"action":"clip","inputs":""}]}}"#] {
             assert!(medal(odd).is_empty(), "{odd}");
@@ -1041,6 +1114,57 @@ mod tests {
             assert!(!LOADER_KEYS.contains(&s) && !others.iter().any(|o| o.key == s), "{s}");
             assert!(!ours.menu.iter().chain(&ours.list).any(|m| m.1 == s) && !ours.combos.iter().any(|k| k == s), "{s}");
         }
+    }
+
+    /// Medal on this PC with its recording on F8 (a long press, as Medal writes it) and screenshots on F7.
+    const MEDAL_F8: &str = r#"[{"action":"clip;length=30","device":"keyboard","type":"short_press","inputs":"F6"},{"action":"segment_toggle","device":"keyboard","type":"long_press","inputs":"F8"},{"action":"screenshot","device":"keyboard","type":"short_press","inputs":"F7"},{"action":"ptt_hold","device":"keyboard","type":"hold","inputs":"F11"}]"#;
+
+    #[test]
+    fn medals_recording_key_is_never_suggested() {
+        let dir = temp("f8");
+        make_db(&dir.join("medal-guest.db"), &[("User", r#"{"guest":true}"#), ("Hotkeys", MEDAL_F8), ("ScreenshotEnabled", "true")]);
+        let found = medal_found(&dir);
+        assert!(found.iter().any(|o| o.key == "F8" && o.does == "starts or stops a recording" && !o.quiet), "{found:?}");
+        // push to talk is off, but F11 is still Medal's
+        assert!(found.iter().any(|o| o.key == "F11" && o.quiet));
+        // the skin menu on F7 clashes with the screenshot key; the key list moved off F8; F9 is another game's menu
+        let ours = ours_with(&[("zzz", "F7", true), ("gi", "F9", true)], &[("zzz", "Ctrl+F9", true)], &[]);
+        let got = clashes_in(&ours, &found, &[]);
+        let c = got.iter().find(|c| c.id == "medal|F7").unwrap();
+        assert_eq!(c.suggestion.as_deref(), Some("Ctrl+F8"));
+        for c in &got { assert!(c.suggestion.as_deref().is_none_or(|s| !s.ends_with("F8") || s.contains('+')), "{c:?}"); }
+        // Medal's screenshots turned off: F7 does nothing in Medal, no clash, and F8 still isn't offered
+        Connection::open(dir.join("medal-guest.db")).unwrap().execute("UPDATE key_values SET value = jsonb('false') WHERE key = 'ScreenshotEnabled'", []).unwrap();
+        let found = medal_found(&dir);
+        let ours = ours_with(&[("zzz", "F8", true), ("gi", "F9", true)], &[], &[]);
+        let c = clashes_in(&ours, &found, &[]).into_iter().find(|c| c.id == "medal|F8").unwrap();
+        assert!(c.suggestion.as_deref().is_some_and(|s| !["F7", "F8", "F9", "F11"].contains(&s)), "{c:?}");
+        // Medal's database for an account gachamod can't tell: the newest one is read, and the keys Medal ships
+        // with are kept out anyway
+        let other = temp("f8-account");
+        make_db(&other.join("medal-guest.db"), &[("User", r#"{"userId":"a-b","guest":false}"#)]);
+        make_db(&other.join("medal-98765.db"), &[("Hotkeys", MEDAL_F8)]);
+        assert_eq!(medal_db_path(&other), Some(other.join("medal-98765.db")));
+        let ours = ours_with(&[("zzz", "F7", true)], &[], &[]);
+        let theirs = medal_found(&other);
+        let c = clashes_in(&ours, &theirs, &[]).into_iter().find(|c| c.id == "medal|F7").unwrap();
+        assert_eq!(c.suggestion.as_deref(), Some("F9"));
+        let _ = std::fs::remove_file(other.join("medal-98765.db"));
+        let c = clashes_in(&ours, &medal_found(&other), &[]).into_iter().find(|c| c.id == "medal|F7").unwrap();
+        assert_ne!(c.suggestion.as_deref(), Some("F8"));
+        for d in [dir, other] { let _ = std::fs::remove_dir_all(d); }
+    }
+
+    #[test]
+    fn suggestions_skip_keys_mods_use() {
+        let others = [other("obs", "OBS", "takes a screenshot", "F7".into(), false)];
+        let mut ours = ours_with(&[("zzz", "F7", true)], &[("zzz", "F8", true)], &[]);
+        ours.mod_keys = vec!["F9".into(), "Ctrl+H".into(), "F11".into(), "Ctrl+F8".into()];
+        let c = &clashes_in(&ours, &others, &[])[0];
+        // F9 and F11 are mods' keys, F8 the key list's; a bare F9 also fires on Ctrl+F9, and Ctrl+F8 is a mod's
+        assert_eq!(c.suggestion.as_deref(), Some("Ctrl+F7"));
+        assert!(mod_fires_on("F9", "Ctrl+Alt+F9") && mod_fires_on("Ctrl+F9", "Ctrl+Alt+F9"));
+        assert!(!mod_fires_on("Ctrl+F9", "F9") && !mod_fires_on("Alt+F9", "Ctrl+F9") && !mod_fires_on("F1", "F11"));
     }
 
     #[test]
@@ -1140,20 +1264,24 @@ mod tests {
         make_db(&user, &[("Hotkeys", HOTKEYS), ("ScreenshotEnabled", "true"), ("PushToTalkEnabled", "false")]);
         // signed in: that account's database
         assert_eq!(medal_db_path(&dir), Some(user.clone()));
-        let got = merged(&medal_found(&dir));
+        let got: Vec<OtherKey> = merged(&medal_found(&dir)).into_iter().filter(|o| !o.quiet).collect();
         assert_eq!(keys(&got), vec![("F8", "saves a clip"), ("Alt+F7", "starts or stops a recording"), ("F10", SHORTCUT), ("F7", "takes a screenshot")]);
         assert!(got.iter().all(|o| o.change && !o.by_default), "{got:?}");
+        // the keys Medal ships with stay out of suggestions even when its list has others
+        assert!(medal_found(&dir).iter().any(|o| o.quiet && o.key == "Alt+Shift+D"));
         // screenshots turned off there
         Connection::open(&user).unwrap().execute("UPDATE key_values SET value = jsonb('false') WHERE key = 'ScreenshotEnabled'", []).unwrap();
-        assert!(!medal_found(&dir).iter().any(|o| o.key == "F7"));
+        assert!(!medal_found(&dir).iter().any(|o| o.key == "F7" && !o.quiet));
         // signed out: the guest database
         Connection::open(&guest).unwrap().execute("UPDATE key_values SET value = jsonb(?1) WHERE key = 'User'", [r#"{"userId":"12345","guest":true}"#]).unwrap();
         assert_eq!(medal_db_path(&dir), Some(guest.clone()));
         assert!(medal_found(&dir).iter().any(|o| o.key == "F6" && o.does == "takes a screenshot"));
         // no list stored: the keys Medal ships with, which can't be changed
         Connection::open(&guest).unwrap().execute("DELETE FROM key_values WHERE key = 'Hotkeys'", []).unwrap();
-        let shipped = medal_found(&dir);
-        assert_eq!(keys(&shipped), vec![("F8", "saves a clip"), ("F7", "takes a screenshot")]);
+        let shipped: Vec<OtherKey> = merged(&medal_found(&dir)).into_iter().filter(|o| !o.quiet).collect();
+        assert_eq!(keys(&shipped), vec![
+            ("F8", "saves a clip"), ("Alt+F7", "starts or stops a recording"), ("F7", "takes a screenshot"), ("F10", SHORTCUT), ("Alt+Shift+D", SHORTCUT),
+        ]);
         assert!(shipped.iter().all(|o| o.by_default && !o.change));
         // a key Medal spells its own way can't be written back, so it can't be changed
         let odd = MedalSet { hotkeys: serde_json::from_str(r#"[{"action":"screenshot","inputs":"Alt + F7"},{"action":"clip","inputs":"NUMPAD 1"}]"#).unwrap(), ..Default::default() };
@@ -1168,7 +1296,8 @@ mod tests {
         std::fs::write(old.join("medal-guest.db"), "not a database").unwrap();
         assert!(medal_found(&old).iter().any(|o| o.key == "F7"));
         let none = temp("read-none");
-        assert!(medal_found(&none).is_empty());
+        assert!(medal_found(&none).iter().all(|o| o.quiet));
+        assert!(medal_found(&none.join("not there")).is_empty());
         for d in [dir, old, none] { let _ = std::fs::remove_dir_all(d); }
     }
 
@@ -1224,7 +1353,7 @@ mod tests {
         // a key with two jobs moves both
         change("F8", "F11", false, false).unwrap();
         assert_eq!(row(&db, "Hotkeys").0.matches("\"inputs\":\"F11\"").count(), 2);
-        assert!(!found().iter().any(|o| o.key == "F8"));
+        assert!(!found().iter().any(|o| o.key == "F8" && !o.quiet));
         // a key with a modifier goes back the way Medal wrote it
         change("Alt+F7", "F9", false, false).unwrap();
         change("F9", "Alt+F7", false, true).unwrap();

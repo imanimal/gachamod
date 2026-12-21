@@ -84,7 +84,8 @@ html.ov-window .toasts { bottom: 3.4rem; }
 /* Keys: the toggle keys of the mods showing now, by character (OverlayKeys.tsx) */
 .ov-keys { padding: 0 var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
 .ov-kbar { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); background: var(--bg); border-bottom: 1px solid var(--line); }
-.ov-kbar .search { max-width: 24rem; }
+.ov-kbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.ov-kbar .search { flex: 1; min-width: 12rem; max-width: 24rem; }
 .ov-kwho-h { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: 1.05em; font-weight: 650; }
 .ov-kwho-h .ov-who-i { width: 30px; height: 30px; }
 .ov-kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--s-2); }
@@ -108,6 +109,23 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-empty > p { margin: 0 0 var(--s-2); }
 /* no match in Keys: in line with the characters under the search */
 .ov-keys > .ov-none { margin: 0; }
+
+/* Profiles: one row per profile, the one in use marked */
+.ov-profs { padding: var(--s-3) var(--s-4) var(--s-5); }
+.ov-prof-list { display: flex; flex-direction: column; gap: var(--s-2); max-width: 34rem; margin: 0; padding: 0; list-style: none; }
+.ov-prof-list > li { animation: ov-rise .24s ease-out both; animation-delay: calc(var(--i, 0) * 18ms); }
+.ov-prof { display: flex; align-items: center; gap: var(--s-3); width: 100%; padding: var(--s-2) var(--s-3); text-align: left; color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.ov-prof:hover { border-color: var(--text-2); }
+.ov-prof:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ov-prof.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); cursor: default; }
+.ov-prof.busy, .ov-prof:disabled { opacity: .55; }
+.ov-prof-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.ov-prof-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-prof-s { display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); font-size: var(--t-meta); }
+.ov-prof-k { padding: 0 var(--s-1); border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--font-mono, monospace); }
+.ov-prof-use { flex: none; display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-2); font-size: var(--t-meta); font-weight: 600; }
+.ov-prof-more { margin: var(--s-3) 0 0; }
 
 /* one mod in full, over the right side */
 .ov-detail { position: absolute; top: 0; right: 0; bottom: 0; width: min(26rem, 62%); overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line-2);

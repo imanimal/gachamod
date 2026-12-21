@@ -517,8 +517,24 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
         Some((app, steam_exe)) => (steam_exe, format!("-silent -applaunch {app} {args}").trim_end().to_string(), Some(app)),
         None => (exe, args, None),
     };
-    let dir = exe.parent().map(Path::to_path_buf).unwrap_or(game_dir);
+    let dir = work_dir(g, &exe).unwrap_or(game_dir);
     Ok(Plan::Direct { exe, args, dir, pre_launch, loader, steam })
+}
+
+/// The folder a direct start runs `exe` in: the exe's own folder, except for an Epic copy of Star Rail or Zenless Zone
+/// Zero. HoYoPlay for Epic puts `launcher_epic.exe` three folders above the game's exe (or says "epic" in the
+/// config.ini beside it), and the game's sign-in fails unless it starts in that folder, as XXMI starts it
+/// (docs/research.md).
+pub fn work_dir(g: &GameDef, exe: &Path) -> Option<PathBuf> {
+    let here = exe.parent()?;
+    let own_exe = exe.file_name().is_some_and(|n| g.exe_names.iter().any(|e| n.to_string_lossy().eq_ignore_ascii_case(e)));
+    let top = here.parent().and_then(Path::parent);
+    let epic = top.is_some_and(|t| t.join("launcher_epic.exe").is_file())
+        || std::fs::read_to_string(here.join("config.ini")).is_ok_and(|t| t.to_lowercase().contains("epic"));
+    match top {
+        Some(t) if own_exe && epic && matches!(g.id, "hsr" | "zzz") => Some(t.to_path_buf()),
+        _ => Some(here.to_path_buf()),
+    }
 }
 
 pub fn start(plan: Plan) -> Result<Started> {
@@ -855,6 +871,52 @@ mod tests {
         assert_eq!(steam_only(zzz, steam), Some(4162040));
         assert_eq!(steam_only(zzz, Path::new(r"C:\Program Files\HoYoPlay\games\ZenlessZoneZero Game")), None);
         assert_eq!(steam_only(games::def("ww").unwrap(), Path::new(r"D:\SteamLibrary\steamapps\common\Wuthering Waves")), None);
+    }
+
+    #[test]
+    fn an_epic_star_rail_or_zzz_starts_three_folders_up() {
+        let base = std::env::temp_dir().join(format!("gachamod-launch-epic-{}-{}", std::process::id(), crate::db::now()));
+        let hsr_dir = base.join("StarRail").join("games").join("Star Rail Games");
+        std::fs::create_dir_all(&hsr_dir).unwrap();
+        let hsr_exe = hsr_dir.join("StarRail.exe");
+        std::fs::write(&hsr_exe, b"").unwrap();
+        let hsr = games::def("hsr").unwrap();
+        // a HoYoPlay copy starts in its own folder
+        assert_eq!(work_dir(hsr, &hsr_exe), Some(hsr_dir.clone()));
+        std::fs::write(base.join("StarRail").join("launcher_epic.exe"), b"").unwrap();
+        assert_eq!(work_dir(hsr, &hsr_exe), Some(base.join("StarRail")));
+        // steam.exe or a launcher in the same spot is not the game
+        assert_eq!(work_dir(hsr, &hsr_dir.join("Launcher.exe")), Some(hsr_dir.clone()));
+        // Zenless Zone Zero's Epic copy can say so in its config.ini instead
+        let zzz_dir = base.join("ZZZ").join("games").join("ZenlessZoneZero Game");
+        std::fs::create_dir_all(&zzz_dir).unwrap();
+        std::fs::write(zzz_dir.join("config.ini"), "[General]\nchannel=1\ncps=hyp_epic\n").unwrap();
+        assert_eq!(work_dir(games::def("zzz").unwrap(), &zzz_dir.join("ZenlessZoneZero.exe")), Some(base.join("ZZZ")));
+        // Genshin Impact's Epic copy needs nothing special
+        let gi_dir = base.join("StarRail").join("games").join("Genshin Impact Game");
+        std::fs::create_dir_all(&gi_dir).unwrap();
+        assert_eq!(work_dir(games::def("gi").unwrap(), &gi_dir.join("GenshinImpact.exe")), Some(gi_dir.clone()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_community_loader_is_found_by_its_usual_names() {
+        let base = std::env::temp_dir().join(format!("gachamod-launch-loader-{}-{}", std::process::id(), crate::db::now()));
+        let pgr = base.join("PGR");
+        let idv = base.join("IDV");
+        let none = base.join("none");
+        for d in [&pgr, &idv, &none] { std::fs::create_dir_all(d).unwrap(); }
+        // the usual 3DMigoto name wins over another loader next to it
+        for n in ["3DMigoto Loader.exe", "Other Loader.exe", "d3dx.ini"] { std::fs::write(pgr.join(n), b"").unwrap(); }
+        assert_eq!(find_loader(&pgr), Some(pgr.join("3DMigoto Loader.exe")));
+        // Identity V's mod pack ships a launcher, not a loader
+        for n in ["Doll Game Mod Launcher.exe", "readme.txt"] { std::fs::write(idv.join(n), b"").unwrap(); }
+        assert_eq!(find_loader(&idv), Some(idv.join("Doll Game Mod Launcher.exe")));
+        // a folder with no loader starts nothing, and a "loader.txt" is not one
+        std::fs::write(none.join("loader.txt"), b"").unwrap();
+        assert_eq!(find_loader(&none), None);
+        assert_eq!(find_loader(&base.join("missing")), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

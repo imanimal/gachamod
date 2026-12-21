@@ -1,11 +1,14 @@
 // A mod's details in a drawer (the route's modId, so Back closes it): big preview, its character and creator as
 // links, a warning with Fix when a game update broke it, a quick switch for how mods for adults show, name,
-// character, tags and notes (every edit with Undo), its parts, keys and in-game options, then the files. The heading
+// character, tags and notes (every edit with Undo), its parts, keys and in-game options, then the files. The mod's
+// switch is at the top and again at the left of the bar at the bottom, where toasts never cover it (ui/toast.tsx
+// useToastFloor); both do the same. The heading
 // renames the mod on a click, and takes Rename from the menu, F2 or a double-click on the mod's name in the list
 // (renaming.ts); a click on the picture picks a new one. Owner: LIBRARY area.
 import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
-import { fixLabel, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
+import { fixLabel, possibleFixNote, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
+import { MadeFixes } from "../tools/MadeFixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
 import { LIKE_NUDGE_AFTER_S } from "../../lib/account";
 import { unmute } from "../tools/deadEnds";
@@ -27,7 +30,7 @@ import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
 import { KeyEditor } from "../../ui/KeyEditor";
 import { CharLink, CreatorLink, ModPageLink } from "../../ui/Links";
-import { toast } from "../../ui/toast";
+import { toast, useToastFloor } from "../../ui/toast";
 import { record } from "../../lib/history";
 import { InGameOptions } from "../ingame/InGameOptions";
 import { ModInsides, TopProblems } from "../modtools/ModInsides";
@@ -39,7 +42,8 @@ import {
 } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
 import { publish } from "./data";
-import { libraryTags } from "./LibDialogs";
+import { askLib, libraryTags } from "./LibDialogs";
+import { ParentSuggestionLine } from "./SubmodPicker";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
 import { Preview, modAdult } from "./Preview";
@@ -206,6 +210,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const route = useRoute();
   const panes = useModsFormat() === "panes";
   const elsewhere = !listsMod(route, mod);
+  // the switch at the top and the one in the bar at the bottom
+  const flip = (v: boolean, shift: boolean) => void setOn(game, [mod], v, mods, undefined, shift);
+  const flipTip = mod.enabled || !mod.character ? undefined : t("Shift+click keeps {name}'s other mods on too", { name: mod.character });
+  const bar = useRef<HTMLSpanElement>(null);
+  useToastFloor(bar);
   return (
     <Drawer className={docked ? "mod-drawer mod-pane" : "mod-drawer"} docked={docked} onClose={onClose}
       title={<span className="mod-drawer-t">
@@ -219,9 +228,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         )}
         {mod.source?.site === "gamebanana" && mod.source.modId > 0 && <ModPageLink modId={mod.source.modId} url={mod.source.url} name={t("View in Browse")} className="mod-drawer-link" />}
       </span>}
-      actions={<Toggle checked={mod.enabled} onChange={(v, shift) => void setOn(game, [mod], v, mods, undefined, shift)} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name}
-        title={mod.enabled || !mod.character ? undefined : t("Shift+click keeps {name}'s other mods on too", { name: mod.character })} />}
+      actions={<Toggle checked={mod.enabled} onChange={flip} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name} title={flipTip} />}
       footer={<>
+        <span ref={bar} className="mod-drawer-switch">
+          <Toggle checked={mod.enabled} onChange={flip} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name} title={flipTip} />
+        </span>
         <Button variant="danger" icon="trash" onClick={() => { onClose(); void trashMods(game, [mod]); }}
           title={trashDaysPref.get() > 0
             ? tn(trashDaysPref.get(), "The files stay on your PC for {n} day. Undo or Mods, Trash puts it back", "The files stay on your PC for {n} days. Undo or Mods, Trash puts it back")
@@ -287,6 +298,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           {parentMod
             ? <span>{tx("Sub-mod of {mod}", { mod: <button type="button" className="link-btn" onClick={() => openDetails(parentMod)} title={t("Open {parent}. {mod} turns off with it and comes back with it", { parent: parentMod.name, mod: mod.name })}>{parentMod.name}</button> })}</span>
             : <span className="hint">{t("The mod it went with isn't installed anymore")}</span>}
+          <Button size="sm" variant="ghost" onClick={() => askLib({ kind: "parent", game, mod })} title={t("Pick another mod it goes with")}>{t("Change")}</Button>
           <Button size="sm" variant="ghost" onClick={() => void setParent(game, mod, "", mods)}
             title={t("Make it a separate mod again")}>{t("Unlink")}</Button>
         </div>
@@ -303,6 +315,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           ))}
         </div>
       )}
+      <ParentSuggestionLine game={game} mod={mod} mods={mods} />
 
       {broken && (
         <div className="note t-warn mod-drawer-health" role="status">
@@ -315,11 +328,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             {triedNote(health) && <span>{stops([triedNote(health)!], true)}</span>}
             <span className="mod-drawer-health-a">
               {health.status === "broken" && (
-                <Button size="sm" variant="primary" icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}
+                <Button size="sm" variant={health.reviewed === false ? "secondary" : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}
                   title={t("Updates the mod's .ini for the game update. Undo puts the old one back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
               {health.status === "unfixable" && health.tool && (
-                <Button size="sm" variant={health.tried || health.needsAuthor ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
+                <Button size="sm" variant={health.tried || health.needsAuthor || health.reviewed === false ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
                   title={sentences([
                     t("Gets {tool} from {site} and runs it on this mod.", { tool: health.tool.name, site: gbToolId(health.tool.url) !== null ? "GameBanana" : "GitHub" }),
                     health.tried && t("It gets the fixer's newest version first."),
@@ -346,9 +359,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
               <Button size="sm" variant="ghost" icon="hide" onClick={() => void holdMods(game, [mod], "ignore")}
                 title={t("Hide every warning about this mod, conflicts included")}>{t("Ignore problems")}</Button>
             </span>
+            {health.reviewed === false && !health.tried && <span className="hint">{possibleFixNote()}</span>}
           </div>
         </div>
       )}
+      <MadeFixes game={game} modId={mod.id} as="span" />
 
       {!hold && sure.length > 0 && <TopProblems mod={mod} problems={sure} />}
 

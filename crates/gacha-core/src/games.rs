@@ -351,6 +351,7 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
         }
     }
     let mui = registry_exe_folders();
+    let epic = epic_paths();
     for g in GAMES {
         let have = out.iter().any(|f| f.game == g.id && f.game_dir.is_some());
         if have { continue; }
@@ -364,9 +365,11 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
         for exe in g.exe_names { cands.extend(folders_from_value_names(&mui, exe)); }
         // on Linux the anime game launchers keep each game in a folder of their own, outside the prefix
         cands.extend(crate::wine::anime_launcher_games());
-        // a Steam copy may keep the game a folder further down, beside the launcher Steam starts
+        // a Steam copy may keep the game a folder further down, beside the launcher Steam starts, and an Epic copy of a
+        // HoYoverse game sits in `games\<game folder>` under the folder Epic installed
         let steam = g.steam_app.map(steam_app_dirs).unwrap_or_default();
-        let found = cands.into_iter().find_map(|c| find_game_dir(g, &c)).or_else(|| steam.iter().find_map(|c| find_game_dir_deep(g, c)));
+        let found = cands.into_iter().find_map(|c| find_game_dir(g, &c))
+            .or_else(|| steam.iter().chain(&epic).find_map(|c| find_game_dir_deep(g, c)));
         let Some(dir) = found else { continue };
         match out.iter_mut().find(|f| f.game == g.id) {
             Some(f) => f.game_dir = Some(dir),
@@ -559,6 +562,24 @@ fn steam_app_dirs(app: u32) -> Vec<PathBuf> {
     }).collect()
 }
 
+/// The `InstallLocation` of an Epic Games Launcher manifest (`*.item`, JSON).
+pub fn parse_epic_manifest(text: &str) -> Option<PathBuf> {
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    v.get("InstallLocation").and_then(|p| p.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Every folder the Epic Games Launcher installed a game into, from its manifests in
+/// `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests`. Windows only: on Linux Heroic keeps its own lists.
+fn epic_paths() -> Vec<PathBuf> {
+    if !cfg!(windows) { return Vec::new(); }
+    let Some(data) = std::env::var_os("ProgramData") else { return Vec::new() };
+    let dir = PathBuf::from(data).join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests");
+    let Ok(items) = std::fs::read_dir(dir) else { return Vec::new() };
+    items.flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("item")))
+        .filter_map(|p| std::fs::read_to_string(p).ok()).filter_map(|t| parse_epic_manifest(&t)).collect()
+}
+
 #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 fn gryphlink_paths(g: &GameDef) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -696,6 +717,25 @@ mod tests {
         assert_eq!(parse_vdf_paths(vdf), vec![PathBuf::from(r"C:\Program Files (x86)\Steam"), PathBuf::from(r"D:\SteamLibrary")]);
         let acf = "\"AppState\"\n{\n\t\"appid\"\t\t\"3513350\"\n\t\"installdir\"\t\t\"Wuthering Waves\"\n}\n";
         assert_eq!(vdf_values(acf, "installdir"), vec!["Wuthering Waves".to_string()]);
+    }
+
+    #[test]
+    fn finds_an_epic_copy_from_its_manifest() {
+        let base = temp("epic");
+        let item = format!("\u{feff}{{\"FormatVersion\":0,\"DisplayName\":\"Honkai: Star Rail\",\"InstallLocation\":{},\"LaunchExecutable\":\"launcher_epic.exe\"}}",
+            serde_json::to_string(&base.to_string_lossy()).unwrap());
+        assert_eq!(parse_epic_manifest(&item), Some(base.clone()));
+        assert_eq!(parse_epic_manifest(r#"{"InstallLocation":"  "}"#), None);
+        assert_eq!(parse_epic_manifest("not json"), None);
+        // HoYoPlay for Epic keeps the game in games\<game folder> under the folder Epic installed
+        let game = base.join("games").join("Star Rail Games");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("StarRail.exe"), b"").unwrap();
+        std::fs::write(base.join("launcher_epic.exe"), b"").unwrap();
+        let hsr = def("hsr").unwrap();
+        assert_eq!(find_game_dir(hsr, &base), None);
+        assert_eq!(find_game_dir_deep(hsr, &base), Some(game));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

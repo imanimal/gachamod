@@ -45,6 +45,12 @@ pub struct Source {
     pub checked: String,
     /// What the app took from it ("data and rules", "NOT used ...").
     pub used: String,
+    /// How its hash pairs were checked: compared with another source, or the fixer's own data taken as it is. Empty:
+    /// nobody checked them, so a swap from them shows as a possible fix (docs/fixers.md, "Review").
+    pub reviewed: String,
+    /// When and on what a run of this fixer was checked on a real broken mod. Empty: never, so running it shows as a
+    /// possible fix.
+    pub tested: String,
 }
 
 /// A fixer to run by hand: its name and page.
@@ -74,6 +80,9 @@ pub struct ModHealth {
     pub needs_author: bool,
     /// The last fixer run on it that left it broken.
     pub tried: Option<Tried>,
+    /// The fix it gets was checked: every swap comes from reviewed data, or its fixer was tested on a real mod. False:
+    /// the app offers it as a possible fix, never as the main or automatic action.
+    pub reviewed: bool,
 }
 
 /// A fixer run that didn't fix a mod.
@@ -112,7 +121,7 @@ struct RawFile { current_version: String, sources: Vec<Source>, versions: Vec<Ra
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct RawBlock { version: String, hashes: Vec<RawPair>, rules: Vec<Value> }
+struct RawBlock { version: String, source: String, hashes: Vec<RawPair>, rules: Vec<Value> }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -124,7 +133,8 @@ struct RawPair { old: String, new: String, character: String, part: String, kind
 /// One `old -> new` pair. `rank` orders the versions: chains only move to later ones, so a hash that came back in a
 /// later version can't loop.
 #[derive(Debug, Clone)]
-struct Step { new: String, rank: usize, version: String, character: String, also: Vec<String>, part: String, kind: String }
+/// `reviewed`: its block's source has a `reviewed` note.
+struct Step { new: String, rank: usize, version: String, character: String, also: Vec<String>, part: String, kind: String, reviewed: bool }
 
 /// A change that needs more than a hash swap, and how to spot a mod that needs it.
 #[derive(Debug, Clone)]
@@ -166,6 +176,7 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 impl Index {
     fn build(text: &str) -> Index {
         let raw: RawFile = serde_json::from_str(text).unwrap_or_default();
+        let checked: HashSet<String> = raw.sources.iter().filter(|s| !s.reviewed.trim().is_empty()).map(|s| s.id.clone()).collect();
         let mut ranks: Vec<String> = Vec::new();
         let mut idx = Index {
             current_version: raw.current_version, sources: raw.sources, steps: HashMap::new(),
@@ -176,13 +187,14 @@ impl Index {
         }
         for b in raw.versions {
             let rank = ranks.iter().position(|v| *v == b.version).unwrap_or(0);
+            let reviewed = checked.contains(&b.source);
             for p in b.hashes {
                 let (Some(old), Some(new)) = (hex8(&p.old), hex8(&p.new)) else { continue };
                 if old == new || p.unconfirmed { continue; }
                 if p.current { idx.current.insert(new.clone()); }
                 idx.pairs += 1;
                 idx.steps.entry(old).or_default().push(Step {
-                    new, rank, version: b.version.clone(), character: p.character, also: p.also, part: p.part, kind: p.kind,
+                    new, rank, version: b.version.clone(), character: p.character, also: p.also, part: p.part, kind: p.kind, reviewed,
                 });
             }
             for r in b.rules {
@@ -232,6 +244,11 @@ impl Index {
         let name = if url.contains("github.com/") && !last.is_empty() { last.replace(['-', '_'], " ") } else { "the fixer".into() };
         ToolLink { name, url: url.into() }
     }
+
+    /// A run of the fixer at `url` was checked on a real broken mod (its source has a `tested` note).
+    fn tested(&self, url: &str) -> bool {
+        self.sources.iter().any(|s| !s.url.is_empty() && !s.tested.trim().is_empty() && url.trim_end_matches('/').eq_ignore_ascii_case(s.url.trim_end_matches('/')))
+    }
 }
 
 // ── matching a mod ──
@@ -252,9 +269,10 @@ impl<'a> Who<'a> {
     }
 }
 
-/// The first step of a chain a mod's hash is on, and where the chain ends.
+/// The first step of a chain a mod's hash is on, and where the chain ends. `reviewed`: every step on the way comes from
+/// reviewed data.
 #[derive(Debug, Clone)]
-struct Hop { new: String, version: String, rank: usize, character: String, part: String }
+struct Hop { new: String, version: String, rank: usize, character: String, part: String, reviewed: bool }
 
 /// Where `h` ends up after every update the data knows, for a mod of `character` (None: unknown). None when it isn't
 /// an outdated hash for this mod, or when the data can't say which way it went.
@@ -269,6 +287,7 @@ fn resolve(idx: &Index, h: &str, character: Option<&str>, who: &mut Who) -> Opti
     let mut cur = h.to_string();
     let mut rank: Option<usize> = None;
     let mut first: Option<Hop> = None;
+    let mut reviewed = true;
     for _ in 0..64 {
         // the next update after the current one, from any hash on the chain so far (a newer source may map an earlier
         // hash straight to a later target: prefer that over stopping)
@@ -289,7 +308,8 @@ fn resolve(idx: &Index, h: &str, character: Option<&str>, who: &mut Who) -> Opti
         }
         let next = targets.into_iter().next()?.to_string();
         let step = cands.iter().map(|(_, s)| *s).find(|s| s.new == next)?;
-        first.get_or_insert_with(|| Hop { new: String::new(), version: step.version.clone(), rank: step.rank, character: step.character.clone(), part: step.part.clone() });
+        first.get_or_insert_with(|| Hop { new: String::new(), version: step.version.clone(), rank: step.rank, character: step.character.clone(), part: step.part.clone(), reviewed: true });
+        reviewed &= step.reviewed;
         rank = Some(low);
         if !seen.contains(&next) { seen.push(next.clone()); }
         cur = next;
@@ -297,6 +317,7 @@ fn resolve(idx: &Index, h: &str, character: Option<&str>, who: &mut Who) -> Opti
     let mut hop = first?;
     if cur == h { return None; }
     hop.new = cur;
+    hop.reviewed = reviewed;
     Some(hop)
 }
 
@@ -371,7 +392,7 @@ fn reasons(c: &Check) -> Vec<String> {
     out
 }
 
-fn health_of(m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<String, Tried>) -> Option<ModHealth> {
+fn health_of(idx: &Index, m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<String, Tried>) -> Option<ModHealth> {
     let since = c.since_rank.as_ref().map(|(_, v)| v.clone());
     let base = ModHealth {
         mod_id: m.id.clone(), name: m.name.clone(), enabled: m.enabled, reasons: reasons(c), since, swaps: c.swaps.len() as u32,
@@ -381,9 +402,10 @@ fn health_of(m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<String, Tried
     // the fixer to try: the first one a rule links to
     if !c.needs.is_empty() {
         let tool = c.needs.iter().map(|(_, t)| t).find(|t| t.url.starts_with("http")).cloned();
-        return Some(ModHealth { status: "unfixable".into(), tool, ..base });
+        let reviewed = tool.as_ref().is_some_and(|t| idx.tested(&t.url));
+        return Some(ModHealth { status: "unfixable".into(), tool, reviewed, ..base });
     }
-    if !c.swaps.is_empty() { return Some(ModHealth { status: "broken".into(), ..base }); }
+    if !c.swaps.is_empty() { return Some(ModHealth { status: "broken".into(), reviewed: c.swaps.iter().all(|(_, h)| h.reviewed), ..base }); }
     fixed.then(|| ModHealth { status: "fixed".into(), reasons: vec!["gachamod swapped the outdated hashes".into()], tried: None, ..base })
 }
 
@@ -443,7 +465,7 @@ pub fn health(shared: &crate::db::Shared, game: &str) -> Result<Vec<ModHealth>> 
         // "fixed" lasts while the swapped lines are there: an update from the author or an Undo takes them away
         let clean = c.swaps.is_empty() && c.needs.is_empty();
         let fixed = clean && fixed.contains(&m.id) && ini_texts(dir).iter().any(|t| t.contains(MARK));
-        if let Some(h) = health_of(m, &c, fixed, &tried) { out.push(h); }
+        if let Some(h) = health_of(idx, m, &c, fixed, &tried) { out.push(h); }
     }
     Ok(out)
 }
@@ -610,7 +632,7 @@ mod tests {
 
     #[test]
     fn swaps_keep_the_old_line_and_the_rest_of_the_file() {
-        let hop = Hop { new: "c92a17d8".into(), version: "1.1".into(), rank: 0, character: "Belle".into(), part: "Body Blend".into() };
+        let hop = Hop { new: "c92a17d8".into(), version: "1.1".into(), rank: 0, character: "Belle".into(), part: "Body Blend".into(), reviewed: true };
         let plan: HashMap<&str, &Hop> = [("d7ca821f", &hop)].into_iter().collect();
         let text = "[TextureOverrideBelleBlend]\r\nhash = d7ca821f\r\nvb2 = ResourceBlend\r\n\r\n[ResourceBlend]\r\nhash = d7ca821f\r\n;hash = d7ca821f\r\n";
         let mut doc = crate::keys::Doc::from_bytes(text.as_bytes());
@@ -633,7 +655,45 @@ mod tests {
         assert!(!c.needs.is_empty(), "the stride rule should fire");
         assert!(c.needs[0].1.url.contains("github.com"));
         let m = ModEntry { id: "x".into(), ..Default::default() };
-        assert_eq!(health_of(&m, &c, false, &HashMap::new()).unwrap().status, "unfixable");
+        assert_eq!(health_of(idx(), &m, &c, false, &HashMap::new()).unwrap().status, "unfixable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A swap is offered as a checked fix only when every pair on its chain comes from a source with a `reviewed` note,
+    /// and a fixer run only when its source has a `tested` one (none has yet: docs/testing.md).
+    #[test]
+    fn only_checked_data_and_tested_fixers_count_as_reviewed() {
+        let unchecked: Vec<String> = DATA.iter().flat_map(|(g, t)| {
+            let raw: RawFile = serde_json::from_str(t).unwrap();
+            raw.sources.into_iter().filter(|s| s.reviewed.is_empty()).map(move |s| format!("{g}:{}", s.id))
+        }).collect();
+        assert!(unchecked.contains(&"hsr:sr-assets-history".to_string()), "{unchecked:?}");
+        for checked in ["zzz:vonks-zzz-mod-fixer", "ww:moonholder-wuwa-mod-fixer", "gi:gi-assets-history", "hsr:petrascyll-hsr-fix"] {
+            assert!(!unchecked.contains(&checked.to_string()), "{checked} should be reviewed");
+        }
+        let mt = Matcher::new("ww", &[]);
+        let mut who = Who::new(&mt);
+        assert!(resolve(Index::get("ww").unwrap(), "48f26bb5", None, &mut who).unwrap().reviewed);
+        // a 3.4 pair diffed from the assets history, never compared with a fixer
+        let mt = Matcher::new("hsr", &[]);
+        let mut who = Who::new(&mt);
+        assert!(!resolve(Index::get("hsr").unwrap(), "8fcd6b42", None, &mut who).unwrap().reviewed);
+
+        let dir = std::env::temp_dir().join(format!("gachamod-fixes-{}", crate::library::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.ini"), "[TextureOverrideHsinIB]\nhash = 48f26bb5\n").unwrap();
+        let ww = Index::get("ww").unwrap();
+        let mt = Matcher::new("ww", &[]);
+        let c = check_dir(ww, &dir, None, &mut Who::new(&mt));
+        let m = ModEntry { id: "x".into(), ..Default::default() };
+        let h = health_of(ww, &m, &c, false, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.reviewed), ("broken", true));
+        // Ellen's 1.1 texcoord needs ZZZ Mod Fixer, which nobody has run on a real mod yet
+        std::fs::write(dir.join("mod.ini"), "[TextureOverrideEllenTexcoord]\nhash = 9cddb082\n").unwrap();
+        let mt = Matcher::new("zzz", &["Ellen Joe".to_string()]);
+        let c = check_dir(idx(), &dir, Some("Ellen Joe"), &mut Who::new(&mt));
+        let h = health_of(idx(), &m, &c, false, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.reviewed), ("unfixable", false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -667,7 +727,7 @@ mod tests {
         assert!(c.needs_author);
         let m = ModEntry { id: "x".into(), ..Default::default() };
         let tried: HashMap<String, Tried> = [("x".to_string(), Tried { tool: "ZZZ Mod Fixer".into(), at: 1, changed: 0 })].into_iter().collect();
-        let h = health_of(&m, &c, false, &tried).unwrap();
+        let h = health_of(idx(), &m, &c, false, &tried).unwrap();
         assert_eq!(h.status, "unfixable");
         assert!(h.needs_author);
         assert!(h.reasons[0].contains("needs an update from the author"), "{:?}", h.reasons);
@@ -703,7 +763,7 @@ mod tests {
         let c = gi_check("Xingqiu", ini);
         assert!(c.swaps.is_empty(), "{:?}", c.swaps);
         let m = ModEntry { id: "x".into(), ..Default::default() };
-        assert!(!matches!(health_of(&m, &c, false, &HashMap::new()), Some(h) if h.status == "broken"));
+        assert!(!matches!(health_of(Index::get("gi").unwrap(), &m, &c, false, &HashMap::new()), Some(h) if h.status == "broken"));
     }
 
     /// Hashes that mods for the current game use, and that the 5.2 fix scripts keep as they are. The re-dump pairs

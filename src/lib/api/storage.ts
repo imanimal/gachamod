@@ -58,13 +58,57 @@ export interface StorageReport {
   trashDays: number;
   trashOverdue: number;
   keepArchives: boolean;
-  /** Every folder was measured. False for the quick pass or a skipped measure. */
+  /** Every folder was measured. False for the quick pass or a measure paused before the end (the page measures again). */
   complete: boolean;
   measuredAt: number;
 }
 
 /** What a measure is reading now. */
-export interface StorageStep { step: "mods" | "data" | "loader" | "copies" | "others" | "xxmi"; game: GameId | null }
+export interface StorageStep {
+  step: "mods" | "data" | "loader" | "copies" | "others" | "xxmi";
+  game: GameId | null;
+  /** Steps done before this one, of `total`. */
+  done: number;
+  total: number;
+}
+
+/** "Clear unused mods after" (gacha-core storage/cleanup.rs `Unused`). */
+export interface UnusedSetting {
+  /** 0 for Never, else 30, 60, 90 or 180. */
+  days: number;
+  /** When it was first turned on: mods with no record count as used from then. */
+  since: number | null;
+  /** The person said yes to the first list, so the daily run moves mods without asking. */
+  allowed: boolean;
+  lastRun: number | null;
+  /** When gachamod started keeping track of when mods are on. */
+  tracked: number | null;
+}
+
+/** Why the cleanup offers a mod. "unused": not turned on for `days` days. "copy": the same mod as `other`, which stays
+ *  (`detail` "same" or "download"). "older": `other` is a newer version. "broken": `detail` says what's missing. */
+export interface CleanupReason { kind: "unused" | "copy" | "older" | "broken"; days: number | null; other: string | null; otherName: string | null; detail: string | null }
+
+export interface CleanupCandidate {
+  game: GameId;
+  id: string;
+  name: string;
+  character: string | null;
+  enabled: boolean;
+  bytes: number;
+  path: string;
+  installedAt: number;
+  /** The last time it was seen on, when known. */
+  lastOn: number | null;
+  preview: string | null;
+  thumb: string | null;
+  nsfw: boolean;
+  favorite: boolean;
+  reasons: CleanupReason[];
+}
+
+/** What the daily run did. `ask`: nothing moved, the page shows `candidates` and asks. */
+export interface CleanupAuto { days: number; ask: boolean; keepsFiles: boolean; candidates: CleanupCandidate[]; moved: Array<{ game: GameId; change: ModChange }> }
 
 /** What `storage.clear` deletes (gacha-core storage.rs `clear`). "webview" is deleted at the next start. */
 export type StorageClearKind = "thumbs" | "cache" | "staging" | "icons" | "log" | "originals" | "originals-gone"
@@ -85,4 +129,10 @@ export const storage = {
    *  next start frees). `game` scopes "log", "originals" and "originals-gone"; null means every game. */
   clear: (kind: StorageClearKind, game: GameId | null) => call<number>("storage_clear", { kind, game }),
   onProgress: (cb: (s: StorageStep) => void) => listen<StorageStep>("storage-progress", cb),
+  /** "Clear unused mods after": read it, or set the days (0 for Never) and whether the daily run may move mods without asking. */
+  unused: (days?: number, allowed?: boolean) => call<UnusedSetting>("storage_unused", { days: days ?? null, allowed: allowed ?? null }),
+  /** Mods cleanup's list, biggest first. `days` 0 leaves out mods that weren't turned on for a while. */
+  cleanupList: (days: number, game: GameId | null) => call<CleanupCandidate[]>("storage_cleanup_list", { days, game }),
+  /** The daily run of "Clear unused mods after". Does nothing when it's Never or it already ran today. */
+  cleanupAuto: () => call<CleanupAuto>("storage_cleanup_auto"),
 };

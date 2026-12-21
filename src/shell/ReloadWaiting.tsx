@@ -1,9 +1,10 @@
-// The title bar's "Reload in game" button: shown while a running game hasn't loaded changes made in gachamod
-// (lib/reload.ts). Clicking it brings the game to the front and reloads; right-click for the reload settings.
+// The title bar's steady "Press F10 in game to load the change" line: shown while a running game hasn't loaded
+// changes made in gachamod (lib/reload.ts). Clicking it brings the game to the front and reloads; right-click for the
+// reload settings.
 // Owner: SYSTEM area.
 import { Icon } from "../ui/Icon";
 import { openMenu } from "../ui/ContextMenu";
-import { autoReloadPref, reloadInGame, useReloadWaiting } from "../lib/reload";
+import { autoReloadPref, reloadInGame, useReloadWaiting, waitingLine } from "../lib/reload";
 import { reloadShortcutPref } from "../lib/prefs";
 import { go, reloadKeyOf } from "../lib/store";
 import { gameName } from "../lib/games";
@@ -27,12 +28,13 @@ function Chip({ game }: { game: GameState }) {
     { label: t("Reload now"), icon: "refresh", keys: shortcut || undefined, onClick: () => void reloadInGame(game) },
     { label: t("Reload settings"), icon: "settings", onClick: () => go({ view: "settings", section: "mods-reload" }) },
   ]);
+  // one steady line until the game reloaded (gacha-core devtools watches its load count), never a toast per change
   return (
-    <button type="button" className="tb-act" title={t("{game} hasn't loaded your changes yet. {how} {now}", { game: name, how, now })}
+    <button type="button" className="tb-act" aria-live="polite" title={t("{game} hasn't loaded your changes yet. {how} {now}", { game: name, how, now })}
       onClick={() => void reloadInGame(game)} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); menu({ x: e.clientX, y: e.clientY }); }}>
       <Icon name="refresh" />
-      <span className="tb-act-t">{t("Reload in game")}</span>
-      {shortcut && <span className="tb-act-s">{shortcut}</span>}
+      <span className="tb-act-t">{waitingLine(auto, key)}</span>
+      {shortcut && (auto || shortcut.toLowerCase() !== key.toLowerCase()) && <span className="tb-act-s">{shortcut}</span>}
     </button>
   );
 }

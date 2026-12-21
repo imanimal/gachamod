@@ -335,8 +335,12 @@ UI:
 - Mod drawer (`Drawer` from the kit) on card click: big preview (a click picks a new picture, or drop one on it),
   name (a click, Enter or F2 renames it in place, `RenameTitle`), and beside it View in Browse and, when the details
   are open away from the mod's list (a profile, Updates, another character), Show in Mods (`library/reveal.ts`, also in
-  the mod's menu): its character's page, or its type's, with the card scrolled to, focused and ringed for a moment; the
-  details close unless the Mods layout keeps them in a pane, character picker (combobox
+  the mod's menu): its character's page on its outfit's tab, or its type's, with the card scrolled to, focused and
+  ringed for a moment; the details close unless the Mods layout keeps them in a pane. Every Show in Mods (Downloads,
+  Browse's cards, details and menu, toasts, and View mod through `lib/toastGo.ts`) goes through `showInMods` or
+  `showModIdInMods` there. The mod's switch is at the top and again at the left of the bar at the bottom (both call
+  `setOn` the same way); while the drawer is open, toasts sit above that bar (`useToastFloor` in `ui/toast.tsx`).
+  Character picker (combobox
   over characters), tags, notes, source link, version, size, folder path with Open, then `<ModInsides mod={mod} />`
   from `screens/modtools/ModInsides.tsx` (MODTOOLS fills it), then Remove. Opens directly for `route.modId`.
 - The roster, All mods, Updates, Problems and Trash (`route.tab` "roster", "all", "updates", "problems", "archive"): a
@@ -564,10 +568,14 @@ Official outfits (outfits.rs, `data/characters/outfits.json` and `outfit-hashes.
 for an alternate outfit only shows while the character wears it, so `ModEntry.outfit` holds the outfit id a mod needs
 (null for the usual outfit) and `outfitSet` says the user picked it. The pick is the sidecar's `outfit` ("default" for
 the usual one), set with `MetaPatch.outfit` ("" finds it again). Without a pick, the mod's ini hashes decide, then its
-names; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.tsx): a "Needs <outfit>" tag on mod
-cards, in details and on Browse cards whose name names an outfit, which opens the character's page narrowed to that
-outfit (`route.outfit`); outfit chips on the character's page; an Outfit submenu in the mod menu and an Outfit field
-in details; the outfit after the mod's name in the F7 window.
+names; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.tsx): a character with official
+outfits has tabs above its mods on its page (`SkinTabs`): Default first, then one per official outfit, each with its
+picture (the wiki's for the outfit's name, through lib/portraits.ts, else the character's) and a count. A mod is under
+its outfit's tab, and under Default when it has none, which includes a mod for the usual look and an outfit
+(`skinOf`). `route.outfit` holds the tab (undefined for Default), so Back comes back to it. Left and Right on the tabs,
+Q and E anywhere on the page, and the controller's bumpers (a `padtabs` window event App.tsx sends first) switch them.
+A "Needs <outfit>" tag in the mod's details and in Browse's details, which opens that tab; an Outfit submenu in the
+mod menu and an Outfit field in details; the outfit after the mod's name in the F7 window. Cards carry no outfit tag.
 
 ## Mod internals, .gmod and IMM (MODTOOLS)
 
@@ -952,7 +960,7 @@ UI:
   which carries a "Source files" tag; "Reinstall" when same),
   "Open on GameBanana". Opening `route.modId` opens that page; `route.character` preselects the character chip.
 - `screens/downloads/Downloads.tsx` (view "downloads"): active items with thumbnail, name, progress bar, speed and
-  time left, cancel; finished items with "Show in Mods" (go library with modId), retry for failures, "Clear
+  time left, cancel; finished items with "Show in Mods" (`library/reveal.ts` `showInMods`), retry for failures, "Clear
   finished". Failures and pending choices not looked at yet are highlighted; one counts as seen when its row is
   hovered, focused or clicked, or after Downloads has been on screen 5 s (`screens/downloads/seen.ts`, kept in
   localStorage by id, state and finish time, so a retry that fails again is new).

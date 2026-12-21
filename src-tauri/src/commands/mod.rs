@@ -10,6 +10,7 @@ pub mod ingame;
 pub mod library;
 pub mod migrate;
 pub mod modtools;
+pub mod nesting;
 pub mod online;
 pub mod otherkeys;
 pub mod profiles;

@@ -325,6 +325,10 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 /* the menu itself holds focus until an item is picked; the picked item shows the ring */
 .ctx:focus { outline: none; }
 .ctx { min-width: 13.5rem; max-width: 22rem; max-height: calc(100vh - 12px); padding: .3rem; animation-duration: 120ms; }
+/* a menu taller than the window scrolls its items, not the box, so a submenu (a child of the box) stays put */
+.ctx { display: flex; flex-direction: column; overflow: visible; }
+.ctx > .menu { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ctx .menu-more { color: var(--text-3); }
 .ctx .menu-i { padding: .38rem .6rem; gap: var(--s-2); font-size: .95em; }
 .ctx .menu-i.on { background: var(--surface-2); color: var(--text); }
 .menu-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

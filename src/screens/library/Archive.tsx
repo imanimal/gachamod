@@ -5,7 +5,8 @@
 // A mod with files still here and no GameBanana link can't be downloaded again, so deleting it follows
 // "trash.unsourced": ask (Recycle Bin or delete for good, with Remember my choice), or do one without asking.
 // Several can be selected (Ctrl+click, Shift+click, Ctrl+A) and put back, downloaded or deleted together from the bar
-// that shows with a selection. Owner: LIBRARY area.
+// that shows with a selection. A bar over the list filters it (files on the PC or a record only, character, when it was
+// removed, size) and sorts it (when removed, size, name), the header's search included. Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
 import { queueLatest } from "../../lib/gamebanana";
@@ -28,6 +29,7 @@ import { publish } from "./data";
 import { SelectionBar, ThumbList, ViewSwitch, useListView, type ThumbItem } from "./ThumbList";
 import { updateInQueue } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
+import { FolderLine, ListBar, ageFits, ageOptions, sizeFits, sizeOptions, sortList, sortOptions, useListState, type AgePick, type SizePick } from "../settings/ListTools";
 
 const FORGET_AFTER = 7000;
 
@@ -56,7 +58,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const trashDays = useTrashDays();
   const mode = useUnsourced();
   const [items, setItems] = useState<ArchiveEntry[] | null>(null);
-  const [search, setSearch] = useState("");
+  const ls = useListState(`mods.trash:${game}`, { sort: "date-desc", f: { kept: "all", character: "all", age: "any" as AgePick, size: "any" as SizePick } });
   const [busy, setBusy] = useState<string | null>(null);
   // removed mods whose download is in the queue: they say so instead of offering Download again
   const queued = useQueuedMods(game);
@@ -205,12 +207,16 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       : { label: t("Forget"), icon: "x", danger: true, title: t("Deletes this record and the saved settings"), onClick: () => forget(e) },
   ];
 
-  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = (items ?? []).filter((e) => {
+  const words = ls.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const chars = [...new Set((items ?? []).map((e) => e.character ?? ""))].sort((a, b) => a.localeCompare(b));
+  const shown = sortList((items ?? []).filter((e) => {
     if (leaving.has(e.key)) return false;
-    const hay = `${e.name} ${e.character ?? ""} ${e.tags.join(" ")} ${e.source?.submitter ?? ""}`.toLowerCase();
+    if (ls.f.kept !== "all" && (e.trashId !== null) !== (ls.f.kept === "files")) return false;
+    if (ls.f.character !== "all" && (e.character ?? "") !== ls.f.character) return false;
+    if (!ageFits(e.removedAt, ls.f.age) || !sizeFits(e.sizeBytes, ls.f.size)) return false;
+    const hay = `${e.name} ${e.character ?? ""} ${e.tags.join(" ")} ${e.source?.submitter ?? ""} ${e.path ?? ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
-  });
+  }), ls.sort, { size: (e) => e.sizeBytes, date: (e) => e.removedAt, name: (e) => e.name });
   // the selection only holds mods that are showing
   const sel = shown.filter((e) => picked.has(e.key));
   const back = sel.filter((e) => e.trashId !== null), down = sel.filter((e) => e.trashId === null && !!e.source && !stepOf(e));
@@ -241,6 +247,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       sub: <>
         {e.character ? <CharLink game={game} name={e.character} /> : t("No character")}
         {e.source?.submitter && <> · <CreatorLink name={e.source.submitter} modId={e.source.modId} /></>}
+        {files && <FolderLine path={e.path} />}
       </>,
       meta: <>
         <span title={new Date(e.removedAt * 1000).toLocaleString()}><Icon name="clock" />{e.reason === "replaced" ? t("Replaced {when}", { when: timeAgo(e.removedAt) }) : t("Removed {when}", { when: timeAgo(e.removedAt) })}</span>
@@ -265,7 +272,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   return (
     <>
     <PageHeader title={t("Mods")} icon="mods" sub={t("Mods you removed")}
-      actions={<>{tabs}<SearchField value={search} onChange={setSearch} placeholder={t("Search removed mods")} className="library-search" /><ViewSwitch value={view} onChange={setView} /></>} />
+      actions={<>{tabs}<SearchField value={ls.q} onChange={ls.setQ} placeholder={t("Search removed mods")} className="library-search" /><ViewSwitch value={view} onChange={setView} /></>} />
     <div className="archive">
       {!error && items !== null && items.length > 0 && (
         <div className="archive-top">
@@ -280,6 +287,16 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
             onClick={() => go({ view: "settings", section: "set-trash-days" })}>{trashDays > 0 ? t("Change") : t("Keep files")}</Button>
         </div>
       )}
+      {!error && items !== null && items.length > 1 && (
+        <ListBar q={ls.q} sort={ls.sort} onSort={ls.setSort} sorts={sortOptions(["date", "size", "name"])} filtered={ls.filtered} onClear={ls.clear} filters={[
+          { value: ls.f.kept, onChange: (v) => ls.setF("kept", v), title: t("Files on PC or record only"), options: [
+            { value: "all", label: t("Files and records") }, { value: "files", label: t("Files on PC") }, { value: "record", label: t("Record only") }] },
+          { value: ls.f.character, onChange: (v) => ls.setF("character", v), title: t("Character"),
+            options: [{ value: "all", label: t("All characters") }, ...chars.map((c) => ({ value: c, label: c || t("No character") }))] },
+          { value: ls.f.age, options: ageOptions(), onChange: (v) => ls.setF("age", v as AgePick), title: t("Removed") },
+          { value: ls.f.size, options: sizeOptions(), onChange: (v) => ls.setF("size", v as SizePick), title: t("Size") },
+        ]} />
+      )}
       {error ? (
         <Empty icon="warn" title={t("Couldn't read the trash")}
           actions={<Button icon="refresh" onClick={() => void load()} title={t("Reads the trash again")}>{t("Try again")}</Button>}>{error}</Empty>
@@ -288,12 +305,13 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
           <div className={view === "grid" ? "tiles archive-grid" : "tl-rows"}>{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className={view === "grid" ? "mod-card-skel" : "tl-skel"} />)}</div>
         </Waiting>
       ) : !shown.length ? (
-        <Empty icon="trash" title={items.length ? t("Nothing matches") : t("The trash is empty")}>
+        <Empty icon="trash" title={items.length ? t("Nothing matches") : t("The trash is empty")}
+          actions={items.length && (ls.filtered || ls.q) ? <Button icon="x" onClick={ls.clear} title={t("Shows the whole list again")}>{t("Clear filters")}</Button> : undefined}>
           {items.length ? null : t("Mods you remove show up here.")}
         </Empty>
       ) : (
         <ThumbList items={shown.map(tileOf)} view={view} label={t("Removed mods")} className="archive-list" min="13.5rem"
-          selected={picked} onSelect={setPicked} />
+          selected={picked} onSelect={setPicked} page={60} reset={ls.key} />
       )}
       <SelectionBar count={sel.length} onClear={() => setPicked(new Set())}>
           {back.length > 0 && (
