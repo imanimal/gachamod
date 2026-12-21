@@ -1,5 +1,7 @@
 // MODTOOLS panels: conflicts and key clashes for Mods' Problems tab (library/Problems.tsx, which also shows the
-// Problems panel exported here), and hash lookup and .gmod files for Settings. Owner: MODTOOLS area.
+// Problems panel exported here), and hash lookup and .gmod files for Settings. The tab's search and filters
+// (problemFilter.ts) narrow the conflicts and clashes shown; the red count on Mods still counts them all. Owner:
+// MODTOOLS area.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { inTauri } from "../../lib/tauri";
 import { useProgress } from "../../lib/progress";
@@ -21,6 +23,7 @@ import { conflictKey, dropShared, ignoreConflict, ignoreConflicts, setProblemsCo
 import { SharedParts } from "./ModInsides";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
+import { filtering, filterWords, showsPanel, textMatches, useProblemFilter } from "./problemFilter";
 
 /** Skipped mods grouped by why, so one reason is said once. */
 function byReason(list: ModSkip[]): Array<[string, string[]]> {
@@ -83,9 +86,14 @@ export function ConflictsPanel() {
   const checked = useProgress("conflicts_scan");
   const [busy, setBusy] = useState<string | null>(null);
   const live = useMounted();
-  const shown = list?.filter((g) => !g.ignored) ?? null;
-  const ignored = list?.filter((g) => g.ignored) ?? [];
-  useEffect(() => { if (game && shown) setProblemsCount(game, "conflicts", shown.map(conflictKey)); }, [game, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filter = useProblemFilter();
+  const all = list?.filter((g) => !g.ignored) ?? null;
+  useEffect(() => { if (game && all) setProblemsCount(game, "conflicts", all.map(conflictKey)); }, [game, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  // what the tab's search keeps: a character, a mod's name, or a shared part's name
+  const words = filterWords(filter);
+  const hit = (g: ConflictGroup) => textMatches(words, [g.character, ...g.mods.map((m) => m.name), ...(g.mods[0]?.parts ?? [])]);
+  const shown = all?.filter(hit) ?? null;
+  const ignored = filtering(filter) ? [] : list?.filter((g) => g.ignored) ?? [];
   // Undo and changes made elsewhere (a mod's details) show here too
   useEffect(() => onApp((e) => { if (e.type === "library-refresh" && e.game === game) reload(); }), [game, reload]);
 
@@ -104,6 +112,7 @@ export function ConflictsPanel() {
   const ids = (g: ConflictGroup) => g.mods.map((m) => m.modId);
   const names = (g: ConflictGroup) => g.mods.map((m) => m.name);
 
+  if (!showsPanel(filter, "conflicts")) return null;
   return (
     <Panel id="conflicts" title={t("Conflicts")} icon="conflict" className="tp tp-conflicts" count={shown ? shown.length : undefined}
       actions={<>
@@ -116,7 +125,9 @@ export function ConflictsPanel() {
           title={loading ? t("Looking for mods that clash") : t("Look for conflicts again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
       {error && <Failed error={error} stale={!!list} busy={loading} progress={checked} retry={reload} />}
-      {!shown ? !error && <Loading what={t("Looking for mods that clash")} /> : shown.length === 0 ? (
+      {!shown ? !error && <Loading what={t("Looking for mods that clash")} /> : shown.length === 0 && filtering(filter) ? (
+        <p className="tp-none muted">{t("Nothing here matches the search and filters.")}</p>
+      ) : shown.length === 0 ? (
         <p className="tp-none muted">{ignored.length ? t("No conflicts between the mods that are on, apart from the ones you ignore.") : t("No conflicts between the mods that are on.")}</p>
       ) : (
         <ul className="tp-list tp-conflict-list">
@@ -207,9 +218,13 @@ export function KeyClashesPanel() {
   const [skipped, setSkipped] = useState<ModSkip[]>([]);
   const live = useMounted();
   const ignoredKeys = ignoredClashesPref.use();
+  const filter = useProblemFilter();
   const ign = new Set(game ? ignoredKeys[game] ?? [] : []);
-  const shown = list?.filter((c) => !ign.has(clashKey(c))) ?? null;
-  const ignored = list?.filter((c) => ign.has(clashKey(c))) ?? [];
+  // what the tab's search keeps: the key, a mod's name or character, or what the key does
+  const words = filterWords(filter);
+  const hit = (c: KeyClash) => textMatches(words, [c.label, ...c.keys.flatMap((k) => [k.name, k.character, k.what])]);
+  const shown = list?.filter((c) => !ign.has(clashKey(c)) && hit(c)) ?? null;
+  const ignored = filtering(filter) ? [] : list?.filter((c) => ign.has(clashKey(c))) ?? [];
   useAiShow();
   useEffect(() => onKeysChanged((g) => { if (g === game && live.current) { reload(); reloadGated(); } }), [game, reload, reloadGated, live]);
   useEffect(() => { setSkipped([]); setGatedOpen(false); }, [game]);
@@ -244,6 +259,7 @@ export function KeyClashesPanel() {
     }
   };
 
+  if (!showsPanel(filter, "key-clashes")) return null;
   return (
     <Panel id="key-clashes" title={t("Key clashes")} icon="keyboard" className="tp tp-keys" count={shown ? shown.length : undefined}
       actions={<>
@@ -256,7 +272,9 @@ export function KeyClashesPanel() {
           title={loading ? t("Reading mod keys") : t("Look for key clashes again")}>{loading ? t("Checking…") : t("Check again")}</Button>
       </>}>
       {error && <Failed error={error} stale={!!list} busy={loading} progress={checked} retry={reload} />}
-      {!shown ? !error && <Loading what={t("Reading mod keys")} /> : shown.length === 0 ? (
+      {!shown ? !error && <Loading what={t("Reading mod keys")} /> : shown.length === 0 && filtering(filter) ? (
+        <p className="tp-none muted">{t("Nothing here matches the search and filters.")}</p>
+      ) : shown.length === 0 ? (
         <p className="tp-none muted">{ignored.length ? t("No two mods that are on react to the same key, apart from the clashes you ignore.") : t("No two mods that are on react to the same key.")}</p>
       ) : (
         <ul className="kc-list">

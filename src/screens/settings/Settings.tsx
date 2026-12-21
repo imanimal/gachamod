@@ -47,6 +47,7 @@ import { HashLookupPanel, PacksPanel } from "../modtools/ToolsPanels";
 import { InGameSection, KeyListSection, ReloadSection } from "./InGame";
 import { FilesAndLogsSection, MakerSwitchesSection } from "./ModMakers";
 import { BackupsPanel, BiggestModsPanel, CachesPanel, DuplicatesPanel, StoragePanel, storageShown } from "./Storage";
+import { CleanupPanel } from "./Cleanup";
 import { canInstallLoader, getReady, installLoaders, lookAgain, lookedText, pickModsFolder, recheck, useSetup } from "../../lib/setup";
 
 export { SetRow, openXxmi, useSetting };
@@ -62,7 +63,7 @@ registerPanels({
   "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection, rescans: RescansSection,
   "broken-mods": BrokenModsSection, storage: StorageSection,
   ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, tester: TesterSection,
-  disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-cache": CachesPanel, "disk-backups": BackupsPanel,
+  disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-clean": CleanupPanel, "disk-cache": CachesPanel, "disk-backups": BackupsPanel,
   dev: FilesAndLogsSection, migoto: MakerSwitchesSection, hash: HashLookupPanel,
   creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, "keylist-key": KeyListKeySection, shortcuts: ShortcutsSection,
   appearance: AppearanceSection, layout: LayoutSection, themes: CustomThemesSection, graphics: GraphicsSection,
@@ -100,7 +101,7 @@ export function Settings() {
           mods: <><MovePanel /><PacksPanel copy /><ModsSection /><ModFoldersSection /><AutomaticSection /><StorageSection />{more("mods")}<ModsReloadSection /><RescansSection /><BrokenModsSection /></>,
           ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
-          disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
+          disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage /><CleanupPanel />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
           gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection /><IntegrationsSection /><CreatorsSection /></>,
           sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
           ai: <AiSection />,
@@ -495,7 +496,7 @@ function AboutSection() {
       </div>
       <div className="set-rows set-update">
         <div className="set-row">
-          <span><b>{t("Tip jar")}</b><span className="hint">{t("gachamod is free and has no ads. If it saves you some time, a tip on Ko-fi helps keep it going")}</span></span>
+          <span><b>{t("Tip jar")}</b><span className="hint">{t("Help I'm poor")}</span></span>
           <span className="row">
             <Button size="sm" icon="coffee" onClick={openKofi} title={t("Opens {url} in your browser", { url: "ko-fi.com/aanimal" })}>{t("Tip on Ko-fi")}</Button>
             <Button size="sm" variant="ghost" onClick={openKofiTiers} title={t("Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first", { url: "ko-fi.com/aanimal/tiers" })}>{t("Join monthly")}</Button>

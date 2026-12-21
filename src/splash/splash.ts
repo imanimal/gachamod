@@ -3,8 +3,11 @@
 // default it's the intro of the theme in use, which comes from the game's own theme unless another is picked;
 // Settings, General can pick any intro or turn it off ("gm.intro"). An intro from another theme plays in the theme's
 // colours (splash/tint.ts) unless that's turned off too. index.html paints the colour before any script
-// runs (html[data-splash]); App calls splashReady() once the games are read. A click, Escape, Enter, Space or a
-// controller button skips it; the Konami code's keys don't, so the code can be tried right there. With Interface
+// runs (html[data-splash]); App calls splashReady() once the games are read, and the intro plays once the first screen
+// is drawn with every picture in view decoded (lib/warmup.ts preloads each screen's pictures meanwhile), or after
+// MAX_HOLD whatever is still loading. Every intro plays at RATE, a fifth shorter than its own timings. A click,
+// Escape, Enter, Space or a controller button skips it; the Konami code's keys don't, so the code can be tried right
+// there. With Interface
 // animations off the tip still shows and the screen just fades. Owner: SHELL area.
 import "./splash.css";
 import { konamiBusy } from "../lib/fun";
@@ -48,10 +51,13 @@ export const INTRO_LIST: Array<{ id: string; name: string }> = [
 /** An intro id as given, else the plain one. */
 export const introFor = (id: string | null | undefined) => (id && id in INTROS ? id : "plain");
 
-/** Longest the opening screen waits on the app before playing anyway (it has its own loading lines). */
-const MAX_HOLD = 5000;
+/** Longest the opening screen waits on the app before playing anyway (it has its own loading lines), so a slow disk
+    or network never keeps anyone on it. */
+const MAX_HOLD = 4000;
 /** Longest an intro may take before the shell takes the screen away itself. */
-const MAX_PLAY = 4000;
+const MAX_PLAY = 3200;
+/** Every intro plays at this speed (IntroCtx.rate): their timings are as designed, the whole opening a fifth shorter. */
+const RATE = 1.25;
 
 // "gm.intro": "0" off, missing or "theme" the theme's own, else an intro id (index.html reads it too)
 const KEY = "gm.intro";
@@ -76,6 +82,22 @@ const waiters = new Set<() => void>();
 /** The games are read and the first screen has rendered (App). */
 export function splashReady() { appReady = true; waiters.forEach((f) => f()); waiters.clear(); }
 const whenReady = () => (appReady ? Promise.resolve() : new Promise<void>((res) => waiters.add(res)));
+/** Work the opening screen waits for (lib/warmup.ts: the pictures each screen shows), within MAX_HOLD. */
+const holds: Promise<unknown>[] = [];
+export function splashHold(p: Promise<unknown>) { if (showing) holds.push(p.catch(() => {})); }
+
+const inView = (el: Element) => {
+  const b = el.getBoundingClientRect();
+  return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth;
+};
+/** The pictures in view on the screen (behind the opening, or any time), or null while it still shows a Waiting line
+    or a picture that hasn't arrived. */
+export function drawnPictures(): HTMLImageElement[] | null {
+  const view = document.querySelector(".app > .view");
+  if (!view || [...view.querySelectorAll(".waiting")].some(inView)) return null;
+  const pics = [...view.querySelectorAll("img")].filter(inView);
+  return pics.some((i) => i.hasAttribute("data-loading") || (!!i.getAttribute("src") && !i.complete)) ? null : pics;
+}
 
 const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 const frame = () => new Promise<void>((res) => requestAnimationFrame(() => res()));
@@ -141,24 +163,38 @@ async function show(id: string, replay: boolean) {
   r.dataset.splash = "hold";
 
   const accent = getComputedStyle(r).getPropertyValue("--game-accent").trim() || "#8b7cff";
-  const ctx: IntroCtx = { stage, tip, app, scheme: r.dataset.scheme === "light" ? "light" : "dark", accent, tint, signal: ac.signal };
+  const ctx: IntroCtx = { stage, tip, app, scheme: r.dataset.scheme === "light" ? "light" : "dark", accent, tint, signal: ac.signal, rate: RATE };
   try { intro.build?.(ctx); } catch (e) { console.error("opening screen", e); }
-  // the tip shows once its fonts are in (never in a stand-in font), or after 600 ms at most
+  // the tip shows once its fonts are in (never in a stand-in font), or after 480 ms at most
   tip.dataset.wait = "";
   const fonts = [tip.querySelector(".splash-tip-t"), tip.querySelector("kbd")].filter((el): el is Element => !!el)
     .map((el) => { const s = getComputedStyle(el); return document.fonts.load(`${s.fontStyle} ${s.fontWeight} 16px ${s.fontFamily}`, el.textContent ?? ""); });
-  void Promise.race([Promise.all(fonts), sleep(600)]).catch(() => {}).then(() => { delete tip.dataset.wait; });
+  void Promise.race([Promise.all(fonts), sleep(480)]).catch(() => {}).then(() => { delete tip.dataset.wait; });
+  // while the intro plays, everything on the stage and the app's own reveal run at RATE, animations added later too
+  const speedUp = () => {
+    for (const a of [...stage.getAnimations({ subtree: true }), ...app.getAnimations()]) if (a.playbackRate !== RATE) a.playbackRate = RATE;
+  };
 
-  // skipping: a click, Escape, Enter, Space or a controller button (not the Konami code's keys)
+  // skipping: a click, Escape, Enter, Space or a controller button (not the Konami code's keys). A tip's link (Ko-fi)
+  // opens instead: clicked, Tab then Enter or Space, or the controller's Y; the opening carries on meanwhile
   let skip!: () => void;
   const skipped = new Promise<"skip">((res) => { skip = () => res("skip"); });
   const KONAMI_KEYS = /^(Arrow(Up|Down|Left|Right)|[abAB]|Shift|Control|Alt|Meta)$/;
+  const link = tip.querySelector<HTMLElement>(".splash-tip-link");
   const onKey = (e: KeyboardEvent) => {
     if (KONAMI_KEYS.test(e.key)) return;
+    if (link && (e.key === "Tab" || (document.activeElement === link && (e.key === "Enter" || e.key === " ")))) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.key === "Tab") link.focus(); else link.click();
+      return;
+    }
     if (e.key === "Escape" || e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopImmediatePropagation(); }
     skip();
   };
-  const onPointer = (e: Event) => { e.preventDefault(); e.stopPropagation(); skip(); };
+  const onPointer = (e: Event) => {
+    if (link && e.target instanceof Node && link.contains(e.target)) { if (e.type === "contextmenu") e.preventDefault(); return; }
+    e.preventDefault(); e.stopPropagation(); skip();
+  };
   window.addEventListener("keydown", onKey, true);
   stage.addEventListener("pointerdown", onPointer);
   stage.addEventListener("contextmenu", onPointer);
@@ -175,8 +211,10 @@ async function show(id: string, replay: boolean) {
       downAt.add(k);
       if (i >= 12 && i <= 15) return;
       if ((i === 0 || i === 1) && konamiBusy()) return;
+      if (i === 3 && link) { link.click(); return; }
       skip();
     });
+    if (r.dataset.splash === "play") speedUp();
     raf = requestAnimationFrame(poll);
   };
   raf = requestAnimationFrame(poll);
@@ -193,12 +231,18 @@ async function show(id: string, replay: boolean) {
   };
 
   try {
-    // hold: long enough to read the tip, and until the app has its games and its first screen
-    const minHold = pick.hold ?? Math.min(2600, Math.max(1300, 700 + pick.text.length * 26));
+    // hold: long enough to read the tip, and until the app has its games and its first screen is drawn with every
+    // picture in view decoded (lib/warmup.ts preloads them while this shows)
+    const minHold = pick.hold ?? Math.min(2080, Math.max(1040, 560 + pick.text.length * 20.8));
     const held = import.meta.env.DEV && new URLSearchParams(location.search).has("hold");
     const ready = (async () => {
       await Promise.all([replay ? null : whenReady(), sleep(minHold)]);
-      while (document.querySelector(".app .view .waiting") && performance.now() - t0 < MAX_HOLD) await sleep(80);
+      while (holds.length) await holds.shift();
+      let pics = drawnPictures();
+      while (!pics && performance.now() - t0 < MAX_HOLD) { await sleep(50); pics = drawnPictures(); }
+      await Promise.all((pics ?? []).map((i) => i.decode().catch(() => {})));
+      // the pointer on the tip's link, or focus on it: it's about to be clicked
+      while (link?.matches(":hover, :focus-visible") && performance.now() - t0 < MAX_HOLD) await sleep(50);
       await frame(); await frame();
     })();
     const went = await Promise.race([skipped, ...(held ? [] : [ready, sleep(Math.max(MAX_HOLD, minHold))])]);
@@ -210,6 +254,7 @@ async function show(id: string, replay: boolean) {
       const playing = reduced()
         ? stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: "ease-out", fill: "forwards" }).finished.then(() => {})
         : intro.play(ctx);
+      speedUp();
       const end = await Promise.race([playing.then(() => "done" as const, (e) => { console.error("opening screen", e); return "done" as const; }), skipped, sleep(MAX_PLAY)]);
       if (end === "done") { finish(); return; }
     }
@@ -220,8 +265,8 @@ async function show(id: string, replay: boolean) {
     app.getAnimations().forEach((a) => a.cancel());
     app.removeAttribute("style");
     // a window that draws no frames never finishes the fade, so it ends on a timer too
-    const fade = stage.animate([{ opacity: getComputedStyle(stage).opacity }, { opacity: 0 }], { duration: 140, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
-    await Promise.race([fade, sleep(400)]);
+    const fade = stage.animate([{ opacity: getComputedStyle(stage).opacity }, { opacity: 0 }], { duration: 112, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
+    await Promise.race([fade, sleep(320)]);
     finish();
   } catch (e) {
     console.error("opening screen", e);

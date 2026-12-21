@@ -149,6 +149,17 @@ function looseMods(game: string, list: Array<[string, string | null]>): ModEntry
   }));
 }
 
+// mods for one piece of a character, put in by hand, off at the start: a bottom or a hair mod goes on next to an
+// outfit (demoClash). [name, character]
+const ZZZ_PIECES: Array<[string, string]> = [["H Redux (Bottom)", "Ellen Joe"], ["Ellen pink hair", "Ellen Joe"]];
+
+function pieceMods(game: string, list: Array<[string, string]>): ModEntry[] {
+  return looseMods(game, list.map(([name, who]) => [name, tidy(who)])).map((m, i) => {
+    const folder = `DISABLED ${m.name}`;
+    return { ...m, id: hexId(910000 + i), character: list[i]![1], enabled: false, folder, relPath: `${m.group}/${folder}`, path: m.path.replace(/[^\\]+$/, folder) };
+  });
+}
+
 const chars = (list: CharSeed[]): Character[] =>
   list.map(([name, id, icon]) => ({ name, gbCategoryId: id, icon: ICO + icon, modCount: 0, enabledCount: 0 }));
 
@@ -289,6 +300,8 @@ export const liveHooks: {
   switch?: (game: string, targets: Array<[string, boolean]>) => ModChange;
   /** A skin that isn't live came on: the character's live skins show none. */
   hide?: (game: string, character: string) => ModChange | null;
+  /** These live skins stop switching and stay loaded as plain mods. The ids taken out. */
+  release?: (game: string, ids: string[]) => string[];
 } = {};
 
 /** Turn mods on or off. Live skins switch in game instead of being renamed (backend library::set_enabled). */
@@ -300,8 +313,9 @@ export function setEnabled(game: string, ids: string[], on: boolean, oneSkin: bo
   const change: ModChange = rest.length ? setFolders(game, rest, on, oneSkin) : { changed: [], removed: [], notes: [] };
   const sw = liveHooks.switch(game, picks.map((i) => [i, on]));
   if (oneSkin) {
-    const shown = sw.changed.filter((e) => e.enabled && e.character).map((e) => e.character!.toLowerCase());
-    const offs = mods(game).filter((o) => (o.enabled || o.standby) && !live.has(o.id) && !ids.includes(o.id) && shown.includes(o.character?.toLowerCase() ?? ""));
+    const shown = sw.changed.filter((e) => e.enabled && e.character && !e.parent);
+    const offs = mods(game).filter((o) => (o.enabled || o.standby) && !live.has(o.id) && !ids.includes(o.id)
+      && shown.some((s) => s.character!.toLowerCase() === o.character?.toLowerCase() && demoClash(s, o)));
     if (offs.length) {
       const off = setFolders(game, offs.map((o) => o.id), false, false);
       change.changed.push(...off.changed);
@@ -329,12 +343,13 @@ export function setFolders(game: string, ids: string[], on: boolean, oneSkin: bo
   if (on && oneSkin) {
     for (const id of turnedOn) {
       const m = byId.get(id);
-      if (!m?.character) continue;
-      const hidden = liveHooks.hide?.(game, m.character);
+      // a sub-mod is an add-on, never another skin: it turns nothing off
+      if (!m?.character || m.parent) continue;
+      const hidden = pieceOf(m) ? null : liveHooks.hide?.(game, m.character);
       if (hidden) { change.changed.push(...hidden.changed); change.notes.push(...hidden.notes); }
       const live = liveHooks.live?.(game);
       for (const o of list) {
-        if (o.id === id || ids.includes(o.id) || !o.enabled || live?.has(o.id) || rootOf(o) === rootOf(m) || o.character?.toLowerCase() !== m.character.toLowerCase()) continue;
+        if (o.id === id || ids.includes(o.id) || !o.enabled || live?.has(o.id) || o.character?.toLowerCase() !== m.character.toLowerCase() || !demoClash(m, o)) continue;
         if (toggle(game, o, false)) change.changed.push({ ...o });
       }
     }
@@ -345,6 +360,40 @@ export function setFolders(game: string, ids: string[], on: boolean, oneSkin: bo
 
 const oneSkinOn = (game: string) => demoDb.settings.get(`${game}.oneSkin`) !== "0";
 const rootOf = (m: ModEntry) => m.parent || m.id;
+// the piece of the character a mod changes, from its name, or null for a whole outfit (the real app compares the
+// hashes the mods' inis change: library.rs `clashes`)
+const PIECE = /\b(hair|bottom|top|shoes|socks|stockings|weapon|gloves|hat|glasses|nails|makeup|tattoos?|recolou?r(?:ed)?)\b/i;
+const pieceOf = (m: ModEntry) => m.name.match(PIECE)?.[1]?.toLowerCase().replace(/^recolou?r(ed)?$/, "recolour") ?? null;
+/** Two mods change the same parts: two outfits, or two mods for one piece. Never within one family. */
+const demoClash = (a: ModEntry, b: ModEntry) => rootOf(a) !== rootOf(b) && pieceOf(a) === pieceOf(b);
+/** Of `others`, the ones that clash with any of `ids` (backend library::overlapping). A sub-mod clashes with nothing
+ *  while its parent is on, else its parent counts. */
+function demoOverlapping(game: string, ids: string[], others: string[]): string[] {
+  const byId = new Map(mods(game).map((m) => [m.id, m]));
+  const going = ids.flatMap((id) => {
+    const m = byId.get(id);
+    if (!m?.parent) return m ? [m] : [];
+    const p = byId.get(m.parent);
+    return p && !p.enabled && !ids.includes(p.id) ? [p] : [];
+  });
+  return others.filter((o) => { const x = byId.get(o); return !!x && going.some((g) => demoClash(g, x)); });
+}
+
+/** Live skins going on that have to show next to the skin their group shows (backend library::leave_groups): a
+ *  sub-mod, one that doesn't clash with it, or every one with `keep` (Keep both, Shift). They stop switching. */
+function leaveGroups(game: string, ids: string[], keep: boolean): string[] {
+  const live = liveHooks.live?.(game);
+  if (!live?.size || !liveHooks.release) return [];
+  const list = mods(game);
+  const leaving = ids.filter((id) => {
+    const m = list.find((x) => x.id === id);
+    if (!m || !live.has(id)) return false;
+    if (m.parent) return true;
+    const shown = list.find((o) => o.enabled && o.id !== id && live.has(o.id) && !!o.character && o.character.toLowerCase() === m.character?.toLowerCase());
+    return !!shown && (keep || !demoClash(m, shown));
+  });
+  return leaving.length ? liveHooks.release(game, leaving) : [];
+}
 
 /** Sub-mods that were on when their parent went off (backend Sidecar::off_with_parent). */
 const offWithParent = new Set<string>();
@@ -361,7 +410,7 @@ function withFamily(game: string, ids: string[], on: boolean): { ids: string[]; 
     for (const id of ids) {
       const m = byId.get(id);
       const p = m?.parent ? byId.get(m.parent) : undefined;
-      if (!m || !p || p.enabled || p.standby || out.includes(p.id)) continue;
+      if (!m || !p || p.enabled || out.includes(p.id)) continue;
       out.push(p.id);
       notes.push(`Turned on ${p.name} too, since ${m.name} is a sub-mod`);
     }
@@ -400,7 +449,7 @@ async function activate(id: number): Promise<SwitchReport> {
 
 export function registerLibraryDemo() {
   if (!demoDb.mods.has("zzz")) {
-    setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE)]);
+    setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE), ...pieceMods("zzz", ZZZ_PIECES)]);
     setMods("gi", seedMods("gi", GI));
     setMods("ww", seedMods("ww", WW));
     for (const game of ["zzz", "gi", "ww"]) for (const m of mods(game)) demoOutfit(game, m);
@@ -490,12 +539,14 @@ export function registerLibraryDemo() {
       await demoWait(120);
       const fam = withFamily(String(game), (ids as string[]) ?? [], !!on);
       const others = typeof turnOffOthers === "boolean" ? turnOffOthers : oneSkinOn(String(game));
+      const left = on ? leaveGroups(String(game), fam.ids, turnOffOthers === false) : [];
       const change = setEnabled(String(game), fam.ids, !!on, !!on && others);
+      for (const id of left) if (!change.changed.some((m) => m.id === id)) change.changed.push({ ...findMod(String(game), id) });
       change.notes.unshift(...fam.notes);
       // demo Conflict counts are fixed, so no other mod's count moves
       return { ...change, recounted: [] } satisfies ModChange;
     },
-    mods_overlapping: async ({ others }) => { await demoWait(60); return (others as string[]) ?? []; },
+    mods_overlapping: async ({ game, ids, others }) => { await demoWait(60); return demoOverlapping(String(game), (ids as string[]) ?? [], (others as string[]) ?? []); },
     mod_update_meta: ({ game, id, patch }) => {
       const m = findMod(String(game), String(id));
       const p = (patch ?? {}) as MetaPatch;
@@ -519,6 +570,11 @@ export function registerLibraryDemo() {
         if (root && all.some((x) => x.parent === m.id)) throw err(`${m.name} already has sub-mods, so it can't be a sub-mod`);
         m.parent = root;
         offWithParent.delete(m.id);
+        // a sub-mod stops switching in game (backend update_meta): one on standby goes off, as it shows
+        if (root && liveHooks.live?.(String(game)).has(m.id)) {
+          if (m.standby) setFolders(String(game), [m.id], false, false);
+          liveHooks.release?.(String(game), [m.id]);
+        }
       }
       return { ...m };
     },

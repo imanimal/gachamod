@@ -30,6 +30,9 @@ pub mod keylist;
 pub mod launch;
 pub mod leftovers;
 pub mod library;
+/// Sub-mod suggestions. It sits with the library's files but is its own module, so library.rs stays one-on's.
+#[path = "library/nesting.rs"]
+pub mod nesting;
 pub mod live;
 pub mod gamecheck;
 pub mod logs;
@@ -39,6 +42,7 @@ pub mod migrate;
 pub mod mesh;
 pub mod model;
 pub mod nrmm;
+pub mod onscreen_log;
 pub mod openai_api;
 pub mod originals;
 pub mod otherkeys;

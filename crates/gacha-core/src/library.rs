@@ -1088,11 +1088,13 @@ fn finish(db: &Db, game: &str, change: &ModChange) {
     if change.changed.is_empty() && change.removed.is_empty() { return; }
     devtools::mark_changed(game);
     let _ = profiles::on_change(db, game, change);
+    crate::storage::cleanup::note_on(db, game, change);
 }
 
 /// Turn mods on or off by renaming their folders. With the "one skin per character" setting on (default), turning a
-/// mod on turns off the other enabled mods of the same character, and says so in `notes`. Live skins (live.rs) switch
-/// in game instead: their folders stay on and the character's pick changes, with no reload.
+/// mod on turns off the other enabled mods of the same character that clash with it (`clashes`: they change the same
+/// parts). Live skins (live.rs) switch in game instead: their folders stay on and the character's pick changes, with no
+/// reload; a live skin that has to show next to the one showing (`leave_groups`) stops switching first.
 pub fn set_enabled(db: &Db, game: &str, ids: &[String], on: bool) -> Result<ModChange> { set_enabled_with(db, game, ids, on, None) }
 
 /// `set_enabled` where the user already answered whether the character's other mods stay on: `Some(false)` keeps
@@ -1100,7 +1102,7 @@ pub fn set_enabled(db: &Db, game: &str, ids: &[String], on: bool) -> Result<ModC
 /// them; anything else turns them off, since the UI asks before it gets here when the setting says to).
 ///
 /// Sub-mods go with their parent: turning a sub-mod on turns its parent on, turning a parent off turns its sub-mods
-/// off, and turning it on again brings back the ones that were on.
+/// off, and turning it on again brings back the ones that were on. A sub-mod never turns another mod off.
 pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_others: Option<bool>) -> Result<ModChange> {
     let _hold = crate::watch::hold(game);
     let one_skin = on && match turn_off_others {
@@ -1110,11 +1112,16 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
     let before = list(db, game)?;
     // "keep the others on" for a live skin while its character shows another: it leaves in-game switching, since a
     // live character shows one skin at a time
-    let (released, mut notes) = if on && turn_off_others == Some(false) { crate::live::release(db, game, ids)? } else { (Vec::new(), Vec::new()) };
+    let (mut released, mut notes) = if on && turn_off_others == Some(false) { crate::live::release(db, game, ids)? } else { (Vec::new(), Vec::new()) };
     let again;
     let rows = if released.is_empty() { &before } else { again = list(db, game)?; &again };
     let (targets, flags, family) = with_family(rows, ids, on);
     notes.extend(family);
+    if on {
+        let (out, said) = leave_groups(db, game, rows, &targets)?;
+        released.extend(out);
+        notes.extend(said);
+    }
     let mut change = route(db, game, &targets, one_skin)?;
     for id in &released {
         if !change.changed.iter().any(|e| &e.id == id) { if let Ok(e) = get(db, game, id) { change.changed.push(e); } }
@@ -1132,18 +1139,67 @@ fn parts_of(m: &ModEntry) -> HashSet<String> {
         .map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect()
 }
 
-/// Two mods change the same parts of the game (a hash both override), so having both on is a real overlap. A mod
-/// whose parts can't be read counts as overlapping, as it did when only the character was compared.
+/// Two mods change the same parts of the game, so only one of them can show. They clash when they override hashes in
+/// common and neither changes just a piece of what the other changes: a mod whose shared hashes are at most half of
+/// the other's (a bottom or a hair mesh next to a full outfit) goes on top of it. A mod whose parts can't be read
+/// clashes, as it did when only the character was compared.
 pub(crate) fn share_parts(a: &ModEntry, b: &ModEntry) -> bool {
     let (pa, pb) = (parts_of(a), parts_of(b));
-    pa.is_empty() || pb.is_empty() || !pa.is_disjoint(&pb)
+    if pa.is_empty() || pb.is_empty() { return true; }
+    let shared = pa.intersection(&pb).count();
+    shared > 0 && shared * 2 > pa.len().max(pb.len())
+}
+
+/// The one-skin rule's test: `b` goes off when `a` comes on. Never within one family (a sub-mod and its parent), never
+/// for a pair whose conflict the user ignored (`ignored`: ini::ignored_pairs), else when they change the same parts.
+fn clashes(a: &ModEntry, b: &ModEntry, ignored: &HashSet<String>) -> bool {
+    a.root() != b.root() && !ignored.contains(&ini::pair_key(&a.id, &b.id)) && share_parts(a, b)
 }
 
 /// Of `others`, the mods that change the same parts as any of `ids` (the UI asks before turning a mod on only about
-/// these).
+/// these). A sub-mod turns nothing off; one whose parent is off brings it, and the parent counts instead.
 pub fn overlapping(db: &Db, game: &str, ids: &[String], others: &[String]) -> Result<Vec<String>> {
-    let going: Vec<ModEntry> = ids.iter().filter_map(|i| get(db, game, i).ok()).collect();
-    Ok(others.iter().filter(|o| get(db, game, o).is_ok_and(|o| going.iter().any(|g| share_parts(g, &o)))).cloned().collect())
+    let ignored = ini::ignored_pairs(db, game);
+    let going: Vec<ModEntry> = ids.iter().filter_map(|i| get(db, game, i).ok()).filter_map(|g| match g.parent.as_deref() {
+        None => Some(g),
+        Some(p) => get(db, game, p).ok().filter(|p| !p.enabled && !ids.contains(&p.id)),
+    }).collect();
+    Ok(others.iter().filter(|o| get(db, game, o).is_ok_and(|o| going.iter().any(|g| clashes(g, &o, &ignored)))).cloned().collect())
+}
+
+/// Live skins among the mods going on that have to show next to another mod of their group, which a group can't do
+/// (it shows one of its mods at a time): a sub-mod, and a mod that doesn't clash with the skin its group shows (a
+/// bottom next to an outfit). They stop switching in game and go on as plain mods. The ids taken out, and notes.
+fn leave_groups(db: &Db, game: &str, rows: &[ModEntry], targets: &[(String, bool)]) -> Result<(Vec<String>, Vec<String>)> {
+    let live = crate::live::groups_by_mod(db, game);
+    if live.is_empty() { return Ok((Vec::new(), Vec::new())); }
+    let ignored = ini::ignored_pairs(db, game);
+    let by_id: HashMap<&str, &ModEntry> = rows.iter().map(|m| (m.id.as_str(), m)).collect();
+    let (mut subs, mut beside) = (Vec::new(), Vec::new());
+    for (id, on) in targets {
+        let (Some(g), Some(m)) = (live.get(id), by_id.get(id.as_str())) else { continue };
+        if !on { continue; }
+        if m.parent.is_some() {
+            if in_shared_group(&live, id) { subs.push(id.clone()); }
+            continue;
+        }
+        let shown = rows.iter().find(|o| o.enabled && o.id != *id && live.get(&o.id) == Some(g));
+        if shown.is_some_and(|s| !clashes(m, s, &ignored)) { beside.push(id.clone()); }
+    }
+    if subs.is_empty() && beside.is_empty() { return Ok((Vec::new(), Vec::new())); }
+    let (mut out, notes) = crate::live::release(db, game, &[subs.clone(), beside].concat())?;
+    // a sub-mod whose group shows none of its mods, or shows it: taken out all the same
+    let rest: Vec<String> = subs.into_iter().filter(|s| !out.contains(s)).collect();
+    if !rest.is_empty() {
+        crate::live::remove(db, game, &rest)?;
+        out.extend(rest);
+    }
+    Ok((out, notes))
+}
+
+/// The mod switches in game in a group with other mods (a character's skins), not in one of its own.
+fn in_shared_group(live: &HashMap<String, u32>, id: &str) -> bool {
+    live.get(id).is_some_and(|g| live.iter().any(|(o, n)| o != id && n == g))
 }
 
 /// The mods a switch reaches through sub-mod links, the `off_with_parent` marks to write afterwards, and notes.
@@ -1162,7 +1218,8 @@ fn with_family(rows: &[ModEntry], ids: &[String], on: bool) -> (Vec<(String, boo
         for id in ids {
             let Some(m) = by_id.get(id.as_str()) else { continue };
             let Some(p) = m.parent.as_deref().and_then(|p| by_id.get(p)) else { continue };
-            if p.loaded() || has(&targets, &p.id) || parents.contains(&p.id) { continue; }
+            // a parent on standby (its group shows another skin) is off to the player, so it comes on too
+            if p.enabled || has(&targets, &p.id) || parents.contains(&p.id) { continue; }
             notes.push(format!("Turned on {} too, since {} is a sub-mod", p.name, m.name));
             parents.push(p.id.clone());
         }
@@ -1230,11 +1287,12 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
         // a live skin that shows now turns off the character's other skins that aren't live
         let shown: Vec<String> = sw.changed.iter().filter(|e| e.enabled).filter_map(|e| e.character.clone()).collect();
         let listed: HashSet<&str> = targets.iter().map(|(i, _)| i.as_str()).collect();
-        let shown_rows: Vec<&ModEntry> = sw.changed.iter().filter(|e| e.enabled).collect();
+        let shown_rows: Vec<&ModEntry> = sw.changed.iter().filter(|e| e.enabled && e.parent.is_none()).collect();
+        let ignored = ini::ignored_pairs(db, game);
         let offs: Vec<(String, bool)> = list(db, game)?.into_iter()
             .filter(|o| o.loaded() && !live.contains_key(&o.id) && !listed.contains(o.id.as_str())
                 && o.character.as_deref().is_some_and(|oc| shown.iter().any(|c| c.eq_ignore_ascii_case(oc)))
-                && shown_rows.iter().any(|s| s.character.as_deref().is_some_and(|c| o.character.as_deref().is_some_and(|oc| oc.eq_ignore_ascii_case(c))) && share_parts(s, o)))
+                && shown_rows.iter().any(|s| s.character.as_deref().is_some_and(|c| o.character.as_deref().is_some_and(|oc| oc.eq_ignore_ascii_case(c))) && clashes(s, o, &ignored)))
             .map(|o| (o.id, false)).collect();
         if !offs.is_empty() {
             // the swap the player asked for: no note, the cards show it
@@ -1293,16 +1351,17 @@ fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) 
     if one_skin {
         // live skins aren't renamed here (route sends them to live.rs)
         let live = crate::live::groups_by_mod(db, game);
+        let ignored = ini::ignored_pairs(db, game);
         for id in &turned_on {
             if live.contains_key(id) { continue; }
-            let Some(c) = rows.get(id).filter(|e| e.enabled).and_then(|e| e.character.clone()) else { continue };
-            let root = rows.get(id).map(|e| e.root().to_string()).unwrap_or_default();
-            let Some(turned) = rows.get(id).cloned() else { continue };
+            // a sub-mod is an add-on, never another skin: it turns nothing off, a live skin showing included
+            let Some(turned) = rows.get(id).filter(|e| e.enabled && e.parent.is_none()).cloned() else { continue };
+            let Some(c) = turned.character.clone() else { continue };
             change.changed.extend(crate::live::hide_group(db, game, &c, &turned));
-            // only mods that change the same parts go off: a hair recolour stays on next to an outfit
+            // only mods that change the same parts go off: a hair recolour or a bottom stays on next to an outfit
             let others: Vec<String> = rows.values()
-                .filter(|o| o.enabled && o.id != *id && o.root() != root && !listed.contains(o.id.as_str()) && !live.contains_key(&o.id) && o.character.as_deref().is_some_and(|oc| oc.eq_ignore_ascii_case(&c)))
-                .filter(|o| share_parts(&turned, o))
+                .filter(|o| o.enabled && o.id != *id && !listed.contains(o.id.as_str()) && !live.contains_key(&o.id) && o.character.as_deref().is_some_and(|oc| oc.eq_ignore_ascii_case(&c)))
+                .filter(|o| clashes(&turned, o, &ignored))
                 .map(|o| o.id.clone()).collect();
             for oid in others {
                 let Some(o) = rows.get_mut(&oid) else { continue };
@@ -1370,6 +1429,15 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
         (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &ini::quick_facts(&dir).hashes);
     }
     save_row(db, &e)?;
+    // a sub-mod shows next to its parent, which its character's live group can't do (it shows one of its mods at a
+    // time): it leaves that group, and keeps showing or staying off as it did. A group of its own (live.rs `solo`) is
+    // fine, it shows with its parent
+    if e.parent.is_some() && in_shared_group(&crate::live::groups_by_mod(db, game), id) {
+        match crate::live::remove(db, game, &[id.to_string()]) {
+            Ok(_) => return get(db, game, id),
+            Err(err) => crate::logs::warn(format!("{} stays switching in game after it became a sub-mod: {err}", e.name)),
+        }
+    }
     Ok(e)
 }
 
@@ -1600,6 +1668,8 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
 /// Move mods to the app's trash folder (`<data>/trash/<game>/<trash id>`), kept "trash.days" days (removed.rs).
 pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     let _hold = crate::watch::hold(game);
+    // a live mod that shows goes to "none" by keys first, so it leaves the running game at once
+    crate::live::before_remove(db, game, ids);
     let cx = ctx(db, game)?;
     let before = list(db, game)?;
     let mut change = ModChange::default();

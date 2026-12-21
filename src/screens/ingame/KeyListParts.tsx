@@ -75,13 +75,13 @@ export function rowTip(r: KeyRow, character: string | null): string | undefined 
   return how && when ? t("{how}. {when}", { how, when }) : how ?? when ?? undefined;
 }
 
-/** The rows of a mod that match the search: all of them when its name or character matches, else the rows whose key
- *  or what it does matches. Null when nothing matches. */
-export function keyHits(m: ModKeyList, words: string): KeyRow[] | null {
+/** The rows of a mod that match the search: all of them when its name or character matches, else the rows whose key,
+ *  what it does, or the name its description gives it (`named`) matches. Null when nothing matches. */
+export function keyHits(m: ModKeyList, words: string, named?: (r: KeyRow) => string | null): KeyRow[] | null {
   if (!words) return m.rows;
   const hit = (s: string) => s.toLowerCase().includes(words);
   if (hit(m.name) || hit(m.character ?? OTHER_MODS)) return m.rows;
-  const rows = m.rows.filter((r) => hit(r.what) || r.keys.some(hit));
+  const rows = m.rows.filter((r) => hit(r.what) || r.keys.some(hit) || hit(named?.(r) ?? ""));
   return rows.length ? rows : null;
 }
 

@@ -7,7 +7,8 @@
 // Cards with `content-visibility: auto` don't lay out their insides while far away, so the observer watches the card
 // rather than the picture in it. The lead is a scroll margin as well as a root margin: pictures sit inside scrolling
 // boxes (.view, sideways strips), and a root margin only grows the window's edge, which those boxes clip. A picture
-// shown once shows at once after that, so a list that re-renders doesn't blink.
+// shown once shows at once after that, so a list that re-renders doesn't blink. A picture fetched and decoded ahead
+// (preloadPicture: lib/warmup.ts does it for each screen while the opening screen shows) counts as shown once too.
 //
 // A picture whose address changes keeps the old one up until the new one arrives (the browser shows an <img>'s old
 // picture meanwhile). So the old one never passes as the new one, the <img> carries data-loading until the picture
@@ -182,6 +183,21 @@ function noteLoaded(src: string, url: string) {
   if (loaded.size > LOADED_KEPT) loaded.delete(loaded.keys().next().value!);
 }
 
+/** Pictures fetched and decoded before their screen opens (lib/warmup.ts), held so the browser keeps them ready. */
+const ahead = new Map<string, HTMLImageElement>();
+const AHEAD_KEPT = 400;
+/** Fetch and decode a picture now, so a LazyImg asking for `src` shows `url` from its first frame. */
+export function preloadPicture(src: string, url = src): Promise<void> {
+  const known = ahead.get(url);
+  if (known) return known.decode().then(() => noteLoaded(src, url), () => {});
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  ahead.set(url, img);
+  if (ahead.size > AHEAD_KEPT) ahead.delete(ahead.keys().next().value!);
+  return img.decode().then(() => noteLoaded(src, url), () => {});
+}
+
 /** Words over a picture that is loading, after a moment (kit.css) so a cached picture never flashes them. Past ten
  *  seconds a picture from the web says what may be holding it. */
 function Wait({ words, src }: { words: string; src: string }) {
@@ -259,7 +275,7 @@ export function LazyImg({ src, srcFor, wait, ref: outer, onLoad, onError, ...res
     else if (outer) outer.current = el;
   };
   return <>
-    <img ref={setRef} {...rest} src={url} data-loading={loading ? "" : undefined}
+    <img ref={setRef} {...rest} src={url} data-loading={loading ? "" : undefined} data-pic={url && url !== src ? src : undefined}
       onLoad={(e) => { settle(true, e.currentTarget); onLoad?.(e); }}
       onError={(e) => { settle(false, e.currentTarget); onError?.(e); }} />
     {src && loading && wait ? <Wait key={src} words={wait} src={src} /> : null}

@@ -103,12 +103,12 @@ registerMenu("game", ({ id }) => {
     cur && showsPage("settings", "games")
       ? { label: t("Launch options"), icon: "sliders", onClick: () => go({ view: "settings", section: "launch" }) }
       : { label: t("Game settings"), icon: "settings", onClick: () => { setGame(id); go({ view: "settings", section: "games" }); } },
-    { label: t("Reload the icon"), icon: "image", title: t("Takes the icon from the game folder again"), onClick: () => refreshGameIcon(id) },
+    { label: t("Reload the icon"), icon: "image", more: true, title: t("Takes the icon from the game folder again"), onClick: () => refreshGameIcon(id) },
     "-",
-    shownCount > 1 && { label: t("Only show {game}", { game: gameShort(g) }), icon: "focus", checked: onlyGame()?.id === id,
+    shownCount > 1 && { label: t("Only show {game}", { game: gameShort(g) }), icon: "focus", more: true, checked: onlyGame()?.id === id,
       title: t("One-game mode: the sidebar and menus offer only this game. The others stay set up and search still finds them"),
       onClick: () => focusGame(onlyGame()?.id === id ? null : id, true) },
-    { label: t("Hide game"), icon: "hide", disabled: shownCount <= 1, title: shownCount <= 1 ? t("It's the only game shown") : t("Hidden games come back from Settings, Games"), onClick: () => void hideGame(id) },
+    { label: t("Hide game"), icon: "hide", more: true, disabled: shownCount <= 1, title: shownCount <= 1 ? t("It's the only game shown") : t("Hidden games come back from Settings, Games"), onClick: () => void hideGame(id) },
   ];
   return items;
 });

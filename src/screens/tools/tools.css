@@ -51,3 +51,8 @@
 /* "Every step looks done" sits the steps' own gap under the last one */
 .kick-steps > .hint { margin-top: var(--s-3); }
 .kick-step-b .field, .kick-step-b label { justify-self: stretch; }
+/* a possible fix (nobody checked it) says so on a quiet line under its button, and a fix just made keeps its Undo where
+   the button was (MadeFixes.tsx) */
+.fx-possible { font-size: var(--t-meta); }
+.fx-made { align-items: center; }
+.fx-made-note { display: block; font-size: var(--t-meta); }

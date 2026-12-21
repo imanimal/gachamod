@@ -4,9 +4,10 @@ import { imageToCover, type GbCard } from "../../lib/gamebanana";
 import { adultPresetOf, creatorOf, hideMod, hiddenModsPref, setAdultPreset, type HiddenPic } from "../../lib/prefs";
 import { isAdult } from "../../lib/adult";
 import { ADULT_PRESETS, nsfwTip } from "./AdultSwitch";
-import { allGames, currentRoute, go, goIn } from "../../lib/store";
+import { allGames, currentRoute, go } from "../../lib/store";
+import { showInMods } from "../library/reveal";
 import { onCharacterPage } from "../../lib/here";
-import { registerMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { rare, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { copyText, flagCreator, installLatest, openCreator, openExternal, wantFiles, withCreator } from "./actions";
 import { gbOutfitItem, setOn } from "../library/actions";
 import { libIndexNow, openGbMod, openWithFilters } from "./state";
@@ -43,14 +44,16 @@ export function creatorItems(c: { id?: number | null; name: string; avatar?: str
     supportItems(opts.support ?? [], c.name),
     "-",
     opts.gone && !f?.sub ? null : { label: t("Follow"), icon: "feed", checked: !!f?.sub, title: t("Their new mods show on Home"), onClick: () => flagCreator(c, "sub", !f?.sub, say) },
-    { label: t("Favourite"), icon: "star", checked: !!f?.fav, title: t("Listed first among your creators"), onClick: () => flagCreator(c, "fav", !f?.fav, say) },
-    opts.gone && !f?.prio ? null : { label: t("Prioritize"), icon: "crown", checked: !!f?.prio, title: t("Their mods come first in Browse and always count as trending"), onClick: () => flagCreator(c, "prio", !f?.prio, say) },
+    c.id ? { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(`https://gamebanana.com/members/${c.id}`) } : null,
+    ...rare(
+      { label: t("Favourite"), icon: "star", checked: !!f?.fav, title: t("Listed first among your creators"), onClick: () => flagCreator(c, "fav", !f?.fav, say) },
+      opts.gone && !f?.prio ? null : { label: t("Prioritize"), icon: "crown", checked: !!f?.prio, title: t("Their mods come first in Browse and always count as trending"), onClick: () => flagCreator(c, "prio", !f?.prio, say) },
+      opts.uber ? { label: t("Uberstyle settings"), icon: "palette", title: t("Opens the switch for Uberstyles on creator pages"), onClick: () => go({ view: "settings", section: "set-uberstyles" }) } : null,
+    ),
     "-",
     f?.blocked
       ? { label: t("Unblock"), icon: "block", onClick: () => flagCreator(c, "blocked", false, say) }
       : { label: t("Block"), icon: "block", danger: true, title: t("Hide their mods everywhere (Undo in the toast)"), onClick: () => flagCreator(c, "blocked", true, say) },
-    c.id ? { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(`https://gamebanana.com/members/${c.id}`) } : null,
-    opts.uber ? { label: t("Uberstyle settings"), icon: "palette", title: t("Opens the switch for Uberstyles on creator pages"), onClick: () => go({ view: "settings", section: "set-uberstyles" }) } : null,
   ];
 }
 
@@ -85,12 +88,10 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
       : inst?.[0] ? null
       : arch ? { label: t("Reinstall"), icon: "install", title: t("Download it again. Your settings for it come back"), onClick: () => latest(undefined, true) }
       : { label: t("Install latest"), icon: "install", title: t("Download and install the newest file"), onClick: () => latest() },
-    foreign || !inst?.[0] ? null : { label: t("Show in Mods"), icon: "mods", onClick: () => goIn(game, { view: "library", modId: inst[0]!.id }) },
+    foreign || !inst?.[0] ? null : { label: t("Show in Mods"), icon: "mods", onClick: () => showInMods(game, inst[0]!) },
     // the mod page has its own heart
     foreign || inDrawer || !inst?.[0] || own ? null : { label: t("Like on GameBanana"), icon: "heart", checked: isLiked(card.id), keys: "L",
       title: c ? t("Likes show {creator} that people use it", { creator: c.name }) : undefined, onClick: () => void toggleLike(card.id, card.name) },
-    foreign || upd || q || !inst?.[0] ? null : { label: t("Install again"), icon: "refresh", title: t("Download the newest file and replace the installed copy"), onClick: () => latest(inst[0]!.id) },
-    foreign || inDrawer ? null : { label: t("Choose a file"), icon: "file", onClick: () => { wantFiles(); openGbMod(card.id); } },
     inDrawer ? null : { label: t("Open details"), icon: "info", onClick: () => openGbMod(card.id) },
     "-",
     // on the character's page already (its Online tab lists these): their mods in Browse
@@ -99,13 +100,17 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
     : card.character ? { label: t("{name}'s page", { name: card.character }), icon: "characters", onClick: () => go({ view: "library", character: card.character! }) }
       : card.category ? { label: t("Browse {name} mods", { name: card.category.name }), icon: "browse", onClick: () => { openWithFilters(game, { category: card.category!, character: null }); go({ view: "browse" }); } }
       : null,
-    foreign ? null : gbOutfitItem(game, card.character, card.name),
-    c ? { label: c.name, img: c.avatar, icon: "user", items: creatorItems({ ...c, modId: card.id }, { support }) } : null,
-    "-",
     inDrawer ? null : { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(card.url) },
-    { label: t("Copy link"), icon: "link", onClick: () => copyText(card.url, t("Copied the link")) },
     "-",
-    isAdult(card) ? { label: t("Mods for adults"), icon: "eye", items: nsfwItems() } : null,
+    ...rare(
+      foreign || upd || q || !inst?.[0] ? null : { label: t("Install again"), icon: "refresh", title: t("Download the newest file and replace the installed copy"), onClick: () => latest(inst[0]!.id) },
+      foreign || inDrawer ? null : { label: t("Choose a file"), icon: "file", onClick: () => { wantFiles(); openGbMod(card.id); } },
+      c ? { label: c.name, img: c.avatar, icon: "user", items: creatorItems({ ...c, modId: card.id }, { support }) } : null,
+      foreign ? null : gbOutfitItem(game, card.character, card.name),
+      { label: t("Copy link"), icon: "link", onClick: () => copyText(card.url, t("Copied the link")) },
+      isAdult(card) ? { label: t("Mods for adults"), icon: "eye", items: nsfwItems() } : null,
+    ),
+    "-",
     hidden
       ? { label: t("Show in Browse again"), icon: "eye", onClick: () => hideMod(card.id, card.name, false) }
       : { label: t("Not interested"), icon: "hide", title: t("Hide this mod from Browse (Undo in the toast)"), onClick: () => hideMod(card.id, card.name, true, hiddenPic(card)) },

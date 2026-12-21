@@ -43,12 +43,25 @@ pub fn hold() -> Busy {
 /// Some job is moving or writing mod files.
 pub fn busy() -> bool { BUSY.load(std::sync::atomic::Ordering::SeqCst) > 0 }
 
+/// How many jobs (`scope`) are running now.
+static JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A job the player started is still running (devtools waits with an automatic reload until it is done).
+pub fn working() -> bool { JOBS.load(std::sync::atomic::Ordering::SeqCst) > 0 }
+
 /// Run `f` as the job `key` (the command's name, which the UI listens for). Steps inside it fill 0..1.
 pub fn scope<T>(key: &str, f: impl FnOnce() -> T) -> T {
     let before = JOB.with(|j| j.borrow_mut().replace(Job { key: key.to_string(), lo: 0.0, hi: 1.0, sent: 0.0, at: None }));
     // put the outer job back even when `f` panics
     struct Back(Option<Job>);
-    impl Drop for Back { fn drop(&mut self) { let b = self.0.take(); let _ = JOB.try_with(|j| if let Ok(mut j) = j.try_borrow_mut() { *j = b; }); } }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            JOBS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let b = self.0.take();
+            let _ = JOB.try_with(|j| if let Ok(mut j) = j.try_borrow_mut() { *j = b; });
+        }
+    }
+    JOBS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _back = Back(before);
     f()
 }

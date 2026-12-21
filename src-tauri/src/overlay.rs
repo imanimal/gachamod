@@ -5,7 +5,7 @@
 //! Keys tab, or the key list the game draws. Owner: INGAME area.
 use crate::state::{blocking, AppState};
 use gacha_core::model::events;
-use gacha_core::{devtools, gamecheck, keylist, launch, live, Result};
+use gacha_core::{devtools, gamecheck, keylist, launch, live, onscreen_log, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -32,12 +32,29 @@ fn window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
         .skip_taskbar(true).visible(false).focused(false).build().ok()?;
     crate::render::watch_window(&w);
     crate::render::hook_webview(&w);
-    // clicking back into the game closes the menu. A pick also brings the game forward, and the menu stays for that
+    // clicking back into the game closes the menu. A pick also brings the game forward, and the menu stays for that;
+    // so it does when gachamod brought the game forward itself (a profile switch's keys, its reload), and then takes
+    // the keyboard back
     let handle = app.clone();
     w.on_window_event(move |e| {
-        if let WindowEvent::Focused(false) = e { if !PICKING.load(Ordering::Relaxed) { hide(&handle); } }
+        if let WindowEvent::Focused(false) = e {
+            if PICKING.load(Ordering::Relaxed) { return; }
+            if devtools::brought_forward_within(STAY_MS) { take_back(&handle); } else { hide(&handle); }
+        }
     });
     Some(w)
+}
+
+/// How long after gachamod brought the game forward losing focus doesn't close the menu.
+const STAY_MS: u64 = 1500;
+
+/// The menu stayed through the game coming forward: once gachamod stops sending it keys, put the menu back in front.
+fn take_back<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while devtools::brought_forward_within(STAY_MS) { tokio::time::sleep(Duration::from_millis(250)).await; }
+        refocus(&handle, None);
+    });
 }
 
 /// Make the window ahead of time when a game with a menu starts, so the first press opens at once, and let it go
@@ -85,6 +102,7 @@ fn refocus<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)>) {
 
 /// The menu key or the controller shortcut was pressed while `game` runs.
 pub fn toggle<R: Runtime>(app: &AppHandle<R>, game: &str) {
+    record(app, game, "menu key");
     if app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
         hide(app);
         let _ = devtools::show_game(game);
@@ -141,6 +159,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, game: &str, tab: Option<&str>) {
 /// The game saved a change in who is on screen (`live::on_screen_moved`). The menu, when it shows for that game, asks
 /// again, so a character switched in just before it opened still comes first.
 pub fn on_screen_changed<R: Runtime>(app: &AppHandle<R>, game: &str) {
+    record(app, game, "on screen changed");
     if !app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) { return; }
     let showing = app.try_state::<Showing>().and_then(|s| s.0.lock().ok().map(|g| g.as_deref() == Some(game))).unwrap_or(false);
     if showing { let _ = app.emit_to(LABEL, HERE, serde_json::json!({ "game": game })); }
@@ -149,9 +168,17 @@ pub fn on_screen_changed<R: Runtime>(app: &AppHandle<R>, game: &str) {
 /// The UI listens for this to read again who is on screen.
 const HERE: &str = "overlay-here";
 
+/// A line in the on-screen recorder's log, when it is on (gacha_core::onscreen_log).
+fn record<R: Runtime>(app: &AppHandle<R>, game: &str, why: &str) {
+    let Some(st) = app.try_state::<AppState>() else { return };
+    let Ok(d) = st.db.lock() else { return };
+    onscreen_log::note(&d, game, why);
+}
+
 /// The key list key was pressed while `game` runs: the Keys tab of the menu window, or in exclusive fullscreen the
 /// key list the game draws. A press while the window shows closes it.
 pub fn toggle_keys<R: Runtime>(app: &AppHandle<R>, game: &str) {
+    record(app, game, "key list key");
     if app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
         hide(app);
         let _ = devtools::show_game(game);
@@ -268,6 +295,34 @@ pub fn overlay_open_app(app: AppHandle, game: String, route: Option<serde_json::
 pub async fn overlay_hide(app: AppHandle, game: Option<String>) -> Result<()> {
     hide(&app);
     blocking(move || { if let Some(g) = game { let _ = devtools::show_game(&g); } Ok(()) }).await
+}
+
+/// Switch to a profile from the menu's Profiles tab: the same switch as the app's, with its live skins sent to the
+/// game at once. The game comes forward for that, and the menu stays open on its tab.
+#[tauri::command]
+pub async fn overlay_profile(app: AppHandle, st: tauri::State<'_, AppState>, game: String, id: i64) -> Result<gacha_core::profiles::SwitchReport> {
+    let db = st.db.clone();
+    PICKING.store(true, Ordering::Relaxed);
+    let cursor = devtools::cursor();
+    let report = blocking(move || {
+        let mut r = {
+            let d = db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
+            gacha_core::profiles::activate(&d, id)?
+        };
+        r.change.notes.extend(live::flush_sends(&db));
+        Ok(r)
+    }).await;
+    refocus(&app, cursor);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        refocus(&handle, cursor);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        PICKING.store(false, Ordering::Relaxed);
+    });
+    let report = report?;
+    let _ = app.emit(events::LIBRARY_CHANGED, serde_json::json!({ "game": game }));
+    Ok(report)
 }
 
 /// Show a skin from the menu: the same pick as in the app, then the other windows hear the library changed.

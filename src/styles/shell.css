@@ -440,7 +440,7 @@ html.pad .palette-i:focus { outline-offset: -3px; box-shadow: none; }
 .hint-ring { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: 2px; }
 
 /* what gachamod is waiting on (shell/Activity.tsx) */
-.tb-act { display: inline-flex; align-items: center; gap: var(--s-2); height: 2rem; max-width: 18rem; padding: 0 var(--s-2); margin-right: var(--s-1); flex: none;
+.tb-act { display: inline-flex; align-items: center; gap: var(--s-2); height: 2rem; max-width: 20rem; padding: 0 var(--s-2); margin-right: var(--s-1); flex: none;
   border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--t-small); }
 .tb-act:hover { background: var(--hover); color: var(--text); }
 .tb-act .spin { width: .85rem; height: .85rem; }

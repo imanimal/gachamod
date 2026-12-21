@@ -16,7 +16,7 @@ import { allGames, back, currentGame, emitApp, forward, go, onRoute, currentRout
 import { applyGameTheme, setThemePick, themePick, watchSystemScheme } from "./lib/theme";
 import { chillPref, HIDDEN_THEME, onKonami, watchKonamiKeys } from "./lib/fun";
 import { Seasonal } from "./ui/Seasonal";
-import { warmUp } from "./lib/warmup";
+import { rememberScreen, screenKey, warmScreens, warmUp } from "./lib/warmup";
 import { refreshGameData } from "./lib/remoteGames";
 import { installKeys } from "./lib/keys";
 import { installGamepad } from "./lib/gamepad";
@@ -148,8 +148,12 @@ export function App() {
   useEffect(() => { applyGameTheme(game); }, [game?.id, game?.theme, game?.accent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => watchSystemScheme(currentGame), []);
 
-  // first open of a game this session: its character list and a scan, in the background
-  useEffect(() => { if (game) void warmUp(game); }, [game?.id, game?.modsDir]); // eslint-disable-line react-hooks/exhaustive-deps
+  // first open of a game this session: its character list and a scan, in the background, and each screen's pictures
+  // fetched and decoded while the opening screen shows
+  useEffect(() => { if (game) { void warmUp(game); warmScreens(game.id, currentRoute()); } }, [game?.id, game?.modsDir]); // eslint-disable-line react-hooks/exhaustive-deps
+  // what each screen shows in view, for the next start's warmScreens
+  const screenNow = screenKey(route);
+  useEffect(() => (loaded && game ? rememberScreen(game.id, currentRoute()) : undefined), [loaded, game?.id, screenNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a game starting or stopping
   useEffect(() => held(gamesApi.onState((p) => { patchGame(p.game, { running: p.running }); })), []);
@@ -267,8 +271,13 @@ export function App() {
       palette: (typed) => openPalette(typed, !!typed), sidebar: toggleSide, menu: menuForFocus,
     });
     const offPad = installGamepad({
-      // the sidebar's order, the same as Ctrl+1 to Ctrl+6
-      nextView: (d) => { const cur = KEY_VIEWS.indexOf(routeRef.current); go(KEY_VIEWS[cur < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (cur + d + KEY_VIEWS.length) % KEY_VIEWS.length]!); },
+      // the sidebar's order, the same as Ctrl+1 to Ctrl+6, unless the page takes the bumpers itself (a character's
+      // outfit tabs in Mods cancel "padtabs")
+      nextView: (d) => {
+        if (!window.dispatchEvent(new CustomEvent("padtabs", { detail: d, cancelable: true }))) return;
+        const cur = KEY_VIEWS.indexOf(routeRef.current);
+        go(KEY_VIEWS[cur < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (cur + d + KEY_VIEWS.length) % KEY_VIEWS.length]!);
+      },
       nextGame, back: () => back(), play, menu: menuForFocus, palette: () => openPalette(),
     });
     const offMouse = installGlobalInput();

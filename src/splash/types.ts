@@ -22,6 +22,10 @@ export interface IntroCtx {
   tint: IntroTint | null;
   /** Aborted when the user skips: stop any loops (requestAnimationFrame, timers). */
   signal: AbortSignal;
+  /** How fast the opening plays (1.25: a fifth shorter than its timings say). The shell sets every animation on the
+      stage and on the app to this playback rate while it plays, so keyframe times stay as designed; a clock of the
+      intro's own (performance.now in a requestAnimationFrame loop) multiplies its elapsed time by it. */
+  rate: number;
 }
 
 /** The theme in use as an intro's colours (splash/tint.ts reads them), each "#rrggbb". */

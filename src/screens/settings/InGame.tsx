@@ -5,7 +5,7 @@
 import { Panel, Toggle } from "../../ui/kit";
 import type { GameState } from "../../lib/api";
 import { useGame } from "../../lib/store";
-import { autoReloadPref } from "../../lib/reload";
+import { autoReloadPref, preloadSoonPref } from "../../lib/reload";
 import { reloadShortcutPref } from "../../lib/prefs";
 import { InGamePanel } from "../ingame/InGamePanel";
 import { KeyListPanel } from "../ingame/KeyListPanel";
@@ -40,6 +40,7 @@ export function ReloadSection() {
           <ReloadAfterChangeSwitch />
         </SetRow>
         <GoBackRow key={game.id} game={game} />
+        <PreloadRow key={`p-${game.id}`} game={game} />
       </div>
       <div className="set-hotkeys">
         <HotkeyField label={t("Reload mods in game")} value={reload} bareF reloadKey="" reset="F10"
@@ -59,6 +60,19 @@ function GoBackRow({ game }: { game: GameState }) {
       tip={t("When you switch back to the game after a change, gachamod reloads the mods there")}>
       <Toggle checked={on}
         onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
+    </SetRow>
+  );
+}
+
+/** "Load only skins you'll switch to soon" for one game: fewer mods loaded, so each reload is quicker. */
+function PreloadRow({ game }: { game: GameState }) {
+  const soon = preloadSoonPref(game.id);
+  const on = soon.use();
+  return (
+    <SetRow label={t("Load only skins you'll switch to soon")}
+      tip={t("Keeps loaded: skins on now, favourites, profile skins and characters you played lately. Other skins need one reload when you pick them. Reloads get faster")}>
+      <Toggle checked={on}
+        onChange={(v) => void soon.set(v, v ? t("{game} loads only skins you'll switch to soon", { game: gameShort(game) }) : t("{game} keeps every skin loaded", { game: gameShort(game) }))} />
     </SetRow>
   );
 }

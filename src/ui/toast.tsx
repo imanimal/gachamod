@@ -6,7 +6,9 @@
 // A toast can end its text with a place (lib/where.ts) as a link, "Settings › GameBanana › Browse", that opens it:
 // an Undo toast says where to change the thing back once the Undo is gone. The link is a button like the others for
 // Tab, F6 and the controller, and it counts toward the three lines.
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+// While a mod's details are open in Mods, toasts sit above the bar at their bottom, which holds the mod's switch
+// (useToastFloor), and come back down when they close.
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Icon } from "./Icon";
 import { english, t, tb } from "../lib/i18n";
 import { onCallDone } from "../lib/tauri";
@@ -114,6 +116,27 @@ export function dismissToast(id: number) {
   removers.forEach((r) => r(id));
 }
 
+// ── the floor: how far above the window's bottom edge the toasts sit, 0 for where they always are ──
+let floor = 0;
+const floorSubs = new Set<() => void>();
+const setFloor = (px: number) => { if (px === floor) return; floor = px; floorSubs.forEach((f) => f()); };
+const onFloor = (f: () => void) => { floorSubs.add(f); return () => { floorSubs.delete(f); }; };
+
+/** Keeps the toasts above the bar `ref` is in (a drawer's footer) while it's mounted, so a toast never covers what
+ *  the bar holds. */
+export function useToastFloor(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const el = ref.current?.closest<HTMLElement>(".drawer-f") ?? ref.current;
+    if (!el) return;
+    const measure = () => setFloor(Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top)));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { watch.disconnect(); window.removeEventListener("resize", measure); setFloor(0); };
+  }, [ref]);
+}
+
 /** Drawn again only when its toasts change, not with every page change: each toast measures its text after drawing,
  *  and a measure in the middle of a page change makes the browser lay out the new page then and there. */
 export const Toasts = memo(function Toasts() {
@@ -181,9 +204,10 @@ export const Toasts = memo(function Toasts() {
     setHeld((s) => { if (s.has(id) === now) return s; const n = new Set(s); if (now) n.add(id); else n.delete(id); return n; });
   };
   const close = (id: number) => { ended(id); unhold(id); setList((l) => l.filter((x) => x.id !== id)); };
+  const lift = useSyncExternalStore(onFloor, () => floor);
 
   return (
-    <div className="toasts" role="status" aria-live="polite">
+    <div className="toasts" role="status" aria-live="polite" style={lift ? { bottom: `calc(${lift}px + var(--s-3))` } : undefined}>
       {list.map((item) => (
         <ToastView key={item.id} item={item} held={held.has(item.id)} hold={(why, on) => hold(item.id, why, on)}
           close={() => close(item.id)} done={() => leaveRef.current(item.id)} />

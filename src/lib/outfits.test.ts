@@ -1,7 +1,7 @@
 // Tests for reading an official outfit from a mod's name (the same cases as outfits.rs, so Browse and the library
 // agree), and for looking outfits up.
 import { describe, expect, it } from "vitest";
-import { findOutfit, modOutfit, outfitFromName, outfitFromNames, outfitsOf, words } from "./outfits";
+import { USUAL_LOOK, findOutfit, modOutfit, outfitFromName, outfitFromNames, outfitsOf, pickedSkin, skinOf, skinTabsOf, words } from "./outfits";
 
 const id = (game: string, ch: string, name: string) => outfitFromName(game, ch, name)?.id ?? null;
 
@@ -50,5 +50,22 @@ describe("outfits", () => {
     expect(findOutfit("gi", "Traveler", "as-heaven-and-earth-are-made-anew")?.name).toBe("As Heaven and Earth Are Made Anew");
     expect(modOutfit({ game: "zzz", character: "Ellen Joe", outfit: "on-campus" })?.name).toBe("On Campus");
     expect(modOutfit({ game: "zzz", character: "Ellen Joe", outfit: null })).toBeNull();
+  });
+
+  it("puts each mod under one tab on its character's page", () => {
+    const mods = [{ outfit: null }, { outfit: "sea-breeze-dandelion" }, { outfit: USUAL_LOOK }];
+    const tabs = skinTabsOf("gi", "Jean", mods);
+    expect(tabs.map((o) => o.id)).toEqual(["sea-breeze-dandelion", "gunnhildrs-legacy"]);
+    // a mod for the usual look and an outfit has no outfit (outfits.rs), so it is under the usual one
+    expect(mods.map((m) => skinOf(m, tabs))).toEqual([USUAL_LOOK, "sea-breeze-dandelion", USUAL_LOOK]);
+    // an outfit set under another character's name gets a tab of its own; one nobody has goes under the usual one
+    const moved = skinTabsOf("gi", "Jean", [{ outfit: "as-heaven-and-earth-are-made-anew" }]);
+    expect(moved.map((o) => o.id)).toEqual(["sea-breeze-dandelion", "gunnhildrs-legacy", "as-heaven-and-earth-are-made-anew"]);
+    expect(skinOf({ outfit: "nope" }, tabs)).toBe(USUAL_LOOK);
+    // no tabs for a character with only the usual look
+    expect(skinTabsOf("gi", "Raiden Shogun", [{ outfit: null }])).toEqual([]);
+    expect(pickedSkin(undefined, tabs)).toBe(USUAL_LOOK);
+    expect(pickedSkin("gunnhildrs-legacy", tabs)).toBe("gunnhildrs-legacy");
+    expect(pickedSkin("nope", tabs)).toBe(USUAL_LOOK);
   });
 });

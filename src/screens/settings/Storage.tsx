@@ -1,19 +1,23 @@
 // Settings › Storage: where disk space goes. The total, a breakdown by category, game or character, the biggest mods,
-// mods installed twice, the backups, and a few cleaning suggestions that show only when they would free a fair amount
-// and stay hidden once dismissed (a button brings them back). Mod sizes come from the library at once; the rest is measured off the UI thread
-// (gacha-core storage.rs) and can be skipped, starting when the page first shows (or a search draws a panel), not when
-// Settings opens. The report lives for the session, and mod changes anywhere update it.
+// mods installed twice, Mods cleanup, the backups, and a few cleaning suggestions that show only when they would free a
+// fair amount and stay hidden once dismissed (a button brings them back). Mod sizes come from the library at once; the
+// rest is measured right after in the background (gacha-core storage.rs), with how far it is shown in place, starting
+// when the page first shows (or a search draws a panel), not when Settings opens. Pause stops it for now, and the page
+// measures again the next time it shows, also when the report is old. The report lives for the session, and mod
+// changes anywhere update it. Every list has a search, filters that fit it and a sort (ListTools.tsx).
 // Everything gachamod keeps has a row here with a size, what it is and a button that opens it; what gachamod can
 // make again has a Clear, and the author's copies of changed mod files can be cleared after a question.
-// Owner: SYSTEM area.
+// Mods cleanup (CleanupPanel) lists mods to clear with why, and holds "Clear unused mods after", whose daily run the
+// window asks for once after it starts (`cleanupAtStart`). Owner: SYSTEM area.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Badge, Button, Confirm, IconButton, Panel, SearchField, Segmented, Select, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
+import { Badge, Button, Confirm, IconButton, Panel, Progress, Segmented, Select, Spinner, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { modAdult } from "../library/Preview";
 import { useAdult } from "../../lib/adult";
 import { SelectionBar, ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
 import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
+import { FolderLine, ListBar, ageFits, ageOptions, sizeFits, sizeOptions, sortList, sortOptions, useListState, type AgePick, type SizePick } from "./ListTools";
 import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
 import { pref } from "../../lib/prefs";
 import { SetRow } from "./parts";
@@ -45,7 +49,11 @@ const scopeSubs = new Set<() => void>();
 const setScope = (s: GameId | "all") => { scope = s; scopeSubs.forEach((f) => f()); };
 const useScope = () => useSyncExternalStore((f) => { scopeSubs.add(f); return () => scopeSubs.delete(f); }, () => scope);
 
-let skipped = false;
+/** Pause was pressed: the full measure that runs now stops, and the next time the page shows it measures again. */
+let paused = false;
+/** A report older than this is measured again when the page shows. */
+const STALE_SECS = 10 * 60;
+const needsMeasure = () => !state.measuring && (!state.report || !state.report.complete || Date.now() / 1000 - state.report.measuredAt > STALE_SECS);
 
 // what the window keeps in saved page data (lib/cacheKeys.ts), shown as a row
 let browserBytes = -1;
@@ -63,18 +71,21 @@ type CacheLimit = "auto" | "500" | "250" | "100";
 const CACHE_LIMITS: CacheLimit[] = ["auto", "500", "250", "100"];
 const cacheLimitPref = pref<CacheLimit>("storage.window-cache", "250", (r) => CACHE_LIMITS.find((x) => x === r), (v) => v);
 
-/** Read the library's sizes at once, then measure everything else. One measure runs at a time. */
+/** Read the library's sizes at once, then measure everything else in the background. One measure runs at a time. A
+ *  paused measure keeps the full report from before, when there is one, over the part it got to. */
 async function measure() {
   if (state.measuring) return;
-  skipped = false;
+  paused = false;
   setState({ measuring: true, step: null, error: null });
   refreshBrowser();
   void loadBackups();
   const off = held(storage.onProgress((step) => setState({ step })));
   try {
     if (!state.report) setState({ report: await storage.measure(false) });
-    // Skip pressed during the first pass: the full pass doesn't start
-    if (!skipped) setState({ report: await storage.measure(true) });
+    if (!paused) {
+      const full = await storage.measure(true);
+      if (full.complete || !state.report?.complete) setState({ report: full });
+    }
   } catch (e) {
     // with nothing measured the panels say why in place of the wait; with a report the toast does
     if (state.report) toast(errorText(e), true); else setState({ error: errorText(e) });
@@ -82,20 +93,32 @@ async function measure() {
   finally { off(); setState({ measuring: false, step: null }); }
 }
 
-const skip = () => { skipped = true; storage.cancel().catch(() => {}); };
+const pause = () => { paused = true; storage.cancel().catch(() => {}); };
 
-/** The report. A panel drawn by itself (search results draw them one at a time) measures the first time it shows;
- *  the Storage page's own panels (`onPage`) wait for the page to show (`storageShown`), since Settings draws every
- *  page at once. */
+/** The report. A panel drawn by itself (search results draw them one at a time) measures when it shows; the Storage
+ *  page's own panels (`onPage`) wait for the page to show (`storageShown`), since Settings draws every page at once. */
 function useReport(onPage?: boolean) {
   const s = useStorage();
-  useEffect(() => { if (!onPage && !state.report && !state.measuring) void measure(); }, [onPage]);
+  useEffect(() => { if (!onPage && needsMeasure()) void measure(); }, [onPage]);
   return s;
 }
 
-/** Settings shows a page: the Storage page measures the first time it shows. */
+/** Settings shows a page: the Storage page measures when it shows without a full, recent report. */
 export function storageShown(page: string | null) {
-  if (page === "disk" && !state.report && !state.measuring) void measure();
+  if (page === "disk" && needsMeasure()) void measure();
+}
+
+/** How far the background measure is, in place: what it reads now, a bar, and Pause. */
+function MeasureLine({ step }: { step: StorageStep | null }) {
+  const value = step && step.total > 1 ? step.done / step.total : null;
+  return (
+    <div className="st-wait" role="status" aria-live="polite" title={t("This runs in the background. The rest of gachamod works meanwhile")}>
+      <Spinner />
+      <span className="st-wait-t">{stepText(step)}<span className="hint">{t("In the background")}</span></span>
+      <Progress value={value} label={t("How far the measure is")} />
+      <Button size="sm" variant="ghost" onClick={pause} title={t("Stops for now. Storage measures again the next time you open it")}>{t("Pause")}</Button>
+    </div>
+  );
 }
 
 const fromEntry = (m: ModEntry): StorageMod => ({ id: m.id, game: m.game, name: m.name, character: m.character, enabled: m.enabled || !!m.standby, bytes: m.sizeBytes,
@@ -698,7 +721,7 @@ function ItemRow({ game, item, showGame }: { game: GameId | null; item: StorageI
   const meta = [showGame && game ? shortOf(game) : "", countText(item)].filter(Boolean).join(" · ");
   return (
     <li className="st-item">
-      <span className="st-item-t" title={tip}><b>{itemLabel(item)}</b>{meta && <span className="hint">{meta}</span>}</span>
+      <span className="st-item-t" title={tip}><b>{itemLabel(item)}</b>{meta && <span className="hint">{meta}</span>}<FolderLine path={item.path} /></span>
       <span className="st-size">{formatBytes(item.bytes)}</span>
       <span className="st-acts">
         <ItemActions game={game} item={item} />
@@ -706,6 +729,18 @@ function ItemRow({ game, item, showGame }: { game: GameId | null; item: StorageI
       </span>
     </li>
   );
+}
+
+/** The words a search over the overview looks through for one item. */
+const itemWords = (game: GameId | null, item: StorageItem) =>
+  [itemLabel(item), itemTip(item, game), categoryLabel(item.category), item.name, item.path, game ? nameOf(game) : null, game ? shortOf(game) : null];
+
+/** What the total says under it: when it was measured, or that the rest is measured in the background. A paused or
+ *  stopped measure says when it carries on, never that something wasn't measured. */
+function totalHint(report: StorageReport, measuring: boolean): string {
+  if (measuring) return report.complete ? t("Measured {when}. Measuring again in the background", { when: timeAgo(report.measuredAt) }) : t("Mod sizes so far. The rest is being measured in the background");
+  if (report.complete) return t("Measured {when}", { when: timeAgo(report.measuredAt) });
+  return paused ? t("Mod sizes so far. The rest is measured the next time you open Storage") : t("Mod sizes so far. The rest is measured in the background");
 }
 
 export function StoragePanel({ onPage }: { onPage?: boolean }) {
@@ -716,6 +751,9 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
   const setView = (v: View) => { lastView = v; setViewState(v); };
   const [open, setOpen] = useState<StorageCategory | null>(null);
   const [allChars, setAllChars] = useState(false);
+  const ls = useListState("storage.overview", { sort: "size-desc", f: { size: "any" as SizePick } });
+  const words = searchWords(ls.q);
+  const fits = (bytes: number, ...texts: Array<string | null | undefined>) => sizeFits(bytes, ls.f.size) && matchesSearch(words, ...texts);
 
   const browser = useBrowserBytes();
   const live = useMemo(() => (report ? liveGames(report) : []), [report]);
@@ -730,9 +768,14 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
     const rows = CATEGORIES.map((c) => ({ c, items: [] as Array<{ game: GameId | null; item: StorageItem }>, bytes: 0 }));
     for (const g of inScope) for (const item of g.items) rows.find((r) => r.c === item.category)?.items.push({ game: g.game, item });
     for (const item of app) rows.find((r) => r.c === item.category)?.items.push({ game: null, item });
-    for (const r of rows) { r.items.sort((a, b) => b.item.bytes - a.item.bytes); r.bytes = r.items.reduce((s, x) => s + x.item.bytes, 0); }
+    for (const r of rows) r.bytes = r.items.reduce((s, x) => s + x.item.bytes, 0);
     return rows.filter((r) => r.bytes > 0);
   }, [inScope, app]);
+  // a search or a size shows the items that fit, under their categories, open
+  const narrowed = !!words.length || ls.f.size !== "any";
+  const shownCats = sortList(cats.map((r) => ({ ...r, items: sortList(r.items.filter((x) => fits(x.item.bytes, ...itemWords(x.game, x.item))), ls.sort,
+    { size: (x) => x.item.bytes, name: (x) => itemLabel(x.item) }) })).filter((r) => !narrowed || r.items.length),
+    ls.sort, { size: (r) => r.bytes, name: (r) => categoryLabel(r.c) });
 
   const chars = useMemo(() => {
     const by = new Map<string, { game: GameId; name: string | null; bytes: number; mods: number }>();
@@ -744,11 +787,17 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
       c.bytes += m.bytes; c.mods++;
       by.set(k, c);
     }
-    return [...by.values()].sort((a, b) => b.bytes - a.bytes);
+    return [...by.values()];
   }, [report, sc]);
+  const shownChars = sortList(chars.filter((c) => fits(c.bytes, c.name ?? t("No character"), nameOf(c.game), shortOf(c.game))), ls.sort,
+    { size: (c) => c.bytes, name: (c) => c.name ?? "" });
+  const maxChar = Math.max(0, ...chars.map((c) => c.bytes));
 
   const scopes = [{ value: "all", label: t("All games") }, ...live.map((g) => ({ value: g.game, label: gameName(games.find((x) => x.id === g.game)) || g.game }))];
   const appBytes = appItems.reduce((s, i) => s + i.bytes, 0);
+  const shownGames = sortList(live.filter((g) => fits(g.bytes, nameOf(g.game), shortOf(g.game))), ls.sort, { size: (g) => g.bytes, name: (g) => nameOf(g.game) });
+  const showShared = appBytes > 0 && fits(appBytes, t("Shared by all games"));
+  const nothing = <p className="hint">{t("Nothing matches. Clear filters shows everything again.")}</p>;
 
   return (
     <Panel title={t("Disk space")} icon="box" id="disk"
@@ -758,9 +807,7 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
         : <>
           <div className="st-head">
             <div className="st-total"><b>{formatBytes(total)}</b>
-              <span className="hint">{report.complete
-                ? t("Measured {when}", { when: timeAgo(report.measuredAt) })
-                : measuring ? t("Mods so far. Measuring the rest") : t("Only part was measured. Measure again for the rest")}</span>
+              <span className="hint">{totalHint(report, measuring)}</span>
             </div>
             <span className="st-pick">
               {scopes.length > 2 && <Select value={sc} onChange={(v) => setScope(v)} options={scopes} title={t("Which games to count")} />}
@@ -771,63 +818,73 @@ export function StoragePanel({ onPage }: { onPage?: boolean }) {
               ]} />
             </span>
           </div>
-          {measuring && <Waiting className="st-wait" what={stepText(step)}><Button size="sm" onClick={skip} title={t("Stop measuring and show what's measured so far")}>{t("Skip")}</Button></Waiting>}
-          <Tips report={report} />
-
-          {view === "category" && (
-            <ul className="st-rows">
-              {cats.map((r) => (
-                <li key={r.c} className="st-row">
-                  <button type="button" className="st-row-b" aria-expanded={open === r.c} onClick={() => setOpen(open === r.c ? null : r.c)} title={categoryTip(r.c)}>
-                    <span className="st-row-t">{categoryLabel(r.c)}</span>
-                    <Bar value={r.bytes} max={cats[0]?.bytes ?? 0} />
-                    <span className="st-size">{formatBytes(r.bytes)}</span>
-                  </button>
-                  {open === r.c && <ul className="st-items">{r.items.map((x, i) => <ItemRow key={`${x.game ?? ""}:${x.item.key}:${x.item.name ?? ""}:${i}`} game={x.game} item={x.item} showGame={sc === "all"} />)}</ul>}
-                </li>
-              ))}
-            </ul>
+          {measuring && <MeasureLine step={step} />}
+          {!measuring && !report.complete && (
+            <p className="hint row st-later"><span>{t("Copies are compared and the other folders measured when the rest is measured.")}</span>
+              <Button size="sm" icon="refresh" onClick={() => void measure()} title={t("Measures every folder now, in the background")}>{t("Measure now")}</Button></p>
           )}
+          <Tips report={report} />
+          <ListBar q={ls.q} onQ={ls.setQ} placeholder={view === "character" ? t("Search characters") : t("Search what takes space")}
+            filters={[{ value: ls.f.size, options: sizeOptions(), onChange: (v) => ls.setF("size", v as SizePick), title: t("Size") }]}
+            sort={ls.sort} sorts={sortOptions(["size", "name"])} onSort={ls.setSort} filtered={ls.filtered} onClear={ls.clear} />
 
-          {view === "game" && (
+          {view === "category" && (shownCats.length ? (
             <ul className="st-rows">
-              {live.map((g) => (
+              {shownCats.map((r) => {
+                const isOpen = narrowed || open === r.c;
+                return (
+                  <li key={r.c} className="st-row">
+                    <button type="button" className="st-row-b" aria-expanded={isOpen} onClick={() => setOpen(open === r.c ? null : r.c)} title={categoryTip(r.c)}>
+                      <span className="st-row-t">{categoryLabel(r.c)}{narrowed && <span className="hint">{tn(r.items.length, "{n} match", "{n} matches")}</span>}</span>
+                      <Bar value={r.bytes} max={Math.max(...cats.map((x) => x.bytes))} />
+                      <span className="st-size">{formatBytes(r.bytes)}</span>
+                    </button>
+                    {isOpen && <ul className="st-items">{r.items.map((x, i) => <ItemRow key={`${x.game ?? ""}:${x.item.key}:${x.item.name ?? ""}:${i}`} game={x.game} item={x.item} showGame={sc === "all"} />)}</ul>}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : nothing)}
+
+          {view === "game" && (shownGames.length || showShared ? (
+            <ul className="st-rows">
+              {shownGames.map((g) => (
                 <li key={g.game} className="st-row">
                   <button type="button" className="st-row-b" onClick={() => { setScope(g.game); setView("category"); }} title={t("Show what {game} uses, by category", { game: nameOf(g.game) })}>
                     <span className="st-row-t">{nameOf(g.game)}</span>
-                    <Bar value={g.bytes} max={Math.max(live[0]?.bytes ?? 0, appBytes)} />
+                    <Bar value={g.bytes} max={Math.max(...live.map((x) => x.bytes), appBytes)} />
                     <span className="st-size">{formatBytes(g.bytes)}</span>
                   </button>
                 </li>
               ))}
-              {appBytes > 0 && (
+              {showShared && (
                 <li className="st-row">
                   <button type="button" className="st-row-b" onClick={() => { setScope("all"); setView("category"); setOpen("app"); }} title={t("XXMI Launcher and gachamod data, which no single game owns")}>
                     <span className="st-row-t">{t("Shared by all games")}</span>
-                    <Bar value={appBytes} max={Math.max(live[0]?.bytes ?? 0, appBytes)} />
+                    <Bar value={appBytes} max={Math.max(...live.map((x) => x.bytes), appBytes)} />
                     <span className="st-size">{formatBytes(appBytes)}</span>
                   </button>
                 </li>
               )}
             </ul>
-          )}
+          ) : nothing)}
 
           {view === "character" && (
-            chars.length ? <>
+            !chars.length ? <p className="hint">{t("No mods yet.")}</p> : !shownChars.length ? nothing : <>
               <ul className="st-rows">
-                {(allChars ? chars : chars.slice(0, 15)).map((c) => (
+                {(allChars ? shownChars : shownChars.slice(0, 15)).map((c) => (
                   <li key={`${c.game}:${c.name ?? ""}`} className="st-row">
                     <button type="button" className="st-row-b" onClick={() => goIn(c.game, c.name ? { view: "library", character: c.name } : { view: "library" })}
                       title={c.name ? t("Show {name}'s mods", { name: c.name }) : t("Show the mods")}>
                       <span className="st-row-t">{c.name ?? t("No character")}<span className="hint">{[sc === "all" ? shortOf(c.game) : "", tn(c.mods, "{n} mod", "{n} mods")].filter(Boolean).join(" · ")}</span></span>
-                      <Bar value={c.bytes} max={chars[0]?.bytes ?? 0} />
+                      <Bar value={c.bytes} max={maxChar} />
                       <span className="st-size">{formatBytes(c.bytes)}</span>
                     </button>
                   </li>
                 ))}
               </ul>
-              {chars.length > 15 && <Button size="sm" variant="ghost" className="st-more" onClick={() => setAllChars(!allChars)}>{allChars ? t("Show fewer") : tn(chars.length - 15, "Show {n} more", "Show {n} more")}</Button>}
-            </> : <p className="hint">{t("No mods yet.")}</p>
+              {shownChars.length > 15 && <Button size="sm" variant="ghost" className="st-more" onClick={() => setAllChars(!allChars)}>{allChars ? t("Show fewer") : tn(shownChars.length - 15, "Show {n} more", "Show {n} more")}</Button>}
+            </>
           )}
         </>}
     </Panel>
@@ -852,35 +909,38 @@ function Measuring({ title, icon, id }: { title: string; icon: "sort" | "layers"
   return <Panel title={title} icon={icon} id={id}><NoReport /></Panel>;
 }
 
-/** The search box over a list, shown once the list is long enough to need one (or while it holds a search). */
-function ListSearch({ count, value, onChange, placeholder }: { count: number; value: string; onChange: (v: string) => void; placeholder: string }) {
-  if (count <= SEARCH_FROM && !value) return null;
-  return <div className="tl-bar"><SearchField value={value} onChange={onChange} placeholder={placeholder} /></div>;
-}
-const SEARCH_FROM = 5;
-
 const sizeMeta = (bytes: number, files?: number) => (
   <><span className="st-size">{formatBytes(bytes)}</span>{!!files && <span>{tn(files, "{n} file", "{n} files")}</span>}</>
 );
+
+/** The game filter of a list, from the games in it. Left out when the page's game picker already narrows it to one. */
+const gameFilter = (ids: GameId[], value: string, onChange: (v: string) => void) => ({
+  value, onChange, title: t("Game"),
+  options: [{ value: "all", label: t("All games") }, ...[...new Set(ids)].map((g) => ({ value: g, label: nameOf(g) }))],
+});
+
+type ModState = "all" | "on" | "off";
 
 export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
   const { report } = useReport(onPage);
   const sc = useScope();
   const adult = useAdult();
-  const [which, setWhich] = useState<"all" | "off">("all");
-  const [q, setQ] = useState("");
+  const ls = useListState("storage.biggest", { sort: "size-desc", f: { state: "all" as ModState, game: "all", size: "any" as SizePick, age: "any" as AgePick } });
   const [view, setView] = useListView("storage.biggest");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   if (!report) return <Measuring title={t("Biggest mods")} icon="sort" id="disk-big" />;
-  const mine = report.mods.filter((m) => (sc === "all" || m.game === sc) && (which === "all" || !m.enabled));
-  const words = searchWords(q);
-  const found = mine.filter((m) => matchesSearch(words, m.name, m.character, nameOf(m.game), shortOf(m.game)));
+  const game = sc !== "all" ? sc : ls.f.game;
+  const mine = report.mods.filter((m) => game === "all" || m.game === game);
+  const words = searchWords(ls.q);
+  const found = sortList(mine.filter((m) => (ls.f.state === "all" || m.enabled === (ls.f.state === "on")) && sizeFits(m.bytes, ls.f.size)
+    && ageFits(m.installedAt, ls.f.age) && matchesSearch(words, m.name, m.character, nameOf(m.game), shortOf(m.game), m.path)),
+    ls.sort, { size: (m) => m.bytes, date: (m) => m.installedAt, name: (m) => m.name });
   const sel = found.filter((m) => picked.has(`${m.game}:${m.id}`));
   const items: ThumbItem[] = found.map((m) => ({
     key: `${m.game}:${m.id}`,
     title: m.name,
-    sub: [m.character ?? "", sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ") || undefined,
-    meta: sizeMeta(m.bytes, m.files),
+    sub: <>{[m.character ?? t("No character"), sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ")}<FolderLine path={m.path} /></>,
+    meta: <>{sizeMeta(m.bytes, m.files)}<span title={new Date(m.installedAt * 1000).toLocaleString()}><Icon name="clock" />{t("Added {when}", { when: timeAgo(m.installedAt) })}</span></>,
     picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
     badge: m.enabled ? undefined : <Badge>{t("Off")}</Badge>,
     off: !m.enabled,
@@ -892,20 +952,20 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
     </>,
   }));
   return (
-    <Panel title={t("Biggest mods")} icon="sort" id="disk-big"
-      actions={<>
-        <Segmented size="sm" value={which} onChange={setWhich} label={t("Which mods")} options={[
-          { value: "all", label: t("All"), title: t("Every mod, biggest first") },
-          { value: "off", label: t("Off"), title: t("Mods that are turned off. The game skips them, but they still take space") },
-        ]} />
-        <ViewSwitch value={view} onChange={setView} />
-      </>}>
-      <ListSearch count={mine.length} value={q} onChange={setQ} placeholder={t("Search mods")} />
+    <Panel title={t("Biggest mods")} icon="sort" id="disk-big" count={found.length || undefined} actions={<ViewSwitch value={view} onChange={setView} />}>
+      {mine.length > 0 && <ListBar q={ls.q} onQ={ls.setQ} placeholder={t("Search mods, characters, or folders")} sort={ls.sort} onSort={ls.setSort}
+        sorts={sortOptions(["size", "date", "name"])} filtered={ls.filtered} onClear={ls.clear} filters={[
+          sc === "all" && gameFilter(report.mods.map((m) => m.game), ls.f.game, (v) => ls.setF("game", v)),
+          { value: ls.f.state, onChange: (v) => ls.setF("state", v as ModState), title: t("On or off"), options: [
+            { value: "all", label: t("On and off") }, { value: "on", label: t("Only on") }, { value: "off", label: t("Only off") }] },
+          { value: ls.f.size, options: sizeOptions(), onChange: (v) => ls.setF("size", v as SizePick), title: t("Size") },
+          { value: ls.f.age, options: ageOptions(), onChange: (v) => ls.setF("age", v as AgePick), title: t("Added") },
+        ]} />}
       {!mine.length
-        ? <p className="hint">{which === "off" ? t("No mod is turned off.") : t("No mods yet.")}</p>
+        ? <p className="hint">{t("No mods yet.")}</p>
         : !items.length
-          ? <p className="hint">{t("No mod matches the search.")}</p>
-          : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${sc}:${which}:${q}`} min="12rem" selected={picked} onSelect={setPicked} />}
+          ? <p className="hint">{t("No mod matches. Clear filters shows them all again.")}</p>
+          : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${game}:${ls.key}`} min="12rem" selected={picked} onSelect={setPicked} />}
       <SelectionBar count={sel.length} onClear={() => setPicked(new Set())}>
         <Button size="sm" variant="danger" icon="trash" onClick={() => { setPicked(new Set()); void trashMods(sel); }}
           title={t("Moves them to the trash. Undo puts them back")}>{t("Move to trash")}</Button>
@@ -916,25 +976,32 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
 
 // ── mods installed twice ──
 
+type DupKind = "all" | "same" | "download";
+
 export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
   const { report, measuring } = useReport(onPage);
   const sc = useScope();
   const adult = useAdult();
   const [busy, setBusy] = useState<string | null>(null);
-  const [q, setQ] = useState("");
+  const ls = useListState("storage.copies", { sort: "size-desc", f: { kind: "all" as DupKind, game: "all", size: "any" as SizePick } });
   const [view, setView] = useListView("storage.copies");
   if (!report) return <Measuring title={t("Mods installed twice")} icon="layers" id="disk-dupes" />;
   const mods = new Map(report.mods.map((m) => [m.id, m]));
-  const all = report.duplicates.filter((d) => (sc === "all" || d.game === sc) && mods.has(d.keep) && d.remove.some((id) => mods.has(id)))
+  const game = sc !== "all" ? sc : ls.f.game;
+  const all = report.duplicates.filter((d) => (game === "all" || d.game === game) && mods.has(d.keep) && d.remove.some((id) => mods.has(id)))
     .map((d) => ({ ...d, remove: d.remove.filter((id) => mods.has(id)) }));
-  const words = searchWords(q);
-  const groups = all.filter((d) => [d.keep, ...d.remove].some((id) => { const m = mods.get(id)!; return matchesSearch(words, m.name, m.character, nameOf(m.game)); }));
+  const words = searchWords(ls.q);
+  const newest = (d: StorageDuplicate) => Math.max(...[d.keep, ...d.remove].map((id) => mods.get(id)!.installedAt));
+  const groups = sortList(all.filter((d) => (ls.f.kind === "all" || d.kind === ls.f.kind) && sizeFits(d.bytes, ls.f.size)
+    && [d.keep, ...d.remove].some((id) => { const m = mods.get(id)!; return matchesSearch(words, m.name, m.character, nameOf(m.game), m.path); })),
+    ls.sort, { size: (d) => d.bytes, date: newest, name: (d) => mods.get(d.keep)!.name });
   const copies = (d: StorageDuplicate): ThumbItem[] => [d.keep, ...d.remove].map((id) => {
     const m = mods.get(id)!;
     return {
       key: id,
       title: m.name,
-      sub: [m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].join(" · "),
+      sub: <>{[m.character ?? "", m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].filter(Boolean).join(" · ")}<FolderLine path={m.path} /></>,
+      meta: sizeMeta(m.bytes, m.files),
       picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
       badge: id === d.keep ? <Badge tone="ok">{t("Stays")}</Badge> : <Badge>{t("Goes to trash")}</Badge>,
       off: !m.enabled,
@@ -947,8 +1014,8 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
   const run = async (key: string, list: StorageDuplicate[]) => { setBusy(key); try { await removeCopies(list); } finally { setBusy(null); } };
   const keepLabel = (d: StorageDuplicate) => {
     const keep = mods.get(d.keep)!;
-    const newest = d.remove.every((id) => (mods.get(id)?.installedAt ?? 0) <= keep.installedAt);
-    return newest ? t("Keep newest") : t("Keep the one on");
+    const newestKept = d.remove.every((id) => (mods.get(id)?.installedAt ?? 0) <= keep.installedAt);
+    return newestKept ? t("Keep newest") : t("Keep the one on");
   };
   return (
     <Panel title={t("Mods installed twice")} icon="layers" id="disk-dupes" count={all.length || undefined}
@@ -957,11 +1024,19 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
         {same.length > 1 && <Button size="sm" busy={busy === "all"} onClick={() => void run("all", same)}
           title={t("Keeps one copy of each mod with the same files and moves the others to the trash. Undo puts them back")}>{t("Keep one of each")}</Button>}
       </>}>
-      <ListSearch count={all.length} value={q} onChange={setQ} placeholder={t("Search mods")} />
+      {all.length > 0 && <ListBar q={ls.q} onQ={ls.setQ} placeholder={t("Search mods, characters, or folders")} sort={ls.sort} onSort={ls.setSort}
+        sorts={sortOptions(["size", "date", "name"])} filtered={ls.filtered} onClear={ls.clear} filters={[
+          sc === "all" && gameFilter(report.duplicates.map((d) => d.game), ls.f.game, (v) => ls.setF("game", v)),
+          { value: ls.f.kind, onChange: (v) => ls.setF("kind", v as DupKind), title: t("Kind of copy"), options: [
+            { value: "all", label: t("Every kind of copy") }, { value: "same", label: t("Same files") }, { value: "download", label: t("Same download, edited since") }] },
+          { value: ls.f.size, options: sizeOptions(), onChange: (v) => ls.setF("size", v as SizePick), title: t("Space to free") },
+        ]} />}
       {!all.length
-        ? <p className="hint">{report.complete ? t("No mod is installed twice.") : measuring ? t("Copies are compared once the rest is measured.") : t("Copies weren't compared. Measure again to look for them.")}</p>
+        ? (report.complete ? <p className="hint">{t("No mod is installed twice.")}</p>
+          : <p className="hint row"><span>{measuring ? t("Copies are compared in the background, once the other folders are measured.") : t("Copies are compared the next time you open Storage.")}</span>
+            {!measuring && <Button size="sm" icon="refresh" onClick={() => void measure()} title={t("Measures every folder now, in the background")}>{t("Compare now")}</Button>}</p>)
         : !groups.length
-          ? <p className="hint">{t("No mod matches the search.")}</p>
+          ? <p className="hint">{t("No mod matches. Clear filters shows them all again.")}</p>
           : <ul className="st-dupes">
             {groups.map((d) => {
               const key = `${d.game}:${d.keep}`;
@@ -1079,9 +1154,7 @@ async function restoreBackup(e: BackupEntry) {
   } catch (err) { toast(errorText(err), true); }
 }
 
-type BkSort = "newest" | "biggest";
 type BkAge = "7" | "30" | "all";
-let lastBkSort: BkSort = "newest";
 
 const BK_ICON: Record<BackupEntry["kind"], IconName> = { mod: "mods", database: "database", settings: "settings", reset: "history", other: "file" };
 
@@ -1090,9 +1163,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   const { report } = useStorage();
   const sc = useScope();
   const adult = useAdult();
-  const [sort, setSortState] = useState<BkSort>(lastBkSort);
-  const setSort = (s: BkSort) => { lastBkSort = s; setSortState(s); };
-  const [q, setQ] = useState("");
+  const ls = useListState("storage.backups", { sort: "date-desc", f: { kind: "all", game: "all", age: "any" as AgePick, size: "any" as SizePick } });
   const [view, setView] = useListView("storage.backups");
   const [age, setAge] = useState<BkAge>("30");
   const [busy, setBusy] = useState<string | null>(null);
@@ -1100,28 +1171,33 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   // a panel drawn by itself (a search result) reads the folder the first time it shows; the page's own waits for a measure
   useEffect(() => { if (!onPage && !bk.list && !bk.loading) void loadBackups(); }, [onPage]);
 
-  const mine = useMemo(() => {
-    const l = (list ?? []).filter((e) => sc === "all" || e.game === sc);
-    return sort === "biggest" ? [...l].sort((a, b) => b.bytes - a.bytes) : l;
-  }, [list, sc, sort]);
+  const game = sc !== "all" ? sc : ls.f.game;
+  const mine = useMemo(() => (list ?? []).filter((e) => game === "all" || e.game === game), [list, game]);
   const modOf = (e: BackupEntry) => (e.kind === "mod" && e.game && e.modId ? mods.get(bkKey(e.game, e.modId)) : undefined);
-  const words = searchWords(q);
-  const found = mine.filter((e) => { const m = modOf(e); return matchesSearch(words, backupTitle(e), m?.name, m?.character, e.game ? nameOf(e.game as GameId) : null); });
+  const words = searchWords(ls.q);
+  const titleOf = (e: BackupEntry) => modOf(e)?.name ?? backupTitle(e);
+  const found = sortList(mine.filter((e) => {
+    const m = modOf(e);
+    return (ls.f.kind === "all" || e.kind === ls.f.kind) && ageFits(e.at, ls.f.age) && sizeFits(e.bytes, ls.f.size)
+      && matchesSearch(words, backupTitle(e), m?.name, m?.character, e.game ? nameOf(e.game as GameId) : null, e.path);
+  }), ls.sort, { size: (e) => e.bytes, date: (e) => e.at, name: titleOf });
   const cut = age === "all" ? Infinity : Date.now() / 1000 - Number(age) * 86_400;
   const old = mine.filter((e) => e.at < cut);
   const oldBytes = old.reduce((s, e) => s + e.bytes, 0);
   const folder = list?.[0]?.path.replace(/[\\/][^\\/]*$/, "") ?? (error ? backupsFolder(report) : null);
   const openFolder = () => { if (folder) shell.openPath(folder).catch((e) => toast(errorText(e), true)); };
   const run = async (key: string, f: () => Promise<void>) => { setBusy(key); try { await f(); } finally { setBusy(null); } };
+  const kinds = [...new Set((list ?? []).map((e) => e.kind))];
+  const kindLabel: Record<BackupEntry["kind"], string> = { mod: t("Mod files"), database: t("Database copies"), settings: t("Settings"), reset: t("Reset data"), other: t("Other") };
 
   const items: ThumbItem[] = found.map((e) => {
     const m = modOf(e);
-    const game = sc === "all" && e.game ? shortOf(e.game as GameId) : "";
+    const g = sc === "all" && e.game ? shortOf(e.game as GameId) : "";
     return {
       key: e.id,
       // a mod's backup is named after the mod, with the change under it; one of a mod that's gone says what changed
       title: m ? m.name : backupTitle(e),
-      sub: [m ? backupTitle(e) : "", m?.removed ? t("Removed mod") : "", game].filter(Boolean).join(" · ") || undefined,
+      sub: <>{[m ? backupTitle(e) : "", m?.character ?? "", m?.removed ? t("Removed mod") : "", g].filter(Boolean).join(" · ")}<FolderLine path={e.path} /></>,
       meta: <>{sizeMeta(e.bytes, e.kind === "mod" ? e.files : 0)}<span title={new Date(e.at * 1000).toLocaleString()}><Icon name="clock" />{timeAgo(e.at)}</span></>,
       picture: m ? { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" } : { src: null, icon: BK_ICON[e.kind] },
       open: m && !m.removed ? () => openMod(m) : undefined,
@@ -1136,12 +1212,8 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
   });
 
   return (
-    <Panel title={t("Backups")} icon="history" id="disk-backups"
+    <Panel title={t("Backups")} icon="history" id="disk-backups" count={found.length || undefined}
       actions={<>
-        <Segmented size="sm" value={sort} onChange={setSort} label={t("Sort backups")} options={[
-          { value: "newest", label: t("Newest"), title: t("Newest first") },
-          { value: "biggest", label: t("Biggest"), title: t("Biggest first") },
-        ]} />
         <ViewSwitch value={view} onChange={setView} />
         {folder && <IconButton size="sm" icon="folder" label={t("Open the backups folder")} onClick={openFolder} />}
       </>}>
@@ -1150,15 +1222,22 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
           <Button size="sm" icon="refresh" busy={loading} onClick={() => void loadBackups()} title={t("Read the backups folder again")}>{t("Try again")}</Button>
           {folder && <Button size="sm" variant="ghost" icon="folder" onClick={openFolder}>{t("Open folder")}</Button>}</p>
       )}
-      <ListSearch count={mine.length} value={q} onChange={setQ} placeholder={t("Search backups")} />
+      {!!list?.length && <ListBar q={ls.q} onQ={ls.setQ} placeholder={t("Search backups, mods, or folders")} sort={ls.sort} onSort={ls.setSort}
+        sorts={sortOptions(["date", "size", "name"])} filtered={ls.filtered} onClear={ls.clear} filters={[
+          sc === "all" && gameFilter((list ?? []).flatMap((e) => (e.game ? [e.game as GameId] : [])), ls.f.game, (v) => ls.setF("game", v)),
+          { value: ls.f.kind, onChange: (v) => ls.setF("kind", v), title: t("Kind of backup"),
+            options: [{ value: "all", label: t("Every kind") }, ...kinds.map((k) => ({ value: k, label: kindLabel[k] }))] },
+          { value: ls.f.age, options: ageOptions(), onChange: (v) => ls.setF("age", v as AgePick), title: t("Made") },
+          { value: ls.f.size, options: sizeOptions(), onChange: (v) => ls.setF("size", v as SizePick), title: t("Size") },
+        ]} />}
       {!list
         ? (error ? null : <Waiting what={t("Reading backups")} />)
         : !mine.length
           ? <p className="hint">{t("No backups.")}</p>
           : <>
             {items.length
-              ? <ThumbList items={items} view={view} label={t("Backups")} page={15} reset={`${sc}:${sort}:${q}`} min="12rem" selected={picked} onSelect={setPicked} />
-              : <p className="hint">{t("No backup matches the search.")}</p>}
+              ? <ThumbList items={items} view={view} label={t("Backups")} page={15} reset={`${game}:${ls.key}`} min="12rem" selected={picked} onSelect={setPicked} />
+              : <p className="hint">{t("No backup matches. Clear filters shows them all again.")}</p>}
             <SelectionBar count={found.filter((e) => picked.has(e.id)).length} onClear={() => setPicked(new Set())} label={t("Selected backups")}>
               <Button size="sm" variant="danger" icon="trash" busy={busy === "sel"}
                 onClick={() => { const sel = found.filter((e) => picked.has(e.id)); setPicked(new Set()); void run("sel", () => recycleBackups(sel)); }}

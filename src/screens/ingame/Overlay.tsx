@@ -43,12 +43,13 @@ import { Downloads } from "../downloads/Downloads";
 import { boundAction, isNewSkin, markShown, newSkinTip, reloadLive, useLive } from "./data";
 import { useKeyList } from "./KeyListParts";
 import { KeysTab } from "./OverlayKeys";
+import { ProfilesTab } from "./OverlayProfiles";
 import "./overlay.css";
 
 // Keys has no page of its own in the app: it shows over whatever page the menu is on, until another tab or page opens
-type Tab = "mine" | "keys" | "browse" | "downloads";
-const TABS: Tab[] = ["mine", "keys", "browse", "downloads"];
-const VIEW_OF: Record<Exclude<Tab, "keys">, View> = { mine: "library", browse: "browse", downloads: "downloads" };
+type Tab = "mine" | "keys" | "profiles" | "browse" | "downloads";
+const TABS: Tab[] = ["mine", "keys", "profiles", "browse", "downloads"];
+const VIEW_OF: Record<Exclude<Tab, "keys" | "profiles">, View> = { mine: "library", browse: "browse", downloads: "downloads" };
 /** The tab a page shows in, or null for a page only the app's own window has. */
 const tabOf = (r: Route): Tab | null => (r.view === "library" ? "mine" : r.view === "browse" ? "browse" : r.view === "downloads" ? "downloads" : null);
 /** Mods with no character sit under this name, last in the list. */
@@ -168,7 +169,9 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const route = useRoute();
   /** The page Keys was picked on: Keys shows while that page does, so any page opened after it leaves Keys. */
   const [keysAt, setKeysAt] = useState<Route | null>(null);
-  const tab: Tab = keysOn && keysAt === route ? "keys" : tabOf(route) ?? "mine";
+  /** The same for Profiles. */
+  const [profilesAt, setProfilesAt] = useState<Route | null>(null);
+  const tab: Tab = keysOn && keysAt === route ? "keys" : profilesAt === route ? "profiles" : tabOf(route) ?? "mine";
   const tabRef = useRef(tab);
   tabRef.current = tab;
   /** How many downloads are running or waiting, or failed when none are, for the tab's name (OnlineOverlays counts). */
@@ -195,12 +198,17 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const setTab = useCallback((next: Tab) => {
     setDetail(null);
     setKeysQ("");
-    if (next === "keys") { setKeysAt(currentRoute()); return; }
+    if (next === "keys") { setProfilesAt(null); setKeysAt(currentRoute()); return; }
     setKeysAt(null);
+    if (next === "profiles") { setProfilesAt(currentRoute()); return; }
+    setProfilesAt(null);
     go({ view: VIEW_OF[next] });
   }, []);
   const openKeySettings = useCallback(() => {
     skinMenu.openInApp(game, { view: "settings", section: "keylist" }).catch((e) => toast(errorText(e), true));
+  }, [game]);
+  const openProfiles = useCallback(() => {
+    skinMenu.openInApp(game, { view: "profiles" }).catch((e) => toast(errorText(e), true));
   }, [game]);
   /** A mod's Toggles tag: its keys on the Keys tab, or the key list's settings while the key list is off. */
   const keysOf = (m: ModEntry) => {
@@ -306,6 +314,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
     setSel(null);
     go({ view: "library" });
     setKeysAt(openTab === "keys" ? currentRoute() : null);
+    setProfilesAt(null);
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
   // a tile that goes away (another character, tab or a mod's details) sends no mouseleave or blur
   useEffect(() => setHint(null), [tab, who?.name, detail]);
@@ -533,13 +542,14 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
   const tipFor = (character: string, fresh: boolean) => (on: boolean) => setHint(on && fresh ? newSkinTip(character) : null);
   const listKey = kl.list?.settings.key;
   /** The keys for what has the focus, along the bottom: [keys, what they do, a longer tip]. */
-  const tabsChip: [string, string, string] = ["Tab", t("Tabs"), keysOn ? t("Tab or the bumpers switch between My mods, Keys, Browse, and Downloads")
-    : t("Tab or the bumpers switch between My mods, Browse, and Downloads")];
+  const tabsChip: [string, string, string] = ["Tab", t("Tabs"), keysOn ? t("Tab or the bumpers switch between My mods, Keys, Profiles, Browse, and Downloads")
+    : t("Tab or the bumpers switch between My mods, Profiles, Browse, and Downloads")];
   const escChip: [string, string, string] = ["Esc", tab === "browse" && route.user ? t("Back") : t("Close"),
     tab === "browse" && route.user ? t("Esc or B goes back to the mods")
       : tab === "keys" && listKey ? t("Esc, B, {key}, or {list} closes the menu", { key, list: listKey }) : t("Esc, B, or {key} closes the menu", { key })];
   const menuChip: [string, string, string] = ["Menu", t("More"), t("Right-click, Shift+F10, the Menu key, or the controller's menu button shows more")];
   const chips: Array<[string, string, string]> = tab === "keys" ? [["Enter", t("Rebind"), t("A click, Enter, or A on a key rebinds it")], tabsChip, escChip]
+    : tab === "profiles" ? [["Enter", t("Switch"), t("A click, Enter, or A switches to the profile in focus")], tabsChip, escChip]
     : tab === "mine" ? [["Enter", t("Pick"), t("Enter or A picks")],
       ...(shiftOk ? [["Shift+Enter", t("With others"), t("Shift+click or Shift+Enter turns it on next to the others")] as [string, string, string]] : []),
       ["I", t("Details"), t("I shows the details")], menuChip, tabsChip, escChip]
@@ -560,6 +570,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
             ...(keysOn ? [{ value: "keys" as const, label: t("Keys"), icon: "keyboard" as const,
               title: listKey ? t("The toggle keys of the mods showing now. {key} opens the menu on this tab (Tab switches)", { key: listKey })
                 : t("The toggle keys of the mods showing now (Tab switches)") }] : []),
+            { value: "profiles", label: t("Profiles"), icon: "profiles", title: t("Switch to another set of mods without leaving the game (Tab switches)") },
             { value: "browse", label: t("Browse"), icon: "browse", title: t("Mods for this game on GameBanana (Tab switches)") },
             { value: "downloads", label: downloading ? t("Downloads ({n})", { n: downloading }) : failed ? t("Downloads ({n} failed)", { n: failed }) : t("Downloads"), icon: "downloads",
               title: downloading ? tn(downloading, "{n} download running or waiting (Tab switches)", "{n} downloads running or waiting (Tab switches)")
@@ -569,7 +580,7 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
         {tab === "browse" && route.user !== undefined && <Button size="sm" variant="ghost" icon="left" onClick={leave} title={t("Back to the mods (Esc)")}>{t("Back")}</Button>}
         <span className="grow" />
         <IconButton icon="expand" label={t("Open in gachamod")} title={t("Open this page in the main gachamod window. The menu closes")}
-          onClick={() => { if (tab === "keys") openKeySettings(); else skinMenu.openInApp(game, route).catch((e) => toast(errorText(e), true)); }} />
+          onClick={() => { if (tab === "keys") openKeySettings(); else if (tab === "profiles") openProfiles(); else skinMenu.openInApp(game, route).catch((e) => toast(errorText(e), true)); }} />
         <IconButton icon="x" label={t("Close")} title={t("Close (Esc or {key})", { key })} onClick={close} />
       </header>
 
@@ -653,7 +664,9 @@ function Menu({ game, state, opened, openTab }: { game: GameId; state: GameState
             )}
           </>)
         ) : tab === "keys" ? (
-          <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} blurOf={blurOf} />
+          <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onScreen={lead} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} blurOf={blurOf} />
+        ) : tab === "profiles" ? (
+          <ProfilesTab game={game} onSay={say} onMake={openProfiles} />
         ) : tab === "browse" ? (
           // the app's own browser and creator pages, scrolling inside the menu
           <div className="ov-page ov-scroll" key={route.user ?? "mods"}>

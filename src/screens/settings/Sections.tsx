@@ -80,7 +80,7 @@ export function ModsSection() {
       {shown.length > 0 && (
         <div className="set-pergame one" id="set-pergame">
           <div className="set-pergame-h"><span />
-            <span title={t("When you turn on a mod and the character already has another one on. Sub-mods don't count")}>{t("Another skin already on")}</span>
+            <span title={t("When you turn on a mod and the character already has another mod on that changes the same parts, like a second outfit. Sub-mods and mods that change other parts, like a hair recolour or a bottom, stay on either way")}>{t("Another skin already on")}</span>
           </div>
           {shown.map((g) => <OneSkin key={g.id} game={g} />)}
         </div>
@@ -161,18 +161,17 @@ export function AdultRatingsSection() {
 }
 
 const ONE_SKIN: Array<{ value: string; label: string; title: string }> = [
-  { value: "ask", label: t("Ask"), title: t("When you turn a mod on, ask: turn the other off, keep both on, or make the new one a sub-mod of it. A mod that just installed turns the other off without asking, and Ctrl+Z puts it back") },
-  { value: "auto", label: t("Turn off"), title: t("Turn the other one off without asking, so two never load at once") },
-  { value: "0", label: t("Keep"), title: t("Keep both on without asking") },
+  { value: "auto", label: t("Swap"), title: t("Turn the other one off, so two outfits never load at once. For a few seconds the card that went off shows Keep both, which turns it back on, and Shift+click on a switch keeps both on from the start") },
+  { value: "0", label: t("Keep both"), title: t("Keep both on. If they change the same parts, the Conflict tag shows which one wins") },
 ];
 
 function OneSkin({ game }: { game: GameState }) {
-  // "1" is what older versions saved for the switch that was here: it asks now too
-  const [one, setOne] = useSetting(`${game.id}.oneSkin`, "ask");
+  // "ask" and "1" are what older versions saved (a question, and the switch that was here): both swap now
+  const [one, setOne] = useSetting(`${game.id}.oneSkin`, "auto");
   return (
     <div className="set-pergame-r">
       <span className="row"><GameBadge game={game} size={24} />{gameName(game)}</span>
-      <Segmented size="sm" label={t("{game}: another skin already on", { game: gameName(game) })} value={one === "auto" || one === "0" ? one : "ask"} onChange={setOne} options={ONE_SKIN} />
+      <Segmented size="sm" label={t("{game}: another skin already on", { game: gameName(game) })} value={one === "0" ? "0" : "auto"} onChange={setOne} options={ONE_SKIN} />
     </div>
   );
 }

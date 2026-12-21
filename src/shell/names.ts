@@ -45,7 +45,7 @@ const SECTIONS: Record<string, string> = {
   launch: t("Launch"), problems: t("Problems"), fixes: t("Fixes"), conflicts: t("Conflicts"), "key-clashes": t("Key clashes"),
   ingame: t("In game"), keylist: t("Key list in game"), reload: t("Reloading mods in game"), packs: t(".gmod files"),
   others: t("Mods from other managers"), makers: t("For mod makers"), hash: t("Find a hash"),
-  disk: t("Storage"), "disk-big": t("Biggest mods"), "disk-dupes": t("Mods installed twice"), "disk-cache": t("Picture and window caches"),
+  disk: t("Storage"), "disk-big": t("Biggest mods"), "disk-dupes": t("Mods installed twice"), "disk-clean": t("Mods cleanup"), "disk-cache": t("Picture and window caches"),
   "disk-backups": t("Backups"), "keylist-key": t("Key list key"), tester: t("Testing the in-game menu"), sharing: t("Sharing"),
   history: t("History"), dev: t("Files and logs"), extensions: t("Extensions"),
 };

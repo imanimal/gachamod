@@ -241,9 +241,13 @@ pub(crate) const HOLD_ON: u32 = 12;
 /// The lines for live.ini's [Constants]. `$open`, the on-screen flags, `$o<group>` and `$last` are always there: the
 /// gated mod inis read them, and the app reads `$o<group>` and `$last` from the saved values, whether the menu is on
 /// or not. `key_list`: the key list's own variables too.
+///
+/// With the menu on, `$open` and `$pg` (the open page, by its group; 0 for the list of characters) are kept across
+/// loads, so a reload (a profile switch, F10) opens the menu again on the page it was on (`$warm`, in [Present]).
+/// With it off `$open` is not kept: the gated mods' keys wait while it is 1.
 pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool) -> String {
     let mut o = Out::default();
-    o.l("global $open = 0");
+    o.l(if on { "global persist $open = 0" } else { "global $open = 0" });
     // the group that came on screen last, kept across loads: the character played last
     o.l("global persist $last = 0");
     for p in pages {
@@ -255,6 +259,8 @@ pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool) -> String {
     // out of view, and the next save writes that over them
     for p in pages { o.l(format!("post $o{} = 0", p.n)); }
     if on {
+        o.l("global persist $pg = 0");
+        o.l("global $warm = 0");
         for v in VARS { o.l(format!("global ${v} = 0")); }
         if pages.len() > 1 {
             // who was on screen as the menu opened, and each character's place on the list of characters
@@ -304,27 +310,44 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     o.l("run = CommandListOnScreen");
     for p in pages { o.l(format!("post $s{} = 0", p.n)); }
     if keys.is_some() {
+        o.l("; the first frame after a load: a menu that was open before it opens again where it was");
+        o.l("if $warm == 0");
+        o.l("  $warm = 1");
+        o.l("  if $open == 1");
+        o.l("    run = CommandListMenuRestore");
+        o.l("  endif");
+        o.l("endif");
         o.l("if $open == 1");
         o.l("  run = CommandListMenuFrame");
         o.l("endif");
     }
 
     o.section("CommandListOnScreen");
-    o.l(format!("; o<group> says the character is on screen. It turns on once the frame's flag has been on for {HOLD_ON} frames in a"));
-    o.l(format!("; row and off once it has been off for {HOLD}, so a character who flickers out of view doesn't change it: it is"));
-    o.l("; saved, and every change makes the game write its saved values again. last is the group that came on screen last");
+    o.l(format!("; o<group> says the character is on screen. It turns on after {HOLD_ON} frames with the frame's flag on, counting"));
+    o.l("; two up for a frame with it and one down for a frame without, so a character drawn only every other frame still");
+    o.l(format!("; counts and a stray match fades; it turns off once the flag has been off for {HOLD} frames in a row, so a character"));
+    o.l("; who flickers out of view doesn't change it: it is saved, and every change makes the game write its saved values");
+    o.l("; again. last is the group that came on screen last");
     for p in pages {
         let n = p.n;
-        o.l(format!("if $s{n} == $o{n}"));
-        o.l(format!("  $h{n} = 0"));
-        o.l("else");
-        o.l(format!("  $h{n} = $h{n} + 1"));
-        o.l(format!("  if $s{n} == 1 && $h{n} >= {HOLD_ON}"));
+        o.l(format!("if $o{n} == 0"));
+        o.l(format!("  if $s{n} == 1"));
+        o.l(format!("    $h{n} = $h{n} + 2"));
+        o.l(format!("  else if $h{n} > 0"));
+        o.l(format!("    $h{n} = $h{n} - 1"));
+        o.l("  endif");
+        o.l(format!("  if $h{n} >= {}", 2 * HOLD_ON));
         o.l(format!("    $o{n} = 1"));
         o.l(format!("    $h{n} = 0"));
         o.l(format!("    $last = {n}"));
         o.l("  endif");
-        o.l(format!("  if $s{n} == 0 && $h{n} >= {HOLD}"));
+        o.l("else");
+        o.l(format!("  if $s{n} == 1"));
+        o.l(format!("    $h{n} = 0"));
+        o.l("  else");
+        o.l(format!("    $h{n} = $h{n} + 1"));
+        o.l("  endif");
+        o.l(format!("  if $h{n} >= {HOLD}"));
         o.l(format!("    $o{n} = 0"));
         o.l(format!("    $h{n} = 0"));
         o.l("  endif");
@@ -639,6 +662,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l("; opening goes to the character on screen");
     }
     o.l("$open = 1 - $open");
+    o.l("$warm = 1");
     o.l("if $open == 1");
     if many { o.l("  run = CommandListMenuFreeze"); }
     o.l("  $char = $here");
@@ -656,6 +680,23 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     }
     o.l("  run = CommandListMenuTurn");
     o.l("endif");
+
+    o.section("CommandListMenuRestore");
+    o.l("; the game loaded its mods again with the menu open: back to the page it was on, or the character on screen");
+    o.l("; when that page is gone");
+    if many { o.l("run = CommandListMenuFreeze"); }
+    o.l("$char = $here");
+    for (k, p) in pages.iter().enumerate() {
+        o.l(format!("if $pg == {}", p.n));
+        o.l(format!("  $char = {k}"));
+        o.l("endif");
+    }
+    if many {
+        o.l("if $pg == 0");
+        o.l(format!("  $char = {list}"));
+        o.l("endif");
+    }
+    o.l("run = CommandListMenuTurn");
 
     if many {
         o.section("CommandListMenuFreeze");
@@ -692,6 +733,12 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
 
     o.section("CommandListMenuTurn");
     o.l("; a page was opened: start on the row with the check");
+    o.l("$pg = 0");
+    for (k, p) in pages.iter().enumerate() {
+        o.l(format!("if $char == {k}"));
+        o.l(format!("  $pg = {}", p.n));
+        o.l("endif");
+    }
     o.l("run = CommandListMenuLoad");
     o.l("$sel = $act");
     o.l("$top = 0");
@@ -721,6 +768,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
             o.l("  endif");
         }
         o.l(format!("  $char = {list}"));
+        o.l("  $pg = 0");
         o.l("  run = CommandListMenuLoad");
         o.l("  $top = 0");
         o.l("  run = CommandListMenuScroll");
@@ -3155,7 +3203,7 @@ mod tests {
             // the one that came on screen last is saved too, and what the last run saved is cleared once it loads
             assert!(c.contains("global persist $last = 0\r\n") && c.contains("post $o2 = 0\r\npost $o7 = 0\r\n"), "{c}");
             assert!(t.contains("[Present]\r\n") && t.contains("run = CommandListOnScreen\r\npost $s2 = 0\r\npost $s7 = 0\r\n"), "{t}");
-            assert!(t.contains("[CommandListOnScreen]\r\n; o<group>") && t.contains(&format!("if $s7 == $o7\r\n  $h7 = 0\r\nelse\r\n  $h7 = $h7 + 1\r\n  if $s7 == 1 && $h7 >= {HOLD_ON}\r\n    $o7 = 1\r\n    $h7 = 0\r\n    $last = 7\r\n  endif\r\n  if $s7 == 0 && $h7 >= {HOLD}\r\n    $o7 = 0\r\n")), "{t}");
+            assert!(t.contains("[CommandListOnScreen]\r\n; o<group>") && t.contains(&format!("if $o7 == 0\r\n  if $s7 == 1\r\n    $h7 = $h7 + 2\r\n  else if $h7 > 0\r\n    $h7 = $h7 - 1\r\n  endif\r\n  if $h7 >= {}\r\n    $o7 = 1\r\n    $h7 = 0\r\n    $last = 7\r\n  endif\r\nelse\r\n  if $s7 == 1\r\n    $h7 = 0\r\n  else\r\n    $h7 = $h7 + 1\r\n  endif\r\n  if $h7 >= {HOLD}\r\n    $o7 = 0\r\n", 2 * HOLD_ON)), "{t}");
             balanced(&t, &c);
         }
     }
@@ -3170,9 +3218,9 @@ mod tests {
             seen(&mut sim, HOLD_ON - 1);
             assert_eq!(sim.get("o7"), 0.0, "not yet");
             assert_eq!(sim.get("s7"), 0.0, "the flag clears after each frame");
-            // a frame out of view starts the count again
+            // a frame out of view takes one off the count, so it takes a frame more
             gone(&mut sim, 1);
-            seen(&mut sim, HOLD_ON - 1);
+            seen(&mut sim, 1);
             assert_eq!(sim.get("o7"), 0.0, "still not");
             seen(&mut sim, 1);
             assert_eq!((sim.get("o7"), sim.get("last")), (1.0, 7.0));
@@ -3190,6 +3238,31 @@ mod tests {
             for _ in 0..HOLD_ON { sim.set("s2", 1.0); sim.frame(); }
             assert_eq!((sim.get("o2"), sim.get("last")), (1.0, 2.0));
         }
+    }
+
+    #[test]
+    fn a_character_drawn_every_other_frame_comes_on_screen_and_a_stray_match_fades() {
+        let l = Layout::new(1080);
+        let mut sim = Sim::new(&sections(&pages(), &l, Some(&keys(false, false)), None));
+        // drawn in every other frame (a game that draws the model in alternate frames, frame generation): with a run
+        // of frames in a row it never got there
+        let mut frames = 0;
+        while sim.get("o7") == 0.0 && frames < 200 {
+            if frames % 2 == 0 { sim.set("s7", 1.0); }
+            sim.frame();
+            frames += 1;
+        }
+        assert_eq!((sim.get("o7"), sim.get("last")), (1.0, 7.0));
+        assert!(frames <= 4 * HOLD_ON, "{frames} frames");
+        // and it stays on while it is drawn now and then
+        for f in 0..(3 * HOLD) { if f % 2 == 0 { sim.set("s7", 1.0); } sim.frame(); }
+        assert_eq!(sim.get("o7"), 1.0);
+        // a hash that matches for one frame every second (a menu picture, a shared texture) never turns another on
+        for f in 0..600 { if f % 60 == 0 { sim.set("s2", 1.0); } sim.frame(); }
+        assert_eq!((sim.get("o2"), sim.get("last")), (0.0, 7.0));
+        // nor does one frame in three
+        for f in 0..600 { if f % 3 == 0 { sim.set("s2", 1.0); } sim.frame(); }
+        assert_eq!(sim.get("o2"), 0.0);
     }
 
     /// What the list of characters shows: the character on each row in view (from the picture's rows), the row with the
@@ -3293,6 +3366,65 @@ mod tests {
         assert_eq!(sim.get("sel"), 9.0);
         sim.run("CommandListMenuPageUp");
         assert_eq!(list_view(&mut sim, &l).2, vec![(0, false), (1, false)]);
+    }
+
+    /// What the game keeps across a reload: the values live.ini declares `global persist`.
+    fn reload(sim: &Sim, ini: &str, consts: &str) -> Sim {
+        let mut next = Sim::new(ini);
+        for (v, x) in &sim.vars {
+            if consts.contains(&format!("global persist ${v} = 0")) { next.set(v, *x); }
+        }
+        for line in consts.lines() {
+            if let Some(p) = line.trim().strip_prefix("post ") { next.assign(p); }
+        }
+        next
+    }
+
+    #[test]
+    fn the_menu_stays_open_on_its_page_across_a_reload() {
+        let l = Layout::new(1080);
+        let cast = vec![IniPage { n: 2, slots: vec![1, 2] }, IniPage { n: 5, slots: vec![1, 2] }, IniPage { n: 7, slots: vec![3, 4] }];
+        let (t, c) = (sections(&cast, &l, Some(&keys(false, false)), None), constants(&cast, true, false));
+        balanced(&t, &c);
+        assert!(c.contains("global persist $open = 0") && c.contains("global persist $pg = 0") && c.contains("global $warm = 0"));
+        assert!(constants(&cast, false, false).contains("global $open = 0"), "with the menu off the mods' keys can't wait on a kept $open");
+        let mut sim = Sim::new(&t);
+        sim.frame();
+        sim.set("o5", 1.0);
+        sim.run("CommandListMenuToggle");
+        assert_eq!((sim.get("open"), sim.get("char"), sim.get("pg")), (1.0, 1.0, 5.0));
+
+        // a profile switch reloads the game's mods: every value not kept starts over, and the first frame opens
+        // the same character again
+        let mut sim = reload(&sim, &t, &c);
+        assert_eq!((sim.get("open"), sim.get("char"), sim.get("o5")), (1.0, 0.0, 0.0));
+        sim.frame();
+        assert_eq!((sim.get("open"), sim.get("char"), sim.get("warm")), (1.0, 1.0, 1.0));
+
+        // the new profile has a character fewer before it: the page is found by its group, not its place
+        let fewer = vec![IniPage { n: 5, slots: vec![1] }, IniPage { n: 7, slots: vec![3, 4] }];
+        let (t2, c2) = (sections(&fewer, &l, Some(&keys(false, false)), None), constants(&fewer, true, false));
+        let mut sim = reload(&sim, &t2, &c2);
+        sim.frame();
+        assert_eq!((sim.get("open"), sim.get("char")), (1.0, 0.0));
+
+        // on the list of characters it comes back on the list
+        sim.run("CommandListMenuList");
+        assert_eq!((sim.get("char"), sim.get("pg")), (2.0, 0.0));
+        let mut sim = reload(&sim, &t2, &c2);
+        sim.frame();
+        assert_eq!((sim.get("open"), sim.get("char")), (1.0, 2.0));
+
+        // closed stays closed, and a later frame doesn't turn the page
+        sim.run("CommandListMenuToggle");
+        let mut sim = reload(&sim, &t2, &c2);
+        sim.frame();
+        sim.frame();
+        assert_eq!(sim.get("open"), 0.0);
+        sim.run("CommandListMenuToggle");
+        sim.run("CommandListMenuList");
+        sim.frame();
+        assert_eq!((sim.get("open"), sim.get("char")), (1.0, 2.0));
     }
 
     /// Pictures side by side with a gap, for one file per look.

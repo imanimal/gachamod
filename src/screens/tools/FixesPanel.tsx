@@ -1,10 +1,13 @@
 // The Fixes panel on Mods' Problems tab (library/Problems.tsx): which installed mods a game update broke, one click to
-// fix them, the fixers gachamod takes its data from, and new fixers posted on GameBanana, with the ones dismissed listed
+// fix the ones whose fix was checked, a quieter "Possible fix" on each one whose fix nobody checked (Undo stays on its
+// row after), the fixers gachamod takes its data from, and new fixers posted on GameBanana, with the ones dismissed listed
 // under Dismissed fixers. The Muted and Dismissed fixers lists carry their ids ("fixes-muted", "fixes-dismissed"), so a
-// route to the tab with that section opens them; Undo toasts link there (library/problemsPlace.ts). Owner: FIXES area.
+// route to the tab with that section opens them; Undo toasts link there (library/problemsPlace.ts). The tab's search and
+// filters (modtools/problemFilter.ts) narrow the rows, and Attempt fix then takes only the rows shown. Owner: FIXES
+// area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, fixes, shell, type FixInfo, type FixerFile, type GameId, type ModHealthRow } from "../../lib/api";
-import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, reloadHealth, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthError, useHealthRows } from "../../lib/fixes";
+import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, madeFixesNow, possibleFixNote, reloadHealth, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthError, useHealthRows, useMadeFixes } from "../../lib/fixes";
 import { useHolds } from "../../lib/holds";
 import { gameTools, gbToolId, type GbTool } from "../../lib/gamebanana";
 import { openGbTool } from "../browse/state";
@@ -18,6 +21,9 @@ import { problemsPlace } from "../library/problemsPlace";
 import { useExcluded } from "../library/noAutoFix";
 import "../modtools/modtools.css";
 import { ModLink } from "../modtools/ModLink";
+import { MadeFixes } from "./MadeFixes";
+import { knownMod } from "../library/menus";
+import { filtering, filterWords, showsPanel, textMatches, useProblemFilter } from "../modtools/problemFilter";
 import { sentences, stops, t, tb, tn } from "../../lib/i18n";
 import { useProgress } from "../../lib/progress";
 
@@ -44,6 +50,8 @@ export function FixesPanel({ game }: { game: GameId }) {
   const holds = useHolds(game);
   const excluded = useExcluded(game);
   const autoMute = autoMutePref.use();
+  useMadeFixes();
+  const filter = useProblemFilter();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { let on = true; fixes.info(game).then((i) => { if (on) setInfo(i); }).catch(() => {}); return () => { on = false; }; }, [game]);
@@ -52,24 +60,35 @@ export function FixesPanel({ game }: { game: GameId }) {
     setBusy(key);
     try { await job(); } finally { if (live.current) setBusy(null); }
   };
-  const broken = (rows ?? []).filter((r) => r.status === "broken");
-  const stuck = (rows ?? []).filter((r) => r.status === "unfixable");
-  const fixed = (rows ?? []).filter((r) => r.status === "fixed");
-  // everything worth a first try: hash swaps here, and mods whose fixer it can get and run. A mod a fixer already
-  // failed on, or one whose model changed, is tried from its own row, and so is one excluded from automatic fixes
-  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)].filter((r) => !excluded.has(r.modId));
+  // the rows the tab's search and filters keep: "Not fixed" leaves out the fixed ones, "Fixed" the rest
+  const words = filterWords(filter);
+  const filtered = filtering(filter);
+  const hit = (r: ModHealthRow) => textMatches(words, [r.name, knownMod(game, r.modId)?.character, ...r.reasons]);
+  const shownRows = (rows ?? []).filter((r) => hit(r) && (r.status === "fixed" ? filter.state !== "open" : filter.state !== "fixed"));
+  const broken = shownRows.filter((r) => r.status === "broken");
+  const stuck = shownRows.filter((r) => r.status === "unfixable");
+  // a mod fixed from its own row this session stays on that row with its Undo, instead of moving to Fixed
+  const undoable = (r: ModHealthRow) => madeFixesNow(game, r.modId).some((m) => m.key === "health");
+  const fixed = shownRows.filter((r) => r.status === "fixed" && !undoable(r));
+  const kept = shownRows.filter((r) => r.status === "fixed" && undoable(r));
+  // everything worth a first try whose fix was checked: hash swaps from reviewed data, and mods whose fixer was tested.
+  // A possible fix (nobody checked it), a mod a fixer already failed on, one whose model changed, and one excluded from
+  // automatic fixes are each tried from their own row
+  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)].filter((r) => r.reviewed && !excluded.has(r.modId));
   const all = [...broken, ...stuck].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   // shared with the fix buttons everywhere else, so it stays right after leaving the tab and coming back
   const fixing = waiting || all.some((r) => fixerBusy.has(`mod:${r.modId}`));
   const quiet = all.filter((r) => holds[r.modId]);
   // dead ends (the model changed, no fixer, or the fixer already failed) get one line and one button, not a row each
   const dead = all.filter((r) => isDeadEnd(r) && !quiet.includes(r));
-  const listed = all.filter((r) => !quiet.includes(r) && !dead.includes(r));
+  const listed = [...all.filter((r) => !quiet.includes(r) && !dead.includes(r)), ...kept]
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   // no hash changes or fixers known for this game: nothing can be found broken, so there is nothing to list or check
   const noData = !!info && !info.pairs && !info.sources.length;
 
+  if (!showsPanel(filter, "fixes")) return null;
   return (
-    <Panel id="fixes" title={t("Fixes")} icon="wand" className="tp tp-fixes" count={rows && warn ? listed.length : undefined}
+    <Panel id="fixes" title={t("Fixes")} icon="wand" className="tp tp-fixes" count={rows && warn ? listed.length - kept.length : undefined}
       actions={<>
         {!noData && <Button size="sm" variant="ghost" icon={warn ? "bell" : "bell-off"}
           title={warn ? t("Stop warning about mods a game update broke. The mods don't change")
@@ -81,7 +100,7 @@ export function FixesPanel({ game }: { game: GameId }) {
         )}
         {warn && !noData && fixable.length > 0 && (
           <Button size="sm" variant="primary" icon="wand" busy={fixing} progress={fixFill} disabled={!!busy}
-            title={t("Updates these mods for the game update, or runs the fixer they need. Undo puts them back")}
+            title={t("Updates these mods for the game update, or runs the fixer they need, where that fix was checked. Possible fixes stay on their own rows. Undo puts them back")}
             onClick={() => void fixMods(game, fixable.map((r) => r.modId), false)}>{fixing ? t("Fixing") : tn(fixable.length, "Attempt fix on {n} mod", "Attempt fix on {n} mods")}</Button>
         )}
         {warn && !noData && <Button size="sm" variant="ghost" icon="refresh" busy={checking} progress={checkFill} disabled={!!busy} title={t("Check every mod again")}
@@ -101,11 +120,13 @@ export function FixesPanel({ game }: { game: GameId }) {
             <div className="tp-loading"><Skeleton h="2.6rem" /><Skeleton h="2.6rem" /></div>
           </Waiting>
         )
+      ) : listed.length === 0 && filtered ? (
+        dead.length || fixed.length || quiet.length ? null : <p className="tp-none muted">{t("Nothing here matches the search and filters.")}</p>
       ) : listed.length === 0 ? (
         dead.length ? null : <p className="tp-none muted">{fixed.length ? tn(fixed.length, "No broken mods left. gachamod fixed {n} mod.", "No broken mods left. gachamod fixed {n} mods.") : t("No mods with outdated hashes found.")}</p>
       ) : (
         <ul className="tp-list tp-problem-list">
-          {listed.map((r) => <HealthRow key={r.modId} game={game} r={r} busy={busy} run={run} />)}
+          {listed.map((r) => (r.status === "fixed" ? <FixedRow key={r.modId} game={game} r={r} /> : <HealthRow key={r.modId} game={game} r={r} busy={busy} run={run} />))}
         </ul>
       )}
       {rows && dead.length > 0 && (
@@ -148,7 +169,7 @@ export function FixesPanel({ game }: { game: GameId }) {
         </details>
       )}
       {fixed.length > 0 && (
-        <details className="tp-ignored">
+        <details className="tp-ignored" open={filter.state === "fixed" || undefined}>
           <summary className="hint">{t("Fixed ({n})", { n: fixed.length })}</summary>
           <ul className="tp-list">
             {fixed.map((r) => (
@@ -160,8 +181,8 @@ export function FixesPanel({ game }: { game: GameId }) {
         </details>
       )}
       </>)}
-      <NewFixers game={game} />
-      {info && info.sources.length > 0 && (
+      {!filtered && <NewFixers game={game} />}
+      {!filtered && info && info.sources.length > 0 && (
         <details className="tp-ignored fx-sources">
           <summary className="hint">{t("Where the fixes come from ({n})", { n: info.sources.length })}</summary>
           <ul className="tp-list">
@@ -172,6 +193,8 @@ export function FixesPanel({ game }: { game: GameId }) {
                   {s.checked && <span className="hint">{t("Checked {date}", { date: s.checked })}</span>}
                 </div>
                 <span className="hint">{stops([s.author, s.license && t("Licence: {licence}", { licence: s.license }), s.used && t("gachamod uses: {what}", { what: s.used })].filter((x): x is string => !!x))}</span>
+                {s.reviewed && <span className="hint">{t("Checked: {how}", { how: s.reviewed })}</span>}
+                {s.tested && <span className="hint">{t("Tested on a real mod: {how}", { how: s.tested })}</span>}
               </li>
             ))}
           </ul>
@@ -213,6 +236,9 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
   const fixerBusy = useFixerBusy();
   const can = r.status === "broken" || !!r.tool;
   const fix = () => void run(r.modId, () => fixMods(game, [r.modId]));
+  // nobody checked this fix: offered as a possible one, with the line that says so (not after a run that didn't help,
+  // whose own line says what it did)
+  const possible = !r.reviewed && !r.tried;
   const from = r.tool && (gbToolId(r.tool.url) !== null ? "GameBanana" : "GitHub");
   const note = triedNote(r);
   const [all, setAll] = useState(false);
@@ -228,10 +254,13 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
         <ModLink game={game} modId={r.modId} name={r.name} className="grow" />
         {!r.enabled && <Badge tone="muted" title={t("This mod is off")}>{t("Off")}</Badge>}
         {can && (
-          <Button size="sm" icon="wand" busy={busy === r.modId || fixerBusy.has(`mod:${r.modId}`)} disabled={!!busy}
-            title={r.status === "broken"
-              ? tn(r.swaps, "Swaps {n} outdated hash. A backup is kept and Undo puts it back", "Swaps {n} outdated hashes. A backup is kept and Undo puts it back")
-              : toolTip}
+          <Button size="sm" variant={possible ? "ghost" : "secondary"} icon="wand" busy={busy === r.modId || fixerBusy.has(`mod:${r.modId}`)} disabled={!!busy}
+            title={sentences([
+              r.status === "broken"
+                ? tn(r.swaps, "Swaps {n} outdated hash. A backup is kept and Undo puts it back", "Swaps {n} outdated hashes. A backup is kept and Undo puts it back")
+                : toolTip,
+              possible && t("Nobody has checked this fix on a mod like this one yet."),
+            ].filter((x): x is string => !!x))}
             onClick={fix}>{fixLabel(r, fixerBusy.has(`mod:${r.modId}`))}</Button>
         )}
       </div>
@@ -255,7 +284,24 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
         {r.reasons.length > 4 && (
           <li><Button size="sm" variant="ghost" onClick={() => setAll(!all)}>{all ? t("Show fewer") : tn(r.reasons.length - 4, "Show {n} more", "Show {n} more")}</Button></li>
         )}
+        {possible && can && <li className="hint fx-possible">{possibleFixNote()}</li>}
         {note && <li className="hint tp-problem-tried">{stops([note], true)}</li>}
+        <MadeFixes game={game} modId={r.modId} only={(m) => m.key === "health"} />
+      </ul>
+    </li>
+  );
+}
+
+/** A mod fixed from its own row this session: it keeps its place, with the Undo. */
+function FixedRow({ game, r }: { game: GameId; r: ModHealthRow }) {
+  return (
+    <li className="tp-problem">
+      <div className="tp-problem-h row">
+        <ModLink game={game} modId={r.modId} name={r.name} className="grow" />
+        {!r.enabled && <Badge tone="muted" title={t("This mod is off")}>{t("Off")}</Badge>}
+      </div>
+      <ul className="tp-problem-items">
+        <MadeFixes game={game} modId={r.modId} only={(m) => m.key === "health"} />
       </ul>
     </li>
   );

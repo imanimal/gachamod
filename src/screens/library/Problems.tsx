@@ -4,16 +4,21 @@
 // (KeyClashesPanel), each with its fixes. The route holds where to look: { view: "library", tab: "problems", section }
 // with a panel ("problems", "fixes", "conflicts", "key-clashes") or a folded list in one ("fixes-muted",
 // "fixes-dismissed") scrolls there, opens the list and flashes it, then clears the section (problemsPlace.ts builds
-// these routes). Arrow keys move between the buttons, as a controller's d-pad does. Looking at the tab clears the red
+// these routes). A search (mod name, character, what is wrong) and filters (kind of problem, game, fixed or not) sit
+// above the panels, which read them from modtools/problemFilter.ts. Arrow keys move between the buttons, as a
+// controller's d-pad does, and ArrowDown in the search goes to the first result. Looking at the tab clears the red
 // count on Mods and on the tab (modtools/toolsBadge.ts, ModtoolsOverlays.tsx). Owner: LIBRARY area; MODTOOLS and
 // FIXES own the panels.
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { GameId } from "../../lib/api";
 import { moveFocusFrom } from "../../lib/gamepad";
 import { t } from "../../lib/i18n";
 import { jumpToElement } from "../../lib/smoothScroll";
-import { consumeRoute, useRoute } from "../../lib/store";
-import { PageHeader } from "../../ui/kit";
+import { consumeRoute, goIn, useRoute, useShownGames } from "../../lib/store";
+import { Button, PageHeader, SearchField, Segmented, Select } from "../../ui/kit";
+import {
+  filtering, NO_FILTER, ProblemFilterContext, type ProblemFilter, type ProblemKind, type ProblemState,
+} from "../modtools/problemFilter";
 import { ConflictsPanel, KeyClashesPanel, ProblemsPanel } from "../modtools/ToolsPanels";
 import { FixesPanel } from "../tools/FixesPanel";
 import type { ProblemsSection } from "./problemsPlace";
@@ -28,7 +33,11 @@ const MOVES_FROM = "button, a[href], input[type='checkbox'], [role='button']";
 
 export function Problems({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState<ProblemFilter>(NO_FILTER);
   useSection(box);
+  // a route to one panel or list shows it, whatever the filters hid
+  const section = useRoute().section;
+  useEffect(() => { if (section) setFilter((f) => (f.kind === "all" && f.state === "all" ? f : { ...f, kind: "all", state: "all" })); }, [section]);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const d = ARROWS[e.key];
     if (!d || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
@@ -46,12 +55,52 @@ export function Problems({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     <>
       <PageHeader title={t("Mods")} icon="mods" sub={problemsTip()} actions={tabs} />
       <div ref={box} className="lib-problems" onKeyDown={onKey}>
-        <ProblemsPanel />
-        <FixesPanel game={game} />
-        <ConflictsPanel />
-        <KeyClashesPanel />
+        <ProblemFilters game={game} filter={filter} onChange={setFilter} box={box} />
+        <ProblemFilterContext.Provider value={filter}>
+          <ProblemsPanel />
+          <FixesPanel game={game} />
+          <ConflictsPanel />
+          <KeyClashesPanel />
+        </ProblemFilterContext.Provider>
       </div>
     </>
+  );
+}
+
+/** The search and filters above the panels, in the row style of the mod screens' own (ModTools.tsx). The game
+ *  picker switches the tab's game, since each game's mods have their own problems. */
+function ProblemFilters({ game, filter, onChange, box }: {
+  game: GameId; filter: ProblemFilter; onChange: (f: ProblemFilter) => void; box: RefObject<HTMLDivElement | null>;
+}) {
+  const games = useShownGames();
+  const set = (p: Partial<ProblemFilter>) => onChange({ ...filter, ...p });
+  // ArrowDown or Enter in the search goes to the first button under the filters
+  const first = () => box.current?.querySelector<HTMLElement>(".tp :is(.tp-list, .kc-list, .tp-none) :is(a[href], button:not([disabled]))")?.focus();
+  return (
+    <div className="mods-tools lib-problems-tools" role="search">
+      <SearchField value={filter.search} onChange={(search) => set({ search })} className="library-search" placeholder={t("Search problems")}
+        title={t("Finds problems by mod name, character, or what is wrong. Arrow down or Enter goes to the first match")} onEnter={first} />
+      <Select<ProblemKind> value={filter.kind} onChange={(kind) => set({ kind })} title={t("Kind of problem")}
+        options={[
+          { value: "all", label: t("Every kind") },
+          { value: "broken", label: t("Broken files") },
+          { value: "warnings", label: t("Warnings") },
+          { value: "update", label: t("Broken by a game update") },
+          { value: "conflicts", label: t("Conflicts") },
+          { value: "keys", label: t("Key clashes") },
+        ]} />
+      {games.length > 1 && (
+        <Select<GameId> value={game} title={t("Game")} onChange={(id) => goIn(id, { view: "library", tab: "problems" })}
+          options={games.map((g) => ({ value: g.id, label: g.name }))} />
+      )}
+      <Segmented<ProblemState> size="sm" label={t("Fixed or not")} value={filter.state} onChange={(state) => set({ state })}
+        options={[
+          { value: "all", label: t("All"), title: t("Problems to fix and the ones fixed") },
+          { value: "open", label: t("Not fixed"), title: t("Only what still needs fixing") },
+          { value: "fixed", label: t("Fixed"), title: t("Mods fixed for a game update, and fixes made since gachamod started, each with an Undo") },
+        ]} />
+      {filtering(filter) && <Button size="sm" variant="ghost" icon="x" onClick={() => onChange(NO_FILTER)} title={t("Show every problem again")}>{t("Clear filters")}</Button>}
+    </div>
   );
 }
 

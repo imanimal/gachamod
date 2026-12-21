@@ -50,7 +50,7 @@ export function useHotkeysOn(): boolean {
 export const openHotkeySettings = () => go({ view: "settings", section: "hotkeys" });
 
 export function useProfiles(game: GameId | undefined) {
-  const [list, setList] = useState<Profile[] | null>(null);
+  const [list, setList] = useState<Profile[] | null>(() => (game ? lastLists.get(game) ?? null : null));
   // why the last load failed, so the Profiles page can say so instead of "No profiles yet"
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -74,8 +74,8 @@ export function useProfiles(game: GameId | undefined) {
     const off = held(library.onChanged((p) => f(p.game)));
     return () => { subs.delete(f); off(); };
   }, [game, reload]);
-  // a new game's list replaces the old one only when it arrives
-  useEffect(() => { setList(null); setError(null); }, [game]);
+  // a new game's list replaces the old one only when it arrives (at once when it was loaded before)
+  useEffect(() => { setList(game ? lastLists.get(game) ?? null : null); setError(null); }, [game]);
   return { list, reload, error };
 }
 

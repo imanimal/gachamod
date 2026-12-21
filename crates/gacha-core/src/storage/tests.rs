@@ -465,3 +465,42 @@ fn a_clear_note_that_names_another_folder_deletes_nothing() {
     assert!(other.join("Default/Cache/mine.bin").is_file() && other.join("ShaderCache/mine.bin").is_file());
     assert!(!p.join(WEBVIEW_CLEAR).exists(), "a note naming no window profile is dropped");
 }
+
+#[test]
+fn a_mod_changed_since_the_last_compare_is_compared_again() {
+    let d = temp("digests");
+    let mk = |name: &str| { let m = d.path().join(name); fs::create_dir_all(&m).unwrap(); fs::write(m.join("mod.ini"), "same body").unwrap(); m };
+    let (a, b) = (mk("A"), mk("B"));
+    let mods = vec![entry("zzz", "a", &a, false, 1, 9), entry("zzz", "b", &b, true, 2, 9)];
+    assert_eq!(duplicates("zzz", &mods, &|_| None, Stop::Never).len(), 1);
+    // the same size, other bytes, written later: the kept digest doesn't count for it
+    fs::write(b.join("mod.ini"), "other body").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::File::options().write(true).open(b.join("mod.ini")).unwrap().set_modified(later).unwrap();
+    assert!(duplicates("zzz", &mods, &|_| None, Stop::Never).is_empty());
+}
+
+#[test]
+fn a_full_measure_says_how_far_it_is() {
+    let d = temp("steps");
+    let imp = d.path().join("ZZMI");
+    let mods = imp.join("Mods");
+    write(&mods.join("A/mod.ini"), 10);
+    write(&mods.join("B/mod.ini"), 12);
+    let data = d.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let db = Db::memory().unwrap();
+    games::save_paths(&db, "zzz", &GamePaths {
+        importer_dir: Some(imp.to_string_lossy().into_owned()), mods_dir: Some(mods.to_string_lossy().into_owned()), ..Default::default()
+    }).unwrap();
+    let db: Shared = Arc::new(Mutex::new(db));
+    library::scan(&db, "zzz").unwrap();
+    let steps = Mutex::new(Vec::new());
+    let full = measure(&db, &data, &Options { full: true, outside: false }, &|s| steps.lock().unwrap().push((s.step.clone(), s.done, s.total))).unwrap();
+    assert!(full.complete);
+    let steps = steps.into_inner().unwrap();
+    assert_eq!(steps.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["mods", "data", "loader", "copies"]);
+    assert!(steps.windows(2).all(|w| w[0].1 < w[1].1 && w[1].1 < w[1].2), "{steps:?}");
+    // the quick pass noted the mods that are on, for Clear unused mods after
+    assert!(cleanup::unused(&db.lock().unwrap()).tracked.is_some());
+}

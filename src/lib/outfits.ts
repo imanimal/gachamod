@@ -45,6 +45,33 @@ export function findOutfit(game: GameId, character: string | null | undefined, i
 /** The outfit a library mod needs equipped, or null for the usual look. */
 export const modOutfit = (mod: Pick<ModEntry, "game" | "character" | "outfit">): Outfit | null => findOutfit(mod.game, mod.character, mod.outfit);
 
+// ── a character's page: one tab for the usual outfit, then one per official outfit ──
+
+/** The tabs on a character's page after the usual outfit's: each official outfit, then any outfit a mod is set to
+ *  that the character's list lacks (a pick made under another name). Empty for a character with only the usual look,
+ *  whose page has no tabs. */
+export function skinTabsOf(game: GameId, character: string | null | undefined, mods: Array<Pick<ModEntry, "outfit">>): Outfit[] {
+  const tabs = [...outfitsOf(game, character)];
+  for (const m of mods) {
+    if (!m.outfit || m.outfit === USUAL_LOOK || tabs.some((o) => o.id === m.outfit)) continue;
+    const o = findOutfit(game, character, m.outfit);
+    if (o) tabs.push(o);
+  }
+  return tabs;
+}
+
+/** The tab a mod is listed under: its outfit's, or the usual outfit's (USUAL_LOOK). A mod made for the usual look and
+ *  an outfit both has no outfit (outfits.rs `for_mod`), so it is under the usual one, and so is one whose outfit has
+ *  no tab. */
+export function skinOf(mod: Pick<ModEntry, "outfit">, tabs: Outfit[]): string {
+  return mod.outfit && tabs.some((o) => o.id === mod.outfit) ? mod.outfit : USUAL_LOOK;
+}
+
+/** The tab a route's `outfit` picks: that outfit's when it has a tab, else the usual outfit's. */
+export function pickedSkin(outfit: string | null | undefined, tabs: Outfit[]): string {
+  return outfit && tabs.some((o) => o.id === outfit) ? outfit : USUAL_LOOK;
+}
+
 // ── names (the same rules as outfits.rs) ──
 
 /** Words of a name, split at anything that isn't a letter or digit and where a lower case letter meets an upper

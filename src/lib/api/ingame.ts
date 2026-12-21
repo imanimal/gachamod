@@ -1,6 +1,7 @@
 // Switching skins in game without a reload (gacha-core live.rs, docs/ingame.md). Owner: INGAME area.
 import { call } from "../tauri";
 import type { ModBackup, ModSkip } from "./modtools";
+import type { SwitchReport } from "./library";
 import type { GameId } from "./types";
 import type { AiTask } from "../ai";
 import type { Route } from "../store";
@@ -77,6 +78,8 @@ export const skinMenu = {
   hide: (game: GameId) => call<void>("overlay_hide", { game }),
   /** `close`: a skin that shows at once closes the menu and leaves the game in front. */
   pick: (game: GameId, group: number, slot: number, close = false) => call<Picked>("overlay_pick", { game, group, slot, close }),
+  /** Switch to a profile from the menu: its live skins go to the game at once, and the menu stays open. */
+  profile: (game: GameId, id: number) => call<SwitchReport>("overlay_profile", { game, id }),
   /** Show a page the menu doesn't have (Settings, Mods' Problems tab), or start a job for the AI helper, in gachamod's own
    *  window. That window comes to the front, so the menu closes. */
   openInApp: (game: GameId, route: Route | null, ai: AiTask | null = null) => call<void>("overlay_open_app", { game, route, ai }),

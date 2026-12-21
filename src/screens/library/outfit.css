@@ -5,3 +5,15 @@
 
 /* a Browse card stacks its lines, so the tag keeps its own width under the character */
 .gb-card-b > .badge.outfit-tag { align-self: flex-start; max-width: 100%; }
+
+/* the tabs on a character's page (SkinTabs), above the mods: a picture per outfit, the tab line under the one picked */
+.skin-tabs { margin-bottom: var(--s-4); }
+.skin-tab { padding-block: calc(.45rem * var(--d, 1)); padding-inline: var(--s-3) var(--s-4); }
+.skin-tab .portrait { flex: none; }
+.skin-tab:not(.on) .portrait { opacity: .8; }
+.skin-tab.is-empty:not(.on) { opacity: .7; }
+.skin-tab.is-empty:not(.on) .portrait { filter: grayscale(.7); }
+/* in the Character list and Three panes layouts the list pane scrolls: the tabs come first and the mods fill the rest */
+.lib-main:has(> .skin-tabs) { display: flex; flex-direction: column; }
+.lib-main > .skin-tabs { flex: none; }
+.lib-main > .skin-tabs + .mod-grid-wrap { min-height: 0; flex: 1 0 auto; }

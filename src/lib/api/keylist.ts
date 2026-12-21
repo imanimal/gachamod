@@ -23,6 +23,8 @@ export interface ModKeyList {
   thumb?: string | null;
   live: boolean; showing: boolean; ownHelp: boolean; helpKey: string | null;
   choice: boolean | null; listed: boolean; rows: KeyRow[];
+  /** The mod's GameBanana id: its description names the keys (screens/ingame/keyDesc.ts). */
+  gbId?: number | null;
 }
 
 /** `on`: the key list exists (on by default). `style`: "window" shows it as the Keys tab of gachamod's menu over the

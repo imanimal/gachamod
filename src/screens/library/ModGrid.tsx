@@ -19,10 +19,10 @@ import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Skeleton, Waiting, behindLayer } from "../../ui/kit";
 import {
-  exportMods, failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails, renameMod, setFavourite, setParent, trashMods, updateDue, warmProfiles,
+  clearKeepBoth, exportMods, failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, noteSwap, openDetails, renameMod, setFavourite, trashMods, updateDue, warmProfiles,
 } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
-import { anchorFor, askOverlap } from "./overlap";
+import { askOverlap } from "./overlap";
 import { toggleMods } from "./data";
 import { askLib } from "./LibDialogs";
 import { RENAME_EVENT, startRename, type RenameRequest } from "./renaming";
@@ -177,21 +177,17 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     const prior = allRef.current;
     const ids = list.filter((m) => m.enabled !== on).map((m) => m.id);
     if (!ids.length) return;
-    // mods on while their character has others on: ask first (overlap.ts), unless Shift said to keep them
+    // mods on while their character has clashing mods on swap them (overlap.ts), unless Shift said to keep them
+    clearKeepBoth();
     let turnOffOthers: boolean | undefined;
     if (on && keep) turnOffOthers = false;
-    else if (on) {
-      const going = list.filter((m) => ids.includes(m.id));
-      const c = await askOverlap(game, going, prior, anchorFor(going[0]!.id));
-      if (!c) return;
-      if (c.parent && going.length === 1 && !(await setParent(game, going[0]!, c.parent, prior))) return;
-      turnOffOthers = c.turnOffOthers;
-    }
+    else if (on) turnOffOthers = (await askOverlap(game, list.filter((m) => ids.includes(m.id)), prior))?.turnOffOthers;
     const want = new Set(ids);
     const before = new Map(prior.map((m) => [m.id, m.enabled]));
     setMods?.((l) => l.map((m) => (want.has(m.id) ? { ...m, enabled: on } : m)));
     try {
-      const ch = await toggleMods(game, ids, on, prior, turnOffOthers);
+      const ch = await toggleMods(game, ids, on, prior, turnOffOthers, false);
+      noteSwap(game, ids, on, prior, ch, turnOffOthers);
       // mods the one-skin rule skipped go back to how they were
       const done = new Set(ch.changed.map((m) => m.id));
       setMods?.((l) => l.map((m) => (want.has(m.id) && !done.has(m.id) && m.enabled !== before.get(m.id) ? { ...m, enabled: before.get(m.id)! } : m)));
@@ -265,8 +261,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
     const inSel = sel.some((x) => x.id === m.id);
     const every = shownRef.current;
     const selecting: MenuEntry[] = [
-      { label: inSel ? t("Unselect") : t("Select"), icon: "select", keys: "Ctrl+Space", onClick: () => flip(m.id) },
-      every.length > 1 && sel.length < every.length && { label: t("Select all shown"), icon: "select", keys: "Ctrl+A", onClick: () => setSelected(new Set(shownRef.current.map((x) => x.id))) },
+      { label: inSel ? t("Unselect") : t("Select"), icon: "select", more: !inSel, keys: "Ctrl+Space", onClick: () => flip(m.id) },
+      every.length > 1 && sel.length < every.length && { label: t("Select all shown"), icon: "select", more: true, keys: "Ctrl+A", onClick: () => setSelected(new Set(shownRef.current.map((x) => x.id))) },
       sel.length > 0 && { label: t("Clear the selection"), icon: "x", keys: "Esc", onClick: () => setSelected(new Set()) },
     ];
     const rest = menuFor("mod", { game, mod: m, selection: inSel && sel.length > 1 ? sel : undefined });

@@ -18,6 +18,7 @@ import { EnableNewSwitch } from "../settings/Sections";
 import { keepArchivesPref, otherServersPref } from "../settings/automatic";
 import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
 import { moveInGrid } from "../library/gridNav";
+import { showInMods } from "../library/reveal";
 import "./downloads.css";
 import { LazyImg } from "../../ui/LazyImg";
 import { notesText } from "../../lib/notes";
@@ -211,7 +212,7 @@ const fixFolder = (i: QueueItem) => void getReady(i.req.game).then((ok) => { if 
 
 /** What a row needs from the page that changes with it. Held in a ref, so passing it never redraws a row. */
 interface RowCtx {
-  showInMods: (game: QueueItem["req"]["game"], modId: string) => void;
+  showInMods: (mod: ModEntry) => void;
   showTrash: (game: QueueItem["req"]["game"]) => void;
   openPage: (i: QueueItem) => void;
   flip: (i: QueueItem) => void;
@@ -279,7 +280,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
 
   // Enter: the row's main action; Delete: cancel or clear
   const primary = i.state === "needsChoice" ? () => openVariantPicker(i.id)
-    : i.state === "done" && mods[0] ? () => c.showInMods(i.req.game, mods[0]!.id)
+    : i.state === "done" && mods[0] ? () => c.showInMods(mods[0]!)
     : removed ? () => c.showTrash(i.req.game)
     : failed ? (fixable ? () => fixFolder(i) : () => act(() => queue.retry(i.id)))
     : gb && !other ? openPage : undefined;
@@ -288,17 +289,17 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
   const menu = (): MenuEntry[] => {
     const list: MenuEntry[] = [
       i.state === "needsChoice" && { label: t("Pick mods to install"), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
-      i.state === "done" && mods[0] && { label: t("Show in Mods"), icon: "mods", keys: "Enter", onClick: () => c.showInMods(i.req.game, mods[0]!.id) },
+      i.state === "done" && mods[0] && { label: t("Show in Mods"), icon: "mods", keys: "Enter", onClick: () => c.showInMods(mods[0]!) },
       removed && { label: t("View trash"), icon: "trash", keys: "Enter", title: t("Open Mods, Trash, to put it back"), onClick: () => c.showTrash(i.req.game) },
       removed && canReinstall && !reinstalling && { label: t("Reinstall"), icon: "install", onClick: () => reinstall(i) },
       failed && fixable && { label: canInstallLoader(fixable) ? t("Install mod loader") : t("Find Mods folder"), icon: canInstallLoader(fixable) ? "install" : "search", keys: "Enter", onClick: () => fixFolder(i) },
       failed && fixable && { label: t("Pick folder"), icon: "folder", onClick: () => void pickModsFolder(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); }) },
       failed && !fixable && { label: t("Retry"), icon: "refresh", keys: "Enter", onClick: () => act(() => queue.retry(i.id)) },
-      !!file && { label: t("Show file"), icon: "folder", onClick: () => act(() => shell.revealPath(file)) },
+      !!file && { label: t("Show file"), icon: "folder", more: true, onClick: () => act(() => shell.revealPath(file)) },
       "-",
       gb && !other && { label: t("Open mod page"), icon: "browse", keys: primary === openPage ? "Enter" : undefined, onClick: openPage },
       gb && { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(gbUrl(i)) },
-      gb && { label: t("Copy link"), icon: "link", onClick: () => copyText(gbUrl(i), t("Copied the link")) },
+      gb && { label: t("Copy link"), icon: "link", more: true, onClick: () => copyText(gbUrl(i), t("Copied the link")) },
       "-",
       !finished(i) && i.state !== "installing" && { label: t("Cancel"), icon: "x", keys: "Del", onClick: cancel },
       i.state === "installing" && { label: t("Cancel"), icon: "x", disabled: true, title: t("It's being installed right now and will be done in a moment") },
@@ -361,7 +362,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
         {mods.length === 1 && <ModSwitch mod={mods[0]!} all={installed} />}
         {i.state === "needsChoice" && <Button variant="primary" size="sm" icon="layers" onClick={() => openVariantPicker(i.id)} title={t("This download has more than one version. Pick the ones to install (Enter)")}>{t("Pick")}</Button>}
         {i.state === "done" && mods[0] && (
-          <Button size="sm" icon="mods" onClick={() => c.showInMods(i.req.game, mods[0]!.id)}
+          <Button size="sm" icon="mods" onClick={() => c.showInMods(mods[0]!)}
             title={other ? t("Switch to {game} and open it in Mods (Enter)", { game: short }) : t("Open it in Mods (Enter)")}>{t("Show in Mods")}</Button>
         )}
         {removed && <Button size="sm" icon="trash" onClick={() => c.showTrash(i.req.game)} title={t("Open Mods, Trash, where you can put it back (Enter)")}>{t("View trash")}</Button>}
@@ -469,8 +470,8 @@ export function Downloads() {
   // one object for the page's life, refreshed each render, so a memo row's handlers always reach the latest page
   const ctx = useRef<RowCtx>({ rowKeys: new Map<number, RowKeys>() } as RowCtx);
   Object.assign(ctx.current, {
-    /** Open a mod in Mods, switching to its game first when it's another one (like the install toast's Open). */
-    showInMods: (gameId, modId) => { if (game?.id !== gameId) setGame(gameId); go({ view: "library", modId }); },
+    /** The mod on its page in Mods (its character's, on its outfit's tab), switching to its game first when it's another one. */
+    showInMods: (mod) => showInMods(mod.game, mod),
     showTrash: (gameId) => { if (game?.id !== gameId) setGame(gameId); go({ view: "library", tab: "archive" }); },
     openPage: (i) => go({ view: "downloads", tab: route.tab, modId: i.req.gbModId }),
     flip: (i) => { openedRows.set(i.id, !isOpen(i)); bump((n) => n + 1); },

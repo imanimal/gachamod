@@ -1,10 +1,13 @@
 // Problems in mods (modtools.lint): one result per game that the Problems panel in Mods > Problems, a mod's details
-// and the red count on Mods all read, the problems the user chose to ignore, and the one-click fixes. Owner: MODTOOLS
-// area.
+// and the red count on Mods all read, the problems the user chose to ignore, and the one-click fixes. A fix nobody has
+// checked on a real mod (POSSIBLE) is offered as a possible fix: never in Fix all, and its Undo stays where it was made
+// (tools/MadeFixes.tsx). Owner: MODTOOLS area.
 import { useMemo, useSyncExternalStore } from "react";
 import { errorKind, errorText, library, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
 import { archiveFiles, bestFile, modPage, queueModFile } from "../../lib/gamebanana";
 import { holdsNow, holdsPref, releaseMods } from "../../lib/holds";
+import { noteFix } from "../../lib/fixes";
+import { entries } from "../../lib/history";
 import { jsonPref } from "../../lib/prefs";
 import { emitApp, go } from "../../lib/store";
 import { onKeysChanged, recordBackups } from "../../ui/KeyEditor";
@@ -122,12 +125,17 @@ onKeysChanged((game) => { if (snap.game === game) void loadLint(game); });
 
 // ── fixing ──
 
+/** Fix kinds nobody has checked on a real mod yet (docs/testing.md, "Still to check"): the ORFix call. They show as a
+ *  possible fix in a quieter button with a line that says so, and Fix all leaves them out. */
+export const POSSIBLE: ReadonlySet<string> = new Set(["orfix"]);
+export const isPossibleFix = (f: ProblemFix) => POSSIBLE.has(f.kind);
+
 /** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). `m` is the mod, for "page". */
 export function fixLabel(f: ProblemFix, m?: ModProblems): string {
   if (f.kind === "page") return m?.source ? t("View mod page") : t("Find on GameBanana");
   if (f.kind === "on") return t("Turn on {name}", { name: f.to ?? "" });
   if (f.kind === "find") return t("Find {name}", { name: f.to ?? "" });
-  if (f.kind === "orfix") return t("Add ORFix call");
+  if (f.kind === "orfix") return t("Possible fix: add ORFix call");
   if (f.kind === "keep") { const ini = f.ini ?? f.inis[0]; return ini ? t("Keep {ini} on", { ini }) : t("Keep one on"); }
   if (f.kind === "off") return t("Turn this copy off");
   const to = (f.to ?? "").replace(/\\/g, "/").replace(/^\.\//, "");
@@ -141,7 +149,7 @@ export function fixHint(f: ProblemFix, m?: ModProblems): string {
   }
   if (f.kind === "on") return t("Turns on {name}, which this mod needs. Undo turns it off again", { name: f.to ?? "" });
   if (f.kind === "find") return t("Search GameBanana for {name}", { name: f.to ?? "" });
-  if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which fixes wrong outline and reflection colors. A backup is kept and Undo puts it back");
+  if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. It hasn't been checked on a real mod yet. A backup is kept and Undo puts it back");
   if (f.kind === "keep") return t("Turn off the others by renaming them DISABLED_. Undo puts them back");
   if (f.kind === "off") return t("Renames {ini} DISABLED_, so the loader uses the other copy. Undo puts it back", { ini: f.ini ?? "" });
   return t("Changes {ini} to load {file}, which is in the mod. Undo puts the old line back", { file: (f.to ?? "").replace(/\\/g, "/"), ini: f.ini ?? "" });
@@ -163,14 +171,22 @@ async function turnOnLibrary(game: GameId, fix: ProblemFix): Promise<boolean> {
   }
 }
 
-/** Make a fix, with Undo. True when it worked. */
+/** Which fix of a mod a lint fix is, for its Undo line: "lint:<severity>:<kind>:<ini>". */
+export const lintFixKey = (severity: string, f: ProblemFix) => `lint:${severity}:${f.kind}:${f.ini ?? ""}`;
+
+/** Make a fix, with Undo. True when it worked. The Undo also stays where the fix was made (tools/MadeFixes.tsx). */
 export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): Promise<boolean> {
   if (fix.kind === "find") { go({ view: "browse", search: fix.to ?? "" }); return true; }
   if (fix.kind === "page") { if (m.source) go({ view: "browse", modId: m.source.modId }); else findOnline(m); return true; }
   if (fix.kind === "on") return turnOnLibrary(game, fix);
   try {
     const backup = await modtools.fix(game, m.modId, fix);
-    recordBackups(t("{name}: {what}", { name: m.name, what: tb(backup.label) }), [{ game, modId: m.modId, backup }], { brief: t("Fixed the problem in the mod") });
+    const label = t("{name}: {what}", { name: m.name, what: tb(backup.label) });
+    recordBackups(label, [{ game, modId: m.modId, backup }], { brief: t("Fixed the problem in the mod") });
+    // the entry recordBackups just made, for the Undo beside where the fix was
+    const entry = entries()[0];
+    const severity = m.problems.find((p) => p.fix === fix || (p.fix?.kind === fix.kind && p.fix?.ini === fix.ini))?.severity ?? "warn";
+    if (entry?.label === label) noteFix(game, m.modId, { key: lintFixKey(severity, fix), name: m.name, label: tb(backup.label), possible: isPossibleFix(fix), entry });
     return true;
   } catch (e) {
     toast(errorText(e), true);
@@ -181,11 +197,11 @@ export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): P
   }
 }
 
-/** Fixes "Fix all" makes: every one that needs no choice ("keep" asks which variant stays). "orfix" goes in: it adds one
- *  line to each part and keeps a backup. Mods in `skip` (excluded from automatic fixes) are left out; their own fix
- *  buttons still work. */
+/** Fixes "Fix all" makes: every one that needs no choice ("keep" asks which variant stays) and that was checked. A
+ *  possible fix ("orfix", POSSIBLE) stays out: it is only ever made by its own button. Mods in `skip` (excluded from
+ *  automatic fixes) are left out; their own fix buttons still work. */
 export const autoFixes = (list: ModProblems[], ign: Ignored, game: GameId, skip: ReadonlySet<string> = NO_SKIP) =>
-  list.flatMap((m) => (skip.has(m.modId) ? [] : shownProblems(ign, game, m).filter((p) => p.fix && !NOT_AUTO.has(p.fix.kind)).map((p) => ({ m, fix: p.fix! }))));
+  list.flatMap((m) => (skip.has(m.modId) ? [] : shownProblems(ign, game, m).filter((p) => p.fix && !NOT_AUTO.has(p.fix.kind) && !POSSIBLE.has(p.fix.kind)).map((p) => ({ m, fix: p.fix! }))));
 const NO_SKIP: ReadonlySet<string> = new Set();
 /** Fixes "Fix all" leaves to a click of their own: "keep" asks which variant stays, "find" and "page" open Browse, and
  *  "on" turns on another mod, which changes the whole game (RabbitFX also removes the censor). */

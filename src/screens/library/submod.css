@@ -1,0 +1,15 @@
+/* The sub-mod picker and the drawer's "Looks like an add-on" line (SubmodPicker.tsx). */
+.submod-intro { margin: 0 0 var(--s-3); }
+.submod-dialog .search { width: 100%; }
+.submod-list { display: flex; flex-direction: column; gap: 2px; margin-top: var(--s-2); max-height: min(52vh, 30rem); overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.submod-row { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); text-align: left; color: var(--text-2); transition: background-color var(--dur-fast) var(--ease); }
+.submod-row:hover:not(:disabled), .submod-row:focus-visible, html.kbd .submod-row:focus, html.pad .submod-row:focus, .submod-row.is-first { background: var(--surface-2); color: var(--text); }
+.submod-row:disabled { opacity: .55; }
+.submod-img { flex: none; width: 3.6rem; height: 2.4rem; border-radius: calc(var(--radius-sm) - 2px); overflow: hidden; }
+.submod-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.submod-name, .submod-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.submod-name { font-weight: 600; }
+.submod-sub { font-size: var(--t-meta); }
+.submod-k { flex: none; color: var(--text-3); font-size: var(--t-meta); }
+.submod-hint { color: var(--text-2); }
+.submod-hint-a { display: inline-flex; gap: var(--s-1); }

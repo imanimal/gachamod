@@ -1,5 +1,6 @@
 // Small windows the mod and character menus open from anywhere (a menu is built outside React): rename a mod, set
-// the character of some mods, edit their tags, and pick a character's picture. They mount themselves on first use.
+// the character of some mods, edit their tags, pick the mod a sub-mod goes with (SubmodPicker.tsx), and pick a
+// character's picture. They mount themselves on first use.
 // Owner: LIBRARY area.
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,6 +14,7 @@ import { toast } from "../../ui/toast";
 import { characterNames } from "../characters/roster";
 import { addTag, modsName, removeTag, renameMod, setCharacter } from "./actions";
 import { Preview, modAdult } from "./Preview";
+import { SubmodPicker } from "./SubmodPicker";
 import { isAdult } from "../../lib/adult";
 import { t } from "../../lib/i18n";
 
@@ -20,6 +22,7 @@ type Ask =
   | { kind: "rename"; game: GameId; mod: ModEntry }
   | { kind: "character"; game: GameId; mods: ModEntry[] }
   | { kind: "tags"; game: GameId; mods: ModEntry[] }
+  | { kind: "parent"; game: GameId; mod: ModEntry }
   | { kind: "portrait"; game: GameId; name: string };
 
 let current: Ask | null = null;
@@ -47,6 +50,7 @@ function Host() {
   if (a.kind === "rename") return <RenameDialog key={a.mod.id} game={a.game} mod={a.mod} />;
   if (a.kind === "character") return <CharacterDialog game={a.game} mods={a.mods} />;
   if (a.kind === "tags") return <TagsDialog game={a.game} ids={a.mods.map((m) => m.id)} first={a.mods} />;
+  if (a.kind === "parent") return <SubmodPicker key={a.mod.id} game={a.game} mod={a.mod} onClose={close} />;
   return <PortraitDialog game={a.game} name={a.name} />;
 }
 

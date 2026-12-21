@@ -8,8 +8,8 @@ import { toast } from "../../ui/toast";
 import { errorText, library, type ModEntry, type QueueItem } from "../../lib/api";
 import { held } from "../../lib/tauri";
 import { useProgress } from "../../lib/progress";
-import { go } from "../../lib/store";
 import { onPublish, toggleMods } from "../library/data";
+import { showInMods } from "../library/reveal";
 import { oneAtATimeBy } from "../../lib/rerun";
 import { t, tn } from "../../lib/i18n";
 
@@ -148,7 +148,7 @@ export function InstalledList({ mods, all, gone }: { mods: ModEntry[]; all: Map<
           <li key={m.id}>
             <Toggle size="sm" checked={m.enabled} onChange={(v) => void setMods([m], v, all)}
               title={m.enabled ? t("Turn {name} off", { name: m.name }) : t("Turn {name} on. The character's other skin turns off as usual", { name: m.name })} />
-            <button type="button" className="dl-installed-name" title={t("Open {name} in Mods", { name: m.name })} onClick={() => go({ view: "library", modId: m.id })}>{m.name}</button>
+            <button type="button" className="dl-installed-name" title={t("Open {name} in Mods", { name: m.name })} onClick={() => showInMods(m.game, m)}>{m.name}</button>
             {m.character && <span className="dl-c">{m.character}</span>}
           </li>
         ))}

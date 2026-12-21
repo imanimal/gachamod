@@ -1,7 +1,7 @@
 // What can be done to installed mods, for every place that shows them (the grid, the bulk bar, the right-click menu,
 // the details drawer): each change goes to the backend, reaches every screen through publish(), and records an Undo
 // step. Owner: LIBRARY area.
-import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModEntry, type Profile } from "../../lib/api";
+import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModChange, type ModEntry, type Profile } from "../../lib/api";
 import { keysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import type { MetaPatch } from "../../lib/api/library";
 import { modPage, queueLatest, updatable } from "../../lib/gamebanana";
@@ -42,27 +42,66 @@ export function failToggle(e: unknown, list: ModEntry[]) {
 // ── on and off ──
 
 /** Turn mods on or off with Undo. `prior` is every mod of the game as it was (fetched when not given), so mods the
- *  one-skin rule turns off come back on Undo too. Turning mods on while their character has others on asks first
- *  (overlap.ts), by `at` or the focused element; `keep` (Shift, or "Turn on with others") keeps the others on without
- *  asking. False when nothing changed (the question was closed). */
-export async function setOn(game: GameId, list: ModEntry[], on: boolean, prior?: ModEntry[], at?: Element | null, keep = false): Promise<boolean> {
+ *  one-skin rule turns off come back on Undo too, and their cards offer Keep both (keepBothOffer). `keep` (Shift, or
+ *  "Turn on with others") keeps the character's other mods on. `at` is unused (nothing asks any more). False when
+ *  nothing changed. */
+export async function setOn(game: GameId, list: ModEntry[], on: boolean, prior?: ModEntry[], _at?: Element | null, keep = false): Promise<boolean> {
   const ids = list.filter((m) => m.enabled !== on).map((m) => m.id);
   if (!ids.length) { toast(on ? t("They're already on") : t("They're already off")); return false; }
-  const from = at ?? document.activeElement;
+  clearKeepBoth();
   try {
     const all = prior ?? await library.list(game);
     let turnOffOthers: boolean | undefined;
     if (on && keep) turnOffOthers = false;
     else if (on) {
       const going = ids.map((id) => all.find((m) => m.id === id) ?? list.find((m) => m.id === id)!);
-      const c = await askOverlap(game, going, all, from);
-      if (!c) return false;
-      if (c.parent && going.length === 1 && !(await setParent(game, going[0]!, c.parent, all))) return false;
-      turnOffOthers = c.turnOffOthers;
+      turnOffOthers = (await askOverlap(game, going, all))?.turnOffOthers;
     }
-    await toggleMods(game, ids, on, all, turnOffOthers);
+    const change = await toggleMods(game, ids, on, all, turnOffOthers, false);
+    noteSwap(game, ids, on, all, change, turnOffOthers);
     return true;
   } catch (e) { failToggle(e, list); return false; }
+}
+
+// ── Keep both: the card of a mod a swap turned off offers to turn it back on beside the other ──
+
+/** How long a card offers Keep both after the swap that turned its mod off. */
+const KEEP_BOTH_MS = 8000;
+let keepOffers: { game: GameId; ids: Set<string> } | null = null;
+let keepTimer = 0;
+const keepSubs = new Set<() => void>();
+function setKeepOffers(next: typeof keepOffers) {
+  window.clearTimeout(keepTimer);
+  keepOffers = next;
+  if (next) keepTimer = window.setTimeout(() => setKeepOffers(null), KEEP_BOTH_MS);
+  keepSubs.forEach((f) => f());
+}
+
+/** The next switch takes every Keep both offer away. */
+export function clearKeepBoth() { if (keepOffers) setKeepOffers(null); }
+
+/** After mods were turned on: the ones the one-skin rule turned off besides (a swap) offer Keep both on their cards. */
+export function noteSwap(game: GameId, ids: string[], on: boolean, prior: ModEntry[], change: ModChange, turnOffOthers?: boolean) {
+  if (!on || turnOffOthers === false) return;
+  const asked = new Set(ids);
+  const was = new Map(prior.map((m) => [m.id, m.enabled]));
+  const off = change.changed.filter((m) => !asked.has(m.id) && was.get(m.id) && !m.enabled).map((m) => m.id);
+  setKeepOffers(off.length ? { game, ids: new Set(off) } : null);
+}
+
+/** True while this mod's card offers Keep both. */
+export function useKeepBoth(game: GameId, id: string): boolean {
+  return useSyncExternalStore((f) => { keepSubs.add(f); return () => { keepSubs.delete(f); }; },
+    () => !!keepOffers && keepOffers.game === game && keepOffers.ids.has(id));
+}
+
+/** The card's Keep both: the mod goes back on next to the ones that turned it off (turnOffOthers false). */
+export async function keepBoth(game: GameId, mod: ModEntry) {
+  clearKeepBoth();
+  try {
+    const all = await library.list(game);
+    await toggleMods(game, [mod.id], true, all, false);
+  } catch (e) { failToggle(e, [mod]); }
 }
 
 // ── sub-mods ──

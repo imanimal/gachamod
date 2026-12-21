@@ -4,7 +4,10 @@
 //! gachamod's data folder and the window's own browser cache. It also finds mods installed twice.
 //!
 //! Measuring only reads. Mod sizes come from the library's last scan; everything else is walked on the caller's
-//! (blocking) thread, and `cancel` stops a walk that runs long, so the report comes back with `complete` false.
+//! (blocking) thread. The page starts that full measure by itself after the quick pass, and `cancel` only pauses it:
+//! the report comes back with `complete` false and the page measures again the next time it shows. Copies already
+//! compared keep their digest for the session (`DIGESTS`), so a measure started again reads only mods that changed.
+//! `cleanup` (storage/cleanup.rs) finds mods to clear: not turned on for a while, copies, older versions, broken.
 //! Cleanup uses the paths that already keep files safe: a copy goes to the app's trash (`remove_copies`), downloaded
 //! archives to the Recycle Bin (`recycle_archives`), and the shader cache and frame dumps through devtools. Things
 //! gachamod can make again (thumbnails, pack pictures, unpacked downloads, game icons, the log) are deleted by `clear`.
@@ -127,7 +130,8 @@ pub struct Report {
     pub trash_overdue: u64,
     /// "downloads.keep": archives stay after installing.
     pub keep_archives: bool,
-    /// Every folder was measured and copies compared. False for the quick pass (mods only) or a skipped measure.
+    /// Every folder was measured and copies compared. False for the quick pass (mods only) or a measure that was
+    /// paused before the end; the page then measures again by itself.
     pub complete: bool,
     pub measured_at: i64,
 }
@@ -139,6 +143,9 @@ pub struct Step {
     /// "mods", "data", "loader", "copies", "others" or "xxmi".
     pub step: String,
     pub game: Option<String>,
+    /// Steps done before this one, of `total`, for the bar under the line.
+    pub done: u32,
+    pub total: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -169,7 +176,7 @@ pub fn category_of(key: &str) -> &'static str {
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Stop the measure that runs now. It returns what it has, with `complete` false.
+/// Pause the measure that runs now. It returns what it has, with `complete` false.
 pub fn cancel() { GENERATION.fetch_add(1, Ordering::SeqCst); }
 
 #[derive(Clone, Copy)]
@@ -433,8 +440,8 @@ fn ignored_file(name: &str) -> bool {
     picture && n.starts_with("preview")
 }
 
-/// A mod's files that count, as (path inside the mod in lower case, size, full path), sorted.
-fn content_files(dir: &Path, stop: Stop) -> Vec<(String, u64, PathBuf)> {
+/// A mod's files that count, as (path inside the mod in lower case, size, full path, last written), sorted.
+fn content_files(dir: &Path, stop: Stop) -> Vec<Content> {
     let mut v = Vec::new();
     let it = walkdir::WalkDir::new(dir).follow_links(false).into_iter()
         .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
@@ -443,18 +450,44 @@ fn content_files(dir: &Path, stop: Stop) -> Vec<(String, u64, PathBuf)> {
         if !e.file_type().is_file() || ignored_file(&e.file_name().to_string_lossy()) { continue; }
         let Ok(rel) = e.path().strip_prefix(dir) else { continue };
         let rel = rel.to_string_lossy().replace('\\', "/").to_lowercase();
-        v.push((rel, e.metadata().map(|m| m.len()).unwrap_or(0), e.path().to_path_buf()));
+        let md = e.metadata().ok();
+        let written = md.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        v.push((rel, md.map_or(0, |m| m.len()), e.path().to_path_buf(), written));
     }
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
 
+type Content = (String, u64, PathBuf, u128);
+
+/// Digests taken this session, by mod folder, with a fingerprint of the files' names, sizes and write times. A file
+/// that changes changes the fingerprint, so a digest is only reused for the same files.
+static DIGESTS: std::sync::Mutex<Option<HashMap<String, (u64, [u8; 16])>>> = std::sync::Mutex::new(None);
+
+fn fingerprint(files: &[Content]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (rel, size, _, written) in files { (rel, size, written).hash(&mut h); }
+    h.finish()
+}
+
+/// `content_digest`, from this session's earlier measures when the files didn't change.
+fn cached_digest(dir: &str, files: &[Content], stop: Stop) -> Option<[u8; 16]> {
+    let key = path_key(Path::new(dir));
+    let print = fingerprint(files);
+    let known = DIGESTS.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&key).copied()));
+    if let Some((p, d)) = known { if p == print { return Some(d); } }
+    let d = content_digest(files, stop)?;
+    if let Ok(mut m) = DIGESTS.lock() { m.get_or_insert_with(HashMap::new).insert(key, (print, d)); }
+    Some(d)
+}
+
 /// A digest of the files' names, sizes and bytes. None when one can't be read or the measure was stopped.
-fn content_digest(files: &[(String, u64, PathBuf)], stop: Stop) -> Option<[u8; 16]> {
+fn content_digest(files: &[Content], stop: Stop) -> Option<[u8; 16]> {
     use md5::{Digest, Md5};
     let mut h = Md5::new();
     let mut buf = vec![0u8; 256 * 1024];
-    for (rel, size, path) in files {
+    for (rel, size, path, _) in files {
         if stop.hit() { return None; }
         h.update(rel.as_bytes());
         h.update([0]);
@@ -521,22 +554,22 @@ fn duplicates(game: &str, mods: &[ModEntry], variant: &dyn Fn(&ModEntry) -> Opti
     // a sub-mod comes from the same download as its parent, so the same file id says nothing about them
     let family: HashSet<&str> = mods.iter().filter_map(|m| m.parent.as_deref()).collect();
     // same names and sizes first (cheap), then the bytes of only those
-    let mut shapes: HashMap<Vec<(String, u64)>, Vec<(usize, Vec<(String, u64, PathBuf)>)>> = HashMap::new();
+    let mut shapes: HashMap<Vec<(String, u64)>, Vec<(usize, Vec<Content>)>> = HashMap::new();
     for (i, m) in mods.iter().enumerate() {
         if stop.hit() { return Vec::new(); }
         let files = content_files(Path::new(&m.path), stop);
         if files.is_empty() { continue; }
-        let shape = files.iter().map(|(r, s, _)| (r.clone(), *s)).collect();
+        let shape = files.iter().map(|(r, s, _, _)| (r.clone(), *s)).collect();
         shapes.entry(shape).or_default().push((i, files));
     }
     let mut out = Vec::new();
     let mut grouped: HashSet<usize> = HashSet::new();
-    let mut alike: Vec<Vec<(usize, Vec<(String, u64, PathBuf)>)>> = shapes.into_values().filter(|v| v.len() > 1).collect();
+    let mut alike: Vec<Vec<(usize, Vec<Content>)>> = shapes.into_values().filter(|v| v.len() > 1).collect();
     alike.sort_by_key(|v| v.iter().map(|(i, _)| *i).min());
     for set in alike {
         let mut by_digest: HashMap<[u8; 16], Vec<usize>> = HashMap::new();
         for (i, files) in &set {
-            match content_digest(files, stop) {
+            match cached_digest(&mods[*i].path, files, stop) {
                 Some(d) => by_digest.entry(d).or_default().push(*i),
                 None if stop.hit() => return out,
                 None => {}
@@ -584,7 +617,12 @@ struct GameDirs { id: String, importer: Option<PathBuf>, mods_dir: Option<PathBu
 /// `progress` hears each step. `cancel` stops it early: what was measured comes back with `complete` false.
 pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&Step)) -> Result<Report> {
     let stop = Stop::now();
-    let say = |step: &str, game: Option<&str>| progress(&Step { step: step.into(), game: game.map(String::from) });
+    let done = std::cell::Cell::new(0u32);
+    let total = std::cell::Cell::new(1u32);
+    let say = |step: &str, game: Option<&str>| {
+        progress(&Step { step: step.into(), game: game.map(String::from), done: done.get().min(total.get()), total: total.get() });
+        done.set(done.get() + 1);
+    };
     say("mods", None);
     let (dirs, overdue, days, keep, xxmi_root) = {
         let d = lock(db)?;
@@ -597,6 +635,8 @@ pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&
             if importer.is_none() && mods.is_empty() { continue; }
             dirs.push(GameDirs { id: g.id.into(), importer, mods_dir, game_dir: p.game_dir.as_deref().map(PathBuf::from), mods });
         }
+        // the mods that are on count as used now, for "Clear unused mods after" (cleanup.rs)
+        for g in &dirs { cleanup::note_loaded(&d, &g.id, &g.mods); }
         let keep = d.setting("downloads.keep").ok().flatten().is_some_and(|v| v == "1");
         (dirs, trash_overdue(&d), library::trash_days(&d), keep, d.setting("xxmi.root").ok().flatten())
     };
@@ -613,6 +653,10 @@ pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&
     let mut complete = false;
 
     if opts.full {
+        let loaders = dirs.iter().filter(|g| g.importer.is_some()).count();
+        let copies = dirs.iter().filter(|g| g.mods.len() >= 2).count();
+        let outside = if opts.outside { dirs.len() + 1 } else { 0 };
+        total.set((2 + loaders + copies + outside) as u32);
         'full: {
             say("data", None);
             let data = data_items(data_dir, stop);
@@ -683,6 +727,8 @@ pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&
 }
 
 // ── cleaning up ──
+
+pub mod cleanup;
 
 /// Send copies of mods to the app's trash. They go as "replaced", like the old copy an update leaves: kept at least
 /// 10 minutes even when "trash.days" is 0, so Undo can put them back, and not written to the archive afterwards,

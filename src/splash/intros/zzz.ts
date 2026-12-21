@@ -86,8 +86,9 @@ function staticTiles(acc: [number, number, number], count = 3, size = 160): HTML
   });
 }
 
-/** Static on a canvas from `from` to `to` ms into the opening, about 30 frames a second, until the intro is skipped. */
-function runStatic(canvas: HTMLCanvasElement, accent: string, signal: AbortSignal, from: number, to: number) {
+/** Static on a canvas from `from` to `to` ms into the opening, about 30 frames a second, until the intro is skipped.
+ *  `rate` is the opening's speed (IntroCtx.rate), so the static keeps time with the animations. */
+function runStatic(canvas: HTMLCanvasElement, accent: string, signal: AbortSignal, from: number, to: number, rate: number) {
   // grains of 1.5 css px: two rows to each scanline of .zz-scan (3 px), so the two never beat
   const w = (canvas.width = Math.ceil(window.innerWidth / 1.5));
   const h = (canvas.height = Math.ceil(window.innerHeight / 1.5));
@@ -118,7 +119,7 @@ function runStatic(canvas: HTMLCanvasElement, accent: string, signal: AbortSigna
   draw(from);
   const tick = () => {
     if (signal.aborted) return;
-    const t = performance.now() - t0;
+    const t = (performance.now() - t0) * rate;
     if (t > to) return;
     if (t >= from - 40 && t - last >= 30) { last = t; draw(t); }
     raf = requestAnimationFrame(tick);
@@ -138,7 +139,7 @@ export const intro: Intro = {
     div("zz-hold", stage);
   },
 
-  async play({ stage, tip, app, scheme, tint, signal }: IntroCtx) {
+  async play({ stage, tip, app, scheme, tint, signal, rate }: IntroCtx) {
     const light = scheme === "light";
     const accent = tint?.mark ?? GLOW;
     stage.style.setProperty("--zz-acc", accent);
@@ -240,7 +241,7 @@ export const intro: Intro = {
     for (const e of edges) add(tl(e, [[0, { opacity: 0 }], [455, { opacity: 0 }], [470, { opacity: 1 }, "ease-in"], [780, { opacity: 0 }], [D, { opacity: 0 }]]));
     add(tl(flash, [[0, { opacity: 1 }], [470, { opacity: 1 }, "cubic-bezier(.25, .6, .4, 1)"], [740, { opacity: 0 }], [D, { opacity: 0 }]]));
     add(tl(noise, [[0, { opacity: 0.95 }], [520, { opacity: 0.9 }, "cubic-bezier(.4, 0, .6, 1)"], [780, { opacity: 0.45 }, "ease-out"], [1080, { opacity: 0 }], [D, { opacity: 0 }]]));
-    runStatic(noise, accent, signal, 440, 1090);
+    runStatic(noise, accent, signal, 440, 1090, rate);
 
     // 4. a lighter bar rolls down once, and the scanlines and the curved glass fade off
     add(tl(roll, [[0, { transform: "translateY(-100%)", opacity: 0 }], [960, { transform: "translateY(-100%)", opacity: 1 }, "cubic-bezier(.4, 0, .7, 1)"], [1420, { transform: "translateY(640%)", opacity: 1 }], [D, { transform: "translateY(640%)", opacity: 0 }]]));

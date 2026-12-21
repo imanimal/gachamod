@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { backups, errorText, fixers as fixersApi, fixes as fixesApi, library, type FixAll, type FixTried, type FixerFile, type FixerRun, type GameId, type ModBackup, type ModHealthRow, type ToolLink } from "./api";
 import { gbToolId, newestFile, toolPage, type GbFile } from "./gamebanana";
-import { linkToast, record, undo } from "./history";
+import { linkToast, record, undo, useHistory, type Entry } from "./history";
 import { jsonPref, pref } from "./prefs";
 import { currentRoute, emitApp, go, onApp } from "./store";
 import { viewMod } from "./toastGo";
@@ -32,18 +32,63 @@ export interface ModHealth {
   needsAuthor?: boolean;
   /** The last fixer run on it that left it broken. */
   tried?: FixTried | null;
+  /** The fix it gets was checked: reviewed hash data, or a fixer tested on a real mod (fixes.rs). False: it is only a
+   *  possible fix, never the main or automatic action, with Undo right where it was made. */
+  reviewed?: boolean;
 }
 
-type Tried = Pick<ModHealth, "tried" | "needsAuthor">;
+type Tried = Pick<ModHealth, "tried" | "needsAuthor" | "reviewed">;
 /** A fixer's name without what the fix data adds in brackets ("ZZZ Mod Fixer"). */
 export const fixerName = (tool: string) => tool.replace(/\s*\(.*$/, "").replace(/[\s!.?]+$/, "") || tool;
 const short = fixerName;
 /** What a mod most likely needs when a fixer didn't repair it. */
 const NEEDS = t("It likely needs an update from the author, or a fix posted for this mod");
 
-/** The fix button's words. Nothing is promised, and after a run that didn't help it is a retry. `busy`: the mod is
- *  being fixed now. */
-export const fixLabel = (h: Tried, busy?: boolean) => (busy ? t("Fixing") : h.tried ? t("Try again") : t("Attempt fix"));
+/** The fix button's words. Nothing is promised, a fix nobody checked is only a possible one, and after a run that
+ *  didn't help it is a retry. `busy`: the mod is being fixed now. */
+export const fixLabel = (h: Tried, busy?: boolean) =>
+  (busy ? t("Fixing") : h.tried ? t("Try again") : h.reviewed === false ? t("Possible fix") : t("Attempt fix"));
+
+/** The line beside a possible fix: nobody checked it, and Undo is there if it goes wrong. */
+export const possibleFixNote = () => t("Not tested on this mod yet. If it goes wrong, Undo puts the files back");
+
+// ── fixes just made, with their Undo where they were made ──
+
+/** A fix made this session, for the Undo beside where it was made. `key` tells fixes of one mod apart: "health" for
+ *  a game update fix, "lint:..." for a problem in its files. `name`: the mod's, for the Problems tab's search. */
+export interface MadeFix { key: string; name: string; label: string; possible: boolean; entry: Entry }
+const made = new Map<string, MadeFix[]>();
+let madeTick = 0;
+const madeKey = (game: GameId, modId: string) => `${game}:${modId}`;
+
+/** Remember a fix made on one mod, so its place keeps an Undo after the problem it fixed is gone. */
+export function noteFix(game: GameId, modId: string, fix: MadeFix) {
+  made.set(madeKey(game, modId), [...(made.get(madeKey(game, modId)) ?? []).filter((x) => x.key !== fix.key), fix]);
+  madeTick++;
+  notify();
+}
+
+/** The fixes made on a mod that can still be undone. */
+export const madeFixesNow = (game: GameId, modId: string): MadeFix[] =>
+  (made.get(madeKey(game, modId)) ?? []).filter((x) => x.entry.state === "done");
+
+/** Every mod of a game with fixes made this session that can still be undone, for "Fixed" on the Problems tab. */
+export function madeFixesIn(game: GameId): Array<{ modId: string; fixes: MadeFix[] }> {
+  const out: Array<{ modId: string; fixes: MadeFix[] }> = [];
+  for (const k of made.keys()) {
+    if (!k.startsWith(`${game}:`)) continue;
+    const modId = k.slice(game.length + 1);
+    const fixes = madeFixesNow(game, modId);
+    if (fixes.length) out.push({ modId, fixes });
+  }
+  return out;
+}
+
+/** Re-renders when a fix is made, undone or redone; read madeFixesNow after. */
+export function useMadeFixes(): number {
+  useHistory();
+  return useSyncExternalStore(subscribe, () => madeTick);
+}
 
 /** A mod that is still broken after a fixer ran on it: what the fixer did, and what the mod likely needs. */
 export function triedNote(h: Tried): string | null {
@@ -85,7 +130,7 @@ export function reloadHealth(game: GameId, fresh = false): Promise<void> {
   const p = fixesApi.health(game).then((rows) => {
     checkFailed.delete(game);
     lists.set(game, rows);
-    maps.set(game, new Map(rows.map((r) => [r.modId, { status: r.status, reasons: r.reasons.map((x) => tb(x)), since: r.since, tool: r.tool, swaps: r.swaps, needsAuthor: r.needsAuthor, tried: r.tried }])));
+    maps.set(game, new Map(rows.map((r) => [r.modId, { status: r.status, reasons: r.reasons.map((x) => tb(x)), since: r.since, tool: r.tool, swaps: r.swaps, needsAuthor: r.needsAuthor, tried: r.tried, reviewed: r.reviewed }])));
     notify();
     healthListeners.forEach((f) => f(game, rows));
   }).catch((e) => { checkFailed.set(game, e); }).finally(() => { loading.delete(game); notify(); });
@@ -294,6 +339,10 @@ export async function fixMods(game: GameId, ids: string[], byHand = ids.length =
         : tn(changed.length, "Tried to fix {n} mod", "Tried to fix {n} mods");
     const brief = one ? (one.tool && (checkError || still(one.b.modId)) ? t("Ran the fixer on the mod") : checkError ? t("Swapped the outdated hashes") : t("Fixed the mod")) : undefined;
     entry = recordFixes(game, label, brief, undoable);
+    // a fix started on one mod keeps its Undo there (the drawer, its row under Fixes) once the mod reads as fixed
+    if (ids.length === 1 && out.changed.some((c) => c.b.modId === ids[0])) {
+      noteFix(game, ids[0]!, { key: "health", name: out.changed.find((c) => c.b.modId === ids[0])!.b.name, label, possible: health.get(ids[0]!)?.reviewed === false, entry });
+    }
   }
   // one toast: a single mod gets its own story, several get a count and the way to the list
   const lines: string[] = [];

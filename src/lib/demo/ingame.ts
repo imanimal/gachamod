@@ -71,6 +71,20 @@ liveHooks.hide = (game, character) => {
   return { changed: syncRows(game, [g]), removed: [], notes: [] };
 };
 
+// a live skin that has to show next to another (a sub-mod, a part-only mod, Keep both) stops switching and stays
+// loaded as a plain mod (backend live::release and live::remove)
+liveHooks.release = (game, ids) => {
+  const wanted = new Set(ids);
+  const out: string[] = [];
+  for (const grp of groupsOf(game)) {
+    for (const s of grp.slots.filter((x) => wanted.has(x.modId))) { if (grp.active === s.slot) grp.active = 0; out.push(s.modId); }
+    grp.slots = grp.slots.filter((x) => !wanted.has(x.modId));
+  }
+  store.set(game, groupsOf(game).filter((x) => x.slots.length > 0));
+  for (const m of modsOf(game)) if (wanted.has(m.id) && m.standby) { m.standby = false; m.enabled = true; }
+  return out;
+};
+
 function info(game: string): LiveInfo {
   const mods = modsOf(game);
   const byId = new Map(mods.map((m) => [m.id, m]));
@@ -205,6 +219,7 @@ export function registerIngameDemo() {
       return g;
     },
     overlay_hide: async () => {},
+    overlay_profile: async ({ id }) => call("profile_activate", { id }),
     // the demo has one window, so there is no other one to bring forward
     overlay_open_app: async () => { fail("That page is in the main gachamod window, which the demo doesn't have"); },
     app_restart_admin: async () => { fail("The demo can't restart as administrator"); },

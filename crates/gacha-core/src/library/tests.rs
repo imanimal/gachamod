@@ -1677,3 +1677,160 @@ fn a_change_without_a_recount_sends_no_recounted() {
     let v = serde_json::to_value(ModChange { recounted: Some(Vec::new()), ..Default::default() }).unwrap();
     assert_eq!(v["recounted"], serde_json::json!([]));
 }
+
+/// An ini that changes these hashes (each section draws, so each hash counts as a part the mod changes).
+fn parts_ini(hashes: &[&str]) -> String {
+    hashes.iter().enumerate().map(|(i, h)| format!("[TextureOverridePart{i}]\nhash = {h}\nib = ResourceIB\ndrawindexed = auto\n\n")).collect()
+}
+
+const DRESS: &[&str] = &["0000000a", "0000000b", "0000000c", "0000000d", "0000000e", "0000000f"];
+const BOTTOM: &[&str] = &["0000000e", "0000000f"];
+
+/// Bug from the collegiapp pass (item 5): a sub-mod turned on next to its parent must never turn off another mod of
+/// the character, the parent stays on, and a sub-mod turned on brings its parent. A sub-mod whose parts can't be read
+/// (a patch with no drawing sections) counted as clashing with every other mod of the character.
+#[test]
+fn a_sub_mod_never_turns_off_another_mod_of_its_character() {
+    let t = Tree::new("subskin");
+    fs::write(t.add("Ellen Joe/Maid").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    fs::write(t.add("Ellen Joe/Pink Hair").join("mod.ini"), "[TextureOverrideHair]\nhash = 2233ccdd\nps-t0 = ResourcePink\n").unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED Bunny").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    // the patch only names hashes, so nothing is known about its parts
+    t.add("Ellen Joe/DISABLED Maid Patch");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&list, n).id.clone();
+    let (maid, pink, bunny, patch) = (id("Maid"), id("Pink Hair"), id("Bunny"), id("Maid Patch"));
+    let d = db.lock().unwrap();
+    d.set_setting("zzz.oneSkin", "auto").unwrap();
+    let on = |id: &str| get(&d, "zzz", id).unwrap().enabled;
+    update_meta(&d, "zzz", &patch, &MetaPatch { parent: Some(maid.clone()), ..Default::default() }).unwrap();
+
+    let ch = set_enabled(&d, "zzz", std::slice::from_ref(&patch), true).unwrap();
+    assert!(on(&patch) && on(&maid) && on(&pink) && !on(&bunny), "{:?}", ch.changed.iter().map(|m| (&m.name, m.enabled)).collect::<Vec<_>>());
+    assert!(ch.changed.iter().all(|m| m.enabled), "nothing went off: {:?}", ch.changed.iter().map(|m| &m.name).collect::<Vec<_>>());
+    assert!(overlapping(&d, "zzz", std::slice::from_ref(&patch), &[maid.clone(), pink.clone()]).unwrap().is_empty());
+
+    // with its parent off, the sub-mod brings it back, and the hair still stays
+    set_enabled(&d, "zzz", std::slice::from_ref(&maid), false).unwrap();
+    assert!(!on(&maid) && !on(&patch) && on(&pink));
+    set_enabled(&d, "zzz", std::slice::from_ref(&patch), true).unwrap();
+    assert!(on(&patch) && on(&maid) && on(&pink) && !on(&bunny));
+}
+
+/// The same bug where skins switch in game (on by default): a mod made a sub-mod after it joined its character's
+/// group stayed in it, so turning it on picked it and sent the parent to standby.
+#[test]
+fn a_sub_mod_in_a_live_group_shows_next_to_its_parent() {
+    let t = Tree::new("sublive");
+    for rel in ["Ellen Joe/Maid", "Ellen Joe/DISABLED Bunny", "Ellen Joe/DISABLED Maid Patch", "Ellen Joe/DISABLED Maid Socks"] {
+        fs::write(t.add(rel).join("mod.ini"), parts_ini(DRESS)).unwrap();
+    }
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&list, n).id.clone();
+    let (maid, bunny, patch, socks) = (id("Maid"), id("Bunny"), id("Maid Patch"), id("Maid Socks"));
+    crate::live::set_all(&db.lock().unwrap(), "zzz", true).unwrap();
+    // made a sub-mod by an older version, which left it switching in game
+    let dir = PathBuf::from(get(&db.lock().unwrap(), "zzz", &patch).unwrap().path);
+    let mut sc = read_sidecar(&dir).unwrap();
+    sc.parent = Some(maid.clone());
+    write_sidecar(&dir, &sc).unwrap();
+    scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    let row = |id: &str| get(&d, "zzz", id).unwrap();
+    let live = || crate::live::groups_by_mod(&d, "zzz");
+    assert!(live().contains_key(&patch) && row(&patch).parent.as_deref() == Some(maid.as_str()));
+
+    set_enabled(&d, "zzz", std::slice::from_ref(&patch), true).unwrap();
+    assert!(row(&maid).enabled && !row(&maid).standby, "the parent keeps showing");
+    assert!(row(&patch).enabled && !row(&bunny).enabled);
+    assert!(!live().contains_key(&patch), "a sub-mod doesn't switch in game");
+
+    // made a sub-mod now: it leaves the group at once, and turning it on keeps the parent showing
+    update_meta(&d, "zzz", &socks, &MetaPatch { parent: Some(maid.clone()), ..Default::default() }).unwrap();
+    assert!(!live().contains_key(&socks));
+    set_enabled(&d, "zzz", std::slice::from_ref(&socks), true).unwrap();
+    assert!(row(&maid).enabled && row(&socks).enabled && row(&patch).enabled && !row(&bunny).enabled);
+
+    // its parent on standby (another skin shows): the sub-mod brings it back
+    set_enabled(&d, "zzz", std::slice::from_ref(&bunny), true).unwrap();
+    assert!(row(&bunny).enabled && !row(&maid).enabled && !row(&socks).enabled);
+    set_enabled(&d, "zzz", std::slice::from_ref(&socks), true).unwrap();
+    assert!(row(&maid).enabled && row(&socks).enabled && !row(&bunny).enabled);
+}
+
+/// Item 13: only mods that change the same parts swap. Two full outfits swap; a mod that changes a piece of an outfit
+/// (its bottom) goes on top of it; a mod whose parts can't be read swaps as it always did; a pair whose conflict was
+/// ignored stays together.
+#[test]
+fn only_mods_that_change_the_same_parts_swap() {
+    let t = Tree::new("clash");
+    fs::write(t.add("Ellen Joe/Dress").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED Gown").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED H Redux (Bottom)").join("mod.ini"), parts_ini(BOTTOM)).unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED Shorts").join("mod.ini"), parts_ini(BOTTOM)).unwrap();
+    t.add("Ellen Joe/DISABLED Mystery");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&list, n).id.clone();
+    let (dress, gown, bottom, shorts, mystery) = (id("Dress"), id("Gown"), id("H Redux (Bottom)"), id("Shorts"), id("Mystery"));
+    let d = db.lock().unwrap();
+    let on = |id: &str| get(&d, "zzz", id).unwrap().enabled;
+
+    // a part-only mod next to an outfit: both stay on, and the question has nothing to ask about
+    assert!(overlapping(&d, "zzz", std::slice::from_ref(&bottom), std::slice::from_ref(&dress)).unwrap().is_empty());
+    set_enabled(&d, "zzz", std::slice::from_ref(&bottom), true).unwrap();
+    assert!(on(&dress) && on(&bottom));
+
+    // two full outfits swap, and the bottom stays on top of the new one
+    assert_eq!(overlapping(&d, "zzz", std::slice::from_ref(&gown), &[dress.clone(), bottom.clone()]).unwrap(), vec![dress.clone()]);
+    let ch = set_enabled(&d, "zzz", std::slice::from_ref(&gown), true).unwrap();
+    assert!(on(&gown) && !on(&dress) && on(&bottom));
+    assert!(ch.changed.iter().any(|m| m.id == dress && !m.enabled), "the swapped one comes back for its Keep both button");
+
+    // two mods for the same piece swap
+    set_enabled(&d, "zzz", std::slice::from_ref(&shorts), true).unwrap();
+    assert!(on(&shorts) && !on(&bottom) && on(&gown));
+
+    // nothing known about its parts: it swaps with every other mod of the character, as before
+    set_enabled(&d, "zzz", std::slice::from_ref(&mystery), true).unwrap();
+    assert!(on(&mystery) && !on(&gown) && !on(&shorts));
+    set_enabled(&d, "zzz", std::slice::from_ref(&gown), true).unwrap();
+    assert!(on(&gown) && !on(&mystery));
+
+    // Keep both (the card's button after a swap) turns the one that went off back on beside the other
+    set_enabled_with(&d, "zzz", std::slice::from_ref(&mystery), true, Some(false)).unwrap();
+    assert!(on(&gown) && on(&mystery));
+
+    // two outfits whose conflict was ignored go together
+    crate::ini::ignore_conflict(&d, "zzz", &[dress.clone(), gown.clone()], true).unwrap();
+    set_enabled(&d, "zzz", std::slice::from_ref(&mystery), false).unwrap();
+    set_enabled(&d, "zzz", std::slice::from_ref(&dress), true).unwrap();
+    assert!(on(&dress) && on(&gown));
+}
+
+/// Item 13 where skins switch in game: a part-only mod leaves the group and goes on next to the outfit that shows,
+/// while a second outfit still switches.
+#[test]
+fn a_part_only_live_skin_goes_on_next_to_the_outfit() {
+    let t = Tree::new("clashlive");
+    fs::write(t.add("Ellen Joe/Dress").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED Gown").join("mod.ini"), parts_ini(DRESS)).unwrap();
+    fs::write(t.add("Ellen Joe/DISABLED H Redux (Bottom)").join("mod.ini"), parts_ini(BOTTOM)).unwrap();
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&list, n).id.clone();
+    let (dress, gown, bottom) = (id("Dress"), id("Gown"), id("H Redux (Bottom)"));
+    let d = db.lock().unwrap();
+    crate::live::set_all(&d, "zzz", true).unwrap();
+    let row = |id: &str| get(&d, "zzz", id).unwrap();
+
+    set_enabled(&d, "zzz", std::slice::from_ref(&bottom), true).unwrap();
+    assert!(row(&dress).enabled && !row(&dress).standby && row(&bottom).enabled);
+    assert!(!crate::live::groups_by_mod(&d, "zzz").contains_key(&bottom));
+
+    // the other outfit still switches in game, and the bottom stays on top of it
+    set_enabled(&d, "zzz", std::slice::from_ref(&gown), true).unwrap();
+    assert!(row(&gown).enabled && row(&dress).standby && row(&bottom).enabled);
+}

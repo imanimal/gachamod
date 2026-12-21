@@ -81,7 +81,7 @@ html.pad .mod-card-hit:focus::after { outline-width: 3px; outline-offset: -3px; 
 .mod-card-char, .mod-card-meta { color: var(--text-3); font-size: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mod-card-badges { position: absolute; top: .45rem; left: .45rem; right: 2.4rem; display: flex; gap: var(--s-1); flex-wrap: wrap; pointer-events: none; }
 .mod-card-badges > * { pointer-events: auto; }
-.mod-card-update { cursor: pointer; }
+.mod-card-update, .mod-card-keep { cursor: pointer; }
 .mod-card-fav { display: inline-flex; align-items: center; justify-content: center; width: 1.45rem; height: 1.45rem; border-radius: 99px; background: var(--surface); color: var(--accent); }
 /* the switch sits at the bottom right of the text; the "..." key shows over the picture on hover or focus */
 .mod-card-foot { display: contents; }
@@ -132,6 +132,8 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 .mod-drawer-t { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); min-width: 0; }
 .mod-drawer-t .rename-title { min-width: 0; overflow-wrap: anywhere; }
 .mod-drawer-link { font-size: var(--t-small); font-weight: 500; white-space: nowrap; }
+/* the switch at the left of the bar at the bottom, a line between it and Move to trash */
+.mod-drawer-switch { display: inline-flex; align-items: center; margin-right: var(--s-2); padding-right: var(--s-4); border-right: 1px solid var(--line); }
 .mod-drawer-reveal { position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
 .mod-drawer-badges { position: absolute; left: .6rem; bottom: .6rem; display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .mod-drawer-fields { display: flex; flex-direction: column; gap: var(--s-4); }
@@ -310,7 +312,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .mod-grid.is-list.is-dense:not(.is-loading) { --dense-char: fit-content(10rem); --dense-size: auto;
   display: grid; column-gap: 0; align-content: start;
   grid-template-columns: [sw] auto [pic] auto [name] minmax(5rem, 1fr) [char] var(--dense-char) [size] var(--dense-size)
-    var(--s-2) [b-start hp] auto [fav] auto [upd] auto [cf] auto [ini] auto [parts] auto [sub] auto [outfit] auto [keys] auto [live] auto [b-end more] auto; }
+    var(--s-2) [b-start keep] auto [hp] auto [fav] auto [upd] auto [cf] auto [ini] auto [parts] auto [sub] auto [keys] auto [live] auto [b-end more] auto; }
 .mod-grid.is-dense .mod-card.is-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: 100%; align-items: center;
   gap: 0; height: calc(2.5rem * var(--d, 1)); content-visibility: visible; contain-intrinsic-size: none; }
 .mod-grid.is-dense .mod-card.is-row :is(.mod-card-body, .mod-card-foot) { display: contents; }
@@ -331,7 +333,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .mod-grid.is-dense .mod-card-badges > .mb-ini { grid-column: ini; }
 .mod-grid.is-dense .mod-card-badges > .mb-parts { grid-column: parts; }
 .mod-grid.is-dense .mod-card-badges > .mb-sub { grid-column: sub; }
-.mod-grid.is-dense .mod-card-badges > .mb-outfit { grid-column: outfit; white-space: nowrap; height: 1.4rem; padding-block: 0; }
+.mod-grid.is-dense .mod-card-badges > .mb-keep { grid-column: keep; }
 .mod-grid.is-dense .mod-card-badges > .mb-keys { grid-column: keys; }
 .mod-grid.is-dense .mod-card-badges > .mb-live { grid-column: live; }
 .mod-grid.is-dense .mod-card.is-row .mod-card-more { grid-column: more; position: relative; inset: auto; opacity: 1; height: calc(1.6rem * var(--d, 1)); margin: 0 var(--s-2); }

@@ -93,8 +93,8 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, sc: &Shortcut) {
             if !hotkeys::enabled(&d) { return; }
             let id = match hotkeys::target(&d, &combo, game) { Ok(Some(id)) => id, _ => continue };
             if profiles::get(&d, id).is_ok_and(|p| p.active) { continue; }
-            // the same switch the profile screen makes; it marks the game changed, and the reload watcher presses
-            // F10 (unless auto reload is off) since the game is in front
+            // the same switch the profile screen makes: live skins switch by keys; anything that needs a reload marks
+            // the game changed, and the window asks for F10 (pressed only with "Reload when you go back" on)
             let r = profiles::activate(&d, id);
             drop(d);
             // live skins switch at once: the game is in front, so the taps reach it

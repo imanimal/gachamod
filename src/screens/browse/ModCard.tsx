@@ -18,7 +18,7 @@ import { quickAction } from "./quickAction";
 import { openGbMod, type LibIndex } from "./state";
 import { LazyImg } from "../../ui/LazyImg";
 import { openVariantPicker, useQueueItem } from "./cardQueue";
-import { GbOutfitTag } from "../library/OutfitTag";
+import { showInMods } from "../library/reveal";
 import { t, tn } from "../../lib/i18n";
 import { LIKE_NUDGE_AFTER_S, checkLiked, toggleLike, useAccount, useLiked } from "../../lib/account";
 
@@ -46,7 +46,6 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const src = imageAt(mod.image, 530);
   const open = () => openGbMod(mod.id);
   const q = useQueueItem(game, mod.id);
-  const showInMods = (id: string) => goIn(game, { view: "library", modId: id });
   // GameBanana has no like on the member's own mod
   const acc = useAccount();
   const likeable = !!inst && !(acc.user && mod.submitter?.id === acc.user.id);
@@ -86,7 +85,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
               title={inst.some((m) => m.enabled)
                 ? noInstall ? t("In your mods, turned on") : t("In your mods, turned on. Click to see it there (I)")
                 : noInstall ? t("In your mods, turned off") : t("In your mods, turned off. Click to see it there (I)")}
-              onClick={noInstall ? undefined : (e) => { e.stopPropagation(); showInMods(inst[0]!.id); }}>{inst.some((m) => m.enabled) ? t("Installed") : t("Installed, off")}</Badge>
+              onClick={noInstall ? undefined : (e) => { e.stopPropagation(); showInMods(game, inst[0]!); }}>{inst.some((m) => m.enabled) ? t("Installed") : t("Installed, off")}</Badge>
             : arch ? <Badge tone="info" icon="trash" title={noInstall ? t("You removed it before. Reinstalling brings back the settings") : t("You removed it before. Reinstalling brings back the settings. Click to see it in Mods, Trash")}
               onClick={noInstall ? undefined : (e) => { e.stopPropagation(); goIn(game, { view: "library", tab: "archive" }); }}>{t("Removed")}</Badge>
             : null}
@@ -107,7 +106,6 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
         {mod.character
           ? <CharLink game={game} name={mod.character} className="gb-card-c" tabIndex={-1} />
           : mod.category && <CategoryLink game={game} category={mod.category} className="gb-card-c is-cat" tabIndex={-1} />}
-        {!noInstall && <GbOutfitTag game={game} character={mod.character} name={mod.name} />}
         <span className="gb-card-meta">
           {mod.submitter && <CreatorLink id={mod.submitter.id} name={mod.submitter.name} avatar={mod.submitter.avatar} modId={mod.id} className="gb-card-by" tabIndex={-1}
             style={mod.submitter.style} hoverAvatar={mod.submitter.hoverAvatar} />}

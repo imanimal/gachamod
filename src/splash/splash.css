@@ -14,6 +14,14 @@
 .splash-tip-i > path { fill: currentColor; stroke: currentColor; stroke-width: var(--i-add, 0); stroke-linejoin: round; }
 .splash-tip-t { font-family: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400; font-size: 1.06rem;
   line-height: 1.65; letter-spacing: .005em; text-wrap: balance; opacity: .78; }
+/* a link in the tip (Ko-fi): the one thing on the opening screen a click opens instead of skipping it */
+.splash-tip-link { all: unset; display: inline; white-space: nowrap; cursor: pointer; color: inherit;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); transition: color .15s ease-out, text-decoration-color .15s ease-out; }
+/* hover: the theme's colour, pulled toward the ink so it reads on a light ground and a dark one */
+.splash-tip-link:hover, .splash-tip-link:focus-visible { color: color-mix(in srgb, var(--splash-mark, var(--game-accent, currentColor)) 55%, currentColor);
+  text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+.splash-tip-link:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .splash-tip kbd { display: inline-block; min-width: 1.55em; margin: 0 .12em; padding: .02em .42em; border-radius: 5px; vertical-align: .06em; text-align: center;
   font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 400; font-size: .8em; line-height: 1.5; letter-spacing: 0;
   color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }

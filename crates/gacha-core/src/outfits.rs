@@ -331,6 +331,21 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_for_the_usual_look_and_an_outfit_is_for_the_usual_one() {
+        // the character's page lists a mod with no outfit under the usual outfit's tab
+        let sea = hashes_of("gi", "Jean", "sea-breeze-dandelion");
+        let cn = hashes_of("gi", "Jean", "gunnhildrs-legacy");
+        let usual = hashes_of("gi", "Jean", "default");
+        let all: Vec<String> = sea[..1].iter().chain(cn[..1].iter()).chain(usual[..1].iter()).cloned().collect();
+        assert_eq!(for_mod("gi", Some("Jean"), None, &all, &["Jean Sea Breeze"]).0, None);
+        // two outfits and not the usual one: unsure, so the usual one too
+        let two: Vec<String> = sea[..1].iter().chain(cn[..1].iter()).cloned().collect();
+        assert_eq!(for_mod("gi", Some("Jean"), None, &two, &["Jean"]).0, None);
+        // a pack with a folder per look
+        assert_eq!(name("gi", "Jean", &["Jean dress", "Default", "Sea Breeze Dandelion"]), None);
+    }
+
+    #[test]
     fn the_users_pick_wins() {
         let sea = hashes_of("gi", "Jean", "sea-breeze-dandelion");
         assert_eq!(for_mod("gi", Some("Jean"), Some("default"), &sea, &[]), (None, true));

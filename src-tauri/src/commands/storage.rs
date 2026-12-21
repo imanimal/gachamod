@@ -1,7 +1,7 @@
 //! Settings › Storage: measuring disk space and the cleanups it offers (gacha-core storage.rs). Owner: SYSTEM area.
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::model::ModChange;
-use gacha_core::storage::{self, Options, Report};
+use gacha_core::storage::{self, cleanup, Options, Report};
 use gacha_core::{Error, Result};
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
@@ -62,4 +62,45 @@ pub async fn storage_clear(st: State<'_, AppState>, kind: String, game: Option<S
         q.items.iter().any(|i| !i.state.finished())
     } else { false };
     blocking_job("storage_clear", move || storage::clear(&*lock(&db)?, &data, &kind, game.as_deref(), busy)).await
+}
+
+/// "Clear unused mods after": read it, or with `days` change it (0 for Never). `allowed` says whether the daily run
+/// may move mods without asking (the person said yes to the first list).
+#[tauri::command]
+pub async fn storage_unused(st: State<'_, AppState>, days: Option<i64>, allowed: Option<bool>) -> Result<cleanup::Unused> {
+    let db = st.db.clone();
+    blocking(move || {
+        let d = lock(&db)?;
+        match days { Some(n) => cleanup::set_unused(&d, n, allowed), None => Ok(cleanup::unused(&d)) }
+    }).await
+}
+
+/// Mods cleanup's list: mods not turned on in `days` days (none with 0), copies, older versions and broken mods. Notes
+/// which mods are on first, then reads the inis on a second connection, so toggles don't wait for it.
+#[tauri::command]
+pub async fn storage_cleanup_list(st: State<'_, AppState>, days: i64, game: Option<String>) -> Result<Vec<cleanup::Candidate>> {
+    let db = st.db.clone();
+    blocking_job("storage_cleanup_list", move || {
+        let reader = {
+            let d = lock(&db)?;
+            for g in gacha_core::games::GAMES {
+                if game.as_deref().is_some_and(|x| x != g.id) { continue; }
+                if let Ok(mods) = gacha_core::library::list(&d, g.id) { cleanup::note_loaded(&d, g.id, &mods); }
+            }
+            d.reader().ok()
+        };
+        match reader {
+            Some(r) => cleanup::candidates(&r, game.as_deref(), days, true),
+            None => cleanup::candidates(&*lock(&db)?, game.as_deref(), days, true),
+        }
+    }).await
+}
+
+/// The daily "Clear unused mods after" run, which the window asks for once after it starts. It does nothing when the
+/// setting is Never or it already ran today.
+#[tauri::command]
+pub async fn storage_cleanup_auto(st: State<'_, AppState>) -> Result<cleanup::AutoRun> {
+    let db = st.db.clone();
+    let data = st.data_dir.clone();
+    blocking(move || cleanup::auto_run(&*lock(&db)?, &data)).await
 }
