@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "gacha-core"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "gachamod"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "gachamod-setup"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "minisign-verify",
