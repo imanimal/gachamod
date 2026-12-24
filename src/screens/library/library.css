@@ -13,7 +13,7 @@
 /* All mods' filter (AllMods.tsx): the chip names what is picked, its list ticks any number of types and characters */
 /* it grows and shrinks to what is picked (AllMods.tsx animates the width); what doesn't fit yet is cut off meanwhile */
 .pick-chip { max-width: 16rem; overflow: hidden; }
-.pick-chip > .i:last-child { width: .85em; height: .85em; opacity: .7; }
+.pick-chip > .i:last-of-type { width: .85em; height: .85em; opacity: .7; }
 .pick-chip .pick-t, .pick-chip .pick-more { animation: pick-in 220ms cubic-bezier(.2, 0, 0, 1); }
 .pick-more { flex: none; }
 @keyframes pick-in { from { opacity: 0; transform: translateY(3px); } }
@@ -22,7 +22,7 @@
 .pick { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-1); }
 .pick > .search { width: 100%; min-width: 0; }
 .pick-clear { align-self: flex-start; }
-.pick-list { max-height: min(22rem, 55vh); overflow: hidden auto; scrollbar-width: thin; }
+.pick-list { max-height: min(22rem, 55vh); overflow: hidden auto; scrollbar-gutter: stable; }
 .pick-i { gap: var(--s-2); }
 .pick-box { flex: none; width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--bg-2);
   box-shadow: inset 0 0 0 1.5px var(--line-3, var(--line-2)); }
@@ -99,6 +99,9 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 :where(.mod-card:not(.is-row)) .mod-card-more:hover:not(:disabled) { color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent), 0 2px 10px rgb(0 0 0 / .4); }
 .mod-card.is-off .mod-card-img { opacity: .55; filter: grayscale(.6); }
 .mod-card.is-off .mod-card-name { color: var(--text-2); }
+/* Default's ring round a picked card and the one of the focus are the same white line: a picked one is filled as well, like
+   its rows below */
+:where(:root:not([data-theme]), [data-theme="default"]) .mod-card.sel { background: color-mix(in srgb, var(--text) 7%, var(--surface)); }
 
 /* Default draws list rows like kit .list.lined: no frame, a hairline between rows, a fill when selected. Game
    themes keep their own framed rows, so this is Default only and kept low (:where) */
@@ -129,6 +132,7 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 .mod-drawer-hero { position: relative; margin: -.25rem 0 var(--s-4); }
 .mod-drawer-img { aspect-ratio: 16 / 9; width: 100%; border-radius: var(--radius); }
 .mod-drawer-hero.can-pick .mod-drawer-img { cursor: pointer; }
+.mod-drawer-hero.can-pick .mod-drawer-img:active { filter: brightness(.8); }
 .mod-drawer-t { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); min-width: 0; }
 .mod-drawer-t .rename-title { min-width: 0; overflow-wrap: anywhere; }
 .mod-drawer-link { font-size: var(--t-small); font-weight: 500; white-space: nowrap; }
@@ -140,6 +144,7 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 .mod-drawer-char input { width: 100%; }
 .mod-drawer-taglist { display: flex; flex-wrap: wrap; gap: var(--s-1); align-items: center; }
 .mod-tag .i { width: .9em; height: .9em; }
+.mod-drawer-tagin:focus { outline: 1.5px solid var(--accent); outline-offset: -1px; }
 .mod-drawer-tagin { flex: 1; min-width: 8rem; height: 2rem; padding: 0 var(--s-2); border-radius: var(--radius-sm); background: var(--bg-2); border: 1px solid var(--line); }
 .mod-drawer-flags { display: flex; align-items: center; gap: var(--s-6); flex-wrap: wrap; }
 .mod-drawer-flags > span { display: flex; }
@@ -149,6 +154,7 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 .mod-drawer-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--t-small); }
 .link-btn { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--accent); }
 .link-btn:hover { text-decoration: underline; }
+.link-btn.hint:hover { color: var(--text); }
 
 /* health mark on a card: a game update broke it */
 .mod-card-health { display: inline-flex; align-items: center; justify-content: center; width: 1.45rem; height: 1.45rem; border-radius: 99px; background: var(--warn); color: var(--bg); }
@@ -263,7 +269,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .page:is(.has-side, .has-pane) > .lib-main { grid-area: main; }
 .page:is(.has-side, .has-pane) > .mod-pane { grid-area: pane; }
 /* 6px of room inside the scrolling pane for focus rings (6px with a controller), selection rings and card shadows */
-.lib-main { min-height: 0; overflow: hidden auto; padding: 6px; margin: -6px; scroll-padding-block: 6px; }
+.lib-main { min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding: 6px; margin: -6px; scroll-padding-block: 6px; }
 .lib-main > .mod-grid-wrap { min-height: 100%; }
 
 /* the list down the left: a field that narrows it (SideSearch.tsx), then All mods, the types and the characters, one
@@ -273,7 +279,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .page.has-side .char-strip-wrap .lib-side-search { flex: none; width: 100%; min-width: 0; }
 .lib-side-none { padding: var(--s-2) var(--s-3); }
 .page.has-side .char-strip, .page.has-side .char-strip[data-side-scroll] { flex: 1; min-height: 0; flex-direction: column; flex-wrap: nowrap; gap: var(--s-2);
-  overflow: hidden auto; padding: 6px; margin: -6px; scrollbar-width: thin; }
+  overflow: hidden auto; padding: 6px; margin: -6px; }
 .page.has-side .char-strip-item { display: block; }
 .page.has-side .char-strip .pchip { flex-direction: row; width: 100%; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); font-size: var(--t-small); text-align: left; }
 .page.has-side .char-strip .pchip-img { width: 2.2rem; height: 2.2rem; flex: none; }
@@ -281,6 +287,8 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .page.has-side .char-strip .pchip-n { position: static; flex: none; }
 .page.has-side .char-strip .pchip:hover { background: var(--hover); }
 .page.has-side .char-strip .pchip.on { background: var(--accent-soft); color: var(--text); }
+/* where the list keeps only pictures, a button opens its search (ModsScreen.tsx) */
+.page.has-side .char-strip-wrap > .char-find { flex: none; align-self: center; }
 
 /* Three panes: the details drawer drawn in the page (kit Drawer docked). The game themes keep their drawer's frame */
 .page .drawer.is-docked { position: relative; width: auto; height: auto; min-height: 0; max-width: none; animation: none; }
@@ -301,7 +309,17 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
   .page.has-side .lib-side-search { display: none; }
   .page.has-side .char-strip .pchip-t, .page.has-side .char-strip .pchip-n { display: none; }
   .page.has-side .char-strip .pchip { justify-content: center; padding-inline: 0; }
+  /* while it is searched, the list folds out over the page with the field and every name, and folds back once a
+     character is picked or focus leaves it */
+  .page.has-side > .char-strip-wrap.is-peek { position: relative; z-index: 6; width: 16rem; margin: calc(-1 * var(--s-2)); padding: var(--s-2);
+    border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-lg), 0 0 0 1px var(--line); animation: libPeek var(--dur) var(--ease-out); }
+  .page.has-side .char-strip-wrap.is-peek .lib-side-search { display: flex; }
+  .page.has-side .char-strip-wrap.is-peek .char-strip .pchip { justify-content: flex-start; padding-inline: var(--s-3); }
+  .page.has-side .char-strip-wrap.is-peek .char-strip .pchip-t { display: block; }
+  .page.has-side .char-strip-wrap.is-peek .char-strip .pchip-n { display: grid; }
 }
+@keyframes libPeek { from { opacity: .6; clip-path: inset(0 75% 0 0 round var(--radius)); } }
+@media (prefers-reduced-motion: reduce) { .page.has-side > .char-strip-wrap.is-peek { animation: none; } }
 
 /* Compact list: one line per mod in columns that line up from row to row. The list is a grid and each row a subgrid
    of it, so the switch, picture, name, character, size, each kind of badge (ModCard's mb-* classes) and the "..." key

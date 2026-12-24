@@ -49,6 +49,12 @@ export const THEMES: ThemeInfo[] = [
       { id: "honey", name: t("Honey"), color: "#fcd46c" }, { id: "leaf", name: t("Leaf"), color: "#9ccf8c" },
       { id: "lilac", name: t("Lilac"), color: "#c4b8ec" }, { id: "sky", name: t("Sky"), color: "#9fd6e6" },
     ] },
+  { id: "hi3", name: t("Hyperion"), look: "Honkai Impact 3rd's menus: smoked sheets in broken frames, white plates for what is picked, blue pop-ups with cyan brackets", schemes: ["dark", "light"], native: "dark",
+    accents: [
+      { id: "mecha", name: t("Mecha"), color: "#3fc8f0" }, { id: "biologic", name: t("Biologic"), color: "#ffa928" },
+      { id: "psychic", name: t("Psychic"), color: "#f56fe0" }, { id: "quantum", name: t("Quantum"), color: "#8f82ff" },
+      { id: "imaginary", name: t("Imaginary"), color: "#e8cf94" }, { id: "stardust", name: t("Stardust"), color: "#ff9a92" },
+    ] },
   { id: "dot", name: t("Dot Matrix"), look: "A monochrome device: black slabs on a dot grid, dot-matrix titles, mono caps labels, one red signal dot (or the game's colour)", schemes: ["dark", "light"], native: "dark",
     accents: [
       { id: "red", name: t("Red"), color: "#ff3d33" }, { id: "game", name: t("Game colour"), color: "#8b7cff", game: true }, { id: "amber", name: t("Amber"), color: "#ffb020" },

@@ -1,10 +1,12 @@
 // The UI kit: every screen builds from these, so the app looks and behaves the same everywhere and a theme only has
 // to style this list of classes (docs/spec.md, "UI kit"). Props are the contract; markup may gain decoration spans.
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as KeyEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as KeyEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 import { leave } from "./motion";
 import { STUCK_MS, seconds, useActivity, useElapsed } from "../lib/activity";
+import { actsFor, opened, whenOver } from "../lib/clickWait";
+import { drawRing, type Ring } from "./ring";
 import { LazyImg } from "./LazyImg";
 import { Popover } from "./Popover";
 import { openFeedback } from "../lib/feedback";
@@ -18,16 +20,37 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type Size = "sm" | "md" | "lg";
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: ButtonVariant; size?: Size; icon?: IconName; iconRight?: IconName; busy?: boolean;
-  /** How far the busy job is (0..1), drawn as a tint filling the button. From `useProgress` (lib/progress.ts). */
+  variant?: ButtonVariant; size?: Size; icon?: IconName; iconRight?: IconName;
+  /** Its work goes on: the button greys out and carries the loading ring (ui/ring.ts), as every control does by itself
+   *  while the work a click on it started goes on (lib/clickWait.ts). Pass it for work something else started, or that
+   *  starts no backend call or web request. It keeps the focus, and a click on it pulses the ring and starts nothing. */
+  busy?: boolean;
+  /** How far the busy job is (0..1): the ring fills with it, and a tint fills the button. From `useProgress`
+   *  (lib/progress.ts). */
   progress?: number | null;
 };
 
+/** The loading ring on `ref` while it's busy, in its icon's place or over its words. */
+function useRing(ref: RefObject<HTMLElement | null>, busy: boolean, progress: number | null | undefined) {
+  const ring = useRef<Ring | null>(null);
+  useLayoutEffect(() => {
+    if (!busy || !ref.current) return;
+    const mine = drawRing(ref.current, null, null);
+    ring.current = mine;
+    return () => { ring.current = null; mine.end(false); };
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // its words can change meanwhile, and the ring goes along
+  useLayoutEffect(() => { ring.current?.progress(progress ?? null); });
+}
+
 /** A button with text. `primary` is for the one main action of a screen or dialog. */
-export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, progress, children, className, disabled, type = "button", ...rest }: BtnProps) {
+export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, progress, children, className, disabled, type = "button", onClick, ...rest }: BtnProps) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useRing(ref, !!busy, progress);
   return (
-    <button type={type} className={cx("btn", `btn-${variant}`, `btn-${size}`, busy && "busy", className)} disabled={disabled || busy} aria-busy={busy || undefined} {...rest}>
-      {busy ? <Spinner /> : icon && <Icon name={icon} />}
+    <button ref={ref} type={type} className={cx("btn", `btn-${variant}`, `btn-${size}`, busy && "busy", className)} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined}
+      onClick={busy ? undefined : onClick} {...rest}>
+      {icon && <Icon name={icon} />}
       {children !== undefined && <span className="btn-t">{children}</span>}
       {iconRight && <Icon name={iconRight} className="btn-ir" />}
       {busy && <Fill value={progress} />}
@@ -35,23 +58,31 @@ export function Button({ variant = "secondary", size = "md", icon, iconRight, bu
   );
 }
 
+const markFilled = (el: HTMLElement | null) => {
+  const box = el?.parentElement;
+  box?.setAttribute("data-filled", "");
+  return () => box?.removeAttribute("data-filled");
+};
 /** How far a wait is, as a tint filling whatever it sits in (a button, a chip, a row) from the start edge. Put it
  *  last among the children; nothing shows while the amount is unknown. The parent gets its place from CSS. */
 export function Fill({ value, tone }: { value: number | null | undefined; tone?: string }) {
   if (value === null || value === undefined) return null;
   const v = Math.max(0, Math.min(1, value));
   return (
-    <span className="wait-fill" aria-hidden="true" style={tone ? ({ "--fill-tone": tone } as CSSProperties) : undefined}>
+    <span ref={markFilled} className="wait-fill" aria-hidden="true" style={tone ? ({ "--fill-tone": tone } as CSSProperties) : undefined}>
       <span className="wait-fill-bar" style={{ transform: `scaleX(${v})` }} />
     </span>
   );
 }
 
-/** An icon-only button. `label` is its tooltip and accessible name. `progress` (0..1) fills it while its job runs. */
-export function IconButton({ icon, label, variant = "ghost", size = "md", on, progress, className, type = "button", ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean; progress?: number | null }) {
+/** An icon-only button. `label` is its tooltip and accessible name. `busy` and `progress` are Button's. */
+export function IconButton({ icon, label, variant = "ghost", size = "md", on, busy, progress, className, disabled, type = "button", onClick, ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean; busy?: boolean; progress?: number | null }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useRing(ref, !!busy, progress);
   return (
-    <button type={type} className={cx("ibtn", `btn-${variant}`, `btn-${size}`, on && "on", className)} aria-label={label} title={label} aria-pressed={on} {...rest}>
+    <button ref={ref} type={type} className={cx("ibtn", `btn-${variant}`, `btn-${size}`, on && "on", busy && "busy", className)} aria-label={label} title={label} aria-pressed={on}
+      disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={busy ? undefined : onClick} {...rest}>
       <Icon name={icon} />
       <Fill value={progress} />
     </button>
@@ -70,6 +101,9 @@ export function useBusy(): [boolean, (job: () => Promise<unknown>) => Promise<vo
 
 // ── inputs ──
 
+/** Enter flips a switch or box like Space does; by itself a checkbox ignores it. */
+const enterFlips = (e: KeyEvent<HTMLInputElement>) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); e.currentTarget.click(); } };
+
 /** `onChange` gets whether Shift was held (Shift+click on a mod's switch keeps its character's other mods on).
  *  `ariaLabel` names a switch that has no `label` of its own. */
 /** The id of a row label that names the control in it (a settings row's title), so a bare Toggle there gets a name. */
@@ -79,19 +113,38 @@ export function Toggle({ checked, onChange, label, hint, disabled, size = "md", 
   { checked: boolean; onChange: (v: boolean, shift: boolean) => void; label?: ReactNode; hint?: ReactNode; disabled?: boolean; size?: "sm" | "md"; title?: string; ariaLabel?: string }) {
   const rowLabel = useContext(RowLabel);
   const labelledBy = !ariaLabel && !label ? rowLabel : undefined;
+  const [on, flip] = useFlip(checked);
   return (
-    <label className={cx("toggle", `toggle-${size}`, checked && "on", disabled && "off")} title={title}>
-      <input type="checkbox" role="switch" checked={checked} disabled={disabled} aria-label={ariaLabel} aria-labelledby={labelledBy} onChange={(e) => onChange(e.target.checked, (e.nativeEvent as { shiftKey?: boolean }).shiftKey === true)} />
+    <label className={cx("toggle", `toggle-${size}`, on && "on", disabled && "off")} title={title}>
+      <input type="checkbox" role="switch" checked={on} disabled={disabled} aria-label={ariaLabel} aria-labelledby={labelledBy} onKeyDown={enterFlips}
+        onChange={(e) => { const v = e.target.checked, shift = (e.nativeEvent as { shiftKey?: boolean }).shiftKey === true; flip(v, () => onChange(v, shift)); }} />
       <span className="toggle-track" aria-hidden="true"><span className="toggle-knob" /></span>
       {(label || hint) && <span className="toggle-l">{label && <span className="toggle-t">{label}</span>}{hint && <span className="hint">{hint}</span>}</span>}
     </label>
   );
 }
 
+/** How long a switch waits for the list it's drawn from to be read again, once its work is done. */
+const CATCH_UP_MS = 1500;
+/** What a switch shows, and how it's flipped: it flips under the finger, and stays so while the work that started goes on
+ *  (the ring in its knob says it does) and until the screen knows. Refused, or with nothing started, it goes back. */
+function useFlip(checked: boolean): [boolean, (v: boolean, change: () => void) => void] {
+  const [want, setWant] = useState<boolean | null>(null);
+  const flips = useRef(0);
+  if (want === checked) setWant(null);
+  return [want ?? checked, (v, change) => {
+    const mine = ++flips.current;
+    setWant(v);
+    change();
+    whenOver((ok) => { window.setTimeout(() => { if (flips.current === mine) setWant(null); }, ok ? CATCH_UP_MS : 0); });
+  }];
+}
+
 export function Checkbox({ checked, onChange, label, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; disabled?: boolean; title?: string }) {
+  const [on, flip] = useFlip(checked);
   return (
-    <label className={cx("check", checked && "on", disabled && "off")} title={title}>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+    <label className={cx("check", on && "on", disabled && "off")} title={title}>
+      <input type="checkbox" checked={on} disabled={disabled} onKeyDown={enterFlips} onChange={(e) => { const v = e.target.checked; flip(v, () => onChange(v)); }} />
       <span className="check-box" aria-hidden="true"><Icon name="check" /></span>
       {label && <span className="check-t">{label}</span>}
     </label>
@@ -153,6 +206,12 @@ export function SearchField({ value, onChange, placeholder = t("Search"), onEnte
   );
 }
 
+/** A word that has a hint: underlined, with the question mark cursor. Pointing at it shows the hint, and pressing it (a
+ *  click, a tap, Enter, Space, the controller's A) opens it until the next press or Escape (lib/keys.ts, installTips). */
+export function Hint({ tip, children }: { tip: string; children: ReactNode }) {
+  return <button type="button" className="hint-word" data-hint="" title={tip}>{children}</button>;
+}
+
 /** A labelled text field. `multiline` makes a textarea. */
 /** A text box. `suggest`: an example shown as the placeholder; while the box is empty, Tab or the Tab chip at its end
  *  fills it in. */
@@ -204,7 +263,7 @@ export function Select<T extends string>({ label, value, options, onChange, hint
   return (
     <div className="field" title={title}>
       {label && <label className="field-l" htmlFor={id}>{label}</label>}
-      <span className="select">
+      <span className={cx("select", open && "is-open")}>
         <select id={id} value={value} disabled={disabled} aria-label={label ? undefined : title} aria-labelledby={!label && !title ? rowLabel : undefined}
           aria-describedby={hintId} onChange={(e) => onChange(e.target.value as T)}
           // the system's list opens on mousedown: stop it there and open the app's menu on click instead
@@ -225,7 +284,7 @@ export function Select<T extends string>({ label, value, options, onChange, hint
           <div className="menu" role="none">
             {options.map((o) => (
               <button key={o.value} type="button" role="menuitemradio" aria-checked={o.value === value} className={cx("menu-i", o.value === value && "on")}
-                onClick={() => { setOpen(null); if (o.value !== value) onChange(o.value); }}>
+                onClick={() => { actsFor(open.closest(".select"), false); setOpen(null); if (o.value !== value) onChange(o.value); }}>
                 <span className="menu-c">{o.value === value && <Icon name="check" />}</span>
                 <span className="menu-t">{o.label}</span>
               </button>
@@ -294,14 +353,15 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
         moving.push(p.animate({ opacity: [0, Number(getComputedStyle(p).opacity)] }, opts));
       }
     };
+    const sticky = () => getComputedStyle(el).position === "sticky";
     const check = () => {
-      const sticky = getComputedStyle(el).position === "sticky";
-      if (on && (!sticky || view.scrollTop <= 8)) set(false);
-      else if (!on && sticky && view.scrollTop > need) set(true);
+      const at = view.scrollTop;
+      if (on ? at <= 8 || !sticky() : at > need && sticky()) set(!on);
     };
-    check();
+    // the page may be scrolled already (another tab of it): looked at in the next frame, once everything has mounted
+    const first = requestAnimationFrame(check);
     view.addEventListener("scroll", check, { passive: true });
-    return () => { view.removeEventListener("scroll", check); for (const a of moving) a.cancel(); };
+    return () => { cancelAnimationFrame(first); view.removeEventListener("scroll", check); for (const a of moving) a.cancel(); };
   }, []);
   return (
     <header ref={ref} className="page-h">
@@ -375,8 +435,11 @@ export function Progress({ value, tone = "accent", label }: { value: number | nu
   );
 }
 
-export function Spinner({ size }: { size?: number }) {
-  return <span className="spin" aria-hidden="true" style={size ? { width: size, height: size } : undefined} />;
+/** The loading ring. `value`, 0 to 1: it fills instead of turning. */
+export function Spinner({ size, value }: { size?: number; value?: number | null }) {
+  const far = value !== null && value !== undefined;
+  return <span className="spin" aria-hidden="true" data-far={far || undefined}
+    style={{ ...(size ? { width: size, height: size } : null), ...(far ? { "--ring-p": Math.max(.03, value) } : null) } as CSSProperties} />;
 }
 
 /** A wait that says what it's for. After a few seconds it counts up, and past ten it says what could be holding it:
@@ -387,7 +450,7 @@ export function Waiting({ what, hold, className, children }: { what: string; hol
   const running = useActivity()[0];
   const long = s * 1000 >= STUCK_MS;
   const fault = !hold && !running;
-  const why = hold ?? (running ? t("It's waiting on this: {what}. {hold}", { what: running.what.toLowerCase(), hold: running.hold })
+  const why = hold ?? (running ? t("It's waiting on this: {what}. {hold}", { what: running.what, hold: running.hold })
     : t("Nothing is running in the background, so this may be a fault in gachamod. Go to another page and back, or send feedback."));
   return (
     <div className={cx("waiting", className)} role="status" aria-live="polite" aria-busy="true">
@@ -458,12 +521,16 @@ export function behindLayer(el: Element): boolean {
 
 const shown = (el: HTMLElement) => el.offsetParent !== null || el.getClientRects().length > 0;
 
+/** A window, drawer or menu is the answer to the press that opened it: what it loads for itself shows in it. */
+export const useOpened = () => useLayoutEffect(opened, []);
+
 /** Keyboard focus for a window or drawer: it moves in when the layer opens (unless something inside took it with
  *  autoFocus), Tab and Shift+Tab go round inside it while it is the top layer, and closing puts focus back on
  *  whatever opened it. `box` is the window itself, `layer` the overlay around it. */
 function useLayerFocus(box: RefObject<HTMLElement | null>, layer: RefObject<HTMLElement | null>) {
   // read during the first render, before any autoFocus inside the layer moves it
   const [opener] = useState(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
+  useOpened();
   useEffect(() => {
     const el = box.current;
     if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
@@ -618,10 +685,11 @@ export function formatCount(n: number): string {
   return String(n);
 }
 
+/** A size in words: "820 MB", "1.0 GB". From 1,000 on it takes the next unit, so nothing reads "1022 MB". */
 export function formatBytes(bytes: number): string {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0, v = bytes;
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  while (v >= 999.5 && i < u.length - 1) { v /= 1024; i++; }
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
 }
 

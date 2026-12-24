@@ -15,6 +15,8 @@ import type { GbCard } from "../lib/gamebanana";
 import { Icon, type IconName } from "./Icon";
 import { LazyImg } from "./LazyImg";
 import { t } from "../lib/i18n";
+import { actsFor, opened, pressNow } from "../lib/clickWait";
+import { popOut } from "./popOut";
 
 export interface MenuItem {
   label: string;
@@ -105,7 +107,9 @@ export function menuFor<K extends keyof MenuSubjects>(kind: K, d: MenuSubjects[K
 
 // ── opening ──
 
-interface Open { x: number; y: number; items: MenuEntry[]; key: number; from: Element | null; onClose?: () => void }
+/** `on`: the control that was pressed for it (a card, its More button), which carries the loading ring for what its
+ *  items do (lib/clickWait.ts). */
+interface Open { x: number; y: number; items: MenuEntry[]; key: number; from: Element | null; on: Element | null; onClose?: () => void }
 let open: Open | null = null;
 let seq = 0;
 const subs = new Set<() => void>();
@@ -134,7 +138,7 @@ export function openMenu(at: { x: number; y: number } | Element, items: MenuEntr
   let x: number, y: number;
   if (at instanceof Element) { const r = at.getBoundingClientRect(); x = r.left + Math.min(24, r.width / 2); y = r.top + Math.min(r.height, 28); }
   else { x = at.x; y = at.y; }
-  open = { x, y, items, key: ++seq, from, onClose };
+  open = { x, y, items, key: ++seq, from, on: at instanceof Element ? at : pressNow()?.el ?? null, onClose };
   emit();
 }
 export function closeMenu() {
@@ -185,6 +189,8 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
   const [more, setMore] = useState(false);
   const reveal = useRef<"item" | "menu" | null>(null);
   const placed = useRef<{ left: number; top: number } | null>(null);
+  useLayoutEffect(opened, []);
+  useLayoutEffect(() => { const el = ref.current; return () => popOut(el); }, []);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -246,6 +252,11 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
   const rows = !rest.length ? shown : more ? tidy([...shown, "-", ...rest]) : shown;
   const hiddenCount = rest.filter(isItem).length;
 
+  const pick = (it: MenuItem) => {
+    actsFor(open?.on, true);
+    closeMenu();
+    it.onClick?.();
+  };
   const openSub = (index: number, el: HTMLElement, byKey = false) => {
     const r = el.getBoundingClientRect();
     setSub({ index, x: r.right - 4, y: r.top - 6, left: r.left + 4, byKey });
@@ -260,7 +271,7 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
     // a key shown on an item does that item. Enter and Space press the picked item once there is one
     const picked = i >= 0 && (e.key === "Enter" || e.key === " ");
     const hit = picked ? undefined : list.find((it): it is MenuItem => !!it && it !== "-" && !("header" in it) && !!it.keys && !it.disabled && !it.items && sameKeys(it.keys, e));
-    if (hit) { e.preventDefault(); e.stopPropagation(); closeMenu(); hit.onClick?.(); return; }
+    if (hit) { e.preventDefault(); e.stopPropagation(); pick(hit); return; }
     if (e.key === "ArrowDown") move(i + 1);
     else if (e.key === "ArrowUp") move(i < 0 ? btns.length - 1 : i - 1);
     else if (e.key === "Home") move(0);
@@ -312,8 +323,7 @@ function Panel({ items, x, y, depth, onClose, onBack, flipLeft, byKey }: { items
               onClick={(e) => {
                 // Enter, Space or A on it is a click with no mouse press (detail 0)
                 if (hasSub) { openSub(n, e.currentTarget, e.detail === 0); return; }
-                closeMenu();
-                it.onClick?.();
+                pick(it);
               }}>
               {lead}
               <span className="menu-t">{it.label}</span>

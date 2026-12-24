@@ -30,28 +30,37 @@ function fieldItems(f: Field): MenuEntry[] {
   const secret = input instanceof HTMLInputElement && input.type === "password";
   const keep = () => f.focus({ preventScroll: true });
   return [
-    { label: t("Cut"), icon: "cut", keys: "Ctrl+X", disabled: !hasSel || readOnly || secret, onClick: () => { keep(); document.execCommand("cut"); } },
-    { label: t("Copy"), icon: "copy", keys: "Ctrl+C", disabled: !hasSel || secret, onClick: () => { keep(); document.execCommand("copy"); } },
+    { label: t("Cut"), icon: "cut", keys: "Ctrl+X", disabled: !hasSel || readOnly || secret, title: hasSel ? undefined : t("Select some text first"), onClick: () => { keep(); document.execCommand("cut"); } },
+    { label: t("Copy"), icon: "copy", keys: "Ctrl+C", disabled: !hasSel || secret, title: hasSel ? undefined : t("Select some text first"), onClick: () => { keep(); document.execCommand("copy"); } },
     { label: t("Paste"), icon: "paste", keys: "Ctrl+V", disabled: readOnly, onClick: () => {
       keep();
-      navigator.clipboard?.readText().then((txt) => { keep(); document.execCommand("insertText", false, txt); })
+      navigator.clipboard?.readText().then((txt) => { if (!txt) { toast(t("There's no text to paste. Copy it first"), "info"); return; } keep(); document.execCommand("insertText", false, txt); })
         .catch(() => toast(t("Paste with Ctrl+V here")));
     } },
     { label: t("Select all"), icon: "select", keys: "Ctrl+A", onClick: () => { keep(); if (input) input.select(); else document.execCommand("selectAll"); } },
   ];
 }
 
+/** The menu of a text field, or null for anything else (the menu over the game has a page menu of its own). */
+export const fieldMenu = (target: EventTarget | null): MenuEntry[] | null => { const f = fieldOf(target); return f && fieldItems(f); };
+
+/** Back or forward a page, asked for by a key, the controller or the mouse's side buttons: they have no button to grey
+ *  out, so having nowhere to go is said. */
+export function goBack() { if (!back()) toast(t("Nothing to go back to"), "info"); }
+export function goForward() { if (!forward()) toast(t("Nothing to go forward to"), "info"); }
+
 /** The page menu. What's already open offers its counterpart: the settings search in Settings, the shortcuts in the search. */
 function pageItems(inSearch: boolean): MenuEntry[] {
+  const before = recentPages(-1, 1).length > 0, after = recentPages(1, 1).length > 0;
   return [
-    { label: t("Back"), icon: "left", keys: "Alt+Left", disabled: !recentPages(-1, 1).length, onClick: () => back() },
-    { label: t("Forward"), icon: "right", keys: "Alt+Right", disabled: !recentPages(1, 1).length, onClick: () => forward() },
+    { label: t("Back"), icon: "left", keys: "Alt+Left", disabled: !before, title: before ? undefined : t("Nothing to go back to"), onClick: () => back() },
+    { label: t("Forward"), icon: "right", keys: "Alt+Right", disabled: !after, title: after ? undefined : t("Nothing to go forward to"), onClick: () => forward() },
     "-",
     inSearch
       ? { label: t("Keyboard shortcuts"), icon: "keyboard", keys: "F1", onClick: toggleHelp }
       : { label: t("Search"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
-    { label: t("Undo"), icon: "undo", keys: "Ctrl+Z", disabled: !canUndo(), onClick: () => void undo() },
-    { label: t("Redo"), icon: "redo", keys: "Ctrl+Y", disabled: !canRedo(), onClick: () => void redo() },
+    { label: t("Undo"), icon: "undo", keys: "Ctrl+Z", disabled: !canUndo(), title: canUndo() ? undefined : t("Nothing to undo"), onClick: () => void undo() },
+    { label: t("Redo"), icon: "redo", keys: "Ctrl+Y", disabled: !canRedo(), title: canRedo() ? undefined : t("Nothing to redo"), onClick: () => void redo() },
     "-",
     currentRoute().view === "settings"
       ? { label: t("Search settings"), icon: "search", keys: "Ctrl+F", onClick: () => { focusSearch(); } }
@@ -132,7 +141,7 @@ export function installGlobalInput(): () => void {
     if (e.button !== 3 && e.button !== 4) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.button === 3) back(); else forward();
+    if (e.button === 3) goBack(); else goForward();
   };
   const aux = (e: MouseEvent) => { if (e.button === 3 || e.button === 4) e.preventDefault(); };
   // Nothing in the app is dragged, so pressing a picture or link and moving stays a plain press. A browser drag stops

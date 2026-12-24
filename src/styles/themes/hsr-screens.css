@@ -14,7 +14,7 @@
   .mod-card.is-off .mod-card-img { opacity: 1; filter: none; }
   .mod-card.is-off .mod-card-img img { filter: grayscale(.85) brightness(.55); }
   .mod-card.is-off .mod-card-name { color: #a4a8b4; }
-  .mod-card.is-off .mod-card-char { color: #7c8090; }
+  .mod-card.is-off .mod-card-char { color: #878b9b; }
   .mod-card:hover { filter: brightness(1.1); outline-color: rgb(255 255 255 / .55); }
   .mod-card:has(.mod-card-hit[aria-pressed="true"]) { outline-color: #fff; }
   .mod-card-foot .toggle { right: .5rem; bottom: .62rem; }
@@ -123,7 +123,7 @@
   .gb-card-meta { font-weight: 500; }
   .gb-stat { font-weight: 600; }
   .gb-card-by { color: var(--text-2); }
-  .gb-nsfw-badge { top: .4rem; left: .4rem; border-radius: 2px 7px 2px 2px; background: var(--red); color: #fff; font-weight: 700; }
+  .gb-nsfw-badge { top: .4rem; left: .4rem; border-radius: 2px 7px 2px 2px; background: color-mix(in srgb, var(--red) 80%, #000); color: #fff; font-weight: 700; }
   .gb-file-list { gap: 3px; }
   .gb-file { border-radius: var(--cut-sm); background: var(--row); padding: .55rem .7rem .55rem .9rem; }
   .gb-file-name { font-weight: 700; }

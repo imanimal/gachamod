@@ -62,7 +62,7 @@ release instead, move its entry from `WAITING` to the built-in table in `games.r
    If the game gets character categories, the category whose children are characters is `gbCharacterCategory`.
 2. In `curated/games.json` set `gamebananaId` (and `gbCharacterCategory`), and set `updated` to now
    (`2026-12-04T18:00Z`; it must sort after the copy built into the app).
-3. Commit only that file and push it to `animal/game-themes`, the branch the app reads. GitHub's raw files can take
+3. Commit only that file and push it to `main`, the branch the app reads (and to `animal/game-themes` while anyone still runs 1.0.0-alpha.3). GitHub's raw files can take
    a few minutes to update. Installed copies pick it up on their next start once 6 hours have passed since their
    last read; turning Game data off and on reads it at once.
 

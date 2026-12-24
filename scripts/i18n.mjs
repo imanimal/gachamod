@@ -1,5 +1,6 @@
-// Checks the translations against the source. Every t("..."), tn(n, "...", "...") and tx("...") in src, plus the
-// backend patterns in src/lib/i18n/backend.ts, is a key; each catalog should have every key with the same {names}.
+// Checks the translations against the source. Every t("..."), tn(n, "...", "...") and tx("...") in src, the backend
+// patterns in src/lib/i18n/backend.ts and the games' names in crates/gacha-core/src/games.rs are keys; each catalog
+// should have every key with the same {names}.
 //   node scripts/i18n.mjs                 counts per language, and keys whose {names} don't match
 //   node scripts/i18n.mjs --missing ru    writes the missing keys for ru to i18n-missing-ru.json, with where they're used
 //                                         (a plural line shows as { where, plural: true, one: "{n} mod" })
@@ -11,7 +12,7 @@ import { join, relative } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const dir = join(root, "src", "lib", "i18n");
-const LANGS = ["zh-CN", "es", "pt-BR", "ru"];
+const LANGS = ["zh-CN", "zh-TW", "ja", "ko", "es", "pt-BR", "ru"];
 const SKIP = /[\\/](demo|dev)[\\/]|\.test\.tsx?$|fixtures/;
 
 if (process.argv[2] === "--merge") {
@@ -54,6 +55,11 @@ for (const file of walk(join(root, "src"))) {
 }
 const backend = readFileSync(join(dir, "backend.ts"), "utf8");
 for (const m of backend.matchAll(new RegExp(String.raw`^\s*${str},?\s*$`, "gm"))) add(unq(m[1]), "backend");
+// the app translates a game's name and short name as data (src/lib/games.ts), so they count where they're written
+const games = readFileSync(join(root, "crates", "gacha-core", "src", "games.rs"), "utf8");
+const named = [...games.matchAll(new RegExp(String.raw`\bGameDef \{ id: ${str}, name: ${str}, short: ${str}`, "g"))];
+if (!named.length) throw new Error("no game names found in games.rs");
+for (const m of named) for (const k of [m[2], m[3]]) add(unq(k), "games.rs");
 
 // the set of {names}: a translation may use one twice ("第 {pity} 抽")
 const names = (s) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(",");

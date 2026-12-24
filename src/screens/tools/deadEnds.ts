@@ -7,7 +7,7 @@ import { holdMods, holdsNow, holdsPref, releaseMods, type Hold } from "../../lib
 import { record } from "../../lib/history";
 import { toast } from "../../ui/toast";
 import { t, tn } from "../../lib/i18n";
-import { publish, restoreStates } from "../library/data";
+import { flips, publish } from "../library/data";
 import { problemsPlace } from "../library/problemsPlace";
 
 /** The Muted list under Fixes in Mods > Problems: "Mods › Problems › Muted". */
@@ -18,14 +18,15 @@ export async function muteDeadEnds(game: GameId, rows: ModHealthRow[]) {
   if (!rows.length) return;
   const refs = rows.map((r) => ({ id: r.modId, name: r.name }));
   const offIds = rows.filter((r) => r.enabled).map((r) => r.modId);
-  const before = new Map(rows.map((r) => [r.modId, r.enabled]));
   let changed: string[] = [];
+  let off: ReturnType<typeof flips> | null = null;
   let held: Awaited<ReturnType<typeof holdMods>> = null;
   try {
     if (offIds.length) {
       const change = await library.setEnabled(game, offIds, false);
       publish(game, change);
       changed = change.changed.map((m) => m.id);
+      off = flips(game, change);
     }
     held = await holdMods(game, refs, "update", false, changed);
   } catch (e) { toast(errorText(e), true); return; }
@@ -37,8 +38,8 @@ export async function muteDeadEnds(game: GameId, rows: ModHealthRow[]) {
     label,
     brief: one ? (changed.length ? t("Turned off and muted the mod") : t("Muted the mod")) : undefined,
     place: mutedPlace(),
-    undo: async () => { if (changed.length) await restoreStates(game, before, changed); await held?.undo(); },
-    redo: async () => { if (offIds.length) publish(game, await library.setEnabled(game, offIds, false)); await held?.redo(); },
+    undo: async () => { await off?.undo(); await held?.undo(); },
+    redo: async () => { await off?.redo(); await held?.redo(); },
   });
 }
 
@@ -52,20 +53,19 @@ export async function unmute(game: GameId, r: Pick<ModHealthRow, "modId" | "name
   // the mod list itself says whether it's still off (the health rows can be a check behind)
   const all = holdsNow(game)[r.modId]?.off ? await library.list(game).catch(() => null) : null;
   if (!all || all.find((m) => m.id === r.modId)?.enabled !== false) { await releaseMods(game, [ref]); return; }
-  const before = new Map(all.map((m) => [m.id, m.enabled]));
-  let changed: string[] = [];
+  let on: ReturnType<typeof flips>;
   let released: Awaited<ReturnType<typeof releaseMods>> = null;
   try {
     const change = await library.setEnabled(game, [r.modId], true);
     publish(game, change);
-    changed = change.changed.map((m) => m.id);
+    on = flips(game, change);
     released = await releaseMods(game, [ref], false);
   } catch (e) { toast(errorText(e), true); return; }
   record({
     label: t("Turned on and unmuted {mod}", { mod: r.name }),
     brief: t("Turned on and unmuted the mod"),
-    undo: async () => { await restoreStates(game, before, changed); await released?.undo(); },
-    redo: async () => { publish(game, await library.setEnabled(game, [r.modId], true)); await released?.redo(); },
+    undo: async () => { await on.undo(); await released?.undo(); },
+    redo: async () => { await on.redo(); await released?.redo(); },
   });
 }
 

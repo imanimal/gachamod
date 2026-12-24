@@ -35,8 +35,8 @@ const SECTIONS: Record<string, string> = {
   general: t("General"), gamebanana: "GameBanana",
   games: t("Games"), "game-start": t("Run as administrator"), xxmi: "XXMI Launcher", migoto: t("Mod maker switches"),
   mods: t("Mods"), adult: t("Mods for adults"), "mod-folders": t("Mods folders"), installing: t("Downloads and installing"),
-  automatic: t("Mod update checks"), "mods-reload": t("Reloading the game"), rescans: t("Watching the Mods folders"),
-  "new-mods": t("New mods' files and keys"), "broken-mods": t("Mods a game update broke"), storage: t("Trash and removed mods"),
+  automatic: t("Mod update checks"), "mods-reload": t("Reloading the game"),
+  "new-mods": t("New mods' keys"), storage: t("Trash and removed mods"),
   creators: t("Creators"), hotkeys: t("Hotkeys"),
   appearance: t("Appearance"), layout: t("Layout, text size, and animations"), themes: t("Custom themes"), graphics: t("Hardware acceleration and rendering log"),
   fun: t("Fun"), account: t("GameBanana account"), integrations: t("1-click installs and .gmod files"), ai: t("AI helper"),
@@ -51,7 +51,7 @@ const SECTIONS: Record<string, string> = {
 };
 /** "set-trash-days" (one setting in Settings) reads "Trash days". */
 const sectionLabel = (id: string) => SECTIONS[id] ?? cap(id.replace(/^set-/, "").replace(/-/g, " "));
-const TABS: Record<string, string> = { archive: t("Trash"), problems: t("Problems"), online: t("Online"), all: t("All games"), installed: t("Installed"), every: t("Add mods") };
+const TABS: Record<string, string> = { archive: t("Trash"), problems: t("Problems"), online: t("Online"), all: t("All games"), installed: t("Installed"), every: t("Add mods"), foryou: t("For you") };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ── names that need a lookup ──

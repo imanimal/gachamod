@@ -5,8 +5,8 @@
 //! after a copy of the database. Every other app's settings are only read. Where each app keeps its keys and how
 //! sure that is: docs/other-app-keys.md.
 //!
-//! Settings: `otherKeys.kept` (clashes the player chose to keep, as "app|key"), `otherKeys.ask` ("0": never ask in a
-//! toast) and `otherKeys.asked` (how often a toast asked about each clash, three times at most). Owner: INGAME area.
+//! Settings: `otherKeys.kept` (clashes the player chose to keep, as "app|key") and `otherKeys.asked` (how often a toast
+//! asked about each clash, three times at most). Owner: INGAME area.
 
 use crate::db::Db;
 use crate::error::{Error, Result};
@@ -20,8 +20,8 @@ use std::sync::Mutex;
 
 /// Clashes the player chose to keep, as "app|key".
 pub const KEPT: &str = "otherKeys.kept";
-/// "0": never ask about a clash in a toast. The note in the game's panel still shows.
-pub const ASK: &str = "otherKeys.ask";
+/// "0" where a version before this one turned asking off, in a checkbox that is gone: read once, as "keep my keys".
+const ASK: &str = "otherKeys.ask";
 const ASKED: &str = "otherKeys.asked";
 /// A toast asks about one clash this often, over all runs. After that only the panel's note does.
 const ASK_TIMES: u32 = 3;
@@ -72,11 +72,6 @@ pub struct Clash {
     pub other_key: Option<String>,
     /// What changing the other app's key needs: "Medal has to be closed first. Quit it from its tray icon".
     pub other_needs: Option<String>,
-    /// "Medal takes a screenshot on F7."
-    pub text: String,
-    /// The same with what the key does in gachamod, for a toast: "Medal takes a screenshot on F7, the key that
-    /// opens the skin menu."
-    pub ask: String,
 }
 
 /// What `move_key` changed.
@@ -113,9 +108,10 @@ pub struct KeptKey {
     pub id: String,
     pub app: String,
     pub app_id: String,
+    /// What the app does on the key, as in `Clash`. Empty where the app no longer has it.
+    pub does: String,
     pub key: String,
-    /// "Medal takes a screenshot on F7." Where the app no longer has the key: "Medal used F7."
-    pub text: String,
+    pub by_default: bool,
     /// The app has the key now and it is one of gachamod's, so taking the choice back brings the question back.
     pub active: bool,
 }
@@ -264,7 +260,7 @@ fn medal_does(action: &str) -> &'static str {
         "screenshot" => "takes a screenshot",
         "segment_toggle" => "starts or stops a recording",
         "bookmark" => "adds a bookmark",
-        "ptt_hold" => "is the push to talk key",
+        "ptt_hold" => "has push to talk",
         _ => SHORTCUT,
     }
 }
@@ -614,7 +610,8 @@ fn read(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string())
 }
 
-fn env_dir(var: &str) -> Option<PathBuf> { std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from) }
+/// A sandbox copy (`GACHAMOD_SANDBOX`) sees its own fake folders, so it never reads or changes the real apps' files.
+fn env_dir(var: &str) -> Option<PathBuf> { crate::sandbox::env_dir(var) }
 
 fn obs_found() -> Vec<OtherKey> {
     let Some(root) = env_dir("APPDATA").map(|d| d.join("obs-studio")) else { return vec![] };
@@ -642,6 +639,7 @@ fn steam_config() -> Option<String> {
 
 #[cfg(windows)]
 fn steam_root() -> Option<PathBuf> {
+    if crate::sandbox::on() { return None; }
     reg::text(false, r"Software\Valve\Steam", "SteamPath").map(|p| PathBuf::from(p.replace('/', "\\")))
 }
 #[cfg(not(windows))]
@@ -677,6 +675,8 @@ mod reg {
 #[cfg(windows)]
 fn registry_found() -> Vec<OtherKey> {
     const AMD: &str = r"Software\AMD\DVR";
+    // a sandbox copy has no other apps
+    if crate::sandbox::on() { return Vec::new(); }
     let mut out = Vec::new();
     // the PC's values, with the player's own on top
     let mut keys = reg::texts(true, AMD);
@@ -781,7 +781,6 @@ fn suggest(used: &HashSet<String>, mod_keys: &[String]) -> Option<String> {
         .iter().map(|k| k.to_string()).find(|k| !used.contains(k) && !mod_keys.iter().any(|m| mod_fires_on(m, k)))
 }
 
-fn game_name(id: &str) -> &'static str { crate::games::def(id).map_or("this game", |g| g.name) }
 
 pub(crate) fn clashes_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> Vec<Clash> {
     let mut used: HashSet<String> = LOADER_KEYS.iter().map(|k| k.to_string()).collect();
@@ -807,18 +806,9 @@ pub(crate) fn clashes_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> V
         let other_key = free_key.clone().filter(|k| o.change && bare_f(k));
         let other_needs = other_key.as_ref().map(|_| MEDAL_NEEDS.to_string());
         let suggestion = if menu_games.is_empty() && key_list_games.is_empty() { None } else { free_key };
-        let said = format!("{} {} on {}{}", o.app, o.does, o.key, if o.by_default { " by default" } else { "" });
-        let mut jobs = Vec::new();
-        if !menu_games.is_empty() { jobs.push("opens the skin menu"); }
-        if !key_list_games.is_empty() { jobs.push("shows the key list"); }
-        if profile { jobs.push("switches a profile"); }
-        let mut games = menu_games.clone();
-        for g in &key_list_games { if !games.contains(g) { games.push(g.clone()); } }
-        let place = if games.len() == 1 { format!(" in {}", game_name(&games[0])) } else { String::new() };
-        let ask = format!("{said}, {} key that {}{place}.", if jobs == ["switches a profile"] { "a" } else { "the" }, jobs.join(" and "));
         out.push(Clash {
             id, app: o.app.to_string(), app_id: o.app_id.to_string(), does: o.does, key: o.key, by_default: o.by_default,
-            menu_games, key_list_games, profile, suggestion, other_key, other_needs, text: format!("{said}."), ask,
+            menu_games, key_list_games, profile, suggestion, other_key, other_needs,
         });
     }
     out
@@ -830,7 +820,20 @@ fn kept(db: &Db) -> Vec<String> { db.setting_json(KEPT).ok().flatten().unwrap_or
 pub fn clashes_with(db: &Db, others: &[OtherKey]) -> Vec<Clash> {
     let mut o = ours(db);
     mod_keys(db, &mut o);
+    keep_unasked(db, &o, others);
     clashes_in(&o, others, &kept(db))
+}
+
+/// Asking was turned off in an earlier version: the clashes there are now count as kept, each listed with Ask again, and
+/// the setting goes.
+fn keep_unasked(db: &Db, ours: &Ours, others: &[OtherKey]) {
+    let Ok(Some(ask)) = db.setting(ASK) else { return };
+    if ask == "0" {
+        let mut all = kept(db);
+        all.extend(clashes_in(ours, others, &all).into_iter().map(|c| c.id));
+        if db.set_setting_json(KEPT, &all).is_err() { return; }
+    }
+    let _ = db.clear_setting(ASK);
 }
 
 /// The clashes on this PC.
@@ -851,8 +854,8 @@ fn kept_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> Vec<KeptKey> {
         let (app_id, key) = id.split_once('|')?;
         let found = live.iter().find(|c| c.id == *id);
         let app = found.map_or_else(|| app_name(app_id).to_string(), |c| c.app.clone());
-        let text = found.map_or_else(|| format!("{app} used {key}."), |c| c.text.clone());
-        Some(KeptKey { id: id.clone(), app, app_id: app_id.to_string(), key: key.to_string(), text, active: found.is_some() })
+        let does = found.map(|c| c.does.clone()).unwrap_or_default();
+        Some(KeptKey { id: id.clone(), app, app_id: app_id.to_string(), does, key: key.to_string(), by_default: found.is_some_and(|c| c.by_default), active: found.is_some() })
     }).collect()
 }
 
@@ -861,7 +864,6 @@ fn kept_in(ours: &Ours, others: &[OtherKey], kept: &[String]) -> Vec<KeptKey> {
 pub fn kept_with(db: &Db, others: &[OtherKey]) -> Vec<KeptKey> { kept_in(&ours(db), others, &kept(db)) }
 
 fn to_ask_in(db: &Db, all: Vec<Clash>) -> Vec<Clash> {
-    if db.setting(ASK).ok().flatten().as_deref() == Some("0") { return vec![]; }
     let before: HashMap<String, u32> = db.setting_json(ASKED).ok().flatten().unwrap_or_default();
     // clashes that are gone drop out, so one that comes back is asked about again
     let mut after: HashMap<String, u32> = HashMap::new();
@@ -876,8 +878,7 @@ fn to_ask_in(db: &Db, all: Vec<Clash>) -> Vec<Clash> {
 }
 
 /// The clashes to ask about in a toast now (the app asks when it starts and when a game starts): each three times
-/// in all, none when the player turned asking off. The panel's note (`clashes`) stays until the key moves or the
-/// player keeps it.
+/// in all. The panel's note (`clashes`) stays until the key moves or the player keeps it.
 pub fn to_ask_with(db: &Db, others: &[OtherKey]) -> Vec<Clash> { to_ask_in(db, clashes_with(db, others)) }
 
 /// Move gachamod's key: every game whose skin menu opens with `from` opens it with `to`, and every key list shown
@@ -1015,7 +1016,7 @@ mod tests {
         // push to talk is off until turned on
         let talk = r#"{"recorder":{"triggerHotkeys":[{"action":"ptt_hold","device":"keyboard","inputs":"F9"}]}}"#;
         assert!(medal(talk).iter().all(|o| o.quiet && o.key == "F9") && medal(talk).len() == 1);
-        assert_eq!(keys(&medal(&talk.replace("{\"trigger", "{\"pushToTalkKeyEnabled\":true,\"trigger"))), vec![("F9", "is the push to talk key")]);
+        assert_eq!(keys(&medal(&talk.replace("{\"trigger", "{\"pushToTalkKeyEnabled\":true,\"trigger"))), vec![("F9", "has push to talk")]);
         // an older file without the list: the keys Medal ships with
         let old = medal(r#"{"recorder":{"triggerKey":119}}"#);
         assert_eq!(keys(&merged(&old)), vec![
@@ -1079,9 +1080,8 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         let c = &got[0];
         assert_eq!((c.id.as_str(), c.app.as_str(), c.key.as_str()), ("medal|F7", "Medal", "F7"));
-        assert_eq!(c.menu_games, vec!["zzz".to_string()]);
-        assert_eq!(c.text, "Medal takes a screenshot on F7.");
-        assert_eq!(c.ask, "Medal takes a screenshot on F7, the key that opens the skin menu in Zenless Zone Zero.");
+        assert_eq!((c.does.as_str(), c.by_default, c.profile), ("takes a screenshot", false, false));
+        assert_eq!((&c.menu_games, &c.key_list_games), (&vec!["zzz".to_string()], &vec![]));
         // F8 is Medal's and the key list's, F10 the reload key
         assert_eq!(c.suggestion.as_deref(), Some("F9"));
         // keys read from the older settings.json can't be changed
@@ -1105,9 +1105,9 @@ mod tests {
         assert_eq!(of("medal|F7").suggestion.as_deref(), Some("Ctrl+F7"));
         assert_eq!(of("obs|F7").suggestion.as_deref(), Some("Ctrl+F7"));
         assert_eq!(of("medal|F8").suggestion.as_deref(), Some("Ctrl+Alt+F9"));
-        assert_eq!(of("medal|F8").ask, "Medal takes a screenshot on F8, the key that shows the key list in Zenless Zone Zero.");
+        assert_eq!((&of("medal|F8").menu_games, &of("medal|F8").key_list_games), (&vec![], &vec!["zzz".to_string()]));
         let by_default = of("bandicam|F9");
-        assert_eq!(by_default.text, "Bandicam shows or hides the FPS counter on F9 by default.");
+        assert_eq!((by_default.does.as_str(), by_default.by_default), ("shows or hides the FPS counter", true));
         assert_eq!(by_default.menu_games, vec!["gi".to_string()]);
         for c in &got {
             let s = c.suggestion.as_deref().unwrap();
@@ -1172,8 +1172,7 @@ mod tests {
         let others = [other("amd", "AMD Software", "takes a screenshot", "Ctrl+Shift+I".into(), false)];
         let got = clashes_in(&ours_with(&[("zzz", "F7", true)], &[], &["Ctrl+Shift+I"]), &others, &[]);
         assert_eq!(got.len(), 1);
-        assert!(got[0].profile && got[0].suggestion.is_none());
-        assert_eq!(got[0].ask, "AMD Software takes a screenshot on Ctrl+Shift+I, a key that switches a profile.");
+        assert!(got[0].profile && got[0].suggestion.is_none() && got[0].menu_games.is_empty() && got[0].key_list_games.is_empty());
     }
 
     #[test]
@@ -1211,8 +1210,8 @@ mod tests {
         let got = kept_in(&ours, &medal(MEDAL), &kept);
         // an id that isn't "app|key" is left out; a choice for a clash that is gone stays listed so it can be cleared
         assert_eq!(got.len(), 2, "{got:?}");
-        assert_eq!((got[0].app.as_str(), got[0].text.as_str(), got[0].active), ("Medal", "Medal takes a screenshot on F7.", true));
-        assert_eq!((got[1].app.as_str(), got[1].text.as_str(), got[1].active), ("OBS", "OBS used F5.", false));
+        assert_eq!((got[0].app.as_str(), got[0].does.as_str(), got[0].active), ("Medal", "takes a screenshot", true));
+        assert_eq!((got[1].app.as_str(), got[1].does.as_str(), got[1].active), ("OBS", "", false));
     }
 
     #[test]
@@ -1225,8 +1224,25 @@ mod tests {
         // gone and back: asked again
         assert!(to_ask_in(&db, vec![]).is_empty());
         assert_eq!(to_ask_in(&db, all()).len(), 1);
+    }
+
+    #[test]
+    fn asking_turned_off_before_keeps_the_keys_once() {
+        let db = Db::memory().unwrap();
+        let o = ours_with(&[("zzz", "F7", true)], &[], &[]);
+        let left = |db: &Db| clashes_in(&o, &medal(MEDAL), &kept(db)).len();
+        keep_unasked(&db, &o, &medal(MEDAL));
+        assert_eq!(left(&db), 1);
         db.set_setting(ASK, "0").unwrap();
-        assert!(to_ask_in(&db, all()).is_empty());
+        keep_unasked(&db, &o, &medal(MEDAL));
+        assert_eq!((kept(&db), db.setting(ASK).unwrap()), (vec!["medal|F7".to_string()], None));
+        // Ask again takes it back for good
+        keep(&db, "medal", "F7", false).unwrap();
+        keep_unasked(&db, &o, &medal(MEDAL));
+        assert_eq!(left(&db), 1);
+        db.set_setting(ASK, "1").unwrap();
+        keep_unasked(&db, &o, &medal(MEDAL));
+        assert_eq!((left(&db), db.setting(ASK).unwrap()), (1, None));
     }
 
     // ── Medal's database, made in a temp folder the way Medal makes it ──

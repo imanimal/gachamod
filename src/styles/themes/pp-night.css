@@ -63,5 +63,4 @@
 /* a colour from the picker keeps its own text colours at night */
 [data-theme="pp"][data-scheme="dark"][data-accent^="#"] { --acc-ink: var(--accent-pick-hi); }
 
-[data-theme="pp"][data-scheme="dark"] ::-webkit-scrollbar-thumb { background: rgb(246 240 216 / .22); background-clip: padding-box; }
-[data-theme="pp"][data-scheme="dark"] ::-webkit-scrollbar-thumb:hover { background: rgb(246 240 216 / .4); background-clip: padding-box; }
+[data-theme="pp"][data-scheme="dark"] { --scroll: rgb(246 240 216 / .22); --scroll-on: rgb(246 240 216 / .4); }

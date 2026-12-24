@@ -6,7 +6,7 @@
 // Owner: HOME/PROFILES area.
 import { useSyncExternalStore } from "react";
 import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion, type SwitchReport } from "../../lib/api";
-import { record, undo } from "../../lib/history";
+import { record, toastUndo } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
 import { currentRoute, emitApp, go } from "../../lib/store";
 import { toast } from "../../ui/toast";
@@ -104,7 +104,7 @@ export async function makeProfile(game: GameId, start: NewStart, name: string, e
   }, start === "empty");
   if (start === "empty") {
     // switching turns every mod off, so it waits for a click
-    const id0: number = toast(t("{label}.", { label: brief }), false, { label: t("Undo"), run: () => void undo(e, id0) }, {
+    toastUndo(e, t("{label}.", { label: brief }), {
       label: t("Switch to it"),
       run: async () => {
         const now = await loadProfiles(game).catch(() => null);

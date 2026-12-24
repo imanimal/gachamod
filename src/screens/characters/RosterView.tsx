@@ -3,34 +3,39 @@
 // tiles for the mods without one (UI, Tools and fixes ...), which open the same screen for that type. The roster grows on
 // its own from GameBanana's character list, the mods you install and the characters you mark as owned (by hand, or
 // imported from an optimizer export dropped on the page). "Only with mods", "Owned" and the sort are remembered. The
-// search finds characters by name and by their mods; when no tile is left, it offers the matching mods in All mods.
-// The page stays as bare as the roster always was: anything new goes to All mods, not here.
+// search finds characters by name and by their mods, and a tile that stays only for its mods opens with the search on,
+// so they are what shows; when no tile is left, it offers the matching mods in All mods.
+// The page stays as bare as the roster always was: anything new goes to All mods, not here. Mods (or files from
+// Explorer, or a Browse mod) dropped on a tile become that character's (library/drops.ts).
 // Owner: LIBRARY area (docs/spec.md, "Library").
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { dialogs, errorText, fileUrl, PACK_EXTS, type GameId, type ModEntry } from "../../lib/api";
 import { charCount, charNoun, gameShort } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
-import { oxford } from "../../lib/notes";
-import { usePortrait, usePortraitBatch } from "../../lib/portraits";
+import { toneOf, usePortrait, usePortraitBatch } from "../../lib/portraits";
 import { useAdult } from "../../lib/adult";
-import { useProgress } from "../../lib/progress";
-import { consumeRoute, emitApp, go, useGames, useRoute } from "../../lib/store";
+import { consumeRoute, emitApp, go, useGames, useRoute, type Route } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
-import { Button, Chip, Empty, IconButton, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
+import { Button, Chip, Empty, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
 import { LazyImg } from "../../ui/LazyImg";
 import { Popover } from "../../ui/Popover";
+import { inWindow, useRest } from "../../ui/firstFrame";
+import { WaitTip } from "../../ui/WaitTip";
 import { toast } from "../../ui/toast";
 import { modMatches, searchWords } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
 import { KindIcon } from "../library/KindIcon";
-import { LIB_KINDS, libKind } from "../library/kinds";
+import { LIB_KINDS, libKind, type LibKind } from "../library/kinds";
 import { characterMenu } from "../library/menus";
+import { charPick, forgetSearch, typePick } from "../library/modFilters";
+import { useCharacterDrop } from "../library/drops";
 import { modAdult } from "../library/Preview";
-import { byUid, dismissForeign, forgetUid, forgetUnrecognised, importForeign, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useForeign, useOwned, useUnrecognised,
-  type OwnedSource } from "./owned";
+import { modsPlaceOf } from "../library/reveal";
+import { ModsNotices } from "../library/ModsNotices";
+import { byUid, forgetUid, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useOwned, type OwnedSource } from "./owned";
 import { rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
 import "./characters.css";
 
@@ -77,8 +82,8 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   const dSearch = useDeferredValue(search);
   const words = useMemo(() => searchWords(dSearch), [dSearch]);
   const named = (name: string) => { const n = name.toLowerCase(); return words.every((w) => n.includes(w)); };
-  // mods for adults are listed like the rest whatever "Mods for adults" says: it only hides them in Browse, and here
-  // it blurs their pictures
+  // mods for adults are listed like the rest whatever "Mods for adults" says: it only leaves them out of Browse,
+  // and here their pictures blur or are left out
   const visible = mods;
   // a character stays when the search names them or any of their mods
   const shown = useMemo(() => {
@@ -95,6 +100,8 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   }, [visible, view.owned, words]); // eslint-disable-line react-hooks/exhaustive-deps
   const hits = useMemo(() => (words.length ? visible.filter((m) => modMatches(m, words)).length : 0), [visible, words]);
   usePortraitBatch(game, shown.map((c) => c.name));
+  // the first frame has a window's worth of tiles
+  const rest = useRest();
   useEffect(() => {
     const want = opened.get(game), a = document.activeElement;
     if (!want || (a && a !== document.body && !a.matches(".app > .view"))) return;
@@ -102,7 +109,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
     if (!tile) return;
     opened.delete(game);
     tile.focus({ preventScroll: true });
-  }, [game, shown]);
+  }, [game, shown, rest]);
 
   const chars = useCharacterListState(game);
   // nobody to show yet while GameBanana's list loads, or when it couldn't be had: said, never "No agents yet"
@@ -141,11 +148,11 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
         </>} />
 
       {notice}
-      <Unrecognised game={game} />
-      {ready && <OtherManagers game={game} />}
+      <ModsNotices game={game} ready={ready} />
 
       {unread ? null : roster === null || loading || (noList && chars.state === "loading") ? (
         <Waiting what={roster === null || noList ? t("Reading the character list") : t("Reading your mods")}>
+          <WaitTip />
           <div className="portraits roster">{Array.from({ length: 14 }, (_, i) => <Skeleton key={i} className="roster-skel" />)}</div>
         </Waiting>
       ) : noList ? (
@@ -169,17 +176,26 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
         )
       ) : (
         <div ref={ref} className="portraits roster" role="group" aria-label={noun} onKeyDown={(e) => moveInGrid(e, ref.current, ".portrait")}>
-          {kinds.map((k) => <KindTile key={k.value} k={k} />)}
-          {shown.map((c) => <Tile key={c.name} game={game} c={c} />)}
+          {kinds.map((k) => <KindTile key={k.value} game={game} k={k} find={q && !named(k.label) ? q : undefined} />)}
+          {(rest ? shown : shown.slice(0, inWindow(130, 180, 40))).map((c) => <Tile key={c.name} game={game} c={c} find={q && !named(c.name) ? q : undefined} />)}
         </div>
       )}
     </>
   );
 }
 
-const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
+/** A tile's page. `find`: the search the tile stays for only by its mods, which the page then opens with, on the first
+ *  one's outfit tab. */
+function openTile(game: GameId, page: Route, mods: ModEntry[], find: string | undefined) {
+  forgetSearch(game, page.character ? charPick(page.character) : typePick(page.kind as LibKind));
+  const hit = find ? mods.find((m) => modMatches(m, searchWords(find))) : undefined;
+  go(hit ? { ...page, outfit: modsPlaceOf(hit).outfit, search: find } : page);
+}
+
+const Tile = memo(function Tile({ game, c, find }: { game: GameId; c: RosterChar; find?: string }) {
   const adult = useAdult();
   const p = usePortrait(game, c.name, c.icon);
+  const drop = useCharacterDrop(game, c.name);
   const [broken, setBroken] = useState(false);
   useEffect(() => { setBroken(false); }, [p.src]);
   const wearing = c.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
@@ -193,9 +209,9 @@ const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
   };
   const mods = !n ? t("no mods yet") : c.on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on: c.on }) : tn(n, "{n} mod, default outfit", "{n} mods, default outfit");
   return (
-    <button type="button" className={`portrait roster-tile${n ? "" : " dim"}${c.hidden ? " is-hidden" : ""}${c.owned ? " is-owned" : ""}`}
+    <button ref={drop.ref} type="button" className={`portrait roster-tile${n ? "" : " dim"}${c.hidden ? " is-hidden" : ""}${c.owned ? " is-owned" : ""}${drop.over ? " dnd-over" : ""}`}
       title={c.owned ? t("{name}: {mods}, owned", { name: c.name, mods }) : t("{name}: {mods}", { name: c.name, mods })}
-      data-name={c.name} onClick={() => go({ view: "library", character: c.name })} onKeyDown={onKey}
+      data-name={c.name} data-tone={toneOf(c.name)} data-on={c.on || undefined} onClick={() => openTile(game, { view: "library", character: c.name }, c.mods, find)} onKeyDown={onKey}
       onContextMenu={menuHandler(() => characterMenu(game, c.name, true))}>
       {wearing && <span className="portrait-bg"><LazyImg src={fileUrl(wearing.thumb ?? wearing.preview)} alt="" decoding="async" /></span>}
       <span className={`portrait-img${p.sharp ? "" : " is-soft"}`}>
@@ -211,15 +227,15 @@ const Tile = memo(function Tile({ game, c }: { game: GameId; c: RosterChar }) {
 });
 
 /** A type of mod without a character (UI, Weapons ...): its icon, and behind it a mod of that type that's on. */
-function KindTile({ k }: { k: KindTileData }) {
+function KindTile({ game, k, find }: { game: GameId; k: KindTileData; find?: string }) {
   const adult = useAdult();
   const showing = k.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
   const n = k.mods.length, on = k.mods.filter((m) => m.enabled).length;
   const mods = on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on }) : tn(n, "{n} mod", "{n} mods");
   return (
-    <button type="button" className="portrait roster-tile roster-kind" data-kind={k.value}
+    <button type="button" className="portrait roster-tile roster-kind" data-kind={k.value} data-tone={toneOf(k.value)} data-on={on || undefined}
       title={t("{name}: {mods}. {what}", { name: k.label, mods, what: k.title })}
-      onClick={() => go({ view: "library", tab: "all", kind: k.value })}>
+      onClick={() => openTile(game, { view: "library", tab: "all", kind: k.value }, k.mods, find)}>
       {showing && <span className="portrait-bg"><LazyImg src={fileUrl(showing.thumb ?? showing.preview)} alt="" decoding="async" /></span>}
       <span className="portrait-img is-soft"><span className="roster-tile-initials"><KindIcon kind={k.value} /></span></span>
       <span className="portrait-c"><span>{n}</span></span>
@@ -364,54 +380,10 @@ function OwnedImport({ game, anchor, onClose }: { game: GameId; anchor: HTMLElem
             </div>
           )}
           <TextField multiline rows={4} value={text} onChange={setText} placeholder={t("Or paste names, one per line, or the text of an export")} />
-          <Button busy={busy === "text"} disabled={!text.trim() || !!busy} onClick={() => void run({ text })} title="Ctrl+Enter">{t("Mark as owned")}</Button>
+          <Button busy={busy === "text"} disabled={!text.trim() || !!busy} onClick={() => void run({ text })} title={text.trim() ? "Ctrl+Enter" : t("Write something first")}>{t("Mark as owned")}</Button>
         </div>
       </Popover>
     </>
   );
 }
 
-/** "3 not recognised": the names the last import couldn't match, behind a small link. */
-function Unrecognised({ game }: { game: GameId }) {
-  const u = useUnrecognised(game);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  if (!u?.names.length) return null;
-  return (
-    <div className="char-note">
-      <button type="button" className="char-note-link" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
-        title={t("Names in the import that matched no character")}>
-        {t("{n} not recognised", { n: u.names.length })}
-      </button>
-      <IconButton icon="x" size="sm" label={t("Forget these")} onClick={() => forgetUnrecognised(game)} />
-      {anchor && (
-        <Popover anchor={anchor} onClose={() => setAnchor(null)} label={t("Not recognised")} align="start" width="22em">
-          <div className="own-unknown">
-            <p className="hint">{t("Read as {format}. These matched no {noun}: new ones show up once GameBanana lists them. Mark the rest by hand with O.", { format: u.format, noun: charNoun(game, true).toLowerCase() })}</p>
-            <ul>{u.names.map((n) => <li key={n}>{n}</li>)}</ul>
-          </div>
-        </Popover>
-      )}
-    </div>
-  );
-}
-
-/** A quiet row when another mod manager (JASM, XXMM ...) saved names, characters or links gachamod hasn't read. */
-function OtherManagers({ game }: { game: GameId }) {
-  const f = useForeign(game, true);
-  const [busy, setBusy] = useState(false);
-  const filled = useProgress("foreign_import");
-  if (!f?.fillable) return null;
-  const names = f.managers.map((m) => m.manager);
-  const who = names.length ? oxford(names) : t("another mod manager");
-  return (
-    <div className="char-note">
-      <Icon name="import" />
-      <span>{tn(f.fillable, "{n} mod has a name, {noun}, or link saved by {who}.", "{n} mods have a name, {noun}, or link saved by {who}.", { noun: charNoun(game, true).toLowerCase(), who })}</span>
-      <Button size="sm" busy={busy} progress={filled} title={t("Reads their files and fills in what each mod is missing. Their files stay as they are")}
-        onClick={() => { setBusy(true); void importForeign(game, () => emitApp({ type: "library-refresh", game })).finally(() => setBusy(false)); }}>
-        {t("Import mods")}
-      </Button>
-      <IconButton icon="x" size="sm" label={t("Not now")} onClick={() => dismissForeign(game)} />
-    </div>
-  );
-}

@@ -9,7 +9,6 @@ import { reloadKeyOf } from "../../lib/store";
 import { Checkbox } from "../../ui/kit";
 import { KeyRows } from "../../shell/Shortcuts";
 import { HotkeyField } from "../profiles/HotkeyField";
-import { useSetting } from "../settings/parts";
 import { KeptKeys } from "./KeyClash";
 import { MenuKeys } from "./MenuKeys";
 import { patchMenu } from "./data";
@@ -19,14 +18,10 @@ import "./ingame.css";
 export function MenuKeyFields({ game, menu, open }: { game: GameId; menu: MenuSettings; open?: boolean }) {
   // each change starts from the one before it, so quick changes don't put each other back
   const set = (patch: Partial<MenuSettings>) => void patchMenu(game, menu, patch);
-  // otherkeys.rs ASK: the toasts that ask when another app has the key that opens the menu
-  const [ask, setAsk] = useSetting("otherKeys.ask", "1");
   return (
     <>
       <div className="live-menu-row">
         <HotkeyField label={t("Key that opens it")} value={menu.key} bareF keep reloadKey={reloadKeyOf(game)} reset="F7" onChange={(key) => { if (key && key !== menu.key) set({ key }); }} />
-        <Checkbox checked={ask !== "0"} onChange={(v) => setAsk(v ? "1" : "0")} label={t("Say when another app uses this key")}
-          title={t("When Medal, OBS, Steam, or another recorder uses the skin menu key, gachamod says so and offers a free key")} />
         <Checkbox checked={menu.pad} onChange={(pad) => set({ pad })} label={t("Use a controller in the menu")}
           title={t("Both sticks pressed in open it, the D-pad moves, A shows a skin, and B closes it. Menu keys changes the buttons")} />
       </div>

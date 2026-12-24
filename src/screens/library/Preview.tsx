@@ -1,5 +1,5 @@
 // A mod's preview image: lazy, covers its box, a plain placeholder when there is none or it fails to load, and a
-// blur for NSFW previews when the setting says so. Owner: LIBRARY area.
+// blur, or none at all, for mods for adults when the setting says so. Owner: LIBRARY area.
 import { useEffect, useState } from "react";
 import type { AdultInfo } from "../../lib/adult";
 import { fileUrl, type ModSource } from "../../lib/api";
@@ -11,8 +11,17 @@ export type NsfwMode = "hide" | "blur" | "show";
 
 /** What the shared check for mods for adults (lib/adult.ts, `useAdult`) needs to know about an installed mod: its
  *  GameBanana id for the ratings, its name and its mark. */
-export const modAdult = (m: { name: string; nsfw: boolean; source?: ModSource | null }): AdultInfo =>
-  ({ id: m.source?.site === "gamebanana" ? m.source.modId : null, name: m.name, nsfw: m.nsfw });
+export const modAdult = (m: { id?: string; name: string; nsfw: boolean; source?: ModSource | null }): AdultInfo =>
+  ({ id: m.source?.site === "gamebanana" ? m.source.modId : null, name: m.name, nsfw: m.nsfw, own: m.id ?? "" });
+
+/** An installed mod's picture as it may show now, for a Preview: a mod for adults has none while those are hidden, as if
+ *  it came without one (so its portrait, its icon and its name stand there), and a blurred one while they blur. `view` is
+ *  what the shared check says about the mod. */
+export const pictureAs = (view: NsfwMode, src: string | null | undefined, thumb?: string | null) =>
+  (view === "hide" ? { src: null, thumb: null, blur: false } : { src, thumb, blur: view === "blur" });
+/** The same from the mod itself. Every picture of a mod the player has comes from here, never from `mod.preview`. */
+export const pictureOf = (m: Parameters<typeof modAdult>[0] & { preview: string | null; thumb?: string | null }, adult: (m: AdultInfo) => NsfwMode) =>
+  pictureAs(adult(modAdult(m)), m.preview, m.thumb);
 
 // A new custom preview often has the same path as the last one (preview.png), so the webview would keep showing
 // the cached picture. A version number on the URL makes every Preview of that path load it again.

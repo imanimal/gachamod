@@ -6,6 +6,8 @@
 // Tab goes round inside it, and focus goes back to the button when it closes.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { opened } from "../lib/clickWait";
+import { popOut } from "./popOut";
 
 const FOCUSABLE = "button, [href], input, select, textarea, [tabindex]";
 const ENTRIES = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -32,6 +34,9 @@ export function Popover({ anchor, onClose, children, width = "21em", label, labe
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // with `stay`: the button's box and the side picked when it opened
   const held = useRef<{ a: { left: number; right: number; top: number; bottom: number }; down: boolean } | null>(null);
+  // it answers the press that opened it: what it loads for itself shows in it
+  useLayoutEffect(opened, []);
+  useLayoutEffect(() => { const el = ref.current; return () => popOut(el); }, []);
   useLayoutEffect(() => {
     held.current = null;
     const place = () => {

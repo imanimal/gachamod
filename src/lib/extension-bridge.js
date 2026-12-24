@@ -1,20 +1,26 @@
-// The page side of gachamod's extension API (docs/extensions.md). gachamod puts this script first in every
+// The page side of gachamod's extension API (docs/extensions.md). gachamod writes this script first into every
 // extension page, so `window.gachamod` is there before the page's own scripts run. The page runs in a sandboxed
 // frame: it talks to the app only through these messages, and the app checks each call against the package's
 // permissions. It also gives the page the app's colours as CSS variables (--bg, --text, --accent ...), reports the
-// page's height so the frame fits it, and lets a game controller and the app's shortcuts reach into the page.
-// Owner: EXTENSIONS area. Plain JavaScript on purpose: the Rust side serves this exact file.
+// page's height so the frame fits it, tells the app about the page's script errors, and lets a game controller and the
+// app's shortcuts reach into the page.
+//
+// The page and the app talk over a message port. The app takes it only with the key this copy was served with, which
+// works once, so another site shown in this frame can't take the page's place (gacha-core extensions.rs new_page_key).
+// Owner: EXTENSIONS area. Plain JavaScript on purpose: the Rust side serves this exact file, with the key filled in.
 (() => {
   "use strict";
   if (window.gachamod) return;
-  const host = window.parent;
+  const KEY = "__GACHAMOD_PAGE_KEY__";
+  const channel = new MessageChannel();
+  const port = channel.port1;
   const pending = new Map();
   const handlers = new Map();
   let seq = 0;
   let context = null;
   let markReady;
   const ready = new Promise((r) => { markReady = r; });
-  const post = (msg) => host.postMessage(Object.assign({ gachamod: 1 }, msg), "*");
+  const post = (msg) => port.postMessage(msg);
 
   function call(method, params) {
     return new Promise((resolve, reject) => {
@@ -32,7 +38,11 @@
   base.textContent = ":where(html){color-scheme:dark light}"
     + ":where(body){margin:0;padding:0;background:transparent;color:var(--text);font:14px/1.5 var(--font,system-ui,sans-serif)}"
     + ":where(a){color:var(--accent-ink)}:where(button,input,select,textarea){font:inherit;color:inherit}"
-    + ":where(:focus-visible){outline:2px solid var(--ring);outline-offset:2px}";
+    + ":where(:focus-visible){outline:2px solid var(--ring);outline-offset:2px}"
+    // the app's scrollbars (src/styles/base.css)
+    + "::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-button{display:none}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}"
+    + "::-webkit-scrollbar-thumb{min-height:40px;min-width:40px;border:3px solid transparent;border-radius:10px;background:var(--scroll,color-mix(in srgb,var(--text) 24%,transparent)) padding-box}"
+    + "::-webkit-scrollbar-thumb:hover{border-width:1px;background-color:var(--scroll-on,color-mix(in srgb,var(--text) 46%,transparent))}";
   (document.head || document.documentElement).prepend(base);
 
   function applyTheme(t) {
@@ -43,10 +53,9 @@
     r.style.colorScheme = t.scheme;
   }
 
-  window.addEventListener("message", (e) => {
-    if (e.source !== host) return;
+  port.onmessage = (e) => {
     const m = e.data;
-    if (!m || m.gachamod !== 1) return;
+    if (!m) return;
     if (m.type === "reply") {
       const p = pending.get(m.id);
       if (!p) return;
@@ -57,13 +66,37 @@
       applyTheme(m.theme);
       markReady(context);
       emit("context", context);
+    } else if (m.type === "mods") {
+      emit("mods");
     } else if (m.type === "theme") {
       applyTheme(m.theme);
       emit("theme", m.theme);
     } else if (m.type === "pad") {
       pad(m);
     }
+  };
+
+  // what goes wrong in the page: the app shows it to whoever is making the package
+  let told = 0;
+  const problem = (text, where) => { if (text && told++ < 20) post({ type: "problem", text: String(text).slice(0, 500), where: where || "" }); };
+  const file = (url) => String(url || "").split(/[?#]/)[0].split("/").slice(-1)[0];
+  window.addEventListener("error", (e) => {
+    const el = e.target;
+    if (el && el !== window && el.tagName) problem(`${el.tagName.toLowerCase()} couldn't load ${file(el.src || el.href)}`);
+    else problem(e.message, e.lineno ? `${file(e.filename)}:${e.lineno}` : "");
+  }, true);
+  window.addEventListener("unhandledrejection", (e) => {
+    const r = e.reason;
+    const at = r && r.stack && /([\w.-]+\.js)[^:\s]*:(\d+)/.exec(r.stack);
+    problem((r && r.message) || r, at && at[1] ? `${at[1]}:${at[2]}` : "");
   });
+  window.addEventListener("securitypolicyviolation", (e) => {
+    problem(`The page's rules blocked ${e.blockedURI || "something"} (${e.violatedDirective})`, e.lineNumber ? `${file(e.sourceFile)}:${e.lineNumber}` : "");
+  });
+  // the frame has no dialogs: a confirm() that quietly says no would be a riddle
+  for (const name of ["alert", "confirm", "prompt"]) {
+    window[name] = () => { throw new Error(`${name}() doesn't work in an extension. Draw it in the page`); };
+  }
 
   // the frame takes the page's height
   let lastHeight = 0;
@@ -129,7 +162,8 @@
     get context() { return context; },
     /** Resolves with the context once the app has sent it. */
     ready,
-    /** "context" (game or character changed) or "theme". Returns a function that stops listening. */
+    /** "context" (game or character changed), "mods" (the library changed) or "theme". Returns a function that stops
+     *  listening. */
     on(name, f) {
       const list = handlers.get(name) || [];
       list.push(f);
@@ -137,6 +171,17 @@
       return () => handlers.set(name, (handlers.get(name) || []).filter((x) => x !== f));
     },
     call,
+    // changes, each with a permission of its own in permissions.manage and only right after a click or a key press
+    setMods: (ids, on) => call("setMods", { ids: Array.isArray(ids) ? ids : [ids], on: on === undefined || !!on }),
+    options: (modId) => call("options", { modId }),
+    setOption: (modId, option, value) => call("setOption", { modId, option, value }),
+    setOptions: (modId, values) => call("setOptions", { modId, values }),
+    profiles: () => call("profiles"),
+    useProfile: (id) => call("useProfile", { id }),
+    saveProfile: (name) => call("saveProfile", { name }),
+    install: (what) => call("install", what),
+    /** Closes the panel a menu entry opened. */
+    close: () => call("close"),
     game: () => call("game"),
     characters: () => call("characters"),
     mods: (filter) => call("mods", filter || null),
@@ -157,5 +202,5 @@
       all: () => call("storage.all"),
     },
   };
-  post({ type: "ready" });
+  window.parent.postMessage({ gachamod: 1, type: "ready", key: KEY }, "*", [channel.port2]);
 })();

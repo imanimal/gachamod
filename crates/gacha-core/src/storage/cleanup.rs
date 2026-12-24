@@ -247,38 +247,43 @@ pub(super) fn candidates_with(db: &Db, game: Option<&str>, days: i64, broken: bo
     let base = baseline(&u, at);
     let members = in_profiles(db);
     let mut out: Vec<Candidate> = Vec::new();
-    for g in crate::games::GAMES.iter().filter(|g| game.is_none_or(|x| x == g.id)) {
-        let mods = library::list(db, g.id)?;
+    let mut games = Vec::new();
+    for g in crate::games::GAMES.iter().filter(|g| game.is_none_or(|x| x == g.id)) { games.push((g, library::list(db, g.id)?)); }
+    let (all, mut before) = (games.iter().map(|g| g.1.len()).sum(), 0);
+    for (g, mods) in &games {
         if mods.is_empty() { continue; }
-        let last = last_on(db, g.id);
-        let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
-        let mut found: HashMap<String, Candidate> = HashMap::new();
-        let mut add = |id: &str, r: Reason| {
-            let Some(m) = by_id.get(id) else { return };
-            found.entry(id.to_string()).or_insert_with(|| candidate(m, last.get(id).copied())).reasons.push(r);
-        };
-        let name_of = |id: &str| by_id.get(id).map(|m| m.name.clone());
-        if days > 0 {
-            for (id, idle) in unused_in(&mods, &last, &members, base, days, at) {
-                add(&id, Reason { kind: "unused".into(), days: Some(idle), ..Default::default() });
-            }
-        }
-        for d in duplicates(g.id, &mods, variant, stop) {
-            for id in &d.remove {
-                add(id, Reason { kind: "copy".into(), other: Some(d.keep.clone()), other_name: name_of(&d.keep), detail: Some(d.kind.clone()), ..Default::default() });
-            }
-        }
-        for (old, new) in older_versions(&mods, variant) {
-            add(&old, Reason { kind: "older".into(), other_name: name_of(&new), other: Some(new), ..Default::default() });
-        }
-        if broken {
-            for p in crate::ini::lint(db, g.id).unwrap_or_default() {
-                if let Some(detail) = broken_detail(&p.problems) {
-                    add(&p.mod_id, Reason { kind: "broken".into(), detail: Some(detail), ..Default::default() });
+        crate::progress::share(before, mods.len(), all, || {
+            let last = last_on(db, g.id);
+            let by_id: HashMap<&str, &ModEntry> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
+            let mut found: HashMap<String, Candidate> = HashMap::new();
+            let mut add = |id: &str, r: Reason| {
+                let Some(m) = by_id.get(id) else { return };
+                found.entry(id.to_string()).or_insert_with(|| candidate(m, last.get(id).copied())).reasons.push(r);
+            };
+            let name_of = |id: &str| by_id.get(id).map(|m| m.name.clone());
+            if days > 0 {
+                for (id, idle) in unused_in(mods, &last, &members, base, days, at) {
+                    add(&id, Reason { kind: "unused".into(), days: Some(idle), ..Default::default() });
                 }
             }
-        }
-        out.extend(found.into_values());
+            for d in crate::progress::aside(0.0, 0.4, || duplicates(g.id, mods, variant, stop)) {
+                for id in &d.remove {
+                    add(id, Reason { kind: "copy".into(), other: Some(d.keep.clone()), other_name: name_of(&d.keep), detail: Some(d.kind.clone()), ..Default::default() });
+                }
+            }
+            for (old, new) in older_versions(mods, variant) {
+                add(&old, Reason { kind: "older".into(), other_name: name_of(&new), other: Some(new), ..Default::default() });
+            }
+            if broken {
+                for p in crate::progress::part(0.4, 1.0, || crate::ini::lint(db, g.id)).unwrap_or_default() {
+                    if let Some(detail) = broken_detail(&p.problems) {
+                        add(&p.mod_id, Reason { kind: "broken".into(), detail: Some(detail), ..Default::default() });
+                    }
+                }
+            }
+            out.extend(found.into_values());
+        });
+        before += mods.len();
     }
     out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     Ok(out)
@@ -320,9 +325,11 @@ pub(super) fn auto_run_at(db: &Db, data_dir: &std::path::Path, at: i64) -> Resul
     if out.candidates.is_empty() { return Ok(out); }
     if !u.allowed || !keeps_files { out.ask = true; return Ok(out); }
     let games: std::collections::BTreeSet<String> = out.candidates.iter().map(|c| c.game.clone()).collect();
+    let mut before = 0;
     for game in games {
         let ids: Vec<String> = out.candidates.iter().filter(|c| c.game == game).map(|c| c.id.clone()).collect();
-        let change = library::remove(db, data_dir, &game, &ids, "removed")?;
+        let change = crate::progress::share(before, ids.len(), out.candidates.len(), || library::remove(db, data_dir, &game, &ids, "removed"))?;
+        before += ids.len();
         out.moved.push(Moved { game, change });
     }
     Ok(out)

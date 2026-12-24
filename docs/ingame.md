@@ -382,35 +382,136 @@ Suggested build order: 7.1 and 7.2 first (live groups, channel, foreground rule,
 ## 10. What's built
 
 7.1 and 7.2 are in `crates/gacha-core/src/live.rs`, with Tools > Switch skins in game (`InGamePanel`), the In game panel in a mod's
-details (`InGameOptions`) and a Live tag on mod cards. Instead of the foreground rule, the app brings the game to the front for each tap
-(`devtools::focus_game`), so no `[System]` change is written. With the game closed a pick is saved to `d3dx_user.ini` for the next start.
+details (`InGameOptions`) and a Live tag on mod cards. With the game closed a pick is saved to `d3dx_user.ini` for the next start.
+While it runs the keys go in from the menu window, or with the game in front for a moment ("Keys without the focus").
 
 The channel in 7.2 was built with the cursor and didn't work in play: a game that hides the cursor puts it back in the
 middle of its window every frame, so the loader read the middle, never (slot, group). Seen in ZZZ on 2026-11-14. The
-channel is keys only now (`live_ini`, `win::tap`). While the app holds Clear, each of F13 to F22 it holds is one bit of a
+channel is keys only now (`live_ini`, `number_steps`). While the app holds Clear, each of F13 to F22 it holds is one bit of a
 number (ten `[KeyGachamodBit<n>]` sections of `type = hold`). A tap of F23 keeps that number as the group, and a tap of
-F24 sets that group's `$g` to the number. With no group, the number 1 opens or closes the menu the game draws. A pick is
-two numbers and takes a little under half a second, after the game is brought forward. Nothing depends on screen size
-or display scaling any more.
+F24 sets that group's `$g` to the number. With no group, the number 3 asks who is on screen (`menu::TELL`). Letting go of
+Clear forgets a group whose number never came (`$chold`). A pick is two numbers and takes a little under half a second.
+Nothing depends on screen size or display scaling any more.
+
+Mods beside a skin (2026-12-22): a character's mod that goes on next to the skin its page shows (Shift, "Keep both on",
+or by itself when it changes other parts: another form, a hair) gets a group of its own (`live::stand_beside`,
+`GroupRec.solo`), so on, off and every profile switch are live for it too. Its draws still mark the character's page as
+on screen (`Gating.seen`). The one-skin rule reaches across these groups (`library::hide_beside`). Before, such a mod left
+live switching, and a profile switch turned it off in the app while the game kept drawing it until F10. `bring_back_beside`
+lets those join again, once per game (`<game>.besideLive`), which costs one reload.
+
+A profile switch that still leaves something for a reload (a mod that can't be gated) makes that one reload itself,
+whatever the setting for automatic reloads says (`devtools::owe_reload`): at once from the menu over the game, else when the game
+is in front again. A mod that is off but that the running game still draws is in `LiveInfo.still_on` and reads "Still in
+game" on its card and tile.
+
+The pictures of the drawn menu and key list are made on a thread of their own (`live::draw`), after live.ini is written and
+with the database free; the watcher doesn't reload a game while one is being drawn. (Reading the mods' keys for the
+sheets still happens with the database held.)
+
+The same rule holds when mods go live (`add_some`): one that is on and changes other parts than the skin its page shows
+(three forms of a character, a face beside a body) gets a group of its own and stays on. Of two that change the same parts
+one goes on standby, and the message says which (`LiveChange.replaced`).
+
+What decides is whose body a mod dresses (2026-12-23, `library/bodies.rs`). Two mods that replace the same body can't both
+show, however much else one of them has: a full outfit with weapons and a face shares less than half of its parts with a
+plain one, and counting parts put such a skin beside the page ("other mods"). An official outfit is the same body as the
+usual look, with no hash in common. Forms that are there at the same time or in turn have bodies of their own (Lindverne,
+Dracaene, SAM, Fleurdelys): `data/characters/body-hashes.json`, built from the names 27,000 mods give their sections by
+`work/build/mod-corpus/bodies.py`, with the forms by hand in its `forms.json`. A mod without a body (hair, a face, weapons)
+goes along, and its parts decide as before. Skins the older rule put beside their page move there while they are off and the
+game is closed (`live::regroup`), except one a profile has on together with another (Shift).
+
+A library that live mods use (RabbitFX, ORFix) stays on in every profile (`live::stays_for_live`): off in one profile and on
+in the next, it cost a reload at each switch. The switch's message names what a reload is for (`live::needs_reload`).
+
+### Keys without the focus
+
+`crates/gacha-core/src/live/hands.rs`. The loader reads the keyboard only while the game is in front, or a window with one
+exact title: `additional_foreground_window` in d3dx.ini's [System], in XXMI's DLL since 2025 (`takes_our_title` looks for the
+name in the game's d3d11.dll). gachamod's menu has that title only while it presses something, so what the player types
+in it never reaches a mod. The game isn't brought forward, so a game that fences in the cursor whenever it is in front
+(ZZZ) never does. Checked with the owner's ZZMI DLL in a host with a faked keyboard (work/build/onscreen/tools); not yet
+seen in a game. `loader_settings` writes the title next to the save interval; a title another program put there stays,
+and the old way is used then, as for older loaders and until the game loaded the setting (`InGame.quiet`).
+
+Keys that were pressed are no proof that the game heard them (its loader may have read d3dx.ini before gachamod wrote to
+it, or another program put the file back). So the first use in a run asks the game something (`ask_from_menu`, `$told`)
+and waits up to 1.7 s for the saved answer; without one the game comes to the front for the keys. After a pick
+`watch_arrival` compares the saved `$g`: a game that stood still for a moment misses keys, so one that is still the old
+one goes in again, the third time with the game in front, then waits for the next load ("Next reload"). Until the answer
+is in, what the game saves for that group doesn't count as a pick made in the game (`arriving`). What d3dx.ini says counts only when it is older than the game's process
+(`config_loaded`). A player who went to another window never gets the game pulled over it: the pick waits.
+
+Which lists the game has loaded it says itself (2026-12-23, `menu::Lists`, `note_list`): live.ini is written again at every
+pick, so the file says nothing about a running game, and a restarted gachamod used to send every character by itself, about
+half a second each (37 for one switch of the owner's). Each content of the lists has a number, drawn at random; live.ini
+sets it as it loads (`$list`), the game saves it, and gachamod keeps the last lists by it (`live.<game>.lists`, always
+those the game may still have). The group that shows a whole profile goes by the number too (601 to 1020), so a message
+for other lists than the game's does nothing and its picks go in again one by one. A number gachamod doesn't know, or one saved
+before the game's start, counts as unknown. A profile made since the load goes in character by character until the next one.
+
+A profile switch goes in as one message where the game has the profile on its own list (group 1022 before the numbers,
+`menu::whole_profile`): every skin changes in one frame, and only groups the list the game loaded has differently follow
+one by one (`as_profile`, `Config.lists`). One by one it took 0.55 s for each character.
+
+Each step of a press looks whether the window is still in front. A click elsewhere ends it (`Went::Cut`): the keys are let
+go, the pick waits until the player is back in the game, and nothing pulls the game forward. A second copy of gachamod
+(`--let-go=<pid>`, `hands::watch_over`) waits beside the first and lets go of keys a killed one left down.
+
+With "Close after picking" a pick closes the menu and gives the game the focus. A toggle never closes it.
+
+Windows gives these keys to the menu window too. Its page drops them (`src/lib/gameKeys.ts`), and the window itself
+never goes into Windows' keyboard menu (`src-tauri/src/keymenu.rs`): F10 or Alt would hold up its thread, and with it every
+answer to the page, until the next click. That made the menu stand still after a reload in the build of 2026-12-22 18:30.
 
 The app's idea of what shows can be behind (a pick made in the game's own menu), so while the game runs a pick is always
 sent, also when the app thinks that skin already shows. The game saves `d3dx_user.ini` about once a minute and on a
-reload: a save newer than the app's last pick is read back (`load_synced`, `saved_since_sent`), so the app follows picks
-made in the game. Reading back also brings the library's rows in line; before 2026-11-15 only a scan did, so My Mods
-kept showing the old skin as on. While a game with live characters runs, `devtools::watch` checks the file's time on
+reload. What it has there for a character is the player's pick only when the game says so: the drawn menu counts its picks
+in `$pick<group>` (`PICKED`), and the app takes one over when that count moved (`load_synced`). A value that is other than
+the app's without that is the skin the game still has because it missed the keys: they go in again, twice, and then the pick
+waits for the next load, which the menu says under the character. Until 2026-12-23 every newer value was taken over, so a
+lost key brought back the skin of the profile before, and the next switch saved it into the profile. Every look notes the
+counts, and the game's first save after a profile switch only does that (`Store.switched`): a pick from before the switch
+belongs to no profile any more. A pick taken over goes through `profiles::on_change`, like any other. While a game with live characters runs, `devtools::watch` checks the file's time on
 every pass (700 ms) and calls `live::follow_game` when it changed; the app's windows then reload (library-changed).
 
 The loaders save only when a value changed, and then at most once per `settings_auto_save_interval` (60 seconds as
 shipped), so a pick made in the game's menu reached the app up to a minute late. While a game has live characters,
-`live::fast_saves` (from `menu_sync`, so at app start, game start and after a scan) sets it to 1 in d3dx.ini, after a
+`live::loader_settings` (from `menu_sync`, so at app start, game start and after a scan) sets it to 1 in d3dx.ini, after a
 backup (`d3dx.ini.gachamod.bak`), and keeps the old value in `<game>.saveIntervalWas`. The value goes back when the
-game has no live characters left, the game can't use the menu it draws (`allowed`: no tester options in a game that
-needs them), or the player turns off "Show skins picked in the game right away" (`<game>.liveFastSave`, shown wherever
-the menu the game draws is allowed). The game reads it at its next load.
+game has no live characters left. The game reads it at its next load. Until 2026-12-22 a setting turned this off ("Show
+skins picked in the game right away", `<game>.liveFastSave`, not read any more): with it off, who is on screen, picks and
+toggles were a minute old. A save writes every saved value of every mod, 7 ms in one frame with the owner's 1,755, so
+gachamod's own values only change when the app asks (below).
 
-Automatic reload presses are capped in `devtools::watch` (`may_press`): one every 10 seconds and three a minute for each
-game at most. A change made meanwhile stays pending and goes in with the next press, so nothing can make the app press
-the reload key over and over.
+Reloading by itself (2026-12-23, `devtools/reloads.rs`; on unless `<game>.autoReload` is "0"). The owner's rule: only when
+the player expects it. That is a change made in the menu over the game (`mark_changed` or `mark_toggled` while it is open),
+"Show in game" (`live_pick`, `reloads::ask`), and a profile switch that can't show without one (`owe_reload`; not for a
+change that waited before the switch). A fix, an install, an option or a key changed in gachamod's window, a download that
+finishes and a repair at a scan (`mark_behind`) wait for the player's own reload key, and the title bar says which.
+- Made in the menu over the game: 1.2 s after the last one, so three mods in a row are one reload. The menu stays open and
+  the cursor free (`takes_keys_from_menu`; with an older loader it waits for the menu to close). Closing the menu before
+  that reloads at once.
+- Asked for in gachamod's window: 2 s after the last change, once the player is back in the game.
+- Never while the game still reads its mods (a load is under way, or it started and hasn't saved since, 45 s at most), nor
+  while a job of gachamod's runs, nor more than 8 times a minute.
+- Never when what is on is what the game loaded: mods turned off and on again need nothing (`waits_for_load`). Changed
+  files always need it (`Memory.content`).
+- A load is over when the game's count of loads moved, which is seen at its next save, or after 10 s.
+- Where gachamod's keys don't reach the game (it runs as administrator), the line about F10 stays.
+- A skin the running game hasn't read (installed since, or its files changed; `live::not_loaded`, `LiveMod.needsReload`)
+  is marked Next reload before the click. A pick of it presses no keys: live.ini asks for it, and the menu reloads the
+  game at once (`overlay_pick`), or stays open and names the key when the player has to press it. Picks made while the
+  game reads its mods go in right after.
+The windows hear each step once as `mods-reload` (`{ game, phase, names }`, phases "soon", "later", "manual", "loading",
+"done", "nothing").
+
+Opening and closing over the game (2026-12-23, `live/presses.rs`, `overlay::pressed`): a press means what the player sees. No menu
+on screen: every press asks for it, once, however late gachamod gets to it. Only a press made with the menu in view closes
+it, and not in the first 0.25 s (0.9 s after a slow opening). "In view" is when the page has drawn it (`overlay_seen`), and
+a press counts by when the key went down (`GetMessageTime`). The key's thread never waits: what a combo does is worked out as
+it is registered (`hotkeys::Job`), not read from the database, which an install can keep for seconds.
 
 What the player is told: a pick the keys couldn't bring in says so every time (`waiting_line`, after `f10_note`'s longer
 line the first time in a run), and its group is `waiting` until the game takes it, which shows as a Next reload tag on
@@ -477,15 +578,19 @@ and `<game>.liveMenuPad` beside it (Tools > Switch skins in game, `MenuOptions`)
 
 | Setting | What opens | Where the key lives |
 |---|---|---|
-| `window` (default) | gachamod's own window over the game. In exclusive fullscreen, the menu the game draws | The app holds the key while the game runs |
-| `game` | Always the menu the game draws | A `[KeyMenuOpen]` section in live.ini |
+| `window` (default) | gachamod's own window over the game | The app holds the key while the game runs |
+| `game` | The menu the game draws | A `[KeyMenuOpen]` section in live.ini |
 
 An older `off` reads as `window`: the panel's one switch turns the menu off along with everything else.
 
 The window over the game is the menu in every game. A one-time reset of `game` to `window` ran in 0.1.1-beta.9 and is
-gone: a pick of `game` is never changed by the app. The drawn menu opens only when the game holds
-the screen in exclusive fullscreen, or when gachamod can't hear the key (the game runs as administrator and gachamod
-doesn't; the panel then shows Run as administrator, the same row as in Settings, with Always).
+gone: a pick of `game` is never changed by the app. With `window` the drawn menu opens only when gachamod can't hear the
+key (the game runs as administrator and gachamod doesn't; the panel then shows Run as administrator, the same row as in
+Settings, with Always), and then its own key closes it. It is never kept open in that style: `$open` isn't saved, and one
+left open by an older version closes at the next load (`menu::closed_at_load`). Until 2026-12-22 F7 opened it whenever
+Windows said the game was in exclusive fullscreen, which Windows also says of some borderless games; the next F7 opened the
+window instead, and nothing on the keyboard closed the drawn menu. Esc and the menu key close it now, unless the player
+gave Esc another job in the menu.
 
 ### The window over the game
 
@@ -523,8 +628,8 @@ The bottom row holds the menu's own settings, kept as app settings:
 
 - Close after picking (`overlay.closeAfterPick`, on by default). Every pick, and every mod turned on or off from the
   menu, closes it and leaves the game in front, also when the mod waits for a reload: with the game in front the app
-  presses the reload key itself. Only a pick whose keys didn't reach the game keeps the menu open, so its note shows.
-  Off, the menu comes back after the pick. Before 2026-11-15 evening a pick that waited for a reload, and every mod
+  presses the reload key itself. Only a pick whose keys didn't reach the game, or whose reload the player has to make,
+  keeps the menu open, so its note shows. Off, the menu comes back after the pick. Before 2026-11-15 evening a pick that waited for a reload, and every mod
   turned on that doesn't switch in game, kept the menu open, which looked like the setting was off.
 - Background (`overlay.background`: 100, 85 or 70, default 85). The window is transparent (`.transparent(true)` in
   overlay.rs) and the menu's background is the theme's `--bg` at that much cover, so the game shows through. Tiles and
@@ -532,20 +637,42 @@ The bottom row holds the menu's own settings, kept as app settings:
   per theme, and its ZZZ dark rule (`html[data-theme="zzz"]:not([data-scheme="light"])`) outranked the class and kept
   the window black.
 
-A ZZZ in front centres the cursor and fences it in. A pick that keeps the menu open saves the cursor before the game
-comes forward and puts it back, freed, when the menu is raised again (`devtools::cursor` and `put_cursor`).
+A ZZZ in front centres the cursor and fences it in. Where a pick still needs the game in front, the cursor is saved
+before and put back, freed, when the menu is raised again (`overlay.rs` `Visit`), unless the player went to another
+window meanwhile: then the menu closes and theirs stays in front.
+
+Quick clicks (2026-12-23, `ingame/wishes.ts`): the menu shows what was clicked last from the click on, and one runner per
+character brings the game there. The first click goes out at once, the ones after it once 150 ms pass without another, so
+ten quick clicks are two picks. A newer pick cuts the older one's keys short before their last tap (`live::flush`,
+`hands::press_unless`), ends the wait for its answer (`overtaken`), and an older one that reaches the backend late does nothing
+(`overlay_clicked`, `live::is_newest`). Only a refusal puts the old mark back. The last click closes the menu, and Undo goes
+back to before the first of them. Mods beside the skins go one after the other, and one that is overtaken by a mod of the
+same parts stays out. The ring is the menu's own, on the last control pressed; lib/clickWait.ts sees nothing of a pick.
+A tile is on (filled, tick, `aria-checked`) only when the game shows it; on its way (`LiveGroup.coming`) or waiting for a
+reload (`waiting`, `LiveInfo.notYet`) it has the accent on its edge alone. Pointer and focus are a neutral outline.
+
+Toggles (2026-12-22, `ingame/toggles.ts`, `OverlayToggles.tsx`): My mods has a column with the toggles of the skin that
+shows, and Keys has the toggles of one mod on the left and the mods side by side on the right. A click presses the mod's
+own key in the game (`keylist::press`), as often as it takes to get to the look asked for; many clicks are one visit. The
+look shown comes from what the game saved (`keylist::values`), read again after a press; a mod that doesn't save it gets
+arrows without a number. A key that has to be held, or is only on a controller, can't be pressed for the player.
+
+While a toggle changes, the side of the menu right of the toggles' column clears for 1.65 s (`lookThrough.ts`, one mask
+on the menu's root), counted from when the change is in the game; holding the mouse button keeps it clear, moving the
+cursor into it or Esc brings the menu back. Only where the menu lies over the middle of the game (`overlay.rs` `place`).
+
+Every control along the bottom of the window, and in the footers of the menu and the key list the game draws, is a
+button that does what its key does.
 
 The first time a newly installed skin shows, the game can draw the character wrong until it leaves the screen and comes
 back. The menu marks such skins New and says to switch to another character and back, and that a skin still wrong after
 that is the mod's own problem. Which skins have shown is kept per game in the window's browser storage
 (`ingame.seen.<game>`); the first read counts every live skin as shown, so only skins that join later are New.
 
-The app can't show a window over exclusive fullscreen. `devtools::exclusive_fullscreen(game)` checks the game itself:
-its window is in front and fills its monitor, and Windows says a Direct3D program holds the screen
-(`SHQueryUserNotificationState`). Before 2026-11-16 only the last part was checked, so any program in exclusive
-fullscreen sent the key to the drawn menu. Then the key sends the number 1 with no group, which runs
-`CommandListMenuToggle` in live.ini. A game without the drawn menu (outside Zenless Zone Zero and Genshin Impact with
-tester options off) gets a message to set its window mode to borderless instead, with a button to Settings, Launch options.
+The app can't show a window over exclusive fullscreen. `devtools::exclusive_fullscreen(game)` is only a hint (Windows says
+it of borderless games too), so the window always opens; a game that really was in exclusive fullscreen is minimized by
+that, and then a message says to set its window mode to borderless, with a button to Settings, Launch options
+(`overlay.rs` `say_if_minimized`).
 
 `npm run dev` then http://localhost:1420/#overlay shows the window's UI with demo data.
 
@@ -564,6 +691,10 @@ tester options off) gets a message to set its window mode to borderless instead,
   check mark, the check mark for the picked row and the scroll bar's round ends (`Layout::arrow_u`, `chk_u`, `cap_u`).
   In Zenless Zone Zero two more strips follow: the list's top corners and its bottom corners.
 - `menu.json`: a hash per picture, so only pictures whose names or previews changed are made again.
+
+The menu's own words ("None", "Characters", the key hints, the key list's notes) are in the app's language: the window
+saves them in the setting `menu.words` (`screens/ingame/menuWords.ts`), and without it they are English. After the
+language changes, a game's pictures follow at its next scan, every game's at the next start.
 
 Sections added to live.ini: `[Present]` runs `CommandListMenuFrame` while `$open` is 1, which works out the window size
 (the same fallbacks as the ZZMI core's text printer), which row the mouse is over, and draws about a dozen rectangles
@@ -625,6 +756,23 @@ Up and down move, right (or A) shows the row, a click on a row shows it (hold Al
 character's header, goes to the list of characters with the cursor on the one that was open; right or a click there
 opens a character. Enter does the same as right but isn't in the hints, since games open their chat on Enter.
 
+Profiles (since 2026-12-21): with two or more profiles the list of characters ends with a Profiles row (also with
+one character, so the list is there then too), which opens the game's profiles in the app's order with the check on
+the one in use, as on the Profiles tab of the window over the game (`menuprofiles.dds`: each profile's own picture, a
+skin of its character icon, or its initials on its colour; "Default" gets the layers glyph). Its footer reads choose,
+switch, characters, close. Showing a profile that isn't in use sets `$prof` (the check), `$pp` (the profile) and counts
+up `$pn`, and runs `CommandListMenuProfilePicks`, which sets every live group's `$g` to what that profile shows, so its
+skins change in that frame. `$pn` and `$pp` are saved; when the game saves them (within a second), the
+watcher's `follow_game` sees a count it hasn't acted on (`Store.prof_asked`) and switches to that profile with
+`profiles::activate`, as the app's own Profiles page does: mods that aren't live turn on and off (F10 for those), and of
+the skins the switch would key in only the ones the game shows wrong are sent (`profile_from_game`). A count saved
+while the game was closed is old news (`load_synced`). `$prof` isn't saved: live.ini's `global $prof = <id>` is the
+profile in use at each load, and a switch in the app (any way: Profiles page, hotkey, the window's tab) writes it again
+and, with the game running, keys it in as group 1023 (`menu::PROFILE_MARK`, `profile_switched`). The `$prof` line and
+the picks section change without asking for a reload (`menu::steady`). A profile added, removed, renamed or moved
+reaches the page when live.ini and the pictures are next written (a switch, a pick, a scan, the game's start) and the
+game loads them. A profile whose id is 1024 or more isn't keyed in (its check follows at the next load).
+
 Those are the keys a menu starts with. Every one is the player's to change (Tools, Switch skins in game, Menu keys):
 `live::MENU_BINDS` lists what a key can do (open with a controller, up, down, show, back, close, show the key list),
 each with up to four 3DMigoto bindings, keyboard or controller (`MenuSettings::binds`, saved per game in
@@ -638,6 +786,32 @@ are left out. The controller's buttons that open the menu also open the window o
 does the same there (`ingame/data.ts` `boundAction`); arrow keys and Enter always keep what they do in a window,
 and a controller moves in it as in the rest of the app (`lib/gamepad.ts`), whatever the bindings say.
 
+How gachamod knows who is on screen, for players:
+
+- The game draws every character from a model of their own, and the mod loader can recognise a model by a number.
+- gachamod knows those numbers for the characters of each game, from the mods on GameBanana, and asks the loader to note
+  when one of them is drawn. That changes nothing in the picture.
+- So a character counts as on screen when their own model was drawn a moment ago, with a mod or without one.
+- Until 22 December 2026 only characters with a mod could be seen, because only the mod's own files did the noting.
+- A mod can also touch things that aren't its character's: a plain square the game uses for posters and screens, a health
+  bar, a shadow several characters share. Those don't count any more.
+- Someone brand new, whose model gachamod doesn't know yet, is seen through their mod: two parts nobody else has must show
+  at the same time.
+- Someone counts after about a fifth of a second and stops counting half a second after they leave.
+- Characters in the team who aren't in the picture don't count: the game doesn't draw them.
+- gachamod asks while its menu is open, and gets the answer in about a second.
+
+The first scan after an update of gachamod takes the lines that no longer count out of the live mods' inis, with a copy in
+gachamod's own backups folder. With the game open it waits (`regate`, `same_but_tells`).
+
+`live/who.rs` has the numbers (`data/characters/model-hashes.json`, built by `work/build/mod-corpus/modelhashes.py` from every
+mod's inis; `became` follows the hashes game updates changed). A section of a mod marks its character only with a hash
+that is theirs alone (`Count::Sure`); unknown ones go through `[CommandListNear<group>]`, which wants two different ones
+in a frame; a plain shape's index list (computed, `plain`), shared hashes and another character's never mark. Before,
+8 % of the corpus's Zenless mods and 36 % of the Genshin ones also marked from a hash that isn't only theirs.
+`menu::watch_sections` watches each character's index buffers itself: with a page they run `Seen<group>`, without one they
+note the time, and the numbers of up to four of them are saved in `$w1` to `$w4` while the app asks (`LiveInfo.others`).
+
 Which character is on screen: a gated TextureOverride that draws the character's model starts with
 `run = CommandList\gachamod\live\Seen<group>`, which sets the frame's flag `$s<group>`; `[Present]` reads it and
 clears it with `post`. A section counts as the model when it binds or draws a buffer or matches part of an index
@@ -648,7 +822,13 @@ from its textures, or it could never be seen; a texture-only ini in a mod whose 
 Until 2026-11-17 every gated TextureOverride set the flag. A live skin's keys also get `&& $\gachamod\live\open == 0`,
 so arrow keys in the menu don't flip its toggles. Mods gated by an older version get both on the next scan.
 
-From those flags live.ini keeps one saved value per group, `$o<group>` (0 or 1): the character is on screen. It is
+From those flags live.ini keeps one value per group, `$v<group>` (0 or 1): the character is on screen, and `$ls`, the
+group that came on screen last. The app reads copies of them, `$o<group>` and `$last`, which are saved. They follow only
+while the app asks (`live::ask_who_is_on`: the menu asks as it opens and every 10 s while it shows, each question holds
+for 15) and once a minute otherwise, so swapping characters while playing costs no save. `$told` counts the questions:
+`LiveInfo.on_screen_sure` is true once the game saved a higher count than when the app asked. Until then the Keys tab's
+first heading says from when the answer is ("On screen at 14:31", `on_screen_at`, `hereBefore`). The rest of this section says
+`$o` for what is `$v` in the game since 2026-12-22. It is
 declared in `[Constants]` and kept by `[CommandListOnScreen]`, run from `[Present]` whether the drawn menu is on or not.
 `$o<group>` turns on once the flag has been on for `menu::HOLD_ON` frames in a row (12: a fifth of a second at 60 fps)
 and off once it has been off for `menu::HOLD` (30: half a second at 60 fps, a second at 30), counted in `$h<group>`;
@@ -666,8 +846,8 @@ the values the last run saved, or the ones from before an F10, are written over 
 characters drawn since come back on. Before 2026-11-17 a character on screen when the game closed stayed "on screen"
 at the next start until 30 frames passed and the game saved.
 
-The game writes a new value within a second or two only while `settings_auto_save_interval` is 1 (`live::fast_saves`,
-"fast save" on); with the loader's own 60 it can be a minute late. The app reads it in `live::info` with one read of
+The game writes a new value within a second or two only while `settings_auto_save_interval` is 1 (`live::loader_settings`);
+with the loader's own 60 it can be a minute late. The app reads it in `live::info` with one read of
 the file (`LiveInfo.on_screen`: the groups whose `$o` is 1, the one in `$last` first and the rest in the order of the
 groups; `LiveInfo.last_seen`: `$last`), and only while the game runs, since the values left from the last run say
 nothing. The window over the game asks for `live_info` each time it opens, puts those characters first, tags them
@@ -684,9 +864,7 @@ and the focus onto their skin, even after the player moved in it. It doesn't whi
 details are open or a search is typed. Two or more on screen (a party screen, the moment of a swap) is never sure, and
 an answer that names the same character again moves nothing, so a player who went to look at someone else stays
 there until the game really swaps. `follow_game` doesn't look at `$o`, so these saves don't make the app's
-windows reload their lists. They don't read back as picks either: such a save holds the same `$g` values the game
-already had, and the rules above (picks waiting for a load, picks still being keyed in, saves older than the app's
-last tap) apply to it like to any other save.
+windows reload their lists. They don't read back as picks either: no pick is counted in them (`$pick`).
 
 Opening the menu (`CommandListMenuToggle`) first copies the `$o` values into `$m<group>` (`CommandListMenuFreeze`), and
 that set stays until the menu opens again, so rows don't move while it shows, also after going into a character and
@@ -763,14 +941,27 @@ In the Keys tab every key is a button (`KeyChip`, the same one the key editor us
 it, then press the new keys. That writes the mod's ini through `keys::rebind`, with a backup and an Undo step. A line
 under each mod's keys says "Click a key to rebind it"; the key editor and Menu keys carry the same line. Each row has
 what a rebind needs (`KeyRow.ini`, `section`, `lines`). After a rebind, a key turned off or an Undo, the list reads
-itself again (`onKeysChanged`) and the pictures of the drawn list are made again (`keylist::keys_changed`). Characters
-come in the order they were played last, the same as My mods.
+itself again (`onKeysChanged`) and the pictures of the drawn list are made again (`keylist::keys_changed`).
+
+The rule (2026-12-22): a mod that is on can never be missing. "Mods on" lists every mod that is on, in two parts
+(`ingame/keyParts.ts`): "On screen" has the characters the game shows now, and "Also on" the rest, in the order they
+were played last. "On screen" is only there while the game's answer is fresh (`LiveInfo.on_screen_sure`: it saves at
+least every 5 s, `live::SURE_SECS`); with an older answer it is one list. A search looks through both parts, also at
+mods left out of the list, says when a mod that is on has no keys, and when only mods that are off match it says so
+with a way to "All mods", which has every mod with keys, also with its folder off (`ModKeyList.loaded`). Who is on
+screen follows the game while the menu is open, but not while the pointer is over the cards or a key is being recorded.
+Before, the tab listed only the characters on screen, from an answer up to 60 s old that also stood still once the
+search had the focus and two characters were on screen, so a mod that was on could be missing.
+
+Keys that only work a mod's own menu are in no key list (`keylist::menu_helper`): a left click, a section whose
+variables are all the menu's state ("mouse_clicked", "img_x"), and a key that needs the menu open and changes no part
+of the mod. The key that opens the menu stays, and the key editor still shows them all.
 
 Where it shows (`<game>.keyListStyle`):
 
 | Setting | What shows | Where the key lives |
 |---|---|---|
-| `window` (default) | The Keys tab of gachamod's window over the game, every mod that is on. In exclusive fullscreen, the panel the game draws | The app holds the key while the game runs (`keylist::window_keys`, `hotkeys.rs`) |
+| `window` (default) | The Keys tab of gachamod's window over the game, every mod that is on | The app holds the key while the game runs (`keylist::window_keys`, `hotkeys.rs`) |
 | `game` | Always the panel the game draws | A `[KeyGachamodKeys]` section in live.ini |
 
 As with the skin menu, live.ini binds the key itself when the game runs as administrator and gachamod doesn't. The
@@ -801,18 +992,26 @@ What a key changes comes from `keys::entry_name`: the variable's name, or the se
 a template (`$swapvar`, `$swapvarg`, `$swaptex2`) or the credits one. A key that sets more than three things is named
 by its section ("Reset"), or by the first two and how many more.
 
+Where the mod's GameBanana description names a key ("F6: Toggle jacket"), the lists say that instead, the drawn one
+included (since 2026-12-21). The window reads the descriptions (`ingame/keyDesc.ts`, once a day per mod) and sends
+the names to `keylist::set_names` (setting `keyList.names.<game>`, mod id -> "ini|section" -> name), which redraws the
+changed sheets; `listed_rows` puts them on the rows. They are sent whenever the Keys tab or Settings > In game > Key
+list reads a description, and when a game starts, for the live skins the drawn list shows (`installKeyNames`, one
+page at a time with 0.4 s between pages not read in the last day). A sheet the game already loaded shows the new name
+after its next load.
+
 The panel the game draws (`live/menu.rs`, `key_list_sections`): one picture per listed live skin, `menuk<group>_<slot>.dds`,
 with a header holding the mod's name, a row per key (at most 14, the last one "<n> more keys" when cut) and a footer
 "F8 hide keys". `[Present]` runs `CommandListKeysFrame` while `$keys` is 1. For each live skin whose character is on
-screen (`$s<group>`) and whose slot shows (`$g<group>`), it draws that picture in the top right corner, the next one
+screen (`$o<group>`) and whose slot shows (`$g<group>`), it draws that picture in the top right corner, the next one
 under it, so several characters on screen stack. When none was drawn it draws `menukeys.dds`, which says no character
-on screen has mod keys. It uses the menu's window size, `CustomShaderMenuQuad` and `menu.hlsl`, and puts IniParams 86
+on screen has mod keys, and under it the sheets of the skins that are on, the character seen last first, as many as
+fit. With someone on screen the others aren't drawn: they would cover the game while playing. It uses the menu's window size, `CustomShaderMenuQuad` and `menu.hlsl`, and puts IniParams 86
 to 89 back after. `menukeys.json` keeps a hash per picture, so only changed ones are made again. Only live skins can
 show here: the game knows which character is on screen from their gates. With the key list off, or no live skin with
 keys listed, none of these sections or files exist.
 
-The key channel's number 2 with no group runs `CommandListKeysToggle` (`menu::KEYS`, `live::send_keys_toggle`), which
-the app's key sends in exclusive fullscreen. With the skin menu's controller option on, Y in the drawn skin menu shows
+A click on a sheet's footer hides the list. With the skin menu's controller option on, Y in the drawn skin menu shows
 or hides the key list too (`[KeyMenuKeys]`, `XB_Y`).
 
 F8 is also 3DMigoto's frame analysis key, but only while hunting is on (`hunting = 1` or 2 in d3dx.ini), which players
@@ -851,6 +1050,13 @@ helper, the app's logic driven from a small program on the real library):
 - A mod whose ini had an `endif` with no `if` (Pearlescent Angel Velina, hair part) was left out of "every character"
   without a word. The gate now turns such an endif into a comment (the loader skips it anyway); the mod joined and
   shows right, hair included.
+- Slips the loader forgives mean something else inside our `if` (`live/flow.rs`, from the loader's own source): an `else`
+  or `else if` that lost its `if`, an `if` without its `endif`, a condition the loader can't read, so that its `else` and
+  `endif` are left over. A published body had one and never drew while picked. Such a section's lines go as they are
+  into a list of their own, `[CommandListGachamod_...]`, which the gate runs. `unwrap` needed no change for it. Files
+  gated wrongly before get the list at the next scan. Left out of switching is only a `[Present]` in several pieces with
+  an open `if`, since the loader joins the pieces.
+- Not seen by this: a condition on another mod's variable (`$\Other\x`) when that mod isn't there.
 - A download of a new character's mods joins "every character" at once (`live::settle` after an install), not at the
   next scan.
 
@@ -877,8 +1083,8 @@ helper, the app's logic driven from a small program on the real library):
    game reloads.
 9. F8 in exclusive fullscreen with Over the game chosen: the number 2 shows and hides the drawn key list.
 10. Y in the drawn skin menu shows the key list, and doesn't also do something in the game that matters.
-11. Who is on screen (`$o<group>`), in ZZZ with fast save on: d3dx_user.ini gets the new value about a second after a
-    character comes on screen or leaves, and not more often than that in a fight with quick swaps. A character drawn
+11. Who is on screen (`$o<group>`), in ZZZ: with the menu open d3dx_user.ini gets the new value about a second after a
+    character comes on screen or leaves, and without it not more than once a minute. A character drawn
     only some frames (a cutscene, the party screen, a portrait) doesn't flip it on and off, and 12 frames on and 30
     off are right at the game's real frame rate. The window over the game, opened with two characters on screen, lists
     both first, the one switched in last at the top. Since 2026-11-17: F7 pressed right after a swap opens on the old
@@ -892,6 +1098,13 @@ helper, the app's logic driven from a small program on the real library):
     first; the rows stay put while the game swaps characters under the open menu; the mouse and a click pick the row
     under them, Alt held; on a list longer than eight rows the bar and the arrows scroll the reordered rows with no
     seam between rows, and the per-row draws cost nothing noticeable.
+
+13. The drawn Profiles page (exclusive fullscreen, two or more profiles): the list of characters ends with Profiles;
+    it opens with the check on the profile in use; showing another changes the live skins at once, the app switches
+    to that profile within a few seconds (its Profiles page shows it in use) and the check stays on it; a mod that
+    isn't live changes after F10; the menu stays on the profiles across that F10; a switch made with a profile hotkey
+    or in the app moves the check while the game runs.
+14. The drawn key list names keys as the mod's GameBanana page does, for a mod whose page lists its keys.
 
 Known limits: the game also sees the keys and buttons pressed in the drawn menu. A pick from the app or the menu window
 brings the game forward first and takes most of a second. XXMI Launcher writes `check_foreground_window` into d3dx.ini at

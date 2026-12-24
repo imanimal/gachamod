@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { GameId } from "../../lib/api";
 import { record } from "../../lib/history";
-import { DEFAULTS, getFilters, kindLabel, setFilters, sortLabel, type BrowseFilters } from "./state";
+import { DEFAULTS, SORTS, getFilters, kindLabel, setFilters, sortLabel, type BrowseFilters, type BrowseWhere } from "./state";
 import { t } from "../../lib/i18n";
 
 export interface SavedFilter { id: string; name: string; f: BrowseFilters }
@@ -19,10 +19,28 @@ function read(game: GameId): SavedFilter[] {
   let list: SavedFilter[] = [];
   try {
     const raw = JSON.parse(localStorage.getItem(key(game)) ?? "[]") as unknown;
-    if (Array.isArray(raw)) list = raw.filter((x): x is SavedFilter => !!x && typeof x.id === "string" && typeof x.name === "string" && !!x.f);
+    if (Array.isArray(raw)) list = readSaved(raw);
   } catch { /* storage off or bad */ }
   sets.set(game, list);
   return list;
+}
+/** The saved sets as this version knows them. For you was a sort once and is a page of its own now: a set with it keeps
+ *  its other filters, and goes when it has none or another set already holds the same. */
+export function readSaved(raw: unknown[]): SavedFilter[] {
+  const out: SavedFilter[] = [];
+  for (const x of raw as Array<Partial<SavedFilter> | null>) {
+    if (!x || typeof x.id !== "string" || typeof x.name !== "string" || !x.f || typeof x.f !== "object") continue;
+    const sort = x.f.sort as string;
+    const f: BrowseFilters = { ...DEFAULTS, ...x.f };
+    if (sort !== "relevance" && !SORTS.some((s) => s.value === sort)) {
+      f.sort = f.search ? "relevance" : DEFAULTS.sort;
+      if (isPlain(f) || matching(out, f)) continue;
+      // a name made from the filters named the sort last
+      const end = `, ${t("For you")}`;
+      out.push({ id: x.id, name: x.name === t("For you") ? describe(f) : x.name.endsWith(end) ? x.name.slice(0, -end.length) : x.name, f });
+    } else out.push({ id: x.id, name: x.name, f });
+  }
+  return out;
 }
 function write(game: GameId, list: SavedFilter[]) {
   sets.set(game, list);
@@ -30,6 +48,8 @@ function write(game: GameId, list: SavedFilter[]) {
   subs.forEach((f) => f());
 }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+/** A game's saved sets, read once (for the search). */
+export const savedFilters = (game: GameId) => read(game);
 export const useSavedFilters = (game: GameId) => useSyncExternalStore(subscribe, () => read(game));
 
 /** A name from what the filters hold: "Ellen Joe, Outfits, Trending". `full` names the sort even when it's the
@@ -60,8 +80,8 @@ export const isPlain = (f: BrowseFilters) =>
 
 /** Save the game's filters now, with Undo. Returns the saved set (the existing one when they match one already).
  *  `say`: a toast with Undo, for a button that goes away once they're saved (the Saved list shows its new row). */
-export function saveFilters(game: GameId, say = false): SavedFilter {
-  const f = { ...getFilters(game), search: getFilters(game).search.trim() };
+export function saveFilters(game: GameId, where: BrowseWhere, say = false): SavedFilter {
+  const now = getFilters(game, where), f = { ...now, search: now.search.trim() };
   const list = read(game);
   const have = matching(list, f);
   if (have) return have;
@@ -71,8 +91,8 @@ export function saveFilters(game: GameId, say = false): SavedFilter {
   return s;
 }
 
-/** Put a saved set back. */
-export function applySaved(game: GameId, s: SavedFilter) { setFilters(game, { ...s.f }); }
+/** Put a saved set back, all of it. */
+export function applySaved(game: GameId, where: BrowseWhere, s: SavedFilter) { setFilters(game, { ...s.f }, where); }
 
 export function renameSaved(game: GameId, id: string, name: string) {
   const list = read(game);

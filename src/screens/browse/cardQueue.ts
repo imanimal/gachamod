@@ -10,6 +10,12 @@ export const PICK_EVENT = "gm-pick-variants";
 /** Open the variant picker for a queue item that waits for a choice (Downloads' Pick button, a card's Pick badge). */
 export function openVariantPicker(id: number) { window.dispatchEvent(new CustomEvent(PICK_EVENT, { detail: id })); }
 
+/** The row waits for the mod its files go into, not for parts to install. */
+export function asksMod(id: number): boolean {
+  const i = getQueue().items.find((x) => x.id === id);
+  return i?.state === "needsChoice" && !!i.home;
+}
+
 const RANK: Partial<Record<QueueItem["state"], number>> = { needsChoice: 4, installing: 3, downloading: 2, waiting: 1 };
 
 /** The queue item for this mod that is still going (a pick first, then installing, downloading, waiting), if any. */

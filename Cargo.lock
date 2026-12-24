@@ -1424,6 +1424,7 @@ dependencies = [
 name = "gachamod"
 version = "1.0.0-alpha.3"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "gacha-core",
  "reqwest 0.12.28",
@@ -1435,10 +1436,12 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "url",
  "webview2-com",
  "windows",
+ "zip 2.6.1",
 ]
 
 [[package]]

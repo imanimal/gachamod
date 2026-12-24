@@ -3,7 +3,7 @@
 // arrives a plain box holds its place. Owner: ONLINE area.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { IconButton } from "../../ui/kit";
+import { IconButton, useOpened } from "../../ui/kit";
 import { LazyImg } from "../../ui/LazyImg";
 import { imageAt, type GbImage } from "../../lib/gamebanana";
 import { t } from "../../lib/i18n";
@@ -17,6 +17,7 @@ export function Lightbox({ images, start, onClose }: { images: GbImage[]; start:
   const [ready, setReady] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const n = images.length;
+  useOpened();
   const step = (d: number) => { setBroken(false); setSmall(false); setI((x) => (x + d + n) % n); };
 
   useEffect(() => {

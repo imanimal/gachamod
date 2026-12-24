@@ -12,6 +12,7 @@ export function introTintOn(): boolean {
 }
 export function setIntroTintOn(on: boolean) {
   try { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, "0"); } catch { /* no storage */ }
+  window.dispatchEvent(new Event("gm-intro"));
 }
 
 /** Below this the theme's colour barely shows on its background (Endfield's yellow on a light sheet). */

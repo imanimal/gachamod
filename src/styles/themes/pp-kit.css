@@ -63,10 +63,9 @@
   .btn-sm { height: 1.95rem; padding: 0 .85rem; font-size: .92em; }
   .btn-lg { height: 2.8rem; padding: 0 1.4rem; font-size: 1.05em; }
   .btn .i { --i-add: .5px; }
-  .btn > .i:first-child, .btn > .spin:first-child { box-sizing: content-box; width: .95em; height: .95em; padding: .34em; margin-left: -.72rem; border-radius: 50%; --i-add: .8px; }
+  .btn > .i:first-child { box-sizing: content-box; width: .95em; height: .95em; padding: .34em; margin-left: -.72rem; border-radius: 50%; --i-add: .8px; }
   .btn.btn-sm > .i:first-child { padding: .26em; margin-left: -.56rem; }
   .btn.btn-lg > .i:first-child { padding: .4em; margin-left: -.95rem; }
-  .btn > .spin:first-child { width: .8em; height: .8em; padding: 0; margin: 0 .15rem 0 -.4rem; border-width: 2px; border-color: rgb(252 212 108 / .3); border-top-color: var(--acc); }
   .btn-primary, .ibtn.btn-primary { color: var(--b-ink); background: var(--b-fill); box-shadow: 0 2px 0 rgb(40 30 20 / .18); }
   .btn-primary > .i:first-child { background: var(--acc); color: var(--acc-on); }
   .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { color: var(--b-ink); background: var(--b-hover); box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4.5px var(--acc); }
@@ -81,7 +80,6 @@
   .btn-danger:hover:not(:disabled) { background: #b23a31; color: #fff; box-shadow: 0 0 0 2px var(--paper-hi), 0 0 0 4px var(--red); }
   .btn:active:not(:disabled), .ibtn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
   .btn:disabled, .ibtn:disabled { opacity: .45; filter: saturate(.4); }
-  .btn.busy { opacity: .9; }
   /* icon buttons are discs: cocoa with a cream icon, like the game's close and arrow keys */
   .ibtn { border-radius: 50%; }
   .ibtn .i { --i-add: .55px; }
@@ -91,7 +89,7 @@
   /* the disc behind a text button's icon isn't for icon buttons, which are the disc themselves */
   .ibtn > .i:first-child { background: none; color: inherit; }
   /* buttons cut to their icon (Appearance, Buttons: icons) lose the pull to the left, so the disc stays centred */
-  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > .i:first-child { margin-left: 0; }
 
   /* ── switch: a tan track, a cream knob; on = honey with a tick on the knob ── */
   .toggle-track { width: 2.7rem; height: 1.45rem; background: var(--well-2); box-shadow: inset 0 0 0 1.5px var(--tan-2), inset 0 1px 2px rgb(60 44 24 / .15); }
@@ -150,7 +148,7 @@
   .field input, .select select { border-radius: 999px; }
   .field textarea { border-radius: 14px; }
   .field :is(input, textarea):hover:not(:disabled), .select select:hover { box-shadow: inset 0 0 0 1.5px var(--text-2); }
-  .field :is(input, textarea):focus, .select select:focus { box-shadow: inset 0 0 0 1.5px var(--text-2), 0 0 0 3.5px var(--acc); }
+  .field :is(input, textarea):focus:not(:disabled), .select select:focus { box-shadow: inset 0 0 0 1.5px var(--text-2), 0 0 0 3.5px var(--acc); }
   .field input::placeholder, .field textarea::placeholder { color: var(--text-3); }
   .select select { font-weight: 600; padding-right: 2.2rem; }
   .select select option { background: var(--paper-hi); color: var(--ink); }
@@ -218,7 +216,7 @@
   .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 2.15rem; height: 2.15rem; background: var(--cocoa); color: var(--cream); box-shadow: 0 2px 0 rgb(40 30 20 / .2); }
   .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1rem; height: 1rem; --i-add: 1.2px; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: var(--cocoa-3); color: var(--cream); box-shadow: 0 0 0 2.5px var(--acc); }
-  .dialog-b { padding: .95rem 1.5rem 1.1rem; }
+  .dialog-b { padding: .95rem calc(1.5rem - var(--scroll-room)) 1.1rem 1.5rem; }
   .dialog-f { justify-content: center; gap: .8rem; padding: .85rem 1.5rem 1.2rem; border-top: 0; background: none; }
   .dialog-f .btn { min-width: 8.5rem; }
   .dialog-f .btn-ghost { color: var(--text); background: var(--field); box-shadow: inset 0 0 0 1.5px var(--field-ring); }
@@ -230,7 +228,7 @@
   .drawer-h { position: relative; padding: .95rem 1rem .8rem 1.4rem; gap: .5rem; border-bottom: 0; }
   .drawer-h::after { content: ""; position: absolute; left: 1.3rem; right: 1.3rem; bottom: 0; height: 4px; color: var(--tan); background: var(--dots); }
   .drawer-h h2 { font-size: 1.2rem; font-weight: 700; color: var(--text); }
-  .drawer-b { padding: 1rem 1.4rem 1.3rem; }
+  .drawer-b { padding: 1rem calc(1.4rem - var(--scroll-room)) 1.3rem 1.4rem; }
   .drawer-f { border-top: 1px solid var(--line); background: rgb(228 220 198 / .45); padding: .75rem 1.3rem; border-radius: 0 0 24px 24px; }
 
   /* ── popover, menu: a cocoa sheet (the game's dark colour panel); the hovered row is a lighter pill ── */
@@ -333,11 +331,8 @@
   .sub-h { font-weight: 700; }
 }
 
-/* scrollbars: a soft round thumb (the build bar's) */
-[data-theme="pp"] ::-webkit-scrollbar { width: 10px; height: 10px; }
-[data-theme="pp"] ::-webkit-scrollbar-thumb { background: rgb(138 128 110 / .5); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="pp"] ::-webkit-scrollbar-thumb:hover { background: rgb(90 70 50 / .7); background-clip: padding-box; border: 3px solid transparent; }
-[data-theme="pp"] :is(.popover, .toast, .floatbar, .library-bulk) ::-webkit-scrollbar-thumb { background: rgb(255 252 224 / .3); background-clip: padding-box; }
+[data-theme="pp"] { --scroll: rgb(138 128 110 / .5); --scroll-on: rgb(90 70 50 / .7); --scroll-press: var(--acc); }
+[data-theme="pp"] :is(.popover, .toast, .floatbar, .library-bulk) { --scroll: rgb(255 252 224 / .3); --scroll-on: rgb(255 252 224 / .6); }
 [data-theme="pp"] ::selection { background: var(--acc); color: var(--acc-on); }
 
 @keyframes ppPop { from { opacity: 0; transform: scale(.96) translateY(4px); } }

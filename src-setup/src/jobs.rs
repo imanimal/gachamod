@@ -241,7 +241,7 @@ pub async fn latest_version() -> Result<Latest, String> {
 
 /// Download the newest release's installer (the one the app's updater uses) and check its signature.
 async fn download_newest(app: &AppHandle, temp: &Path) -> Result<PathBuf, String> {
-    report(app, "download", "Asking GitHub for the latest gachamod", None, Some(HOLD_NET));
+    report(app, "download", "Asking GitHub for the newest gachamod", None, Some(HOLD_NET));
     let client = client()?;
     let wait = Duration::from_secs(30);
     let Release { version, url, sig, .. } = newest(&client, wait).await?;

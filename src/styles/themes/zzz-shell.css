@@ -32,6 +32,9 @@
   .brand-mark { width: 21px; height: 21px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect x='10' y='10' width='236' height='236' rx='64' fill='%230a0a0a' stroke='%235c5c5c' stroke-width='10'/%3E%3Cpath d='M50 148 A78 78 0 0 0 206 148 Z' fill='%23fff'/%3E%3Cellipse cx='128' cy='148' rx='78' ry='12' fill='%238a8a8a'/%3E%3Cpath d='M188.75 69.36 L181.96 57.58 L173.23 47.15 L162.82 38.41 L151.05 31.6 L138.28 26.93 L124.89 24.56 L111.3 24.55 L97.9 26.9 L85.12 31.54 L73.34 38.33 L62.92 47.06 L54.17 57.46 L47.36 69.23 L42.7 82 L40.33 95.39 L40.32 108.99 L42.67 122.38 L47.3 135.16 L49.95 138.03 L54.66 139.82 L61.3 140.47 L69.66 139.95 L79.49 138.29 L90.49 135.54 L102.33 131.77 L114.65 127.11 L127.06 121.69 L139.21 115.68 L150.71 109.26 L161.21 102.63 L170.41 95.99 L178.01 89.54 L183.79 83.48 L187.57 77.99 L189.24 73.23 L188.75 69.36 Z' fill='%23ff7a1c'/%3E%3Cpath d='M47.3 135.16 L49.95 138.03 L54.66 139.82 L61.3 140.47 L69.66 139.95 L79.49 138.29 L90.49 135.54 L102.33 131.77 L114.65 127.11 L127.06 121.69 L139.21 115.68 L150.71 109.26 L161.21 102.63 L170.41 95.99 L178.01 89.54 L183.79 83.48 L187.57 77.99 L189.24 73.23 L188.75 69.36 L186.1 66.48 L181.39 64.7 L174.75 64.05 L166.39 64.57 L156.56 66.23 L145.56 68.98 L133.72 72.75 L121.4 77.41 L108.99 82.83 L96.84 88.84 L85.34 95.25 L74.84 101.88 L65.64 108.52 L58.04 114.97 L52.26 121.04 L48.48 126.53 L46.81 131.29 L47.3 135.16 Z' fill='%23b34f0a'/%3E%3C/svg%3E"); }
   .tb-k { border-radius: 50%; color: var(--bar-text); }
   .tb-k:hover:not(:disabled) { background: var(--bar-line); color: var(--acc-ink); }
+  .tb-l .tb-nav .tb-k:first-child { width: 2.4rem; height: 1.6rem; border-radius: 0; color: #e8412f; background: var(--key-back) center / 100% 100% no-repeat, linear-gradient(#0a0a0a, #0a0a0a) center / 60% 70% no-repeat; }
+  .tb-l .tb-nav .tb-k:first-child:hover:not(:disabled) { color: #ff6a57; background-image: var(--key-back-hi), linear-gradient(#3a0905, #3a0905); }
+  .tb-l .tb-nav .tb-k:first-child:disabled { opacity: 1; color: #6e6e6e; background-image: var(--key-back-off), linear-gradient(#0a0a0a, #0a0a0a); }
   /* the breadcrumb: one black capsule; its buttons fit inside it */
   .crumb { align-self: center; margin-left: .4rem; padding: 2px .35rem; gap: 0; border-radius: 999px; background: var(--dots), #0c0c0c; border: 2px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim); font-weight: 800; font-style: italic; color: #9a9a9a; }
   .crumb-b, .crumb-sep-b { height: 1.5rem; border-radius: 999px; color: #d4d4d4; }
@@ -64,14 +67,14 @@
   .side-top .player-card .player-av { box-shadow: 0 0 0 2px var(--rim); }
   .side-top .player-name { line-height: 1.15; }
   .player-banner { background: var(--dots-ink), linear-gradient(90deg, var(--g-accent), color-mix(in srgb, var(--g-accent) 55%, #000)); box-shadow: inset 0 -2px 0 var(--ink); }
-  .player-card .player-av { outline: 0; box-shadow: 0 0 0 2.5px var(--ink), 0 0 0 4px var(--rim); background: #0a0a0a; }
+  .player-card .player-av { outline: 0; box-shadow: 0 0 0 2.5px var(--ink), 0 0 0 4px var(--rim); background: #0a0a0a; color: #fff; }
   .player-name { font-weight: 800; font-style: italic; color: var(--well-text); }
   .player-title { color: var(--yellow-ink); font-weight: 700; }
   .side-fold { border-radius: 50%; color: var(--text-3); }
   .side-fold:hover { background: var(--well); color: var(--acc-ink); }
-  .side-me { box-shadow: 0 0 0 2.5px var(--ink), 0 0 0 4px var(--rim); background: #0a0a0a; }
+  .side-me { box-shadow: 0 0 0 2.5px var(--ink), 0 0 0 4px var(--rim); background: #0a0a0a; color: #fff; }
   /* the current game: the card's corners are the badge's corners plus the gap around it, so the curves run parallel */
-  .side-game-cur { padding: 7px .55rem 7px 7px; gap: .6rem; border-radius: 19px; background: var(--dots), var(--well); color: var(--well-text); box-shadow: inset 0 0 0 2px var(--ink); }
+  .side-game-cur { padding: 7px .55rem 7px 7px; gap: .5rem; border-radius: 19px; background: var(--dots), var(--well); color: var(--well-text); box-shadow: inset 0 0 0 2px var(--ink); }
   .side-game-cur:hover { background: var(--dots), var(--well-hi); }
   .side-game-cur .gbadge { border-radius: 12px; box-shadow: 0 0 0 2px var(--rim); }
   .side:not([data-collapsed]) .side-game-cur .gbadge { --gb-size: 3rem; width: 3rem !important; height: 3rem !important; }
@@ -108,7 +111,7 @@
   .nv.on:focus-visible::before, &.kbd .nv.on:focus::before { box-shadow: inset 0 0 0 2.5px var(--on-accent); }
   .nv-b { background: #0a0a0a; color: var(--yellow); font-style: normal; font-weight: 800; box-shadow: 0 0 0 1.5px #555; }
   .nv.on .nv-b { background: #0a0a0a; color: var(--acc-text, var(--acc)); box-shadow: none; }
-  .nv-b.t-bad { background: var(--red); color: #fff; box-shadow: 0 0 0 2px var(--ink); }
+  .nv-b.t-bad { background: #dd271b; color: #fff; box-shadow: 0 0 0 2px var(--ink); }
   .nv-b.t-run { background: var(--acc); color: var(--on-accent); box-shadow: none; }
   .nv.on .nv-b.t-run { background: #0a0a0a; }
   /* grid tiles: rounded squares, their corners following the well's (13px less the 4px gap) */
@@ -141,21 +144,21 @@
   .side-deco-m { font-size: .6rem; font-weight: 800; letter-spacing: .14em; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .side-foot { margin-top: 0; }
 
-  /* ── command palette: a framed object with a black well ── */
-  .palette { border: 3px solid var(--ink); border-radius: 20px; padding: 0 7px 7px; background: var(--noise), linear-gradient(180deg, var(--frame-hi), var(--frame) 3.4rem); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .12), 0 5px 0 #000, 0 24px 60px rgb(0 0 0 / .6); animation: zzPop var(--dur-slow) var(--ease-spring); }
+  /* ── command palette: a black window like the dialogs ── */
+  .palette { border: 1.5px solid var(--win-line); border-radius: 18px 0 18px 18px; padding: 0 9px 9px; background: var(--win); box-shadow: 0 24px 60px rgb(0 0 0 / .6); animation: zzPop var(--dur-slow) var(--ease-spring); }
   .palette-in { box-shadow: none; font-weight: 700; font-style: italic; }
   .palette-in > .i { color: var(--acc-ink); --i-add: 1px; }
-  .palette-list { border-radius: 12px; background: var(--dots), var(--well); box-shadow: inset 0 0 0 2px var(--ink); }
+  .palette-list { border-radius: 12px; background: var(--win-well); }
   .palette-h { color: var(--text-3); font-style: italic; }
   .palette-i { border-radius: 1.45rem; color: var(--well-text); font-weight: 700; }
-  .palette-i.on { background: var(--dots-ink), var(--acc); color: var(--on-accent); }
+  .palette-i.on { background: var(--acc); color: var(--on-accent); }
   .palette-i.on > .i, .palette-i.on .palette-hint { color: var(--on-accent); }
   .palette-img { border-radius: 50%; box-shadow: 0 0 0 2px var(--ink); }
   .palette-foot { box-shadow: none; font-weight: 700; }
-  .ctx .menu-i.on { background: var(--well-hi); color: var(--text); }
+  .ctx .menu-i.on { background: var(--menu-on); color: var(--text); }
   .menu-h { color: var(--text-3); font-style: italic; font-weight: 800; }
   .menu-c { color: var(--acc-ink); }
-  .menu-i:hover:not(:disabled) :is(.menu-c, .menu-k, .menu-sub) { color: var(--on-accent); }
+  .menu-i:hover:not(:disabled) :is(.menu-c, .menu-k:not(kbd), .menu-sub) { color: var(--on-accent); }
   .qlink:where(:not(.badge)):hover { color: var(--acc-ink); }
 
   /* ── the Play key: a lime capsule in a black housing ── */
@@ -165,6 +168,8 @@
   .play-btn.btn-primary { box-shadow: 0 0 0 1.5px var(--acc-dk); }
   .play-btn.btn-primary > .i:first-child { width: 1rem; height: 1rem; padding: .36rem; margin-left: 0; --i-solid: 1; }
   .play-btn.btn-primary::after { content: "»"; position: static; inset: auto; transform: none; background: none; margin-left: auto; font-style: normal; font-size: 1.25em; line-height: 1; opacity: .55; transition: none; }
+  /* where the word for Play is longer, or the sidebar narrower, there's no room for the » */
+  :is(:lang(es), :lang(pt), :lang(ru), :lang(zh)) > * .play-btn.btn-primary::after, &[data-density="compact"] .side .play-btn.btn-primary::after, .play:is(.running, .starting) .play-btn.btn-primary::after { display: none; }
   .play-btn.btn-primary:hover:not(:disabled)::after { transform: none; transition: none; animation: zzNudge .5s linear infinite; opacity: 1; }
   .play-btn.btn-primary:hover:not(:disabled) { transform: none; box-shadow: 0 0 0 2px #fff; }
   .play .play-more { width: 3rem; height: 3rem; border-radius: 50%; background: #161616; color: var(--acc-text, var(--acc)); border: 3px solid var(--ring-g); box-shadow: none; filter: none; }
@@ -172,7 +177,7 @@
   .play.running .play-btn:disabled { opacity: 1; filter: none; color: var(--green); background: var(--dots), #0c0c0c; border-color: var(--ring-g); box-shadow: 0 0 0 1.5px var(--green); font-size: 1em; text-transform: none; }
   .play.running .play-btn > .i:first-child { background: var(--green); color: #0a0a0a; --i-solid: 0; }
   .play.running .play-more { background: #161616; color: var(--green); box-shadow: none; }
-  .play.starting .play-btn { background: repeating-linear-gradient(115deg, var(--acc) 0 12px, var(--acc-lo) 12px 24px); background-size: 53px 100%; animation: zzRun2 .6s linear infinite; opacity: 1; }
+  .play.starting .play-btn { background: repeating-linear-gradient(115deg, var(--acc) 0 12px, var(--acc-lo) 12px 24px); background-size: 53px 100%; animation: zzRun2 .6s linear infinite; opacity: 1; font-size: 1.05em; padding-right: .7rem; gap: .5rem; }
   .play-btn.play-setup { justify-content: center; font-size: 1em; text-transform: none; }
   .play-big .play-btn.btn { height: 3.2rem; }
 
@@ -202,7 +207,7 @@
   .dropzone-card span { color: rgb(0 0 0 / .75); font-weight: 700; }
   .sub-h { font-weight: 800; font-style: italic; }
 
-  &.kbd .menu-i:focus { background: var(--dots-ink), var(--acc); color: var(--on-accent); }
+  &.kbd .menu-i:focus { background: var(--acc); color: var(--on-accent); }
 }
 
 /* nobody looking (lib/idle.ts: the window is in the background or a game runs): the wall and the glyph ticker

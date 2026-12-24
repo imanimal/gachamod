@@ -6,7 +6,8 @@ use gacha_core::{Error, Result};
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -30,7 +31,7 @@ pub async fn storage_cancel() -> Result<()> {
 pub async fn storage_remove_copies(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<ModChange> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
-    blocking(move || storage::remove_copies(&*lock(&db)?, &data, &game, &ids)).await
+    blocking_job("storage_remove_copies", move || storage::remove_copies(&*lock(&db)?, &data, &game, &ids)).await
 }
 
 /// Move kept archives to the Recycle Bin, leaving the ones a download in the queue still uses.
@@ -44,7 +45,7 @@ pub async fn storage_recycle_archives(st: State<'_, AppState>, game: Option<Stri
             [Some(dir.join(name)), i.archive.as_ref().map(PathBuf::from)]
         }).flatten().collect()
     };
-    blocking(move || storage::recycle_archives(&data, game.as_deref(), &busy)).await
+    blocking_job("storage_recycle_archives", move || storage::recycle_archives(&data, game.as_deref(), &busy)).await
 }
 
 /// Delete something gachamod can make again, or a copy that has no use (gacha-core storage.rs `clear` names the
@@ -102,5 +103,5 @@ pub async fn storage_cleanup_list(st: State<'_, AppState>, days: i64, game: Opti
 pub async fn storage_cleanup_auto(st: State<'_, AppState>) -> Result<cleanup::AutoRun> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
-    blocking(move || cleanup::auto_run(&*lock(&db)?, &data)).await
+    blocking_job("storage_cleanup_auto", move || cleanup::auto_run(&*lock(&db)?, &data)).await
 }

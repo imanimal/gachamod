@@ -15,8 +15,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { GameId } from "./api";
 import { call, listen } from "./tauri";
 import { emitApp } from "./store";
-import { jsonPref, pref } from "./prefs";
-import { t } from "./i18n";
+import { pref } from "./prefs";
+import { t, tb } from "./i18n";
 
 export type AiShow = "off" | "useful" | "all";
 export const aiShowPref = pref<AiShow>("ai.show", "useful", (r) => (r === "off" || r === "useful" || r === "all" ? r : undefined), (v) => v);
@@ -227,8 +227,8 @@ export function botTool(bot: Chatbot | undefined, found: CliId[], keys: readonly
   return cli ?? (bot?.key && keySaved(bot, keys) ? KEYS[bot.key].tool : undefined);
 }
 
-/** A model a tool answering in the app offers. `value` is its name on the command line (or Google's), "" the tool's
- *  default. */
+/** A model a tool answering in the app offers. `value` is a kind of model, never a version: the tool (or gacha-core's
+ *  claude_api and openai_api) takes the newest of that kind. "" is the tool's default. */
 export interface ModelChoice { value: string; label: string; title: string }
 export const MODELS: Record<AppTool, ModelChoice[]> = {
   claude: [
@@ -251,15 +251,15 @@ export const MODELS: Record<AppTool, ModelChoice[]> = {
     { value: "gemini-pro-latest", label: "Pro", title: t("Google's strongest model. A free key gets few requests a day with it, or none") },
   ],
   "claude-api": [
-    { value: "", label: "Opus", title: t("Claude Opus, the default here. Best at themes and odd inis") },
-    { value: "claude-sonnet-5-5", label: "Sonnet", title: t("About half the price of Opus. Good at themes and long lists") },
-    { value: "claude-haiku-5-5", label: "Haiku", title: t("The fastest and by far the cheapest. Fine for renames and tags, weaker at themes") },
-    { value: "claude-fable-5-2", label: "Fable", title: t("Claude's most capable model, at twice the price of Opus") },
+    { value: "", label: "Opus", title: t("The newest Claude Opus, the default here. Best at themes and odd inis") },
+    { value: "sonnet", label: "Sonnet", title: t("The newest Sonnet. About half the price of Opus. Good at themes and long lists") },
+    { value: "haiku", label: "Haiku", title: t("The newest Haiku. The fastest and by far the cheapest. Fine for renames and tags, weaker at themes") },
+    { value: "fable", label: "Fable", title: t("The newest Fable. Claude's most capable model, at twice the price of Opus") },
   ],
   "openai-api": [
-    { value: "", label: "Terra", title: t("GPT-6.1 Terra, the default here. Fast, and fine for renames, tags, and themes") },
-    { value: "gpt-6-luna", label: "Luna", title: t("About a tenth of Terra's price. Fine for renames and tags, weaker at themes") },
-    { value: "gpt-6.2-sol", label: "Sol", title: t("OpenAI's everyday model, at twice Terra's price. Better at hard themes and odd inis") },
+    { value: "", label: "Terra", title: t("OpenAI's newest Terra, the default here. Fast, and fine for renames, tags, and themes") },
+    { value: "luna", label: "Luna", title: t("The newest Luna. About a tenth of Terra's price. Fine for renames and tags, weaker at themes") },
+    { value: "sol", label: "Sol", title: t("The newest Sol. OpenAI's everyday model, at twice Terra's price. Better at hard themes and odd inis") },
   ],
 };
 /** Tools that take a model name typed in, for models not in the list above. */
@@ -290,9 +290,23 @@ export const EFFORT_TIP: Record<string, string> = {
 
 /** The model and thinking level picked for each tool, shared by the helper window and Settings. */
 export interface RunOpts { model: string; effort: string }
-export const aiRunPref = jsonPref<Partial<Record<AppTool, RunOpts>>>("ai.run", {});
+/** `typed`: the model is a whole name typed under "Other model", kept as it is. */
+type SavedRun = Partial<Record<AppTool, RunOpts & { typed?: boolean }>>;
+/** Picks saved when the choices still named a version ("claude-<kind>-<version>") become the kind, so they follow the
+ *  newest. */
+export function readRuns(raw: string): SavedRun {
+  const all = JSON.parse(raw) as SavedRun;
+  for (const tool of ["claude-api", "openai-api"] as const) {
+    const o = all[tool];
+    const kind = o && !o.typed ? (/^claude-([a-z]+)-[\d-]+$/.exec(o.model) ?? /^gpt-[\d.]+-([a-z]+)$/.exec(o.model))?.[1] : undefined;
+    if (o && kind) all[tool] = { ...o, model: MODELS[tool].find((m) => m.label.toLowerCase() === kind)?.value ?? o.model };
+  }
+  return all;
+}
+export const aiRunPref = pref<SavedRun>("ai.run", {}, readRuns, (v) => JSON.stringify(v));
 export const runOpts = (tool: AppTool, all = aiRunPref.get()): RunOpts => ({ model: all[tool]?.model ?? "", effort: all[tool]?.effort ?? "" });
-export const setRunOpts = (tool: AppTool, change: Partial<RunOpts>) => aiRunPref.set({ ...aiRunPref.get(), [tool]: { ...runOpts(tool), ...change } });
+export const setRunOpts = (tool: AppTool, change: Partial<RunOpts> & { typed?: boolean }) =>
+  aiRunPref.set({ ...aiRunPref.get(), [tool]: { ...runOpts(tool), ...aiRunPref.get()[tool], ...change } });
 /** "Opus, high thinking", for a summary line. */
 export function runOptsText(tool: AppTool, o: RunOpts): string {
   const model = MODELS[tool].find((m) => m.value === o.model)?.label ?? o.model;
@@ -408,7 +422,7 @@ export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: st
     case "node": return { text: t("{name} needs Node.js, which isn't installed on this PC.", { name }) };
     case "timeout": return { text: t("{name} didn't answer in 10 minutes.", { name }) };
     case "missing": return { text: t("{name} isn't on this PC anymore. Pick another chatbot above.", { name }) };
-    default: return { text: t("{name} stopped with an error: {error}", { name, error: r.error ?? "" }) };
+    default: return { text: t("{name} stopped with an error: {error}", { name, error: tb(r.error ?? "") }) };
   }
 }
 
@@ -416,8 +430,13 @@ export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: st
 export interface AiTask {
   /** "theme": a theme from a description; "mods": mass edits to mods (rename, tags, characters, hide adult names);
    *  "keys-offscreen": make these mods' keys work only while they are on screen;
-   *  "recommend": mod ideas from a library summary in `detail`; "custom": free text about these mods. */
-  kind: "theme" | "theme-edit" | "mods" | "keys-offscreen" | "recommend" | "custom" | (string & {});
+   *  "recommend": mod ideas from a library summary in `detail`; "custom": free text about these mods; "extension": an
+   *  extension for gachamod from a description. */
+  kind: "theme" | "theme-edit" | "mods" | "keys-offscreen" | "recommend" | "custom" | "extension" | (string & {});
+  /** "extension": the made package to change (its id). Left out, a new one. */
+  ext?: string;
+  /** "extension": what went wrong in its page, to be fixed: the window asks at once. */
+  problem?: string;
   /** "theme-edit": the id of the custom theme to change. */
   theme?: string;
   /** Shown as the helper's title ("Fix keys for 3 mods"). */
@@ -429,8 +448,9 @@ export interface AiTask {
   detail?: string;
 }
 
-/** Open the AI helper for a task. Does nothing while AI is off. */
+/** Open the AI helper for a task. Does nothing while AI is off, but for making an extension: then its window only copies
+ *  the instructions for any chatbot and takes the answer. */
 export function askAi(task: AiTask) {
-  if (aiShowPref.get() === "off") return;
+  if (aiShowPref.get() === "off" && task.kind !== "extension") return;
   emitApp({ type: "ai", task });
 }

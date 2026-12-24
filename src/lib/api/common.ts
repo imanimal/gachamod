@@ -1,5 +1,9 @@
 // Skeleton commands every area uses. Owner: skeleton.
-import { call, listen } from "../tauri";
+import { HOLD } from "../activity";
+import { clickWork } from "../clickWait";
+import { t } from "../i18n";
+import { call, inTauri, listen } from "../tauri";
+import type { NextStep } from "./online";
 import { EVENTS, type GameId } from "./types";
 import type { AiTask } from "../ai";
 import type { Route } from "../store";
@@ -9,12 +13,16 @@ export interface ToastEvent {
   text: string; bad?: boolean; open?: { game: GameId; modId: string } | null;
   /** A new install (not an update): these mods are turned on next, by the "Turn on new mods" setting. */
   installed?: string[];
+  /** They came from a .gmod file: a profile turns them on, or the player. */
+  asSent?: boolean;
   /** A download that failed: its game and queue item, so the toast can offer a fix, and the file when it is kept. */
   failed?: { game: GameId; item: number; file?: string | null };
   /** A folder the install put files in outside Mods (ShaderFixes), for a button that shows it. */
   reveal?: string | null;
-  /** The mod folder of an install whose files gachamod couldn't place, so the user can check them. */
-  review?: string | null;
+  /** The files went into the mod in `open`: the backup that takes them out again. */
+  undo?: string | null;
+  /** A download that isn't a mod for the game's loader: its row, the file, and what gachamod can do with it. */
+  elsewhere?: { item: number; game: GameId; file?: string | null; next?: NextStep | null } | null;
 }
 
 export const app = {
@@ -30,6 +38,8 @@ export const app = {
    *  or gachamod quits as a close did before. */
   onCloseAsk: (cb: () => void) => listen<null>("app-close-ask", () => cb()),
   closeAsked: () => call<void>("app_close_asked"),
+  /** The tray icon's words were saved (setting `tray.labels`): an icon that is up takes them. */
+  trayWords: () => call<void>("app_tray_words"),
   onDeepLink: (cb: (p: { url: string }) => void) => listen<{ url: string }>(EVENTS.deepLink, cb),
   onOpenFile: (cb: (p: { path: string }) => void) => listen<{ path: string }>(EVENTS.openFile, cb),
   /** `open`: the mod the toast is about (an install), so it can offer to open it. */
@@ -61,31 +71,52 @@ export const shell = {
   openUrl: (url: string) => call<void>("open_url", { url }),
 };
 
-/** Native file dialogs (Tauri's dialog plugin). Outside Tauri they resolve to null. */
+/** What was pressed for a file dialog waits while it's open (it can sit behind the window). Closing it without a pick
+ *  isn't a job done. */
+async function asked<T>(what: string, answer: Promise<T | null>): Promise<T | null> {
+  const end = clickWork({ what, hold: HOLD.dialog });
+  try { const r = await answer; end(r === null ? undefined : true); return r; } catch (e) { end(false, e); throw e; }
+}
+
+/** Native file dialogs (Tauri's dialog plugin). Outside Tauri nothing opens and they resolve to null. */
 export const dialogs = {
-  async pickFiles(opts: { title?: string; extensions?: string[]; multiple?: boolean; directory?: boolean } = {}): Promise<string[] | null> {
-    if (!("__TAURI_INTERNALS__" in window)) return null;
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ title: opts.title, multiple: opts.multiple ?? false, directory: opts.directory ?? false,
-      filters: opts.extensions ? [{ name: opts.extensions.join(", "), extensions: opts.extensions }] : undefined });
-    if (r === null) return null;
-    return Array.isArray(r) ? r : [r];
+  pickFiles(opts: { title?: string; extensions?: string[]; multiple?: boolean; directory?: boolean; defaultPath?: string } = {}): Promise<string[] | null> {
+    return asked(opts.directory ? t("Waiting for you to pick a folder") : t("Waiting for you to pick a file"), (async () => {
+      if (!inTauri()) return call<null>("demo_dialog");
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ title: opts.title, multiple: opts.multiple ?? false, directory: opts.directory ?? false, defaultPath: opts.defaultPath,
+        filters: opts.extensions ? [{ name: opts.extensions.join(", "), extensions: opts.extensions }] : undefined });
+      if (r === null) return null;
+      return Array.isArray(r) ? r : [r];
+    })());
   },
   async pickFolder(title?: string): Promise<string | null> {
     const r = await dialogs.pickFiles({ title, directory: true });
     return r?.[0] ?? null;
   },
-  async saveFile(opts: { title?: string; defaultPath?: string; extensions?: string[] } = {}): Promise<string | null> {
-    if (!("__TAURI_INTERNALS__" in window)) return null;
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    return save({ title: opts.title, defaultPath: opts.defaultPath, filters: opts.extensions ? [{ name: opts.extensions.join(", "), extensions: opts.extensions }] : undefined });
+  saveFile(opts: { title?: string; defaultPath?: string; extensions?: string[] } = {}): Promise<string | null> {
+    return asked(t("Waiting for you to pick where to save it"), (async () => {
+      if (!inTauri()) return call<null>("demo_dialog");
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      return save({ title: opts.title, defaultPath: opts.defaultPath, filters: opts.extensions ? [{ name: opts.extensions.join(", "), extensions: opts.extensions }] : undefined });
+    })());
   },
 };
+
+/** An asset address of a file on another computer ("http://asset.localhost/%5C%5Chost%5Cshare%5Ca.png"). A mod's own
+ *  details can name one as its picture, and reading it makes Windows sign in to that host. */
+function assetOnNetwork(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (u.protocol === "asset:" || u.hostname.startsWith("asset.")) && /^[\\/]{2}/.test(decodeURIComponent(u.pathname.slice(1)));
+  } catch { return true; }
+}
 
 /** A local file as an image URL the webview can show (Tauri's asset protocol). Remote URLs pass through. */
 export function fileUrl(pathOrUrl: string | null | undefined): string | undefined {
   if (!pathOrUrl) return undefined;
-  if (/^(https?:|data:|blob:|asset:)/.test(pathOrUrl)) return pathOrUrl;
+  if (/^(data:|blob:)/.test(pathOrUrl)) return pathOrUrl;
+  if (/^(https?:|asset:)/.test(pathOrUrl)) return assetOnNetwork(pathOrUrl) ? undefined : pathOrUrl;
   const internals = (window as unknown as { __TAURI_INTERNALS__?: { convertFileSrc?: (p: string, proto?: string) => string } }).__TAURI_INTERNALS__;
   return internals?.convertFileSrc ? internals.convertFileSrc(pathOrUrl, "asset") : undefined;
 }

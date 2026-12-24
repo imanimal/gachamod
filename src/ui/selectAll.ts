@@ -5,6 +5,13 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { behindLayer } from "./kit";
 
+/** The items from `a` to `b` in a list, both with it, whichever comes first (Shift+click, Shift+arrows). Empty when one
+ *  isn't in it. */
+export function between<T>(ids: readonly T[], a: T | null, b: T): T[] {
+  const from = a === null ? -1 : ids.indexOf(a), to = ids.indexOf(b);
+  return from < 0 || to < 0 ? [] : ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+
 interface Entry { box: RefObject<HTMLElement | null>; run: () => void }
 const lists: Entry[] = [];
 

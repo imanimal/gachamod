@@ -2,8 +2,10 @@
 // are faked so every screen can be seen: ?mode=install|maintain|uninstall|repair|apply, ?theme=zzz, ?scheme=light,
 // ?installed=0.1.0 (a version, or "none"), ?latest=0.1.2 (GitHub's Latest) with ?kind=revert, ?found=zzz,gi (games on
 // this PC, or "none"), ?offline=1, ?running=1, ?fail=1,
-// ?open=0 (an update installing as gachamod quits), ?quiet=1 and ?background=1 (an update from the background).
+// ?open=0 (an update installing as gachamod quits), ?quiet=1 and ?background=1 (an update from the background), ?slow=ms
+// (every call takes that much longer).
 import type { Look } from "./look";
+import { HOLD, tied } from "../lib/activity";
 import { t } from "../lib/i18n";
 
 export type Mode = "install" | "maintain" | "uninstall" | "repair" | "apply";
@@ -39,7 +41,13 @@ export interface InstallOpts { dir: string | null; desktop: boolean; quickstart:
 
 export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+/** What the short calls do, in words for whatever was pressed for them (lib/clickWait.ts). The jobs show their steps. */
+const WORDS: Record<string, string> = {
+  open_app: t("Opening gachamod"), open_page: t("Opening your browser"), open_folder: t("Opening the file or folder"), open_recycle_bin: t("Opening the file or folder"),
+  plain_installer: t("Opening the installer"), stop: t("Stopping the install"), latest: t("Looking on GitHub for a newer version"),
+};
+const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => tied(run<T>(cmd, args), { what: WORDS[cmd] });
+async function run<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!inTauri()) return demo(cmd, args) as Promise<T>;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
@@ -72,11 +80,13 @@ export const api = {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<Step>("setup-step", (e) => f(e.payload));
   },
-  async pickFolder(current: string): Promise<string | null> {
-    if (!inTauri()) return window.prompt("Install folder", current);
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ directory: true, defaultPath: current, title: t("Install gachamod in") });
-    return typeof r === "string" ? r : null;
+  pickFolder(current: string): Promise<string | null> {
+    return tied((async () => {
+      if (!inTauri()) { await sleep(Number(q().get("slow") ?? 0)); return window.prompt("Install folder", current); }
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ directory: true, defaultPath: current, title: t("Install gachamod in") });
+      return typeof r === "string" ? r : null;
+    })(), { what: t("Waiting for you to pick a folder"), hold: HOLD.dialog });
   },
   async win(action: "show" | "minimize" | "close") {
     if (!inTauri()) return;
@@ -104,6 +114,7 @@ async function steps(list: Array<[string, string, number]>) {
 
 async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   const p = q();
+  await sleep(Number(p.get("slow") ?? 0));
   const mode = (p.get("mode") as Mode) ?? "install";
   const inst = p.get("installed") ?? (mode === "install" ? "none" : "0.1.1");
   switch (cmd) {
@@ -120,7 +131,8 @@ async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknow
         { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", accent: "#59c3f5" }, { id: "ef", name: "Arknights: Endfield", short: "Endfield", accent: "#f2e33a" },
       ],
       look: { theme: p.get("theme") ?? "default", scheme: p.get("scheme") === "light" ? "light" : p.get("scheme") === "dark" ? "dark" : null, source: p.get("theme") ? "link" : "default",
-        game: p.get("theme") === "zzz" ? { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", accent: "#ff7a1c" } : null },
+        game: p.get("theme") === "zzz" ? { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", accent: "#ff7a1c" }
+          : p.get("theme") === "hi3" ? { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", accent: "#59c3f5" } : null },
     } satisfies SetupInfo;
     case "data_size": await sleep(700); return 2_576_980_378;
     case "found_games": { await sleep(300); const f = p.get("found") ?? "zzz,gi"; return f === "none" ? [] : f.split(","); }

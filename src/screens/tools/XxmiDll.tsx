@@ -12,7 +12,7 @@ import "./tools.css";
 export function lockNote(msg: string | undefined): ReactNode | undefined {
   if (!msg) return undefined;
   const shown = tb(msg);
-  if (!/in XXMI Launcher|Only XXMI Launcher/.test(english(msg))) return shown;
+  if (!/in XXMI Launcher|Only XXMI Launcher|XXMI Launcher once/.test(english(msg))) return shown;
   return <span className="tools-lock">{tx("{note}. {button}", {
     note: shown,
     button: <button type="button" className="tools-xxmi" onClick={openXxmi} title={t("Open XXMI Launcher to change it there")}>{t("Open XXMI Launcher")}</button>,

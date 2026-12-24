@@ -1,3 +1,6 @@
+import { compiled } from "./compiled";
+import { expect, ready } from "./ready";
+
 // The download buttons are drawn in the logo's liquid metal: the same bands, fixed to the page, bent by the surface.
 // At rest a button is a thin outline of metal in the theme's colour, like the logo's lid. Point at it (or Tab to it)
 // and metal wells up under the pointer and spreads until it fills the outline; move away and it drains back out
@@ -110,25 +113,26 @@ interface Button {
   // how far the metal has spread from where it wells up, in pixels; and whether the pointer or focus is on it
   fill: number; fillV: number; hover: boolean; focus: boolean;
   dirty: boolean;
+  seen: boolean; // on screen, or nearly
 }
 
-let gl: WebGLRenderingContext | null | undefined;
+let gl: WebGL2RenderingContext | null | undefined;
+let able = false; // its shader has compiled
 let glCanvas: HTMLCanvasElement;
 let loc: Record<string, WebGLUniformLocation | null> = {};
 const buttons = new Set<Button>();
 let frame = 0;
 let last = 0;
 // page pixels of the logo's centre, and pixels per logo unit (Mark.tsx keeps it current while the logo shows)
-const logo = { x: 0, y: 0, unit: 133 };
-let tint: [number, number, number] = [0.56, 0.5, 1];
+export const logo = { x: 0, y: 0, unit: 133 };
+let tint: [number, number, number] = [0.56, 0.5, 1], tintTo = tint;
 const calm = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
 
-// The theme's colour for the outlines (App.tsx sets it whenever the look changes).
+// The theme's colour for the outlines, which they blend over to (look.ts sets it whenever the look changes).
 export function setMetalTint(hex: string) {
   const n = parseInt(hex.replace("#", ""), 16);
   if (Number.isNaN(n)) return;
-  tint = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-  for (const b of buttons) b.dirty = true;
+  tintTo = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   if (buttons.size) wake();
 }
 
@@ -143,28 +147,44 @@ export function setMetalFrame(x: number, y: number, unit: number) {
 function setup(): boolean {
   if (gl !== undefined) return gl !== null;
   glCanvas = document.createElement("canvas");
-  gl = glCanvas.getContext("webgl", { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
+  gl = glCanvas.getContext("webgl2", { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
   if (!gl) return false;
+  expect("buttons");
+  const made = gl;
+  // while the graphics are gone the buttons have their plain outline
+  glCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); able = false; for (const b of buttons) if (!b.host.dataset.metal) b.host.classList.remove("drawn"); });
+  glCanvas.addEventListener("webglcontextrestored", () => { for (const b of buttons) b.dirty = true; prepare(made); });
+  prepare(made);
+  return true;
+}
+
+function prepare(made: WebGL2RenderingContext) {
   const shader = (type: number, src: string) => {
-    const s = gl!.createShader(type)!;
-    gl!.shaderSource(s, src);
-    gl!.compileShader(s);
+    const s = made.createShader(type)!;
+    made.shaderSource(s, src);
+    made.compileShader(s);
     return s;
   };
-  const prog = gl.createProgram()!;
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vert));
-  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, frag));
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return false; }
-  gl.useProgram(prog);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  const at = gl.getAttribLocation(prog, "pos");
-  gl.enableVertexAttribArray(at);
-  gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-  for (const n of ["uSize", "uDpr", "uOrigin", "uPtr", "uLift", "uRip", "uFrame", "uFill", "uTime", "uTint"]) loc[n] = gl.getUniformLocation(prog, n);
-  return true;
+  const prog = made.createProgram()!;
+  made.attachShader(prog, shader(made.VERTEX_SHADER, vert));
+  made.attachShader(prog, shader(made.FRAGMENT_SHADER, frag));
+  made.linkProgram(prog);
+  void compiled(made).then(() => {
+    if (!made.getProgramParameter(prog, made.LINK_STATUS)) { ready("buttons"); return; }
+    made.useProgram(prog);
+    made.bindBuffer(made.ARRAY_BUFFER, made.createBuffer());
+    made.bufferData(made.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), made.STATIC_DRAW);
+    const at = made.getAttribLocation(prog, "pos");
+    made.enableVertexAttribArray(at);
+    made.vertexAttribPointer(at, 2, made.FLOAT, false, 0, 0);
+    for (const n of ["uSize", "uDpr", "uOrigin", "uPtr", "uLift", "uRip", "uFrame", "uFill", "uTime", "uTint"]) loc[n] = made.getUniformLocation(prog, n);
+    able = true;
+    // drawn once, the driver has built it for good
+    made.viewport(0, 0, 1, 1);
+    made.drawArrays(made.TRIANGLE_STRIP, 0, 4);
+    void compiled(made).then(() => ready("buttons"));
+    wake();
+  });
 }
 
 function draw(b: Button, now: number) {
@@ -193,6 +213,8 @@ function draw(b: Button, now: number) {
   b.ctx.clearRect(0, 0, W, H);
   // the drawing sits in the GL canvas's bottom left corner
   b.ctx.drawImage(glCanvas, 0, glCanvas.height - H, W, H, 0, 0, W, H);
+  // from here the canvas draws it, so the CSS outline steps aside (styles.css)
+  b.host.classList.add("drawn");
 }
 
 function tick(now: number) {
@@ -201,9 +223,16 @@ function tick(now: number) {
   last = now;
   let moving = false;
   const still = calm();
+  if (tint !== tintTo) {
+    const k = still ? 1 : 1 - Math.exp(-dt / 0.25), near = tint.every((c, i) => Math.abs(c - tintTo[i]) < 0.004);
+    tint = k === 1 || near ? tintTo : [0, 1, 2].map((i) => tint[i] + (tintTo[i] - tint[i]) * k) as typeof tint;
+    for (const b of buttons) b.dirty = true;
+    moving = tint !== tintTo;
+  }
   for (const b of buttons) {
-    // a button whose metal another canvas draws (the hero's, see Mark.tsx) hides its own; skip it until it shows
-    if (b.canvas.checkVisibility && !b.canvas.checkVisibility()) continue;
+    // the hero's button, whose metal the hero draws (Mark.tsx), hides its own: skip it until it shows. Any other one's is
+    // hidden only until its first drawing, so that isn't a reason to leave it out
+    if (!b.seen || (b.host.dataset.metal && b.canvas.checkVisibility && !b.canvas.checkVisibility())) continue;
     const k = Math.min(1, dt * 9);
     const before = b.lift;
     b.lift += (b.liftTo - b.lift) * Math.min(1, dt * 7);
@@ -230,19 +259,25 @@ function tick(now: number) {
   if (moving) wake(); else last = 0;
 }
 
-function wake() { if (!frame) frame = requestAnimationFrame(tick); }
+function wake() { if (!frame && able) frame = requestAnimationFrame(tick); }
+
+// Firefox draws 2D canvases on the graphics chip, and starting that up stops everything drawn there, the ball too, for a tenth
+// of a second, again after every longer rest. A button only copies a small picture into its canvas, so there it does without.
+const PLAIN_2D = CSS.supports("-moz-appearance", "none");
 
 // Draws `canvas` as liquid metal filling `host`. Returns a function that stops it, or null when the browser can't
 // draw WebGL (the button keeps its plain silver from CSS).
 export function metal(canvas: HTMLCanvasElement, host: HTMLElement): (() => void) | null {
   if (!setup()) return null;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: PLAIN_2D });
   if (!ctx) return null;
   const b: Button = {
     canvas, ctx, host, w: 0, h: 0, dpr: 1, origin: [0, 0],
     ptr: [0, 0], ptrTo: [0, 0], lift: 0, liftTo: 0, rip: [0, 0], ripAt: -1e9, dirty: true,
-    fill: 0, fillV: 0, hover: false, focus: false,
+    fill: 0, fillV: 0, hover: false, focus: false, seen: false,
   };
+  const io = new IntersectionObserver(([e]) => { b.seen = e.isIntersecting; if (b.seen) wake(); }, { rootMargin: "10%" });
+  io.observe(host);
   const measure = () => {
     const r = host.getBoundingClientRect();
     b.w = r.width; b.h = r.height; b.dpr = Math.min(2, devicePixelRatio || 1);
@@ -276,11 +311,11 @@ export function metal(canvas: HTMLCanvasElement, host: HTMLElement): (() => void
   ro.observe(host);
   buttons.add(b);
   measure();
-  // from here the canvas draws it, so the CSS outline steps aside (styles.css)
-  host.classList.add("drawn");
+  if (host.dataset.metal) host.classList.add("drawn"); // the hero's own metal draws this one
   return () => {
     host.classList.remove("drawn");
     ro.disconnect();
+    io.disconnect();
     host.removeEventListener("pointerenter", enter);
     host.removeEventListener("pointermove", move);
     host.removeEventListener("pointerleave", leave);

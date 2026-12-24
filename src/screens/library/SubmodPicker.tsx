@@ -7,12 +7,13 @@ import { errorText, library, type GameId, type ModEntry, type ParentSuggestion }
 import { useAdult } from "../../lib/adult";
 import { held } from "../../lib/tauri";
 import { t, tx } from "../../lib/i18n";
+import { stillBusy } from "../../lib/clickWait";
 import { Badge, Button, Dialog, SearchField } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { openDetails, setParent } from "./actions";
 import { onPublish } from "./data";
-import { Preview, modAdult } from "./Preview";
+import { Preview, pictureOf } from "./Preview";
 import "./submod.css";
 
 // ── suggestions, kept per game until the library changes ──
@@ -123,7 +124,7 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
   }, [ordered, query]);
 
   const pick = async (parent: string) => {
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     setBusy(true);
     const ok = await setParent(game, me, parent, mods ?? undefined);
     setBusy(false);
@@ -164,7 +165,7 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
               return (
                 <button key={m.id} type="button" role="option" aria-selected={first} className={`submod-row${first ? " is-first" : ""}${m.id === me.parent ? " is-current" : ""}`}
                   disabled={busy || m.id === me.parent} title={s ? reasonTip(s, m.name) : m.name} onClick={() => void pick(m.id)}>
-                  <Preview className="submod-img" src={m.preview} thumb={m.thumb} blur={adult(modAdult(m)) !== "show"} icon="mods" />
+                  <Preview className="submod-img" {...pictureOf(m, adult)} icon="mods" />
                   <span className="submod-t">
                     <span className="submod-name">{m.name}</span>
                     <span className="submod-sub hint">{m.character ?? t("No character")}{" · "}{m.enabled ? t("On") : t("Off")}</span>

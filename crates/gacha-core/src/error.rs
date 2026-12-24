@@ -45,6 +45,13 @@ pub enum Error {
     Invalid(String),
     #[error("{0}")]
     Conflict(String),
+    /// What an Undo or a Redo would put back is gone for good, so trying again can't work.
+    #[error("{0}")]
+    Gone(String),
+    /// A downloaded fixer the player hasn't said yes to as it is now (fixers/consent.rs). The window asks, then tries
+    /// again.
+    #[error("gachamod hasn't asked you about this fixer yet, so it didn't run. Try again")]
+    AskFirst,
     /// A plain sentence with the raw text behind it (an OS error, a path, an exit code). The full text goes to the log;
     /// a toast shows `message` and keeps `detail` behind its expand. Made with `Error::detailed`.
     #[error("{message} ({detail})")]
@@ -69,6 +76,8 @@ impl Error {
             Error::Archive(_) => "archive",
             Error::Invalid(_) => "invalid",
             Error::Conflict(_) => "conflict",
+            Error::Gone(_) => "gone",
+            Error::AskFirst => "ask_first",
             Error::Detailed { kind, .. } => kind,
             Error::Todo(_) => "todo",
         }
@@ -116,12 +125,17 @@ impl<T> IoAt<T> for std::result::Result<T, std::io::Error> {
     }
 }
 
+/// ERROR_VIRUS_INFECTED: Windows' code for a file an antivirus stopped.
+pub(crate) const VIRUS: i32 = 225;
+
 /// A file error in words a player can act on. Windows' own text is kept where it already says what happened.
 pub(crate) fn io_text(e: &std::io::Error) -> String {
     use std::io::ErrorKind as K;
     match (e.raw_os_error(), e.kind()) {
         // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
         (Some(32 | 33), _) => "A file is in use by another program. Close the game or the tool using it, then try again".into(),
+        // and ERROR_VIRUS_DELETED
+        (Some(VIRUS | 226), _) => "An antivirus blocked a file. Allow it there (Windows Security lists it under Protection history), then try again".into(),
         (_, K::StorageFull | K::QuotaExceeded) => "The drive is full. Free some space, then try again".into(),
         // sharing violations are above: what's left is mostly a read-only file or a protected folder
         (_, K::PermissionDenied) => "Windows didn't let gachamod change a file. If it's in a protected folder like Program Files, restart gachamod as administrator. Otherwise close any program using it and try again".into(),

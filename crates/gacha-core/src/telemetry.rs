@@ -29,8 +29,9 @@ const NAMES: &[&str] = &["app started", "screen", "click", "setting", "input", "
 /// This build has somewhere to send to.
 pub fn configured() -> bool { !KEY.is_empty() }
 
-/// A developer's build sends nothing on its own, so their clicks don't count as players'.
-fn quiet_build() -> bool { cfg!(debug_assertions) && std::env::var_os("GACHAMOD_TELEMETRY_DEV").is_none() }
+/// A developer's build sends nothing on its own, so their clicks don't count as players'. Nor does a sandbox copy
+/// (sandbox.rs), which is only ever a test.
+fn quiet_build() -> bool { (cfg!(debug_assertions) && std::env::var_os("GACHAMOD_TELEMETRY_DEV").is_none()) || crate::sandbox::on() }
 
 pub fn usage_on(db: &Db) -> bool { db.setting(USAGE).ok().flatten().as_deref() != Some("0") }
 pub fn crashes_on(db: &Db) -> bool { db.setting(CRASHES).ok().flatten().as_deref() != Some("0") }
@@ -132,6 +133,9 @@ fn common(id: &str) -> Map<String, Value> {
         "distinct_id": id,
         // counts only: PostHog keeps no profile of the player
         "$process_person_profile": false,
+        // PostHog notes the sender's address unless the event brings one, and looks up a place for it: neither here
+        "$ip": "0.0.0.0",
+        "$geoip_disable": true,
         "$lib": "gachamod",
         "$os": "Windows",
         "app_version": VERSION,
@@ -234,23 +238,30 @@ pub fn note_start(db: &Db) {
     note(db, vec![UiEvent::new("app started", json!({ "games": shown, "always_admin": crate::devtools::always_admin() }))]);
 }
 
-/// A message from the player to me.
-#[derive(serde::Deserialize, Debug, Clone)]
+/// A message from the player to me. It becomes a report (reports.rs): kept in `<data>/reports` and sent whole.
+#[derive(serde::Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Feedback {
-    /// "problem", "idea" or "other".
+    /// What opened the form: "problem" (an error screen), "idea" or "other".
+    #[serde(default)]
     pub kind: String,
     pub text: String,
     /// How to answer, when the player wants an answer.
     #[serde(default)]
     pub contact: Option<String>,
-    /// Attach the end of the log and of the rendering log (the user's folder and name taken out).
+    /// Older windows' "attach logs" box. Logs always go now, in the report.
     #[serde(default)]
     pub logs: bool,
     #[serde(default)]
     pub screen: Option<String>,
     #[serde(default)]
     pub game: Option<String>,
+    /// What the window knows: page, steps, errors (lib/feedback.ts).
+    #[serde(default)]
+    pub context: Option<crate::reports::Context>,
+    /// A JPEG, base64, when the player added a picture.
+    #[serde(default)]
+    pub screenshot: Option<String>,
 }
 
 /// One event the player chose to send (feedback, a game check), ready to post. It goes with usage counts on or off;
@@ -282,30 +293,43 @@ pub(crate) fn plain(props: Map<String, Value>) -> Map<String, Value> {
     props.into_iter().filter(|(k, v)| plain_key(k) && plain_value(v)).collect()
 }
 
-fn feedback_body(db: &Db, f: &Feedback) -> Value {
-    let mut p = Map::new();
-    let kind = if ["problem", "idea", "other"].contains(&f.kind.as_str()) { f.kind.as_str() } else { "other" };
-    p.insert("kind".into(), json!(kind));
-    p.insert("message".into(), json!(text(&f.text, 8000)));
-    if let Some(c) = f.contact.as_deref().map(str::trim).filter(|c| !c.is_empty()) { p.insert("contact".into(), json!(cut(c, 200))); }
-    if let Some(s) = f.screen.as_deref().filter(|s| plain_value(&json!(s))) { p.insert("screen".into(), json!(s)); }
-    if let Some(g) = f.game.as_deref().filter(|s| plain_value(&json!(s))) { p.insert("game".into(), json!(g)); }
-    if f.logs {
-        p.insert("log".into(), json!(logs::scrub(&logs::tail(30_000))));
-        // the newest rendering incident, the graphics cards and screens, and the end of rendering.log
-        let render = crate::render_log::for_feedback(30_000);
-        if !render.is_empty() { p.insert("render_log".into(), json!(logs::scrub(&render))); }
-    }
-    hand_sent(db, "feedback", p)
+/// The report feedback makes: the player's words untouched, with everything the window and the app know.
+fn feedback_report(db: &Db, f: &Feedback) -> crate::reports::Report {
+    let mut ctx = f.context.clone().unwrap_or_default();
+    if ctx.game.is_none() { ctx.game = f.game.clone(); }
+    if ctx.route.is_null() { if let Some(s) = &f.screen { ctx.route = json!({ "view": s }); } }
+    let mut extra = Map::new();
+    if !f.kind.is_empty() { extra.insert("openedAs".into(), json!(f.kind)); }
+    if let Some(c) = f.contact.as_deref().map(str::trim).filter(|c| !c.is_empty()) { extra.insert("contact".into(), json!(cut(c, 200))); }
+    crate::reports::build(Some(db), "feedback", Some(&f.text), ctx, if extra.is_empty() { Value::Null } else { Value::Object(extra) })
 }
 
-/// Send feedback now. Works with usage counts off; it's the player's own choice to send.
-pub async fn send_feedback(http: &reqwest::Client, db: &Shared, f: Feedback) -> Result<()> {
-    if f.text.trim().is_empty() { return Err(Error::Invalid("Write something first".into())); }
-    let body = { let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?; feedback_body(&d, &f) };
+/// The PostHog event for a feedback report: the whole report, and the picture when it is small enough to go.
+fn feedback_body(db: &Db, r: &crate::reports::Report, screenshot: Option<&str>) -> Value {
+    hand_sent(db, "feedback", crate::reports::posthog_props(r, screenshot))
+}
+
+/// What sending feedback left behind: the report file, kept whether or not it went.
+#[derive(serde::Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackSent { pub report: std::path::PathBuf, pub summary: String }
+
+/// Send feedback now. Works with usage counts off; it's the player's own choice to send. The report is saved first,
+/// so it stays in `<data>/reports` when sending fails.
+pub async fn send_feedback(http: &reqwest::Client, db: &Shared, f: Feedback) -> Result<FeedbackSent> {
+    if f.text.trim().is_empty() && f.screenshot.is_none() { return Err(Error::Invalid("Write something first".into())); }
+    use base64::Engine;
+    let shot = f.screenshot.as_deref().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.trim_start_matches("data:image/jpeg;base64,")).ok());
+    let (mut report, body) = {
+        let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
+        let r = feedback_report(&d, &f);
+        let body = feedback_body(&d, &r, f.screenshot.as_deref());
+        (r, body)
+    };
+    let path = crate::reports::save(&mut report, shot.as_deref())?;
     post_hand_sent(http, &body, "Your feedback").await?;
     logs::info("feedback sent");
-    Ok(())
+    Ok(FeedbackSent { report: path, summary: report.summary })
 }
 
 /// An error in the window's code: logged, and kept as a crash for the next send.
@@ -345,17 +369,23 @@ mod tests {
     }
 
     #[test]
-    fn feedback_keeps_its_words_and_the_install_id_only_with_usage_on() {
+    fn feedback_sends_the_whole_report_and_the_install_id_only_with_usage_on() {
         let db = Db::memory().unwrap();
-        let f = Feedback { kind: "idea".into(), text: "  Add a dark grid  ".into(), contact: Some("me@example.com".into()), logs: false, screen: Some("library".into()), game: Some("zzz".into()) };
-        let b = feedback_body(&db, &f);
+        let f = Feedback { kind: "idea".into(), text: "  Add a dark grid  ".into(), contact: Some("me@example.com".into()), screen: Some("library".into()), game: Some("zzz".into()), ..Default::default() };
+        let r = feedback_report(&db, &f);
+        assert_eq!(r.words.as_deref(), Some("  Add a dark grid  "));
+        assert_eq!(r.place["game"], json!("zzz"));
+        assert_eq!(r.extra["openedAs"], json!("idea"));
+        let b = feedback_body(&db, &r, None);
         let p = &b["batch"][0]["properties"];
         assert_eq!(p["message"], json!("Add a dark grid"));
-        assert_eq!(p["kind"], json!("idea"));
+        assert_eq!(p["kind"], json!("feedback"));
+        assert_eq!(p["screen"], json!("library"));
+        assert_eq!(p["report"]["words"], json!("  Add a dark grid  "));
+        assert!(p["report"]["logs"].get("gachamod").is_some());
         assert_eq!(p["distinct_id"], json!(install_id(&db)));
-        assert!(p.get("log").is_none());
         set(&db, Some(false), None).unwrap();
-        let b = feedback_body(&db, &f);
+        let b = feedback_body(&db, &r, None);
         assert_ne!(b["batch"][0]["properties"]["distinct_id"], json!(install_id(&db)));
     }
 
@@ -367,6 +397,15 @@ mod tests {
         assert_eq!(state(&db).install_id.as_deref(), Some(first.as_str()));
         assert!(reset_id(&db).unwrap().install_id.is_none());
         assert_ne!(install_id(&db), first);
+    }
+
+    /// The site and Settings call it anonymous: every event covers the sender's address, whatever else it carries.
+    #[test]
+    fn no_event_lets_the_address_through() {
+        let c = logs::Crash { kind: "panic".into(), message: "m".into(), at: String::new(), stack: String::new(), version: "0.1.0".into(), time: String::new() };
+        for e in [with_common(json!({ "event": "opened", "properties": { "game": "zzz" } }), &common("abc")), crash_event(&c, &common("abc"))] {
+            assert_eq!((&e["properties"]["$ip"], &e["properties"]["$geoip_disable"]), (&json!("0.0.0.0"), &json!(true)), "{}", e["event"]);
+        }
     }
 
     #[test]

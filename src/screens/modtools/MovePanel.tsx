@@ -6,13 +6,13 @@
 // or that manager is open the buttons are off, with a tip saying what to close (the move would refuse anyway).
 import { useEffect, useRef, useState } from "react";
 import { dialogs, errorKind, errorText, imm, migrate, nrmm, shell, type ImmInfo, type MigrateMode, type NrmmInfo, type OtherManager } from "../../lib/api";
-import { emitApp, useGame } from "../../lib/store";
+import { allGames, emitApp, useGame } from "../../lib/store";
 import { useProgress } from "../../lib/progress";
-import { record, undo as undoOp } from "../../lib/history";
+import { record, toastUndo, type Entry } from "../../lib/history";
 import { gameShort } from "../../lib/games";
-import { notesText } from "../../lib/notes";
-import { offerDownloads } from "../../lib/bringIn";
-import { t, tn } from "../../lib/i18n";
+import { notesText, oxford } from "../../lib/notes";
+import { bringInAll, bringInChanged, findAll, foundNames, foundText, offerDownloads, onBringInChanged, recordBringIn, resultText, type Found } from "../../lib/bringIn";
+import { t, tb, tn } from "../../lib/i18n";
 import { Button, Confirm, Panel, formatBytes } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 
@@ -26,6 +26,9 @@ export function MovePanel() {
   const [immInfo, setImm] = useState<ImmInfo | null>(null);
   const [nrmmInfo, setNrmm] = useState<NrmmInfo | null>(null);
   const [others, setOthers] = useState<OtherManager[] | null>(null);
+  // every manager for every game, for the one button that brings them all in
+  const [everywhere, setEverywhere] = useState<Found[]>([]);
+  const [allStep, setAllStep] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -46,6 +49,7 @@ export function MovePanel() {
       imm.detect().then((i) => { if (on) setImm(i); }),
       nrmm.detect().then((i) => { if (on) setNrmm(i); }),
       migrate.detect(game, picked).then((l) => { if (on) setOthers(l); }),
+      findAll(allGames()).then((f) => { if (on) setEverywhere(f); }),
     ]).then((all) => {
       if (!on) return;
       const bad = all.find((r): r is PromiseRejectedResult => r.status === "rejected" && !quiet(r.reason));
@@ -54,22 +58,26 @@ export function MovePanel() {
     return () => { on = false; };
   }, [game, picked, tick]);
 
-  // IMM, NRMM or another manager opening or closing sends no event, so coming back to the window looks again
+  // an Undo or Redo of a bring-in, and coming back to the window (IMM, NRMM or another manager opening or closing sends
+  // no event), look again
   useEffect(() => {
     const back = () => setTick((n) => n + 1);
     window.addEventListener("focus", back);
-    return () => window.removeEventListener("focus", back);
+    const off = onBringInChanged(back);
+    return () => { window.removeEventListener("focus", back); off(); };
   }, []);
 
   if (!g || !game) return null;
   const again = () => { if (live.current) setTick((n) => n + 1); };
-  /** `openMods`: the message also has a button that opens the game's Mods folder, where moved mods went. */
-  const done = (notes: string[], fallback: string, undo?: () => Promise<void>, openMods = false) => {
+  /** `entry`: the step the message offers Undo for. `openMods`: it also has a button that opens the game's Mods folder,
+   *  where moved mods went. */
+  const done = (notes: string[], fallback: string, entry?: Entry, openMods = false) => {
     const bad = notes.filter((n) => /couldn't|can't/i.test(n));
     const good = notes.filter((n) => !bad.includes(n));
     const dir = g.modsDir;
     const open = openMods && dir ? { label: t("Open folder"), run: () => { void shell.openPath(dir).catch((e) => toast(errorText(e), true)); } } : undefined;
-    toast(good.length ? notesText(good) : fallback, false, undo ? { label: t("Undo"), run: undo } : open, undo ? open : undefined);
+    const text = good.length ? notesText(good) : fallback;
+    if (entry) toastUndo(entry, text, open); else toast(text, false, open);
     if (bad.length) toast(notesText(bad), true);
     emitApp({ type: "library-refresh", game });
     again();
@@ -101,15 +109,15 @@ export function MovePanel() {
         const left = await migrate.undo(r.undo);
         if (left.length) toast(notesText(left));
         emitApp({ type: "library-refresh", game });
-        again();
+        bringInChanged();
       },
       redo: async () => {
         r = await migrate.import(game, m.id, { mode, picked });
         emitApp({ type: "library-refresh", game });
-        again();
+        bringInChanged();
       },
     }, true);
-    done(r.notes, fallback, async () => { await undoOp(entry); });
+    done(r.notes, fallback, entry);
     offerDownloads(r.downloads);
   });
 
@@ -129,6 +137,24 @@ export function MovePanel() {
   };
 
   const empty = !immGame && !nrmmGame && list.length === 0;
+  // worth one button when there is more than one manager, or managers for another game too
+  const ready = everywhere.filter((f) => !f.running);
+  const offerAll = ready.length > 1 || ready.some((f) => f.game !== game);
+
+  const bringAll = () => job("all", async () => {
+    setAllStep(t("Bringing in mods"));
+    try {
+      const r = await bringInAll(ready, (what) => { if (live.current) setAllStep(t("Bringing in {what}", { what })); });
+      for (const g of r.games) emitApp({ type: "library-refresh", game: g });
+      const entry = recordBringIn(r, ready);
+      const head = resultText(r) ?? (r.problems.length ? t("Nothing came in.") : t("Everything was already here."));
+      if (entry) toastUndo(entry, head); else toast(head);
+      if (r.problems.length) toast(notesText(r.problems), true);
+      if (r.open.length) toast(tn(r.open.length, "{managers} was open, so nothing came from it. Close it, then bring the mods in here.", "{managers} were open, so nothing came from them. Close them, then bring the mods in here.", { managers: oxford(r.open) }), true);
+      offerDownloads(r.downloads);
+      again();
+    } finally { if (live.current) setAllStep(null); }
+  });
 
   return (
     <Panel id="others" title={t("Mods from other managers")} icon="swap" className="tp tp-imm">
@@ -141,6 +167,25 @@ export function MovePanel() {
         ? <p className="hint">{t("Looking for other mod managers")}</p>
         : empty && <p className="hint">{t("No other mod manager has {game} mods on this PC.", { game: gameShort(g) })}</p>}
       <ul className="tp-list tp-imm-list">
+        {offerAll && (
+          <li className="tp-imm-game row tp-imm-all">
+            <span className="tp-imm-name grow">
+              <strong>{t("Every manager and game at once")}</strong>
+              <span className="hint"> {allStep ?? foundText(ready)}</span>
+            </span>
+            <Button icon="swap" variant="primary" busy={busy === "all"} disabled={!!busy || !!gameOpen} onClick={() => {
+              const moving = foundNames(ready.filter((f) => f.kind !== "other"));
+              if (!moving.length) { void bringAll(); return; }
+              setAsk({
+                title: t("Bring in everything?"),
+                body: t("Mods from {managers} move into the Mods folder, so those managers won't list them any more, and Undo can't move them back. Nothing is deleted. Every other manager's mods are copied.", { managers: oxford(moving) }),
+                yes: t("Bring them in"),
+                run: bringAll,
+              });
+            }}
+              title={gameOpen ?? t("Brings in every manager below for every game, one after another. Undo takes the copies and profiles back")}>{t("Bring in everything")}</Button>
+          </li>
+        )}
         {immGame && (
           <li className="tp-imm-game row">
             <span className="tp-imm-name grow">
@@ -176,7 +221,7 @@ export function MovePanel() {
             <span className="tp-imm-name grow" title={m.place}>
               <strong>{m.name}</strong>
               <span className="hint"> {summary(m)}</span>
-              {m.notes.length > 0 && <span className="hint tp-imm-note"> {notesText(m.notes)}</span>}
+              {m.notes.length > 0 && <span className="hint tp-imm-note"> {tb(notesText(m.notes))}</span>}
             </span>
             {m.running
               ? <Button icon="refresh" onClick={again} title={t("{name} is open. Close it, then check again", { name: m.name })}>{t("Check again")}</Button>

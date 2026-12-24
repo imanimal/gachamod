@@ -44,13 +44,13 @@ export function MakerSwitchesSection() {
   return game ? <MigotoSection game={game} /> : null;
 }
 
-/** The switch for reloads when you go back to the game: the same setting as Settings, Mods (a per-game row there). */
+/** "Reload automatically": the same setting as Settings, Mods (a per-game row there). */
 function AutoReload({ game }: { game: GameState }) {
   const auto = autoReloadPref(game.id);
   const on = auto.use();
-  return <Toggle size="sm" label={t("When you go back")} checked={on}
-    onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))}
-    title={t("When you switch back to the game after a change, gachamod reloads the mods there")} />;
+  return <Toggle size="sm" label={t("Reload automatically")} checked={on}
+    onChange={(v) => void auto.set(v, v ? t("{game} reloads mods automatically", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))}
+    title={t("Changes you make in the menu over the game reload it by themselves when they need to. Changes made in gachamod wait until you press the game's reload key")} />;
 }
 
 function DevSection({ game }: { game: GameState }) {
@@ -108,9 +108,9 @@ function DevSection({ game }: { game: GameState }) {
               <Button size="sm" icon="refresh" onClick={load} title={t("Read the loader folder again")}>{t("Try again")}</Button></p>
           )}
           <div className="toolbar tools-open">
-            <Button icon="folder" onClick={() => open(game.importerDir)} disabled={!game.importerDir} title={t("Open the folder with d3dx.ini and Mods")}>{t("Loader folder")}</Button>
-            <Button icon="file" onClick={() => open(st?.d3dxIni)} disabled={!st?.d3dxIni} title={t("3DMigoto's main settings")}>d3dx.ini</Button>
-            <Button icon="file" onClick={() => open(st?.d3dxUserIni)} disabled={!st?.d3dxUserIni} title={t("Saved mod options")}>d3dx_user.ini</Button>
+            <Button icon="folder" onClick={() => open(game.importerDir)} disabled={!game.importerDir} title={game.importerDir ? t("Open the folder with d3dx.ini and Mods") : t("Set up a game first")}>{t("Loader folder")}</Button>
+            <Button icon="file" onClick={() => open(st?.d3dxIni)} disabled={!st?.d3dxIni} title={st?.d3dxIni ? t("3DMigoto's main settings") : t("This file isn't there yet")}>d3dx.ini</Button>
+            <Button icon="file" onClick={() => open(st?.d3dxUserIni)} disabled={!st?.d3dxUserIni} title={st?.d3dxUserIni ? t("Saved mod options") : t("This file isn't there yet")}>d3dx_user.ini</Button>
             <Button icon="folder" onClick={() => open(st?.shaderFixes.path)} disabled={!st?.shaderFixes.files} title={st?.shaderFixes.files ? t("Open the ShaderFixes folder") : t("No ShaderFixes folder yet")}>ShaderFixes</Button>
           </div>
           <div className="tools-dev">
@@ -128,14 +128,14 @@ function DevSection({ game }: { game: GameState }) {
             </div>
             <div className="tools-dev-row">
               <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. It rebuilds on the next start", "{size}, {n} files. It rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : pending}</span></span>
-              <Button icon="folder" onClick={() => open(st?.shaderCache.path)} disabled={!st?.shaderCache.files} title={t("Open the ShaderCache folder")}>{t("Open")}</Button>
+              <Button icon="folder" onClick={() => open(st?.shaderCache.path)} disabled={!st?.shaderCache.files} title={st?.shaderCache.files ? t("Open the ShaderCache folder") : t("There are none yet")}>{t("Open")}</Button>
               <Button icon="trash" busy={busy === "cache"} disabled={!st?.shaderCache.bytes || game.running} title={game.running ? t("Close the game first") : t("Delete the shader cache. The game rebuilds it on the next start")}
                 onClick={() => void run("cache", () => dev.clearShaderCache(game.id))}>{t("Clear")}</Button>
             </div>
             <div className="tools-dev-row">
               <span><b>{t("Frame dumps")}</b><span className="hint">{st ? t("{size} in FrameAnalysis folders in the loader folder", { size: formatBytes(st.frameDumps.bytes) }) : pending}</span></span>
-              <Button icon="folder" onClick={() => open(st?.frameDumps.path)} disabled={!st?.frameDumps.bytes} title={t("Open the loader folder. The FrameAnalysis folders are in it")}>{t("Open")}</Button>
-              <Button icon="trash" busy={busy === "dumps"} disabled={!st?.frameDumps.bytes} title={t("Move the FrameAnalysis folders to the Recycle Bin")}
+              <Button icon="folder" onClick={() => open(st?.frameDumps.path)} disabled={!st?.frameDumps.bytes} title={st?.frameDumps.bytes ? t("Open the loader folder. The FrameAnalysis folders are in it") : t("There are none yet")}>{t("Open")}</Button>
+              <Button icon="trash" busy={busy === "dumps"} disabled={!st?.frameDumps.bytes} title={st?.frameDumps.bytes ? t("Move the FrameAnalysis folders to the Recycle Bin") : t("There are none yet")}
                 onClick={() => void run("dumps", async () => { const b = await dev.clearFrameDumps(game.id); toast(t("Moved {size} of frame dumps to the Recycle Bin", { size: formatBytes(b) })); })}>{t("Delete")}</Button>
             </div>
             <div className="tools-dev-row">
@@ -152,7 +152,7 @@ function DevSection({ game }: { game: GameState }) {
           <div className="tools-log">
             <div className="row"><b className="grow">{t("3DMigoto log")}</b>{st?.log.bytes ? <Badge>{formatBytes(st.log.bytes)}</Badge> : null}
               <Button size="sm" variant="ghost" icon="refresh" onClick={loadLog} title={t("Read the log again")}>{t("Refresh")}</Button>
-              <Button size="sm" variant="ghost" icon="external" disabled={!st?.log.bytes} onClick={() => open(st?.log.path)} title={t("Open the log file")}>{t("Open")}</Button>
+              <Button size="sm" variant="ghost" icon="external" disabled={!st?.log.bytes} onClick={() => open(st?.log.path)} title={st?.log.bytes ? t("Open the log file") : t("This file isn't there yet")}>{t("Open")}</Button>
               <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "migoto" })}
                 title={t("Goes to Mod maker switches below: the log level, hunting mode, and the rest of 3DMigoto's switches")}>{t("Log settings")}</Button>
             </div>

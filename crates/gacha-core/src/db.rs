@@ -28,6 +28,8 @@ pub struct Db { pub conn: Connection }
 /// The database as the app shares it. Long file work (scans, installs, packs) takes this and locks only for the
 /// moments it reads or writes rows, so the UI never waits on a big copy.
 pub type Shared = std::sync::Arc<std::sync::Mutex<Db>>;
+/// The locked database, as `Shared::lock` gives it.
+pub type Guard<'a> = std::sync::MutexGuard<'a, Db>;
 
 /// One copy of the database a day, the last five kept, in `backups/` beside it.
 fn backup_daily(path: &Path) {
@@ -50,6 +52,9 @@ fn backup_daily(path: &Path) {
 }
 
 impl Db {
+    /// Put it where every job can lock it.
+    pub fn shared(self) -> Shared { std::sync::Arc::new(std::sync::Mutex::new(self)) }
+
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
         backup_daily(path);
@@ -67,6 +72,20 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Db { conn })
     }
+
+    /// Another connection to the same file that writes too, for a job that reads files or draws for many seconds and
+    /// would keep the shared lock all that time. What it read can be old by the time it writes: `changes` says whether
+    /// anything else was written since.
+    pub fn second(&self) -> Result<Db> {
+        let path = self.conn.path().filter(|p| !p.is_empty()).ok_or_else(|| Error::Db("the database has no file to open again".into()))?;
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(Db { conn })
+    }
+
+    /// A number that is another one after any other connection wrote to the file.
+    pub fn changes(&self) -> i64 { self.conn.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap_or(0) }
 
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -98,13 +117,10 @@ impl Db {
     }
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
-        // watching Mods folders turned on or off, wherever it was written (Settings, an import, its undo)
-        if key == crate::watch::SETTING { crate::watch::resync(); }
         Ok(())
     }
     pub fn clear_setting(&self, key: &str) -> Result<()> {
         self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
-        if key == crate::watch::SETTING { crate::watch::resync(); }
         Ok(())
     }
     /// A JSON setting, or `None` when missing or unreadable.
@@ -154,6 +170,20 @@ mod tests {
         assert_eq!(r.setting("a").unwrap().as_deref(), Some("1"));
         assert!(r.set_setting("b", "2").is_err());
         assert!(Db::memory().unwrap().reader().is_err());
+    }
+
+    #[test]
+    fn a_second_connection_writes_and_sees_what_the_first_wrote() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Db::open(&d.path().join("gachamod.sqlite")).unwrap();
+        let two = db.second().unwrap();
+        let was = two.changes();
+        two.set_setting("mine", "1").unwrap();
+        assert_eq!(two.changes(), was, "its own writes don't count");
+        assert_eq!(db.setting("mine").unwrap().as_deref(), Some("1"));
+        db.set_setting("a", "1").unwrap();
+        assert_ne!(two.changes(), was);
+        assert_eq!(two.setting("a").unwrap().as_deref(), Some("1"));
     }
 
     #[test]

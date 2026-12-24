@@ -1,8 +1,21 @@
 //! Turning an archive or a folder into mods in the library: extract to staging, find the mod folders inside, place
 //! them under Mods, write sidecars. Owner: ONLINE area (docs/spec.md, "Installing").
 
+mod addon;
+mod game_files;
+mod kind;
+pub(crate) use kind::what_it_is;
+mod mod_files;
+mod parts;
+#[cfg(test)]
+mod tree_tests;
+
 use crate::error::{Error, Result};
 use crate::model::{ModEntry, ModSource, Sidecar, DISABLED_PREFIX};
+pub use addon::{loose_fixes, move_in, LooseFix, MovedIn};
+use game_files::game_folder_in;
+pub use game_files::put_in_game;
+use parts::{bundle_groups, combine, folders_of, keep_part_states, plural_parts, BundleGroup};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,10 +36,45 @@ pub struct InstallMeta {
     /// Update in place: the library id of the mod this replaces (its folder, sidecar id, enabled state and saved
     /// variables are kept; the old files go to the trash as "replaced").
     pub replaces: Option<String>,
+    /// Mods the page says this one needs, or links to as the one it changes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<NeededMod>,
+    /// The page has another file that can be the mod itself (more than an ini or two).
+    pub others: bool,
+    /// What the page says, as plain text (its first few thousand letters): a mod you have that is named there is the one a fix
+    /// is for.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    /// The page says to put the files into another mod's folder.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub into_other: bool,
+    /// Passwords the page gives for its archives.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passwords: Vec<String>,
     /// Settings from a shared .gmod link list, one per mod to make from this file. They pick the archive's
     /// folders (no question), and set each mod's id, name, folder, on/off state, options and key edits.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub setups: Vec<ModSetup>,
+}
+
+/// A GameBanana mod that another one goes with.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeededMod {
+    pub id: u64,
+    pub name: String,
+    /// In the page's list of requirements, not just linked in its text.
+    pub required: bool,
+}
+
+/// A button beside the line that says why a file didn't go in Mods.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", tag = "do")]
+pub enum NextStep {
+    /// Copy the files into the game's own folder (`put_in_game`).
+    GameFolder,
+    /// Open the page of the mod they belong to.
+    GetMod { id: u64, name: String },
 }
 
 /// How a shared mod was set up on the PC it came from (see `InstallMeta::setups`).
@@ -46,6 +94,16 @@ pub struct ModSetup {
     pub keys: Vec<crate::keys::KeyChange>,
     /// Its keys work only while the character is on screen (gachamod's fix).
     pub on_screen: bool,
+    /// Its parts, on or off (library::parts). They also say which of an archive's folders it is made of.
+    pub parts: Vec<crate::library::ModPart>,
+    /// The sender's own picture for it, taken out of the .gmod file (pack.rs).
+    pub picture: Option<String>,
+    /// The profile that was here already and that the player picked for it (`profiles::arrived`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<i64>,
+    /// With `profile`: ids of the same character's mods that came with it and stay on next to it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
 }
 
 /// A mod folder found inside an extracted archive.
@@ -59,6 +117,11 @@ pub struct Candidate {
     pub size: u64,
     /// An image found in the folder, as an absolute path.
     pub preview: Option<String>,
+    /// A mod you have: marked for adults, and its GameBanana page, for whether the picture shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -67,6 +130,12 @@ pub struct InstallOutcome {
     pub installed: Vec<ModEntry>,
     /// Several candidates and no choice yet: the UI asks, then calls again with `choose`.
     pub needs_choice: Option<Vec<Candidate>>,
+    /// The choice is between looks of the same files, so taking all of them is no answer.
+    #[serde(default)]
+    pub looks: bool,
+    /// The choice is which installed mod the files go into, or none (a mod of its own).
+    #[serde(default)]
+    pub home: bool,
     pub notes: Vec<String>,
     /// The file was a bundle of separate mods, each installed on its own (not variants of one mod).
     #[serde(default)]
@@ -74,12 +143,18 @@ pub struct InstallOutcome {
     /// A folder outside the mod's own that got files (ShaderFixes, Mods/BufferValues), for a button that shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader_fixes: Option<String>,
-    /// gachamod didn't know where the files go and put them in Mods as they came: why, for the Downloads row.
+    /// Nothing in it is a mod for the game's loader, so nothing went in: what it is, for the Downloads row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unsure: Option<String>,
+    pub elsewhere: Option<String>,
+    /// What gachamod can do about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<NextStep>,
     /// The file only had textures or model files for a mod you have, and they replaced that mod's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_in: Option<ModEntry>,
+    /// The backup that takes the files out of that mod again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
 }
 
 /// What an install is doing, for the Downloads list: the step ("Unpacking Lucia-Velvet v1.0.zip (3 of 18)"), how far
@@ -121,19 +196,34 @@ fn progress(now: bool, change: impl FnOnce(&mut InstallProgress)) {
     });
 }
 
+/// "1.4 GB", "820 MB". From 1,000 MB on it's GB, so nothing reads "1022 MB" (ui/kit.tsx formatBytes does the same).
 pub(crate) fn size_text(b: u64) -> String {
     let mb = b as f64 / 1_048_576.0;
-    if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{} MB", mb.round() as u64) }
+    if mb >= 999.5 { format!("{:.1} GB", mb / 1024.0) } else { format!("{} MB", mb.round() as u64) }
 }
 
-/// Extract `a`, with the step saying `what` and how much is out so far.
-fn extract_shown(a: &Path, dest: &Path, what: &str) -> Result<Vec<String>> {
+/// Extract `a`, with the step saying `what` and how much is out so far. When it wants a password, `passwords` (from the
+/// mod's page) are tried in turn.
+fn extract_shown(a: &Path, dest: &Path, what: &str, passwords: &[String]) -> Result<Vec<String>> {
     progress(true, |p| p.step = what.to_string());
-    let mut bytes = 0u64;
-    crate::archive::extract_with(a, dest, &mut |n| {
-        bytes += n;
-        progress(false, |p| p.step = format!("{what}, {} out so far", size_text(bytes)));
-    })
+    let go = |password: Option<&str>| {
+        let mut bytes = 0u64;
+        crate::archive::extract_with(a, dest, password, &mut |n| {
+            bytes += n;
+            progress(false, |p| p.step = format!("{what}, {} out so far", size_text(bytes)));
+        })
+    };
+    let mut r = go(None);
+    for p in passwords {
+        if !matches!(&r, Err(e) if crate::archive::is_locked(e)) { break; }
+        let _ = fs::remove_dir_all(dest);
+        r = go(Some(p));
+    }
+    match r {
+        Err(e) if crate::archive::is_locked(&e) && !passwords.is_empty() => Err(Error::Archive(format!(
+            "This archive has a password, and gachamod couldn't open it with the one on the mod's page ({}). Unpack it with 7-Zip, then drop the folder on gachamod", crate::ini::oxford(passwords, 3)))),
+        r => r,
+    }
 }
 
 /// The file the runner saves a remote preview to, inside the staging folder (any image extension).
@@ -144,7 +234,8 @@ const ARCHIVE_EXT: &[&str] = &["zip", "7z", "rar"];
 /// Folder names that say nothing about the mod, so a wrapper folder's own name is kept instead.
 const GENERIC: &[&str] = &["mod", "mods", "files", "file", "main", "content", "data", "folder", "new folder", "extracted", "download"];
 
-fn ext_of(p: &Path) -> String { p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default() }
+/// A file called just ".ini" is an ini too: the loader reads it.
+fn ext_of(p: &Path) -> String { name_of(p).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default() }
 fn name_of(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
 
 fn skipped(name: &str) -> bool {
@@ -190,6 +281,7 @@ fn outside_files(inner: &Path) -> Vec<PathBuf> {
         out
     };
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for e in walkdir::WalkDir::new(inner).max_depth(3).into_iter().flatten().filter(|e| e.file_type().is_file() && is_mod_ini(e.path())) {
         // a real mod ini is at most a few MB; a huge one (a packed archive bomb) is never read into memory
         if e.metadata().map_or(true, |m| m.len() > crate::ini::FULL_MAX) { continue; }
@@ -200,7 +292,7 @@ fn outside_files(inner: &Path) -> Vec<PathBuf> {
             if l.starts_with(';') || l.starts_with('[') { continue; }
             let Some((_, v)) = l.split_once('=') else { continue };
             let v = v.trim().trim_matches('"');
-            if !v.contains("..") || Path::new(v).is_absolute() { continue; }
+            if !v.contains("..") || Path::new(v).is_absolute() || !seen.insert((base.clone(), v.to_string())) { continue; }
             let Some(p) = crate::ini::find_ci(&base, v).map(norm) else { continue };
             if !p.starts_with(inner) && !out.contains(&p) { out.push(p); }
         }
@@ -208,13 +300,16 @@ fn outside_files(inner: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Folders beside the picked parts that no part is but the parts load files from (`../textures/Body.dds`): an
-/// archive of a character, a weapon and icons that share one `textures` folder. Only folders without inis, so a
-/// variant that wasn't picked never comes along.
+/// `shared_beside` for the picked parts: an archive of a character, a weapon and icons that share one `textures` folder.
 fn shared_folders(staging: &Path, chosen: &[Candidate]) -> Vec<PathBuf> {
-    let parts: Vec<PathBuf> = chosen.iter().map(|c| staging.join(&c.key)).collect();
+    shared_beside(&chosen.iter().map(|c| staging.join(&c.key)).collect::<Vec<_>>())
+}
+
+/// Folders beside the parts that no part is but the parts load files from (`../textures/Body.dds`). Only folders
+/// without inis, so a variant that wasn't picked never comes along.
+pub(crate) fn shared_beside(parts: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
-    for src in &parts {
+    for src in parts {
         let Some(parent) = src.parent() else { continue };
         for f in outside_files(src) {
             let Some(first) = f.strip_prefix(parent).ok().and_then(|r| r.components().next()) else { continue };
@@ -262,7 +357,7 @@ fn walk(staging: &Path, dir: &Path, label: Option<String>, inherited_preview: Op
         let (ini_count, size) = tree_facts(dir);
         let label = label.or(own_name).unwrap_or_else(|| "Mod".into());
         let preview = own_image(dir).or(inherited_preview).map(|p| p.to_string_lossy().into_owned());
-        out.push(Candidate { key: rel_key(staging, dir), label, ini_count, size, preview });
+        out.push(Candidate { key: rel_key(staging, dir), label, ini_count, size, preview, ..Default::default() });
         return;
     }
     let kids: Vec<PathBuf> = child_dirs(dir).into_iter().filter(|c| leads_to_ini(c)).collect();
@@ -271,7 +366,7 @@ fn walk(staging: &Path, dir: &Path, label: Option<String>, inherited_preview: Op
         let (ini_count, size) = tree_facts(dir);
         let label = label.or(own_name).unwrap_or_else(|| "Mod".into());
         let preview = own_image(dir).or(inherited_preview).map(|p| p.to_string_lossy().into_owned());
-        out.push(Candidate { key: rel_key(staging, dir), label, ini_count, size, preview });
+        out.push(Candidate { key: rel_key(staging, dir), label, ini_count, size, preview, ..Default::default() });
     } else if kids.len() == 1 {
         // a wrapper folder: the mod is the one folder inside; keep the outer name when the inner one says nothing
         let inner = &kids[0];
@@ -337,17 +432,17 @@ fn new_staging(data_dir: &Path) -> Result<PathBuf> {
 
 /// Extract an archive (zip, 7z, rar) into a fresh staging folder under `<data>/staging/` and return it. Archives
 /// inside it are unpacked too, a few levels deep (see `unpack_nested`).
-pub fn stage(data_dir: &Path, archive: &Path) -> Result<PathBuf> {
+fn stage(data_dir: &Path, archive: &Path, passwords: &[String]) -> Result<PathBuf> {
     let dir = new_staging(data_dir)?;
-    match stage_into(archive, &dir) {
+    match stage_into(archive, &dir, passwords) {
         Ok(()) => Ok(dir),
         Err(e) => { let _ = fs::remove_dir_all(&dir); Err(e) }
     }
 }
 
-fn stage_into(archive: &Path, dir: &Path) -> Result<()> {
-    extract_shown(archive, dir, &format!("Unpacking {}", name_of(archive)))?;
-    unpack_nested(dir);
+fn stage_into(archive: &Path, dir: &Path, passwords: &[String]) -> Result<()> {
+    extract_shown(archive, dir, &format!("Unpacking {}", name_of(archive)), passwords)?;
+    unpack_nested(dir, passwords);
     Ok(())
 }
 
@@ -381,7 +476,7 @@ fn later_volume(p: &Path) -> bool {
 /// into a folder named after it beside it, and again for archives those held, up to `NESTED_DEPTH` levels in all.
 /// A bundle of mods (a zip of zips, or a folder of rars) becomes one staging tree. An inner archive that won't open
 /// is left as it is and noted.
-pub fn unpack_nested(dir: &Path) {
+fn unpack_nested(dir: &Path, passwords: &[String]) {
     let mut nested = read_nested(dir);
     let mut done = 0;
     for _ in 1..NESTED_DEPTH {
@@ -405,7 +500,7 @@ pub fn unpack_nested(dir: &Path) {
             let stem = a.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "inner".into());
             let stem = stem.rsplit_once(".part1").map(|(s, _)| s.to_string()).unwrap_or(stem);
             let target = unique_child(parent, &sanitize_name(&stem));
-            match extract_shown(&a, &target, &format!("Unpacking {} ({} of {n})", name_of(&a), k + 1)) {
+            match extract_shown(&a, &target, &format!("Unpacking {} ({} of {n})", name_of(&a), k + 1), passwords) {
                 Ok(_) => {
                     nested.origins.push(rel_key(dir, &target));
                     let _ = fs::remove_file(&a);
@@ -433,9 +528,12 @@ pub fn unpack_nested(dir: &Path) {
 
 /// Stage an archive, or copy a folder (never move the user's own folder) into a fresh staging folder. Archives in a
 /// copied folder are unpacked as for an archive.
-pub fn stage_any(data_dir: &Path, path: &Path) -> Result<PathBuf> {
+pub fn stage_any(data_dir: &Path, path: &Path) -> Result<PathBuf> { stage_with(data_dir, path, &[]) }
+
+/// `stage_any` for a download whose page may give the archive's password (`InstallMeta::passwords`).
+pub fn stage_with(data_dir: &Path, path: &Path, passwords: &[String]) -> Result<PathBuf> {
     if !path.exists() { return Err(Error::Invalid(format!("\"{}\" isn't there anymore", name_of(path)))); }
-    if !path.is_dir() { return stage(data_dir, path); }
+    if !path.is_dir() { return stage(data_dir, path, passwords); }
     // a folder that holds gachamod's own data would copy its copy into itself until the drive is full
     let root = staging_root(data_dir);
     fs::create_dir_all(&root)?;
@@ -448,8 +546,8 @@ pub fn stage_any(data_dir: &Path, path: &Path) -> Result<PathBuf> {
     let dir = new_staging(data_dir)?;
     let target = dir.join(sanitize_name(&name_of(path)));
     progress(true, |p| p.step = format!("Copying {}", name_of(path)));
-    match copy_dir(path, &target) {
-        Ok(()) => { unpack_nested(&dir); Ok(dir) }
+    match copy_dir(path, &target, bytes) {
+        Ok(()) => { unpack_nested(&dir, passwords); Ok(dir) }
         Err(e) => { let _ = fs::remove_dir_all(&dir); Err(e) }
     }
 }
@@ -510,8 +608,10 @@ pub fn unique_child(parent: &Path, name: &str) -> PathBuf {
     (2..1000).map(|i| format!("{name} ({i})")).find(|n| !clash(n)).map(|n| parent.join(n)).unwrap_or_else(|| parent.join(format!("{name} ({})", crate::db::now())))
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+/// `bytes`: what `from` holds. One big mod can take many seconds, so a job's bar moves with them.
+fn copy_dir(from: &Path, to: &Path, bytes: u64) -> Result<()> {
     fs::create_dir_all(to)?;
+    let mut done = 0;
     for e in walkdir::WalkDir::new(from).min_depth(1) {
         let e = e.map_err(|e| Error::Io(e.into()))?;
         let Ok(rel) = e.path().strip_prefix(from) else { continue };
@@ -519,7 +619,8 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
         if e.file_type().is_dir() { fs::create_dir_all(&t)?; }
         else if e.file_type().is_file() {
             if let Some(p) = t.parent() { fs::create_dir_all(p)?; }
-            fs::copy(e.path(), &t)?;
+            done += fs::copy(e.path(), &t)?;
+            crate::progress::step(done as usize, bytes as usize);
         }
     }
     Ok(())
@@ -588,7 +689,7 @@ fn copy_across(from: &Path, to: &Path) -> Result<()> {
     if let Err(e) = fs::create_dir(to) {
         return Err(if e.kind() == std::io::ErrorKind::AlreadyExists { taken(to) } else { e.into() });
     }
-    let copied = copy_dir(from, to).and_then(|()| match move_facts(to)? {
+    let copied = crate::progress::part(0.0, 0.9, || copy_dir(from, to, bytes)).and_then(|()| match move_facts(to)? {
         (f, b, _) if (f, b) == (files, bytes) => Ok(()),
         _ => Err(Error::Conflict(format!("The copy of \"{}\" on the other drive came out different, so the original was kept", name_of(from)))),
     });
@@ -644,6 +745,15 @@ fn entry_for(game: &str, mods_dir: &Path, dir: &Path, sc: &Sidecar) -> ModEntry 
 /// keys; empty means "all when there is one, else ask" (returns `needs_choice`). The staging folder is removed in
 /// every outcome except `needs_choice`.
 pub fn place(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String]) -> Result<InstallOutcome> {
+    place_as(db, data_dir, game, staging, meta, choose, false)
+}
+
+/// `place` with every candidate picked when there are several. Only looks of the same files still ask (`looks`).
+pub fn place_all(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta) -> Result<InstallOutcome> {
+    place_as(db, data_dir, game, staging, meta, &[], true)
+}
+
+fn place_as(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String], every: bool) -> Result<InstallOutcome> {
     // everything in `staging` is moved out and the rest removed, so it must be gachamod's own
     let root = staging_root(data_dir);
     if !strictly_inside(&root, staging) || fs::symlink_metadata(staging).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -654,7 +764,14 @@ pub fn place(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path
     let _busy = crate::progress::hold();
     let _hold = crate::watch::hold(game);
     // files with a fixed place go in on the first call only: a second one answers a choice from the same files
-    let r = if choose.is_empty() { place_first(db, data_dir, game, staging, meta) } else { place_inner(db, data_dir, game, staging, meta, choose) };
+    let r = if choose.is_empty() { place_first(db, data_dir, game, staging, meta, every) }
+        else if choose[0] == addon::ALONE { lock(db).and_then(|d| addon::remember(&d, game, meta, addon::ALONE)).and_then(|()| place_inner(db, data_dir, game, staging, meta, &[], false)) }
+        else if choose[0].starts_with(addon::HOME) { addon::put_answer(db, game, staging, meta, &meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "The fix".into()), &choose[0]) }
+        else if kind::has_mod(staging) { place_inner(db, data_dir, game, staging, meta, choose, false) }
+        else {
+            let name = meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "the mod".into());
+            mod_files::place(db, game, staging, meta, &name, choose, None).and_then(|o| o.ok_or_else(|| Error::Invalid("The mod these files go into isn't there anymore".into())))
+        };
     if !matches!(&r, Ok(o) if o.needs_choice.is_some()) { let _ = remove_scratch(&root, staging); }
     r
 }
@@ -677,21 +794,39 @@ const LOADER_FILES: &[&str] = &["d3d11.dll", "d3dx.ini", "d3dx_user.ini", "d3dco
 
 /// Files for making a mod rather than playing it: Blender scenes, 3D models and image editor projects. Mod pages
 /// often list them as a separate download ("enhanced_xingqiu_blend.7z").
-const EDITING_EXT: &[&str] = &["blend", "blend1", "fbx", "obj", "mtl", "dae", "glb", "gltf", "psd", "xcf", "kra", "spp", "sbsar", "ma", "mb", "max"];
+const EDITING_EXT: &[&str] = &["blend", "blend1", "blend2", "fbx", "obj", "mtl", "dae", "glb", "gltf", "pmx", "fmt", "psd", "psb", "xcf", "kra", "pdn", "clip", "afphoto", "afdesign", "spp", "sbs", "sbsar", "ztl", "ma", "mb", "max"];
 
-/// Unpacked files that hold something to install: a mod's .ini, or shader fixes and other files with a fixed place.
-/// A Blender file, textures or a readme alone don't. The queue tries the mod's next file when this is false.
-pub fn holds_a_mod(staging: &Path) -> bool {
-    all_files(staging).iter().any(|f| is_mod_ini(f) || is_shader_name(&name_of(f)))
-        || FIXED_PLACES.iter().any(|p| !fixed_files(staging, p.folder).0.is_empty())
+/// What a file that gachamod picked itself turned out to be, once unpacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// The queue stays with this file.
+    Mod,
+    /// An update or add-on over the files of a mod that isn't here yet: the queue installs the page's next file first.
+    AddOn,
+    /// A Blender file, textures or a readme alone: the queue takes the page's next file instead.
+    Nothing,
 }
 
-/// The first `place` call: files with a fixed place go there, then the mods. Files nothing says where to put go in
-/// Mods as they came, marked so the library lists them, and the outcome says so (`unsure`).
-fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta) -> Result<InstallOutcome> {
+pub fn holds(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta) -> Holds {
+    if !holds_a_mod(staging) { return Holds::Nothing; }
+    if addon::is_waiting(db, game, staging, meta) { Holds::AddOn } else { Holds::Mod }
+}
+
+/// Unpacked files that hold something to install: a mod's .ini, or shader fixes and other files with a fixed place.
+fn holds_a_mod(staging: &Path) -> bool {
+    kind::has_mod(staging) || (!kind::is_loader_copy(staging) && (all_files(staging).iter().any(|f| is_shader_name(&name_of(f)))
+        || FIXED_PLACES.iter().any(|p| !fixed_files(staging, p.folder).0.is_empty())))
+}
+
+/// The first `place` call: files with a fixed place go there, then the mods. When nothing in it is a mod for the loader,
+/// textures go into the mod they belong to, and for the rest the outcome says what it is (`elsewhere`).
+fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, every: bool) -> Result<InstallOutcome> {
     let name = meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "the mod".into());
     let mut notes = Vec::new();
     let mut shown = None;
+    // before anything else: its ShaderFixes and libraries are the loader's, not the mod's
+    let own_loader = kind::drop_loader(staging);
+    kind::drop_mac_files(staging);
     // copies of libraries the loader ships (ORFix in a BufferValues folder): a second copy breaks the mods using it
     let libs = loader_libs(db, game);
     let copies = library_copies(&libs, staging);
@@ -716,8 +851,7 @@ fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         shown.get_or_insert(dir);
         for f in folders { let _ = fs::remove_dir_all(f); }
     }
-    let no_mod = find_roots(staging)?.is_empty();
-    if no_mod {
+    if !kind::has_mod(staging) {
         let loose: Vec<(PathBuf, String)> = all_files(staging).into_iter().filter(|f| is_shader_name(&name_of(f))).map(|f| { let n = name_of(&f); (f, n) }).collect();
         if !loose.is_empty() {
             let (note, dir) = add_fixed(db, game, &name, &FIXED_PLACES[0], &loose)?;
@@ -725,44 +859,89 @@ fn place_first(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             shown.get_or_insert(dir);
             for (f, _) in &loose { let _ = fs::remove_file(f); }
         }
+        // nothing but a readme or pictures is left once the shared files are in
+        let rest = all_files(staging).into_iter().any(|f| !is_side_file(staging, &f));
+        if shown.is_some() && !rest { return Ok(InstallOutcome { notes, shader_fixes: shown, ..Default::default() }); }
+        let broken = read_nested(staging).broken;
+        if !broken.is_empty() { return Err(Error::Invalid(format!("No mod found inside. Couldn't open {}", broken.join(", ")))); }
+        if let Some(own) = &own_loader {
+            notes.push(if own.is_empty() { "This is a copy of the mod loader itself, not a mod. gachamod uses the loader you have, so nothing was installed".into() }
+                else { format!("This is a copy of the mod loader with the author's own shaders in it ({}), not a mod. gachamod uses the loader you have, so nothing was installed", crate::ini::oxford(own, 3)) });
+            return Ok(InstallOutcome { elsewhere: notes.last().cloned(), notes, shader_fixes: shown, ..Default::default() });
+        }
+        let mut o = not_a_mod(db, game, staging, meta, &name)?;
+        o.notes.splice(0..0, notes);
+        o.shader_fixes = shown;
+        return Ok(o);
     }
-    let mut unsure = None;
-    if no_mod {
-        let left: Vec<PathBuf> = all_files(staging).into_iter().filter(|f| !is_side_file(staging, f)).collect();
-        if left.is_empty() && shown.is_some() {
-            return Ok(InstallOutcome { notes, shader_fixes: shown, ..Default::default() });
-        }
-        if !left.is_empty() && left.iter().all(|f| EDITING_EXT.contains(&ext_of(f).as_str())) {
-            return Err(Error::Invalid("It only has files for editing the mod (like a .blend file), nothing the game loads. Install another file from the mod's download page".into()));
-        }
-        // textures or model files named like files in a mod you have (another texture from the same mod page): they
-        // go into that mod, with a backup
-        if let Some((entry, note)) = replace_in_mod(db, game, meta, &name, &left)? {
-            notes.push(note);
-            return Ok(InstallOutcome { notes, shader_fixes: shown, replaced_in: Some(entry), ..Default::default() });
-        }
-        if !left.is_empty() {
-            let kids = child_dirs(staging);
-            let root_files = entries(staging).into_iter().any(|e| e.is_file() && !is_side_file(staging, &e));
-            let home = if kids.len() == 1 && !root_files { kids[0].clone() } else { staging.to_path_buf() };
-            fs::write(home.join(crate::model::SIDECAR_FILE), serde_json::to_string(&Sidecar::default())?)?;
-            let loader: Vec<String> = left.iter().map(|f| name_of(f)).filter(|n| LOADER_FILES.iter().any(|l| n.eq_ignore_ascii_case(l))).collect();
-            unsure = Some(if loader.is_empty() {
-                "gachamod couldn't tell where these files go, so it put them in Mods as they came. The mod's download page says where they belong".to_string()
-            } else {
-                format!("It has {}, which replaces part of the mod loader, so gachamod put everything in Mods as it came. The mod's download page says what to do", loader.join(", "))
-            });
+    if meta.setups.is_empty() {
+        if let Some(mut o) = addon::place(db, game, staging, meta, &name)? {
+            o.notes.splice(0..0, notes);
+            o.shader_fixes = shown;
+            return Ok(o);
         }
     }
-    let mut o = place_inner(db, data_dir, game, staging, meta, &[])?;
-    if o.needs_choice.is_none() {
-        if let Some(u) = &unsure { notes.push(u.clone()); }
-        o.unsure = unsure;
+    match own_loader.as_deref() {
+        None => {}
+        Some([]) => notes.push("Left out the mod loader that came with it. You already have one".into()),
+        Some(own) => notes.push(format!("Left out the mod loader that came with it, and the shaders the author added to it: {}. You already have a loader", crate::ini::oxford(own, 3))),
+    }
+    let mut o = place_inner(db, data_dir, game, staging, meta, &[], every)?;
+    // a mod the page lists as needed, that isn't here
+    if !o.installed.is_empty() && meta.needs.iter().any(|n| n.required) {
+        let have = { let d = lock(db)?; crate::library::list(&d, game)? };
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let there = |n: &NeededMod| have.iter().any(|m| m.source.as_ref().is_some_and(|s| s.mod_id == n.id) || (plain(&n.name).len() > 4 && plain(&m.name).contains(&plain(&n.name))));
+        if let Some(n) = meta.needs.iter().find(|n| n.required && !n.name.is_empty() && !n.name.to_lowercase().contains("optional") && !there(n)) {
+            notes.push(format!("The mod also needs {}, which you don't have", n.name));
+            o.next = Some(NextStep::GetMod { id: n.id, name: n.name.clone() });
+        }
     }
     // with a choice to make, the notes ride along for the call that answers it (the queue adds them to its outcome)
     o.notes.extend(notes);
     o.shader_fixes = shown;
     Ok(o)
+}
+
+/// Files with no mod for the loader among them: textures and shaders go into the mod they were made for, and anything else
+/// stays out of Mods, where it would do nothing.
+fn not_a_mod(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta, name: &str) -> Result<InstallOutcome> {
+    use kind::Kind;
+    let Some(k) = kind::kind_of(staging) else {
+        return Err(Error::Invalid("Nothing inside goes in the Mods folder (it has no .ini file). The mod's download page says where the files go".into()));
+    };
+    let mut next = None;
+    let files = |of: &dyn Fn(&Path) -> bool| -> String {
+        let mut v: Vec<String> = all_files(staging).iter().filter(|f| of(f)).map(|f| name_of(f)).collect();
+        v.sort_by_key(|n| n.to_lowercase());
+        v.dedup();
+        crate::ini::oxford(&v, 2)
+    };
+    let line = match k {
+        Kind::ModFiles => {
+            if let Some(o) = mod_files::place(db, game, staging, meta, name, &[], None)? { return Ok(o); }
+            let have = { let d = lock(db)?; crate::library::list(&d, game)? };
+            let there = |id: u64| have.iter().any(|m| m.source.as_ref().is_some_and(|s| s.mod_id == id));
+            match meta.needs.iter().find(|n| !there(n.id)) {
+                Some(n) => {
+                    next = Some(NextStep::GetMod { id: n.id, name: n.name.clone() });
+                    if n.name.is_empty() { "These files go into another mod, which you don't have. Install that one first, then this one again".into() }
+                    else { format!("These files go into {}, a mod you don't have. Install that one first, then this one again", n.name) }
+                }
+                None => "These files replace files of another mod, and none of your mods has files with these names. The mod's page says which one they are for".into(),
+            }
+        }
+        Kind::GameFiles => {
+            if game_folder_in(db, game, staging).is_some() {
+                next = Some(NextStep::GameFolder);
+                "These files go in the game's own folder, not in Mods. gachamod can put them there and keeps a backup of the ones they replace".into()
+            } else { k.line().unwrap_or_default() }
+        }
+        Kind::GameSettings => format!("This is a settings file for the game itself ({}), not a mod. The mod's page says where it goes", files(&|f| is_mod_ini(f))),
+        Kind::LoaderFiles => format!("Inside is {}, part of the mod loader, so nothing was installed. gachamod leaves your loader as it is. If mods don't show in the game, the mod's page says what to change", files(&|f| LOADER_FILES.contains(&name_of(f).to_ascii_lowercase().as_str()))),
+        k => k.line().unwrap_or_default(),
+    };
+    Ok(InstallOutcome { notes: vec![line.clone()], elsewhere: Some(line), next, ..Default::default() })
 }
 
 /// The game's loader, to tell copies of the libraries it ships (`Core\GIMI\Libraries\ORFix`). None without one.
@@ -775,8 +954,12 @@ fn loader_libs(db: &crate::db::Shared, game: &str) -> Option<crate::ini::LintCtx
 /// loads beside the loader's and breaks every mod that uses it.
 fn library_copies(libs: &Option<crate::ini::LintCtx>, dir: &Path) -> Vec<(PathBuf, String)> {
     let Some(ctx) = libs else { return Vec::new() };
-    all_files(dir).into_iter().filter(|f| is_mod_ini(f) && !crate::library::is_off_ini(&name_of(f)))
-        .filter_map(|f| ctx.shipped_copy(&f).map(|lib| (f, lib))).collect()
+    let inis: Vec<PathBuf> = all_files(dir).into_iter().filter(|f| is_mod_ini(f) && !crate::library::is_off_ini(&name_of(f))).collect();
+    // the first look at a new file costs milliseconds (virus scanners read it too), so the many of a pack are read side by
+    // side here, and what reads them after this finds them known
+    let folders: std::collections::BTreeSet<&Path> = inis.iter().filter_map(|f| f.parent()).collect();
+    crate::ini::spread(&folders.into_iter().collect::<Vec<_>>(), |d| { crate::ini::quick_facts(d); });
+    inis.into_iter().filter_map(|f| ctx.shipped_copy(&f).map(|lib| (f, lib))).collect()
 }
 
 /// The libraries in `copies` by name, once each.
@@ -797,8 +980,8 @@ fn left_out(copies: &[(PathBuf, String)]) -> String {
     else { format!("Left out the copies of {list} that came with it. The mod loader already has them") }
 }
 
-/// Turn off (rename DISABLED_) the inis in `dir` that are copies of a library the loader ships, and the inis a merged
-/// ini was built from (`turn_off_merge_sources`). Returns the renames, as paths inside `dir`, for a backup the mod's
+/// Turn off (rename DISABLED_) the inis in `dir` that are copies of a library the loader ships, the loader's own settings,
+/// and the inis a merged ini was built from (`turn_off_merge_sources`). Returns the renames, as paths inside `dir`, for a backup the mod's
 /// details can undo.
 fn turn_off_extras(libs: &Option<crate::ini::LintCtx>, dir: &Path, notes: &mut Vec<String>) -> Vec<(String, String)> {
     let mut renamed = Vec::new();
@@ -812,6 +995,11 @@ fn turn_off_extras(libs: &Option<crate::ini::LintCtx>, dir: &Path, notes: &mut V
         let list = crate::ini::oxford(&names, 4);
         notes.push(if names.len() == 1 { format!("Turned off the copy of {list} inside. The mod loader already has one") }
             else { format!("Turned off the copies of {list} inside. The mod loader already has them") });
+    }
+    // a d3dx.ini the author packed with the mod loads like any ini in Mods, and changes the loader's own settings
+    let settings: Vec<PathBuf> = all_files(dir).into_iter().filter(|f| ["d3dx.ini", "d3dx_user.ini"].contains(&name_of(f).to_ascii_lowercase().as_str())).collect();
+    for f in settings {
+        if let Some(r) = rename_off(dir, &f) { notes.push(format!("Turned off {} inside. That file belongs to the mod loader, which already has one", name_of(&f))); renamed.push(r); }
     }
     renamed.extend(turn_off_merge_sources(dir, notes));
     renamed
@@ -845,61 +1033,6 @@ fn turn_off_merge_sources(dir: &Path, notes: &mut Vec<String>) -> Vec<(String, S
         }
     }
     renamed
-}
-
-/// Files a mod draws with: textures and model buffers.
-const PART_EXT: &[&str] = &["dds", "buf", "ib"];
-
-/// When every file left over (no .ini came with them) is a texture or model file named like files in one mod you
-/// have, copy them over that mod's files: a mod from the same GameBanana page first, else the only mod that has them
-/// all. The replaced files are backed up first, so the mod's details can undo it. Returns the mod and the note.
-fn replace_in_mod(db: &crate::db::Shared, game: &str, meta: &InstallMeta, name: &str, files: &[PathBuf]) -> Result<Option<(ModEntry, String)>> {
-    if files.is_empty() || !files.iter().all(|f| PART_EXT.contains(&ext_of(f).as_str())) { return Ok(None); }
-    let wanted: Vec<String> = files.iter().map(|f| name_of(f).to_lowercase()).collect();
-    let d = lock(db)?;
-    let mods = crate::library::list(&d, game)?;
-    // each mod's files with those names, as paths inside it
-    let hits = |m: &ModEntry| -> Option<Vec<(usize, String)>> {
-        let dir = Path::new(&m.path);
-        let mut found: Vec<(usize, String)> = Vec::new();
-        for e in walkdir::WalkDir::new(dir).follow_links(false).max_depth(8).into_iter().flatten().filter(|e| e.file_type().is_file()) {
-            let n = e.file_name().to_string_lossy().to_lowercase();
-            if let Some(i) = wanted.iter().position(|w| *w == n) { found.push((i, rel_key(dir, e.path()))); }
-        }
-        (0..wanted.len()).all(|i| found.iter().any(|(j, _)| *j == i)).then_some(found)
-    };
-    let same_page = meta.source.as_ref().map(|s| s.mod_id).filter(|&id| id > 0);
-    let mut by_page = mods.iter().filter(|m| same_page.is_some() && m.source.as_ref().map(|s| s.mod_id) == same_page).filter_map(|m| hits(m).map(|h| (m, h)));
-    let target = match by_page.next() {
-        Some(t) if by_page.next().is_none() => Some(t),
-        Some(_) => None,
-        None => {
-            let mut all = mods.iter().filter_map(|m| hits(m).map(|h| (m, h)));
-            match (all.next(), all.next()) { (Some(t), None) => Some(t), _ => None }
-        }
-    };
-    // a mod excluded from automatic fixes keeps its files: the download goes in as it came
-    let Some((m, found)) = target.filter(|(m, _)| !m.no_auto_fix) else { return Ok(None) };
-    let dir = PathBuf::from(&m.path);
-    let rels: Vec<String> = found.iter().map(|(_, r)| r.clone()).collect();
-    let what = if files.len() == 1 { name_of(&files[0]) } else { format!("{} files", files.len()) };
-    let label = if files.len() == 1 { format!("Replaced {what} with the one from {name}") } else { format!("Replaced {what} with the ones from {name}") };
-    let backup = crate::backups::take_fix(&d, game, &m.id, &dir, &rels, &label)?;
-    let copies = crate::backups::folder(&d, &backup.id);
-    drop(d);
-    for (n, (i, rel)) in found.iter().enumerate() {
-        let done = crate::backups::inside(&dir, rel).and_then(|to| copy_over(&files[*i], &to));
-        if let Err(e) = done {
-            // never half replaced: the files already copied over get theirs back, and the backup goes with no change
-            for (_, back) in &found[..n] {
-                if let (Ok(from), Ok(to)) = (crate::backups::inside(&copies, back), crate::backups::inside(&dir, back)) { let _ = copy_over(&from, &to); }
-            }
-            crate::keys::settle(&*lock(db)?, backup, &dir);
-            return Err(e);
-        }
-    }
-    let note = format!("Replaced {what} in {}. Undo it in the mod's details", m.name);
-    Ok(Some((m.clone(), note)))
 }
 
 fn all_files(dir: &Path) -> Vec<PathBuf> {
@@ -980,7 +1113,20 @@ fn copy_over(src: &Path, dst: &Path) -> Result<()> {
     done.map_err(Error::from)
 }
 
-fn lock(db: &crate::db::Shared) -> Result<std::sync::MutexGuard<'_, crate::db::Db>> {
+/// Copy each file of `plan` (path inside `dir`, file) over the one there. Never half done: when one fails, everything that
+/// changed since `backup` goes back.
+fn copy_all(db: &crate::db::Shared, dir: &Path, plan: &[(String, PathBuf)], backup: crate::backups::Backup) -> Result<()> {
+    let done = plan.iter().try_for_each(|(rel, src)| {
+        let to = crate::backups::inside(dir, rel)?;
+        if let Some(p) = to.parent() { fs::create_dir_all(p)?; }
+        copy_over(src, &to)
+    });
+    if done.is_err() { crate::backups::take_back(&*lock(db)?, backup, dir); }
+    done
+}
+
+#[track_caller]
+fn lock(db: &crate::db::Shared) -> Result<crate::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck. Restart gachamod".into()))
 }
 
@@ -1021,8 +1167,8 @@ fn match_setups(staging: &Path, cands: &[Candidate], setups: &[ModSetup]) -> Vec
 }
 
 /// Where a shared mod goes: the sender's folder under Mods (made safe for this PC), with the DISABLED prefix when
-/// it was off. A name that is taken gets " (2)".
-fn shared_target(mods_dir: &Path, group: &str, name: &str, s: &ModSetup) -> PathBuf {
+/// it is off. A name that is taken gets " (2)", one too long for the game here is cut.
+fn shared_target(mods_dir: &Path, group: &str, name: &str, s: &ModSetup, src: &Path, on: bool) -> PathBuf {
     let parts: Vec<String> = crate::archive::safe_relative(&s.rel_path)
         .map(|p| p.components().map(|c| sanitize_name(crate::library::display_folder(&c.as_os_str().to_string_lossy()))).collect())
         .unwrap_or_default();
@@ -1030,105 +1176,64 @@ fn shared_target(mods_dir: &Path, group: &str, name: &str, s: &ModSetup) -> Path
         Some((last, groups)) => (last.clone(), groups.iter().fold(mods_dir.to_path_buf(), |p, g| p.join(g))),
         None => (sanitize_name(name), mods_dir.join(group)),
     };
-    let free = unique_child(&parent, &folder);
-    if s.enabled { free } else { parent.join(format!("{DISABLED_PREFIX}{}", name_of(&free))) }
+    let free = unique_child(&parent, &fitting(&parent, &folder, src));
+    if on { free } else { parent.join(format!("{DISABLED_PREFIX}{}", name_of(&free))) }
 }
 
-/// A shared mod's options and key edits, once it is in place. Never fails the install.
+/// Which ini of this copy the sender means: the same path, else the one whose path ends the same. Another manager may have
+/// left a folder around the files there that isn't one of the mod's ("character_0fdea/mod.ini" for "mod.ini").
+fn ini_here(theirs: &str, here: &[String]) -> Option<String> {
+    let t = theirs.replace('\\', "/").to_ascii_lowercase();
+    if here.contains(&t) { return Some(theirs.to_string()); }
+    let ends = |long: &str, short: &str| long.strip_suffix(short).is_some_and(|r| r.ends_with('/'));
+    let around: Vec<&String> = here.iter().filter(|h| ends(h, &t)).collect();
+    here.iter().filter(|h| ends(&t, h)).max_by_key(|h| h.len()).or(if let [one] = around.as_slice() { Some(*one) } else { None }).cloned()
+}
+
+/// A shared mod's picture, options and key edits, once it is in place. Never fails the install.
 fn apply_setup(db: &crate::db::Shared, game: &str, entry: &ModEntry, s: &ModSetup, notes: &mut Vec<String>) {
     let Ok(d) = lock(db) else { return };
-    if !s.keys.is_empty() || s.on_screen {
-        match crate::keys::apply_shared(&d, game, &entry.id, &s.keys, s.on_screen) {
+    let here = crate::library::parts_in(Path::new(&entry.path));
+    let without: Vec<String> = s.parts.iter().filter(|p| !here.iter().any(|h| h.name.eq_ignore_ascii_case(&p.name))).map(|p| p.name.clone()).collect();
+    if !without.is_empty() { notes.push(format!("{} came without {}, which the sender had put in it", entry.name, crate::ini::oxford(&without, 4))); }
+    // only one pack.rs took out itself: the file goes away after
+    let taken_out = crate::pack::data_dir_of(&d).join(crate::pack::OWN_PICTURES);
+    if let Some(p) = s.picture.as_ref().filter(|p| strictly_inside(&taken_out, Path::new(p))) {
+        if let Err(e) = crate::library::set_preview_file(&d, game, &entry.id, Path::new(p)) { crate::logs::warn(format!("the sender's picture of {} didn't go in: {e}", entry.name)); }
+        let _ = fs::remove_file(p);
+    }
+    let inis = ini_set(Path::new(&entry.path));
+    let mut keys = s.keys.clone();
+    for k in &mut keys {
+        let (crate::keys::KeyChange::Set { ini, .. } | crate::keys::KeyChange::Off { ini, .. }) = k;
+        if let Some(at) = ini_here(ini, &inis) { *ini = at; }
+    }
+    let mut vars = s.vars.clone();
+    for v in &mut vars { if let Some(at) = ini_here(&v.ini, &inis) { v.ini = at; } }
+    if let Err(e) = crate::profiles::rename_inis(&d, game, &entry.id, |ini| ini_here(ini, &inis)) { crate::logs::warn(format!("{}'s options in the profiles kept their old paths: {e}", entry.name)); }
+    if !keys.is_empty() || s.on_screen {
+        match crate::keys::apply_shared(&d, game, &entry.id, &keys, s.on_screen) {
             Ok(Some(n)) => notes.push(n),
             Ok(None) => {}
             Err(e) => notes.push(format!("Couldn't make {}'s key changes: {e}", entry.name)),
         }
     }
-    if !s.vars.is_empty() {
-        if let Err(e) = crate::library::stash_vars(&d, game, &entry.id, &s.vars) { notes.push(format!("Couldn't keep {}'s options: {e}", entry.name)); }
+    if !vars.is_empty() {
+        if let Err(e) = crate::library::stash_vars(&d, game, &entry.id, &vars) { notes.push(format!("Couldn't keep {}'s options: {e}", entry.name)); }
     }
 }
 
-/// Where `combine` gathers the parts inside a staging folder.
-const PARTS_DIR: &str = ".gachamod-parts";
-
-fn plural_parts(n: usize) -> String { if n == 1 { "1 part".into() } else { format!("{n} parts") } }
-
-/// Move each picked folder into `<staging>/.gachamod-parts/<label>` so they install as one mod with parts
-/// (library::parts). A part that overrides a hash an earlier part already does starts off (DISABLED), so two parts
-/// never draw over each other. Folders the parts share (`../textures`) go in beside them under their own names, so
-/// the `..` paths still reach them. Returns the candidate for the whole and how many parts start off.
-fn combine(staging: &Path, chosen: &[Candidate]) -> Result<(Candidate, usize)> {
-    let root = staging.join(PARTS_DIR);
-    if root.exists() { fs::remove_dir_all(&root)?; }
-    fs::create_dir_all(&root)?;
-    let shared = shared_folders(staging, chosen);
-    let taken: Vec<String> = chosen.iter().map(|c| sanitize_name(&c.label).to_lowercase()).collect();
-    for sib in &shared {
-        let name = name_of(sib);
-        // a part with the same name would move the folder aside and break the paths: leave it
-        if taken.contains(&name.to_lowercase()) || root.join(&name).exists() { continue; }
-        move_dir(sib, &root.join(&name))?;
-    }
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut off = 0;
-    for c in chosen {
-        let src = staging.join(&c.key);
-        let hashes = crate::ini::quick_facts(&src).hashes;
-        let clash = hashes.iter().any(|h| seen.contains(h));
-        let name = sanitize_name(&c.label);
-        let folder = if clash { off += 1; format!("{DISABLED_PREFIX}{name}") } else { seen.extend(hashes); name };
-        move_dir(&src, &unique_child(&root, &folder))?;
-    }
-    let (ini_count, size) = tree_facts(&root);
-    let preview = chosen.iter().find_map(|c| c.preview.clone());
-    Ok((Candidate { key: PARTS_DIR.into(), label: chosen[0].label.clone(), ini_count, size, preview }, off))
-}
-
-/// A group of candidates that make one mod in a bundle, with the name and character it gets.
-struct BundleGroup { keys: Vec<String>, name: String, character: Option<String> }
-
-/// The character a candidate is for, from its own name and then the folders above it (nearest first).
-fn guess_character(m: &crate::aliases::Matcher, c: &Candidate) -> Option<String> {
-    let parts: Vec<&str> = c.key.split('/').filter(|s| !s.is_empty()).rev().collect();
-    let hints: Vec<&str> = std::iter::once(c.label.as_str()).chain(parts).collect();
-    m.best(&hints)
-}
-
-/// When the candidates are separate mods rather than variants of one, how they split into mods. They are separate
-/// when they came from different archives inside the file (a zip of zips), or when they are for different
-/// characters. Candidates from one archive and for one character stay together as the parts of one mod.
-fn bundle_groups(d: &crate::db::Db, game: &str, all: &[Candidate], nested: &Nested) -> Option<Vec<BundleGroup>> {
-    let origin_of = |key: &str| -> String {
-        nested.origins.iter().filter(|o| key == o.as_str() || key.starts_with(&format!("{o}/")))
-            .max_by_key(|o| o.len()).cloned().unwrap_or_default()
-    };
-    let m = crate::library::matcher(d, game).ok()?;
-    let chars: Vec<Option<String>> = all.iter().map(|c| guess_character(&m, c)).collect();
-    // (origin, character) -> candidate indexes, in archive order
-    let mut groups: Vec<((String, Option<String>), Vec<usize>)> = Vec::new();
-    for (i, c) in all.iter().enumerate() {
-        let k = (origin_of(&c.key), chars[i].clone());
-        match groups.iter_mut().find(|g| g.0 == k) { Some(g) => g.1.push(i), None => groups.push((k, vec![i])) }
-    }
-    let origins: std::collections::HashSet<&str> = groups.iter().map(|g| g.0 .0.as_str()).collect();
-    let known: std::collections::HashSet<&String> = chars.iter().flatten().collect();
-    if origins.len() < 2 && known.len() < 2 { return None; }
-    let mut out = Vec::new();
-    for ((origin, character), idx) in groups {
-        // candidates with no character and no archive of their own are told apart only by their folders
-        let split = character.is_none() && origin.is_empty() && idx.len() > 1;
-        let sets: Vec<Vec<usize>> = if split { idx.iter().map(|&i| vec![i]).collect() } else { vec![idx] };
-        for set in sets {
-            let first = &all[set[0]];
-            let origin_name = origin.rsplit('/').next().filter(|s| !s.is_empty()).map(|s| crate::library::display_folder(s).to_string());
-            let generic = |l: &str| l == "Mod" || GENERIC.contains(&l.to_ascii_lowercase().as_str());
-            let name = if set.len() == 1 && !generic(&first.label) { first.label.clone() }
-                else { origin_name.or_else(|| character.clone()).unwrap_or_else(|| first.label.clone()) };
-            out.push(BundleGroup { keys: set.iter().map(|&i| all[i].key.clone()).collect(), name, character: character.clone() });
-        }
-    }
-    Some(out)
+/// The folder name for a mod in `parent`, cut short when its longest file would end up past 259 characters: gachamod can
+/// write such a path, but the game's loader can't open it, and the texture would be missing without a word.
+pub(crate) fn fitting(parent: &Path, name: &str, src: &Path) -> String {
+    let long = |s: &str| s.encode_utf16().count();
+    let longest = all_files(src).iter().map(|f| long(&rel_key(src, f))).max().unwrap_or(0);
+    // the prefix of a mod that is off, a " (2)" and the two separators
+    let room = 259usize.saturating_sub(long(&parent.to_string_lossy()) + longest + DISABLED_PREFIX.len() + 6);
+    if long(name) <= room { return name.to_string(); }
+    let mut out = String::new();
+    for c in name.chars() { if long(&out) + c.len_utf16() > room.max(8) { break; } out.push(c); }
+    out.trim_end_matches([' ', '.', '-']).to_string()
 }
 
 /// Install each group of a bundle as its own mod. One that fails is noted and the rest still go in.
@@ -1141,7 +1246,7 @@ fn place_bundle(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &P
         let k = k as u32;
         progress(true, |p| { p.step = format!("Installing {} ({} of {n})", g.name, k + 1); p.placed = k; p.done = k; });
         let m = InstallMeta { name: Some(g.name.clone()), character: g.character, nsfw: meta.nsfw, source: meta.source.clone(), ..Default::default() };
-        match place_inner(db, data_dir, game, staging, &m, &g.keys) {
+        match place_inner(db, data_dir, game, staging, &m, &g.keys, false) {
             Ok(o) => { out.installed.extend(o.installed); out.notes.extend(o.notes); progress(true, |p| { p.placed = k + 1; p.done = k + 1; }); }
             Err(e) => {
                 out.notes.push(format!("Couldn't install {}: {e}", g.name));
@@ -1171,17 +1276,18 @@ fn same_parts(d: &crate::db::Db, game: &str, id: &str, all: &[Candidate]) -> Opt
     (every && keys.len() == parts.len()).then_some(keys)
 }
 
-fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String]) -> Result<InstallOutcome> {
+fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String], every: bool) -> Result<InstallOutcome> {
     let all = find_roots(staging)?;
     // a folder that only holds a copy of a library the loader ships (ORFix beside the mod) isn't installed
     let libs = loader_libs(db, game);
     let mut skipped_libs: Vec<(PathBuf, String)> = Vec::new();
+    let mut lib_dirs: Vec<PathBuf> = Vec::new();
     let all: Vec<Candidate> = all.into_iter().filter(|c| {
         let dir = if c.key.is_empty() { staging.to_path_buf() } else { staging.join(&c.key) };
         let copies = library_copies(&libs, &dir);
         let live = all_files(&dir).into_iter().filter(|f| is_mod_ini(f) && !crate::library::is_off_ini(&name_of(f))).count();
         let only = !copies.is_empty() && copies.len() == live;
-        if only { skipped_libs.extend(copies); }
+        if only { skipped_libs.extend(copies); lib_dirs.push(dir); }
         !only
     }).collect();
     if all.is_empty() && !skipped_libs.is_empty() {
@@ -1202,7 +1308,7 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
     let choose = kept.as_deref().unwrap_or(choose);
     // a bundle of separate mods installs each on its own, without asking
     if choose.is_empty() && meta.setups.is_empty() && meta.replaces.is_none() && all.len() > 1 {
-        let groups = { let d = lock(db)?; bundle_groups(&d, game, &all, &nested) };
+        let groups = { let d = lock(db)?; bundle_groups(&d, game, staging, &all, &nested, meta) };
         if let Some(groups) = groups {
             let mut o = place_bundle(db, data_dir, game, staging, meta, groups)?;
             for b in &nested.broken { o.notes.push(format!("Couldn't open {b}, so it was left out")); }
@@ -1210,17 +1316,26 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             return Ok(o);
         }
     }
+    // a shared mod made of several of the archive's folders takes the same ones again
+    let same = match meta.setups.as_slice() {
+        [one] if choose.is_empty() && all.len() > 1 => folders_of(&all, &one.parts),
+        _ => None,
+    };
+    let choose = same.as_deref().unwrap_or(choose);
     let in_archive = all.len();
+    let found = all.clone();
     // shared settings pick the archive's folders themselves; when some can't be found the user picks
     let pairs = if meta.setups.is_empty() { Vec::new() } else { match_setups(staging, &all, &meta.setups) };
+    let paired = !pairs.is_empty() && (pairs.len() == meta.setups.len() || pairs.len() == all.len());
+    let mut keys = Vec::new();
+    if choose.is_empty() && !paired && all.len() > 1 {
+        if !every { return Ok(InstallOutcome { needs_choice: Some(all), ..Default::default() }); }
+        keys.extend(all.iter().map(|c| c.key.clone()));
+    }
+    let choose = if keys.is_empty() { choose } else { &keys };
     let (chosen, setup_of): (Vec<Candidate>, Vec<Option<&ModSetup>>) = if choose.is_empty() {
-        if !pairs.is_empty() && (pairs.len() == meta.setups.len() || pairs.len() == all.len()) {
-            pairs.iter().map(|&(c, s)| (all[c].clone(), Some(&meta.setups[s]))).unzip()
-        } else {
-            if all.len() > 1 { return Ok(InstallOutcome { needs_choice: Some(all), ..Default::default() }); }
-            let s = meta.setups.first();
-            (all, vec![s])
-        }
+        if paired { pairs.iter().map(|&(c, s)| (all[c].clone(), Some(&meta.setups[s]))).unzip() }
+        else { let s = meta.setups.first(); (all, vec![s]) }
     } else {
         let picked: Vec<usize> = (0..all.len()).filter(|&i| choose.contains(&all[i].key)).collect();
         if picked.is_empty() { return Err(Error::Invalid("The picked folders aren't in this archive anymore. Try the install again".into())); }
@@ -1233,10 +1348,12 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         }).unzip()
     };
 
+    // the folder around the parts may come along whole, and a second copy of a library must not
+    for d in &lib_dirs { let _ = fs::remove_dir_all(d); }
     let base_name = meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| chosen[0].label.clone());
     // a bundle's own steps name each mod; a single mod says it is moving in
     progress(true, |p| if p.mods.is_empty() { p.step = format!("Moving {base_name} into the Mods folder"); p.total = 0; });
-    let (mods_dir, character, old, mut removed) = {
+    let (mods_dir, character, old, mut removed, fixes) = {
         let d = lock(db)?;
         let mods_dir = crate::games::mods_dir(&d, game)?;
         let character = meta.character.clone().filter(|c| !c.trim().is_empty()).or_else(|| {
@@ -1249,20 +1366,28 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             (None, Some(src)) if src.mod_id > 0 => crate::library::removed_by_gb(&d, game, src.mod_id).unwrap_or_default(),
             _ => Vec::new(),
         };
-        (mods_dir, character, old, removed)
+        // what somebody's fix put into the old version doesn't come along
+        let fixes = old.as_ref().map(|o| crate::backups::fixes_in(&d, game, &o.id)).unwrap_or_default();
+        (mods_dir, character, old, removed, fixes)
     };
     let group = sanitize_name(character.as_deref().or(meta.category.as_deref()).filter(|g| !g.trim().is_empty()).unwrap_or("Other"));
     let mut notes: Vec<String> = lib_note.into_iter().collect();
     // several picked folders without shared settings become the parts of one mod; so does one picked folder that
     // loads files from a folder beside it, so that folder comes along
-    let combined = (chosen.len() > 1 || !shared_folders(staging, &chosen).is_empty()) && setup_of.iter().all(|s| s.is_none());
+    // (one shared mod: they are its parts, as in the sender's library)
+    let one = match meta.setups.as_slice() { [one] => Some(one), _ => None };
+    let combined = (chosen.len() > 1 || !shared_folders(staging, &chosen).is_empty()) && (one.is_some() || setup_of.iter().all(|s| s.is_none()));
+    // the parts of the copy this replaces: the ones the player turned on or off stay that way
+    let was = one.map(|s| s.parts.clone()).unwrap_or_else(|| old.as_ref().map(|o| crate::library::parts_in(Path::new(&o.path))).unwrap_or_default());
     let (chosen, setup_of) = if combined {
-        let (c, off) = combine(staging, &chosen)?;
+        let (c, off) = combine(staging, &found, &chosen, &was)?;
         if off > 0 { notes.push(format!("Turned off {} of {base_name} that change the same things as another part. Switch parts in the mod's details", plural_parts(off))); }
-        (vec![c], vec![None])
+        (vec![c], vec![one])
     } else { (chosen, setup_of) };
     let preview_src = preview_in(staging);
     let mut installed = Vec::new();
+    // (id, the profiles it goes on in, `ModSetup::beside`)
+    let mut picked: Vec<(String, Vec<i64>, &Vec<String>)> = Vec::new();
     let several = chosen.len() > 1;
 
     for (i, cand) in chosen.iter().enumerate() {
@@ -1288,13 +1413,24 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             sidecar.favorite = sc.favorite;
             sidecar.nsfw = meta.nsfw || sc.nsfw;
             sidecar.no_auto_fix = sc.no_auto_fix;
+            sidecar.outfit = sc.outfit.clone();
+            sidecar.parent = sc.parent.clone();
+            sidecar.off_with_parent = sc.off_with_parent;
+            if !combined { keep_part_states(&src, &s.parts); }
         }
+
+        // in a profile the player picked for it: on once it is in, where the character's other skins make room
+        let goes_on = match setup.and_then(|s| Some((s, s.profile?))) {
+            Some((s, p)) => crate::profiles::waiting_for(&*lock(db)?, game, p, &s.sidecar.id)?,
+            None => Vec::new(),
+        };
 
         // an update replaces the first candidate in place: same folder, id, name, tags and on/off state
         let mut target = None;
         let mut src = src;
         let mut beside = false;
         if let (0, Some(o)) = (i, old.as_ref()) {
+            if setup.is_none() { keep_part_states(&src, &was); }
             // the new files go next to the old mod first (off, so the game doesn't load them): the old copy only
             // leaves once the new one is on its drive
             let parent = Path::new(&o.path).parent().map(Path::to_path_buf).unwrap_or_else(|| mods_dir.clone());
@@ -1348,10 +1484,19 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         let renamed = if sidecar.no_auto_fix { Vec::new() } else { turn_off_extras(&libs, &src, &mut notes) };
         let target = match (target, setup) {
             (Some(t), _) => t,
-            (None, Some(s)) => shared_target(&mods_dir, &group, &name, s),
+            // on only when the profile in use lists it, also one picked while it downloaded: somebody else's mod never
+            // changes what is on by itself
+            (None, Some(s)) => {
+                let on = s.profile.is_none() && crate::profiles::wants(&*lock(db)?, game, &s.sidecar.id)?;
+                shared_target(&mods_dir, &group, &name, s, &src, on)
+            }
             // a new mod comes in off. With "Turn on new mods" (the default) the UI turns it on right after, with the
             // one-skin rule and an Undo (src/screens/library/afterInstall.ts)
-            (None, None) => unique_child(&mods_dir.join(&group), &format!("{DISABLED_PREFIX}{}", sanitize_name(&name))),
+            (None, None) => {
+                let parent = mods_dir.join(&group);
+                let folder = fitting(&parent, &sanitize_name(&name), &src);
+                unique_child(&parent, &format!("{DISABLED_PREFIX}{folder}"))
+            }
         };
 
         let target = match move_dir(&src, &target) {
@@ -1393,19 +1538,30 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
                 notes.push(format!("Couldn't keep a backup of the inis turned off in {}: {e}", entry.name));
             }
         }
-        if let Some(s) = setup { apply_setup(db, game, &entry, s, &mut notes); }
+        if let Some(s) = setup {
+            apply_setup(db, game, &entry, s, &mut notes);
+            if !goes_on.is_empty() { picked.push((entry.id.clone(), goes_on, &s.beside)); }
+        }
         installed.push(entry);
     }
+    // before the lines for switching in game go in, and before anything turns it on: a mod for an older version of the game
+    // is never seen broken when its fix is known
+    crate::fixes::at_install(db, game, &installed, &mut notes);
     crate::keys::after_install(db, game, &installed, &mut notes);
     // an update of a live skin brings an ini without the gate, and with "every character" on a new mod joins its
     // character in the menus
     let joined = { let d = lock(db)?; crate::live::settle(&d, game) };
-    if joined {
+    for (id, profiles, beside) in &picked {
+        let d = lock(db)?;
+        if let Err(e) = crate::profiles::arrived(&d, profiles, id, beside) { notes.push(format!("Couldn't turn on the mods: {e}")); }
+    }
+    if joined || !picked.is_empty() {
         let d = lock(db)?;
         for e in &mut installed { if let Ok(now) = crate::library::get(&d, game, &e.id) { *e = now; } }
     }
-    crate::devtools::mark_changed(game);
+    crate::devtools::mark_behind(game);
     for b in &nested.broken { notes.push(format!("Couldn't open {b}, so it was left out")); }
+    if !fixes.is_empty() { notes.push(format!("This update took out {}, which had gone into the mod. Install it again if you still want it", crate::ini::oxford(&fixes, 3))); }
     Ok(InstallOutcome { installed, needs_choice: None, notes, ..Default::default() })
 }
 
@@ -1435,9 +1591,9 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    struct Tmp(PathBuf);
+    pub(super) struct Tmp(pub(super) PathBuf);
     impl Tmp {
-        fn new(tag: &str) -> Tmp {
+        pub(super) fn new(tag: &str) -> Tmp {
             let p = std::env::temp_dir().join(format!("gachamod-test-install-{tag}-{}-{}", std::process::id(), crate::library::new_id()));
             fs::create_dir_all(&p).unwrap();
             Tmp(p)
@@ -1577,7 +1733,7 @@ mod tests {
             z.finish().unwrap();
         }
         let data = t.0.join("data");
-        let staging = stage(&data, &outer).unwrap();
+        let staging = stage(&data, &outer, &[]).unwrap();
         let c = find_roots(&staging).unwrap();
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].key, "Jane Doe/Jane");
@@ -1600,7 +1756,7 @@ mod tests {
         zip_of(&l2, &[("inner/Level3.zip", fs::read(&l3).unwrap()), ("Side/side.ini", b"[x]".to_vec())]);
         let l1 = t.0.join("l1.zip");
         zip_of(&l1, &[("Level2.zip", fs::read(&l2).unwrap()), ("broken.rar", b"nope".to_vec())]);
-        let staging = stage(&t.0.join("data"), &l1).unwrap();
+        let staging = stage(&t.0.join("data"), &l1, &[]).unwrap();
         let k: Vec<String> = find_roots(&staging).unwrap().into_iter().map(|c| c.key).collect();
         assert_eq!(k, ["Level2/inner/Level3/Deep", "Level2/Side"]);
         // a mod's own zip is its business
@@ -1677,7 +1833,7 @@ mod tests {
         assert_eq!(name_of(&unique_child(&t.0, "Other")), "Other");
     }
 
-    fn test_db(mods: &Path) -> crate::db::Shared {
+    pub(super) fn test_db(mods: &Path) -> crate::db::Shared {
         // a saved Mods folder that isn't on disk is an error now, so the test makes it like setup would
         fs::create_dir_all(mods).unwrap();
         let db = crate::db::Db::memory().unwrap();
@@ -1700,7 +1856,7 @@ mod tests {
         fs::write(staging.join("ShaderFixes/001acf466fe5dd61-ps_replace.txt"), "a").unwrap();
         fs::write(staging.join("ShaderFixes/001acf466fe5dd61-ps_replace.bin"), "b").unwrap();
         let o = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap();
-        assert!(o.installed.is_empty() && o.unsure.is_none());
+        assert!(o.installed.is_empty() && o.elsewhere.is_none());
         assert!(t.0.join("ShaderFixes/001acf466fe5dd61-ps_replace.bin").is_file());
         assert!(o.notes[0].starts_with("Added 1 shader fix"));
 
@@ -1712,15 +1868,13 @@ mod tests {
         assert!(mods.join("BufferValues/FixDash.ini").is_file());
         assert!(o.installed.is_empty());
 
-        // nothing says where these go: Mods, as they came, listed, and flagged
+        // the loader's own file: it stays out of Mods, and the line names it
         let staging = new_staging(&data).unwrap();
         fs::create_dir_all(staging.join("Tool")).unwrap();
         fs::write(staging.join("Tool/d3d11.dll"), "x").unwrap();
         fs::write(staging.join("Tool/readme.txt"), "x").unwrap();
         let o = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap();
-        assert_eq!(o.installed.len(), 1);
-        assert!(o.unsure.as_deref().is_some_and(|u| u.contains("d3d11.dll")));
-        assert!(Path::new(&o.installed[0].path).join("d3d11.dll").is_file());
+        assert!(o.installed.is_empty() && o.elsewhere.as_deref().is_some_and(|u| u.contains("d3d11.dll")));
     }
 
     #[test]
@@ -1737,8 +1891,8 @@ mod tests {
         fs::write(staging.join("Xingqiu/textures/body.png"), "x").unwrap();
         fs::write(staging.join("Xingqiu/readme.txt"), "x").unwrap();
         assert!(!holds_a_mod(&staging));
-        let e = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap_err();
-        assert!(e.to_string().contains("files for editing the mod"), "{e}");
+        let o = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap();
+        assert!(o.elsewhere.is_some_and(|l| l.contains("files for editing the mod")));
         assert!(fs::read_dir(&mods).unwrap().next().is_none(), "nothing lands in Mods");
 
         let staging = new_staging(&data).unwrap();
@@ -1782,6 +1936,7 @@ mod tests {
             fs::create_dir_all(staging.join(v)).unwrap();
             fs::write(staging.join(v).join("a.ini"), format!("[TextureOverride{v}]
 hash = {hash}
+this = Resource{v}
 ")).unwrap();
         }
         let o = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap();
@@ -1896,6 +2051,42 @@ hash = {hash}
         assert!(o.needs_choice.is_none());
         let sc = crate::library::read_sidecar(Path::new(&o.installed[0].path)).unwrap();
         assert_eq!(sc.variant.as_deref(), Some("Blue"));
+    }
+
+    /// An update of a mod that another manager kept as one, with its variants in folders of their own: it goes in once,
+    /// in the place of all of them, and brings the same variants without a question.
+    #[test]
+    fn an_update_of_a_mod_another_manager_kept_goes_in_once() {
+        let t = Tmp::new("updkept");
+        let mods = t.0.join("Mods");
+        let data = t.0.join("data");
+        let db = test_db(&mods);
+        let ini = |v: &str| format!("[TextureOverride{v}]\nhash = 0011aabb\n");
+        // the folder of the archive around them, as managers unpack it
+        for (v, folder) in [("Day", "Day"), ("Night", "DISABLED_Night")] {
+            let d = mods.join("Ellen Joe/Pack/Season pack v1").join(folder);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("a.ini"), ini(v)).unwrap();
+        }
+        fs::write(mods.join("Ellen Joe/Pack/mod.json"), r#"{"id":"x","location":"D:/x","modName":"Season pack","url":"https://gamebanana.com/mods/77","tags":["mine"]}"#).unwrap();
+        let had = crate::library::scan(&db, "zzz").unwrap();
+        assert_eq!((had.len(), had[0].name.as_str(), had[0].source.as_ref().map(|s| s.mod_id)), (1, "Season pack", Some(77)));
+
+        let staged = new_staging(&data).unwrap();
+        for v in ["Day", "Night", "Dusk"] {
+            fs::create_dir_all(staged.join("Season pack v2").join(v)).unwrap();
+            fs::write(staged.join("Season pack v2").join(v).join("a.ini"), ini(v)).unwrap();
+        }
+        let source = ModSource { site: "gamebanana".into(), mod_id: 77, file_id: Some(5), ..Default::default() };
+        let meta = InstallMeta { name: Some("Season Pack [Updated]".into()), character: Some("Ellen Joe".into()), source: Some(source), replaces: Some(had[0].id.clone()), ..Default::default() };
+        let o = place(&db, &data, "zzz", &staged, &meta, &[]).unwrap();
+        assert!(o.needs_choice.is_none());
+        let now = crate::library::scan(&db, "zzz").unwrap();
+        assert_eq!(now.len(), 1);
+        assert_eq!((&now[0].id, now[0].name.as_str(), &now[0].tags, now[0].enabled, now[0].rel_path.as_str()), (&had[0].id, "Season pack", &had[0].tags, true, "Ellen Joe/Pack"));
+        assert_eq!(now[0].source.as_ref().and_then(|s| s.file_id), Some(5));
+        let parts: Vec<(String, bool)> = crate::library::parts(&db.lock().unwrap(), "zzz", &now[0].id).unwrap().into_iter().map(|p| (p.name, p.enabled)).collect();
+        assert_eq!(parts, [("Day".to_string(), true), ("Night".to_string(), false)]);
     }
 
     #[test]
@@ -2211,7 +2402,7 @@ hash = {hash}
     }
 
     /// A database for a loader at `<root>/loader` that ships ORFix, with Mods inside it.
-    fn loader_db(root: &Path) -> (crate::db::Shared, PathBuf) {
+    pub(super) fn loader_db(root: &Path) -> (crate::db::Shared, PathBuf) {
         let loader = root.join("loader");
         fs::create_dir_all(loader.join(r"Core/ZZMI/Libraries/ORFix")).unwrap();
         fs::write(loader.join("d3dx.ini"), "[Loader]\n").unwrap();
@@ -2226,7 +2417,7 @@ hash = {hash}
 
     const ORFIX_COPY: &str = "namespace = global\\ORFix\n[CommandListORFix]\nps-t0 = ResourceN\n";
 
-    fn backups_of(db: &crate::db::Shared, id: &str) -> Vec<crate::backups::Backup> {
+    pub(super) fn backups_of(db: &crate::db::Shared, id: &str) -> Vec<crate::backups::Backup> {
         crate::backups::list(&db.lock().unwrap(), Some("zzz"), Some(id)).unwrap()
     }
 
@@ -2334,6 +2525,7 @@ hash = {hash}
         for v in ["A", "B"] {
             fs::create_dir_all(staging.join("Pack").join(v)).unwrap();
             fs::write(staging.join("Pack").join(v).join("Stelle.ini"), variant).unwrap();
+            fs::write(staging.join("Pack").join(v).join("Diffuse.dds"), "x").unwrap();
         }
         fs::write(staging.join("Pack/Other.ini"), "[TextureOverrideBody]\nhash = 78d10c03\n").unwrap();
         let o = place(&db, &data, "zzz", &staging, &meta, &[]).unwrap();
@@ -2359,7 +2551,7 @@ hash = {hash}
         let staging = new_staging(&data).unwrap();
         fs::write(staging.join("Components-5 t=52c18227.dds"), "new").unwrap();
         let o = place(&db, &data, "zzz", &staging, &eye, &[]).unwrap();
-        assert!(o.installed.is_empty() && o.unsure.is_none());
+        assert!(o.installed.is_empty() && o.elsewhere.is_none());
         assert_eq!(o.replaced_in.as_ref().map(|m| m.id.as_str()), Some(rover.id.as_str()));
         assert_eq!(o.notes, ["Replaced Components-5 t=52c18227.dds in Rover Alt. Undo it in the mod's details"]);
         let file = Path::new(&rover.path).join("Textures/Components-5 t=52c18227.dds");
@@ -2370,7 +2562,7 @@ hash = {hash}
         crate::backups::restore(&db.lock().unwrap(), &b[0].id).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "old");
 
-        // a mod excluded from automatic fixes keeps its files: the texture goes in on its own
+        // a mod excluded from automatic fixes keeps its files
         let patch = crate::library::MetaPatch { no_auto_fix: Some(true), ..Default::default() };
         crate::library::update_meta(&db.lock().unwrap(), "zzz", &rover.id, &patch).unwrap();
         let staging = new_staging(&data).unwrap();
@@ -2379,11 +2571,11 @@ hash = {hash}
         assert!(o.replaced_in.is_none());
         assert_eq!(fs::read_to_string(&file).unwrap(), "old");
 
-        // a texture nothing you have is named like: Mods as it came, as before
+        // a texture nothing you have is named like: nothing goes in, and it says so
         let staging = new_staging(&data).unwrap();
         fs::write(staging.join("Other t=00000000.dds"), "x").unwrap();
         let o = place(&db, &data, "zzz", &staging, &eye, &[]).unwrap();
-        assert!(o.replaced_in.is_none() && o.unsure.is_some());
+        assert!(o.replaced_in.is_none() && o.installed.is_empty() && o.elsewhere.is_some());
     }
 
     #[test]

@@ -1,18 +1,9 @@
 /* Arknights: Endfield's opening (splash/intros/ef.ts): a charcoal stage, signal yellow, hairline grids, corner marks
    and hazard stripes. Layers from the bottom: the shutters (.ef-doors), the cover with the scan bar on its left edge
-   (.ef-cover), the tip, the corner marks (.ef-crop). In another theme ef.ts sets these colours from it. Owner: SHELL area. */
+   (.ef-cover), the corner marks (.ef-crop). In another theme ef.ts sets these colours from it. Owner: SHELL area. */
 
 .splash[data-intro="ef"] { --ef-y: #ffee00; --ef-bg: #1b1b1b; --ef-ink: #ebeae6; --ef-seam: #0d0d0d; --ef-hi: rgb(255 255 255 / .045);
   --ef-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' shape-rendering='crispEdges' fill='none'%3E%3Cpath d='M12.5 0v120M36.5 0v120M84.5 0v120M108.5 0v120M0 12.5h120M0 36.5h120M0 84.5h120M0 108.5h120' stroke='%23fff' stroke-opacity='.032'/%3E%3Cpath d='M60.5 0v120M0 60.5h120' stroke='%23fff' stroke-opacity='.065'/%3E%3Cpath d='M60.5 54v13M54 60.5h13' stroke='%23fff' stroke-opacity='.3'/%3E%3C/svg%3E"); }
-
-/* ── the tip: fine Figtree on charcoal, keys as small light caps ── */
-.splash[data-intro="ef"] .splash-tip { gap: 1.1rem; }
-.splash[data-intro="ef"] .splash-tip-i { width: 1.6rem; height: 1.6rem; --i-add: 0px; opacity: .6; }
-.splash[data-intro="ef"] .splash-tip-t { font-family: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400;
-  font-size: 1.08rem; line-height: 1.75; letter-spacing: .012em; opacity: .88; }
-.splash[data-intro="ef"] .splash-tip kbd { min-width: 1.7em; margin: 0 .16em; padding: .12em .5em .1em; border-radius: 2px; vertical-align: .08em;
-  font-family: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 700; font-size: .74em; line-height: 1.45;
-  letter-spacing: .03em; color: var(--ef-bg); background: var(--ef-ink); box-shadow: none; }
 
 /* ── the shutters: four rows, each split at a seam that steps left and right of the middle ── */
 .splash[data-intro="ef"] .ef-doors { position: absolute; inset: 0; z-index: 1; }
@@ -58,10 +49,9 @@
     linear-gradient(color-mix(in srgb, var(--ef-y) 5%, transparent) 0 0) calc(100% - 14px) 0 / 36px 100% no-repeat,
     linear-gradient(color-mix(in srgb, var(--ef-y) 30%, transparent) 0 0) calc(100% - 64px) 0 / 1px 100% no-repeat; }
 
-/* ── the corner marks: around the tip on the hold screen, at the window corners from the scan on ── */
-.splash[data-intro="ef"] .ef-crop { position: absolute; inset: 0; z-index: 6; pointer-events: none; transition: opacity .28s ease-out;
-  --ef-dx: calc(50vw - var(--ef-tw, 0px) / 2 - 34px); --ef-dy: calc(50vh - var(--ef-th, 0px) / 2 - 36px); }
-.splash[data-intro="ef"] .splash-tip[data-wait] ~ .ef-crop { opacity: 0; transition: none; }
+/* ── the corner marks: round the first screen's words at first, at the window corners from the scan on ── */
+.splash[data-intro="ef"] .ef-crop { position: absolute; inset: 0; z-index: 6; pointer-events: none;
+  --ef-dx: calc(50vw - 18.75rem - 20px); --ef-dy: calc(50vh - 6.625rem - 20px); }
 .splash[data-intro="ef"] .ef-c { position: absolute; width: 0; height: 0; }
 .splash[data-intro="ef"] .ef-c[data-c="tl"] { left: 20px; top: 20px; transform: translate(var(--ef-dx), var(--ef-dy)); }
 .splash[data-intro="ef"] .ef-c[data-c="tr"] { right: 20px; top: 20px; transform: translate(calc(-1 * var(--ef-dx)), var(--ef-dy)); }

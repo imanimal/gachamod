@@ -1,4 +1,4 @@
-// The extras in Settings, Fun extras, all off until turned on: chill mode (the app's own words in lower case; names,
+// The extras in Settings, Fun extras, off until turned on except seasonal touches (by the date): chill mode (the app's own words in lower case; names,
 // descriptions and anything people wrote stay as written), the pull button (in Surprise me's place) and seasonal touches. Also
 // the Konami code (keyboard or controller), which reveals a hidden theme. Owner: SETTINGS/AI area.
 import { useSyncExternalStore } from "react";
@@ -35,7 +35,7 @@ export const SEASONS: Season[] = ["winter", "halloween", "valentine", "lunar"];
 export type SeasonPick = "off" | "date" | Season;
 // "1" and "0" are from when this was an on/off switch, "snow" and "hearts" from the first season names
 const OLD: Record<string, SeasonPick> = { "1": "date", "0": "off", snow: "winter", hearts: "valentine" };
-export const seasonPref = pref<SeasonPick>("fun.seasonal", "off",
+export const seasonPref = pref<SeasonPick>("fun.seasonal", "date",
   (r) => OLD[r] ?? (r === "off" || r === "date" || (SEASONS as string[]).includes(r) ? r as SeasonPick : undefined), (v) => v);
 
 /** Lunar New Year's day, as [month, day] by year. */
@@ -75,9 +75,6 @@ export const HIDDEN_THEME = "clay";
 const CODE = ["up", "up", "down", "down", "left", "right", "left", "right", "b", "a"];
 let at = 0;
 let found: ((first: boolean) => void) | null = null;
-
-/** Part of the code has been entered (the opening screen lets A and B through then instead of skipping). */
-export const konamiBusy = () => at > 0;
 
 /** What happens when the code is entered (App sets it: show the theme, offer to use it). */
 export function onKonami(f: (first: boolean) => void) { found = f; }

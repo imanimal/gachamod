@@ -4,7 +4,13 @@ use crate::model::ModSource;
 use std::sync::{Arc, Mutex};
 
 struct Env { root: PathBuf, db: Shared, mods: PathBuf, importer: PathBuf }
-impl Drop for Env { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.root); } }
+impl Drop for Env {
+    fn drop(&mut self) {
+        // the database is in the folder, which Windows keeps while it is open
+        self.db = Arc::new(Mutex::new(Db::memory().unwrap()));
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
 
 fn env(name: &str) -> Env {
     let root = std::env::temp_dir().join(format!("gachamod-pack-{name}-{}", library::new_id()));
@@ -46,8 +52,13 @@ fn import_test(e: &Env, pack: &Path, mode: &str, profiles: bool) -> ImportResult
     let mut z = open_zip(pack).unwrap();
     let m = read_manifest(&mut z).unwrap();
     let data = e.root.join("data");
-    let opts = ImportOptions { only: vec![], on_existing: mode.into(), apply_profile: profiles };
-    import_all(&e.db, &mut z, &m, &opts, &data, &data.join("staging").join("t"), &|_, _| {}).unwrap()
+    let into = Destination { kind: if profiles { "file" } else { "none" }.into(), ..Default::default() };
+    let opts = ImportOptions { only: vec![], on_existing: mode.into(), into, switch: profiles };
+    let (r, n) = crate::progress::counted(|| import_all(&e.db, &mut z, &m, &opts, &data, &data.join("staging").join("t"), &|_, _| {}).unwrap());
+    // the player reads how many of the file's mods are in, whatever its profiles switch. One needs no number
+    let mods = m.games.iter().map(|g| g.mods.len()).sum();
+    assert_eq!(n, if mods > 1 { mods } else { 0 });
+    r
 }
 
 /// Two mods with their files in the pack (one off), written the way export writes them.
@@ -71,7 +82,7 @@ fn build_pack(e: &Env) -> PathBuf {
     let m = Manifest { format: FORMAT, app_version: "test".into(), created_at: 1, kind: "mods".into(), title: "Ellen skins".into(), games: vec![gp], ..Default::default() };
     let dest = e.root.join("out").join("Ellen skins.gmod");
     let calls = std::cell::Cell::new(0);
-    write_pack(&dest, &m, &embeds, &[], &|d, t| { assert!(d <= t); calls.set(calls.get() + 1); }).unwrap();
+    assert_eq!(crate::progress::counted(|| write_pack(&dest, &m, &embeds, &[], &|d, t| { assert!(d <= t); calls.set(calls.get() + 1); }).unwrap()).1, 2);
     assert!(calls.get() >= 1);
     assert!(dest.is_file());
     assert!(!e.root.join("out").join("Ellen skins.gachamod.part").exists());
@@ -93,9 +104,9 @@ fn export_inspect_import_round_trip() {
     assert_eq!(z.by_name("mods/0/Textures/a.dds").unwrap().compression(), zip::CompressionMethod::Deflated);
     drop(z);
 
-    let preview = inspect(&lock(&e.db), &pack).unwrap();
+    let (preview, n) = crate::progress::counted(|| inspect(&lock(&e.db), &pack).unwrap());
     assert_eq!(preview.game, "zzz");
-    assert_eq!(preview.mods.len(), 2);
+    assert_eq!((preview.mods.len(), n), (2, 2));
     assert_eq!(preview.mods[1].rel_path, "Bunny");
     assert_eq!(preview.mods[0].how, "inside");
     assert!(!preview.mods[1].enabled);
@@ -104,11 +115,14 @@ fn export_inspect_import_round_trip() {
 
     let r = import_test(&e, &pack, "skip", false);
     assert_eq!(r.added.len(), 2, "{:?}", r.notes);
-    assert!(e.mods.join("Coca Cola/mod.ini").is_file());
-    assert!(e.mods.join("Coca Cola/Textures/a.dds").is_file());
+    // both come in off, and the one that was on is offered
+    assert!(e.mods.join("DISABLED Coca Cola/mod.ini").is_file());
+    assert!(e.mods.join("DISABLED Coca Cola/Textures/a.dds").is_file());
     assert!(e.mods.join("DISABLED Bunny/mod.ini").is_file());
-    assert_eq!(library::read_sidecar(&e.mods.join("Coca Cola")).unwrap().id, "a".repeat(32));
-    // the enabled mod's value went to d3dx_user.ini
+    let id = library::read_sidecar(&e.mods.join("DISABLED Coca Cola")).unwrap().id;
+    assert_eq!((&id, r.on), (&"a".repeat(32), vec!["a".repeat(32)]));
+    // its value waits until it is on, then goes to d3dx_user.ini
+    library::set_enabled(&lock(&e.db), "zzz", &[id], true).unwrap();
     assert_eq!(ini::user_vars(&e.importer, "Coca Cola").unwrap()[0].value, "1");
     assert!(!e.root.join("data/staging/t/zzz").exists());
 }
@@ -123,9 +137,9 @@ fn skip_and_keep_both_on_clash() {
     assert_eq!((r.skipped, r.added.len()), (2, 0), "{:?}", r.notes);
     let r = import_test(&e, &pack, "keep_both", false);
     assert_eq!(r.added.len(), 2);
-    assert!(e.mods.join("Coca Cola (2)/mod.ini").is_file());
+    assert!(e.mods.join("DISABLED Coca Cola (2)/mod.ini").is_file());
     assert!(e.mods.join("DISABLED Bunny (2)").is_dir());
-    let copy = library::read_sidecar(&e.mods.join("Coca Cola (2)")).unwrap();
+    let copy = library::read_sidecar(&e.mods.join("DISABLED Coca Cola (2)")).unwrap();
     assert_ne!(copy.id, "a".repeat(32));
     assert_eq!(copy.name, "Coca Cola");
 }
@@ -135,6 +149,8 @@ fn replace_sends_old_copy_to_trash() {
     let e = env("replace");
     let pack = build_pack(&e);
     assert_eq!(import_test(&e, &pack, "skip", false).added.len(), 2);
+    // one that is on here stays on
+    library::set_enabled(&lock(&e.db), "zzz", &["a".repeat(32)], true).unwrap();
     fs::write(e.mods.join("Coca Cola/old.txt"), "old").unwrap();
     let r = import_test(&e, &pack, "replace", false);
     assert_eq!(r.replaced.len(), 2, "{:?}", r.notes);
@@ -165,7 +181,7 @@ fn crafted_zip_cannot_escape() {
     let r = import_test(&e, &pack, "skip", false);
     assert_eq!(r.added.len(), 1, "{:?}", r.notes);
     assert!(r.notes.iter().any(|n| n.contains("outside")), "{:?}", r.notes);
-    assert!(e.mods.join("Evil/ok.ini").is_file());
+    assert!(e.mods.join("DISABLED Evil/ok.ini").is_file());
     for p in [e.root.join("evil.txt"), e.importer.join("evil.txt"), e.mods.join("evil.txt"), e.root.join("evil2.txt"), e.root.join("data/evil.txt"), e.root.join("Escaped")] {
         assert!(!p.exists(), "{}", p.display());
     }
@@ -328,9 +344,10 @@ fn several_mods_from_one_archive_need_one_download_and_no_question() {
     let mut ids: Vec<String> = o.installed.iter().map(|m| m.id.clone()).collect();
     ids.sort();
     assert_eq!(ids, vec!["a".repeat(32), "b".repeat(32)]);
-    assert!(e.mods.join("Group/Mod b/b.ini").is_file());
-    assert!(!e.mods.join("Group/Mod c").exists());
-    assert_eq!(library::read_sidecar(&e.mods.join("Group/Mod a")).unwrap().variant.as_deref(), Some("Pack/A"));
+    // both were on there, and no profile in use here lists them: they stay off
+    assert!(e.mods.join("Group/DISABLED Mod b/b.ini").is_file());
+    assert!(!e.mods.join("Group/Mod c").exists() && !e.mods.join("Group/DISABLED Mod c").exists());
+    assert_eq!(library::read_sidecar(&e.mods.join("Group/DISABLED Mod a")).unwrap().variant.as_deref(), Some("Pack/A"));
 }
 
 #[test]
@@ -360,6 +377,21 @@ fn gamebanana_answers_pick_the_file() {
     assert_eq!(notes.len(), 3, "{notes:?}");
     assert!(notes[1].contains("Mod 3-30"), "{notes:?}");
     assert!(notes[2].contains("Mod 4-0"), "{notes:?}");
+}
+
+#[test]
+fn compiled_shaders_stay_out_of_a_pack() {
+    let d = tempfile::tempdir().unwrap();
+    // eyes' shader isn't there, so its compiled one is part of the mod
+    for f in ["mod.ini", "menu.hlsl", "menu.vs_5_0.8000.bin", "eyes.ps_5_0.8000.bin"] { fs::write(d.path().join(f), "x").unwrap(); }
+    let files: Vec<String> = mod_files(d.path()).into_iter().map(|f| f.1).collect();
+    assert_eq!(files, ["eyes.ps_5_0.8000.bin", "menu.hlsl", "mod.ini"]);
+}
+
+#[test]
+fn a_mod_that_doesnt_say_whether_it_was_on_is_on() {
+    let m: Manifest = serde_json::from_str(r#"{"format":2,"games":[{"game":"zzz","mods":[{"relPath":"A"},{"relPath":"B","enabled":false}]}]}"#).unwrap();
+    assert_eq!(m.games[0].mods.iter().map(|m| m.enabled).collect::<Vec<_>>(), [true, false]);
 }
 
 #[test]

@@ -352,7 +352,7 @@ pub fn split(db: &Shared, game: &str, id: &str) -> Result<SplitResult> {
         crate::progress::part(0.0, 0.3, || split_locked(&db, game, id))?
     };
     // the split is done and its backup made: a failed rescan is a note, so the result and its undo still come back
-    match crate::progress::part(0.3, 1.0, || library::scan(db, game)) {
+    match crate::progress::aside(0.3, 1.0, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
         Err(e) => {
             crate::logs::warn(format!("rescan after splitting a merged mod failed: {e}"));
@@ -380,8 +380,7 @@ fn split_locked(db: &Db, game: &str, id: &str) -> Result<SplitResult> {
 /// The file steps of a split, after its backup: copies, renames, sidecars, then the merged ini and the mod's sidecar
 /// go (the backup holds them, so Undo brings them back).
 fn split_files(dir: &Path, p: &Plan, s: &Steps, sidecars: &[(PathBuf, crate::model::Sidecar)]) -> Result<()> {
-    for (n, c) in p.copies.iter().enumerate() {
-        crate::progress::step(n, p.copies.len());
+    for c in crate::progress::each(&p.copies) {
         if c.to.exists() { return Err(Error::Invalid(format!("{} is already there. Check the mod's folder", rel_of(dir, &c.to)))); }
         if let Some(parent) = c.to.parent() { std::fs::create_dir_all(parent)?; }
         std::fs::copy(&c.from, &c.to)?;
@@ -434,7 +433,7 @@ fn split_with(db: &Db, game: &str, m: &crate::model::ModEntry, dir: &Path, curre
     let backup = crate::backups::take(db, game, &format!("{}-split", m.id), &dir, &files, &label)?;
     // a step that fails (a file in use) puts back what the steps before it did, so the mod is never half split
     if let Err(e) = split_files(&dir, &p, &s, &sidecars) {
-        match crate::backups::restore(db, &backup.id) {
+        match crate::progress::aside(1.0, 1.0, || crate::backups::restore(db, &backup.id)) {
             // back as it was: neither the backup nor the copy of the half split mod is a change for the mod's page
             // to offer (keep_only drops one left with nothing in it)
             Ok(half) => {

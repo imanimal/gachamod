@@ -12,7 +12,7 @@ import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId
 import { queueLatest } from "../../lib/gamebanana";
 import { record } from "../../lib/history";
 import { useAdult } from "../../lib/adult";
-import { modAdult } from "./Preview";
+import { pictureOf } from "./Preview";
 import { useProgress } from "../../lib/progress";
 import { unsourcedPref, useTrashDays, useUnsourced } from "../settings/automatic";
 import { t, tn } from "../../lib/i18n";
@@ -242,7 +242,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
         k.preventDefault(); void reinstall(e); return true;
       },
       menu: () => menu(e),
-      picture: { src: e.preview, icon: "archive", blur: adult(modAdult(e)) !== "show" },
+      picture: { ...pictureOf(e, adult), icon: "archive" },
       badge: <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}><Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Record only")}</span>,
       sub: <>
         {e.character ? <CharLink game={game} name={e.character} /> : t("No character")}

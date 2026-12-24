@@ -13,6 +13,7 @@ import { jsonPref } from "./prefs";
 import { langChoice, t } from "./i18n";
 import { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, rgb, THEMES, type Scheme, type SchemeChoice } from "./theme-info";
 import { isMenuWindow } from "./tauri";
+import { matchSheets } from "./themeSheets";
 export { BRAND_ACCENT, contrastOf, darkShade, onColor, readableOn, THEMES } from "./theme-info";
 export type { AccentInfo, Scheme, SchemeChoice, ThemeInfo } from "./theme-info";
 
@@ -234,6 +235,7 @@ function paint(game: GameState | null) {
   r.dataset.motion = motion.ui ? "full" : "reduced";
   r.dataset.motionScroll = motion.scroll ? "on" : "off";
   r.dataset.motionBg = motion.bg ? "on" : "off";
+  matchSheets();
   const on = custom ? { id: custom.id, css: customCss(custom), layout: custom.layout } : held;
   injectCustom(on);
   const css = on?.css ?? "";
@@ -683,6 +685,7 @@ export function applyCustomTheme(input: CustomTheme | null): string[] {
   const r = document.documentElement;
   r.dataset.theme = info.id;
   r.dataset.scheme = scheme;
+  matchSheets();
   applyAccent(r, info.id);
   injectCustom({ id: theme.id, css: customCss(theme), layout: theme.layout });
   state = { ...state, id: info.id, scheme, choice: theme.scheme, custom: theme.id };

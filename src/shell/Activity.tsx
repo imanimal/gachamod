@@ -32,10 +32,10 @@ export function Activity() {
     : t("{what}, {time}", { what: first.what, time });
   return (
     <>
-      <button ref={ref} type="button" className={`tb-act${stuck ? " is-long" : ""}`} aria-expanded={open}
+      <button ref={ref} type="button" className={`tb-act${stuck ? " is-long" : ""}`} aria-expanded={open} aria-label={label}
         title={first ? t("{what}. Click to see what could be holding it", { what: label }) : t("Everything finished")}
         onClick={() => setOpen((o) => !o)}>
-        {first ? <Spinner /> : <Icon name="check" />}
+        {first ? <Spinner value={filled} /> : <Icon name="check" />}
         <span className="tb-act-t" title={first ? first.what : t("Done")}>{first ? first.what : t("Done")}</span>
         {first && <span className="tb-act-s">{seconds(Math.floor((now - first.started) / 1000))}</span>}
         {slow.length > 1 && <span className="tb-act-n">+{slow.length - 1}</span>}
@@ -59,7 +59,7 @@ function Row({ task, now }: { task: Task; now: number }) {
   const filled = useProgress(task.cmd);
   return (
     <div className={`act-row${long ? " is-long" : ""}`}>
-      <div className="act-head"><Spinner /><b>{task.what}</b><span className="act-s">{seconds(s)}</span></div>
+      <div className="act-head"><Spinner value={filled} /><b>{task.what}</b><span className="act-s">{seconds(s)}</span></div>
       <p className="act-hold">{long ? t("Taking longer than usual. {hold}", { hold: task.hold }) : task.hold}</p>
       <Fill value={filled} />
     </div>

@@ -2,6 +2,8 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { themeScope } from "./src/styles/themeScope.ts";
+import { themeGate } from "./src/styles/themeGate.ts";
+import { unfoldIsSubjects } from "./src/styles/unfoldIs.ts";
 
 // Dev server only: docs/gamebanana/posts.html sends its edited script here, and this writes it into that file. The
 // page sends the script it loaded too, so a file changed on disk since then is refused instead of overwritten.
@@ -51,13 +53,16 @@ function savePosts(): Plugin {
   };
 }
 
+const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
+
 // Tauri expects a fixed port and does not want the screen cleared.
 export default defineConfig({
   plugins: [react(), savePosts()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] } },
+  // GACHAMOD_DEV_STILL (scripts/dev-admin.ps1): a change waits for the next refresh instead of reloading a window in use
+  server: { port: 1420, strictPort: true, hmr: env?.GACHAMOD_DEV_STILL ? false : undefined, watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**", "**/work/**", "**/site/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  css: { postcss: { plugins: [themeScope()] } },
+  css: { postcss: { plugins: [unfoldIsSubjects(), themeScope(), themeGate()] } },
   build: { target: "es2022", sourcemap: false },
   test: { environment: "node", include: ["src/**/*.test.ts"] },
 });

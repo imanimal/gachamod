@@ -7,7 +7,7 @@ import { t } from "../../lib/i18n";
 
 /** Value, label and hover tip of each quick choice, the same in every switch, menu and command. */
 export const ADULT_PRESETS: ReadonlyArray<[AdultPreset, string, string]> = [
-  ["hide", t("Hide all"), t("Leave every mod for adults out of Browse, from swimsuits to nudity, and blur the ones you have")],
+  ["hide", t("Hide all"), t("Leave every mod for adults out of Browse, from swimsuits to nudity, and show the ones you have without a picture")],
   ["nudity", t("Hide nudity"), t("Leave out mods with nudity or sexual content, and show the rest, like swimsuits")],
   ["blur", t("Blur"), t("Blur the pictures of mods for adults until you open them")],
   ["show", t("Show"), t("Show mods for adults like any other mod")],

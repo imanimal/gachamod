@@ -13,7 +13,7 @@ export const onWindows = !onLinux && !/macintosh|mac os x/i.test(agent);
 /** Settings panels (route ids) and single rows that need Windows. */
 const WINDOWS_ONLY = new Set([
   // .lnk shortcuts on the desktop
-  "desktop-shortcuts", "set-quickstart-opens", "set-quickstart-after",
+  "desktop-shortcuts", "set-quickstart-opens",
   // WebView2's flags, cache, and the rendering log that watches it
   "graphics", "set-gpu", "set-render-log", "set-window-cache",
   // Windows' administrator prompt

@@ -12,6 +12,7 @@ import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { toast, type ToastAction } from "../../ui/toast";
 import { notesText, oxford } from "../../lib/notes";
 import { jsonPref } from "../../lib/prefs";
+import { listOnly } from "../library/only";
 
 // lowercased name -> name, per game
 const cache = new Map<GameId, Map<string, string>>();
@@ -242,7 +243,7 @@ function foreignChanged(before: ModEntry[] | null, after: ModEntry[] | null, r: 
 }
 
 /** Bring in names, characters, links and pictures other managers saved, with Undo. The toast names the mods (a few)
- *  or counts them, and View mod or View mods opens them. */
+ *  or counts them. View mod opens it, View mods shows them in All mods with the rest left out. */
 export async function importForeign(game: GameId, onDone?: () => void) {
   try {
     const before = await library.list(game).catch(() => null);
@@ -259,7 +260,7 @@ export async function importForeign(game: GameId, onDone?: () => void) {
     const open = (m: ModEntry) => openIn(game, { view: "library", modId: m.id });
     const view = !list?.length ? null
       : list.length === 1 ? { label: t("View mod"), run: () => open(list[0]!) }
-      : listAction(t("View mods"), list.map((m) => ({ label: m.name, icon: "mods" as const, title: m.character ?? undefined, onClick: () => open(m) })));
+      : { label: t("View mods"), run: () => openIn(game, { view: "library", tab: "all", only: listOnly(who ? t("From {who}", { who }) : t("Brought in"), list.map((m) => m.id)) }) };
     recordWithView({
       label: who ? t("Brought in details for {mods} from {who}", { mods, who }) : t("Brought in details for {mods}", { mods }),
       undo: async () => { await otherManagers.undo(game, r.undo); onDone?.(); },

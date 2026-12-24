@@ -1,0 +1,25 @@
+/* The outfit tabs on a character's page in New Eridu (OutfitTag.tsx SkinTabs): one of the theme's segmented bars (.seg in
+   zzz.css, which draws the fill, hover, press and focus), a little taller for a portrait in each part. The first part's
+   portrait and the last part's number sit in the bar's round ends; between two parts the insets leave room for the slant.
+   Owner: LIBRARY area. */
+[data-theme="zzz"] {
+  .zskin { --seg-r: 999px; --slant: .7rem; display: flex; width: fit-content; max-width: 100%; }
+  .zskin-l { display: flex; gap: 2px 0; overflow: auto hidden; scrollbar-width: none; padding: 11px; margin: -11px; }
+  .zskin-l > .seg-o, .zskin-l > .seg-o.on { flex: none; max-width: 21rem; justify-content: flex-start; gap: .6rem; --part: 2.3rem; padding: 0 1rem; }
+  .zskin-l > .seg-o:first-child { padding-left: .5rem; }
+  .zskin-l > .seg-o:last-child { padding-right: .6rem; }
+  .zskin-l > .seg-o.dnd-over:not(.on) { clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%); }
+  .zskin-l > .seg-o.dnd-over:not(.on):first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%); }
+  .zskin-l > .seg-o.dnd-over:not(.on):last-child { clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%); }
+  /* the ring goes round the whole bar when the picked part has the focus, as on the other bars */
+  .zskin:has(.seg-o.on:focus-visible), &.kbd .zskin:has(.seg-o.on:focus) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  &.pad .zskin:has(.seg-o.on:focus) { outline-width: 3px; outline-offset: 3px; }
+  .zskin .portrait { flex: none; margin-right: .2rem; }
+  .zskin .tab-n { flex: none; min-width: 1.35rem; margin: 0 0 0 auto; padding: 0 .4rem; border-radius: 999px; background: #2c2c2c; color: #fff; font-size: .8em; font-style: normal; font-weight: 800; line-height: 1.35rem; text-align: center; }
+  .zskin .on .tab-n { background: #0c0c0c; color: var(--acc-hi); }
+  /* an outfit with no mods: still readable, quieter than the ones with some */
+  .zskin .is-empty:not(.on, :hover, .dnd-over) { color: #a4a4a4; }
+  .zskin .is-empty:not(.on, .dnd-over) .portrait { filter: grayscale(.8) brightness(.8); }
+  .zskin .is-empty:not(.on) .tab-n { color: #a4a4a4; }
+  .zskin .dnd-over:not(.on) { color: var(--acc-text, var(--acc)); background: color-mix(in srgb, var(--acc) 26%, transparent) !important; outline: none; }
+}

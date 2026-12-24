@@ -21,6 +21,7 @@ SKIP = {".git", ".gitignore", "node_modules", ".DS_Store", "Thumbs.db", "desktop
 
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 VERSION = re.compile(r"^v?\d+(\.\d+){0,2}(-[0-9A-Za-z.]+)?(\+.*)?$")
+ABILITIES = ("mods", "options", "profiles", "install", "menu")
 ENV_PATH = re.compile(r"^%(LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|PUBLIC)%", re.I)
 
 
@@ -68,14 +69,27 @@ def check(pkg, folder):
         fail(pkg, f"{m['version']} isn't a version like 1.0.0")
     if len(m.get("description", "")) > 300:
         fail(pkg, "keep the description under 300 characters")
-    if not (m.get("themes") or m.get("characterTab") or m.get("page")):
-        fail(pkg, "it adds nothing: list themes, a characterTab or a page")
+    if not (m.get("themes") or m.get("characterTab") or m.get("page") or m.get("menus")):
+        fail(pkg, "it adds nothing: list themes, a characterTab, a page or menus")
     wanted = list(m.get("themes", []))
     for slot in ("characterTab", "page"):
         if m.get(slot):
             wanted.append(m[slot].get("entry", ""))
     if m.get("icon"):
         wanted.append(m["icon"])
+    manage = m.get("permissions", {}).get("manage", [])
+    for a in manage:
+        if a not in ABILITIES:
+            fail(pkg, f"{a!r} isn't something permissions.manage can list: {', '.join(ABILITIES)}")
+    if m.get("menus") and "menu" not in manage:
+        fail(pkg, 'add "menu" to permissions.manage to use menus')
+    for e in m.get("menus", []):
+        if not e.get("id") or not e.get("title") or e.get("on") not in ("mod", "character"):
+            fail(pkg, 'each entry in menus has an id, a title and "on": "mod" or "character"')
+        if e.get("entry"):
+            wanted.append(e["entry"])
+        elif not m.get("page"):
+            fail(pkg, f"the menu entry {e['id']!r} opens nothing: give it an entry, or the package a page")
     for rel in wanted:
         if not rel or rel.startswith(("/", "\\")) or ".." in rel.replace("\\", "/").split("/") or not os.path.isfile(os.path.join(folder, rel)):
             fail(pkg, f"{rel!r} is missing")
@@ -148,7 +162,7 @@ def main():
             "id": pkg,
             "name": m["name"].strip(),
             "version": m["version"],
-            "kind": "extension" if (m.get("characterTab") or m.get("page")) else "theme",
+            "kind": "extension" if (m.get("characterTab") or m.get("page") or m.get("menus")) else "theme",
             "author": m["author"].strip(),
             "description": m.get("description", "").strip(),
             "games": m.get("games", []),
@@ -161,7 +175,7 @@ def main():
             "updated": updated(folder),
             "app": m.get("app"),
             "permissions": {"library": bool(perms.get("library")), "player": bool(perms.get("player")),
-                            "net": perms.get("net", []), "files": perms.get("files", [])},
+                            "net": perms.get("net", []), "files": perms.get("files", []), "manage": perms.get("manage", [])},
             "needs": [{"name": a["name"], "url": a.get("url"), "required": a.get("required", True)} for a in m.get("needs", [])],
         })
         print(f"built {name}")

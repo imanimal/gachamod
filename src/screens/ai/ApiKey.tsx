@@ -71,7 +71,7 @@ export function ApiKey({ provider, unreadable }: { provider: KeyProvider; unread
       <form className="row ai-key-row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Button size="sm" icon="external" onClick={() => void shell.openUrl(KEYS[provider].url)} title={w.getTip}>{w.get}</Button>
         <TextField type="password" value={draft} onChange={setDraft} placeholder={t("Paste the key")} mono />
-        <Button size="sm" type="submit" busy={busy} disabled={!draft.trim()} title={w.saveTip}>{t("Save key")}</Button>
+        <Button size="sm" type="submit" busy={busy} disabled={!draft.trim()} title={draft.trim() ? w.saveTip : t("Paste the key first")}>{t("Save key")}</Button>
       </form>
       {error && <p className="ai-err" role="alert">{error}</p>}
     </div>

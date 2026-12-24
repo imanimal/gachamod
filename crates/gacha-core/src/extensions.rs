@@ -5,10 +5,16 @@
 //! a tab on each character's page and a page of its own. Pages are HTML that runs in a sandboxed frame; everything
 //! it reaches outside that frame goes through gachamod and is checked against the package's `permissions`. A package
 //! can also name other apps it works with (`needs`): gachamod finds them on the PC, says where to get them when they
-//! are missing and can open them.
+//! are missing and can open them. `permissions.manage` lists what it may change in the library, always through the
+//! app's own code (extensions/manage.rs).
+//!
+//! What the player said yes to and what they took away again is kept beside each package (`State::agreed`,
+//! `State::taken`), one key per permission (`keys`). A package that asks for something they haven't said yes to is off
+//! until they do, whether it came from a list, a file, a linked folder or the AI helper.
 //!
 //! Installed packages live in `<data>/extensions/<id>/`. A folder linked for development (`link_folder`) is served
-//! from where it is. Removing or replacing a package moves its folder to `<data>/trash/extensions/<key>/`, so both
+//! from where it is. Ones made with the AI helper are linked too, from `<data>/extensions-made/<id>/`
+//! (extensions/made.rs). Removing or replacing a package moves its folder to `<data>/trash/extensions/<key>/`, so both
 //! can be undone; those copies go after 14 days. Each package's own saved data is `<data>/extension-data/<id>.json`.
 //! It stays while the package or its trash copy exists, and goes with the copy (`forget_stale_data`); Settings,
 //! Storage can clear it sooner (`clear_data`).
@@ -57,10 +63,39 @@ pub struct Permissions {
     pub net: Vec<String>,
     /// Folders the package may read, starting with an environment variable: "%LOCALAPPDATA%\\Some App\\exports".
     pub files: Vec<String>,
+    /// What it may change: any of `ABILITIES`.
+    pub manage: Vec<String>,
 }
 
 impl Permissions {
-    pub fn is_empty(&self) -> bool { !self.library && !self.player && self.net.is_empty() && self.files.is_empty() }
+    pub fn is_empty(&self) -> bool { !self.library && !self.player && self.net.is_empty() && self.files.is_empty() && self.manage.is_empty() }
+}
+
+/// What `permissions.manage` can list. Deleting mods, writing files, running programs, settings, sign-ins, the AI helper
+/// and other extensions aren't here on purpose: no extension gets those.
+pub const ABILITIES: [&str; 5] = ["mods", "options", "profiles", "install", "menu"];
+
+/// Each permission by itself: "library", "player", "net:https://api.example.com", "files:%appdata%\\x", "manage:mods".
+pub fn keys(p: &Permissions) -> Vec<String> {
+    let mut out = Vec::new();
+    if p.library { out.push("library".to_string()); }
+    if p.player { out.push("player".to_string()); }
+    out.extend(p.net.iter().map(|o| format!("net:{o}")));
+    out.extend(p.files.iter().map(|f| format!("files:{}", folder_key(f))));
+    out.extend(p.manage.iter().map(|a| format!("manage:{a}")));
+    out
+}
+
+/// `p` without the ones in `taken`.
+fn without(p: &Permissions, taken: &[String]) -> Permissions {
+    let has = |k: String| !taken.contains(&k);
+    Permissions {
+        library: p.library && has("library".into()),
+        player: p.player && has("player".into()),
+        net: p.net.iter().filter(|o| has(format!("net:{o}"))).cloned().collect(),
+        files: p.files.iter().filter(|f| has(format!("files:{}", folder_key(f)))).cloned().collect(),
+        manage: p.manage.iter().filter(|a| has(format!("manage:{a}"))).cloned().collect(),
+    }
 }
 
 /// A place in the app a package's HTML page fills.
@@ -74,6 +109,24 @@ pub struct Slot {
     /// An icon name from the app's set (pages only); unknown names fall back to a puzzle piece.
     pub icon: Option<String>,
 }
+
+/// An entry in the menus of a mod (its right-click and More menus) or of a character.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MenuEntry {
+    /// The page gets it as `context.menu`. Letters, digits and dashes.
+    pub id: String,
+    pub title: String,
+    /// An icon name from the app's set.
+    pub icon: Option<String>,
+    /// "mod" or "character".
+    pub on: String,
+    /// The HTML file it opens in a small panel. Left out, it opens the package's `page`.
+    pub entry: Option<String>,
+}
+
+/// Menu entries a package may add.
+const MAX_MENUS: usize = 6;
 
 /// Another app the package works with. gachamod finds it by `paths`, then by its name in Windows' installed apps.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,14 +171,19 @@ pub struct Manifest {
     pub themes: Vec<String>,
     pub character_tab: Option<Slot>,
     pub page: Option<Slot>,
+    pub menus: Vec<MenuEntry>,
     pub permissions: Permissions,
     pub needs: Vec<NeededApp>,
+    /// Permissions the player took away again (`keys`). `active` fills it and leaves them out of `permissions`, so a
+    /// refused call can say which it was.
+    #[serde(skip)]
+    pub taken: Vec<String>,
 }
 
 impl Manifest {
     /// "theme" when it only adds themes, else "extension".
     pub fn kind(&self) -> &'static str {
-        if self.character_tab.is_none() && self.page.is_none() { "theme" } else { "extension" }
+        if self.character_tab.is_none() && self.page.is_none() && self.menus.is_empty() { "theme" } else { "extension" }
     }
 }
 
@@ -233,8 +291,36 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
             package_file(root, &s.entry, &["html", "htm"], &format!("{what}'s entry"))?;
         }
     }
-    if m.themes.is_empty() && m.character_tab.is_none() && m.page.is_none() {
-        return Err(bad("The package adds nothing. List themes, a characterTab, or a page"));
+    if m.themes.is_empty() && m.character_tab.is_none() && m.page.is_none() && m.menus.is_empty() {
+        return Err(bad("The package adds nothing. List themes, a characterTab, a page, or menus"));
+    }
+    let mut manage: Vec<String> = Vec::new();
+    for a in &m.permissions.manage {
+        if !ABILITIES.contains(&a.as_str()) {
+            return Err(bad(format!("\"{a}\" isn't something permissions.manage can list. The choices are {}", ABILITIES.join(", "))));
+        }
+        if !manage.contains(a) { manage.push(a.clone()); }
+    }
+    m.permissions.manage = manage;
+    if m.menus.len() > MAX_MENUS { return Err(bad(format!("A package can add up to {MAX_MENUS} menu entries"))); }
+    if !m.menus.is_empty() && !m.permissions.manage.iter().any(|a| a == "menu") {
+        return Err(bad("Add \"menu\" to permissions.manage to use menus"));
+    }
+    for i in 0..m.menus.len() {
+        let id = m.menus[i].id.clone();
+        let shape = (1..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !shape || m.menus[..i].iter().any(|x| x.id == id) {
+            return Err(bad("Each entry in \"menus\" needs a separate id, like \"wear\", with letters, digits, and dashes"));
+        }
+        let e = &mut m.menus[i];
+        e.title = e.title.trim().to_string();
+        if e.title.is_empty() || e.title.chars().count() > 40 { return Err(bad(format!("The menu entry \"{id}\" needs a title of up to 40 characters"))); }
+        if !matches!(e.on.as_str(), "mod" | "character") { return Err(bad(format!("The menu entry \"{id}\" needs \"on\": \"mod\" or \"character\""))); }
+        match &e.entry {
+            Some(f) => package_file(root, f, &["html", "htm"], &format!("The page of the menu entry \"{id}\""))?,
+            None if m.page.is_none() => return Err(bad(format!("The menu entry \"{id}\" opens nothing. Give it an \"entry\", or give the package a \"page\""))),
+            None => {}
+        }
     }
     let mut net = Vec::new();
     for o in &m.permissions.net {
@@ -283,6 +369,25 @@ struct State {
     at: i64,
     /// A folder linked for development, served from where it is.
     path: Option<String>,
+    /// The permissions the player said yes to (`keys`). None for a package from before this was kept.
+    agreed: Option<Vec<String>>,
+    /// The ones they took away again. They stay agreed to, so putting one back asks nothing.
+    taken: Vec<String>,
+}
+
+/// The permissions the player said yes to. For a package installed before gachamod kept them that is all of its own but
+/// the ones to change things, which the card never showed then.
+fn agreed_to(st: Option<&State>, m: Option<&Manifest>) -> Vec<String> {
+    match st.and_then(|s| s.agreed.clone()) {
+        Some(a) => a,
+        None => m.map(|m| keys(&m.permissions)).unwrap_or_default().into_iter().filter(|k| !k.starts_with("manage:")).collect(),
+    }
+}
+
+/// What a package asks for that the player hasn't said yes to.
+fn pending(m: &Manifest, st: Option<&State>) -> Vec<String> {
+    let agreed = agreed_to(st, Some(m));
+    keys(&m.permissions).into_iter().filter(|k| !agreed.contains(k)).collect()
 }
 
 fn states(db: &Db) -> BTreeMap<String, State> { db.setting_json(STATE_SETTING).ok().flatten().unwrap_or_default() }
@@ -296,13 +401,20 @@ pub struct Installed {
     /// None when `problem` says why it can't be used.
     pub manifest: Option<Manifest>,
     pub kind: &'static str,
+    /// Turned on, with nothing in `pending`.
     pub enabled: bool,
+    /// Permissions it asks for that the player hasn't said yes to (`keys`). It's off until they do.
+    pub pending: Vec<String>,
+    /// Permissions the player took away.
+    pub taken: Vec<String>,
     pub dir: String,
     /// The index URL it came from; None for a file.
     pub source: Option<String>,
     pub installed_at: i64,
     /// A folder linked for development.
     pub linked: bool,
+    /// Linked, and made with the AI helper or from a pasted answer (extensions/made.rs).
+    pub made: bool,
     /// The icon's full path.
     pub icon: Option<String>,
     pub problem: Option<String>,
@@ -325,15 +437,20 @@ fn entry(data_dir: &Path, id: &str, st: Option<&State>) -> Installed {
         Err(e) => (None, Some(e.to_string())),
     };
     let icon = manifest.as_ref().and_then(|m| m.icon.as_ref()).and_then(|i| safe_relative(i)).map(|r| dir.join(r).to_string_lossy().into_owned());
+    let pending = manifest.as_ref().map(|m| pending(m, st)).unwrap_or_default();
+    let linked = st.is_some_and(|s| s.path.is_some());
     Installed {
         id: id.to_string(),
         kind: manifest.as_ref().map_or("extension", |m| m.kind()),
         manifest,
-        enabled: st.is_none_or(|s| s.on),
+        enabled: st.is_none_or(|s| s.on) && pending.is_empty(),
+        pending,
+        taken: st.map(|s| s.taken.clone()).unwrap_or_default(),
+        made: linked && dir.starts_with(made::made_root(data_dir)),
         dir: dir.to_string_lossy().into_owned(),
         source: st.and_then(|s| s.from.clone()),
         installed_at: st.map_or(0, |s| s.at),
-        linked: st.is_some_and(|s| s.path.is_some()),
+        linked,
         icon,
         problem,
     }
@@ -365,20 +482,52 @@ pub fn get(db: &Db, data_dir: &Path, id: &str) -> Result<Installed> {
     Ok(e)
 }
 
-/// The manifest of an installed package that is turned on. Pages and their calls only work through this.
+/// The manifest of an installed package that is turned on, without the permissions the player took away. Pages and
+/// their calls only work through this.
 pub fn active(db: &Db, data_dir: &Path, id: &str) -> Result<(Manifest, PathBuf)> {
     let e = get(db, data_dir, id)?;
+    if !e.pending.is_empty() { return Err(bad("That extension asks for more than you said yes to, so it's off. Turn it on in Extensions to see what")); }
     if !e.enabled { return Err(bad("That extension is turned off")); }
     match e.manifest {
-        Some(m) => Ok((m, PathBuf::from(e.dir))),
+        Some(mut m) => {
+            m.permissions = without(&m.permissions, &e.taken);
+            m.taken = e.taken;
+            Ok((m, PathBuf::from(e.dir)))
+        }
         None => Err(bad(e.problem.unwrap_or_else(|| "That extension can't be read".into()))),
     }
 }
 
-pub fn set_enabled(db: &Db, id: &str, on: bool) -> Result<()> {
+/// Turn a package on or off. `yes`: the permissions the player just said yes to (`keys`); one that asks for more than
+/// they ever did can't be turned on without them.
+pub fn set_enabled(db: &Db, data_dir: &Path, id: &str, on: bool, yes: &[String]) -> Result<()> {
     if !valid_id(id) { return Err(bad("No such extension")); }
     let mut st = states(db);
-    st.entry(id.to_string()).or_insert_with(|| State { on: true, at: db::now(), ..Default::default() }).on = on;
+    let m = entry(data_dir, id, st.get(id)).manifest;
+    let agreed = and_yes(agreed_to(st.get(id), m.as_ref()), yes);
+    let s = st.entry(id.to_string()).or_insert_with(|| State { on: true, at: db::now(), ..Default::default() });
+    if let Some(m) = m.as_ref().filter(|_| on) {
+        s.agreed = Some(agreed);
+        if !pending(m, Some(s)).is_empty() { return Err(Error::Conflict(format!("{} asks for more than you said yes to", m.name))); }
+    }
+    s.on = on;
+    save_states(db, &st)
+}
+
+fn and_yes(mut agreed: Vec<String>, yes: &[String]) -> Vec<String> {
+    for k in yes { if !agreed.contains(k) { agreed.push(k.clone()); } }
+    agreed
+}
+
+/// Take one permission away from a package, or give it back.
+pub fn allow(db: &Db, data_dir: &Path, id: &str, key: &str, on: bool) -> Result<()> {
+    let e = get(db, data_dir, id)?;
+    let m = e.manifest.ok_or_else(|| bad(e.problem.unwrap_or_default()))?;
+    if !keys(&m.permissions).iter().any(|k| k == key) { return Err(bad(format!("{} doesn't ask for that", m.name))); }
+    let mut st = states(db);
+    let s = st.entry(id.to_string()).or_insert_with(|| State { on: true, at: db::now(), ..Default::default() });
+    s.taken.retain(|k| k != key);
+    if !on { s.taken.push(key.to_string()); }
     save_states(db, &st)
 }
 
@@ -410,9 +559,9 @@ fn to_trash(data_dir: &Path, id: &str) -> Result<Option<String>> {
 
 /// Trash copies older than TRASH_DAYS (the key holds the time).
 fn purge_trash(data_dir: &Path) {
-    let Ok(rd) = fs::read_dir(trash_root(data_dir)) else { return };
     let cutoff = now_ms() - TRASH_DAYS * 86_400_000;
-    for e in rd.flatten() {
+    let kept = [trash_root(data_dir), made::made_trash(data_dir)];
+    for e in kept.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if let Some(ms) = name.rsplit_once('~').and_then(|(_, t)| t.parse::<i64>().ok()) {
             if ms < cutoff { let _ = fs::remove_dir_all(e.path()); }
@@ -421,11 +570,17 @@ fn purge_trash(data_dir: &Path) {
 }
 
 /// Put a staged package (a checked folder in staging) in place, replacing an installed one. `off` puts it in turned off.
-fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>, off: bool) -> Result<InstallResult> {
+/// `yes`: the permissions the player said yes to for it, on top of the ones they had for the version it replaces.
+fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>, off: bool, yes: &[String]) -> Result<InstallResult> {
     let mut st = states(db);
     if st.get(&m.id).is_some_and(|s| s.path.is_some()) {
         return Err(Error::Conflict(format!("{} is linked to a folder for development. Unlink it first", m.name)));
     }
+    // another package under an id that was removed starts from nothing
+    let had = root(data_dir).join(&m.id).is_dir();
+    let was = had.then(|| read_manifest(&root(data_dir).join(&m.id)).ok()).flatten();
+    let agreed = and_yes(if had { agreed_to(st.get(&m.id), was.as_ref()) } else { Vec::new() }, yes);
+    let taken = if had { st.get(&m.id).map(|s| s.taken.clone()).unwrap_or_default() } else { Vec::new() };
     let replaced = to_trash(data_dir, &m.id)?;
     fs::create_dir_all(root(data_dir))?;
     let dest = root(data_dir).join(&m.id);
@@ -444,7 +599,7 @@ fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<Str
         return Err(e);
     }
     let on = !off && st.get(&m.id).is_none_or(|s| s.on);
-    st.insert(m.id.clone(), State { on, from, at: db::now(), path: None });
+    st.insert(m.id.clone(), State { on, from, at: db::now(), path: None, agreed: Some(agreed), taken });
     save_states(db, &st)?;
     Ok(InstallResult { extension: entry(data_dir, &m.id, st.get(&m.id)), replaced })
 }
@@ -494,7 +649,9 @@ pub fn unpack(zip_path: &Path, dest: &Path) -> Result<PathBuf> {
         if total > MAX_UNPACKED { return Err(bad("That package unpacks to more than 64 MB")); }
     }
     if dest.join(MANIFEST).is_file() { return Ok(dest.to_path_buf()); }
-    let dirs: Vec<PathBuf> = fs::read_dir(dest)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let dirs: Vec<PathBuf> = fs::read_dir(dest)?.flatten().map(|e| e.path())
+        // what a Mac adds to every zip
+        .filter(|p| p.is_dir() && p.file_name().is_none_or(|n| n != "__MACOSX")).collect();
     match dirs.as_slice() {
         [one] if one.join(MANIFEST).is_file() => Ok(one.clone()),
         _ => Err(bad(format!("There's no {MANIFEST} in that package"))),
@@ -508,15 +665,17 @@ fn folder_key(f: &str) -> String { f.trim().replace('/', "\\").trim_end_matches(
 fn asks_more(wide: &Permissions, wide_needs: &[&str], narrow: &Permissions, narrow_needs: &[&str]) -> bool {
     let files: Vec<String> = narrow.files.iter().map(|f| folder_key(f)).collect();
     (wide.library && !narrow.library) || (wide.player && !narrow.player)
+        || wide.manage.iter().any(|a| !narrow.manage.contains(a))
         || wide.net.iter().any(|o| !narrow.net.contains(o))
         || wide.files.iter().any(|f| !files.contains(&folder_key(f)))
         || wide_needs.iter().any(|n| !narrow_needs.contains(n))
 }
 
 /// Install a package zip. `expect` is what a repo listed for it: a package whose id, version, kind or permissions
-/// say otherwise is refused, so the card people read before installing is what they get. An update from a repo that
-/// asks for more than the installed version did goes in turned off, and the result says so (`enabled` is false).
-pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<&IndexEntry>, from: Option<String>) -> Result<InstallResult> {
+/// say otherwise is refused, so the card people read before installing is what they get. `yes`: the permissions they
+/// said yes to (`keys`). An update that asks for more than that and the installed version did, or for another app, goes
+/// in turned off, and the result says so (`enabled` is false).
+pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<&IndexEntry>, from: Option<String>, yes: &[String]) -> Result<InstallResult> {
     let stage = new_staging(data_dir, "zip")?;
     let result = (|| {
         let dir = unpack(zip_path, &stage)?;
@@ -533,11 +692,11 @@ pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<&In
             if st.get(&m.id).is_some_and(|s| s.on && s.path.is_none()) {
                 if let Ok(old) = read_manifest(&root(data_dir).join(&m.id)) {
                     let had: Vec<&str> = old.needs.iter().map(|a| a.name.as_str()).collect();
-                    off = asks_more(&m.permissions, &needs, &old.permissions, &had);
+                    off = needs.iter().any(|n| !had.contains(n));
                 }
             }
         }
-        place(db, data_dir, &dir, &m, from, off)
+        place(db, data_dir, &dir, &m, from, off, yes)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
@@ -549,8 +708,17 @@ fn skipped(name: &str) -> bool {
     n.starts_with(".git") || n == "node_modules" || n == ".ds_store" || n == "thumbs.db" || n == "desktop.ini"
 }
 
-/// Install a copy of a package folder.
-pub fn install_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<InstallResult> {
+/// Read a package from a zip or a folder without installing it, for the window that asks first.
+pub fn peek(data_dir: &Path, path: &Path) -> Result<Manifest> {
+    if path.is_dir() { return read_manifest(path); }
+    let stage = new_staging(data_dir, "look")?;
+    let m = unpack(path, &stage).and_then(|dir| read_manifest(&dir));
+    let _ = fs::remove_dir_all(&stage);
+    m
+}
+
+/// Install a copy of a package folder. `yes` as in `install_zip`.
+pub fn install_folder(db: &Db, data_dir: &Path, folder: &Path, yes: &[String]) -> Result<InstallResult> {
     let m = read_manifest(folder)?;
     let stage = new_staging(data_dir, &m.id)?;
     let result = (|| {
@@ -568,14 +736,15 @@ pub fn install_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<Install
             if count > MAX_FILES || total > MAX_UNPACKED { return Err(bad("That folder is too big for a package (2000 files, 64 MB)")); }
             fs::copy(e.path(), &t)?;
         }
-        place(db, data_dir, &dest, &m, None, false)
+        place(db, data_dir, &dest, &m, None, false, yes)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
 }
 
-/// Use a folder as it is, for making a package: edits show after a reload, nothing is copied.
-pub fn link_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<Installed> {
+/// Use a folder as it is, for making a package: edits show after a reload, nothing is copied. `yes`: the permissions the
+/// player said yes to. The folder can ask for more later: then it's off until they say yes to that too.
+pub fn link_folder(db: &Db, data_dir: &Path, folder: &Path, yes: &[String]) -> Result<Installed> {
     let m = read_manifest(folder)?;
     if root(data_dir).join(&m.id).is_dir() {
         return Err(Error::Conflict(format!("{} is installed already. Remove it first, then link the folder", m.name)));
@@ -583,7 +752,7 @@ pub fn link_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<Installed>
     let mut st = states(db);
     let full = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let full = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    st.insert(m.id.clone(), State { on: true, from: None, at: db::now(), path: Some(full) });
+    st.insert(m.id.clone(), State { on: true, from: None, at: db::now(), path: Some(full), agreed: Some(yes.to_vec()), taken: Vec::new() });
     save_states(db, &st)?;
     Ok(entry(data_dir, &m.id, st.get(&m.id)))
 }
@@ -592,6 +761,7 @@ pub fn link_folder(db: &Db, data_dir: &Path, folder: &Path) -> Result<Installed>
 pub fn remove(db: &Db, data_dir: &Path, id: &str) -> Result<Option<String>> {
     if !valid_id(id) { return Err(bad("No such extension")); }
     let mut st = states(db);
+    if made::is_made(data_dir, st.get(id)) { return made::to_trash(db, data_dir, id).map(Some); }
     if st.get(id).is_some_and(|s| s.path.is_some()) {
         st.remove(id);
         save_states(db, &st)?;
@@ -604,15 +774,21 @@ pub fn remove(db: &Db, data_dir: &Path, id: &str) -> Result<Option<String>> {
 pub fn restore(db: &Db, data_dir: &Path, key: &str) -> Result<InstallResult> {
     let (id, _) = key.rsplit_once('~').ok_or_else(|| bad("Nothing to put back"))?;
     if !valid_id(id) || key.contains(['/', '\\']) { return Err(bad("Nothing to put back")); }
+    if made::made_trash(data_dir).join(key).is_dir() { return made::restore(db, data_dir, key); }
     let from = trash_root(data_dir).join(key);
     if !from.is_dir() { return Err(bad("That copy is gone from the trash")); }
     let m = read_manifest(&from)?;
-    let prev = states(db).get(id).and_then(|s| s.from.clone());
-    place(db, data_dir, &from, &m, prev, false)
+    let st = states(db);
+    let prev = st.get(id).and_then(|s| s.from.clone());
+    // it comes back with what the player had said yes to for it, and without what they took away
+    let (agreed, taken) = (agreed_to(st.get(id), Some(&m)), st.get(id).map(|s| s.taken.clone()).unwrap_or_default());
+    let r = place(db, data_dir, &from, &m, prev, false, &agreed)?;
+    if taken.is_empty() { return Ok(r); }
+    let mut st = states(db);
+    if let Some(s) = st.get_mut(id) { s.taken = taken; }
+    save_states(db, &st)?;
+    Ok(InstallResult { extension: entry(data_dir, id, st.get(id)), replaced: r.replaced })
 }
-
-/// A linked folder's link (for its Unlink undo).
-pub fn relink(db: &Db, data_dir: &Path, path: &str) -> Result<Installed> { link_folder(db, data_dir, Path::new(path)) }
 
 /// The theme files of an installed package, as JSON values (the UI checks them like any custom theme).
 pub fn themes(db: &Db, data_dir: &Path, id: &str) -> Result<Vec<serde_json::Value>> {
@@ -634,6 +810,35 @@ pub fn page_file(db: &Db, data_dir: &Path, id: &str, rel: &str) -> Result<Option
     // a link inside the package can't hand out a file from elsewhere
     let inside = matches!((fs::canonicalize(&dir), fs::canonicalize(&p)), (Ok(d), Ok(f)) if f.starts_with(&d));
     Ok((inside && p.is_file()).then_some((m, p)))
+}
+
+// ── which page is talking ──
+
+/// Keys given out with pages and not used yet, newest last, each with the package it was for.
+static PAGE_KEYS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A key for a page of `id` that is being served. The page's bridge sends it once, before any of the page's own scripts
+/// run, and gachamod then talks to that page alone (a message port): another site shown in the same frame, or a page of
+/// another package, has no key that `page_key_ok` takes.
+pub fn new_page_key(id: &str) -> Result<String> {
+    let key = random_hex()?;
+    let mut keys = PAGE_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    keys.push((key.clone(), id.to_string()));
+    let extra = keys.len().saturating_sub(64);
+    keys.drain(..extra);
+    Ok(key)
+}
+
+/// Whether `key` came with a page of `id` and wasn't used before. It's used up now.
+pub fn page_key_ok(id: &str, key: &str) -> bool {
+    let mut keys = PAGE_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    match keys.iter().position(|(k, _)| k == key) { Some(i) => keys.remove(i).1 == id, None => false }
+}
+
+pub fn random_hex() -> Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| bad(e.to_string()))?;
+    Ok(hex::encode(b))
 }
 
 // ── a package's own saved data ──
@@ -686,7 +891,7 @@ fn forget_stale_data(db: &Db, data_dir: &Path) {
         None => BTreeMap::new(),
         Some(text) => match serde_json::from_str(&text) { Ok(m) => m, Err(_) => return },
     };
-    let trashed: Vec<String> = fs::read_dir(trash_root(data_dir)).into_iter().flatten().flatten()
+    let trashed: Vec<String> = [trash_root(data_dir), made::made_trash(data_dir)].iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten()
         .filter_map(|e| e.file_name().to_string_lossy().rsplit_once('~').map(|(id, _)| id.to_string())).collect();
     let cut = std::time::SystemTime::now() - std::time::Duration::from_secs(TRASH_DAYS as u64 * 86_400);
     for (id, path, _) in files {
@@ -716,11 +921,19 @@ pub fn storage_set(data_dir: &Path, id: &str, key: &str, value: Option<serde_jso
 
 // ── what a page may reach ──
 
+/// What a call says when the player took its permission away.
+fn taken_away(m: &Manifest) -> Error {
+    bad(format!("You took away the permission {} needs for this. The extension's menu in Extensions gives it back", m.name))
+}
+
 /// A URL a package may call: its origin is in `permissions.net`.
 pub fn allowed_url(m: &Manifest, raw: &str) -> Result<url::Url> {
     let u = url::Url::parse(raw).map_err(|_| bad(format!("\"{raw}\" isn't a web address")))?;
     let o = origin_of(raw).ok_or_else(|| bad(format!("{} can't call {raw}", m.name)))?;
-    if !m.permissions.net.contains(&o) { return Err(bad(format!("{} doesn't ask for {o}", m.name))); }
+    if !m.permissions.net.contains(&o) {
+        if m.taken.contains(&format!("net:{o}")) { return Err(taken_away(m)); }
+        return Err(bad(format!("{} doesn't ask for {o}", m.name)));
+    }
     Ok(u)
 }
 
@@ -790,11 +1003,23 @@ pub async fn fetch(m: &Manifest, req: FetchRequest) -> Result<FetchResponse> {
 /// Whether a resolved path is inside gachamod's data folder (packages, their saved data, the database, the trash).
 fn in_data_dir(data_dir: &Path, real: &Path) -> bool { fs::canonicalize(data_dir).is_ok_and(|d| real.starts_with(d)) }
 
+/// `\\host\share` or `//host/share`: a path on another computer. `\\?\C:\...` is a local one.
+fn on_network(p: &Path) -> bool {
+    let s = p.to_string_lossy().replace('/', "\\");
+    let Some(rest) = s.trim_start().strip_prefix("\\\\") else { return false };
+    !rest.strip_prefix("?\\").is_some_and(|r| r.as_bytes().get(1) == Some(&b':'))
+}
+
 /// A path a package may read: inside one of its `permissions.files` folders, after resolving links, and never in
 /// gachamod's own data folder, which sits under %APPDATA% but holds other packages and the app's settings.
 pub fn allowed_path(m: &Manifest, data_dir: &Path, raw: &str) -> Result<PathBuf> {
     let want = if raw.trim_start().starts_with('%') { expand_env(raw) } else { Some(PathBuf::from(raw)) }
         .ok_or_else(|| bad(format!("\"{raw}\" isn't a path {} may read", m.name)))?;
+    // refused before anything touches it, since even checking it makes Windows sign in to that host. A folder of the
+    // package's own can be there (a user folder kept on a server)
+    if on_network(&want) && !m.permissions.files.iter().filter_map(|f| expand_env(f)).any(|b| on_network(&b)) {
+        return Err(bad(format!("{} doesn't ask to read {}", m.name, want.display())));
+    }
     let real = fs::canonicalize(&want).map_err(|_| bad(format!("{} isn't there", want.display())))?;
     if in_data_dir(data_dir, &real) { return Err(bad(format!("{} can't read gachamod's own files", m.name))); }
     for f in &m.permissions.files {
@@ -802,6 +1027,7 @@ pub fn allowed_path(m: &Manifest, data_dir: &Path, raw: &str) -> Result<PathBuf>
             if real.starts_with(&base) { return Ok(real); }
         }
     }
+    if m.taken.iter().any(|k| k.starts_with("files:")) { return Err(taken_away(m)); }
     Err(bad(format!("{} doesn't ask to read {}", m.name, want.display())))
 }
 
@@ -986,6 +1212,8 @@ pub fn parse_index(text: &str) -> Result<Index> {
         if p.homepage.as_deref().is_some_and(|i| !https(i)) { p.homepage = None; }
         if p.kind != "theme" { p.kind = "extension".into(); }
         valid_id(&p.id) && !p.name.trim().is_empty() && parse_version(&p.version).is_some() && https(&p.download)
+            // it asks for something this version doesn't have, so it can't be installed here
+            && p.permissions.manage.iter().all(|a| ABILITIES.contains(&a.as_str()))
             && p.sha256.len() == 64 && p.sha256.bytes().all(|b| b.is_ascii_hexdigit()) && p.size <= MAX_PACKAGE
     });
     for p in &mut ix.packages { p.sha256 = p.sha256.to_ascii_lowercase(); }
@@ -1139,5 +1367,10 @@ fn manifest_json(m: &Manifest) -> serde_json::Value {
     v
 }
 
+pub mod made;
+pub mod manage;
+
+#[cfg(test)]
+mod manage_tests;
 #[cfg(test)]
 mod tests;

@@ -52,7 +52,8 @@
   .player-card .player-av { outline: 0; box-shadow: 0 0 0 2.5px var(--paper), 0 0 0 4px var(--gold); background: var(--slate-btn); color: var(--cream); }
   .player-text { padding-top: 1.25rem; }
   .player-name { font-weight: 700; color: var(--ink); font-size: 1.05em; }
-  .player-title { color: var(--tan-ink); font-weight: 600; }
+  .player-title { color: var(--text); font-weight: 600; }
+  .player-card:hover .player-title { color: var(--text); }
   .player-uid { font-family: var(--font); font-weight: 600; background: var(--band); color: var(--tan-ink); border: 0; }
   /* the nav: slate rows by default; data-nav="grid" makes slate tiles, icon over label */
   &[data-nav="grid"] .side-nav { gap: 6px; grid-auto-rows: 3.9rem; }
@@ -73,7 +74,7 @@
     opacity: 0; pointer-events: none; animation: giGlow var(--dur-slow) var(--ease-out); }
   .nv.on .i, .nv.on:hover:not(:disabled) .i { color: var(--ink); }
   .nv-b { position: absolute; top: 4px; right: 4px; min-width: 1.2rem; height: 1.2rem; background: var(--cream); color: var(--ink); font-weight: 700; }
-  .nv-b.t-bad { background: #e2513e; color: #fff; box-shadow: 0 0 0 1.5px #f1ebe0; }
+  .nv-b.t-bad { background: #cb4938; color: #fff; box-shadow: 0 0 0 1.5px #f1ebe0; }
   .nv-b.t-run { background: var(--lime); }
   .nv-b.t-run:empty { top: 7px; right: 7px; width: .55rem; height: .55rem; margin: 0; }
   .nv-b.t-run::after { border-color: var(--lime); }
@@ -86,29 +87,31 @@
   &:not([data-nav="grid"]) .nv:hover:not(:disabled) { background: rgb(59 66 85 / .08); color: var(--ink); box-shadow: none; }
   &:not([data-nav="grid"]) .nv:hover:not(:disabled) .i { color: var(--ink); }
   &:not([data-nav="grid"]) .nv.on, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled) { background: var(--slate-btn); color: var(--cream); box-shadow: 0 1px 3px rgb(40 30 10 / .25); }
-  &:not([data-nav="grid"]) .nv.on .i { color: var(--yellow); }
+  &:not([data-nav="grid"]) .nv.on .i, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled) .i { color: var(--yellow); }
 
-  /* profiles: slate ink rows; the one on is a slate pill */
+  /* profiles: square rows in a thin frame; the one on is filled, its own colour a bar down the left */
   .side-h { color: var(--tan-ink); font-weight: 700; letter-spacing: .05em; }
   .side-hk { border-radius: 50%; color: var(--tan-ink); }
   .side-hk:hover { background: var(--slate-btn); color: var(--cream); }
   .side-p { border-radius: 999px; color: var(--ink); font-weight: 600; }
   .side-p:hover { background: rgb(59 66 85 / .08); color: var(--ink); }
-  .side:not([data-collapsed]) .side-p.on { background: var(--slate-btn); color: var(--cream); box-shadow: inset 0 0 0 1.5px var(--p-color, var(--yellow)), 0 1px 3px rgb(40 30 10 / .25); }
+  .side:not([data-collapsed]) .side-prof-list { gap: 4px; }
+  .side:not([data-collapsed]) .side-p { padding-left: 9px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgb(90 72 40 / .16); }
+  .side:not([data-collapsed]) .side-p.on { background: linear-gradient(var(--p-color, var(--yellow)) 0 0) 0 0 / 4px 100% no-repeat, var(--slate-btn); color: var(--cream); box-shadow: 0 1px 3px rgb(40 30 10 / .25); --ring: var(--cream); }
   .side-p.on .side-p-on { color: var(--yellow); }
   .side-p .pthumb-mini { border-radius: 50%; }
   .side-game-cur { border-radius: 4px; background: var(--paper); }
   .side-game-cur:hover { background: #fff; }
   .side-g .gbadge { border-radius: 50%; }
 
-  /* a small compass over Play, shown only when there is room left: the ring turns slowly around a still star. Both
-     are full-size images stacked in one grid cell, so the star sits on the ring's exact centre at any size. */
-  .side-deco { margin-top: auto; max-height: 2.4rem; overflow: hidden; display: grid; place-items: center; padding: .2rem 0; }
-  .side-deco::before, .side-deco::after { content: ""; grid-area: 1 / 1; width: 1.9rem; height: 1.9rem; opacity: .8; }
-  .side-deco::before { animation: giTurn 60s linear infinite;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='%23cfc1a6'%3E%3Ccircle cx='24' cy='24' r='23' stroke-width='1.2'/%3E%3Ccircle cx='24' cy='24' r='20.2' stroke-width='.9' stroke-dasharray='1.3 2.67'/%3E%3Ccircle cx='24' cy='24' r='15.5' stroke-width='1.1'/%3E%3Cpath d='M24 8.5V1M24 39.5V47M8.5 24H1M39.5 24H47'/%3E%3Cpath d='M38.3 8.3l1.4 1.4-1.4 1.4-1.4-1.4zM38.3 36.9l1.4 1.4-1.4 1.4-1.4-1.4zM9.7 36.9l1.4 1.4-1.4 1.4-1.4-1.4zM9.7 8.3l1.4 1.4-1.4 1.4-1.4-1.4z' fill='%23cfc1a6' stroke='none'/%3E%3C/svg%3E") center / contain no-repeat; }
-  .side-deco::after {
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-26 -26 76 76'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z' fill='%23d3bc8e'/%3E%3C/svg%3E") center / contain no-repeat; }
+  /* the game's divider over Play, shown only when there is room left: a star between two fine lines. The lines are a box
+     one pixel high, which lands on whole pixels at any zoom, and nothing in it is thinner than that. */
+  .side-deco { margin-top: auto; height: 1.6rem; display: grid; place-items: center; }
+  .side-deco::before, .side-deco::after { content: ""; grid-area: 1 / 1; }
+  .side-deco::before { width: 86%; height: 1px; opacity: .75; --gap: 1.35rem;
+    background: linear-gradient(90deg, transparent, var(--gold) 35%, var(--gold) calc(50% - var(--gap)), transparent calc(50% - var(--gap)), transparent calc(50% + var(--gap)), var(--gold) calc(50% + var(--gap)), var(--gold) 65%, transparent); }
+  .side-deco::after { width: 46px; height: 18px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 18' fill='%23d3bc8e'%3E%3Cpath d='M23 0C23.8 5.8 26.2 8.2 32 9C26.2 9.8 23.8 12.2 23 18C22.2 12.2 19.8 9.8 14 9C19.8 8.2 22.2 5.8 23 0Z'/%3E%3Cpath d='M4 5.5L7.5 9L4 12.5L.5 9ZM42 5.5L45.5 9L42 12.5L38.5 9Z'/%3E%3C/svg%3E") center / contain no-repeat; }
   .side-deco-m, .side-deco .glyphs { display: none; }
 
   /* ── the Play key: a pill with a capped play icon (slate on the cream, cream on the hero) ── */
@@ -182,10 +185,9 @@
 }
 
 /* nobody looking (lib/idle.ts: the window is in the background or a game runs): the sky holds still */
-[data-theme="gi"][data-idle] :is(.backdrop-row, .bd-b), [data-theme="gi"][data-idle] .side-deco::before { animation-play-state: paused; }
+[data-theme="gi"][data-idle] :is(.backdrop-row, .bd-b) { animation-play-state: paused; }
 
 @keyframes giDrift { to { transform: translateX(-50%); } }
-@keyframes giTurn { to { transform: rotate(1turn); } }
 @keyframes giTwinkle { 0%, 100% { opacity: .55; transform: scale(1); } 50% { opacity: .12; transform: scale(.7); } }
 @keyframes giView { from { opacity: 0; transform: translateY(5px); } }
 @keyframes giGlow { from { opacity: 1; } }

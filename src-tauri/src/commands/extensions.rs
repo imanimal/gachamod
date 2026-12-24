@@ -1,13 +1,20 @@
 //! Extensions and themes: installing from repos and files, and what extension pages may call. Owner: EXTENSIONS
 //! area (docs/extensions.md). Pages are served by `serve` on the gmext:// scheme (lib.rs registers it).
 use crate::commands::common::open_with_shell;
-use crate::state::{blocking, AppState};
-use gacha_core::extensions::{self as ext, AppStatus, DirEntry, FetchRequest, FetchResponse, IndexEntry, InstallResult, Installed, Packed, Repo, ThemeMeta};
+use crate::state::{blocking, blocking_job, AppState};
+use gacha_core::extensions::made::{self, Answer, Made, Source};
+use gacha_core::extensions::manage::{self, ModOption, OptionChange};
+use gacha_core::extensions::{self as ext, AppStatus, DirEntry, FetchRequest, FetchResponse, IndexEntry, InstallResult, Installed, Manifest, Packed, Repo, ThemeMeta};
+use gacha_core::model::{ModChange, Profile};
+use gacha_core::profiles::SwitchReport;
+use gacha_core::queue::{QueueItem, QueueRequest};
 use gacha_core::{Error, Result};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tauri::{Manager, State};
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Invalid("The app's database stopped responding. Restart gachamod".into()))
 }
 
@@ -59,34 +66,42 @@ pub async fn extensions_repos(st: State<'_, AppState>, refresh: bool) -> Result<
     Ok(out)
 }
 
-/// Download a package a repo lists, check it and install it.
+/// Download a package a repo lists, check it and install it. `yes`: the permissions the player said yes to
+/// (`extensions::keys`), here and below.
 #[tauri::command]
-pub async fn extensions_install(st: State<'_, AppState>, source: String, entry: IndexEntry) -> Result<InstallResult> {
+pub async fn extensions_install(st: State<'_, AppState>, source: String, entry: IndexEntry, yes: Vec<String>) -> Result<InstallResult> {
     let zip = ext::download_package(&st.http, &entry, &st.data_dir.join("staging")).await?;
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
         // the downloaded zip goes whatever happens, a stuck database included
-        let r = lock(&db).and_then(|d| ext::install_zip(&d, &data, &zip, Some(&entry), Some(source)));
+        let r = lock(&db).and_then(|d| ext::install_zip(&d, &data, &zip, Some(&entry), Some(source), &yes));
         let _ = std::fs::remove_file(&zip);
         r
     }).await
 }
 
+/// What a .zip or a folder holds, for the window that asks before it's installed.
+#[tauri::command]
+pub async fn extensions_peek(st: State<'_, AppState>, path: String) -> Result<Manifest> {
+    let data = st.data_dir.clone();
+    blocking(move || ext::peek(&data, &PathBuf::from(path))).await
+}
+
 /// Install a package from a .zip or a copy of a folder.
 #[tauri::command]
-pub async fn extensions_install_file(st: State<'_, AppState>, path: String) -> Result<InstallResult> {
+pub async fn extensions_install_file(st: State<'_, AppState>, path: String, yes: Vec<String>) -> Result<InstallResult> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
         let p = PathBuf::from(&path);
-        if p.is_dir() { ext::install_folder(&*lock(&db)?, &data, &p) } else { ext::install_zip(&*lock(&db)?, &data, &p, None, None) }
+        if p.is_dir() { ext::install_folder(&*lock(&db)?, &data, &p, &yes) } else { ext::install_zip(&*lock(&db)?, &data, &p, None, None, &yes) }
     }).await
 }
 
 /// Use a package folder where it is, for making one.
 #[tauri::command]
-pub async fn extensions_link_folder(st: State<'_, AppState>, path: String) -> Result<Installed> {
+pub async fn extensions_link_folder(st: State<'_, AppState>, path: String, yes: Vec<String>) -> Result<Installed> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
-    blocking(move || ext::link_folder(&*lock(&db)?, &data, &PathBuf::from(path))).await
+    blocking(move || ext::link_folder(&*lock(&db)?, &data, &PathBuf::from(path), &yes)).await
 }
 
 /// Returns the trash key that `extensions_restore` takes (null for an unlinked folder).
@@ -103,9 +118,16 @@ pub async fn extensions_restore(st: State<'_, AppState>, key: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn extensions_set_enabled(st: State<'_, AppState>, id: String, on: bool) -> Result<()> {
-    let db = st.db.clone();
-    blocking(move || ext::set_enabled(&*lock(&db)?, &id, on)).await
+pub async fn extensions_set_enabled(st: State<'_, AppState>, id: String, on: bool, yes: Vec<String>) -> Result<()> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || ext::set_enabled(&*lock(&db)?, &data, &id, on, &yes)).await
+}
+
+/// Take one permission away from a package, or give it back.
+#[tauri::command]
+pub async fn extensions_allow(st: State<'_, AppState>, id: String, key: String, on: bool) -> Result<()> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || ext::allow(&*lock(&db)?, &data, &id, &key, on)).await
 }
 
 /// A package's theme files as JSON.
@@ -129,7 +151,94 @@ pub async fn extensions_needs(st: State<'_, AppState>, id: String) -> Result<Vec
     Ok(apps)
 }
 
-fn active(st: &AppState, id: &str) -> Result<ext::Manifest> { Ok(ext::active(&*lock(&st.db)?, &st.data_dir, id)?.0) }
+fn active(st: &AppState, id: &str) -> Result<Manifest> { Ok(ext::active(&*lock(&st.db)?, &st.data_dir, id)?.0) }
+
+/// Whether the page in an extension's frame is one gachamod served for it (`extensions::new_page_key`).
+#[tauri::command(async)]
+pub fn extensions_page_ready(id: String, key: String) -> bool { ext::page_key_ok(&id, &key) }
+
+// ── what a page may change (gacha_core::extensions::manage), each through the app's own code ──
+
+#[tauri::command]
+pub async fn extensions_set_mods(st: State<'_, AppState>, id: String, game: String, ids: Vec<String>, on: bool) -> Result<ModChange> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking_job("extensions_set_mods", move || {
+        let mut c = manage::set_mods(&*lock(&db)?, &data, &id, &game, &ids, on, gacha_core::progress::busy())?;
+        c.notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(c)
+    }).await
+}
+
+#[tauri::command]
+pub async fn extensions_options(st: State<'_, AppState>, id: String, game: String, mod_id: String) -> Result<Vec<ModOption>> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || manage::options(&*lock(&db)?, &data, &id, &game, &mod_id)).await
+}
+
+#[tauri::command]
+pub async fn extensions_set_options(st: State<'_, AppState>, id: String, game: String, mod_id: String, values: BTreeMap<String, String>) -> Result<Vec<OptionChange>> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || manage::set_options(&*lock(&db)?, &data, &id, &game, &mod_id, &values, gacha_core::progress::busy())).await
+}
+
+#[tauri::command]
+pub async fn extensions_profiles(st: State<'_, AppState>, id: String, game: String) -> Result<Vec<Profile>> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || manage::profiles(&*lock(&db)?, &data, &id, &game)).await
+}
+
+#[tauri::command]
+pub async fn extensions_use_profile(st: State<'_, AppState>, id: String, game: String, profile: i64) -> Result<SwitchReport> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking_job("extensions_use_profile", move || {
+        let mut r = manage::use_profile(&*lock(&db)?, &data, &id, &game, profile, gacha_core::progress::busy())?;
+        r.change.notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(r)
+    }).await
+}
+
+#[tauri::command]
+pub async fn extensions_save_profile(st: State<'_, AppState>, id: String, game: String, name: String) -> Result<SwitchReport> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking_job("extensions_save_profile", move || manage::save_profile(&*lock(&db)?, &data, &id, &game, &name, gacha_core::progress::busy())).await
+}
+
+/// Queue the download an extension asked for, once the player said yes to it in gachamod's own window.
+#[tauri::command]
+pub async fn extensions_queue(app: tauri::AppHandle, st: State<'_, AppState>, id: String, game: String, req: QueueRequest) -> Result<QueueItem> {
+    let req = manage::download(&*lock(&st.db)?, &st.data_dir, &id, &game, req)?;
+    super::online::queue_add(app, st, req).await
+}
+
+// ── extensions made in the app (gacha_core::extensions::made) ──
+
+/// Check an answer without keeping it: `files` (paths and texts), or a zip at `path`.
+#[tauri::command]
+pub async fn extensions_look(st: State<'_, AppState>, files: Option<BTreeMap<String, String>>, path: Option<String>) -> Result<Manifest> {
+    let data = st.data_dir.clone();
+    blocking(move || with_answer(files, path, |a| made::look(&data, a))).await
+}
+
+#[tauri::command]
+pub async fn extensions_make(st: State<'_, AppState>, files: Option<BTreeMap<String, String>>, path: Option<String>, same: Option<String>, wish: String) -> Result<Made> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || with_answer(files, path, |a| made::make(&*lock(&db)?, &data, a, same.as_deref(), &wish))).await
+}
+
+fn with_answer<T>(files: Option<BTreeMap<String, String>>, path: Option<String>, f: impl FnOnce(&Answer) -> Result<T>) -> Result<T> {
+    match (files, path) {
+        (Some(files), _) => f(&Answer::Files(&files)),
+        (None, Some(p)) => f(&Answer::Zip(&PathBuf::from(p))),
+        (None, None) => Err(Error::Invalid("The answer has no files".into())),
+    }
+}
+
+/// A made package's files and what was asked for so far, for the prompt that changes it.
+#[tauri::command]
+pub async fn extensions_made(st: State<'_, AppState>, id: String) -> Result<Source> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    blocking(move || made::source(&*lock(&db)?, &data, &id)).await
+}
 
 #[tauri::command]
 pub async fn extensions_open_app(st: State<'_, AppState>, id: String, name: String) -> Result<()> {
@@ -187,9 +296,10 @@ pub async fn extensions_pack_theme(theme: serde_json::Value, meta: ThemeMeta, ou
 
 // ── the gmext:// scheme: extension pages and their files ──
 
-/// The page-side API, put first in every extension page (`window.gachamod`).
+/// The page-side API, put first in every extension page (`window.gachamod`), with a key of its own in each
+/// (`extensions::new_page_key`).
 const BRIDGE: &str = include_str!("../../../src/lib/extension-bridge.js");
-const BRIDGE_PATH: &str = "/__gachamod/api.js";
+const KEY_SPOT: &str = "__GACHAMOD_PAGE_KEY__";
 
 fn decode(path: &str) -> String {
     let b = path.as_bytes();
@@ -233,17 +343,18 @@ fn mime(path: &std::path::Path) -> &'static str {
 
 /// What a page may load: its own files, pictures from GameBanana and the origins it asks for. Nothing it can
 /// connect to by itself: web calls go through gachamod (`gachamod.fetch`), which checks them.
-fn csp(m: &ext::Manifest) -> String {
+fn csp(m: &Manifest, nonce: &str) -> String {
     let me = "'self' http://gmext.localhost gmext:";
     let net = m.permissions.net.join(" ");
-    format!("default-src 'none'; script-src {me}; style-src {me} 'unsafe-inline'; img-src {me} data: blob: https://images.gamebanana.com {net}; \
+    format!("default-src 'none'; script-src {me} 'nonce-{nonce}'; style-src {me} 'unsafe-inline'; img-src {me} data: blob: https://images.gamebanana.com {net}; \
              font-src {me} data:; media-src {me} data: blob: {net}; connect-src 'none'; frame-src 'none'; worker-src 'none'; \
              object-src 'none'; form-action 'none'; base-uri 'none'")
 }
 
-/// The API script goes first in the page, before any of its own scripts.
-fn inject(html: &[u8]) -> Vec<u8> {
-    let tag = format!("<script src=\"{BRIDGE_PATH}\"></script>");
+/// The API script goes first in the page, before any of its own scripts. It's written into the page, so no other site can
+/// load it and get a key; `nonce` lets it run where the page's own inline scripts don't.
+fn inject(html: &[u8], key: &str, nonce: &str) -> Vec<u8> {
+    let tag = format!("<script nonce=\"{nonce}\">{}</script>", BRIDGE.replace(KEY_SPOT, key));
     let text = String::from_utf8_lossy(html);
     let lower = text.to_ascii_lowercase();
     let at = ["<head", "<html"].iter().find_map(|t| lower.find(t).and_then(|i| lower[i..].find('>').map(|j| i + j + 1)));
@@ -259,7 +370,6 @@ pub fn serve(app: &tauri::AppHandle, req: &tauri::http::Request<Vec<u8>>) -> tau
         .header("X-Content-Type-Options", "nosniff").header(header::CACHE_CONTROL, "no-store").body(body).unwrap_or_default();
     if req.method() != tauri::http::Method::GET { return reply(405, "text/plain", b"Only GET".to_vec()); }
     let path = decode(req.uri().path());
-    if path == BRIDGE_PATH { return reply(200, "text/javascript; charset=utf-8", BRIDGE.as_bytes().to_vec()); }
     let Some((id, rel)) = path.trim_start_matches('/').split_once('/') else { return reply(404, "text/plain", b"Not found".to_vec()) };
     let st = app.state::<AppState>();
     let found = match lock(&st.db) { Ok(db) => ext::page_file(&db, &st.data_dir, id, rel), Err(e) => Err(e) };
@@ -270,8 +380,12 @@ pub fn serve(app: &tauri::AppHandle, req: &tauri::http::Request<Vec<u8>>) -> tau
     };
     let Ok(body) = std::fs::read(&file) else { return reply(404, "text/plain", b"Not found".to_vec()) };
     let kind = mime(&file);
-    let body = if kind.starts_with("text/html") { inject(&body) } else { body };
-    Response::builder().status(200).header(header::CONTENT_TYPE, kind).header("Content-Security-Policy", csp(&m))
+    let nonce = ext::random_hex().unwrap_or_default();
+    let body = match ext::new_page_key(id) {
+        Ok(key) if kind.starts_with("text/html") => inject(&body, &key, &nonce),
+        _ => body,
+    };
+    Response::builder().status(200).header(header::CONTENT_TYPE, kind).header("Content-Security-Policy", csp(&m, &nonce))
         .header("X-Content-Type-Options", "nosniff").header(header::CACHE_CONTROL, "no-store")
         .header("Referrer-Policy", "no-referrer").body(body).unwrap_or_default()
 }
@@ -282,8 +396,20 @@ mod tests {
     fn decodes_and_injects() {
         assert_eq!(super::decode("/a%20b/c%2Fd.html"), "/a b/c/d.html");
         assert_eq!(super::decode("/bad%2"), "/bad%2");
-        let out = String::from_utf8(super::inject(b"<!doctype html><HTML><Head lang=x><title>t</title>")).unwrap();
-        assert!(out.starts_with("<!doctype html><HTML><Head lang=x><script src=\"/__gachamod/api.js\"></script><title>"));
-        assert!(String::from_utf8(super::inject(b"<p>x")).unwrap().starts_with("<script"));
+        let out = String::from_utf8(super::inject(b"<!doctype html><HTML><Head lang=x><title>t</title>", "k3y", "n0")).unwrap();
+        assert!(out.starts_with("<!doctype html><HTML><Head lang=x><script nonce=\"n0\">"));
+        assert!(out.ends_with("</script><title>t</title>"));
+        assert!(out.contains("k3y") && !out.contains(super::KEY_SPOT), "the page got a key of its own");
+        assert_eq!(out.matches("</script>").count(), 1, "nothing in the bridge ends its script early");
+        assert!(String::from_utf8(super::inject(b"<p>x", "k", "n")).unwrap().starts_with("<script"));
+    }
+
+    #[test]
+    fn a_page_runs_only_the_bridge_and_its_own_files() {
+        let m = super::Manifest::default();
+        let csp = super::csp(&m, "abc");
+        assert!(csp.contains("script-src 'self' http://gmext.localhost gmext: 'nonce-abc';"), "{csp}");
+        assert!(csp.contains("connect-src 'none'") && csp.contains("frame-src 'none'") && csp.contains("form-action 'none'"));
+        assert!(!csp.contains("script-src 'unsafe-inline'"));
     }
 }

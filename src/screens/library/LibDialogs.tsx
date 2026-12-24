@@ -15,7 +15,7 @@ import { characterNames } from "../characters/roster";
 import { addTag, modsName, removeTag, renameMod, setCharacter } from "./actions";
 import { Preview, modAdult } from "./Preview";
 import { SubmodPicker } from "./SubmodPicker";
-import { isAdult } from "../../lib/adult";
+import { adultView, isAdult } from "../../lib/adult";
 import { t } from "../../lib/i18n";
 
 type Ask =
@@ -73,7 +73,7 @@ function RenameDialog({ game, mod }: { game: GameId; mod: ModEntry }) {
   return (
     <Dialog title={t("Rename")} icon="edit" size="sm" onClose={close} footer={<>
       <Button variant="ghost" onClick={close}>{t("Cancel")}</Button>
-      <Button variant="primary" disabled={!name.trim()} onClick={() => void save()}>{t("Rename")}</Button>
+      <Button variant="primary" disabled={!name.trim()} title={name.trim() ? undefined : t("Write something first")} onClick={() => void save()}>{t("Rename")}</Button>
     </>}>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <label className="field">
@@ -99,7 +99,7 @@ function CharacterDialog({ game, mods }: { game: GameId; mods: ModEntry[] }) {
       {firstChar && <Button variant="ghost" onClick={() => void save("")} title={t("The mods won't belong to any character")}>{t("Clear")}</Button>}
       <span className="grow" />
       <Button variant="ghost" onClick={close}>{t("Cancel")}</Button>
-      <Button variant="primary" disabled={!name.trim()} onClick={() => void save(name)}>{t("Set")}</Button>
+      <Button variant="primary" disabled={!name.trim()} title={name.trim() ? undefined : t("Write something first")} onClick={() => void save(name)}>{t("Set")}</Button>
     </>}>
       <form className="lib-ask" onSubmit={(e) => { e.preventDefault(); if (q) void save(names.find((c) => c.name.toLowerCase() === q)?.name ?? name); }}>
         <label className="field">
@@ -191,7 +191,7 @@ function PortraitDialog({ game, name }: { game: GameId; name: string }) {
   const [url, setUrl] = useState("");
   const [previews, setPreviews] = useState<ModEntry[]>([]);
   useEffect(() => {
-    void library.list(game).then((l) => setPreviews(l.filter((m) => m.preview && !isAdult(modAdult(m)) && m.character?.toLowerCase() === name.toLowerCase()).slice(0, 8))).catch(() => {});
+    void library.list(game).then((l) => setPreviews(l.filter((m) => m.preview && !isAdult(modAdult(m)) && adultView(modAdult(m)) === "show" && m.character?.toLowerCase() === name.toLowerCase()).slice(0, 8))).catch(() => {});
   }, [game, name]);
   const use = (src: string | null) => { setCustomPortrait(game, name, src); close(); };
   const pick = async () => {
@@ -219,7 +219,7 @@ function PortraitDialog({ game, name }: { game: GameId; name: string }) {
         <div className="lib-ask-now"><Portrait game={game} name={name} size="4.5rem" ring /></div>
         <div className="lib-ask-url">
           <TextField label={t("Image link")} value={url} onChange={setUrl} placeholder="https://..." />
-          <Button type="submit" disabled={!okUrl}>{t("Use")}</Button>
+          <Button type="submit" disabled={!okUrl} title={okUrl ? undefined : t("Paste a link to a picture first")}>{t("Use")}</Button>
         </div>
         {previews.length > 0 && <>
           <span className="field-l">{t("Or one of {name}'s mod previews", { name })}</span>

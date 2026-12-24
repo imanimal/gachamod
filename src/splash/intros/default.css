@@ -1,11 +1,8 @@
-/* The Default theme's opening (splash/intros/default.ts): Default's background (index.html paints the same colours),
-   the tip in Geist, and the word that comes into focus on play. Owner: SHELL area. */
+/* The Default theme's opening (splash/intros/default.ts): Default's background (index.html paints the same colours) and
+   the word that comes into focus on it, in Geist. Owner: SHELL area. */
 
 .splash[data-intro="default"] { --splash-bg: #101012; --splash-ink: #f2f2f3; }
 html[data-scheme="light"] .splash[data-intro="default"] { --splash-bg: #fbfbfb; --splash-ink: #18181b; }
-
-.splash[data-intro="default"] .splash-tip-t { font-family: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 450; }
-.splash[data-intro="default"] .splash-tip kbd { border-radius: 6px; font-family: "Geist", "Segoe UI Variable Text", system-ui, sans-serif; font-weight: 550; }
 
 /* the glass's grain (Default's own noise; none when another theme plays this) */
 .splash[data-intro="default"] .gl-grain { position: absolute; inset: 0; z-index: 0; background-image: var(--grain, none); pointer-events: none; }

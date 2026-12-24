@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "outfit-of-the-day",
+  "name": "Outfit of the day",
+  "version": "1.0.0",
+  "author": "gachamod",
+  "description": "Picks one of your skins for every character each day, with one button to wear them all. Right-click a character for just theirs.",
+  "icon": "icon.svg",
+  "page": { "title": "Outfit of the day", "entry": "all.html", "icon": "shirt" },
+  "menus": [{ "id": "one", "title": "Outfit of the day", "icon": "shirt", "on": "character", "entry": "one.html" }],
+  "permissions": { "library": true, "manage": ["mods", "options", "menu"] }
+}

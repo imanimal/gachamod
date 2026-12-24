@@ -6,7 +6,8 @@
 //! Switching saves the outgoing profile's states and variable values (ini::user_vars), renames folders to match the
 //! incoming one (library::apply_states, no one-skin rule) and writes its values back (ini::set_user_vars). Variable
 //! writes need the game closed; switching while it runs still renames folders and reports `vars_pending`, and the
-//! values are written by the next scan after the game closes.
+//! values are written when the game closes (library::game_closed) or by the next scan. Until then d3dx_user.ini has
+//! another profile's, so switching away again keeps the ones this profile had.
 //!
 //! A mod with no row in a profile is off in it (it was installed while another profile was in use). Removed mods keep
 //! their rows, so a restore from the trash comes back on in the same profiles. Deleting the profile in use switches to
@@ -20,11 +21,15 @@
 use crate::db::{now, Db};
 use crate::error::{Error, Result};
 use crate::ini::{self, VarValue};
-use crate::model::{ModChange, Profile, ProfilePatch};
+use crate::model::{ModChange, ModEntry, Profile, ProfilePatch};
 use crate::{games, launch, library};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+mod values;
+pub(crate) use values::note_press;
+pub(crate) use values::look as values_saved;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS profiles (
@@ -84,6 +89,9 @@ pub struct SwitchReport {
     pub change: ModChange,
     /// Variable values were not written because the game is running; they are written when it closes.
     pub vars_pending: bool,
+    /// The running game loads its mods once for this switch, which takes about this many seconds.
+    #[serde(default)]
+    pub loads_secs: Option<u32>,
 }
 
 /// The setting that remembers a profile whose values still need writing (the game was running at the switch).
@@ -111,7 +119,7 @@ pub fn get(db: &Db, id: i64) -> Result<Profile> {
     with_count(db, p)
 }
 
-fn active_id(db: &Db, game: &str) -> Result<Option<i64>> {
+pub(crate) fn active_id(db: &Db, game: &str) -> Result<Option<i64>> {
     Ok(db.conn.query_row("SELECT id FROM profiles WHERE game = ?1 AND active = 1 ORDER BY id LIMIT 1", [game], |r| r.get(0)).optional()?)
 }
 
@@ -136,18 +144,37 @@ fn insert(db: &Db, game: &str, name: &str, active: bool) -> Result<i64> {
 }
 
 /// Save every mod's state and the values of the mods that are on (and those kept for mods that are off) into a
-/// profile. A mod whose values can't be read right now keeps the ones the profile had.
-fn store_state(db: &Db, id: i64, game: &str) -> Result<()> {
+/// profile: a new one, or one the player saves what is on into.
+fn store_state(db: &Db, id: i64, game: &str) -> Result<()> { store(db, id, game, true) }
+
+/// What the profile in use keeps when the player leaves it: the values as they are now. Which mods it has on is not
+/// read from the library here: each change the player made is in its rows already (`on_change`). What the library shows
+/// can be something else, a pick that never reached the game or a folder that couldn't be renamed, and saving that is
+/// how mods of one profile got into another.
+fn store_values(db: &Db, id: i64, game: &str) -> Result<()> { store(db, id, game, false) }
+
+/// A mod whose values can't be read right now keeps the ones the profile had, and so does every mod of a profile whose
+/// values still wait to be written: d3dx_user.ini has those of the profile before it. `states`: on and off too;
+/// otherwise only a mod the profile has no row for gets one.
+fn store(db: &Db, id: i64, game: &str, states: bool) -> Result<()> {
     let mods = library::list(db, game)?;
+    if !states { note_difference(db, id, game, &mods)?; }
+    let waits = db.setting(&pending_key(game))?.as_deref() == Some(id.to_string().as_str());
+    let mut own = if waits { values::with_news(db, id, game)? } else { HashMap::new() };
     // d3dx_user.ini and the kept values are read once for every mod
     let importer = games::importer_dir(db, game).ok();
     let lines = importer.as_deref().and_then(|imp| ini::read_user_vars(imp).ok()).unwrap_or_default();
     let mut kept = kept_by_mod(db, game).unwrap_or_default();
     let tx = db.conn.unchecked_transaction()?;
-    for m in &mods {
-        tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = excluded.enabled", params![id, m.id, m.enabled as i64])?;
-        let vals = saved_vars_of(m, importer.as_deref(), &lines, kept.remove(&m.id).unwrap_or_default());
+    for m in crate::progress::each(&mods) {
+        let known = if states { "DO UPDATE SET enabled = excluded.enabled" } else { "DO NOTHING" };
+        tx.execute(&format!("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3) ON CONFLICT(profile_id, mod_id) {known}"), params![id, m.id, m.enabled as i64])?;
+        let left = kept.remove(&m.id).unwrap_or_default();
+        let vals = match own.remove(&m.id) {
+            // options set in gachamod since, which wait too
+            Some(v) => values::with(v, left),
+            None => saved_vars_of(m, importer.as_deref(), &lines, left),
+        };
         if vals.is_empty() { continue; }
         tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1 AND mod_id = ?2", params![id, m.id])?;
         for v in vals {
@@ -160,6 +187,17 @@ fn store_state(db: &Db, id: i64, game: &str) -> Result<()> {
     Ok(())
 }
 
+/// A line in the log when the library doesn't show what the profile in use lists. The list stands.
+fn note_difference(db: &Db, id: i64, game: &str, mods: &[crate::model::ModEntry]) -> Result<()> {
+    let listed = rows(db, id)?.mods.into_iter().map(|m| (m.mod_id, m.enabled)).collect::<HashMap<_, _>>();
+    let names = |on: bool| mods.iter().filter(|m| m.enabled == on && listed.get(&m.id) == Some(&!on) && !(on && crate::live::stays_for_live(db, game, m))).map(|m| m.name.as_str()).collect::<Vec<_>>();
+    let (on, off) = (names(true), names(false));
+    if !on.is_empty() || !off.is_empty() {
+        crate::logs::warn(format!("{game}: profile {id} keeps its list, the library shows something else: on {}, off {}", ini::oxford(&on, 12), ini::oxford(&off, 12)));
+    }
+    Ok(())
+}
+
 /// Every mod's kept values (library's `mod_vars`), by mod id.
 fn kept_by_mod(db: &Db, game: &str) -> Result<HashMap<String, Vec<VarValue>>> {
     let mut st = db.conn.prepare("SELECT mod_id, ini, var, value FROM mod_vars WHERE game = ?1 ORDER BY mod_id, ini, var")?;
@@ -169,10 +207,14 @@ fn kept_by_mod(db: &Db, game: &str) -> Result<HashMap<String, Vec<VarValue>>> {
     Ok(out)
 }
 
-/// `library::saved_vars` from values read once: the file's values when the mod is on, with kept ones winning, or
-/// just the kept ones when it is off.
+/// `library::saved_vars` from values read once: the file's values when the mod is on, with kept ones winning (unless
+/// the player set them again since), or just the kept ones when it is off.
 fn saved_vars_of(m: &crate::model::ModEntry, importer: Option<&std::path::Path>, lines: &ini::UserVarLines, kept: Vec<VarValue>) -> Vec<VarValue> {
     if !m.loaded() { return kept; }
+    let kept = match importer {
+        Some(imp) if !kept.is_empty() => ini::without_newer(imp, &m.rel_path, std::path::Path::new(&m.path), kept),
+        _ => kept,
+    };
     let mut out = importer.map(|imp| ini::user_vars_in(lines, imp, &m.rel_path)).unwrap_or_default();
     for k in kept {
         match out.iter_mut().find(|v| v.ini.eq_ignore_ascii_case(&k.ini) && v.var.eq_ignore_ascii_case(&k.var)) {
@@ -188,7 +230,7 @@ pub fn list(db: &Db, game: &str) -> Result<Vec<Profile>> {
     let none = db.conn.query_row("SELECT COUNT(*) FROM profiles WHERE game = ?1", [game], |r| r.get::<_, i64>(0))? == 0;
     if none {
         let id = insert(db, game, "Default", true)?;
-        store_state(db, id, game)?;
+        crate::progress::aside(0.0, 0.0, || store_state(db, id, game))?;
     } else if active_id(db, game)?.is_none() {
         // never leave a game without an active profile
         db.conn.execute("UPDATE profiles SET active = 1 WHERE id = (SELECT MIN(id) FROM profiles WHERE game = ?1)", [game])?;
@@ -300,6 +342,7 @@ pub fn delete(db: &Db, id: i64) -> Result<Option<SwitchReport>> {
     tx.execute("DELETE FROM profile_mods WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
     tx.commit()?;
+    db.clear_setting(&without_key(id))?;
     if db.setting(&pending_key(&p.game))?.as_deref() == Some(id.to_string().as_str()) { db.clear_setting(&pending_key(&p.game))?; }
     Ok(switched)
 }
@@ -318,11 +361,9 @@ fn write_vars(db: &Db, id: i64, game: &str) -> Result<()> {
     let vars = profile_vars(db, id)?;
     if vars.is_empty() { return Ok(()); }
     let importer = games::importer_dir(db, game).ok();
-    let total = vars.len();
     // the values of mods that are on go into d3dx_user.ini in one write
     let mut on: Vec<(String, Vec<VarValue>)> = Vec::new();
-    for (n, (mod_id, vals)) in vars.into_iter().enumerate() {
-        crate::progress::step(n, total);
+    for (mod_id, vals) in crate::progress::each(vars) {
         let Ok(m) = library::get(db, game, &mod_id) else { continue };
         if m.loaded() {
             on.push((m.rel_path, vals));
@@ -341,21 +382,130 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
     let p = get(db, id)?;
     let game = p.game.clone();
     let running = launch::running(&game);
+    // a fix or an install from before waits for the player's own reload, and isn't this switch's to bring in
+    let waited = crate::devtools::changes_wait(&game);
 
-    // the outgoing profile keeps what is on now and the values as they are now
-    if let Some(out) = active_id(db, &game)?.filter(|&o| o != id) {
-        let before = rows(db, out)?;
-        store_state(db, out, &game)?;
-        keep_version(db, out, "switch", &before)?;
+    // the outgoing profile keeps its list and the values as they are now. A pick made in the game's own menu that
+    // wasn't seen yet is still its
+    let was = active_id(db, &game)?;
+    let out = was.filter(|&o| o != id);
+    // (also the same one switched to again: what was toggled in it since stays)
+    if let Some(was) = was {
+        crate::live::catch_up(db, &game);
+        values::look(db, &game);
+        let before = rows(db, was)?;
+        crate::progress::aside(0.0, 0.05, || store_values(db, was, &game))?;
+        if out.is_some() { keep_version(db, was, "switch", &before)?; }
     }
-    db.conn.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, game])?;
-    let (change, vars_pending) = apply_rows(db, id, &game, running)?;
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
+    let mark = |id: i64| db.conn.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, game]);
+    mark(id)?;
+    let change = match apply_mods(db, id, &game) {
+        Ok(c) => c,
+        Err(e) => {
+            // no mod changed, so the profile before is still the one in use: with this one marked, the next switch
+            // would save the other's mods into it
+            if let Some(out) = out {
+                mark(out)?;
+                crate::live::profile_switched(db, &game);
+            }
+            return Err(e);
+        }
+    };
+    let (change, vars_pending) = apply_vars(db, id, &game, running, change)?;
+    if running { values::switched(db, &game, was, id)?; } else { values::done(db, &game); }
+    // INGAME: the menu the game draws marks the profile in use on its Profiles page
+    crate::progress::aside(1.0, 1.0, || crate::live::profile_switched(db, &game));
+    let mut change = change;
+    // mods that don't switch in game, or whose gates the game hasn't loaded: it would keep showing them as they were
+    if running && crate::devtools::changes_wait(&game) {
+        let late = crate::live::needs_reload(db, &game, &change.changed);
+        if !waited || !late.is_empty() {
+            crate::devtools::owe_reload(&game);
+            if !crate::devtools::keys_blocked(&game) { change.notes.push(reload_reason(&late)); }
+        }
+    }
+    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending, loads_secs: None })
+}
+
+/// Why the running game reloads after a switch that is live for everything else.
+fn reload_reason(names: &[String]) -> String {
+    match names {
+        [] => "The game reloads once to take in mods that changed while it ran".into(),
+        [one] => format!("The game reloads once for {one}, which can't switch while you play"),
+        [one, rest @ ..] => format!("The game reloads once for {one} and {} more that can't switch while you play", rest.len()),
+    }
 }
 
 /// Turn the game's mods on and off to match profile `id`'s rows and write its values (or leave them waiting while
 /// the game runs). A mod with no row is off.
 fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange, bool)> {
+    let change = apply_mods(db, id, game)?;
+    apply_vars(db, id, game, running, change)
+}
+
+// ── libraries (RabbitFX, ORFix) in a profile ──
+
+/// The libraries the player turned off in this profile while mods in it use them. Any other library that live mods use
+/// stays on through a switch (`live::stays_for_live`).
+fn without(db: &Db, id: i64) -> Vec<String> { db.setting_json(&without_key(id)).ok().flatten().unwrap_or_default() }
+fn without_key(id: i64) -> String { format!("profile.{id}.withoutLibraries") }
+
+/// The player turned these mods on or off in a profile. A library turned off while a mod that is on there uses it is
+/// their choice; one that went off along with everything else isn't.
+pub(crate) fn note_choice(db: &Db, id: i64, ids: &[String], on: bool) -> Result<()> {
+    let p = get(db, id)?;
+    let mods = library::list(db, &p.game)?;
+    let on_there: std::collections::HashSet<String> = if p.active { mods.iter().filter(|m| m.enabled).map(|m| m.id.clone()).collect() } else { members(db, id)?.into_iter().collect() };
+    let before = without(db, id);
+    let mut list = before.clone();
+    for m in mods.iter().filter(|m| ids.contains(&m.id)) {
+        let Some(names) = crate::live::library_names(m) else { continue };
+        list.retain(|x| *x != m.id);
+        if !on && mods.iter().any(|o| on_there.contains(&o.id) && crate::live::uses(o, &names)) { list.push(m.id.clone()); }
+    }
+    if list == before { return Ok(()); }
+    if list.is_empty() { db.clear_setting(&without_key(id)) } else { db.set_setting(&without_key(id), &serde_json::to_string(&list)?) }
+}
+
+/// `note_choice` for the profile in use.
+pub(crate) fn note_choice_now(db: &Db, game: &str, ids: &[String], on: bool) {
+    if let Ok(Some(id)) = active_id(db, game) { let _ = note_choice(db, id, ids, on); }
+}
+
+/// A library that stays on in a profile whatever its list says, and how many live mods use it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StaysOn { pub mod_id: String, pub name: String, pub used_by: u32 }
+
+/// The libraries that stay on in this profile because mods that switch in game use them, for its page.
+pub fn stays_on(shared: &crate::db::Shared, id: i64) -> Result<Vec<StaysOn>> {
+    let (mods, live, off) = {
+        let db = shared.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
+        let p = get(&db, id)?;
+        (library::list(&db, &p.game)?, crate::live::groups_by_mod(&db, &p.game), without(&db, id))
+    };
+    // the inis are read without the database
+    let mut out = Vec::new();
+    for m in mods.iter().filter(|m| m.ini_count > 0 && !off.contains(&m.id)) {
+        let Some(names) = crate::live::library_names(m) else { continue };
+        let used_by = mods.iter().filter(|o| live.contains_key(&o.id) && crate::live::uses(o, &names)).count() as u32;
+        if used_by > 0 { out.push(StaysOn { mod_id: m.id.clone(), name: m.name.clone(), used_by }); }
+    }
+    Ok(out)
+}
+
+// A profile's list is being put into the library on this thread: the library follows the list, never the other way
+// round (a mod that couldn't go on stays on in the list).
+thread_local! { static APPLYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub(crate) fn applying() -> bool { APPLYING.with(|a| a.get()) }
+
+struct Applying;
+impl Applying { fn start() -> Self { APPLYING.with(|a| a.set(true)); Applying } }
+impl Drop for Applying { fn drop(&mut self) { APPLYING.with(|a| a.set(false)); } }
+
+/// The mods' part of `apply_rows`. An error means no mod changed (one that couldn't among others that did is a note).
+fn apply_mods(db: &Db, id: i64, game: &str) -> Result<ModChange> {
+    let _applying = Applying::start();
     let rows: HashMap<String, bool> = {
         let mut st = db.conn.prepare("SELECT mod_id, enabled FROM profile_mods WHERE profile_id = ?1")?;
         let v = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?.collect::<std::result::Result<HashMap<_, _>, _>>()?;
@@ -366,20 +516,32 @@ fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange,
     for m in library::list(db, game)? {
         if library::is_imm_rel(&m.rel_path) { continue; }
         let want = rows.get(&m.id).copied().unwrap_or(false);
-        if want != m.enabled { if want { ons.push((m.id, true)); } else { offs.push((m.id, false)); } }
+        if want == m.enabled { continue; }
+        if want { ons.push((m.id, true)); } else if without(db, id).contains(&m.id) || !crate::live::stays_for_live(db, game, &m) { offs.push((m.id, false)); }
     }
     offs.extend(ons);
     // the renames are the long part; the values after them are quick
-    let mut change = if offs.is_empty() { ModChange::default() } else { crate::progress::part(0.0, 0.9, || library::apply_states(db, game, &offs))? };
+    if offs.is_empty() { Ok(ModChange::default()) } else { crate::progress::part(0.05, 0.9, || library::apply_states(db, game, &offs)) }
+}
 
+/// The values' part of `apply_rows`, after the mods switched (`change`).
+fn apply_vars(db: &Db, id: i64, game: &str, running: bool, mut change: ModChange) -> Result<(ModChange, bool)> {
     let has_vars = db.conn.query_row("SELECT 1 FROM profile_vars WHERE profile_id = ?1 LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
     let vars_pending = has_vars && running;
+    // options set in gachamod for the profile before are saved in it (`store`), and never reach this one
     if vars_pending {
-        db.set_setting(&pending_key(game), &id.to_string())?;
-    } else {
-        db.clear_setting(&pending_key(game))?;
+        for (mod_id, vals) in profile_vars(db, id)? {
+            if library::get(db, game, &mod_id).is_ok_and(|m| m.loaded()) { library::drop_kept(db, game, &mod_id)?; } else { let _ = library::stash_vars(db, game, &mod_id, &vals); }
+        }
+    }
+    // they wait until they are written, so a write that fails is tried again (`flush_pending`)
+    if has_vars { db.set_setting(&pending_key(game), &id.to_string())?; } else { db.clear_setting(&pending_key(game))?; }
+    if has_vars && !running {
         // the mods already switched, so a failed write is a note on the switch, not an error
-        if let Err(e) = write_vars(db, id, game) { change.notes.push(format!("Couldn't write this profile's mod options: {e}")); }
+        match crate::progress::aside(0.9, 1.0, || write_vars(db, id, game)) {
+            Ok(()) => db.clear_setting(&pending_key(game))?,
+            Err(e) => change.notes.push(format!("Couldn't write this profile's mod options: {e}")),
+        }
     }
     Ok((change, vars_pending))
 }
@@ -395,9 +557,12 @@ pub fn capture(db: &Db, id: i64) -> Result<Profile> {
 
 /// Keep the active profile in step with a library change. Called by library after every change.
 pub fn on_change(db: &Db, game: &str, change: &ModChange) -> Result<()> {
+    if applying() { return Ok(()); }
     let Some(id) = active_id(db, game)? else { return Ok(()) };
     if change.changed.is_empty() { return Ok(()); }
     let before = rows(db, id)?;
+    let listed: HashMap<&str, bool> = before.mods.iter().map(|m| (m.mod_id.as_str(), m.enabled)).collect();
+    values::list_changed(db, game, change.changed.iter().filter(|m| listed.get(m.id.as_str()).copied().unwrap_or(false) != m.enabled).map(|m| &m.id));
     let tx = db.conn.unchecked_transaction()?;
     for m in &change.changed {
         tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
@@ -408,14 +573,24 @@ pub fn on_change(db: &Db, game: &str, change: &ModChange) -> Result<()> {
     keep_version(db, id, "live", &before)
 }
 
-/// Write the values a switch left waiting while the game ran. The scan calls it when the game is closed.
+/// Write the values a switch left waiting while the game ran, when it closes and on each scan with it closed. They
+/// keep waiting when the write fails (another program has d3dx_user.ini open).
 pub fn flush_pending(db: &Db, game: &str) -> Result<()> {
-    let Some(v) = db.setting(&pending_key(game))? else { return Ok(()) };
     if launch::running(game) { return Ok(()); }
+    let Some(v) = db.setting(&pending_key(game))? else { values::closed(db, game); return Ok(()) };
+    if let Some(id) = v.parse::<i64>().ok().filter(|&id| get(db, id).is_ok_and(|p| p.active)) {
+        values::settle(db, id, game)?;
+        write_vars(db, id, game)?;
+    }
     db.clear_setting(&pending_key(game))?;
-    let Ok(id) = v.parse::<i64>() else { return Ok(()) };
-    if get(db, id).is_ok_and(|p| p.active) { write_vars(db, id, game)?; }
+    values::done(db, game);
     Ok(())
+}
+
+/// Whether the profile in use has this mod on, also one that isn't in the library yet.
+pub(crate) fn wants(db: &Db, game: &str, mod_id: &str) -> Result<bool> {
+    Ok(db.conn.query_row("SELECT 1 FROM profile_mods pm JOIN profiles p ON p.id = pm.profile_id WHERE p.game = ?1 AND p.active = 1 AND pm.mod_id = ?2 AND pm.enabled = 1",
+        params![game, mod_id], |_| Ok(())).optional()?.is_some())
 }
 
 /// Mod ids a profile turns on (for exports).
@@ -480,7 +655,7 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     // rows a deleted profile left behind under a reused id are not this one's
     tx.execute("DELETE FROM profile_mods WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1", [id])?;
-    for m in &snap.mods {
+    for m in crate::progress::each(&snap.mods) {
         tx.execute("INSERT OR REPLACE INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)", params![id, m.mod_id, m.enabled as i64])?;
     }
     for v in &snap.vars {
@@ -492,9 +667,174 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     get(db, id)
 }
 
-/// Turn mods on or off in a profile without switching to it. For the profile in use this is a normal toggle (files
-/// renamed, one skin per character); for another profile only its rows change. Ids that aren't mods of the profile's
-/// game are skipped.
+// ── profiles from a .gmod file (pack.rs) ──
+
+/// The game's one profile when nothing was ever done with it: no mods, no look, no hotkey, the name it was made with. A
+/// PC gachamod is new on has it.
+pub(crate) fn untouched(db: &Db, game: &str) -> Result<Option<i64>> {
+    let mut st = db.conn.prepare("SELECT id FROM profiles WHERE game = ?1")?;
+    let ids = st.query_map([game], |r| r.get::<_, i64>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    let &[id] = ids.as_slice() else { return Ok(None) };
+    let p = get(db, id)?;
+    let bare = p.name == "Default" && p.icon.is_none() && p.color.is_none() && p.banner.is_none() && p.description.is_none() && p.hotkey.is_none();
+    Ok((bare && !rows(db, id)?.mods.iter().any(|m| m.enabled)).then_some(id))
+}
+
+/// The `untouched` profile goes once one of `made` is in use, and the one that wanted its name gets it.
+pub(crate) fn give_way(db: &Db, old: i64, made: &[i64]) -> Result<()> {
+    let was = get(db, old)?;
+    if was.active || made.is_empty() { return Ok(()); }
+    delete(db, old)?;
+    let numbered = format!("{} (2)", was.name);
+    for &id in made {
+        if get(db, id)?.name.eq_ignore_ascii_case(&numbered) { update(db, id, &ProfilePatch { name: Some(was.name.clone()), ..Default::default() })?; }
+    }
+    Ok(())
+}
+
+/// A profile of this name ("Story", or "Story (2)" when the name was taken) that turns on exactly the mods `mods` does.
+pub(crate) fn same_as(db: &Db, game: &str, name: &str, mods: &[SnapshotMod], but: Option<i64>) -> Result<Option<i64>> {
+    let on = |mods: &[SnapshotMod]| mods.iter().filter(|m| m.enabled).map(|m| m.mod_id.clone()).collect::<std::collections::HashSet<_>>();
+    let (name, want) = (name.trim().to_lowercase(), on(mods));
+    let mut st = db.conn.prepare("SELECT id, name FROM profiles WHERE game = ?1 ORDER BY id")?;
+    let all = st.query_map([game], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    for (id, n) in all {
+        let n = n.to_lowercase();
+        let numbered = n.strip_prefix(&name).and_then(|r| r.strip_prefix(" (")).and_then(|r| r.strip_suffix(')')).is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()));
+        if Some(id) != but && (n == name || numbered) && on(&rows(db, id)?.mods) == want { return Ok(Some(id)); }
+    }
+    Ok(None)
+}
+
+/// Of `others`, mods that are on in a profile, the ones that go off when `going` come on in it: the same character and
+/// the same parts, unless the player keeps both on (library.rs has the rule for the mods in use). The second list may go
+/// too: a mod without a `path` hasn't come yet, and nobody knows what it changes.
+pub(crate) fn go_off(db: &Db, game: &str, going: &[ModEntry], others: &[ModEntry]) -> Result<(Vec<String>, Vec<String>)> {
+    if db.setting(&format!("{game}.oneSkin"))?.as_deref() == Some("0") { return Ok(Default::default()); }
+    let ignored = ini::ignored_pairs(db, game);
+    let live = crate::live::groups_by_mod(db, game);
+    let (mut sure, mut maybe) = (Vec::new(), Vec::new());
+    for o in others.iter().filter(|o| o.parent.is_none() || !live.contains_key(&o.id)) {
+        let Some(who) = o.character.as_deref() else { continue };
+        // a sub-mod turns nothing off
+        let near: Vec<&ModEntry> = going.iter().filter(|g| g.parent.is_none() && g.character.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(who))
+            && g.root() != o.root() && !ignored.contains(&ini::pair_key(&g.id, &o.id))).collect();
+        if near.iter().any(|g| !g.path.is_empty() && library::share_parts(g, o)) { sure.push(o.id.clone()); }
+        else if near.iter().any(|g| g.path.is_empty()) { maybe.push(o.id.clone()); }
+    }
+    Ok((sure, maybe))
+}
+
+/// Put mods in the profile the player picked for them: on or off as `mods` says, with these options. The profile's other
+/// mods stay as they are, but for the ones `go_off` finds. In the profile in use the mods that are here turn on; one that
+/// still downloads only gets its row (`arrived` does the rest, with `came`, the one that has just landed). Returns the ids
+/// that went off, and notes.
+pub(crate) fn put_in(db: &Db, id: i64, mods: &[SnapshotMod], vars: &[SnapshotVar], came: Option<&str>) -> Result<(Vec<String>, Vec<String>)> {
+    let p = get(db, id)?;
+    let all = library::list(db, &p.game)?;
+    let here: HashMap<&str, &ModEntry> = all.iter().map(|m| (m.id.as_str(), m)).collect();
+    let before = rows(db, id)?;
+    let was_on = before.on();
+    let mut list = mods.to_vec();
+    // a sub-mod shows only with its parent
+    for q in mods.iter().filter(|m| m.enabled).filter_map(|m| here.get(m.mod_id.as_str())?.parent.as_deref()) {
+        if here.contains_key(q) && !was_on.contains(q) && !list.iter().any(|m| m.mod_id == q) { list.push(SnapshotMod { mod_id: q.to_string(), enabled: true }); }
+    }
+    let named: std::collections::HashSet<&str> = list.iter().map(|m| m.mod_id.as_str()).collect();
+    let on: Vec<ModEntry> = list.iter().filter(|m| m.enabled).filter_map(|m| here.get(m.mod_id.as_str())).map(|m| (*m).clone()).collect();
+    let mut off = Vec::new();
+    // nothing goes off for mods that were all on in it before
+    if !p.active && on.iter().any(|m| !was_on.contains(m.id.as_str()) || came == Some(m.id.as_str())) {
+        let others: Vec<ModEntry> = all.iter().filter(|m| was_on.contains(m.id.as_str()) && !named.contains(m.id.as_str())).cloned().collect();
+        off = go_off(db, &p.game, &on, &others)?.0;
+    }
+    let tx = db.conn.unchecked_transaction()?;
+    let row = |mod_id: &str, on: bool| tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
+        ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = excluded.enabled", params![id, mod_id, on as i64]);
+    // what is here in the profile in use gets its row as it turns on
+    for m in list.iter().filter(|m| !p.active || !here.contains_key(m.mod_id.as_str())) { row(&m.mod_id, m.enabled)?; }
+    for m in &off { row(m, false)?; }
+    for v in vars {
+        tx.execute("INSERT OR REPLACE INTO profile_vars (profile_id, mod_id, ini, var, value) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, v.mod_id, v.ini, v.var, v.value])?;
+    }
+    tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
+    tx.commit()?;
+    keep_version(db, id, "edit", &before)?;
+    let ids: Vec<String> = on.iter().map(|m| m.id.clone()).collect();
+    let mut notes = Vec::new();
+    if p.active && on.iter().any(|m| !m.enabled) {
+        let c = library::set_enabled_with(db, &p.game, &ids, true, None)?;
+        off = c.changed.iter().filter(|m| !m.enabled && !named.contains(m.id.as_str()) && here.get(m.id.as_str()).is_some_and(|w| w.enabled)).map(|m| m.id.clone()).collect();
+        notes = c.notes.into_iter().filter(|n| n.starts_with("Couldn't")).collect();
+    }
+    note_choice(db, id, &ids, true)?;
+    Ok((off, notes))
+}
+
+/// Which profiles have a mod on that the player put in `picked` and that has finished downloading: that one, and the one in
+/// use (a copy of it). None when `picked` is deleted by now, or the mod was turned off in it. Asked before the mod goes in
+/// the library: it lands off, which the profile in use notes down.
+pub(crate) fn waiting_for(db: &Db, game: &str, picked: i64, mod_id: &str) -> Result<Vec<i64>> {
+    let mut ids = vec![picked];
+    ids.extend(active_id(db, game)?.filter(|&a| a != picked));
+    let mut out = Vec::new();
+    for id in ids { if rows(db, id)?.on().contains(mod_id) { out.push(id); } }
+    Ok(out)
+}
+
+/// That mod is in the library: on in these profiles as `put_in` does it. `beside`: mods of the same character that came
+/// with it and stay on next to it.
+pub(crate) fn arrived(db: &Db, profiles: &[i64], mod_id: &str, beside: &[String]) -> Result<()> {
+    for &id in profiles {
+        let now = rows(db, id)?;
+        let on = now.on();
+        let mods: Vec<SnapshotMod> = std::iter::once(mod_id).chain(beside.iter().map(String::as_str).filter(|b| on.contains(b))).map(|m| SnapshotMod { mod_id: m.to_string(), enabled: true }).collect();
+        put_in(db, id, &mods, &[], Some(mod_id))?;
+    }
+    Ok(())
+}
+
+/// The picked profile as it was before an import, for its Undo: `gone` (the import's mods) leave it, and what the import
+/// turned off is on again. Mods that came since stay as they are.
+pub(crate) fn back_to(db: &Db, was: &ProfileSnapshot, gone: &[String]) -> Result<()> {
+    let id = was.profile.id;
+    let Ok(p) = get(db, id) else { return Ok(()) };
+    let before = rows(db, id)?;
+    let tx = db.conn.unchecked_transaction()?;
+    for m in gone {
+        tx.execute("DELETE FROM profile_mods WHERE profile_id = ?1 AND mod_id = ?2", params![id, m])?;
+        tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1 AND mod_id = ?2", params![id, m])?;
+    }
+    for m in &was.mods {
+        tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)
+                    ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = excluded.enabled", params![id, m.mod_id, m.enabled as i64])?;
+    }
+    tx.commit()?;
+    keep_version(db, id, "edit", &before)?;
+    if p.active { apply_mods(db, id, &p.game)?; }
+    Ok(())
+}
+
+/// A mod's saved options in the game's profiles, written before it was here, follow its inis to where they are now.
+pub(crate) fn rename_inis(db: &Db, game: &str, mod_id: &str, at: impl Fn(&str) -> Option<String>) -> Result<()> {
+    let mut st = db.conn.prepare("SELECT DISTINCT v.ini FROM profile_vars v JOIN profiles p ON p.id = v.profile_id WHERE p.game = ?1 AND v.mod_id = ?2")?;
+    let all = st.query_map(params![game, mod_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    for ini in all {
+        let Some(to) = at(&ini).filter(|t| *t != ini) else { continue };
+        db.conn.execute("UPDATE OR REPLACE profile_vars SET ini = ?1 WHERE mod_id = ?2 AND ini = ?3 AND profile_id IN (SELECT id FROM profiles WHERE game = ?4)", params![to, mod_id, ini, game])?;
+    }
+    Ok(())
+}
+
+/// No profile of the game has this hotkey.
+pub(crate) fn hotkey_free(db: &Db, game: &str, combo: &str) -> bool {
+    db.conn.query_row("SELECT 1 FROM profiles WHERE game = ?1 AND hotkey = ?2 LIMIT 1", params![game, combo], |_| Ok(())).optional().is_ok_and(|x| x.is_none())
+}
+
+/// Turn mods on or off in a profile without switching to it. For the profile in use their files are renamed, for
+/// another one only its rows change. No other mod changes either way: the window asks about a character's other mods
+/// first, and an Undo or Redo can come once the profile is in use. Ids that aren't mods of the profile's game are
+/// skipped.
 pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<SwitchReport> {
     let p = get(db, id)?;
     let known: std::collections::HashSet<String> = library::list(db, &p.game)?.into_iter().map(|m| m.id).collect();
@@ -504,7 +844,7 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
     }
     let mut change = ModChange::default();
     if p.active {
-        change = library::set_enabled(db, &p.game, &ids, on)?;
+        change = library::apply_states(db, &p.game, &ids.iter().map(|m| (m.clone(), on)).collect::<Vec<_>>())?;
     } else {
         let before = rows(db, id)?;
         let tx = db.conn.unchecked_transaction()?;
@@ -516,7 +856,8 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
         tx.commit()?;
         keep_version(db, id, "edit", &before)?;
     }
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending: false })
+    note_choice(db, id, &ids, on)?;
+    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending: false, loads_secs: None })
 }
 
 // ── versions ──
@@ -645,7 +986,7 @@ pub fn restore_version(db: &Db, version: i64) -> Result<SwitchReport> {
     let p = get(db, id)?;
     let then = parse_rows(&mods, &vars)?;
     // the active profile's values as they are in the game now, so the version kept below can bring them back
-    if p.active { store_state(db, id, &p.game)?; }
+    if p.active { crate::progress::aside(0.0, 0.05, || store_values(db, id, &p.game))?; }
     let before = rows(db, id)?;
     let tx = db.conn.unchecked_transaction()?;
     for m in &then.mods {
@@ -661,12 +1002,15 @@ pub fn restore_version(db: &Db, version: i64) -> Result<SwitchReport> {
     tx.commit()?;
     keep_version(db, id, "restore", &before)?;
     let (change, vars_pending) = if p.active {
-        // store_state gave every mod a row, so the mods the version doesn't name keep their state
-        apply_rows(db, id, &p.game, launch::running(&p.game))?
+        // every mod has a row from above, so the mods the version doesn't name keep their state
+        let running = launch::running(&p.game);
+        let done = apply_rows(db, id, &p.game, running)?;
+        if running { values::put_back(db, &p.game, id)?; } else { values::done(db, &p.game); }
+        done
     } else {
         (ModChange::default(), false)
     };
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending })
+    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending, loads_secs: None })
 }
 
 #[cfg(test)]
@@ -811,6 +1155,193 @@ hash = 0011aabb
         activate(&d, home).unwrap();
         assert!(t.mods.join("Gamma").is_dir(), "back on in Home");
         assert_eq!(members(&d, home).unwrap().len(), m.len() + 1);
+    }
+
+    #[test]
+    fn a_switch_that_fails_leaves_both_profiles_as_they_were() {
+        let (t, db, m) = tree("switch-fails", &["Alpha", "Beta"]);
+        let d = db.lock().unwrap();
+        let home = list(&d, "zzz").unwrap()[0].id;
+        let other = create(&d, "zzz", "Other", None).unwrap().id;
+        set_mods(&d, other, &m[0..1], false).unwrap();
+        // the drive with the Mods folder is out
+        let away = t.root.join("away");
+        std::fs::rename(&t.mods, &away).unwrap();
+        assert!(activate(&d, other).is_err());
+        assert!(get(&d, home).unwrap().active && !get(&d, other).unwrap().active, "Home's mods are still the ones on");
+        std::fs::rename(&away, &t.mods).unwrap();
+        // going back to Home doesn't save Home's mods into Other
+        activate(&d, home).unwrap();
+        assert_eq!(members(&d, other).unwrap(), m[1..2].to_vec());
+        activate(&d, other).unwrap();
+        assert!(t.mods.join("DISABLED Alpha").is_dir() && t.mods.join("Beta").is_dir());
+    }
+
+    #[test]
+    fn values_that_wait_stay_with_their_profile() {
+        let (t, db, _) = tree("values-wait", &["Alpha"]);
+        let d = db.lock().unwrap();
+        let user = t.root.join("ZZMI").join("d3dx_user.ini");
+        let line = |v: u32| format!("$\\mods\\alpha\\mod.ini\\hat = {v}");
+        let put = |v: u32| std::fs::write(&user, format!("[Constants]\n{}\n", line(v))).unwrap();
+        let has = |v: u32| std::fs::read_to_string(&user).unwrap().contains(&line(v));
+        put(1);
+        let home = list(&d, "zzz").unwrap()[0].id;
+        let other = create(&d, "zzz", "Other", None).unwrap().id;
+        activate(&d, other).unwrap();
+        put(2);
+        activate(&d, home).unwrap();
+        assert!(has(1), "Home has 1, Other 2");
+
+        // there and back and there again while the game runs: d3dx_user.ini keeps Home's value the whole time
+        crate::launch::TEST_RUNNING.with(|r| r.set(true));
+        for id in [other, home, other] { assert!(activate(&d, id).unwrap().vars_pending); }
+        crate::launch::TEST_RUNNING.with(|r| r.set(false));
+        // the file can't be written when the game closes: the values wait for the next try
+        std::fs::remove_file(&user).unwrap();
+        std::fs::create_dir(&user).unwrap();
+        library::game_closed(&d, "zzz");
+        std::fs::remove_dir(&user).unwrap();
+        put(1);
+        library::game_closed(&d, "zzz");
+        assert!(has(2), "Other's own value");
+        assert!(d.setting(&pending_key("zzz")).unwrap().is_none(), "nothing waits any more");
+        activate(&d, home).unwrap();
+        assert!(has(1), "Home's own value");
+    }
+
+    /// One toggle ("hat") on each of some mods, as the game saves it.
+    fn hats(t: &Tree, l: &[(&str, u32)]) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let lines: String = l.iter().map(|(m, v)| format!("$\\mods\\{}\\mod.ini\\hat = {v}\n", m.to_lowercase())).collect();
+        std::fs::write(t.root.join("ZZMI").join("d3dx_user.ini"), format!("[Constants]\n{lines}")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    fn hat(d: &Db, profile: i64, mod_id: &str) -> Option<String> { profile_vars(d, profile).unwrap().get(mod_id).and_then(|v| v.iter().find(|v| v.var == "hat")).map(|v| v.value.clone()) }
+
+    #[test]
+    fn a_toggle_stays_in_the_profile_it_was_made_in() {
+        let (t, db, m) = tree("values-late", &["Alpha", "Beta", "Gamma"]);
+        let d = db.lock().unwrap();
+        let (alpha, beta, gamma) = (&m[0], &m[1], &m[2]);
+        // Home has all three on 1; Other has Alpha and Beta, on 5
+        hats(&t, &[("Alpha", 1), ("Beta", 1), ("Gamma", 1)]);
+        let home = list(&d, "zzz").unwrap()[0].id;
+        let other = create(&d, "zzz", "Other", None).unwrap().id;
+        activate(&d, other).unwrap();
+        hats(&t, &[("Alpha", 5), ("Beta", 5), ("Gamma", 5)]);
+        activate(&d, home).unwrap();
+        d.conn.execute("UPDATE profile_mods SET enabled = 0 WHERE profile_id = ?1 AND mod_id = ?2", params![other, gamma]).unwrap();
+        crate::launch::TEST_RUNNING.with(|r| r.set(true));
+
+        // toggled in Home and not saved yet, then Other: Gamma is only in Home. Alpha and Beta are on in both, and also the
+        // one gachamod pressed (Beta) could have been toggled again in Other
+        note_press("zzz", beta);
+        activate(&d, other).unwrap();
+        hats(&t, &[("Alpha", 2), ("Beta", 2), ("Gamma", 2)]);
+        values_saved(&d, "zzz");
+        assert_eq!(hat(&d, home, gamma).as_deref(), Some("2"), "Home's");
+        for a in [alpha, beta] { assert_eq!(hat(&d, home, a).as_deref(), Some("1"), "nobody can say whose that was"); }
+        for a in [alpha, beta] { assert_eq!(hat(&d, other, a).as_deref(), Some("5"), "Other's still wait"); }
+
+        // toggled in Other from here on: it wins over the value that waits, in Other only
+        hats(&t, &[("Alpha", 3), ("Beta", 2), ("Gamma", 2)]);
+        activate(&d, home).unwrap();
+        assert_eq!((hat(&d, other, alpha).as_deref(), hat(&d, other, beta).as_deref()), (Some("3"), Some("5")));
+        assert_eq!((hat(&d, home, alpha).as_deref(), hat(&d, home, beta).as_deref()), (Some("1"), Some("1")));
+
+        // and when the game closes on it
+        activate(&d, other).unwrap();
+        hats(&t, &[("Alpha", 3), ("Beta", 2), ("Gamma", 2)]);
+        values_saved(&d, "zzz");
+        hats(&t, &[("Alpha", 3), ("Beta", 4), ("Gamma", 2)]);
+        crate::launch::TEST_RUNNING.with(|r| r.set(false));
+        library::game_closed(&d, "zzz");
+        assert_eq!((hat(&d, other, alpha).as_deref(), hat(&d, other, beta).as_deref()), (Some("3"), Some("4")));
+        let file = std::fs::read_to_string(t.root.join("ZZMI").join("d3dx_user.ini")).unwrap();
+        assert!(file.contains("alpha\\mod.ini\\hat = 3") && file.contains("beta\\mod.ini\\hat = 4"), "{file}");
+        activate(&d, home).unwrap();
+        let file = std::fs::read_to_string(t.root.join("ZZMI").join("d3dx_user.ini")).unwrap();
+        assert!(file.contains("alpha\\mod.ini\\hat = 1") && file.contains("beta\\mod.ini\\hat = 1") && file.contains("gamma\\mod.ini\\hat = 2"), "Home's own: {file}");
+    }
+
+    #[test]
+    fn a_switch_is_forgotten_when_the_game_closes() {
+        // Other has no values of its own; the game closes without a save, or with one that has a late toggle of Home's
+        for late in [false, true] {
+            let (t, db, m) = tree("values-stale", &["Alpha", "Beta"]);
+            let d = db.lock().unwrap();
+            hats(&t, &[("Alpha", 1), ("Beta", 1)]);
+            let home = list(&d, "zzz").unwrap()[0].id;
+            let other = create(&d, "zzz", "Other", None).unwrap().id;
+            d.conn.execute("DELETE FROM profile_vars WHERE profile_id = ?1", [other]).unwrap();
+            // both are on in Home only
+            d.conn.execute("UPDATE profile_mods SET enabled = 0 WHERE profile_id = ?1", params![other]).unwrap();
+            crate::launch::TEST_RUNNING.with(|r| r.set(true));
+            note_press("zzz", &m[1]);
+            assert!(!activate(&d, other).unwrap().vars_pending);
+            if late { hats(&t, &[("Alpha", 2), ("Beta", 2)]); }
+            crate::launch::TEST_RUNNING.with(|r| r.set(false));
+            library::game_closed(&d, "zzz");
+            let home_has = if late { Some("2") } else { Some("1") };
+            assert_eq!((hat(&d, home, &m[0]).as_deref(), hat(&d, home, &m[1]).as_deref()), (home_has, home_has), "its last save is looked at once");
+            // days later, in another run, things are toggled in Other
+            crate::launch::TEST_RUNNING.with(|r| r.set(true));
+            hats(&t, &[("Alpha", 8), ("Beta", 9)]);
+            values_saved(&d, "zzz");
+            assert_eq!((hat(&d, home, &m[0]).as_deref(), hat(&d, home, &m[1]).as_deref()), (home_has, home_has), "late: {late}");
+            crate::launch::TEST_RUNNING.with(|r| r.set(false));
+        }
+    }
+
+    #[test]
+    fn a_toggle_in_the_middle_of_two_switches_is_the_middle_ones() {
+        let (t, db, m) = tree("values-abc", &["Alpha", "Beta", "Gamma", "Delta"]);
+        let d = db.lock().unwrap();
+        hats(&t, &[("Alpha", 1), ("Beta", 1), ("Gamma", 1), ("Delta", 1)]);
+        let a = list(&d, "zzz").unwrap()[0].id;
+        let (b, c) = (create(&d, "zzz", "B", None).unwrap().id, create(&d, "zzz", "C", None).unwrap().id);
+        // C has none of them. Alpha is in A and B, Beta only in B, Gamma only in A, Delta in A and B
+        let off = |p: i64, l: &[&String]| for id in l { d.conn.execute("UPDATE profile_mods SET enabled = 0 WHERE profile_id = ?1 AND mod_id = ?2", params![p, id]).unwrap(); };
+        off(c, &[&m[0], &m[1], &m[2], &m[3]]);
+        off(a, &[&m[1]]);
+        off(b, &[&m[2]]);
+        crate::launch::TEST_RUNNING.with(|r| r.set(true));
+        activate(&d, b).unwrap();
+        // in B: Alpha by the player's key, Beta too, and Delta from gachamod's menu
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        note_press("zzz", &m[3]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        activate(&d, c).unwrap();
+        hats(&t, &[("Alpha", 2), ("Beta", 2), ("Gamma", 2), ("Delta", 2)]);
+        values_saved(&d, "zzz");
+        let of = |p: i64| m.iter().map(|id| hat(&d, p, id).unwrap_or_default()).collect::<Vec<_>>();
+        assert_eq!(of(a), ["1", "1", "2", "1"], "Gamma is only A's, Alpha could be B's, Delta was pressed in B");
+        assert_eq!(of(b), ["1", "2", "1", "2"]);
+        assert_eq!(of(c), ["1", "1", "1", "1"]);
+        crate::launch::TEST_RUNNING.with(|r| r.set(false));
+    }
+
+    #[test]
+    fn an_option_set_in_gachamod_stays_in_its_profile() {
+        let (t, db, m) = tree("values-kept", &["Alpha"]);
+        let d = db.lock().unwrap();
+        hats(&t, &[("Alpha", 1)]);
+        let home = list(&d, "zzz").unwrap()[0].id;
+        let other = create(&d, "zzz", "Other", None).unwrap().id;
+        activate(&d, other).unwrap();
+        hats(&t, &[("Alpha", 5)]);
+        activate(&d, home).unwrap();
+        crate::launch::TEST_RUNNING.with(|r| r.set(true));
+        // Other's value waits, and the player sets another one in the drawer
+        activate(&d, other).unwrap();
+        library::stash_vars(&d, "zzz", &m[0], &[VarValue { ini: "mod.ini".into(), var: "hat".into(), value: "7".into() }]).unwrap();
+        activate(&d, home).unwrap();
+        assert_eq!((hat(&d, other, &m[0]).as_deref(), hat(&d, home, &m[0]).as_deref()), (Some("7"), Some("1")));
+        crate::launch::TEST_RUNNING.with(|r| r.set(false));
+        library::game_closed(&d, "zzz");
+        let file = std::fs::read_to_string(t.root.join("ZZMI").join("d3dx_user.ini")).unwrap();
+        assert!(file.contains("alpha\\mod.ini\\hat = 1"), "Home's, not what was set in Other: {file}");
     }
 
     #[test]

@@ -14,6 +14,7 @@
 /* the track clips anything outside a slide, so the focus ring is drawn inside it, over the picture */
 .gb-banner-slide:focus-visible, html.kbd .gb-banner-slide:focus, html.pad .gb-banner-slide:focus { outline: none; box-shadow: none; }
 .gb-banner-slide::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none; }
+.gb-banner-slide:active:not(:has(:is(button, [role="link"]):active))::after { background: color-mix(in srgb, var(--text) 9%, transparent); }
 .gb-banner-slide:focus-visible::after, html.kbd .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 2px var(--ring); }
 html.pad .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 3px var(--ring); }
 .gb-banner-img { position: relative; display: block; min-height: 0; background: var(--img-bg); overflow: hidden; }
@@ -51,9 +52,15 @@ html.pad .gb-banner-slide:focus::after { box-shadow: inset 0 0 0 3px var(--ring)
 .gb-banner-thumb.on { opacity: 1; }
 .gb-banner-thumb.on::after { box-shadow: inset 0 0 0 2px var(--accent); }
 .gb-banner-skel { display: block; height: clamp(13rem, 24vw, 20rem); border-radius: var(--radius); }
+/* GameBanana didn't send the trending mods: one line in the banner's place, with Try again */
+.gb-banner-fail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-2); }
+.gb-banner-fail > .i { flex: none; color: var(--warn); }
+.gb-banner-fail-t { flex: 1 1 14rem; display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+.gb-banner-fail-t strong { color: var(--text); font-weight: 600; }
 
-/* a narrow window: the picture on top, the mod under it */
-@container (max-width: 40rem) {
+/* a narrow window: the picture on top, the mod under it. Side by side, the buttons need about this much to fit */
+@container (max-width: 60rem) {
   .gb-banner-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 10rem auto; height: auto; }
   .gb-banner-info, .gb-banner-stage.has-arrows .gb-banner-info { padding: var(--s-3); }
   /* the arrows sit on the picture, smaller */

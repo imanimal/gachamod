@@ -105,18 +105,16 @@ administrator, and leaves them out of both searches. `LINUX_ONLY` shows the Wine
 - `.github/workflows/appimage.yml` builds the AppImage with `scripts/build-appimage.mjs`:
   - On a push to an `animal/linux-*` branch, or run by hand with no tag: an AppImage to download from the run's
     page. It is unsigned unless the signing secret is set.
-  - When a release is published: built from the release's commit, signed, added to the release, and
+  - Run by hand with a release's tag: built from the release's commit, signed, added to the release, and
     `linux-x86_64` is added to the release's `latest.json`. This needs the repository secret
     `TAURI_SIGNING_PRIVATE_KEY` (the contents of `%USERPROFILE%\.tauri\gachamod.key`), and
-    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key has one. Without the secret the job fails and the release
-    stays Windows only.
-  - Run by hand with a tag: the same for a release that is already out.
-- `scripts/release.mjs` is unchanged for Windows. Publishing the release is what starts the AppImage job.
+    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when the key has one. Without the secret the job fails.
+- Releases are Windows only until someone has tried the AppImage: publishing one doesn't start the AppImage job.
   `--promote` keeps the Linux entry, since it only rewrites the `gachamod` block of `latest.json`.
 - `src-tauri/tauri.linux.conf.json` sets the Linux bundle target, so `tauri.conf.json` and the Windows build are
   untouched.
-- Until the AppImage job has added its entry (about 20 minutes after a release), a Linux copy's update check finds
-  no build for it and tries again at the next check.
+- On a release without that entry, a Linux copy's update check finds no build for it and tries again at the next
+  check.
 
 ### Checking Linux from the Windows PC
 

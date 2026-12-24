@@ -3,14 +3,16 @@
 // step ("setup-step" events, src-setup/src/jobs.rs). gachamod's own updates open it too (mode "apply"), straight
 // into the steps, so an update looks the same as installing. An update gachamod installs from the background is quiet:
 // the window stays hidden unless it fails, and src-setup starts gachamod again in the background and closes setup.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GameState } from "../lib/api";
 import { seconds, useElapsed } from "../lib/activity";
+import { opened, stillBusy } from "../lib/clickWait";
 import { THEMES, type Scheme } from "../lib/theme-info";
 import { Glyphs, Backdrop } from "../ui/Deco";
 import { Icon, type IconName } from "../ui/Icon";
 import { Button, Card, Checkbox, formatBytes, Segmented, Select, Spinner, Toggle } from "../ui/kit";
 import { Steps, type StepItem } from "../ui/Steps";
+import { Toasts, toast } from "../ui/toast";
 import { api, type SetupInfo, type Step } from "./api";
 import { applyLook, schemeOf } from "./look";
 import { pickedLang, t, tb } from "../lib/i18n";
@@ -181,8 +183,8 @@ export function Setup() {
       const version = job === "apply" ? info.apply?.version ?? undefined : offer?.version || undefined;
       setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, version, word: offer?.word });
       if (opensAfter(job, info, openAfter)) {
-        // a quiet update has src-setup open it (main.rs apply)
-        if (!(job === "apply" && info.apply?.quiet)) await api.openApp(out).catch(() => undefined);
+        // a quiet update has src-setup open it (main.rs apply). When it won't open, setup stays and says why
+        if (!(job === "apply" && info.apply?.quiet) && !(await api.openApp(out).then(() => true, (e) => { toast(String(e), true); return false; }))) return;
         setTimeout(() => void api.win("close"), 1400);
       } else if (job === "apply") {
         // gachamod was closed, so this window goes too once it has said so
@@ -202,10 +204,12 @@ export function Setup() {
   useEffect(() => { if (view.k === "error" && info?.apply?.quiet) void api.win("show"); }, [view.k, info]);
   useEffect(() => { if (view.k === "uninstall" && dataSize === null) void api.dataSize().then(setDataSize).catch(() => setDataSize(-1)); }, [view.k, dataSize]);
 
+  // the next page answers the click that opened it, and shows its own steps
+  useLayoutEffect(opened, [view.k]);
   const busy = view.k === "work";
   const close = useCallback(() => { if (!busy) void api.win("close"); }, [busy]);
   const back = useCallback(() => {
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     if (open) setOpen(false);
     else if (view.k === "uninstall" && info?.mode !== "uninstall") setView({ k: "start" });
     else close();
@@ -255,6 +259,7 @@ export function Setup() {
           <Maintain info={info} latest={latest} checkLatest={checkLatest} skipLatest={skipLatest} update={() => void run("update")} repair={() => void run("repair")} uninstall={() => setView({ k: "uninstall" })} />
         )}
       </main>
+      <Toasts />
     </div>
   );
 }
@@ -460,23 +465,26 @@ function GamePicks({ info, picked, toggle }: { info: SetupInfo; picked: string[]
   );
 }
 
-/** What the look on GitHub is doing, while it isn't done or when it failed. */
+/** What the look on GitHub is doing, while it isn't done or when it failed. Its line stays when it has nothing more to say,
+ *  so the buttons above don't move under the pointer. */
 function LatestNote({ latest, retry, skip }: { latest: Latest; retry: () => void; skip: () => void }) {
+  const shown = useRef(false);
   if (latest.k === "checking") {
+    shown.current = true;
     return (
-      <p className="setup-note"><Spinner /> {t("Looking on GitHub for a newer version")}{" "}
+      <p className="setup-note is-line"><Spinner /> {t("Looking on GitHub for a newer version")}{" "}
         <Button size="sm" variant="ghost" onClick={skip} title={t("Stop looking for a newer version")}>{t("Skip")}</Button>
       </p>
     );
   }
   if (latest.k === "failed") {
     return (
-      <p className="setup-note" title={latest.message}>
+      <p className="setup-note is-line" title={latest.message}>
         {t("Couldn't look on GitHub for a newer version.")} <Button size="sm" variant="ghost" icon="refresh" onClick={retry}>{t("Try again")}</Button>
       </p>
     );
   }
-  return null;
+  return shown.current ? <p className="setup-note is-line" aria-hidden="true" /> : null;
 }
 
 function Uninstall({ info, deleteData, setDeleteData, dataSize, go, repair, cancel }: {
@@ -583,7 +591,7 @@ function Done({ view, opening, background, close }: { view: Extract<View, { k: "
         {view.dataGone && <p className="setup-p">{t("gachamod's data is in the Recycle Bin if you want it back.")}</p>}
         <div className="setup-actions">
           <Button variant="primary" autoFocus onClick={close}>{t("Close")}</Button>
-          {view.dataGone && <Button icon="trash" onClick={() => { api.openRecycleBin().catch(() => {}); }}>{t("Show Recycle Bin")}</Button>}
+          {view.dataGone && <Button icon="trash" onClick={() => void api.openRecycleBin()}>{t("Show Recycle Bin")}</Button>}
         </div>
       </Panel>
     );

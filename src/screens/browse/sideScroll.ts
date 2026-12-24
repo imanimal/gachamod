@@ -39,11 +39,12 @@ export function useSideScroll(ref: RefObject<HTMLElement | null>, deps: unknown[
     if (!el) return;
     // the wheel scrolls it sideways (lib/smoothScroll.ts), and a folded page header leaves it alone (kit.css)
     el.dataset.sideScroll = "";
-    measure();
+    const line = el.closest(".page-h-more > *");
+    line?.setAttribute("data-side-rows", "");
     // which way it last moved, so a stop just short of an end moves onto that end and never back off it
-    let prev = el.scrollLeft, heading = 0, still = 0;
+    let prev: number | null = null, heading = 0, still = 0;
     const scroll = () => {
-      if (el.scrollLeft !== prev) heading = Math.sign(el.scrollLeft - prev);
+      if (prev !== null && el.scrollLeft !== prev) heading = Math.sign(el.scrollLeft - prev);
       prev = el.scrollLeft;
       measure();
       // once it has stopped moving (scrollend doesn't fire for every kind of scroll, so a timer decides)
@@ -56,7 +57,8 @@ export function useSideScroll(ref: RefObject<HTMLElement | null>, deps: unknown[
       else if (heading > 0 && p < max && p >= max - SNAP) glideTo(el, "x", max);
     };
     el.addEventListener("scroll", scroll, { passive: true });
-    // the row's own size, and its items' (a font or picture that loads late changes how wide they are)
+    // the row's own size, and its items' (a font or picture that loads late changes how wide they are). The first
+    // answer comes with the page's own layout, before it is painted, so nothing is measured here while the page mounts
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     for (const c of el.children) ro.observe(c);
@@ -64,10 +66,9 @@ export function useSideScroll(ref: RefObject<HTMLElement | null>, deps: unknown[
       el.removeEventListener("scroll", scroll);
       clearTimeout(still);
       ro.disconnect();
+      line?.removeAttribute("data-side-rows");
     };
   }, [ref, measure, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => { measure(); }, [measure, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Move a screenful of whole items: the item cut off at the far side comes to the near side, so nothing is skipped. */
   const page = useCallback((dir: -1 | 1) => {
@@ -128,7 +129,8 @@ export function reveal(row: HTMLElement, item: Element, how: "nearest" | "center
 
 /** Arrow keys step focus between the row's items (and Home, End), and the row follows. */
 export function rowKeys(e: React.KeyboardEvent<HTMLElement>, itemSelector: string) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  // Alt+Left and Alt+Right are Back and Forward, from here too
+  if (e.altKey || e.ctrlKey || e.metaKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
   const row = e.currentTarget;
   const items = [...row.querySelectorAll<HTMLElement>(itemSelector)];
   const i = items.indexOf(document.activeElement as HTMLElement);

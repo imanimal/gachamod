@@ -1,7 +1,7 @@
 //! Games, XXMI, launching, dev tools and Windows integration commands. Owner: SYSTEM area.
 //! The database is locked only for reads and writes; disk scans, registry reads and file deletes run without it.
-use crate::state::{blocking, AppState};
-use gacha_core::db::{Db, Shared};
+use crate::state::{blocking, blocking_job, AppState};
+use gacha_core::db::Shared;
 use gacha_core::devtools::{self, DevStatus};
 use gacha_core::games::{self, GamePaths};
 use gacha_core::launch::{self, LaunchConfig};
@@ -9,10 +9,10 @@ use gacha_core::model::GameState;
 use gacha_core::platform::{self, Integration};
 use gacha_core::xxmi::{self, XxmiStatus};
 use gacha_core::{Error, Result};
-use std::sync::MutexGuard;
 use tauri::State;
 
-fn lock(db: &Shared) -> Result<MutexGuard<'_, Db>> {
+#[track_caller]
+fn lock(db: &Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Invalid("The app's database stopped responding. Restart gachamod".into()))
 }
 
@@ -124,7 +124,7 @@ pub async fn xxmi_uninstall(st: State<'_, AppState>, games: Option<Vec<String>>)
         return Err(Error::Conflict("gachamod is installing the mod loaders. Wait for it to finish".into()));
     }
     let db = st.db.clone();
-    blocking(move || {
+    blocking_job("xxmi_uninstall", move || {
         let root = xxmi_root(&db)?;
         let ids: Vec<&str> = match &games {
             Some(g) if !g.is_empty() => games::GAMES.iter().filter(|d| d.xxmi && g.iter().any(|x| x == d.id)).map(|d| d.id).collect(),
@@ -177,13 +177,13 @@ pub async fn setup_games(st: State<'_, AppState>) -> Result<Vec<String>> {
 }
 
 /// The language picked in gachamod setup (src-setup leaves setup-lang.json), read once at start into the Language
-/// setting, which the window takes when it opens (main.tsx).
+/// setting, which the window takes when it opens (boot.tsx).
 pub fn adopt_setup_lang(st: &AppState) {
     let file = st.data_dir.join("setup-lang.json");
     let Ok(text) = std::fs::read_to_string(&file) else { return };
     let _ = std::fs::remove_file(&file);
     let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
-    let Some(lang) = v["lang"].as_str().filter(|l| matches!(*l, "auto" | "en" | "zh-CN" | "es" | "pt-BR" | "ru")) else { return };
+    let Some(lang) = v["lang"].as_str().filter(|l| matches!(*l, "auto" | "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "pt-BR" | "ru")) else { return };
     if let Ok(db) = st.db.lock() { let _ = db.set_setting("ui.lang", lang); }
 }
 
@@ -225,6 +225,14 @@ pub async fn game_launch(st: State<'_, AppState>, game: String, vanilla: bool) -
     // game-state events come from devtools::watch, which checks processes every 3 seconds. The database lock is let go
     // while the game starts: that can wait on an admin prompt, or on Steam closing, starting and signing in.
     blocking(move || {
+        // it may have been installed since gachamod last looked
+        if launch::game_missing(&*lock(&db)?, &game, vanilla)? {
+            let root = lock(&db)?.setting("xxmi.root")?.filter(|s| !s.is_empty());
+            let found = gacha_core::games::discover(root.as_deref());
+            let db = lock(&db)?;
+            gacha_core::games::apply(&db, &found)?;
+            if launch::game_missing(&db, &game, vanilla)? { return Err(launch::missing_error(&game)); }
+        }
         let plan = launch::plan(&*lock(&db)?, &game, vanilla)?;
         let started = launch::start(plan.clone())?;
         Ok(launch::plan_note(&*lock(&db)?, &game, &plan, vanilla, started))
@@ -260,13 +268,13 @@ pub async fn dev_log_tail(st: State<'_, AppState>, game: String, lines: usize) -
 #[tauri::command]
 pub async fn dev_clear_shader_cache(st: State<'_, AppState>, game: String) -> Result<u64> {
     let db = st.db.clone();
-    blocking(move || devtools::clear_shader_cache_in(&importer(&db, &game)?, &game)).await
+    blocking_job("dev_clear_shader_cache", move || devtools::clear_shader_cache_in(&importer(&db, &game)?, &game)).await
 }
 
 #[tauri::command]
 pub async fn dev_clear_frame_dumps(st: State<'_, AppState>, game: String) -> Result<u64> {
     let db = st.db.clone();
-    blocking(move || devtools::clear_frame_dumps_in(&importer(&db, &game)?)).await
+    blocking_job("dev_clear_frame_dumps", move || devtools::clear_frame_dumps_in(&importer(&db, &game)?)).await
 }
 
 /// "Reload mods in game": brings the game forward and loads the changes waiting for it.

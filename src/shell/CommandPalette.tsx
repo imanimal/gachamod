@@ -15,12 +15,13 @@ import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/kit";
 import { LazyImg } from "../ui/LazyImg";
 import { t, tx } from "../lib/i18n";
+import { opened } from "../lib/clickWait";
 
-const ORDER = ["Recent", "Pages", "Actions", "Characters", "Mods", "Profiles", "Settings", "Creators", "Games", "Online"];
+const ORDER = ["Recent", "Pages", "Actions", "Characters", "Mods", "Profiles", "Settings", "Creators", "Games", "Shortcuts", "Online"];
 /** Sections are named in English in the code (lib/search.ts); this is how each heading reads. */
 const SECTION_NAMES: Record<string, string> = {
   Recent: t("Recent"), Pages: t("Pages"), Actions: t("Actions"), Characters: t("Characters"), Mods: t("Mods"), Profiles: t("Profiles"),
-  Settings: t("Settings"), Creators: t("Creators"), Games: t("Games"), Online: t("Online"),
+  Settings: t("Settings"), Creators: t("Creators"), Games: t("Games"), Shortcuts: t("Shortcuts"), Online: t("Online"),
 };
 // characters go by the game's own word ("Agents" in Zenless Zone Zero)
 const sectionName = (s: string) => (s === "Characters" ? charNoun(currentGame()?.id) : SECTION_NAMES[s] ?? s);
@@ -106,6 +107,8 @@ export function CommandPalette() {
     setOpen(true);
     setFocusTick((n) => n + 1);
   }), []);
+  // what it reads as it opens shows in its list
+  useLayoutEffect(() => { if (open) opened(); }, [open]);
   // focus the field once it is on screen (and again when opened anew while open)
   useLayoutEffect(() => {
     if (!open || !input.current) return;

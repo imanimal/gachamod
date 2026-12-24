@@ -11,6 +11,7 @@ import { jsonPref } from "../../lib/prefs";
 import { currentGame, currentRoute, emitApp } from "../../lib/store";
 import { record } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
+import { flips } from "../library/data";
 
 type Part = "conflicts" | "problems" | "fixes";
 const parts: Record<Part, string[]> = { conflicts: [], problems: [], fixes: [] };
@@ -73,10 +74,11 @@ export function setProblemsCount(game: GameId, part: Part, keys: string[]) {
 /** Turn mods off with Undo. Returns once they are off. */
 export async function turnOff(game: GameId, ids: string[], names: string[]) {
   if (!ids.length) return;
-  const set = async (on: boolean) => { await library.setEnabled(game, ids, on); emitApp({ type: "library-refresh", game }); };
-  await set(false);
+  const refresh = () => emitApp({ type: "library-refresh", game });
+  const { undo, redo } = flips(game, await library.setEnabled(game, ids, false));
+  refresh();
   const label = names.length === 1 ? t("Turned off {name}", { name: names[0]! }) : tn(names.length, "Turned off {n} mod", "Turned off {n} mods");
-  record({ label, brief: names.length === 1 ? t("Turned off the other mod") : undefined, undo: () => set(true), redo: () => set(false) });
+  record({ label, brief: names.length === 1 ? t("Turned off the other mod") : undefined, undo: () => undo().then(refresh), redo: () => redo().then(refresh) });
 }
 
 /** Ignore the conflict between these mods (nothing in them changes), or stop ignoring it. With Undo. */

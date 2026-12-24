@@ -22,12 +22,15 @@ impl AppState {
         let db = Db::open(&data_dir.join("gachamod.sqlite"))?;
         // SYSTEM: the game table with the last remote game data read (curated/games.json), before anything lists games
         gacha_core::remote_games::load(&db);
+        gacha_core::fixes::remote::load(&db);
+        // SYSTEM: a game that is open already counts as running, also under a Different exe
+        gacha_core::launch::note_other_exes(&db);
         let _ = db.cache_prune(gacha_core::db::now() - 7 * 86400);
-        // SYSTEM: the window's cache clear asked for in Storage, and old thumbnails and pack pictures (before the window opens)
-        gacha_core::storage::on_start(&db, &data_dir);
+        // SYSTEM: the window's cache clear asked for in Storage (before the window opens)
+        gacha_core::storage::on_start(&data_dir);
         Ok(AppState {
             data_dir,
-            db: Arc::new(Mutex::new(db)),
+            db: db.shared(),
             http: gacha_core::http_client()?,
             queue: Default::default(),
             pump: Arc::new(Notify::new()),

@@ -220,6 +220,13 @@ export function registerOnlineDemo() {
       pump();
       emit();
     },
+    queue_put: ({ id }) => {
+      const line = "Put 2 files in the game's folder. Restart the game to load them";
+      set(Number(id), { state: "done", modIds: [], elsewhere: line, next: null });
+      emit();
+      return [line, "demo"];
+    },
+    fixes_loose: () => [],
     install_local: ({ game, paths }): InstallOutcome => {
       const list = (paths as string[]) ?? [];
       for (const p of list) {

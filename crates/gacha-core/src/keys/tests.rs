@@ -623,6 +623,17 @@ fn library_mod(name: &str) -> (PathBuf, PathBuf, crate::db::Db, ModEntry) {
     (root, dir, db, m)
 }
 
+/// What else a new key does is said a sentence each: the window translates sentence by sentence, and has no line for
+/// two of them joined.
+#[test]
+fn a_key_that_does_more_says_each_in_a_sentence() {
+    let (root, dir, db, m) = library_mod("clash");
+    fs::write(dir.join("Ayaka.ini"), format!("{PLAIN}\r\n[KeyBow]\r\nkey = VK_F6\r\ntype = toggle\r\n$bow = 0,1\r\n\r\n[KeyRing]\r\nkey = VK_F6\r\ntype = toggle\r\n$ring = 0,1\r\n")).unwrap();
+    let t = KeyTarget { ini: "Ayaka.ini".into(), section: "KeySwap".into(), field: "key".into(), index: 0 };
+    assert_eq!(rebind(&db, "gi", &m.id, &t, "VK_F6").unwrap().note.as_deref(), Some("F6 also changes Bow. F6 also changes Ring"));
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn taking_on_screen_out_writes_the_kept_original() {
     let (root, dir, db, m) = library_mod("orig");
@@ -670,6 +681,108 @@ fn an_update_or_a_hand_edit_is_never_rolled_back() {
     on_screen(&db, "gi", &m.id, true, None).unwrap();
     put_back(&db, "gi", &m.id).unwrap();
     assert_eq!(fs::read_to_string(&ini).unwrap(), v2);
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Toggle sections on the given `key =` values, named KeyT0, KeyT1 and so on.
+fn toggles(keys: &[&str]) -> String {
+    keys.iter().enumerate().map(|(n, k)| format!("[KeyT{n}]\r\nkey = {k}\r\ntype = toggle\r\n$t{n} = 0,1\r\n\r\n")).collect()
+}
+
+fn proposals(db: &crate::db::Db, m: &ModEntry) -> Vec<Option<String>> { numpad(db, "gi", &m.id).unwrap().into_iter().map(|n| n.to).collect() }
+
+fn some(list: &[&str]) -> Vec<Option<String>> { list.iter().map(|s| Some(s.to_string())).collect() }
+
+#[test]
+fn number_pad_keys_are_found_however_they_are_spelled() {
+    let (root, dir, db, m) = library_mod("spell");
+    fs::write(dir.join("Ayaka.ini"), toggles(&["VK_NUMPAD1", "numpad2", "0x63", "VK_ADD", "subtract", "MULTIPLY", "VK_DIVIDE", "Decimal", "no_modifiers VK_NUMPAD0",
+        "1", "VK_F1", "XB_A"])).unwrap();
+    let found = numpad(&db, "gi", &m.id).unwrap();
+    let sections: Vec<&str> = found.iter().map(|n| n.section.as_str()).collect();
+    assert_eq!(sections, ["KeyT0", "KeyT1", "KeyT2", "KeyT3", "KeyT4", "KeyT5", "KeyT6", "KeyT7", "KeyT8"]);
+    assert_eq!(found[3].label, "Num +");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_set_keeps_its_order_and_stays_off_other_keys() {
+    let (root, dir, db, m) = library_mod("order");
+    let nine: Vec<String> = (1..=9).map(|n| format!("no_modifiers VK_NUMPAD{n}")).collect();
+    let nine: Vec<&str> = nine.iter().map(String::as_str).collect();
+    fs::write(dir.join("Ayaka.ini"), toggles(&nine)).unwrap();
+    // never a digit: the games read it with Alt or Ctrl held too
+    assert_eq!(proposals(&db, &m), some(&["Ctrl+F8", "Ctrl+F9", "Ctrl+F11", "Ctrl+F7", "Shift+F8", "Shift+F9", "Shift+F11", "Shift+F7", "Alt+F8"]));
+    crate::games::save_paths(&db, "zzz", &crate::games::GamePaths { mods_dir: Some(root.join("Z").to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+    fs::create_dir_all(root.join("Z").join("Ellen")).unwrap();
+    fs::write(root.join("Z").join("Ellen").join("Ellen.ini"), toggles(&["VK_NUMPAD3", "VK_NUMPAD1", "ctrl VK_NUMPAD1"])).unwrap();
+    let z = crate::library::add_folder(&db, "zzz", &root.join("Z").join("Ellen"), None).unwrap();
+    let to: Vec<Option<String>> = numpad(&db, "zzz", &z.id).unwrap().into_iter().map(|n| n.to).collect();
+    assert_eq!(to, some(&["Ctrl+F11", "Ctrl+F8", "Ctrl+F9"]));
+
+    // another mod that is on holds Ctrl+F8, and the mod's own menu Ctrl+F11
+    let other = dir.parent().unwrap().join("Other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("Other.ini"), toggles(&["no_alt ctrl VK_F8"])).unwrap();
+    let o = crate::library::add_folder(&db, "gi", &other, None).unwrap();
+    assert!(o.enabled && o.has_keys);
+    fs::write(dir.join("Ayaka.ini"), toggles(&["VK_NUMPAD1", "VK_NUMPAD2", "VK_NUMPAD3", "ctrl VK_F11"])).unwrap();
+    assert_eq!(proposals(&db, &m), some(&["Ctrl+F9", "Ctrl+F7", "Shift+F8"]));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn one_undo_takes_every_moved_key_back() {
+    let (root, dir, db, m) = library_mod("move");
+    let ini = dir.join("Ayaka.ini");
+    // off lines and controller lines stay as they are, comments and odd spacing too
+    let before = format!("; by someone\r\n{}[KeyOff]\r\n; gachamod turned this key off: key = VK_NUMPAD7\r\n$off = 0,1\r\n\r\n[KeyPad]\r\n  key=VK_NUMPAD2\r\nkey = XB_A\r\n$pad = 0,1\r\n",
+        toggles(&["VK_NUMPAD1"]));
+    fs::write(&ini, &before).unwrap();
+    fs::write(dir.join("second.ini"), toggles(&["VK_NUMPAD3"])).unwrap();
+    let e = numpad_move(&db, "gi", &m.id).unwrap();
+    let after = fs::read_to_string(&ini).unwrap();
+    assert!(after.contains("; gachamod changed this key. It was: key = VK_NUMPAD1\r\nkey = no_alt ctrl VK_F8\r\n"), "{after}");
+    assert!(after.contains("  key=no_alt ctrl VK_F9\r\nkey = XB_A\r\n"), "{after}");
+    assert!(after.contains("; gachamod turned this key off: key = VK_NUMPAD7\r\n"), "{after}");
+    assert!(numpad(&db, "gi", &m.id).unwrap().is_empty());
+    let b = e.backup.expect("one backup");
+    assert_eq!(b.files.len(), 2);
+    backups::restore(&db, &b.id).unwrap();
+    assert_eq!(fs::read_to_string(&ini).unwrap(), before);
+    assert_eq!(fs::read_to_string(dir.join("second.ini")).unwrap(), toggles(&["VK_NUMPAD3"]));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_line_with_no_free_key_stays() {
+    let (root, dir, db, m) = library_mod("full");
+    let ini = dir.join("Ayaka.ini");
+    // unguarded keys fire with any modifier held, so every candidate is used
+    let text = toggles(&["VK_NUMPAD1", "VK_F7", "VK_F8", "VK_F9", "VK_F11"]);
+    fs::write(&ini, &text).unwrap();
+    assert_eq!(proposals(&db, &m), vec![None]);
+    assert!(numpad_move(&db, "gi", &m.id).unwrap().backup.is_none());
+    assert_eq!(fs::read_to_string(&ini).unwrap(), text);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn more_toggles_than_free_keys_leaves_the_rest() {
+    let (root, dir, db, m) = library_mod("many");
+    let pad: Vec<String> = (0..=9).map(|n| format!("VK_NUMPAD{n}")).chain(["VK_MULTIPLY", "VK_ADD", "VK_SUBTRACT", "VK_DECIMAL", "VK_DIVIDE"].map(String::from)).collect();
+    let pad: Vec<&str> = pad.iter().map(String::as_str).collect();
+    let ini = dir.join("Ayaka.ini");
+    fs::write(&ini, toggles(&pad)).unwrap();
+    let mut want = some(&["Ctrl+F8", "Ctrl+F9", "Ctrl+F11", "Ctrl+F7", "Shift+F8", "Shift+F9", "Shift+F11", "Shift+F7", "Alt+F8", "Alt+F11", "Alt+F7",
+        // F8 alone shows gachamod's key list
+        "F9", "F11"]);
+    want.extend([None, None]);
+    assert_eq!(proposals(&db, &m), want);
+    numpad_move(&db, "gi", &m.id).unwrap();
+    let after = fs::read_to_string(&ini).unwrap();
+    assert!(after.contains("key = no_ctrl no_alt no_shift VK_F9\r\n"), "{after}");
+    assert!(after.contains("[KeyT13]\r\nkey = VK_DECIMAL\r\n") && after.contains("[KeyT14]\r\nkey = VK_DIVIDE\r\n"), "{after}");
     let _ = fs::remove_dir_all(root);
 }
 

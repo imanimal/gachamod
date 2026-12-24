@@ -15,7 +15,7 @@ export interface ThemeArea { id: string; name: string; parts: ThemePart[] }
 export const THEME_ANATOMY: ThemeArea[] = [
   {
     id: "root", name: "Attributes on <html>", parts: [
-      { sel: "[data-theme]", what: "the built-in theme under yours (default, zzz, gi, hsr, ww, ef ...); that theme's rules still apply" },
+      { sel: "[data-theme]", what: "the built-in theme under yours (default, zzz, gi, hsr, ww, ef, hi3 ...); that theme's rules still apply" },
       { sel: "[data-custom]", what: "your theme's id while it is on" },
       { sel: "[data-scheme]", what: "dark or light" },
       { sel: "[data-game]", what: "the current game's id (gi, hsr, zzz, ww, ef ...)" },
@@ -82,7 +82,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".btn > .i, .btn-t, .btn-ir; .btn-primary, .btn-secondary, .btn-ghost, .btn-danger", what: "text button: icon, label, trailing icon" },
       { sel: ".ibtn > .i; .btn-ghost, .btn-primary, .on", what: "icon-only button, ghost unless set; .on when switched on" },
       { sel: ".btn-sm, .btn-lg", what: "sizes, on both" },
-      { sel: ":hover, :active, :disabled, .busy", what: "states; .busy swaps the icon for a .spin" },
+      { sel: ":hover, :active, :disabled, [data-wait]", what: "states; the last: a loading ring" },
       { sel: ".on-img", what: "frosted plate for buttons over pictures, set with !important" },
     ],
   },
@@ -132,7 +132,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
     id: "feedback", name: "Feedback", parts: [
       { sel: ".badge > .i; .t-accent, .t-ok, .t-warn, .t-bad, .t-info, .t-muted", what: "small tag, tone in --tone; a button when it opens what it names" },
       { sel: ".progress > .progress-bar; .indet", what: "progress; .indet when unknown" },
-      { sel: ".spin", what: "spinner, borders in currentColor" },
+      { sel: ".spin", what: "loading ring, in currentColor" },
       { sel: ".waiting > .waiting-t, .waiting-hold", what: "a wait that says what it waits on" },
       { sel: ".skel", what: "loading placeholder" },
       { sel: ".empty > .empty-i, h3, p, .empty-a", what: "empty state" },

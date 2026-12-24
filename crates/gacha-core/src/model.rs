@@ -123,7 +123,7 @@ pub const SIDECAR_FILE: &str = ".gachamod.json";
 pub const DISABLED_PREFIX: &str = "DISABLED ";
 
 /// A mod as the library lists it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModEntry {
     pub id: String,
@@ -206,6 +206,50 @@ pub struct ModChange {
     /// reads the list again; an empty list means they were and nothing else moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recounted: Option<Vec<Recount>>,
+    /// Every mod it turned on or off, as it was before and is after, for Undo and Redo (library/states.rs `put_back`).
+    #[serde(default, skip_serializing_if = "StateChange::is_empty")]
+    pub states: StateChange,
+}
+
+/// The mods a change touched, as they were before it and after it. The window hands one of the two back for an Undo or
+/// a Redo and never looks inside.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StateChange { pub was: ModStates, pub now: ModStates }
+
+impl StateChange {
+    pub fn is_empty(&self) -> bool { *self == Self::default() }
+}
+
+/// How some mods were at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModStates {
+    pub mods: Vec<ModState>,
+    /// "Every character switches in game" (live.rs `all_on`), when the change flipped it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_all: Option<bool>,
+}
+
+/// How one mod was at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModState {
+    pub id: String,
+    /// To name it when it's gone by the time it should go back.
+    pub name: String,
+    /// On as the player sees it (`ModEntry::enabled`).
+    pub on: bool,
+    /// `ModEntry::standby`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub standby: bool,
+    /// Turned off with its parent, which brings it back (`Sidecar::off_with_parent`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off_with_parent: bool,
+    /// Its group and its number there in in-game switching (live.rs), zeros for a mod that doesn't switch in game. Only
+    /// when the change put it in or took it out: a mod that joined by itself since stays in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<(u32, u32)>,
 }
 
 /// A mod's new Conflict count (ModChange::recounted).
@@ -287,10 +331,15 @@ pub mod events {
     pub const TOAST: &str = "toast";
     /// `{ game, waiting }`: a game's changes started or stopped waiting for it to load them (devtools::on_waiting).
     pub const RELOAD_WAITING: &str = "reload-waiting";
+    /// `{ game, phase, names, seconds }`: what happens to a game's changes that need a reload, each step once: "soon" (it reloads
+    /// by itself in a moment), "later" (when the player is back in the game), "manual" (they press the key), "loading",
+    /// "done", "nothing" (none is needed any more). `names`: the mods it is about, empty for files (devtools::reloads).
+    /// `seconds`: about how long the load takes, going by the last one.
+    pub const MODS_RELOAD: &str = "mods-reload";
     /// `[[preview, thumbnail], ...]`: card thumbnails made in the background since the list was read
     /// (previews::on_thumbs).
     pub const THUMBS_MADE: &str = "thumbs-made";
-    /// `{ key, value }`: how far a long command is (value 0..1), for the fill on the button that started it
-    /// (progress.rs). `key` is the command's name.
+    /// `{ key, value, done, total }`: how far a long command is (value 0..1), for the fill on the button that started
+    /// it, and the things it counted (null while it counts nothing) (progress.rs). `key` is the command's name.
     pub const WORK_PROGRESS: &str = "work-progress";
 }

@@ -1,6 +1,6 @@
 // Library, characters and profiles. Owner: LIBRARY area. Rust: commands/library.rs, commands/profiles.rs.
 import { call, callRaw, listen } from "../tauri";
-import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type GameId, type ModChange, type ModEntry, type ModSource, type OwnedImport, type Profile, type ProfilePatch, type ProfileVersion, type SidecarBack } from "./types";
+import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type GameId, type ModChange, type ModEntry, type ModSource, type ModStates, type OwnedImport, type Profile, type ProfilePatch, type ProfileVersion, type SidecarBack, type Split, type SplitsDone } from "./types";
 
 export interface MetaPatch {
   name?: string;
@@ -19,7 +19,7 @@ export interface MetaPatch {
   noAutoFix?: boolean;
 }
 
-/** A folder inside a mod with its own inis. `folder` is its name now (with DISABLED when off). */
+/** A folder inside a mod with its own inis. `folder` is where it is in the mod now (with DISABLED when off). */
 export interface ModPart { folder: string; name: string; enabled: boolean; iniCount: number; sizeBytes: number }
 
 export interface CharacterRef { name: string; gbCategoryId?: number | null; icon?: string | null }
@@ -35,7 +35,8 @@ export interface TrashEntry {
   removedAt: number;
 }
 
-export interface SwitchReport { profile: Profile; change: ModChange; varsPending: boolean }
+/** `loadsSecs`: the switch reloads the game, which takes about this long. */
+export interface SwitchReport { profile: Profile; change: ModChange; varsPending: boolean; loadsSecs?: number | null }
 
 /** A removed mod. Its files stay in the trash for a while (setting "trash.days", default 0: deleted at once); after that only its
  *  details stay: name, character, tags, notes, saved options, profiles it was in and the GameBanana link, so
@@ -86,10 +87,20 @@ export const library = {
   setPart: (game: GameId, id: string, folder: string, on: boolean) => call<ModEntry>("mod_set_part", { game, id, folder, on }),
   /** Make several mods the parts of one mod. The first one that is on keeps its id and details. */
   merge: (game: GameId, ids: string[]) => call<ModChange>("mods_merge", { game, ids }),
+  /** Mods another manager kept as one that are several mods here ("body", "face"), without the ones already answered. */
+  splits: (game: GameId) => call<Split[]>("mods_splits", { game }),
+  /** Make each of these folders one mod. `undo` goes to `takeApart` as it is. */
+  putTogether: (game: GameId, folders: string[]) => call<SplitsDone>("mods_put_together", { game, folders }),
+  takeApart: (game: GameId, undo: SplitsDone["undo"]) => call<ModChange>("mods_take_apart", { game, undo }),
+  /** Never offer these folders again. */
+  leaveSplits: (game: GameId, folders: string[]) => call<void>("mods_leave_splits", { game, folders }),
   /** `turnOffOthers`: the user's answer about the character's other mods that are on (true turns them off, false
    *  keeps them on). Left out, the "<game>.oneSkin" setting decides. Sub-mods go with their parent either way. */
   setEnabled: (game: GameId, ids: string[], on: boolean, turnOffOthers?: boolean) =>
     call<ModChange>("mods_set_enabled", { game, ids, on, turnOffOthers: turnOffOthers ?? null }),
+  /** Undo and Redo: these mods go back to exactly what they were (`ModChange.states`), in-game switching included, and
+   *  no other mod changes. Screens use `flips` (screens/library/data.ts). */
+  putStates: (game: GameId, states: ModStates) => call<ModChange>("mods_set_enabled", { game, ids: [], on: false, turnOffOthers: null, states }),
   /** Of `others`, the mods that change the same parts as any of `ids` (a hash both override). */
   overlapping: (game: GameId, ids: string[], others: string[]) => call<string[]>("mods_overlapping", { game, ids, others }),
   /** Mods that look like an add-on for another installed mod (library/nesting.rs), best parent each, without the
@@ -168,6 +179,8 @@ export const profiles = {
   capture: (id: number) => call<Profile>("profile_capture", { id }),
   /** Library ids of the mods that are on in a profile (a mod it has no row for is off). */
   members: (id: number) => call<string[]>("profile_members", { id }),
+  /** Libraries (RabbitFX) that stay on in a profile because mods that switch in game use them. */
+  staysOn: (id: number) => call<Array<{ modId: string; name: string; usedBy: number }>>("profile_stays_on", { id }),
   /** Everything about a profile (before deleting it, for Undo). */
   snapshot: (id: number) => call<ProfileSnapshot>("profile_snapshot", { id }),
   /** Put a deleted profile back from a snapshot: the same id when it is free, a numbered name when another profile
@@ -191,4 +204,6 @@ export interface HotkeyTaken { combo: string; reason: string }
 export const hotkeys = {
   /** Register every hotkey again after a change. Returns the ones another app holds. */
   sync: () => call<HotkeyTaken[]>("hotkeys_sync"),
+  /** Let go of every hotkey while a field listens for a new one, then take them again (same answer as `sync`). */
+  pause: (on: boolean) => call<HotkeyTaken[]>("hotkeys_pause", { on }),
 };

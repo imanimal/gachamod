@@ -55,6 +55,9 @@ pub const PROCESS: &str = "integrated-mod-manager.exe";
 #[derive(Debug, Clone, Copy)]
 struct Layout { store: &'static str, links: &'static str }
 
+/// The store's names, newest first.
+pub(crate) const STORES: &[&str] = &[STORE, OLD_STORE];
+
 const LAYOUTS: &[Layout] = &[Layout { store: STORE, links: LINKS }, Layout { store: OLD_STORE, links: OLD_LINKS }];
 
 impl Layout {
@@ -72,7 +75,7 @@ const IGNORE: &str = "IGNORE";
 const CODES: &[(&str, &str)] = &[("WW", "ww"), ("ZZ", "zzz"), ("GI", "gi"), ("SR", "hsr"), ("EF", "ef")];
 
 fn imm_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Integrated Mod Manager (IMM)"))
+    crate::migrate::profile_dir("LOCALAPPDATA").map(|d| d.join("Integrated Mod Manager (IMM)"))
 }
 
 /// `config<CODE>.json` in IMM's folder, any case.
@@ -87,7 +90,7 @@ fn is_link(p: &Path) -> bool { fs::symlink_metadata(p).map(|m| m.file_type().is_
 fn is_real_dir(p: &Path) -> bool { fs::symlink_metadata(p).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false) }
 
 /// A folder that directly holds an .ini or a sidecar is a mod.
-fn looks_like_mod(dir: &Path) -> bool {
+pub(crate) fn looks_like_mod(dir: &Path) -> bool {
     fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let n = e.file_name().to_string_lossy().to_ascii_lowercase();
         n == crate::model::SIDECAR_FILE || (n.ends_with(".ini") && n != "desktop.ini" && !library::is_disabled_name(&n))
@@ -103,7 +106,7 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 fn name_of(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
 
 /// A folder of IMM's own at the top of its store or links folder: restore points, IGNORE, dot folders (.USER_PREFS).
-fn imm_own(name: &str) -> bool {
+pub(crate) fn imm_own(name: &str) -> bool {
     name.starts_with('.') || name.eq_ignore_ascii_case(IGNORE) || RESTORE.iter().any(|r| r.eq_ignore_ascii_case(name))
 }
 
@@ -234,12 +237,22 @@ fn imm_time(v: Option<&Value>) -> Option<i64> {
     (secs > 946_684_800 && secs < crate::db::now() + 366 * 86_400).then_some(secs)
 }
 
-/// `vars[<ini or namespace>][<var>].pref` from one `data` entry.
+/// IMM's tags of a mod: its heart is "fav" and its adult mark "nsfw", anything else is a tag. (tags, favorite, adult)
+pub(crate) fn tags(all: Vec<String>) -> (Vec<String>, bool, bool) {
+    let is = |t: &String, what: &str| t.trim().eq_ignore_ascii_case(what);
+    (all.iter().filter(|t| !t.trim().is_empty() && !is(t, "fav") && !is(t, "nsfw")).cloned().collect(), all.iter().any(|t| is(t, "fav")), all.iter().any(|t| is(t, "nsfw")))
+}
+
+/// The option values in one `data` entry's `vars` as (ini in the mod, variable, value), without those of a namespace.
+pub(crate) fn config_values(vars: Option<&Value>) -> Vec<(String, String, String)> { config_prefs(vars).into_iter().filter(Pref::is_ini).map(|p| (p.key, p.var, p.value)).collect() }
+
+/// `vars[<ini or namespace>][<var>]` from one `data` entry: `pref`, the value the player set in IMM, else `state`, the one the
+/// mod had when IMM turned it off. IMM sets them in that order when it turns the mod on.
 fn config_prefs(vars: Option<&Value>) -> Vec<Pref> {
     let mut out = Vec::new();
     for (key, vs) in vars.and_then(Value::as_object).into_iter().flatten() {
         for (var, x) in vs.as_object().into_iter().flatten() {
-            if let Some(value) = text(x.get("pref")) { out.push(Pref::new(key, var, &value)); }
+            if let Some(value) = text(x.get("pref")).or_else(|| text(x.get("state"))) { out.push(Pref::new(key, var, &value)); }
         }
     }
     out
@@ -338,10 +351,10 @@ fn count(mods_dir: &Path, cfg: &Config) -> (u32, u32, u32) {
 
 pub fn detect(db: &Db) -> Result<ImmInfo> { Ok(detect_in(db, imm_dir().as_deref())) }
 
-fn detect_in(db: &Db, dir: Option<&Path>) -> ImmInfo {
+pub(crate) fn detect_in(db: &Db, dir: Option<&Path>) -> ImmInfo {
     let dir = dir.filter(|d| d.is_dir());
     let mut info = ImmInfo { found: dir.is_some(), dir: dir.map(|d| d.to_string_lossy().into_owned()), games: Vec::new(), running: crate::launch::process_running(PROCESS) };
-    for (code, game) in CODES {
+    for (code, game) in crate::progress::each(CODES) {
         let config = dir.and_then(|d| config_path(d, code));
         let Some(mods_dir) = crate::games::paths(db, game).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };
         if !LAYOUTS.iter().any(|l| l.present(&mods_dir)) { continue; }
@@ -478,8 +491,10 @@ fn write_prefs(imp: &Path, s: &Step) -> Result<usize> {
 /// Move everything out of IMM's folders, leaving its restore points, IGNORE folder and .USER_PREFS (read, not moved).
 fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, cfg: &Config, m: &Matcher) -> Result<Outcome> {
     let mut all = Outcome::default();
-    for lay in LAYOUTS.iter().filter(|l| l.present(mods_dir)) {
-        let out = move_out_of(mods_dir, *lay, importer_dir, cfg, m)?;
+    let lays: Vec<&Layout> = LAYOUTS.iter().filter(|l| l.present(mods_dir)).collect();
+    let at = |k: usize| k as f64 / lays.len() as f64;
+    for (k, lay) in lays.iter().enumerate() {
+        let out = crate::progress::part(at(k), at(k + 1), || move_out_of(mods_dir, **lay, importer_dir, cfg, m))?;
         all.moved.extend(out.moved);
         all.values += out.values;
         all.restore_points += out.restore_points;
@@ -505,9 +520,7 @@ fn move_out_of(mods_dir: &Path, lay: Layout, importer_dir: Option<&Path>, cfg: &
     // when the move fails, so a mod that stays in IMM's store still loads
     let mut gone: HashSet<usize> = HashSet::new();
     let mut stuck: HashSet<usize> = HashSet::new();
-    for (n, s) in steps.iter().enumerate() {
-        // moving the mods fills most of the bar, the rescan and the presets the rest (takeover_in)
-        crate::progress::step(n * 8, steps.len() * 10);
+    for s in crate::progress::each(&steps) {
         if let Some(i) = s.link {
             if stuck.contains(&i) { out.notes.push(format!("Left {} in IMM's folder, since the link to it couldn't be removed", s.name)); continue; }
             if !gone.contains(&i) {
@@ -567,7 +580,10 @@ fn move_out_of(mods_dir: &Path, lay: Layout, importer_dir: Option<&Path>, cfg: &
                 });
             }
         }
-        if sc.tags.is_empty() { sc.tags = s.info.tags.clone(); }
+        let (tags, favorite, nsfw) = tags(s.info.tags.clone());
+        if sc.tags.is_empty() { sc.tags = tags; }
+        sc.favorite |= favorite;
+        sc.nsfw |= nsfw;
         if sc.notes.is_none() { sc.notes = s.info.note.clone(); }
         if fresh { if let Some(t) = s.info.installed { sc.installed_at = t; } }
         match library::write_sidecar(&s.to, &sc) {
@@ -581,7 +597,11 @@ fn move_out_of(mods_dir: &Path, lay: Layout, importer_dir: Option<&Path>, cfg: &
     for (_, l) in links.links.iter().enumerate().filter(|(i, _)| !used.contains(i)) {
         if l.target.is_some() { kept += 1; } else { let _ = remove_link(&l.path); }
     }
-    if kept > 0 { out.notes.push(format!("Left {} in IMM's folder: they point outside IMM's store, so those mods still load from there", plural(kept, "link", "links"))); }
+    match kept {
+        0 => {}
+        1 => out.notes.push("Left 1 link in IMM's folder: it points outside IMM's store, so that mod still loads from there".into()),
+        n => out.notes.push(format!("Left {n} links in IMM's folder: they point outside IMM's store, so those mods still load from there")),
+    }
     if is_real_dir(&prefs_dir) { out.prefs_dirs.push((prefs_dir, lay)); }
     prune_empty(&mods_dir.join(lay.store));
     prune_empty(&mods_dir.join(lay.links));
@@ -609,7 +629,7 @@ fn keep_originals(db: &Db, game: &str, m: &Moved) -> Result<usize> {
 fn make_profiles(db: &Db, game: &str, presets: &[Preset], moved: &[Moved], notes: &mut Vec<String>) -> Vec<i64> {
     let by_key: HashMap<&str, &str> = moved.iter().map(|m| (m.key.as_str(), m.id.as_str())).collect();
     let mut made = Vec::new();
-    for p in presets {
+    for p in crate::progress::each(presets) {
         let on: HashSet<&str> = p.mods.iter().filter_map(|k| by_key.get(k.as_str()).copied()).collect();
         // a preset can name mods IMM no longer has, or ones that couldn't move
         let missing = p.mods.iter().filter(|k| !by_key.contains_key(k.as_str())).count();
@@ -655,9 +675,14 @@ pub fn takeover(db: &crate::db::Shared, game: &str) -> Result<crate::pack::Impor
     if crate::launch::running(game) {
         return Err(Error::Conflict("Close the game first. Mods can't move while it has them open".into()));
     }
+    takeover_at(db, game, imm_dir().as_deref())
+}
+
+/// The takeover with IMM's settings read from `dir` (its folder in %LOCALAPPDATA%, or a sandbox's).
+pub(crate) fn takeover_at(db: &crate::db::Shared, game: &str, dir: Option<&Path>) -> Result<crate::pack::ImportResult> {
     let code = CODES.iter().find(|(_, g)| *g == game).map(|(c, _)| *c)
         .ok_or_else(|| Error::Invalid("Integrated Mod Manager doesn't manage this game".into()))?;
-    let config = imm_dir().and_then(|d| config_path(&d, code));
+    let config = dir.and_then(|d| config_path(d, code));
     takeover_in(db, game, &read_config(config.as_deref()), &|p| crate::recycle::to_recycle_bin(&[p.to_path_buf()]))
 }
 
@@ -667,16 +692,17 @@ fn takeover_in(db: &crate::db::Shared, game: &str, cfg: &Config, discard: &dyn F
         let db = db.lock().unwrap_or_else(|e| e.into_inner());
         (crate::games::mods_dir(&db, game)?, crate::games::importer_dir(&db, game).ok(), library::matcher(&db, game)?)
     };
-    let mut out = move_out(&mods_dir, importer_dir.as_deref(), cfg, &matcher)?;
+    // moving the mods fills most of the bar, the rescan and the presets the rest
+    let mut out = crate::progress::part(0.0, 0.8, || move_out(&mods_dir, importer_dir.as_deref(), cfg, &matcher))?;
     let mut notes = std::mem::take(&mut out.notes);
     for (p, lay) in &out.prefs_dirs {
         // 3DMigoto would still load it, setting values of folders that are gone
-        match discard(p) {
+        match crate::progress::aside(0.8, 0.8, || discard(p)) {
             Ok(()) => prune_empty(&mods_dir.join(lay.links)),
             Err(e) => notes.push(format!("Couldn't send IMM's {PREFS} folder to the Recycle Bin: {e}")),
         }
     }
-    match crate::progress::part(0.8, 0.95, || library::scan(db, game)) {
+    match crate::progress::aside(0.8, 0.95, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
         Err(e) => {
             crate::logs::warn(format!("rescan after moving mods from IMM failed: {e}"));
@@ -696,7 +722,7 @@ fn takeover_in(db: &crate::db::Shared, game: &str, cfg: &Config, discard: &dyn F
             }
             if let Err(e) = keep_originals(&db, game, m) { notes.push(format!("Couldn't keep IMM's copy of {}'s original files: {e}", m.name)); }
         }
-        profiles = make_profiles(&db, game, &cfg.presets, &out.moved, &mut notes);
+        profiles = crate::progress::aside(0.95, 1.0, || make_profiles(&db, game, &cfg.presets, &out.moved, &mut notes));
     }
     let ids: Vec<String> = out.moved.iter().map(|m| m.id.clone()).collect();
     let mut head = Vec::new();
@@ -908,6 +934,23 @@ mod tests {
         fs::remove_dir_all(&imp).unwrap();
     }
 
+    /// `data` as IMM 4.0.0 saves it: the heart and the adult mark are tags, and a mod that is off has its options' last state.
+    #[test]
+    fn marks_and_last_options_come_along() {
+        assert_eq!(tags(vec!["fav".into(), " ".into(), "nsfw".into(), "cute".into()]), (vec!["cute".to_string()], true, true));
+        let vars = serde_json::json!({"mod.ini": {"hat": {"state": "2", "pref": "1"}, "coat": {"state": "3"}, "bag": {}}, "bunny\\main": {"x": {"state": "1"}}});
+        let mut got = config_values(Some(&vars));
+        got.sort();
+        assert_eq!(got, [("mod.ini".to_string(), "coat".to_string(), "3".to_string()), ("mod.ini".into(), "hat".into(), "1".into())]);
+        let imp = temp("marks");
+        mod_at(&imp.join("Mods").join(STORE).join("Ellen Joe/Bunny"));
+        let cfg = config(&imp, r#"{"version":"4.0.0","custom":0,"sourceDir":"","targetDir":"","game":"ZZ","data":{"Ellen Joe\\Bunny":{"addedAt":1790000000000,"source":"https://gamebanana.com/mods/5","updatedAt":1790000000000,"installedAt":1790000000000,"viewedAt":1790000000000,"tags":["fav","nsfw"]}},"presets":[]}"#);
+        takeover_in(&shared_with(&imp), "zzz", &cfg, &|p| Ok(fs::remove_dir_all(p)?)).unwrap();
+        let sc = library::read_sidecar(&imp.join("Mods/Ellen Joe/DISABLED Bunny")).unwrap();
+        assert!(sc.favorite && sc.nsfw && sc.tags.is_empty(), "{sc:?}");
+        fs::remove_dir_all(&imp).unwrap();
+    }
+
     #[test]
     fn reads_imm_hotkeys_and_times() {
         assert_eq!(imm_hotkey("alt+control+digit1").as_deref(), Some("Ctrl+Alt+1"));
@@ -980,7 +1023,7 @@ mod tests {
         assert_eq!(crate::ini::user_vars(&imp, "Ellen Joe/Coca Cola").unwrap()[0].value, "3");
         assert!(is_link(&links.join("Jane Gym")) && elsewhere.join("mod.ini").is_file(), "a link to a folder outside the store stays");
         assert!(!is_link(&links.join("Ellen Joe/Old")), "a link that points nowhere goes");
-        assert!(out.notes.iter().any(|n| n.contains("Left 1 link")), "{:?}", out.notes);
+        assert!(out.notes.iter().any(|n| n == "Left 1 link in IMM's folder: it points outside IMM's store, so that mod still loads from there"), "{:?}", out.notes);
         fs::remove_dir_all(&imp).unwrap();
     }
 

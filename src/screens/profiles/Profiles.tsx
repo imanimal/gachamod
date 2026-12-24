@@ -3,7 +3,8 @@
 // Make one from the mods on now or empty, duplicate, rename (F2), edit, set a
 // hotkey, delete (Del) with Undo, drag a card (or Alt+Up and Alt+Down) to put it in another place. Ctrl+click,
 // Shift+click, Ctrl+Space and Ctrl+A select cards to delete several at once (Esc clears). Right-click shows the
-// same menu as everywhere else, plus selecting and Move up and Move down. Owner: HOME/PROFILES area.
+// same menu as everywhere else, plus selecting and Move up and Move down. Mods (or files from Explorer, or a Browse mod)
+// dropped on a card go into that profile (library/drops.ts). Owner: HOME/PROFILES area.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, Profile } from "../../lib/api";
 import { go, useGame, useRoute } from "../../lib/store";
@@ -14,13 +15,15 @@ import { useProgress } from "../../lib/progress";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { moveMenu, useDragSort, type DragSort } from "../../ui/dragSort";
 import { moveInGrid } from "../library/gridNav";
+import { useProfileDrop } from "../library/drops";
 import { Preview } from "../library/Preview";
 import { deleteProfile, deleteProfiles, renameProfile, startNewProfile, switchTo, takeEditRequest, useEditRequest, type EditFocus } from "./actions";
 import { openHotkeySettings, useCharacters, useHotkeysOn, useProfileOrder, useProfiles, useSwitching } from "./data";
+import { askHotkey } from "./HotkeyAsk";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfilePage } from "./ProfilePage";
-import { ProfileThumb } from "./ProfileThumb";
+import { ProfileThumb, useProfileBanner } from "./ProfileThumb";
 import { NameField } from "../../ui/Rename";
 import { useSelectAllKey } from "../../ui/selectAll";
 import { toast } from "../../ui/toast";
@@ -242,6 +245,8 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
 }) {
   const keysOn = useHotkeysOn();
   const mainRef = useRef<HTMLButtonElement>(null);
+  const banner = useProfileBanner(game, p.banner);
+  const drop = useProfileDrop(game, p);
   const menu = (): MenuEntry[] => [...menuFor("profile", { game, id: p.id }), ...(selecting.length ? ["-" as const, ...selecting] : []),
     ...(sort ? ["-" as const, ...moveMenu(sort, p.id)] : [])];
 
@@ -253,8 +258,8 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
 
   const body = (
     <>
-      {p.banner
-        ? <Preview className="profile-card-banner" src={p.banner} icon="profiles" />
+      {p.banner && banner?.src !== null
+        ? <Preview className="profile-card-banner" {...banner} src={banner?.src} icon="profiles" />
         : <ProfileThumb game={game} profileId={p.id} profile={p} size="card" className="profile-card-banner" />}
       <span className="profile-card-head">
         <ProfileIcon profile={p} chars={chars} size={44} />
@@ -272,7 +277,7 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
   );
 
   return (
-    <article className={`card profile-card${p.active ? " is-active sel" : ""}${selected ? " is-picked" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
+    <article ref={drop.ref} className={`card profile-card${p.active ? " is-active sel" : ""}${selected ? " is-picked" : ""}${drop.over ? " dnd-over" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
       onContextMenu={menuHandler(menu)} {...sort?.item(p.id)}>
       {renaming
         ? <div className="profile-card-main">{body}</div>
@@ -284,8 +289,8 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
         {busy ? <span className="hint">{t("Switching")}</span>
           : p.hotkey && !keysOn ? <button type="button" className="link-btn hint" onClick={openHotkeySettings}
               title={t("Profile hotkeys are turned off, so {key} does nothing. Click to open the setting", { key: p.hotkey })}>{t("{key} (off)", { key: p.hotkey })}</button>
-          : p.hotkey ? <kbd className="kbd" title={t("Switches to this profile while the game runs")}>{p.hotkey}</kbd>
-          : <button type="button" className="link-btn hint" onClick={() => onEdit("hotkey")} title={t("A key combo that switches to it in game, like Ctrl+Alt+1")}>{t("No hotkey")}</button>}
+          : p.hotkey ? <button type="button" className="link-btn" onClick={() => askHotkey(p.game, p)} title={t("{key} switches to {name} in game. Click to change it", { key: p.hotkey, name: p.name })}><kbd className="kbd">{p.hotkey}</kbd></button>
+          : <button type="button" className="link-btn hint" onClick={() => askHotkey(p.game, p)} title={t("A key combo that switches to it in game, like Ctrl+Alt+1")}>{t("Set a hotkey")}</button>}
         <span className="grow" />
         {!p.active && <Button size="sm" icon="swap" disabled={held} busy={busy} progress={filled} onClick={onPick} title={held && !busy ? t("Waiting for the other switch to finish") : t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch")}</Button>}
         <IconButton icon="edit" size="sm" label={t("Edit")} title={t("Edit the name, icon, colour, banner, and hotkey")} onClick={() => onEdit()} />

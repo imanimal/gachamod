@@ -11,7 +11,7 @@ pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<()> {
     let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.exists()).collect();
     if paths.is_empty() { return Ok(()); }
     #[cfg(windows)]
-    for p in &paths {
+    crate::progress::aside(0.0, 0.3, || -> Result<()> { for p in crate::progress::each(&paths) {
         let Some(room) = bin::room(p) else { continue };
         if room == 0 {
             return Err(Error::Invalid(format!("{} is on a drive with no Recycle Bin, so Windows would delete it for good. gachamod left it where it is", name(p))));
@@ -19,8 +19,8 @@ pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<()> {
         if bin::size(p) > room {
             return Err(Error::Invalid(format!("{} is bigger than the drive's Recycle Bin holds, so Windows would delete it for good. gachamod left it where it is", name(p))));
         }
-    }
-    imp(&paths)
+    } Ok(()) })?;
+    crate::progress::part(0.3, 1.0, || imp(&paths))
 }
 
 /// What the Recycle Bin on a path's drive can take.
@@ -67,8 +67,26 @@ mod bin {
     }
 }
 
+/// A few at a time, so a job can say how far it is. Windows stops at the first one it can't move, and so does this.
 #[cfg(windows)]
 fn imp(paths: &[&PathBuf]) -> Result<()> {
+    for (n, some) in paths.chunks(20).enumerate() {
+        crate::progress::count(n * 20, paths.len());
+        let Err(r) = shell_delete(some) else { continue };
+        let still: Vec<String> = paths.iter().filter(|p| p.exists()).map(|p| name(p)).collect();
+        return Err(Error::Invalid(if still.is_empty() {
+            format!("Windows couldn't move the files to the Recycle Bin (error {r})")
+        } else {
+            format!("Windows couldn't move {} to the Recycle Bin. A program may have it open", still.join(", "))
+        }));
+    }
+    crate::progress::count(paths.len(), paths.len());
+    Ok(())
+}
+
+/// Windows' own delete with undo. The error is the shell's number for it.
+#[cfg(windows)]
+fn shell_delete(paths: &[&PathBuf]) -> std::result::Result<(), i32> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     // one string of null-separated paths with two nulls at the end
@@ -90,15 +108,7 @@ fn imp(paths: &[&PathBuf]) -> Result<()> {
         lpszProgressTitle: std::ptr::null(),
     };
     let r = unsafe { SHFileOperationW(&mut op) };
-    if r != 0 || op.fAnyOperationsAborted != 0 {
-        let still: Vec<String> = paths.iter().filter(|p| p.exists()).map(|p| name(p)).collect();
-        return Err(Error::Invalid(if still.is_empty() {
-            format!("Windows couldn't move the files to the Recycle Bin (error {r})")
-        } else {
-            format!("Windows couldn't move {} to the Recycle Bin. A program may have it open", still.join(", "))
-        }));
-    }
-    Ok(())
+    if r != 0 || op.fAnyOperationsAborted != 0 { Err(r) } else { Ok(()) }
 }
 
 /// Linux and macOS: the desktop's trash (on Linux the freedesktop one, `~/.local/share/Trash` or `.Trash-<uid>` on
@@ -112,3 +122,21 @@ fn imp(paths: &[&PathBuf]) -> Result<()> {
 }
 
 fn name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()) }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// As in one call to Windows, the one in use stops it and what comes after stays, also past the first few. It is
+    /// the first one here, so nothing goes to the real Recycle Bin.
+    #[test]
+    fn stops_at_a_file_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let paths: Vec<PathBuf> = (0..30).map(|n| d.path().join(format!("{n}.zip"))).collect();
+        for p in &paths { std::fs::write(p, "x").unwrap(); }
+        let _open = std::fs::OpenOptions::new().read(true).share_mode(0).open(&paths[0]).unwrap();
+        assert!(to_recycle_bin(&paths).is_err());
+        assert!(paths.iter().all(|p| p.exists()));
+    }
+}

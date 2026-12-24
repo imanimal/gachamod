@@ -1,27 +1,37 @@
 // An extension's page in a sandboxed frame, and the app's side of its API (lib/extension-bridge.js is the page's
-// side). Each call is checked against the package's permissions here; files and web calls are checked again in
-// Rust. The frame gets the app's colours, takes its page's height, and passes the app's shortcuts and the
-// controller through (lib/gamepad.ts setFrameNav). Owner: EXTENSIONS area.
+// side). The two talk over a message port the page sends with the key it was served with, so a site the frame was
+// sent to can't speak for the extension. Each call is checked against the package's permissions here (gate.ts for the
+// ones that change something, acts.ts does them) and again in Rust. The frame gets the app's colours, takes its page's
+// height, and passes the app's shortcuts and the controller through (lib/gamepad.ts setFrameNav). For whoever makes the
+// package, it shows the page's script errors and refused calls. Owner: EXTENSIONS area.
 import { useEffect, useRef, useState } from "react";
-import { characters as charsApi, errorText, extensions as api, library, owned as ownedApi, settings, shell, type AppStatus, type GameId, type GameState, type InstalledExt } from "../../lib/api";
+import { errorText, extensions as api, library, shell, type AppStatus, type GameState, type InstalledExt } from "../../lib/api";
+import { held } from "../../lib/tauri";
+import { onKeysChanged } from "../../ui/KeyEditor";
+import { onPublish } from "../library/data";
 import { setExtensionEnabled, usePageReloads } from "../../lib/extensions";
-import { accountState } from "../../lib/account";
-import { isAdult } from "../../lib/adult";
-import { modAdult } from "../library/Preview";
 import { moveFocusFrom, setFrameNav } from "../../lib/gamepad";
-import { go, movedRoute, VIEWS, type Route, type View } from "../../lib/store";
+import { go, movedRoute, onApp, VIEWS, type Route, type View } from "../../lib/store";
 import { subscribeTheme, THEME_TOKENS } from "../../lib/theme";
 import { Button, Empty, Waiting } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { t } from "../../lib/i18n";
+import { install, readCharacters, readMods, readOptions, readPlayer, readProfiles, saveProfile, setMods, setOption, setOptions, useProfile } from "./acts";
+import { Faults, type Fault } from "./Faults";
+import { CHANGES, Line, mayChange, paceOf, takenAway, type How } from "./gate";
 
-export type ExtSlotName = "characterTab" | "page";
+export type ExtSlotName = "characterTab" | "page" | "menu";
+/** What a menu entry was opened on. */
+export interface MenuContext { id: string; entry?: string | null; mods: Array<{ id: string; name: string; character: string | null; enabled: boolean }> }
 
 interface Props {
   ext: InstalledExt;
   slot: ExtSlotName;
   game: GameState;
   character?: { name: string; owned: boolean } | null;
+  menu?: MenuContext | null;
+  /** The page asks to close the panel it's in. */
+  onDone?: () => void;
 }
 
 /** The app's colours and fonts as the page should use them. */
@@ -38,21 +48,28 @@ function themeNow() {
 /** How long a page has to say "ready" before it gets a way out. */
 const READY_MS = 10_000;
 
+/** The port each frame's page talks over, while it has one. */
+const ports = new WeakMap<HTMLIFrameElement, MessagePort>();
 // the controller moves into and out of extension frames through these
-setFrameNav((frame, msg) => { frame.contentWindow?.postMessage({ gachamod: 1, type: "pad", ...msg }, "*"); });
+setFrameNav((frame, msg) => { ports.get(frame)?.postMessage({ type: "pad", ...msg }); });
 
-export function ExtensionFrame({ ext, slot, game, character }: Props) {
+export function ExtensionFrame({ ext, slot, game, character, menu, onDone }: Props) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const port = useRef<MessagePort | null>(null);
+  const [faults, setFaults] = useState<Fault[]>([]);
   const [src, setSrc] = useState<{ url: string } | { html: string } | null>(null);
   const [height, setHeight] = useState(160);
   const [error, setError] = useState<string | null>(null);
   const [stuck, setStuck] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const m = ext.manifest!;
-  const entry = (slot === "page" ? m.page : m.characterTab)?.entry ?? "";
-  const ctx = { extension: { id: ext.id, name: m.name, version: m.version }, slot, game: { id: game.id, name: game.name, short: game.short }, character: character ?? null };
-  const ctxRef = useRef(ctx);
-  ctxRef.current = ctx;
+  const place = slot === "page" ? m.page : slot === "characterTab" ? m.characterTab : null;
+  const entry = slot === "menu" ? menu?.entry ?? "" : place?.entry ?? "";
+  const ctx = { extension: { id: ext.id, name: m.name, version: m.version }, slot, game: { id: game.id, name: game.name, short: game.short }, character: character ?? null,
+    menu: menu?.id ?? null, mods: menu?.mods ?? [] };
+  // what the page's messages are answered with: the package and the place as they are when a message comes
+  const now = useRef({ ext, game, ctx, onDone });
+  now.current = { ext, game, ctx, onDone };
   const ready = useRef(false);
   const reloads = usePageReloads();
 
@@ -61,6 +78,7 @@ export function ExtensionFrame({ ext, slot, game, character }: Props) {
     setError(null);
     setSrc(null);
     setStuck(false);
+    setFaults([]);
     ready.current = false;
     api.pageSource(ext.id, entry).then((s) => { if (live) setSrc(s); }).catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
@@ -73,39 +91,65 @@ export function ExtensionFrame({ ext, slot, game, character }: Props) {
     return () => window.clearTimeout(t);
   }, [src]);
 
-  const send = (msg: object) => ref.current?.contentWindow?.postMessage({ gachamod: 1, ...msg }, "*");
+  const send = (msg: object) => port.current?.postMessage(msg);
 
   // a new game or character goes to the page as a new context
-  useEffect(() => { if (ready.current) send({ type: "context", context: ctx, theme: themeNow() }); }, [game.id, character?.name, character?.owned]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ready.current) send({ type: "context", context: ctx, theme: themeNow() }); }, [game.id, character?.name, character?.owned, menu]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => subscribeTheme(() => { if (ready.current) requestAnimationFrame(() => send({ type: "theme", theme: themeNow() })); }), []);
+
+  // the library changed, by the page itself, Undo or anything else: a page that shows mods or profiles reads them again.
+  // The page hears only that, so it takes no permission
+  useEffect(() => {
+    let soon = 0;
+    const tell = (g: string) => { if (g !== game.id) return; window.clearTimeout(soon); soon = window.setTimeout(() => send({ type: "mods" }), 150); };
+    const offs = [onPublish(tell), onKeysChanged(tell), held(library.onChanged((p) => tell(p.game))), onApp((e) => { if (e.type === "library-refresh") tell(e.game); })];
+    return () => { window.clearTimeout(soon); offs.forEach((f) => f()); };
+  }, [game.id]);
+
+  // for whoever makes the package: what went wrong in the page, once each, and the answers it was refused
+  const note = (f: Fault) => { if (now.current.ext.linked) setFaults((l) => (l.length >= 20 || l.some((x) => x.text === f.text) ? l : [...l, f])); };
 
   useEffect(() => {
     const frame = ref.current;
-    const h = (e: MessageEvent) => {
-      if (!frame || e.source !== frame.contentWindow) return;
-      const msg = e.data as { gachamod?: number; type?: string; id?: number; method?: string; params?: unknown; height?: number } & Record<string, unknown>;
-      if (!msg || msg.gachamod !== 1) return;
-      if (msg.type === "ready") { ready.current = true; setStuck(false); send({ type: "context", context: ctxRef.current, theme: themeNow() }); }
-      else if (msg.type === "size" && typeof msg.height === "number") setHeight(Math.max(80, Math.min(msg.height, 20000)));
+    if (!frame) return;
+    const line = new Line();
+    let over = false, hellos = 0;
+    const hear = (p: MessagePort, msg: PageMessage) => {
+      if (msg.type === "size" && typeof msg.height === "number") setHeight(Math.max(80, Math.min(msg.height, 20000)));
       else if (msg.type === "call" && typeof msg.id === "number") {
-        const id = msg.id;
-        handle(ext, ctxRef.current.game.id, String(msg.method), msg.params)
-          .then((result) => send({ type: "reply", id, result: result ?? null }))
-          .catch((err) => send({ type: "reply", id, error: errorText(err) }));
+        const id = msg.id, method = String(msg.method), how = { pressed: pressedIn(frame), onScreen: onScreen(frame) };
+        line.run(() => answer(now.current, method, msg.params, how))
+          .then((result) => p.postMessage({ type: "reply", id, result: result ?? null }))
+          .catch((err) => { const error = errorText(err); p.postMessage({ type: "reply", id, error }); note({ text: error, where: `gachamod.${method}` }); });
+      } else if (msg.type === "problem") {
+        note({ text: String(msg.text ?? ""), where: String(msg.where ?? "") });
       } else if (msg.type === "key") {
-        // only a key the person pressed in the page: the frame has focus, and (Escape aside, which grants none) a key
-        // press just gave the window user activation. A page can't fire Ctrl+Enter or Ctrl+Z on its own.
-        if (document.activeElement !== frame) return;
-        const act = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-        if (msg.key !== "Escape" && act && !act.isActive) return;
+        // only a key the person pressed in the page, so it can't fire Ctrl+Enter or Ctrl+Z on its own. Escape gives no
+        // user activation: for it, focus is enough
+        if (msg.key === "Escape" ? document.activeElement !== frame : !pressedIn(frame)) return;
         frame.dispatchEvent(new KeyboardEvent("keydown", { key: String(msg.key), code: String(msg.code), ctrlKey: !!msg.ctrl, altKey: !!msg.alt, shiftKey: !!msg.shift, metaKey: !!msg.meta, bubbles: true, cancelable: true }));
       } else if (msg.type === "leave") {
         moveFocusFrom(frame, Number(msg.dx) || 0, Number(msg.dy) || 0);
       }
     };
-    window.addEventListener("message", h);
-    return () => { window.removeEventListener("message", h); };
-  }, [ext, src]); // eslint-disable-line react-hooks/exhaustive-deps
+    // a page says hello with its key and a port; the port is taken only when the key came with a page of this package
+    const hello = (e: MessageEvent) => {
+      const msg = e.data as { gachamod?: number; type?: string; key?: unknown } | null, p = e.ports[0];
+      if (e.source !== frame.contentWindow || msg?.gachamod !== 1 || msg.type !== "ready" || !p || ++hellos > 50) return;
+      void api.pageReady(now.current.ext.id, String(msg.key ?? "")).catch(() => false).then((ok) => {
+        if (!ok || over) { p.close(); return; }
+        port.current?.close();
+        port.current = p;
+        ports.set(frame, p);
+        p.onmessage = (ev) => { if (port.current === p && ev.data && typeof ev.data === "object") hear(p, ev.data as PageMessage); };
+        ready.current = true;
+        setStuck(false);
+        p.postMessage({ type: "context", context: now.current.ctx, theme: themeNow() });
+      });
+    };
+    window.addEventListener("message", hello);
+    return () => { over = true; window.removeEventListener("message", hello); port.current?.close(); port.current = null; ports.delete(frame); };
+  }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const way = (retry: string, retryTip: string) => (
     <>
@@ -129,40 +173,54 @@ export function ExtensionFrame({ ext, slot, game, character }: Props) {
           {t("The extension's page hasn't started after 10 seconds. It may be waiting on a site that's down, or it has a fault the author can fix.")}
         </Empty>
       )}
-      <iframe ref={ref} className="ext-frame" data-ext={ext.id} title={`${m.name}: ${(slot === "page" ? m.page : m.characterTab)?.title ?? ""}`}
-        sandbox="allow-scripts" referrerPolicy="no-referrer" allow=""
+      {faults.length > 0 && <Faults ext={ext} faults={faults} onClear={() => setFaults([])} />}
+      <iframe ref={ref} className="ext-frame" data-ext={ext.id} title={`${m.name}: ${place?.title ?? m.menus.find((x) => x.id === menu?.id)?.title ?? ""}`}
+        sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" allow=""
         style={{ height, display: stuck ? "none" : undefined }} {...("url" in src ? { src: src.url } : { srcDoc: src.html })} />
     </>
   );
 }
 
+/** Whether the person just clicked or pressed a key in the page: the frame has focus and the window user activation. A
+ *  page can't get either on its own. */
+function pressedIn(frame: HTMLIFrameElement): boolean {
+  const act = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return document.activeElement === frame && (!act || act.isActive);
+}
+
+/** Whether any of the frame can be seen: its page is up, the window is shown, and it isn't scrolled away. */
+function onScreen(frame: HTMLIFrameElement): boolean {
+  if (document.visibilityState !== "visible" || !frame.isConnected || frame.checkVisibility?.({ visibilityProperty: true }) === false) return false;
+  const r = frame.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+}
+
+interface PageMessage { type?: string; id?: number; method?: string; params?: unknown; height?: number; [k: string]: unknown }
+export interface Now { ext: InstalledExt; game: GameState; onDone?: () => void }
+
 /** What a page asked for, if its permissions allow it. */
-async function handle(ext: InstalledExt, game: GameId, method: string, params: unknown): Promise<unknown> {
-  const m = ext.manifest!;
+export async function answer({ ext, game: on, onDone }: Now, method: string, params: unknown, how: How): Promise<unknown> {
+  const m = ext.manifest!, game = on.id;
   const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-  const need = (ok: boolean, what: string) => { if (!ok) throw new Error(`${m.name} doesn't ask to ${what}`); };
+  const need = (key: "library" | "player") => {
+    if (!m.permissions[key]) throw new Error(`${m.name} doesn't ask for "${key}" in permissions`);
+    if (ext.taken.includes(key)) throw new Error(takenAway(m.name));
+  };
+  if (Object.hasOwn(CHANGES, method)) mayChange(ext, method, how, paceOf(ext.id), Date.now());
   switch (method) {
     case "game": return { id: game };
-    case "characters": {
-      need(m.permissions.library, "read your characters");
-      const [list, own] = await Promise.all([charsApi.list(game), ownedApi.list(game).catch(() => [] as string[])]);
-      const owned = new Set(own.map((n) => n.toLowerCase()));
-      return list.map((c) => ({ name: c.name, icon: c.icon, mods: c.modCount, on: c.enabledCount, owned: owned.has(c.name.toLowerCase()) }));
-    }
-    case "mods": {
-      need(m.permissions.library, "read your mods");
-      const who = typeof p.character === "string" ? p.character.toLowerCase() : null;
-      return (await library.list(game)).filter((x) => !who || x.character?.toLowerCase() === who).map((x) => ({
-        id: x.id, name: x.name, character: x.character, enabled: x.enabled, tags: x.tags, version: x.version, favorite: x.favorite,
-        nsfw: isAdult(modAdult(x)), installedAt: x.installedAt, gamebanana: x.source?.modId ?? null, url: x.source?.url ?? null,
-      }));
-    }
-    case "player": {
-      need(m.permissions.player, "read your GameBanana name");
-      // the GameBanana name now that the player card is gone; older versions kept a name, title and UID
-      const pl = await settings.getJson<{ name?: string; title?: string; uid?: string }>("player", {});
-      return { name: accountState().user?.name ?? pl.name ?? "", title: pl.title ?? "", uid: pl.uid ?? "" };
-    }
+    case "characters": need("library"); return readCharacters(game);
+    case "mods": need("library"); return readMods(game, p.character);
+    case "player": need("player"); return readPlayer();
+    case "options": return readOptions(ext, game, p.modId);
+    case "profiles": return readProfiles(ext, game);
+    case "setMods": return setMods(ext, game, p.ids, !!p.on);
+    case "setOptions": return setOptions(ext, game, p.modId, p.values);
+    case "setOption": return setOption(ext, game, p.modId, p.option, p.value);
+    case "useProfile": return useProfile(ext, game, p.id);
+    case "saveProfile": return saveProfile(ext, game, p.name);
+    case "install": return install(ext, on, p);
+    case "close": onDone?.(); return null;
     case "fetch": return api.fetch(ext.id, { url: String(p.url ?? ""), method: typeof p.method === "string" ? p.method : undefined, headers: (p.headers ?? {}) as Record<string, string>, body: typeof p.body === "string" ? p.body : undefined });
     case "readFile": return api.readFile(ext.id, String(p.path ?? ""));
     case "listDir": return api.listDir(ext.id, String(p.path ?? ""));
@@ -171,6 +229,8 @@ async function handle(ext: InstalledExt, game: GameId, method: string, params: u
     case "openUrl": {
       const url = String(p.url ?? "");
       if (!/^https:\/\//i.test(url)) throw new Error("Only https links open in the browser");
+      // an address can carry what the page read, so a page without `net` must not open one by itself
+      if (!how.pressed) throw new Error("A link opens only when someone clicks or presses a key in the page");
       return shell.openUrl(url);
     }
     case "go": {

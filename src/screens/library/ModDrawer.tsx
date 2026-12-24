@@ -4,10 +4,12 @@
 // switch is at the top and again at the left of the bar at the bottom, where toasts never cover it (ui/toast.tsx
 // useToastFloor); both do the same. The heading
 // renames the mod on a click, and takes Rename from the menu, F2 or a double-click on the mod's name in the list
-// (renaming.ts); a click on the picture picks a new one. Owner: LIBRARY area.
+// (renaming.ts); a click on the picture picks a new one. For a mod from GameBanana, a right-click anywhere in it (not on a
+// link, a field or selected text, which keep their own menus) offers Copy link to this mod first, and Ctrl+Shift+C copies
+// it (browse/links.ts pageLink). Owner: LIBRARY area.
 import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
-import { fixLabel, possibleFixNote, stopWaiting, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
+import { fixLabel, onlyWrong, possibleFixNote, stopWaiting, takeBackNote, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
 import { MadeFixes } from "../tools/MadeFixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
 import { LIKE_NUDGE_AFTER_S } from "../../lib/account";
@@ -15,7 +17,9 @@ import { unmute } from "../tools/deadEnds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
 import { ModStats } from "../browse/ModStats";
 import { openGbMod } from "../browse/state";
-import { trashDaysPref } from "../settings/automatic";
+import { copyModLink, copyModName, gbModUrl } from "../browse/links";
+import { openMenu } from "../../ui/ContextMenu";
+import { removeWords } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
 import { useProgress } from "../../lib/progress";
 import { closeRoute, go, useRoute } from "../../lib/store";
@@ -46,8 +50,8 @@ import { askLib, libraryTags } from "./LibDialogs";
 import { ParentSuggestionLine } from "./SubmodPicker";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
-import { Preview, modAdult } from "./Preview";
-import { isAdult, useAdult } from "../../lib/adult";
+import { Preview, modAdult, pictureOf } from "./Preview";
+import { isAdult, unrated, useAdult } from "../../lib/adult";
 import { RENAME_EVENT, nameClickedJustNow, type RenameRequest } from "./renaming";
 import { RenameTitle } from "../../ui/Rename";
 import { OutfitField, OutfitTag } from "./OutfitTag";
@@ -65,15 +69,18 @@ export function ModDrawerHost({ game, mods, loaded, docked }: { game: GameId; mo
   const route = useRoute();
   const id = typeof route.modId === "string" ? route.modId : null;
   const mod = id ? mods.find((m) => m.id === id) : undefined;
+  // the one that was open: when it goes, the message about removing it says so already
+  const open = useRef<string | null>(null);
+  useEffect(() => { if (mod) open.current = mod.id; }, [mod]);
   useEffect(() => {
     if (!id || !loaded || mod) return;
     let live = true;
     library.get(game, id).then((m) => { if (live) publish(game, { changed: [m], removed: [], notes: [] }); })
       .catch((e) => {
         if (!live) return;
-        closeRoute(["modId"]);
+        closeRoute(["modId"], true);
         // "invalid" is the library's answer for a mod it has no row for; anything else is a failed read, said as it is
-        if (errorKind(e) === "invalid") toast(t("That mod isn't installed anymore"), false, { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) });
+        if (errorKind(e) === "invalid") { if (open.current === id) return; toast(t("That mod isn't installed anymore"), false, { label: t("View trash"), run: () => go({ view: "library", tab: "archive" }) }); }
         else toast(errorText(e), true);
       });
     return () => { live = false; };
@@ -202,7 +209,11 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
 
   const parentMod = mod.parent ? mods.find((m) => m.id === mod.parent) : undefined;
   const subs = mods.filter((m) => m.parent === mod.id);
-  const blurred = adult(modAdult(mod)) !== "show" && !reveal;
+  // hidden: the details look like those of a mod without a picture, and there's nothing to reveal
+  const picture = pictureOf(mod, adult);
+  const blurred = picture.blur && !reveal;
+  // nobody rated it: its picture hides or blurs with the ones for adults until the player says it's fine
+  const mayBeFine = !!mod.preview && (picture.blur || !picture.src) && unrated(modAdult(mod));
   const broken = health && (health.status === "broken" || health.status === "unfixable");
   const fixerBusy = useFixerBusy();
   const fixFill = useProgress("fixes_apply");
@@ -215,6 +226,26 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const flipTip = mod.enabled || !mod.character ? undefined : t("Shift+click keeps {name}'s other mods on too", { name: mod.character });
   const bar = useRef<HTMLSpanElement>(null);
   useToastFloor(bar);
+  // a right-click on the drawer itself: the mod's link first. Listened for on the document, so the drawer's links,
+  // fields and rows with menus of their own answer first and stop it, and the shell's menu after it never shows
+  const gbId = mod.source?.site === "gamebanana" ? mod.source.modId : 0;
+  useEffect(() => {
+    const h = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      const box = bar.current?.closest(".mod-drawer");
+      if (e.defaultPrevented || !el || !box?.contains(el) || el.closest("input, textarea, [contenteditable=true], a[href]")) return;
+      if (window.getSelection()?.toString().trim()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : el, gbId > 0 ? [
+        copyModLink(mod.source?.url || gbModUrl(gbId), true),
+        copyModName(mod.name),
+        { label: t("View in Browse"), icon: "browse", onClick: () => go({ view: "browse", modId: gbId }) },
+      ] : [copyModName(mod.name)]);
+    };
+    document.addEventListener("contextmenu", h);
+    return () => document.removeEventListener("contextmenu", h);
+  }, [gbId, mod.source?.url, mod.name]);
   return (
     <Drawer className={docked ? "mod-drawer mod-pane" : "mod-drawer"} docked={docked} onClose={onClose}
       title={<span className="mod-drawer-t">
@@ -234,9 +265,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           <Toggle checked={mod.enabled} onChange={flip} label={mod.enabled ? t("On") : t("Off")} ariaLabel={mod.name} title={flipTip} />
         </span>
         <Button variant="danger" icon="trash" onClick={() => { onClose(); void trashMods(game, [mod]); }}
-          title={trashDaysPref.get() > 0
-            ? tn(trashDaysPref.get(), "The files stay on your PC for {n} day. Undo or Mods, Trash puts it back", "The files stay on your PC for {n} days. Undo or Mods, Trash puts it back")
-            : t("The files are deleted right away. Undo or Mods, Trash can download it again from GameBanana")}>{t("Move to trash")}</Button>
+          title={removeWords([mod]).title}>{removeWords([mod]).label}</Button>
         <span className="grow" />
         <Button variant="ghost" onClick={onClose}>{t("Close")}</Button>
       </>}>
@@ -250,16 +279,21 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           </ViewerBoundary>
         </div>
       ) : (
-      <div ref={pic.heroRef} className={`mod-drawer-hero${pic.over ? " is-drop" : ""}${blurred ? "" : " can-pick"}`}
-        title={blurred ? undefined : t("Click to change the picture, or drop one here")}
-        onClick={(e) => { if (!blurred && !pic.busy && (e.target as HTMLElement).closest(".mod-drawer-img")) void pic.pick(); }}
+      <div ref={pic.heroRef} className={`mod-drawer-hero can-pick${pic.over ? " is-drop" : ""}`}
+        title={blurred ? t("The picture is blurred because the mod is for adults") : t("Click to change the picture, or drop one here")}
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest(".mod-drawer-img")) return;
+          if (blurred) setReveal(true); else if (!pic.busy) void pic.pick();
+        }}
         onDragOver={pic.onDragOver} onDragLeave={() => pic.setOver(false)} onDrop={pic.onDrop}>
-        <Preview key={mod.id} className="mod-drawer-img" src={mod.preview} blur={blurred} icon="mods" alt={mod.name} wait={t("Loading the picture")} />
+        <Preview key={mod.id} className="mod-drawer-img" src={picture.src} blur={blurred} icon="mods" alt={mod.name} wait={t("Loading the picture")} />
         <div className="mod-drawer-picact">
           {!blurred && mod.iniCount > 0 && (
             <Button size="sm" className="on-img" icon="model" onClick={() => setModel(true)}
               title={t("Shows the model with the toggles as they are now")}>{t("View in 3D")}</Button>
           )}
+          {mayBeFine && <Button size="sm" className="on-img" icon="check" onClick={() => void setAdult(game, [mod], false)}
+            title={t("Nobody has rated this mod, so the picture hides together with the ones for adults. Click to always show it")}>{t("Fine for everyone")}</Button>}
           {!mod.preview && mod.source && (
             <Button size="sm" className="on-img" icon="downloads" busy={fetching} onClick={() => void getPreview()} title={t("Download the first picture from the GameBanana page")}>
               {t("Get preview from GameBanana")}
@@ -321,7 +355,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <div className="note t-warn mod-drawer-health" role="status">
           <Icon name="warn" />
           <div className="mod-drawer-health-t">
-            <strong>{health.needsAuthor ? t("A game update broke this mod, and a fixer can't repair it")
+            <strong>{onlyWrong(health) ? t("gachamod can take back a wrong fix here")
+              : health.needsAuthor ? t("A game update broke this mod, and a fixer can't repair it")
               : health.tried ? t("A game update broke this mod, and the fixer didn't repair it")
               : health.status === "broken" || health.tool ? t("A game update broke this mod") : t("A game update broke this mod, and gachamod can't fix it by itself")}</strong>
             {health.reasons.length > 0 && <span>{stops(health.reasons)}</span>}
@@ -329,7 +364,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             <span className="mod-drawer-health-a">
               {health.status === "broken" && (
                 <Button size="sm" variant={health.reviewed === false ? "secondary" : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}
-                  title={t("Updates the mod's .ini for the game update. Undo puts the old one back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
+                  title={onlyWrong(health) ? takeBackNote() : t("Updates the mod's .ini for the game update. Undo puts the old one back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
               {health.status === "unfixable" && health.tool && (
                 <Button size="sm" variant={health.tried || health.needsAuthor || health.reviewed === false ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
@@ -436,7 +471,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
 
         <div className="mod-drawer-flags">
           <Toggle checked={mod.favorite} onChange={(v) => void setFavourite(game, [mod], v)} label={t("Favourite")} />
-          <span title={t("Marks it for adults, so the picture is blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
+          <span title={t("Marks it for adults, so it's hidden, blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw || isAdult(modAdult(mod))} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
           <span title={noAutoFixTip()}><Toggle checked={!!mod.noAutoFix} onChange={(v) => void setNoAutoFix(game, [mod], v)} label={t("Exclude from automatic fixes")} /></span>
         </div>
       </div>

@@ -1,5 +1,7 @@
 /* Settings and onboarding layout. Colours are theme tokens only. Owner: SETTINGS/AI area. */
-.set-tip { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; cursor: help; }
+/* the name of a setting with one switch flips it, unless it has a hint (kit.tsx Hint), which a click opens */
+.set-flips { cursor: pointer; }
+.set-flips:active { opacity: .7; }
 .set-row.set-row-col { flex-direction: column; align-items: stretch; gap: var(--s-2); }
 .set-ai-bots, .set-ai-jobs { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .set-ai-cli, .set-ai-keyblock { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -49,6 +51,7 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .set-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--s-3); margin: var(--s-2) 0 var(--s-4); }
 .set-themes:first-child { margin-top: 0; }
 .theme-card { padding: var(--s-2); gap: var(--s-2); }
+.theme-card:hover .hint { color: var(--text-2); }
 /* a miniature window: its sizes are drawn to scale, not spacing */
 .theme-preview { display: flex; height: 5rem; border-radius: var(--radius-sm); overflow: hidden; background: var(--bg); border: 1px solid var(--line); }
 .theme-preview-rail { width: 1.2rem; background: var(--bg-2); border-right: 1px solid var(--line); }
@@ -62,7 +65,6 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 /* a table with one setting per game: the control sits at the end of the row, under its heading's end */
 .set-pergame.one :is(.set-pergame-h, .set-pergame-r) { grid-template-columns: 1fr auto; }
 .set-pergame-h { font-size: var(--t-small); color: var(--text-3); }
-.set-pergame-h span[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .set-pergame-r { padding: var(--s-1) 0; }
 /* the setup page (Onboarding.tsx): the main view while no game is ready */
 .setup-page { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-4); max-width: 44rem; padding: 3rem 2.5rem; }

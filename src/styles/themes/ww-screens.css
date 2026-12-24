@@ -161,7 +161,8 @@
   .portraits > .portrait { background: linear-gradient(0deg, color-mix(in srgb, var(--r-gold) 22%, transparent), transparent 45%), var(--tile); }
   .badge, .badge[class*="t-"], .badge.t-muted, .gb-nsfw-badge, .mod-card-fav { background: #1e1e20; }
   .mod-card-name, .home-tile-name, .gb-card-t, .profile-card-name { color: var(--text); }
-  .mod-card-char, .home-tile .hint, .gb-card-c { color: var(--gold-ink); }
+  .mod-card-char, .home-tile .hint, .gb-card-c, .profile-card-sub, .tile-sub { color: var(--gold-ink); }
+  .skin-tab.is-empty:not(.on) { opacity: .88; }
   .mod-card.is-off .mod-card-char, .home-tile.off .hint { color: #7a7f88; }
   .mod-card.is-off .mod-card-img img, .home-tile.off .home-tile-img img { filter: grayscale(.85) brightness(.8); }
   .mod-img .mod-img-portrait { background: #d6d6d3; }

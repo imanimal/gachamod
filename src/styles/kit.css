@@ -53,9 +53,7 @@
 /* game themes restyle .btn-sm and .btn-lg for text buttons; an icon button keeps no padding and stays round, so its
    icon sits in the middle (the doubled class outranks a theme's [data-theme] .btn-sm) */
 .ibtn.ibtn.btn-sm, .ibtn.ibtn.btn-lg { padding: 0; width: auto; aspect-ratio: 1; }
-.btn:active:not(:disabled), .ibtn:active:not(:disabled) { transition-duration: 60ms; }
 .btn:disabled, .ibtn:disabled { opacity: .42; box-shadow: none; filter: saturate(.6); }
-.btn.busy { opacity: .85; filter: none; cursor: progress; }
 
 /* a flat fill: no sheen, no coloured glow, no lift on hover */
 .btn-primary { color: var(--on-accent); background: var(--accent); box-shadow: 0 1px 1px rgb(0 0 0 / .2); }
@@ -170,13 +168,19 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .search-k, kbd, .kbd:not(html) { display: inline-grid; place-items: center; min-width: 1.45em; height: 1.5em; padding: 0 .42em; border-radius: var(--radius-xs); flex: none;
   font-family: var(--font-mono); font-size: var(--t-meta); font-weight: 700; line-height: 1; white-space: nowrap;
   background: var(--surface-2); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 -2px 0 var(--line-2); }
-.search-k { margin-right: var(--s-1); }
+/* the search key in a search bar: a quiet cap in the field's own colour, in every theme. The slash is drawn, since the
+   fonts' own is thin, runs edge to edge and sits off centre in a cap this small */
+.search > kbd.search-k { position: relative; width: 1.4rem; min-width: 0; height: 1.4rem; padding: 0; margin-right: var(--s-1); font-size: 0; color: inherit; border-radius: var(--radius-xs);
+  background: color-mix(in srgb, currentColor 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 42%, transparent); }
+.search > kbd.search-k::before { content: ""; position: absolute; left: calc(50% - 1px); top: calc(50% - .38rem); width: 2px; height: .76rem; border-radius: 1px; background: currentColor; transform: rotate(20deg); }
 /* a text box with an example: Tab or the chip at its end fills it in */
 .field-box { position: relative; display: block; }
 .field-box.offer > :is(input, textarea) { padding-right: 3.4rem; }
 .field-suggest { position: absolute; right: var(--s-2); top: 50%; transform: translateY(-50%); display: grid; place-items: center; padding: 0; border: 0; background: none; border-radius: var(--radius-xs); cursor: pointer; }
 .field-box.multi .field-suggest { top: calc(.58rem * var(--d, 1)); transform: none; }
-.field-suggest:hover kbd { color: var(--text); box-shadow: inset 0 0 0 1px var(--text-3), inset 0 -2px 0 var(--text-3); }
+/* low, so a theme whose keycaps are dark with light letters keeps its own ink */
+:where(.field-suggest:hover) kbd { color: var(--text); }
+.field-suggest:hover kbd { box-shadow: inset 0 0 0 1px var(--text-3), inset 0 -2px 0 var(--text-3); }
 .field-suggest:focus-visible, html.kbd .field-suggest:focus { outline: 2px solid var(--ring); outline-offset: 2px; }
 .field { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .field-l { font-size: var(--t-small); font-weight: 650; color: var(--text-2); }
@@ -187,7 +191,7 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .field.mono { font-family: inherit; }
 .field.mono :is(input, textarea) { font-family: var(--font-mono); font-size: var(--t-small); }
 .field :is(input, textarea):hover:not(:disabled), .select select:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
-.field :is(input, textarea):focus, .select select:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.field :is(input, textarea):focus:not(:disabled), .select select:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .field :is(input, textarea):disabled { opacity: .55; }
 .select { position: relative; display: block; }
 .select select { appearance: none; padding-right: 2.1rem; cursor: pointer; }
@@ -248,19 +252,79 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 /* a tag that opens what it names (kit Badge with onClick, or a link drawn as a tag): it keeps its colours on hover */
 :is(button.badge, .badge.qlink) { cursor: pointer; transition: box-shadow var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease); }
 :is(button.badge, .badge.qlink):hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent); filter: brightness(1.12); }
+/* on a hovered or picked control the tint sits on the page's surface, not on that state's fill, so its words stay readable. As low as the tint itself, so a game theme's solid tags keep their own fill */
+:where(.btn:hover, .seg-o.on) .badge[class*="t-"]:where(:not(.t-muted)), .badge[class*="t-"]:where(button:hover, .qlink:hover):where(:not(.t-muted)) { background: color-mix(in srgb, var(--tone) 15%, var(--surface)); }
 .progress { position: relative; height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
 .progress-bar { display: block; height: 100%; border-radius: inherit; background-color: var(--tone, var(--accent)); transition: width 240ms var(--ease); }
 .progress.indet .progress-bar { width: 38%; animation: indet 1.15s var(--ease) infinite; }
 /* a wait's progress as a tint inside the button, chip or row that started it (kit Fill). The host keeps its own
    position when it has one; isolation keeps the tint above its background and below its content */
-:where(:has(> .wait-fill)) { position: relative; isolation: isolate; }
+/* data-filled: Fill (kit.tsx) marks what it sits in. Not :has(> .wait-fill), which was tried on every element of the page */
+:where([data-filled]) { position: relative; isolation: isolate; }
 .wait-fill { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .wait-fill-bar { position: absolute; inset: 0; transform-origin: left center; background: color-mix(in srgb, var(--fill-tone, var(--accent)) 22%, transparent); transition: transform 240ms var(--ease); }
 [dir="rtl"] .wait-fill-bar { transform-origin: right center; }
 .btn-primary > .wait-fill, .chip.on > .wait-fill { --fill-tone: var(--on-accent); }
-/* a disabled button that is filling is busy, not unavailable: dim it no more than a busy one */
-.ibtn:disabled:has(> .wait-fill) { opacity: .85; filter: none; cursor: progress; }
-.spin { display: inline-block; flex: none; width: 1em; height: 1em; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; animation: spin .7s linear infinite; }
+/* ── what works shows it ──
+   .spin is the loading ring, the same everywhere: beside words (kit Spinner), in the messages and the title bar, and on
+   whatever was pressed (ui/ring.ts lays a .wait-ring over it and greys it out with [data-wait]). It turns until the work
+   says how far it is, then fills (--ring-p, 0 to 1). It takes the ink of the words around it, and on a greyed control the
+   strongest there is on it, so it reads in every theme. Nothing it does moves or resizes what it lies on. */
+@property --ring-p { syntax: "<number>"; inherits: true; initial-value: .32; }
+.spin { display: inline-block; flex: none; width: 1em; height: 1em; border: 0; border-radius: 50%; --hole: calc(100% - max(2px, .15em));
+  background: conic-gradient(currentColor calc(var(--ring-p) * 1turn), color-mix(in srgb, currentColor 26%, transparent) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(var(--hole) - .5px), #000 var(--hole)); mask: radial-gradient(farthest-side, transparent calc(var(--hole) - .5px), #000 var(--hole));
+  animation: spin .7s linear infinite; }
+.wait-ring { position: absolute; z-index: 3; display: grid; place-items: center; width: var(--ring-size, 1em); height: var(--ring-size, 1em); font-size: var(--ring-size, 1em); translate: -50% -50%; pointer-events: none; animation: ringIn 140ms ease-out; }
+/* a row's or theme's look for the spinner it draws itself doesn't reach this one */
+.wait-ring > .spin { width: 100% !important; height: 100% !important; margin: 0 !important; color: inherit !important; }
+[data-wait-in] { position: relative; }
+.wait-ring.is-still { position: relative; z-index: auto; flex: none; translate: none; animation: none; }
+.wait-ring:is([data-at="bare"], [data-at="knob"], [data-at="box"]) { left: 50%; top: 50%; }
+.wait-ring[data-at="end"] { color: var(--text-2); }
+/* over a picture, on a switch's knob or loose under the pointer it needs a plate of its own */
+.wait-ring:is([data-at="picture"], [data-at="point"], [data-at="loose"]) { color: var(--text); }
+.wait-ring:is([data-at="picture"], [data-at="point"], [data-at="loose"], [data-at="knob"])::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--ring-size, 1em) * -.32); border-radius: 50%; background: var(--ring-plate, var(--surface)); box-shadow: 0 1px 6px rgb(0 0 0 / .4); }
+.wait-ring[data-at="knob"] { color: var(--knob-ink); }
+.wait-ring[data-at="knob"]::before { inset: -1.5px; background: var(--knob-plate); box-shadow: none; }
+.wait-ring[data-at="loose"] { position: fixed; z-index: 110; margin: 1.5rem 0 0 1.3rem; }
+/* how far it is: the ring stands still and fills from the top */
+.wait-ring[data-far] > .spin, .spin[data-far] { animation: none; transition: --ring-p 240ms linear; }
+/* the grey of a control that works. It has to win over every theme's own states */
+[data-wait] { cursor: progress; }
+[data-wait]:is(:disabled, .off) { opacity: 1 !important; }
+[data-wait]:not([data-wait="free"]) { -webkit-text-fill-color: color-mix(in srgb, var(--wait-ink, currentColor) 58%, transparent); }
+/* the words slide over to make room for the ring before them, and go where there is room for it alone */
+[data-ring="words"] > :not(.wait-ring, .wait-fill) { translate: var(--wait-slide, 0) 0; transition: translate 140ms var(--ease-out); }
+[data-ring="bare"] { -webkit-text-fill-color: transparent !important; }
+[data-ring="bare"] > :not(.wait-ring, .wait-fill) { opacity: 0 !important; }
+[data-wait]:not([data-wait="free"], [data-wait="done"], label, input, textarea) { filter: grayscale(1) !important; }
+[data-wait]:not([data-wait="free"]) :is(.toggle-track, .check-box) { filter: grayscale(.8); }
+[data-wait]:not([data-wait="free"]) :is(img, svg:not(.wait-tick), kbd, .badge, .avatar) { opacity: .55; }
+[data-wait] .under-ring { opacity: 1 !important; }
+/* an icon goes and its plate stays, unless the icon is cut out of it */
+.under-ring > *, .under-ring.is-cut, .spin.under-ring, [data-wait] .check-box > .i { visibility: hidden; }
+/* done: the ring closes and turns into a tick */
+.wait-tick { position: absolute; inset: -8%; width: 116%; height: 116%; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.wait-ring.is-done > .spin { --ring-p: 1; animation: none; opacity: 0; transition: --ring-p 150ms ease-out, opacity 120ms ease-in 130ms; }
+.wait-ring.is-done > .wait-tick { opacity: 1; animation: tickDraw 190ms ease-out 130ms forwards; }
+/* pressed again: still on it */
+.wait-ring.pulse { animation: ringPulse 460ms var(--ease-out); }
+.wait-ring.pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px currentColor; animation: ringWave 460ms ease-out both; }
+html:is([data-motion="reduced"], [data-motion="0"]) .wait-ring.pulse { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 50%; }
+@keyframes ringIn { from { opacity: 0; scale: .6; } }
+@keyframes ringPulse { 30% { scale: 1.45; } 65% { scale: .92; } }
+@keyframes ringWave { from { scale: 1; opacity: .9; } to { scale: 2.5; opacity: 0; } }
+@keyframes ringBreathe { 50% { opacity: .62; } }
+@keyframes tickDraw { to { stroke-dashoffset: 0; } }
+
+/* pressed: whatever can be clicked answers in the frame it's held down, by mouse, key or controller ([data-press],
+   ui/ring.ts flashPress). At once going in, eased coming out. A theme's own pressed look comes on top */
+:is(button, a[href], summary, select, input[type="color"], [role="button"], [role="tab"], [role="link"], [role="option"], [role="radio"], [role="menuitem"], label.toggle, label.check):is(:active, [data-press]):not(:disabled, [aria-disabled="true"], [data-wait=""]) { opacity: .7 !important; transition-duration: 0s !important; }
+.mod-card-hit:active::after { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.mod-card-name:active { opacity: .7; }
+/* a row or tile that is clicked as a whole, but not for the buttons in it */
+.click:active:not(:has(:is(button, a[href], label, input, summary, [role="button"], [role="link"]):active)) { opacity: .75 !important; transition-duration: 0s !important; }
 .skel { display: block; border-radius: var(--radius-sm); background: linear-gradient(100deg, var(--surface-2) 30%, color-mix(in srgb, var(--text) 9%, var(--surface-2)) 50%, var(--surface-2) 70%); background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
 .skel.round { border-radius: 50%; }
 .empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s-2); padding: 3.2rem var(--s-4); color: var(--text-2); }
@@ -295,14 +359,15 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .dialog-h, .drawer-h { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-4) var(--s-4) var(--s-2) var(--inset-dialog); }
 .dialog-h h2, .drawer-h h2 { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-2); font-family: var(--font-display); font-size: 1.15rem; font-weight: 750; letter-spacing: -.01em; }
 .dialog-h h2 .i { color: var(--accent-ink); }
-.dialog-b { padding: var(--s-2) var(--inset-dialog) var(--inset-dialog); overflow: auto; }
+/* the right inset holds the scrollbar's room, so nothing shifts as one appears */
+.dialog-b { padding: var(--s-2) calc(var(--inset-dialog) - var(--scroll-room)) var(--inset-dialog) var(--inset-dialog); overflow: auto; scrollbar-gutter: stable; }
 .dialog-f, .drawer-f { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--inset-dialog); border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg-2) 35%, transparent); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .drawer-f { border-radius: 0; }
 .drawer { height: 100%; max-width: 100vw; display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-lg), inset 1px 0 0 var(--line-2); animation: slideIn var(--dur-slow) var(--ease-out); }
 .overlay.gone .drawer { animation: slideOut 180ms ease-in forwards; }
 .drawer-h { padding: var(--s-4) var(--s-4) var(--s-3) var(--inset-dialog); border-bottom: 1px solid var(--line); }
-.drawer-b { flex: 1; min-height: 0; overflow: auto; padding: var(--s-4) var(--inset-dialog) var(--s-6); }
+.drawer-b { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: var(--s-4) calc(var(--inset-dialog) - var(--scroll-room)) var(--s-6) var(--inset-dialog); }
 /* the side overlay's grid row grows with its content, so cap the drawer or a long body never scrolls */
 .overlay-side .drawer { max-height: 100%; min-height: 0; }
 /* the drawer is already a surface, so a panel inside it is a section: a hairline on top, no box. Kept low (:where)
@@ -327,7 +392,7 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 .ctx { min-width: 13.5rem; max-width: 22rem; max-height: calc(100vh - 12px); padding: .3rem; animation-duration: 120ms; }
 /* a menu taller than the window scrolls its items, not the box, so a submenu (a child of the box) stays put */
 .ctx { display: flex; flex-direction: column; overflow: visible; }
-.ctx > .menu { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ctx > .menu { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .ctx .menu-more { color: var(--text-3); }
 .ctx .menu-i { padding: .38rem .6rem; gap: var(--s-2); font-size: .95em; }
 .ctx .menu-i.on { background: var(--surface-2); color: var(--text); }
@@ -348,7 +413,7 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
    no underline, so the wash is what always shows. Keyboard and controller focus get the same. */
 :is(.qlink:where(:not(.badge)), .link-btn):hover, html:is(.kbd, .pad) :is(.qlink:where(:not(.badge)), .link-btn):focus {
   text-decoration-line: underline !important; text-decoration-color: currentColor !important;
-  border-radius: 3px; background-color: color-mix(in srgb, currentColor 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); }
+  border-radius: 3px; background-color: color-mix(in srgb, currentColor 6%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 6%, transparent); }
 .qlink-img { display: inline-block; width: 1.15em; height: 1.15em; margin: 0 .3em -.2em 0; border-radius: 50%; object-fit: cover; vertical-align: baseline; background: var(--img-bg); }
 /* a tag that is also a link (a character tag in a mod's details) keeps the tag's shape; its picture loses the avatar ring */
 .badge.qlink { display: inline-flex; padding: 0 var(--s-2); text-decoration: none; }
@@ -380,7 +445,15 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 .toast.info > .i { color: var(--info); }
 .toast-act { flex: none; font-weight: 750; color: var(--accent-ink); padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); }
 .toast-act:hover { background: var(--accent-soft); }
-.toast-act.toast-more { font-weight: 500; color: inherit; opacity: .8; }
+/* a press still being worked on, and the message that takes its place without sliding in again */
+.toast.work { padding-right: var(--s-2); animation-duration: var(--dur); }
+/* in the words' ink: a theme's accent or green may be made for the page, and the message is dark on a light one */
+.toast.work > .wait-ring { width: 1.25em; height: 1.25em; }
+.toast.work.is-done > .wait-ring { color: color-mix(in srgb, var(--ok) 55%, currentColor); }
+.toast.settles { animation: none; }
+.toast.settles > .i { animation: popIn var(--dur) var(--ease-out); }
+.pill-hold { display: block; margin-top: .15rem; color: var(--text-2); font-size: var(--t-small); }
+.toast-act.toast-more { font-weight: 500; color: inherit; opacity: .92; }
 /* the place at the end of a toast's text ("Settings › GameBanana › Browse"), a link that opens it. Its focus ring is
    drawn inside it, since the text's box clips anything past its edges */
 .toast-link { display: inline; padding: 0 3px; border-radius: 3px; color: var(--accent-ink); font: inherit; font-weight: 600; text-align: inherit; cursor: pointer; }
@@ -392,6 +465,8 @@ html.pad .toast-link:focus { outline-offset: -3px; box-shadow: none; }
 .t-life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; opacity: .7; }
 .toast.bad .t-life { background: var(--bad); }
 .toast.info .t-life { background: var(--info); }
+.hint-word { font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; cursor: help; border-radius: var(--radius-xs); }
+.hint-word:hover, .hint-word[aria-describedby="open-hint"] { text-decoration-color: currentColor; }
 .apptip { position: fixed; z-index: 120; max-width: 22rem; padding: .38rem .62rem; border-radius: var(--radius-sm); background: var(--text); color: var(--bg); font-size: .84em; font-weight: 600; line-height: 1.35;
   pointer-events: none; box-shadow: 0 6px 18px rgb(0 0 0 / .3); animation: tipIn 130ms var(--ease-out); }
 
@@ -477,7 +552,7 @@ button.list-row:hover, .list-row.click:hover { background: var(--hover); cursor:
 /* sideways rows (pchips, gallery-strip, strip) keep 6px of padding for rings and the focus ring (6px with a
    controller), with margins that leave them where they were. No scroll snapping: it fights the wheel's glide
    (lib/smoothScroll) */
-.pchips { display: flex; gap: var(--s-2); overflow-x: auto; padding: 6px 6px .45rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; scrollbar-width: thin; }
+.pchips { display: flex; gap: var(--s-2); overflow-x: auto; padding: 6px 6px .45rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; }
 .pchip { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--s-1); flex: none; width: 4.3rem; color: var(--text-3); font-size: var(--t-meta); font-weight: 600; }
 .pchip-img { position: relative; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden; background: var(--img-bg); box-shadow: inset 0 0 0 1px var(--line-2);
   transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease-spring); }
@@ -495,7 +570,7 @@ button.list-row:hover, .list-row.click:hover { background: var(--hover); cursor:
 .gallery-main { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius); background: var(--img-bg); box-shadow: inset 0 0 0 1px var(--line); }
 .gallery-main > img { width: 100%; height: 100%; object-fit: contain; }
 button.gallery-main { cursor: zoom-in; }
-.gallery-strip { display: flex; gap: var(--s-2); overflow-x: auto; padding: 6px 6px .35rem; margin: calc(.15rem - 6px) calc(.1rem - 6px) 0; scrollbar-width: thin; }
+.gallery-strip { display: flex; gap: var(--s-2); overflow-x: auto; padding: 6px 6px .35rem; margin: calc(.15rem - 6px) calc(.1rem - 6px) 0; }
 .gallery-th { flex: none; width: 5.5rem; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius-sm); background: var(--img-bg); opacity: .6; box-shadow: inset 0 0 0 1px var(--line);
   transition: opacity var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 .gallery-th > img { width: 100%; height: 100%; object-fit: cover; }
@@ -509,7 +584,7 @@ button.gallery-main { cursor: zoom-in; }
 .lightbox-x { top: 1rem; right: 1rem; width: 2.6rem; height: 2.6rem; }
 .lightbox-n { position: absolute; bottom: 1.1rem; left: 50%; transform: translateX(-50%); padding: var(--s-1) var(--s-3); border-radius: 99px; background: rgb(255 255 255 / .1); color: #fff; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
-.strip { display: flex; gap: var(--s-4); overflow-x: auto; padding: 6px 6px .6rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; scrollbar-width: thin; }
+.strip { display: flex; gap: var(--s-4); overflow-x: auto; padding: 6px 6px .6rem; margin: calc(.2rem - 6px) calc(.1rem - 6px) 0; }
 .strip > * { flex: 0 0 var(--strip-w, 15rem); }
 .sec-h { display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--t-small); font-weight: 650; }
 .sec-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -611,8 +686,10 @@ button.gallery-main { cursor: zoom-in; }
 [data-side-scroll].is-all { flex-wrap: wrap; overflow: visible; }
 .page-h.is-stuck [data-side-scroll].is-all { flex-wrap: nowrap; overflow: auto hidden; }
 .page-h.is-stuck .show-all { display: none; }
-.page-h.is-stuck .page-h-more > :not(:has([data-side-scroll])) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px; margin: -6px; }
-.page-h.is-stuck .page-h-more > :not(:has([data-side-scroll])) > * { flex: none; }
+/* data-side-rows: a line with such a row in it (sideScroll.ts marks it). Not :has([data-side-scroll]): with that on a
+   universal selector the browser styled the whole window again at every insert, a tooltip or a menu too */
+.page-h.is-stuck .page-h-more > :not([data-side-rows]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px; margin: -6px; }
+.page-h.is-stuck .page-h-more > :not([data-side-rows]) > * { flex: none; }
 /* the title bar already names the page, so a scrolled header keeps only its controls, on one row where they fit */
 .page-h.is-stuck:has(.page-h-a, .page-h-more) .page-h-t { display: none; }
 .page-h.is-stuck .page-h-row { align-items: center; }
@@ -622,6 +699,11 @@ button.gallery-main { cursor: zoom-in; }
 /* a wait that says what it's for (kit Waiting) */
 .waiting { display: flex; flex-direction: column; gap: var(--s-2); }
 .waiting-t { display: flex; align-items: center; gap: var(--s-2); color: var(--text-2); }
+/* a tip under a wait that takes long (ui/WaitTip.tsx) */
+.wait-tip { display: flex; align-items: flex-start; gap: var(--s-2); max-width: 34rem; color: var(--text-2); font-size: var(--t-small); line-height: 1.5; animation: fadeIn 240ms ease-out; }
+.empty + .wait-tip { justify-content: center; margin-inline: auto; }
+.wait-tip .i { width: 1.05em; height: 1.05em; margin-top: .22em; }
+.wait-tip kbd { height: 1.4em; margin: 0 .1em; vertical-align: .05em; }
 .waiting-hold { max-width: 34rem; color: var(--text-2); font-size: var(--t-small); line-height: 1.45; }
 
 /* a picture still loading its new address (ui/LazyImg.tsx sets img[data-loading]): the old picture left on screen fades

@@ -10,7 +10,8 @@ people, extension packages and lists, and mod files. Links and folders open thro
 - Links and folders: ShellExecuteW instead of `cmd /C start`; `open_url` parses the URL and needs http(s) with a host.
 - Descriptions: link text that names another host is replaced with the real link.
 - .gmod: GameBanana links are rebuilt from the mod id, the manifest read and previews are capped, option values and
-  key edits with control characters are refused, shell-link files (.url .lnk .scf .library-ms) are left out.
+  key edits with control characters are refused, shell-link files (.url .lnk .scf .library-ms) are left out. A profile's
+  icon picture comes only out of the file's media folder, never from a path it names.
 - Archives: dense-archive (bomb) check, skipped 7z/RAR entries count toward the budget, shell-link files left out,
   ini reads capped in install.rs.
 - Mod ini `filename` paths that are rooted, UNC or streams are treated as missing without touching the disk.
@@ -20,9 +21,25 @@ people, extension packages and lists, and mod files. Links and folders open thro
   for more come in turned off, forwarded keys need focus and user activation, lists other than the default show
   their host.
 - Fixers: a fixer is not run from inside a mod that ships runnable files; GameBanana fixer URLs must be
-  `gamebanana.com/dl/<file id>`; bat fixers get NoDefaultCurrentDirectoryInExePath, Python gets PYTHONSAFEPATH.
+  `gamebanana.com/dl/<file id>`; bat fixers get NoDefaultCurrentDirectoryInExePath, Python gets PYTHONSAFEPATH. None
+  runs before the player said yes to exactly these files (gacha-core fixers/consent.rs, docs/fixers.md "Asking first"):
+  never start one without a `Cleared`, and keep the answers out of the settings table. A script's path reaches cmd in a
+  variable, so an `&` in a tool's or mod's name stays part of the path.
 - Crash reports on exit keep only the app's own log lines.
 - 3D view: recursion and draw list limits in mesh.rs.
+- Settings import: paths on another computer are refused before they're touched; `extensions.state`, `linux.runner` and
+  `telemetry.id` never go in or out; a file can turn telemetry off, never on.
+- `gachamod://rdl/...` pairing links ask first (screens/browse/PairConfirm.tsx).
+- Extension pages talk over a message port they send with a key Rust put in the page, good once and for that package
+  (`new_page_key`): `e.source` and the origin of a sandboxed frame stay the same when it shows another site. The bridge is
+  written into the page under a nonce; never serve it at an address of its own, or any page could load a key.
+- `permissions.manage`: never add an ability that deletes, writes files, runs programs, or reaches settings, sign-ins, the
+  AI helper or other extensions. A new one needs its check in `gate.ts` and `extensions/manage.rs`, a line in `extensionPerms.ts`
+  and tests for a call without a click, without the permission, after it was taken away, and with another game's ids.
+- Extension pages: a path on another computer is refused before it's touched. Never loosen `connect-src 'none'` in
+  commands/extensions.rs: on Windows Tauri's invoke key is in every frame and `gmext.localhost` counts as local, so
+  that line alone keeps a page from the app's commands.
+- `fileUrl` shows no picture for an asset address on another computer. Reports leave out the GameBanana account.
 
 ## Still to check or do
 

@@ -12,7 +12,7 @@
 // have. When those choices differ (skimpy attire shown, nudity hidden), its page is read in the background to learn
 // its ratings, kept on this PC, and it changes to what they say. Owner: skeleton.
 import { useMemo, useSyncExternalStore } from "react";
-import { adultPresetOf, nsfwPref, ratingChoicesPref, type NsfwMode } from "./prefs";
+import { adultPresetOf, fineModsPref, nsfwPref, ratingChoicesPref, type NsfwMode } from "./prefs";
 import { t } from "./i18n";
 
 export type RatingKey = "sa" | "st" | "sc" | "lp" | "pn" | "nu" | "ft" | "rp" | "cp" | "bg" | "iv" | "au" | "tu" | "du" | "ps";
@@ -95,7 +95,14 @@ const KEEP = 4000;
 let known: Map<number, RatingKey[]> | null = null;
 let version = 0;
 const subs = new Set<() => void>();
-const emit = () => { version++; subs.forEach((f) => f()); };
+// ratings come in one page at a time while a list fills, and every card, tile and thumbnail draws again with them: the
+// ones that come within a moment of each other are told together
+const TELL_MS = 250;
+let telling: ReturnType<typeof setTimeout> | undefined;
+const emit = () => { telling ??= setTimeout(() => { telling = undefined; version++; subs.forEach((f) => f()); }, TELL_MS); };
+
+// ratings read in the other window (the menu over the game)
+if (typeof window !== "undefined") window.addEventListener("storage", (e) => { if (e.key === KEY) { known = null; emit(); } });
 
 function knownMap(): Map<number, RatingKey[]> {
   if (known) return known;
@@ -132,14 +139,24 @@ export function noteRatings(id: number, keys: readonly string[]) {
 /** A mod's ratings when known. */
 export const knownRatings = (id: number): readonly RatingKey[] | undefined => knownMap().get(id);
 
-// pages read to learn ratings, two at a time
+// pages read to learn ratings, two at a time and with a breath between them: GameBanana turns away a PC that asks for
+// hundreds at once
 const waiting: number[] = [];
 const asked = new Set<number>();
-let running = 0;
-function learn(id: number) {
-  if (asked.has(id)) return;
+const BREATH_MS = 400;
+/** GameBanana didn't answer: nothing is asked for this long. */
+const REST_MS = 60_000;
+let running = 0, restUntil = 0;
+/** `first`: it's on screen, so it goes before the ones read ahead. */
+function learn(id: number, first = true) {
+  if (Date.now() < restUntil) return;
+  if (asked.has(id)) {
+    const at = first ? waiting.indexOf(id) : -1;
+    if (at > 0) { waiting.splice(at, 1); waiting.unshift(id); }
+    return;
+  }
   asked.add(id);
-  waiting.push(id);
+  if (first) waiting.unshift(id); else waiting.push(id);
   pump();
 }
 function pump() {
@@ -147,8 +164,17 @@ function pump() {
     const id = waiting.shift()!;
     running++;
     // the page notes the ratings itself (lib/gamebanana.ts)
-    void import("./gamebanana").then((gb) => gb.modPage(id)).catch(() => null).finally(() => { running--; pump(); });
+    void import("./gamebanana").then((gb) => gb.modPage(id)).catch(() => {
+      // ask for these again later
+      restUntil = Date.now() + REST_MS;
+      for (const x of [id, ...waiting.splice(0)]) asked.delete(x);
+    }).finally(() => setTimeout(() => { running--; pump(); }, BREATH_MS));
   }
+}
+
+/** Read the ratings of the player's own mods ahead, whatever the setting is now, so hiding them later is instant. */
+export function learnRatings(list: readonly AdultInfo[]) {
+  for (const m of list) if (m.id && !knownRatings(m.id)) learn(m.id, false);
 }
 
 // ── what a mod gets ──
@@ -166,6 +192,21 @@ export interface AdultInfo {
   ratings?: readonly string[];
   /** The list can't say whether it's rated (GameBanana's Mod/Multi). */
   unsure?: boolean;
+  /** The player's own mod, by its id in the library. Nothing known about it then means it could be anything. */
+  own?: string;
+}
+
+/** An own mod nothing is known about: no rating, no mark, no telling name, and the player didn't say it's fine. */
+export const unrated = (m: AdultInfo, fine: readonly string[] = fineModsPref.get()) =>
+  m.own !== undefined && !m.nsfw && !fine.includes(m.own) && !(m.name && adultName(m.name)) && !(m.id && knownRatings(m.id));
+
+// Until the player's choices are read, a mod that could be for adults stays hidden: the choices come in one by one, and
+// between two of them a picture could show that shouldn't.
+let read: Promise<void> | null = null;
+let isRead = false;
+function choicesRead(): boolean {
+  read ??= Promise.all([nsfwPref.ready, ratingChoicesPref.ready, fineModsPref.ready]).then(() => { isRead = true; version++; subs.forEach((f) => f()); });
+  return isRead;
 }
 
 /** Words in a mod's name that mean it's for adults, for mods GameBanana didn't mark. */
@@ -173,13 +214,18 @@ const ADULT_WORDS = new Set(["nsfw", "nude", "nudity", "naked", "topless", "lewd
 export const adultName = (name: string) => name.toLowerCase().split(/[^a-z0-9+]+/).some((w) => ADULT_WORDS.has(w));
 
 /** The ratings a mod has, or could have when they aren't known yet, and whether they're known. */
-function possible(m: AdultInfo): { keys: readonly RatingKey[]; sure: boolean } {
+function possible(m: AdultInfo, fine?: readonly string[]): { keys: readonly RatingKey[]; sure: boolean } {
+  // what the player said about their own mod goes before everything
+  if (m.own !== undefined && (fine ?? fineModsPref.get()).includes(m.own)) return { keys: [], sure: true };
+  if (unrated(m, fine)) return { keys: ADULT, sure: false };
   const page = m.ratings?.filter((k): k is RatingKey => BY_KEY.has(k as RatingKey));
   const kept = m.id ? knownRatings(m.id) : undefined;
   const sure = page ?? kept;
   // a name that says it's for adults counts whatever the ratings say: GameBanana's ratings come from the creator
   const named = !!m.name && adultName(m.name);
-  if (sure) return { keys: named && !sure.some((k) => ADULT.includes(k)) ? [...sure, ...ADULT] : sure, sure: !named };
+  // so does the mark on an installed mod GameBanana has no rating for: the player set it
+  const marked = named || (m.nsfw && m.rated === undefined && !sure?.length);
+  if (sure) return { keys: marked && !sure.some((k) => ADULT.includes(k)) ? [...sure, ...ADULT] : sure, sure: !marked };
   if (m.rated === "hide") return { keys: ALL, sure: false };
   if (m.rated === "warn") return { keys: WARNED, sure: false };
   if (m.rated === "show") return { keys: named ? [...SHOWN, ...ADULT] : m.nsfw ? SHOWN : [], sure: !named && !m.nsfw };
@@ -188,12 +234,17 @@ function possible(m: AdultInfo): { keys: readonly RatingKey[]; sure: boolean } {
 
 /** What a mod gets: hidden, blurred or shown. A mod whose ratings would decide it and aren't known yet gets the
  *  strictest it could, and its page is read to learn them. */
-export function adultView(m: AdultInfo, main = nsfwPref.get(), choices: Choices = ratingChoicesPref.get()): NsfwMode {
-  const { keys, sure } = possible(m);
+export function adultView(m: AdultInfo, main?: NsfwMode, choices?: Choices, fine?: readonly string[]): NsfwMode {
+  const { keys, sure } = possible(m, fine);
   if (!keys.length) return "show";
+  if (main === undefined || choices === undefined) {
+    if (!choicesRead()) return "hide";
+    main ??= nsfwPref.get();
+    choices ??= ratingChoicesPref.get();
+  }
   const each = keys.map((k) => ratingChoice(k, main, choices));
   const view = strictest(each);
-  if (!sure && m.id && each.some((v) => v !== view)) learn(m.id);
+  if (!sure && m.id && (each.some((v) => v !== view) || (view !== "show" && unrated(m, fine)))) learn(m.id);
   // a list that can't say whether a mod is rated (Mod/Multi): its page is read, and until then it stays out only
   // where something rated would; blurred by GameBanana's old mark alone
   if (m.unsure && !m.nsfw && !(m.id && knownRatings(m.id))) {
@@ -206,6 +257,7 @@ export function adultView(m: AdultInfo, main = nsfwPref.get(), choices: Choices 
 /** Whether a mod is for adults at all, whatever the settings: a rating for adults, GameBanana's mark, or its name. For
  *  picks that should never be one (the mod of the day). */
 export function isAdult(m: AdultInfo): boolean {
+  if (unrated(m)) return false;
   const { keys } = possible(m);
   return m.nsfw && !keys.length ? true : keys.some((k) => ADULT.includes(k));
 }
@@ -217,6 +269,7 @@ const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; 
 export function useAdult(): (m: AdultInfo) => NsfwMode {
   const main = nsfwPref.use();
   const choices = ratingChoicesPref.use();
+  const fine = fineModsPref.use();
   const v = useSyncExternalStore(sub, () => version);
-  return useMemo(() => (m: AdultInfo) => adultView(m, main, choices), [main, choices, v]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => (m: AdultInfo) => (choicesRead() ? adultView(m, main, choices, fine) : adultView(m)), [main, choices, fine, v]); // eslint-disable-line react-hooks/exhaustive-deps
 }

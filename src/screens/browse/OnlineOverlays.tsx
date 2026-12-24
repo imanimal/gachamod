@@ -1,11 +1,13 @@
 // App-wide BROWSE layers: a GameBanana mod's page over any screen (a numeric route.modId), finding a creator by name
 // (window event gm-find-creator from CreatorLink), the gbmod and creator menus, the search commands, the variant
-// picker (event variants-needed), GameBanana links (app event open-gb-link), installing dropped files (app event
-// install-paths), and the Downloads badge (failures count until seen, downloads/seen.ts). Owner: BROWSE area.
+// picker (event variants-needed), GameBanana links (app event open-gb-link) and Ctrl+Shift+C to copy the one on
+// screen, installing dropped files (app event install-paths), and the Downloads badge (failures count until seen,
+// downloads/seen.ts). Owner: BROWSE area.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelectAllKey } from "../../ui/selectAll";
 import { Badge, Button, Checkbox, Dialog, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
+import { useAdult } from "../../lib/adult";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { errorText, fileUrl, installs, library, queue, type Candidate, type QueueItem } from "../../lib/api";
@@ -26,7 +28,9 @@ import { useQueue } from "./useQueue";
 import { setDownloadsCounts } from "./downloadsTip";
 import { PICK_EVENT, openVariantPicker } from "./cardQueue";
 import { pruneSeen, unseen, useSeen } from "../downloads/seen";
+import { askPairing } from "./PairConfirm";
 import { withCreator, openCreator } from "./actions";
+import { watchCopyLinkKey } from "./links";
 import { installAllPartsPref } from "../settings/automatic";
 import "./browse.css";
 import "./gb-inline.css";
@@ -48,6 +52,9 @@ export function OnlineOverlays() {
   const onScreen = useRef<{ game: string | undefined; modId: number | null }>({ game: undefined, modId: null });
   onScreen.current = { game: game?.id, modId: gbModOfRoute(route) };
   const announced = useRef<Set<number> | null>(null);
+
+  // Ctrl+Shift+C copies the GameBanana link of what's on screen
+  useEffect(() => watchCopyLinkKey(), []);
 
   // mods sent from GameBanana's Remote Install open like 1-click links
   useEffect(() => watchRemoteQueue((url) => void openLink(url, gamesRef.current)), []);
@@ -81,12 +88,14 @@ export function OnlineOverlays() {
 
   // a choice to make: the picker opens by itself only for the mod whose page is open; the rest get a toast with Pick,
   // and wait on the card's Pick badge and in Downloads until asked for
-  const announce = useCallback((id: number, itemGame: string, modId: number | null | undefined, parts: number) => {
+  const announce = useCallback((id: number, itemGame: string, modId: number | null | undefined, parts: number, fix?: string) => {
     const seen = announced.current ??= new Set();
     if (seen.has(id)) return;
     seen.add(id);
     const here = onScreen.current;
     if (modId != null && here.modId === modId && here.game === itemGame) { setPickId((cur) => cur ?? id); return; }
+    // a fix that goes into a mod: which one
+    if (fix) { toast(t("Which of your mods is {name} for?", { name: fix }), false, { label: t("Pick"), run: () => openVariantPicker(id) }); return; }
     // no name in the toast: Pick opens the window that names it
     toast(tn(parts, "A download has {n} part inside. Pick the ones to install", "A download has {n} parts inside. Pick the ones to install"),
       false, { label: t("Pick"), run: () => openVariantPicker(id) });
@@ -100,7 +109,7 @@ export function OnlineOverlays() {
       if (waiting.length === 1) {
         const i = waiting[0]!;
         announced.current.delete(i.id);
-        announce(i.id, i.req.game, i.req.gbModId, i.candidates.length);
+        announce(i.id, i.req.game, i.req.gbModId, i.candidates.length, fixName(i));
       } else if (waiting.length > 1) {
         // on Downloads the rows say so already
         const to = showDownloads();
@@ -108,13 +117,13 @@ export function OnlineOverlays() {
       }
       return;
     }
-    for (const i of waiting) announce(i.id, i.req.game, i.req.gbModId, i.candidates.length);
+    for (const i of waiting) announce(i.id, i.req.game, i.req.gbModId, i.candidates.length, fixName(i));
   }, [snap, pickId, announce]);
   const snapRef = useRef(snap);
   snapRef.current = snap;
   useEffect(() => held(queue.onVariantsNeeded((p) => {
     const i = snapRef.current.items.find((x) => x.id === p.id);
-    announce(p.id, p.game, i?.req.gbModId, p.candidates.length);
+    announce(p.id, p.game, i?.req.gbModId, p.candidates.length, p.home ? p.name : undefined);
   })), [announce]);
   useEffect(() => {
     const h = (e: Event) => { const id = (e as CustomEvent<number>).detail; announced.current?.add(id); setPickId(id); };
@@ -191,7 +200,7 @@ function BrowseCommands() {
 }
 
 async function openLink(url: string, games: ReturnType<typeof useGames>) {
-  if (isPairingLink(url)) { await pairFromLink(url); return; }
+  if (isPairingLink(url)) { if (await askPairing(url)) await pairFromLink(url); return; }
   const link = parseGbLink(url);
   if (!link) {
     // a tool's link (a fixer) opens the tool's page, where it downloads
@@ -246,14 +255,26 @@ async function openLink(url: string, games: ReturnType<typeof useGames>) {
   }
 }
 
+/** The row's name when it waits for the mod its files go into. */
+const fixName = (i: QueueItem) => (i.state === "needsChoice" && i.home ? i.req.meta.name || i.req.fileName || t("This archive") : undefined);
+
+/** An answer to that starts so, with the mod's id after it. The last is that the download is a mod of its own (install/addon.rs). */
+const HOME = "home:", ALONE = "home:own";
+
 function VariantPicker({ item, candidates, onClose }: { item: QueueItem; candidates: Candidate[]; onClose: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set(candidates[0] ? [candidates[0].key] : []));
   const [busy, setBusy] = useState(false);
   const name = item.req.meta.name || item.req.fileName || t("This archive");
-  const toggle = (k: string, on: boolean) => setPicked((p) => { const n = new Set(p); if (on) n.add(k); else n.delete(k); return n; });
+  // the mods the files can go into: one of them, the likeliest picked at first
+  const home = item.state === "needsChoice" && !!item.home;
+  const adult = useAdult();
+  const view = adult({ id: item.req.gbModId > 0 ? item.req.gbModId : null, name, nsfw: !!item.req.meta.nsfw, own: "" });
+  const toggle = (k: string, on: boolean) => setPicked((p) => { if (home) return new Set([k]); const n = new Set(p); if (on) n.add(k); else n.delete(k); return n; });
   const all = picked.size === candidates.length;
   const grid = useRef<HTMLDivElement>(null);
-  useSelectAllKey(grid, candidates.length > 1 ? () => setPicked(new Set(candidates.map((c) => c.key))) : null);
+  // looks of the same files: all of them at once would leave only the last
+  const looks = item.state === "needsChoice" && !!item.looks;
+  useSelectAllKey(grid, candidates.length > 1 && !looks && !home ? () => setPicked(new Set(candidates.map((c) => c.key))) : null);
   const keys = useMemo(() => candidates.filter((c) => picked.has(c.key)).map((c) => c.key), [candidates, picked]);
 
   const choose = async () => {
@@ -283,32 +304,36 @@ function VariantPicker({ item, candidates, onClose }: { item: QueueItem; candida
 
   return (
     <Dialog icon="layers" size="lg" className="gb-picker" onClose={onClose}
-      title={tn(candidates.length, "{name} has {n} part inside", "{name} has {n} parts inside", { name })}
+      title={home ? t("Which mod is {name} for?", { name }) : looks ? tn(candidates.length, "{name} has {n} look. Pick the one you want", "{name} has {n} looks. Pick the one you want", { name })
+        : tn(candidates.length, "{name} has {n} part inside", "{name} has {n} parts inside", { name })}
       footer={<>
-        <Button variant="ghost" onClick={() => setPicked(all ? new Set() : new Set(candidates.map((c) => c.key)))}>{all ? t("Pick none") : t("Pick all")}</Button>
-        <Button variant="ghost" icon="layers" disabled={busy} onClick={() => void always()}
-          title={t("Install all of these, and every part of later downloads without asking")}>{t("Always install all")}</Button>
+        {!looks && !home && <Button variant="ghost" onClick={() => setPicked(all ? new Set() : new Set(candidates.map((c) => c.key)))}>{all ? t("Pick none") : t("Pick all")}</Button>}
+        {!looks && !home && <Button variant="ghost" icon="layers" disabled={busy} onClick={() => void always()}
+          title={t("Install all of these, and every part of later downloads without asking")}>{t("Always install all")}</Button>}
         <span className="sp" />
         <Button variant="ghost" disabled={busy} onClick={() => void cancel()} title={t("Cancels this download. Esc closes the window and keeps it waiting in Downloads")}>{t("Don't install")}</Button>
         <Button variant="primary" icon="install" busy={busy} disabled={!keys.length} onClick={() => void choose()}
-          title={t("The parts install as one mod. You can turn each one on or off later in the mod's details")}>
-          {keys.length > 1 ? t("Install {n}", { n: keys.length }) : t("Install chosen")}
+          title={looks || home ? t("Puts these files into the mod they are for. Undo is in the mod's details") : t("The parts install as one mod. You can turn each one on or off later in the mod's details")}>
+          {home ? (picked.has(ALONE) ? t("Install as a separate mod") : t("Put it in")) : keys.length > 1 ? t("Install {n}", { n: keys.length }) : t("Install chosen")}
         </Button>
       </>}>
+      {home && <p className="hint">{t("The files go over the ones in the mod you pick, and Undo puts those back.")}{item.req.gbModId > 0 && ` ${t("gachamod remembers the answer for this page.")}`}</p>}
       <div ref={grid} className="gb-picker-grid">
         {candidates.map((c) => {
           const on = picked.has(c.key);
-          const img = fileUrl(c.preview);
+          // the picture is the download's, or the one of the mod it could go into
+          const see = home ? adult({ id: c.page, name: c.label, nsfw: !!c.nsfw, own: c.key.slice(HOME.length) }) : view;
+          const img = see === "hide" ? undefined : fileUrl(c.preview);
           return (
             <div key={c.key} className={`card gb-variant${on ? " sel" : ""}`}>
               <span className="gb-variant-img">
-                {img ? <LazyImg src={img} alt="" decoding="async" onError={(e) => { e.currentTarget.style.display = "none"; }} /> : <Icon name="image" />}
+                {img ? <LazyImg src={img} alt="" decoding="async" style={see === "blur" ? { filter: "blur(14px)" } : undefined} onError={(e) => { e.currentTarget.style.display = "none"; }} /> : <Icon name="image" />}
               </span>
-              <Checkbox checked={on} onChange={(v) => toggle(c.key, v)} label={<span className="gb-variant-t">{c.label}</span>} />
-              <span className="gb-variant-meta hint">
-                <Badge>{tn(c.iniCount, "{n} ini", "{n} inis")}</Badge><span>{formatBytes(c.size)}</span>
-              </span>
-              {c.key && <span className="gb-variant-path hint mono" title={c.key}>{c.key}</span>}
+              <Checkbox checked={on} onChange={(v) => toggle(c.key, v)} label={<span className="gb-variant-t">{c.key === ALONE ? t("As a separate mod") : c.label}</span>} />
+              {c.size > 0 && <span className="gb-variant-meta hint">
+                {c.iniCount > 0 && <Badge>{tn(c.iniCount, "{n} ini", "{n} inis")}</Badge>}<span>{formatBytes(c.size)}</span>
+              </span>}
+              {c.key && !c.key.startsWith(HOME) && <span className="gb-variant-path hint mono" title={c.key}>{c.key}</span>}
             </div>
           );
         })}

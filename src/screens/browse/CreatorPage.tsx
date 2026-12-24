@@ -1,8 +1,9 @@
 // A GameBanana member's page inside the app ({ view: "browse", user: id }): who they are, their Patreon, Ko-fi and other
 // support pages, follow / favourite / prioritize / block, their mods for this game (newest or most downloaded first),
-// then their mods for other games.
+// then their mods for other games. Right-click anywhere but a card gives their menu, Copy link to this creator first;
+// a click on their name shows the page's link, where another GameBanana link can be pasted (LinkTitle.tsx).
 // Owner: BROWSE area.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { errorText, type GameState } from "../../lib/api";
 import { describedSupport, isAbort, isNotFound, listMods, memberProfile, memberUberstyle, type GbCard, type GbMember } from "../../lib/gamebanana";
 import { setCreatorFlag, useCreatorStyles, useCreators, useNsfw, useHiddenMods, useSupportLinks, useUberstyles } from "../../lib/prefs";
@@ -17,14 +18,28 @@ import { CreatorCard } from "./CreatorCard";
 import { Cubeatar } from "../../ui/Cubeatar";
 import "./uberstyle.css";
 import { Avatar, Badge, Button, Empty, Segmented, Skeleton, Waiting, formatCount } from "../../ui/kit";
-import { menuHandler } from "../../ui/ContextMenu";
 import { creatorItems } from "./menus";
 import { openExternal } from "./actions";
+import { pageMenu } from "./links";
+import { LinkTitle } from "./LinkTitle";
 import { CardSkeleton, ModCard } from "./ModCard";
 import { useLibIndex } from "./state";
 import { moveInGrid } from "../library/gridNav";
 import { gameName, gameShort } from "../../lib/games";
 import { t, tn, tx } from "../../lib/i18n";
+
+/** Mark everything inside a page in the member's Uberstyle, now and as it comes, so no theme rule styles it
+ *  (styles/themeScope.ts). Before anything is painted: the first time as the page mounts, later right after a render. */
+function markUber(page: HTMLElement): () => void {
+  const mark = (el: Element) => {
+    el.setAttribute("data-uber", "");
+    for (const c of el.querySelectorAll("*")) c.setAttribute("data-uber", "");
+  };
+  for (const c of page.children) mark(c);
+  const watch = new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n instanceof Element) mark(n); });
+  watch.observe(page, { childList: true, subtree: true });
+  return () => { watch.disconnect(); for (const el of page.querySelectorAll("[data-uber]")) el.removeAttribute("data-uber"); };
+}
 
 export function CreatorPage({ id, game }: { id: number; game: GameState }) {
   const [member, setMember] = useState<GbMember | null>(null);
@@ -109,9 +124,13 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
   const [cubeFailed, setCubeFailed] = useState<string | null>(null);
   const cube = showStyles && member?.cube && member.cube.src !== cubeFailed ? member.cube : null;
 
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (uber && page.current ? markUber(page.current) : undefined), [!!uber]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <div className={`page gb-creator${uber ? " uber" : ""}`} style={uber ? ({ ...uber.vars, colorScheme: uber.scheme } as CSSProperties) : undefined}>
-      <header className="gb-creator-h" onContextMenu={menuHandler(menu)}>
+    <div ref={page} className={`page gb-creator${uber ? " uber" : ""}`} style={uber ? ({ ...uber.vars, colorScheme: uber.scheme } as CSSProperties) : undefined}
+      onContextMenu={(e) => pageMenu(e, ".gb-creator", menu)}>
+      <header className="gb-creator-h">
         {known ? cube ? (
           <span className="gb-creator-av is-cube">
             <Cubeatar src={cube.src} speed={cube.speed} axes={cube.axes} size={88} title={name} onError={() => setCubeFailed(cube.src)} />
@@ -123,7 +142,7 @@ export function CreatorPage({ id, game }: { id: number; game: GameState }) {
           </span>
         ) : <Skeleton w={88} h={88} round />}
         <div className="gb-creator-who">
-          {known ? <h1 className={`gb-creator-name${own ? ` ${own.className}` : ""}`} style={own?.style}>{name}</h1> : (
+          {known ? <h1 className={`gb-creator-name${own ? ` ${own.className}` : ""}`} style={own?.style}><LinkTitle url={url}>{name}</LinkTitle></h1> : (
             <Waiting what={t("Asking GameBanana about this creator")}>
               <Skeleton w="12rem" h="1.6rem" />
             </Waiting>

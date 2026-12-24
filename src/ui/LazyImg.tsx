@@ -49,17 +49,12 @@ function kindOf(url: string): Kind | null {
   return /^(asset:|https?:\/\/asset\.localhost\/)/i.test(url) ? "local" : "web";
 }
 
-/** The card the picture sits in when the card has `content-visibility: auto`, or else the picture. The four boxes above
- *  the picture are read from the outside in: reading the style of anything inside a card that is skipped (off screen)
- *  makes the browser style that card's insides on the spot, a few milliseconds a card, while the card itself is free. */
-function boxOf(img: Element): Element {
-  const up: Element[] = [];
-  for (let p = img.parentElement; p && up.length < 4; p = p.parentElement) up.push(p);
-  for (let i = up.length - 1; i >= 0; i--) {
-    if (getComputedStyle(up[i]!).getPropertyValue("content-visibility") === "auto") return up[i]!;
-  }
-  return img;
-}
+/** The cards with `content-visibility: auto` (LazyImg.test.ts checks this against the stylesheets). Named here because
+ *  asking the browser (getComputedStyle) for every picture as a page mounts makes it style the page on the spot, Settings'
+ *  hidden pages too: 600 ms of opening Settings. */
+export const SKIPPED_CARDS = ".gb-card, .roster-tile, .mod-card:not(.is-row)";
+/** The card the picture sits in when the card is one of those, or else the picture. */
+const boxOf = (img: Element): Element => img.parentElement?.closest(SKIPPED_CARDS) ?? img;
 
 /** How many screens a box is from the screen along one axis. Behind the way the page scrolls counts three times. */
 function away(start: number, end: number, size: number, d: number): number {

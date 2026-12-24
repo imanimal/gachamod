@@ -36,7 +36,7 @@ export function MadeFixes({ game, modId, only, as = "li" }: {
           {f.possible && <span className="hint fx-made-note">{t("If the mod looks wrong in game, Undo puts the files back as they were")}</span>}
         </span>
         <Button size="sm" variant={f.possible ? "secondary" : "ghost"} icon="undo" busy={busy === f.entry.id} disabled={busy !== null}
-          title={t("Put the mod's files back as they were before this fix")} onClick={() => void back(f)}>{t("Undo")}</Button>
+          title={f.of ? t("Fix all made {n} fixes as one step. Undo puts all of them back", { n: f.of }) : t("Put the mod's files back as they were before this fix")} onClick={() => void back(f)}>{t("Undo")}</Button>
       </Line>
     ))}
   </>);

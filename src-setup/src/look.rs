@@ -20,11 +20,11 @@ const GAMES: &[Game] = &[
     Game { id: "zzz", theme: "zzz", accent: "#ff7a1c", name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", words: &["zzz", "zenless", "eridu", "zzmi"] },
     Game { id: "ww", theme: "ww", accent: "#e9d58a", name: "Wuthering Waves", short: "WuWa", importer: "WWMI", words: &["ww", "wuwa", "wuthering", "solaris", "wwmi"] },
     Game { id: "ef", theme: "ef", accent: "#f2e33a", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", words: &["ef", "endfield", "talos", "efmi"] },
-    Game { id: "hi3", theme: "default", accent: "#59c3f5", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", words: &["hi3", "honkaiimpact", "himi"] },
+    Game { id: "hi3", theme: "hi3", accent: "#59c3f5", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", words: &["hi3", "honkaiimpact", "himi"] },
     Game { id: "pp", theme: "pp", accent: "#7eba72", name: "Petit Planet", short: "Petit Planet", importer: "3DMigoto", words: &["pp", "petit", "petitplanet"] },
 ];
 /// Themes that can be named directly (src/lib/theme-info.ts).
-const THEMES: &[&str] = &["default", "zzz", "gi", "hsr", "ww", "ef", "pp", "dot", "clay"];
+const THEMES: &[&str] = &["default", "zzz", "gi", "hsr", "ww", "ef", "pp", "hi3", "dot", "clay"];
 
 fn game_look(g: &Game, source: &str) -> Value {
     json!({ "theme": g.theme, "game": { "id": g.id, "name": g.name, "short": g.short, "importer": g.importer, "accent": g.accent }, "source": source })
@@ -109,7 +109,7 @@ pub fn game_names(id: &str) -> Option<(&'static str, &'static str, &'static str)
 }
 
 /// The languages gachamod has (src/lib/i18n), and "auto" for Windows' language.
-const LANGS: &[&str] = &["auto", "en", "zh-CN", "es", "pt-BR", "ru"];
+const LANGS: &[&str] = &["auto", "en", "zh-CN", "zh-TW", "ja", "ko", "es", "pt-BR", "ru"];
 
 /// The language gachamod was last in (look.json), so setup opens in it.
 pub fn app_lang() -> Option<String> {
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(theme(in_text("gachamod-setup (WuWa).exe", "t")), "ww");
         assert_eq!(theme(in_text("Gachamod Star-Rail setup.exe", "t")), "hsr");
         assert_eq!(theme(in_text("https://example.com/get?theme=endfield", "t")), "ef");
-        assert_eq!(theme(in_text("https://example.com/get?game=hi3", "t")), "default");
+        assert_eq!(theme(in_text("https://example.com/get?game=hi3", "t")), "hi3");
         assert_eq!(theme(in_text("https://example.com/?theme=clay", "t")), "clay");
         assert_eq!(theme(in_text("gachamod-setup-PetitPlanet.exe", "t")), "pp");
         assert_eq!(theme(in_text("https://example.com/get?game=pp", "t")), "pp");

@@ -67,6 +67,15 @@ export function skinOf(mod: Pick<ModEntry, "outfit">, tabs: Outfit[]): string {
   return mod.outfit && tabs.some((o) => o.id === mod.outfit) ? mod.outfit : USUAL_LOOK;
 }
 
+/** What a drop on `character`'s tab for `outfit` (USUAL_LOOK for Default) changes on a mod (screens/library/drops.ts),
+ *  or null when it is under that tab already: the outfit as the user's pick, and the character when the mod was
+ *  someone else's. Undo writes back the old values: the old pick, or "" so gachamod finds the outfit again. */
+export function outfitDropPatch(m: Pick<ModEntry, "character" | "outfit" | "outfitSet">, character: string, outfit: string): { outfit: string; character?: string } | null {
+  const mine = (m.character ?? "").toLowerCase() === character.toLowerCase();
+  if (mine && (m.outfit ?? USUAL_LOOK) === outfit) return null;
+  return mine ? { outfit } : { character, outfit };
+}
+
 /** The tab a route's `outfit` picks: that outfit's when it has a tab, else the usual outfit's. */
 export function pickedSkin(outfit: string | null | undefined, tabs: Outfit[]): string {
   return outfit && tabs.some((o) => o.id === outfit) ? outfit : USUAL_LOOK;

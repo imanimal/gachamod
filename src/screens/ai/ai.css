@@ -6,7 +6,7 @@
 .ai-step.dim:focus-within, .ai-step.dim:hover { opacity: 1; }
 .ai-step-h { display: flex; align-items: center; gap: var(--s-2); margin: 0; font-size: 1rem; }
 .ai-n { display: inline-grid; place-items: center; width: 1.45rem; height: 1.45rem; border-radius: var(--radius-pill);
-  background: var(--accent-soft); color: var(--accent); font-size: .8rem; font-weight: 750; flex: none; }
+  background: var(--accent-soft); color: var(--text); font-size: .8rem; font-weight: 750; flex: none; }
 .ai-goals, .ai-bots { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .ai-bot-row { display: flex; flex-direction: column; gap: var(--s-1); }
 .ai-key { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -15,6 +15,8 @@
 .ai-key-offer summary { cursor: pointer; color: var(--text-2); font-size: var(--t-small); }
 .ai-key-offer[open] summary { margin-bottom: var(--s-2); }
 .ai-bot-here { margin-left: var(--s-2); font-size: var(--t-meta); color: var(--text-3); }
+/* on a picked or hovered chatbot it takes the pill's own ink */
+.chip:is(.on, :hover) .ai-bot-here { color: inherit; }
 /* the prompt being built again after a change: what's shown is the last one, dimmed, under a line that says so */
 .ai-building { display: flex; align-items: center; gap: var(--s-2); }
 .ai-shares.is-stale > :not(.ai-building) { opacity: .5; }
@@ -75,3 +77,5 @@ html.pad .ai-done .btn:focus { outline-offset: -3px; box-shadow: none; }
 .ai-think { margin: var(--s-1) 0 0; max-height: 14rem; overflow: auto; overscroll-behavior: contain; padding: var(--s-3); border-radius: var(--radius-sm);
   background: var(--bg-2); border: 1px solid var(--line); font-family: inherit; font-size: var(--t-small); color: var(--text-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-problem { white-space: pre-line; overflow-wrap: anywhere; }
+.ai-asks { display: flex; flex-direction: column; gap: var(--s-3); }

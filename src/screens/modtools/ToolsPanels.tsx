@@ -24,6 +24,7 @@ import { SharedParts } from "./ModInsides";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
 import { filtering, filterWords, showsPanel, textMatches, useProblemFilter } from "./problemFilter";
+import { clashLineKeys } from "./clashKeys";
 
 /** Skipped mods grouped by why, so one reason is said once. */
 function byReason(list: ModSkip[]): Array<[string, string[]]> {
@@ -41,7 +42,7 @@ function useMounted() {
 /** Load a list for the current game; Todo (a part not built yet) quietly gives an empty list. A load that fails keeps
  *  the last list for this game and says why in `error`, so a failed check never reads as "nothing found". */
 /** `loading` is true until the latest load (the first, or one asked for by `reload`) answers. */
-function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; error: string | null; loading: boolean; reload: () => void } {
+function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | null; list: T[] | null; error: string | null; loading: boolean; reload: () => void; change: (f: (list: T[]) => T[]) => void } {
   const game = useGame()?.id ?? null;
   const [tick, setTick] = useState(0);
   // the load that answered last, so a reload still running shows while the old list stays up
@@ -61,8 +62,10 @@ function useGameList<T>(load: (game: string) => Promise<T[]>): { game: string | 
     return () => { live = false; };
   }, [game, tick]);
   const reload = useCallback(() => setTick((n) => n + 1), []);
+  // what a click did shows at once; the load after it says the rest
+  const change = useCallback((f: (list: T[]) => T[]) => setState((s) => (s.list ? { ...s, list: f(s.list) } : s)), []);
   const mine = state.game === game;
-  return { game, list: mine ? state.list : null, error: mine ? state.error : null, loading: !!game && (!mine || state.tick !== tick), reload };
+  return { game, list: mine ? state.list : null, error: mine ? state.error : null, loading: !!game && (!mine || state.tick !== tick), reload, change };
 }
 
 /** A check that failed: why, and a way to run it again. With a list from an earlier check, a line above that list. */
@@ -81,8 +84,10 @@ const Loading = ({ what }: { what: string }) => <Waiting what={what} className="
 
 // ── conflicts ──
 
+const sameMods = (a: ConflictGroup, b: ConflictGroup) => a.mods.length === b.mods.length && a.mods.every((m, i) => m.modId === b.mods[i]!.modId);
+
 export function ConflictsPanel() {
-  const { game, list, error, loading, reload } = useGameList<ConflictGroup>(modtools.conflicts);
+  const { game, list, error, loading, reload, change } = useGameList<ConflictGroup>(modtools.conflicts);
   const checked = useProgress("conflicts_scan");
   const [busy, setBusy] = useState<string | null>(null);
   const live = useMounted();
@@ -97,17 +102,18 @@ export function ConflictsPanel() {
   // Undo and changes made elsewhere (a mod's details) show here too
   useEffect(() => onApp((e) => { if (e.type === "library-refresh" && e.game === game) reload(); }), [game, reload]);
 
-  const act = (tag: string, job: () => Promise<unknown>) => {
+  /** `then`: what the list says once it is done. */
+  const act = (tag: string, job: () => Promise<unknown>, then?: (list: ConflictGroup[]) => ConflictGroup[]) => {
     setBusy(tag);
     job()
-      .then(() => { if (live.current) reload(); })
+      .then(() => { if (live.current) { if (then) change(then); reload(); } })
       .catch((e) => toast(errorText(e), true))
       .finally(() => { if (live.current) setBusy(null); });
   };
   const keep = (g: ConflictGroup, keepId: string) => {
     if (!game) return;
     const others = g.mods.filter((m) => m.modId !== keepId);
-    act(keepId, () => turnOff(game, others.map((m) => m.modId), others.map((m) => m.name)).then(() => emitApp({ type: "library-refresh", game })));
+    act(keepId, () => turnOff(game, others.map((m) => m.modId), others.map((m) => m.name)).then(() => emitApp({ type: "library-refresh", game })), (l) => l.filter((x) => !sameMods(x, g)));
   };
   const ids = (g: ConflictGroup) => g.mods.map((m) => m.modId);
   const names = (g: ConflictGroup) => g.mods.map((m) => m.name);
@@ -119,7 +125,7 @@ export function ConflictsPanel() {
         {shown && shown.length > 1 && (
           <Button size="sm" variant="ghost" icon="hide" busy={busy === "i:all"} disabled={!!busy}
             title={t("Stop listing every conflict here. Nothing in the mods changes, and they move to Ignored below")}
-            onClick={() => game && act("i:all", () => ignoreConflicts(game, shown.map(ids)))}>{t("Ignore all")}</Button>
+            onClick={() => game && act("i:all", () => ignoreConflicts(game, shown.map(ids)), (l) => l.map((x) => (shown.some((g) => sameMods(x, g)) ? { ...x, ignored: true } : x)))}>{t("Ignore all")}</Button>
         )}
         <Button size="sm" variant="ghost" icon="refresh" onClick={reload} busy={loading} progress={checked} disabled={!list && !error}
           title={loading ? t("Looking for mods that clash") : t("Look for conflicts again")}>{loading ? t("Checking…") : t("Check again")}</Button>
@@ -140,7 +146,7 @@ export function ConflictsPanel() {
                   <span className="grow"><SharedParts n={g.hashes.length} parts={g.mods[0]?.parts ?? g.hashes} /></span>
                   <Button size="sm" variant="ghost" icon="hide" busy={busy === `i:${key}`} disabled={!!busy}
                     title={t("Stop listing this conflict. Nothing in the mods changes, and it moves to Ignored below")}
-                    onClick={() => game && act(`i:${key}`, () => ignoreConflict(game, ids(g), names(g)))}>{t("Ignore")}</Button>
+                    onClick={() => game && act(`i:${key}`, () => ignoreConflict(game, ids(g), names(g)), (l) => l.map((x) => (sameMods(x, g) ? { ...x, ignored: true } : x)))}>{t("Ignore")}</Button>
                 </div>
                 <ul className="tp-conflict-mods">
                   {g.mods.map((m) => {
@@ -173,7 +179,7 @@ export function ConflictsPanel() {
                 <li key={key} className="tp-conflict-mod row">
                   <span className="grow">{oxford(names(g))} <span className="hint">({tn(g.hashes.length, "{n} shared part", "{n} shared parts")})</span></span>
                   <Button size="sm" variant="ghost" busy={busy === `u:${key}`} disabled={!!busy} title={t("Warn about these mods again")}
-                    onClick={() => game && act(`u:${key}`, () => ignoreConflict(game, ids(g), names(g), false))}>{t("Stop ignoring")}</Button>
+                    onClick={() => game && act(`u:${key}`, () => ignoreConflict(game, ids(g), names(g), false), (l) => l.map((x) => (sameMods(x, g) ? { ...x, ignored: false } : x)))}>{t("Stop ignoring")}</Button>
                 </li>
               );
             })}
@@ -278,8 +284,8 @@ export function KeyClashesPanel() {
         <p className="tp-none muted">{ignored.length ? t("No two mods that are on react to the same key, apart from the clashes you ignore.") : t("No two mods that are on react to the same key.")}</p>
       ) : (
         <ul className="kc-list">
-          {shown.map((c) => (
-            <li key={c.keys.map((k) => `${k.modId}|${k.section}|${k.field}|${k.index}`).join(",")} className="kc-item">
+          {shown.map((c) => { const lineKeys = clashLineKeys(c.keys); return (
+            <li key={lineKeys.join(",")} className="kc-item">
               <div className="kc-h row">
                 <span className="kbd">{c.label}</span>
                 <span className="hint grow">{modCount(c)}</span>
@@ -288,8 +294,8 @@ export function KeyClashesPanel() {
                   onClick={() => game && ignoreClash(game, c, true)}>{t("Ignore")}</Button>
               </div>
               <ul className="kc-mods">
-                {c.keys.map((k) => (
-                  <li key={`${k.modId}|${k.section}|${k.field}|${k.index}`} className="kc-mod">
+                {c.keys.map((k, i) => (
+                  <li key={lineKeys[i]} className="kc-mod">
                     <span className="kc-name">
                       <ModLink game={game} modId={k.modId} name={k.name} />
                       <span className="hint">{k.onScreen ? t("{what}, only while on screen", { what: k.what }) : t("{what}, any time", { what: k.what })}</span>
@@ -309,7 +315,7 @@ export function KeyClashesPanel() {
                 ))}
               </ul>
             </li>
-          ))}
+          ); })}
         </ul>
       )}
       {ignored.length > 0 && (
@@ -372,7 +378,7 @@ export function KeyClashesPanel() {
             ))}
           </ul>
           {aiShown("useful") && game && (
-            <Button size="sm" variant="ghost" icon="ai" title={t("Ask the AI helper which part of these mods draws the character, then apply the answer. Takes a strong chatbot, like {model}", { model: "Claude Opus 5.5" })}
+            <Button size="sm" variant="ghost" icon="ai" title={t("Ask the AI helper which part of these mods draws the character, then apply the answer. Takes a strong chatbot, like the newest Claude Opus")}
               onClick={() => askAi({ kind: "keys-offscreen", game, modIds: skipped.slice(0, 8).map((s) => s.modId) })}>{t("Ask the AI helper")}</Button>
           )}
         </div>
@@ -414,7 +420,7 @@ export function HashLookupPanel() {
         <div className="grow">
           <TextField value={hash} onChange={setHash} mono placeholder="7a8b9c0d" label={t("Hash")} />
         </div>
-        <Button type="submit" variant="primary" icon="search" busy={busy} progress={found} disabled={!hash.trim()}>{t("Find")}</Button>
+        <Button type="submit" variant="primary" icon="search" busy={busy} progress={found} disabled={!hash.trim()} title={hash.trim() ? undefined : t("Write something first")}>{t("Find")}</Button>
       </form>
       {hits && (hits.list.length === 0 ? (
         <p className="tp-none muted">{t("No mod uses {hash}.", { hash: hits.hash })}</p>
@@ -463,7 +469,7 @@ export function PacksPanel({ copy }: { copy?: boolean }) {
 
   const importOne = async () => {
     try {
-      const files = await dialogs.pickFiles({ title: t("Open a .gachamod file"), extensions: PACK_EXTS });
+      const files = await dialogs.pickFiles({ title: t("Open a .gmod file"), extensions: PACK_EXTS });
       const path = files?.[0] ?? (inTauri() ? null : "C:\Users\Player\Downloads\Ellen skins.gmod");
       if (path) emitApp({ type: "open-pack", path });
     } catch (e) { toast(errorText(e), true); }

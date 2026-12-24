@@ -1,6 +1,7 @@
 //! Parts of a mod: the folders inside a mod folder that hold their own .ini files (an archive's several mods
-//! installed as one, or a mod split into body, hair and weapon). A part is off when its folder name starts with
-//! DISABLED, which 3DMigoto skips, so turning one off leaves the rest of the mod on.
+//! installed as one, a mod another manager kept with its variants in folders of their own, or one split into body, hair
+//! and weapon). A part is off when its folder name starts with DISABLED, which 3DMigoto skips, so turning one off leaves
+//! the rest of the mod on.
 
 use super::*;
 
@@ -8,7 +9,8 @@ use super::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPart {
-    /// The folder's name right now, with DISABLED when off. The key for `set_part`.
+    /// Where the folder is in the mod right now, with DISABLED on its name when off ("DISABLED Night", or
+    /// "Season pack/DISABLED Night" when one folder holds them all). The key for `set_part`.
     pub folder: String,
     /// The folder's name without DISABLED.
     pub name: String,
@@ -17,47 +19,37 @@ pub struct ModPart {
     pub size_bytes: u64,
 }
 
-/// True when an ini (live or turned off by name) is in `dir` or below it.
-fn holds_ini(dir: &Path, depth: u32) -> bool {
-    if depth > 8 { return false; }
-    let Ok(rd) = fs::read_dir(dir) else { return false };
-    let mut kids = Vec::new();
-    for e in rd.flatten() {
-        let Ok(ft) = e.file_type() else { continue };
-        let name = e.file_name().to_string_lossy().into_owned();
-        if ft.is_file() && (is_ini(&name) || is_off_ini(&name)) { return true; }
-        if ft.is_dir() && !skip_dir(&name) { kids.push(e.path()); }
-    }
-    kids.iter().any(|k| holds_ini(k, depth + 1))
-}
-
-/// The parts of the mod folder `dir`. Empty when there's nothing to choose between: no sub-folder with an ini, or
-/// only one and no ini next to it (that one folder is the whole mod).
+/// The parts of the mod folder `dir` (`Listing::part_folders`). Empty when there's nothing to choose between.
 pub fn parts_in(dir: &Path) -> Vec<ModPart> {
-    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
-    let mut root_ini = false;
-    let mut found = Vec::new();
-    for e in rd.flatten() {
-        let Ok(ft) = e.file_type() else { continue };
-        let folder = e.file_name().to_string_lossy().into_owned();
-        if ft.is_file() {
-            if is_ini(&folder) && !is_disabled_name(&folder) { root_ini = true; }
-            continue;
-        }
-        if !ft.is_dir() || skip_dir(&folder) || !holds_ini(&e.path(), 0) { continue; }
-        found.push((folder, e.path()));
-    }
-    // nothing to choose between, so no sizes or ini counts to read (most mods)
-    if found.len() < 2 && !(root_ini && found.len() == 1) { return Vec::new(); }
-    let mut out: Vec<ModPart> = found.into_iter().map(|(folder, path)| {
-        let f = dir_facts(&path);
-        let enabled = !is_disabled_name(&folder);
+    let here = Listing::whole(dir);
+    let mut out: Vec<ModPart> = here.part_folders().into_iter().map(|d| {
+        let f = d.inside.facts();
+        let enabled = !is_disabled_name(&d.name);
         // a part that is off counts its inis as if it were on, so the list says what turning it on brings
-        let inis = if enabled { f.inis } else { ini::mod_inis(&path).len() as u32 };
-        ModPart { name: display_folder(&folder).to_string(), folder, enabled, ini_count: inis, size_bytes: f.size }
+        let inis = if enabled { f.inis } else { ini::mod_inis(&d.path).len() as u32 };
+        ModPart { name: display_folder(&d.name).to_string(), folder: rel_of(dir, &d.path).unwrap_or_else(|| d.name.clone()), enabled, ini_count: inis, size_bytes: f.size }
     }).collect();
     out.sort_by_key(|p| p.name.to_lowercase());
     out
+}
+
+/// Two folders are looks of one thing, so only one of them can show: each draws at least half of the meshes the other
+/// draws, or, with no mesh on either side, most of the textures they swap are the same. A weapon beside an outfit, the
+/// normal and the ultimate model, or a sword and its sheath share some hashes and belong on together. Checked by hand on
+/// the inis of 600 archives from GameBanana with several folders.
+pub(crate) fn same_look(a: &ini::QuickFacts, b: &ini::QuickFacts) -> bool {
+    // a mesh named without a first index is the whole mesh, whatever pieces the other side names
+    fn met(of: &[(String, String)], by: &[(String, String)]) -> usize {
+        let whole: HashSet<&str> = by.iter().filter(|(_, i)| i.is_empty()).map(|(h, _)| h.as_str()).collect();
+        let any: HashSet<&str> = by.iter().map(|(h, _)| h.as_str()).collect();
+        let exact: HashSet<&(String, String)> = by.iter().collect();
+        of.iter().filter(|m| exact.contains(m) || whole.contains(m.0.as_str()) || (m.1.is_empty() && any.contains(m.0.as_str()))).count()
+    }
+    match (a.draws.is_empty(), b.draws.is_empty()) {
+        (false, false) => met(&a.draws, &b.draws) * 2 >= a.draws.len() && met(&b.draws, &a.draws) * 2 >= b.draws.len(),
+        (true, true) => a.swaps.iter().filter(|h| b.swaps.contains(h)).count() * 2 > a.swaps.len().max(b.swaps.len()),
+        _ => false,
+    }
 }
 
 /// The parts of a mod in the library.
@@ -78,7 +70,7 @@ pub fn set_part(db: &Db, game: &str, id: &str, folder: &str, on: bool) -> Result
     let cx = ctx(db, game)?;
     let dir = PathBuf::from(&e.path);
     let part = parts_in(&dir).into_iter().find(|p| p.folder == folder)
-        .ok_or_else(|| Error::Invalid(format!("{} has no part named \"{}\" anymore. Reopen it to refresh the list", e.name, display_folder(folder))))?;
+        .ok_or_else(|| Error::Invalid(format!("{} has no part named \"{}\" anymore. Reopen it to refresh the list", e.name, display_folder(folder.rsplit('/').next().unwrap_or(folder)))))?;
     if part.enabled == on { return Ok(e); }
     let key = part_key(&e.id, &part.name);
     let rel = |f: &str| format!("{}/{f}", e.rel_path);
@@ -89,20 +81,21 @@ pub fn set_part(db: &Db, game: &str, id: &str, folder: &str, on: bool) -> Result
         }
     }
     let want = if on { part.name.clone() } else { format!("{DISABLED_PREFIX}{}", part.name) };
-    let new = unique_child(&dir, &want);
+    let old = dir.join(&part.folder);
+    let new = unique_child(old.parent().unwrap_or(&dir), &want);
     // the part's rename and the mod's sidecar start no scan: add_folder below reads the mod again
     crate::watch::expect(game, &[&dir]);
-    rename_dir(&dir.join(&part.folder), &new)?;
+    rename_dir(&old, &new)?;
 
     if on && e.loaded() && !cx.running {
         if let (Some(imp), Ok(vals)) = (&cx.importer, kept_vars(db, game, &key)) {
-            if !vals.is_empty() && ini::set_user_vars(imp, &rel(&name_of(&new)), &vals).is_ok() {
+            if !vals.is_empty() && ini::set_user_vars(imp, &rel(&rel_of(&dir, &new).unwrap_or_else(|| name_of(&new))), &vals).is_ok() {
                 let _ = db.conn.execute("DELETE FROM mod_vars WHERE game = ?1 AND mod_id = ?2", params![game, key]);
             }
         }
     }
-    let entry = add_folder(db, game, &dir, None)?;
-    crate::live::regate(db, game);
+    let entry = crate::progress::aside(0.0, 0.5, || add_folder(db, game, &dir, None))?;
+    crate::progress::aside(0.5, 1.0, || crate::live::regate(db, game));
     Ok(entry)
 }
 
@@ -139,17 +132,16 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
     fs::create_dir(&top)?;
 
     // every folder moves first; when one can't, the ones moved go back, so a failure leaves the mods as they were
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut shown: Vec<ini::QuickFacts> = Vec::new();
     let mut placed: Vec<(PathBuf, PathBuf, bool, Vec<VarValue>)> = Vec::new();
-    for (n, (m, name)) in mods.iter().zip(&part_names).enumerate() {
-        crate::progress::step(n, mods.len());
+    for (m, name) in crate::progress::each(mods.iter().zip(&part_names)) {
         let dir = PathBuf::from(&m.path);
         // options as they are now: from d3dx_user.ini when on, else gachamod's own store
         let mut own = if m.loaded() { cx.importer.as_ref().and_then(|imp| ini::user_vars(imp, &m.rel_path).ok()).unwrap_or_default() } else { Vec::new() };
         own.extend(kept_vars(db, game, &m.id).unwrap_or_default());
-        let hashes = ini::quick_facts(&dir).hashes;
-        let on = !hashes.iter().any(|h| seen.contains(h));
-        if on { seen.extend(hashes); }
+        let facts = ini::quick_facts(&dir);
+        let on = !shown.iter().any(|s| same_look(s, &facts));
+        if on { shown.push(facts); }
         let part = crate::install::sanitize_name(name);
         let want = if on { part.clone() } else { format!("{DISABLED_PREFIX}{part}") };
         let target = unique_child(&top, &want);
@@ -195,7 +187,7 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
         keep_vars(db, game, &entry.id, &vars, true)?;
         if entry.loaded() && !cx.running { write_kept(db, &cx, &entry); }
     }
-    crate::live::regate(db, game);
+    crate::progress::aside(1.0, 1.0, || crate::live::regate(db, game));
     let mut change = ModChange { changed: vec![entry], removed: mods[1..].iter().map(|m| m.id.clone()).collect(), ..Default::default() };
     change.notes.push(format!("Combined {} mods into {base}", mods.len()));
     if !parts_off.is_empty() {

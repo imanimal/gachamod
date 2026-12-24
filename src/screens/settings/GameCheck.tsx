@@ -15,9 +15,10 @@ import { reloadLive, setAll, setTester, useLive } from "../ingame/data";
 import { useProgress } from "../../lib/progress";
 import { play } from "../home/PlayButton";
 import "../ingame/ingame.css";
-import { TilePic, useAdultBlur } from "../ingame/TilePic";
+import { TilePic, useAdultView } from "../ingame/TilePic";
 import { t, tb, tn, tx } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
+import { stillBusy } from "../../lib/clickWait";
 
 /** Where the test shows (once, in App). It tests the game picked in the sidebar when it opened. */
 export function GameCheckHost() {
@@ -124,7 +125,7 @@ function Check({ game, onClose }: { game: GameState; onClose: () => void }) {
   const [contact, setContact] = useState("");
   const [logs, setLogs] = useState(true);
   const send = async () => {
-    if (sending) return;
+    if (sending) { stillBusy(); return; }
     setSending(true);
     try {
       await gameCheck.send({ game: game.id, steps, notes: notes.trim() || undefined, contact: contact.trim() || undefined, logs });
@@ -250,7 +251,7 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
   const [picked, setPicked] = useState<{ slot: number; at: number; send: boolean } | null>(null);
   const [saved, setSaved] = useState<"wait" | "yes" | "no" | null>(null);
   const [busy, setBusy] = useState(false);
-  const blurOf = useAdultBlur(game.id);
+  const viewOf = useAdultView(game.id);
   const name = gameName(setup);
   const pick = async (slot: number) => {
     setBusy(true);
@@ -284,7 +285,7 @@ function PickStep({ game, setup, group, groups, onGroup, note, answer }:
         return (
           <button key={m.modId} type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}`} disabled={busy || on} onClick={() => void pick(m.slot)}
             title={on ? t("{mod} is showing", { mod: m.name }) : t("Show {mod}", { mod: m.name })}>
-            <span className={`live-thumb${blurOf(m.modId, m.name) ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
+            <span className={`live-thumb${viewOf(m.modId, m.name) === "blur" ? " blur" : ""}`}><TilePic view={viewOf(m.modId, m.name)} preview={m.preview} thumb={m.thumb} /></span>
             <span className="live-chip-t">{m.name}</span>
             {on && <Icon name="check" className="live-chip-on" />}
           </button>

@@ -9,7 +9,7 @@ import { possibleFixNote } from "../../lib/fixes";
 import { applyFix, fixHint, fixLabel, isPossibleFix } from "./problems";
 
 const icon = (f: ProblemFix, m: ModProblems) =>
-  f.kind === "on" ? "power" as const : f.kind === "find" || (f.kind === "page" && !m.source) ? "search" as const : f.kind === "page" ? "browse" as const : "wand" as const;
+  f.kind === "on" ? "power" as const : f.kind === "loader" ? "external" as const : f.kind === "find" || (f.kind === "page" && !m.source) ? "search" as const : f.kind === "page" ? "browse" as const : "wand" as const;
 
 /** One fix. "keep" makes the first variant the default and lists the others in a menu. */
 export function FixButton({ game, m, fix, busyKey, busy, run, onDone }: {

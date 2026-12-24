@@ -98,6 +98,11 @@ pub struct ModKeys {
 #[serde(rename_all = "camelCase")]
 pub struct KeyTarget { pub ini: String, pub section: String, pub field: String, pub index: u32 }
 
+/// A key line on the number pad, with the key proposed for it. `to` is None when no key is free.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NumpadMove { pub ini: String, pub section: String, pub field: String, pub index: u32, pub label: String, pub to: Option<String> }
+
 /// A section that draws the character, picked by hand or by the AI helper.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -268,7 +273,7 @@ impl Doc {
         self.ends.insert(at, self.nl);
     }
 
-    fn remove(&mut self, at: usize) { self.lines.remove(at); self.ends.remove(at); }
+    pub(crate) fn remove(&mut self, at: usize) { self.lines.remove(at); self.ends.remove(at); }
 }
 
 #[derive(Debug, Clone)]
@@ -276,7 +281,7 @@ struct Sec { name: String, lower: String, head: usize, end: usize }
 
 pub(crate) fn header_name(line: &str) -> Option<&str> {
     let t = line.trim();
-    let r = t.strip_prefix('[')?;
+    let r = t.strip_prefix('[').filter(|_| !crate::live::is_list(t))?;
     Some(r.find(']').map(|i| &r[..i]).unwrap_or(r).trim())
 }
 
@@ -824,6 +829,15 @@ const PAD_BUTTONS: [&str; 17] = [
     "DPAD_LEFT", "DPAD_RIGHT", "A", "B", "X", "Y", "START", "BACK", "GUIDE",
 ];
 
+/// Whether the loader can read a whole `key =` line ("ctrl no_shift VK_F6"). It drops one with a word it doesn't know.
+pub(crate) fn readable(value: &str) -> bool {
+    value.split_whitespace().all(|t| {
+        let t = t.to_ascii_lowercase();
+        let one = |t: &str| MODS.contains(&t) || pad_token(t).is_some() || vk_code(t).is_some();
+        t == "no_modifiers" || one(&t) || t.strip_prefix("no_").is_some_and(one)
+    })
+}
+
 /// A pad button token ("XB_A", "xb2_dpad_up") as 3DMigoto spells it, and the button without the pad number.
 fn pad_token(token: &str) -> Option<(String, String)> {
     let up = token.trim().to_ascii_uppercase();
@@ -985,14 +999,19 @@ fn rebind_doc(doc: &mut Doc, rel: &str, t: &KeyTarget, binding: &str) -> Result<
     let new_value = compose(&old_value, binding)?;
     let labels = (ini::binding_label(&old_value), ini::binding_label(&new_value));
     if new_value == old_value { return Ok(labels); }
-    let new_line = with_value(&line.raw, &new_value);
+    put_value(doc, &line, &new_value);
+    Ok(labels)
+}
+
+/// Write a key line's new value, keeping the author's line in the marker above it.
+fn put_value(doc: &mut Doc, line: &LineAt, value: &str) {
+    let new_line = with_value(&line.raw, value);
     match &line.was {
         // back to what the author had: drop the marker
-        Some(orig) if line_value(orig) == new_value => { doc.lines[line.at] = orig.clone(); doc.remove(line.at - 1); }
+        Some(orig) if line_value(orig) == value => { doc.lines[line.at] = orig.clone(); doc.remove(line.at - 1); }
         Some(_) => doc.lines[line.at] = new_line,
         None => { doc.lines[line.at] = new_line; doc.insert(line.at, format!("{KEY_WAS}{}", line.raw)); }
     }
-    Ok(labels)
 }
 
 /// Turn every key line of a section off or on.
@@ -1328,8 +1347,8 @@ pub fn rebind(db: &Db, game: &str, id: &str, target: &KeyTarget, binding: &str) 
     finish(db, game, &m, &mut docs, &format!("Changed {old} to {new} in {}", m.name), note)
 }
 
-/// What else the new key does: the mod's other toggles on it and gachamod's own keys ("Ctrl+Alt+J also changes
-/// Jacket"). The change still goes through; this is said with it.
+/// What else the new key does, a sentence each: the mod's other toggles on it and gachamod's own keys ("Ctrl+Alt+J
+/// also changes Jacket"). The change still goes through; this is said with it.
 fn clash_note(db: &Db, game: &str, before: &ModKeys, t: &KeyTarget, binding: &str, label: &str) -> Option<String> {
     let ini = t.ini.replace('\\', "/");
     let is_target = |e: &KeyEntry| e.ini.eq_ignore_ascii_case(&ini) && e.section.eq_ignore_ascii_case(&t.section);
@@ -1348,7 +1367,138 @@ fn clash_note(db: &Db, game: &str, before: &ModKeys, t: &KeyTarget, binding: &st
     if list.on && own(&list.key) { what.push("shows the key list".into()); }
     if own(&crate::devtools::key_name(game)) { what.push("reloads mods in game".into()); }
     if what.is_empty() { return None; }
-    Some(format!("{label} also {}", what.join(" and ")))
+    Some(what.iter().map(|w| format!("{label} also {w}")).collect::<Vec<_>>().join(". "))
+}
+
+// ── number pad keys ──
+
+fn numpad_code(token: &str) -> Option<u32> { vk_code(token).filter(|c| matches!(c, 0x60..=0x6B | 0x6D..=0x6F)) }
+
+/// A line that fires from the number pad: which pad key, and the modifiers held with it.
+struct PadLine { doc: usize, line: LineAt, code: u32, held: Vec<&'static str>, to: Option<String> }
+
+fn pad_lines(docs: &[IniDoc]) -> Vec<(String, PadLine)> {
+    let mut out = Vec::new();
+    for (di, d) in docs.iter().enumerate() {
+        for s in sections(&d.doc).iter().filter(|s| is_key_section(&s.lower)) {
+            for line in key_lines(&d.doc, s) {
+                let value = line_value(&line.raw);
+                if line.off || is_pad_binding(&value) || !readable(&value) { continue; }
+                let Some(code) = value.split_whitespace().find_map(numpad_code) else { continue };
+                let held = MODS.iter().copied().filter(|m| value.split_whitespace().any(|t| t.eq_ignore_ascii_case(m))).collect();
+                out.push((s.name.clone(), PadLine { doc: di, line, code, held, to: None }));
+            }
+        }
+    }
+    out
+}
+
+/// `old` moved to `key`, with `add` (none when empty) held on top of the author's modifiers. Ctrl and Alt are ruled
+/// out where they aren't held, so Ctrl+F8 and Shift+F8 never both fire on one press; a plain key rules out Shift too.
+fn moved_value(old: &str, held: &[&str], add: &str, key: &str) -> Option<String> {
+    let mut hold: Vec<&str> = held.to_vec();
+    if !add.is_empty() && !hold.contains(&add) { hold.push(add); }
+    let old: Vec<String> = old.split_whitespace().map(str::to_ascii_lowercase).collect();
+    let any = old.iter().any(|t| t == "no_modifiers");
+    let mut words: Vec<String> = ["ctrl", "alt", "shift"].into_iter()
+        .filter(|m| !hold.contains(m) && (*m != "shift" || add.is_empty() || any || old.iter().any(|t| t == "no_shift")))
+        .map(|m| format!("no_{m}")).collect();
+    words.extend(hold.iter().map(|m| m.to_string()));
+    words.push(key.to_string());
+    compose("", &words.join(" ")).ok()
+}
+
+/// Keys a new binding stays off: the mod's other keys, the keys of the other mods that are on, gachamod's own and
+/// the reload key.
+fn taken_keys(db: &Db, game: &str, m: &ModEntry, docs: &[IniDoc], moving: &[(String, PadLine)]) -> Result<Vec<Combo>> {
+    let mut taken = Vec::new();
+    for (di, d) in docs.iter().enumerate() {
+        for s in sections(&d.doc).iter().filter(|s| is_key_section(&s.lower)) {
+            for l in key_lines(&d.doc, s) {
+                if !moving.iter().any(|(_, p)| p.doc == di && p.line.at == l.at) { taken.extend(combo(&line_value(&l.raw))); }
+            }
+        }
+    }
+    let others = crate::library::list(db, game)?;
+    for o in others.iter().filter(|o| o.id != m.id && o.loaded() && o.has_keys && Path::new(&o.path).is_dir()) {
+        let k = keys_in(&o.id, Path::new(&o.path));
+        taken.extend(k.keys.iter().flat_map(|e| &e.lines).filter(|l| !l.off).filter_map(|l| combo(&l.value)));
+    }
+    let menu = crate::live::menu_settings(db, game);
+    taken.extend(menu.binds.values().flatten().filter_map(|b| combo(b)));
+    let mut ours = crate::hotkeys::combos(db).unwrap_or_default();
+    ours.extend([menu.key, crate::keylist::settings(db, game).key, crate::devtools::reload_key(db, game).name]);
+    taken.extend(ours.iter().filter_map(|k| combo(&crate::hotkeys::migoto_form(k))));
+    Ok(taken)
+}
+
+/// Give each number pad line a free function key, handed out in the pad's order: F8, F9, F11 and F7 with Ctrl, then
+/// Shift, then Alt, then F8, F9 and F11 alone. Never a digit: the games read it with Alt or Ctrl held too (party
+/// members, skills), so one press would do both. F1 to F5 are left to the games, F6, F10 and F12 to the loaders, and
+/// Alt+F9 records in NVIDIA's app. Lines on the same key get the same new one.
+fn propose(lines: &mut [(String, PadLine)], mut taken: Vec<Combo>) {
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by_key(|&i| (lines[i].1.code, lines[i].1.held.len()));
+    let same = |a: &PadLine, b: &PadLine| a.code == b.code && combo(&line_value(&a.line.raw)) == combo(&line_value(&b.line.raw));
+    let mut heads: Vec<usize> = Vec::new();
+    for &i in &order { if !heads.iter().any(|&h| same(&lines[h].1, &lines[i].1)) { heads.push(i); } }
+    let keys: Vec<(&str, &str)> = ["ctrl", "shift", "alt"].into_iter()
+        .flat_map(|m| ["VK_F8", "VK_F9", "VK_F11", "VK_F7"].map(|f| (m, f)))
+        .filter(|k| *k != ("alt", "VK_F9"))
+        .chain(["VK_F8", "VK_F9", "VK_F11"].map(|f| ("", f))).collect();
+    let mut next = 0;
+    for &h in &heads {
+        let p = &lines[h].1;
+        let found = (next..keys.len()).find_map(|n| {
+            let (add, key) = keys[n];
+            // a plain key only for a line with nothing held: Alt held by the author would make it Alt+F9
+            if add.is_empty() && !p.held.is_empty() { return None; }
+            let value = moved_value(&line_value(&p.line.raw), &p.held, add, key)?;
+            let c = combo(&value)?;
+            (!taken.iter().any(|t| overlap(t, &c))).then_some((n, value, c))
+        });
+        if let Some((n, value, c)) = found {
+            next = n + 1;
+            lines[h].1.to = Some(value);
+            taken.push(c);
+        }
+    }
+    for &i in &order {
+        let to = heads.iter().find(|&&h| same(&lines[h].1, &lines[i].1)).and_then(|&h| lines[h].1.to.clone());
+        lines[i].1.to = to;
+    }
+}
+
+fn numpad_plan(db: &Db, game: &str, m: &ModEntry, docs: &[IniDoc]) -> Result<Vec<(String, PadLine)>> {
+    let mut lines = pad_lines(docs);
+    if !lines.is_empty() {
+        let taken = taken_keys(db, game, m, docs, &lines)?;
+        propose(&mut lines, taken);
+    }
+    Ok(lines)
+}
+
+/// The mod's key lines on the number pad and where each can move.
+pub fn numpad(db: &Db, game: &str, id: &str) -> Result<Vec<NumpadMove>> {
+    let m = mod_of(db, game, id)?;
+    let docs = load(Path::new(&m.path));
+    Ok(numpad_plan(db, game, &m, &docs)?.into_iter().map(|(section, p)| NumpadMove {
+        ini: docs[p.doc].rel.clone(), section, field: p.line.field.into(), index: p.line.index,
+        label: ini::binding_label(&line_value(&p.line.raw)), to: p.to.as_deref().map(ini::binding_label),
+    }).collect())
+}
+
+/// Move every number pad line that has a free key, with one backup. A line with none stays.
+pub fn numpad_move(db: &Db, game: &str, id: &str) -> Result<KeyEdit> {
+    let m = mod_of(db, game, id)?;
+    let mut docs = load(Path::new(&m.path));
+    let mut lines = numpad_plan(db, game, &m, &docs)?;
+    // from the bottom up: a new marker line shifts the lines under it
+    lines.sort_by_key(|(_, p)| std::cmp::Reverse((p.doc, p.line.at)));
+    for (_, p) in &lines {
+        if let Some(value) = &p.to { put_value(&mut docs[p.doc].doc, &p.line, value); }
+    }
+    finish(db, game, &m, &mut docs, &format!("Moved the number pad keys of {}", m.name), None)
 }
 
 pub fn set_off(db: &Db, game: &str, id: &str, ini: &str, section: &str, off: bool) -> Result<KeyEdit> {
@@ -1413,10 +1563,8 @@ pub fn on_screen_all(shared: &crate::db::Shared, game: &str, on: bool) -> Result
     let lock = || shared.lock().map_err(|_| Error::Db("The local database is stuck. Restart gachamod".into()));
     let mods = { crate::library::list(&*lock()?, game)? };
     let mut out = OnScreenAll::default();
-    let total = mods.len();
     let words = character_words(game);
-    for (n, m) in mods.into_iter().enumerate() {
-        crate::progress::step(n, total);
+    for m in crate::progress::each(mods) {
         let dir = PathBuf::from(&m.path);
         if !dir.is_dir() { continue; }
         let mut docs = load(&dir);
@@ -1451,7 +1599,7 @@ pub fn on_screen_all(shared: &crate::db::Shared, game: &str, on: bool) -> Result
 pub fn on_screen_mods(db: &Db, game: &str) -> Result<Vec<OnScreenMod>> {
     let mods = match crate::library::list(db, game) { Ok(l) => l, Err(Error::Todo(_)) => Vec::new(), Err(e) => return Err(e) };
     let mut out = Vec::new();
-    for m in mods.iter().filter(|m| m.has_keys) {
+    for m in crate::progress::each(mods.iter().filter(|m| m.has_keys).collect::<Vec<_>>()) {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let docs = load(dir);
@@ -1528,12 +1676,7 @@ fn set_doc(doc: &mut Doc, section: &str, field: &str, index: u32, value: &str) -
     // a line break in a key value (from a shared .gmod) would start new ini lines
     if value.chars().any(char::is_control) { return false; }
     if value.is_empty() || line_value(&line.raw) == value { return true; }
-    let new_line = with_value(&line.raw, value);
-    match &line.was {
-        Some(orig) if line_value(orig) == value => { doc.lines[line.at] = orig.clone(); doc.remove(line.at - 1); }
-        Some(_) => doc.lines[line.at] = new_line,
-        None => { doc.lines[line.at] = new_line; doc.insert(line.at, format!("{KEY_WAS}{}", line.raw)); }
-    }
+    put_value(doc, &line, value);
     true
 }
 
@@ -1627,9 +1770,8 @@ fn on_key(mods: &[ModEntry], want: &Combo) -> Vec<String> {
 
 fn find_clashes(mods: &[ModEntry]) -> Vec<KeyClash> {
     let mut lines: Vec<ClashLine> = Vec::new();
-    let total = mods.iter().filter(|m| m.enabled && m.has_keys).count();
-    for (n, m) in mods.iter().filter(|m| m.enabled && m.has_keys).enumerate() {
-        crate::progress::step(n, total);
+    let on: Vec<&ModEntry> = mods.iter().filter(|m| m.enabled && m.has_keys).collect();
+    for m in crate::progress::each(on) {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let k = keys_in(&m.id, dir);

@@ -20,7 +20,8 @@ export interface VarInfo { ini: string; var: string; persist: boolean; default: 
 }
 export interface Problem {
   kind: "missing_file" | "bad_ini" | "no_ini" | "no_key" | "missing_section" | "overlap" | "global_trigger"
-    | "duplicate_library" | "missing_library" | "missing_orfix" | string;
+    | "duplicate_library" | "missing_library" | "missing_orfix" | "old_copy"
+    | "undeclared" | "open_if" | "second_section" | "bad_key" | "old_loader" | string;
   detail: string; ini: string | null;
   /** "bad": part of the mod won't show or shows wrong. "warn": may not work, or only in a corner case (a boss, another
    *  skin). "info": harmless, or gachamod couldn't check it. */
@@ -35,12 +36,16 @@ export interface Problem {
  *  "off": `ini` is renamed DISABLED_<name> (a copy of a library the loader already loads).
  *  "orfix": the missing ORFix call (`run = CommandList\global\ORFix\ORFix`, or `\NNFix` for a part with no normal map)
  *  is added after the texture bindings of each part in `inis`, the mod's .ini files that need it.
+ *  "copies": `inis`, old copies of inis that load beside them, are renamed DISABLED_<name>.
+ *  "declare": the variables `ini` asks about get declared. "endif": the `if`s it leaves open get closed. "rename": its
+ *  second sections of one name get names of their own (all three: ini/refused.rs).
+ *  "loader": open XXMI Launcher, which updates `to` (WWMI, EFMI) when it starts.
  *  "on": turn on the mod `modId`, a library the mod uses that is installed but off; `to` is the library's name.
  *  "find": search GameBanana for `to`, a library the mod uses that isn't installed.
  *  "page": open the mod's page (an add-on's ini installed without the mod it goes into; the page says which).
- *  "on", "find" and "page" change no files, so the app makes them itself (problems.ts), not modtools.fix. */
+ *  "on", "find", "page" and "loader" change no files, so the app makes them itself (problems.ts), not modtools.fix. */
 export interface ProblemFix {
-  kind: "point" | "keep" | "off" | "orfix" | "on" | "find" | "page" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
+  kind: "point" | "keep" | "off" | "orfix" | "copies" | "declare" | "endif" | "rename" | "loader" | "on" | "find" | "page" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
   modId?: string | null;
 }
 /** `parts`: the shared parts by their section names ("ZhuYuan.Body.IB (6619364f)"), at most 40. */
@@ -87,6 +92,15 @@ export interface ExportRequest {
   only?: PackOnly;
   /** Leave the profiles out (scopes "game" and "all"). */
   skipProfiles?: boolean;
+  /** Leave out the player's own notes, tags and favourite marks. */
+  skipNotes?: boolean;
+  /** Mods to leave out, by id. */
+  leave?: string[];
+}
+/** A mod to choose from in the share window. `gbModId`: null when it has no link. */
+export interface PlanMod {
+  id: string; game: GameId; name: string; character: string | null; size: number; enabled: boolean; nsfw: boolean;
+  preview: string | null; gbModId: number | null;
 }
 /** Which mods go in: all of them (""), only those turned on, or only those turned off. A profile file keeps all its own. */
 export type PackOnly = "" | "on" | "off";
@@ -95,9 +109,13 @@ export interface ExportPlan {
   profiles: number; suggested: PackFiles;
   /** Mods on and off, and profiles, before `only` and `skipProfiles` leave any out. */
   allOn: number; allOff: number; allProfiles: number;
+  /** Mods with a note, tags or a favourite mark of the player's. */
+  noted: number;
+  /** The mods to choose from: those `only` lets through, also the ones `leave` takes out. */
+  list: PlanMod[];
   /** Names of mods without a link (up to 30). */
   unlinkedNames: string[];
-  /** One "Name: https://gamebanana.com/mods/1" line per linked mod. */
+  /** One "Name by Author: https://gamebanana.com/mods/1" line per linked mod. */
   links: string;
 }
 export interface ExportResult { path: string; size: number; mods: number; links: number; inside: number; profiles: number }
@@ -116,7 +134,17 @@ export interface PackPreview {
   /** Bytes of mod files inside, and about how much the linked mods take. */
   totalSize: number; downloadSize: number;
 }
-export interface ImportOptions { only: number[]; onExisting: "skip" | "replace" | "keep_both"; applyProfile: boolean }
+/** Where a file's mods go: "file" (its own profiles, made new), "new" (a new one called `name`), "profile" (`id`, one that
+ *  is here) or "none" (no profile: turned off). */
+export interface PackInto { kind: "file" | "new" | "profile" | "none"; id: number | null; name: string }
+/** `switch`: and switch to that profile (of the file's: the one in use when it was made). Without it nothing that is on
+ *  here changes, unless `into` is the profile in use. */
+export interface ImportOptions { only: number[]; onExisting: "skip" | "replace" | "keep_both"; into: PackInto; switch: boolean }
+/** Mods of the picked profile an import turns off, by name. `upTo`: some only if a mod that has to download first changes
+ *  the same parts. */
+export interface GoesOff { mods: string[]; upTo: boolean }
+/** What `packs.undo` needs to take an import back, one per game. Passed on as it came. */
+export interface PackUndo { game: GameId; mods: string[]; replaced: string[]; made: number[] }
 export interface ImportResult {
   added: string[]; replaced: string[]; skipped: number;
   /** The profile switched to, and every profile made. */
@@ -124,6 +152,15 @@ export interface ImportResult {
   /** Mods put in the download queue, and names of mods the file only names. */
   queued: number; missing: string[];
   notes: string[];
+  /** The player stopped it: the mods in `added` and `replaced` are in, whole. */
+  stopped: boolean;
+  /** New mods that were on where they came from. They came in off. */
+  on: string[];
+  /** The profile the mods went into, when it isn't in use: the picked one, or the file's that was in use there. */
+  offer: number | null;
+  /** Mods of the picked profile that went off in it, by name. */
+  turnedOff: string[];
+  undo: PackUndo[];
 }
 
 export interface ImmGame { game: GameId; config: string; mods: number; enabled: number; withSource: number }
@@ -185,19 +222,23 @@ export interface ToolLink { name: string; url: string }
 /** What a game update did to one installed mod. */
 export interface ModHealthRow {
   modId: string; name: string; enabled: boolean;
-  /** "broken": hashes gachamod can swap; "unfixable": needs more than a swap (`tool` is the fixer gachamod runs, if one is known); "fixed": gachamod fixed it. */
-  status: "broken" | "unfixable" | "fixed";
+  /** "broken": hashes gachamod can swap; "partly": the same, but so few that the mod mostly shows right; "unfixable": needs more than a swap (`tool` is the fixer gachamod runs, if one is known); "fixed": gachamod fixed it. */
+  status: "broken" | "partly" | "unfixable" | "fixed";
   reasons: string[];
   since: string | null;
   tool: ToolLink | null;
   /** Hash lines a fix changes. */
   swaps: number;
+  /** Hashes gachamod changed by mistake, which a fix puts back first. */
+  wrong?: number;
   /** The game changed the model itself, so no fixer can repair the mod: it needs an update from its author. */
   needsAuthor: boolean;
   /** The last fixer run on it that left it broken. */
   tried: FixTried | null;
   /** The fix it gets was checked (reviewed hash data, or a fixer tested on a real mod). False: a possible fix. */
   reviewed: boolean;
+  /** The fix goes in by itself (tools/autoFix.ts, and at an install in gacha-core fixes.rs `at_install`). */
+  auto?: boolean;
 }
 /** A fixer run that didn't fix a mod. `changed` is how many files it changed (0: it found nothing it knows). */
 export interface FixTried { tool: string; at: number; changed: number }
@@ -209,6 +250,9 @@ export const fixes = {
   health: (game: GameId) => call<ModHealthRow[]>("fixes_health", { game }),
   /** Each changed mod's backup undoes it (backups.restore). */
   apply: (game: GameId, ids: string[]) => call<FixAll>("fixes_apply", { game, ids }),
+  /** Read the hashes that changed after this version came out (curated/fixes.json on GitHub). True: something new, so
+   *  mods are worth checking again. */
+  remoteRefresh: () => call<boolean>("fixes_remote_refresh"),
 };
 
 /** A fixer file downloaded from GameBanana or GitHub into the app's fixers folder (crates/gacha-core/src/fixers.rs). */
@@ -226,6 +270,15 @@ export interface FixerFile {
   window?: boolean;
   /** Bytes it takes on disk. */
   size?: number;
+}
+/** What to ask the player before a fixer runs. */
+export interface FixerQuestion {
+  /** Stands for the fixer's files as they are now, and goes back with the yes (fixers.allow). */
+  print: string;
+  /** The player said yes to this fixer before, and it's another version now or a file in it changed. */
+  changed: boolean;
+  /** gachamod runs as administrator, so the fixer would too. */
+  admin: boolean;
 }
 export interface FixerRequest { toolId: number; fileId: number; tool: string; file: string; url: string; md5?: string | null; source?: string }
 /** What running a fixer on one mod did. Restoring `backup` undoes it; null when it changed nothing. */
@@ -253,6 +306,10 @@ export const fixers = {
   download: (game: GameId, req: FixerRequest) => call<FixerFile>("fixers_download", { game, req }),
   /** A fixer from GitHub: the newest release's Windows program, or one script file. */
   github: (game: GameId, source: string, tool: string) => call<FixerFile>("fixers_github", { game, source, tool }),
+  /** What to ask before this fixer runs, or null when the player already said yes to it as it is now. */
+  question: (game: GameId, fileId: number) => call<FixerQuestion | null>("fixers_question", { game, fileId }),
+  /** Save the player's yes, for the files `question` saw. Without one, run and runAll fail with kind "ask_first". */
+  allow: (game: GameId, fileId: number, print: string) => call<void>("fixers_allow", { game, fileId, print }),
   /** Run a downloaded fixer on one mod from inside its folder, with a backup first. */
   run: (game: GameId, fileId: number, modId: string) => call<FixerRun>("fixers_run", { game, fileId, modId }),
   /** Run a fixer that has its own window once for several mods. Each mod gets its own result and backup, and so does
@@ -319,10 +376,16 @@ export interface KeyClash { label: string; keys: ClashKey[] }
 export interface SectionOutline { section: string; lines: string[] }
 export interface IniOutline { ini: string; namespace: string | null; keys: string[]; sections: SectionOutline[] }
 
+/** A key line on the number pad and the key proposed for it; `to` is null when no key is free. */
+export interface NumpadMove { ini: string; section: string; field: string; index: number; label: string; to: string | null }
+
 export const modKeys = {
   list: (game: GameId, id: string) => call<ModKeys>("keys_list", { game, id }),
   /** `binding`: held modifiers then keys, like "ctrl VK_F6" or "XB_LEFT_SHOULDER XB_A". */
   rebind: (game: GameId, id: string, target: KeyTarget, binding: string) => call<KeyEdit>("keys_rebind", { game, id, target, binding }),
+  numpad: (game: GameId, id: string) => call<NumpadMove[]>("keys_numpad", { game, id }),
+  /** Move every number pad line that has a free key, with one backup. */
+  numpadMove: (game: GameId, id: string) => call<KeyEdit>("keys_numpad_move", { game, id }),
   setOff: (game: GameId, id: string, ini: string, section: string, off: boolean) => call<KeyEdit>("keys_set_off", { game, id, ini, section, off }),
   /** Take every change gachamod made out of a mod (keys, toggles turned off, the on-screen check), using the copy of
    *  each ini kept from before the first change. */
@@ -345,6 +408,14 @@ export const packs = {
   export: (req: ExportRequest) => call<ExportResult>("pack_export", { req }),
   inspect: (path: string) => call<PackPreview>("pack_inspect", { path }),
   import: (path: string, opts: ImportOptions) => call<ImportResult>("pack_import", { path, opts }),
+  goesOff: (path: string, opts: ImportOptions) => call<GoesOff>("pack_goes_off", { path, opts }),
+  /** Take an import back: its mods, downloads and profiles go, and what it replaced or turned off is back. */
+  undo: (undo: PackUndo[]) => call<string[]>("pack_undo", { undo }),
+  /** Stop the export or import running now. An export fails with kind "cancelled" and leaves no file, an import
+   *  answers with what is in already. */
+  stop: () => call<void>("pack_stop"),
+  /** Put a .gmod file on the clipboard, as Ctrl+C in Explorer does (Windows). */
+  copy: (path: string) => call<void>("pack_copy", { path }),
   onProgress: (cb: (p: { done: number; total: number }) => void) => listen<{ done: number; total: number }>(EVENTS.packProgress, cb),
 };
 

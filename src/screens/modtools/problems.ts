@@ -3,11 +3,12 @@
 // checked on a real mod (POSSIBLE) is offered as a possible fix: never in Fix all, and its Undo stays where it was made
 // (tools/MadeFixes.tsx). Owner: MODTOOLS area.
 import { useMemo, useSyncExternalStore } from "react";
-import { errorKind, errorText, library, modtools, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
+import { errorKind, errorText, library, modtools, xxmi, type Backup, type GameId, type ModProblems, type Problem, type ProblemFix } from "../../lib/api";
 import { archiveFiles, bestFile, modPage, queueModFile } from "../../lib/gamebanana";
+import { joins } from "../../lib/activity";
 import { holdsNow, holdsPref, releaseMods } from "../../lib/holds";
 import { noteFix } from "../../lib/fixes";
-import { entries } from "../../lib/history";
+import { entries, type Entry } from "../../lib/history";
 import { jsonPref } from "../../lib/prefs";
 import { emitApp, go } from "../../lib/store";
 import { onKeysChanged, recordBackups } from "../../ui/KeyEditor";
@@ -90,6 +91,7 @@ let snap: Snap = { game: null, list: null, error: null };
 const subs = new Set<() => void>();
 const set = (s: Snap) => { snap = s; subs.forEach((f) => f()); };
 const loading = new Map<GameId, Promise<void>>();
+const queued = new Map<GameId, Promise<void>>();
 const useSnap = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => snap);
 
 /** The last lint result for `game`, or null until it has loaded. */
@@ -98,19 +100,33 @@ export function useLint(game: GameId | null): ModProblems[] | null {
   return game && s.game === game ? s.list : null;
 }
 
+/** The same, outside a screen. */
+export const lintNow = (game: GameId): ModProblems[] | null => (snap.game === game ? snap.list : null);
+
 /** Why the last check of `game` failed, or null. */
 export function useLintError(game: GameId | null): string | null {
   const s = useSnap();
   return game && s.game === game ? s.error : null;
 }
 
-/** Scan `game`'s mods for problems. A failure is kept for the Problems panel to show; the count stays as it was. */
-export function loadLint(game: GameId): Promise<void> {
+/** Scan `game`'s mods for problems. A failure is kept for the Problems panel to show; the count stays as it was. `fresh`:
+ *  after a change to the mods. A check already running may have read them before it, so its answer is dropped and one more
+ *  runs once it is done. */
+export function loadLint(game: GameId, fresh = false): Promise<void> {
   const busy = loading.get(game);
-  if (busy) return busy;
+  if (busy && !fresh) return joins(busy, { cmd: "lint_scan" });
+  if (busy) {
+    let next = queued.get(game);
+    if (!next) {
+      next = busy.then(() => { queued.delete(game); return loadLint(game); });
+      queued.set(game, next);
+    }
+    return joins(next, { cmd: "lint_scan" });
+  }
   const job = modtools.lint(game)
-    .then((list) => set({ game, list, error: null }))
+    .then((list) => { if (!queued.has(game)) set({ game, list, error: null }); })
     .catch((e) => {
+      if (queued.has(game)) return;
       // a build without the command has nothing to check
       if (errorKind(e) === "todo") set({ game, list: [], error: null });
       else set({ game, list: snap.game === game ? snap.list : null, error: errorText(e) });
@@ -121,13 +137,28 @@ export function loadLint(game: GameId): Promise<void> {
 }
 
 // a fix, or its Undo, changed a mod's files: check that game again
-onKeysChanged((game) => { if (snap.game === game) void loadLint(game); });
+onKeysChanged((game) => { if (snap.game === game) void loadLint(game, true); });
+
+const sameFix = (a: ProblemFix, b: ProblemFix) => a === b || (a.kind === b.kind && a.ini === b.ini && a.to === b.to && a.inis.join("|") === b.inis.join("|"));
+/** These are fixed: they leave the list at once. The check that follows (a second or two with many mods) says the rest. */
+export function fixedNow(game: GameId, made: Array<{ modId: string; fix: ProblemFix }>) {
+  if (snap.game !== game || !snap.list || !made.length) return;
+  const by = new Map<string, ProblemFix[]>();
+  for (const x of made) by.set(x.modId, [...(by.get(x.modId) ?? []), x.fix]);
+  set({ ...snap, list: snap.list.flatMap((m) => {
+    const done = by.get(m.modId);
+    if (!done) return [m];
+    const problems = m.problems.filter((p) => !p.fix || !done.some((f) => sameFix(f, p.fix!)));
+    return problems.length ? [{ ...m, problems }] : [];
+  }) });
+}
 
 // ── fixing ──
 
-/** Fix kinds nobody has checked on a real mod yet (docs/testing.md, "Still to check"): the ORFix call. They show as a
- *  possible fix in a quieter button with a line that says so, and Fix all leaves them out. */
-export const POSSIBLE: ReadonlySet<string> = new Set(["orfix"]);
+/** Fix kinds nobody has checked on a real mod yet (docs/testing.md, "Still to check"): the ORFix call, and what the
+ *  loader refuses (ini/refused.rs). They show as a possible fix in a quieter button with a line that says so, and Fix
+ *  all leaves them out. */
+export const POSSIBLE: ReadonlySet<string> = new Set(["orfix", "declare", "endif", "rename"]);
 export const isPossibleFix = (f: ProblemFix) => POSSIBLE.has(f.kind);
 
 /** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). `m` is the mod, for "page". */
@@ -136,8 +167,13 @@ export function fixLabel(f: ProblemFix, m?: ModProblems): string {
   if (f.kind === "on") return t("Turn on {name}", { name: f.to ?? "" });
   if (f.kind === "find") return t("Find {name}", { name: f.to ?? "" });
   if (f.kind === "orfix") return t("Possible fix: add ORFix call");
+  if (f.kind === "declare") return t("Possible fix: add the variables");
+  if (f.kind === "endif") return t("Possible fix: close the if");
+  if (f.kind === "rename") return t("Possible fix: rename the second");
+  if (f.kind === "loader") return t("Open XXMI Launcher");
   if (f.kind === "keep") { const ini = f.ini ?? f.inis[0]; return ini ? t("Keep {ini} on", { ini }) : t("Keep one on"); }
   if (f.kind === "off") return t("Turn this copy off");
+  if (f.kind === "copies") return tn(f.inis.length, "Turn off {n} copy", "Turn off {n} copies");
   const to = (f.to ?? "").replace(/\\/g, "/").replace(/^\.\//, "");
   return t("Use {file}", { file: to });
 }
@@ -150,8 +186,13 @@ export function fixHint(f: ProblemFix, m?: ModProblems): string {
   if (f.kind === "on") return t("Turns on {name}, which this mod needs. Undo turns it off again", { name: f.to ?? "" });
   if (f.kind === "find") return t("Search GameBanana for {name}", { name: f.to ?? "" });
   if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. It hasn't been checked on a real mod yet. A backup is kept and Undo puts it back");
+  if (f.kind === "declare") return t("Adds the missing variables to {ini}, so the loader reads the lines that use them. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
+  if (f.kind === "endif") return t("Adds the missing endif to {ini}, so the condition counts again. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
+  if (f.kind === "rename") return t("Gives the second section in {ini} another name, so the loader reads both. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
+  if (f.kind === "loader") return t("Opens XXMI Launcher, which updates {name} when it starts", { name: f.to ?? "" });
   if (f.kind === "keep") return t("Turn off the others by renaming them DISABLED_. Undo puts them back");
   if (f.kind === "off") return t("Renames {ini} DISABLED_, so the loader uses the other copy. Undo puts it back", { ini: f.ini ?? "" });
+  if (f.kind === "copies") return t("Puts DISABLED_ in front of the copies, so the game skips them. No file is deleted. Undo brings the old names back");
   return t("Changes {ini} to load {file}, which is in the mod. Undo puts the old line back", { file: (f.to ?? "").replace(/\\/g, "/"), ini: f.ini ?? "" });
 }
 
@@ -167,33 +208,36 @@ async function turnOnLibrary(game: GameId, fix: ProblemFix): Promise<boolean> {
     toast(errorText(e), true);
     return false;
   } finally {
-    void loadLint(game);
+    void loadLint(game, true);
   }
 }
 
 /** Which fix of a mod a lint fix is, for its Undo line: "lint:<severity>:<kind>:<ini>". */
 export const lintFixKey = (severity: string, f: ProblemFix) => `lint:${severity}:${f.kind}:${f.ini ?? ""}`;
 
+const severityOf = (m: ModProblems, fix: ProblemFix) => m.problems.find((p) => p.fix === fix || (p.fix?.kind === fix.kind && p.fix?.ini === fix.ini))?.severity ?? "warn";
+
 /** Make a fix, with Undo. True when it worked. The Undo also stays where the fix was made (tools/MadeFixes.tsx). */
 export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): Promise<boolean> {
   if (fix.kind === "find") { go({ view: "browse", search: fix.to ?? "" }); return true; }
   if (fix.kind === "page") { if (m.source) go({ view: "browse", modId: m.source.modId }); else findOnline(m); return true; }
   if (fix.kind === "on") return turnOnLibrary(game, fix);
+  if (fix.kind === "loader") return xxmi.open().then(() => true, (e) => { toast(errorText(e), true); return false; });
   try {
     const backup = await modtools.fix(game, m.modId, fix);
     const label = t("{name}: {what}", { name: m.name, what: tb(backup.label) });
     recordBackups(label, [{ game, modId: m.modId, backup }], { brief: t("Fixed the problem in the mod") });
     // the entry recordBackups just made, for the Undo beside where the fix was
     const entry = entries()[0];
-    const severity = m.problems.find((p) => p.fix === fix || (p.fix?.kind === fix.kind && p.fix?.ini === fix.ini))?.severity ?? "warn";
-    if (entry?.label === label) noteFix(game, m.modId, { key: lintFixKey(severity, fix), name: m.name, label: tb(backup.label), possible: isPossibleFix(fix), entry });
+    if (entry?.label === label) noteFix(game, m.modId, { key: lintFixKey(severityOf(m, fix), fix), name: m.name, label: tb(backup.label), possible: isPossibleFix(fix), entry });
+    fixedNow(game, [{ modId: m.modId, fix }]);
     return true;
   } catch (e) {
     toast(errorText(e), true);
     return false;
   } finally {
     emitApp({ type: "library-refresh", game });
-    void loadLint(game);
+    void loadLint(game, true);
   }
 }
 
@@ -203,33 +247,77 @@ export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): P
 export const autoFixes = (list: ModProblems[], ign: Ignored, game: GameId, skip: ReadonlySet<string> = NO_SKIP) =>
   list.flatMap((m) => (skip.has(m.modId) ? [] : shownProblems(ign, game, m).filter((p) => p.fix && !NOT_AUTO.has(p.fix.kind) && !POSSIBLE.has(p.fix.kind)).map((p) => ({ m, fix: p.fix! }))));
 const NO_SKIP: ReadonlySet<string> = new Set();
-/** Fixes "Fix all" leaves to a click of their own: "keep" asks which variant stays, "find" and "page" open Browse, and
- *  "on" turns on another mod, which changes the whole game (RabbitFX also removes the censor). */
-const NOT_AUTO = new Set(["keep", "find", "page", "on"]);
+/** Fixes "Fix all" leaves to a click of their own: "keep" asks which variant stays, "find" and "page" open Browse, "loader" opens XXMI Launcher, "on"
+ *  turns on another mod, which changes the whole game (RabbitFX also removes the censor), and "copies" has one button
+ *  for every mod (turnOffCopies). */
+const NOT_AUTO = new Set(["keep", "find", "page", "loader", "on", "copies"]);
+type Todo = Array<{ m: ModProblems; fix: ProblemFix }>;
 
-/** Make every automatic fix, as one Undo step. `onStep` hears how many of how many are made, for the button's fill. */
-export async function fixAll(game: GameId, list: ModProblems[], ign: Ignored, onStep?: (done: number, total: number) => void) {
-  const taken: Array<{ game: string; modId: string; backup: Backup }> = [];
+/** Make these fixes one after the other. A mod that can't be changed doesn't stop the rest. */
+async function makeAll(game: GameId, todo: Todo, onStep?: (done: number, total: number) => void) {
+  const taken: Array<{ game: string; modId: string; backup: Backup; m: ModProblems; fix: ProblemFix }> = [];
   let failed = 0;
   let reason: unknown = null;
+  for (const [i, { m, fix }] of todo.entries()) {
+    onStep?.(i, todo.length);
+    try { taken.push({ game, modId: m.modId, backup: await modtools.fix(game, m.modId, fix), m, fix }); } catch (e) { failed++; reason ??= e; }
+  }
+  fixedNow(game, taken);
+  return { taken, failed, reason };
+}
+/** Say what couldn't be made, and check the mods again. */
+function endAll(game: GameId, failed: number, reason: unknown) {
+  if (failed === 1) toast(errorText(reason), true);
+  else if (failed) toast(t("Couldn't make {n} of the fixes. The first one failed with: {error}", { n: failed, error: errorText(reason) }), true);
+  emitApp({ type: "library-refresh", game });
+  void loadLint(game, true);
+}
+
+/** Make every automatic fix, as one Undo step, which each fixed mod's row under Fixed offers too. `onStep` hears how many of how many are made, for the button's fill. */
+export async function fixAll(game: GameId, list: ModProblems[], ign: Ignored, onStep?: (done: number, total: number) => void) {
   // read now, not from the list on screen: a mod excluded a moment ago is never changed
   let skip: ReadonlySet<string>;
   try { skip = await excludedMods(game); } catch (e) { toast(errorText(e), true); return; }
   const todo = autoFixes(list, ign, game, skip);
   const left = new Set(autoFixes(list, ign, game).filter((x) => skip.has(x.m.modId)).map((x) => x.m.modId)).size;
-  for (const [i, { m, fix }] of todo.entries()) {
-    onStep?.(i, todo.length);
-    try { taken.push({ game, modId: m.modId, backup: await modtools.fix(game, m.modId, fix) }); } catch (e) { failed++; reason ??= e; }
-  }
+  const { taken, failed, reason } = await makeAll(game, todo, onStep);
   const leftNote = left ? tn(left, "Left out {n} mod excluded from automatic fixes", "Left out {n} mods excluded from automatic fixes") : null;
   if (taken.length) {
     const fixed = tn(taken.length, "Fixed {n} problem", "Fixed {n} problems");
-    recordBackups(taken.length === 1 ? tb(taken[0]!.backup.label) : fixed, taken, { brief: leftNote ? stops([fixed, leftNote]) : fixed });
+    const label = taken.length === 1 ? tb(taken[0]!.backup.label) : fixed;
+    recordBackups(label, taken, { brief: leftNote ? stops([fixed, leftNote]) : fixed });
+    const entry = entries()[0];
+    if (entry?.label === label) {
+      for (const { m, fix, backup } of taken) {
+        noteFix(game, m.modId, { key: lintFixKey(severityOf(m, fix), fix), name: m.name, label: tb(backup.label), possible: false, entry, of: taken.length > 1 ? taken.length : undefined });
+      }
+    }
   } else if (leftNote && !failed) toast(leftNote);
-  if (failed === 1) toast(errorText(reason), true);
-  else if (failed) toast(t("Couldn't make {n} of the fixes. The first one failed with: {error}", { n: failed, error: errorText(reason) }), true);
-  emitApp({ type: "library-refresh", game });
-  void loadLint(game);
+  endAll(game, failed, reason);
+}
+
+// ── old copies of inis ──
+
+/** An ini a fixer or Explorer copied, which the game reads beside the one it was made from (ini/copies.rs). */
+export const isOldCopy = (p: Problem) => p.kind === "old_copy" && !!p.fix;
+
+const copiesOff = new Map<GameId, { entry: Entry; label: string }>();
+/** The copies turned off this session, while Undo can still name them back. Read it again when the history changes. */
+export function copiesTurnedOff(game: GameId) {
+  const c = copiesOff.get(game);
+  return c?.entry.state === "done" ? c : null;
+}
+
+/** Turn off the old copies in all of these mods, as one step to undo. */
+export async function turnOffCopies(game: GameId, list: ModProblems[], onStep?: (done: number, total: number) => void) {
+  const { taken, failed, reason } = await makeAll(game, list.flatMap((m) => m.problems.filter(isOldCopy).map((p) => ({ m, fix: p.fix! }))), onStep);
+  if (taken.length) {
+    const label = tn(taken.reduce((n, x) => n + x.backup.created.length, 0), "Turned off {n} old copy", "Turned off {n} old copies");
+    recordBackups(label, taken);
+    const entry = entries()[0];
+    if (entry?.label === label) copiesOff.set(game, { entry, label });
+  }
+  endAll(game, failed, reason);
 }
 
 /** Download the mod's GameBanana file again (the same file when it is still there, else the newest). Its settings

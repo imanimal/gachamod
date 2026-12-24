@@ -7,7 +7,7 @@ import { accountState, onAccount } from "./account";
 import { forgetModPage, modCards, type GbCard } from "./gamebanana";
 import { record } from "./history";
 import { t, tn } from "./i18n";
-import { jsonPref, pref } from "./prefs";
+import { jsonPref } from "./prefs";
 import { currentRoute, go } from "./store";
 import { call } from "./tauri";
 import { toast } from "../ui/toast";
@@ -32,13 +32,6 @@ export const useModSubs = () => modSubsPref.use();
 export const useModSub = (id: number): ModSub | undefined => modSubsPref.use()[String(id)];
 /** A subscribed mod with an update the user hasn't opened yet. */
 export const isNew = (s: ModSub) => s.updated > s.seen;
-
-/** The toast when a subscribed mod updates (Settings, GameBanana account). */
-export const subToastPref = pref<boolean>("gb.subToast", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
-
-/** The hourly look at GameBanana for updates to subscribed mods (Settings, GameBanana account). Off: gachamod asks
- *  nothing, so Home marks nothing as Updated and no message comes either. */
-export const subCheckPref = pref<boolean>("gb.subCheck", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 /** The mod ids GameBanana subscriptions were marked with before gachamod kept its own list. */
 const oldPref = jsonPref<number[]>("gb.subscribed", []);
@@ -138,13 +131,12 @@ const FIRST_MS = 90_000;
 const EVERY_MS = 3_600_000;
 let checking = false;
 
-/** Look for updates to every subscribed mod, unless the check is turned off. New ones get a toast (unless that is off). */
+/** Look for updates to every subscribed mod, once an hour while there are any. New ones get a toast. */
 export async function checkModSubs() {
   if (checking) return;
   checking = true;
   try {
-    await Promise.all([modSubsPref.ready, subToastPref.ready, subCheckPref.ready, oldPref.ready]);
-    if (!subCheckPref.get()) return;
+    await Promise.all([modSubsPref.ready, oldPref.ready]);
     await migrate();
     const subs = modSubsPref.get();
     const ids = Object.values(subs).map((s) => s.id);
@@ -165,7 +157,7 @@ export async function checkModSubs() {
       list[String(c.id)] = next;
     }
     await put(list);
-    if (fresh.length && subToastPref.get()) say(fresh);
+    if (fresh.length) say(fresh);
   } catch (e) { console.warn("Subscribed mods:", e); }
   finally { checking = false; }
 }

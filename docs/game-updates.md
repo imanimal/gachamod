@@ -36,8 +36,8 @@ nothing changed, skip this.
 
 ## 3. Add the hash data
 
-Data lives in `crates/gacha-core/data/fixes/<game>.json` and is compiled into the app, so changes only reach users
-in a release.
+Data lives in `crates/gacha-core/data/fixes/<game>.json` and is compiled into the app. Players who don't have the new
+release yet get the same changes from `curated/fixes.json` on GitHub (see "Without a release" below).
 
 - Add a `versions[]` block for the new version and source: `{version, source, hashes[], rules[]}`.
 - Each hash: `old`, `new` (8 lowercase hex), `character`, `part`, `kind`, `from` (the version the old hash belonged
@@ -58,6 +58,29 @@ in a release.
   hash is still used by mods made after the update, or if a fixer maps the old hash somewhere else. Mark it
   `unconfirmed: true` if its version is a guess and nothing backs it, or if a texture's new hash is another slot's
   old hash. A wrong pair calls a working mod broken and its swap can stop the mod loading (GI 5.2, fixers.md).
+- Then `py -3 -I -X utf8 work/build/tools/after-install/undo_pairs.py <game> write=1`: takes pairs out of use that mods disprove and
+  writes beside every other one how many authors of new mods go by the old and the new hash (`uses`). The tests refuse a pair
+  without those numbers, or one whose old hash new mods still use.
+- A pair that was in a release and turns out wrong stays, with `"unconfirmed":true,"wrong":true`: gachamod then offers mods it
+  changed that way their old hash back (fixers.md, "Wrong pairs").
+
+Mods themselves say more than any fixer, a week or two after an update: `work/build/tools/after-install/` reads the hashes
+of every mod on GameBanana and finds the pairs that changed (docs/fixers.md, "The mod survey").
+
+### Without a release
+
+`curated/fixes.json` holds what changed since an older release: new pairs with their counts, pairs that are wrong (`wrong`) or have
+too little behind them (`off`), Endfield's index counts. The app reads the file at start, at most every 6 hours, together with the game data (`fixes/remote.rs`, the same switch
+in Settings). It only adds to what the app knows, a game whose built-in data is newer ignores it, and no mod changes until
+the player clicks a fix. One entry that doesn't fit drops the whole file.
+
+1. Read what is new: `node work/build/mod-corpus/crawl.mjs`, then in `work/build/tools/after-install/` `crawl_inis.py`,
+   `crawl_api.py talk`, a line for the update in `succession.py` (PATCHES), `facts.py` and `talk.py mods`.
+2. `py -3 -I -X utf8 work/build/tools/after-install/update.py since=<oldest release tag players still run>` says what would go
+   in. A pair that would break mods that work now stops the script, with the reason.
+3. The same with `write=1` updates the built-in data and writes `curated/fixes.json`. Then
+   `cargo test -p gacha-core --lib -- fixes::` (the app's own word on the file).
+4. The file is live once it is on main, so commit and push it only after the owner's yes.
 
 New characters in the update go in `crates/gacha-core/data/characters/<game>.json` (name as GameBanana spells it,
 plus `aka`).

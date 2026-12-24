@@ -60,7 +60,7 @@
   .side-game-cur:hover { background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .35), inset 3px 0 0 var(--g-accent, var(--acc)); }
   .player-card .player-av { box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgb(0 0 0 / .3); }
   .side-me { box-shadow: 0 0 0 2px var(--stage), 0 0 0 3px rgb(0 0 0 / .3); }
-  .player-title, .player-uid, .side-h, .side-deco-m { color: #6f6f6f; }
+  .player-title, .player-card:hover .player-title, .player-uid, .side-h, .side-deco-m { color: #666666; }
   .side-nav::before { color: #8a8a8a; background: linear-gradient(rgb(0 0 0 / .12) 0 0) 0 100% / 100% 1px no-repeat; }
   .side-prof-h { background: linear-gradient(rgb(0 0 0 / .12) 0 0) 0 100% / 100% 1px no-repeat; }
   .nv, .side-p { color: #2a2a2a; }
@@ -82,7 +82,7 @@
   .page-h { color: #1c1c1c; background: rgb(241 240 240 / .96); box-shadow: 0 1px 0 rgb(0 0 0 / .12), 0 4px 12px rgb(0 0 0 / .08); }
   .page-h::after { color: rgb(0 0 0 / .22); }
   .page-h h1 > span::before { color: #8a8a8a; }
-  .page-h-sub, .page-h .hint { color: #6f6f6f; }
+  .page-h-sub, .page-h .hint { color: #666666; }
   .page-h .field-l { color: #4a4a4a; }
   .page-h-ghost { -webkit-text-stroke: 1px rgb(0 0 0 / .07); }
   /* white chips on the pale bar need their hairline back */
@@ -112,5 +112,4 @@
   .home-pchip.on .home-pchip-on { color: #fff; }
 }
 
-:root[data-full][data-theme="ef"][data-scheme="light"] :is(.side, .titlebar, .dialog-h, .drawer-h) ::-webkit-scrollbar-thumb,
-:root[data-full][data-theme="ef"][data-scheme="light"] .side::-webkit-scrollbar-thumb { background: rgb(0 0 0 / .3); background-clip: padding-box; }
+:root[data-full][data-theme="ef"][data-scheme="light"] :is(.side, .titlebar, .dialog-h, .drawer-h) { --scroll: rgb(0 0 0 / .3); --scroll-on: rgb(0 0 0 / .6); }

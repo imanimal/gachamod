@@ -89,23 +89,49 @@ input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
 html.pad :focus { outline-width: 3px; outline-offset: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--ring) 22%, transparent); }
 html.kbd :is(input, textarea, select):focus { outline-offset: 0; }
 
-::-webkit-scrollbar { width: 11px; height: 11px; }
-::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 16%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; min-height: 40px; }
-::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 30%, transparent); }
-::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
+/* Scrollbars, one look everywhere: a slim thumb with no arrows and no track, that grows under the pointer. The bar is
+   wider than what it draws, so it's easy to grab and never changes the room it takes. Themes set its colours: --scroll,
+   --scroll-on under the pointer, --scroll-press while dragged. A theme may also draw a page's bar itself: --scroll-track
+   behind it, --scroll-thumb, --scroll-thumb-on and --scroll-thumb-press on it, each a whole background. Without them it's
+   the plain bar. Never set scrollbar-width (but none) or scrollbar-color: either
+   one switches all of this off and Windows' own bar shows, arrows, track and all (bars.test.ts looks for them).
+   .bar-quiet is a list beside the page it belongs to (a docked details pane is one too): it has no bar of its own, and
+   ui/quietBars.ts shows a thin one at its end while it scrolls or the pointer is right there, so two bars never stand side
+   by side and none lies on the row that is picked. --bar-out: how far beside the rows it stands, where there is room.
+   scrollbar-gutter: stable keeps the bar's room where content comes and goes, so nothing shifts as a bar appears. */
+:root { --scroll-w: 10px; --scroll-room: var(--scroll-w); }
+.is-docked { --scroll-room: 0px; }
+:root, [data-theme] { --scroll: color-mix(in srgb, var(--text) 24%, transparent); --scroll-on: color-mix(in srgb, var(--text) 46%, transparent); --scroll-press: var(--accent); }
+::-webkit-scrollbar { width: var(--scroll-w); height: var(--scroll-w); }
+::-webkit-scrollbar-button { display: none; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { min-height: 40px; min-width: 40px; border: 3px solid transparent; border-radius: 10px; background: var(--scroll) padding-box; }
+::-webkit-scrollbar-thumb:hover { border-width: 1px; background-color: var(--scroll-on); }
+::-webkit-scrollbar-thumb:active { border-width: 1px; background-color: var(--scroll-press); }
+::-webkit-scrollbar-track:vertical { background: var(--scroll-track, transparent); }
+::-webkit-scrollbar-thumb:vertical { background: var(--scroll-thumb, var(--scroll)) padding-box; }
+::-webkit-scrollbar-thumb:vertical:hover { background: var(--scroll-thumb-on, var(--scroll-on)) padding-box; }
+::-webkit-scrollbar-thumb:vertical:active { background: var(--scroll-thumb-press, var(--scroll-press)) padding-box; }
+.bar-quiet, .is-docked > .drawer-b { scrollbar-width: none; scrollbar-gutter: auto; }
+.quiet-bar { position: fixed; top: 0; left: 0; z-index: 30; width: 12px; opacity: 0; pointer-events: none; transition: opacity .18s; }
+.quiet-bar.on { opacity: 1; pointer-events: auto; }
+.quiet-bar::before { content: ""; position: absolute; inset: 0 2px 0 auto; width: 4px; border-radius: 10px; background: var(--scroll-thumb, var(--scroll)); transition: width .12s, background-color .12s; }
+.quiet-bar:is(:hover, .held)::before { width: 8px; background: var(--scroll-thumb-on, var(--scroll-on)); }
+.quiet-bar.held::before { background: var(--scroll-thumb-press, var(--scroll-press)); }
 
 /* The animation switches in Settings, Appearance (lib/theme.ts sets them; the first start copies Windows' choice).
    Interface animations off (data-motion="reduced"): transitions and one-shot animations end at once. Loading
-   indicators keep moving, and theme background motion has a separate switch, so it is left out here. */
+   indicators stay (the ring breathes instead of turning), and theme background motion has a separate switch, so it is
+   left out here. */
 html:is([data-motion="reduced"], [data-motion="0"]) :not(.backdrop, .backdrop *, .glyphs, .season, .season *),
 html:is([data-motion="reduced"], [data-motion="0"]) :not(.backdrop, .backdrop *, .app, .home-hero, .side-deco, .empty-i, .char-tile-portrait, .crumb-view, .season *)::before,
 html:is([data-motion="reduced"], [data-motion="0"]) :not(.backdrop, .backdrop *, .app, .home-hero, .side-deco, .empty-i, .char-tile-portrait, .crumb-view, .season *)::after {
   animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: 1ms !important;
 }
 html:is([data-motion="reduced"], [data-motion="0"]) :is(.spin, .progress.indet .progress-bar, .skel, .nv-b.t-run) { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
+html:is([data-motion="reduced"], [data-motion="0"]) .spin:not([data-far], [data-far] > *, .is-done > *) { animation-name: ringBreathe !important; animation-duration: 1.8s !important; }
 /* theme background motion off: the drifting walls, stars, orbits and glyph tickers game themes draw stand still
-   (themes/*-shell.css), and seasonal touches hide (fun.css) */
+   (themes/*-shell.css), and seasonal touches keep only what's hung up (ui/Seasonal.tsx) */
 html[data-motion-bg="off"] :is(.backdrop, .backdrop *, .glyphs),
 html[data-motion-bg="off"] :is(.backdrop, .backdrop *, .app, .home-hero, .side-deco, .empty-i, .char-tile-portrait, .crumb-view)::before,
 html[data-motion-bg="off"] :is(.backdrop, .backdrop *, .app, .home-hero, .side-deco, .empty-i, .char-tile-portrait, .crumb-view)::after { animation: none !important; }

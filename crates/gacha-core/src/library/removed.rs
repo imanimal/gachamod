@@ -7,7 +7,8 @@
 //! same GameBanana mod is installed again it takes that id back (install.rs), so all of it applies again.
 //!
 //! A mod with no GameBanana link can't be downloaded again, so when its files leave the trash they go to the Recycle
-//! Bin unless "trash.unsourced" is "delete" (values "ask", the default, "recycle" and "delete").
+//! Bin unless "trash.unsourced" is "delete" (values "ask", the default, "recycle" and "delete"). They wait `UNDO_SECS`
+//! first, so Undo can bring them back, and go from the place they had in Mods, so Windows' Restore puts them there.
 
 use super::*;
 use crate::model::ModSource;
@@ -63,6 +64,8 @@ pub struct ArchiveEntry {
 const ARCHIVE_PREVIEW_MAX: u64 = 3 * 1024 * 1024;
 /// A copy an update replaced stays at least this long, even with "trash.days" at 0, so the update can finish.
 const REPLACED_MIN_SECS: i64 = 600;
+/// How long the files of a mod that can't be downloaded again wait for Undo, even with "trash.days" at 0.
+pub const UNDO_SECS: i64 = 600;
 
 /// How many days removed mods keep their files ("trash.days", default 0 so the files go at once, 0 to 3650).
 pub fn trash_days(db: &Db) -> i64 {
@@ -138,25 +141,55 @@ pub(super) fn trash_holder(kept: &Path) -> Option<&Path> {
 }
 
 /// Delete a trashed mod's files: the numbered folder that holds it, only ever one shaped like the trash's
-/// (`trash_holder`). With `recycle` the mod's folder goes to the Recycle Bin under its own name first. A link (a mod
+/// (`trash_holder`). With `recycle` the mod's folder goes to the Recycle Bin first, from `home` (`to_bin`). A link (a mod
 /// folder that linked to another manager's) is removed as a link: what it points at is never touched.
-pub(super) fn delete_files(kept: &Path, recycle: bool) -> Result<()> {
+pub(super) fn delete_files(kept: &Path, recycle: bool, home: Option<&Path>) -> Result<()> {
     let Some(holder) = trash_holder(kept) else { return Ok(()) };
     let Ok(hm) = fs::symlink_metadata(holder) else { return Ok(()) };
     if hm.file_type().is_symlink() { return Ok(fs::remove_dir(holder).or_else(|_| fs::remove_file(holder))?); }
     match fs::symlink_metadata(kept) {
         Ok(m) if m.file_type().is_symlink() => { fs::remove_dir(kept).or_else(|_| fs::remove_file(kept))?; }
-        Ok(_) if recycle => {
-            if cfg!(test) { fs::remove_dir_all(kept)?; } else { crate::recycle::to_recycle_bin(&[kept.to_path_buf()])?; }
-        }
+        Ok(_) if recycle => to_bin(kept, home)?,
         _ => {}
     }
     fs::remove_dir_all(holder)?;
     Ok(())
 }
 
+/// To the Recycle Bin from `home`, the place the mod had in Mods: Windows' Restore puts it back there, and the next
+/// scan finds it. From the trash when that place is taken or gone, or is on another drive.
+fn to_bin(kept: &Path, home: Option<&Path>) -> Result<()> {
+    match home.filter(|h| fs::symlink_metadata(h).is_err() && fs::rename(kept, h).is_ok()) {
+        Some(h) => send(h).inspect_err(|_| { let _ = fs::rename(h, kept); }),
+        None => send(kept),
+    }
+}
+
+#[cfg(not(test))]
+fn send(p: &Path) -> Result<()> { crate::recycle::to_recycle_bin(&[p.to_path_buf()]) }
+/// Tests never touch the real Recycle Bin: the folder goes, and where it went from is noted.
+#[cfg(test)]
+fn send(p: &Path) -> Result<()> { SENT.with(|s| s.borrow_mut().push(p.to_path_buf())); Ok(fs::remove_dir_all(p)?) }
+#[cfg(test)]
+thread_local! { pub(super) static SENT: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
 /// A trash row's files go to the Recycle Bin: asked for, and the mod has no GameBanana link to download it again.
 fn recycles(row: &TrashRow, recycle: bool) -> bool { recycle && row.entry.source.is_none() }
+
+/// A trash row's files go: to the Recycle Bin when they should (`recycles`), else for good.
+fn clear_files(db: &Db, row: &TrashRow, recycle: bool) -> Result<()> {
+    let recycle = recycles(row, recycle);
+    let root = crate::games::paths(db, &row.game).ok().and_then(|p| p.mods_dir).filter(|_| recycle);
+    let home = root.and_then(|r| safe_rel(&row.entry.rel_path).filter(|rel| !rel.as_os_str().is_empty()).map(|rel| Path::new(&r).join(rel)));
+    let _hold = crate::watch::hold(&row.game);
+    if let Some(h) = &home { crate::watch::expect(&row.game, &[h]); }
+    delete_files(&row.kept, recycle, home.as_deref())
+}
+
+/// Removed a moment ago, and Undo has nothing but these files to bring the mod back with.
+fn waits_for_undo(row: &TrashRow, to_bin: bool, at: i64) -> bool {
+    to_bin && row.entry.source.is_none() && row.reason != "replaced" && row.removed_at > at - UNDO_SECS
+}
 
 /// The app's data folder from a trash path (`<data>/trash/<game>/<id>/<folder>`).
 fn data_dir_of(kept: &Path) -> Option<PathBuf> {
@@ -230,7 +263,7 @@ fn purge_row(db: &Db, row: &TrashRow, strict: bool) -> Result<bool> {
     let keep = !replaced && !alive(db, &row.mod_id)?
         && !exists(db, "SELECT 1 FROM trash WHERE mod_id = ?1 AND id <> ?2", params![row.mod_id, row.id])?;
     let aid = if keep { Some(archive_row(db, row)?) } else { None };
-    if let Err(e) = delete_files(&row.kept, recycles(row, unsourced_to_recycle_bin(db))) {
+    if let Err(e) = clear_files(db, row, unsourced_to_recycle_bin(db)) {
         if let Some(a) = aid { drop_archive(db, a)?; }
         if strict { return Err(e); }
         return Ok(false);
@@ -242,14 +275,11 @@ fn purge_row(db: &Db, row: &TrashRow, strict: bool) -> Result<bool> {
 }
 
 /// Delete the files of trash entries older than "trash.days" (all of them at 0) and keep their details in the
-/// archive. Files of mods with no GameBanana link go to the Recycle Bin unless "trash.unsourced" is "delete". Runs at startup, when the setting changes and whenever the trash or archive is listed.
+/// archive. One that can't be downloaded again waits `UNDO_SECS` first. Files of mods with no GameBanana link go to the Recycle Bin unless "trash.unsourced" is "delete". Runs at startup, when the setting changes and whenever the trash or archive is listed.
 pub fn purge_expired(db: &Db) -> Result<u64> {
     let rows = expired_rows(db)?;
     let mut n = 0;
-    for (i, r) in rows.iter().enumerate() {
-        crate::progress::step(i, rows.len());
-        if purge_row(db, r, false)? { n += 1; }
-    }
+    for r in crate::progress::each(&rows) { if purge_row(db, r, false)? { n += 1; } }
     Ok(n)
 }
 
@@ -269,8 +299,10 @@ fn expired_rows(db: &Db) -> Result<Vec<TrashRow>> {
     let t = now();
     let cutoff = t - trash_days(db) * 86400;
     // a row whose files are gone holds nothing to wait for (a removal cut short, files deleted by hand)
-    let rows = trash_rows(db, "(reason <> 'replaced' AND removed_at <= ?1) OR (reason = 'replaced' AND removed_at <= ?2) OR kept_path = ''",
+    let mut rows = trash_rows(db, "(reason <> 'replaced' AND removed_at <= ?1) OR (reason = 'replaced' AND removed_at <= ?2) OR kept_path = ''",
         params![cutoff, cutoff.min(t - REPLACED_MIN_SECS)])?;
+    let to_bin = unsourced_to_recycle_bin(db);
+    rows.retain(|r| r.kept.as_os_str().is_empty() || !waits_for_undo(r, to_bin, t));
     let data_dir = crate::pack::data_dir_of(db);
     let mut gone = Vec::new();
     for r in trash_rows(db, "kept_path <> ''", [])? {
@@ -384,22 +416,23 @@ pub fn trash_purge(db: &Db, trash_id: Option<i64>) -> Result<u64> {
 
 /// Removed mods of one game (or all games), newest first: trash entries with their files, then archived details.
 pub fn archive_list(db: &Db, game: Option<&str>) -> Result<Vec<ArchiveEntry>> {
-    let _ = purge_expired(db);
-    let days = trash_days(db);
+    let _ = crate::progress::aside(0.0, 0.9, || purge_expired(db));
+    let (days, to_bin, at) = (trash_days(db), unsourced_to_recycle_bin(db), now());
     let mut out: Vec<ArchiveEntry> = Vec::new();
     for r in trash_rows(db, "kept_path <> '' AND (?1 IS NULL OR game = ?1)", [game])? {
         let e = &r.entry;
         out.push(ArchiveEntry {
             key: format!("t{}", r.id), trash_id: Some(r.id), archive_id: None, game: r.game.clone(), mod_id: r.mod_id.clone(), name: r.name.clone(),
             character: e.character.clone(), source: e.source.clone(), preview: trashed_preview(e, &r.kept), nsfw: e.nsfw, tags: e.tags.clone(),
-            favorite: e.favorite, size_bytes: r.size, removed_at: r.removed_at, files_until: Some(r.removed_at + days * 86400), reason: r.reason.clone(),
+            favorite: e.favorite, size_bytes: r.size, removed_at: r.removed_at, files_until: Some(r.removed_at + if waits_for_undo(&r, to_bin, at) { UNDO_SECS.max(days * 86400) } else { days * 86400 }), reason: r.reason.clone(),
             has_options: has_options(db, &r.game, &r.mod_id),
             path: Some(r.kept.to_string_lossy().into_owned()),
         });
     }
     let rows: Vec<(i64, String, String, String, String, i64, Option<String>, String)> = {
         let mut st = db.conn.prepare(
-            "SELECT id, game, mod_id, name, reason, removed_at, preview, data FROM archive WHERE (?1 IS NULL OR game = ?1) ORDER BY removed_at DESC, id DESC")?;
+            "SELECT id, game, mod_id, name, reason, removed_at, preview, data FROM archive WHERE (?1 IS NULL OR game = ?1)
+             AND NOT EXISTS (SELECT 1 FROM mods WHERE mods.id = archive.mod_id) ORDER BY removed_at DESC, id DESC")?;
         let v = st.query_map([game], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         v
@@ -422,14 +455,13 @@ pub fn archive_list(db: &Db, game: Option<&str>) -> Result<Vec<ArchiveEntry>> {
 /// instead of being deleted; the rest are deleted either way. Returns how many went.
 pub fn archive_forget(db: &Db, keys: &[String], recycle: bool) -> Result<u64> {
     let mut n = 0;
-    for (i, k) in keys.iter().enumerate() {
-        crate::progress::step(i, keys.len());
+    for k in crate::progress::each(keys) {
         let id: Option<i64> = k.get(1..).and_then(|s| s.parse().ok());
         let Some(id) = id else { continue };
         if k.starts_with('t') {
             let rows = trash_rows(db, "id = ?1", [id])?;
             let Some(r) = rows.first() else { continue };
-            delete_files(&r.kept, recycles(r, recycle))?;
+            clear_files(db, r, recycle)?;
             db.conn.execute("DELETE FROM trash WHERE id = ?1", [id])?;
             forget_if_unused(db, &r.mod_id)?;
             n += 1;
@@ -479,7 +511,7 @@ pub fn removed_by_gb(db: &Db, game: &str, gb_mod_id: u64) -> Result<Vec<Removed>
 /// Drop a removed mod's entry once a new install took its place (its old trash files go too).
 pub fn drop_removed(db: &Db, r: &Removed) -> Result<()> {
     if let Some((id, kept)) = &r.trash {
-        let _ = delete_files(kept, false);
+        let _ = delete_files(kept, false, None);
         db.conn.execute("DELETE FROM trash WHERE id = ?1", [id])?;
     }
     if let Some(id) = r.archive { drop_archive(db, id)?; }

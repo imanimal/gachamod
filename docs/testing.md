@@ -85,6 +85,9 @@ These have only run against the demo and unit tests (a stand-in .bat fixer).
 - Fix on a mod that needs a fixer, for each game with one (GI Fix All Character Mods, HSR 3.3 fix, ZZZ fixers, EFMI
   1.1 fix): the fixer downloads, runs without a window it waits on, changes the mod, and the mod stops showing as
   broken. Note any fixer that wants arguments, a different working folder, or keys pressed, and teach `launch` that.
+- The question before a fixer's first run (docs/fixers.md, "Asking first"), with a real fixer of each kind (own window,
+  console .exe, .py): the maker and page are right, Run it starts it, the next Attempt fix doesn't ask, also after a
+  restart and after the fixer wrote its own logs. Once with gachamod as administrator.
 - Undo after a fixer run puts every changed file back, and files the fixer created are removed.
 - Add ORFix call on a real Genshin character mod that lacks the call (the Yelan Qipao mod: Head, Body, Dress and Extra
   bind only `ps-t0` and `ps-t1`): Tools > Problems shows the warning with the button already visible, one click
@@ -104,6 +107,23 @@ These have only run against the demo and unit tests (a stand-in .bat fixer).
   the XXMI folder, and the setup page offers to install again.
 - Reset gachamod: the app restarts on the first-start page, the old database is in `backups/before-reset-<time>/`,
   and logs and older backups are still there.
+
+### Still to check: repairs from the mod survey
+
+Everything here ran on copies: the library's mods and mods from GameBanana, fixed, checked again and undone to the byte. No repaired mod
+has been looked at in a game. For each: note how the mod looks before, press the fix, reload (F10), look again, then Undo.
+
+- A hash swap that comes from the survey (docs/fixers.md, "The mod survey"): a Star Rail mod for Stelle or Sparxie, a Genshin weapon
+  from before 4.3, a ZZZ mod for Belle from before 3.0.
+- An old texture in Wuthering Waves from before 3.5. It keeps its section and gets a second one, so the mod should look right with every
+  texture quality setting.
+- An Endfield mod from before 1.1 (new hashes and index counts), and one from before 1.5 or 1.6 (its texture slots move, a possible fix).
+- "An earlier gachamod fix went wrong in 10 mods. Take that fix back?": shows once, for mods fixed by a pair that turned out wrong
+  (docs/fixers.md, "Wrong pairs"). Before: with such a mod on, other characters have wrong light on them. After "Take back": they look normal,
+  and the mod looks the same as before.
+- The possible fixes for variables nobody declares, an `if` without an end and a second section of one name: do the toggles work after?
+- Old copies of .ini files turned off (Problems, "old copies"): does the mod look the same as before, with its toggles?
+- A mod with a newer file on GameBanana that is called broken: "Update" in the row gets that file.
 
 ### Still to check: the black window on more than one monitor
 
@@ -305,3 +325,66 @@ the start's partial clear. Check it in the real app:
 - Lower the limit with a big cache: the toast names what the next start frees, Restart frees it, and the Window cache
   row shows the new size after Measure again. Saved settings (Window data) stay.
 - Pick Automatic: no `--disk-cache-size` in the WebView2 flags line of `logs/rendering/system.txt`.
+
+### Still to check: dragging mods (ui/dnd.ts, src-tauri drag.rs)
+
+The in-app drag is checked in the browser demo; the drag out of the window has a unit test that the files Windows
+gets are the right ones, but no drop into another app has been tried. In the real app:
+- Drag a mod card out to an Explorer window and to the desktop: a copy of its folder lands there, named without
+  DISABLED for a mod that's off and without .gachamod.json, and the mod is still in Mods and still works. Hold Shift
+  while dropping: still a copy, never a move. With the Mods folder on another drive than %APPDATA% the folder goes as
+  it is (DISABLED name and .gachamod.json included).
+- Drag a selection of three mods out: three folders land.
+- Drag a Browse card out to Explorer: a mod never downloaded shows "Getting the file" with its percent at the
+  window's edge while you hold; once it's there Windows' drag picture appears and the archive drops under its own
+  name. Let go before it's there: a toast says the file is ready, and the next drag out is immediate.
+- Drop a mod into a Discord message box: the folder or archive attaches (Discord zips a folder or refuses it; an
+  archive attaches as is).
+- Drag a mod out, then back over gachamod without letting go, and drop it on a profile in the sidebar: it goes in the
+  profile and nothing is installed twice. Drop it on an empty part of the window: nothing happens.
+- Press Esc while dragging out: Windows' drag ends, nothing is copied, and the app still answers clicks right away.
+- Drop an archive from Explorer on a profile in the sidebar, an outfit tab and a character: the ghost says
+  "N files to install" with the action over each, it installs, then the action runs with one Undo toast.
+
+## Sandbox copies and the Testing page
+
+A sandbox copy is gachamod started with `GACHAMOD_SANDBOX=<folder>` (or `--sandbox=<folder>`). It keeps its data,
+logs, reports and window profile in `<folder>\data` and sees only the fake installs fixtures.rs makes in the folder:
+`Games\` (fake game folders), `XXMI Launcher\` (an XXMI config and one importer folder per game, each with Mods),
+`Loaders\<game>\` (community loaders) and `AppData\Roaming`, `AppData\Local`, `Home` (where other managers keep their
+files). It never reads launchers, the registry or real profile folders for games, and refuses Play, Open XXMI
+Launcher, desktop shortcuts, file links and starting as administrator with a line saying so. It runs beside the real
+gachamod (no single-instance check either way), sends no usage counts or crashes, doesn't update itself, and shows an
+orange bar across the top with its folder and Close sandbox. Sandboxes live in `%TEMP%\gachamod-sandboxes`.
+
+### For the owner: Help > Testing
+
+Open the ? in the title bar, then Testing (also in the command palette, and `testing` in the console).
+
+1. Start fresh: another gachamod opens as a brand-new player (XXMI with empty Mods folders for every XXMI game, or one).
+2. Start as if moving from: pick a manager and a game; the copy holds that manager's fake library (20 to 60 mods,
+   some off, some with links and pictures) and its own files, so the first-start page and Settings find it.
+3. Test with a copy of my real folder: pick another manager's Mods folder (or a loader folder). It's copied into a
+   sandbox as that game's Mods folder and only read.
+4. Sandboxes made before: Open starts a copy in one again with what was done in it.
+5. Checklist: every hand test for this release, grouped by area, with Pass, Fail, Skip and a note. Results are kept in
+   `<data>\testing\checks.json` of the real copy, and a sandbox copy started from the page ticks the same list.
+6. Copy report for Claude: one block with the results, notes, this PC's setup and the newest reports, saved in
+   `reports` too. Paste it to Claude with the fix list.
+
+### For agents: scripts/sandbox.mjs
+
+```
+node scripts/sandbox.mjs fresh [game ...]        brand-new player (every XXMI game, or the ones named)
+node scripts/sandbox.mjs from <manager> [game]   moving from a manager (list shows the keys)
+node scripts/sandbox.mjs copy <folder> [game]    a copy of a real Mods folder, only read
+node scripts/sandbox.mjs open [name]             start a copy in a sandbox again (newest when no name)
+node scripts/sandbox.mjs list                    sandboxes, newest first, and the fake managers
+node scripts/sandbox.mjs clean [name]            delete every sandbox, or one
+```
+
+It builds the folder through `cargo run -p gacha-core --example sandbox`, prints it, and starts the newest
+`target\release` or `target\debug` gachamod.exe (or `--exe <path>`, or the installed one) in it, but only an exe that
+knows sandboxes, so an older build can never open as the real gachamod. A debug exe loads its window from
+http://localhost:1420: run `npx vite --port 1420 --strictPort` first. `--no-start` only makes the folder. The copy's
+reports: `node scripts/reports.mjs --data <sandbox>\data`.

@@ -2,6 +2,7 @@
 // and what can hold it up, so a wait is never a blank spinner: the title bar names anything that takes longer than a
 // moment (shell/Activity.tsx) and the kit's Waiting says why it may be stuck once it runs long. Owner: SHELL area.
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { clickWork, isCalledOff, type Work } from "./clickWait";
 import { t } from "./i18n";
 
 export interface Task {
@@ -32,18 +33,28 @@ const changed = () => {
   queueMicrotask(() => { queued = false; list = [...tasks.values()].sort((a, b) => a.started - b.started); subs.forEach((f) => f()); });
 };
 
-/** Note a wait; the function it returns ends it. */
-export function begin(what: string, hold: string, cmd?: string): () => void {
+/** Note a wait for as long as `p` runs. It shows on whatever was pressed for it too (lib/clickWait.ts): give this to
+ *  any work that takes a while and isn't a backend call or a web request, which are noted by themselves. */
+export function track<T>(p: Promise<T>, what: string, hold: string, cmd?: string): Promise<T> {
   const id = ++n;
   tasks.set(id, { id, what, hold, started: Date.now(), cmd });
   changed();
-  return () => { if (tasks.delete(id)) changed(); };
+  return tied(p, { what, hold, cmd }, () => { tasks.delete(id); changed(); });
 }
 
-/** Note a wait for as long as `p` runs. */
-export function track<T>(p: Promise<T>, what: string, hold: string, cmd?: string): Promise<T> {
-  const end = begin(what, hold, cmd);
-  return p.finally(end);
+/** `p` as the work of the press it started in, if one did, without a line in the title bar. */
+export function tied<T>(p: Promise<T>, work: Work, over?: () => void): Promise<T> {
+  const end = clickWork(work);
+  return p.then((v) => { over?.(); end(true); return v; }, (e: unknown) => { over?.(); end(isCalledOff(e) ? undefined : false, e); throw e; });
+}
+
+/** `p` runs already, started from somewhere else: a press that asks for it too waits for it like for its own. */
+export function joins<T>(p: Promise<T>, work: Work = {}): Promise<T> { tied(p, work).catch(() => {}); return p; }
+
+/** Note a backend call for as long as it runs. */
+export function trackCall<T>(cmd: string, p: Promise<T>, args?: Record<string, unknown>): Promise<T> {
+  const d = describeCall(cmd, args);
+  return d ? track(p, d[0], d[1], cmd) : NOBODY_WAITS.has(cmd) ? p : tied(p, { cmd });
 }
 
 /** Everything running now, oldest first. Re-renders each second while anything runs, so elapsed times stay current. */
@@ -120,11 +131,14 @@ const EXACT: Record<string, Desc> = {
   conflicts_scan: [t("Looking for mods that clash"), HOLD.disk],
   lint_scan: [t("Checking mod files for problems"), HOLD.disk],
   install_local: [t("Installing from a file"), HOLD.archive],
+  drag_fetch: [t("Downloading the mod's file to drag it out"), HOLD.gb],
   pack_import: [t("Unpacking a .gmod file"), HOLD.archive],
   pack_export: [t("Packing a .gmod file"), HOLD.archive],
   pack_inspect: [t("Reading a .gmod file"), HOLD.archive],
   pack_plan: [t("Working out what goes in the pack"), HOLD.disk],
   mods_merge: [t("Merging mods"), HOLD.disk],
+  mods_put_together: [t("Putting mods back together"), HOLD.disk],
+  mods_take_apart: [t("Taking the mods apart again"), HOLD.disk],
   mods_remove: [t("Moving mods to the trash"), HOLD.disk],
   mods_overlapping: [t("Checking which mods change the same parts"), HOLD.disk],
   mods_suggest_parents: [t("Looking for mods that go with another mod"), HOLD.disk],
@@ -151,7 +165,10 @@ const EXACT: Record<string, Desc> = {
   app_relaunch: [t("Restarting gachamod"), HOLD.disk],
   setup_games: [t("Reading what setup left"), HOLD.disk],
   fixes_apply: [t("Updating mods for the new game version"), HOLD.disk],
+  settings_set: [t("Saving the setting"), HOLD.db],
   settings_import: [t("Bringing in settings"), HOLD.disk],
+  settings_import_preview: [t("Reading the settings file"), HOLD.disk],
+  settings_import_undo: [t("Putting your settings back"), HOLD.disk],
   settings_export: [t("Saving your settings to a file"), HOLD.disk],
   trash_purge: [t("Emptying the trash"), HOLD.disk],
   archive_forget: [t("Deleting removed mods"), t("A program that has the files open can hold this up.")],
@@ -180,6 +197,10 @@ const EXACT: Record<string, Desc> = {
   ai_cancel: [t("Stopping the chatbot"), HOLD.disk],
   ai_cli_sign_in: [t("Opening the sign-in window"), HOLD.disk],
   feedback_send: [t("Sending your feedback"), HOLD.web],
+  report_save: [t("Saving the report"), HOLD.disk],
+  sandbox_start: [t("Making the sandbox and starting gachamod in it"), t("Copying a big Mods folder takes a while. A sleeping drive or an antivirus scan can hold it up too.")],
+  sandbox_open: [t("Starting gachamod in the sandbox"), HOLD.disk],
+  tests_set: [t("Saving the checklist"), HOLD.disk],
   admin_set_always: [t("Changing how gachamod starts"), HOLD.disk],
   app_restart_admin: [t("Waiting for Windows to allow administrator"), HOLD.dialog],
   shortcuts_create: [t("Making the shortcut"), HOLD.disk],
@@ -188,6 +209,73 @@ const EXACT: Record<string, Desc> = {
   shortcuts_remove_game: [t("Taking the shortcut off the desktop"), HOLD.disk],
   shortcuts_follow: [t("Changing the quickstart icon"), HOLD.disk],
   game_check_send: [t("Sending the check's results"), HOLD.web],
+  open_path: [t("Opening the file or folder"), HOLD.disk],
+  reveal_path: [t("Opening the file's folder"), HOLD.disk],
+  open_url: [t("Opening your browser"), t("Your browser starting can take a moment.")],
+  app_close: [t("Closing gachamod"), HOLD.db],
+  hotkeys_sync: [t("Setting up the hotkeys"), HOLD.db],
+  hotkeys_pause: [t("Setting up the hotkeys"), HOLD.db],
+  game_set_shown: [t("Saving which games show"), HOLD.db],
+  game_icon: [t("Reading the game's icon"), HOLD.disk],
+  games_remote_refresh: [t("Checking for newer game data"), HOLD.github],
+  fixes_remote_refresh: [t("Checking for newer game data"), HOLD.github],
+  conflict_ignore: [t("Saving which conflicts to ignore"), HOLD.db],
+  conflict_ignore_groups: [t("Saving which conflicts to ignore"), HOLD.db],
+  conflict_drop: [t("Taking the shared parts out of a mod"), HOLD.disk],
+  log_tail: [t("Reading the log"), HOLD.disk],
+  shortcuts_state: [t("Reading which shortcuts are on the desktop"), HOLD.disk],
+  extensions_list: [t("Reading your extensions"), HOLD.disk],
+  extensions_themes: [t("Reading your extensions"), HOLD.disk],
+  extensions_install_file: [t("Installing an extension"), HOLD.disk],
+  extensions_link_folder: [t("Installing an extension"), HOLD.disk],
+  extensions_remove: [t("Removing the extension"), HOLD.disk],
+  extensions_restore: [t("Putting the extension back"), HOLD.disk],
+  extensions_pack_folder: [t("Packing the extension"), HOLD.disk],
+  extensions_pack_theme: [t("Packing the extension"), HOLD.disk],
+  foreign_import: [t("Bringing in what another manager saved"), HOLD.disk],
+  foreign_undo: [t("Undoing the import"), HOLD.disk],
+  keys_rebind: [t("Changing a mod's key"), HOLD.disk],
+  keys_set_off: [t("Changing a mod's key"), HOLD.disk],
+  keys_put_back: [t("Putting back a mod's keys"), HOLD.disk],
+  keys_on_screen: [t("Changing when mods' toggles work"), HOLD.disk],
+  keys_on_screen_all: [t("Changing when mods' toggles work"), HOLD.disk],
+  launch_config_set: [t("Saving launch options"), HOLD.xxmi],
+  live_add: [t("Adding to live skins"), HOLD.disk],
+  live_remove: [t("Taking out of live skins"), HOLD.disk],
+  live_set_all: [t("Setting up live skins"), HOLD.disk],
+  live_pick: [t("Switching the skin in game"), HOLD.db],
+  live_menu_set: [t("Saving the in-game menu's settings"), HOLD.db],
+  overlay_pick: [t("Switching the skin in game"), HOLD.db],
+  overlay_toggle: [t("Changing a toggle in game"), HOLD.db],
+  overlay_open_app: [t("Opening gachamod"), HOLD.db],
+  mod_inspect: [t("Reading the mod's files"), HOLD.disk],
+  mod_parts: [t("Reading the mod's parts"), HOLD.disk],
+  mod_set_part: [t("Toggling part of the mod"), HOLD.disk],
+  mod_set_var: [t("Changing the mod's options"), HOLD.disk],
+  mod_set_preview: [t("Changing the mod's picture"), HOLD.disk],
+  mod_set_preview_data: [t("Changing the mod's picture"), HOLD.disk],
+  mod_custom_preview: [t("Changing the mod's picture"), HOLD.disk],
+  mod_clear_preview: [t("Changing the mod's picture"), HOLD.disk],
+  mod_update_meta: [t("Saving the mod's details"), HOLD.db],
+  mods_set_enabled: [t("Toggling mods"), HOLD.disk],
+  mods_mark_updates: [t("Saving which mods have an update"), HOLD.db],
+  integration_set: [t("Changing app links"), HOLD.db],
+  owned_set: [t("Saving your characters"), HOLD.db],
+  owned_import: [t("Bringing in your characters"), HOLD.db],
+  owned_import_file: [t("Bringing in your characters"), HOLD.disk],
+  owned_export: [t("Saving your characters to a file"), HOLD.disk],
+  owned_export_file: [t("Saving your characters to a file"), HOLD.disk],
+  profiles_list: [t("Reading your profiles"), HOLD.db],
+  profile_create: [t("Saving the profile"), HOLD.db],
+  profile_update: [t("Saving the profile"), HOLD.db],
+  profile_capture: [t("Saving the profile"), HOLD.db],
+  profile_restore: [t("Saving the profile"), HOLD.db],
+  profile_set_mods: [t("Saving the profile"), HOLD.disk],
+  profiles_reorder: [t("Saving the profile"), HOLD.db],
+  profile_delete: [t("Deleting the profile"), HOLD.disk],
+  report_set: [t("Saving what gachamod sends"), HOLD.db],
+  sandbox_close: [t("Closing the sandbox"), HOLD.db],
+  trash_restore: [t("Putting back removed mods"), HOLD.disk],
   setup_available: [t("Looking for gachamod setup"), HOLD.disk],
   setup_open: [t("Opening gachamod setup"), HOLD.disk],
 };
@@ -231,18 +319,26 @@ const PREFIX: Array<[string, Desc]> = [
   ["launch_", [t("Reading launch options"), HOLD.xxmi]],
   ["integration", [t("Reading app links"), HOLD.db]],
   ["report_", [t("Reading what gachamod sends"), HOLD.db]],
+  ["reports_", [t("Reading reports"), HOLD.disk]],
+  ["sandbox_", [t("Reading sandboxes"), HOLD.disk]],
+  ["tests_", [t("Reading the checklist"), HOLD.disk]],
   ["render_", [t("Reading the rendering log"), HOLD.disk]],
   ["admin_", [t("Checking how gachamod runs"), HOLD.disk]],
   ["game_check_", [t("Reading the game's setup"), HOLD.disk]],
 ];
 
-/** Commands that wait on the person (a file dialog, a sign-in window), or run in the background where nobody waits on
- *  them (usage counts, log lines), and so never count as slow. */
-const WAITS_ON_PERSON = new Set(["gb_content_settings", "gb_mod_me", "gb_subscribed_mods", "gb_remote_queue","telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look"]);
+/** Commands that run in the background where nobody waits on them (usage counts, log lines): they show nowhere. */
+const NOBODY_WAITS = new Set(["telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look", "first_screen_save", "keylist_names", "keylist_values", "keylist_starts", "profile_stays_on",
+  // a toggle in the menu over the game shows the new look at once, and more clicks on it count (screens/ingame/toggles.ts)
+  "overlay_toggle", "overlay_clicked"]);
+/** Commands that wait on the person (a drag out of the window) or read something along the way, and so never count as
+ *  slow in the title bar. What was pressed for them still shows it. */
+const WAITS_ON_PERSON = new Set(["gb_content_settings", "gb_mod_me", "gb_subscribed_mods", "gb_remote_queue", "drag_out", "demo_dialog"]);
 
-/** What a backend command does and what can hold it. */
-export function describeCall(cmd: string): Desc | null {
-  if (WAITS_ON_PERSON.has(cmd)) return null;
+/** What a backend command does and what can hold it. `args`: what it was called with, where the words depend on it. */
+export function describeCall(cmd: string, args?: Record<string, unknown>): Desc | null {
+  if (WAITS_ON_PERSON.has(cmd) || NOBODY_WAITS.has(cmd)) return null;
+  if (cmd === "mods_set_enabled" && (args?.ids as unknown[] | undefined)?.length === 1) return [t("Toggling mod"), HOLD.disk];
   const hit = EXACT[cmd] ?? PREFIX.find(([p]) => cmd.startsWith(p))?.[1];
   return hit ?? [t("Working"), t("It may be waiting for another task, like a mod scan, to finish.")];
 }

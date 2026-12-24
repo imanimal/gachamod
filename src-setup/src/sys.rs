@@ -291,6 +291,30 @@ pub fn dir_size(dir: &Path) -> u64 {
 
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() }
 
+/// F10 and Alt open Windows' keyboard menu, which stops the window's thread until a click: an install would seem to hang.
+/// The same as src-tauri/src/keymenu.rs. Call it on the window's own thread.
+pub fn no_key_menu(window: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY;
+    const ID: usize = 0x676d_6b6d;
+    unsafe extern "system" fn quiet(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+        if asks_for_key_menu(msg, wp, lp) { return 0; }
+        // SAFETY: the window and proc that were put in below, on the window's thread.
+        unsafe {
+            if msg == WM_NCDESTROY { RemoveWindowSubclass(h, Some(quiet), ID); }
+            DefSubclassProc(h, msg, wp, lp)
+        }
+    }
+    // SAFETY: a window that is gone makes the call fail.
+    unsafe { SetWindowSubclass(window, Some(quiet), ID, 0); }
+}
+/// Alt+Space (the menu with Move and Close) is left alone.
+fn asks_for_key_menu(msg: u32, wp: usize, lp: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND};
+    msg == WM_SYSCOMMAND && wp as u32 & 0xfff0 == SC_KEYMENU && lp != b' ' as isize
+}
+
 /// Compare "1.2.3" style versions (a pre-release tag sorts before its release). Setup only asks whether two are the
 /// same version: GitHub's Latest is what every copy should run, higher or lower (jobs.rs repair).
 pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -311,5 +335,23 @@ pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (Some(_), None) => std::cmp::Ordering::Less,
         (Some(x), Some(y)) => x.cmp(&y),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_for_key_menu;
+
+    #[test]
+    fn f10_and_alt_dont_stop_the_window() {
+        const COMMAND: u32 = 0x0112;
+        // F10 and Alt alone, Alt with a letter, and with Windows' own low bits set
+        assert!(asks_for_key_menu(COMMAND, 0xF100, 0));
+        assert!(asks_for_key_menu(COMMAND, 0xF100, b'f' as isize));
+        assert!(asks_for_key_menu(COMMAND, 0xF103, 0));
+        // Alt+Space, minimizing, closing, moving, and other messages stay
+        assert!(!asks_for_key_menu(COMMAND, 0xF100, b' ' as isize));
+        for other in [0xF020, 0xF060, 0xF010, 0xF090] { assert!(!asks_for_key_menu(COMMAND, other, 0)); }
+        assert!(!asks_for_key_menu(0x0010, 0xF100, 0));
     }
 }

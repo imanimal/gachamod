@@ -15,6 +15,10 @@ import { focusSearch, focusToast, topLayer } from "./keys";
 import { konamiPress } from "./fun";
 import { glide } from "./smoothScroll";
 import { reloadInGame } from "./reload";
+import { pressed } from "./clickWait";
+import { t } from "./i18n";
+import { nope } from "../ui/motion";
+import { toast } from "../ui/toast";
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [role="button"], iframe[data-ext]';
 
@@ -83,8 +87,9 @@ export function installGamepad(opts: {
   const press = (name: string, now: number, on: boolean, fn: () => void, repeat = false) => {
     if (!on) { held.delete(name); return; }
     const next = held.get(name);
-    if (next === undefined) { held.set(name, now + (repeat ? 380 : Infinity)); fn(); konamiPress(name); }
-    else if (repeat && now >= next) { held.set(name, now + 110); fn(); }
+    // what it starts is this press's, as a key's or a click's is
+    if (next === undefined) { held.set(name, now + (repeat ? 380 : Infinity)); pressed(repeat ? "" : `pad ${name}`, fn); konamiPress(name); }
+    else if (repeat && now >= next) { held.set(name, now + 110); pressed("", fn); }
   };
   // `jump` is a trigger press: it glides a big step the way the mouse wheel does. The right stick sends a small step
   // every frame, which has to land at once or the steps fight a smooth scroll still under way
@@ -119,16 +124,18 @@ export function installGamepad(opts: {
       if (f && frameNav) frameNav(f, { press: true });
       else if (el && el !== document.body) el.click(); else moveFocus(0, 1);
     });
-    press("b", now, b(1), () => { if (document.querySelector(".lightbox, .overlay, .popover")) key("Escape"); else opts.back(); });
+    press("b", now, b(1), () => { if (document.querySelector(".lightbox, .overlay, .popover, .apptip.is-open")) key("Escape"); else opts.back(); });
     if (b(8)) { if (!viewDown) { viewDown = true; viewUsed = false; konamiPress("view"); } }
     else if (viewDown) {
       viewDown = false;
-      if (!viewUsed) { if (document.querySelector(".lightbox, .overlay, .popover")) key("Escape"); else opts.back(); }
+      if (!viewUsed) { if (document.querySelector(".lightbox, .overlay, .popover, .apptip.is-open")) key("Escape"); else opts.back(); }
     }
     const shifted = (fn: () => void, alone: () => void) => () => { if (viewDown) { viewUsed = true; fn(); } else alone(); };
-    press("x", now, b(2), shifted(() => void reloadInGame(),
-      () => (document.activeElement?.closest("[data-pad-x]")?.querySelector("[data-pad-x-target]") as HTMLElement | null)?.click()));
-    press("y", now, b(3), shifted(() => { focusToast(); }, () => { if (!focusSearch()) opts.palette(); }));
+    press("x", now, b(2), shifted(() => void reloadInGame(), () => {
+      const el = document.activeElement as HTMLElement | null, key = el?.closest("[data-pad-x]")?.querySelector<HTMLElement>("[data-pad-x-target]");
+      if (key) key.click(); else if (el && el !== document.body) nope(el);
+    }));
+    press("y", now, b(3), shifted(() => { if (!focusToast()) toast(t("No messages right now"), "info"); }, () => { if (!focusSearch()) opts.palette(); }));
     press("lb", now, b(4), shifted(() => opts.nextGame?.(-1), () => opts.nextView(-1)));
     press("rb", now, b(5), shifted(() => opts.nextGame?.(1), () => opts.nextView(1)));
     press("lt", now, (pad.buttons[6]?.value ?? 0) > 0.3, () => scroll(-window.innerHeight * 0.6, true), true);

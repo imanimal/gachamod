@@ -17,8 +17,8 @@ body:
     id: versions
     attributes:
       label: gachamod and loader versions
-      description: gachamod's is in Settings, About. The loader's (GIMI, SRMI, WWMI, EFMI) is in XXMI Launcher.
-      placeholder: gachamod 0.1.0, WWMI 1.3.2
+      description: gachamod's is in Settings, About. The loader's (GIMI, SRMI, ZZMI, WWMI, EFMI, HIMI) is in XXMI Launcher.
+      placeholder: gachamod 1.0.0, WWMI 1.3.2
   - type: dropdown
     id: admin
     attributes:

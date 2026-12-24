@@ -3,16 +3,16 @@ use super::*;
 use crate::games::GamePaths;
 use std::sync::{Arc, Mutex};
 
-struct Tree { root: PathBuf, mods: PathBuf, data: PathBuf }
+pub(super) struct Tree { pub root: PathBuf, mods: PathBuf, data: PathBuf }
 
 impl Tree {
-    fn new(tag: &str) -> Self {
+    pub fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!("gachamod-test-library-{tag}-{}-{}", std::process::id(), new_id()));
         let mods = root.join("ZZMI").join("Mods");
         fs::create_dir_all(&mods).unwrap();
         Tree { data: root.join("data"), mods, root }
     }
-    fn db(&self) -> Shared {
+    pub fn db(&self) -> Shared {
         let db = Db::memory().unwrap();
         games::save_paths(&db, "zzz", &GamePaths {
             importer_dir: Some(self.root.join("ZZMI").to_string_lossy().into_owned()),
@@ -23,7 +23,7 @@ impl Tree {
         Arc::new(Mutex::new(db))
     }
     /// A mod folder with one ini.
-    fn add(&self, rel: &str) -> PathBuf {
+    pub fn add(&self, rel: &str) -> PathBuf {
         let d = self.mods.join(rel);
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("mod.ini"), "[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
@@ -35,7 +35,7 @@ impl Drop for Tree {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.root); }
 }
 
-fn by_name<'a>(list: &'a [ModEntry], name: &str) -> &'a ModEntry {
+pub(super) fn by_name<'a>(list: &'a [ModEntry], name: &str) -> &'a ModEntry {
     list.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no mod named {name} in {:?}", list.iter().map(|m| &m.name).collect::<Vec<_>>()))
 }
 
@@ -71,6 +71,96 @@ fn character_matching() {
     assert_eq!(match_character(&names, &["Jane", "Ellen Joe"]).as_deref(), Some("Ellen Joe"));
 }
 
+/// XX Mod Manager's file for a mod, which says it is `name` from this GameBanana page.
+fn kept_file(t: &Tree, rel: &str, page: u64, name: &str) {
+    let text = format!(r#"{{"id":"x{page}","location":"D:/x","modName":"{name}","author":"Ren","url":"https://gamebanana.com/mods/{page}"}}"#);
+    fs::write(t.mods.join(rel).join("mod.json"), text).unwrap();
+}
+
+/// (path, name, GameBanana id, how many parts) of every mod.
+fn kept(list: &[ModEntry]) -> Vec<(&str, &str, u64, u32)> {
+    let mut v: Vec<_> = list.iter().map(|e| (e.rel_path.as_str(), e.name.as_str(), e.source.as_ref().map_or(0, |s| s.mod_id), e.parts)).collect();
+    v.sort();
+    v
+}
+
+/// A folder another manager keeps as one mod is one, with its variants as the parts, but only when they are that: not a
+/// character's folder, nor a pack of several mods.
+#[test]
+fn a_folder_another_manager_keeps_as_one_mod() {
+    let t = Tree::new("kept-as-one");
+    // one variant left of several, variants two folders down, and several kinds of them
+    for rel in ["Ellen Joe/Left/Day", "Ellen Joe/Deep/Deep v2/Day", "Ellen Joe/Deep/Deep v2/DISABLED Night", "Ellen Joe/Wide/Dress/Day", "Ellen Joe/Wide/Dress/Night", "Ellen Joe/Wide/Hair/Red"] { t.add(rel); }
+    for (rel, page) in [("Left", 1), ("Deep", 2), ("Wide", 3)] { kept_file(&t, &format!("Ellen Joe/{rel}"), page, &format!("The {rel} pack")); }
+    // the author packed their own manager's file into each variant: it is about the same page
+    for rel in ["Ellen Joe/Same/Day", "Ellen Joe/Same/Night"] { t.add(rel); kept_file(&t, rel, 4, rel); }
+    kept_file(&t, "Ellen Joe/Same", 4, "The Same pack");
+    // a character's folder at the top, which WZMM takes for a mod and writes into
+    for rel in ["Jane Doe/Gym", "Jane Doe/Coat"] { t.add(rel); }
+    fs::write(t.mods.join("Jane Doe/modmeta.json"), r#"{"character":"Jane Doe","author":"Nobody","previewUrl":""}"#).unwrap();
+    // different mods in one folder: with files of their own, and for two characters
+    for (rel, page) in [("Zhu Yuan/Bundle/A", 11), ("Zhu Yuan/Bundle/B", 12)] { t.add(rel); kept_file(&t, rel, page, "One of them"); }
+    kept_file(&t, "Zhu Yuan/Bundle", 10, "The bundle");
+    for rel in ["Team/Ellen maid", "Team/Jane gym"] { t.add(rel); }
+    kept_file(&t, "Team", 20, "The team");
+
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    assert_eq!(kept(&list), [
+        ("Ellen Joe/Deep", "The Deep pack", 2, 2), ("Ellen Joe/Left", "The Left pack", 1, 0), ("Ellen Joe/Same", "The Same pack", 4, 2), ("Ellen Joe/Wide", "The Wide pack", 3, 2),
+        ("Jane Doe/Coat", "Coat", 0, 0), ("Jane Doe/Gym", "Gym", 0, 0), ("Team/Ellen maid", "Ellen maid", 0, 0), ("Team/Jane gym", "Jane gym", 0, 0),
+        ("Zhu Yuan/Bundle/A", "One of them", 11, 0), ("Zhu Yuan/Bundle/B", "One of them", 12, 0),
+    ]);
+    assert!(list.iter().filter(|e| e.group.as_deref() == Some("Jane Doe")).all(|e| e.source.is_none() && e.character.as_deref() == Some("Jane Doe")));
+    assert_eq!(scan(&db, "zzz").unwrap(), list, "a second scan");
+
+    // the variants two folders down turn on and off where they are
+    let deep = by_name(&list, "The Deep pack").id.clone();
+    let d = db.lock().unwrap();
+    let names = || parts(&d, "zzz", &deep).unwrap().into_iter().map(|p| (p.folder, p.enabled)).collect::<Vec<_>>();
+    assert_eq!(names(), [("Deep v2/Day".to_string(), true), ("Deep v2/DISABLED Night".to_string(), false)]);
+    set_part(&d, "zzz", &deep, "Deep v2/DISABLED Night", true).unwrap();
+    set_part(&d, "zzz", &deep, "Deep v2/Day", false).unwrap();
+    assert_eq!(names(), [("Deep v2/DISABLED Day".to_string(), false), ("Deep v2/Night".to_string(), true)]);
+    assert!(t.mods.join("Ellen Joe/Deep/Deep v2/Night/mod.ini").is_file());
+}
+
+/// One that another manager turned off by renaming its inis is off, and turning it on names all of them back.
+#[test]
+fn a_mod_with_variants_that_is_off_by_its_inis() {
+    let t = Tree::new("kept-off-inis");
+    for (rel, to) in [("Ellen Joe/Pack/Day", "DISABLED_mod.ini"), ("Ellen Joe/Pack/Night", "mod.ini.disabled")] { let d = t.add(rel); fs::rename(d.join("mod.ini"), d.join(to)).unwrap(); }
+    kept_file(&t, "Ellen Joe/Pack", 1, "The pack");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    assert_eq!((kept(&list), list[0].enabled), (vec![("Ellen Joe/Pack", "The pack", 1, 2)], false));
+    assert!(set_enabled(&db.lock().unwrap(), "zzz", &[list[0].id.clone()], true).unwrap().changed[0].enabled);
+    assert!(["Day", "Night"].iter().all(|v| t.mods.join("Ellen Joe/Pack").join(v).join("mod.ini").is_file()));
+    assert!(scan(&db, "zzz").unwrap()[0].enabled);
+}
+
+/// Variants that gachamod found one by one before it took such a folder for one mod stay the mods they are, with the
+/// player's own details. Asked for, the manager's fill in what is missing, the page only on the first: an update is
+/// offered once.
+#[test]
+fn variants_found_one_by_one_before_stay_that() {
+    let t = Tree::new("kept-before");
+    for rel in ["Ellen Joe/Pack/Day", "Ellen Joe/Pack/Night"] { t.add(rel); }
+    let db = t.db();
+    let before = scan(&db, "zzz").unwrap();
+    let night = by_name(&before, "Night").id.clone();
+    update_meta(&db.lock().unwrap(), "zzz", &night, &MetaPatch { name: Some("My night".into()), ..Default::default() }).unwrap();
+    kept_file(&t, "Ellen Joe/Pack", 7, "The pack");
+    assert_eq!(kept(&scan(&db, "zzz").unwrap()), [("Ellen Joe/Pack/Day", "Day", 0, 0), ("Ellen Joe/Pack/Night", "My night", 0, 0)]);
+    assert_eq!(managers::detect(&db, "zzz").unwrap().fillable, 1);
+    let got = managers::import(&db, "zzz").unwrap();
+    let list = list(&db.lock().unwrap(), "zzz").unwrap();
+    assert_eq!(kept(&list), [("Ellen Joe/Pack/Day", "The pack", 7, 0), ("Ellen Joe/Pack/Night", "My night", 0, 0)]);
+    assert_eq!(by_name(&list, "My night").id, night);
+    managers::undo(&db, "zzz", &got.undo).unwrap();
+    assert_eq!(kept(&scan(&db, "zzz").unwrap()), [("Ellen Joe/Pack/Day", "Day", 0, 0), ("Ellen Joe/Pack/Night", "My night", 0, 0)]);
+}
+
 #[test]
 fn scan_finds_mods_by_the_rules() {
     let t = Tree::new("scan");
@@ -90,6 +180,8 @@ fn scan_finds_mods_by_the_rules() {
     fs::create_dir_all(t.mods.join("ShaderFixes")).unwrap();
     fs::write(t.mods.join("ShaderFixes/x.ini"), "").unwrap();
     fs::write(parent.join("preview.jpg"), "x").unwrap();
+    // a copy gachamod compiled of a shader isn't one of the mod's files
+    fs::write(parent.join("glow.ps_5_0.8000.bin"), "x").unwrap();
 
     let db = t.db();
     let list = scan(&db, "zzz").unwrap();
@@ -105,7 +197,7 @@ fn scan_finds_mods_by_the_rules() {
     assert_eq!(bunny.rel_path, "Ellen Joe/Bunny/mod");
     let soul = by_name(&list, "Soul Vessel");
     assert_eq!(soul.character.as_deref(), Some("Hoshimi Miyabi"));
-    assert_eq!(soul.ini_count, 2);
+    assert_eq!((soul.ini_count, soul.file_count), (2, 3));
     assert!(soul.preview.as_deref().is_some_and(|p| p.ends_with("preview.jpg")));
     let gym = by_name(&list, "Jane Gym");
     assert!(!gym.enabled);
@@ -121,6 +213,45 @@ fn list_ids(db: &Shared) -> Vec<String> {
     let mut v: Vec<String> = list(&db.lock().unwrap(), "zzz").unwrap().into_iter().map(|m| m.id).collect();
     v.sort();
     v
+}
+
+/// The numbers next to a job's words are of its own mods, each once: never those of a rescan, a recount or the second
+/// time it goes over them (`counted` checks that).
+#[test]
+fn jobs_count_the_mods_they_are_about() {
+    use crate::progress::counted;
+    let t = Tree::new("counts");
+    for m in ["Ellen Joe/Maid", "Ellen Joe/Bunny", "Ellen Joe/Shark", "Jane Doe/Gym", "Jane Doe/Suit", "Zhu Yuan/Coat", "Loose"] {
+        fs::write(t.add(m).join("mod.ini"), "[TextureOverrideBody]\nhash = 0011aabb\nhandling = skip\n").unwrap();
+    }
+    let db = t.db();
+    // the second time it also has how many there were to go by
+    for _ in 0..2 { assert_eq!(counted(|| scan(&db, "zzz").unwrap()).1, 7); }
+    let d = db.lock().unwrap();
+    let ids = |names: &[&str]| -> Vec<String> { let l = list(&d, "zzz").unwrap(); names.iter().map(|n| by_name(&l, n).id.clone()).collect() };
+    assert_eq!(counted(|| crate::live::add(&d, "zzz", &ids(&["Maid", "Bunny", "Shark", "Gym", "Suit"])).unwrap()).1, 5);
+    // skins that switch in game and plain folders in one go
+    let some = ids(&["Bunny", "Gym", "Coat", "Loose"]);
+    for on in [false, true] { assert_eq!(counted(|| set_enabled(&d, "zzz", &some, on).unwrap()).1, 4, "on: {on}"); }
+
+    let (night, n) = counted(|| profiles::create(&d, "zzz", "Night", None).unwrap());
+    assert_eq!(n, 7);
+    assert_eq!(counted(|| profiles::capture(&d, night.id).unwrap()).1, 7);
+    set_enabled(&d, "zzz", &some, false).unwrap();
+    let (r, n) = counted(|| profiles::activate(&d, night.id).unwrap());
+    assert!(n >= 3 && r.change.changed.len() >= n, "{n} of {:?}", r.change.changed.iter().map(|m| &m.name).collect::<Vec<_>>());
+
+    // the panel's one switch: the five leave, then every mod joins
+    for (on, n) in [(false, 5), (true, 7)] { assert_eq!(counted(|| crate::live::set_all(&d, "zzz", on).unwrap()).1, n, "on: {on}"); }
+
+    // the files go at once here, which is a second time over the same mods. With days to keep them it is one
+    assert_eq!(counted(|| remove(&d, &t.data, "zzz", &ids(&["Bunny", "Coat", "Loose"]), "removed").unwrap()).1, 3);
+    d.set_setting("trash.days", "30").unwrap();
+    assert_eq!(counted(|| remove(&d, &t.data, "zzz", &ids(&["Gym", "Suit"]), "removed").unwrap()).1, 2);
+    let keys: Vec<String> = archive_list(&d, None).unwrap().into_iter().map(|a| a.key).collect();
+    assert_eq!(counted(|| archive_forget(&d, &keys, false).unwrap()), (5, 5));
+    // one mod needs no number, and what goes with it isn't told as one
+    assert_eq!(counted(|| set_enabled(&d, "zzz", &ids(&["Shark"]), true).unwrap()).1, 0);
 }
 
 #[test]
@@ -207,6 +338,89 @@ fn scan_keeps_folders_an_ini_reaches_into() {
     let list = scan(&db, "zzz").unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].rel_path, "Roxy/Overalls");
+}
+
+/// Two mods that load files from a folder beside them. When one goes, the other stays the mod it was: the folder above
+/// them doesn't become one with a new id, without its name and its place in the profiles.
+#[test]
+fn a_mod_beside_a_shared_folder_stays_itself() {
+    let t = Tree::new("shared-beside");
+    for m in ["Maid", "Bunny"] {
+        fs::write(t.add(&format!("Ellen Joe/{m}")).join("mod.ini"), "[ResourceA]\nfilename = ..\\Shared\\body.dds\n[TextureOverrideA]\nhash = 12345678\n").unwrap();
+    }
+    fs::create_dir_all(t.mods.join("Ellen Joe/Shared")).unwrap();
+    fs::write(t.mods.join("Ellen Joe/Shared/body.dds"), "dds").unwrap();
+    let db = t.db();
+    let first = scan(&db, "zzz").unwrap();
+    assert_eq!(first.len(), 2);
+    fs::remove_dir_all(t.mods.join("Ellen Joe/Bunny")).unwrap();
+    let left = scan(&db, "zzz").unwrap();
+    assert_eq!(left.iter().map(|m| (m.id.as_str(), m.rel_path.as_str())).collect::<Vec<_>>(), [(by_name(&first, "Maid").id.as_str(), "Ellen Joe/Maid")]);
+}
+
+/// Folders deleted one after another in Explorer: each scan drops the one that went, also when two scans end in the
+/// same clock second.
+#[test]
+fn a_deleted_folder_leaves_at_the_next_scan() {
+    let t = Tree::new("gone-fast");
+    for m in ["Maid", "Bunny", "Swim"] { t.add(&format!("Ellen Joe/{m}")); }
+    let db = t.db();
+    scan(&db, "zzz").unwrap();
+    for (left, m) in [(2, "Maid"), (1, "Bunny"), (0, "Swim")] {
+        fs::remove_dir_all(t.mods.join("Ellen Joe").join(m)).unwrap();
+        assert_eq!(scan(&db, "zzz").unwrap().len(), left);
+        assert_eq!(list(&db.lock().unwrap(), "zzz").unwrap().len(), left, "{m} stayed in the library");
+    }
+}
+
+/// What the app does while a scan reads the folders is newer than what the scan saw.
+#[test]
+fn changes_made_during_a_scan_stay() {
+    let t = Tree::new("during-scan");
+    for m in ["Ellen Joe/Maid", "Ellen Joe/Gone", "Ellen Joe/Back", "Ellen Joe/Named", "Jane Doe/Stay"] { t.add(m); }
+    let db = t.db();
+    db.lock().unwrap().set_setting("zzz.oneSkin", "0").unwrap();
+    let first = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&first, n).id.clone();
+    // the scan reads "Back" while it is off
+    set_enabled(&db.lock().unwrap(), "zzz", &[id("Back")], false).unwrap();
+    let before = read_mods(&db, "zzz").unwrap();
+    let seen = Scanned { prev: first.iter().map(|m| (m.id.clone(), m.clone())).collect(), ..before };
+    let added = {
+        let d = db.lock().unwrap();
+        set_enabled(&d, "zzz", &[id("Back")], true).unwrap();
+        set_enabled(&d, "zzz", &[id("Maid")], false).unwrap();
+        remove(&d, &t.data, "zzz", &[id("Gone")], "removed").unwrap();
+        update_meta(&d, "zzz", &id("Named"), &MetaPatch { name: Some("New name".into()), ..Default::default() }).unwrap();
+        mark_updates(&d, "zzz", &[id("Stay")]).unwrap();
+        add_folder(&d, "zzz", &t.add("Jane Doe/Installed"), None).unwrap().id
+    };
+    let after = save_scan(&db.lock().unwrap(), "zzz", seen).unwrap();
+    let rows = list(&db.lock().unwrap(), "zzz").unwrap();
+    for l in [&after, &rows] {
+        let mut names: Vec<(&str, bool)> = l.iter().map(|m| (m.rel_path.as_str(), m.enabled)).collect();
+        names.sort_unstable();
+        assert_eq!(names, [("Ellen Joe/Back", true), ("Ellen Joe/DISABLED Maid", false), ("Ellen Joe/Named", true), ("Jane Doe/Installed", true), ("Jane Doe/Stay", true)]);
+        assert!(l.iter().all(|m| Path::new(&m.path).is_dir()));
+        assert!(l.iter().any(|m| m.name == "New name") && l.iter().any(|m| m.id == added));
+        assert!(by_name(l, "Stay").update_available, "an update found meanwhile");
+    }
+    // the next scan finds the same
+    assert_eq!(scan(&db, "zzz").unwrap().len(), 5);
+}
+
+/// A folder the app is just adding, which the scan read before the app gave it an id: listed once, under the app's.
+#[test]
+fn a_mod_added_during_a_scan_is_listed_once() {
+    let t = Tree::new("added-twice");
+    let db = t.db();
+    let dir = t.add("Ellen Joe/Maid");
+    let seen = read_mods(&db, "zzz").unwrap();
+    let ours = add_folder(&db.lock().unwrap(), "zzz", &dir, Some(Sidecar { id: "ours".into(), name: "Maid".into(), ..Default::default() })).unwrap();
+    assert_ne!(seen.entries[0].id, ours.id);
+    let ids = |l: Vec<ModEntry>| l.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids(save_scan(&db.lock().unwrap(), "zzz", seen).unwrap()), ["ours"]);
+    assert_eq!(ids(scan(&db, "zzz").unwrap()), ["ours"]);
 }
 
 #[test]
@@ -418,7 +632,8 @@ fn restore_ok(d: &Db, id: i64) -> ModChange { trash_restore(d, id).unwrap() }
 #[test]
 fn remove_deletes_files_by_default() {
     let t = Tree::new("trash0");
-    t.add("Ellen Joe/Maid Ellen");
+    let source = Some(crate::model::ModSource { site: "gamebanana".into(), mod_id: 7, ..Default::default() });
+    write_sidecar(&t.add("Ellen Joe/Maid Ellen"), &Sidecar { id: new_id(), name: "Maid Ellen".into(), source, ..Default::default() }).unwrap();
     let db = t.db();
     let list = scan(&db, "zzz").unwrap();
     let d = db.lock().unwrap();
@@ -430,6 +645,89 @@ fn remove_deletes_files_by_default() {
     let a = archive_list(&d, Some("zzz")).unwrap();
     assert_eq!(a.len(), 1);
     assert!(a[0].trash_id.is_none() && a[0].mod_id == maid.id);
+}
+
+/// Lets `secs` pass for everything in the trash.
+fn later(d: &Db, secs: i64) { d.conn.execute("UPDATE trash SET removed_at = removed_at - ?1", [secs]).unwrap(); }
+/// The folders that went to the Recycle Bin so far, with the place each went from.
+fn binned() -> Vec<PathBuf> { removed::SENT.with(|s| s.borrow().clone()) }
+
+#[test]
+fn a_mod_that_cant_be_downloaded_again_waits_for_undo() {
+    let t = Tree::new("trash-undo");
+    let home = t.add("Ellen Joe/Maid Ellen");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let d = db.lock().unwrap();
+    let id = by_name(&list, "Maid Ellen").id.clone();
+    let gone = || remove(&d, &t.data, "zzz", std::slice::from_ref(&id), "removed").unwrap();
+
+    // the files are still there for Undo, and nothing that empties the trash takes them yet
+    gone();
+    later(&d, UNDO_SECS - 5);
+    assert_eq!(purge_expired(&d).unwrap(), 0);
+    let until = archive_list(&d, Some("zzz")).unwrap()[0].files_until.unwrap();
+    assert!(until > now(), "the Trash page says how long they stay");
+    let back = trash_restore(&d, trash_list(&d, "zzz").unwrap()[0].id).unwrap();
+    assert_eq!(back.changed[0].id, id);
+    assert!(home.join("mod.ini").is_file());
+
+    // after that they go to the Recycle Bin from their place in Mods, which is where Windows' Restore puts them
+    gone();
+    later(&d, UNDO_SECS + 5);
+    assert_eq!(purge_expired(&d).unwrap(), 1);
+    assert_eq!(binned(), [home.clone()]);
+    assert!(!home.exists() && trash_list(&d, "zzz").unwrap().is_empty());
+    assert!(!t.data.join("trash").join("zzz").read_dir().is_ok_and(|mut r| r.next().is_some()));
+    assert_eq!(archive_list(&d, Some("zzz")).unwrap().len(), 1);
+}
+
+#[test]
+fn a_mod_restored_by_windows_is_back_as_it_was() {
+    let t = Tree::new("trash-restored");
+    let home = t.add("Ellen Joe/Maid Ellen");
+    let db = t.db();
+    let id = by_name(&scan(&db, "zzz").unwrap(), "Maid Ellen").id.clone();
+    let files: Vec<(PathBuf, Vec<u8>)> = fs::read_dir(&home).unwrap().flatten().map(|f| (f.path(), fs::read(f.path()).unwrap())).collect();
+    {
+        let d = db.lock().unwrap();
+        remove(&d, &t.data, "zzz", std::slice::from_ref(&id), "removed").unwrap();
+        later(&d, UNDO_SECS + 5);
+        purge_expired(&d).unwrap();
+    }
+    fs::create_dir_all(&home).unwrap();
+    for (p, bytes) in files { fs::write(p, bytes).unwrap(); }
+    assert_eq!(by_name(&scan(&db, "zzz").unwrap(), "Maid Ellen").id, id);
+    assert!(archive_list(&db.lock().unwrap(), Some("zzz")).unwrap().is_empty(), "no longer listed as removed");
+}
+
+#[test]
+fn a_place_taken_meanwhile_is_left_alone() {
+    let t = Tree::new("trash-taken");
+    let home = t.add("Ellen Joe/Maid Ellen");
+    let db = t.db();
+    let id = by_name(&scan(&db, "zzz").unwrap(), "Maid Ellen").id.clone();
+    let d = db.lock().unwrap();
+    remove(&d, &t.data, "zzz", std::slice::from_ref(&id), "removed").unwrap();
+    let kept: String = d.conn.query_row("SELECT kept_path FROM trash", [], |r| r.get(0)).unwrap();
+    t.add("Ellen Joe/Maid Ellen");
+    fs::write(home.join("new.txt"), "another mod").unwrap();
+    later(&d, UNDO_SECS + 5);
+    assert_eq!(purge_expired(&d).unwrap(), 1);
+    assert_eq!(binned(), [PathBuf::from(kept)]);
+    assert!(home.join("new.txt").is_file());
+}
+
+#[test]
+fn deleting_for_good_waits_for_nothing() {
+    let t = Tree::new("trash-for-good");
+    t.add("Ellen Joe/Maid Ellen");
+    let db = t.db();
+    let id = by_name(&scan(&db, "zzz").unwrap(), "Maid Ellen").id.clone();
+    let d = db.lock().unwrap();
+    d.set_setting("trash.unsourced", "delete").unwrap();
+    remove(&d, &t.data, "zzz", std::slice::from_ref(&id), "removed").unwrap();
+    assert!(trash_list(&d, "zzz").unwrap().is_empty() && binned().is_empty());
 }
 
 #[test]
@@ -639,10 +937,11 @@ fn custom_preview_wins_and_keeps_the_old_one() {
 fn profile_set_mods_snapshot_and_restore() {
     let t = Tree::new("profset");
     t.add("Ellen Joe/Maid Ellen");
+    t.add("Ellen Joe/DISABLED Shark");
     t.add("Jane Doe/Gym Jane");
     let db = t.db();
     let list = scan(&db, "zzz").unwrap();
-    let (maid, gym) = (by_name(&list, "Maid Ellen").id.clone(), by_name(&list, "Gym Jane").id.clone());
+    let (maid, gym, shark) = (by_name(&list, "Maid Ellen").id.clone(), by_name(&list, "Gym Jane").id.clone(), by_name(&list, "Shark").id.clone());
     let d = db.lock().unwrap();
     let default = profiles::list(&d, "zzz").unwrap().remove(0);
     let two = profiles::create(&d, "zzz", "Two", None).unwrap();
@@ -660,6 +959,10 @@ fn profile_set_mods_snapshot_and_restore() {
     assert!(t.mods.join("Jane Doe/DISABLED Gym Jane").is_dir());
     assert_eq!(profiles::members(&d, default.id).unwrap(), vec![maid.clone()]);
     assert!(profiles::set_mods(&d, two.id, &["nope".into()], true).is_err());
+
+    // an Undo of a change to a profile that is in use by now: only the mods it names change, not the character's others
+    profiles::set_mods(&d, default.id, std::slice::from_ref(&shark), true).unwrap();
+    assert!([&maid, &shark].iter().all(|id| get(&d, "zzz", id).unwrap().enabled));
 
     // delete and put back: same id, name and rows
     let snap = profiles::snapshot(&d, two.id).unwrap();
@@ -750,8 +1053,8 @@ fn other_managers_folders_come_in_with_their_details() {
     fs::write(kimono.join(".JASM_ModConfig.json"), r#"{"CustomName":"Winter Kimono","ModUrl":"https://gamebanana.com/mods/333"}"#).unwrap();
     let info = crate::managers::detect(&db, "zzz").unwrap();
     assert_eq!(info.fillable, 1);
-    let r = crate::managers::import(&db, "zzz").unwrap();
-    assert_eq!(r.changed, 1);
+    let (r, n) = crate::progress::counted(|| crate::managers::import(&db, "zzz").unwrap());
+    assert_eq!((r.changed, n), (1, super::list(&db.lock().unwrap(), "zzz").unwrap().len()));
     let after = super::list(&db.lock().unwrap(), "zzz").unwrap();
     let k = after.iter().find(|m| m.rel_path.ends_with("Kimono")).unwrap();
     assert_eq!((k.name.as_str(), k.source.as_ref().map(|s| s.mod_id)), ("Winter Kimono", Some(333)));
@@ -822,19 +1125,24 @@ fn other_managers_layouts_scan_right() {
 
 /// Scan a copy of a real Mods folder and print what each mod became. Not run by default: set GACHAMOD_SCAN_DIR (a
 /// scratch copy, the scan writes .gachamod.json files into it), GACHAMOD_SCAN_GAME and GACHAMOD_ROSTERS (a folder
-/// with "<game>.json" GameBanana rosters). Run with `cargo test -p gacha-core scan_a_real_copy -- --ignored --nocapture`.
+/// with "<game>.json" GameBanana rosters), or instead of the rosters GACHAMOD_SCAN_DB (a copy of a gachamod.sqlite, to
+/// see what a scan changes for a player whose mods it knows). Run with
+/// `cargo test -p gacha-core scan_a_real_copy -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn scan_a_real_copy() {
-    let (Ok(dir), Ok(game), Ok(rosters)) = (std::env::var("GACHAMOD_SCAN_DIR"), std::env::var("GACHAMOD_SCAN_GAME"), std::env::var("GACHAMOD_ROSTERS")) else { return };
-    let db = Db::memory().unwrap();
+    let (Ok(dir), Ok(game)) = (std::env::var("GACHAMOD_SCAN_DIR"), std::env::var("GACHAMOD_SCAN_GAME")) else { return };
+    let known = std::env::var("GACHAMOD_SCAN_DB").ok();
+    let db = known.as_deref().map_or_else(|| Db::memory().unwrap(), |f| Db::open(Path::new(f)).unwrap());
     games::save_paths(&db, &game, &GamePaths { mods_dir: Some(dir.clone()), ..Default::default() }).unwrap();
-    let raw = fs::read_to_string(format!("{rosters}/{game}.json")).unwrap();
-    let list: Vec<(u64, String, u64)> = serde_json::from_str(&raw).unwrap();
-    characters_sync(&db, &game, &list.into_iter().map(|r| CharacterRef { name: r.1, ..Default::default() }).collect::<Vec<_>>()).unwrap();
+    if known.is_none() {
+        let raw = fs::read_to_string(format!("{}/{game}.json", std::env::var("GACHAMOD_ROSTERS").unwrap())).unwrap();
+        let list: Vec<(u64, String, u64)> = serde_json::from_str(&raw).unwrap();
+        characters_sync(&db, &game, &list.into_iter().map(|r| CharacterRef { name: r.1, ..Default::default() }).collect::<Vec<_>>()).unwrap();
+    }
     let db: Shared = Arc::new(Mutex::new(db));
     for m in scan(&db, &game).unwrap() {
-        println!("{:60} -> {:28} on={} name={:?}", m.rel_path, m.character.as_deref().unwrap_or("-"), m.enabled, m.name);
+        println!("{:60} -> {:28} on={} name={:?} parts={:?} page={:?} id={}", m.rel_path, m.character.as_deref().unwrap_or("-"), m.enabled, m.name, m.parts, m.source.as_ref().map(|s| s.mod_id), m.id);
     }
 }
 
@@ -1054,10 +1362,11 @@ fn a_pick_the_game_missed_waits_for_its_next_load() {
     crate::live::set_all(&db.lock().unwrap(), "zzz", true).unwrap();
     let user = t.root.join("ZZMI").join("d3dx_user.ini");
     let live_ini = || fs::read_to_string(t.mods.join(crate::live::DIR).join("live.ini")).unwrap();
-    let saved = |g: u32, asked: u32| {
+    // `picked`: how many picks the player made in the game's own menu so far
+    let saved = |g: u32, asked: u32, picked: u32| {
         // a save comes after the app's last tap (file times are compared)
         std::thread::sleep(std::time::Duration::from_millis(30));
-        fs::write(&user, format!("[Constants]\n$\\gachamod\\live\\g1 = {g}\n$\\gachamod\\live\\asked = {asked}\n")).unwrap();
+        fs::write(&user, format!("[Constants]\n$\\gachamod\\live\\g1 = {g}\n$\\gachamod\\live\\asked = {asked}\n$\\gachamod\\live\\pick1 = {picked}\n")).unwrap();
     };
     let active = || crate::live::info(&db.lock().unwrap(), "zzz").unwrap().groups[0].active;
     assert_eq!(active(), 1);
@@ -1070,19 +1379,19 @@ fn a_pick_the_game_missed_waits_for_its_next_load() {
     assert!(ini.contains("[CommandListGachamodAsked]\r\nif $asked != 1\r\n  $g1 = 2\r\n  $asked = 1\r\nendif\r\n"), "{ini}");
     assert!(ini.contains("[Present]\r\nrun = CommandListGachamodAsked\r\n"));
     // the game saves what it shows before it took the pick: the app keeps its pick
-    saved(1, 0);
+    saved(1, 0, 0);
     assert_eq!(active(), 2);
     // a second pick of the same character while waiting asks again under a new number
     crate::live::pick(&db.lock().unwrap(), "zzz", 1, 0).unwrap();
     crate::live::flush_sends(&db);
     assert!(live_ini().contains("if $asked != 2\r\n  $g1 = 0\r\n"));
-    saved(1, 1);
+    saved(1, 1, 0);
     assert_eq!(active(), 0, "an older request taken isn't the latest");
     // the game took it (F10): the request goes, and picks made in the game's own menu are read back again
-    saved(0, 2);
+    saved(0, 2, 0);
     assert_eq!(active(), 0);
     assert!(!live_ini().contains("GachamodAsked"));
-    saved(2, 2);
+    saved(2, 2, 1);
     assert_eq!(active(), 2);
 
     // a pick that waits, then one that the keys bring in: nothing is left to ask for
@@ -1101,7 +1410,7 @@ fn a_pick_the_game_missed_waits_for_its_next_load() {
     crate::live::flush_sends(&db);
     // the fourth request
     assert!(live_ini().contains("if $asked != 4\r\n"));
-    saved(2, 4);
+    saved(2, 4, 2);
     crate::launch::TEST_RUNNING.with(|r| r.set(false));
     assert_eq!(active(), 2);
     assert!(fs::read_to_string(&user).unwrap().contains("$\\gachamod\\live\\g1 = 2"));
@@ -1117,7 +1426,7 @@ fn a_pick_the_game_missed_waits_for_its_next_load() {
 }
 
 /// The game closed before it saved a pick the keys brought in: the app's pick stands and goes into the saved values.
-/// A save after the pick (one made in the game's menu) still wins.
+/// A pick made in the game's menu after it still wins, and what the game merely still has does not.
 #[test]
 fn a_pick_the_game_closed_on_is_kept() {
     let t = Tree::new("closed-on");
@@ -1145,10 +1454,80 @@ fn a_pick_the_game_closed_on_is_kept() {
     crate::live::pick(&db.lock().unwrap(), "zzz", 1, 1).unwrap();
     crate::live::flush_sends(&db);
     std::thread::sleep(std::time::Duration::from_millis(30));
+    // the keys were lost: the game saves the skin it still has
     fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 2\n").unwrap();
     crate::launch::TEST_RUNNING.with(|r| r.set(false));
-    assert_eq!(active(), 2, "a pick the game saved after the app's");
+    assert_eq!(active(), 1, "nobody picked that");
+    assert!(fs::read_to_string(&user).unwrap().contains("$\\gachamod\\live\\g1 = 1"), "and the game starts with the app's pick");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 2\n$\\gachamod\\live\\pick1 = 1\n").unwrap();
+    assert_eq!(active(), 2, "picked in the game's menu");
     crate::live::TEST_TAPS.with(|t| t.set(false));
+}
+
+/// A copy of the game under another exe name (Different exe) is the game to everything that waits for it to close:
+/// option values, a move of the mods back to another manager, and what the watcher says is running.
+#[test]
+fn a_game_under_another_exe_name_is_waited_for() {
+    let t = Tree::new("other-exe");
+    t.add("Ellen Joe/Maid");
+    let db = t.db();
+    let maid = by_name(&scan(&db, "zzz").unwrap(), "Maid").id.clone();
+    let exe = t.root.join("ZZZ CN").join("ZZZ CN.exe");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, b"MZ").unwrap();
+    let paths = games::paths(&db.lock().unwrap(), "zzz").unwrap();
+    games::save_paths(&db.lock().unwrap(), "zzz", &GamePaths { game_dir: Some(exe.to_string_lossy().into()), ..paths }).unwrap();
+    let user = t.root.join("ZZMI").join("d3dx_user.ini");
+    fs::write(&user, "[Constants]\n").unwrap();
+    let open = |on: bool| launch::TEST_PROCS.with(|t| *t.borrow_mut() = Some(if on { vec![launch::Proc { pid: u32::MAX, name: "ZZZ CN.exe".into() }] } else { vec![] }));
+    let written = || fs::read_to_string(&user).unwrap().contains("mod.ini\\hat = 2");
+
+    open(true);
+    stash_vars(&db.lock().unwrap(), "zzz", &maid, &[VarValue { ini: "mod.ini".into(), var: "hat".into(), value: "2".into() }]).unwrap();
+    game_closed(&db.lock().unwrap(), "zzz");
+    scan(&db, "zzz").unwrap();
+    assert!(!written(), "the game would write over it when it closes");
+    let back = crate::migrate::MigrateUndo { game: "zzz".into(), ..Default::default() };
+    assert_eq!(crate::migrate::undo(&db, &t.data, &back).unwrap_err().to_string(), "Close the game first. Mods can't move while it has them open");
+    assert_eq!(launch::running_in(&launch::processes()), ["zzz"]);
+
+    open(false);
+    assert!(launch::running_in(&launch::processes()).is_empty());
+    game_closed(&db.lock().unwrap(), "zzz");
+    assert!(written());
+    launch::TEST_PROCS.with(|t| *t.borrow_mut() = None);
+}
+
+/// Options written when the game closes make d3dx_user.ini newer than the app's last pick. That isn't the game saving
+/// another one: the app's pick stands.
+#[test]
+fn options_written_at_the_close_leave_the_last_pick() {
+    let t = Tree::new("closed-on-options");
+    for rel in ["Ellen Joe/Maid", "Ellen Joe/Bunny"] {
+        let d = t.add(rel);
+        fs::write(d.join("mod.ini"), "[Constants]\nglobal persist $hat = 0\n\n[TextureOverrideBody]\nhash = 0011aabb\nib = ResourceIB\ndrawindexed = auto\n").unwrap();
+    }
+    let db = t.db();
+    let maid = by_name(&scan(&db, "zzz").unwrap(), "Maid").id.clone();
+    crate::live::set_all(&db.lock().unwrap(), "zzz", true).unwrap();
+    let user = t.root.join("ZZMI").join("d3dx_user.ini");
+    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 1\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+
+    crate::launch::TEST_RUNNING.with(|r| r.set(true));
+    crate::live::TEST_TAPS.with(|t| t.set(true));
+    stash_vars(&db.lock().unwrap(), "zzz", &maid, &[VarValue { ini: "mod.ini".into(), var: "hat".into(), value: "2".into() }]).unwrap();
+    crate::live::pick(&db.lock().unwrap(), "zzz", 1, 2).unwrap();
+    crate::live::flush_sends(&db);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    crate::launch::TEST_RUNNING.with(|r| r.set(false));
+    crate::live::TEST_TAPS.with(|t| t.set(false));
+    let d = db.lock().unwrap();
+    game_closed(&d, "zzz");
+    assert_eq!(crate::live::info(&d, "zzz").unwrap().groups[0].active, 2);
+    let text = fs::read_to_string(&user).unwrap();
+    assert!(text.contains("$\\gachamod\\live\\g1 = 2") && text.contains("mod.ini\\hat = 2"), "{text}");
 }
 
 /// A character that becomes live while the game runs may get the number of a group that's gone, whose pick the game
@@ -1196,7 +1575,7 @@ fn the_library_follows_picks_made_in_the_game() {
 
     // the player picks the second skin in the game's menu, and the game saves it
     std::thread::sleep(std::time::Duration::from_millis(30));
-    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 2\n").unwrap();
+    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 2\n$\\gachamod\\live\\pick1 = 1\n").unwrap();
     assert!(crate::live::follow_game(&db.lock().unwrap(), "zzz"), "news for the windows");
     assert!(!crate::live::follow_game(&db.lock().unwrap(), "zzz"), "only once");
     let rows = list(&db.lock().unwrap(), "zzz").unwrap();
@@ -1216,7 +1595,7 @@ fn the_library_follows_picks_made_in_the_game() {
         assert!(group().waiting);
     }
     std::thread::sleep(std::time::Duration::from_millis(30));
-    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 0\n$\\gachamod\\live\\asked = 2\n").unwrap();
+    fs::write(&user, "[Constants]\n$\\gachamod\\live\\g1 = 0\n$\\gachamod\\live\\asked = 2\n$\\gachamod\\live\\pick1 = 1\n").unwrap();
     assert!(crate::live::follow_game(&db.lock().unwrap(), "zzz"));
     let g = group();
     assert!(!g.waiting && g.active == 0);
@@ -1324,10 +1703,9 @@ fn picks_made_in_the_game_are_saved_right_away() {
     assert_eq!(fs::read_to_string(t.root.join("ZZMI").join("d3dx.ini.gachamod.bak")).unwrap(), original);
     assert!(fs::read_to_string(&d3dx).unwrap().contains("\r\n[Rendering]\r\ntexture_hash = 0"));
 
-    // turned off: the value it had goes back
-    let mut m = crate::live::menu_settings(&d, "zzz");
-    m.fast_save = false;
-    crate::live::set_menu(&d, "zzz", &m).unwrap();
+    // no live characters any more: the value it had goes back
+    crate::live::set_all(&d, "zzz", false).unwrap();
+    crate::live::menu_sync(&d, "zzz");
     assert_eq!(interval(), "60");
     assert_eq!(fs::read_to_string(&d3dx).unwrap(), original);
 }
@@ -1521,8 +1899,8 @@ fn only_trash_shaped_paths_are_ever_deleted() {
     let odd = t.data.join("stuff/zzz/3/Maid");
     fs::create_dir_all(&odd).unwrap();
     fs::write(odd.join("mod.ini"), b"x").unwrap();
-    removed::delete_files(&odd, false).unwrap();
-    removed::delete_files(&t.data.join("stuff"), false).unwrap();
+    removed::delete_files(&odd, false, None).unwrap();
+    removed::delete_files(&t.data.join("stuff"), false, None).unwrap();
     assert!(odd.join("mod.ini").is_file());
 }
 
@@ -1586,6 +1964,7 @@ fn trash_folders_without_a_record_come_back_as_entries() {
     assert_eq!(removed::adopt_orphans(&d, &t.data).unwrap(), 0, "known now");
     // from here it follows "trash.days" like any removed mod
     d.set_setting("trash.days", "0").unwrap();
+    later(&d, UNDO_SECS + 5);
     purge_expired(&d).unwrap();
     assert!(!t.data.join("trash/zzz/7").exists());
     assert!(trash_list(&d, "zzz").unwrap().is_empty());
@@ -1634,6 +2013,7 @@ fn the_archive_keeps_the_small_picture() {
     let d = db.lock().unwrap();
     let thumb = previews::thumb_now(&t.data.join("cache").join("thumbs"), &dir.join("preview.png").to_string_lossy()).unwrap();
     remove(&d, &t.data, "zzz", &[list[0].id.clone()], "removed").unwrap();
+    later(&d, UNDO_SECS + 5);
     let kept = archive_list(&d, Some("zzz")).unwrap()[0].preview.clone().unwrap();
     assert!(kept.ends_with(".jpg"), "{kept}");
     assert_eq!(fs::metadata(&kept).unwrap().len(), fs::metadata(&thumb).unwrap().len());
@@ -1745,7 +2125,7 @@ fn a_sub_mod_in_a_live_group_shows_next_to_its_parent() {
     set_enabled(&d, "zzz", std::slice::from_ref(&patch), true).unwrap();
     assert!(row(&maid).enabled && !row(&maid).standby, "the parent keeps showing");
     assert!(row(&patch).enabled && !row(&bunny).enabled);
-    assert!(!live().contains_key(&patch), "a sub-mod doesn't switch in game");
+    assert_ne!(live().get(&patch), live().get(&maid), "a sub-mod is no skin of its character, it switches on its own");
 
     // made a sub-mod now: it leaves the group at once, and turning it on keeps the parent showing
     update_meta(&d, "zzz", &socks, &MetaPatch { parent: Some(maid.clone()), ..Default::default() }).unwrap();
@@ -1828,9 +2208,242 @@ fn a_part_only_live_skin_goes_on_next_to_the_outfit() {
 
     set_enabled(&d, "zzz", std::slice::from_ref(&bottom), true).unwrap();
     assert!(row(&dress).enabled && !row(&dress).standby && row(&bottom).enabled);
-    assert!(!crate::live::groups_by_mod(&d, "zzz").contains_key(&bottom));
+    let live = crate::live::groups_by_mod(&d, "zzz");
+    assert!(live.contains_key(&bottom) && live[&bottom] != live[&dress], "on and off are live for it too, beside the outfits");
 
     // the other outfit still switches in game, and the bottom stays on top of it
     set_enabled(&d, "zzz", std::slice::from_ref(&gown), true).unwrap();
     assert!(row(&gown).enabled && row(&dress).standby && row(&bottom).enabled);
+}
+
+/// Release pass item 2: a mod dropped on another outfit tab of its character's page gets that outfit as the user's
+/// pick, and the drop's Undo (the UI writes back the values from before: "" when gachamod had found the outfit) lets
+/// gachamod find it again. Dropped on another character, a pick that isn't theirs is found again for them, and moving
+/// back brings the pick back. Both live in the sidecar, so a rescan keeps them.
+#[test]
+fn a_dropped_mod_moves_between_outfits_and_back() {
+    let t = Tree::new("outfit-drop");
+    t.add("Belle/Belle Summer Skies Recolour");
+    let db = t.db();
+    characters_sync(&db.lock().unwrap(), "zzz", &["Belle", "Ellen Joe"].map(|n| CharacterRef { name: n.into(), ..Default::default() })).unwrap();
+    let list = scan(&db, "zzz").unwrap();
+    let m = by_name(&list, "Belle Summer Skies Recolour");
+    let id = m.id.clone();
+    assert_eq!(m.character.as_deref(), Some("Belle"));
+    // found from the name, not picked
+    assert_eq!((m.outfit.as_deref(), m.outfit_set), (Some("summer-skies"), false));
+
+    let d = db.lock().unwrap();
+    let outfit = |o: &str| MetaPatch { outfit: Some(o.into()), ..Default::default() };
+    let look = |e: &ModEntry| (e.outfit.clone(), e.outfit_set);
+
+    // onto another outfit's tab, then Undo
+    let e = update_meta(&d, "zzz", &id, &outfit("brilliance-of-stars")).unwrap();
+    assert_eq!(look(&e), (Some("brilliance-of-stars".into()), true));
+    let e = update_meta(&d, "zzz", &id, &outfit("")).unwrap();
+    assert_eq!(look(&e), (Some("summer-skies".into()), false));
+
+    // onto Default, then Undo
+    let e = update_meta(&d, "zzz", &id, &outfit(crate::outfits::DEFAULT)).unwrap();
+    assert_eq!(look(&e), (None, true));
+    let e = update_meta(&d, "zzz", &id, &outfit("")).unwrap();
+    assert_eq!(look(&e), (Some("summer-skies".into()), false));
+
+    // picked, then dropped on another character: the pick isn't theirs, so nothing is shown; back to Belle brings it back
+    update_meta(&d, "zzz", &id, &outfit("delicate-sunlight")).unwrap();
+    let e = update_meta(&d, "zzz", &id, &MetaPatch { character: Some("Ellen Joe".into()), ..Default::default() }).unwrap();
+    assert_eq!((e.character.as_deref(), e.outfit.as_deref()), (Some("Ellen Joe"), None));
+    let e = update_meta(&d, "zzz", &id, &MetaPatch { character: Some("Belle".into()), ..Default::default() }).unwrap();
+    assert_eq!(look(&e), (Some("delicate-sunlight".into()), true));
+
+    // a drop on another character's outfit tab sets both at once
+    let e = update_meta(&d, "zzz", &id, &MetaPatch { character: Some("Ellen Joe".into()), outfit: Some(crate::outfits::DEFAULT.into()), ..Default::default() }).unwrap();
+    assert_eq!((e.character.as_deref(), look(&e)), (Some("Ellen Joe"), (None, true)));
+    let e = update_meta(&d, "zzz", &id, &MetaPatch { character: Some("Belle".into()), outfit: Some("delicate-sunlight".into()), ..Default::default() }).unwrap();
+    assert_eq!(look(&e), (Some("delicate-sunlight".into()), true));
+    drop(d);
+    let again = scan(&db, "zzz").unwrap();
+    let m = by_name(&again, "Belle Summer Skies Recolour");
+    assert_eq!((m.character.as_deref(), m.outfit.as_deref(), m.outfit_set), (Some("Belle"), Some("delicate-sunlight"), true));
+}
+
+/// A mod turned on while the game runs gets its options back once the game closes, without a scan. One the player set
+/// again in that game keeps the new value, and one the game saved at the mod's own start value doesn't.
+#[test]
+fn options_come_back_when_the_game_closes() {
+    let t = Tree::new("closed");
+    fs::write(t.add("Ellen Joe/Maid").join("mod.ini"),
+        "[Constants]\nglobal persist $hat = 0\nglobal persist $coat = 0\nglobal persist $tail = 0\n\n[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+    let db = t.db();
+    let id = scan(&db, "zzz").unwrap()[0].id.clone();
+    let user = t.root.join("ZZMI").join("d3dx_user.ini");
+    let line = |var: &str, v: u32| format!("$\\mods\\ellen joe\\maid\\mod.ini\\{var} = {v}\n");
+    fs::write(&user, format!("[Constants]\n{}{}{}", line("hat", 2), line("coat", 1), line("tail", 3))).unwrap();
+    set_enabled(&db.lock().unwrap(), "zzz", &[id.clone()], false).unwrap();
+    // the game starts and saves without the mod, then the mod goes on and the game saves again
+    fs::write(&user, "[Constants]\n").unwrap();
+    crate::launch::TEST_RUNNING.with(|r| r.set(true));
+    set_enabled(&db.lock().unwrap(), "zzz", &[id.clone()], true).unwrap();
+    fs::write(&user, format!("[Constants]\n{}{}", line("hat", 0), line("coat", 4))).unwrap();
+    game_closed(&db.lock().unwrap(), "zzz");
+    assert!(fs::read_to_string(&user).unwrap().contains(&line("hat", 0)), "nothing is written while the game runs");
+    crate::launch::TEST_RUNNING.with(|r| r.set(false));
+    game_closed(&db.lock().unwrap(), "zzz");
+    let text = fs::read_to_string(&user).unwrap();
+    for want in [line("hat", 2), line("coat", 4), line("tail", 3)] { assert!(text.contains(want.trim_end()), "{want} in {text}"); }
+    assert!(kept_vars(&db.lock().unwrap(), "zzz", &id).unwrap().is_empty(), "nothing waits any more");
+}
+
+/// Turned on and off again while the game runs: the start values the game saved for the mod don't replace the options
+/// that were waiting, and one the player set in that game does.
+#[test]
+fn options_survive_a_mod_turned_on_and_off_in_one_game() {
+    let t = Tree::new("on-off");
+    fs::write(t.add("Ellen Joe/Maid").join("mod.ini"),
+        "[Constants]\nglobal persist $hat = 0\nglobal persist $coat = 0\n\n[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+    let db = t.db();
+    let id = scan(&db, "zzz").unwrap()[0].id.clone();
+    let user = t.root.join("ZZMI").join("d3dx_user.ini");
+    let line = |var: &str, v: u32| format!("$\\mods\\ellen joe\\maid\\mod.ini\\{var} = {v}\n");
+    let d = db.lock().unwrap();
+    fs::write(&user, format!("[Constants]\n{}{}", line("hat", 2), line("coat", 1))).unwrap();
+    set_enabled(&d, "zzz", &[id.clone()], false).unwrap();
+    crate::launch::TEST_RUNNING.with(|r| r.set(true));
+    set_enabled(&d, "zzz", &[id.clone()], true).unwrap();
+    fs::write(&user, format!("[Constants]\n{}{}", line("hat", 0), line("coat", 4))).unwrap();
+    let now = || saved_vars(&d, "zzz", &id).unwrap().into_iter().map(|v| (v.var, v.value)).collect::<std::collections::BTreeMap<_, _>>();
+    let want = std::collections::BTreeMap::from([("coat", "4"), ("hat", "2")].map(|(k, v)| (k.to_string(), v.to_string())));
+    assert_eq!(now(), want, "what an update or the mod's page reads while it's on");
+    set_enabled(&d, "zzz", &[id.clone()], false).unwrap();
+    crate::launch::TEST_RUNNING.with(|r| r.set(false));
+    assert_eq!(now(), want);
+}
+
+/// A link to a folder, as other managers make them (a junction needs no rights on Windows).
+fn link_folder(link: &Path, to: &Path) {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output().unwrap().status.success());
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(to, link).unwrap();
+}
+
+/// One of everything a Mods folder can hold, then a few changes. `scan_varied.json` is what the scan said of it before
+/// it read each folder only once (Dec 2026), so a quicker scan has to say exactly the same.
+#[test]
+fn scan_of_a_varied_folder_says_the_same() {
+    let t = Tree::new("varied");
+    let put = |rel: &str, text: &str| {
+        let p = t.mods.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    let side = |rel: &str, json: &str| put(&format!("{rel}/{SIDECAR_FILE}"), json);
+    let over = |hash: &str| format!("[TextureOverrideBody]\nhash = {hash}\nib = ResourceIB\n");
+
+    side("Ellen Joe/Coca Cola", r#"{"format":1,"id":"cola","name":"Coca Cola","character":"Ellen Joe","installedAt":5}"#);
+    put("Ellen Joe/Coca Cola/mod.ini", &over("0011aabb"));
+    put("Ellen Joe/Coca Cola/KEYS.INI", "[KeySwap]\nkey = VK_RIGHT\n[TextureOverrideHair]\nhash = 22\n");
+    put("Ellen Joe/Coca Cola/preview.png", "png");
+    // folders inside a mod that 3DMigoto or the scan passes over
+    for d in [".git", "ShaderCache", "DISABLED old", "ShaderFixes"] { put(&format!("Ellen Joe/Coca Cola/{d}/x.ini"), &over("00000077")); }
+    // off, with its picture beside a texture its ini loads
+    put("Ellen Joe/DISABLED Maid/Body/maid.ini", &format!("{}[ResourceSkin]\nfilename = Skin.jpg\n", over("0011aabb")));
+    put("Ellen Joe/DISABLED Maid/Body/Skin.jpg", "skin");
+    put("Ellen Joe/DISABLED Maid/Shots/a.jpg", "shot");
+    put("Ellen Joe/DISABLED Maid/DISABLED more/preview.jpg", "off");
+    // parts, one off, and a mod that is a sub-mod
+    side("Jane Doe/Pack", r#"{"format":1,"id":"pack","name":"Pack","installedAt":6}"#);
+    put("Jane Doe/Pack/pack.ini", &over("0011aabb"));
+    for (d, hash) in [("Body", "00000031"), ("DISABLED Hair", "00000032"), ("Weapon/Deep", "00000033"), ("Pictures", "")] {
+        if hash.is_empty() { put(&format!("Jane Doe/Pack/{d}/a.dds"), "dds"); } else { put(&format!("Jane Doe/Pack/{d}/part.ini"), &over(hash)); }
+    }
+    side("Jane Doe/Pack hair", r#"{"format":1,"id":"kid","name":"Pack hair","parent":"pack","installedAt":7,"tags":["hair"],"notes":"n","noAutoFix":true}"#);
+    put("Jane Doe/Pack hair/mod.ini", &over("00000032"));
+    // one folder with an ini and none beside it: no parts
+    put("Jane Doe/Single/Inner/mod.ini", &over("00000041"));
+    put("Jane Doe/Single/readme.txt", "x");
+    side("Jane Doe/Single", r#"{"format":1,"id":"single","name":"Single"}"#);
+    // names beyond ASCII, a cover another manager saved, an ini in UTF-16
+    put("泳装/安比 Été/模组.ini", &over("00000051"));
+    put("泳装/安比 Été/预览.png", "cover");
+    let wide: Vec<u8> = "\u{feff}[KeyA]\r\nkey = a\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::create_dir_all(t.mods.join("Ünïcode")).unwrap();
+    fs::write(t.mods.join("Ünïcode/ÄÖ.ini"), wide).unwrap();
+    // no ini: a mod with a sidecar, nothing without one
+    side("Notes only", r#"{"format":1,"id":"notes","name":"Notes only","installedAt":8}"#);
+    put("Just pictures/a.png", "x");
+    put("Nothing/desktop.ini", "x");
+    // off because of renamed inis, on because one deeper is live
+    put("Jane Doe/Renamed/DISABLED_mod.ini", &over("00000061"));
+    put("Jane Doe/Renamed/Deep/mod.ini.disabled", &over("00000062"));
+    put("Jane Doe/Half/DISABLED_mod.ini", &over("00000063"));
+    put("Jane Doe/Half/Deep/live.ini", &over("00000064"));
+    put("Jane Doe/Boxed/DISABLED_BY_HESTIA/mod.ini", &over("00000065"));
+    // the mod is the folder around the one that holds the ini
+    put("Roxy/Overalls/resources/Roxy.ini", "[ResourceMenu]\nfilename = ../toggles/Menu.dds\n");
+    put("Roxy/Overalls/toggles/Menu.dds", "dds");
+    // a generic inner folder takes the outer name
+    put("Cool Skin/mod/mod.ini", &over("00000071"));
+    // the same id twice: the copy gets a new one
+    for d in ["Twin", "Twin - Copy"] {
+        side(&format!("Jane Doe/{d}"), r#"{"format":1,"id":"twin","name":"Twin","installedAt":9}"#);
+        put(&format!("Jane Doe/{d}/mod.ini"), &over("00000072"));
+    }
+    // pictures: one the ini loads, textures by name, the player's own, saved ones, one on the web
+    put("Zhu Yuan/Shot/mod.ini", "[ResourceA]\nfilename = Cover art.png\n");
+    for f in ["Cover art.png", "Real shot.png", "Body_Diffuse.png"] { put(&format!("Zhu Yuan/Shot/{f}"), f); }
+    side("Zhu Yuan/Own", r#"{"format":1,"id":"own","name":"Own","customPreview":"preview.webp","favorite":true}"#);
+    for f in ["preview.webp", "Preview.PNG"] { put(&format!("Zhu Yuan/Own/{f}"), f); }
+    side("Zhu Yuan/Saved", r#"{"format":1,"id":"saved","name":"Saved","preview":"Pics/Shown.JPG"}"#);
+    put("Zhu Yuan/Saved/Pics/Shown.JPG", "shown");
+    put("Zhu Yuan/Saved/a.png", "other");
+    side("Zhu Yuan/Saved here", r#"{"format":1,"id":"here","name":"Saved here","preview":"Shown.jpg"}"#);
+    put("Zhu Yuan/Saved here/Shown.jpg", "shown");
+    put("Zhu Yuan/Saved here/a.png", "other");
+    side("Zhu Yuan/Web", r#"{"format":1,"id":"web","name":"Web","preview":"https://example.com/a.png","nsfw":true}"#);
+    // folders that are never mods, a group that is off, one of No Reload Mod Manager's groups
+    for d in ["ShaderFixes", ".git", "KeyViewer/ShaderCache"] { put(&format!("{d}/x.ini"), &over("00000081")); }
+    put("DISABLED Old/Some/mod.ini", &over("00000082"));
+    put("_MANAGED_/group_1/A/mod.ini", "[Constants]\nglobal $managed_slot_id = 1\n");
+    // links: to a mod outside, back into Mods, and IMM's own
+    let away = t.root.join("elsewhere").join("Linked mod");
+    fs::create_dir_all(away.join("sub")).unwrap();
+    fs::write(away.join("mod.ini"), over("00000091")).unwrap();
+    fs::write(away.join("sub/more.ini"), over("00000092")).unwrap();
+    link_folder(&t.mods.join("Jane Doe/Linked"), &away);
+    link_folder(&t.mods.join("Back"), &t.mods.join("Ellen Joe/Coca Cola"));
+    put(&format!("{IMM_STORE}/Kept on/mod.ini"), &over("00000093"));
+    put(&format!("{IMM_STORE}/Kept off/mod.ini"), &over("00000094"));
+    link_folder(&t.mods.join(IMM_LINKS).join("Kept on"), &t.mods.join(IMM_STORE).join("Kept on"));
+
+    let db = t.db();
+    let ids = ["cola", "pack", "kid", "single", "notes", "twin", "own", "saved", "here", "web"];
+    let look = || -> serde_json::Value {
+        let mods = t.mods.to_string_lossy().into_owned();
+        scan(&db, "zzz").unwrap().into_iter().map(|mut e| {
+            let inside = |p: &str| p.strip_prefix(&mods).map(|r| r.replace('\\', "/")).unwrap_or_else(|| p.to_string());
+            if !ids.contains(&e.id.as_str()) { e.id = "new".into(); }
+            if e.installed_at > 1_000_000 { e.installed_at = 1; }
+            e.path = inside(&e.path);
+            e.preview = e.preview.map(|p| inside(&p));
+            e.thumb = None;
+            serde_json::to_value(e).unwrap()
+        }).collect()
+    };
+    let first = look();
+    assert_eq!(look(), first, "a second scan with nothing changed");
+
+    put("Ellen Joe/Coca Cola/mod.ini", &format!("{}[KeyB]\nkey = b\n", over("00000051")));
+    put("Ellen Joe/DISABLED Maid/preview.jpg", "new picture");
+    // the same size as before
+    side("Notes only", r#"{"format":1,"id":"notes","name":"Other name","installedAt":8}"#);
+    fs::remove_file(t.mods.join("Zhu Yuan/Shot/Real shot.png")).unwrap();
+    fs::rename(t.mods.join("Jane Doe/Pack"), t.mods.join("Jane Doe/DISABLED Pack")).unwrap();
+    fs::remove_dir_all(t.mods.join("Roxy")).unwrap();
+    let after = look();
+
+    let got = serde_json::json!({ "first": first, "after": after });
+    let want: serde_json::Value = serde_json::from_str(include_str!("scan_varied.json")).unwrap();
+    assert!(got == want, "{}", serde_json::to_string_pretty(&got).unwrap());
 }

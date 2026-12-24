@@ -8,6 +8,7 @@ import { LANGS, lang, setLangChoice, tb, type Lang } from "../../lib/i18n";
 import { setModsFormat, type ModsFormat } from "../../lib/theme";
 import { toast } from "../../ui/toast";
 import { allLines, clearLines, print, push, show } from "./log";
+import { openTesting } from "../../screens/testing/state";
 
 export interface Command {
   name: string;
@@ -23,7 +24,7 @@ export interface Command {
 const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "settings", "extensions"];
 const PROBLEM_LISTS: ProblemsSection[] = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
 const FORMATS: ModsFormat[] = ["cards", "chars", "panes", "rows"];
-const SCENARIO_KEYS = ["imm", "nrmm", "others", "running", "blockedSplit", "newChecks"] as const;
+const SCENARIO_KEYS = ["imm", "nrmm", "others", "running", "blockedSplit", "newChecks", "hi3"] as const;
 const gameIds = () => allGames().map((g) => g.id);
 const onOff = (v: string | undefined, now: boolean) => (v === "on" || v === "1" || v === "true" ? true : v === "off" || v === "0" || v === "false" ? false : !now);
 
@@ -92,6 +93,7 @@ export const COMMANDS: Command[] = [
   { name: "games", help: "List the games and their Mods folders",
     run: () => print(allGames().map((g) => `${g.id.padEnd(5)} ${g.shown ? "shown " : "hidden"} ${g.modCount} mods  ${g.modsDir ?? "(no Mods folder)"}`).join("\n")) },
   { name: "reload", help: "Reload the window", run: () => location.reload() },
+  { name: "testing", help: "Open the Testing page (sandboxes and the checklist)", run: () => openTesting() },
 
   { name: "scenario", args: "[name] [on|off]", demo: true, help: "What the demo pretends is on this PC; no name lists them",
     complete: (i) => (i === 0 ? [...SCENARIO_KEYS] : ["on", "off"]),
@@ -102,6 +104,12 @@ export const COMMANDS: Command[] = [
       const key = name as (typeof SCENARIO_KEYS)[number];
       s.setScenario({ [key]: onOff(v, s.scenario()[key]) });
       print(`${key} ${s.scenario()[key] ? "on" : "off"}. Open the page again to see it`);
+    } },
+  { name: "slow", args: "[ms|off]", demo: true, help: "Make every backend call and web request take this long (2500), to see what clicks show while they wait", complete: () => ["2500", "off"],
+    run: async ([v]) => {
+      const m = await import("../../lib/demo/slow");
+      if (v !== undefined) m.setSlow(v === "off" ? 0 : Number(v) || 2500);
+      print(m.slowNow() ? `Every call takes ${m.slowNow()} ms` : "Calls answer at once");
     } },
   { name: "reset", demo: true, help: "Put back every manager the demo moved mods out of, so the moves can run again",
     run: async () => { (await demoScenario()).resetMoves(); print("Every manager has its mods again"); } },
@@ -148,7 +156,7 @@ export const COMMANDS: Command[] = [
       demoDb.mods.set(g, list.filter((m) => m !== gone));
       watched(g, `Deleted ${gone.name}`);
     } },
-  { name: "lang", args: "<auto|en|zh-CN|es|pt-BR|ru>", help: "Change the language (reloads)", complete: () => ["auto", ...LANGS.map((l) => l.id)],
+  { name: "lang", args: "<auto|en|zh-CN|zh-TW|ja|ko|es|pt-BR|ru>", help: "Change the language (reloads)", complete: () => ["auto", ...LANGS.map((l) => l.id)],
     run: async ([l]) => {
       if (l !== "auto" && !LANGS.some((x) => x.id === l)) { print(`Languages: auto, ${LANGS.map((x) => x.id).join(", ")}`, "warn"); return; }
       const { settings } = await import("../../lib/api");
@@ -178,7 +186,7 @@ export const COMMANDS: Command[] = [
       const re = (p: string) => new RegExp(`^${p.split(/(\{\w+\})/).map((x) => (/^\{\w+\}$/.test(x) ? "(.+?)" : x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`, "s");
       const hit = BACKEND.find((p) => re(p).test(en));
       print(hit ? `Pattern: ${hit}` : "No backend pattern matches it whole (a sentence of it may still match)", hit ? "info" : "warn");
-      if (lang === "en") print("The window is in English. lang ru (or zh-CN, es, pt-BR) shows the translation");
+      if (lang === "en") print("The window is in English. lang ru (or zh-CN, zh-TW, ja, ko, es, pt-BR) shows the translation");
       else { const out = tb(en); print(out === en ? "Stays English: no translation for it" : `${lang}: ${out}`, out === en ? "warn" : "info"); }
     } },
   { name: "onscreen", args: "[on|off]", help: "Record what the on-screen detector says (onscreen.log in the logs folder), or say whether it records",
@@ -195,17 +203,11 @@ export const COMMANDS: Command[] = [
     run: async (a) => { const r: unknown = await (0, eval)(a.join(" ")); print(show(r)); } },
 ];
 
-/** A Mods folder changed on disk: with watching on, the backend's watcher tells the library; off, it waits. */
+/** A Mods folder changed on disk: the backend's watcher tells the library. */
 function watched(game: string, what: string) {
-  void import("../../lib/demo/db").then(({ demoDb }) => {
-    if (demoDb.settings.get("library.watch") === "0") {
-      print(`${what}. Watching Mods folders is off, so Mods shows it after a rescan`, "warn");
-      return;
-    }
-    demoEmit("app-log", { level: "info", text: `Watching ${game}'s Mods folder: ${what.toLowerCase()}, rescanning` });
-    demoEmit("library-changed", { game });
-    print(`${what}. Mods updates by itself`);
-  });
+  demoEmit("app-log", { level: "info", text: `Watching ${game}'s Mods folder: ${what.toLowerCase()}, rescanning` });
+  demoEmit("library-changed", { game });
+  print(`${what}. Mods updates by itself`);
 }
 
 /** Split a typed line into words; "quoted text" stays one word. */

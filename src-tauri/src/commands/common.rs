@@ -1,5 +1,5 @@
 //! Commands every area uses: app info, settings, opening paths. Owner: skeleton (change with care).
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::Result;
 use tauri::State;
 
@@ -18,7 +18,8 @@ pub async fn settings_get(st: State<'_, AppState>, key: String) -> Result<Option
 #[tauri::command]
 pub async fn settings_set(st: State<'_, AppState>, key: String, value: String) -> Result<()> {
     let db = st.db.clone();
-    blocking(move || {
+    let purges = key == "trash.days";
+    let save = move || {
         let d = db.lock().unwrap();
         d.set_setting(&key, &value)?;
         // a shorter trash time applies now
@@ -28,13 +29,17 @@ pub async fn settings_set(st: State<'_, AppState>, key: String, value: String) -
         // Linux: the command that starts Windows programs
         if key == gacha_core::wine::RUNNER_SETTING { gacha_core::wine::set_custom_runner(Some(value.clone())); }
         Ok(())
-    }).await
+    };
+    // only deleting the files of removed mods takes a while
+    if purges { blocking_job("settings_set", save).await } else { blocking(save).await }
 }
 
 /// Open a file or folder with Windows (Explorer for folders).
 #[tauri::command]
-pub fn open_path(path: String) -> Result<()> {
+pub fn open_path(st: State<'_, AppState>, path: String) -> Result<()> {
     if !std::path::Path::new(&path).exists() { return Err(gacha_core::Error::Invalid("That file or folder isn't there anymore".into())); }
+    // opening a downloaded fixer would run it without the question a fix asks first
+    if gacha_core::fixers::is_fixer_file(&st.data_dir, std::path::Path::new(&path)) { return Err(gacha_core::Error::AskFirst); }
     open_with_shell(&path)
 }
 

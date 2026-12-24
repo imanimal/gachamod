@@ -5,19 +5,19 @@ use gacha_core::imm::{self, ImmInfo};
 use gacha_core::merged::{self, SplitResult};
 use gacha_core::nrmm::{self, NrmmInfo};
 use gacha_core::mesh::{self, ModMesh};
-use gacha_core::keys::{self, DrawRef, IniOutline, KeyClash, KeyEdit, KeyTarget, ModKeys, OnScreenAll, OnScreenMod};
+use gacha_core::keys::{self, DrawRef, IniOutline, KeyClash, KeyEdit, KeyTarget, ModKeys, NumpadMove, OnScreenAll, OnScreenMod};
 use gacha_core::backups::Backup;
 use gacha_core::fixers::{self, FixerFile, FixerRequest};
 use gacha_core::fixes::{self, FixAll, FixInfo, ModHealth};
 use gacha_core::ini::{self, ConflictGroup, HashHit, ModInspect, ModProblems, ProblemFix, VarValue};
-use gacha_core::pack::{self, ExportPlan, ExportRequest, ExportResult, ImportOptions, ImportResult, PackPreview};
+use gacha_core::pack::{self, ExportPlan, ExportRequest, ExportResult, GoesOff, ImportOptions, ImportResult, PackPreview, PackUndo};
 use gacha_core::Result;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 #[tauri::command]
 pub async fn mod_inspect(st: State<'_, AppState>, game: String, id: String) -> Result<ModInspect> {
     let db = st.db.clone();
-    blocking(move || ini::inspect(&db.lock().unwrap(), &game, &id)).await
+    blocking_job("mod_inspect", move || ini::inspect(&db.lock().unwrap(), &game, &id)).await
 }
 
 /// The mod's model for the 3D preview. The database is only held for the lookup, not while the files are read.
@@ -46,21 +46,21 @@ pub async fn conflicts_scan(st: State<'_, AppState>, game: String) -> Result<Vec
 #[tauri::command]
 pub async fn conflict_ignore(st: State<'_, AppState>, game: String, ids: Vec<String>, on: bool) -> Result<()> {
     let db = st.db.clone();
-    blocking(move || ini::ignore_conflict(&db.lock().unwrap(), &game, &ids, on)).await
+    blocking_job("conflict_ignore", move || ini::ignore_conflict(&db.lock().unwrap(), &game, &ids, on)).await
 }
 
 /// Ignore several conflicts at once (or stop): each group's mods are paired with each other only, then one recount.
 #[tauri::command]
 pub async fn conflict_ignore_groups(st: State<'_, AppState>, game: String, groups: Vec<Vec<String>>, on: bool) -> Result<()> {
     let db = st.db.clone();
-    blocking(move || ini::ignore_conflicts(&db.lock().unwrap(), &game, &groups, on)).await
+    blocking_job("conflict_ignore_groups", move || ini::ignore_conflicts(&db.lock().unwrap(), &game, &groups, on)).await
 }
 
 /// Take shared parts out of one mod (its override sections for `hashes` are commented out); the backup undoes it.
 #[tauri::command]
 pub async fn conflict_drop(st: State<'_, AppState>, game: String, id: String, hashes: Vec<String>) -> Result<Backup> {
     let db = st.db.clone();
-    blocking(move || ini::drop_overrides(&db.lock().unwrap(), &game, &id, &hashes)).await
+    blocking_job("conflict_drop", move || ini::drop_overrides(&db.lock().unwrap(), &game, &id, &hashes)).await
 }
 
 #[tauri::command]
@@ -87,6 +87,14 @@ pub async fn merged_split(st: State<'_, AppState>, game: String, id: String) -> 
 #[tauri::command]
 pub async fn fixes_info(game: String) -> Result<FixInfo> {
     blocking(move || Ok(fixes::info(&game))).await
+}
+
+/// Read the hashes that changed after this version came out (curated/fixes.json on GitHub). True when they are news.
+#[tauri::command]
+pub async fn fixes_remote_refresh(st: State<'_, AppState>) -> Result<bool> {
+    let text = fixes::remote::fetch(&st.http).await?;
+    let db = st.db.clone();
+    blocking(move || fixes::remote::save(&db.lock().unwrap(), &text)).await
 }
 
 /// Mods a game update broke (or that gachamod fixed).
@@ -129,6 +137,20 @@ pub async fn fixers_github(st: State<'_, AppState>, game: String, source: String
     fixers::fetch_github(&st.http, &st.data_dir, &game, &source, &tool).await
 }
 
+/// What to ask the player before a downloaded fixer runs, or null when they already said yes to it as it is now.
+#[tauri::command]
+pub async fn fixers_question(st: State<'_, AppState>, game: String, file_id: u64) -> Result<Option<fixers::Question>> {
+    let data = st.data_dir.clone();
+    blocking(move || fixers::question(&data, &game, file_id)).await
+}
+
+/// Save the player's yes to a fixer, for the files `fixers_question` saw (`print`). Without one, runs are refused.
+#[tauri::command]
+pub async fn fixers_allow(st: State<'_, AppState>, game: String, file_id: u64, print: String) -> Result<()> {
+    let data = st.data_dir.clone();
+    blocking(move || fixers::allow(&data, &game, file_id, &print)).await
+}
+
 /// Run a downloaded fixer on one mod, with a backup that undoes it.
 #[tauri::command]
 pub async fn fixers_run(st: State<'_, AppState>, game: String, file_id: u64, mod_id: String) -> Result<fixers::FixerRun> {
@@ -165,13 +187,25 @@ pub async fn pack_plan(st: State<'_, AppState>, req: ExportRequest) -> Result<Ex
 #[tauri::command]
 pub async fn pack_export(app: tauri::AppHandle, st: State<'_, AppState>, req: ExportRequest) -> Result<ExportResult> {
     let db = st.db.clone();
-    blocking(move || pack::export(&db, &req, &|done, total| { let _ = app.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); })).await
+    blocking_job("pack_export", move || pack::export(&db, &req, &|done, total| { let _ = app.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); })).await
 }
 
 #[tauri::command]
 pub async fn pack_inspect(st: State<'_, AppState>, path: String) -> Result<PackPreview> {
     let db = st.db.clone();
-    blocking(move || pack::inspect(&db.lock().unwrap(), std::path::Path::new(&path))).await
+    blocking_job("pack_inspect", move || pack::inspect(&db.lock().unwrap(), std::path::Path::new(&path))).await
+}
+
+/// Cancel in the share or import window while it works.
+#[tauri::command]
+pub fn pack_stop() { pack::stop(); }
+
+/// Put a .gmod file on the clipboard, to paste it in a chat or a folder.
+#[tauri::command]
+pub async fn pack_copy(app: tauri::AppHandle, path: String) -> Result<()> {
+    let p = std::path::PathBuf::from(&path);
+    if !path.to_lowercase().ends_with(&format!(".{}", pack::EXTENSION)) || !p.is_file() { return Err(gacha_core::Error::Invalid("That file isn't there any more".into())); }
+    crate::drag::copy_files(&app, vec![p]).await
 }
 
 /// Mods in the file as links go to the download queue, each carrying how to set it up.
@@ -179,8 +213,9 @@ pub async fn pack_inspect(st: State<'_, AppState>, path: String) -> Result<PackP
 pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: String, opts: ImportOptions) -> Result<ImportResult> {
     let db = st.db.clone();
     let a = app.clone();
-    let mut r = blocking(move || {
-        let mut r = pack::import(&db, std::path::Path::new(&path), &opts, &|done, total| { let _ = a.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); })?;
+    let mut r = blocking_job("pack_import", move || {
+        // the rest of the bar is for looking up the downloads it lists, below
+        let mut r = gacha_core::progress::part(0.0, 0.95, || pack::import(&db, std::path::Path::new(&path), &opts, &|done, total| { let _ = a.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); }))?;
         // a profile it switched to may have picked live skins
         r.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
@@ -197,10 +232,41 @@ pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: S
     Ok(r)
 }
 
+/// What an import with these choices turns off in the profile picked for it.
+#[tauri::command]
+pub async fn pack_goes_off(st: State<'_, AppState>, path: String, opts: ImportOptions) -> Result<GoesOff> {
+    let db = st.db.clone();
+    blocking(move || pack::goes_off(&db, std::path::Path::new(&path), &opts)).await
+}
+
+/// Undo of an import (`ImportResult::undo`): its downloads leave the queue, then the rest goes back.
+#[tauri::command]
+pub async fn pack_undo(app: tauri::AppHandle, st: State<'_, AppState>, undo: Vec<PackUndo>) -> Result<Vec<String>> {
+    use gacha_core::queue::ItemState;
+    let ids: std::collections::HashSet<String> = undo.iter().flat_map(|u| u.mods.iter().chain(&u.replaced)).cloned().collect();
+    // one that is being installed right now is let in, and taken out with the others
+    for _ in 0..600 {
+        let (rows, busy) = {
+            let q = lk(&st.queue);
+            let of_it: Vec<_> = q.items.iter().filter(|i| !matches!(i.state, ItemState::Done { .. }) && !i.req.meta.setups.is_empty() && i.req.meta.setups.iter().all(|s| ids.contains(&s.sidecar.id))).collect();
+            (of_it.iter().map(|i| i.id).collect::<Vec<_>>(), of_it.iter().any(|i| i.state == ItemState::Installing))
+        };
+        if !rows.is_empty() { super::online::queue_remove_many(app.clone(), app.state(), rows).await?; }
+        if !busy { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let db = st.db.clone();
+    blocking_job("pack_undo", move || {
+        let mut notes = pack::undo(&db, &undo)?;
+        notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(notes)
+    }).await
+}
+
 #[tauri::command]
 pub async fn imm_detect(st: State<'_, AppState>) -> Result<ImmInfo> {
     let db = st.db.clone();
-    blocking(move || imm::detect(&db.lock().unwrap())).await
+    blocking_job("imm_detect", move || imm::detect(&db.lock().unwrap())).await
 }
 
 #[tauri::command]
@@ -212,7 +278,7 @@ pub async fn imm_takeover(st: State<'_, AppState>, game: String) -> Result<Impor
 #[tauri::command]
 pub async fn nrmm_detect(st: State<'_, AppState>) -> Result<NrmmInfo> {
     let db = st.db.clone();
-    blocking(move || nrmm::detect(&db.lock().unwrap())).await
+    blocking_job("nrmm_detect", move || nrmm::detect(&db.lock().unwrap())).await
 }
 
 #[tauri::command]
@@ -236,6 +302,18 @@ pub async fn keys_rebind(st: State<'_, AppState>, game: String, id: String, targ
 }
 
 #[tauri::command]
+pub async fn keys_numpad(st: State<'_, AppState>, game: String, id: String) -> Result<Vec<NumpadMove>> {
+    let db = st.db.clone();
+    blocking(move || keys::numpad(&db.lock().unwrap(), &game, &id)).await
+}
+
+#[tauri::command]
+pub async fn keys_numpad_move(st: State<'_, AppState>, game: String, id: String) -> Result<KeyEdit> {
+    let db = st.db.clone();
+    blocking(move || keys::numpad_move(&db.lock().unwrap(), &game, &id)).await
+}
+
+#[tauri::command]
 pub async fn keys_set_off(st: State<'_, AppState>, game: String, id: String, ini: String, section: String, off: bool) -> Result<KeyEdit> {
     let db = st.db.clone();
     blocking(move || keys::set_off(&db.lock().unwrap(), &game, &id, &ini, &section, off)).await
@@ -250,7 +328,7 @@ pub async fn keys_put_back(st: State<'_, AppState>, game: String, id: String) ->
 #[tauri::command]
 pub async fn keys_on_screen_mods(st: State<'_, AppState>, game: String) -> Result<Vec<OnScreenMod>> {
     let db = st.db.clone();
-    blocking(move || keys::on_screen_mods(&db.lock().unwrap(), &game)).await
+    blocking_job("keys_on_screen_mods", move || keys::on_screen_mods(&db.lock().unwrap(), &game)).await
 }
 
 #[tauri::command]

@@ -161,12 +161,14 @@ pub struct Crash {
     pub time: String,
 }
 
-/// Keep a crash for telemetry to send (`pending`).
+/// Keep a crash for telemetry to send (`pending`), and as a report in `<data>/reports` (reports.rs). The window's own
+/// errors write their report with what the window knows (commands/report.rs `report_ui_error`), so not here.
 pub fn save_crash(c: &Crash) {
     let Some(dir) = dir() else { return };
     let name = format!("crash-{}.json", chrono::Utc::now().timestamp_millis());
     if let Ok(text) = serde_json::to_string_pretty(c) { let _ = std::fs::write(dir.join(name), text); }
     prune(&dir);
+    if c.kind != "ui" { crate::reports::from_crash(c); }
 }
 
 /// Crash files not sent yet, oldest first.

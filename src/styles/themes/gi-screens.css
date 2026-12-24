@@ -14,13 +14,14 @@
   .home-tile-name, .home-tile .hint { padding: 0 .5rem; }
   .home-tile { padding-bottom: .4rem; }
   .mod-card-meta { color: var(--tan-ink); font-weight: 500; }
-  .mod-card:not(.is-off):not(.sel) { box-shadow: 0 0 0 2px var(--lime), 0 2px 6px rgb(8 12 22 / .3); }
+  /* on: a lime line above and below the card, none at its sides */
+  .mod-card:not(.is-off):not(.sel) { box-shadow: 0 -3px 0 var(--lime), inset 0 -3px 0 var(--lime), 0 2px 6px rgb(8 12 22 / .3); }
   .mod-card:not(.is-off) .mod-card-img { background: var(--r5); }
   .mod-card:not(.is-off):not(.is-row)::after { content: ""; position: absolute; top: 0; right: 0; width: 1.45rem; height: 1.35rem; border-radius: 0 3px 0 .6rem; background: var(--tick) 55% 50% / .95rem no-repeat, var(--lime); pointer-events: none; }
   .mod-card.is-off { background: #e3ded4; }
   .mod-card.is-off .mod-card-img { opacity: 1; filter: none; background: var(--r1); }
   .mod-card.is-off .mod-card-img img { filter: grayscale(.75) brightness(.72); }
-  .mod-card.is-off .mod-card-name { color: #6b7080; }
+  .mod-card.is-off .mod-card-name { color: #5b6070; }
   .mod-card:hover, .mod-card:not(.is-off):not(.sel):hover { box-shadow: var(--cursor-ring); }
   .mod-card:hover .mod-card-img img { filter: none; }
   .mod-card-foot .toggle { right: .55rem; bottom: .62rem; }
@@ -67,7 +68,7 @@
   .portraits > .portrait.on { box-shadow: 0 0 0 2.5px var(--lime), 0 1px 3px rgb(8 12 22 / .3); }
   .portrait-bg, .portrait-img { bottom: 1.6rem; overflow: hidden; border-bottom-right-radius: 1.4rem; }
   .portrait-n { padding: 0 .45rem; height: 1.6rem; line-height: 1.6rem; background: none; color: var(--ink); text-shadow: none; font-size: .84em; }
-  .portrait.dim .portrait-n { color: #6b7080; }
+  .portrait.dim .portrait-n { color: #5f6473; }
   .portrait-c { top: 0; right: 0; height: 1.35rem; border-radius: 0 3px 0 .55rem; background: var(--lime); color: #263011; box-shadow: none; }
   /* .portrait-img already stops above the name strip, so these fill it */
   .roster-tile-initials { inset: 0; color: rgb(255 255 255 / .7); }
@@ -82,9 +83,9 @@
   .gb-card-by { color: #5b6274; }
   .gb-nsfw-badge { border-radius: 4px; background: #f0705a; color: #1b2232; font-weight: 700; }
   .gb-card:hover { transform: none; }
-  .gb-file { border-radius: 3px; background: var(--weave-l), var(--slate-row); box-shadow: inset 0 0 0 1px rgb(236 229 216 / .08); }
+  .gb-file { border-radius: 3px; background: var(--weave), var(--row); box-shadow: inset 0 0 0 1px var(--line); }
   .gb-file-name { font-weight: 700; }
-  .gb-post { border-radius: 3px; background: var(--slate-row); }
+  .gb-post { border-radius: 3px; background: var(--row); }
   .gb-gallery-main { border-radius: 4px; background: rgb(10 14 24 / .4); box-shadow: inset 0 0 0 1px rgb(236 229 216 / .15); }
   .gb-thumb { border-radius: 3px; }
   .gb-thumb.on { outline: 0; box-shadow: var(--cursor-ring); }
@@ -151,7 +152,6 @@
   /* a normal-size button cut to that height takes the small button's padding and icon cap, so the cap stays inside its ring */
   .set-row .btn.btn-md:not(.btn-ghost) { padding: 0 .85rem; }
   .set-row .btn.btn-md:not(.btn-ghost) > .i:first-child { padding: .3em; margin-left: -.64rem; }
-  .set-row .btn.btn-md:not(.btn-ghost) > .spin:first-child { margin-left: -.4rem; box-shadow: 0 0 0 .3em var(--cap); }
   .set-row .ibtn { width: var(--set-ctl); height: var(--set-ctl); }
   .set-row b { font-weight: 700; }
   .set-importer { border-radius: 999px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); font-weight: 600; }
@@ -166,7 +166,7 @@
   .tools-blocked { border-radius: 3px; background: rgb(243 144 0 / .14); box-shadow: inset 3px 0 0 var(--orange); }
   .tools-log-text { border: 0; border-radius: 4px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); }
   .tp-conflict, .tp-problem { border: 0; border-radius: 3px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); }
-  .drawer :is(.tp-conflict, .tp-problem) { background: var(--slate-row); box-shadow: none; }
+  .drawer :is(.tp-conflict, .tp-problem) { background: var(--row); }
   .mi-readme-t { background: rgb(10 14 24 / .35); }
   .mi-key-row { border-bottom: 1px solid var(--line); }
   .pack-mod-img { border-radius: 3px 3px .8rem 3px; background: var(--r4); }

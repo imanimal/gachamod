@@ -49,10 +49,11 @@ pub fn suggest_parents(db: &Db, game: &str) -> Result<Vec<ParentSuggestion>> {
     // only mods of a character that has two or more can match on hashes, so only those are read
     let mut per_char: HashMap<String, u32> = HashMap::new();
     for m in &mods { if let Some(c) = &m.character { *per_char.entry(c.to_lowercase()).or_default() += 1; } }
-    let parts: HashMap<String, HashSet<String>> = mods.iter()
+    let read: Vec<&ModEntry> = mods.iter()
         .filter(|m| m.ini_count > 0 && !m.path.is_empty() && m.character.as_ref().is_some_and(|c| per_char.get(&c.to_lowercase()).copied().unwrap_or(0) > 1))
-        .map(|m| (m.id.clone(), active_parts(Path::new(&m.path))))
         .collect();
+    let facts = ini::quick_facts_all(&read.iter().map(|m| Path::new(&m.path)).collect::<Vec<_>>());
+    let parts: HashMap<String, HashSet<String>> = read.iter().zip(facts).map(|(m, f)| (m.id.clone(), active_parts(&f))).collect();
     Ok(suggest(&mods, &parts, &off))
 }
 
@@ -63,8 +64,8 @@ pub fn dismiss_parent_suggestion(db: &Db, game: &str, mod_id: &str, parent_id: &
     db.set_setting_json(&dismissed_key(game), &all)
 }
 
-fn active_parts(dir: &Path) -> HashSet<String> {
-    ini::quick_facts(dir).active.iter()
+fn active_parts(f: &ini::QuickFacts) -> HashSet<String> {
+    f.active.iter()
         .map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect()
 }
 
@@ -92,46 +93,51 @@ fn same_character(a: &ModEntry, b: &ModEntry) -> bool {
     }
 }
 
+/// A mod as the rules see it, worked out once: every mod is compared with every other.
+struct Look<'a> { m: &'a ModEntry, rel: String, words: Vec<String> }
+
+impl<'a> Look<'a> {
+    fn new(m: &'a ModEntry) -> Self { Look { m, rel: clean_rel(&m.rel_path), words: words(&m.name) } }
+    fn folder(&self) -> &str { self.rel.rsplit('/').next().unwrap_or(&self.rel) }
+}
+
 /// The rules over a list of mods. `parts`: each mod's active hashes (missing or empty: the hash rule skips it).
 pub(crate) fn suggest(mods: &[ModEntry], parts: &HashMap<String, HashSet<String>>, dismissed: &HashSet<(String, String)>) -> Vec<ParentSuggestion> {
     let has_kids: HashSet<&str> = mods.iter().filter_map(|m| m.parent.as_deref()).collect();
-    let can_parent: Vec<&ModEntry> = mods.iter().filter(|m| m.parent.is_none()).collect();
+    let looks: Vec<Look> = mods.iter().map(Look::new).collect();
+    let can_parent: Vec<&Look> = looks.iter().filter(|p| p.m.parent.is_none()).collect();
     let mut out = Vec::new();
-    for m in mods {
+    for look in &looks {
+        let m = look.m;
         if m.parent.is_some() || has_kids.contains(m.id.as_str()) { continue; }
-        let others: Vec<&ModEntry> = can_parent.iter().copied().filter(|p| p.id != m.id && !dismissed.contains(&(m.id.clone(), p.id.clone()))).collect();
+        let no: HashSet<&str> = dismissed.iter().filter(|(child, _)| *child == m.id).map(|(_, p)| p.as_str()).collect();
+        let others = || can_parent.iter().copied().filter(|p| p.m.id != m.id && !no.contains(p.m.id.as_str()));
         // a different character on both sides is never an add-on
-        let fits = |p: &&ModEntry| m.character.is_none() || p.character.is_none() || same_character(m, p);
-        let rel = clean_rel(&m.rel_path);
-        let group = rel.rsplit_once('/').map(|(g, _)| g.to_string());
-        let group_name = group.as_deref().map(|g| g.rsplit('/').next().unwrap_or(g).to_string());
-        let folder = others.iter().copied().filter(fits).find(|p| {
-            let prel = clean_rel(&p.rel_path);
-            let pname = prel.rsplit('/').next().unwrap_or(&prel).to_string();
-            rel.starts_with(&format!("{prel}/")) || (group_name.as_deref() == Some(pname.as_str()) && group.as_deref() != Some(prel.as_str()))
+        let fits = |p: &&Look| m.character.is_none() || p.m.character.is_none() || same_character(m, p.m);
+        let mut found = |p: &Look, reason: Reason| out.push(ParentSuggestion { mod_id: m.id.clone(), parent_id: p.m.id.clone(), reason });
+        let rel = look.rel.as_str();
+        let group = rel.rsplit_once('/').map(|(g, _)| g);
+        let group_name = group.map(|g| g.rsplit('/').next().unwrap_or(g));
+        let folder = others().filter(fits).find(|p| {
+            rel.strip_prefix(p.rel.as_str()).is_some_and(|r| r.starts_with('/')) || (group_name == Some(p.folder()) && group != Some(p.rel.as_str()))
         });
-        if let Some(p) = folder { out.push(ParentSuggestion { mod_id: m.id.clone(), parent_id: p.id.clone(), reason: Reason::Folder }); continue; }
+        if let Some(p) = folder { found(p, Reason::Folder); continue; }
 
-        let mine = words(&m.name);
+        let adds = |w: &[String]| w.iter().any(|w| ADDON_WORDS.contains(&w.as_str())) || w.windows(2).any(|w| w[0] == "add" && w[1] == "on");
         let char_words: HashSet<String> = m.character.as_deref().map(words).unwrap_or_default().into_iter().collect();
-        // the longest name wins: "Coca Cola" over "Cola"
-        let by_name = others.iter().copied().filter(fits).filter_map(|p| {
-            let theirs = words(&p.name);
+        // the longest name wins: "Coca Cola" over "Cola". A name without an add-on word can't match any
+        let by_name = others().filter(|_| adds(&look.words)).filter(fits).filter_map(|p| {
             // a mod named only after the character ("Ellen") would claim every add-on for her
-            if theirs.iter().map(String::len).sum::<usize>() < 4 || theirs.iter().all(|w| char_words.contains(w)) { return None; }
-            let rest = rest_after(&mine, &theirs)?;
-            let addon = rest.iter().any(|w| ADDON_WORDS.contains(&w.as_str())) || rest.windows(2).any(|w| w[0] == "add" && w[1] == "on");
-            addon.then_some((theirs.len(), p))
+            if p.words.iter().map(String::len).sum::<usize>() < 4 || p.words.iter().all(|w| char_words.contains(w)) { return None; }
+            adds(&rest_after(&look.words, &p.words)?).then_some((p.words.len(), p))
         }).max_by_key(|(n, _)| *n);
-        if let Some((_, p)) = by_name { out.push(ParentSuggestion { mod_id: m.id.clone(), parent_id: p.id.clone(), reason: Reason::Name }); continue; }
+        if let Some((_, p)) = by_name { found(p, Reason::Name); continue; }
 
         let Some(own) = parts.get(&m.id).filter(|s| !s.is_empty()) else { continue };
-        let mut covers = others.iter().filter(|p| same_character(m, p)).filter(|p| {
-            parts.get(&p.id).is_some_and(|theirs| theirs.len() > own.len() && own.is_subset(theirs))
+        let mut covers = others().filter(|p| same_character(m, p.m)).filter(|p| {
+            parts.get(&p.m.id).is_some_and(|theirs| theirs.len() > own.len() && own.is_subset(theirs))
         });
-        if let (Some(p), None) = (covers.next(), covers.next()) {
-            out.push(ParentSuggestion { mod_id: m.id.clone(), parent_id: p.id.clone(), reason: Reason::Hashes });
-        }
+        if let (Some(p), None) = (covers.next(), covers.next()) { found(p, Reason::Hashes); }
     }
     out
 }

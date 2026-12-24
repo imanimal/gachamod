@@ -1,7 +1,7 @@
 // The developer console: drops down from the top on Shift+` (~, the key left of 1). Output shows everything the window and
 // backend log as it happens; the line at the bottom takes commands (help lists them, Tab completes, Up and Down go
 // through earlier ones). Flows has a button for each new user flow, and in the demo the switches for its dummy data.
-// main.tsx mounts it in the app and the browser demo; Developer console in Settings, Feedback and privacy turns the key
+// boot.tsx mounts it in the app and the browser demo; Developer console in Settings, Feedback and privacy turns the key
 // and the recording of backend calls and gachamod.log on or off (./setting.ts: on at first in dev builds and the demo,
 // off in releases). Plain English: it's a tool, not app text.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKey } from "react";
@@ -17,7 +17,7 @@ const HEIGHT = "gm.console.height";
 const readHistory = (): string[] => { try { return JSON.parse(localStorage.getItem(HISTORY) ?? "[]") as string[]; } catch { return []; } };
 const time = (at: number) => new Date(at).toTimeString().slice(0, 8) + "." + String(at % 1000).padStart(3, "0");
 
-type Scen = { imm: boolean; nrmm: boolean; others: boolean; running: boolean; blockedSplit: boolean; newChecks: boolean };
+type Scen = { imm: boolean; nrmm: boolean; others: boolean; running: boolean; blockedSplit: boolean; newChecks: boolean; hi3: boolean };
 type ScenMod = typeof import("../../lib/demo/scenario");
 
 function useScenario(): [Scen | null, ScenMod | null] {
@@ -44,7 +44,6 @@ const FLOWS: Array<{ title: string; demo?: boolean; items: Array<[label: string,
   { title: "Watching Mods folders", demo: true, items: [
     ["Copy a mod into Mods in Explorer", "addmod"],
     ["Delete a mod in Explorer", "delmod"],
-    ["The switch (Settings, Mods)", "go settings set-watch-mods"],
   ] },
   { title: "New problem checks", items: [
     ["Mods > Problems", "problems"],
@@ -54,7 +53,7 @@ const FLOWS: Array<{ title: string; demo?: boolean; items: Array<[label: string,
     ["Cards", "layout cards"], ["Character list", "layout chars"], ["Three panes", "layout panes"], ["Compact list", "layout rows"],
   ] },
   { title: "Language", items: [
-    ["English", "lang en"], ["简体中文", "lang zh-CN"], ["Español", "lang es"], ["Português", "lang pt-BR"], ["Русский", "lang ru"],
+    ["English", "lang en"], ["简体中文", "lang zh-CN"], ["繁體中文", "lang zh-TW"], ["日本語", "lang ja"], ["한국어", "lang ko"], ["Español", "lang es"], ["Português", "lang pt-BR"], ["Русский", "lang ru"],
     ["A backend message, translated", "toast Moved 15 mods from No Reload Mod Manager"],
     ["An error that names a place", "error No Reload Mod Manager manages it. Move your mods out of it first (Settings, Mods)"],
   ] },
@@ -71,6 +70,7 @@ const SCEN_LABELS: Array<[keyof Scen, string]> = [
   ["running", "GIMM is open"],
   ["blockedSplit", "Splitting a merged mod is refused"],
   ["newChecks", "Mods have the new problems (library copy, missing library, FPS cost)"],
+  ["hi3", "Honkai Impact 3rd is installed, with its mods"],
 ];
 
 function Console() {

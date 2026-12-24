@@ -147,7 +147,7 @@ pub fn paste_budget(tool: &str) -> usize {
     }
 }
 
-/// What the user picked for a run: a model ("opus", "flash", "gpt-5-codex") and how hard it thinks ("low" to "max").
+/// What the user picked for a run: a model ("opus", "flash") and how hard it thinks ("low" to "max").
 /// Empty means the tool's default. Anything that doesn't look right is left off the command line.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -315,7 +315,7 @@ pub struct Reply {
 #[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
-    /// The model that answered, as the tool names it ("claude-sonnet-5-5").
+    /// The model that answered, as the tool names it ("claude-sonnet-9-1").
     pub model: Option<String>,
     /// Tokens read in all, and how many of those came from the cache.
     pub input: Option<u64>,
@@ -419,7 +419,7 @@ impl Reader {
         match field("/event")? {
             // mod files are pasted into the message, so a run set to run commands without asking ends before its first turn
             "init" if !matches!(field("/init/permission_mode"), None | Some("request-review" | "strict" | "plan")) => {
-                self.result_error = Some("Antigravity is set to run commands without asking, so gachamod won't send it mod files. Set its tool permission to request-review.".into());
+                self.result_error = Some("Antigravity is set to run commands without asking, so gachamod won't send it mod files. Set the tool permission in Antigravity to request-review.".into());
                 self.done = true;
                 None
             }
@@ -956,8 +956,8 @@ mod tests {
     #[test]
     fn groups_calls_made_at_once_and_reads_thinking_and_usage() {
         let r = read("claude", &[
-            r#"{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}"#,
-            r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":3000,"cache_creation_input_tokens":0}}}}"#,
+            r#"{"type":"system","subtype":"init","model":"claude-sonnet-9-1"}"#,
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-sonnet-9-1","usage":{"input_tokens":10,"cache_read_input_tokens":3000,"cache_creation_input_tokens":0}}}}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Which files?"}}}"#,
             r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Read","input":{"file_path":"a/kit.css"}}]}}"#,
@@ -968,13 +968,13 @@ mod tests {
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Now the theme."}}}"#,
             r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Grep","input":{"pattern":"--accent"}}]}}"#,
             r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}}}"#,
-            r#"{"type":"result","subtype":"success","is_error":false,"result":"","num_turns":3,"usage":{"input_tokens":15,"cache_read_input_tokens":12000,"cache_creation_input_tokens":100,"output_tokens":130},"modelUsage":{"claude-haiku-5-5":{"outputTokens":4,"contextWindow":200000},"claude-sonnet-5-5":{"outputTokens":130,"contextWindow":1000000}}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"","num_turns":3,"usage":{"input_tokens":15,"cache_read_input_tokens":12000,"cache_creation_input_tokens":100,"output_tokens":130},"modelUsage":{"claude-haiku-9-1":{"outputTokens":4,"contextWindow":200000},"claude-sonnet-9-1":{"outputTokens":130,"contextWindow":1000000}}}"#,
         ]);
         let rounds: Vec<u32> = r.steps.iter().map(|s| s.2).collect();
         assert_eq!(rounds, [1, 1, 2]);
         assert_eq!(r.thought, "Which files?\n\nNow the theme.");
         let u = &r.usage;
-        assert_eq!(u.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(u.model.as_deref(), Some("claude-sonnet-9-1"));
         assert_eq!((u.input, u.cached, u.output, u.turns), (Some(12115), Some(12000), Some(130), Some(3)));
         assert_eq!((u.context, u.window), (Some(9045), Some(1_000_000)));
 

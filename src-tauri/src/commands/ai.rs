@@ -2,7 +2,7 @@
 //! asking a chat CLI (gacha-core `chat_cli`) or a provider's API with the user's key (`gemini_api`, `claude_api`,
 //! `openai_api`), the answer sent back piece by piece as "ai-chunk" events, each file it reads as an "ai-status" event
 //! and its thinking as "ai-think" events. Owner: SETTINGS/AI area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::ai_files::{self, JobFile, ModFiles};
 use gacha_core::chat_cli::{self, Events, Options, Reply, Run};
 use gacha_core::{api_keys, claude_api, gemini_api, openai_api, Error, Result};
@@ -126,7 +126,7 @@ pub async fn ai_run(app: AppHandle, st: State<'_, AppState>, id: String, tool: S
 pub async fn ai_mod_files(st: State<'_, AppState>, game: String, ids: Vec<String>, per_mod: usize) -> Result<Vec<ModFiles>> {
     let db = st.db.clone();
     // one mod per lock, so toggles and scans can go in between the folder reads of a big batch
-    blocking(move || Ok(ids.iter().flat_map(|id| ai_files::mod_files(&db.lock().unwrap(), &game, std::slice::from_ref(id), per_mod)).collect())).await
+    blocking_job("ai_mod_files", move || Ok(gacha_core::progress::each(&ids).flat_map(|id| ai_files::mod_files(&db.lock().unwrap(), &game, std::slice::from_ref(id), per_mod)).collect())).await
 }
 
 /// The providers with a saved API key: "gemini", "claude", "openai". The keys themselves never go back to the window.

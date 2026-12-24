@@ -1,5 +1,5 @@
 //! Settings export and import, and gachamod's own updates. Owner: SYSTEM area.
-use crate::state::{blocking, AppState};
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::app_update::{self, AutoMode, Kind, Meta, Release, UpdateCheck};
 use gacha_core::settings_file::{self, ImportSummary};
 use gacha_core::{Error, Result};
@@ -21,7 +21,8 @@ pub const UPDATE_FOUND: &str = "app-update-found";
 /// A forced update installed without asking: `{ version, kind }`, read once by the new version (`app_update_done`).
 const FORCED: &str = "app.updateForced";
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Invalid("The app's database stopped responding. Restart gachamod".into()))
 }
 
@@ -56,11 +57,11 @@ pub async fn settings_import_preview(st: State<'_, AppState>, path: String) -> R
 pub async fn settings_import(st: State<'_, AppState>, path: String, ui: BTreeMap<String, String>) -> Result<ImportSummary> {
     let db = st.db.clone();
     let data_dir = st.data_dir.clone();
-    blocking(move || {
+    blocking_job("settings_import", move || {
         let f = settings_file::read_file(&PathBuf::from(&path))?;
         let d = lock(&db)?;
         let backup = settings_file::save_backup(&data_dir, &settings_file::snapshot(&d, &ui)?)?;
-        let mut done = settings_file::apply(&d, &f)?;
+        let mut done = gacha_core::progress::part(0.3, 1.0, || settings_file::apply(&d, &f))?;
         done.backup = backup.to_string_lossy().into_owned();
         Ok(done)
     }).await
@@ -71,7 +72,7 @@ pub async fn settings_import(st: State<'_, AppState>, path: String, ui: BTreeMap
 pub async fn settings_import_undo(st: State<'_, AppState>, backup: String) -> Result<BTreeMap<String, String>> {
     let db = st.db.clone();
     let data_dir = st.data_dir.clone();
-    blocking(move || {
+    blocking_job("settings_import_undo", move || {
         let snap = settings_file::load_backup(&data_dir, &PathBuf::from(&backup))?;
         settings_file::restore(&*lock(&db)?, &snap)?;
         Ok(snap.ui)
@@ -83,7 +84,8 @@ pub async fn settings_import_undo(st: State<'_, AppState>, backup: String) -> Re
 //
 // Tauri's updater reads latest.json from the release GitHub marks Latest (tauri.conf.json: plugins > updater) and only
 // accepts an installer signed with the release key. That release's version is the one every copy should run: any
-// other version, higher or lower, is an update (`app_update::is_update`, set as the updater's version comparator).
+// other version, higher or lower, is an update (`app_update::is_update`, set as the updater's version comparator), a
+// lower one only when the release is a revert (`Meta::moves`).
 // The `gachamod` object in latest.json (`app_update::Meta`, written by scripts/release.mjs) says whether it's a next
 // version, a fix or a revert, which only changes the wording, and whether it's forced: a forced update downloads and
 // installs without asking even with updates set to only tell, then the new version says so in one toast. With updates
@@ -162,6 +164,7 @@ async fn ask(app: &AppHandle) -> Result<UpdateCheck> {
     };
     match res {
         Ok(found) => {
+            let found = found.filter(|u| meta(u).moves(&u.version, &app_version(app)));
             let up = app.state::<Updates>();
             // the feed points somewhere else now (a revert, or back to this version): a download of what it pointed
             // at before mustn't install

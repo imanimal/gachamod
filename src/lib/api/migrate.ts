@@ -1,7 +1,7 @@
 // Moving from other mod managers: their mods kept outside Mods, presets and details. Owner: MODTOOLS area.
 // Rust: commands/migrate.rs over migrate.rs (docs/spec.md, "Moving from other managers").
 import { call } from "../tauri";
-import type { GameId, SidecarBack } from "./types";
+import type { GameId, ModState, SidecarBack } from "./types";
 import type { QueueRequest } from "./online";
 
 /** Another manager found for a game. */
@@ -20,6 +20,9 @@ export interface OtherManager {
   /** Disk space a copy of those takes. */
   outsideBytes: number;
   presets: number;
+  /** Its mods in Mods it knows more about than gachamod (a name, whose it is, its page). Only counted when it has
+   *  nothing else to bring in. */
+  details: number;
   /** Open right now: import refuses until it closes. */
   running: boolean;
   notes: string[];
@@ -29,8 +32,8 @@ export interface OtherManager {
 export type MigrateMode = "copy" | "move";
 export interface MigrateOptions { mode: MigrateMode; picked?: string | null }
 
-export interface Placed { id: string; at: string; from: string; moved: boolean; link: string | null }
-export interface MigrateUndo { game: GameId; manager: string; placed: Placed[]; profiles: number[]; sidecars: SidecarBack[]; turnedOff: string[] }
+export interface Placed { id: string; others?: string[]; names?: string[]; at: string; from: string; moved: boolean; link: string | null }
+export interface MigrateUndo { game: GameId; manager: string; placed: Placed[]; profiles: number[]; sidecars: SidecarBack[]; turnedOff: ModState[]; valued?: string[]; shared?: [string, string][]; pictures?: string[]; same?: string[] }
 export interface MigrateResult {
   manager: string; added: string[]; profiles: string[]; notes: string[]; undo: MigrateUndo;
   /** Mods the presets name that aren't on this PC but are on GameBanana. Already in their profiles; nothing is

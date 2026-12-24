@@ -27,7 +27,7 @@
 /* ── title bar: the window's drag area (decorations are off) ── */
 
 /* three columns so the search box sits in the middle of the window; both sides stay empty enough to drag. The right
-   side never gets narrower than its keys, so on a small window the search moves left a little instead. */
+   side never gets narrower than its keys, and on a small window it's only that wide (further down, at the breadcrumb). */
 .titlebar { grid-area: title; position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center; gap: var(--s-2); min-width: 0; background: var(--bg-2); box-shadow: inset 0 -1px 0 var(--line); }
 .tb-side { display: flex; align-items: center; gap: var(--s-1); min-width: 0; align-self: stretch; }
@@ -46,6 +46,9 @@
 .tb-k { width: 2rem; height: 2rem; display: grid; place-items: center; flex: none; border-radius: var(--radius-sm); color: var(--text-2);
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 .tb-k .i { width: 1.05rem; height: 1.05rem; }
+/* the undo history, tucked against the two arrows it belongs to */
+.tb-k.tb-steps { width: 1.15rem; margin-inline-start: -.2rem; }
+.tb-k.tb-steps .i { width: .8rem; height: .8rem; }
 .tb-k:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .tb-k:active:not(:disabled) { background: var(--surface-3); }
 .tb-k:disabled { color: var(--text-3); opacity: .45; }
@@ -68,11 +71,18 @@
 /* the breadcrumb clips at its edges, so the focus ring sits inside the button */
 :is(.crumb-b, .crumb-sep-b):focus-visible, html.kbd :is(.crumb-b, .crumb-sep-b):focus { outline-offset: -2px; }
 html.pad :is(.crumb-b, .crumb-sep-b):focus { outline-offset: -3px; box-shadow: none; }
-/* the game and the page keep their names; the last part (a mod, a character) shortens first */
-.crumb-game, .crumb > .crumb-sep, .crumb-part:not(:last-child) { flex-shrink: 0; }
+/* the game and the page keep their names; the last part (a mod, a character) shortens first, down to a few letters, then
+   a step between the page and it (Characters, before a mod) */
+.crumb-game, .crumb > .crumb-sep, .crumb-part { flex-shrink: 0; }
+.crumb-part ~ .crumb-part { flex-shrink: 1; min-width: 4rem; }
+.crumb-part:last-child { flex-shrink: 1000; min-width: 4.5rem; }
 .sp { flex: 1; align-self: stretch; min-width: .5rem; }
 /* on a narrow window the breadcrumb gets the space the themes' decorations would take */
 @container app (max-width: 64rem) { :root .tb-l .sp { padding: 0; min-width: .5rem; } .tb-l .sp .glyphs { display: none; } }
+/* and the room a centred search box would leave on the right. In the narrowest ones the step between the page and the last
+   part gives way to both */
+@container app (max-width: 88rem) { :root .titlebar { grid-template-columns: minmax(0, 1fr) auto max-content; } }
+@container app (max-width: 56rem) { .crumb-part ~ .crumb-part:not(:last-child) { display: none; } }
 
 /* the search box (a button that opens the palette). It narrows before the breadcrumb does. It grows in from a key when the app opens and after the first
    setup, so it's noticed. */
@@ -118,6 +128,7 @@ html.pad :is(.crumb-b, .crumb-sep-b):focus { outline-offset: -3px; box-shadow: n
 /* the account card, compact (shell/AccountCard.tsx draws it with the player card classes; this sizes it) */
 .side-top { position: relative; display: flex; align-items: stretch; gap: var(--s-1); }
 .side-top .player-card { flex: 1; min-width: 0; padding: .35rem .45rem; column-gap: .55rem; border-radius: var(--radius); }
+.side-top .player-title { color: var(--text-2); } /* it lies on the banner's colour */
 .side-top .player-card .player-banner { height: 100%; opacity: .32; }
 .side-top .player-card .player-av { width: 2.1rem !important; height: 2.1rem !important; outline-width: 2px; }
 .side-top .player-text { padding-top: 0; }
@@ -210,7 +221,7 @@ html[data-idle] .nv-b.t-run { animation: none; }
 .side-hk .i { width: .95rem; height: .95rem; }
 .side-hk:hover { background: var(--hover); color: var(--text); }
 /* the list is a box that takes the spare height, so a short list reads as room for more, not a gap */
-.side-prof-list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden auto; scrollbar-width: thin; padding: 3px;
+.side-prof-list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden auto; padding: 3px;
   border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 3%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .side[data-collapsed] .side-prof-list { padding: 2px 0; background: none; box-shadow: none; }
 /* folded profiles are bare pictures: space them so the picked one's ring never touches its neighbours */
@@ -339,8 +350,10 @@ html.pad .side-prof-list .side-p:focus:not(.on) { box-shadow: none; }
 
 /* ── the view ── */
 
-.view { grid-area: view; position: relative; overflow: hidden auto; scroll-behavior: smooth; animation: viewIn var(--dur-slow) var(--ease-out); background: var(--bg);
+.view { grid-area: view; position: relative; overflow: hidden auto; scrollbar-gutter: stable; scroll-behavior: smooth; animation: viewIn var(--dur-slow) var(--ease-out); background: var(--bg);
   container: view / inline-size; scroll-padding-block: .5rem; }
+/* these pages scroll in parts of their own */
+.view:has(> .page:is(.pg-screen, .has-side, .has-pane)) { scrollbar-gutter: auto; }
 .page { padding: var(--s-4) var(--inset-page) var(--s-8); display: flex; flex-direction: column; gap: var(--stack-gap, var(--s-4)); min-height: 100%; }
 .nogame { max-width: 32rem; margin: 18vh auto 0; padding: 0 var(--s-6); display: flex; flex-direction: column; gap: var(--s-4); align-items: flex-start; }
 .nogame h1 { font-family: var(--font-display); font-size: var(--t-title); font-weight: 700; letter-spacing: -.01em; }
@@ -355,16 +368,23 @@ html.pad .side-prof-list .side-p:focus:not(.on) { box-shadow: none; }
 .play-more-w { display: flex; }
 .play-btn.btn { position: relative; height: 3.2rem; font-size: 1.1em; font-weight: 800; letter-spacing: .01em; border-radius: var(--radius); overflow: hidden; }
 .play-btn.btn .btn-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.play-run { display: grid; text-align: start; line-height: 1.12; }
+.play-run > * { overflow: hidden; text-overflow: ellipsis; }
+.play-run > b { font-size: .82em; font-weight: inherit; opacity: .85; }
 .play-btn.btn-primary { box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
 .play-btn.btn-primary > .i:first-child { width: 1.25em; height: 1.25em; flex: none; --i-solid: 1; --i-add: .4px; }
 .play-btn.btn:disabled { opacity: .6; }
-.play-btn.btn.busy { opacity: 1; }
 .play-btn.play-setup { box-shadow: inset 0 0 0 1px var(--line-2); }
 /* a set width: kit.css sizes a big icon button by aspect-ratio, which grows it only after the row is measured and pushed
    it out of Home's banner */
 .play .ibtn.play-more { height: auto; align-self: stretch; width: 3.2rem; aspect-ratio: auto; display: grid; place-items: center; border-radius: var(--radius-sm) var(--radius) var(--radius) var(--radius-sm); }
 .play-big .ibtn.play-more { width: 3.6rem; }
 .play .play-more .i { margin: 0; }
+/* three lines, and an arrow while the list is open: the outer two swing into its sides, the middle one goes */
+.play-morph path { fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; transition: d .3s cubic-bezier(.3, 1.3, .5, 1), opacity .16s; }
+.on > .play-morph path:nth-child(1) { d: path("M6 9 L12 15"); }
+.on > .play-morph path:nth-child(2) { d: path("M12 15 L12 15"); opacity: 0; }
+.on > .play-morph path:nth-child(3) { d: path("M12 15 L18 9"); }
 .play:has(.play-more) .play-btn.btn { border-radius: var(--radius) var(--radius-sm) var(--radius-sm) var(--radius); }
 .play.running .play-btn:disabled { opacity: 1; color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, var(--surface-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 40%, transparent); }
 .play.running .play-btn > .i:first-child { --i-solid: 0; animation: pulse 1.6s var(--ease) infinite; }
@@ -381,7 +401,7 @@ html.pad .side-prof-list .side-p:focus:not(.on) { box-shadow: none; }
 .palette-in > .i { width: 1.15rem; height: 1.15rem; color: var(--text-3); flex: none; }
 .palette-in input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 1.05em; }
 .palette-in input::placeholder { color: var(--text-3); }
-.palette-list { flex: 1; min-height: 0; overflow: auto; padding: .35rem; scrollbar-width: thin; }
+.palette-list { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: .35rem 0 .35rem .35rem; }
 .palette-sec + .palette-sec { margin-top: var(--s-1); }
 .palette-h { padding: var(--s-2) var(--s-2) var(--s-1); font-size: var(--t-meta); font-weight: 650; color: var(--text-3); }
 .palette-i { display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: 2.45rem; padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); color: var(--text-2); text-align: left; }
@@ -395,8 +415,9 @@ html.pad .palette-i:focus { outline-offset: -3px; box-shadow: none; }
 .palette-tw { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .palette-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--text-3); }
-.palette-i.on .palette-where { color: inherit; opacity: .78; }
+.palette-i.on .palette-where { color: inherit; }
 .palette-hint { flex: none; font-size: var(--t-meta); color: var(--text-3); }
+.palette-i.on .palette-hint { color: var(--text-2); }
 .palette-none { padding: var(--s-6) var(--s-4); color: var(--text-3); text-align: center; }
 .palette-foot { display: flex; gap: var(--s-4); flex: none; padding: var(--s-2) var(--s-4); font-size: var(--t-meta); color: var(--text-3); box-shadow: inset 0 1px 0 var(--line); }
 .palette-foot span { display: flex; align-items: center; gap: var(--s-1); }
@@ -434,19 +455,31 @@ html.pad .palette-i:focus { outline-offset: -3px; box-shadow: none; }
 
 /* first-start hints (shell/hints.ts): a view looks faintly selected (the selected view's colour, which Sidebar.tsx
    reads into --nv-on-bg, at 40%), a button gets a faint outline. No motion */
-:root:root .app .side .nv.is-hint:not(.on, :hover) { background: color-mix(in srgb, var(--nv-on-bg, var(--accent-soft)) 40%, transparent); }
+:root:root .app .side .nv.is-hint:not(.on, :hover) { background: color-mix(in srgb, var(--nv-on-bg, var(--accent-soft)) 26%, transparent); }
 :root:root .app .side .nv.is-hint:not(.on, :hover) .i { color: color-mix(in srgb, var(--accent-ink) 60%, var(--text-3)); }
 :root:root[data-nav="grid"] .app .side .nv.is-hint:not(.on, :hover) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 25%, transparent); }
 .hint-ring { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: 2px; }
 
-/* what gachamod is waiting on (shell/Activity.tsx) */
-.tb-act { display: inline-flex; align-items: center; gap: var(--s-2); height: 2rem; max-width: 20rem; padding: 0 var(--s-2); margin-right: var(--s-1); flex: none;
-  border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--t-small); }
+/* what gachamod is waiting on (shell/Activity.tsx), and changes the game hasn't loaded (shell/ReloadWaiting.tsx). They come
+   and go, so their box sizes itself by the room there is, never by them (container): nothing beside it ever moves. A
+   window with no room to spare keeps this much free for the ring and its count, with the words in its tip. */
+.tb-now { container: tb-now / inline-size; flex: 1 1 0; min-width: 3.3rem; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; }
+.tb-act { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); height: 2rem; min-width: 0; max-width: 20rem; padding: 0 var(--s-2); margin-right: var(--s-1); flex: 0 1 auto;
+  border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--t-small); white-space: nowrap; }
+.tb-act > :not(.tb-act-t) { flex: none; }
+@container tb-now (max-width: 11rem) { .tb-act-t { display: none; } }
+@container tb-now (max-width: 6.5rem) {
+  :root .tb-now .tb-act { min-width: 2rem; padding: 0 .3rem; margin: 0; gap: .25rem; justify-content: center; }
+  .tb-act > :is(.tb-act-s, .wait-fill) { display: none; }
+  /* one place: while something works the ring has it */
+  .tb-act:has(+ .tb-act) { display: none; }
+}
 .tb-act:hover { background: var(--hover); color: var(--text); }
 .tb-act .spin { width: .85rem; height: .85rem; }
 .tb-act .i { width: .95rem; height: .95rem; }
 .tb-act-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-act-s, .tb-act-n { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.tb-act:not(.is-long):hover :is(.tb-act-s, .tb-act-n) { color: var(--text-2); }
 .tb-act.is-long { color: var(--warn); }
 /* rows are split by a line, so no gap: the line sits halfway between them */
 .act-list { display: flex; flex-direction: column; }

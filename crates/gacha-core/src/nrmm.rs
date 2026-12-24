@@ -79,14 +79,36 @@ fn slot_of(dir: &Path) -> Option<u32> {
     crate::ini::mod_inis(dir).iter().find_map(|(abs, _)| read_ini(abs).and_then(|t| slot_in(&t)))
 }
 
-/// The slot showing in each group, from d3dx_user.ini (a group missing there shows none).
+/// The slot showing in each group, from d3dx_user.ini. A group the game has saved nothing for yet (a new loader, a lost
+/// d3dx_user.ini) has the mod NRMM shows as picked there.
 pub(crate) fn active_slots(importer_dir: &Path) -> HashMap<u32, u32> {
-    crate::ini::user_values(importer_dir, "modmanageragl\\").into_iter().filter_map(|(name, v)| {
+    let mut slots: HashMap<u32, u32> = crate::ini::user_values(importer_dir, "modmanageragl\\").into_iter().filter_map(|(name, v)| {
         let (g, var) = name.split_once('\\')?;
         if var != "active_slot" { return None; }
         let k = v.trim().parse::<f64>().ok().filter(|k| *k >= 0.0)?;
         Some((group_number(g)?, k as u32))
-    }).collect()
+    }).collect();
+    for name in MANAGED_NAMES {
+        for (n, g) in groups_in(&importer_dir.join("Mods").join(name)) {
+            if let Some(k) = (!slots.contains_key(&n)).then(|| picked(&g)).flatten().and_then(|d| slot_of(&d)) { slots.insert(n, k); }
+        }
+    }
+    slots
+}
+
+/// The mod NRMM shows as picked in a group: `selectedindex` is its place in NRMM's list (0: none), which has the mods that are
+/// on first, of those its hearts (the newest first), and then goes by name with numbers as numbers.
+fn picked(gdir: &Path) -> Option<PathBuf> {
+    let at = read_small(&gdir.join("selectedindex"))?.trim().parse::<usize>().ok()?.checked_sub(1)?;
+    let mut all: Vec<_> = child_dirs(gdir).into_iter().map(|d| {
+        let heart = fs::metadata(d.join("fav")).and_then(|m| m.modified()).ok();
+        let name = read_small(&d.join("modname")).unwrap_or_else(|| name_of(&d)).to_lowercase();
+        let chars: Vec<char> = name.chars().collect();
+        let parts: Vec<(char, u128)> = chars.chunk_by(|a, b| a.is_ascii_digit() && b.is_ascii_digit()).map(|c| if c[0].is_ascii_digit() { ('0', c.iter().collect::<String>().parse().unwrap_or(0)) } else { (c[0], 0) }).collect();
+        (name_of(&d).to_lowercase().starts_with("disabled"), heart.is_none(), std::cmp::Reverse(heart), parts, d)
+    }).collect();
+    all.sort();
+    all.into_iter().nth(at).map(|(.., d)| d)
 }
 
 /// Whether NRMM lets the mod at `rel` draw: mods outside its groups and mods it never gated always do.
@@ -158,7 +180,7 @@ pub struct NrmmInfo {
 }
 
 fn settings_file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("com.aglg").join("No Reload Mod Manager").join("shared_preferences.json"))
+    crate::migrate::profile_dir("APPDATA").map(|d| d.join("com.aglg").join("No Reload Mod Manager").join("shared_preferences.json"))
 }
 
 /// NRMM's groups and mods in one Mods folder. None when it has none there.
@@ -183,7 +205,7 @@ pub fn detect(db: &Db) -> Result<NrmmInfo> { Ok(detect_in(db, settings_file().as
 fn detect_in(db: &Db, settings: Option<&Path>) -> NrmmInfo {
     let settings = settings.filter(|p| p.is_file());
     let mut info = NrmmInfo { found: settings.is_some(), settings: settings.map(|p| p.to_string_lossy().into_owned()), games: Vec::new(), running: crate::launch::process_running(PROCESS) };
-    for g in crate::games::GAMES {
+    for g in crate::progress::each(crate::games::GAMES) {
         let Some(mods_dir) = crate::games::paths(db, g.id).ok().and_then(|p| p.mods_dir).map(PathBuf::from) else { continue };
         if managed_dirs(&mods_dir).is_empty() { continue; }
         let slots = crate::games::importer_dir(db, g.id).map(|i| active_slots(&i)).unwrap_or_default();
@@ -481,9 +503,7 @@ fn move_out(mods_dir: &Path, importer_dir: Option<&Path>, slots: &HashMap<u32, u
     let mut out = Moved { notes, ..Default::default() };
     let left_behind = !out.notes.is_empty();
     let mut failed = false;
-    for (n, p) in plans.iter().enumerate() {
-        // moving the mods fills most of the bar, the rescan the rest (takeover)
-        crate::progress::step(n * 8, plans.len() * 10);
+    for p in crate::progress::each(&plans) {
         let kept = match restore_mod(p, trash) {
             Ok(k) => k,
             Err(e) => { out.notes.push(format!("Couldn't put back {}'s files: {e}", p.name)); failed = true; continue; }
@@ -551,7 +571,8 @@ pub fn takeover(db: &Shared, game: &str) -> Result<crate::pack::ImportResult> {
         return Ok(crate::pack::ImportResult { notes: vec!["No Reload Mod Manager has no mods for this game".into()], ..Default::default() });
     }
     let slots = importer_dir.as_deref().map(active_slots).unwrap_or_default();
-    let out = move_out(&mods_dir, importer_dir.as_deref(), &slots, &m, &trash);
+    // moving the mods fills most of the bar, the rescan the rest
+    let out = crate::progress::part(0.0, 0.8, || move_out(&mods_dir, importer_dir.as_deref(), &slots, &m, &trash));
     let mut notes = out.notes;
     {
         // the author's copy of each file whose keys came over as gachamod's changes, for "put the author's keys back"
@@ -568,7 +589,7 @@ pub fn takeover(db: &Shared, game: &str) -> Result<crate::pack::ImportResult> {
             }
         }
     }
-    match crate::progress::part(0.8, 0.95, || library::scan(db, game)) {
+    match crate::progress::aside(0.8, 1.0, || library::scan(db, game)) {
         Ok(_) | Err(Error::Todo(_)) => {}
         Err(e) => {
             crate::logs::warn(format!("rescan after moving mods from No Reload Mod Manager failed: {e}"));
@@ -633,6 +654,34 @@ mod tests {
         managed_mod(&g.join("Bunny B"), 1, 2, "bunny_1", "Bunny Ellen");
         fs::write(root.join("d3dx_user.ini"), "[Constants]\r\n$\\modmanageragl\\group_1\\active_slot = 2\r\n$\\bunny_1\\swap = 1\r\n$\\mods\\_managed_\\group_1\\bunny b\\mod.ini\\x = 3\r\n").unwrap();
         mods
+    }
+
+    /// NRMM 3.3.2 keeps what the player picked as a place in its own list, and the game may not have saved it.
+    #[test]
+    fn the_picked_mod_counts_until_the_game_saves_one() {
+        let root = temp("picked");
+        let g = root.join("Mods").join(MANAGED).join("group_4");
+        // NRMM's list: New, Old (hearts, the newest first), Coat 2, Coat 10 (by name), and the one that is off
+        for (slot, folder, name) in [(1, "a", "Coat 10"), (2, "b", "Old"), (3, "DISABLED c", "Alpha"), (4, "d", "coat 2"), (5, "e", "New")] { managed_mod(&g.join(folder), 4, slot, &format!("n{slot}"), name); }
+        for (folder, age) in [("b", 5000), ("e", 100)] {
+            fs::write(g.join(folder).join("fav"), "").unwrap();
+            fs::File::options().write(true).open(g.join(folder).join("fav")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+        }
+        let slot = |at: &str| { fs::write(g.join("selectedindex"), at).unwrap(); active_slots(&root).get(&4).copied() };
+        assert_eq!(["0", "1", "2", "3", "4", "5", "6"].map(slot), [None, Some(5), Some(2), Some(4), Some(1), Some(3), None]);
+        // what the game saved is what shows
+        fs::write(root.join("d3dx_user.ini"), "[Constants]\r\n$\\modmanageragl\\group_4\\active_slot = 2\r\n").unwrap();
+        assert_eq!(slot("1"), Some(2));
+        fs::write(root.join("d3dx_user.ini"), "[Constants]\r\n$\\modmanageragl\\group_4\\active_slot = 0\r\n").unwrap();
+        assert_eq!(slot("1"), Some(0));
+        fs::remove_file(root.join("d3dx_user.ini")).unwrap();
+        // and it comes over on, the others off
+        let m = Matcher::new("zzz", &[]);
+        slot("3");
+        let (plans, _) = plan(&root.join("Mods"), &active_slots(&root), &m);
+        let on: Vec<&str> = plans.iter().filter(|p| !p.to_rel.contains(DISABLED_PREFIX)).map(|p| p.name.as_str()).collect();
+        assert_eq!(on, ["coat 2"]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -3,9 +3,12 @@
 // first-time rings (hints.ts). Folds to an icon rail with Ctrl+B or its
 // button (remembered). When the window is short the profile list scrolls and the rest stays. The views and the
 // profiles can be dragged into another order, or moved with Alt+Up and Alt+Down (ui/dragSort.ts).
+// Mods and the profiles take mods dragged in the app (ui/dnd.ts): a Browse mod dropped on Mods installs (or updates),
+// mods dropped on a profile go in it (a Browse mod installs first).
 // Layout attributes on <html> (set by lib/theme.ts): data-density, data-sidebar, data-nav.
 // Owner: SHELL area.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { errorText, queue, type GameState, type Profile } from "../lib/api";
 import { gameName, gameShort } from "../lib/games";
 import { stops, t, tn } from "../lib/i18n";
@@ -22,6 +25,9 @@ import { moveMenu, useDragSort } from "../ui/dragSort";
 import { withoutKeys } from "../lib/menuHints";
 import { SideDeco } from "../ui/Deco";
 import { toast } from "../ui/toast";
+import { useDragging, useDropTarget } from "../ui/dnd";
+import { libIndexNow } from "../screens/browse/state";
+import { useProfileDrop } from "../screens/library/drops";
 import { PlayButton } from "../screens/home/PlayButton";
 import { extIcon } from "../screens/extensions/Extensions";
 import { quickNewProfile, renameProfile, requestEdit, switchTo } from "../screens/profiles/actions";
@@ -37,6 +43,7 @@ import { KEY_VIEWS, VIEW_INFO } from "./names";
 import { toggleSide, useSideCollapsed } from "./state";
 import { checkModUpdates, openModsFolder, rescan } from "./commands";
 import { checkingUpdates, scanningMods } from "../screens/library/data";
+import { updateAll } from "../screens/library/menus";
 import { useProblemsCount } from "../screens/modtools/toolsBadge";
 
 // Profiles has its own list under the views
@@ -147,8 +154,7 @@ function GameStrip({ others, next, more }: { others: GameState[]; next?: string;
       const slot = (el.querySelector(".side-g") as HTMLElement | null)?.offsetWidth || 30;
       setFit(Math.max(1, Math.floor((room + gap) / (slot + gap))));
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => flushSync(measure));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -186,6 +192,8 @@ const navMenu = (v: View, move: () => MenuEntry[], updates = 0, problems = 0) =>
         onClick: () => go({ view: "library", tab: "problems" }) },
       g && updates > 0 && { label: t("View updates ({n})", { n: updates }), icon: "update",
         onClick: () => go({ view: "library", tab: "updates" }) },
+      g && updates > 0 && { label: t("Update all ({n})", { n: updates }), icon: "downloads", title: t("Download the newest version of every mod with an update"),
+        onClick: () => void updateAll(g.id) },
       g && (checkingUpdates(g.id)
         ? { label: t("Checking for mod updates"), icon: "update", disabled: true }
         : { label: t("Check for updates"), icon: "update", onClick: () => void checkModUpdates(g) }),
@@ -214,6 +222,25 @@ const navMenu = (v: View, move: () => MenuEntry[], updates = 0, problems = 0) =>
   }).catch((err) => toast(errorText(err), true));
 };
 
+/** Mods takes a Browse mod that isn't installed or has an update: dropped, it installs or updates like the card's
+ *  button. */
+function useModsDrop(game: string | null, off: boolean) {
+  const state = (gbModId: number) => {
+    const have = game ? libIndexNow(game).byMod.get(gbModId) : undefined;
+    return !have ? "new" : have.some((m) => m.updateAvailable) ? "update" : "current";
+  };
+  // what the dragged mod is to the library, read as the drag starts
+  const p = useDragging();
+  const now = p?.kind === "gb" ? state(p.gbModId) : null;
+  return useDropTarget({
+    accepts: (d) => !off && !!game && d.kind === "gb" && d.game === game && state(d.gbModId) !== "current",
+    // the install or update says so itself (App.tsx)
+    onDrop: () => {},
+    label: now === "update" ? t("Update") : t("Install"),
+    installOnly: true,
+  });
+}
+
 function Nav({ disabled }: { disabled: boolean }) {
   const route = useRoute();
   const badges = useBadges();
@@ -227,20 +254,26 @@ function Nav({ disabled }: { disabled: boolean }) {
   const custom = order.some((v, i) => v !== NAV[i]);
   const labelOf = (v: View) => VIEW_INFO[v].label;
   const sort = useDragSort<View, HTMLElement>(order, (next, v) => void navOrder.set(next, t("Moved {page} in the sidebar", { page: labelOf(v) })), disabled);
+  const modsDrop = useModsDrop(game?.id ?? null, disabled);
   const move = (v: View) => (): MenuEntry[] => [...moveMenu(sort, v),
     custom && { label: t("Reset order"), icon: "undo",
       onClick: () => void navOrder.set([], t("Reset the sidebar order")) }];
   // a hinted view looks like the selected one, faded: take the theme's own selection colour from the selected button,
   // or from its fill when the theme draws one (.nv-fill)
   const navRef = sort.ref;
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    const on = nav?.querySelector<HTMLElement>(".nv.on");
-    if (!nav || !on || !(ringBrowse || ringDownloads)) return;
-    const fill = on.querySelector(".nv-fill");
-    const bg = [getComputedStyle(on).backgroundColor, fill ? getComputedStyle(fill, "::before").backgroundColor : ""]
-      .find((c) => c && c !== "transparent" && !/,\s*0\)$/.test(c));
-    if (bg) nav.style.setProperty("--nv-on-bg", bg);
+  useEffect(() => {
+    if (!(ringBrowse || ringDownloads)) return;
+    // in the next frame: the sidebar draws with every page change, and reading a colour then would style the new page
+    const raf = requestAnimationFrame(() => {
+      const nav = navRef.current;
+      const on = nav?.querySelector<HTMLElement>(".nv.on");
+      if (!nav || !on) return;
+      const fill = on.querySelector(".nv-fill");
+      const bg = [getComputedStyle(on).backgroundColor, fill ? getComputedStyle(fill, "::before").backgroundColor : ""]
+        .find((c) => c && c !== "transparent" && !/,\s*0\)$/.test(c));
+      if (bg && nav.style.getPropertyValue("--nv-on-bg") !== bg) nav.style.setProperty("--nv-on-bg", bg);
+    });
+    return () => cancelAnimationFrame(raf);
   });
   return (
     <nav className="side-nav" aria-label={t("Views")} ref={navRef}>
@@ -251,7 +284,8 @@ function Nav({ disabled }: { disabled: boolean }) {
         const label = labelOf(v);
         const key = KEY_VIEWS.indexOf(v) + 1;
         const ring = (v === "browse" && ringBrowse) || (v === "downloads" && ringDownloads);
-        const off = disabled && v !== "settings";
+        // without a game Home is the first-start page, which finds one
+        const off = disabled && v !== "settings" && v !== "home";
         const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : fresh ? tn(fresh, "{n} new problem. Click the number to see it", "{n} new problems. Click the number to see them")
           : b?.count ? (v === "library" ? t("{n} with updates. Click the number to see them", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
         // the number on Mods opens the Problems or Updates tab it counts; the rest of the button opens Mods as usual
@@ -263,7 +297,8 @@ function Nav({ disabled }: { disabled: boolean }) {
         // Extensions opens from Settings, so Settings stays marked there
         const on = route.view === v || (v === "settings" && route.view === "extensions" && !route.ext);
         return (
-          <button key={v} type="button" className={`nv${on ? " on" : ""}${ring ? " is-hint" : ""}`} aria-current={on ? "page" : undefined}
+          <button key={v} type="button" className={`nv${on ? " on" : ""}${ring ? " is-hint" : ""}${v === "library" && modsDrop.over ? " dnd-over" : ""}`} aria-current={on ? "page" : undefined}
+            ref={v === "library" ? modsDrop.ref : undefined}
             onClick={(e) => (!(e.target as Element).closest(".nv-b") ? go(v) : fresh ? go({ view: "library", tab: "problems" }) : updates ? go({ view: "library", tab: "updates" }) : go(v))}
             title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates, fresh)} {...sort.item(v)}>
             <Icon name={VIEW_INFO[v].icon} /><span className="nv-t" title={label}>{label}</span>
@@ -333,7 +368,7 @@ function ProfileList({ game }: { game: GameState }) {
         <button type="button" className="side-h" tabIndex={-1} onClick={() => go("profiles")} title={t("Manage profiles (Ctrl+5)")}>{t("Profiles")}</button>
         <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+5)")}><Icon name="sliders" /></button>
       </div>
-      <div className="side-prof-list" role="list" ref={sort.ref}>
+      <div className="side-prof-list bar-quiet" role="list" ref={sort.ref}>
         {list === null && <span className="side-prof-wait" aria-hidden="true" />}
         {(list ?? []).map((p) => (
           // the list item adds no box, so the button stays the list's flex item
@@ -372,6 +407,10 @@ function SideProfile({ game, p, busy, filled, collapsed, sort, selected, renamin
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const renameClick = useRenameClick(selected, onRename);
+  // mods dropped here go in the profile
+  const drop = useProfileDrop(game.id, p);
+  const dropRef = drop.ref;
+  const button = useCallback((n: HTMLButtonElement | null) => { ref.current = n; dropRef(n); }, [dropRef]);
   const style = p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined;
   const thumb = <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={collapsed ? 34 : 28} />;
   if (renaming) {
@@ -385,7 +424,7 @@ function SideProfile({ game, p, busy, filled, collapsed, sort, selected, renamin
   }
   const item = sort.item(p.id);
   return (
-    <button ref={ref} type="button" className={`side-p${p.active ? " on" : ""}`} aria-current={p.active ? "true" : undefined} style={style}
+    <button ref={button} type="button" className={`side-p${p.active ? " on" : ""}${drop.over ? " dnd-over" : ""}`} aria-current={p.active ? "true" : undefined} style={style}
       title={busy ? t("Switching to {name}", { name: p.name })
         : p.active ? (p.hotkey ? t("{name} is on ({key} in game). Click to see the mods, F2 renames", { name: p.name, key: p.hotkey }) : t("{name} is on. Click to see the mods, F2 renames", { name: p.name }))
         : p.hotkey ? t("Switch to {name} ({key} in game)", { name: p.name, key: p.hotkey }) : t("Switch to {name}", { name: p.name })}

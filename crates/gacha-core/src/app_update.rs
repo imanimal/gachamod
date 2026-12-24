@@ -122,6 +122,12 @@ impl Meta {
         }
     }
 
+    /// This release is one for a copy running `current`. A lower version only when the feed says it goes back: a newer
+    /// gachamod that somebody installed by hand (a test release, which isn't Latest) isn't pulled back to the last one.
+    pub fn moves(&self, latest: &str, current: &str) -> bool {
+        is_update(latest, current) && !(is_newer(current, latest) && matches!(self.kind, Some(Kind::Next | Kind::Fix)))
+    }
+
     /// The kind to show on a copy running `current`. Without one in the feed, a lower version is a revert. A revert
     /// to a version higher than this copy (one that missed updates) still moves it forward, so it reads as one.
     pub fn kind_for(&self, latest: &str, current: &str) -> Kind {
@@ -216,6 +222,18 @@ mod tests {
         assert!(is_update("1.0.0-alpha", "1.0.1"), "going back counts");
         assert!(is_update("1.0.0+2", "1.0.0"));
         assert!(!is_update("v1.0.0-alpha", "1.0.0-alpha"));
+    }
+
+    #[test]
+    fn a_newer_copy_installed_by_hand_stays() {
+        let feed = |kind| Meta { kind, ..Meta::default() };
+        for k in [Kind::Next, Kind::Fix] {
+            assert!(!feed(Some(k)).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "{k:?}");
+            assert!(feed(Some(k)).moves("1.0.0-alpha.4", "1.0.0-alpha.3"), "{k:?}");
+        }
+        assert!(feed(Some(Kind::Revert)).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "a release that was taken back");
+        assert!(feed(None).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "older feeds say nothing about it");
+        assert!(!feed(Some(Kind::Revert)).moves("1.0.0-alpha.4", "1.0.0-alpha.4"));
     }
 
     #[test]

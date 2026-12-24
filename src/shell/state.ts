@@ -1,6 +1,7 @@
 // Shell state other parts of the app can poke: the sidebar folded to an icon rail (remembered), the command palette
 // and the shortcuts list. Owner: SHELL area.
 import { useSyncExternalStore } from "react";
+import { opened } from "../lib/clickWait";
 import { emitApp } from "../lib/store";
 import { getTextSize } from "../lib/zoom";
 
@@ -48,6 +49,8 @@ export function setSideCollapsed(on: boolean) {
 /** Ctrl+B and the button at the top of the sidebar. On a narrow window this opens or folds it there and remembers
  *  that choice for narrow windows; on a wide one it sets the usual remembered state. */
 export function toggleSide() {
+  // the fold itself is the answer: what the page loads for its new width puts no ring on the button
+  opened();
   // folded now, so this click opens it
   const open = effective();
   if (narrow.get()) {

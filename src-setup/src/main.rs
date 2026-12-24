@@ -205,6 +205,7 @@ fn run(s: Setup) {
                 .data_directory(webview_dir)
                 .initialization_script(&init)
                 .build()?;
+            if let Ok(h) = w.hwnd() { sys::no_key_menu(h.0 as _); }
             // the page shows the window once it has drawn; this is in case it can't. A quiet update stays hidden (the page
             // shows it if the update fails) unless the page hasn't started it by QUIET_START.
             std::thread::spawn(move || {

@@ -11,15 +11,17 @@ import { Badge, Button, Empty, Panel, Skeleton, Waiting } from "../../ui/kit";
 import { FixButton } from "./FixButton";
 import { severityHint, severityLabel, severityTone } from "./ModInsides";
 import {
-  autoFixes, downloadAgain, findOnline, fixAll, ignore, ignoreAll, ignoredProblems, loadLint,
+  autoFixes, downloadAgain, findOnline, fixAll, ignore, ignoreAll, ignoredProblems, isOldCopy, loadLint,
   needsDownload, shownProblems, unignore, useIgnored, useLint, useLintError,
 } from "./problems";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
+import { OldCopies } from "./OldCopies";
 import { updateInQueue } from "../library/actions";
 import { useExcluded } from "../library/noAutoFix";
 import { useQueueStep } from "../browse/cardQueue";
 import { knownMod } from "../library/menus";
+import { LooseFixNote } from "../library/LooseFixes";
 import { madeFixesIn, useMadeFixes, type MadeFix } from "../../lib/fixes";
 import { MadeFixes } from "../tools/MadeFixes";
 import { filtering, filterWords, keptProblems, showsPanel, showsSeverity, textMatches, useProblemFilter } from "./problemFilter";
@@ -63,9 +65,12 @@ export function ProblemsPanel() {
   // each mod with only the problems the filters keep; ignored ones show under Ignored only with no filter on
   const rows = (list ?? []).map((m) => {
     const all = shownProblems(ign, game, m);
-    const shown = keptProblems(filter, words, m.name, characterOf(m.modId), all, (p) => tb(p.detail));
-    return { m, shown, hidden: filtered ? [] : ignoredProblems(ign, game, m) };
+    const kept = keptProblems(filter, words, m.name, characterOf(m.modId), all, (p) => tb(p.detail));
+    // old copies of inis are one line for every mod together, not a row each
+    const copies = excluded.has(m.modId) ? [] : kept.filter(isOldCopy);
+    return { m, copies, shown: kept.filter((p) => !copies.includes(p)), hidden: filtered ? [] : ignoredProblems(ign, game, m) };
   });
+  const withCopies = rows.filter((r) => r.copies.length).map((r) => ({ ...r.m, problems: r.copies }));
   // the mods on screen, with their problems cut to the shown ones, for Fix all and Ignore all
   const scoped = rows.filter((r) => r.shown.length).map((r) => ({ ...r.m, problems: r.shown }));
   // fixes made this session: on their mod's row, or a row of their own once the check no longer lists the mod
@@ -77,16 +82,17 @@ export function ProblemsPanel() {
   const listed = rows.filter((r) => r.shown.length)
     .sort((a, b) => rank(a.shown[0]!.severity) - rank(b.shown[0]!.severity) || Number(b.m.enabled) - Number(a.m.enabled));
   const ignored = rows.filter((r) => r.hidden.length);
-  const total = listed.reduce((s, r) => s + r.shown.length, 0);
+  const total = rows.reduce((s, r) => s + r.shown.length + r.copies.length, 0);
   // warnings alone (a texture the .ini names but the mod doesn't ship) rarely show in game: folded away, not counted
   const brokenRows = listed.filter((r) => r.shown.some((p) => p.severity === "bad"));
   const warnRows = listed.filter((r) => !brokenRows.includes(r));
-  // mods that are off don't count, the same as in the red count on Mods (problems.ts badgeKeys)
+  // mods that are off don't count, the same as in the red count on Mods (problems.ts badgeKeys). A 0 beside rows of them
+  // would say there are none, so it shows only when nothing is listed
   const badCount = brokenRows.reduce((s, r) => s + (r.m.enabled ? r.shown.filter((p) => p.severity === "bad").length : 0), 0);
   const auto = list ? autoFixes(scoped, ign, game, excluded).length : 0;
 
   return (
-    <Panel id="problems" title={t("Problems")} icon="warn" className="tp tp-problems" count={list ? badCount : undefined}
+    <Panel id="problems" title={t("Problems")} icon="warn" className="tp tp-problems" count={badCount || (list && !listed.length) ? badCount : undefined}
       actions={<>
         {auto > 1 && (
           <Button size="sm" icon="wand" busy={busy === "all"} progress={fixed} disabled={!!busy} title={t("Make all {n} fixes that need no choice, as one step you can undo", { n: auto })}
@@ -94,10 +100,12 @@ export function ProblemsPanel() {
         )}
         {total > 0 && (
           <Button size="sm" variant="ghost" icon="hide" disabled={!!busy} title={t("Hide everything listed here. It stops counting on Mods and moves to Ignored")}
-            onClick={() => ignoreAll(game, scoped)}>{t("Ignore all")}</Button>
+            onClick={() => ignoreAll(game, rows.map((r) => ({ ...r.m, problems: [...r.shown, ...r.copies] })))}>{t("Ignore all")}</Button>
         )}
         <Button size="sm" variant="ghost" icon="refresh" busy={checking} progress={checked} onClick={check} disabled={!list && !error} title={t("Look for problems in every mod again")}>{t("Check again")}</Button>
       </>}>
+      <LooseFixNote game={game} ready={!!list} />
+      {list && <OldCopies game={game} mods={withCopies} filter={filter} busy={busy} run={run} />}
       {error && list && (
         <p className="hint tp-error">{t("Couldn't check the mods again: {error}. This list is from the last check.", { error })}</p>
       )}
@@ -106,8 +114,8 @@ export function ProblemsPanel() {
       ) : !list ? (
         <Waiting what={t("Checking mods for problems")} className="tp-loading"><Skeleton h="2.6rem" /><Skeleton h="2.6rem" /></Waiting>
       ) : brokenRows.length === 0 && filtered ? (
-        !warnRows.length && !madeRows.length && <p className="tp-none muted">{t("Nothing here matches the search and filters.")}</p>
-      ) : brokenRows.length === 0 ? (
+        !warnRows.length && !madeRows.length && !withCopies.length && <p className="tp-none muted">{t("Nothing here matches the search and filters.")}</p>
+      ) : brokenRows.length === 0 && withCopies.length && !warnRows.length ? null : brokenRows.length === 0 ? (
         <p className="tp-none muted">{warnRows.length ? t("Nothing broken. Only warnings, below.") : ignored.length ? t("Nothing else to fix. The problems you ignored are below.") : t("No problems found.")}</p>
       ) : (
         <ul className="tp-list tp-problem-list">

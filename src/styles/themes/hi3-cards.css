@@ -1,0 +1,77 @@
+/* themes/hi3-cards.css: Hyperion, part 4: a Valkyrie's card (docs/theme-hi3.md, "Valkyrie cards"). A white frame that leans to
+   the right with round corners, her picture upright in it on a bright field with a dot screen, a strip along the bottom:
+   the star at its left with the mods that are on, her name, the number of mods at its right. The card under the pointer
+   and the picked one turn yellow. Without mods it is grey, with a padlock over the corner and a puzzle piece for the star.
+   The whole button leans, so a click counts inside the leaning shape, and so does the focus ring. What must stand upright
+   (picture, star, padlock) leans back by the same angle. */
+
+[data-theme="hi3"] {
+  --lean: 13.5deg;
+  --star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 46'%3E%3Cg stroke-linejoin='round'%3E%3Cpath d='M3 13h11l-5 6h9ZM45 13H34l5 6h-9Z' fill='%23ffc21a' stroke='%23b06a00' stroke-width='2.4'/%3E%3Cpath d='M24 3l6.2 13.4L44.5 18l-10.7 9.9 3 14.6L24 35.2 11.2 42.5l3-14.6L3.5 18l14.3-1.6Z' fill='%23ffcf2e' stroke='%23fff' stroke-width='6'/%3E%3Cpath d='M24 3l6.2 13.4L44.5 18l-10.7 9.9 3 14.6L24 35.2 11.2 42.5l3-14.6L3.5 18l14.3-1.6Z' fill='%23ffcf2e' stroke='%23b06a00' stroke-width='2.4'/%3E%3C/g%3E%3C/svg%3E");
+  --star-b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 46'%3E%3Cg stroke-linejoin='round'%3E%3Cpath d='M3 13h11l-5 6h9ZM45 13H34l5 6h-9Z' fill='%23a9d3ea' stroke='%23507d9c' stroke-width='2.4'/%3E%3Cpath d='M24 3l6.2 13.4L44.5 18l-10.7 9.9 3 14.6L24 35.2 11.2 42.5l3-14.6L3.5 18l14.3-1.6Z' fill='%23c3e3f3' stroke='%23fff' stroke-width='6'/%3E%3Cpath d='M24 3l6.2 13.4L44.5 18l-10.7 9.9 3 14.6L24 35.2 11.2 42.5l3-14.6L3.5 18l14.3-1.6Z' fill='%23c3e3f3' stroke='%23507d9c' stroke-width='2.4'/%3E%3C/g%3E%3C/svg%3E");
+  --piece: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M9 11h8.5c-1.8-1.5-2.3-3-2.3-4.3C15.2 4 17.3 2 20 2s4.8 2 4.8 4.7c0 1.3-.5 2.8-2.3 4.3H31v8.5c1.5-1.8 3-2.3 4.3-2.3 2.7 0 4.7 2.1 4.7 4.8s-2 4.8-4.7 4.8c-1.3 0-2.8-.5-4.3-2.3V34h-8.5c1.5-1.4 2-2.7 2-3.8 0-2.3-1.9-4-4.5-4s-4.5 1.7-4.5 4c0 1.1.5 2.4 2 3.8H9v-8.5C7.5 27.3 6 27.8 4.7 27.8 2 27.8 0 25.7 0 23s2-4.8 4.7-4.8c1.3 0 2.8.5 4.3 2.3Z' fill='%2334303c'/%3E%3C/svg%3E");
+  --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 52'%3E%3Cg fill='none' stroke-linejoin='round'%3E%3Cpath d='M10 25V14.5a10 10 0 0 1 20 0V25' stroke='%233a3c4e' stroke-width='9'/%3E%3Crect x='3' y='22' width='34' height='27' rx='5' fill='%233a3c4e' stroke='%233a3c4e' stroke-width='4'/%3E%3Cpath d='M10 25V14.5a10 10 0 0 1 20 0V25' stroke='%23fff' stroke-width='5'/%3E%3Crect x='3' y='22' width='34' height='27' rx='5' fill='%23fff'/%3E%3Cpath d='M20 31a4 4 0 0 1 2 7.5l1 5h-6l1-5A4 4 0 0 1 20 31Z' fill='%233a3c4e'/%3E%3C/g%3E%3C/svg%3E");
+
+  /* the field behind her: one of three colours by her name, light and dotted toward the lower corner */
+  [data-tone="0"] { --f1: #1b6fae; --f2: #2fb4e2; --f3: #8ee6fb; }
+  [data-tone="1"] { --f1: #b4561a; --f2: #f29a22; --f3: #ffdc7d; }
+  [data-tone="2"] { --f1: #74308f; --f2: #c863cf; --f3: #f9b3e6; }
+  .portraits > .portrait .portrait-img, .home-char .portrait, .gb-ch .portrait, .ov-who .portrait {
+    --field: linear-gradient(205deg, var(--f1) 12%, color-mix(in srgb, var(--f1) 40%, transparent) 46%, transparent 78%), radial-gradient(rgb(255 255 255 / .62) 1.5px, transparent 2px) 0 0 / 7px 7px, linear-gradient(205deg, var(--f1), var(--f2) 55%, var(--f3));
+    background: var(--field); }
+
+  /* ── the card ── */
+  .portraits { --portrait-min: 8.7rem; gap: 1.05rem 1.05rem; padding: .3rem 1.15rem .6rem; }
+  .portraits > .portrait { --frame-w: .38rem; --strip: 2.35rem; overflow: visible; overflow-clip-margin: 1.2rem; border-radius: .8rem; color: #2b2830; background: #fff; box-shadow: 0 3px 9px rgb(8 9 22 / .42);
+    transform: skewX(calc(var(--lean) * -1)); transition: transform 320ms cubic-bezier(.25, 2.1, .45, 1), background-color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease); }
+  .portraits > .portrait .portrait-bg { display: none; }
+  .portraits > .portrait .portrait-img { inset: var(--frame-w) var(--frame-w) var(--strip); z-index: 0; overflow: hidden; border-radius: .48rem .48rem .1rem .1rem; }
+  /* upright, and wide enough to reach both leaning edges */
+  .portraits > .portrait .portrait-img > * { position: absolute; top: 0; left: -14%; width: 128%; max-width: none; height: 100%; transform: skewX(var(--lean)); }
+  .portraits > .portrait .portrait-img > img { object-fit: cover; object-position: 50% 8%; }
+  .roster-tile .portrait-img.is-soft > img { left: 50%; top: 50%; width: 62%; height: auto; margin: 0; translate: -50% -50%; }
+  .roster-tile-initials { inset: 0; color: #fff; text-shadow: 0 2px 5px rgb(8 9 22 / .45); }
+  .roster-kind .roster-tile-initials { color: #fff; }
+  .portrait-n { left: 0; right: 0; bottom: 0; height: var(--strip); padding: 0 1.7rem .1rem 2.05rem; -webkit-box-pack: center; align-content: center; background: none; color: inherit; text-shadow: none; font-size: .82em; font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
+  .portrait-c { top: auto; bottom: 0; right: .6rem; min-width: 0; height: var(--strip); padding: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font-family: var(--font-num); font-size: 1.18rem; font-weight: 400; letter-spacing: .01em; }
+  /* the star sticks out over the frame */
+  .portraits > .portrait::before { content: attr(data-on); position: absolute; z-index: 1; left: -.5rem; bottom: -.28rem; width: 2.35rem; height: 2.25rem; padding-top: .58rem; transform: skewX(var(--lean)); background: var(--star-b) center / contain no-repeat;
+    color: #4a2a00; font: 400 .92rem / 1 var(--font-num); text-align: center; pointer-events: none; }
+  .portraits > .portrait[data-on]::before { background-image: var(--star); }
+  .roster-owned { z-index: 1; top: -.3rem; left: .5rem; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: #1f9a63; color: #fff; box-shadow: 0 0 0 2px #fff; transform: skewX(var(--lean)); }
+
+  /* without mods: greyed, a padlock half over the frame, a puzzle piece in the strip */
+  .portraits > .portrait.dim { background: #a5a6b1; color: #26252e; }
+  .portraits > .portrait.dim .portrait-img { filter: brightness(.6) saturate(.55); }
+  .portrait.dim .portrait-img > img { filter: none; opacity: 1; }
+  .portraits > .portrait.dim::before { left: .22rem; bottom: .42rem; width: 1.5rem; height: 1.5rem; background-image: var(--piece); }
+  .portraits > .portrait.dim .portrait-n { padding-right: .6rem; }
+  .portraits > .portrait.dim::after { content: ""; position: absolute; z-index: 1; right: .35rem; top: -.55rem; width: 1.55rem; height: 2rem; transform: skewX(var(--lean)); background: var(--lock) center / contain no-repeat; pointer-events: none; }
+
+  /* pointed at, focused or picked: yellow, up a step on a short spring (no step with animations off) */
+  .portraits > .portrait:is(:hover, :focus-visible, .on, .dnd-over) { background: var(--yellow); color: #2f2708; box-shadow: 0 0 0 1px rgb(255 236 140 / .7), 0 0 18px 2px rgb(255 214 40 / .6); }
+  &.kbd .portraits > .portrait:focus, &.pad .portraits > .portrait:focus { background: var(--yellow); color: #2f2708; }
+  &[data-motion="full"] .portraits > .portrait:is(:hover, :focus-visible) { transform: skewX(calc(var(--lean) * -1)) translateY(-.4rem); }
+  &[data-motion="full"] .portraits > .portrait:active { transform: skewX(calc(var(--lean) * -1)) scale(.97); transition-duration: 90ms; }
+  .portraits > .portrait.dim:hover .portrait-img { filter: brightness(.82) saturate(.8); }
+  .roster-skel { border-radius: .8rem; transform: skewX(calc(var(--lean) * -1)); }
+}
+
+[data-theme="hi3"] {
+  /* ── the same card, small: Home's Valkyries, the picker in Browse and the list of the menu over the game ── */
+  .home-char .portrait, .gb-ch .portrait, .ov-who .portrait { overflow: hidden; border: 2.5px solid #fff; border-radius: .42rem; box-shadow: 0 2px 5px rgb(8 9 22 / .38); transform: skewX(calc(var(--lean) * -1)); transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease), transform 320ms cubic-bezier(.25, 2.1, .45, 1); }
+  :is(.home-char, .gb-ch, .ov-who) .portrait > img { left: -14%; width: 128%; max-width: none; transform: skewX(var(--lean)); }
+  :is(.home-char, .gb-ch, .ov-who) .portrait > .avatar-t { transform: skewX(var(--lean)); color: #fff; }
+  :is(.home-char, .gb-ch, .ov-who):is(:hover, .on) .portrait, &.kbd :is(.home-char, .gb-ch, .ov-who):focus .portrait, &.pad :is(.home-char, .gb-ch, .ov-who):focus .portrait { border-color: var(--yellow); box-shadow: 0 0 10px rgb(255 214 40 / .75); }
+  &[data-motion="full"] :is(.home-char, .gb-ch):hover .portrait, &.kbd[data-motion="full"] :is(.home-char, .gb-ch):focus .portrait, &.pad[data-motion="full"] :is(.home-char, .gb-ch):focus .portrait { transform: skewX(calc(var(--lean) * -1)) translateY(-3px); }
+  .home-char:hover { background: none; }
+  .gb-ch-all .gb-ch-img { border: 2.5px solid #fff; border-radius: .42rem; color: #fff; background: linear-gradient(180deg, #4a4d74, #6b6f9c); box-shadow: 0 2px 5px rgb(8 9 22 / .38); transform: skewX(calc(var(--lean) * -1)); }
+  .gb-ch-all .gb-ch-img > .i { transform: skewX(var(--lean)); }
+  .gb-ch-all:is(:hover, .on) .gb-ch-img { border-color: var(--yellow); box-shadow: 0 0 10px rgb(255 214 40 / .75); }
+}
+
+[data-theme="hi3"][data-scheme="light"] {
+  .portraits > .portrait { box-shadow: 0 2px 8px rgb(46 47 80 / .38), 0 0 0 1px rgb(46 47 80 / .14); }
+  .portraits > .portrait:is(:hover, :focus-visible, .on, .dnd-over) { box-shadow: 0 0 0 1px rgb(150 116 0 / .5), 0 0 18px 2px rgb(255 206 20 / .75); }
+  .home-char .portrait, .gb-ch .portrait, .ov-who .portrait { box-shadow: 0 1px 4px rgb(46 47 80 / .4), 0 0 0 1px rgb(46 47 80 / .14); }
+}

@@ -110,7 +110,15 @@ export interface ModChange {
   notes: string[];
   /** Other mods whose Conflict count moved. Missing when the backend didn't count them again. */
   recounted?: { id: string; conflicts: number }[];
+  /** Missing when no mod was turned on or off. */
+  states?: StateChange;
 }
+
+/** The mods a change touched as they were before and after it, for its Undo and Redo: `library.putStates` takes either
+ *  back as it came (gacha-core library/states.rs). */
+export interface StateChange { was: ModStates; now: ModStates }
+export interface ModStates { mods: ModState[]; liveAll?: boolean }
+export interface ModState { id: string; name: string; on: boolean; standby?: boolean; offWithParent?: boolean; live?: [number, number] }
 
 export interface Character {
   name: string;
@@ -145,6 +153,18 @@ export interface ForeignInfo {
 export interface SidecarBack { rel: string; sidecar: unknown }
 
 export interface ForeignImport { changed: number; managers: string[]; undo: SidecarBack[]; notes: string[] }
+
+/** A mod another manager kept as one that is several mods here (library/splits.rs), and what it becomes. */
+export interface Split {
+  /** The folder they share, from Mods: what `putTogether` and `leaveSplits` take. */
+  folder: string; name: string; character: string | null; preview: string | null; page: number | null; nsfw: boolean;
+  /** `now`: it's on. `on`: it will be on with the mod. A second look of the same thing isn't, nor one that was off by hand. */
+  parts: Array<{ id: string; name: string; now: boolean; on: boolean }>;
+  /** Icon packs in the folder, which stay mods of their own. */
+  apart: string[];
+}
+/** `mods`: the ids of the mods it made. `undo` is only for passing back. */
+export interface SplitsDone { mods: string[]; notes: string[]; undo: unknown[] }
 
 export interface Profile {
   id: number;
@@ -194,6 +214,7 @@ export const EVENTS = {
   variantsNeeded: "variants-needed",
   gameState: "game-state",
   reloadWaiting: "reload-waiting",
+  modsReload: "mods-reload",
   thumbsMade: "thumbs-made",
   workProgress: "work-progress",
   deepLink: "deep-link",

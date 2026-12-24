@@ -20,7 +20,7 @@ import { t, tb, tn } from "../../lib/i18n";
 import { oxford } from "../../lib/notes";
 import { go, refreshGames, setGames, useGames, useOnlyGame } from "../../lib/store";
 import { focusGame } from "../../shell/commands";
-import { openKofi, openKofiTiers } from "../../lib/support";
+import { openKofi } from "../../lib/support";
 import { useSupporters } from "../../lib/supporters";
 import { More, Paged } from "./Paged";
 import "./settings.css";
@@ -28,7 +28,7 @@ import { AccountSection } from "./AccountSection";
 import { HotkeysSection, KeyListKeySection, MenuKeysSection, ShortcutsSection } from "./HotkeysSection";
 import { TransferSection, UpdateRow } from "./SettingsTransfer";
 import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection, LayoutSection } from "./Appearance";
-import { AdultRatingsSection, AdultSection, AutomaticSection, BrokenModsSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, RescansSection, StorageSection } from "./Sections";
+import { AdultRatingsSection, AdultSection, AutomaticSection, CreatorsSection, InstallingSection, ModsReloadSection, ModsSection, NewModsSection, StorageSection } from "./Sections";
 import { BrowseSection } from "../browse/BrowseSettings";
 import { AiSection } from "./AiSection";
 import { LaunchSections, RunnerSection } from "./Launch";
@@ -37,6 +37,7 @@ import { ADVANCED, PAGES, morePanels, sectionOf } from "./settingsSearch";
 import { panelFor, registerPanels, underMore } from "./menuSearch";
 import { SetRow, openXxmi, useSetting } from "./parts";
 import { onLinux, onWindows } from "../../lib/platform";
+import { previewThemes } from "../../lib/themeSheets";
 import { FunSection } from "./FunSection";
 import { BackgroundSection, DesktopShortcutsSection } from "./DesktopShortcuts";
 import { AdminRow, FeedbackSection, LogsSection, PrivacySection, TesterSection } from "./Feedback";
@@ -48,7 +49,7 @@ import { InGameSection, KeyListSection, ReloadSection } from "./InGame";
 import { FilesAndLogsSection, MakerSwitchesSection } from "./ModMakers";
 import { BackupsPanel, BiggestModsPanel, CachesPanel, DuplicatesPanel, StoragePanel, storageShown } from "./Storage";
 import { CleanupPanel } from "./Cleanup";
-import { canInstallLoader, getReady, installLoaders, lookAgain, lookedText, pickModsFolder, recheck, useSetup } from "../../lib/setup";
+import { canInstallLoader, getReady, installLoaders, lookAgain, lookedText, pickGameFolder, pickModsFolder, recheck, useSetup } from "../../lib/setup";
 
 export { SetRow, openXxmi, useSetting };
 
@@ -60,8 +61,8 @@ registerPanels({
   games: GamesSection, xxmi: XxmiSection,
   launch: LaunchSections, "game-start": GameStartSection, runner: RunnerSection,
   others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "adult-ratings": AdultRatingsSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
-  "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection, rescans: RescansSection,
-  "broken-mods": BrokenModsSection, storage: StorageSection,
+  "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection,
+  storage: StorageSection,
   ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, tester: TesterSection,
   disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-clean": CleanupPanel, "disk-cache": CachesPanel, "disk-backups": BackupsPanel,
   dev: FilesAndLogsSection, migoto: MakerSwitchesSection, hash: HashLookupPanel,
@@ -87,18 +88,26 @@ const win = (panel: ReactNode) => (onWindows ? panel : null);
 /** A panel only Linux has. */
 const linux = (panel: ReactNode) => (onLinux ? panel : null);
 
+/** Appearance's theme cards draw every theme, so their CSS is matched while that page shows. */
+let previewing: (() => void) | null = null;
+function pageShown(id: string | null) {
+  storageShown(id);
+  if (id === "appearance") previewing ??= previewThemes();
+  else { previewing?.(); previewing = null; }
+}
+
 export function Settings() {
   return (
     <div className="page settings pg-screen">
       <PageHeader title={t("Settings")} icon="settings" />
-      <Paged name="settings" label={t("Settings pages")} pages={PAGES} fallback={sectionOf} near={panelFor} under={underMore} fold={ADVANCED} onShow={storageShown}>
+      <Paged name="settings" label={t("Settings pages")} pages={PAGES} fallback={sectionOf} near={panelFor} under={underMore} fold={ADVANCED} onShow={pageShown}>
         {{
           general: <><GeneralSection /><BackgroundSection />{win(<DesktopShortcutsSection />)}{more("general")}{win(<GraphicsSection />)}</>,
           appearance: <><AppearanceSection /><LayoutSection />{more("appearance")}<CustomThemesSection /></>,
           hotkeys: <><MenuKeysSection /><ShortcutsSection />{more("hotkeys")}<HotkeysSection /><KeyListKeySection /></>,
           fun: <FunSection />,
           games: <><GamesSection />{more("games")}<XxmiSection /></>,
-          mods: <><MovePanel /><PacksPanel copy /><ModsSection /><ModFoldersSection /><AutomaticSection /><StorageSection />{more("mods")}<ModsReloadSection /><RescansSection /><BrokenModsSection /></>,
+          mods: <><MovePanel /><PacksPanel copy /><ModsSection /><ModFoldersSection /><AutomaticSection /><StorageSection />{more("mods")}<ModsReloadSection /></>,
           ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
           disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage /><CleanupPanel />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
@@ -213,8 +222,9 @@ function GameRow({ game }: { game: GameState }) {
   const setup = useSetup();
   const [removing, setRemoving] = useState(false);
   const change = async (field: "gameDir" | "importerDir" | "modsDir") => {
+    if (field === "gameDir") { await pickGameFolder(game.id); return; }
     try {
-      const picked = await dialogs.pickFolder(field === "gameDir" ? t("{game}'s game folder", { game: gameName(game) }) : field === "importerDir" ? t("{game}'s mod loader folder (holds d3dx.ini)", { game: gameName(game) }) : t("{game}'s Mods folder", { game: gameName(game) }));
+      const picked = await dialogs.pickFolder(field === "importerDir" ? t("{game}'s mod loader folder (holds d3dx.ini)", { game: gameName(game) }) : t("{game}'s Mods folder", { game: gameName(game) }));
       if (!picked) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Picking folders works in the app")); return; }
       const next = {
         gameDir: game.gameDir, importerDir: game.importerDir, modsDir: game.modsDir, viaXxmi: game.viaXxmi,
@@ -266,7 +276,7 @@ function GameRow({ game }: { game: GameState }) {
                   title={t("Installs XXMI Launcher and {game}'s mod loader from their GitHub pages, then finds the Mods folder", { game: gameShort(game) })}>{t("Install mod loader")}</Button>
               : <Button size="sm" variant="primary" icon="search" busy={setup.running} onClick={() => void getReady(game.id)}
                   title={t("Looks for {game} and the mod loader again", { game: gameShort(game) })}>{t("Find it")}</Button>}
-            <span className="hint">{canInstallLoader(game) ? t("No mod loader yet") : t("{game} wasn't found on this PC. Install it, or set the folders below", { game: gameShort(game) })}</span>
+            <span className="hint">{canInstallLoader(game) ? t("No mod loader yet") : t("{game} wasn't found on this PC. Install it, or set the folders above", { game: gameShort(game) })}</span>
           </span>
         )}
         {game.viaXxmi && game.importerDir && (
@@ -499,7 +509,6 @@ function AboutSection() {
           <span><b>{t("Tip jar")}</b><span className="hint">{t("Help I'm poor")}</span></span>
           <span className="row">
             <Button size="sm" icon="coffee" onClick={openKofi} title={t("Opens {url} in your browser", { url: "ko-fi.com/aanimal" })}>{t("Tip on Ko-fi")}</Button>
-            <Button size="sm" variant="ghost" onClick={openKofiTiers} title={t("Opens {url} in your browser. Monthly supporters can have their name here, see members-only posts, and get their feature requests read first", { url: "ko-fi.com/aanimal/tiers" })}>{t("Join monthly")}</Button>
           </span>
         </div>
         <SupportersRow />
@@ -521,7 +530,7 @@ function SupportersRow() {
           <span key={`${i}:${p.name}`}>{i > 0 && ", "}{p.link
             ? <button type="button" className="qlink" onClick={() => void shell.openUrl(p.link!).catch((e) => toast(errorText(e), true))} title={t("Opens {url} in your browser", { url: p.link })}>{p.name}</button>
             : p.name}</span>
-        )) : t("Nobody yet. Monthly supporters on Ko-fi can have their name here")}</span>
+        )) : t("Nobody yet. If you tip on Ko-fi, say in the message if you'd like your name here")}</span>
       </span>
     </div>
   );

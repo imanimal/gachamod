@@ -1,5 +1,5 @@
 // Dev only: every kit component and screen pattern in every state, inside a mock of the shell, with a switch between
-// the themes. Open http://localhost:1420/#kit while `npm run dev` runs (main.tsx mounts this instead of the app).
+// the themes. Open http://localhost:1420/#kit while `npm run dev` runs (boot.tsx mounts this instead of the app).
 import { StrictMode, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Avatar, Badge, Button, Card, Checkbox, Chip, Confirm, Dialog, Drawer, Empty, IconButton, Kbd, Menu, PageHeader, Panel, Progress, Row,
@@ -15,7 +15,7 @@ export function mount(el: HTMLElement) {
   createRoot(el).render(<StrictMode><KitShowcase /></StrictMode>);
 }
 
-type Look = "default-dark" | "default-light" | "zzz";
+type Look = "default-dark" | "default-light" | "zzz" | "hi3" | "hi3-light";
 const GAMES = [
   { id: "gi", name: "Genshin Impact", short: "Genshin", accent: "#d3bc8e", gamebananaId: 8552 },
   { id: "hsr", name: "Honkai: Star Rail", short: "Star Rail", accent: "#a596f5", gamebananaId: 18366 },
@@ -41,12 +41,13 @@ const PEOPLE = [340, 20, 200, 120, 270, 45, 180, 300].map(person);
 
 const LOOKS: Array<{ value: Look; label: string }> = [
   { value: "default-dark", label: "Default dark" }, { value: "default-light", label: "Default light" }, { value: "zzz", label: "New Eridu" },
+  { value: "hi3", label: "Hyperion" }, { value: "hi3-light", label: "Hyperion light" },
 ];
 
 function applyLook(look: Look, gameAccent: string) {
   const r = document.documentElement;
-  r.dataset.theme = look === "zzz" ? "zzz" : "default";
-  r.dataset.scheme = look === "default-light" ? "light" : "dark";
+  r.dataset.theme = look === "zzz" ? "zzz" : look.startsWith("hi3") ? "hi3" : "default";
+  r.dataset.scheme = look.endsWith("-light") ? "light" : "dark";
   r.style.setProperty("--game-accent", gameAccent);
   r.style.setProperty("--game-on-accent", onColor(gameAccent));
   r.style.setProperty("--game-accent-dk", darkShade(gameAccent));
@@ -406,9 +407,9 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
 
     <Section title="Nested themes (Settings previews)">
       <div style={grid2}>
-        {([["default", "dark"], ["default", "light"], ["zzz", "dark"]] as const).map(([t, s]) => (
+        {([["default", "dark"], ["default", "light"], ["zzz", "dark"], ["hi3", "dark"]] as const).map(([t, s]) => (
           <div key={t + s} data-theme={t} data-scheme={s} style={{ background: "var(--bg)", borderRadius: 16, padding: "1rem", display: "flex", flexDirection: "column", gap: ".7rem", boxShadow: "inset 0 0 0 1px var(--line)" }}>
-            <b>{t === "zzz" ? "New Eridu" : `Default ${s}`}</b>
+            <b>{t === "zzz" ? "New Eridu" : t === "hi3" ? "Hyperion" : `Default ${s}`}</b>
             <div style={wrap}><Button variant="primary" size="sm">Play</Button><Button size="sm">Cancel</Button><Chip on>On</Chip><Toggle checked onChange={() => {}} size="sm" /></div>
             <Progress value={0.6} />
           </div>

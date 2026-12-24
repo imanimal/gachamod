@@ -23,10 +23,13 @@
   font-size: .74em; background: var(--surface); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--line-2), 0 2px 6px rgb(0 0 0 / .35); }
 .roster-owned svg { width: .95em; height: .95em; }
 
-/* quiet rows under the header: names an import didn't match, details another mod manager saved */
+/* quiet rows under the header (library/ModsNotices.tsx): names an import didn't match, details another mod manager saved, mods split
+   into parts */
 .char-note { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin: -.2rem 0 0; padding: var(--s-2) var(--s-3); border-radius: var(--radius);
   background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: var(--t-small); }
 .char-note > span { flex: 1; min-width: 12rem; }
+/* beside a list or the details the rows have no page gap between them */
+.lib-main > .char-note { margin: 0 0 var(--s-2); }
 .char-note-link { color: var(--accent-ink); font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
 .char-note-link + .btn { margin-left: auto; }
 .own-import { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2); }
@@ -72,6 +75,13 @@
 /* lines the arrow up with the first row of chips */
 .char-strip-wrap.is-all > .ibtn { margin-top: .9rem; }
 .char-strip .pchip-img .portrait { width: 100% !important; height: 100% !important; border-radius: 50%; }
+/* the row's search (ModsScreen.tsx): a button before the chips, a field while it is used or holds a search */
+.char-strip-wrap > .char-find { flex: none; margin-inline-end: var(--s-1); }
+.char-strip-wrap > .char-find-field { flex: 0 0 13rem; min-width: 0; margin-inline-end: var(--s-1); }
+.char-strip-wrap.is-all > .char-find-field { margin-top: .75rem; }
+/* a character a drag would drop on (library/drops.ts): in the row its picture rings and grows like the picked one */
+.page:not(.has-side) .char-strip .pchip.dnd-over { outline: none; background-color: transparent !important; color: var(--text); }
+.page:not(.has-side) .char-strip .pchip.dnd-over .pchip-img { scale: 1.08; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); transition: scale var(--dur) var(--ease); }
 /* the list item around each chip keeps a box so the strip can measure it when paging */
 .char-strip-item { display: flex; flex: none; }
 /* All mods and the types: their icon where a portrait would be */

@@ -12,6 +12,7 @@
 .skin-tab .portrait { flex: none; }
 .skin-tab:not(.on) .portrait { opacity: .8; }
 .skin-tab.is-empty:not(.on) { opacity: .7; }
+.skin-tab.is-empty:hover { opacity: 1; }
 .skin-tab.is-empty:not(.on) .portrait { filter: grayscale(.7); }
 /* in the Character list and Three panes layouts the list pane scrolls: the tabs come first and the mods fill the rest */
 .lib-main:has(> .skin-tabs) { display: flex; flex-direction: column; }

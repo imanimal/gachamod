@@ -2,8 +2,8 @@
 // search's characters and installed mods. Imported once by the Mods screen so they register at start.
 // Owner: LIBRARY area.
 import { errorText, library, settings, type GameId, type ModEntry } from "../../lib/api";
-import { trashDaysPref } from "../settings/automatic";
-import { fixingNow, type ModHealth } from "../../lib/fixes";
+import { removeWords } from "../settings/automatic";
+import { fixingNow, onlyWrong, type ModHealth } from "../../lib/fixes";
 import { charNoun } from "../../lib/games";
 import { holdMods, holdOn, holdsNow, releaseMods } from "../../lib/holds";
 import { unmute } from "../tools/deadEnds";
@@ -16,22 +16,22 @@ import { menuFor, rare, registerMenu, type MenuEntry } from "../../ui/ContextMen
 import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
-  cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, getUpdate, keysOnlyOnScreen, openDetails,
+  cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, getUpdates, keysOnlyOnScreen, openDetails,
   noAutoFixTip, openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
+import { copyModName } from "../browse/links";
 import { askLib } from "./LibDialogs";
 import { startRename } from "./renaming";
 import { listsMod, showInMods } from "./reveal";
 import { overlappingAll } from "./overlap";
 import { liveCharacterOf, liveShownInstead } from "../ingame/data";
 import { changeStates, onPublish } from "./data";
-import { toast } from "../../ui/toast";
-import { showDownloads } from "../../lib/toastGo";
-import { queueLatest } from "../../lib/gamebanana";
+import { dismissToast, retoast, toast } from "../../ui/toast";
 import { stops, t, tn } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitsOf } from "../../lib/outfits";
+import { characterMenuItems, modMenuItems } from "../extensions/menus";
 
 // what the mod screens saw last, so menus opened anywhere know a mod's health and a character's mods
 const lastHealth = new Map<GameId, Map<string, ModHealth>>();
@@ -47,30 +47,22 @@ export const knownMod = (game: GameId, id: string) => lastMods.get(game)?.find((
 /** A hash swap fixes it, or a fixer gachamod gets and runs. */
 export const isBroken = (h: ModHealth | undefined) => h?.status === "broken" || (h?.status === "unfixable" && !!h.tool);
 
-/** Download the update of each of these mods that has one and isn't downloading yet, with one toast for all of them. */
-export async function getUpdates(game: GameId, list: ModEntry[], onStep?: (done: number, total: number) => void) {
-  const queued = queuedNow(game);
-  const due = list.filter((m) => updateDue(m, queued));
-  if (due.length === 1) return getUpdate(game, due[0]!);
-  if (!due.length) return;
-  // a mod whose page has no newer file is named; a download that couldn't start (offline, no Mods folder, a full
-  // drive) is counted apart, with the first reason
-  const missed: string[] = [];
-  let failed = 0, firstError: unknown = null;
-  for (const [n, m] of due.entries()) {
-    onStep?.(n, due.length);
-    try { if (!(await queueLatest(game, m.source!.modId, m.id))) missed.push(m.name); }
-    catch (e) { if (!failed++) firstError = e; }
-  }
-  const got = due.length - missed.length - failed;
-  const first = missed.slice(0, 3).join(", ");
-  const names = missed.length > 3 ? t("{names}, and {n} more", { names: first, n: missed.length - 3 }) : first;
-  const downloading = tn(got, "Downloading {n} update", "Downloading {n} updates");
-  const found = !missed.length ? (got ? downloading : null)
-    : got ? t("{text}. Couldn't find a newer file for {names}", { text: downloading, names })
-    : t("Couldn't find a newer file for {names}", { names });
-  const broke = failed ? tn(failed, "Couldn't download {n} update: {error}", "Couldn't download {n} updates: {error}", { error: errorText(firstError) }) : null;
-  toast(stops([found, broke].filter((x): x is string => !!x)), !got, got ? showDownloads() : undefined);
+/** Get every update of a game's mods from anywhere (the sidebar's menu, the search), with a toast while GameBanana is
+ *  asked for the files. Opens Downloads when all of them are going already. */
+export async function updateAll(game: GameId) {
+  const finding = t("Finding files");
+  let waitId = 0;
+  let hold = 0;
+  try {
+    const queued = queuedNow(game);
+    const due = (await library.list(game)).filter((m) => updateDue(m, queued));
+    if (!due.length) { go("downloads"); return; }
+    waitId = toast(finding);
+    // a toast times out by itself: it stays until every file is found
+    hold = window.setInterval(() => { if (!retoast(waitId, finding)) waitId = toast(finding); }, 4000);
+    await getUpdates(game, due);
+  } catch (e) { toast(errorText(e), true); }
+  finally { window.clearInterval(hold); if (waitId) dismissToast(waitId); }
 }
 
 /** "Make sub-mod of" opens the picker (SubmodPicker.tsx, with search, pictures and gachamod's suggestions); a sub-mod
@@ -164,7 +156,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     many && { header: tn(list.length, "{n} mod selected", "{n} mods selected") },
     { label: allOn ? t("Turn off") : t("Turn on"), icon: "power", keys: "Space", onClick: () => void setOn(game, list, !allOn) },
     !many && !mod.enabled && !!shownInstead && { label: t("Show next to {mod}", { mod: shownInstead }), icon: "layers", keys: "Shift+Space",
-      title: t("Turns it on next to {mod} instead of replacing it. It stops switching in game, and the game shows it after it reloads mods", { mod: shownInstead }),
+      title: t("Turns it on next to {mod} instead of replacing it. The game shows it after it reloads mods once", { mod: shownInstead }),
       onClick: () => void setOn(game, list, true, lastMods.get(game), undefined, true) },
     beside.length > 0 && { label: t("Turn on with others"), icon: "layers", keys: "Shift+Space",
       title: beside.length === 1
@@ -182,14 +174,17 @@ registerMenu("mod", ({ game, mod, selection }) => {
       onClick: () => showInMods(game, mod) },
     // mods being fixed already are left to that run
     broken.length > 0 && (broken.some((m) => !fixingNow(m.id))
-      ? { label: possibleFix ? t("Possible fix for the game update") : t("Attempt fix for the game update"), icon: "wand", title: possibleFix ? stops([fixWhy, t("Nobody has checked this fix on a mod like this one yet. Undo puts the files back")]) : fixWhy, onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
+      ? { label: broken.every((m) => onlyWrong(healthOf(game, m.id))) ? t("Take back the wrong fix") : possibleFix ? t("Possible fix for the game update") : t("Attempt fix for the game update"), icon: "wand", title: possibleFix ? stops([fixWhy, t("Nobody has checked this fix on a mod like this one yet. Undo puts the files back")]) : fixWhy, onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
       : { label: t("Fixing for the game update"), icon: "wand", disabled: true }),
     due.length > 0 && { label: due.length === 1 ? t("Update") : t("Update ({n})", { n: due.length }), icon: "update",
       title: many && due.length === 1 ? t("Only {mod} has one", { mod: due[0]!.name }) : undefined, onClick: () => void getUpdates(game, due) },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
     "-",
     !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => startRename(game, mod) },
+    !many && copyModName(mod.name),
     !many && subModItem(game, mod),
+    many && { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
+    ...modMenuItems(game, list),
     "-",
     ...rare(
       !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside the mod that turn on and off separately"), onClick: () => openDetails(mod, "parts") },
@@ -216,7 +211,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
       fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
       many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
-      { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
+      !many && { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
       !many && !mod.preview && mod.source && { label: t("Get preview from GameBanana"), icon: "image", onClick: () => void previewFromGb(game, mod) },
       !many && mod.customPreview && { label: t("Reset preview"), icon: "undo", title: t("Go back to the picture the mod came with"), onClick: () => void resetPreview(game, mod) },
       "-",
@@ -228,12 +223,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       { label: t("Exclude from automatic fixes"), icon: "lock", checked: allKept, title: noAutoFixTip(many), onClick: () => void setNoAutoFix(game, list, !allKept) },
     ),
     "-",
-    trashDaysPref.get() > 0
-      ? { label: t("Move to trash"), icon: "trash", danger: true, keys: "Del",
-        title: many ? tn(trashDaysPref.get(), "The files stay on your PC for {n} day. Undo or Mods, Trash puts them back", "The files stay on your PC for {n} days. Undo or Mods, Trash puts them back")
-          : tn(trashDaysPref.get(), "The files stay on your PC for {n} day. Undo or Mods, Trash puts it back", "The files stay on your PC for {n} days. Undo or Mods, Trash puts it back"),
-        onClick: () => void trashMods(game, list) }
-      : { label: t("Delete"), icon: "trash", danger: true, keys: "Del", title: t("The files are deleted right away. Mods from GameBanana can be downloaded again from Undo or Mods, Trash; others are asked about first"), onClick: () => void trashMods(game, list) },
+    { ...removeWords(list), icon: "trash", danger: true, keys: "Del", onClick: () => void trashMods(game, list) },
   ];
 });
 
@@ -280,6 +270,7 @@ export function characterMenu(game: GameId, name: string, roster = false): MenuE
     { label: t("Default outfit"), icon: "undo", disabled: known && !mods.some((m) => m.enabled), title: t("Turns off every mod for {name}", { name }), onClick: () => void forAll(false) },
     "-",
     { label: t("Owned"), keys: "O", checked: isOwned(game, name), title: t("Owned ones show under Owned in Mods"), onClick: () => void toggleOwned(game, name, roster && !!rosterViewPref.get().owned && isOwned(game, name)) },
+    ...characterMenuItems(game, name, mods),
     ...rare(
       { label: t("Set a picture"), icon: "image", title: t("A file, a link, or one of {name}'s mod previews", { name }), onClick: () => askLib({ kind: "portrait", game, name }) },
       hidden
@@ -349,6 +340,16 @@ registerCommands("library.characters", async (query) => {
       run: () => go({ view: "library", character: c.name }), menu: () => menuFor("character", { game: g.id, name: c.name }) });
   }
   return out;
+});
+
+// under "Check mods for updates" for "update", so Enter there never starts downloads by surprise
+registerCommands("library.updates", async (query) => {
+  const g = currentGame();
+  if (!g || !query.trim()) return [];
+  const queued = queuedNow(g.id);
+  const n = (await modsFor(g.id)).filter((m) => updateDue(m, queued)).length;
+  return n ? [{ id: "act:updateall", title: t("Update all ({n})", { n }), section: "Actions", icon: "downloads", keywords: "update all every mod mods upgrade newest version download",
+    where: `${t("Mods")} › ${t("Updates")}`, priority: -50, run: () => void updateAll(g.id) }] : [];
 });
 
 registerCommands("library.mods", async (query) => {

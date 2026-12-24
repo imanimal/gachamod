@@ -2,7 +2,10 @@
 // it updates at once. Stored in the app's settings (lib/api settings) so they survive restarts and travel with a
 // settings export. Changes the user makes through these setters can be undone (lib/history.ts). Owner: skeleton.
 import { useSyncExternalStore } from "react";
+import { joins } from "./activity";
 import { settings } from "./api";
+import { background } from "./clickWait";
+import type { GbKind } from "./gamebanana";
 import { record } from "./history";
 import { t } from "./i18n";
 import { go } from "./store";
@@ -24,6 +27,12 @@ export interface Pref<T> {
 const all = new Map<string, Pref<unknown>>();
 const rereads = new Map<string, () => Promise<void>>();
 
+// The menu over the game is a window of its own with its own copy of every preference. A change is said through the
+// storage both share, which wakes the other window only, and that one reads the setting again.
+const SAID = "gm.pref.said";
+function tellOthers(key: string) { try { localStorage.setItem(SAID, `${key}\n${Date.now()}\n${Math.random()}`); } catch { /* storage off: the other window reads it at its next start */ } }
+if (typeof window !== "undefined") window.addEventListener("storage", (e) => { if (e.key === SAID && e.newValue) void rereads.get(e.newValue.split("\n")[0]!)?.(); });
+
 /** Read every preference in use again, after the saved settings changed underneath them (a settings import or its
  *  undo), so screens show the new values without a restart. */
 export async function reloadPrefs(): Promise<void> { await Promise.all([...rereads.values()].map((f) => f())); }
@@ -40,7 +49,8 @@ export function pref<T>(key: string, fallback: T, parse: (raw: string) => T | un
   const emit = () => subs.forEach((f) => f());
   // read on first use, not at import time (the demo backend registers itself after the modules load)
   let loading: Promise<void> | null = null;
-  const load = () => loading ??= settings.get(key).then((raw) => {
+  // nobody who presses something waits for it, unless they ask for `ready`
+  const load = () => loading ??= background(() => settings.get(key)).then((raw) => {
     if (raw === null || raw === undefined || touched) return;
     stored = raw;
     try { const v = parse(raw); if (v !== undefined) { value = v; emit(); } } catch { /* keep the fallback */ }
@@ -65,12 +75,12 @@ export function pref<T>(key: string, fallback: T, parse: (raw: string) => T | un
     const raw = write(v);
     if (raw === stored) return;
     stored = raw;
-    try { await settings.set(key, raw); } catch (e) { if (stored === raw) stored = null; throw e; }
+    try { await settings.set(key, raw); tellOthers(key); } catch (e) { if (stored === raw) stored = null; throw e; }
   };
   const p: Pref<T> = {
     get: () => { void load(); return value; },
     use: () => useSyncExternalStore(sub, () => value),
-    get ready() { return load(); },
+    get ready() { return joins(load()); },
     set: async (v, label, say, brief, place) => {
       const before = value;
       await save(v);
@@ -88,6 +98,8 @@ export const jsonPref = <T>(key: string, fallback: T) => pref<T>(key, fallback, 
 export type NsfwMode = "hide" | "blur" | "show";
 const NSFW_LABEL: Record<NsfwMode, string> = { hide: t("Hidden"), blur: t("Blurred"), show: t("Shown") };
 const NSFW_UNDO: Record<NsfwMode, string> = { hide: t("Mods for adults: hidden"), blur: t("Mods for adults: blurred"), show: t("Mods for adults: shown") };
+/** The player's own mods they said anyone may see (library ids), whatever is known about them otherwise. */
+export const fineModsPref = jsonPref<string[]>("ui.nsfw.fine", []);
 export const nsfwPref = pref<NsfwMode>("ui.nsfw", "blur", (r) => (r === "hide" || r === "show" || r === "blur" ? r : undefined), (v) => v);
 export const useNsfw = () => nsfwPref.use();
 /** GameBanana's content ratings set apart from the main switch (lib/adult.ts has the ratings and what they do). */
@@ -190,7 +202,6 @@ export const useSupportLinks = () => supportLinksPref.use();
  *  shows and the rest falls back to a lettered badge or GameBanana's small icon. */
 export const onlinePicturesPref = boolPref("online.pictures", true);
 /** The daily refresh of each game's character list from GameBanana, when a game is opened (lib/warmup.ts). */
-export const onlineCharactersPref = boolPref("online.characters", true);
 /** Fetching the extension lists when Settings or Extensions opens (lib/extensions.ts useRepos). */
 export const onlineExtensionsPref = boolPref("online.extensions", true);
 /** Reading the remote game data from GitHub every 6 hours at most (lib/remoteGames.ts). */
@@ -234,8 +245,9 @@ function dropUnfollowed(list: Record<string, CreatorFlags>, id: number) {
 /** Turn one flag on or off for a creator, with Undo. Blocking also stops following and prioritizing. The button that
  *  did it shows the new state, so only changes that reach further toast: blocking (their mods vanish), a follow that
  *  goes to GameBanana too, and `say` for a control that goes away (a row in a list). Stopping following puts them on
- *  Settings' Stopped following list. The Undo toast for blocking or stopping following links to that list. */
-export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, say = false) {
+ *  Settings' Stopped following list. The Undo toast for blocking or stopping following links to that list. `softly`: blocked
+ *  with Hide mods from, which says no more than that. */
+export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, say = false, softly = false) {
   const before = creatorsPref.get();
   const list = { ...before };
   const old = list[String(c.id)];
@@ -254,8 +266,9 @@ export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, sa
     for (const x of gone.slice(UNFOLLOWED_KEEP)) dropUnfollowed(list, x.id);
   }
   const [yes, no] = FLAG_WORDS[flag];
-  const label = (on ? yes : no)(next.name);
-  const brief = FLAG_BRIEF[flag][on ? 0 : 1];
+  const soft = blocking && softly;
+  const label = soft ? t("Hid mods from {name}", { name: next.name }) : (on ? yes : no)(next.name);
+  const brief = soft ? t("Hid the creator's mods") : FLAG_BRIEF[flag][on ? 0 : 1];
   // where to change it back once the toast is gone
   const where = blocking ? settingPlace("set-creators-blocked") : unfollowing ? settingPlace("set-creators-unfollowed") : undefined;
   const subBefore = !!old?.sub, subAfter = !!list[String(c.id)]?.sub;
@@ -264,7 +277,7 @@ export function setCreatorFlag(c: CreatorRef, flag: CreatorFlag, on: boolean, sa
     // one request per click, and Undo sends the opposite one
     const put = async (v: Record<string, CreatorFlags>, sub: boolean) => { await creatorsPref.set(v); await rf(c.id, sub); };
     void put(list, subAfter);
-    const gb = blocking ? t("Blocked the creator and unfollowed them on GameBanana") : subAfter ? t("Followed the creator on GameBanana too") : t("Unfollowed the creator on GameBanana too");
+    const gb = soft ? t("Hid the creator's mods and stopped following them") : blocking ? t("Blocked the creator and unfollowed them on GameBanana") : subAfter ? t("Followed the creator on GameBanana too") : t("Unfollowed the creator on GameBanana too");
     record({ label: t("{label}, on GameBanana too", { label }), brief: gb, place: where, undo: () => put(before, subBefore), redo: () => put(list, subAfter) });
     return;
   }
@@ -302,9 +315,13 @@ export const useHiddenNames = () => hiddenNamesPref.use();
 export interface HiddenPic { src: string; nsfw: boolean }
 export const hiddenPicsPref = jsonPref<Record<string, HiddenPic>>("browse.hidden.pics", {});
 export const useHiddenPics = () => hiddenPicsPref.use();
-export async function hideMod(id: number, name: string, hide = true, pic?: HiddenPic | null) {
+/** What each hidden mod is, by id: For you shows fewer like it (lib/recommend.ts, which looks up the ones hidden before
+ *  this was kept). `game` is GameBanana's id of it. */
+export interface HiddenTraits { game: number; character: string | null; creator: number | null; kind: GbKind }
+export const hiddenTraitsPref = jsonPref<Record<string, HiddenTraits>>("browse.hidden.traits", {});
+export async function hideMod(id: number, name: string, hide = true, pic?: HiddenPic | null, traits?: HiddenTraits | null) {
   // the saved lists may still be loading, and setting one before then would replace what was saved
-  await Promise.all([hiddenModsPref.ready, hiddenNamesPref.ready, hiddenPicsPref.ready]);
+  await Promise.all([hiddenModsPref.ready, hiddenNamesPref.ready, hiddenPicsPref.ready, hiddenTraitsPref.ready]);
   const now = new Set(hiddenModsPref.get());
   if (hide) now.add(id); else now.delete(id);
   // names stay when a mod is shown again, so Undo keeps them; they are pruned the next time something is hidden
@@ -317,10 +334,14 @@ export async function hideMod(id: number, name: string, hide = true, pic?: Hidde
     for (const [k, v] of Object.entries(hiddenPicsPref.get())) if (now.has(Number(k))) pics[k] = v;
     if (pic) pics[String(id)] = pic;
     void hiddenPicsPref.set(pics);
+    const kept: Record<string, HiddenTraits> = {};
+    for (const [k, v] of Object.entries(hiddenTraitsPref.get())) if (now.has(Number(k))) kept[k] = v;
+    if (traits) kept[String(id)] = traits;
+    void hiddenTraitsPref.set(kept);
   }
   // hiding takes the card away, so it toasts with Undo and a link to the list of hidden mods; showing again is plain
   void hiddenModsPref.set([...now], hide ? t("Hid {name} from Browse", { name }) : t("Showing {name} in Browse again", { name }), hide || undefined,
-    hide ? t("Hid the mod from Browse") : t("Showing the mod in Browse again"), hide ? hiddenModsPlace() : undefined);
+    hide ? t("Hid the mod, and For you shows fewer like it") : t("Showing the mod in Browse again"), hide ? hiddenModsPlace() : undefined);
 }
 /** Browse's Filters, open on the list of mods you hid (the route's `filters`, read by screens/browse/GbBrowser.tsx). */
 const hiddenModsPlace = () => place(t("Browse › Filters › Hidden mods"), () => go({ view: "browse", filters: "hidden" }), t("Opens the list of mods you hid"));

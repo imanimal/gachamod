@@ -7,15 +7,15 @@ import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import type { ModHealth } from "../../lib/fixes";
 import type { HoldKind } from "../../lib/holds";
-import { go, reloadKeyOf } from "../../lib/store";
+import { reloadKeyOf } from "../../lib/store";
 import { kindName, libKind } from "./kinds";
 import { Badge, IconButton, Toggle, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
-import { CharLink } from "../../ui/Links";
-import { useLiveCharacter, useLiveWaiting } from "../ingame/data";
+import { CharLink, follow } from "../../ui/Links";
+import { useLiveCharacter, useLiveWaiting, useStillOn } from "../ingame/data";
 import { keepBoth, openDetails, setFavourite, updateInQueue, useKeepBoth, useUpdating } from "./actions";
 import { useQueueStep } from "../browse/cardQueue";
-import { Preview, modAdult, type NsfwMode } from "./Preview";
+import { Preview, type NsfwMode, pictureOf } from "./Preview";
 import type { AdultInfo } from "../../lib/adult";
 import { noteNameClick } from "./renaming";
 import { NameField, useRenameClick } from "../../ui/Rename";
@@ -58,7 +58,7 @@ export interface ModCardProps {
 /** The type of a mod without a character ("UI", "Tools and fixes"): click shows every mod of that type on Mods. */
 export function KindLink({ mod }: { mod: ModEntry }) {
   const kind = libKind(mod), label = kindName(kind);
-  const open = (e: MouseEvent | KeyboardEvent) => { e.stopPropagation(); e.preventDefault(); go({ view: "library", kind }); };
+  const open = (e: MouseEvent | KeyboardEvent) => { e.stopPropagation(); e.preventDefault(); follow(e, { view: "library", kind, tab: "all" }); };
   return (
     <span role="link" tabIndex={0} className="qlink" title={t("Show every mod in {kind}", { kind: label })}
       onClick={open} onKeyDown={(e) => { if (e.key === "Enter") open(e); }} onMouseDown={(e) => e.stopPropagation()}>{label}</span>
@@ -81,6 +81,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
   const by = mod.source?.submitter;
   const live = useLiveCharacter(game, mod.id);
   const waiting = useLiveWaiting(game, mod.id);
+  const stillOn = useStillOn(game, mod.id) && !mod.enabled;
   const updating = useUpdating(mod.id);
   const step = useQueueStep(game, mod.updateAvailable && mod.source ? mod.source.modId : 0);
   const inQueue = step && updateInQueue(step);
@@ -93,7 +94,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
       <button type="button" className="mod-card-hit" data-idx={index} aria-pressed={selected} aria-label={mod.name}
         title={tip ?? (mod.enabled ? t("{mod}. Enter opens the details, Space turns it off, Ctrl+click or Ctrl+Space selects", { mod: mod.name }) : t("{mod}. Enter opens the details, Space turns it on, Ctrl+click or Ctrl+Space selects", { mod: mod.name }))}
         onClick={(e) => onOpen(mod, e)}>
-        <Preview className="mod-card-img" src={mod.preview} thumb={mod.thumb} blur={adult(modAdult(mod)) !== "show"} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
+        <Preview className="mod-card-img" {...pictureOf(mod, adult)} icon="mods" portrait={portrait} label={row ? null : mod.character ?? mod.name} />
       </button>
       <span className="mod-card-body">
         {renaming
@@ -149,7 +150,9 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         {mod.parent && parentName && <Badge tone="muted" icon="link" className="mb-sub" onClick={() => openDetails({ id: mod.parent! })}
           title={t("Turns on and off with {mod}. Click to open {mod}", { mod: parentName })}>{t("Sub-mod")}</Badge>}
         {mod.hasKeys && <Badge tone="muted" icon="key" className="mb-keys" onClick={() => openDetails(mod, "keys")} title={t("Has toggles or options. Click to see them")}>{t("Toggles")}</Badge>}
-        {live && !waiting && <Badge tone="muted" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
+        {stillOn && <Badge tone="warn" icon="refresh" className="mb-live"
+          title={t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) })}>{t("Still in game")}</Badge>}
+        {live && !waiting && !stillOn && <Badge tone="muted" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
           title={t("Turning it on switches {name}'s skin in game without pressing {key}. Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Live")}</Badge>}
         {live && waiting && <Badge tone="warn" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
           title={t("gachamod couldn't switch {name}'s skin in game, so it changes after the game reloads mods ({key}). Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Next reload")}</Badge>}

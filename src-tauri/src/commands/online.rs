@@ -13,7 +13,7 @@ fn done(app: &tauri::AppHandle, st: &AppState) {
     emit_snapshot(app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn queue_get(st: State<'_, AppState>) -> QueueSnapshot { lk(&st.queue).snapshot() }
 
 /// Queue a download. Returns its row (the one already queued when the same file is waiting or running).
@@ -65,9 +65,12 @@ pub async fn queue_retry(app: tauri::AppHandle, st: State<'_, AppState>, id: u64
     let item = {
         let mut q = lk(&st.queue);
         let item = q.require(id)?;
-        if !matches!(item.state, ItemState::Failed { .. } | ItemState::Cancelled) { return Ok(()); }
+        // a finished one that had nothing for Mods tries again too: the mod its files go into may be there now
+        if !matches!(item.state, ItemState::Failed { .. } | ItemState::Cancelled) && item.elsewhere.is_none() { return Ok(()); }
         item.state = ItemState::Waiting;
         item.finished_at = None;
+        item.elsewhere = None;
+        item.next = None;
         item.clone()
     };
     persist(&st.db, &item);
@@ -122,7 +125,7 @@ pub async fn queue_remove(app: tauri::AppHandle, st: State<'_, AppState>, id: u6
     let keep = keep_archives(&st.db);
     let staging = take_row(&st, &mut lk(&st.queue), id, keep)?;
     remove_staging_later(&st.data_dir, staging);
-    let _ = queue::delete_item(&lk(&st.db), id);
+    let _ = queue::delete_item(&st.db.lock().unwrap_or_else(|e| e.into_inner()), id);
     done(&app, &st);
     Ok(())
 }
@@ -149,7 +152,7 @@ pub async fn queue_remove_many(app: tauri::AppHandle, st: State<'_, AppState>, i
     }
     for s in staging { remove_staging_later(&st.data_dir, s); }
     if !gone.is_empty() {
-        let _ = queue::delete_items(&lk(&st.db), &gone);
+        let _ = queue::delete_items(&st.db.lock().unwrap_or_else(|e| e.into_inner()), &gone);
         done(&app, &st);
     }
     Ok(Removed { skipped })
@@ -172,6 +175,48 @@ pub async fn queue_choose(app: tauri::AppHandle, st: State<'_, AppState>, id: u6
     persist(&st.db, &item);
     done(&app, &st);
     Ok(())
+}
+
+/// The button on a download whose files go in the game's own folder: put them there, with a backup. Returns the line that
+/// says so and the backup's id, for Undo.
+#[tauri::command]
+pub async fn queue_put(app: tauri::AppHandle, st: State<'_, AppState>, id: u64) -> Result<(String, String)> {
+    let item = lk(&st.queue).require(id)?.clone();
+    let file = item.archive.clone().or_else(|| item.req.local_path.clone()).ok_or_else(|| Error::Invalid("The downloaded file is gone. Press Retry to download it again".into()))?;
+    let (db, data, game, name) = (st.db.clone(), st.data_dir.clone(), item.req.game.clone(), item.name());
+    let put = tauri::async_runtime::spawn_blocking(move || gacha_core::install::put_in_game(&db, &data, &game, std::path::Path::new(&file), &name)).await
+        .unwrap_or_else(|e| Err(Error::Invalid(e.to_string())))?;
+    let row = {
+        let mut q = lk(&st.queue);
+        let i = q.require(id)?;
+        i.elsewhere = Some(put.0.clone());
+        i.next = None;
+        i.clone()
+    };
+    persist(&st.db, &row);
+    done(&app, &st);
+    Ok(put)
+}
+
+/// Fixes that were installed as mods of their own, with the mod each belongs in (install/addon.rs).
+#[tauri::command]
+pub async fn fixes_loose(st: State<'_, AppState>, game: String) -> Result<Vec<gacha_core::install::LooseFix>> {
+    let db = st.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mods = { let d = db.lock().unwrap_or_else(|e| e.into_inner()); gacha_core::library::list(&d, &game)? };
+        Ok(gacha_core::install::loose_fixes(&mods))
+    }).await.unwrap_or_else(|e| Err(Error::Invalid(e.to_string())))
+}
+
+/// Put one of them into its mod and its own folder in the trash, with what Undo needs to bring both back.
+#[tauri::command]
+pub async fn fix_move_in(app: tauri::AppHandle, st: State<'_, AppState>, game: String, id: String, into: String) -> Result<gacha_core::install::MovedIn> {
+    let (db, data) = (st.db.clone(), st.data_dir.clone());
+    let g = game.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || gacha_core::install::move_in(&db, &data, &g, &id, &into)).await
+        .unwrap_or_else(|e| Err(Error::Invalid(e.to_string())))?;
+    let _ = tauri::Emitter::emit(&app, gacha_core::model::events::LIBRARY_CHANGED, serde_json::json!({ "game": game }));
+    Ok(done)
 }
 
 /// Install archives or folders from disk (drag and drop, or a file picker). Each path becomes a queue item without a

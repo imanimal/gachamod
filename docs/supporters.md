@@ -1,7 +1,7 @@
 # Supporters
 
-`curated/supporters.json` lists the people who support gachamod monthly on Ko-fi (ko-fi.com/aanimal/tiers) and
-want their name shown. Settings, About shows them under Supporters, and the website shows the same file.
+`curated/supporters.json` lists the people who left a tip on Ko-fi (ko-fi.com/aanimal) and want their name shown.
+There is no membership or tier, only tips. Settings, About shows them under Supporters, and the website shows the same file.
 
 To add someone, add one line to `supporters`, and only after they said yes to being named. `link` is optional and
 must start with `https://`. Bump `updated` to the day you changed it.
@@ -16,7 +16,7 @@ must start with `https://`. Bump `updated` to the day you changed it.
 }
 ```
 
-To take someone off (they stopped, or asked), delete their line.
+To take someone off who asked for it, delete their line.
 
 The app reads the file from the same branch as the hand-picked mods (`PICKS_BRANCH` in
 `src/screens/browse/bannerPicks.ts`), at most once a day, so a push changes the list without a release. Reading is

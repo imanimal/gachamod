@@ -4,7 +4,7 @@
 
 :root .app.setup-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--title-h) minmax(0, 1fr); grid-template-areas: "title" "view"; }
 .setup-tt { font-size: var(--t-small); font-weight: 700; color: var(--text-2); white-space: nowrap; }
-.setup-app .wk:disabled { opacity: .35; pointer-events: none; }
+.setup-app .wk:disabled { opacity: .35; }
 
 .setup-view { display: grid; place-items: center; padding: var(--s-5) var(--s-6) var(--s-6); background: transparent; }
 .setup-card { width: min(100%, 42rem); }
@@ -21,6 +21,7 @@
 .setup-h { margin: 0; font-family: var(--font-display); font-size: var(--t-title); font-weight: 800; line-height: 1.15; }
 .setup-sub { margin: var(--s-1) 0 0; color: var(--text-2); overflow-wrap: anywhere; }
 .setup-p { margin: 0; color: var(--text-2); max-width: 36rem; overflow-wrap: anywhere; }
+.setup-note.is-line { display: flex; align-items: center; gap: .4em; min-height: 2.1rem; }
 .setup-note { margin: 0; font-size: var(--t-small); color: var(--text-3); overflow-wrap: anywhere; }
 .setup-wait { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--text-2); }
 

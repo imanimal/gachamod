@@ -51,15 +51,15 @@ export function ReloadSection() {
   );
 }
 
-/** "Reload when you go back" for one game: the same setting as its row on Settings' Mods page. */
+/** "Reload automatically" for one game: the same setting as its row on Settings' Mods page. */
 function GoBackRow({ game }: { game: GameState }) {
   const auto = autoReloadPref(game.id);
   const on = auto.use();
   return (
-    <SetRow label={t("Reload when you go back")}
-      tip={t("When you switch back to the game after a change, gachamod reloads the mods there")}>
+    <SetRow label={t("Reload automatically")}
+      tip={t("Changes you make in the menu over the game reload it by themselves when they need to. Changes made in gachamod wait until you press the game's reload key")}>
       <Toggle checked={on}
-        onChange={(v) => void auto.set(v, v ? t("{game} reloads when you go back to it", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
+        onChange={(v) => void auto.set(v, v ? t("{game} reloads mods automatically", { game: gameShort(game) }) : t("You press {game}'s reload key yourself", { game: gameShort(game) }))} />
     </SetRow>
   );
 }

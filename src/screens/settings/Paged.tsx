@@ -17,10 +17,12 @@
 // tinkerers sit in a last group of the list that starts closed (`fold`), like the Advanced group at the end of Chrome's
 // settings. Each stays open once opened, in this PC's browser storage. The search finds everything either way, and a
 // route to something folded away opens it on the way.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Icon, type IconName } from "../../ui/Icon";
 import { SearchField, behindLayer } from "../../ui/kit";
 import { consumeRoute, keepOnPage, keptOnPage, useNav, useRoute } from "../../lib/store";
+import { opened as pageOpened } from "../../lib/clickWait";
 import { setShownPage } from "../../lib/here";
 import { glide, glideTarget, scrollToElement, wheelBox } from "../../lib/smoothScroll";
 import { oxford } from "../../lib/notes";
@@ -28,6 +30,7 @@ import "./paged.css";
 import { t } from "../../lib/i18n";
 import { SearchResults } from "./SearchResults";
 import { makePull, type Pull } from "./pull";
+import { useSearchHint } from "./searchHints";
 
 // ── what's open: each page's Advanced settings ("more.<page>") and the folded group ("group") ──
 
@@ -91,6 +94,9 @@ type Dir = 1 | -1;
 /** The page each screen was on, so coming back to it in this session opens the same one. */
 const lastPage = new Map<string, string>();
 
+/** Pages drawn once that turned out to have nothing on them, so they stay out of the list from the start next time. */
+const emptyPages = new Set<string>();
+
 /** What each step in the history keeps (lib/store.ts keepOnPage), so Back and Forward bring back the page and the
  *  search that showed. Their scroll comes back with the step too (data-keep-scroll). */
 interface Kept { page: string; query: string }
@@ -152,12 +158,25 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
   queryRef.current = query;
   const field = useRef<HTMLDivElement>(null);
   const found = useRef<HTMLElement>(null);
-  const [present, setPresent] = useState(() => pages.map((p) => p.id));
+  const [present, setPresent] = useState(() => pages.map((p) => p.id).filter((id) => !emptyPages.has(id)));
   const [active, setActive] = useState(() => {
     const s = route.section;
     const want = s ? (pages.some((p) => p.id === s) ? s : fallback?.(s)) : keptOnPage<Kept>(name)?.page;
     return want || lastPage.get(name) || pages[0]!.id;
   });
+  // the pages whose parts are drawn: the one showing, and the others the first time something needs them (a turn, a route
+  // to a row on one, the pointer or focus on its name). All seventeen at once was most of what opening Settings took
+  const [drawn, setDrawn] = useState<ReadonlySet<string>>(() => new Set([active]));
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
+  /** Draw a page now, before the next line runs. */
+  const draw = useCallback((id: string | undefined) => {
+    if (id && !drawnRef.current.has(id)) flushSync(() => setDrawn((d) => (d.has(id) ? d : new Set([...d, id]))));
+  }, []);
+  /** Draw a page someone is about to open, in the background. */
+  const drawSoon = useCallback((id: string | undefined) => {
+    if (id && !drawnRef.current.has(id)) startTransition(() => setDrawn((d) => (d.has(id) ? d : new Set([...d, id]))));
+  }, []);
   const [turning, setTurning] = useState<{ from: string; dir: Dir } | null>(null);
   const els = useRef(new Map<string, HTMLElement>());
   const bodies = useRef(new Map<string, HTMLElement>());
@@ -177,9 +196,12 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
   const list = useRef(listed);
   list.current = listed;
   const moving = useRef(false);
+  const hint = useSearchHint(field, query);
+  // sent to one setting: that one has the light
+  const sent = !!useRef(route.section).current;
   const showRef = useRef(onShow);
   showRef.current = onShow;
-  useEffect(() => { setShownPage(name, current); showRef.current?.(current); }, [name, current]);
+  useEffect(() => { setShownPage(name, current); showRef.current?.(current); drawSoon(current); }, [name, current, drawSoon]);
   useEffect(() => () => { setShownPage(name, null); showRef.current?.(null); }, [name]);
   const after = useRef<(() => void) | null>(null);
   /** When the page last scrolled, and when the last turn finished: a page counts as at its end once both are a moment ago. */
@@ -198,6 +220,10 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     const from = cur.current;
     const el = els.current.get(to);
     if (!el || to === from) return;
+    // the page showing is the answer. What it loads (Storage measures for a while) shows its own wait there, puts no ring on
+    // the name in the list and never holds back the next press on it
+    pageOpened();
+    draw(to);
     // a page pulled past its end leaves from where the pull left it, and the next one comes in without the pull
     const old = els.current.get(from);
     if (old) {
@@ -225,7 +251,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     cur.current = to;
     setTurning({ from, dir });
     setActive(to);
-  }, [name]);
+  }, [name, draw]);
 
   const finish = useCallback(() => {
     if (!moving.current) return;
@@ -262,7 +288,8 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
   // renders something
   useLayoutEffect(() => {
     const check = () => {
-      const next = pages.map((p) => p.id).filter((id) => filled(bodies.current.get(id)));
+      for (const id of drawnRef.current) if (filled(bodies.current.get(id))) emptyPages.delete(id); else emptyPages.add(id);
+      const next = pages.map((p) => p.id).filter((id) => !emptyPages.has(id));
       setPresent((was) => (was.length === next.length && was.every((x, i) => x === next[i]) ? was : next));
     };
     check();
@@ -270,6 +297,14 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     for (const b of bodies.current.values()) mo.observe(b, { childList: true });
     return () => mo.disconnect();
   }, [pages]);
+
+  // the pages before and after this one, which scrolling on opens, are drawn once this one has settled, and so are the
+  // ones that had nothing on them last time, in case they do now
+  useEffect(() => {
+    if (turning) return;
+    const id = window.setTimeout(() => { drawSoon(neighbour(1)); drawSoon(neighbour(-1)); emptyPages.forEach(drawSoon); }, 700);
+    return () => window.clearTimeout(id);
+  }, [current, turning, drawSoon, neighbour]);
 
   // the page asked for left the list: settle on the one showing instead
   useEffect(() => { if (current !== active && !route.section) setActive(current); }, [current, active, route.section]);
@@ -284,7 +319,9 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     const k = keptOnPage<Kept>(name);
     if (!k) { keepOnPage(name, { page: cur.current, query: queryRef.current } satisfies Kept); return; }
     setQuery(k.query);
-    if (all.current.some((p) => p.id === k.page)) turn(k.page);
+    if (!all.current.some((p) => p.id === k.page)) return;
+    const raf = requestAnimationFrame(() => turn(k.page));
+    return () => cancelAnimationFrame(raf);
   }, [navN, name, turn]);
 
   // a page or a row from the route. A row whose list is still loading may not be there yet, so it waits a moment; a
@@ -300,6 +337,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     const step = () => {
       const isPage = pages.some((p) => p.id === id);
       const late = performance.now() - t0 >= 1000;
+      draw(isPage ? id : fallback?.(id));
       let el = isPage ? null : document.getElementById(id);
       if (!el && !isPage && late) { const up = near?.(id); el = up ? document.getElementById(up) : null; }
       const page = isPage ? id : el?.closest<HTMLElement>("[data-page]")?.dataset.page;
@@ -323,13 +361,14 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
     // clearing the route re-runs this effect, so once it's cleared the wait for Advanced settings to open has to
     // outlive this cleanup, or the page would open them and never scroll down
     return () => { if (!consumed) cancelAnimationFrame(raf); };
-  }, [route.section, pages, fallback, near, under, fold, reveal]);
+  }, [route.section, pages, fallback, near, under, fold, reveal, draw]);
 
   // the screen opens with the focus in its search, so typing finds a setting at once. Not when a route names a part
   // to show (the effect above brings it into view), nor with a controller, where the focus stays in the page list
   useEffect(() => {
     if (route.section || document.documentElement.classList.contains("pad")) return;
-    field.current?.querySelector("input")?.focus({ preventScroll: true });
+    const raf = requestAnimationFrame(() => field.current?.querySelector("input")?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(raf);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // type to search: a printable key pressed outside a text field goes into the search, and the focus with it. Not
@@ -492,13 +531,13 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
 
   return (
     <div className="pg">
-      <div ref={field} className="pg-search" onKeyDown={fieldKey}>
-        <SearchField value={query} onChange={setQuery} placeholder={t("Search settings")}
+      <div ref={field} className={`pg-search${sent ? "" : " flash"}${hint.fading ? " is-fading" : ""}`} onKeyDown={fieldKey}>
+        <SearchField value={query} onChange={setQuery} placeholder={hint.word}
           title={t("Search settings (Ctrl+F or /). Typing anywhere on this page starts a search, and Esc clears it")}
           onDown={() => (searching ? found.current : els.current.get(current))?.querySelector<HTMLElement>(FOCUSABLE)?.focus()} />
       </div>
       <div className="pg-side">
-        <nav ref={nav} className="pg-nav" aria-label={label} onKeyDown={navKey}>
+        <nav ref={nav} className="pg-nav bar-quiet" aria-label={label} onKeyDown={navKey}>
           {groups.map(([g, ps]) => {
             const folds = !!fold && g === fold;
             const names = oxford(ps.map((p) => p.label), 12);
@@ -512,7 +551,8 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
                 ) : g && <span className="pg-group" aria-hidden="true">{g}</span>}
                 {ps.filter((p) => listed.includes(p)).map((p) => (
                   <button key={p.id} type="button" data-to={p.id} className={`pg-nav-i${p.id === current && !searching ? " on" : ""}`}
-                    aria-current={p.id === current && !searching ? "page" : undefined} title={p.tip} onClick={() => pick(p.id)}>
+                    aria-current={p.id === current && !searching ? "page" : undefined} title={p.tip} onClick={() => pick(p.id)}
+                    onPointerEnter={() => drawSoon(p.id)} onFocus={() => drawSoon(p.id)}>
                     <Icon name={p.icon} /><span>{p.label}</span>
                   </button>
                 ))}
@@ -533,7 +573,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
               className={`pg-page${on ? " on" : ""}${out ? " out" : ""}${motion}`}
               inert={!on} aria-hidden={on ? undefined : true} onAnimationEnd={on ? onEnd : undefined}>
               <div className="pg-body" ref={(el) => { if (el) bodies.current.set(p.id, el); else bodies.current.delete(p.id); }}>
-                {children[p.id]}
+                {drawn.has(p.id) || p.id === current ? children[p.id] : null}
               </div>
               {/* the end of the page: room under the last panel, and what scrolling on opens, which fills as you pull */}
               <div className="pg-end">

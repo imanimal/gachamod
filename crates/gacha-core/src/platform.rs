@@ -178,6 +178,7 @@ pub fn integrations(exe: &Path) -> Result<Vec<Integration>> {
 /// Turn one integration (by id) on or off. On points it at this exe, taking it from another program; off removes
 /// gachamod's entry. The caller saves the choice under `setting_key(id)`.
 pub fn set(exe: &Path, id: &str, on: bool) -> Result<Vec<Integration>> {
+    crate::sandbox::refuse(crate::sandbox::NO_LINKS)?;
     #[cfg(windows)]
     {
         let root = reg::hkcu();
@@ -197,6 +198,8 @@ pub fn set(exe: &Path, id: &str, on: bool) -> Result<Vec<Integration>> {
 /// Register everything that is free or held by another copy of gachamod, except what the user turned off.
 /// Called on every start; never takes one from another program.
 pub fn register_free(exe: &Path, off: &[&str]) -> Result<()> {
+    // a sandbox copy (sandbox.rs) leaves the PC's file associations to the real one
+    if crate::sandbox::on() { return Ok(()); }
     #[cfg(windows)]
     {
         let root = reg::hkcu();

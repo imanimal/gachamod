@@ -58,6 +58,7 @@
 .st-tools .search { flex: 1 1 18rem; }
 .st-folder { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85em; color: var(--text-3); }
 .st-item-t .st-folder { flex-basis: 100%; }
+.click:hover .st-folder { color: var(--text-2); }
 
 .st-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin: var(--s-3) 0; padding: var(--s-3); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
 .st-ask p { flex: 1 1 20rem; margin: 0; }

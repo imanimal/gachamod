@@ -277,17 +277,25 @@ function framing(hit: PortraitHit, name: string): CSSProperties | undefined {
   return s;
 }
 
+/** One of three colours to stand behind a character's picture, always the same for the same name. Themes that draw one read
+ *  it from [data-tone]. */
+export const toneOf = (name: string): number => {
+  let sum = 0;
+  for (const c of name) sum = (sum * 31 + c.codePointAt(0)!) >>> 0;
+  return sum % 3;
+};
+
 /** The best picture for a character: the user's pick, a sharp wiki portrait, else `fallback` (GameBanana's icon).
  *  `style` goes on the <img> when `src` is shown. */
 export function usePortrait(game: GameId | null | undefined, name: string | null | undefined, fallback?: string | null): { src: string | null; style?: CSSProperties; sharp: boolean } {
-  usePortraitsVersion();
+  // only this character's own answer draws it again, not every other one's
+  const hit = useSyncExternalStore(subscribe, () => (game && name ? cachedPortrait(game, name) : undefined));
   const custom = portraitPref.use();
   const online = onlinePicturesPref.use();
   useEffect(() => { if (game && name && online) requestPortraits(game, [name]); }, [game, name, online]);
   if (!game || !name) return { src: fallback ?? null, sharp: false };
   const mine = custom[portraitKey(game, name)];
   if (mine) return { src: mine, sharp: true };
-  const hit = cachedPortrait(game, name);
   if (hit) return { src: hit.src, style: framing(hit, name), sharp: true };
   return { src: fallback ?? null, sharp: false };
 }

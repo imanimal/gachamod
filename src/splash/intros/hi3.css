@@ -1,0 +1,24 @@
+/* Honkai Impact 3rd's opening (splash/intros/hi3.ts): a hexagon of hatched light, and six blades of flat night that slide
+   apart behind it. Each blade is half a plane whose inner side starts in the middle of the window; what all six leave
+   free is a hexagon. Owner: SHELL area. */
+
+.splash[data-intro="hi3"] { --hi3-cyan: #4fd2f7; }
+.splash[data-intro="hi3"] :is(.hi3-blade, .hi3-arm) { position: absolute; left: 50%; top: 50%; width: calc(var(--far, 100vmax) * 2.4); height: calc(var(--far, 100vmax) * 1.1); margin-left: calc(var(--far, 100vmax) * -1.2);
+  transform-origin: 50% 0; transform: rotate(var(--a)); will-change: transform; }
+.splash[data-intro="hi3"] .hi3-blade { background: var(--splash-bg); }
+/* the side of the hexagon: 2 / sqrt(3) times as long as the way from the middle */
+.splash[data-intro="hi3"] :is(.hi3-rim, .hi3-line) { position: absolute; left: 50%; width: calc(var(--far, 100vmax) * 1.155); margin-left: calc(var(--far, 100vmax) * -.5775); transform: scaleX(0); }
+.splash[data-intro="hi3"] .hi3-rim { top: 0; height: 3px; background: var(--hi3-cyan); }
+.splash[data-intro="hi3"] .hi3-line { top: 13px; height: 1px; opacity: .5;
+  background: linear-gradient(90deg, var(--splash-ink) 0 34%, transparent 34% 41%, var(--splash-ink) 41% 82%, transparent 82% 86%, var(--splash-ink) 86%); }
+/* the neighbour on that side, as the bridge's keys stand around Attack */
+.splash[data-intro="hi3"] .hi3-next { position: absolute; left: 50%; top: 76px; width: 118px; height: 102px; margin-left: -59px; opacity: 0; transform: rotate(calc(var(--a) * -1));
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-59 -51 118 102' fill='none' stroke='%238a8fb8'%3E%3Cpath d='M52 0 26 45h-52L-52 0l26-45h52Z' stroke-width='1.2'/%3E%3Cpath d='M58 0 29 50H2M-29 50-58 0l12-21' stroke-width='1' stroke-opacity='.6'/%3E%3C/svg%3E"); }
+
+.splash[data-intro="hi3"] .hi3-key { position: absolute; left: 50%; top: 50%; z-index: 1; width: 160px; height: 160px; margin: -80px 0 0 -80px; overflow: visible; }
+.splash[data-intro="hi3"] .hi3-key polygon { fill: none; stroke: var(--hi3-cyan); stroke-width: 2.4; }
+.splash[data-intro="hi3"] .hi3-key .hi3-out { stroke: var(--splash-ink); stroke-width: 1.2; stroke-dasharray: 6 4; opacity: .6; }
+.splash[data-intro="hi3"] .hi3-fill { fill: var(--hi3-cyan); fill-opacity: .55; transform: translateY(86px); }
+.splash[data-intro="hi3"] #hi3-hatch path { stroke: var(--splash-ink); stroke-opacity: .22; stroke-width: 1.4; }
+.splash[data-intro="hi3"] .hi3-code { position: absolute; left: 50%; top: calc(50% + 88px); z-index: 1; width: 96px; height: 7px; margin-left: -48px; opacity: 0;
+  background: linear-gradient(90deg, var(--splash-ink) 0 3px, transparent 3px 5px, var(--splash-ink) 5px 6px, transparent 6px 9px, var(--splash-ink) 9px 14px, transparent 14px 15px, var(--splash-ink) 15px 17px, transparent 17px 21px, var(--splash-ink) 21px 22px, transparent 22px 24px, var(--splash-ink) 24px 30px, transparent 30px 32px) 0 0 / 32px 100%; }

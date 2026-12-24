@@ -1,33 +1,20 @@
-/* The opening screen (splash/splash.ts): a solid colour and one tip in the middle, an icon over a line of text. Each
-   game's intro styles itself under .splash[data-intro="<id>"] in splash/intros/<id>.css. html[data-splash] is "hold",
-   "play" or "out" while it shows. Owner: SHELL area. */
+/* The opening screen (splash/splash.ts): a solid colour over the app that an intro opens, letting clicks through to it.
+   Each game's intro styles itself under .splash[data-intro="<id>"] in splash/intros/<id>.css. html[data-splash] is the
+   intro's id until the script runs, then "play" while it shows. Owner: SHELL area. */
 
-.splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; overflow: hidden; contain: strict;
-  background: var(--splash-bg, #0c0e13); color: var(--splash-ink, #e6e8ef); cursor: default; user-select: none; -webkit-user-select: none;
+.splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; overflow: hidden; contain: strict; pointer-events: none;
+  background: var(--splash-bg, #0c0e13); color: var(--splash-ink, #e6e8ef); user-select: none; -webkit-user-select: none;
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-kerning: normal; }
-
-/* the tip: .splash-tip-i (a 24px outline icon) over .splash-tip-t (text with <kbd>s). [data-wait] until its fonts load */
-.splash-tip { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 1.15rem;
-  max-width: min(34rem, 84vw); padding: 0 1rem; text-align: center; transition: opacity .28s ease-out; }
-.splash-tip[data-wait] { opacity: 0; transition: none; }
-.splash-tip-i { width: 1.75rem; height: 1.75rem; opacity: .5; }
-.splash-tip-i > path { fill: currentColor; stroke: currentColor; stroke-width: var(--i-add, 0); stroke-linejoin: round; }
-.splash-tip-t { font-family: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 400; font-size: 1.06rem;
-  line-height: 1.65; letter-spacing: .005em; text-wrap: balance; opacity: .78; }
-/* a link in the tip (Ko-fi): the one thing on the opening screen a click opens instead of skipping it */
-.splash-tip-link { all: unset; display: inline; white-space: nowrap; cursor: pointer; color: inherit;
-  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em;
-  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); transition: color .15s ease-out, text-decoration-color .15s ease-out; }
-/* hover: the theme's colour, pulled toward the ink so it reads on a light ground and a dark one */
-.splash-tip-link:hover, .splash-tip-link:focus-visible { color: color-mix(in srgb, var(--splash-mark, var(--game-accent, currentColor)) 55%, currentColor);
-  text-decoration-color: currentColor; text-decoration-thickness: 2px; }
-.splash-tip-link:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; border-radius: 3px; }
-.splash-tip kbd { display: inline-block; min-width: 1.55em; margin: 0 .12em; padding: .02em .42em; border-radius: 5px; vertical-align: .06em; text-align: center;
-  font-family: "JetBrains Mono", ui-monospace, monospace; font-weight: 400; font-size: .8em; line-height: 1.5; letter-spacing: 0;
-  color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
 
 /* the plain one is the theme's own background and text, so it fades into any theme without a change of colour */
 .splash[data-intro="plain"] { --splash-bg: var(--bg, #0c0e13); --splash-ink: var(--text, #e6e8ef); }
 
-/* nothing behind it takes the pointer while it shows */
-html[data-splash] .app { pointer-events: none; }
+/* an intro drawn once before it plays (splash.ts rehearse): there for the graphics card, too faint to see */
+.splash-try { position: fixed; inset: 0; z-index: 2147482999; overflow: hidden; contain: strict; opacity: .004; pointer-events: none; }
+.splash-try-app { position: absolute; inset: 0; background: var(--bg); color: var(--text); font-family: var(--font); }
+
+/* the page's own first screen, where the program has none (first.ts showFirst), and the picture that fades with animations
+   off. Not quite solid, so what is drawn under it is really drawn */
+.start-wait { position: fixed; inset: 0; z-index: 2147483001; opacity: .999; }
+:is(.start-wait, .splash) > canvas:not([class]) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.start-wait > .spin { position: absolute; left: 50%; top: 50%; translate: -50% -50%; }

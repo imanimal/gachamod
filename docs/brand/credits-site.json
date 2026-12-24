@@ -1,0 +1,1651 @@
+{
+ "games": [
+  {
+   "name": "Genshin Impact",
+   "mods": [
+    {
+     "name": "☾olumbina: Seraph — Redesign Multitoggle",
+     "link": "https://gamebanana.com/mods/646632",
+     "people": [
+      {
+       "name": "Trapezoid_",
+       "link": "https://gamebanana.com/members/4023288"
+      },
+      {
+       "name": "_ghhijikk_",
+       "role": "Redesign Inspiration",
+       "link": "https://www.tiktok.com/@_ghhijikk_/photo/7547540248343956753?_r=1&_t=ZP-938CIDRbkzu"
+      }
+     ]
+    },
+    {
+     "name": "Arlecchino Boss Mod",
+     "link": "https://gamebanana.com/mods/509492",
+     "people": [
+      {
+       "name": "Aiui",
+       "link": "https://gamebanana.com/members/2803637"
+      }
+     ]
+    },
+    {
+     "name": "Blood Moon Arlecchino",
+     "link": "https://gamebanana.com/mods/510973",
+     "people": [
+      {
+       "name": "WintxrsX",
+       "role": "Sculpt/Textures/Mod",
+       "link": "https://gamebanana.com/members/3026041"
+      },
+      {
+       "name": "Kazukki",
+       "role": "Icons 2.0 version.",
+       "link": "https://gamebanana.com/members/3355938"
+      }
+     ]
+    },
+    {
+     "name": "Casual Furina",
+     "link": "https://gamebanana.com/mods/480654",
+     "people": [
+      {
+       "name": "mimo4e",
+       "link": "https://gamebanana.com/members/2685246"
+      }
+     ]
+    },
+    {
+     "name": "Casual Ganyu Outfit",
+     "link": "https://gamebanana.com/mods/455666",
+     "people": [
+      {
+       "name": "mimo4e",
+       "link": "https://gamebanana.com/members/2685246"
+      }
+     ]
+    },
+    {
+     "name": "Chevreuse Altair Cosplay",
+     "link": "https://gamebanana.com/mods/489409",
+     "people": [
+      {
+       "name": "tacecapS",
+       "link": "https://gamebanana.com/members/2180492"
+      }
+     ]
+    },
+    {
+     "name": "college comfy yanfei꒱ ‧₊˚ (shorts ver included)",
+     "link": "https://gamebanana.com/mods/519056",
+     "people": [
+      {
+       "name": "kaichume",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "kokabiel",
+       "role": "original weights",
+       "link": "https://gamebanana.com/members/2855693"
+      },
+      {
+       "name": "BungleScrungle",
+       "role": "ripped the original models",
+       "link": "https://www.deviantart.com/bunglescrungle"
+      },
+      {
+       "name": "Bushiroad Games and Craft Egg",
+       "role": "original models"
+      }
+     ]
+    },
+    {
+     "name": "Comfy Furina",
+     "link": "https://gamebanana.com/mods/484828",
+     "people": [
+      {
+       "name": "Ghost3048382",
+       "role": "also TouchsomeGRASZ",
+       "link": "https://gamebanana.com/members/3048382"
+      },
+      {
+       "name": "Lost_72P",
+       "role": "Original Modeler",
+       "link": "https://gamebanana.com/members/2099724"
+      }
+     ]
+    },
+    {
+     "name": "HeyTea Ayaka - DB Edition",
+     "link": "https://gamebanana.com/mods/515876",
+     "people": [
+      {
+       "name": "DasBirb",
+       "role": "Mod Creator",
+       "link": "https://gamebanana.com/members/2593182"
+      },
+      {
+       "name": "王乾龙Ashsteins",
+       "role": "Modeler",
+       "link": "https://www.aplaybox.com/details/model/E035xjHjKNpL"
+      },
+      {
+       "name": "[anonymous]",
+       "role": "Commissioner"
+      },
+      {
+       "name": "かしゅ丸",
+       "role": "artwork the sleeves follow",
+       "link": "https://www.pixiv.net/en/artworks/108903296"
+      }
+     ]
+    },
+    {
+     "name": "Honorary Traveler",
+     "link": "https://gamebanana.com/mods/500837",
+     "people": [
+      {
+       "name": "NOPLZNO",
+       "link": "https://gamebanana.com/members/3071368"
+      }
+     ]
+    },
+    {
+     "name": "Inazuma Furina",
+     "link": "https://gamebanana.com/mods/506263",
+     "people": [
+      {
+       "name": "mimo4e",
+       "role": "modeler, modder, recolor",
+       "link": "https://gamebanana.com/members/2685246"
+      },
+      {
+       "name": "Anilyan",
+       "role": "texture artist",
+       "link": "https://gamebanana.com/members/2591983"
+      },
+      {
+       "name": "@s_ot7p",
+       "role": "2d design",
+       "link": "https://twitter.com/s_ot7p"
+      }
+     ]
+    },
+    {
+     "name": "Inazuma Ganyu",
+     "link": "https://gamebanana.com/mods/482520",
+     "people": [
+      {
+       "name": "Anilyan",
+       "role": "Model and texture heavy improvement",
+       "link": "https://gamebanana.com/members/2591983"
+      },
+      {
+       "name": "mimo4e",
+       "role": "Weights",
+       "link": "https://gamebanana.com/members/2685246"
+      }
+     ]
+    },
+    {
+     "name": "Liyue Furina",
+     "link": "https://gamebanana.com/mods/499833",
+     "people": [
+      {
+       "name": "Anilyan",
+       "role": "Model, textures",
+       "link": "https://gamebanana.com/members/2591983"
+      },
+      {
+       "name": "mimo4e",
+       "role": "Weights, ini",
+       "link": "https://gamebanana.com/members/2685246"
+      }
+     ]
+    },
+    {
+     "name": "Liyue Paimon V2",
+     "link": "https://gamebanana.com/mods/493870",
+     "people": [
+      {
+       "name": "NOPLZNO",
+       "link": "https://gamebanana.com/members/3071368"
+      }
+     ]
+    },
+    {
+     "name": "neuvillette's day off ₊˚⊹ {4 toggles, 4 hairs}",
+     "link": "https://gamebanana.com/mods/554446",
+     "people": [
+      {
+       "name": "kaichume",
+       "role": "textures, recolors, modeling, lightmaps",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "emperorlime",
+       "role": "setting up toggles",
+       "link": "https://gamebanana.com/members/2372206"
+      },
+      {
+       "name": "a1192580027",
+       "role": "ripped the original model",
+       "link": "https://www.deviantart.com/a1192580027"
+      },
+      {
+       "name": "SEGA, Colorful Palette and Craft Egg",
+       "role": "original model"
+      },
+      {
+       "name": "LeoMods_",
+       "role": "also leotorrez, outfit compiler",
+       "link": "https://gamebanana.com/members/2419201"
+      }
+     ]
+    },
+    {
+     "name": "Playable Boss Raiden Shogun Outfit",
+     "link": "https://gamebanana.com/mods/420426",
+     "people": [
+      {
+       "name": "Moonling",
+       "role": "Modeler",
+       "link": "https://gamebanana.com/members/1698465"
+      },
+      {
+       "name": "nhokvip0169",
+       "role": "Boss Fix",
+       "link": "https://gamebanana.com/members/2166809"
+      },
+      {
+       "name": "SilentNightSound",
+       "role": "Model Importer",
+       "link": "https://gamebanana.com/members/2176153"
+      },
+      {
+       "name": "LeoMods_",
+       "role": "also leotorrez, Burst Toggle code, Scale and offset tool",
+       "link": "https://gamebanana.com/members/2419201"
+      }
+     ]
+    },
+    {
+     "name": "Raiden Ei's Expanded Wardrobe + Blend",
+     "link": "https://gamebanana.com/mods/633206",
+     "people": [
+      {
+       "name": "Anilyan",
+       "role": "Full mod",
+       "link": "https://gamebanana.com/members/2591983"
+      },
+      {
+       "name": "purinmods",
+       "role": "source of the Onmyoji Arena parts",
+       "link": "https://www.deviantart.com/purinmods"
+      },
+      {
+       "name": "deliquecent-skull",
+       "role": "source of the Punishing: Gray Raven part",
+       "link": "https://www.deviantart.com/deliquecent-skull"
+      }
+     ]
+    },
+    {
+     "name": "Wedding Neuvillette",
+     "link": "https://gamebanana.com/mods/528926",
+     "people": [
+      {
+       "name": "AnnXD",
+       "role": "Creator",
+       "link": "https://gamebanana.com/members/2333328"
+      },
+      {
+       "name": "lewdlad",
+       "role": "Base body",
+       "link": "https://gamebanana.com/members/2216893"
+      },
+      {
+       "name": "Astutes",
+       "role": "Thumbnail Help",
+       "link": "https://gamebanana.com/members/2349142"
+      }
+     ]
+    },
+    {
+     "name": "Wedding Wriothesley",
+     "link": "https://gamebanana.com/mods/528925",
+     "people": [
+      {
+       "name": "AnnXD",
+       "role": "Creator",
+       "link": "https://gamebanana.com/members/2333328"
+      },
+      {
+       "name": "lewdlad",
+       "role": "Base body",
+       "link": "https://gamebanana.com/members/2216893"
+      },
+      {
+       "name": "Astutes",
+       "role": "Thumbnail help",
+       "link": "https://gamebanana.com/members/2349142"
+      },
+      {
+       "name": "NOPLZNO",
+       "role": "Hair base",
+       "link": "https://gamebanana.com/members/3071368"
+      }
+     ]
+    },
+    {
+     "name": "Winter Furina",
+     "link": "https://gamebanana.com/mods/482033",
+     "people": [
+      {
+       "name": "mimo4e",
+       "link": "https://gamebanana.com/members/2685246"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Honkai: Star Rail",
+   "mods": [
+    {
+     "name": "[Stelle]Hood and ponytail",
+     "link": "https://gamebanana.com/mods/493439",
+     "people": [
+      {
+       "name": "metalon",
+       "link": "https://gamebanana.com/members/2347547"
+      }
+     ]
+    },
+    {
+     "name": "• ❥ coldfront clara (4 toggles + svarog edit)",
+     "link": "https://gamebanana.com/mods/572142",
+     "people": [
+      {
+       "name": "kaichume",
+       "role": "mod author",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "HoYoverse",
+       "role": "original models"
+      }
+     ]
+    },
+    {
+     "name": "• ❥ golden night stelle (4 toggles)",
+     "link": "https://gamebanana.com/mods/665995",
+     "people": [
+      {
+       "name": "kaichume",
+       "role": "mod author",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "ajawhale",
+       "role": "ripped the models",
+       "link": "https://gamebanana.com/members/3670810"
+      },
+      {
+       "name": "Hotta Studio",
+       "role": "outfit and long hair, from Tower of Fantasy"
+      },
+      {
+       "name": "HoYoverse",
+       "role": "the other assets"
+      }
+     ]
+    },
+    {
+     "name": "• ❥ station skater stelle (6 toggles + menu)",
+     "link": "https://gamebanana.com/mods/562299",
+     "people": [
+      {
+       "name": "kaichume",
+       "role": "mod author",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "ajawhale",
+       "role": "setting up toggles",
+       "link": "https://gamebanana.com/members/3670810"
+      },
+      {
+       "name": "oz-sys",
+       "role": "ripped the original model",
+       "link": "https://www.deviantart.com/oz-sys"
+      },
+      {
+       "name": "Eye of Deep Space and Mimir Studios",
+       "role": "original model"
+      }
+     ]
+    },
+    {
+     "name": "Battlepass/Nameless Honor Firefly",
+     "link": "https://gamebanana.com/mods/540936",
+     "people": [
+      {
+       "name": "HeftyChunk",
+       "link": "https://gamebanana.com/members/3325203"
+      }
+     ]
+    },
+    {
+     "name": "Bronya in Uniform",
+     "link": "https://gamebanana.com/mods/529420",
+     "people": [
+      {
+       "name": "DrDrem",
+       "link": "https://gamebanana.com/members/3380634"
+      },
+      {
+       "name": "CuPied"
+      },
+      {
+       "name": "HoYoverse",
+       "role": "original model"
+      }
+     ]
+    },
+    {
+     "name": "BronyaButInOffice",
+     "link": "https://gamebanana.com/mods/460542",
+     "people": [
+      {
+       "name": "NT.PLS",
+       "link": "https://gamebanana.com/members/2682162"
+      }
+     ]
+    },
+    {
+     "name": "Clara Hood Up",
+     "link": "https://gamebanana.com/mods/539547",
+     "people": [
+      {
+       "name": "Yomakimura",
+       "role": "mod",
+       "link": "https://gamebanana.com/members/3215040"
+      },
+      {
+       "name": "Hoyoverse",
+       "role": "Clara model"
+      },
+      {
+       "name": "Luckyloser17!",
+       "role": "requested it",
+       "link": "https://gamebanana.com/members/2179424"
+      }
+     ]
+    },
+    {
+     "name": "Comfy Castorice",
+     "link": "https://gamebanana.com/mods/605291",
+     "people": [
+      {
+       "name": "scopeophilia",
+       "link": "https://gamebanana.com/members/3317207"
+      }
+     ]
+    },
+    {
+     "name": "Darkstar Herta",
+     "link": "https://gamebanana.com/mods/617162",
+     "people": [
+      {
+       "name": "scopeophilia",
+       "link": "https://gamebanana.com/members/3317207"
+      },
+      {
+       "name": "SilentNightSound",
+       "role": "source of the Herta model"
+      },
+      {
+       "name": "purinmods",
+       "role": "source of the outfit, Hel from Aether Gazer",
+       "link": "https://www.deviantart.com/purinmods"
+      },
+      {
+       "name": "Hoyotoon Asset Repository",
+       "role": "source of the hair"
+      }
+     ]
+    },
+    {
+     "name": "Decryptor Aventurine",
+     "link": "https://gamebanana.com/mods/550198",
+     "people": [
+      {
+       "name": "Ceeji",
+       "link": "https://gamebanana.com/members/3822069"
+      }
+     ]
+    },
+    {
+     "name": "Epistemological Dr. Ratio",
+     "link": "https://gamebanana.com/mods/556313",
+     "people": [
+      {
+       "name": "ajawhale",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/3670810"
+      }
+     ]
+    },
+    {
+     "name": "Herta Saccharine Lash-Out",
+     "link": "https://gamebanana.com/mods/537940",
+     "people": [
+      {
+       "name": "HeftyChunk",
+       "link": "https://gamebanana.com/members/3325203"
+      }
+     ]
+    },
+    {
+     "name": "Huohuo: Café Outing! ⋆˚.༄",
+     "link": "https://gamebanana.com/mods/698664",
+     "people": [
+      {
+       "name": "Aotanist",
+       "role": "mod author",
+       "link": "https://gamebanana.com/members/4058674"
+      },
+      {
+       "name": "purinmods",
+       "role": "source of the outfits and glasses",
+       "link": "https://www.deviantart.com/purinmods"
+      }
+     ]
+    },
+    {
+     "name": "Lavenza Tribbie FIXED!",
+     "link": "https://gamebanana.com/mods/579770",
+     "people": [
+      {
+       "name": "MachoNachoMan4",
+       "role": "rigger, porter, texture edits",
+       "link": "https://gamebanana.com/members/1704921"
+      },
+      {
+       "name": "HoyoVerse",
+       "role": "Original Model"
+      },
+      {
+       "name": "ATLUS",
+       "role": "Original Model"
+      },
+      {
+       "name": "free palestine",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/1531226"
+      }
+     ]
+    },
+    {
+     "name": "march 7th winter date ₊˚⊹ {3 toggles}",
+     "link": "https://gamebanana.com/mods/555327",
+     "people": [
+      {
+       "name": "kaichume",
+       "role": "mod creator",
+       "link": "https://gamebanana.com/members/3222316"
+      },
+      {
+       "name": "emperorlime",
+       "role": "setting up toggles",
+       "link": "https://gamebanana.com/members/2372206"
+      },
+      {
+       "name": "fukuumocha",
+       "role": "ripped the original model",
+       "link": "https://www.deviantart.com/fukuumocha"
+      },
+      {
+       "name": "SEGA, Colorful Palette and Craft Egg",
+       "role": "original model"
+      },
+      {
+       "name": "LeoMods_",
+       "role": "also leotorrez, outfit compiler",
+       "link": "https://gamebanana.com/members/2419201"
+      }
+     ]
+    },
+    {
+     "name": "Night Raven - Robin",
+     "link": "https://gamebanana.com/mods/547745",
+     "people": [
+      {
+       "name": "Ruri Usagi",
+       "role": "Modeler",
+       "link": "https://gamebanana.com/members/3014547"
+      }
+     ]
+    },
+    {
+     "name": "Stellar Suit: A Stelle Outfit Mod",
+     "link": "https://gamebanana.com/mods/506885",
+     "people": [
+      {
+       "name": "ClairGundhildr",
+       "role": "Weights, texturing and such",
+       "link": "https://gamebanana.com/members/3310357"
+      }
+     ]
+    },
+    {
+     "name": "Street Yunli",
+     "link": "https://gamebanana.com/mods/537224",
+     "people": [
+      {
+       "name": "Yomakimura",
+       "role": "mod",
+       "link": "https://gamebanana.com/members/3215040"
+      },
+      {
+       "name": "HoYoverse",
+       "role": "Yunli model, Soukaku model"
+      }
+     ]
+    },
+    {
+     "name": "Trailblaze Dress: A Stelle Outfit Mod",
+     "link": "https://gamebanana.com/mods/508460",
+     "people": [
+      {
+       "name": "ClairGundhildr",
+       "role": "All the things",
+       "link": "https://gamebanana.com/members/3310357"
+      },
+      {
+       "name": "cadumaia27",
+       "role": "Inspiration for leggings stuff",
+       "link": "https://gamebanana.com/members/2640707"
+      }
+     ]
+    },
+    {
+     "name": "Voidblade Suit: An Acheron Outfit Mod",
+     "link": "https://gamebanana.com/mods/509728",
+     "people": [
+      {
+       "name": "ClairGundhildr",
+       "role": "The usual",
+       "link": "https://gamebanana.com/members/3310357"
+      }
+     ]
+    },
+    {
+     "name": "Winter Tingyun",
+     "link": "https://gamebanana.com/mods/568616",
+     "people": [
+      {
+       "name": "ajawhale",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/3670810"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Zenless Zone Zero",
+   "mods": [
+    {
+     "name": "[edit] Miyabi Urban-Casual",
+     "link": "https://gamebanana.com/mods/610957",
+     "people": [
+      {
+       "name": "Zamas62",
+       "link": "https://gamebanana.com/members/3861645"
+      },
+      {
+       "name": "MicCheck12",
+       "role": "Miyabi Semi-Casual and Miyabi Hair Mod, which this one builds on",
+       "link": "https://gamebanana.com/members/4023545"
+      },
+      {
+       "name": "Ceeji",
+       "role": "jacket, from Soul Vessel Miyabi",
+       "link": "https://gamebanana.com/members/3822069"
+      }
+     ]
+    },
+    {
+     "name": "Better Call Dialyn",
+     "link": "https://gamebanana.com/mods/638353",
+     "people": [
+      {
+       "name": "MajorUzumaki",
+       "role": "Creator",
+       "link": "https://gamebanana.com/members/2706444"
+      }
+     ]
+    },
+    {
+     "name": "Billy replacement Deadpool 比利替换死侍",
+     "link": "https://gamebanana.com/mods/527379",
+     "people": [
+      {
+       "name": "Yongyue",
+       "link": "https://gamebanana.com/members/2626550"
+      }
+     ]
+    },
+    {
+     "name": "Black Ops Soldier 11",
+     "link": "https://gamebanana.com/mods/607444",
+     "people": [
+      {
+       "name": "darkest1",
+       "role": "modder",
+       "link": "https://gamebanana.com/members/2603352"
+      }
+     ]
+    },
+    {
+     "name": "Corin's Return to School",
+     "link": "https://gamebanana.com/mods/582670",
+     "people": [
+      {
+       "name": "excellentK",
+       "link": "https://gamebanana.com/members/4177107"
+      }
+     ]
+    },
+    {
+     "name": "Elegant Lucia",
+     "link": "https://gamebanana.com/mods/675945",
+     "people": [
+      {
+       "name": "ArcDestiny",
+       "link": "https://gamebanana.com/members/2527534"
+      }
+     ]
+    },
+    {
+     "name": "Fairytale Missive Lucia",
+     "link": "https://gamebanana.com/mods/679566",
+     "people": [
+      {
+       "name": "ajawhale",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/3670810"
+      },
+      {
+       "name": "RainEndings",
+       "role": "body base",
+       "link": "https://gamebanana.com/members/3110389"
+      },
+      {
+       "name": "veritas921",
+       "role": "ripped models",
+       "link": "https://gamebanana.com/members/3527428"
+      },
+      {
+       "name": "Hoyotoon",
+       "role": "source of the Wuthering Waves models"
+      },
+      {
+       "name": "Kuro Games, HoYoverse and Bandai Namco",
+       "role": "original models"
+      }
+     ]
+    },
+    {
+     "name": "Hollow Hunter Billy (REDUX)",
+     "link": "https://gamebanana.com/mods/593362",
+     "people": [
+      {
+       "name": "ArcDestiny",
+       "link": "https://gamebanana.com/members/2527534"
+      },
+      {
+       "name": "infamousnight",
+       "role": "Helped with the low vram hashes",
+       "link": "https://gamebanana.com/members/3875329"
+      }
+     ]
+    },
+    {
+     "name": "LUCIA REDESIGN",
+     "link": "https://gamebanana.com/mods/634057",
+     "people": [
+      {
+       "name": "Sand-Witch",
+       "role": "Creator",
+       "link": "https://gamebanana.com/members/2672543"
+      }
+     ]
+    },
+    {
+     "name": "Lycaon - HSO6",
+     "link": "https://gamebanana.com/mods/576390",
+     "people": [
+      {
+       "name": "ArcDestiny",
+       "link": "https://gamebanana.com/members/2527534"
+      }
+     ]
+    },
+    {
+     "name": "Lycaon replacement SAM",
+     "link": "https://gamebanana.com/mods/532975",
+     "people": [
+      {
+       "name": "Sam Lover",
+       "link": "https://gamebanana.com/members/2371713"
+      },
+      {
+       "name": "我有一颗桃",
+       "role": "Modeler"
+      },
+      {
+       "name": "revy1",
+       "role": "Icon Contributions",
+       "link": "https://gamebanana.com/members/3747915"
+      }
+     ]
+    },
+    {
+     "name": "Manager Evelyn (hair edits)",
+     "link": "https://gamebanana.com/mods/572582",
+     "people": [
+      {
+       "name": "Tootamato",
+       "role": "A Tomato",
+       "link": "https://gamebanana.com/members/3185164"
+      },
+      {
+       "name": "MaximiliumM",
+       "role": "Saint",
+       "link": "https://gamebanana.com/members/2839687"
+      }
+     ]
+    },
+    {
+     "name": "Miyabi - Traveler of Time",
+     "link": "https://gamebanana.com/mods/615499",
+     "people": [
+      {
+       "name": "MicCheck12",
+       "role": "Modeler",
+       "link": "https://gamebanana.com/members/4023545"
+      }
+     ]
+    },
+    {
+     "name": "Miyabi Vergil Outfit",
+     "link": "https://gamebanana.com/mods/565408",
+     "people": [
+      {
+       "name": "AngelLeyend",
+       "role": "Porting",
+       "link": "https://gamebanana.com/members/1630838"
+      },
+      {
+       "name": "Jared Nyts",
+       "role": "Outfit",
+       "link": "https://x.com/jared_nyts"
+      },
+      {
+       "name": "ll2",
+       "role": "Retexturing",
+       "link": "https://gamebanana.com/members/3115191"
+      }
+     ]
+    },
+    {
+     "name": "Puppeteer Maiden Rina",
+     "link": "https://gamebanana.com/mods/689529",
+     "people": [
+      {
+       "name": "ajawhale",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/3670810"
+      },
+      {
+       "name": "BungleScrungle",
+       "role": "ripped models",
+       "link": "https://www.deviantart.com/bunglescrungle"
+      },
+      {
+       "name": "veritas921",
+       "role": "ripped models",
+       "link": "https://gamebanana.com/members/3527428"
+      },
+      {
+       "name": "voidnon",
+       "role": "ripped models",
+       "link": "https://gamebanana.com/members/2302578"
+      },
+      {
+       "name": "Bushiroad Games, Craft Egg, Hotta Studio, iDreamSky and Cygames",
+       "role": "original models"
+      }
+     ]
+    },
+    {
+     "name": "Qingyi Alternative",
+     "link": "https://gamebanana.com/mods/545024",
+     "people": [
+      {
+       "name": "ArcDestiny",
+       "link": "https://gamebanana.com/members/2527534"
+      },
+      {
+       "name": "emsterchu",
+       "role": "Made the custom agent art",
+       "link": "https://gamebanana.com/members/2168290"
+      },
+      {
+       "name": "hazelberry",
+       "role": "Fixed all the texture maps model now has proper lighting.",
+       "link": "https://gamebanana.com/members/3575941"
+      },
+      {
+       "name": "AleAlex",
+       "role": "Fixed the lightmaps. No more weird peach colored shine!",
+       "link": "https://gamebanana.com/members/3515103"
+      },
+      {
+       "name": "MintLightning",
+       "role": "Told me how to attach a model properly",
+       "link": "https://gamebanana.com/members/2153930"
+      }
+     ]
+    },
+    {
+     "name": "Sunbringer",
+     "link": "https://gamebanana.com/mods/745890",
+     "people": [
+      {
+       "name": "rean.cg",
+       "link": "https://gamebanana.com/members/5625959"
+      }
+     ]
+    },
+    {
+     "name": "Trigger - Behind the Visor",
+     "link": "https://gamebanana.com/mods/584629",
+     "people": [
+      {
+       "name": "Tootamato",
+       "link": "https://gamebanana.com/members/3185164"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Wuthering Waves",
+   "mods": [
+    {
+     "name": "Aemeath - [Ember Night's Descent] - MECHA",
+     "link": "https://gamebanana.com/mods/668914",
+     "people": [
+      {
+       "name": "SuzuNyanK",
+       "link": "https://gamebanana.com/members/5389607"
+      }
+     ]
+    },
+    {
+     "name": "Battle Maiden",
+     "link": "https://gamebanana.com/mods/600476",
+     "people": [
+      {
+       "name": "RodrigoF",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/2724315"
+      }
+     ]
+    },
+    {
+     "name": "Changli - Cloak",
+     "link": "https://gamebanana.com/mods/597973",
+     "people": [
+      {
+       "name": "Quzmick",
+       "link": "https://gamebanana.com/members/3439661"
+      },
+      {
+       "name": "Zerotabi",
+       "role": "art that inspired the model",
+       "link": "https://x.com/zerotabi1210"
+      },
+      {
+       "name": "caverabbit",
+       "role": "RabbitFX and the glow effects",
+       "link": "https://gamebanana.com/members/2987570"
+      }
+     ]
+    },
+    {
+     "name": "Cyberpunk Rover",
+     "link": "https://gamebanana.com/mods/610601",
+     "people": [
+      {
+       "name": "Denwarenji",
+       "link": "https://gamebanana.com/members/1503993"
+      },
+      {
+       "name": "DrFlatSoda",
+       "role": "retexture",
+       "link": "https://gamebanana.com/members/2485108"
+      },
+      {
+       "name": "Bandai Namco",
+       "role": "original model"
+      }
+     ]
+    },
+    {
+     "name": "EdgeRunner Carlotta",
+     "link": "https://gamebanana.com/mods/598073",
+     "people": [
+      {
+       "name": "RodrigoF",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/2724315"
+      },
+      {
+       "name": "squidchilioil",
+       "role": "Face Modder",
+       "link": "https://gamebanana.com/members/2671890"
+      }
+     ]
+    },
+    {
+     "name": "Encore Juvenile Fleece [PGR]",
+     "link": "https://gamebanana.com/mods/526499",
+     "people": [
+      {
+       "name": "JaredNyts",
+       "role": "also MonkeyObligation",
+       "link": "https://gamebanana.com/members/2185612"
+      }
+     ]
+    },
+    {
+     "name": "Female Rover - Alternative Outfit v2.0",
+     "link": "https://gamebanana.com/mods/667869",
+     "people": [
+      {
+       "name": "Kendj1",
+       "link": "https://gamebanana.com/members/5305218"
+      }
+     ]
+    },
+    {
+     "name": "Fleurdelys Huimu (Wuwa×PGR)",
+     "link": "https://gamebanana.com/mods/608721",
+     "people": [
+      {
+       "name": "Actice",
+       "link": "https://gamebanana.com/members/3279260"
+      },
+      {
+       "name": "Nyaned",
+       "role": "cover art",
+       "link": "https://gamebanana.com/members/3607268"
+      }
+     ]
+    },
+    {
+     "name": "Huanglong Rover v1.2 [PGR]",
+     "link": "https://gamebanana.com/mods/525127",
+     "people": [
+      {
+       "name": "JaredNyts",
+       "link": "https://gamebanana.com/members/2185612"
+      },
+      {
+       "name": "MonkeyObligation"
+      }
+     ]
+    },
+    {
+     "name": "Magical Girl Verina",
+     "link": "https://gamebanana.com/mods/623652",
+     "people": [
+      {
+       "name": "Anilyan",
+       "role": "Model and textures",
+       "link": "https://gamebanana.com/members/2591983"
+      },
+      {
+       "name": "bicolexpress",
+       "role": "also lentilsandbeans, Weights",
+       "link": "https://gamebanana.com/members/3424928"
+      }
+     ]
+    },
+    {
+     "name": "Mirai Hyōhaku-sha",
+     "link": "https://gamebanana.com/mods/526856",
+     "people": [
+      {
+       "name": "RodrigoF",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/2724315"
+      }
+     ]
+    },
+    {
+     "name": "Phoebe in Wonderland",
+     "link": "https://gamebanana.com/mods/581948",
+     "people": [
+      {
+       "name": "mimo4e",
+       "link": "https://gamebanana.com/members/2685246"
+      },
+      {
+       "name": "morning--coffee",
+       "role": "source of the original outfit",
+       "link": "https://www.deviantart.com/morning--coffee"
+      }
+     ]
+    },
+    {
+     "name": "Rover - Collab Inspired Outfit",
+     "link": "https://gamebanana.com/mods/596145",
+     "people": [
+      {
+       "name": "Quzmick",
+       "link": "https://gamebanana.com/members/3439661"
+      },
+      {
+       "name": "NekoPixil",
+       "role": "Model Provider",
+       "link": "https://www.deviantart.com/nekopixil"
+      }
+     ]
+    },
+    {
+     "name": "Sanhua×Vera 散华×薇拉 暗言蔷薇",
+     "link": "https://gamebanana.com/mods/560151",
+     "people": [
+      {
+       "name": "Kuzan^",
+       "link": "https://gamebanana.com/members/2917009"
+      },
+      {
+       "name": "Punishing: Gray Raven"
+      }
+     ]
+    },
+    {
+     "name": "Shorekeeper x Amaterasu (Onmyoji)",
+     "link": "https://gamebanana.com/mods/591950",
+     "people": [
+      {
+       "name": "theovanua",
+       "role": "Porting, Modelling, Texturing",
+       "link": "https://gamebanana.com/members/4192659"
+      }
+     ]
+    },
+    {
+     "name": "Suoming - Tang City",
+     "link": "https://gamebanana.com/mods/735544",
+     "people": [
+      {
+       "name": "SpacePig",
+       "link": "https://gamebanana.com/members/4414772"
+      }
+     ]
+    },
+    {
+     "name": "Victorian Encore",
+     "link": "https://gamebanana.com/mods/572343",
+     "people": [
+      {
+       "name": "derpie601",
+       "link": "https://gamebanana.com/members/4141748"
+      },
+      {
+       "name": "Gobbler/Derpie601",
+       "role": "Designer, Modeler, Texture painter"
+      }
+     ]
+    },
+    {
+     "name": "Zani-Talos (+All Vanilla Forms)",
+     "link": "https://gamebanana.com/mods/592726",
+     "people": [
+      {
+       "name": "Quzmick",
+       "link": "https://gamebanana.com/members/3439661"
+      },
+      {
+       "name": "Nyaned",
+       "role": "preview image creator",
+       "link": "https://gamebanana.com/members/3607268"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Arknights: Endfield",
+   "mods": [
+    {
+     "name": "Chen Qianyu-Enterprise",
+     "link": "https://gamebanana.com/mods/654432",
+     "people": [
+      {
+       "name": "hosaygo",
+       "role": "modder",
+       "link": "https://gamebanana.com/members/2782105"
+      },
+      {
+       "name": "Nyaned",
+       "role": "thumbnails",
+       "link": "https://gamebanana.com/members/3607268"
+      },
+      {
+       "name": "i-Fox",
+       "role": "modeling"
+      },
+      {
+       "name": "Azur Lane",
+       "role": "original model"
+      }
+     ]
+    },
+    {
+     "name": "Detective Gilberta",
+     "link": "https://gamebanana.com/mods/691126",
+     "people": [
+      {
+       "name": "Farewell in a Dream",
+       "link": "https://gamebanana.com/members/4473230"
+      }
+     ]
+    },
+    {
+     "name": "Endmin in Casualwear",
+     "link": "https://gamebanana.com/mods/653023",
+     "people": [
+      {
+       "name": "Parrley",
+       "role": "Modder",
+       "link": "https://gamebanana.com/members/2607475"
+      },
+      {
+       "name": "TanTanTan",
+       "role": "Texture Artist",
+       "link": "https://gamebanana.com/members/2540594"
+      },
+      {
+       "name": "Tanuki",
+       "role": "made it with Parrley"
+      }
+     ]
+    },
+    {
+     "name": "Endmin Mask Toggles",
+     "link": "https://gamebanana.com/mods/649328",
+     "people": [
+      {
+       "name": "Pummila",
+       "link": "https://gamebanana.com/members/4215132"
+      },
+      {
+       "name": "caverabbit",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2987570"
+      },
+      {
+       "name": "Gustav0_",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2890460"
+      },
+      {
+       "name": "LeoMods_",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2419201"
+      },
+      {
+       "name": "Satan1c",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2789093"
+      },
+      {
+       "name": "SilentNightSound",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2176153"
+      },
+      {
+       "name": "SinsOfSeven",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2823441"
+      },
+      {
+       "name": "SpectrumQT",
+       "role": "special thanks",
+       "link": "https://gamebanana.com/members/2837527"
+      }
+     ]
+    },
+    {
+     "name": "Gilberta Cyber clothing",
+     "link": "https://gamebanana.com/mods/652445",
+     "people": [
+      {
+       "name": "gu_jun",
+       "link": "https://gamebanana.com/members/3240451"
+      },
+      {
+       "name": "孤军"
+      }
+     ]
+    },
+    {
+     "name": "Gilberta Date Cardigan",
+     "link": "https://gamebanana.com/mods/749333",
+     "people": [
+      {
+       "name": "Experi42",
+       "link": "https://gamebanana.com/members/6219527"
+      },
+      {
+       "name": "VitreousGacha",
+       "role": "inspiration",
+       "link": "https://x.com/VitreousGachaYT"
+      }
+     ]
+    },
+    {
+     "name": "Joker",
+     "link": "https://gamebanana.com/mods/655397",
+     "people": [
+      {
+       "name": "xucaikui",
+       "link": "https://gamebanana.com/members/3720155"
+      }
+     ]
+    },
+    {
+     "name": "Linguist",
+     "link": "https://gamebanana.com/mods/652062",
+     "people": [
+      {
+       "name": "Minnmo",
+       "role": "Texturer",
+       "link": "https://gamebanana.com/members/3020737"
+      }
+     ]
+    },
+    {
+     "name": "Mornye Endministrator",
+     "link": "https://gamebanana.com/mods/655051",
+     "people": [
+      {
+       "name": "tokoaee",
+       "role": "also tokaee, mod",
+       "link": "https://gamebanana.com/members/4831420"
+      },
+      {
+       "name": "kurogames",
+       "role": "mornye"
+      }
+     ]
+    },
+    {
+     "name": "Pheobe over Chen",
+     "link": "https://gamebanana.com/mods/651105",
+     "people": [
+      {
+       "name": "sofamilesting",
+       "link": "https://gamebanana.com/members/2823216"
+      }
+     ]
+    },
+    {
+     "name": "Pogranichnik With Glasses",
+     "link": "https://gamebanana.com/mods/649388",
+     "people": [
+      {
+       "name": "GoldesqueMoON",
+       "role": "main",
+       "link": "https://gamebanana.com/members/5145992"
+      }
+     ]
+    },
+    {
+     "name": "Poploong delivery (Transport belt packages)",
+     "link": "https://gamebanana.com/mods/656548",
+     "people": [
+      {
+       "name": "jinyangxinji",
+       "link": "https://gamebanana.com/members/3174849"
+      }
+     ]
+    },
+    {
+     "name": "RabbitHead/邪恶兔头调度员",
+     "link": "https://gamebanana.com/mods/650531",
+     "people": [
+      {
+       "name": "fbthust",
+       "link": "https://gamebanana.com/members/3416221"
+      }
+     ]
+    },
+    {
+     "name": "Rossi",
+     "link": "https://gamebanana.com/mods/705812",
+     "people": [
+      {
+       "name": "Farewell in a Dream",
+       "link": "https://gamebanana.com/members/4473230"
+      }
+     ]
+    },
+    {
+     "name": "Rossi Cocoa Pufflet",
+     "link": "https://gamebanana.com/mods/667352",
+     "people": [
+      {
+       "name": "AzNxde",
+       "link": "https://gamebanana.com/members/4066655"
+      },
+      {
+       "name": "Yorshka",
+       "role": "outfit creator",
+       "link": "https://yorshkasencho.booth.pm/"
+      }
+     ]
+    },
+    {
+     "name": "The DOCTOR | Male Endmin",
+     "link": "https://gamebanana.com/mods/664897",
+     "people": [
+      {
+       "name": "jussiemeow",
+       "role": "also @Jussiefwut",
+       "link": "https://gamebanana.com/members/2686992"
+      },
+      {
+       "name": "NeonRookie",
+       "role": "commissioned it"
+      }
+     ]
+    },
+    {
+     "name": "UMA-Aston_Machan",
+     "link": "https://gamebanana.com/mods/650697",
+     "people": [
+      {
+       "name": "721K.",
+       "role": "Aston_Machan",
+       "link": "https://gamebanana.com/members/4687742"
+      }
+     ]
+    },
+    {
+     "name": "Xaihi Toggles",
+     "link": "https://gamebanana.com/mods/652310",
+     "people": [
+      {
+       "name": "lingshii",
+       "link": "https://gamebanana.com/members/3388848"
+      }
+     ]
+    },
+    {
+     "name": "塞希女仆",
+     "link": "https://gamebanana.com/mods/650953",
+     "people": [
+      {
+       "name": "wuerqi",
+       "link": "https://gamebanana.com/members/3443755"
+      }
+     ]
+    },
+    {
+     "name": "白大褂美瞳管理员-White Coat Admin (Meitong)",
+     "link": "https://gamebanana.com/mods/671785",
+     "people": [
+      {
+       "name": "Arkschwarz",
+       "role": "also 方舟黑",
+       "link": "https://gamebanana.com/members/5157413"
+      },
+      {
+       "name": "renaiky",
+       "role": "also 松鼠, Endmin - Curvier",
+       "link": "https://gamebanana.com/members/4940806"
+      },
+      {
+       "name": "Ger1",
+       "role": "also 德国1, Long hair endmin",
+       "link": "https://gamebanana.com/members/5298421"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Honkai Impact 3rd",
+   "mods": [
+    {
+     "name": "AE Fu Hua Spring Traveler",
+     "link": "https://gamebanana.com/mods/523829",
+     "people": [
+      {
+       "name": "King ArbiterW",
+       "role": "also ArmiTokTok",
+       "link": "https://gamebanana.com/members/3487907"
+      }
+     ]
+    },
+    {
+     "name": "Anime HI3d, No UI even Subtitle!",
+     "link": "https://gamebanana.com/mods/602403",
+     "people": [
+      {
+       "name": "AiCat",
+       "role": "Modeer",
+       "link": "https://gamebanana.com/members/4080614"
+      }
+     ]
+    },
+    {
+     "name": "Cat Eared Elysia - Hi Love Elf",
+     "link": "https://gamebanana.com/mods/628928",
+     "people": [
+      {
+       "name": "RainEndings",
+       "link": "https://gamebanana.com/members/3110389"
+      }
+     ]
+    },
+    {
+     "name": "Cecilia Alternate Universe",
+     "link": "https://gamebanana.com/mods/604305",
+     "people": [
+      {
+       "name": "King ArbiterW",
+       "role": "also MiraTokTok",
+       "link": "https://gamebanana.com/members/3487907"
+      }
+     ]
+    },
+    {
+     "name": "Dreamy Cutie - Chenxue",
+     "link": "https://gamebanana.com/mods/638839",
+     "people": [
+      {
+       "name": "eliecho",
+       "role": "Texture and Dumping",
+       "link": "https://gamebanana.com/members/4692531"
+      }
+     ]
+    },
+    {
+     "name": "elysia coloured eyelashes",
+     "link": "https://gamebanana.com/mods/727340",
+     "people": [
+      {
+       "name": "himephobia",
+       "role": "modder",
+       "link": "https://gamebanana.com/members/2922345"
+      }
+     ]
+    },
+    {
+     "name": "Elysia Wallpaper",
+     "link": "https://gamebanana.com/mods/624387",
+     "people": [
+      {
+       "name": "RainEndings",
+       "link": "https://gamebanana.com/members/3110389"
+      }
+     ]
+    },
+    {
+     "name": "Green Tea Deer Youyun",
+     "link": "https://gamebanana.com/mods/676670",
+     "people": [
+      {
+       "name": "eliecho",
+       "role": "Textures, Model Edits, Dumping",
+       "link": "https://gamebanana.com/members/4692531"
+      }
+     ]
+    },
+    {
+     "name": "Mei with Horns & Ahoge (+ Dorm chibi)",
+     "link": "https://gamebanana.com/mods/573902",
+     "people": [
+      {
+       "name": "Astutes",
+       "role": "adding them",
+       "link": "https://gamebanana.com/members/2349142"
+      }
+     ]
+    },
+    {
+     "name": "Part 2 Mei with HoO Hair and Eyes",
+     "link": "https://gamebanana.com/mods/568448",
+     "people": [
+      {
+       "name": "Astutes",
+       "role": "Creator",
+       "link": "https://gamebanana.com/members/2349142"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "creators": []
+}

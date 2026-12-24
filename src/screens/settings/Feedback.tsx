@@ -1,13 +1,16 @@
 // Settings, "Feedback and privacy": feedback to me, the usage counts and crash reports switches, testing the in-game
 // menu, and the log folder. Also the row for starting as administrator. The form opens from Settings, the search
-// ("Send feedback") and a screen that hit an error. Owner: SETTINGS/AI area.
-import { useEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { Button, Checkbox, Dialog, Panel, Segmented, TextField, Toggle } from "../../ui/kit";
+// ("Send feedback") and a screen that hit an error. It asks only for the person's words and an optional screenshot;
+// the rest of the report (gacha-core reports.rs) goes by itself, listed on one line that opens. Owner: SYSTEM area
+// (testing).
+import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Button, Dialog, Panel, TextField, Toggle } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { admin, errorText, rendering, report, shell, type AdminState, type FeedbackKind, type GameState, type RenderState, type ReportState } from "../../lib/api";
+import { admin, errorText, rendering, report, shell, type AdminState, type GameState, type RenderState, type ReportState } from "../../lib/api";
 import { renderLogPref } from "../../lib/renderWatch";
 import { restartAsAdmin } from "../../lib/elevation";
-import { closeFeedback, openFeedback, openGameCheck, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
+import { closeFeedback, installReportContext, openFeedback, openGameCheck, reportContext, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
+import { TestingHost } from "../testing/Testing";
 import { currentGame, currentRoute, useGame } from "../../lib/store";
 import { SetRow } from "./parts";
 import { onWindows } from "../../lib/platform";
@@ -20,56 +23,83 @@ import { gameShort } from "../../lib/games";
 
 export { openFeedback };
 
-/** Where the form shows (once, in App). */
+/** Where the form shows (once, in App), and the Testing page with it. Starts noting what reports carry. */
 export function FeedbackHost() {
   const s = useFeedbackStart();
-  return s ? <FeedbackDialog start={s} onClose={closeFeedback} /> : null;
+  useEffect(() => installReportContext(), []);
+  return <>
+    {s && <FeedbackDialog start={s} onClose={closeFeedback} />}
+    <TestingHost />
+  </>;
 }
 
-const PLACEHOLDER: Record<FeedbackKind, string> = {
-  problem: t("What happened, and what did you expect? For example: a skin didn't change after I picked it in the game's menu."),
-  idea: t("What would you like gachamod to do?"),
-  other: t("Anything you'd like me to know."),
-};
+/** What was typed into the form and the picture, kept for the rest of the session so closing it (Esc, Cancel) loses
+ *  nothing. Cleared on send. */
+const draft = { text: "", shot: null as string | null };
 
-/** What was typed into the form, kept for the rest of the session so closing it (Esc, Cancel) loses nothing. Cleared on send. */
-const draft = { kind: null as FeedbackKind | null, text: "", contact: "" };
+/** A picture as a JPEG data URL, at most 1400 px wide, small enough to go with the report. */
+async function shrink(file: Blob): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(t("That file isn't a picture"))); i.src = url; });
+    const scale = Math.min(1, 1400 / img.naturalWidth);
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    let out = c.toDataURL("image/jpeg", 0.8);
+    if (out.length > 600_000) out = c.toDataURL("image/jpeg", 0.55);
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
 
 function FeedbackDialog({ start: s, onClose }: { start: Start; onClose: () => void }) {
-  const keep = !s.text && !!draft.text.trim();
-  const [kind, setKind] = useState<FeedbackKind>(keep && draft.kind ? draft.kind : s.kind);
+  const keep = !s.text && !!(draft.text.trim() || draft.shot);
   const [text, setText] = useState(keep ? draft.text : s.text);
-  const [contact, setContact] = useState(draft.contact);
-  const [logs, setLogs] = useState((keep && draft.kind ? draft.kind : s.kind) === "problem");
+  const [shot, setShot] = useState<string | null>(keep ? draft.shot : null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { draft.kind = kind; draft.text = text; draft.contact = contact; }, [kind, text, contact]);
-  const pick = (k: FeedbackKind) => { setKind(k); setLogs(k === "problem"); };
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { draft.text = text; draft.shot = shot; }, [text, shot]);
+  const take = (f: Blob | null | undefined) => { if (f) shrink(f).then(setShot).catch((e) => toast(errorText(e), true)); };
   const send = async () => {
-    if (busy || !text.trim()) return;
+    if (busy || (!text.trim() && !shot)) return;
     setBusy(true);
     try {
-      await report.feedback({ kind, text, contact: contact.trim() || undefined, logs, screen: currentRoute().view, game: currentGame()?.id });
+      await report.feedback({ kind: s.kind, text, logs: true, screen: currentRoute().view, game: currentGame()?.id, screenshot: shot?.replace(/^data:image\/jpeg;base64,/, "") });
       toast(t("Thanks. Your feedback was sent"));
-      draft.kind = null; draft.text = "";
+      draft.text = ""; draft.shot = null;
       onClose();
     } catch (e) { toast(errorText(e), true); setBusy(false); }
   };
   const keys = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } };
+  const paste = (e: ClipboardEvent) => {
+    const item = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
+    if (item) { e.preventDefault(); take(item.getAsFile()); }
+  };
   return (
     <Dialog title={t("Send feedback")} icon="help" onClose={onClose} locked={busy ? t("Sending your feedback") : undefined} footer={<>
       <Button variant="ghost" onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
-      <Button variant="primary" icon="upload" busy={busy} disabled={busy || !text.trim()} onClick={() => void send()} data-t="feedback-send"
+      <Button variant="primary" icon="upload" busy={busy} disabled={busy || (!text.trim() && !shot)} onClick={() => void send()} data-t="feedback-send"
         title={t("Sends it to me (Ctrl+Enter)")}>{t("Send")}</Button>
     </>}>
-      <div className="feedback" onKeyDown={keys}>
-        <Segmented label={t("What it is")} value={kind} onChange={pick} options={[
-          { value: "problem", label: t("Something's wrong") }, { value: "idea", label: t("An idea") }, { value: "other", label: t("Something else") },
-        ]} />
-        <TextField multiline rows={6} autoFocus label={t("Message")} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} />
-        <TextField label={t("How to reach you (optional)")} value={contact} onChange={setContact} placeholder={t("A Discord name or an email, if you'd like an answer")} />
-        <span title={t("The end of gachamod.log and of the rendering log: what the app did, the errors it hit, and your graphics card and screens. Your user folder's name is taken out first")}>
-          <Checkbox checked={logs} onChange={setLogs} label={t("Attach gachamod's logs")} />
-        </span>
+      <div className="feedback" onKeyDown={keys} onPaste={paste}>
+        <TextField multiline rows={6} autoFocus label={t("What happened?")} value={text} onChange={setText}
+          placeholder={t("What went wrong or what you want. For example: the skin didn't change after I picked it in the game's menu.")} />
+        <div className="feedback-shot">
+          {shot ? <>
+            <img src={shot} alt={t("Your picture")} />
+            <Button size="sm" variant="ghost" icon="x" onClick={() => setShot(null)} title={t("Takes the picture off")}>{t("Remove picture")}</Button>
+          </> : <>
+            <Button size="sm" icon="image" onClick={() => fileRef.current?.click()} title={t("Pick a screenshot. Ctrl+V pastes one too (Win+Shift+S takes one)")}>{t("Add a screenshot")}</Button>
+            <span className="hint">{t("Optional. Ctrl+V pastes one")}</span>
+          </>}
+          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
+        </div>
+        <details className="feedback-more">
+          <summary title={t("Your user folder's name is taken out of the logs first. Nothing from your mods' files goes")}>
+            {t("Also sends what you did last, errors, the end of the log, settings you changed, mod counts and the app version")}
+          </summary>
+          <pre className="mono">{JSON.stringify(reportContext(), null, 1).slice(0, 6000)}</pre>
+        </details>
       </div>
     </Dialog>
   );

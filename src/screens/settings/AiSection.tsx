@@ -148,6 +148,8 @@ export function AiSection() {
             <div className="row set-ai-jobs">
               <Button size="sm" icon="palette" onClick={() => askAi({ kind: "theme", game: game?.id })}
                 title={t("Describe a look, like navy and gold with sharp corners, and your chatbot writes the theme")}>{t("Make a theme")}</Button>
+              <Button size="sm" icon="puzzle" onClick={() => askAi({ kind: "extension" })}
+                title={t("Say what it should do. The chatbot writes it and gachamod checks it")}>{t("Make an extension")}</Button>
               {game && <Button size="sm" icon="edit" onClick={() => askAi({ kind: "mods", game: game.id, detail: "clean" })}
                 title={t("Your chatbot turns names like ellen_v2_FINAL into Ellen - Maid Outfit. You see every change first")}>{t("Tidy mod names")}</Button>}
               {game && <Button size="sm" icon="characters" onClick={() => askAi({ kind: "mods", game: game.id, detail: "characters" })}

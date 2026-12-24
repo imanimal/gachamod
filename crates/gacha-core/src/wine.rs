@@ -84,7 +84,11 @@ pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
 // ── where things are ──
 
 /// The user's home folder.
-pub fn home() -> Option<PathBuf> { std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) }
+pub fn home() -> Option<PathBuf> {
+    // a sandbox copy (sandbox.rs) has its own stand-in for the home folder
+    if crate::sandbox::on() { return crate::sandbox::env_dir("HOME"); }
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
 
 fn push_new(list: &mut Vec<PathBuf>, p: PathBuf) {
     let real = std::fs::canonicalize(&p).unwrap_or(p);
@@ -178,7 +182,7 @@ pub fn prefixes_in(home: &Path, extra: &[PathBuf]) -> Vec<PathBuf> {
 /// Every prefix on this PC. Empty on Windows. Looked for again after five seconds: one pass of game detection asks
 /// many times, and each search walks the home folder's game folders.
 pub fn prefixes() -> Vec<PathBuf> {
-    if cfg!(windows) { return Vec::new(); }
+    if cfg!(windows) || crate::sandbox::on() { return Vec::new(); }
     static FOUND: std::sync::Mutex<Option<(std::time::Instant, Vec<PathBuf>)>> = std::sync::Mutex::new(None);
     let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, list)) = found.as_ref() { if at.elapsed() < std::time::Duration::from_secs(5) { return list.clone(); } }
@@ -199,13 +203,14 @@ pub fn roaming_in(prefix: &Path) -> Vec<PathBuf> {
 /// Where Windows programs keep their settings, with the prefix each is in: `%APPDATA%` on Windows, every prefix's
 /// Roaming folders on Linux.
 pub fn roaming_dirs() -> Vec<(PathBuf, Option<PathBuf>)> {
+    if crate::sandbox::on() { return crate::sandbox::env_dir("APPDATA").map(|a| (a, None)).into_iter().collect(); }
     if cfg!(windows) { return std::env::var_os("APPDATA").map(|a| (PathBuf::from(a), None)).into_iter().collect(); }
     prefixes().into_iter().flat_map(|p| roaming_in(&p).into_iter().map(move |r| (r, Some(p.clone())))).collect()
 }
 
 /// Game folders the anime game launchers installed (they keep the game outside the prefix).
 pub fn anime_launcher_games() -> Vec<PathBuf> {
-    if cfg!(windows) { return Vec::new(); }
+    if cfg!(windows) || crate::sandbox::on() { return Vec::new(); }
     home().map(|h| anime_launcher_paths(&h, "path")).unwrap_or_default()
 }
 

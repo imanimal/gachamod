@@ -4,7 +4,7 @@
 // turned off. The same switches show where they are used (Extensions, Fun extras) and share one state.
 // Owner: SETTINGS/AI area.
 import { handPicksPref } from "../browse/bannerPicks";
-import { onlineCharactersPref, onlineExtensionsPref, onlineGameDataPref, onlinePicturesPref, onlineSupportersPref } from "../../lib/prefs";
+import { onlineExtensionsPref, onlineGameDataPref, onlinePicturesPref, onlineSupportersPref } from "../../lib/prefs";
 import { refreshGameData } from "../../lib/remoteGames";
 import { go } from "../../lib/store";
 import { t } from "../../lib/i18n";
@@ -13,7 +13,6 @@ import { SetRow } from "./parts";
 
 export function OnlineLookupsSection() {
   const pictures = onlinePicturesPref.use();
-  const characters = onlineCharactersPref.use();
   const motd = handPicksPref.use();
   const gameData = onlineGameDataPref.use();
   const supporters = onlineSupportersPref.use();
@@ -27,12 +26,8 @@ export function OnlineLookupsSection() {
           tip={t("Asks the App Store (itunes.apple.com) for each game's icon, sending the game's App Store number, and the game's community wiki (such as genshin-impact.fandom.com) for character portraits, sending character names. Off: games without a known folder show a lettered badge and characters use GameBanana's small icons. Pictures already saved still show")}>
           <Toggle checked={pictures} onChange={(v) => void onlinePicturesPref.set(v, v ? t("Turned on icon and portrait lookups") : t("Turned off icon and portrait lookups"))} />
         </SetRow>
-        <SetRow id="set-lookups-characters" label={t("Refresh character lists")}
-          tip={t("When a game opens, copies the game's character names and icons from GameBanana, at most once a day. Nothing is sent but the request. Off: that daily refresh stops. The Characters page, Browse, and Home still ask GameBanana for the list when you open them")}>
-          <Toggle checked={characters} onChange={(v) => void onlineCharactersPref.set(v, v ? t("Turned on character list refresh") : t("Turned off character list refresh"))} />
-        </SetRow>
         <SetRow id="set-lookups-gamedata" label={t("Game data")}
-          tip={t("Reads a small file from GitHub (raw.githubusercontent.com) when gachamod starts, at most every 6 hours. It tells gachamod where a new game like Petit Planet has a GameBanana page and a mod loader as soon as they exist, without waiting for a gachamod update. Nothing is sent but the request. Off: games keep what this version of gachamod knows")}>
+          tip={t("Reads two small files from GitHub (raw.githubusercontent.com) when gachamod starts, at most every 6 hours: where a new game like Petit Planet has a GameBanana page and a mod loader, and which hashes a game update changed, so gachamod finds the mods that broke without waiting for a gachamod update. The files never change a mod. Nothing is sent but the request. Off: gachamod keeps what this version knows")}>
           <Toggle checked={gameData} onChange={(v) => {
             void onlineGameDataPref.set(v, v ? t("Turned on game data") : t("Turned off game data"));
             if (v) void refreshGameData(true);

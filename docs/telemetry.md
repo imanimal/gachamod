@@ -1,14 +1,15 @@
 # Usage counts, crash reports, feedback and logs
 
 gachamod sends four kinds of data to my PostHog project. Each one is listed here, along with what it
-holds and how to turn it off. All of it is text. No mod folder, mod file, archive or ini is ever uploaded, and the
+holds and how to turn it off. All of it is text, apart from a screenshot the player adds to feedback themselves. No
+mod folder, mod file, archive or ini is ever uploaded, and the
 app says so where it mentions usage counts (the first start and Settings, Feedback and privacy).
 
 | What | When | Off switch |
 | --- | --- | --- |
 | Usage counts | Every 5 minutes and when the app quits | Settings, Feedback and privacy, Usage counts |
 | Crash reports | Same, for crash files not sent yet | Settings, Feedback and privacy, Crash reports |
-| Feedback | When the player presses Send | Only sent by hand |
+| Feedback | When the player presses Send (the whole report, below) | Only sent by hand |
 | Game checks | When the player sends the results of Test the in-game menu | Only sent by hand |
 
 A build sends nothing unless `GACHAMOD_POSTHOG_KEY` was set when it was built (`npm run installer` warns when it
@@ -23,6 +24,8 @@ clicks don't count. Feedback goes from any build that has the key.
 - `distinct_id`: a random id made for this install (`telemetry.id` in the app's settings). Feedback sent while usage
   counts are off gets a new random id instead, so it can't be tied to the counts. Settings shows the id and can reset it (the next count makes a new one).
 - `$process_person_profile: false`, so PostHog keeps counts only and no profile of the player.
+- `$ip: "0.0.0.0"` and `$geoip_disable: true`: PostHog would note the sender's address and look up a place for it. The project
+  should have "Discard client IP data" on too (Settings, Project, General).
 - `app_version`, `$os` (always Windows), `elevated` (gachamod runs as administrator), `dev` (a debug build).
 
 ## Usage events
@@ -72,11 +75,56 @@ kept.
 
 ## Feedback
 
-The `feedback` event holds `kind` (`problem`, `idea` or `other`), `message`, and `contact` when one was given. It also
-holds `screen` and `game` (where the player was), plus `log` and `render_log` when they left "Attach gachamod's logs"
-ticked (the last 30 KB of gachamod.log, and the newest rendering incident, system.txt and the end of rendering.log,
-30 KB at most; both scrubbed). To read feedback in PostHog, filter events by `feedback`. A PostHog destination can send
-each new one to Discord or email.
+The form asks for the player's words and an optional screenshot (picked, or pasted with Ctrl+V). Everything else
+goes by itself, listed on one line under the text box that opens to show it. Each send becomes a report (below),
+saved in `<data folder>/reports` first and then sent as one `feedback` event:
+
+| Value | What it is |
+| --- | --- |
+| `kind` | `feedback` |
+| `summary` | The report's one line |
+| `message` | The player's words (trimmed, 8,000 characters at most; the report keeps them exactly) |
+| `game`, `screen` | Where the player was |
+| `report` | The whole report |
+| `screenshot_jpeg_base64` | The picture, made a JPEG of at most 1400 px wide; left out past 600,000 characters |
+
+Feedback sent before this version holds `kind` (`problem`, `idea` or `other`), `message`, `contact`, `screen`, `game`,
+and `log` and `render_log` when the logs box was ticked. `scripts/reports.mjs --posthog` turns both into reports.
+
+## Reports
+
+Every report is written for an AI to read (Claude), not a person: one JSON file per report in
+`<data folder>/reports/` (`%APPDATA%\app.gachamod.desktop\reports`), named `<UTC time>-<kind>.json` so the newest
+sorts last, with the screenshot beside it as `<same name>.jpg`. The newest 300 are kept. gacha-core `reports.rs`
+writes them:
+
+- `feedback`: the feedback form.
+- `crash`: a Rust panic, a run that ended without quitting, or a rendering problem (`extra.crashKind`). Written from
+  the panic hook, so it has no `steps`, `settings` or `library`.
+- `ui-error`: the window's code failed (a screen's error, an unhandled error).
+- `testing`: the Testing page's Copy report for Claude, with the checklist in `extra.checklist`.
+
+| Field | What it holds |
+| --- | --- |
+| `summary` | One line: kind, version, game and page, then the player's first line or the first error, and the error count |
+| `kind`, `schema`, `id`, `time` | `schema` goes up when a field changes meaning; `time` is UTC |
+| `words` | The player's words exactly as typed |
+| `app` | `version`, `build` (debug or release), `os` (Windows name, version and build), `arch`, `elevated`, `sandbox`, `lang`, `window` (size, scale, theme, density, the dialog open) |
+| `place` | `game` and `route` (the page, tab, character, mod) |
+| `steps` | The window's last 50 actions, oldest first, each `{ at, what }`: pages opened, clicks (the control's name and where it sits), shortcut keys, backend calls with their arguments (never a pasted API key or what an extension sends), result and time, toasts |
+| `errors` | Failed calls, error toasts, the window's errors with stacks, and crash files from the last day |
+| `settings` | Every saved setting except secrets (tokens, keys, cookies, sessions, contacts) |
+| `library` | Per game: mods, on, shown, running, loader and its version, folders found |
+| `logs` | `gachamod` (the last 500 lines), `loader` (the last 120 lines of the game's d3d11_log.txt), `render` (the newest rendering incident and system.txt) |
+| `extra` | What only that kind has |
+
+Text from logs, settings, crash stacks, steps and errors goes through `logs::scrub` first. `node scripts/reports.mjs` lists the
+reports of a data folder (`--data <folder>` for another, like a sandbox's), `show <n>` and `full [n]` print them,
+and `--posthog [n]` pulls the newest feedback from PostHog in the same shape. That needs a personal API key with
+`query:read` and `project:read`: `GACHAMOD_POSTHOG_READ_KEY=<key>` in `%USERPROFILE%\.tauri\gachamod.env`.
+`GACHAMOD_POSTHOG_HOST` there (from `npm run posthog-key`) picks the server, and `GACHAMOD_POSTHOG_PROJECT` the project
+when the key sees more than one. A sandbox copy (docs/testing.md) writes reports in its own data folder and sends no
+usage counts or crashes.
 
 ## Game checks
 

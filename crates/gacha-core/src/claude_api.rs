@@ -2,7 +2,8 @@
 //! without Claude Code. Each request is billed to the key's account by the tokens it uses, and nothing goes through a
 //! server of ours. The key is kept by `api_keys` and sent in a header, never in an address. The answer streams back
 //! like a CLI's (`chat_cli::Reply`), with Claude's thinking summaries and token counts. The user may pick the model and
-//! how hard it thinks. Owner: SETTINGS/AI area.
+//! how hard it thinks. A kind of model ("opus") means the newest one of it, read from Anthropic's list, so no version is
+//! written here. Owner: SETTINGS/AI area.
 
 use crate::ai_files::JobFile;
 use crate::chat_cli::{Options, Reply, Run, Usage, TIMEOUT};
@@ -10,17 +11,17 @@ use crate::{api_keys, Error, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BASE: &str = "https://api.anthropic.com/v1";
 const VERSION: &str = "2026-10-21";
-/// Anthropic's current Opus, the default here. The user can pick another in the model choice.
-const MODEL: &str = "claude-opus-5-5";
+/// The kinds of model the choice offers (src/lib/ai.ts MODELS). The first is the default.
+const KINDS: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+/// How long the model list is kept before it's read again, so a new model is picked up while the app stays open.
+const LIST_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 const SITE: &str = "Anthropic's API";
-/// Models that take server-side refusal fallbacks: a request one of them declines runs again on a model Anthropic picks,
-/// in the same call.
-const FALLBACK_MODELS: [&str; 5] = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
+/// Server-side refusal fallbacks: a request the model declines runs again on a model Anthropic picks, in the same call.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const PROVIDER: &str = "claude";
 
@@ -60,7 +61,57 @@ pub async fn set_key(dir: &Path, key: &str) -> Result<()> {
             _ => "Anthropic couldn't check the key right now. Try again in a minute.".into(),
         }));
     }
+    // a new key's account may have other models
+    *listed().lock().unwrap() = None;
     api_keys::save(dir, PROVIDER, key)
+}
+
+/// The model names Anthropic last listed for the key, newest first, and when.
+fn listed() -> &'static Mutex<Option<(Instant, Vec<String>)>> {
+    static L: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    &L
+}
+
+/// The model to ask for a picked `name`: the newest of a kind ("opus"), or the name itself when it's a whole one.
+async fn resolve(key: &str, name: &str) -> std::result::Result<String, Problem> {
+    if !KINDS.contains(&name) {
+        return Ok(name.to_string());
+    }
+    let kept = listed().lock().unwrap().clone().filter(|(at, _)| at.elapsed() < LIST_AGE);
+    let ids = match kept {
+        Some((_, ids)) => ids,
+        None => {
+            let unreachable = |e: reqwest::Error| Problem::Other(format!("Couldn't reach Anthropic: {}", e.without_url()));
+            let resp = client()
+                .get(format!("{BASE}/models?limit=1000"))
+                .header("x-api-key", key)
+                .header("anthropic-version", VERSION)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .map_err(unreachable)?;
+            let code = resp.status().as_u16();
+            if !resp.status().is_success() {
+                return Err(classify(code, &resp.text().await.unwrap_or_default(), None).1);
+            }
+            let v: Value = resp.json().await.map_err(unreachable)?;
+            let ids: Vec<String> = v.get("data").and_then(Value::as_array).into_iter().flatten().filter_map(|m| Some(m.get("id")?.as_str()?.to_string())).collect();
+            *listed().lock().unwrap() = Some((Instant::now(), ids.clone()));
+            ids
+        }
+    };
+    newest(&ids, name).ok_or(Problem::Model)
+}
+
+/// The newest model of a kind. Anthropic lists the newest first; names with more than a version in them (a preview, a
+/// special build) are left out.
+fn newest(ids: &[String], kind: &str) -> Option<String> {
+    ids.iter()
+        .find(|id| {
+            let version = id.strip_prefix("claude-").and_then(|r| r.strip_prefix(kind)).and_then(|r| r.strip_prefix('-'));
+            version.is_some_and(|v| v.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        })
+        .cloned()
 }
 
 #[derive(Debug)]
@@ -117,16 +168,33 @@ type Think<'a> = &'a (dyn Fn(&str) + Sync);
 pub async fn ask(dir: &Path, prompt: &str, system: &str, files: &[JobFile], opts: &Options, run: &Run, emit: Emit<'_>, think: Think<'_>) -> Reply {
     let Some(key) = api_keys::load(dir, PROVIDER) else { return Reply::failed("key", "No Claude key is saved.") };
     let request = crate::ai_files::inlined(prompt, files, crate::chat_cli::paste_budget("claude-api"));
-    let model = opts.model().unwrap_or(MODEL);
+    let model = tokio::select! {
+        m = resolve(&key, opts.model().unwrap_or(KINDS[0])) => match m {
+            Ok(m) => m,
+            Err(p) => return into_reply(p),
+        },
+        _ = run.until_stopped() => return stopped(String::new()),
+    };
     let effort = opts.effort("claude-api");
-    // an older model the user typed in may refuse adaptive thinking, effort or fallbacks: it's asked again plainly
-    let first = stream(&key, model, true, effort, &request, system, run, emit, think).await;
-    let refused_options = matches!(&first, Err(Problem::Other(m)) if ["thinking", "effort", "fallback", "output_config"].iter().any(|w| m.to_lowercase().contains(w)));
-    let reply = if refused_options { stream(&key, model, false, None, &request, system, run, emit, think).await } else { first };
-    reply.unwrap_or_else(into_reply)
+    // a model may refuse the fallbacks, or adaptive thinking and effort: it's asked again without what it named
+    let (mut full, mut fallbacks) = (true, true);
+    loop {
+        let reply = stream(&key, &model, full, fallbacks, effort, &request, system, run, emit, think).await;
+        let said = match &reply {
+            Err(Problem::Other(m)) => m.to_lowercase(),
+            _ => String::new(),
+        };
+        if fallbacks && said.contains("fallback") {
+            fallbacks = false;
+        } else if full && ["thinking", "effort", "output_config"].iter().any(|w| said.contains(w)) {
+            full = false;
+        } else {
+            return reply.unwrap_or_else(into_reply);
+        }
+    }
 }
 
-fn body(model: &str, full: bool, effort: Option<&str>, prompt: &str, system: &str) -> Value {
+fn body(model: &str, full: bool, fallbacks: bool, effort: Option<&str>, prompt: &str, system: &str) -> Value {
     let mut body = json!({
         "model": model,
         "max_tokens": 64000,
@@ -140,9 +208,9 @@ fn body(model: &str, full: bool, effort: Option<&str>, prompt: &str, system: &st
         if let Some(e) = effort {
             body["output_config"] = json!({ "effort": e });
         }
-        if FALLBACK_MODELS.contains(&model) {
-            body["fallbacks"] = json!("default");
-        }
+    }
+    if fallbacks {
+        body["fallbacks"] = json!("default");
     }
     body
 }
@@ -211,16 +279,16 @@ fn stopped(text: String) -> Reply {
 }
 
 /// One streamed request. Err only for an error answer before any text; everything after is in the Reply. `full`: with
-/// adaptive thinking, the effort level and refusal fallbacks.
+/// adaptive thinking and the effort level.
 #[allow(clippy::too_many_arguments)]
-async fn stream(key: &str, model: &str, full: bool, effort: Option<&str>, prompt: &str, system: &str, run: &Run, emit: Emit<'_>, think: Think<'_>) -> std::result::Result<Reply, Problem> {
+async fn stream(key: &str, model: &str, full: bool, fallbacks: bool, effort: Option<&str>, prompt: &str, system: &str, run: &Run, emit: Emit<'_>, think: Think<'_>) -> std::result::Result<Reply, Problem> {
     let mut req = client()
         .post(format!("{BASE}/messages"))
         .header("x-api-key", key)
         .header("anthropic-version", VERSION)
-        .json(&body(model, full, effort, prompt, system))
+        .json(&body(model, full, fallbacks, effort, prompt, system))
         .timeout(TIMEOUT);
-    if full && FALLBACK_MODELS.contains(&model) {
+    if fallbacks {
         req = req.header("anthropic-beta", FALLBACK_BETA);
     }
     let resp = tokio::select! {
@@ -311,7 +379,7 @@ mod tests {
     fn reads_the_stream() {
         let mut seen = Seen::default();
         let lines = [
-            r#"{"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":120,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0,"output_tokens":1}}}"#,
+            r#"{"type":"message_start","message":{"model":"claude-opus-9-1","usage":{"input_tokens":120,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0,"output_tokens":1}}}"#,
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Which mods are Ellen's?"}}"#,
             r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Ellen - Maid Outfit"}}"#,
@@ -330,7 +398,7 @@ mod tests {
         }
         assert_eq!(text, "Ellen - Maid Outfit");
         assert_eq!(thought, "Which mods are Ellen's?");
-        assert_eq!(seen.usage.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(seen.usage.model.as_deref(), Some("claude-opus-9-1"));
         assert_eq!(seen.usage.input, Some(4120));
         assert_eq!(seen.usage.cached, Some(4000));
         assert_eq!(seen.usage.output, Some(42));
@@ -345,13 +413,24 @@ mod tests {
 
     #[test]
     fn asks_plainly_when_options_are_off() {
-        let full = body("claude-opus-5-5", true, Some("high"), "Rename these", "rules");
+        let full = body("m", true, true, Some("high"), "Rename these", "rules");
         assert_eq!(full["thinking"]["type"], "adaptive");
         assert_eq!(full["output_config"]["effort"], "high");
         assert_eq!(full["fallbacks"], "default");
-        // Haiku has no server-side fallback
-        assert!(body("claude-haiku-5-5", true, None, "p", "s").get("fallbacks").is_none());
-        let plain = body("claude-haiku-4-5", false, Some("high"), "p", "s");
+        let no_fallbacks = body("m", true, false, Some("high"), "p", "s");
+        assert!(no_fallbacks.get("fallbacks").is_none() && no_fallbacks.get("thinking").is_some());
+        let plain = body("m", false, false, Some("high"), "p", "s");
         assert!(plain.get("thinking").is_none() && plain.get("output_config").is_none() && plain.get("fallbacks").is_none());
+    }
+
+    #[test]
+    fn takes_the_newest_model_of_a_kind() {
+        // as Anthropic lists them, newest first
+        let ids: Vec<String> = ["claude-opus-9-2-preview", "claude-sonnet-9-1", "claude-opus-9-1", "claude-fable-9", "claude-opus-9", "claude-haiku-8-20990101", "claude-8-opus-20980101"].map(String::from).to_vec();
+        assert_eq!(newest(&ids, "opus").as_deref(), Some("claude-opus-9-1"));
+        assert_eq!(newest(&ids, "sonnet").as_deref(), Some("claude-sonnet-9-1"));
+        assert_eq!(newest(&ids, "fable").as_deref(), Some("claude-fable-9"));
+        assert_eq!(newest(&ids, "haiku").as_deref(), Some("claude-haiku-8-20990101"));
+        assert_eq!(newest(&ids[..1], "opus"), None);
     }
 }

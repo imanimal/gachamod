@@ -3,13 +3,16 @@
 import { useState } from "react";
 import type { GameId } from "../../lib/api";
 import { t } from "../../lib/i18n";
-import { go } from "../../lib/store";
+import { autoReloadPref } from "../../lib/reload";
+import { go, reloadKeyOf } from "../../lib/store";
 import { Button, Panel } from "../../ui/kit";
 import { makeLive, pickLive, stopLive, useLive } from "./data";
+import { notLoadedTip } from "./reloadLine";
 import "./ingame.css";
 
 export function InGameOptions({ game, modId }: { game: GameId; modId: string }) {
   const info = useLive(game);
+  const auto = autoReloadPref(game).use();
   const [busy, setBusy] = useState(false);
   const run = async (job: () => Promise<unknown>) => { setBusy(true); try { await job(); } finally { setBusy(false); } };
   if (!info) return null;
@@ -21,7 +24,7 @@ export function InGameOptions({ game, modId }: { game: GameId; modId: string }) 
       <Panel title={t("In game")} icon="swap" className="mi-panel mi-ingame">
         <div className="row live-opts">
           <Button size="sm" variant={showing ? "secondary" : "primary"} icon={showing ? "check" : "swap"} disabled={busy || showing} busy={busy}
-            title={info.running ? t("The game comes to the front for a moment to switch it") : t("Shows next time you start the game")}
+            title={me.needsReload && me.enabled && !showing ? notLoadedTip(me.name, reloadKeyOf(game), auto && !info.blocked) : info.running ? t("The game comes to the front for a moment to switch it") : t("Shows next time you start the game")}
             onClick={() => void run(() => pickLive(game, g, me.slot, true))}>{showing ? t("Showing") : t("Show in game")}</Button>
           <Button size="sm" variant="ghost" icon="settings" onClick={() => go({ view: "settings", section: "ingame" })}
             title={t("Opens Settings › In game, with every live character")}>{t("View live skins")}</Button>

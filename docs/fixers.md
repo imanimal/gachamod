@@ -1,32 +1,92 @@
 # Mod fixers
 
-Checked 2026-11-13. Data files are in `crates/gacha-core/data/fixes/<game>.json` (`zzz`, `ww`, `hsr`, `gi`, `ef`). HI3 has no fixer.
+Fixers checked 2026-11-13, hash data 2026-12-22 (The mod survey, below). Data files are in `crates/gacha-core/data/fixes/<game>.json` (`zzz`, `ww`, `hsr`, `gi`, `ef`). HI3 has no fixer.
 
 A game update changes buffer and texture hashes, and sometimes buffer layouts. The `hash = ...` lines in a mod's ini no longer match, so the mod stops loading or looks wrong. Community fixers rewrite those ini lines, and a few rewrite `.buf` files. This file says which fixers matter now, what each one does exactly, and what our JSON holds.
 
 ## Reading the JSON
 
 ```
-{ "game", "current_version", "note", "sources": [..], "versions": [..], "upstream": [..], "conflicts": [..] }
+{ "game", "current_version", "generated", "note", "sources": [..], "versions": [..], "upstream": [..], "conflicts": [..],
+  "minor", "counts", "counts_since", "slots" }
 ```
 
 - `versions[]` is a list of blocks `{version, source, hashes[], rules[]}`. The same version can appear more than once (one block per source, and rule-only blocks).
-- `hashes[]` entry: `old`, `new` (8 lowercase hex), `character`, `part`, `kind` (`ib|draw|position|texcoord|blend|texture|main|other`), optional `from` (version the old hash belonged to), `also` (other characters with the same pair), `current` (the new hash is in the live 3.3 table, ZZZ only), `unconfirmed` (kept as a record, never swapped or shown as broken), `note`.
+- `hashes[]` entry: `old`, `new` (8 lowercase hex), `character`, `part`, `kind` (`ib|draw|position|texcoord|blend|texture|main|other`), optional `from` (version the old hash belonged to), `also` (other characters with the same pair), `current` (the new hash is in the live 3.3 table, ZZZ only), `unconfirmed` (kept as a record, never swapped or shown as broken), `wrong` (an unconfirmed pair that is certainly wrong, see "Wrong pairs"), `uses` (every pair that gets swapped has it: authors of mods first put up since the change that go by the old hash alone, and by the new one or a later one), `after` (a later version than the block's ended the old hash; `uses` counts from there), `by` (survey pairs: how many made the change themselves or wrote it down), `note`.
+- `generated`: the day the data was made. `curated/fixes.json` on GitHub counts for a game only when its date is later (docs/game-updates.md, step 3).
+- `minor`: when a mod is only a little out of date (below). `counts` and `counts_since`: how many indices the game draws a part with, by hash, and since which version the loader takes a part only with its `match_index_count` (Endfield). `slots`: texture slots an update moved (`fixes/slots.rs`, Endfield).
 - Pairs chain (a to b to c). Loops exist: a hash can come back in a later version. Resolve with a visited set.
 - Blocks are listed oldest version first. A chain only moves to a block later in the list, so a block in the wrong place (or one with no version) sends chains to an outdated hash. A test checks the order.
 - The same old hash can map to different new hashes for different characters (shared textures). Match on character and part, not on the hash alone.
-- `rules[]` entry: `kind` (`duplicate_section|remap_vertex_groups|stride_change|texture_slot|other`), `character`, `detail` (exact steps), `auto` (true = our engine can do it from the data alone), `binary` (true = rewrites a `.buf` or `.dds`), `tool`. Extra fields hold the data: `pairs`, `stubs`, `map`, `old`/`new` index lists, `trigger_hash`, `texcoord_hashes`, `replacements`.
+- `rules[]` entry: `kind` (`duplicate_section|remap_vertex_groups|stride_change|texture_slot|other`), `character`, `detail` (exact steps), `auto` (true = our engine can do it from the data alone), `binary` (true = rewrites a `.buf` or `.dds`), `tool`. Extra fields hold the data: `pairs`, `stubs`, `map`, `old`/`new` index lists, `trigger_hash`, `trigger_kind` (every outdated hash of that kind up to the rule's version triggers it), `texcoord_hashes`, `replacements`.
 - Back up every file before writing. Check the buffer size before converting, as the upstream tools do (they never guess).
 
 ## Review
 
 A fix counts as reviewed only when someone checked it, and everything else is a possible fix. A possible fix is never the main or automatic action: it gets a quieter "Possible fix" button with the line "Not tested on this mod yet. If it goes wrong, Undo puts the files back", it stays out of "Attempt fix on N mods" and "Fix all", and once made its Undo stays in the same place (`src/screens/tools/MadeFixes.tsx`). The fix still goes in the mod's history and its backup.
 
-- A source's `reviewed` (in `sources[]`) says how its pairs were checked. A hash swap is reviewed when every pair it uses comes from a reviewed source (`fixes::Index`, `Hop.reviewed`). Reviewed now: zzz `vonks-zzz-mod-fixer` and `hefeng-zzz-model-hash`, ww `moonholder-wuwa-mod-fixer`, hsr `petrascyll-hsr-fix`, gi `gi-assets-history`. Not reviewed: hsr `sr-assets-history` (3.2 and later, 806 pairs from a dump diff nobody has checked against a fix script).
+- A source's `reviewed` (in `sources[]`) says how its pairs were checked. A hash swap is reviewed when every pair it uses comes from a reviewed source (`fixes::Index`, `Hop.reviewed`). A `bones` rule with `unseen` is a possible fix until somebody has seen it in the game, and one that rests on a `guess` always is. Reviewed now: zzz `vonks-zzz-mod-fixer` and `hefeng-zzz-model-hash`, ww `moonholder-wuwa-mod-fixer`, hsr `petrascyll-hsr-fix`, gi `gi-assets-history`, and `mod-survey` in every game. Not reviewed: hsr `sr-assets-history` (3.2 and later, 806 pairs from a dump diff nobody has checked against a fix script).
 - A source's `tested` says a run of its fixer was checked on a real broken mod. No source has it yet (docs/testing.md), so every fixer run is a possible fix.
 - Problem fixes from the ini check: `point`, `keep`, `off` and `on` are certain; `orfix` (the ORFix call) is a possible fix until it is checked on a real mod (`POSSIBLE` in `src/screens/modtools/problems.ts`).
 
 Set `reviewed` or `tested` on a source only after the check, and say what was checked.
+
+## The mod survey
+
+`mod-survey` pairs come from the mods themselves: the inis of 34,804 archives by GameBanana's mod authors (79,993 different files, 1,039,778 override sections), each with its upload date. Tools: `work/build/tools/after-install/` (chains.py, fixdata.py, undo_pairs.py). A pair old to new goes in when
+
+- two or more authors changed the one to the other themselves (two versions of a mod, a fixer's backup beside the live file, an old hash left as a comment), and few go on with the old one,
+- somebody wrote the change down in a comment ("replace c8b08afd with b4525ff8"; 610 such pairs in 237,070 comments), and the new one turns up in the mods of two or more authors with that update, or
+- one author changed it, and the dates agree: the old one is in the mods of two or more authors until an update and the new one in those of two or more from then on, for the same part of the same character.
+
+Dates alone are not enough. The first version of the survey took 77 such pairs, and looked at by the names of their sections nearly all were an old outfit and a new one, or the far and the near model: Sunna's body and the one of her 3.3 outfit, Billy and Starlight Billy, Ruan Mei and her Plum Blossom outfit. The fix pointed mods for the first outfit at the second. The only exception is Endfield 1.1, which changed every part there was. A test holds the data to this.
+
+Some updates changed the hash of a buffer without changing the buffer, so the same bits flip in every hash they touched: Genshin 4.1 (vertex limits, `89e52f27`) and 4.3 (index buffers, `38d46adf`, 130 pairs in mods by 207 authors), Star Rail 3.2 (vertex limits `0f93350d`, blend buffers `eff17e54`, positions `19b51db2`). That finds pairs for things nobody keeps a list of: 126 new ones for 4.3, most of them bows, books and gliders, which 301 mods of the survey still use. The bits alone prove nothing, since 4.3 left most swords and spears as they were: the new hash has to be in mods made since, in none before, and no new mod may go by the old one. A pair like that has no `character` when it belongs to a weapon or an object, and holds for every mod then.
+
+And it stays out, or a fixer's pair gets `unconfirmed`, when mods disprove it (`undo_pairs.py`, `note` says why):
+
+- New mods still use the old hash: two or more authors of mods first put up since the change go by it alone, and they are a fifth or more of all. This is `uses`, and a test refuses data where a pair lacks it or fails it. `[0,0]` means nobody put up such a mod since, and the pair rests on the fixers' word. The fixers' lists sometimes name an update long before the one that ended a hash (Wuthering Waves lists say when a pair was written down); then it is counted from the later one (`after`), if two authors of new mods show the new hash there, for a mesh three. For a texture it's also enough that five authors of new mods of the character do without the old one, since a second section does no harm. A mod counts as new by its page's date, since authors delete old files, and as going by the old hash only when it has none of the later ones: Star Rail keeps Stelle's old model for some modes, so mods made for 4.7 have both.
+- The new one is a texture many characters share and the old one was this character's own. ZZZ gave nearly everybody the same flat normal map (`ebac056e`, in mods of 47 characters). A mod that puts its own there puts it on everybody, and without the swap nothing is missing.
+- One hash is a texture and the other a buffer, both are live side by side in mods made well after the update (two models of one character), or two or more authors' mods work with the old one alone and fewer are called broken.
+
+That took 101 pairs of ZZZ's fixers out of use (79 for the normal map), 24 of Wuthering Waves, 8 of Star Rail and 3 of Genshin. Held against what players write about mods, the check names 294 broken ZZZ mods instead of 310 and as many as before in the other games.
+
+New from the survey: Endfield 321 pairs and 1,238 index counts (the only data for 1.1 to 1.6), Genshin 156 (4.0 to 7.2), Star Rail 87 (3.1 to 4.6, which no fixer covers), Wuthering Waves 22, ZZZ 15. No swap from it has been seen in a game yet (docs/testing.md).
+
+### How well the check does
+
+The Problems check and the hash data held against what players write (2,205 mods from GameBanana, December 2026). Broken: three or more say so about the newest file, and far more than say it works. Working: three or more wrote since the last updates and nobody called it broken, or the file is newer than the last update and nobody did. "Before" is the code and data of the last commit before the survey.
+
+| | broken mods | found before | found now | working mods | called broken before | now |
+|---|---|---|---|---|---|---|
+| Genshin | 296 | 45% | 48% | 129 | 2.3% | 1.6% |
+| Star Rail | 252 | 69% | 73% | 94 | 7.4% | 1.1% |
+| ZZZ | 300 | 59% | 50% (55% with "a small part might not show") | 420 | 6.2% | 2.4% (3.6%) |
+| Wuthering Waves | 299 | 84% | 80% (84% with "a small part might not show") | 188 | 11.7% | 3.2% (5.9%) |
+| Endfield | 93 | 5% | 60% (61% with "a small part might not show") | 134 | 4.5% | 3.0% (4.5%) |
+
+Most of what is missed can't be seen in the files: a helper mod the player lacks, another mod on the same part, graphics settings. Of the six working Wuthering Waves mods, one is from before 3.5 and one is a pack with such mods in it. 3.5 changed every texture, so there the check is probably right. Warnings don't count here. A few are in more working mods than broken ones (a missing file, a variable nobody declares), so their lines say what may happen, never that the mod is broken.
+
+Run it again after a change to the check or the data: `work/build/tools/after-install/check/` and `rates.py`.
+
+### Wrong pairs
+
+A pair can turn out wrong after it was used. It stays in the data as `"unconfirmed":true,"wrong":true`. The fix leaves the old hash in a comment beside the new one, so a mod changed by such a pair can be told by its file (`fixes/takeback.rs`). It is listed under Fixes as "Wrong fix", with what the player can see of it in the game (other characters look off for a texture, parts missing for a mesh) and a button "Take back", which leaves a backup. Only those lines change, so what the player edited since stays. The first check that finds such mods also offers it once in a toast, for all of them together (`src/screens/tools/wrongFixes.ts`). `wrong` is for pairs that are certainly wrong; one with too little behind it is just `unconfirmed`, and mods changed by it stay as they are. `curated/fixes.json` can say both of a pair that players already have ("Without a release" in docs/game-updates.md).
+
+### Left out on purpose
+
+These are probably right, but nobody has shown the change. One dump of the current game settles them.
+
+- ZZZ 2.0, Soldier 11's weapon: `4d753e6d` and `471554bf` to `ac0b0749` (diffuse), `cb7fb44b` and `781207ff` to `f433b6ba` (light map). Players of a mod with the old ones write about the weapon.
+- Endfield: Xaihi component 7 `e06c83c6` to `80471fdb` (1.4), Gilberta component 7 `4070c6cf` to `d57259b8`, Ember component 8 `1e3266c6` to `14530240`, Perlica component 6 `ed6711c6` to `a85118c1` (1.2).
+
+### A little out of date
+
+Players of a mod with one old hash among thirty hardly notice. Held against what they write (mods with 3 or more complaints against mods that work): in ZZZ under 5% of a mod's hashes old, 13 called broken and 8 work; in Wuthering Waves under 20% and only textures, 8 and 7. Above that nearly every such mod is called broken. `minor` holds those limits, and such a mod gets "1 of the mod's 24 hashes is from before 3.4, so a small part might not show": listed under Fixes with the same fix, never red, never counted, nothing on its card. The other games have no such group.
+
+### A texture keeps its old hash
+
+A swap replaces a mesh's hash. A texture's section stays and gets a second one with the new hash below it, since games keep some textures in two sizes with a hash each and an author sees only the one their game used.
 
 ## What the operations are
 
@@ -41,6 +101,7 @@ Set `reviewed` or `tested` on a source only after the check, and say what was ch
 | Slot to named resource (`ps-t3` to `Resource\ZZMI\Diffuse = ref`) | yes | | ZZZ, GI, HSR, EF |
 | Texcoord stride change (COLOR byte to float, halves to floats) | | yes | ZZZ 3.2 and 1.x, HSR Welt |
 | Bone index remap in a blend buffer | | yes | ZZZ Jane, Dialyn, Ellen, WW |
+| Other bones (`bones`): new numbers, one part became two, pieces moved, the game's own mesh | | yes, done by gachamod | ZZZ Jane 2.5, Belle 3.0 |
 | Blend buffer stride 8 to 16 | | yes | WW |
 | Wipe COLOR1 vertex mask in texcoord | | yes | WW 3.3 |
 | Shape key, MaterialMap, hair fixes | | yes | WW, not described here |
@@ -50,7 +111,7 @@ Everything in the first block is exact text work. The binary ones are listed wit
 
 ## ZZZ
 
-Newest game version in the data: 3.3. 778 hash pairs (1.1 to 3.3), 10 conflicts.
+Newest game version in the data: 3.4. 700 hash pairs (1.1 to 3.4), 10 conflicts, 159 unconfirmed. 3.4 changed two hashes (Wise's face textures), seen in the fixers' newest data and in mods.
 
 | Fixer | Link | Licence | Covers | Status |
 |---|---|---|---|---|
@@ -76,7 +137,15 @@ Operations, with the exact transforms:
 4. Slot to named resource. `ps-t3` to `Resource\ZZMI\Diffuse = ref X`, `ps-t4` NormalMap, `ps-t5` LightMap, `ps-t6` MaterialMap, then `run = CommandList\ZZMI\SetTextures` after the run of lines. `ps-t17` to `Resource\RabbitFX\GlowMap = ref`, `ps-t18` to `Resource\RabbitFX\FXMap = ref`. Ini only. Do not port the Vonksdesu `run = CommandListSkinTexture` insert (788 triggers): current packages do not define that list.
 5. 3.2 face texcoord (53 meshes, 46 characters). Buffer `vb1` of the face and eyebrow parts. Old layout 36 bytes per vertex: 4 x u8 color, then 8 floats. New layout 48 bytes: 4 x f32 color, then the same 8 floats. Color is `byte / 255.0`. Change `stride = 36` to `stride = 48` in the Resource that `vb1` binds (follow `run =` command lists, recursively). Run only when the ini has `hash =` one of `texcoord_hashes`, after the hash replacement. Skip if bytes per vertex (file size / vertex count from the blend buffer, size / 32) is already 48. Two tools carry the same 53 hashes (Vonksdesu, hefeng), so this one is solid.
 6. Bone index remap, Dialyn body (blend hash `3d7e53cf`, position hash `ff36809b`). Blend buffer stride 32: 4 x f32 weights, then 4 x u32 bone indices. Rewrite only the indices through a 33 entry table (in the JSON). Same table in two tools. The 1.x tables are Belle 67 entries (1.1), Grace 55 (1.2), Ellen hair and legs 14 (1.4) and Lycaon 17, twice (1.4). All are in the JSON.
-7. Bone index remap, Jane Doe 2.5. Same transform with two tables (Hair blend hash `e42171df`, 65 entries; Arms blend hash `d06a9206`, 61 entries). Only the buffer part is exact. The rest of the Jane fix is manual: duplicate the Hair sections as Arms sections, hook Blend instead of Position, split the `DrawIndexed` calls. Mark Jane as "needs the mod author" unless the mod was already made with the new split.
+7. Other bones (rule kind `bones`, `fixes/split.rs`). gachamod does it itself, and the next update needs a rule, no code. `split` holds:
+   - `what`: the sentence the player reads after "Made for ... before game version ...". Its pattern goes into `src/lib/i18n/backend.ts`.
+   - `parts`: the parts as they are now, with their hashes by kind.
+   - `from`: each old part. `old`: its hashes by kind. `home`: the part that goes on with its sections (none: it is a piece of another part now). `to`: where its bones went. `source`: where the table comes from.
+   - `to`: `part` (none: the game draws those triangles itself now), `ranges` (first index before, after, index count now), `bones` (before, after) by the old blend hash they are for (`*`: any), `guess` (numbers nobody has seen), `rest` (what bones of other parts get).
+   - `stock`: a draw of the game's own triangles of which only a part is still there. `own`: the game's whole mesh; a mod that only brings that along loses it and keeps its textures.
+   A triangle goes where its bones went. A part the mod didn't know gets copies of its sections; a piece is added to the part it belongs to now, when the mod has one, under its own conditions. A triangle on two parts, an unknown bone, a base vertex, a missing file or a mesh the game draws itself: nothing changes and the mod needs its author. The hashes never change without the bones. The old hash's comment says "with its bones" afterwards; without that, the mod counts as half changed and gets the repair. New buffers stand beside the author's (`HairBlend_Arms.buf`), and old copies of the inis that load are turned off.
+   A pair where only the blend changed can mean new bone numbers. `bones` on the pair says what is known: `no` (3.0 and later, nobody looked: the hash stays and Problems says so), `maybe` (older, a possible fix), `same` (looked at, unchanged). Tests hold every such pair to it.
+   Check a table against a dump of the game's mesh, or two mods made before and after: vertices in the same place with the same weights name the same bones in the same order.
 8. Old texcoord layout changes (1.1 to 1.4): Ellen hair 24 to 36 bytes, hair color float back to byte in 1.2 (7 hair meshes), `2e` (half) to `2f` (float) in Caesar and Koleda 1.3, Seth 4f to 4B in 1.4. Struct letters are `B` u8, `e` f16, `f` f32. Rules `stride_change` list them. Only old mods need them.
 9. Generic bone index remap from a game dump (hefeng tool mode 1): needs a dump of the game mesh and matches vertices by position. Not possible from JSON. `auto` is false.
 10. Unfixable: Wise swimwear hair and body, Belle neck, Roxy 3.21 split. The hefeng log marks "model changed, not fixable". Show "needs an update from the author".
@@ -91,7 +160,7 @@ Upstream for automatic updates:
 
 ## Wuthering Waves
 
-Newest game version in the data: 3.7. 2075 hash pairs (main 135, texture 1940), 18 vertex group remaps, 3 stride fixes, 704 derived texture pairs.
+Newest game version in the data: 3.8. 2,080 hash pairs, 18 vertex group remaps, 3 stride fixes, 704 derived texture pairs.
 
 Fixer that matters: Wuwa Mod Fixer by Moonholder, github.com/Moonholder/Wuwa_Mod_Fixer. GPL-3.0, 1038 stars, release v3.7.0 on 2026-10-11, last commit 2026-10-18. Release tags follow the game version. It is the only open fixer with live data. Others: Woju fixer (GameBanana 23937, needs asset files from a video, not used), Zesi 2.7 fix (GameBanana 20358, CC BY-NC-ND, "not for 2.8"), Nooble 2.4 and Gustav0_ 1.4 (old), wxt01 repair tool (needs a dump per mod, not used).
 
@@ -110,7 +179,7 @@ Upstream: `https://raw.githubusercontent.com/Moonholder/Wuwa_Mod_Fixer/main/conf
 
 ## Honkai: Star Rail
 
-1469 pairs (1.4 to 3.4), 43 conflicts (all depth mismatches, see below).
+1,533 pairs, 43 conflicts (all depth mismatches, see below). 1.4 to 3.4 from the two sources below, 3.1 to 4.6 also from the mod survey (Caelus, Stelle, Sparxie, Robin, Ruan Mei, Hyacine and others). 4.7 is out, and no mod shows a hash it changed.
 
 Fixer that matters: Another v3.3 HSR Fix, petrascyll, GameBanana 19559 (1788 likes, exe downloaded 78992 times, 2025-06-10, CC BY-NC-ND 4.0). No newer HSR fixer exists as of 2026-11-13. Related: Pipeline Convert Fix, Gustav0_ (19978, ND), ps-t slots to RabbitFX, solomoncyj (22998, MIT, 3 KB python), Universal HSR Mod Fixer (23752, repackages the 3.3 fix and runs code fetched from GitHub with `exec`). The GitHub copy (`petrascyll/hsr-scripts`) stops at 3.0C and has no licence.
 
@@ -132,7 +201,7 @@ Upstream: `api.github.com/repos/leotorrez/SR-Model-Importer-Assets/commits?path=
 
 ## Genshin Impact
 
-425 pairs (3.0 to 5.4). Fixer that matters: Fix All Character Mods, SilentNightSound, GameBanana 16433 (4318 likes, version 7.2 posted 2026-11-06 with 5445 exe downloads so far, script by Gustav0_ for the latest). Licence CC BY-NC-ND 4.0, so none of its data is in our JSON. It is the only source for hash changes from 5.5 to 7.2. Other tools:
+444 pairs (3.0 to 7.2; from 5.5 on only what the mod survey shows: Mona, Odette, Vesna). Fixer that matters: Fix All Character Mods, SilentNightSound, GameBanana 16433 (4318 likes, version 7.2 posted 2026-11-06 with 5445 exe downloads so far, script by Gustav0_ for the latest). Licence CC BY-NC-ND 4.0, so none of its data is in our JSON. It is the only source for hash changes from 5.5 to 7.2. Other tools:
 
 - ORFix Applier (golanah921, now LeoMods_, GameBanana 16472, 618k views, 43155 exe downloads, version 4.2, ND): makes mods call ORFix (shipped by the GIMI package) instead of raw slots. Ini only, needs a character list. Related: Face Fix Updated (Sanddino 21052), ORFix tools 21138, 21063, 21131.
 - gachamod finds Genshin character mods that lack the ORFix or NNFix call (the Yelan Qipao mod binds only diffuse and light map and calls neither) and adds the line itself on one click, with a backup, so the Applier is not needed. The check is "missing_orfix" in `docs/spec.md`.
@@ -140,11 +209,17 @@ Upstream: `api.github.com/repos/leotorrez/SR-Model-Importer-Assets/commits?path=
 - 5.4: character normal maps changed, not automatable (SilentNightSound). The author has to replace them.
 - HOYO SHA hash updater (17367, 2024, stale).
 
-Data: the git history of `SilentNightSound/GI-Model-Importer-Assets` (`PlayerCharacterData/<Name>/hash.json`, GPL-3.0), diffed per component with reverted commits removed. Version labels come from the commit message, or from the release date when the message has none (`note` says so). The history has no GI hash fix after 2025-02, so 5.5 to 7.2 is missing.
+Data: the git history of `SilentNightSound/GI-Model-Importer-Assets` (`PlayerCharacterData/<Name>/hash.json`, GPL-3.0), diffed per component with reverted commits removed. Version labels come from the commit message, or from the release date when the message has none (`note` says so). The history has no GI hash fix after 2025-02.
 
 ## Arknights: Endfield
 
-No data. The fixer that matters is EFMI Version 1.1 Fix by Gustav0_ (GameBanana 22185, 1064 likes, 35090 exe downloads, 2026-03-28, ND). It needs XXMI 0.8.0 and EFMI 1.2.0, requires `match_index_count` on every scope, updates hashes per character from data embedded in its source, and only handles mods made with EFMI-Tools. Others: AE12 Mod Batch Fixer (22472), KatTheDev tool (obsolete), WuDunYaKuSya Endfield Mod Repair (releases only, 15 profiles). `ef.json` has the sources, two rules marked not automatable, and the API address to watch.
+321 pairs and 1,238 index counts, all from the mod survey: no fixer publishes its data.
+
+- 1.1 (2026-03) gave every part another hash, and EFMI 1.2.0 skips a part whose section has no `match_index_count`. The fix swaps the hash and adds the count. A mod where fewer than half of the parts are known needs its author.
+- 1.4 changed parts of several characters again, 1.2, 1.3, 1.5 and 1.6 a few.
+- Texture slots moved: 1.2 put slots from 10 up two higher, 1.5 took one off in the main pass, 1.6 put everything from 11 up one higher. Mods that bind slots by number (`ps-t12 = ...`) show wrong colors after. `slots` holds two moves by upload date, and `fixes/slots.rs` shifts only what is bound where the mesh is drawn. Nobody has seen this fix in the game, so it is a possible fix.
+
+The fixer most people use is EFMI Version 1.1 Fix by Gustav0_ (GameBanana 22185, 1064 likes, 35090 exe downloads, 2026-03-28, ND). It needs XXMI 0.8.0 and EFMI 1.2.0, requires `match_index_count` on every scope, updates hashes per character from data embedded in its source, and only handles mods made with EFMI-Tools. Others: AE12 Mod Batch Fixer (22472), KatTheDev tool (obsolete), WuDunYaKuSya Endfield Mod Repair (releases only, 15 profiles). `ef.json` has the sources, two rules marked not automatable, and the API address to watch.
 
 ## Honkai Impact 3rd
 
@@ -156,19 +231,30 @@ GameBanana API, per game id (gi 8552, hsr 18366, zzz 19567, ww 20357, hi3 10349,
 
 `https://gamebanana.com/apiv11/Tool/Index?_nPage=1&_nPerpage=50&_aFilters[Generic_Game]=<id>&_sSort=Generic_Newest`
 
-Keep the highest `_tsDateAdded` seen. A tool is a fixer candidate when its name matches `fix|hash|remap|repair|update|convert` (case insensitive). Show it once as "new fixer" in Tools > Fixes. `Tool/<id>/ProfilePage` gives `_aFiles[]` with names and dates, which is how to notice a new version of a known fixer (for example `gifixversion72.exe`, `hsr_fix33d`). Most are CC BY-NC-ND, so gachamod never copies their code or data: it downloads the author's own file when someone presses Fix and runs it as it is.
+Keep the highest `_tsDateAdded` seen. A tool is a fixer candidate when its name matches `fix|hash|remap|repair|update|convert` (case insensitive). Show it once as "new fixer" in Tools > Fixes. `Tool/<id>/ProfilePage` gives `_aFiles[]` with names and dates, which is how to notice a new version of a known fixer (for example `gifixversion72.exe`, `hsr_fix33d`). Most are CC BY-NC-ND, so gachamod never copies their code or data: it downloads the author's own file when someone presses Fix, asks before the file runs for the first time, and runs it as it is.
 
 ## Running a fixer on a mod
 
-A mod that needs more than a hash swap (status "unfixable" with a `tool`) gets an "Attempt fix" button like any other broken mod: the drawer, the card's menu, Tools > Fixes and its "Attempt fix on N mods". The button never says "Fix", because a fixer may not repair the mod. Nothing opens a browser or a GameBanana page. `lib/fixes.ts` `fixMods` sends hash swaps to `fixes_apply` and the rest to `runFixers`:
+A mod that needs more than a hash swap (status "unfixable" with a `tool`) gets an "Attempt fix" button like any other broken mod: the drawer, the card's menu, Tools > Fixes and its "Attempt fix on N mods". The button never says "Fix", because a fixer may not repair the mod. Nothing opens a browser or a GameBanana page by itself. `lib/fixes.ts` `fixMods` sends hash swaps to `fixes_apply` and the rest to `runFixers`:
 
 1. Get the fixer: a GameBanana tool's newest file (`fixers_download`, only when GameBanana's virus check says clean; pending waits), or a GitHub link's newest Windows release asset or the raw file (`fixers_github`). A copy already in `<data>/fixers/<game>/` is reused. There is one install per fixer: placing a newer version deletes the older version's folder (`fixers::remember`).
-2. A console fixer runs per mod, `fixers_run` (gacha-core `fixers::run_on_mod`): copy every file of the mod into a backup, then run the fixer hidden with the mod folder as its working folder. It gets the mod folder's path and 30 blank lines on stdin (for "press Enter" and path prompts) and is stopped after 2 minutes. `.bat` and `.cmd` go through `cmd /C`, `.py` through the py launcher or a python.exe outside WindowsApps. If nothing changed and the fixer is a single file, a copy of it runs inside the mod folder once more (several fixers only look at the folder they sit in).
-3. A fixer with its own window (PE subsystem 2, `FixerFile.window`; ZZZ Mod Fixer is one) goes through the whole Mods folder by itself, so it opens once for a batch, `fixers_run_all` (`fixers::run_on_mods`). The batch is the mods that were asked for plus every other mod whose health names the same fixer. Each is copied first. Nobody has to close the window: `launch_window` watches the Mods folder and is done once files changed and then stayed the same for 6 seconds, when the window closes, when the player picks "Stop waiting" (`fixers_stop_waiting`), or after 10 minutes. The window is left open.
-4. Compare each mod before and after, trim its backup to what changed (`backups::keep_only`) and record one Undo per mod. The run is remembered per mod (`fixes::note_attempt`, setting `fixes.tried.<game>`: the fixer, the time, files changed).
-5. Health is read again. A mod that is still broken shows what the fixer did ("ZZZ Mod Fixer ran 2 minutes ago and changed no files in this mod") and that it likely needs an update from its author, with "Try again", "Check for an update" and "Mod page". Tools > Fixes leaves such mods out of "Attempt fix on N mods".
+2. Ask before a fixer runs for the first time (see "Asking first" below).
+3. A console fixer runs per mod, `fixers_run` (gacha-core `fixers::run_on_mod`): copy every file of the mod into a backup, then run the fixer hidden with the mod folder as its working folder. It gets the mod folder's path and 30 blank lines on stdin (for "press Enter" and path prompts) and is stopped after 2 minutes. `.bat` and `.cmd` go through `cmd /C`, which gets their path in the variable `GACHAMOD_FIXER` (a tool or mod named "A & B" would run "B"), `.py` through the py launcher or a python.exe outside WindowsApps. If nothing changed and the fixer is a single file, a copy of it runs inside the mod folder once more (several fixers only look at the folder they sit in).
+4. A fixer with its own window (PE subsystem 2, `FixerFile.window`; ZZZ Mod Fixer is one) goes through the whole Mods folder by itself, so it opens once for a batch, `fixers_run_all` (`fixers::run_on_mods`). The batch is the mods that were asked for plus every other mod whose health names the same fixer. Each is copied first. Nobody has to close the window: `launch_window` watches the Mods folder and is done once files changed and then stayed the same for 6 seconds, when the window closes, when the player picks "Stop waiting" (`fixers_stop_waiting`), or after 10 minutes. The window is left open.
+5. Compare each mod before and after, trim its backup to what changed (`backups::keep_only`) and record one Undo per mod. The run is remembered per mod (`fixes::note_attempt`, setting `fixes.tried.<game>`: the fixer, the time, files changed).
+6. Health is read again. A mod that is still broken shows what the fixer did ("ZZZ Mod Fixer ran 2 minutes ago and changed no files in this mod") and that it likely needs an update from its author, with "Try again", "Check for an update" and "Mod page". Tools > Fixes leaves such mods out of "Attempt fix on N mods".
 
 Backups of a fixer run: one folder per mod per run under `<data>/backups/<id>/`, labelled "Ran <fixer> on <mod>", holding only the files the run changed. While the run is going the backup holds every file and its manifest says `open`. If the app is closed mid-run, the next listing of backups trims it to the files that differ from the mod's files now (`backups::settle_open`).
+
+### Asking first
+
+Owner's decision: ask once for each fixer and version, and name who made it.
+
+- The question (`src/screens/tools/FixerConfirm.tsx`, asked by `allowFixers` in `lib/fixes.ts`) lists every new fixer of a run at once, after all are downloaded and before any starts: name, GameBanana member or GitHub owner, page with "Open page", that it's a program gachamod didn't make, and that it runs as administrator when gachamod does. It starts on Cancel. No leaves those mods as they were and says so in the run's one toast; hash swaps and fixers allowed before still run. Two runs ask one after the other, and the second goes by the first answer.
+- Rust holds the line (`crates/gacha-core/src/fixers/consent.rs`): `launch` and `launch_window` take a `Cleared`, which only `consent::clear` gives out. Without a yes `fixers_run` and `fixers_run_all` fail with `Error::AskFirst` (kind "ask_first") before anything is copied. `fixers_question` says what to ask (null: already allowed), `fixers_allow` saves the yes for the files the question saw (`print`). `open_path` refuses files in the fixers folder.
+- A yes is for what the files hold: the SHA-256 of the program that starts and of each file it came with, in `<data>/fixers/allowed.json` (not in the settings table, which a settings file from someone else can write). Another version, a changed or missing file, or a new program or script beside it asks again and says it changed. The same file under another name or id doesn't. A data file written since the download (a log, the fixer's settings) doesn't count. Copies from an older gachamod have no yes, so they ask once. Deleting a fixer under Downloaded fixers takes the yes back.
+- The files are held open (no writing, renaming or deleting) from the check until the fixer has started, its programs until it ends. The copy that runs inside a mod's folder is checked against the original and held the same way.
+- Nothing starts a fixer by itself. An automatic path added later must check `fixers_question` and leave a mod whose fixer still needs a yes to the player.
 
 ### A changed model
 
@@ -200,11 +286,11 @@ WW and GI have one source each, so no cross-source conflicts. Inside one source,
 
 ## Gaps
 
-- GI 5.5 to 7.2 hash data and HSR 3.2/3.3 data exist only in ND licensed tools. gachamod downloads and runs those
-  tools on the mod (see Running a fixer on a mod), and their data isn't copied into gachamod.
-- EF has no extracted data.
-- ZZZ 3.3 has 7 pairs (the hefeng log). 120 of the 585 end-of-chain ZZZ hashes are not in the 3.3 table (86 of them textures, which the table covers only in part). They are unverified, not known wrong. `current: true` marks the others.
-- Jane Doe needs hand work beyond the buffer remap. Mesh changes that cannot be fixed are listed in a ZZZ rule.
+- GI 5.5 to 7.2 hash data and HSR 3.2/3.3 data exist in full only in ND licensed tools. gachamod downloads and runs those
+  tools on the mod (see Running a fixer on a mod), and their data isn't copied into gachamod. The survey fills in the
+  characters that enough authors have made mods for.
+- ZZZ 3.3 has 14 pairs (the hefeng log and the survey). 120 of the 585 end-of-chain ZZZ hashes are not in the 3.3 table (86 of them textures, which the table covers only in part). They are unverified, not known wrong. `current: true` marks the others.
+- Mesh changes that cannot be fixed are listed in a ZZZ rule.
 - WW shape key, hair and MaterialMap fixes are described, not specified. Use the upstream config and tool.
 - The run conventions above are generic. Each real fixer still needs a run on a broken mod (docs/testing.md).
 - The licence (ND) does not allow copying the fixers' data into the app, so it stays in their own files.

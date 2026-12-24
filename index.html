@@ -25,6 +25,7 @@
       html[data-splash="ww"] { background: #080b13; }
       html[data-splash="ef"] { background: #1b1b1b; }
       html[data-splash="pp"] { background: #1b2554; }
+      html[data-splash="hi3"] { background: #13152a; }
       html[data-splash="dot"] { background: #000; }
       html[data-splash="dot"][data-scheme="light"] { background: #fff; }
       html[data-splash="default"] { background: #101012; }
@@ -35,7 +36,7 @@
     </style>
     <script>
       // The look on <html> before the first paint: what lib/theme.ts last applied for the game this window opens on
-      // (localStorage "gm.paint"), else the same look worked out from the saved picks. main.tsx runs it again when a
+      // (localStorage "gm.paint"), else the same look worked out from the saved picks. boot.tsx runs it again when a
       // fresh install's setup picked the games, for the first start.
       window.gmPaint = function () {
         var r = document.documentElement;
@@ -64,7 +65,7 @@
           // needs its saved CSS; without it the game's own theme shows until lib/theme.ts reads the list
           var pick = g("gm.theme." + game);
           if (last && last.custom && typeof last.custom.css === "string" && pick === last.custom.id) custom = last.custom;
-          theme = custom && custom.base ? custom.base : pick && pick !== "auto" && pick.indexOf("custom:") !== 0 ? pick : /^(zzz|gi|hsr|ww|ef|pp)$/.test(game) ? game : "default";
+          theme = custom && custom.base ? custom.base : pick && pick !== "auto" && pick.indexOf("custom:") !== 0 ? pick : /^(zzz|gi|hsr|ww|ef|pp|hi3)$/.test(game) ? game : "default";
           // all themes dark or light (gm.schemeMode), else each theme keeps its own choice; Teyvat, Talos-II, Starsea and
           // the hidden theme are light by default, the rest dark
           c = (custom && custom.scheme) || (all ? mode : null) || g("gm.scheme." + theme) || (theme === "default" ? g("gm.scheme") : null) || (theme === "gi" || theme === "ef" || theme === "pp" || theme === "clay" ? "light" : "dark");
@@ -93,7 +94,7 @@
         var ask = /[?&]intro=(\w+)/.exec(location.search);
         var want = g("gm.intro");
         var own = ask ? ask[1] : want && want !== "theme" ? want : theme;
-        var intros = /^(zzz|gi|hsr|ww|ef|pp|dot|default)$/;
+        var intros = /^(zzz|gi|hsr|ww|ef|pp|hi3|dot|default)$/;
         var id = intros.test(own) ? own : "plain";
         if (!menu && location.hash !== "#kit" && (ask || want !== "0")) r.setAttribute("data-splash", id);
         else r.removeAttribute("data-splash");
