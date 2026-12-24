@@ -1,0 +1,51 @@
+/* The Testing page, the sandbox bar and the feedback form's picture and "also sends" line. Layout only; colours are
+   theme tokens, but for the sandbox bar, which looks the same in every theme. */
+
+/* a sandbox copy: a bar across the top, the window under it */
+:root[data-sandbox] { --sandbox-h: 1.75rem; }
+:root[data-sandbox] .app { height: calc(100vh - var(--sandbox-h)); margin-top: var(--sandbox-h); }
+:root[data-sandbox] .overlay { top: calc(var(--title-h, 42px) + var(--sandbox-h)); }
+.sandbox-bar {
+  --bar: #f7a928; --bar-ink: #1a1200;
+  position: fixed; inset: 0 0 auto; z-index: 60; height: var(--sandbox-h); display: flex; align-items: center; gap: var(--s-3);
+  padding: 0 var(--s-3); background: var(--bar); color: var(--bar-ink); font-size: var(--t-small); white-space: nowrap;
+}
+.sandbox-bar-t { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.sandbox-bar button {
+  height: calc(var(--sandbox-h) - .4rem); padding: 0 var(--s-2); border: 1px solid currentColor; border-radius: var(--radius-sm);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.sandbox-bar button:hover, .sandbox-bar button:focus-visible { background: var(--bar-ink); color: var(--bar); outline: none; }
+
+/* the page */
+.testing .dialog-b { display: flex; flex-direction: column; gap: var(--s-4); }
+.testing-here { margin: 0; color: var(--text-2); }
+.testing-rows { display: flex; flex-direction: column; gap: var(--s-3); margin-top: var(--s-3); }
+.testing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem) auto; align-items: end; gap: var(--s-3); }
+.testing-row > div:first-child { display: flex; flex-direction: column; gap: var(--s-1); }
+.testing-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+.testing-recent { margin-top: var(--s-3); }
+.testing-recent summary { cursor: pointer; color: var(--text-2); }
+.testing-recent ul { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.testing-recent li { display: grid; grid-template-columns: max-content minmax(0, 1fr) 5rem auto auto; align-items: center; gap: var(--s-2) var(--s-3); }
+.testing-recent li > .mono { white-space: nowrap; }
+.testing-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-bottom: var(--s-3); color: var(--text-2); }
+.testing-sum .bad { color: var(--bad); }
+.testing-sum .seg { margin-left: auto; }
+.testing-checks section + section { margin-top: var(--s-4); }
+.testing-checks h4 { margin: 0 0 var(--s-2); font-size: var(--t-meta); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.testing-check { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-2); border-radius: var(--radius-sm); border-left: 3px solid var(--line); }
+.testing-check + .testing-check { margin-top: var(--s-1); }
+.testing-check p { margin: 0; line-height: 1.45; }
+.testing-check[data-r="pass"] { border-left-color: var(--ok); }
+.testing-check[data-r="fail"] { border-left-color: var(--bad); background: var(--surface-2); }
+.testing-check[data-r="skip"] { border-left-color: var(--line-3); }
+.testing-check[data-r="pass"] p, .testing-check[data-r="skip"] p { color: var(--text-2); }
+.testing-check > .field, .testing-check > label { grid-column: 1 / -1; }
+.testing-btns { display: flex; gap: var(--s-1); align-items: start; }
+
+/* the feedback form */
+.feedback-shot { display: flex; align-items: center; gap: var(--s-3); }
+.feedback-shot img { max-height: 7rem; max-width: 60%; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--img-bg); }
+.feedback-more summary { cursor: pointer; color: var(--text-2); font-size: var(--t-small); }
+.feedback-more pre { max-height: 14rem; overflow: auto; margin: var(--s-2) 0 0; padding: var(--s-2); font-size: var(--t-small); background: var(--surface-2); border-radius: var(--radius-sm); white-space: pre-wrap; word-break: break-word; }

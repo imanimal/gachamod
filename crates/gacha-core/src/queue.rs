@@ -47,6 +47,9 @@ pub struct QueueRequest {
     /// newest-first pick chose). Only set when gachamod picked the file itself, never for a file the user picked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alternates: Vec<AltFile>,
+    /// Files of the same mod that go over this one once it is in, in this order (a new .ini for the game's last update).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<AltFile>,
 }
 
 /// Another file of the same GameBanana mod (`QueueRequest::alternates`).
@@ -69,7 +72,9 @@ pub enum ItemState {
     Downloading { received: u64, total: Option<u64> },
     Installing,
     /// The archive held several mods; the UI asks (event variants-needed) and answers with queue_choose.
-    NeedsChoice { candidates: Vec<Candidate> },
+    /// `looks`: they are looks of the same files, so taking all of them is no answer. `home`: they are the mods the files can
+    /// go into, the likeliest first, and a mod of its own.
+    NeedsChoice { candidates: Vec<Candidate>, #[serde(default)] looks: bool, #[serde(default)] home: bool },
     // rename_all above renames variants only, so fields inside a variant need their own name.
     Done { #[serde(rename = "modIds", alias = "mod_ids")] mod_ids: Vec<String> },
     Failed { message: String },
@@ -99,9 +104,12 @@ pub struct QueueItem {
     /// Candidate keys the user picked (NeedsChoice answered).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choose: Vec<String>,
-    /// The install didn't know where the files go and put them in Mods as they came: why.
+    /// Nothing in it was a mod for the game's loader, so nothing went in Mods: what it is (install.rs, `elsewhere`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unsure: Option<String>,
+    pub elsewhere: Option<String>,
+    /// What gachamod can do with those files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<crate::install::NextStep>,
     /// What the install is doing while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<crate::install::InstallProgress>,
@@ -111,16 +119,37 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
+    /// The request for the first file that goes over this one, once this one is in.
+    pub fn follow_up(&self) -> Option<QueueRequest> {
+        let (f, rest) = self.req.then.split_first()?;
+        let mut req = QueueRequest {
+            file_id: f.file_id, url: f.url.clone(), file_name: f.file_name.clone(), size: f.size, md5: f.md5.clone(),
+            alternates: Vec::new(), then: rest.to_vec(), ..self.req.clone()
+        };
+        req.meta.replaces = None;
+        req.meta.setups.clear();
+        if let Some(s) = req.meta.source.as_mut() {
+            s.file_id = Some(f.file_id);
+            s.file_name = Some(f.file_name.clone());
+            s.remote_updated = f.added.or(s.remote_updated);
+        }
+        Some(req)
+    }
     /// Ready to install: the archive is here, or it is a local file or folder.
     pub fn ready_to_install(&self) -> bool {
         self.req.local_path.is_some() || self.archive.as_deref().is_some_and(|a| std::path::Path::new(a).is_file())
     }
     /// Move on to the next alternate file after the current one turned out to hold no mod: the request now points at
-    /// it and the item waits to download it. False when there is no other file to try.
-    pub fn try_next_file(&mut self) -> bool {
+    /// it and the item waits to download it. `later`: the current file goes over the mod's own ones, so it is installed
+    /// after them. False when there is no other file to try.
+    pub fn try_next_file(&mut self, later: bool) -> bool {
         if self.req.alternates.is_empty() { return false; }
         let next = self.req.alternates.remove(0);
-        self.skipped.push(std::mem::take(&mut self.req.file_name));
+        let name = std::mem::take(&mut self.req.file_name);
+        if later {
+            let added = self.req.meta.source.as_ref().and_then(|s| s.remote_updated);
+            self.req.then.insert(0, AltFile { file_id: self.req.file_id, url: std::mem::take(&mut self.req.url), file_name: name, size: self.req.size, md5: self.req.md5.take(), added });
+        } else { self.skipped.push(name); }
         self.req.file_id = next.file_id;
         self.req.url = next.url;
         self.req.file_name = next.file_name;
@@ -244,14 +273,22 @@ impl Queue {
     /// Add a request as a Waiting item. The same GameBanana file already waiting or running is not added twice.
     pub fn add(&mut self, req: QueueRequest) -> QueueItem {
         if req.file_id > 0 && req.local_path.is_none() {
-            if let Some(i) = self.items.iter().find(|i| i.req.game == req.game && i.req.file_id == req.file_id && !i.state.finished()) {
+            if let Some(i) = self.items.iter_mut().find(|i| i.req.game == req.game && i.req.file_id == req.file_id && !i.state.finished()) {
+                // one the player clicked in Browse, and now a .gmod file says how it is set up
+                // (or the same file opened again: what was picked last counts)
+                if i.state != ItemState::Installing {
+                    let have = &mut i.req.meta.setups;
+                    for s in req.meta.setups {
+                        match have.iter().position(|h| h.sidecar.id == s.sidecar.id) { Some(k) => have[k] = s, None => have.push(s) }
+                    }
+                }
                 return i.clone();
             }
         }
         if self.next_id == 0 { self.next_id = 1; }
         let item = QueueItem {
             id: self.next_id, req, state: ItemState::Waiting, added_at: crate::db::now(), finished_at: None,
-            archive: None, staging: None, choose: Vec::new(), progress: None, unsure: None, skipped: Vec::new(),
+            archive: None, staging: None, choose: Vec::new(), progress: None, elsewhere: None, next: None, skipped: Vec::new(),
         };
         self.next_id += 1;
         self.items.push(item.clone());
@@ -355,7 +392,7 @@ mod tests {
         let c = q.add(req(3));
         assert_eq!(q.add(req(1)).id, a.id, "the same file is not queued twice");
         q.set_state(a.id, ItemState::Downloading { received: 3, total: Some(10) });
-        q.set_state(b.id, ItemState::NeedsChoice { candidates: vec![Candidate { key: "x".into(), label: "X".into(), ..Default::default() }] });
+        q.set_state(b.id, ItemState::NeedsChoice { candidates: vec![Candidate { key: "x".into(), label: "X".into(), ..Default::default() }], looks: false, home: false });
         q.get_mut(b.id).unwrap().staging = Some("Z:/nowhere/staging".into());
         q.set_state(c.id, ItemState::Failed { message: "no".into() });
         for i in &q.items { save_item(&db, i).unwrap(); }
@@ -381,6 +418,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_ini_follows_the_main_file() {
+        let mut q = Queue::default();
+        let mut r = req(9);
+        r.file_name = "patch_1-1_ini_files.zip".into();
+        r.meta.source = Some(crate::model::ModSource { file_id: Some(9), file_name: Some(r.file_name.clone()), remote_updated: Some(900), ..Default::default() });
+        r.alternates = vec![AltFile { file_id: 8, url: "u8".into(), file_name: "muscles.zip".into(), added: Some(500), ..Default::default() }];
+        let id = q.add(r).id;
+        let i = q.get_mut(id).unwrap();
+        assert!(i.follow_up().is_none());
+        assert!(i.try_next_file(true));
+        assert!(i.skipped.is_empty(), "it isn't passed over, it comes later");
+        assert_eq!((i.req.file_id, i.req.meta.source.as_ref().and_then(|s| s.remote_updated)), (8, Some(500)));
+        let next = i.follow_up().unwrap();
+        assert_eq!((next.file_id, next.file_name.as_str(), next.alternates.len(), next.then.len()), (9, "patch_1-1_ini_files.zip", 0, 0));
+        assert_eq!(next.meta.source.unwrap().remote_updated, Some(900));
+    }
+
+    #[test]
     fn a_file_with_no_mod_moves_on_to_the_next() {
         let mut r = req(1);
         r.file_name = "xingqiu_blend.7z".into();
@@ -391,13 +446,13 @@ mod tests {
         let i = q.get_mut(a.id).unwrap();
         i.archive = Some("Z:/downloads/1-xingqiu_blend.7z".into());
         i.state = ItemState::Installing;
-        assert!(i.try_next_file());
+        assert!(i.try_next_file(false));
         assert_eq!((i.req.file_id, i.req.file_name.as_str(), i.req.size), (2, "outfit_v111.7z", 20));
         assert_eq!(i.req.meta.source.as_ref().unwrap().file_id, Some(2));
         assert_eq!(i.req.meta.source.as_ref().unwrap().remote_updated, Some(99));
         assert_eq!(i.skipped, vec!["xingqiu_blend.7z".to_string()]);
         assert!(i.archive.is_none() && i.state == ItemState::Waiting);
-        assert!(!i.try_next_file(), "nothing left to try");
+        assert!(!i.try_next_file(false), "nothing left to try");
 
         let json = serde_json::to_value(&*i).unwrap();
         assert!(json["req"].get("alternates").is_none());

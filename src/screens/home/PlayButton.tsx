@@ -3,10 +3,11 @@
 // up with a toast), Running (disabled, shows the time),
 // and Set up (no folder yet: installs the mod loader when XXMI can, else goes to Settings). Ctrl+Enter and the controller's Menu button click `.side .play-btn`.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, IconButton, Menu } from "../../ui/kit";
+import { Button, Menu } from "../../ui/kit";
 import { Popover } from "../../ui/Popover";
 import { menuHandler } from "../../ui/ContextMenu";
-import { canInstallLoader, installLoaders, useSetup } from "../../lib/setup";
+import { canInstallLoader, installLoaders, pickGameFolder, useSetup } from "../../lib/setup";
+import { useFitText } from "../../ui/fitText";
 import { toast } from "../../ui/toast";
 import { app as appApi, errorText, games, launchConfig, settings, xxmi, type GameState } from "../../lib/api";
 import { allGames, go, useGame } from "../../lib/store";
@@ -17,7 +18,7 @@ import { openProblems } from "../library/problemsPlace";
 import { KICK_WARN, setKickFixDone } from "../../lib/kickFix";
 import { askKick } from "./KickWarning";
 import { gameName, gameShort } from "../../lib/games";
-import { t, tn } from "../../lib/i18n";
+import { english, t, tn } from "../../lib/i18n";
 import { note as noteUsage } from "../../lib/telemetry";
 import "./home.css";
 
@@ -29,6 +30,8 @@ let version = 0;
 const changed = () => { version++; subs.forEach((f) => f()); };
 /** Starting gives up after this long without the game running. */
 const GIVE_UP_MS = 60_000;
+/** XXMI Launcher closes by itself once the game runs. Closed for this long without one, none is coming. */
+const XXMI_GONE_MS = 8_000;
 const useLaunchState = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => version);
 
 /** Folders are in place to start this game. */
@@ -73,12 +76,16 @@ export async function play(game: GameState, vanilla = false, needsYou?: () => vo
   changed();
   // still Starting a minute after the launch went out (this same press): stop waiting and say so, once for every
   // Play button. A Steam copy can spend a while inside games.launch first, so the minute starts after it
-  const giveUp = () => window.setTimeout(() => {
+  const stop = () => {
     if (starting.get(game.id) !== stamp) return;
     starting.delete(game.id);
     changed();
     void gaveUp(game, vanilla, needsYou);
-  }, GIVE_UP_MS);
+  };
+  const giveUp = () => {
+    window.setTimeout(stop, GIVE_UP_MS);
+    if (game.viaXxmi && !vanilla) void xxmiGone(() => starting.get(game.id) === stamp).then((gone) => { if (gone) stop(); });
+  };
   try {
     if (!vanilla) await shuffleBeforePlay(game.id);
     const note = await games.launch(game.id, vanilla);
@@ -93,8 +100,29 @@ export async function play(game: GameState, vanilla = false, needsYou?: () => vo
     starting.delete(game.id);
     changed();
     needsYou?.();
-    toast(errorText(e), true);
+    const en = english(errorText(e));
+    const missing = /^Can't find .* on this PC/.test(en);
+    toast(errorText(e), true,
+      missing ? { label: t("Pick the game folder"), run: () => void pickGameFolder(game.id) }
+      // something (often an antivirus) removed the launcher: one press puts it back
+      : game.xxmi && /XXMI Launcher's exe is missing/.test(en) ? { label: t("Install again"), run: () => void installLoaders([game.id]) }
+      // the admin prompt was refused: pressing this asks again
+      : /admin prompt/.test(en) ? { label: t("Try again"), run: () => { const g = allGames().find((x) => x.id === game.id); if (g) void play(g, vanilla); } } : undefined);
   }
+}
+
+/** Whether XXMI Launcher opened and closed again without the game, watched for as long as `waiting` says. */
+async function xxmiGone(waiting: () => boolean): Promise<boolean> {
+  let seen = false, closed = 0;
+  while (waiting()) {
+    await new Promise((r) => window.setTimeout(r, 1500));
+    const open = (await xxmi.status().catch(() => null))?.running;
+    if (open) { seen = true; closed = 0; } else if (open === false && seen) {
+      closed ||= Date.now();
+      if (Date.now() - closed >= XXMI_GONE_MS) return waiting();
+    }
+  }
+  return false;
 }
 
 /** The game still isn't running a minute after Play: say so in one line, with what can hold it behind the toast's
@@ -108,7 +136,7 @@ async function gaveUp(game: GameState, vanilla: boolean, needsYou?: () => void) 
   const text = open === true ? t("{game} didn't start. XXMI Launcher is still open and may be waiting for an answer", { game: name })
     : open === false ? t("{game} didn't start, and XXMI Launcher has closed", { game: name })
     : t("{game} didn't start. A launcher may be waiting for an answer", { game: name });
-  const detail = t("Nothing ran the game within a minute of pressing Play. A window waiting for an answer (an update, a login, an error) can hold it, so check the taskbar for one.");
+  const detail = open === false ? t("XXMI Launcher closes when the game has started, or when it can't start it. Open it to see what it says.") : t("Nothing ran the game within a minute of pressing Play. A window waiting for an answer (an update, a login, an error) can hold it, so check the taskbar for one.");
   needsYou?.();
   toast(text, true,
     viaXxmi ? { label: t("Open XXMI Launcher"), run: () => { xxmi.open().catch((e) => toast(errorText(e), true)); } } : again,
@@ -121,6 +149,8 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   const [, tick] = useState(0);
   const [menu, setMenu] = useState(false);
   const more = useRef<HTMLSpanElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useFitText(root, ".play-btn > .btn-t");
   const id = game?.id;
   const isRunning = !!game?.running;
 
@@ -159,7 +189,7 @@ export function PlayButton({ big = false }: { big?: boolean }) {
 
   if (!canPlay(game)) {
     return (
-      <div className={cls}>
+      <div ref={root} className={cls}>
         {canInstallLoader(game)
           ? <Button className="play-btn play-setup" variant="primary" size="lg" icon="install" busy={setup.running} progress={setup.step?.overall}
               title={t("Installs XXMI Launcher and {game}'s mod loader", { game: gameShort(game) })} onClick={() => void installLoaders([game.id])}>{t("Set up")}</Button>
@@ -175,7 +205,8 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   const waitMs = isStarting ? Date.now() - (startTime ?? Date.now()) : 0;
   const slow = waitMs >= STUCK_MS;
   const name = gameName(game);
-  const label = isRunning ? t("Running {time}", { time: elapsed(ranMs) }) : isStarting ? t("Starting") : t("Play");
+  // the sidebar's button is too narrow for both side by side, in any language
+  const label = isRunning ? (big ? t("Running {time}", { time: elapsed(ranMs) }) : <span className="play-run"><b>{t("Running")}</b><span>{elapsed(ranMs)}</span></span>) : isStarting ? t("Starting") : t("Play");
   const tip = isRunning && ranMs >= 4 * 3600_000 ? tn(Math.floor(ranMs / 3600_000), "Running for {n} hour. Maybe drink some water", "Running for {n} hours. Maybe drink some water")
     : isRunning ? t("{game} is running ({time})", { game: name, time: elapsed(ranMs) })
     // Home's big button shows HOLD.game under it, so the tip doesn't repeat it
@@ -196,13 +227,16 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   ];
 
   return (
-    <div className={`${cls}${isRunning ? " running" : ""}${isStarting ? " starting" : ""}`} style={big && slow ? { flexWrap: "wrap" } : undefined}
+    <div ref={root} className={`${cls}${isRunning ? " running" : ""}${isStarting ? " starting" : ""}`} style={big && slow ? { flexWrap: "wrap" } : undefined}
       onContextMenu={menuHandler(() => startItems(() => {}).map(({ hint, ...it }) => ({ ...it, title: hint })))}>
       <Button className="play-btn" variant="primary" size="lg" icon={isRunning ? "zap" : "play"} busy={isStarting}
         disabled={isRunning} title={tip} onClick={() => void play(game)}>{label}</Button>
       <span ref={more} className="play-more-w">
-        <IconButton className="play-more" icon="caretDown" variant="primary" size="lg" label={t("More ways to start")} title={t("More ways to start: without mods, XXMI Launcher, launch options")} on={menu}
-          onClick={() => setMenu((m) => !m)} />
+        {/* three lines that turn into an arrow while the list is open (shell.css, .play-morph) */}
+        <button type="button" className={`ibtn btn-primary btn-lg play-more${menu ? " on" : ""}`} aria-label={t("More ways to start")} title={t("More ways to start: without mods, XXMI Launcher, launch options")}
+          aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+          <svg className="i play-morph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5 L19.5 6.5" /><path d="M4.5 12 L19.5 12" /><path d="M4.5 17.5 L19.5 17.5" /></svg>
+        </button>
       </span>
       {big && slow && <p className="hint" role="status" style={{ flexBasis: "100%", maxWidth: "18rem", margin: 0 }}>{HOLD.game}</p>}
       {menu && (

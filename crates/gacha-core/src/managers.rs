@@ -127,11 +127,19 @@ fn field(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-/// What managers write when nothing was set: XX Mod Manager's "Unknown" and "no description", Peaky's
+/// A character as Peaky Mod Manager spells it ("ZhuYuan", "Seith", "Anby0"), as others do.
+pub(crate) fn peaky_character(name: &str) -> String {
+    match name { "Seith" => return "Seth".into(), "Anby0" => return "Soldier 0 - Anby".into(), _ => {} }
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() { if i > 0 && c.is_uppercase() && !out.ends_with(' ') { out.push(' '); } out.push(c); }
+    out
+}
+
+/// What managers write when nothing was set: XX Mod Manager's "Unknown", "no description" and "no url", Peaky's
 /// "No description provided.", ZZZ Mod Manager's sample text, WuWa's "*Uncategorized".
 fn is_placeholder(s: &str) -> bool {
     let l = s.trim().trim_end_matches('.').to_lowercase();
-    matches!(l.as_str(), "0000-00-00" | "unknown" | "none" | "null" | "n/a" | "no description" | "no description provided"
+    matches!(l.as_str(), "0000-00-00" | "unknown" | "none" | "null" | "n/a" | "no description" | "no url" | "no description provided"
         | "this is a description of my mod" | "*uncategorized" | "uncategorized")
 }
 
@@ -198,6 +206,15 @@ pub fn is_cover_name(name: &str) -> bool {
 }
 
 /// A file in `dir` named `want` in any case.
+/// A file or folder a manager (or gachamod) adds to a mod's folder: not the mod's own.
+pub(crate) fn is_managers_file(name: &str, dir: bool) -> bool {
+    let l = name.to_lowercase();
+    if dir { return matches!(l.as_str(), "\u{2b22}hestia" | ".d3dxmeta" | "disabled_imm_ini_backup" | ".git"); }
+    l == crate::model::SIDECAR_FILE || l.starts_with(".gachamod") || l.starts_with(".jasm_") || l.ends_with("_managed_backup")
+        || matches!(l.as_str(), "ssi.txt" | "skinselectimpact.txt" | "mod.json" | "modinfo.json" | "info.json" | ".zmm-meta.json" | "modmeta.json"
+            | "gimm.json" | "gimm.jsonc" | "modname" | "modlink" | "icon.png" | "fav" | ".d3dxmod" | "desktop.ini" | "thumbs.db")
+}
+
 fn find_file(names: &[String], want: &str) -> Option<String> { names.iter().find(|n| n.eq_ignore_ascii_case(want)).cloned() }
 
 fn set<T>(slot: &mut Option<T>, v: Option<T>) { if slot.is_none() { *slot = v; } }
@@ -207,9 +224,44 @@ pub fn read(dir: &Path) -> Option<Foreign> {
     let names: Vec<String> = fs::read_dir(dir).ok()?.flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut f = own(dir, &names);
+    // the folder above: d3dxSkinManage-Plus' container, Fairy's "<Character> - <Skin>" folder, No Reload's group folder
+    if let Some(parent) = dir.parent() {
+        if !f.managers.contains(&"d3dxSkinManage-Plus") { d3dx(parent, false, &mut f); }
+        if let Some(c) = read_json(&parent.join("category.json")).and_then(|v| field(&v, &["character_id"])) {
+            if !f.managers.contains(&"Fairy's Secret Folder") { f.managers.push("Fairy's Secret Folder"); }
+            set(&mut f.character, Some(c.replace('_', " ")));
+        }
+        if let Some(g) = read_text(&parent.join("groupname")) {
+            if !f.managers.contains(&"No Reload Mod Manager") { f.managers.push("No Reload Mod Manager"); }
+            set(&mut f.character, Some(g));
+        }
+    }
+    if f.preview.is_none() {
+        let mut covers: Vec<&String> = names.iter().filter(|n| is_cover_name(n)).collect();
+        covers.sort_by_key(|n| (!n.to_lowercase().starts_with(".jasm_cover"), n.to_lowercase()));
+        f.preview = covers.first().map(|n| n.to_string());
+    }
+    find_link(&mut f);
+    (!f.managers.is_empty()).then_some(f)
+}
+
+/// The page a mod is from, in the fields the managers' files have for it or where its name goes.
+fn find_link(f: &mut Foreign) {
+    // a link typed where the name goes (a title or CustomName pasted from the browser) is the mod's page
+    if f.name.as_deref().is_some_and(|n| n.starts_with("http://") || n.starts_with("https://") || gb_mod_id(n).is_some()) {
+        let link = f.name.take();
+        set(&mut f.url, link);
+    }
+    if f.gb_mod_id.is_none() { f.gb_mod_id = f.url.as_deref().and_then(gb_mod_id); }
+}
+
+/// What other managers wrote in this folder (`names`: its files) for it as one mod, or that SkinSelectImpact keeps a
+/// mod there. No manager in it when there is nothing: files for a folder of several mods don't count.
+pub(crate) fn own(dir: &Path, names: &[String]) -> Foreign {
     let mut f = Foreign::default();
 
-    if let Some(v) = find_file(&names, ".JASM_ModConfig.json").and_then(|n| read_json(&dir.join(n))) {
+    if let Some(v) = find_file(names, ".JASM_ModConfig.json").and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("JASM");
         set(&mut f.name, field(&v, &["CustomName"]));
         set(&mut f.author, field(&v, &["Author"]));
@@ -229,9 +281,9 @@ pub fn read(dir: &Path) -> Option<Foreign> {
             f.preferences = o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_string()))).take(200).collect();
         }
     }
-    ssi(dir, &names, &mut f);
-    if let Some(v) = find_file(&names, "mod.json").and_then(|n| read_json(&dir.join(n))) { mod_json(dir, &names, &v, &mut f); }
-    if let Some(v) = find_file(&names, "modinfo.json").and_then(|n| read_json(&dir.join(n))) {
+    ssi(dir, names, &mut f);
+    if let Some(v) = find_file(names, "mod.json").and_then(|n| read_json(&dir.join(n))) { mod_json(dir, names, &v, &mut f); }
+    if let Some(v) = find_file(names, "modinfo.json").and_then(|n| read_json(&dir.join(n))) {
         // Peaky writes every key, so name, title and modType together tell it from any other modinfo.json
         if ["name", "title", "modType", "coverImage"].iter().all(|k| v.get(*k).is_some()) {
             f.managers.push("Peaky Mod Manager");
@@ -240,11 +292,11 @@ pub fn read(dir: &Path) -> Option<Foreign> {
             set(&mut f.notes, field(&v, &["description"]));
             set(&mut f.preview, field(&v, &["coverImage"]).and_then(|p| picture_in(dir, &p)));
             let kind = field(&v, &["modType"]);
-            if kind.as_deref() == Some("Character") { set(&mut f.character, field(&v, &["character"])); } else { set(&mut f.category, kind); }
+            if kind.as_deref() == Some("Character") { set(&mut f.character, field(&v, &["character"]).map(|c| peaky_character(&c))); } else { set(&mut f.category, kind); }
         }
     }
     hestia(dir, &mut f);
-    if let Some(v) = find_file(&names, "info.json").and_then(|n| read_json(&dir.join(n))) {
+    if let Some(v) = find_file(names, "info.json").and_then(|n| read_json(&dir.join(n))) {
         if v.get("actual_name").is_some() || v.get("is_safe").is_some() || v.get("is_pinned").is_some() {
             f.managers.push("EMMM");
             set(&mut f.name, field(&v, &["actual_name"]));
@@ -260,8 +312,8 @@ pub fn read(dir: &Path) -> Option<Foreign> {
             if let Some(m) = v.get("metadata") { set(&mut f.url, gb_link_in(m)); }
         }
     }
-    d3dx(dir, &mut f);
-    if let Some(v) = find_file(&names, ".zmm-meta.json").and_then(|n| read_json(&dir.join(n))) {
+    d3dx(dir, true, &mut f);
+    if let Some(v) = find_file(names, ".zmm-meta.json").and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("Fairy's Secret Folder");
         set(&mut f.gb_mod_id, field(&v, &["gb_mod_id"]).and_then(|s| s.parse().ok()).filter(|&n: &u64| n > 0));
         set(&mut f.url, field(&v, &["source_url"]));
@@ -270,49 +322,28 @@ pub fn read(dir: &Path) -> Option<Foreign> {
         if f.tags.is_empty() { f.tags = list(&v, "tags"); }
         set(&mut f.installed_at, field(&v, &["downloaded_at"]).and_then(|s| s.parse().ok()));
     }
-    if let Some(v) = find_file(&names, "modmeta.json").and_then(|n| read_json(&dir.join(n))) {
+    if let Some(v) = find_file(names, "modmeta.json").and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("WZMM");
         set(&mut f.character, field(&v, &["character"]));
         set(&mut f.author, field(&v, &["author"]));
         set(&mut f.preview, field(&v, &["previewUrl"]).filter(|p| p.starts_with("https://")));
     }
-    if let Some(v) = find_file(&names, "GIMM.json").or_else(|| find_file(&names, "GIMM.jsonc")).and_then(|n| read_json(&dir.join(n))) {
+    if let Some(v) = find_file(names, "GIMM.json").or_else(|| find_file(names, "GIMM.jsonc")).and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("GIMM");
         set(&mut f.name, field(&v, &["name"]));
         set(&mut f.character, field(&v, &["character"]));
         set(&mut f.author, field(&v, &["author"]));
         set(&mut f.version, field(&v, &["version"]));
     }
-    if let Some(n) = find_file(&names, "modname").and_then(|n| read_text(&dir.join(n))) {
+    if let Some(n) = find_file(names, "modname").and_then(|n| read_text(&dir.join(n))) {
         f.managers.push("No Reload Mod Manager");
         set(&mut f.name, Some(n));
-        f.favorite |= find_file(&names, "fav").is_some();
-        set(&mut f.url, find_file(&names, "modlink").and_then(|n| read_text(&dir.join(n))).filter(|u| u.starts_with("http")));
-        set(&mut f.preview, find_file(&names, "icon.png"));
+        f.favorite |= find_file(names, "fav").is_some();
+        set(&mut f.url, find_file(names, "modlink").and_then(|n| read_text(&dir.join(n))).filter(|u| u.starts_with("http")));
+        set(&mut f.preview, find_file(names, "icon.png"));
     }
-    // the folder above: Fairy's "<Character> - <Skin>" folder, No Reload's group folder
-    if let Some(parent) = dir.parent() {
-        if let Some(c) = read_json(&parent.join("category.json")).and_then(|v| field(&v, &["character_id"])) {
-            if !f.managers.contains(&"Fairy's Secret Folder") { f.managers.push("Fairy's Secret Folder"); }
-            set(&mut f.character, Some(c.replace('_', " ")));
-        }
-        if let Some(g) = read_text(&parent.join("groupname")) {
-            if !f.managers.contains(&"No Reload Mod Manager") { f.managers.push("No Reload Mod Manager"); }
-            set(&mut f.character, Some(g));
-        }
-    }
-    if f.preview.is_none() {
-        let mut covers: Vec<&String> = names.iter().filter(|n| is_cover_name(n)).collect();
-        covers.sort_by_key(|n| (!n.to_lowercase().starts_with(".jasm_cover"), n.to_lowercase()));
-        f.preview = covers.first().map(|n| n.to_string());
-    }
-    // a link typed where the name goes (a title or CustomName pasted from the browser) is the mod's page
-    if f.name.as_deref().is_some_and(|n| n.starts_with("http://") || n.starts_with("https://") || gb_mod_id(n).is_some()) {
-        let link = f.name.take();
-        set(&mut f.url, link);
-    }
-    if f.gb_mod_id.is_none() { f.gb_mod_id = f.url.as_deref().and_then(gb_mod_id); }
-    (!f.managers.is_empty()).then_some(f)
+    find_link(&mut f);
+    f
 }
 
 /// SkinSelectImpact: `SSI.txt` beside the mod's files, the older `SkinSelectImpact.txt` or `Url.txt`, and the
@@ -403,10 +434,10 @@ fn hestia(dir: &Path, f: &mut Foreign) {
     set(&mut f.installed_at, field(&v, &["created_at"]).and_then(|d| parse_date(&d)));
 }
 
-/// d3dxSkinManage-Plus: `.d3dxmeta/info.json` in the mod's container (the folder itself or the one above).
-fn d3dx(dir: &Path, f: &mut Foreign) {
-    let Some((root, v)) = [Some(dir), dir.parent()].into_iter().flatten()
-        .find_map(|r| read_json(&r.join(".d3dxmeta").join("info.json")).map(|v| (r, v))) else { return };
+/// d3dxSkinManage-Plus: `.d3dxmeta/info.json` in the mod's container, which is the mod's folder (`itself`) or the one
+/// above it.
+fn d3dx(root: &Path, itself: bool, f: &mut Foreign) {
+    let Some(v) = read_json(&root.join(".d3dxmeta").join("info.json")) else { return };
     if !field(&v, &["kind"]).is_some_and(|k| k.starts_with("d3dxSkinManage")) { return; }
     f.managers.push("d3dxSkinManage-Plus");
     let info = v.get("info").unwrap_or(&Value::Null);
@@ -420,7 +451,7 @@ fn d3dx(dir: &Path, f: &mut Foreign) {
     if f.tags.is_empty() { f.tags = list(info, "tags"); }
     // age ratings G, P, R and X: R and X are adult
     f.nsfw |= field(info, &["age_rating"]).is_some_and(|r| r.eq_ignore_ascii_case("R") || r.eq_ignore_ascii_case("X"));
-    if root == dir {
+    if itself {
         let first = v.get("previews").and_then(Value::as_array).and_then(|a| a.iter().find_map(|x| x.as_str()));
         set(&mut f.preview, first.and_then(|p| picture_rel(root, &format!(".d3dxmeta/previews/{p}"))));
     }
@@ -539,8 +570,20 @@ pub struct ForeignImport {
     pub notes: Vec<String>,
 }
 
-fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, crate::db::Db>> {
+#[track_caller]
+fn lock(db: &Shared) -> Result<crate::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
+}
+
+/// What other managers know about a mod gachamod has. One that is a variant of a mod they keep as one (`around`, found
+/// by a scan from before gachamod took those for one mod) has its details from there. Only the first gets the name and
+/// the page: the others are told apart by theirs, and an update is offered once.
+fn details(dir: &Path, around: Option<&(std::path::PathBuf, bool)>) -> Option<Foreign> {
+    let Some((whole, first)) = around else { return read(dir) };
+    let f = read(whole)?;
+    // a picture is named from the folder it is in
+    let preview = f.preview.clone().filter(|p| p.starts_with("https://"));
+    if *first { Some(Foreign { preview, ..f }) } else { Some(Foreign { preview, name: None, url: None, gb_mod_id: None, ..f }) }
 }
 
 /// The mod folders with another manager's details, and what an import would do. Reads only.
@@ -548,8 +591,8 @@ pub fn detect(db: &Shared, game: &str) -> Result<ForeignInfo> {
     let (root, m) = { let d = lock(db)?; (crate::games::mods_dir(&d, game)?, library::matcher(&d, game)?) };
     let mut counts: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut fillable = 0;
-    for (dir, rel) in library::mod_dirs(&root) {
-        let Some(f) = read(&dir) else { continue };
+    for (dir, rel, around) in crate::progress::each(library::mods_around(&root, Some(&m))) {
+        let Some(f) = details(&dir, around.as_ref()) else { continue };
         for x in &f.managers { *counts.entry(x).or_default() += 1; }
         let Some(mut sc) = library::read_sidecar(&dir) else { fillable += 1; continue };
         let default = library::display_folder(rel.rsplit('/').next().unwrap_or(&rel)).to_string();
@@ -564,12 +607,10 @@ pub fn detect(db: &Shared, game: &str) -> Result<ForeignInfo> {
 pub fn import(db: &Shared, game: &str) -> Result<ForeignImport> {
     let (root, m) = { let d = lock(db)?; (crate::games::mods_dir(&d, game)?, library::matcher(&d, game)?) };
     let mut out = ForeignImport::default();
-    let dirs = library::mod_dirs(&root);
-    let total = dirs.len();
+    let dirs = library::mods_around(&root, Some(&m));
     // the mods fill most of the bar, the rescan after them the rest
-    for (n, (dir, rel)) in dirs.into_iter().enumerate() {
-        crate::progress::step(n * 9, total * 10);
-        let Some(f) = read(&dir) else { continue };
+    crate::progress::part(0.0, 0.7, || for (dir, rel, around) in crate::progress::each(dirs) {
+        let Some(f) = details(&dir, around.as_ref()) else { continue };
         for x in &f.managers { if !out.managers.iter().any(|y| y == x) { out.managers.push(x.to_string()); } }
         let Some(before) = library::read_sidecar(&dir) else { out.changed += 1; continue };
         let mut sc = before.clone();
@@ -579,24 +620,27 @@ pub fn import(db: &Shared, game: &str) -> Result<ForeignImport> {
             Ok(()) => { out.changed += 1; out.undo.push(SidecarBack { rel, sidecar: before }); }
             Err(e) => out.notes.push(format!("Couldn't update {}: {e}", sc.name)),
         }
-    }
-    crate::progress::part(0.9, 1.0, || library::scan(db, game))?;
+    });
+    crate::progress::aside(0.7, 1.0, || library::scan(db, game))?;
     Ok(out)
 }
 
 /// Put back the sidecars an import replaced, then rescan.
 pub fn undo(db: &Shared, game: &str, items: &[SidecarBack]) -> Result<()> {
     let root = { let d = lock(db)?; crate::games::mods_dir(&d, game)? };
-    for it in items {
-        let mut dir = root.clone();
-        for part in it.rel.split('/') {
-            if part.is_empty() || part == "." || part == ".." || part.contains(':') { return Err(Error::Invalid("That folder path looks wrong".into())); }
-            dir.push(part);
+    crate::progress::part(0.0, 0.5, || -> Result<()> {
+        for it in crate::progress::each(items) {
+            let mut dir = root.clone();
+            for part in it.rel.split('/') {
+                if part.is_empty() || part == "." || part == ".." || part.contains(':') { return Err(Error::Invalid("That folder path looks wrong".into())); }
+                dir.push(part);
+            }
+            // only where the same mod still is
+            if library::read_sidecar(&dir).is_some_and(|now| now.id == it.sidecar.id) { library::write_sidecar(&dir, &it.sidecar)?; }
         }
-        // only where the same mod still is
-        if library::read_sidecar(&dir).is_some_and(|now| now.id == it.sidecar.id) { library::write_sidecar(&dir, &it.sidecar)?; }
-    }
-    library::scan(db, game)?;
+        Ok(())
+    })?;
+    crate::progress::aside(0.5, 1.0, || library::scan(db, game))?;
     Ok(())
 }
 

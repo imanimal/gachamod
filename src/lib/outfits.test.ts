@@ -1,7 +1,7 @@
 // Tests for reading an official outfit from a mod's name (the same cases as outfits.rs, so Browse and the library
 // agree), and for looking outfits up.
 import { describe, expect, it } from "vitest";
-import { USUAL_LOOK, findOutfit, modOutfit, outfitFromName, outfitFromNames, outfitsOf, pickedSkin, skinOf, skinTabsOf, words } from "./outfits";
+import { USUAL_LOOK, findOutfit, modOutfit, outfitDropPatch, outfitFromName, outfitFromNames, outfitsOf, pickedSkin, skinOf, skinTabsOf, words } from "./outfits";
 
 const id = (game: string, ch: string, name: string) => outfitFromName(game, ch, name)?.id ?? null;
 
@@ -67,5 +67,19 @@ describe("outfits", () => {
     expect(pickedSkin(undefined, tabs)).toBe(USUAL_LOOK);
     expect(pickedSkin("gunnhildrs-legacy", tabs)).toBe("gunnhildrs-legacy");
     expect(pickedSkin("nope", tabs)).toBe(USUAL_LOOK);
+  });
+
+  it("knows what a drop on an outfit tab changes", () => {
+    const found = { character: "Belle", outfit: "summer-skies", outfitSet: false };
+    // another tab: that outfit as the user's pick
+    expect(outfitDropPatch(found, "belle", "brilliance-of-stars")).toEqual({ outfit: "brilliance-of-stars" });
+    expect(outfitDropPatch(found, "Belle", USUAL_LOOK)).toEqual({ outfit: USUAL_LOOK });
+    // the tab it is under already, found or picked: nothing to do, so the tab doesn't light up
+    expect(outfitDropPatch(found, "Belle", "summer-skies")).toBeNull();
+    expect(outfitDropPatch({ character: "Belle", outfit: "summer-skies", outfitSet: true }, "Belle", "summer-skies")).toBeNull();
+    expect(outfitDropPatch({ character: "Belle", outfit: null, outfitSet: false }, "Belle", USUAL_LOOK)).toBeNull();
+    // someone else's mod moves to the character too
+    expect(outfitDropPatch({ character: "Wise", outfit: null, outfitSet: false }, "Belle", "summer-skies")).toEqual({ character: "Belle", outfit: "summer-skies" });
+    expect(outfitDropPatch({ character: null, outfit: null, outfitSet: false }, "Belle", USUAL_LOOK)).toEqual({ character: "Belle", outfit: USUAL_LOOK });
   });
 });

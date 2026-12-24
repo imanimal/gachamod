@@ -26,9 +26,11 @@ function mods(e: KeyboardEvent): string[] {
 
 /** `bareF`: F1 to F24 may stand alone (the skin menu's key). `keep`: the field can't be emptied. `reloadKey`: the
  *  game's reload key, refused (F10 when no game is given). `reset`: the usual key, with a button back to it. */
-export function HotkeyField({ label, value, onChange, taken, hint, bareF, keep, reloadKey = "F10", reset }:
+export function HotkeyField({ label, value, onChange, taken, hint, bareF, keep, reloadKey = "F10", reset, onCancel }:
   { label?: ReactNode; value: string; onChange: (v: string) => void; taken?: string | null; hint?: ReactNode; bareF?: boolean; keep?: boolean;
-    reloadKey?: string; reset?: string }) {
+    reloadKey?: string; reset?: string;
+    /** Esc: called instead of only leaving the field. */
+    onCancel?: () => void }) {
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState("");
   const [problem, setProblem] = useState("");
@@ -39,7 +41,7 @@ export function HotkeyField({ label, value, onChange, taken, hint, bareF, keep, 
     if (e.key === "Tab" || (e.key === "Enter" && !mods(e).length)) { setPartial(""); return; }
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === "Escape") { (e.target as HTMLInputElement).blur(); return; }
+    if (e.key === "Escape") { if (onCancel) onCancel(); else (e.target as HTMLInputElement).blur(); return; }
     const m = mods(e);
     if (!m.length && (e.key === "Backspace" || e.key === "Delete")) { if (!keep) { onChange(""); setProblem(""); } return; }
     const key = keyOf(e.code);

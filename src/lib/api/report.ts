@@ -15,7 +15,35 @@ export interface ReportState {
 }
 
 export type FeedbackKind = "problem" | "idea" | "other";
-export interface Feedback { kind: FeedbackKind; text: string; contact?: string; logs: boolean; screen?: string; game?: string }
+export interface Feedback { kind: FeedbackKind; text: string; contact?: string; logs: boolean; screen?: string; game?: string; context?: ReportContext; screenshot?: string }
+/** What sending feedback left behind: the report in `<data>/reports`, kept whether or not it went. */
+export interface FeedbackSent { report: string; summary: string }
+
+/** What the window knows for a report (gacha-core reports.rs `Context`; lib/feedback.ts `reportContext`). */
+export interface ReportContext {
+  route: Record<string, unknown>;
+  game?: string;
+  lang?: string;
+  window?: Record<string, unknown>;
+  /** The window's last actions, oldest first. */
+  steps: Array<{ at: string; what: string }>;
+  errors: Array<{ at: string; source: string; message: string; stack?: string }>;
+}
+/** One report in `<data>/reports` (reports.rs). */
+export interface ReportItem { path: string; id: string; kind: "feedback" | "crash" | "ui-error" | "testing"; time: string; summary: string }
+
+/** This copy's sandbox (gacha-core sandbox.rs), or null for the real gachamod. */
+export interface SandboxInfo { root: string; data: string }
+/** A manager the fixtures can fake, and its games. */
+export interface FixtureManager { key: string; name: string; games: string[] }
+export type SandboxKind = "fresh" | "from" | "copy";
+/** A sandbox folder and what it was made from. */
+export interface SandboxMade { root: string; kind: SandboxKind; games: string[]; manager?: string | null; from?: string | null; mods: number; made: number }
+
+let contextOf: (() => ReportContext) | null = null;
+/** What every report from the window carries (lib/feedback.ts sets it once). */
+export function provideReportContext(f: () => ReportContext) { contextOf = f; }
+const context = (): ReportContext | undefined => { try { return contextOf?.(); } catch { return undefined; } };
 
 /** One usage event: a name the backend knows and a few short plain values (telemetry.rs drops anything else). */
 export interface UsageEvent {
@@ -71,13 +99,38 @@ export const report = {
   /** Forget the install id; the next count gets a new one. */
   resetId: () => call<ReportState>("report_reset_id"),
   events: (events: UsageEvent[]) => call<void>("telemetry_events", { events }),
-  feedback: (feedback: Feedback) => call<void>("feedback_send", { feedback }),
+  /** Saved as a report, then sent. The window's context goes with it. */
+  feedback: (feedback: Feedback) => call<FeedbackSent>("feedback_send", { feedback: { context: context(), ...feedback } }),
   log: (lines: Array<{ level: "info" | "warn" | "error"; text: string }>) => call<void>("log_write", { lines }),
-  uiError: (message: string, stack: string) => call<void>("report_ui_error", { message, stack }),
+  uiError: (message: string, stack: string) => call<void>("report_ui_error", { message, stack, context: context() }),
   /** The end of gachamod.log, at most `max` bytes. */
   logTail: (max = 200_000) => call<string>("log_tail", { max }),
   /** Each line as the backend writes it to gachamod.log. */
   onLog: (cb: (l: { level: "info" | "warn" | "error"; text: string }) => void) => listen<{ level: "info" | "warn" | "error"; text: string }>(EVENTS.appLog, cb),
+};
+
+/** Reports for an AI reader in `<data>/reports` (gacha-core reports.rs). */
+export const reports = {
+  /** The newest `n`, newest first. */
+  list: (n = 20) => call<ReportItem[]>("reports_list", { n }),
+  dir: () => call<string | null>("reports_dir"),
+  /** A Testing page report: the checklist goes in `extra`. */
+  save: (words: string | undefined, extra: unknown) => call<{ path: string; report: Record<string, unknown> }>("report_save", { words, context: context(), extra }),
+};
+
+/** Sandbox copies of gachamod for testing (gacha-core sandbox.rs) and the Testing page's checklist. */
+export const sandbox = {
+  info: () => call<SandboxInfo | null>("sandbox_info"),
+  managers: () => call<FixtureManager[]>("sandbox_managers"),
+  list: () => call<SandboxMade[]>("sandbox_list"),
+  /** Make a sandbox and start a copy of gachamod in it. */
+  start: (kind: SandboxKind, games: string[], manager?: string, from?: string) => call<SandboxMade>("sandbox_start", { kind, games, manager, from }),
+  /** Start a copy in a sandbox made before. */
+  open: (root: string) => call<void>("sandbox_open", { root }),
+  /** Quit this sandbox copy. */
+  close: () => call<void>("sandbox_close"),
+  checks: () => call<unknown>("tests_get"),
+  setChecks: (state: unknown) => call<void>("tests_set", { state }),
 };
 
 export const rendering = {

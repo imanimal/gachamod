@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultName, adultView, isAdult, noteRatings } from "./adult";
+import { adultName, adultView, isAdult, noteRatings, unrated } from "./adult";
 
 describe("adultView", () => {
   const plain = { nsfw: false, rated: "show" as const };
@@ -39,9 +39,54 @@ describe("adultView", () => {
     expect(adultView({ name: "Ellen casual outfit", ...plain }, "hide", {})).toBe("show");
   });
 
+  it("follows the player's own mark on a mod GameBanana has no rating for", () => {
+    noteRatings(902, []);
+    noteRatings(903, ["bg"]);
+    expect(adultView({ id: 902, nsfw: true }, "hide", {})).toBe("hide");
+    expect(adultView({ id: 902, nsfw: false }, "hide", {})).toBe("show");
+    expect(adultView({ id: 903, nsfw: true }, "hide", {})).toBe("show");
+  });
+
   it("keeps mods from a list that can't say out only where rated ones would be", () => {
     expect(adultView({ nsfw: false, unsure: true }, "hide", {})).toBe("hide");
     expect(adultView({ nsfw: false, unsure: true }, "blur", {})).toBe("show");
+  });
+});
+
+describe("the player's own mods", () => {
+  const mine = { own: "m1", id: 950, name: "Ellen casual outfit", nsfw: false };
+
+  it("hides one nobody rated together with the ones for adults, without opening it first", () => {
+    expect(unrated(mine)).toBe(true);
+    expect(adultView(mine, "hide", {}, [])).toBe("hide");
+    expect(adultView(mine, "blur", {}, [])).toBe("blur");
+    expect(adultView(mine, "show", {}, [])).toBe("show");
+    // everything shown but nudity: it could be that
+    expect(adultView(mine, "show", { nu: "hide" }, [])).toBe("hide");
+    // without a page to read too
+    expect(adultView({ ...mine, own: "m2", id: null }, "hide", {}, [])).toBe("hide");
+  });
+
+  it("goes by the ratings as soon as they're known", () => {
+    noteRatings(951, []);
+    noteRatings(952, ["nu"]);
+    expect(adultView({ ...mine, id: 951 }, "hide", {}, [])).toBe("show");
+    expect(adultView({ ...mine, id: 952 }, "show", { nu: "hide" }, [])).toBe("hide");
+  });
+
+  it("follows what the player says about one, whatever GameBanana says", () => {
+    noteRatings(953, ["nu"]);
+    for (const id of [950, 953, null]) expect(adultView({ ...mine, id }, "hide", {}, ["m1"])).toBe("show");
+    expect(adultView({ ...mine, nsfw: true, id: null }, "hide", {}, [])).toBe("hide");
+  });
+
+  it("isn't called for adults because nobody rated it", () => {
+    expect(isAdult(mine)).toBe(false);
+    expect(isAdult({ ...mine, name: "Ellen (Nude)" })).toBe(true);
+  });
+
+  it("hides whatever could be for adults until the player's choices are read", () => {
+    expect(adultView({ ...mine, nsfw: true })).toBe("hide");
   });
 });
 

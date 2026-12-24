@@ -1,4 +1,5 @@
-//! gachamod in the background: running with no window, only a tray icon. The main window's WebView2 is closed then,
+//! The tray icon, there from the start until gachamod quits, and gachamod in the background: running with no window,
+//! only that icon. The main window's WebView2 is closed then,
 //! so gachamod uses almost no memory or CPU, while the menu over the game, its hotkeys, automatic reloads, downloads,
 //! play time and updates keep going (they all live in this process, not the window).
 //!
@@ -16,7 +17,7 @@
 use crate::Opened;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -54,6 +55,8 @@ pub struct Background {
     loading: AtomicBool,
     /// The window took up the first-close question.
     asked: AtomicBool,
+    /// The tray icon is up, or being put up.
+    tray: AtomicBool,
 }
 
 fn st(app: &AppHandle) -> tauri::State<'_, Background> { app.state::<Background>() }
@@ -178,14 +181,14 @@ pub fn show_with(app: &AppHandle, item: Opened) {
 // ── the window ──
 
 /// Make the main window again, off the calling thread (WebView2 can't be made inside an event handler or a command).
-/// It's made hidden and shown once it's there, unless it was made for a quickstart.
+/// It shows at once, with the first screen (firstscreen.rs), unless it is made for a quickstart.
 fn make_window(app: &AppHandle) {
     let b = st(app);
     if main(app).is_some() || b.making.swap(true, Ordering::SeqCst) { return; }
     b.loading.store(true, Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
-        let made = crate::open_main(&app);
+        let made = crate::open_main(&app, !st(&app).hidden.load(Ordering::SeqCst));
         let b = st(&app);
         b.making.store(false, Ordering::SeqCst);
         match made {
@@ -210,7 +213,6 @@ pub fn show(app: &AppHandle) {
     let b = st(app);
     b.away.store(false, Ordering::SeqCst);
     let was_hidden = b.hidden.swap(false, Ordering::SeqCst);
-    tray_off(app);
     let Some(w) = main(app) else { make_window(app); return };
     if was_hidden { crate::fit_to_screen(&w); }
     let _ = w.unminimize();
@@ -300,19 +302,23 @@ pub fn on_game_state(app: &AppHandle, running: bool) {
 
 // ── the tray icon ──
 
-/// The tray icon, while gachamod runs with no window on screen. Click: open gachamod. Menu: Open gachamod,
-/// Quickstart, Quit gachamod.
-fn tray_on(app: &AppHandle) {
-    if app.tray_by_id(TRAY).is_some() { return; }
+/// The icon's menu, in the words the window saved last: Open gachamod, Quickstart, Quit gachamod.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let words: serde_json::Value = setting(app, TRAY_LABELS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let word = |k: &str, fallback: &str| words.get(k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).unwrap_or(fallback).to_string();
+    MenuBuilder::new(app)
+        .item(&MenuItemBuilder::with_id("open", word("open", "Open gachamod")).build(app)?)
+        .item(&MenuItemBuilder::with_id("play", word("play", "Quickstart")).build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("quit", word("quit", "Quit gachamod")).build(app)?)
+        .build()
+}
+
+/// Put the icon up, once. Click: open gachamod, or bring its window to the front.
+fn tray_on(app: &AppHandle) {
+    if st(app).tray.swap(true, Ordering::SeqCst) { return; }
     let built = (|| -> tauri::Result<()> {
-        let menu = MenuBuilder::new(app)
-            .item(&MenuItemBuilder::with_id("open", word("open", "Open gachamod")).build(app)?)
-            .item(&MenuItemBuilder::with_id("play", word("play", "Quickstart")).build(app)?)
-            .separator()
-            .item(&MenuItemBuilder::with_id("quit", word("quit", "Quit gachamod")).build(app)?)
-            .build()?;
+        let menu = tray_menu(app)?;
         let mut tray = TrayIconBuilder::with_id(TRAY).tooltip("gachamod").menu(&menu).show_menu_on_left_click(false)
             .on_menu_event(|app, e| match e.id().as_ref() {
                 "open" => show(app),
@@ -327,17 +333,28 @@ fn tray_on(app: &AppHandle) {
         tray.build(app)?;
         Ok(())
     })();
-    if let Err(e) = built { gacha_core::logs::warn(format!("The tray icon didn't show: {e}")); }
+    if let Err(e) = built {
+        st(app).tray.store(false, Ordering::SeqCst);
+        gacha_core::logs::warn(format!("The tray icon didn't show: {e}"));
+    }
 }
 
-/// Off the calling thread: this runs from the tray icon's own click. Left alone if gachamod went windowless again
-/// meanwhile.
-fn tray_off(app: &AppHandle) {
+/// A start with a window: the icon comes once the opening is over, so it never holds the window's thread during it.
+/// On Linux only the background puts it up: there the library behind it can be missing.
+pub fn tray_later(app: &AppHandle) {
+    if !cfg!(windows) { return; }
     let app = app.clone();
-    std::thread::spawn(move || { if !windowless(&app) { let _ = app.remove_tray_by_id(TRAY); } });
+    crate::start::later("tray", move || tray_on(&app));
 }
 
 // ── commands ──
+
+/// The window saved the icon's words (another language): an icon that is up gets them now.
+#[tauri::command]
+pub fn app_tray_words(app: AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY) else { return };
+    if let Err(e) = tray_menu(&app).and_then(|m| tray.set_menu(Some(m))) { gacha_core::logs::warn(format!("The tray icon kept its old words: {e}")); }
+}
 
 /// The UI needs the player (a question, a game that didn't start): show the window.
 #[tauri::command]

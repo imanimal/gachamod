@@ -9,17 +9,15 @@ import { backgroundPref, quickstartOpensPref } from "../../lib/prefs";
 import { useGame, useShownGames } from "../../lib/store";
 import { gameName } from "../../lib/games";
 import { t } from "../../lib/i18n";
-import { Button, IconButton, Panel, Segmented, Toggle } from "../../ui/kit";
+import { Button, IconButton, Panel, Toggle } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { SetRow } from "./parts";
 
-type After = "tray" | "quit";
 
 export function DesktopShortcutsSection() {
   const game = useGame();
   const shown = useShownGames();
   const opens = quickstartOpensPref.use();
-  const keep = backgroundPref.use();
   const [st, setSt] = useState<ShortcutState | null>(null);
   // why the desktop couldn't be read, said above the rows (their buttons wait for a read that works)
   const [stError, setStError] = useState<string | null>(null);
@@ -63,7 +61,6 @@ export function DesktopShortcutsSection() {
     </SetRow>
   );
 
-  const after: After = keep ? "tray" : "quit";
   return (
     <Panel title={t("Desktop shortcuts")} icon="link" id="desktop-shortcuts">
       {unread && (
@@ -82,12 +79,6 @@ export function DesktopShortcutsSection() {
         <SetRow id="set-quickstart-opens" label={t("Open gachamod with quickstart")}
           tip={t("When it's off, only the game opens and gachamod stays in the tray. The menu over the game and automatic reloads still work")}>
           <Toggle checked={opens} onChange={(v) => void quickstartOpensPref.set(v, v ? t("Quickstart opens gachamod too") : t("Quickstart opens only the game"))} />
-        </SetRow>
-        <SetRow id="set-quickstart-after" label={t("After playing")}
-          tip={t("The same setting as Keep running in the background, so closing gachamod's window does this too")}>
-          <Segmented<After> value={after} label={t("After playing")}
-            onChange={(v) => void backgroundPref.set(v === "tray", v === "tray" ? t("Closing gachamod leaves it in the tray") : t("Closing gachamod quits it"))}
-            options={[{ value: "tray", label: t("Stay in the tray") }, { value: "quit", label: t("Quit gachamod") }]} />
         </SetRow>
       </div>
     </Panel>

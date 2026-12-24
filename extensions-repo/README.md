@@ -10,7 +10,8 @@ themes and pick Share to the theme list. Then [open a submission](https://github
 and attach the zip. A pull request that adds a folder under `packages/` works too.
 
 Extensions run code inside gachamod, so every package is read before it's listed. A package's permissions say what
-it can reach (your mods, a folder, a website), and gachamod shows them before anyone installs it.
+it can reach (your mods, a folder, a website) and what it can change (turn your mods on and off), and gachamod shows them
+before anyone installs it.
 
 How to make one, the package format and the page API are in [docs/extensions.md](docs/extensions.md).
 

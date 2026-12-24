@@ -389,6 +389,7 @@ fn open_window(app: &AppHandle, st: &AppState) -> Result<()> {
     let on_load = login.clone();
     let built = builder
         .on_page_load(move |w, p| {
+            if p.event() == PageLoadEvent::Started { crate::keymenu::off(&w); }
             let host = p.url().host_str().unwrap_or_default().to_ascii_lowercase();
             if p.event() != PageLoadEvent::Finished || !(host == "gamebanana.com" || host.ends_with(".gamebanana.com")) { return; }
             // the login page is checked too: a member already signed in there is done at once

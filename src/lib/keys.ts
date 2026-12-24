@@ -6,6 +6,8 @@ import { currentGame } from "./store";
 import { stops, t } from "./i18n";
 import { reloadShortcutPref } from "./prefs";
 import { isReloadKey, reloadInGame } from "./reload";
+import { stillBusy, waitsOn } from "./clickWait";
+import { nope } from "../ui/motion";
 
 // The Ctrl+1 ... 6 line lists the pages in sidebar order. It's read each time the list draws.
 const viewKeys = ["Ctrl+1 … Ctrl+6", ""] as [string, string];
@@ -50,6 +52,7 @@ export const MOD_SHORTCUTS: Array<[string, string]> = [
   ["Del", t("Move to the trash")],
   [t("Arrow keys, Home, End"), t("Move between mods")],
   ["I", t("Install, on a Browse card")],
+  ["N", t("Not interested, on a For you card")],
   ["O", t("Mark as owned, on a character's page")],
 ];
 
@@ -184,7 +187,9 @@ export function installKeys(opts: KeyActions): () => void {
     }
     if (ctrl && !e.altKey && !e.shiftKey && k === "k") { e.preventDefault(); opts.palette(); return; }
     if (ctrl && !e.altKey && !e.shiftKey && k === "b" && !(e.target as HTMLElement | null)?.isContentEditable) { e.preventDefault(); opts.sidebar(); return; }
-    if (ctrl && !e.altKey && k === "f") { if (focusSearch()) e.preventDefault(); return; }
+    // a screen without a search field of its own: search everything
+    const find = () => { if (focusSearch()) e.preventDefault(); else if (!document.querySelector(".overlay, .ctx, .popover, .lightbox")) { e.preventDefault(); opts.palette(); } };
+    if (ctrl && !e.altKey && k === "f") { find(); return; }
     if (ctrl && e.key === "Tab") { e.preventDefault(); opts.nextGame(e.shiftKey ? -1 : 1); return; }
     // Play only from the screen: in a field or with a window or menu open, Ctrl+Enter belongs to that
     if (ctrl && e.key === "Enter") {
@@ -210,7 +215,9 @@ export function installKeys(opts: KeyActions): () => void {
       return;
     }
     if (inField || ctrl || e.altKey) return;
-    if (e.key === "/") { if (focusSearch()) e.preventDefault(); return; }
+    // a link takes Space like a button does: by itself it would only scroll the page
+    if (e.key === " " && !e.shiftKey && !e.repeat && e.target instanceof HTMLElement && e.target.matches("[role=link], a[href]")) { e.preventDefault(); e.target.click(); return; }
+    if (e.key === "/") { find(); return; }
     // the shortcuts list opens over the screen, not over a window or menu that is already open
     if (e.key === "?") { if (!document.querySelector(".overlay, .ctx, .popover, .lightbox")) { e.preventDefault(); opts.help(); } return; }
     // type to search: a letter or digit with nothing to type into opens the search with it. Screens with their own
@@ -228,9 +235,38 @@ export function installKeys(opts: KeyActions): () => void {
 // Every `title` in the app shows as the app's own tip (themed, quick, never off screen) instead of the system's slow
 // one, on hover and on keyboard or controller focus. The title moves to data-tip while shown, so the two never
 // double up.
+// A word with a hint (kit.tsx Hint: underlined, with the question mark cursor) also opens it with a press: a click, a
+// tap, Enter, Space or the controller's A. It stays open and follows the word until a second press, a press or the focus
+// anywhere else, Escape, or the word scrolling out of sight.
 /** A button whose name the "Icons only" layout hides (the same rule as kit.css). */
 const ICONS_ONLY = "html[data-buttons=icons] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn)";
 const TIPPED = `[title], [data-tip], .ibtn[aria-label], .wk[aria-label], ${ICONS_ONLY}`;
+const plain = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** All of a text can be read inside `el`: nothing up to it cuts it off (an ellipsis, a line limit, a box that clips). */
+function readable(x: Element, el: Element): boolean {
+  if (!x.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  const text = document.createRange();
+  text.selectNodeContents(x);
+  const r = text.getBoundingClientRect();
+  if (r.width < 2) return false;
+  for (let a: Element | null = x; a; a = a === el ? null : a.parentElement) {
+    const cs = getComputedStyle(a);
+    if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+    const b = a.getBoundingClientRect();
+    if (r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 2 || r.bottom > b.bottom + 2) return false;
+  }
+  return true;
+}
+/** The tip would only repeat a name that stands there in full, and cover what's below it. */
+function repeats(el: HTMLElement, text: string): boolean {
+  const want = plain(text), says = (x: Element) => plain(x.textContent) === want;
+  // the innermost box with the name: that's the one that may cut it off
+  return [el, ...el.querySelectorAll("*")].some((x) => says(x) && ![...x.children].some(says) && readable(x, el));
+}
+/** A press on something that can't be used just now: a small shake, and why, in its tip (`why`, or what its own says). */
+let refusal: ((el: HTMLElement, why?: string) => void) | null = null;
+export const refuse = (el: HTMLElement, why?: string) => refusal?.(el, why);
+
 export function installTips(): () => void {
   let tip: HTMLDivElement | null = null;
   let timer = 0;
@@ -240,6 +276,21 @@ export function installTips(): () => void {
   // Titles moved to data-tip: the element's and every one above it, since the system tip falls back to the nearest
   // title (a card's, under the tip of a button inside it). `shown` is for the current tip, `held` for the clicked one.
   let shown: HTMLElement[] = [], held: HTMLElement[] = [];
+  // Buttons: icons only hides a button's name, so its tip starts with it
+  const named = (el: HTMLElement, text: string | null | undefined) => {
+    const hidden = el.matches(ICONS_ONLY) ? el.querySelector(":scope > .btn-t")?.textContent?.trim() ?? "" : "";
+    return hidden && !(text ?? "").toLowerCase().startsWith(hidden.toLowerCase()) ? (text ? stops([hidden, text]) : hidden) : text;
+  };
+  // the control's text changed while its tip shows (Play counts the seconds): so does the tip
+  let news: ((title: string) => void) | null = null;
+  const live = new MutationObserver(() => {
+    const title = cur?.getAttribute("title");
+    if (!cur || !title) return;
+    cur.dataset.tip = title;
+    cur.removeAttribute("title");
+    if (!shown.includes(cur)) shown.push(cur);
+    news?.(title);
+  });
   const stash = (el: HTMLElement) => {
     const out: HTMLElement[] = [];
     for (let a: HTMLElement | null = el; a; a = a.parentElement) {
@@ -253,35 +304,110 @@ export function installTips(): () => void {
     for (const a of els) if (a.dataset.tip !== undefined) { if (!a.getAttribute("title")) a.setAttribute("title", a.dataset.tip); delete a.dataset.tip; }
   };
   const tipped = (target: EventTarget | null) => (target as Element | null)?.closest?.(TIPPED) as HTMLElement | null;
+  const hintOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-hint]") : null);
+  const draw = (text: string, kind: string) => {
+    const box = document.createElement("div");
+    box.className = `apptip${kind}`;
+    box.setAttribute("role", "tooltip");
+    box.textContent = text;
+    (document.querySelector(".app") ?? document.body).appendChild(box);
+    return box;
+  };
+  const place = (box: HTMLElement, el: HTMLElement) => {
+    const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 8;
+    let top = r.bottom + 6;
+    if (top + b.height > window.innerHeight - pad) top = r.top - b.height - 6;
+    box.style.left = `${Math.max(pad, Math.min(window.innerWidth - b.width - pad, r.left + r.width / 2 - b.width / 2))}px`;
+    box.style.top = `${Math.max(pad, top)}px`;
+  };
+  // the hint a press opened, apart from the tip under the pointer
+  let open: { el: HTMLElement; box: HTMLElement; kept: HTMLElement[]; watch: IntersectionObserver } | null = null;
+  const shut = () => {
+    if (!open) return;
+    const o = open;
+    open = null;
+    o.watch.disconnect();
+    o.box.remove();
+    o.el.removeAttribute("aria-describedby");
+    restore(o.kept);
+  };
+  const hintPress = (e: Event) => {
+    const el = hintOf(e.target);
+    if (!el) return;
+    const again = open?.el === el;
+    shut();
+    if (again) { clicked = el; held = stash(el); return; }
+    const text = el.getAttribute("title") || el.dataset.tip;
+    if (!text) return;
+    hide();
+    restore(held); held = []; clicked = null;
+    const box = draw(text, " is-open");
+    box.id = "open-hint";
+    el.setAttribute("aria-describedby", box.id);
+    place(box, el);
+    const watch = new IntersectionObserver((seen) => { if (!seen[seen.length - 1]!.isIntersecting) shut(); });
+    watch.observe(el);
+    open = { el, box, kept: stash(el), watch };
+  };
+  const follow = () => { if (open) place(open.box, open.el); };
+  const escape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    shut();
+  };
+  const away = (e: Event) => { if (open && !open.el.contains(e.target as Node)) shut(); };
   const hide = () => {
     clearTimeout(timer);
+    live.disconnect(); news = null;
     restore(shown); shown = [];
     cur = null;
     tip?.remove(); tip = null;
   };
-  const show = (el: HTMLElement) => {
+  /** `busy`: a press on a control that can't be used just now, and what runs beside it, if that is why. It says so at once.
+   *  `said`: why, where the press knows. */
+  const show = (el: HTMLElement, busy?: string | null, said?: string) => {
+    const why = busy !== undefined;
+    let at = el;
     // an icon-only key with no title says what it is with its label
-    let text = el.getAttribute("title") || el.dataset.tip || el.getAttribute("aria-label");
-    // Buttons: icons only hides a button's name, so its tip starts with it
-    const hidden = el.matches(ICONS_ONLY) ? el.querySelector(":scope > .btn-t")?.textContent?.trim() ?? "" : "";
-    if (hidden && !(text ?? "").toLowerCase().startsWith(hidden.toLowerCase())) text = text ? stops([hidden, text]) : hidden;
-    if (!text) return;
+    let text = named(el, el.getAttribute("title") || el.dataset.tip || el.getAttribute("aria-label"));
+    if (said) text = said;
+    else if (busy) text = stops([busy, t("Wait for it to finish")]);
+    else if (why) text ||= el.parentElement?.title || el.closest(".set-row")?.querySelector(".hint")?.textContent || t("This can't be used right now");
+    if (!text || open?.el === el) return;
     hide();
     cur = el;
     shown = stash(el);
+    // its title is put aside either way, or the system's own tip would show. What it's in may have more to say (a page's
+    // key in the sidebar, round its name)
+    if (!why && !el.matches("[data-hint]") && repeats(el, text)) {
+      const around = tipped(el.parentElement);
+      const more = around?.dataset.tip;
+      if (!around || !more || plain(more) === plain(text) || repeats(around, more)) return;
+      text = more;
+      at = around;
+    }
+    if (!why && at === el) {
+      news = (title) => { text = named(el, title); if (tip) { tip.textContent = text ?? title; place(tip, at); } };
+      live.observe(el, { attributes: true, attributeFilter: ["title"] });
+    }
     timer = window.setTimeout(() => {
       if (cur !== el || !el.isConnected) return;
-      tip = document.createElement("div");
-      tip.className = "apptip";
-      tip.setAttribute("role", "tooltip");
-      tip.textContent = text;
-      (document.querySelector(".app") ?? document.body).appendChild(tip);
-      const r = el.getBoundingClientRect(), box = tip.getBoundingClientRect(), pad = 8;
-      let top = r.bottom + 6;
-      if (top + box.height > window.innerHeight - pad) top = r.top - box.height - 6;
-      const left = Math.max(pad, Math.min(window.innerWidth - box.width - pad, r.left + r.width / 2 - box.width / 2));
-      tip.style.left = `${left}px`; tip.style.top = `${Math.max(pad, top)}px`;
-    }, 380);
+      tip = draw(text!, why ? " is-why" : "");
+      place(tip, at);
+    }, why ? 0 : 380);
+  };
+  refusal = (el, said) => {
+    nope(el);
+    const busy = said ? null : stillBusy(el);
+    // after the mouse press that hides tips
+    window.setTimeout(() => show(el, busy, said), 0);
+  };
+  // a control that can't be used just now answers a press too. A disabled button gets no mouse or click events, but the
+  // pointer's do get here. One that works on something pulses instead (lib/clickWait.ts)
+  const refused = (e: Event) => {
+    const by = e as PointerEvent, off = e.target instanceof Element ? e.target.closest<HTMLElement>(":disabled, [aria-disabled='true'], label:is(.toggle, .check).off") : null;
+    // a click with no pointer is a key or the controller on one that kept the focus
+    if (off && !waitsOn(off) && (e.type === "click" ? by.detail === 0 : by.button === 0)) refuse(off);
   };
   const over = (e: Event) => {
     const el = tipped(e.target);
@@ -294,10 +420,20 @@ export function installTips(): () => void {
     if (clicked && !clicked.contains(e.relatedTarget as Node)) { clicked = null; restore(held); held = []; }
   };
   // the clicked element keeps its titles aside too, or the system tip shows while the pointer rests on it
-  const down = (e: MouseEvent) => {
+  const down = (e: Event) => {
+    away(e);
+    // a hint's own tip stays through the press that opens it
+    if (hintOf(e.target)) return;
     hide(); restore(held);
     clicked = tipped(e.target);
     held = clicked ? stash(clicked) : [];
+  };
+  // a click can put a field where its button was, under the pointer: once you type in it, its tip would lie over the
+  // matches below it, so it goes like a clicked element's
+  const typed = (e: Event) => {
+    const el = e.target as HTMLElement;
+    if (!el.matches(":hover")) hide();
+    else if (!clicked?.contains(el)) down(e);
   };
   // keyboard or controller in use: focus shows tips and rings; the mouse puts it back
   // Shift+F10, the Menu key and F6 move focus too, so they turn the rings on before the menu or region takes it
@@ -316,15 +452,26 @@ export function installTips(): () => void {
   document.addEventListener("focusin", focus);
   document.addEventListener("focusout", hide);
   document.addEventListener("mousedown", down, true);
+  document.addEventListener("pointerdown", refused, true);
+  document.addEventListener("click", refused, true);
+  document.addEventListener("input", typed, true);
   document.addEventListener("keydown", kbd, true);
   document.addEventListener("mousemove", move);
+  document.addEventListener("click", hintPress);
+  document.addEventListener("focusin", away);
+  window.addEventListener("keydown", escape, true);
+  window.addEventListener("scroll", follow, true);
+  window.addEventListener("resize", follow);
   window.addEventListener("scroll", hide, true);
   // the window losing focus or hiding (Alt+Tab, the game in front, the in-game menu's key) sends no mouseout
   window.addEventListener("blur", hide);
   document.addEventListener("visibilitychange", hide);
   return () => {
     document.removeEventListener("mouseover", over); document.removeEventListener("mouseout", out); document.removeEventListener("focusin", focus);
-    document.removeEventListener("focusout", hide); document.removeEventListener("mousedown", down, true); document.removeEventListener("keydown", kbd, true);
+    document.removeEventListener("focusout", hide); document.removeEventListener("mousedown", down, true); document.removeEventListener("pointerdown", refused, true); document.removeEventListener("click", refused, true); document.removeEventListener("input", typed, true);
+    document.removeEventListener("keydown", kbd, true);
+    document.removeEventListener("click", hintPress); document.removeEventListener("focusin", away); window.removeEventListener("keydown", escape, true);
+    window.removeEventListener("scroll", follow, true); window.removeEventListener("resize", follow); shut();
     document.removeEventListener("mousemove", move); window.removeEventListener("scroll", hide, true);
     window.removeEventListener("blur", hide); document.removeEventListener("visibilitychange", hide);
   };

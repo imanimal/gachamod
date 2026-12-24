@@ -2,10 +2,10 @@
 // ("mini", for the sidebar and switcher: the icon the user picked, else the first character mod with a preview, else
 // the default face from ProfileIcon). Cheap: one mod list and one member list per profile, cached and shared by every thumb,
 // dropped when the library changes. Mods for adults are left out unless they are shown. Owner: SHELL area.
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { fileUrl, library, profiles, type GameId, type ModEntry, type Profile } from "../../lib/api";
 import { useAdult } from "../../lib/adult";
-import { modAdult } from "../library/Preview";
+import { modAdult, pictureAs, pictureOf } from "../library/Preview";
 import { onApp } from "../../lib/store";
 import { held } from "../../lib/tauri";
 import { useCharacters } from "./data";
@@ -54,7 +54,7 @@ export interface ThumbPic { src: string; full?: string; character: string | null
 /** The previews of a profile's mods that are on, character mods first. */
 export function useProfilePictures(game: GameId, profileId: number, profile?: Profile | null): { profile: Profile | null; pics: ThumbPic[] | null } {
   const adult = useAdult();
-  const [state, setState] = useState<{ profile: Profile | null; pics: ThumbPic[] | null }>({ profile: profile ?? null, pics: null });
+  const [state, setState] = useState<{ profile: Profile | null; on: ModEntry[] | null }>({ profile: profile ?? null, on: null });
   const [tick, setTick] = useState(0);
   useEffect(() => { watch(); const f = () => setTick((n) => n + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
   // a profile's members change with what it holds: key them by its stamp
@@ -68,21 +68,38 @@ export function useProfilePictures(game: GameId, profileId: number, profile?: Pr
           modsOf(game),
           cachedJob(memberLists, `${game}:${profileId}:${stamp}`, () => profiles.members(profileId)),
         ]);
-        const pics: ThumbPic[] = [];
-        for (const id of ids) {
-          const m = mods.get(id);
-          if (!m?.preview || adult(modAdult(m)) !== "show") continue;
-          const full = fileUrl(m.preview);
-          const small = fileUrl(m.thumb);
-          if (full) pics.push({ src: small ?? full, full: small ? full : undefined, character: m.character, name: m.name });
-        }
-        pics.sort((a, b) => Number(!!b.character) - Number(!!a.character));
-        if (live) setState({ profile: p, pics });
-      } catch { if (live) setState((s) => ({ ...s, pics: [] })); }
+        const on = [...ids].map((id) => mods.get(id)).filter((m): m is ModEntry => !!m?.preview);
+        on.sort((a, b) => Number(!!b.character) - Number(!!a.character));
+        if (live) setState({ profile: p, on });
+      } catch { if (live) setState((s) => ({ ...s, on: [] })); }
     })();
     return () => { live = false; };
-  }, [game, profileId, stamp, adult, tick, profile]);
-  return state;
+  }, [game, profileId, stamp, tick, profile]);
+  // picked while drawing, so a changed setting counts in that same moment
+  const pics = useMemo(() => state.on?.flatMap((m): ThumbPic[] => {
+    const full = adult(modAdult(m)) === "show" ? fileUrl(m.preview) : undefined;
+    const small = fileUrl(m.thumb);
+    return full ? [{ src: small ?? full, full: small ? full : undefined, character: m.character, name: m.name }] : [];
+  }) ?? null, [state.on, adult]);
+  return { profile: state.profile, pics };
+}
+
+/** A profile's banner as it may show now: one picked from a mod's picture follows Mods for adults like that mod. Null
+ *  while the mods are read, so a hidden one doesn't show for a moment. */
+export function useProfileBanner(game: GameId, banner: string | null): ReturnType<typeof pictureAs> | null {
+  const adult = useAdult();
+  const [mods, setMods] = useState<Map<string, ModEntry> | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { watch(); const f = () => setTick((n) => n + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
+  useEffect(() => {
+    if (!banner) return;
+    let live = true;
+    modsOf(game).catch(() => new Map<string, ModEntry>()).then((m) => { if (live) setMods(m); });
+    return () => { live = false; };
+  }, [game, banner, tick]);
+  if (!mods) return null;
+  const from = [...mods.values()].find((m) => m.preview === banner);
+  return from ? pictureOf(from, adult) : pictureAs("show", banner);
 }
 
 export function ProfileThumb({ game, profileId, size = "card", className, profile, px = 32 }: {

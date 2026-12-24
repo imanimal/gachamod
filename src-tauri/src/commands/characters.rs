@@ -6,7 +6,8 @@ use gacha_core::Result;
 use std::path::PathBuf;
 use tauri::State;
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -61,7 +62,7 @@ pub async fn owned_fetch(st: State<'_, AppState>, game: String, uid: String) -> 
 #[tauri::command]
 pub async fn foreign_detect(st: State<'_, AppState>, game: String) -> Result<ForeignInfo> {
     let db = st.db.clone();
-    blocking(move || managers::detect(&db, &game)).await
+    blocking_job("foreign_detect", move || managers::detect(&db, &game)).await
 }
 
 #[tauri::command]
@@ -73,5 +74,5 @@ pub async fn foreign_import(st: State<'_, AppState>, game: String) -> Result<For
 #[tauri::command]
 pub async fn foreign_undo(st: State<'_, AppState>, game: String, items: Vec<SidecarBack>) -> Result<()> {
     let db = st.db.clone();
-    blocking(move || managers::undo(&db, &game, &items)).await
+    blocking_job("foreign_undo", move || managers::undo(&db, &game, &items)).await
 }

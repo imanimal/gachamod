@@ -9,8 +9,15 @@
 .pg-search { grid-area: search; width: 100%; max-width: 60rem; }
 .pg-search .search { width: 100%; min-width: 0; height: calc(2.9rem * var(--d, 1)); padding-inline: var(--s-3) var(--s-2); font-size: 1.05rem; }
 .pg-search .search > .i { width: 1.2rem; height: 1.2rem; }
+/* on opening its outline flashes once in the theme's colour, and that's all */
+.pg-search { --lit: var(--accent); }
+:root[data-scheme="light"] .pg-search { --lit: var(--accent-ink); }
+.pg-search.flash .search { outline: 3px solid transparent; outline-offset: 1px; animation: pgSearchFlash 1.1s .35s ease-in-out; }
+.pg-search .search input::placeholder { transition: opacity .26s var(--ease); }
+.pg-search.is-fading .search input::placeholder { opacity: 0; }
+@keyframes pgSearchFlash { 40% { outline-color: var(--lit); } }
 .pg-side { grid-area: side; min-height: 0; display: flex; flex-direction: column; }
-.pg-nav { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-1) 0 var(--s-6); overflow: hidden auto; scrollbar-width: thin; }
+.pg-nav { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-1) 0 var(--s-6); overflow: hidden auto; --bar-out: 14px; }
 .pg-g { display: flex; flex-direction: column; gap: 2px; }
 .pg-group { padding: 0 var(--s-3) var(--s-1); color: var(--text-3); font-size: var(--t-meta); font-weight: 650; }
 .pg-nav-i { display: flex; align-items: center; gap: var(--s-2); padding: .42rem var(--s-3); border-radius: var(--radius-sm); color: var(--text-2);
@@ -59,6 +66,7 @@ html.pad .pg-nav-i:focus:not(.on) { box-shadow: none; }
 .pg-more > .i { flex: none; width: 1.1rem; height: 1.1rem; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
 .pg-more.open > .i { transform: rotate(180deg); }
 .pg-more:hover { background: var(--hover); color: var(--text); }
+.pg-more:hover .pg-more-s { color: var(--text-2); }
 .pg-more:focus-visible, html.kbd .pg-more:focus { outline-offset: -2px; }
 .pg-body > .pg-more:not(.open) ~ *, .pg-body > .pg-more:last-child { display: none; }
 /* open, the row is a heading without its outline, and the panels under it are set in, with a line down their left
@@ -138,11 +146,13 @@ html.pad .pg-fold:focus { outline-offset: -3px; }
 .pg-hit { position: relative; isolation: isolate; }
 .pg-hit::after { content: ""; position: absolute; inset: 2px var(--hit-x, calc(-1 * var(--s-2))); z-index: -1; border-radius: var(--hit-r, var(--radius-sm));
   background: var(--accent-soft); pointer-events: none; }
+/* a setting that is one button: the button's own shape */
+.btn.pg-hit::after { inset: 0; border-radius: inherit; }
 
 /* a narrow window: the search on top, then the list running across */
 @container view (max-width: 46rem) {
   .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "search" "side" "stage"; gap: var(--s-2); }
-  .pg-nav { flex-direction: row; gap: 2px; padding: 0 0 var(--s-1); overflow: auto hidden; }
+  .pg-nav { flex-direction: row; gap: 2px; padding: 0 0 var(--s-1); overflow: auto hidden; scrollbar-width: auto; }
   .pg-g { display: contents; }
   .pg-group { display: none; }
   .pg-nav-i { flex: none; }

@@ -1,7 +1,9 @@
 // A GameBanana mod's page in a wide drawer: gallery, creator and stats, files with Install buttons, the keys the
 // description lists, the description as the author formatted it, update posts and comments. It opens over any screen
 // from the route (a numeric route.modId, see OnlineOverlays). A GameBanana tool (a fixer, route.toolId) opens in the
-// same drawer with Download in place of Install: the file goes to the fixers folder and is never run.
+// same drawer with Download in place of Install: the file goes to the fixers folder and is never run. Right-click
+// anywhere on it gives the mod's menu, Copy link to this mod first; a click on its name shows the link, where another
+// GameBanana link can be pasted (LinkTitle.tsx). The main picture drags the mod like its card (ui/dnd.ts).
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse").
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorText, type GameId, type GameState, type ModEntry, type QueueItem } from "../../lib/api";
@@ -19,10 +21,13 @@ import { DescKeys } from "../../ui/DescKeys";
 import { Badge, Button, Drawer, Empty, IconButton, Menu, Progress, Toggle, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
-import { openMenu } from "../../ui/ContextMenu";
+import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
+import { useDragSource } from "../../ui/dnd";
 import { Popover } from "../../ui/Popover";
-import { toast } from "../../ui/toast";
+import { toast, useToastFloor } from "../../ui/toast";
 import { openCreator, openExternal, takeWantFiles } from "./actions";
+import { copyLink, pageMenu } from "./links";
+import { LinkTitle } from "./LinkTitle";
 import { Comments } from "./Comments";
 import { gbModItems } from "./menus";
 import { SupportButton } from "./SupportLinks";
@@ -31,8 +36,9 @@ import { Lightbox } from "./Lightbox";
 import { ModStats } from "./ModStats";
 import { openGbMod, openGbTool, useLibIndex } from "./state";
 import { getQueue, subscribeQueue } from "./useQueue";
-import { openVariantPicker, useQueueItem, useQueueStep } from "./cardQueue";
+import { asksMod, openVariantPicker, useQueueItem, useQueueStep } from "./cardQueue";
 import { setOn, trashMods } from "../library/actions";
+import { removeWords } from "../settings/automatic";
 import { GbOutfitTag } from "../library/OutfitTag";
 import { showInMods as revealInMods } from "../library/reveal";
 import { reveal, rowKeys, useSideScroll } from "./sideScroll";
@@ -49,7 +55,7 @@ export function queueLabel(i: QueueItem): string {
   if (i.state === "downloading" && !i.received) return t("Connecting");
   if (i.state === "downloading") return i.total ? t("Downloading {pct}%", { pct: Math.floor((i.received / i.total) * 100) }) : t("Downloading");
   if (i.state === "installing") { const p = i.progress; return p && p.mods.length > 1 ? t("Installing {done} of {total}", { done: p.placed, total: p.mods.length }) : t("Installing"); }
-  if (i.state === "needsChoice") return t("Pick variants");
+  if (i.state === "needsChoice") return i.home ? t("Pick the mod") : t("Pick variants");
   return i.archive ? t("Waiting to install") : t("Waiting");
 }
 
@@ -160,7 +166,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const upd = installed.find((m) => m.updateAvailable);
   // `live`: the tip is the queue's progress ("Downloading 40%")
   const foot: { icon: IconName; label: string; tip?: string; run: () => unknown; live?: boolean } | null = !newest ? null
-    : queued?.state === "needsChoice" ? { icon: "layers", label: t("Pick parts"), tip: t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
+    : queued?.state === "needsChoice" ? { icon: "layers", label: asksMod(queued.id) ? t("Pick the mod") : t("Pick parts"), tip: asksMod(queued.id) ? t("This goes into one of your mods. Pick which one") : t("This download has several parts. Pick the ones to install"), run: () => openVariantPicker(queued.id) }
     : queued ? { icon: "downloads", label: t("Show in Downloads"), run: () => go("downloads"), live: true }
     : upd ? { icon: "update" as const, label: t("Update"), tip: t("Replace {old} with {file}. Options, tags, and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
     : installed.length ? { icon: "mods" as const, label: t("Show in Mods"), tip: openInMods, run: () => showInMods() }
@@ -204,16 +210,25 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const blurred = view !== "show" && !reveal;
   blurRef.current = blurred;
   const adult = !!mod && isAdult(mod);
+  const items = (): MenuEntry[] => mod && !tool ? gbModItems(target?.id ?? here.id, mod, true, supportLinks)
+    : [{ label: tool ? t("Copy link to this fixer") : t("Copy link to this mod"), icon: "link", keys: "Ctrl+Shift+C", onClick: () => copyLink(url) },
+      { label: t("Open on GameBanana"), icon: "external", onClick: () => openExternal(url) }];
+  // the page drags like its card: onto a character, an outfit, a profile or Mods (installing first), or out of the
+  // window as its file (ui/dnd.ts). A blurred picture stays out of the drag's ghost
+  const drag = useDragSource(() => (mod && !tool && target ? { kind: "gb", game: target.id, gbModId: mod.id, name: mod.name, picture: blurred ? undefined : imageAt(mod.images[0], 220) } : null));
   return (
-    <Drawer title={title} onClose={onClose} width="min(60rem, 94vw)" className="gb-drawer"
+    // right-click anywhere on the page gives the mod's menu, Copy link to this mod first; links and selected text
+    // keep their own
+    <div className="gb-drawer-menu" onContextMenu={(e) => pageMenu(e, ".gb-drawer", items)}>
+    <Drawer title={<LinkTitle url={url}>{title}</LinkTitle>} onClose={onClose} width="min(60rem, 94vw)" className="gb-drawer"
       footer={foot && newest && <>
-        <span className="hint" style={{ marginRight: "auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={newest.name}>{t("Newest file: {file}", { file: newest.name })}</span>
+        <FootFile name={newest.name} />
         <FootButton game={target?.id ?? here.id} modId={foot.live ? modId : -1} icon={foot.icon} label={foot.label} tip={foot.tip} busy={footBusy}
           onClick={() => void runFoot()} />
       </>}
       actions={<>
         {adult && <span className="gb-drawer-adult"><AdultSwitch /></span>}
-        {mod && !tool && <IconButton icon="more" label={t("More actions (right-click or Shift+F10)")} onClick={(e) => openMenu(e.currentTarget, gbModItems(target?.id ?? here.id, mod, true, supportLinks))} />}
+        {mod && !tool && <IconButton icon="more" label={t("More actions (right-click or Shift+F10)")} onClick={(e) => openMenu(e.currentTarget, items())} />}
         {mod && !tool && <LikeButton id={mod.id} name={mod.name} />}
         <IconButton icon="external" label={t("Open on GameBanana")} onClick={() => openExternal(url)} />
       </>}>
@@ -233,7 +248,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
       )}
       {mod && (
         <div className="gb-mod">
-          <Gallery mod={mod} blurred={blurred} shown={shown} setShown={setShown}
+          <Gallery mod={mod} blurred={blurred} shown={shown} setShown={setShown} dragRef={drag}
             onOpen={(i) => setLightbox({ images: mod.images, start: i })} onReveal={() => setReveal(true)} />
 
           <div className="gb-mod-head">
@@ -324,7 +339,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
             { label: t("Reinstall"), icon: "install", hint: t("Download this file again and replace the installed copy"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.same!.id); } },
             { label: t("Install alongside"), icon: "plus", hint: t("Add this file again as a second mod, keeping the installed one"), onClick: () => { const m = menu; setMenu(null); void install(m.file); } },
             "-",
-            { label: t("Move to trash"), icon: "trash", danger: true, hint: t("Remove it from Mods. It stays in the trash, with Undo in the toast"), onClick: () => { const m = menu; setMenu(null); if (target) void trashMods(target.id, [m.same!]); } },
+            { label: removeWords([menu.same]).label, icon: "trash", danger: true, hint: removeWords([menu.same]).title, onClick: () => { const m = menu; setMenu(null); if (target) void trashMods(target.id, [m.same!]); } },
           ] : [
             { label: t("Install alongside"), icon: "plus", hint: t("Add this file as a separate mod and keep {name}", { name: menu.base.name }), onClick: () => { const m = menu; setMenu(null); void install(m.file); } },
             { label: t("Replace {name}", { name: menu.base.name }), icon: "swap", hint: t("Replace the installed file with this one. Options, tags, and on/off state stay"), onClick: () => { const m = menu; setMenu(null); void install(m.file, m.base.id); } },
@@ -332,11 +347,14 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
         </Popover>
       )}
     </Drawer>
+    </div>
   );
 }
 
-function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
+function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal, dragRef }: {
   mod: GbMod; blurred: boolean; shown: number; setShown: (i: number) => void; onOpen: (i: number) => void; onReveal: () => void;
+  /** Makes the main picture a drag handle for the mod (ui/dnd.ts). */
+  dragRef?: (el: HTMLElement | null) => void;
 }) {
   const [broken, setBroken] = useState<Set<number>>(new Set());
   // the thumbnails scroll sideways with the wheel and follow the picture shown
@@ -351,7 +369,7 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
   if (!img) return <div className="gb-gallery gb-gallery-empty"><Icon name="image" /><span>{t("No pictures")}</span></div>;
   return (
     <div className={`gb-gallery${blurred ? " is-nsfw" : ""}`}>
-      <button type="button" className="gb-gallery-main" title={blurred ? t("Show the pictures") : t("Open full size")} onClick={() => (blurred ? onReveal() : onOpen(shown))}>
+      <button ref={dragRef} type="button" className="gb-gallery-main" title={blurred ? t("Show the pictures") : t("Open full size")} onClick={() => (blurred ? onReveal() : onOpen(shown))}>
         {broken.has(shown)
           ? <span className="gb-img-broken"><Icon name="image" /></span>
           : <LazyImg src={imageAt(img, 800)} alt={img.caption ?? mod.name} decoding="async"
@@ -376,6 +394,13 @@ function Gallery({ mod, blurred, shown, setShown, onOpen, onReveal }: {
       )}
     </div>
   );
+}
+
+/** The newest file's name in the footer. The footer comes once the page is read; from then on toasts sit above it. */
+function FootFile({ name }: { name: string }) {
+  const bar = useRef<HTMLSpanElement>(null);
+  useToastFloor(bar);
+  return <span ref={bar} className="hint" style={{ marginRight: "auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={name}>{t("Newest file: {file}", { file: name })}</span>;
 }
 
 /** The footer's main button. `modId` -1 when the queue doesn't have the mod; while it does, the tip says how far along
@@ -406,14 +431,15 @@ function useFileQueue(game: GameId | null, fileId: number): QueueItem | undefine
     : undefined));
 }
 
-/** A file row's action: its download's progress while the queue has it, else `action`. */
+/** A file row's action: its download's progress while the queue has it, which opens Downloads, else `action`. */
 function FileAct({ game, fileId, action }: { game: GameId | null; fileId: number; action: ReactNode }) {
   const q = useFileQueue(game, fileId);
   const shown = q ? (
-    <div className="gb-file-q">
+    <button type="button" className="gb-file-q" onClick={() => go("downloads")}
+      title={q.state === "downloading" ? t("Downloading. Click to see it in Downloads") : t("Click to see it in Downloads")}>
       <span className="hint">{queueLabel(q)}</span>
       <Progress value={q.state === "downloading" && q.total ? q.received / q.total : null} label={queueLabel(q)} />
-    </div>
+    </button>
   ) : action;
   return shown ? <div className="gb-file-act">{shown}</div> : null;
 }

@@ -7,6 +7,10 @@
 //! keys, a controller or the mouse, and draw the rectangles each frame while it is open. Picking a row sets the
 //! group's number, the same number the gates in the mod inis read, so the skin changes in that frame.
 //!
+//! With two or more profiles the list of characters ends with a Profiles row, which opens `menuprofiles.dds`: the
+//! game's profiles with the one in use checked. Showing one switches the live skins in that frame and counts the pick
+//! in saved values, which the app reads to switch the rest (live.rs `follow_game`).
+//!
 //! Each game gets pictures drawn after its own menus (`Look`): every shape is drawn here in code and the text uses
 //! Windows' own fonts. A page's picture holds every row twice: on the left as it shows, on the right as the picked
 //! row, which live.ini draws over the left one where the keys or the mouse are.
@@ -18,17 +22,23 @@
 //! game's window is another size. Owner: INGAME area.
 
 use crate::error::Result;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, PI};
 use std::path::Path;
 
 /// Bump when the pictures or the ini change shape, so files made by an older version are made again.
-const VERSION: u32 = 11;
-/// The number the app sends with no group to open or close the menu.
-pub(crate) const TOGGLE: u32 = 1;
-/// The number the app sends with no group to show or hide the key list the game draws.
-pub(crate) const KEYS: u32 = 2;
+const VERSION: u32 = 13;
+
 const NL: &str = "\r\n";
+/// The number the app sends with no group to hear who is on screen: for the next `TELL_SECS` the game saves it as it
+/// changes. The app says it again while its menu is open.
+pub(crate) const TELL: u32 = 3;
+pub(crate) const TELL_SECS: u32 = 15;
+/// How often the game saves who is on screen when nobody asks, in seconds: as often as the loaders save anything as
+/// they ship. Each save writes every saved value of every mod, 7 ms in a frame of the game with a big library, so it
+/// is worth one when the menu opens and not at every swap of characters.
+const TELL_IDLE: u32 = 60;
 
 /// Which game's menus the pictures are drawn after. Community games get the plain one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,11 +58,55 @@ impl Look {
     }
 }
 
-/// Sizes in menu pixels, for a screen `gen_h` pixels high and a game's look (the numbers at 1080 are in `with_look`).
+/// The words in the pictures. The translations are the window's, so it saves these in the app's language (setting
+/// `menu.words`, screens/ingame/menuWords.ts). English until it has.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Words {
+    pub none: String,
+    pub gone: String,
+    pub characters: String,
+    pub profiles: String,
+    // what the keys in a footer do
+    pub choose: String,
+    pub show: String,
+    pub open: String,
+    pub switch: String,
+    pub back: String,
+    pub close: String,
+    pub hide_keys: String,
+    pub hide_this: String,
+    // the key list. `{n}` is the count
+    pub hold: String,
+    pub options: String,
+    pub more_keys: String,
+    pub no_keys: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        Words {
+            none: "None".into(), gone: "A mod that's gone".into(), characters: "Characters".into(), profiles: "Profiles".into(),
+            choose: "choose".into(), show: "show".into(), open: "open".into(), switch: "switch".into(), back: "characters".into(),
+            close: "close".into(), hide_keys: "hide keys".into(), hide_this: "hide this".into(), hold: "Hold".into(),
+            options: "{n} options".into(), more_keys: "{n} more keys".into(), no_keys: "No mod keys for the characters on screen".into(),
+        }
+    }
+}
+
+impl Words {
+    pub fn saved(db: &crate::db::Db) -> Self {
+        db.setting("menu.words").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+}
+
+/// Sizes in menu pixels, for a screen `gen_h` pixels high and a game's look (the numbers at 1080 are in `with_look`),
+/// and the words the pictures say.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Layout {
     pub gen_h: u32,
     pub look: Look,
+    pub words: Words,
     pub w: u32,
     pub head: u32,
     pub row: u32,
@@ -121,7 +175,7 @@ impl Layout {
         let w = s(w);
         let bar_w = s(bar_w).max(2);
         Layout {
-            gen_h, look, w, head: s(head), row: s(row), thumb: s(thumb), pad: s(pad), foot: s(foot), arw: s(52), arh: s(18), chk: s(chk),
+            gen_h, look, words: Words::default(), w, head: s(head), row: s(row), thumb: s(thumb), pad: s(pad), foot: s(foot), arw: s(52), arh: s(18), chk: s(chk),
             chk_x: w - s(chk_r) - s(chk), x0: s(40), vis: 8, gut: s(gut), round: s(round),
             bar_x: w - s(bar_r) - bar_w, bar_w, bar_in: s(bar_in), bar_round, room: s(room),
         }
@@ -154,6 +208,110 @@ impl Layout {
 
 /// One character's page: its group number and the slot of each row after "None".
 pub(crate) struct IniPage { pub n: u32, pub slots: Vec<u32> }
+
+/// One profile on the Profiles page, in the order the app lists them: its id, whether it is the one in use as live.ini
+/// is written, and what each live group shows in it (group, slot; 0 for none of its mods). The page is there with two
+/// profiles or more.
+pub(crate) struct IniProfile { pub id: i64, pub active: bool, pub picks: Vec<(u32, u32)> }
+
+/// The Profiles page in `$pg` (the open page by group, kept across loads): never a group's number, as groups stay
+/// under 1024 (`live::MAX_GROUPS`).
+const PROFILE_PAGE: u32 = 1024;
+/// The group number the app keys in to mark the profile in use on the Profiles page (`$prof`, `live.rs`): one no
+/// real group has.
+pub(crate) const PROFILE_MARK: u32 = 1023;
+/// The section with each profile's skins. live.ini gets it again as profiles change without asking for a reload
+/// (`steady`).
+const PICKS: &str = "CommandListMenuProfilePicks";
+
+/// The group number with which the app has the game show a whole profile, as live.ini lists it (`PICKS`), in one frame,
+/// in a live.ini whose lists have no number (before 2026-12-23).
+pub(crate) const PROFILE_ALL: u32 = 1022;
+
+/// The groups that say it since: above every character's (`live::MAX_GROUPS`) and below the two special ones.
+const FIRST_LIST: u32 = 601;
+const LISTS: u32 = 420;
+
+/// The lists of a live.ini: what each profile shows of every group. Every other content gets another number, which the
+/// game saves (`$list`), so the app knows which lists it has however often live.ini was written since. The group that
+/// shows a whole profile goes by the number too: a message meant for other lists than the game's does nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Lists {
+    pub number: u32,
+    /// By profile, then by group.
+    pub of: std::collections::HashMap<u32, std::collections::HashMap<u32, u32>>,
+}
+
+impl Lists {
+    /// The group that has the game show one of these profiles.
+    pub fn group(&self) -> u32 { if self.number == 0 { PROFILE_ALL } else { FIRST_LIST + self.number % LISTS } }
+}
+
+/// The saved value that says which lists the game has loaded.
+pub(crate) const LIST: &str = "gachamod\\live\\list";
+
+/// A live.ini with its lists numbered.
+pub(crate) fn numbered(text: &str, number: u32) -> String {
+    let group = Lists { number, ..Default::default() }.group();
+    let head = "[Constants]\r\n";
+    text.replacen(&whole_profile(PROFILE_ALL), &whole_profile(group), 1)
+        .replacen(head, &format!("{head}; which profiles are listed below: the app asks for them by this number\r\nglobal persist $list = 0\r\npost $list = {number}\r\n"), 1)
+}
+
+/// What the game does for the group that shows a whole profile (in live.rs `live_ini`, where the app's numbers arrive as
+/// `$cg` and `$cv`).
+pub(crate) fn whole_profile(group: u32) -> String {
+    let mut o = Out::default();
+    o.l(format!("; group {group} shows a whole profile: every character's skin at once"));
+    o.l(format!("if $cg == {group}"));
+    o.l("  $pp = $cv");
+    o.l(format!("  run = {PICKS}"));
+    o.l("  $prof = $cv");
+    o.l("endif");
+    o.0
+}
+
+/// The profiles a live.ini lists. None for one that can't show a whole profile (an older one, or with the drawn menu off).
+pub(crate) fn listed_profiles(text: &str) -> Lists {
+    let number = text.lines().find_map(|l| l.trim().strip_prefix("post $list = ")?.parse::<u32>().ok()).unwrap_or(0);
+    let group = Lists { number, ..Default::default() }.group();
+    if !text.lines().any(|l| l.trim() == format!("if $cg == {group}")) { return Lists::default(); }
+    Lists { number, of: profiles_in(text) }
+}
+
+fn profiles_in(text: &str) -> std::collections::HashMap<u32, std::collections::HashMap<u32, u32>> {
+    let mut out: std::collections::HashMap<u32, std::collections::HashMap<u32, u32>> = std::collections::HashMap::new();
+    let head = format!("[{PICKS}]");
+    let mut at = None;
+    for l in text.lines().map(str::trim).skip_while(|l| *l != head).skip(1).take_while(|l| !l.starts_with('[')) {
+        if let Some(id) = l.strip_prefix("if $pp == ") { at = id.trim().parse::<u32>().ok(); if let Some(id) = at { out.entry(id).or_default(); } continue; }
+        let (Some(id), Some((g, slot))) = (at, l.strip_prefix("$g").and_then(|r| r.split_once('='))) else { continue };
+        if let (Ok(g), Ok(slot)) = (g.trim().parse(), slot.trim().parse()) { out.entry(id).or_default().insert(g, slot); }
+    }
+    out
+}
+
+pub(crate) fn has_profiles(profiles: &[IniProfile]) -> bool { profiles.len() > 1 }
+
+/// live.ini without what follows the profiles as they change (`$prof`, the one in use, and each profile's skins): they
+/// go in without a reload (the app keys in the profile in use and any skin the game shows wrong), so a change to them
+/// alone doesn't ask for one (live.rs `write_live_ini`). `drawn`: the game draws the menu for this player. Where the
+/// window over the game is the menu, what only the drawn one uses (a profile more, another name) waits for the next load.
+pub(crate) fn steady(text: &str, drawn: bool) -> String {
+    const MENU_ONLY: [&str; 4] = ["[CommandListMenu", "[KeyMenu", "[ResourceMenu", "[CustomShaderMenu"];
+    let (mut skip, mut whole) = (false, false);
+    let mut out: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') { skip = t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) == Some(PICKS) || !drawn && MENU_ONLY.iter().any(|m| t.starts_with(m)); }
+        if skip || t.starts_with("global $prof = ") || t.starts_with("post $list = ") { continue; }
+        // (the group that shows a whole profile goes by the number)
+        if t.starts_with("; group ") && t.ends_with("shows a whole profile: every character's skin at once") { whole = true; continue; }
+        if std::mem::take(&mut whole) && t.starts_with("if $cg == ") { continue; }
+        out.push(line);
+    }
+    out.join("\n")
+}
 
 /// Sizes of the key list's pictures in menu pixels, from the menu's layout (the numbers at 1080 are in `of`).
 #[derive(Debug, Clone, PartialEq)]
@@ -192,10 +350,23 @@ pub(crate) struct IniSheet { pub n: u32, pub slot: u32, pub h: u32 }
 /// controller until the player picks others).
 pub(crate) struct KeyListIni { pub sheets: Vec<IniSheet>, pub key: Option<String>, pub menu: Vec<String> }
 
+/// What a control in the drawn menu's footer does when it's clicked: its number in `$zone` and the list it runs, the
+/// one its keys run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Does { Up = 8, Down = 9, Show = 10, Back = 11, Close = 12 }
+
+impl Does {
+    const ALL: [Does; 5] = [Does::Up, Does::Down, Does::Show, Does::Back, Does::Close];
+    fn run(self) -> &'static str {
+        match self { Does::Up => "CommandListMenuUp", Does::Down => "CommandListMenuDown", Does::Show => "CommandListMenuShow", Does::Back => "CommandListMenuList", Does::Close => "CommandListMenuToggle" }
+    }
+}
+
 /// The menu's keys as 3DMigoto bindings ("no_modifiers VK_F7", "VK_UP", "XB_A"), any number for each thing a key
 /// does. `open` is empty when the app holds the key and opens the menu itself. The player picks them
 /// (`live::MENU_BINDS` has the ones a menu starts with).
-pub(crate) struct Keys { pub open: Vec<String>, pub up: Vec<String>, pub down: Vec<String>, pub show: Vec<String>, pub back: Vec<String>, pub close: Vec<String> }
+/// `hints`: the names its footer shows them by, each of which is a button too.
+pub(crate) struct Keys { pub open: Vec<String>, pub up: Vec<String>, pub down: Vec<String>, pub show: Vec<String>, pub back: Vec<String>, pub close: Vec<String>, pub hints: HintKeys }
 
 #[derive(Default)]
 struct Out(String);
@@ -228,7 +399,7 @@ impl Out {
 }
 
 const VARS: &[&str] = &["char", "here", "fv", "sel", "top", "rows", "vis", "act", "zone", "hover", "lx", "ly", "mx", "my", "ww", "wh",
-    "k", "y0", "cx", "th", "ty", "qx", "qy", "qw", "qh", "qu", "qv", "qflat", "qa", "qr", "qg", "qb", "seen", "at", "who"];
+    "k", "y0", "cx", "th", "ty", "qx", "qy", "qw", "qh", "qu", "qv", "qflat", "qa", "qr", "qg", "qb", "seen", "at", "who", "hx", "hw"];
 /// The IniParams the shader reads. Other mods may use them too, so the menu puts back what was there.
 const SLOTS: [u32; 4] = [86, 87, 88, 89];
 const XYZW: [char; 4] = ['x', 'y', 'z', 'w'];
@@ -245,24 +416,40 @@ pub(crate) const HOLD_ON: u32 = 12;
 /// With the menu on, `$open` and `$pg` (the open page, by its group; 0 for the list of characters) are kept across
 /// loads, so a reload (a profile switch, F10) opens the menu again on the page it was on (`$warm`, in [Present]).
 /// With it off `$open` is not kept: the gated mods' keys wait while it is 1.
-pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool) -> String {
+///
+/// With the Profiles page, `$prof` is the profile in use: live.ini's value at each load, the app's keys while the game
+/// runs (`PROFILE_MARK`) and the page's own pick. A pick there also sets `$pp` to the profile and counts up `$pn`, both
+/// kept, so the app reads the switch from the game's saved values.
+pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool, profiles: &[IniProfile]) -> String {
     let mut o = Out::default();
     o.l(if on { "global persist $open = 0" } else { "global $open = 0" });
-    // the group that came on screen last, kept across loads: the character played last
+    // the group that came on screen last, kept across loads: the character played last. $ls is now, $last is saved
     o.l("global persist $last = 0");
+    o.l("global $ls = 0");
+    // how often the app asked who is on screen: it sees by this number that the saved answer is newer than its question
+    o.l("global persist $told = 0");
+    // the group a message named and its Clear held down (live.rs `live_ini`)
+    o.l("global $cg = 0");
+    o.l("global $chold = 0");
+    o.l("global $till = 0");
+    o.l("global $next = 0");
+    o.l("global $near = 0");
     for p in pages {
         o.l(format!("global $s{} = 0", p.n));
+        o.l(format!("global $q{} = 0", p.n));
+        o.l(format!("global $v{} = 0", p.n));
         o.l(format!("global persist $o{} = 0", p.n));
         o.l(format!("global $h{} = 0", p.n));
     }
     // what the last run saved says nothing about who is on screen now: after the saved values load, everyone starts
     // out of view, and the next save writes that over them
     for p in pages { o.l(format!("post $o{} = 0", p.n)); }
+    o.l("post $ls = $last");
     if on {
         o.l("global persist $pg = 0");
         o.l("global $warm = 0");
         for v in VARS { o.l(format!("global ${v} = 0")); }
-        if pages.len() > 1 {
+        if pages.len() > 1 || has_profiles(profiles) {
             // who was on screen as the menu opened, and each character's place on the list of characters
             for p in pages {
                 o.l(format!("global $m{} = 0", p.n));
@@ -271,10 +458,83 @@ pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool) -> String {
         }
         for i in 0..16 { o.l(format!("global $b{i} = 0")); }
         if key_list {
-            for v in ["keys", "kx", "ky"] { o.l(format!("global ${v} = 0")); }
+            for v in ["keys", "kx", "ky", "kh", "kmx", "kmy", "kz"] { o.l(format!("global ${v} = 0")); }
         }
+        if has_profiles(profiles) {
+            o.l(format!("global $prof = {}", profiles.iter().find(|p| p.active).map_or(0, |p| p.id)));
+            o.l("global persist $pn = 0");
+            o.l("global persist $pp = 0");
+        }
+        // how often the player picked something for each character here: the app takes a pick over only when this moved
+        for p in pages { o.l(format!("global persist $pick{} = 0", p.n)); }
     }
     o.0
+}
+
+/// A character whose model gachamod watches for itself (live/who.rs): with a page in the menu, their group; the others by
+/// their number.
+pub(crate) struct Watch<'a> { pub page: Option<u32>, pub n: u32, pub name: &'a str, pub hashes: &'a [String] }
+
+/// How many characters without a page the game can name at once: a team and one more.
+pub(crate) const OTHERS: usize = 4;
+
+/// The variables of `watch_sections`. `$t<n>`: when character n was last drawn. `$w1` to `$w4`: the numbers of the ones
+/// on screen, which the app reads.
+pub(crate) fn watch_constants(watch: &[Watch]) -> String {
+    let mut o = Out::default();
+    for i in 1..=OTHERS { o.l(format!("global persist $w{i} = 0")); o.l(format!("global $y{i} = 0")); }
+    o.l("global $yn = 0");
+    o.l("global $yk = 0");
+    o.l("global $ynext = 0");
+    for w in watch.iter().filter(|w| w.page.is_none()) { o.l(format!("global $t{} = -10", w.n)); }
+    for i in 1..=OTHERS { o.l(format!("post $w{i} = 0")); }
+    o.0
+}
+
+/// Watches for every character's own model, with a mod or without. Each section only notes that something was drawn, and
+/// runs only then: a character who isn't there costs the game nothing. Characters without a page get no work per frame
+/// at all; who of them was drawn in the last half second is looked up four times a second while the app asks.
+pub(crate) fn watch_sections(watch: &[Watch]) -> String {
+    let mut o = Out::default();
+    o.l("");
+    o.l("; every character's own model, so the game can say who is on screen. These draw and change nothing");
+    for w in watch {
+        o.l(format!("; {}", w.name));
+        for (i, h) in w.hashes.iter().enumerate() {
+            o.section(&format!("TextureOverrideWho{}x{i}", w.n));
+            o.l(format!("hash = {h}"));
+            o.l("match_priority = 0");
+            o.l(match w.page { Some(p) => format!("run = CommandListSeen{p}"), None => format!("$t{} = time", w.n) });
+        }
+    }
+    o.section("CommandListWho");
+    o.l("if time >= $ynext");
+    o.l("  $ynext = time + 0.25");
+    o.l("  $yk = 0");
+    for i in 1..=OTHERS { o.l(format!("  $y{i} = 0")); }
+    for w in watch.iter().filter(|w| w.page.is_none()) {
+        o.l(format!("  if time - $t{} < 0.5", w.n));
+        o.l(format!("    $yn = {}", w.n));
+        o.l("    run = CommandListWhoAdd");
+        o.l("  endif");
+    }
+    for i in 1..=OTHERS { o.l(format!("  $w{i} = $y{i}")); }
+    o.l("endif");
+    o.section("CommandListWhoAdd");
+    o.l("$yk = $yk + 1");
+    for i in 1..=OTHERS {
+        o.l(format!("if $yk == {i}"));
+        o.l(format!("  $y{i} = $yn"));
+        o.l("endif");
+    }
+    o.0
+}
+
+/// `constants` for a menu that is closed at every load. With the menu over the game the drawn one must never be there
+/// by itself, so nothing about it is kept, and one left open by an older version (its saved value still loads) closes:
+/// `post` runs after the saved values.
+pub(crate) fn closed_at_load(constants: &str) -> String {
+    format!("{}post $open = 0{NL}", constants.replace("global persist $open = 0", "global $open = 0"))
 }
 
 /// The menu's sections for live.ini. With `keys` None the menu is off: only the lists the gated mods call remain.
@@ -282,14 +542,30 @@ pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool) -> String {
 /// Pages 0 to n-1 are the characters, in the order given, each with its skins. With two or more characters, page n
 /// lists the characters themselves: left goes there from a character, and showing a row there opens that character.
 ///
+/// `profiles`: with two or more, the list of characters (there also with one character) ends with a Profiles row that
+/// opens page n+1, the profiles in the app's order with a check on the one in use, as on the Profiles tab of the
+/// menu over the game. Showing one switches to it: its live skins show in that frame, and the app switches the rest
+/// once the game saves (live.rs `follow_game`).
+///
 /// `key_list`: the key list the game draws in its top right corner, which rides on the menu's window size and shader.
-pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_list: Option<&KeyListIni>) -> String {
+pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_list: Option<&KeyListIni>, profiles: &[IniProfile]) -> String {
     let mut o = Out::default();
     o.l("");
     o.l("; a gated skin runs one of these when it is drawn, so the menu knows which character is on screen");
     for p in pages {
         o.section(&format!("CommandListSeen{}", p.n));
         o.l(format!("$s{} = 1", p.n));
+    }
+    o.l("");
+    o.l("; and one of these when nobody knows the hash it matched: only two different ones in a frame say who it is");
+    for p in pages {
+        let n = p.n;
+        o.section(&format!("CommandListNear{n}"));
+        o.l(format!("if $q{n} == 0"));
+        o.l(format!("  $q{n} = $near"));
+        o.l(format!("else if $q{n} != $near"));
+        o.l(format!("  $s{n} = 1"));
+        o.l("endif");
     }
     // the key list rides on the menu
     let key_list = key_list.filter(|k| keys.is_some() && !k.sheets.is_empty());
@@ -309,6 +585,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     }
     o.l("run = CommandListOnScreen");
     for p in pages { o.l(format!("post $s{} = 0", p.n)); }
+    for p in pages { o.l(format!("post $q{} = 0", p.n)); }
     if keys.is_some() {
         o.l("; the first frame after a load: a menu that was open before it opens again where it was");
         o.l("if $warm == 0");
@@ -323,23 +600,22 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     }
 
     o.section("CommandListOnScreen");
-    o.l(format!("; o<group> says the character is on screen. It turns on after {HOLD_ON} frames with the frame's flag on, counting"));
+    o.l(format!("; v<group> says the character is on screen. It turns on after {HOLD_ON} frames with the frame's flag on, counting"));
     o.l("; two up for a frame with it and one down for a frame without, so a character drawn only every other frame still");
     o.l(format!("; counts and a stray match fades; it turns off once the flag has been off for {HOLD} frames in a row, so a character"));
-    o.l("; who flickers out of view doesn't change it: it is saved, and every change makes the game write its saved values");
-    o.l("; again. last is the group that came on screen last");
+    o.l("; who flickers out of view doesn't change it. ls is the group that came on screen last");
     for p in pages {
         let n = p.n;
-        o.l(format!("if $o{n} == 0"));
+        o.l(format!("if $v{n} == 0"));
         o.l(format!("  if $s{n} == 1"));
         o.l(format!("    $h{n} = $h{n} + 2"));
         o.l(format!("  else if $h{n} > 0"));
         o.l(format!("    $h{n} = $h{n} - 1"));
         o.l("  endif");
         o.l(format!("  if $h{n} >= {}", 2 * HOLD_ON));
-        o.l(format!("    $o{n} = 1"));
+        o.l(format!("    $v{n} = 1"));
         o.l(format!("    $h{n} = 0"));
-        o.l(format!("    $last = {n}"));
+        o.l(format!("    $ls = {n}"));
         o.l("  endif");
         o.l("else");
         o.l(format!("  if $s{n} == 1"));
@@ -348,16 +624,37 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l(format!("    $h{n} = $h{n} + 1"));
         o.l("  endif");
         o.l(format!("  if $h{n} >= {HOLD}"));
-        o.l(format!("    $o{n} = 0"));
+        o.l(format!("    $v{n} = 0"));
         o.l(format!("    $h{n} = 0"));
         o.l("  endif");
         o.l("endif");
     }
+    o.l("; o<group> and last are what the app reads. The game writes its saved values again when one of them changes, so");
+    o.l(format!("; they follow only while the app asks (till), and every {TELL_IDLE} seconds"));
+    o.l("if time < $till || time >= $next");
+    for p in pages { o.l(format!("  $o{} = $v{}", p.n, p.n)); }
+    o.l("  $last = $ls");
+    o.l(format!("  $next = time + {TELL_IDLE}"));
+    o.l("  run = CommandListWho");
+    o.l("endif");
+    o.l("; the app let go of Clear: a message that was cut short leaves no group behind for the next one");
+    o.l("if $chold == 0");
+    o.l("  $cg = 0");
+    o.l("endif");
     let Some(keys) = keys else { return o.0 };
-    let many = pages.len() > 1;
+    let prof = has_profiles(profiles);
+    let many = pages.len() > 1 || prof;
     let list = pages.len();
+    // the Profiles page comes after the list of characters, whose last row opens it
+    let (prof_page, list_rows) = (list + 1, list + prof as usize);
+    // any page but the list of characters
+    let not_list = if prof { format!("$char != {list}") } else { format!("$char < {list}") };
     let (w, head, row, foot, arw, x0, vis) = (l.w, l.head, l.row, l.foot, l.arw, l.x0, l.vis);
     let right = x0 + w;
+    // the footers by where each starts in menu.dds ($fv), with their controls
+    let parts = footer_parts(&keys.hints, many, &l.words);
+    let footers: Vec<(u32, Vec<Zone>)> = [(0, true), (2 * foot, many), (prof_foot_v(l), prof)].into_iter().zip(&parts)
+        .filter(|((_, there), _)| *there).map(|((fv, _), p)| (fv, zones(l, p))).collect();
 
     o.l("");
     o.l("; ── the menu the game draws ──");
@@ -402,12 +699,25 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l("; the list of characters: the check is on the one seen last, or with characters on screen as it opened, on");
         o.l("; each of them (the first $seen rows), and the menu starts on the first");
         o.l(format!("if $char == {list}"));
-        o.l(format!("  $rows = {list}"));
+        o.l(format!("  $rows = {list_rows}"));
         o.l("  $act = $here");
         o.l("  if $seen > 0");
         o.l("    $act = 0");
         o.l("  endif");
         o.l(format!("  $fv = {}", 2 * foot));
+        o.l("endif");
+    }
+    if prof {
+        o.l("; the profiles: the check is on the one in use");
+        o.l(format!("if $char == {prof_page}"));
+        o.l(format!("  $rows = {}", profiles.len()));
+        o.l("  $act = -1");
+        for (i, p) in profiles.iter().enumerate() {
+            o.l(format!("  if $prof == {}", p.id));
+            o.l(format!("    $act = {i}"));
+            o.l("  endif");
+        }
+        o.l(format!("  $fv = {}", prof_foot_v(l)));
         o.l("endif");
     }
     o.l("$vis = $rows");
@@ -437,7 +747,8 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
 
     o.section("CommandListMenuPointer");
     o.l("; where the menu sits, and what the mouse is over: 1 a row, 2 a character's header (back to the list), 4 and 5 the");
-    o.l("; arrows on the list's top and bottom edges, 6 and 7 the scroll bar's track above and below its thumb");
+    o.l("; arrows on the list's top and bottom edges, 6 and 7 the scroll bar's track above and below its thumb, 8 to 12 the");
+    o.l("; controls in the footer (up, down, show, back, close)");
     o.l(format!("$k = $wh / {}", l.gen_h));
     o.l(format!("$y0 = ({} - $vis * {row}) / 2", l.gen_h - head - foot));
     let (track, bar_top) = (l.track(), head + l.bar_in);
@@ -456,7 +767,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     o.l(format!("if $mx >= {x0} && $mx < {right}"));
     if many {
         o.l(format!("  if $my >= $y0 && $my < $y0 + {head}"));
-        o.l(format!("    if $char < {list}"));
+        o.l(format!("    if {not_list}"));
         o.l("      $zone = 2");
         o.l("    endif");
         o.l("  endif");
@@ -494,6 +805,19 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     o.l("      endif");
     o.l("    endif");
     o.l("  endif");
+    o.l(format!("  if $my >= $y0 + {} + $vis * {row} && $my < $y0 + {} + $vis * {row}", head + l.gut, head + foot));
+    for (fv, zones) in &footers {
+        o.l(format!("    if $fv == {fv}"));
+        for z in zones {
+            o.l(format!("      if $mx >= {} && $mx < {}", x0 + z.x, x0 + z.x + z.w));
+            o.l(format!("        $zone = {}", z.does as u32));
+            o.l(format!("        $hx = {}", z.x));
+            o.l(format!("        $hw = {}", z.w));
+            o.l("      endif");
+        }
+        o.l("    endif");
+    }
+    o.l("  endif");
     o.l("endif");
     o.l("; the mouse picks a row only when it moved, so it doesn't fight the keys");
     o.l("if cursor_x != $lx || cursor_y != $ly");
@@ -516,6 +840,11 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     if many {
         o.l(format!("if $char == {list}"));
         o.l("  ps-t100 = ResourceMenuList");
+        o.l("endif");
+    }
+    if prof {
+        o.l(format!("if $char == {prof_page}"));
+        o.l("  ps-t100 = ResourceMenuProfiles");
         o.l("endif");
     }
     o.l("; the rows in view, then the header over them");
@@ -551,6 +880,10 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     o.l("endif");
     o.l("ps-t100 = ResourceMenuChrome");
     o.quad(x0.to_string(), format!("$y0 + {head} + $vis * {row}"), w.to_string(), foot.to_string(), "0", "$fv");
+    o.l("; the control in it under the mouse, from the picture's right half, where every one is lit");
+    o.l("if $zone >= 8");
+    o.quad(format!("{x0} + $hx"), format!("$y0 + {head} + $vis * {row}"), "$hw", foot.to_string(), format!("{w} + $hx"), "$fv");
+    o.l("endif");
     if l.round > 0 {
         o.l("; the list's round corners, over the first and the last row in view");
         o.quad(x0.to_string(), format!("$y0 + {}", head - l.gut), w.to_string(), l.round.to_string(), "0", (3 * foot).to_string());
@@ -558,7 +891,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     }
     o.l("; a check on the skin that is showing, in the picked row's colours when the keys are on it");
     let cy = format!("$y0 + {} + ($act - $top) * {row}", head + (row - l.chk) / 2);
-    if many { o.l(format!("if $char < {list} || $seen == 0")); }
+    if many { o.l(format!("if {not_list} || $seen == 0")); }
     o.l("if $act >= $top && $act < $top + $vis");
     o.l("if $act == $sel");
     o.quad("$cx", &cy, l.chk.to_string(), l.chk.to_string(), l.chk_u(true).to_string(), foot.to_string());
@@ -651,6 +984,10 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.section("ResourceMenuList");
         o.l("filename = menu0.dds");
     }
+    if prof {
+        o.section("ResourceMenuProfiles");
+        o.l("filename = menuprofiles.dds");
+    }
     o.section("ResourceMenuChrome");
     o.l("filename = menu.dds");
 
@@ -696,6 +1033,11 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l(format!("  $char = {list}"));
         o.l("endif");
     }
+    if prof {
+        o.l(format!("if $pg == {PROFILE_PAGE}"));
+        o.l(format!("  $char = {prof_page}"));
+        o.l("endif");
+    }
     o.l("run = CommandListMenuTurn");
 
     if many {
@@ -705,7 +1047,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l("$seen = 0");
         for p in pages {
             o.l(format!("$m{} = 0", p.n));
-            o.l(format!("if $o{} == 1", p.n));
+            o.l(format!("if $v{} == 1", p.n));
             o.l(format!("  $m{} = 1", p.n));
             o.l(format!("  $p{} = $seen", p.n));
             o.l("  $seen = $seen + 1");
@@ -739,8 +1081,19 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l(format!("  $pg = {}", p.n));
         o.l("endif");
     }
+    if prof {
+        o.l(format!("if $char == {prof_page}"));
+        o.l(format!("  $pg = {PROFILE_PAGE}"));
+        o.l("endif");
+    }
     o.l("run = CommandListMenuLoad");
     o.l("$sel = $act");
+    if prof {
+        o.l("; no profile marked: the first one");
+        o.l("if $sel < 0");
+        o.l("  $sel = 0");
+        o.l("endif");
+    }
     o.l("$top = 0");
     o.l("run = CommandListMenuScroll");
 
@@ -761,10 +1114,16 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     if many {
         o.section("CommandListMenuList");
         o.l("; from a character back to the list of characters, on the one that was open");
-        o.l(format!("if $char < {list}"));
+        o.l(format!("if {not_list}"));
         for (k, p) in pages.iter().enumerate() {
             o.l(format!("  if $char == {k}"));
             o.l(format!("    $sel = $p{}", p.n));
+            o.l("  endif");
+        }
+        if prof {
+            o.l("  ; from the profiles, on their row");
+            o.l(format!("  if $char == {prof_page}"));
+            o.l(format!("    $sel = {list}"));
             o.l("  endif");
         }
         o.l(format!("  $char = {list}"));
@@ -801,6 +1160,12 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
         o.l("  $at = $sel");
         o.l("  run = CommandListMenuWho");
         o.l("  $char = $who");
+        if prof {
+            o.l("  ; the last row opens the profiles");
+            o.l(format!("  if $char == {list}"));
+            o.l(format!("    $char = {prof_page}"));
+            o.l("  endif");
+        }
         o.l("  run = CommandListMenuTurn");
         o.l("else");
     }
@@ -815,9 +1180,34 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
             o.l(format!("{pad}    $g{} = {slot}", p.n));
             o.l(format!("{pad}  endif"));
         }
+        o.l(format!("{pad}  $pick{} = $pick{} + 1", p.n, p.n));
+        o.l(format!("{pad}endif"));
+    }
+    if prof {
+        o.l(format!("{pad}; a profile that isn't the one in use: switch to it. Its skins show at once, the count tells the app"));
+        o.l(format!("{pad}; (which turns the rest on and off), and the menu stays on the profiles"));
+        o.l(format!("{pad}if $char == {prof_page}"));
+        for (i, p) in profiles.iter().enumerate() {
+            o.l(format!("{pad}  if $sel == {i} && $prof != {}", p.id));
+            o.l(format!("{pad}    $prof = {}", p.id));
+            o.l(format!("{pad}    $pp = {}", p.id));
+            o.l(format!("{pad}    $pn = $pn + 1"));
+            o.l(format!("{pad}    run = {PICKS}"));
+            o.l(format!("{pad}  endif"));
+        }
         o.l(format!("{pad}endif"));
     }
     if many { o.l("endif"); }
+
+    if prof {
+        o.section(PICKS);
+        o.l("; what each profile shows of every character that switches in game");
+        for p in profiles {
+            o.l(format!("if $pp == {}", p.id));
+            for (g, slot) in &p.picks { o.l(format!("  $g{g} = {slot}")); }
+            o.l("endif");
+        }
+    }
 
     o.section("CommandListMenuClick");
     o.l("if $zone == 1");
@@ -833,6 +1223,12 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     for (zone, run) in [(4, "PageUp"), (5, "PageDown"), (6, "PageUp"), (7, "PageDown")] {
         o.l(format!("if $zone == {zone}"));
         o.l(format!("  run = CommandListMenu{run}"));
+        o.l("endif");
+    }
+    o.l("; a control in the footer does what its key does");
+    for d in Does::ALL.into_iter().filter(|d| many || *d != Does::Back) {
+        o.l(format!("if $zone == {}", d as u32));
+        o.l(format!("  run = {}", d.run()));
         o.l("endif");
     }
 
@@ -858,7 +1254,8 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
 }
 
 /// The key list's sections: a sheet per live skin with keys, drawn down the top right corner for each character on
-/// screen whose skin it is, and a small picture saying there are none when no sheet was drawn.
+/// screen whose skin it is. When no sheet was drawn, a small picture says so, and under it come the skins that are on,
+/// the character seen last first, as many as fit: a mod that is on isn't missing because nobody was seen.
 fn key_list_sections(o: &mut Out, kl: &KeyListIni, l: &Layout) {
     let k = KeyLayout::of(l);
     o.l("");
@@ -872,17 +1269,40 @@ fn key_list_sections(o: &mut Out, kl: &KeyListIni, l: &Layout) {
     }
     o.l(format!("  $kx = $ww / $k - {}", k.margin + k.w));
     o.l(format!("  $ky = {}", k.margin));
+    o.l("  ; the mouse over a sheet's footer: a click there hides the list, as its key does");
+    o.l("  $kmx = cursor_x * $ww / $k");
+    o.l("  $kmy = cursor_y * $wh / $k");
+    o.l("  $kz = 0");
+    // a sheet `h` high at ($kx, $ky), its footer lit under the mouse, and $ky moved on under it
+    let sheet = |o: &mut Out, pad: &str, h: u32| {
+        o.quad("$kx", "$ky", k.w.to_string(), h.to_string(), "0", "0");
+        o.l(format!("{pad}if $kmx >= $kx && $kmx < $kx + {} && $kmy >= $ky + {} && $kmy < $ky + {h}", k.w, h - k.foot));
+        o.l(format!("{pad}  $kz = 1"));
+        o.flat("$kx", format!("$ky + {}", h - k.foot), k.w.to_string(), k.foot.to_string(), l.look.words(), LIT);
+        o.l(format!("{pad}endif"));
+        o.l(format!("{pad}$ky = $ky + {}", h + k.gap));
+    };
     for s in &kl.sheets {
-        o.l(format!("  if $s{} == 1 && $g{} == {}", s.n, s.n, s.slot));
+        // $v, not the frame's own flag: a character drawn every other frame would make the sheets blink
+        o.l(format!("  if $v{} == 1 && $g{} == {}", s.n, s.n, s.slot));
         o.l(format!("    ps-t100 = ResourceKeys{}_{}", s.n, s.slot));
-        o.quad("$kx", "$ky", k.w.to_string(), s.h.to_string(), "0", "0");
-        o.l(format!("    $ky = $ky + {}", s.h + k.gap));
+        sheet(o, "    ", s.h);
         o.l("  endif");
     }
     o.l("  ; none of the characters on screen has a sheet");
     o.l(format!("  if $ky == {}", k.margin));
     o.l("    ps-t100 = ResourceKeysNone");
-    o.quad("$kx", "$ky", k.w.to_string(), k.none_h().to_string(), "0", "0");
+    sheet(o, "    ", k.none_h());
+    o.l("    ; the skins that are on, the character seen last first, as many as fit");
+    o.l(format!("    $kh = $wh / $k - {}", k.margin));
+    for seen_last in ["==", "!="] {
+        for s in &kl.sheets {
+            o.l(format!("    if $ls {seen_last} {} && $g{} == {} && $ky + {} <= $kh", s.n, s.n, s.slot, s.h));
+            o.l(format!("      ps-t100 = ResourceKeys{}_{}", s.n, s.slot));
+            sheet(o, "      ", s.h);
+            o.l("    endif");
+        }
+    }
     o.l("  endif");
     o.l("  ps-t100 = null");
     for (i, s) in SLOTS.iter().enumerate() {
@@ -900,6 +1320,10 @@ fn key_list_sections(o: &mut Out, kl: &KeyListIni, l: &Layout) {
     o.section("ResourceKeysNone");
     o.l("filename = menukeys.dds");
 
+    o.section("KeyGachamodKeysClick");
+    o.l("condition = $keys == 1 && $kz == 1");
+    o.l("key = VK_LBUTTON");
+    o.l("run = CommandListKeysToggle");
     if let Some(key) = &kl.key {
         o.section("KeyGachamodKeys");
         o.l(format!("key = {key}"));
@@ -914,7 +1338,7 @@ fn key_list_sections(o: &mut Out, kl: &KeyListIni, l: &Layout) {
 }
 
 /// Key hints as a footer draws them: the keys of each hint on key caps, then the word for what they do.
-pub(crate) type Hint = Vec<(Vec<String>, &'static str)>;
+pub(crate) type Hint = Vec<(Vec<String>, String)>;
 
 /// The keys the hints name, each as the player reads it ("F7", "W", "Pad A", an arrow key as its arrow). An empty
 /// one has no key, and its hint is left out.
@@ -937,16 +1361,56 @@ pub(crate) fn cap_name(binding: &str) -> String {
     }
 }
 
-/// The hints under a character's skins and under the list of characters.
-pub(crate) fn hints(k: &HintKeys, many: bool) -> (Hint, Hint) {
-    let hint = |keys: &[&String], word: &'static str| {
-        let caps: Vec<String> = keys.iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
-        (!caps.is_empty()).then_some((caps, word))
+/// One hint of a footer: its keys with what each does, and its word.
+struct Part { keys: Vec<(String, Does)>, word: String }
+
+/// The hints under a character's skins, under the list of characters and under the profiles. A key without a name is
+/// left out, and so is a hint with none.
+fn footer_parts(k: &HintKeys, many: bool, w: &Words) -> [Vec<Part>; 3] {
+    let part = |keys: &[(&String, Does)], word: &String| {
+        let keys: Vec<(String, Does)> = keys.iter().filter(|(s, _)| !s.is_empty()).map(|(s, d)| (s.to_string(), *d)).collect();
+        (!keys.is_empty()).then(|| Part { keys, word: word.clone() })
     };
-    let back = if many { hint(&[&k.back], "characters") } else { None };
-    let skins = [hint(&[&k.up, &k.down], "choose"), hint(&[&k.show], "show"), back, hint(&[&k.close], "close")];
-    let list = [hint(&[&k.up, &k.down], "choose"), hint(&[&k.show], "open"), hint(&[&k.close], "close")];
-    (skins.into_iter().flatten().collect(), list.into_iter().flatten().collect())
+    let choose = || part(&[(&k.up, Does::Up), (&k.down, Does::Down)], &w.choose);
+    let (back, close) = (|| part(&[(&k.back, Does::Back)], &w.back), || part(&[(&k.close, Does::Close)], &w.close));
+    let show = |word: &String| part(&[(&k.show, Does::Show)], word);
+    [
+        [choose(), show(&w.show), if many { back() } else { None }, close()].into_iter().flatten().collect(),
+        [choose(), show(&w.open), close()].into_iter().flatten().collect(),
+        [choose(), show(&w.switch), back(), close()].into_iter().flatten().collect(),
+    ]
+}
+
+fn plain(parts: &[Part]) -> Hint { parts.iter().map(|p| (p.keys.iter().map(|(k, _)| k.clone()).collect(), p.word.clone())).collect() }
+
+/// The hints under a character's skins and under the list of characters.
+pub(crate) fn hints(k: &HintKeys, many: bool, w: &Words) -> (Hint, Hint) {
+    let [skins, list, _] = footer_parts(k, many, w);
+    (plain(&skins), plain(&list))
+}
+
+/// The hints under the profiles.
+pub(crate) fn profile_hint(k: &HintKeys, w: &Words) -> Hint { plain(&footer_parts(k, true, w)[2]) }
+
+/// A control of the footer: its left edge and width from the menu's left, and what a click on it does.
+struct Zone { x: u32, w: u32, does: Does }
+
+/// Where a footer's controls are, as `hint_row` draws them. A hint's word belongs to its last key, and each control
+/// reaches halfway to the next, so there is no dead gap between two.
+fn zones(l: &Layout, parts: &[Part]) -> Vec<Zone> {
+    let (_, spots) = hint_spots(l, (l.w - 2 * l.pad) as f32, (l.foot - l.gut) as f32, &plain(parts));
+    let mut starts: Vec<(f32, Does)> = Vec::new();
+    let mut end = 0.0f32;
+    for (p, s) in parts.iter().zip(&spots) {
+        for ((_, does), (x, _)) in p.keys.iter().zip(&s.keys) { starts.push((l.pad as f32 + x, *does)); }
+        end = l.pad as f32 + s.word_x + s.word_w;
+    }
+    let gap = l.f(5.0);
+    let at = |i: usize| (starts[i].0 - gap).max(0.0).round() as u32;
+    (0..starts.len()).map(|i| {
+        let to = if i + 1 < starts.len() { at(i + 1) } else { ((end + 2.0 * gap).round() as u32).min(l.w) };
+        Zone { x: at(i), w: to.saturating_sub(at(i)).max(1), does: starts[i].1 }
+    }).collect()
 }
 
 /// Draws one rectangle: a piece of the picture in t100, or a flat colour. No vertex buffer: the four corners come
@@ -1088,20 +1552,22 @@ mod ww {
     pub const HOLE: Rgb = hex(0x15171d);
 }
 mod hi3 {
+    // the blue pop-ups of the game, their white rim and its two key colours
     use super::{hex, Rgb};
-    pub const DEEP: Rgb = hex(0x0b1628);
-    pub const DEEP_HI: Rgb = hex(0x112340);
-    pub const DEEP_LO: Rgb = hex(0x081120);
-    pub const CYAN: Rgb = hex(0x45c6ff);
-    pub const CYAN_HI: Rgb = hex(0x3fd0ff);
-    pub const BLUE: Rgb = hex(0x1f6fd8);
-    pub const YELLOW: Rgb = hex(0xffd200);
-    pub const NAVY: Rgb = hex(0x0b1f3a);
-    pub const SHADE: Rgb = hex(0x0b3a73);
-    pub const HOLE: Rgb = hex(0x0f2038);
-    pub const TEXT: Rgb = hex(0xe6f2ff);
-    pub const DIM: Rgb = hex(0x7f93ab);
-    pub const WORDS: Rgb = hex(0x9fb6cf);
+    pub const HEAD: Rgb = hex(0x18304f);
+    pub const BODY: Rgb = hex(0x1a4067);
+    pub const FOOT: Rgb = hex(0x17608e);
+    pub const RIM: Rgb = hex(0xd3e8fb);
+    pub const CYAN: Rgb = hex(0x01c3ff);
+    pub const TITLE: Rgb = hex(0x3ad0ff);
+    pub const YELLOW: Rgb = hex(0xffe14b);
+    pub const PLATE: Rgb = hex(0xf6f7fa);
+    pub const INK: Rgb = hex(0x2b2c36);
+    pub const NAVY: Rgb = hex(0x0b2c42);
+    pub const HOLE: Rgb = hex(0x12304f);
+    pub const TEXT: Rgb = hex(0xffffff);
+    pub const DIM: Rgb = hex(0xb4cfe3);
+    pub const WORDS: Rgb = hex(0xd8e9f7);
 }
 mod ef {
     use super::{hex, Rgb};
@@ -1131,7 +1597,7 @@ impl Look {
             Look::Genshin => ("Segoe UI", 600, false, 1),
             Look::StarRail => ("Bahnschrift SemiBold", 400, false, 0),
             Look::Wuwa => ("Segoe UI", 600, false, 2),
-            Look::Hi3 => ("Bahnschrift SemiCondensed", 700, false, 1),
+            Look::Hi3 => ("Bahnschrift SemiCondensed", 700, true, 0),
             Look::Endfield => ("Segoe UI", 700, false, 0),
             Look::Plain => ("Segoe UI", 600, false, 0),
         };
@@ -1180,7 +1646,7 @@ impl Look {
         match self { Look::Zzz => 15, Look::StarRail | Look::Hi3 => 14, _ => 13 }
     }
     /// Headers in capitals.
-    fn caps(self) -> bool { matches!(self, Look::Zzz | Look::Hi3) }
+    fn caps(self) -> bool { matches!(self, Look::Zzz) }
     /// Text on a row, dim text ("None", notes), text on the picked row, the header's text and the hints' words.
     fn text(self) -> Rgb {
         match self {
@@ -1197,11 +1663,11 @@ impl Look {
     fn pick_text(self) -> Rgb {
         match self {
             Look::Plain => plain::TEXT, Look::Zzz => zzz::INK, Look::Genshin => gi::INK, Look::StarRail => hsr::INK,
-            Look::Wuwa => ww::DARK, Look::Hi3 => WHITE, Look::Endfield => ef::INK,
+            Look::Wuwa => ww::DARK, Look::Hi3 => hi3::INK, Look::Endfield => ef::INK,
         }
     }
     fn head_text(self) -> Rgb {
-        match self { Look::Plain => plain::TEXT, Look::Zzz => zzz::TEXT, Look::Genshin => gi::CREAM, _ => WHITE }
+        match self { Look::Plain => plain::TEXT, Look::Zzz => zzz::TEXT, Look::Genshin => gi::CREAM, Look::Hi3 => hi3::TITLE, _ => WHITE }
     }
     fn words(self) -> Rgb {
         match self {
@@ -1239,8 +1705,6 @@ enum Shape {
     Corners([f32; 4]),
     /// Fully round ends (a circle in a square box).
     Pill,
-    /// Corners cut off at 45 degrees, in the same order.
-    Chamfer([f32; 4]),
     /// Leaning like /, its top edge moved right by this much.
     Slant(f32),
     Diamond,
@@ -1254,13 +1718,6 @@ impl Shape {
             Shape::Round(r) => rounded(x, y, w, h, [r; 4]),
             Shape::Corners(r) => rounded(x, y, w, h, r),
             Shape::Pill => rounded(x, y, w, h, [w.min(h) / 2.0; 4]),
-            Shape::Chamfer(c) => {
-                let mut d = (-x).max(x - w).max(-y).max(y - h);
-                for (cut, u) in [(c[0], x + y), (c[1], w - x + y), (c[2], w - x + h - y), (c[3], x + h - y)] {
-                    if cut > 0.0 { d = d.max((cut - u) * FRAC_1_SQRT_2); }
-                }
-                d
-            }
             Shape::Slant(f) => {
                 let n = h / (h * h + f * f).sqrt();
                 let left = (f - x - f * y / h) * n;
@@ -1283,17 +1740,17 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: [f32; 4]) -> f32 {
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
 }
 
-/// How a shape is filled: one colour, or blended top to bottom or left to right.
+/// How a shape is filled: one colour, or two blended top to bottom.
 #[derive(Clone, Copy)]
-enum Paint { Solid(Rgb), Down(Rgb, Rgb), Across(Rgb, Rgb) }
+enum Paint { Solid(Rgb), Down(Rgb, Rgb) }
 
 impl Paint {
-    fn at(self, tx: f32, ty: f32) -> Rgb {
+    fn at(self, ty: f32) -> Rgb {
         let mix = |a: Rgb, b: Rgb, t: f32| {
             let t = t.clamp(0.0, 1.0);
             [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
         };
-        match self { Paint::Solid(c) => c, Paint::Down(a, b) => mix(a, b, ty), Paint::Across(a, b) => mix(a, b, tx) }
+        match self { Paint::Solid(c) => c, Paint::Down(a, b) => mix(a, b, ty) }
     }
 }
 
@@ -1356,7 +1813,7 @@ impl Canvas {
         if w <= 0.0 || h <= 0.0 { return; }
         self.each(x, y, w, h, |c, px, py, lx, ly| {
             let cov = (0.5 - s.sd(lx, ly, w, h)).clamp(0.0, 1.0);
-            if cov > 0.0 { c.over(px, py, p.at(lx / w, ly / h), cov * a); }
+            if cov > 0.0 { c.over(px, py, p.at(ly / h), cov * a); }
         });
     }
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: Rgb, a: f32) { self.shape(x, y, w, h, Shape::Rect, Paint::Solid(rgb), a); }
@@ -1619,16 +2076,19 @@ fn head_bg(c: &mut Canvas, l: &Layout, w: f32, h: f32) {
             rule(c, pad, w - pad, h - f(5.0), ww::GOLD_LINE, 0.75, f(3.5));
         }
         Look::Hi3 => {
-            // deep blue with the top left corner cut, a cyan edge, and slanted ticks at the right
-            let cut = f(14.0);
-            c.shape(0.0, 0.0, w, h + cut, Shape::Chamfer([cut, 0.0, 0.0, 0.0]), Paint::Down(hi3::DEEP_HI, hi3::DEEP), 0.92);
-            c.ring(0.0, 0.0, w, h + 2.0 * cut, Shape::Chamfer([cut, 0.0, 0.0, 0.0]), 1.0, hi3::CYAN, 0.5);
-            c.rect(cut + f(4.0), 0.0, f(72.0), f(3.0), hi3::CYAN, 1.0);
-            for k in 0..5 {
-                c.shape(w - f(34.0) - k as f32 * f(12.0), h * 0.35, f(10.0), h * 0.3, Shape::Slant(f(5.0)), Paint::Solid(hi3::CYAN), 0.85 - 0.16 * k as f32);
-            }
-            c.rect(0.0, h - 1.0, w, 1.0, hi3::CYAN, 0.3);
-            c.rect(pad, h - f(2.0), f(56.0), f(2.0), hi3::CYAN, 1.0);
+            // the title band of a pop-up: round corners, a white rim that is thick at the end of each side, and the
+            // faint exclamation mark in its ring
+            let (r, rim, end) = (f(10.0), f(2.0), f(5.0));
+            c.shape(0.0, 0.0, w, h + r, Shape::Corners([r, r, 0.0, 0.0]), Paint::Solid(hi3::HEAD), 0.96);
+            let d = h * 0.74;
+            let (ox, oy) = (w - d - f(20.0), (h - d) / 2.0);
+            c.ring(ox, oy, d, d, Shape::Pill, f(4.0), hi3::CYAN, 0.22);
+            c.shape(ox + d * 0.43, oy + d * 0.22, d * 0.14, d * 0.34, Shape::Rect, Paint::Solid(hi3::CYAN), 0.3);
+            c.shape(ox + d * 0.43, oy + d * 0.64, d * 0.14, d * 0.13, Shape::Rect, Paint::Solid(hi3::CYAN), 0.3);
+            c.rect(rim, h - 1.0, w - 2.0 * rim, 1.0, hi3::CYAN, 0.45);
+            c.ring(0.0, 0.0, w, h + 2.0 * r, Shape::Corners([r, r, 0.0, 0.0]), rim, hi3::RIM, 1.0);
+            c.rect(0.0, r, end, h - r, hi3::RIM, 1.0);
+            c.rect(w - end, r, end, h - r, hi3::RIM, 1.0);
         }
         Look::Endfield => {
             // charcoal with a yellow edge, a ruler along the bottom and a crosshair in the corner
@@ -1682,9 +2142,11 @@ fn body_bg(c: &mut Canvas, l: &Layout, y: f32, w: f32, h: f32) {
             c.put(0.0, y, w, h, ww::INK, 0.82);
         }
         Look::Hi3 => {
-            c.put(0.0, y, w, h, hi3::DEEP, 0.92);
-            c.rect(0.0, y, 1.0, h, hi3::CYAN, 0.5);
-            c.rect(w - 1.0, y, 1.0, h, hi3::CYAN, 0.5);
+            let rim = f(2.0);
+            c.put(0.0, y, w, h, hi3::BODY, 0.94);
+            c.dots(rim, y, w - 2.0 * rim, h, f(14.0), f(1.2), f(1.2), hi3::CYAN, 0.16);
+            c.rect(0.0, y, rim, h, hi3::RIM, 1.0);
+            c.rect(w - rim, y, rim, h, hi3::RIM, 1.0);
         }
         Look::Endfield => {
             c.put(0.0, y, w, h, ef::SHEET, 1.0);
@@ -1741,11 +2203,12 @@ fn foot_bg(c: &mut Canvas, l: &Layout, y: f32, w: f32, h: f32) {
             rule(c, pad, w - pad, y + f(2.0), ww::GOLD_LINE, 0.6, f(3.0));
         }
         Look::Hi3 => {
-            let cut = f(14.0);
-            c.shape(0.0, y - cut, w, h + cut, Shape::Chamfer([0.0, 0.0, cut, 0.0]), Paint::Down(hi3::DEEP, hi3::DEEP_LO), 0.92);
-            c.ring(0.0, y - 2.0 * cut, w, h + 2.0 * cut, Shape::Chamfer([0.0, 0.0, cut, 0.0]), 1.0, hi3::CYAN, 0.5);
-            c.rect(0.0, y, w, 1.0, hi3::CYAN, 0.3);
-            c.rect(w - cut - f(76.0), y + h - f(3.0), f(64.0), f(3.0), hi3::CYAN, 1.0);
+            let (r, rim, end) = (f(10.0), f(2.0), f(5.0));
+            c.shape(0.0, y - r, w, h + r, Shape::Corners([0.0, 0.0, r, r]), Paint::Down(hi3::BODY, hi3::FOOT), 0.96);
+            c.rect(rim, y, w - 2.0 * rim, 1.0, hi3::CYAN, 0.45);
+            c.ring(0.0, y - 2.0 * r, w, h + 2.0 * r, Shape::Corners([0.0, 0.0, r, r]), rim, hi3::RIM, 1.0);
+            c.rect(0.0, y, end, h - r, hi3::RIM, 1.0);
+            c.rect(w - end, y, end, h - r, hi3::RIM, 1.0);
         }
         Look::Endfield => {
             c.put(0.0, y, w, h, ef::STAGE, 1.0);
@@ -1820,8 +2283,8 @@ fn button(c: &mut Canvas, l: &Layout, x: f32, y: f32, d: f32, hover: bool) -> Rg
         (Look::StarRail, true) => { face(Shape::Pill, hsr::PILL); hsr::INK }
         (Look::Wuwa, false) => { c.ring(x, y, d, d, Shape::Round(f(3.0)), 1.0, WHITE, 0.5); WHITE }
         (Look::Wuwa, true) => { face(Shape::Round(f(3.0)), ww::SHEET); ww::DARK }
-        (Look::Hi3, false) => { c.ring(x, y, d, d, Shape::Chamfer([f(6.0), 0.0, f(6.0), 0.0]), 1.0, hi3::CYAN, 0.9); hi3::CYAN }
-        (Look::Hi3, true) => { face(Shape::Chamfer([f(6.0), 0.0, f(6.0), 0.0]), hi3::CYAN); hi3::NAVY }
+        (Look::Hi3, false) => { face(Shape::Round(f(4.0)), hi3::CYAN); hi3::NAVY }
+        (Look::Hi3, true) => { face(Shape::Round(f(4.0)), hi3::YELLOW); hi3::NAVY }
         (Look::Endfield, false) => { face(Shape::Pill, ef::PLATE); WHITE }
         (Look::Endfield, true) => { face(Shape::Pill, ef::PAPER); ef::INK }
     }
@@ -1846,7 +2309,6 @@ fn back_button(c: &mut Canvas, l: &Layout, x0: f32, hover: bool) {
 fn arrow_tab(c: &mut Canvas, l: &Layout, x: f32, y: f32, dir: Dir, hover: bool) {
     let f = |v: f32| l.f(v);
     let (w, h) = (l.arw as f32, l.arh as f32);
-    let cut = Shape::Chamfer([f(6.0), 0.0, f(6.0), 0.0]);
     // shape, face, a line round it (colour, thickness, cover), the chevron's colour
     let (s, face, ring, fg) = match (l.look, hover) {
         (Look::Plain, false) => (Shape::Round(f(6.0)), plain::KEY, Some((plain::LINE, 1.0, 1.0)), plain::TEXT),
@@ -1859,8 +2321,8 @@ fn arrow_tab(c: &mut Canvas, l: &Layout, x: f32, y: f32, dir: Dir, hover: bool) 
         (Look::StarRail, true) => (Shape::Pill, hsr::PILL, None, hsr::INK),
         (Look::Wuwa, false) => (Shape::Round(f(3.0)), ww::INK, Some((WHITE, 1.0, 0.5)), WHITE),
         (Look::Wuwa, true) => (Shape::Round(f(3.0)), ww::SHEET, None, ww::DARK),
-        (Look::Hi3, false) => (cut, hi3::DEEP_HI, Some((hi3::CYAN, 1.0, 0.9)), hi3::CYAN),
-        (Look::Hi3, true) => (cut, hi3::CYAN, None, hi3::NAVY),
+        (Look::Hi3, false) => (Shape::Round(f(4.0)), hi3::CYAN, None, hi3::NAVY),
+        (Look::Hi3, true) => (Shape::Round(f(4.0)), hi3::YELLOW, None, hi3::NAVY),
         (Look::Endfield, false) => (Shape::Pill, ef::INK, None, ef::YELLOW),
         (Look::Endfield, true) => (Shape::Pill, ef::YELLOW, Some((ef::INK, f(1.5), 1.0)), ef::INK),
     };
@@ -1887,16 +2349,24 @@ fn check(c: &mut Canvas, l: &Layout, x: f32, y: f32, on_pick: bool) {
             c.ring(x, y, s, s, Shape::Diamond, f(1.3), rgb, 1.0);
             c.shape(x + s * 0.3, y + s * 0.3, s * 0.4, s * 0.4, Shape::Diamond, Paint::Solid(rgb), 1.0);
         }
-        Look::Hi3 => { disc(c, Shape::Chamfer([f(5.0), 0.0, f(5.0), 0.0]), hi3::YELLOW); tick(c, hi3::NAVY) }
+        Look::Hi3 => {
+            disc(c, Shape::Round(f(4.0)), hi3::YELLOW);
+            if on_pick { c.ring(x, y, s, s, Shape::Round(f(4.0)), f(1.5), hi3::NAVY, 0.7); }
+            tick(c, hi3::NAVY)
+        }
         Look::Endfield => { disc(c, Shape::Pill, ef::INK); tick(c, ef::YELLOW) }
     }
 }
 
-/// What a row of a list shows.
-struct Item { label: String, img: Option<image::RgbaImage>, none: bool }
+/// What a row of a list shows. `badge`: what its picture's place shows when it has no picture.
+struct Item { label: String, img: Option<image::RgbaImage>, none: bool, badge: Option<Badge> }
+
+/// A row's mark in place of a picture: a profile's initials (on its colour, when it has one), or the stack of layers
+/// the app shows for profiles.
+enum Badge { Initials(String, Option<Rgb>), Layers }
 
 /// A row's picture in a shape: the mod's preview, or for "None" an empty box with a line through it. `ring`: a line
-/// round its edge (colour, thickness, cover).
+/// round its edge (colour, thickness, cover). `slash` also draws a badge.
 #[allow(clippy::too_many_arguments)]
 fn thumb(c: &mut Canvas, it: &Item, x: f32, y: f32, d: f32, s: Shape, hole: Rgb, ring: Option<(Rgb, f32, f32)>, slash: Rgb) {
     c.shape(x, y, d, d, s, Paint::Solid(hole), 1.0);
@@ -1904,6 +2374,29 @@ fn thumb(c: &mut Canvas, it: &Item, x: f32, y: f32, d: f32, s: Shape, hole: Rgb,
     if it.none {
         let (a, b) = (d * 0.32, d * 0.68);
         c.stroke(&[(x + a, y + b), (x + b, y + a)], (d / 24.0).max(1.5), slash, 1.0);
+    }
+    match (&it.badge, &it.img) {
+        (Some(Badge::Initials(text, tint)), None) => {
+            if let Some(rgb) = tint { c.shape(x, y, d, d, s, Paint::Solid(*rgb), 1.0); }
+            // dark letters on a light colour, as the app's onColor does
+            let ink = match tint {
+                Some(t) if 0.299 * t[0] as f32 + 0.587 * t[1] as f32 + 0.114 * t[2] as f32 > 150.0 => hex(0x141414),
+                Some(_) => WHITE,
+                None => slash,
+            };
+            let font = Font { face: "Segoe UI", size: (d * 0.4).round() as u32, weight: 700, italic: false, track: 0 };
+            c.label(x, y, d, d, text, font, ink, Align::Center, None);
+        }
+        (Some(Badge::Layers), None) => {
+            // three flat diamonds stacked, the lower ones showing as edges under the top one
+            let (w, h, t) = (d * 0.56, d * 0.3, (d / 20.0).max(1.5));
+            for k in (0..3).rev() {
+                let ly = y + d * 0.24 + k as f32 * d * 0.13;
+                c.shape(x + (d - w) / 2.0, ly, w, h, Shape::Diamond, Paint::Solid(hole), 1.0);
+                c.ring(x + (d - w) / 2.0, ly, w, h, Shape::Diamond, t, slash, 1.0);
+            }
+        }
+        _ => {}
     }
     if let Some((rgb, t, a)) = ring { c.ring(x, y, d, d, s, t, rgb, a); }
 }
@@ -1995,18 +2488,19 @@ fn row(c: &mut Canvas, l: &Layout, x0: f32, y: f32, it: &Item, pick: bool, room:
             c.shape(x0 + f(8.0) - d / 2.0, y + (rh - d) / 2.0, d, d, Shape::Diamond, Paint::Solid(ww::GOLD), 1.0);
             thumb(c, it, tx, ty, td, Shape::Round(f(3.0)), ww::HOLE, Some((ww::DARK, 1.0, 0.2)), ww::DIM);
         }
-        (Look::Hi3, false) => {
-            c.rect(x0 + pad, y + rh - 1.0, w - 2.0 * pad, 1.0, line, la);
-            thumb(c, it, tx, ty, td, Shape::Chamfer([f(8.0), 0.0, f(8.0), 0.0]), hi3::HOLE, Some((hi3::CYAN, 1.0, 0.55)), hi3::DIM);
-        }
-        (Look::Hi3, true) => {
-            // a cyan to blue plate with cut corners and a yellow tag
-            let (px, py, pw, ph) = (x0 + f(8.0), y + f(4.0), w - f(16.0), rh - f(8.0));
-            c.shape(px, py, pw, ph, Shape::Chamfer([f(10.0), 0.0, f(10.0), 0.0]), Paint::Across(hi3::CYAN_HI, hi3::BLUE), 1.0);
-            c.ring(px + f(2.0), py + f(2.0), pw - f(4.0), ph - f(4.0), Shape::Chamfer([f(9.0), 0.0, f(9.0), 0.0]), 1.0, WHITE, 0.35);
-            c.shape(x0 + f(1.0), y + f(16.0), f(9.0), rh - f(32.0), Shape::Slant(f(4.0)), Paint::Solid(hi3::YELLOW), 1.0);
-            thumb(c, it, tx, ty, td, Shape::Chamfer([f(8.0), 0.0, f(8.0), 0.0]), hi3::HOLE, Some((WHITE, 1.0, 0.75)), hi3::DIM);
-            shadow = Some((hi3::SHADE, 0, l.s(1).max(1) as i32));
+        (Look::Hi3, _) => {
+            // boxes on the blue, the picked one a white plate with a cyan edge; the picture leans in a white frame, as
+            // the cards of the Valkyries do
+            let (px, py, pw, ph, r) = (x0 + f(10.0), y + f(3.0), w - f(20.0), rh - f(6.0), Shape::Round(f(3.0)));
+            if pick {
+                c.shape(px, py, pw, ph, r, Paint::Solid(hi3::PLATE), 1.0);
+                c.rect(px, py + f(3.0), f(3.0), ph - f(6.0), hi3::CYAN, 1.0);
+            } else {
+                c.shape(px, py, pw, ph, r, Paint::Solid(hi3::HOLE), 0.62);
+                c.ring(px, py, pw, ph, r, 1.0, hi3::CYAN, 0.3);
+            }
+            let ring = if pick { (hi3::YELLOW, f(3.0), 1.0) } else { (WHITE, f(2.0), 1.0) };
+            thumb(c, it, tx, ty, td, Shape::Slant(td * 0.2), hi3::HOLE, Some(ring), hi3::DIM);
         }
         (Look::Endfield, false) => {
             c.rect(x0 + pad, y + rh - 1.0, w - 2.0 * pad, 1.0, line, la);
@@ -2048,7 +2542,7 @@ fn cap(c: &mut Canvas, l: &Layout, x: f32, y: f32, h: f32, label: &str, max_w: f
     let s = match l.look {
         Look::Plain => Shape::Round(f(4.0)),
         Look::Wuwa => Shape::Round(f(3.0)),
-        Look::Hi3 => Shape::Chamfer([f(4.0), 0.0, f(4.0), 0.0]),
+        Look::Hi3 => Shape::Round(f(3.0)),
         _ => Shape::Pill,
     };
     let mut face = |rgb: Rgb, a: f32| c.shape(x, y, w, h, s, Paint::Solid(rgb), a);
@@ -2063,8 +2557,8 @@ fn cap(c: &mut Canvas, l: &Layout, x: f32, y: f32, h: f32, label: &str, max_w: f
         }
         Look::Wuwa => { c.ring(x, y, w, h, s, 1.0, WHITE, 0.85); WHITE }
         Look::Hi3 => {
-            face(hi3::CYAN, 0.14);
-            c.ring(x, y, w, h, s, 1.0, hi3::CYAN, 1.0);
+            face(hi3::HEAD, 1.0);
+            c.ring(x, y, w, h, s, 1.0, hi3::CYAN, 0.8);
             WHITE
         }
         Look::Endfield => { face(ef::PAPER, 1.0); ef::INK }
@@ -2076,10 +2570,11 @@ fn cap(c: &mut Canvas, l: &Layout, x: f32, y: f32, h: f32, label: &str, max_w: f
     w
 }
 
-/// Key hints in a footer, from `x` and at most `w` wide: each hint's keys on caps, then its word. Everything
-/// shrinks a little when they don't fit.
-#[allow(clippy::too_many_arguments)]
-fn hint_row(c: &mut Canvas, l: &Layout, x: f32, y: f32, w: f32, h: f32, hint: &Hint) {
+/// Where one hint sits in a row of them, from the row's left: each key's cap (its left edge and width), then the word.
+struct Spot { keys: Vec<(f32, f32)>, word_x: f32, word_w: f32 }
+
+/// Where a row of hints at most `w` wide and `h` high puts everything, and how much it shrinks to fit (1: not).
+fn hint_spots(l: &Layout, w: f32, h: f32, hint: &Hint) -> (f32, Vec<Spot>) {
     let f = |v: f32| l.f(v);
     let (cap_h, size) = (f(22.0).min(h - f(10.0)), l.s(l.look.hint_size()) as f32);
     let font = |k: f32| l.look.hint_font((size * k).round() as u32);
@@ -2092,16 +2587,30 @@ fn hint_row(c: &mut Canvas, l: &Layout, x: f32, y: f32, w: f32, h: f32, hint: &H
     let mut k = 1.0;
     while k > 0.72 && width(k) > w { k -= 0.04; }
     let ch = (cap_h * k).round();
-    let cy = y + ((h - ch) / 2.0).round();
-    let mut cx = x;
-    for (keys, word) in hint {
-        for key in keys { cx += cap(c, l, cx.round(), cy, ch, key, w) + f(4.0) * k; }
+    let mut cx = 0.0;
+    let spots = hint.iter().map(|(keys, word)| {
+        let keys = keys.iter().map(|key| { let at = (cx, cap_w(l, ch, key, w)); cx += at.1 + f(4.0) * k; at }).collect();
         cx += f(3.0) * k;
-        let ww = text_w(word, font(k)) as f32;
-        let room = x + w - cx;
+        let spot = Spot { keys, word_x: cx, word_w: text_w(word, font(k)) as f32 };
+        cx += spot.word_w + f(14.0) * k;
+        spot
+    }).collect();
+    (k, spots)
+}
+
+/// Key hints in a footer, from `x` and at most `w` wide: each hint's keys on caps, then its word. Everything
+/// shrinks a little when they don't fit.
+#[allow(clippy::too_many_arguments)]
+fn hint_row(c: &mut Canvas, l: &Layout, x: f32, y: f32, w: f32, h: f32, hint: &Hint) {
+    let (k, spots) = hint_spots(l, w, h, hint);
+    let font = l.look.hint_font((l.s(l.look.hint_size()) as f32 * k).round() as u32);
+    let ch = (l.f(22.0).min(h - l.f(10.0)) * k).round();
+    let cy = y + ((h - ch) / 2.0).round();
+    for ((keys, word), s) in hint.iter().zip(&spots) {
+        for (key, (kx, _)) in keys.iter().zip(&s.keys) { cap(c, l, (x + kx).round(), cy, ch, key, w); }
+        let room = w - s.word_x;
         if room <= 0.0 { break; }
-        c.label(cx, y, (ww + f(6.0)).min(room), h, word, font(k), l.look.words(), Align::Left, None);
-        cx += ww + f(14.0) * k;
+        c.label(x + s.word_x, y, (s.word_w + l.f(6.0)).min(room), h, word, font, l.look.words(), Align::Left, None);
     }
 }
 
@@ -2145,35 +2654,74 @@ fn render_rows(l: &Layout, name: &str, back: bool, items: &[Item], apart: bool) 
 }
 
 pub(crate) fn render_page(p: &Page, l: &Layout, many: bool) -> Canvas {
-    let mut items = vec![Item { label: "None".into(), img: None, none: true }];
-    items.extend(p.rows.iter().map(|r| Item { label: r.name.clone(), img: r.preview.as_deref().and_then(|p| thumb_img(p, l.thumb)), none: false }));
+    let mut items = vec![Item { label: l.words.none.clone(), img: None, none: true, badge: None }];
+    items.extend(p.rows.iter().map(|r| Item { label: r.name.clone(), img: r.preview.as_deref().and_then(|p| thumb_img(p, l.thumb)), none: false, badge: None }));
     // with more characters, a back button before the name: left (or a click on the header) goes to the list of them
     render_rows(l, &p.character, many, &items, false)
 }
 
-/// The list of characters: a row each, with a picture of one of the character's skins.
-pub(crate) fn render_list(pages: &[Page], l: &Layout) -> Canvas {
-    let items: Vec<Item> = pages.iter().map(|p| Item {
+/// The list of characters: a row each, with a picture of one of the character's skins. `profiles`: a last row that
+/// opens the profiles.
+pub(crate) fn render_list(pages: &[Page], l: &Layout, profiles: bool) -> Canvas {
+    let mut items: Vec<Item> = pages.iter().map(|p| Item {
         label: p.character.clone(),
         img: p.rows.iter().find_map(|r| r.preview.as_deref()).and_then(|p| thumb_img(p, l.thumb)),
         none: false,
+        badge: None,
     }).collect();
-    render_rows(l, "Characters", false, &items, true)
+    if profiles { items.push(Item { label: l.words.profiles.clone(), img: None, none: false, badge: Some(Badge::Layers) }); }
+    render_rows(l, &l.words.characters, false, &items, true)
 }
 
-/// Three strips: the footer under a character's skins; then the up and down arrows, the same under the mouse, the
+/// One profile on the Profiles page's picture: its name, a picture to show for it (a file: its own, or one of its
+/// character's skins), and its colour ("#rrggbb") behind its initials when it has no picture.
+pub(crate) struct ProfileRow { pub name: String, pub picture: Option<String>, pub color: Option<String> }
+
+/// A profile's initials, as the app's avatars show them: the first letter of its first two words.
+fn initials(name: &str) -> String { name.split_whitespace().filter_map(|w| w.chars().next()).take(2).flat_map(char::to_uppercase).collect() }
+
+/// The Profiles page: a row per profile with its picture, or its initials on its colour ("Default" gets the layers
+/// the app shows for it), with the back button to the list of characters.
+pub(crate) fn render_profiles(rows: &[ProfileRow], l: &Layout) -> Canvas {
+    let items: Vec<Item> = rows.iter().map(|p| {
+        let tint = p.color.as_deref().and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok()).map(hex);
+        let plain = p.name.trim().is_empty() || p.name.trim().eq_ignore_ascii_case("default");
+        Item {
+            label: p.name.clone(),
+            img: p.picture.as_deref().and_then(|f| thumb_img(f, l.thumb)),
+            none: false,
+            badge: Some(if plain { Badge::Layers } else { Badge::Initials(initials(&p.name), tint) }),
+        }
+    }).collect();
+    render_rows(l, &l.words.profiles, true, &items, false)
+}
+
+/// How strong the light under a footer's control is while the mouse is over it.
+const LIT: f32 = 0.22;
+
+/// Where the footer under the profiles starts in `menu.dds`: after the list's footer and its round corners.
+fn prof_foot_v(l: &Layout) -> u32 { 3 * l.foot + 2 * l.round }
+
+/// Four strips, twice as wide as the menu: on the right each footer again with every control lit, for the one under the
+/// mouse. The footer under a character's skins; then the up and down arrows, the same under the mouse, the
 /// check, the check on the picked row and the scroll bar's round ends (`Layout::arrow_u`, `chk_u`, `cap_u`); then the
-/// footer under the list of characters.
-pub(crate) fn render_chrome(l: &Layout, hint: &Hint, list_hint: &Hint) -> Canvas {
+/// footer under the list of characters; then (after the list's round corners) the footer under the profiles.
+pub(crate) fn render_chrome(l: &Layout, hint: &Hint, list_hint: &Hint, prof_hint: &Hint) -> Canvas {
     let (w, ft) = (l.w as f32, l.foot as f32);
-    let mut c = Canvas::new(l.w, l.foot * 3 + l.round * 2, [0, 0, 0, 0]);
+    let mut c = Canvas::new(2 * l.w, l.foot * 4 + l.round * 2, [0, 0, 0, 0]);
     let room = w - 2.0 * l.pad as f32;
     let gut = l.gut as f32;
-    for (y, h) in [(0.0, hint), (2.0 * ft, list_hint)] {
+    for (y, h) in [(0.0, hint), (2.0 * ft, list_hint), (prof_foot_v(l) as f32, prof_hint)] {
         // the list's background goes on `gut` under the last row, then the footer itself
         if l.gut > 0 { body_bg(&mut c, l, y, w, gut); }
         foot_bg(&mut c, l, y + gut, w, ft - gut);
-        hint_row(&mut c, l, l.pad as f32, y + gut, room, ft - gut, h);
+        for row in 0..ft as u32 {
+            let from = (((y as u32 + row) * c.w) * 4) as usize;
+            c.px.copy_within(from..from + (l.w * 4) as usize, from + (l.w * 4) as usize);
+        }
+        // the light lies under the letters, so they stay as sharp as they were
+        c.rect(w, y + gut, w, ft - gut, l.look.words(), LIT);
+        for x in [0.0, w] { hint_row(&mut c, l, x + l.pad as f32, y + gut, room, ft - gut, h); }
     }
     for hover in [false, true] {
         for (down, dir) in [(false, Dir::Up), (true, Dir::Down)] {
@@ -2210,17 +2758,17 @@ pub(crate) fn render_chrome(l: &Layout, hint: &Hint, list_hint: &Hint) -> Canvas
 pub(crate) struct Sheet { pub n: u32, pub slot: u32, pub name: String, pub rows: Vec<crate::keylist::KeyRow> }
 
 /// The dim note after a key: how it works when that isn't a plain press.
-fn key_note(r: &crate::keylist::KeyRow) -> String {
+fn key_note(r: &crate::keylist::KeyRow, w: &Words) -> String {
     match r.kind.as_str() {
-        "hold" => "Hold".into(),
-        "cycle" if r.options > 2 => format!("{} options", r.options),
+        "hold" => w.hold.clone(),
+        "cycle" if r.options > 2 => w.options.replace("{n}", &r.options.to_string()),
         _ => String::new(),
     }
 }
 
 /// The hints in a sheet's footer, and in the picture that says no character on screen has keys. `key` is the key
 /// list key as the player reads it ("F8").
-pub(crate) fn key_hints(key: &str) -> (Hint, Hint) { (vec![(vec![key.to_string()], "hide keys")], vec![(vec![key.to_string()], "hide this")]) }
+pub(crate) fn key_hints(key: &str, w: &Words) -> (Hint, Hint) { (vec![(vec![key.to_string()], w.hide_keys.clone())], vec![(vec![key.to_string()], w.hide_this.clone())]) }
 
 /// A sheet: the mod's name, one row per key (the key, what it changes, a note), and the key that hides it.
 pub(crate) fn render_sheet(s: &Sheet, l: &Layout, hint: &Hint) -> Canvas {
@@ -2242,12 +2790,16 @@ pub(crate) fn render_sheet(s: &Sheet, l: &Layout, hint: &Hint) -> Canvas {
         let y = kh + i as f32 * kr;
         cap(&mut c, l, pad, y + ((kr - ch) / 2.0).round(), ch, &r.keys.join(", "), (k.key_w - l.s(8)) as f32);
         c.label(what_x, y, what_w, kr, &r.what, l.look.row_font(l.s(15), false), l.look.text(), Align::Left, None);
-        c.label(w - pad - note_w + l.f(8.0), y, note_w - l.f(8.0), kr, &key_note(r), l.look.hint_font(l.s(13)), l.look.dim(), Align::Left, None);
+        // a longer word in another language gets smaller letters rather than an end cut off
+        let (note, room) = (key_note(r, &l.words), note_w - l.f(8.0));
+        let mut size = l.s(13);
+        while size > l.s(9) && text_w(&note, l.look.hint_font(size)) as f32 > room { size -= 1; }
+        c.label(w - pad - note_w + l.f(8.0), y, room, kr, &note, l.look.hint_font(size), l.look.dim(), Align::Left, None);
         c.rect(pad, y + kr - 1.0, w - 2.0 * pad, 1.0, line, la);
     }
     if cut {
         let y = kh + shown as f32 * kr;
-        c.label(pad, y, w - 2.0 * pad, kr, &format!("{} more keys", s.rows.len() - shown), l.look.row_font(l.s(14), false), l.look.dim(), Align::Left, None);
+        c.label(pad, y, w - 2.0 * pad, kr, &l.words.more_keys.replace("{n}", &(s.rows.len() - shown).to_string()), l.look.row_font(l.s(14), false), l.look.dim(), Align::Left, None);
     }
     if l.look == Look::Zzz { well_corners(&mut c, l, kh, w, fy - kh, l.f(12.0), true, true); }
     foot_bg(&mut c, l, fy, w, k.foot as f32);
@@ -2265,7 +2817,7 @@ pub(crate) fn render_no_keys(l: &Layout, hint: &Hint) -> Canvas {
         Look::Zzz => { let bar = zzz_bar(l, w, kh); (bar.x + (bar.h * 0.5).round(), w - bar.cut + l.f(8.0)) }
         _ => (pad, pad),
     };
-    c.label(x, 0.0, w - x - keep, kh, "No mod keys for the characters on screen", l.look.row_font(l.s(15), false), l.look.head_text(), Align::Left, None);
+    c.label(x, 0.0, w - x - keep, kh, &l.words.no_keys, l.look.row_font(l.s(15), false), l.look.head_text(), Align::Left, None);
     foot_bg(&mut c, l, kh, w, k.foot as f32);
     hint_row(&mut c, l, pad, kh, w - 2.0 * pad, k.foot as f32, hint);
     c
@@ -2280,8 +2832,8 @@ pub(crate) fn write_key_assets(dir: &Path, sheets: &[Sheet], l: &Layout, key: &s
     let mut new: HashMap<String, String> = HashMap::new();
     let mut files: Vec<String> = Vec::new();
     if !sheets.is_empty() {
-        let base = format!("{VERSION}:{}:{:?}", l.gen_h, l.look);
-        let (hint, none_hint) = key_hints(key);
+        let base = base_mark(l);
+        let (hint, none_hint) = key_hints(key, &l.words);
         let mark = stamp(&[base.clone(), format!("{none_hint:?}")]);
         let file = dir.join("menukeys.dds");
         if old.get("none") != Some(&mark) || !file.is_file() {
@@ -2290,9 +2842,9 @@ pub(crate) fn write_key_assets(dir: &Path, sheets: &[Sheet], l: &Layout, key: &s
         }
         new.insert("none".into(), mark);
         files.push("menukeys.dds".into());
-        for s in sheets {
+        for s in crate::progress::each(sheets) {
             let mut parts = vec![base.clone(), format!("{hint:?}"), s.name.clone()];
-            for r in &s.rows { parts.extend([r.keys.join("\u{1}"), r.what.clone(), key_note(r)]); }
+            for r in &s.rows { parts.extend([r.keys.join("\u{1}"), r.what.clone(), key_note(r, &l.words)]); }
             let mark = stamp(&parts);
             let id = format!("{}_{}", s.n, s.slot);
             let file = dir.join(format!("menuk{id}.dds"));
@@ -2413,6 +2965,9 @@ pub(crate) fn mock(page: &Canvas, chrome: &Canvas, l: &Layout, rows: u32, top: u
 
 // ── the files ──
 
+/// What every picture's stamp starts with: a new version, screen size, look or language makes them all again.
+fn base_mark(l: &Layout) -> String { format!("{VERSION}:{}:{:?}:{:?}", l.gen_h, l.look, l.words) }
+
 fn stamp(parts: &[String]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -2445,7 +3000,8 @@ pub(crate) fn clear(dir: &Path) -> bool {
 }
 
 /// Write the shader and every picture that changed since last time. True when a file was written or removed.
-pub(crate) fn write_assets(dir: &Path, pages: &[Page], l: &Layout, keys: &HintKeys) -> Result<bool> {
+/// `profiles`: the Profiles page's rows; with fewer than two there is no page (`IniProfile`).
+pub(crate) fn write_assets(dir: &Path, pages: &[Page], profiles: &[ProfileRow], l: &Layout, keys: &HintKeys) -> Result<bool> {
     let mut changed = false;
     let hlsl = dir.join("menu.hlsl");
     if std::fs::read(&hlsl).ok().as_deref() != Some(HLSL.as_bytes()) {
@@ -2455,21 +3011,23 @@ pub(crate) fn write_assets(dir: &Path, pages: &[Page], l: &Layout, keys: &HintKe
     let marks = dir.join("menu.json");
     let old: HashMap<String, String> = std::fs::read(&marks).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut new: HashMap<String, String> = HashMap::new();
-    let many = pages.len() > 1;
-    let base = format!("{VERSION}:{}:{:?}", l.gen_h, l.look);
-    let (hint, list_hint) = hints(keys, many);
+    let prof = profiles.len() > 1;
+    let many = pages.len() > 1 || prof;
+    let base = base_mark(l);
+    let (hint, list_hint) = hints(keys, many, &l.words);
+    let prof_hint = profile_hint(keys, &l.words);
 
-    let mark = stamp(&[base.clone(), format!("{hint:?}"), format!("{list_hint:?}")]);
+    let mark = stamp(&[base.clone(), format!("{hint:?}"), format!("{list_hint:?}"), format!("{prof_hint:?}")]);
     let file = dir.join("menu.dds");
     if old.get("chrome") != Some(&mark) || !file.is_file() {
-        crate::xxmi::write_atomic(&file, &dds(&render_chrome(l, &hint, &list_hint)))?;
+        crate::xxmi::write_atomic(&file, &dds(&render_chrome(l, &hint, &list_hint, &prof_hint)))?;
         changed = true;
     }
     new.insert("chrome".into(), mark);
 
     // the list of characters is menu0.dds (group numbers start at 1)
     if many {
-        let mut parts = vec![base.clone()];
+        let mut parts = vec![base.clone(), prof.to_string()];
         for p in pages {
             let pic = p.rows.iter().find_map(|r| r.preview.clone()).unwrap_or_default();
             parts.push(p.character.clone());
@@ -2479,13 +3037,13 @@ pub(crate) fn write_assets(dir: &Path, pages: &[Page], l: &Layout, keys: &HintKe
         let mark = stamp(&parts);
         let file = dir.join("menu0.dds");
         if old.get("0") != Some(&mark) || !file.is_file() {
-            crate::xxmi::write_atomic(&file, &dds(&render_list(pages, l)))?;
+            crate::xxmi::write_atomic(&file, &dds(&render_list(pages, l, prof)))?;
             changed = true;
         }
         new.insert("0".into(), mark);
     }
 
-    for p in pages {
+    for p in crate::progress::each(pages) {
         let mut parts = vec![base.clone(), many.to_string(), p.character.clone()];
         for r in &p.rows {
             parts.push(r.name.clone());
@@ -2499,6 +3057,22 @@ pub(crate) fn write_assets(dir: &Path, pages: &[Page], l: &Layout, keys: &HintKe
             changed = true;
         }
         new.insert(p.n.to_string(), mark);
+    }
+    let file = dir.join("menuprofiles.dds");
+    if prof {
+        let mut parts = vec![base.clone()];
+        for p in profiles {
+            let pic = p.picture.clone().unwrap_or_default();
+            parts.extend([p.name.clone(), file_mark(&pic), pic, p.color.clone().unwrap_or_default()]);
+        }
+        let mark = stamp(&parts);
+        if old.get("profiles") != Some(&mark) || !file.is_file() {
+            crate::xxmi::write_atomic(&file, &dds(&render_profiles(profiles, l)))?;
+            changed = true;
+        }
+        new.insert("profiles".into(), mark);
+    } else if std::fs::remove_file(&file).is_ok() {
+        changed = true;
     }
     // pictures of characters that aren't live any more
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -2656,6 +3230,12 @@ mod gdi {
 mod tests {
     use super::*;
 
+    // live.ini always has the sections and variables of who is on screen without a page (live.rs `live_ini`)
+    fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_list: Option<&KeyListIni>, profiles: &[IniProfile]) -> String {
+        super::sections(pages, l, keys, key_list, profiles) + &watch_sections(&[])
+    }
+    fn constants(pages: &[IniPage], on: bool, key_list: bool, profiles: &[IniProfile]) -> String { super::constants(pages, on, key_list, profiles) + &watch_constants(&[]) }
+
     fn pages() -> Vec<IniPage> { vec![IniPage { n: 2, slots: vec![1, 4] }, IniPage { n: 7, slots: vec![3] }] }
 
     const LOOKS: [Look; 7] = [Look::Zzz, Look::Genshin, Look::StarRail, Look::Wuwa, Look::Hi3, Look::Endfield, Look::Plain];
@@ -2668,29 +3248,29 @@ mod tests {
             open: b(menu_key, if open { &["XB_LEFT_THUMB XB_RIGHT_THUMB"] } else { &[] }),
             up: b(&["VK_UP"], &["XB_DPAD_UP"]), down: b(&["VK_DOWN"], &["XB_DPAD_DOWN"]),
             show: if pad { b(&["VK_RIGHT", "XB_DPAD_RIGHT", "VK_RETURN", "XB_A"], &[]) } else { b(&["VK_RIGHT", "VK_RETURN"], &[]) },
-            back: b(&["VK_LEFT"], &["XB_DPAD_LEFT"]), close: b(&[], &["XB_B"]),
+            back: b(&["VK_LEFT"], &["XB_DPAD_LEFT"]), close: b(&[], &["XB_B"]), hints: HintKeys::standard("F7"),
         }
     }
 
     #[test]
     fn ini_has_the_menu_and_balanced_ifs() {
         let l = Layout::new(1080);
-        let t = sections(&pages(), &l, Some(&keys(true, true)), None);
+        let t = sections(&pages(), &l, Some(&keys(true, true)), None, &[]);
         assert!(t.contains("[CommandListSeen2]\r\n$s2 = 1\r\n"));
         // a keyboard key and a controller button share a section, and more keys for one thing get the next one
         assert!(t.contains("[KeyMenuShow]\r\ncondition = $open == 1\r\nkey = VK_RIGHT\r\nkey = XB_DPAD_RIGHT\r\nrun = CommandListMenuShow\r\n"));
         assert!(t.contains("[KeyMenuShow2]\r\ncondition = $open == 1\r\nkey = VK_RETURN\r\nkey = XB_A\r\nrun = CommandListMenuShow\r\n"));
         // keys the player picked, and a thing with no key at all
         let own = Keys { up: vec!["W".into()], down: vec!["S".into(), "ctrl VK_J".into(), "XB_LEFT_SHOULDER".into()], close: vec![], ..keys(false, false) };
-        let t2 = sections(&pages(), &l, Some(&own), None);
+        let t2 = sections(&pages(), &l, Some(&own), None, &[]);
         assert!(t2.contains("[KeyMenuUp]\r\ncondition = $open == 1\r\nkey = W\r\nrun = CommandListMenuUp\r\n") && !t2.contains("VK_UP"));
         assert!(t2.contains("[KeyMenuDown]\r\ncondition = $open == 1\r\nkey = S\r\nkey = ctrl VK_J\r\nrun = CommandListMenuDown\r\n"));
         assert!(t2.contains("[KeyMenuDown2]\r\ncondition = $open == 1\r\nkey = XB_LEFT_SHOULDER\r\nrun = CommandListMenuDown\r\n"));
         assert!(!t2.contains("[KeyMenuClose]") && !t2.contains("[KeyMenuOpen]"));
-        balanced(&t2, &constants(&pages(), true, false));
+        balanced(&t2, &constants(&pages(), true, false, &[]));
         assert!(t.contains("[KeyMenuOpen]\r\nkey = no_modifiers VK_F7\r\nkey = XB_LEFT_THUMB XB_RIGHT_THUMB\r\nrun = CommandListMenuToggle\r\n"));
         // row 2 of the first character is slot 4
-        assert!(t.contains("  if $char == 0\r\n    if $sel == 0\r\n      $g2 = 0\r\n    endif\r\n    if $sel == 1\r\n      $g2 = 1\r\n    endif\r\n    if $sel == 2\r\n      $g2 = 4\r\n    endif\r\n  endif"));
+        assert!(t.contains("  if $char == 0\r\n    if $sel == 0\r\n      $g2 = 0\r\n    endif\r\n    if $sel == 1\r\n      $g2 = 1\r\n    endif\r\n    if $sel == 2\r\n      $g2 = 4\r\n    endif\r\n    $pick2 = $pick2 + 1\r\n  endif"));
         // page 2 lists the two characters: a row there opens that character, left goes back to it
         assert!(t.contains("[CommandListMenuShow]\r\n; on the list of characters a row opens that character\r\nif $char == 2\r\n  $at = $sel\r\n  run = CommandListMenuWho\r\n  $char = $who\r\n  run = CommandListMenuTurn\r\nelse\r\n"));
         assert!(t.contains("if $char == 2\r\n  $rows = 2\r\n  $act = $here\r\n") && t.contains("[ResourceMenuList]\r\nfilename = menu0.dds\r\n"));
@@ -2698,14 +3278,14 @@ mod tests {
         assert!(t.contains("[ResourceMenuPage7]\r\nfilename = menu7.dds\r\n"));
         assert!(t.contains("post $s7 = 0\r\n"));
         assert!(!t.contains("Keys"), "no key list asked for");
-        balanced(&t, &constants(&pages(), true, false));
+        balanced(&t, &constants(&pages(), true, false, &[]));
     }
 
     #[test]
     fn ini_draws_the_picked_row_and_marks_from_the_pictures() {
         for look in LOOKS {
             let l = Layout::with_look(1440, look);
-            let t = sections(&pages(), &l, Some(&keys(false, false)), None);
+            let t = sections(&pages(), &l, Some(&keys(false, false)), None, &[]);
             let (w, head, row, foot) = (l.w, l.head, l.row, l.foot);
             // the picked row comes from the same row of the picture's right half
             assert!(t.contains(&format!("$qy = $y0 + {head} + ($sel - $top) * {row}\r\n$qw = {w}\r\n$qh = {row}\r\n$qu = {w}\r\n$qv = {head} + $who * {row}\r\n")));
@@ -2723,7 +3303,7 @@ mod tests {
             // the footer has no scroll buttons any more: nothing is drawn from the middle strip at the footer's height
             assert!(!t.contains(&format!("$qy = $y0 + {head} + $vis * {row}\r\n$qw = {}\r\n", l.arw)));
             assert!(t.contains("$qflat = 1"));
-            balanced(&t, &constants(&pages(), true, false));
+            balanced(&t, &constants(&pages(), true, false, &[]));
         }
     }
 
@@ -2744,7 +3324,7 @@ mod tests {
             assert!(target.starts_with("BuiltIn") || names.iter().any(|n| n == target), "{target} is missing");
         }
         for v in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '$' || c == '_')).filter(|w| w.starts_with('$')) {
-            assert!(v.starts_with("$g") || consts.contains(&format!("global {v} = 0")) || consts.contains(&format!("global persist {v} = 0")), "{v} isn't declared");
+            assert!(v.starts_with("$g") || consts.contains(&format!("global {v} = ")) || consts.contains(&format!("global persist {v} = ")), "{v} isn't declared");
         }
     }
 
@@ -2765,7 +3345,7 @@ mod tests {
         for look in LOOKS {
             for h in [720, 1080, 2160] {
                 let l = Layout::with_look(h, look);
-                let t = sections(&pages(), &l, Some(&keys(false, false)), None);
+                let t = sections(&pages(), &l, Some(&keys(false, false)), None, &[]);
                 // every flat rectangle is the bar's, and the thumb, the track's zones and the room for it all wait on a long list
                 let mut lines = vec!["$qflat = 1".to_string(), "$zone = 6".into(), "$zone = 7".into(), format!("$th = {} / $rows", l.track() * l.vis), format!("$cx = {}", l.x0 + l.chk_x - l.room)];
                 if l.cap_h() > 0 {
@@ -2786,7 +3366,7 @@ mod tests {
                 // the thumb's place follows $top and never runs past the track
                 assert!(t.contains(&format!("  $ty = $y0 + {} + ({} - $th) * $top / ($rows - $vis)\r\n", l.head + l.bar_in, l.track())));
                 assert!(l.thumb_min() < l.track() && l.bar_x + l.bar_w < l.w, "{look:?} {h}");
-                balanced(&t, &constants(&pages(), true, false));
+                balanced(&t, &constants(&pages(), true, false, &[]));
             }
         }
     }
@@ -2795,7 +3375,7 @@ mod tests {
     fn the_arrows_show_when_rows_are_out_of_view() {
         for look in LOOKS {
             let l = Layout::with_look(1080, look);
-            let t = sections(&pages(), &l, Some(&keys(false, false)), None);
+            let t = sections(&pages(), &l, Some(&keys(false, false)), None, &[]);
             let (up_y, down_y) = l.arrow_y();
             let up = format!("$qy = $y0 + {up_y}");
             let down = format!("$qy = $y0 + {down_y} + $vis * {}", l.row);
@@ -2819,7 +3399,7 @@ mod tests {
     #[test]
     fn a_click_on_an_arrow_or_the_track_pages_the_list() {
         let l = Layout::new(1080);
-        let t = sections(&pages(), &l, Some(&keys(false, false)), None);
+        let t = sections(&pages(), &l, Some(&keys(false, false)), None, &[]);
         // the same lists the footer's scroll buttons ran: a page less one row, the picked row kept in view
         for (zone, run) in [(4, "PageUp"), (5, "PageDown"), (6, "PageUp"), (7, "PageDown")] {
             assert!(t.contains(&format!("if $zone == {zone}\r\n  run = CommandListMenu{run}\r\nendif\r\n")), "{zone}");
@@ -2834,14 +3414,14 @@ mod tests {
 
     #[test]
     fn every_look_draws_at_small_and_large_sizes() {
-        let (hint, list_hint) = hints(&HintKeys::standard("F7"), true);
+        let (hint, list_hint) = hints(&HintKeys::standard("F7"), true, &Words::default());
         for look in LOOKS {
             for h in [720, 2160] {
                 let l = Layout::with_look(h, look);
                 // the middle strip of menu.dds holds four arrows, two checks and four round ends
                 assert!(l.cap_u(true, true) + l.bar_w <= l.w && l.arh <= l.foot && l.cap_h() <= l.foot, "{look:?} {h}");
-                let chrome = render_chrome(&l, &hint, &list_hint);
-                assert_eq!((chrome.w, chrome.h), (l.w, 3 * l.foot + 2 * l.round));
+                let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()));
+                assert_eq!((chrome.w, chrome.h), (2 * l.w, 4 * l.foot + 2 * l.round));
                 for n in [3usize, 12] {
                     let rows: Vec<Row> = (0..n).map(|i| Row { name: format!("Skin {i}"), preview: None }).collect();
                     let p = render_page(&Page { n: 1, character: "Ellen".into(), rows }, &l, true);
@@ -2863,7 +3443,7 @@ mod tests {
                     }
                 }
                 let cast: Vec<Page> = (0..10).map(|i| Page { n: i + 1, character: format!("Character {i}"), rows: vec![] }).collect();
-                let list = render_list(&cast, &l);
+                let list = render_list(&cast, &l, false);
                 assert_eq!(list.h, l.head + 10 * l.row);
                 mock(&list, &chrome, &l, 10, 2, 5, 1, 5, 2 * l.foot);
             }
@@ -2874,16 +3454,16 @@ mod tests {
     fn one_character_has_no_arrows_and_off_keeps_the_flags() {
         let l = Layout::new(1080);
         let one = vec![IniPage { n: 1, slots: vec![1, 2] }];
-        let t = sections(&one, &l, Some(&keys(false, false)), None);
+        let t = sections(&one, &l, Some(&keys(false, false)), None, &[]);
         assert!(!t.contains("CommandListMenuList") && !t.contains("ResourceMenuList") && !t.contains("[KeyMenuOpen]") && !t.contains("XB_"));
         assert!(!t.contains("$zone == 2"), "no back button to light");
         assert!(t.contains("[CommandListMenuShow]\r\n; show the row the keys are on: row 0 is none of them\r\nif $char == 0\r\n  if $sel == 0\r\n    $g1 = 0\r\n"));
         // the app opens it, and a controller still moves in it
-        let t = sections(&one, &l, Some(&keys(false, true)), None);
+        let t = sections(&one, &l, Some(&keys(false, true)), None, &[]);
         assert!(!t.contains("[KeyMenuOpen]") && t.contains("key = XB_DPAD_UP") && t.contains("[KeyMenuClose]"));
-        let off = sections(&one, &l, None, None);
+        let off = sections(&one, &l, None, None, &[]);
         assert!(off.contains("[CommandListSeen1]") && off.contains("[CommandListOnScreen]") && !off.contains("$here") && !off.contains("CommandListMenu"));
-        assert!(constants(&one, false, false).contains("global $open = 0") && constants(&one, false, false).contains("global $s1 = 0"));
+        assert!(constants(&one, false, false, &[]).contains("global $open = 0") && constants(&one, false, false, &[]).contains("global $s1 = 0"));
     }
 
     #[test]
@@ -2908,13 +3488,13 @@ mod tests {
             // the right half's header holds only the back button under the mouse
             let bx = l.w + l.pad + back_size(&l) as u32 + l.s(4);
             assert!((bx..2 * l.w).all(|x| p.px[((l.head / 2 * p.w + x) * 4 + 3) as usize] == 0), "{look:?}");
-            let (hint, list_hint) = hints(&HintKeys::standard("F7"), true);
-            let c = render_chrome(&l, &hint, &list_hint);
-            assert_eq!((c.w, c.h), (l.w, 3 * l.foot + 2 * l.round));
+            let (hint, list_hint) = hints(&HintKeys::standard("F7"), true, &Words::default());
+            let c = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()));
+            assert_eq!((c.w, c.h), (2 * l.w, 4 * l.foot + 2 * l.round));
             // round corners fit between the header's bar and the first pill, and only where there is a margin
             assert!(l.round == 0 || (l.gut > 0 && l.round >= l.gut && l.round < l.row), "{look:?}");
             let k = KeyLayout::of(&l);
-            let s = render_sheet(&Sheet { n: 1, slot: 1, name: "Maid".into(), rows: vec![row("Jacket", "cycle", 3)] }, &l, &key_hints("F8").0);
+            let s = render_sheet(&Sheet { n: 1, slot: 1, name: "Maid".into(), rows: vec![row("Jacket", "cycle", 3)] }, &l, &key_hints("F8", &Words::default()).0);
             assert_eq!((s.w, s.h), (k.w, k.sheet_h(1)));
         }
     }
@@ -2944,11 +3524,11 @@ mod tests {
         let l = Layout::new(1080);
         let k = KeyLayout::of(&l);
         let keys = keys(false, true);
-        let t = sections(&pages(), &l, Some(&keys), Some(&key_list(None, true)));
+        let t = sections(&pages(), &l, Some(&keys), Some(&key_list(None, true)), &[]);
         assert!(t.contains("[Present]\r\nif $keys == 1\r\n  run = CommandListKeysFrame\r\nendif\r\n"));
         // a sheet shows while its character is on screen wearing that skin, and the next one goes under it
-        assert!(t.contains(&format!("  if $s2 == 1 && $g2 == 4\r\n    ps-t100 = ResourceKeys2_4\r\n$qx = $kx\r\n$qy = $ky\r\n$qw = {}\r\n$qh = 200\r\n", k.w)));
-        assert!(t.contains(&format!("    $ky = $ky + {}\r\n  endif\r\n  if $s7 == 1 && $g7 == 3\r\n", 200 + k.gap)));
+        assert!(t.contains(&format!("  if $v2 == 1 && $g2 == 4\r\n    ps-t100 = ResourceKeys2_4\r\n$qx = $kx\r\n$qy = $ky\r\n$qw = {}\r\n$qh = 200\r\n", k.w)));
+        assert!(t.contains(&format!("    $ky = $ky + {}\r\n  endif\r\n  if $v7 == 1 && $g7 == 3\r\n", 200 + k.gap)));
         assert!(t.contains(&format!("  $kx = $ww / $k - {}\r\n  $ky = {}\r\n", k.margin + k.w, k.margin)));
         assert!(t.contains(&format!("  if $ky == {}\r\n    ps-t100 = ResourceKeysNone\r\n", k.margin)) && t.contains("[ResourceKeysNone]\r\nfilename = menukeys.dds\r\n"));
         assert!(t.contains("[ResourceKeys7_3]\r\nfilename = menuk7_3.dds\r\n"));
@@ -2956,15 +3536,98 @@ mod tests {
         // the app holds the key, and Y shows it from the skin menu
         assert!(!t.contains("[KeyGachamodKeys]"));
         assert!(t.contains("[KeyMenuKeys]\r\ncondition = $open == 1\r\nkey = XB_Y\r\nrun = CommandListKeysToggle\r\n"));
-        balanced(&t, &constants(&pages(), true, true));
+        balanced(&t, &constants(&pages(), true, true, &[]));
         // the game binds the key itself, and without a controller there is no Y
-        let t = sections(&pages(), &l, Some(&keys), Some(&key_list(Some("no_modifiers VK_F8"), false)));
+        let t = sections(&pages(), &l, Some(&keys), Some(&key_list(Some("no_modifiers VK_F8"), false)), &[]);
         assert!(t.contains("[KeyGachamodKeys]\r\nkey = no_modifiers VK_F8\r\nrun = CommandListKeysToggle\r\n") && !t.contains("XB_Y"));
-        balanced(&t, &constants(&pages(), true, true));
+        balanced(&t, &constants(&pages(), true, true, &[]));
         // no sheet, or the menu off: nothing of the key list
         let none = KeyListIni { sheets: vec![], key: Some("no_modifiers VK_F8".into()), menu: vec!["XB_Y".into()] };
-        assert!(!sections(&pages(), &l, Some(&keys), Some(&none)).contains("Keys"));
-        assert!(!sections(&pages(), &l, None, Some(&key_list(Some("no_modifiers VK_F8"), true))).contains("Keys"));
+        assert!(!sections(&pages(), &l, Some(&keys), Some(&none), &[]).contains("Keys"));
+        assert!(!sections(&pages(), &l, None, Some(&key_list(Some("no_modifiers VK_F8"), true)), &[]).contains("Keys"));
+    }
+
+    #[test]
+    fn every_control_in_the_footer_is_a_button() {
+        for look in LOOKS {
+            let l = Layout::with_look(1080, look);
+            let k = keys(false, false);
+            let profiles = vec![IniProfile { id: 5, active: true, picks: vec![] }, IniProfile { id: 6, active: false, picks: vec![] }];
+            let t = sections(&pages(), &l, Some(&k), None, &profiles);
+            balanced(&t, &constants(&pages(), true, false, &profiles));
+            // the skins of a character, the list of characters, the profiles
+            let parts = footer_parts(&k.hints, true, &l.words);
+            for (page, part) in [(0.0, &parts[0]), (2.0, &parts[1]), (3.0, &parts[2])] {
+                let zs = zones(&l, part);
+                assert_eq!(zs.iter().map(|z| z.does).collect::<Vec<_>>(), part.iter().flat_map(|p| p.keys.iter().map(|k| k.1)).collect::<Vec<_>>());
+                for z in &zs {
+                    assert!(z.w >= l.s(20) && z.x + z.w <= l.w, "{look:?}: {} wide at {}", z.w, z.x);
+                    let open = || {
+                        let mut sim = Sim::new(&t);
+                        for (v, x) in [("open", 1.0), ("char", page), ("prof", 5.0), ("sel", 1.0), ("lx", -1.0)] { sim.set(v, x); }
+                        sim.run("CommandListMenuFrame");
+                        sim
+                    };
+                    let state = |s: &Sim| ["open", "char", "sel", "top", "g2", "g7", "pn"].map(|v| s.get(v));
+                    let mut byclick = open();
+                    let y = byclick.get("y0") + (l.head + l.foot / 2 + l.gut / 2) as f64 + byclick.get("vis") * l.row as f64;
+                    byclick.set("cursor_x", (l.x0 + z.x + z.w / 2) as f64 / 1920.0);
+                    byclick.set("cursor_y", y / 1080.0);
+                    byclick.quads.clear();
+                    byclick.run("CommandListMenuFrame");
+                    assert_eq!(byclick.get("zone"), z.does as u32 as f64, "{look:?} page {page}");
+                    assert!(byclick.quads.iter().any(|q| q.u == (l.w + z.x) as f64 && q.w == z.w as f64), "lit under the mouse");
+                    byclick.run("CommandListMenuClick");
+                    let mut bykey = open();
+                    bykey.run(z.does.run());
+                    assert_eq!(state(&byclick), state(&bykey), "{look:?} page {page}: {:?}", z.does);
+                }
+            }
+        }
+        // one character has no way back, so no button for it
+        let one = vec![IniPage { n: 1, slots: vec![1] }];
+        assert!(!sections(&one, &Layout::new(1080), Some(&keys(false, false)), None, &[]).contains("$zone = 11"));
+    }
+
+    #[test]
+    fn a_click_on_a_sheets_footer_hides_the_key_list() {
+        let l = Layout::new(1080);
+        let k = KeyLayout::of(&l);
+        let t = sections(&pages(), &l, Some(&keys(false, false)), Some(&key_list(None, false)), &[]);
+        assert!(t.contains("[KeyGachamodKeysClick]\r\ncondition = $keys == 1 && $kz == 1\r\nkey = VK_LBUTTON\r\nrun = CommandListKeysToggle\r\n"));
+        let mut sim = Sim::new(&t);
+        for (v, x) in [("v2", 1.0), ("g2", 4.0), ("keys", 1.0)] { sim.set(v, x); }
+        sim.set("cursor_x", (1920 - k.margin - k.w / 2) as f64 / 1920.0);
+        for (y, hit) in [(k.margin + 100, 0.0), (k.margin + 200 - k.foot / 2, 1.0), (k.margin + 210, 0.0)] {
+            sim.set("cursor_y", y as f64 / 1080.0);
+            sim.run("CommandListKeysFrame");
+            assert_eq!(sim.get("kz"), hit, "at {y}");
+        }
+    }
+
+    #[test]
+    fn the_drawn_key_list_never_misses_a_skin_that_is_on() {
+        let l = Layout::new(1080);
+        let k = KeyLayout::of(&l);
+        let cast = vec![IniPage { n: 2, slots: vec![1, 4] }, IniPage { n: 7, slots: vec![3] }, IniPage { n: 9, slots: vec![1] }];
+        let sheets = |h: u32| KeyListIni { sheets: vec![IniSheet { n: 2, slot: 1, h: 100 }, IniSheet { n: 2, slot: 4, h: 200 }, IniSheet { n: 7, slot: 3, h: 104 }, IniSheet { n: 9, slot: 1, h }], key: None, menu: vec![] };
+        let shown = |h: u32, on: &[u32], last: f64| {
+            let t = sections(&cast, &l, Some(&keys(false, false)), Some(&sheets(h)), &[]);
+            balanced(&t, &constants(&cast, true, true, &[]));
+            let mut sim = Sim::new(&t);
+            for (v, x) in [("g2", 4.0), ("g7", 3.0), ("g9", 1.0), ("ls", last)] { sim.set(v, x); }
+            for n in on { sim.set(&format!("v{n}"), 1.0); }
+            sim.run("CommandListKeysFrame");
+            sim.quads.iter().map(|q| q.h as u32).collect::<Vec<_>>()
+        };
+        // someone on screen: their sheets
+        assert_eq!(shown(90, &[7], 7.0), vec![104]);
+        assert_eq!(shown(90, &[7, 2], 7.0), vec![200, 104]);
+        // nobody: the picture that says so, then every skin that is on (not the standby one), the one seen last first
+        assert_eq!(shown(90, &[], 7.0), vec![k.none_h(), 104, 200, 90]);
+        assert_eq!(shown(90, &[], 0.0), vec![k.none_h(), 200, 104, 90]);
+        // one that doesn't fit under the others is left out
+        assert_eq!(shown(900, &[], 7.0), vec![k.none_h(), 104, 200]);
     }
 
     fn row(what: &str, kind: &str, options: u32) -> crate::keylist::KeyRow {
@@ -2986,7 +3649,7 @@ mod tests {
         assert!(write_key_assets(dir.path(), &sheets, &Layout::for_game(1080, "zzz"), "F9").unwrap());
         // a long list is cut, and its picture is as high as the ini says
         let many: Vec<_> = (0..20).map(|i| row(&format!("Part {i}"), "toggle", 2)).collect();
-        assert_eq!(render_sheet(&Sheet { n: 3, slot: 1, name: "Maid".into(), rows: many.clone() }, &l, &key_hints("F8").0).h, k.sheet_h(many.len()));
+        assert_eq!(render_sheet(&Sheet { n: 3, slot: 1, name: "Maid".into(), rows: many.clone() }, &l, &key_hints("F8", &Words::default()).0).h, k.sheet_h(many.len()));
         assert_eq!(k.sheet_h(many.len()), k.head + 14 * k.row + k.foot);
         // a sheet that's gone loses its picture, and no sheets take every key list file away
         let other = vec![Sheet { n: 4, slot: 2, name: "Coat".into(), rows: many }];
@@ -2997,8 +3660,8 @@ mod tests {
         assert!(write_key_assets(dir.path(), &[], &l, "F8").unwrap());
         let left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert_eq!(left, vec!["menu4.dds".to_string()]);
-        assert_eq!(key_note(&row("Jacket", "cycle", 2)), "");
-        assert_eq!(key_note(&row("Jacket", "cycle", 5)), "5 options");
+        assert_eq!(key_note(&row("Jacket", "cycle", 2), &Words::default()), "");
+        assert_eq!(key_note(&row("Jacket", "cycle", 5), &Words::default()), "5 options");
     }
 
     #[test]
@@ -3018,18 +3681,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let l = Layout::new(1080);
         let pages = vec![Page { n: 3, character: "Ellen".into(), rows: vec![Row { name: "Maid".into(), preview: None }] }];
-        assert!(write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap());
+        assert!(write_assets(dir.path(), &pages, &[], &l, &HintKeys::standard("F7")).unwrap());
         assert!(dir.path().join("menu.hlsl").is_file() && dir.path().join("menu3.dds").is_file() && dir.path().join("menu.dds").is_file());
-        assert!(!write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap());
+        assert!(!write_assets(dir.path(), &pages, &[], &l, &HintKeys::standard("F7")).unwrap());
         assert!(!dir.path().join("menu0.dds").exists(), "one character has no list of characters");
         // a renamed skin makes its page again; a character that left loses its picture
         let renamed = vec![Page { n: 4, character: "Ellen".into(), rows: vec![Row { name: "Maid 2".into(), preview: None }] }];
-        assert!(write_assets(dir.path(), &renamed, &l, &HintKeys::standard("F7")).unwrap());
+        assert!(write_assets(dir.path(), &renamed, &[], &l, &HintKeys::standard("F7")).unwrap());
         assert!(!dir.path().join("menu3.dds").exists() && dir.path().join("menu4.dds").is_file());
         // a second character brings the list, and leaving takes it away again
         let two = vec![Page { n: 4, character: "Ellen".into(), rows: vec![] }, Page { n: 5, character: "Anby".into(), rows: vec![] }];
-        assert!(write_assets(dir.path(), &two, &l, &HintKeys::standard("F7")).unwrap() && dir.path().join("menu0.dds").is_file());
-        assert!(write_assets(dir.path(), &renamed, &l, &HintKeys::standard("F7")).unwrap() && !dir.path().join("menu0.dds").exists());
+        assert!(write_assets(dir.path(), &two, &[], &l, &HintKeys::standard("F7")).unwrap() && dir.path().join("menu0.dds").is_file());
+        assert!(write_assets(dir.path(), &renamed, &[], &l, &HintKeys::standard("F7")).unwrap() && !dir.path().join("menu0.dds").exists());
         // a write cut short left its temporary file, which goes too; anything else in the folder stays
         std::fs::write(dir.path().join("menu4.dds.gachamod-tmp"), b"x").unwrap();
         std::fs::write(dir.path().join("notes.txt"), b"mine").unwrap();
@@ -3038,17 +3701,38 @@ mod tests {
         assert_eq!(left, vec!["notes.txt".to_string()]);
     }
 
+    /// The window saves the words in the app's language: every picture is made again with them, and the ones it didn't
+    /// save stay English.
+    #[test]
+    fn the_words_are_in_the_apps_language() {
+        let db = crate::db::Db::memory().unwrap();
+        assert_eq!(Words::saved(&db), Words::default());
+        let (dir, mut l) = (tempfile::tempdir().unwrap(), Layout::new(1080));
+        let pages = |n: &str| vec![Page { n: 3, character: n.into(), rows: vec![Row { name: "Maid".into(), preview: None }] }, Page { n: 4, character: "Anby".into(), rows: vec![] }];
+        let sheets = [Sheet { n: 3, slot: 1, name: "Maid".into(), rows: vec![row("Jacket", "cycle", 5)] }];
+        let write = |l: &Layout| (write_assets(dir.path(), &pages("Ellen"), &[], l, &HintKeys::standard("F7")).unwrap(), write_key_assets(dir.path(), &sheets, l, "F8").unwrap());
+        assert_eq!((write(&l), write(&l)), ((true, true), (false, false)));
+        let marks = || ["menu.json", "menukeys.json"].map(|f| serde_json::from_slice::<HashMap<String, String>>(&std::fs::read(dir.path().join(f)).unwrap()).unwrap());
+        let english = marks();
+        db.set_setting("menu.words", r#"{"none":"なし","options":"オプション{n}個","hideKeys":"キーを隠す"}"#).unwrap();
+        l.words = Words::saved(&db);
+        assert_eq!((l.words.none.as_str(), l.words.close.as_str()), ("なし", "close"));
+        assert_eq!(key_note(&row("Jacket", "cycle", 5), &l.words), "オプション5個");
+        assert_eq!((write(&l), write(&l)), ((true, true), (false, false)));
+        for (was, now) in english.iter().zip(marks()) { assert!(now.len() == was.len() && now.iter().all(|(k, v)| was[k] != *v), "{now:?}"); }
+    }
+
     #[test]
     fn unchanged_pictures_keep_their_files() {
         // a sync with nothing new writes nothing: the files keep their time
         let dir = tempfile::tempdir().unwrap();
         let l = Layout::new(1080);
         let pages = vec![Page { n: 3, character: "Ellen".into(), rows: vec![Row { name: "Maid".into(), preview: None }] }];
-        write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap();
+        write_assets(dir.path(), &pages, &[], &l, &HintKeys::standard("F7")).unwrap();
         let times = || -> Vec<_> { ["menu.hlsl", "menu.json", "menu.dds", "menu3.dds"].iter().map(|f| std::fs::metadata(dir.path().join(f)).unwrap().modified().unwrap()).collect() };
         let before = times();
         std::thread::sleep(std::time::Duration::from_millis(30));
-        assert!(!write_assets(dir.path(), &pages, &l, &HintKeys::standard("F7")).unwrap());
+        assert!(!write_assets(dir.path(), &pages, &[], &l, &HintKeys::standard("F7")).unwrap());
         assert_eq!(times(), before);
     }
 
@@ -3195,15 +3879,16 @@ mod tests {
     fn the_flags_are_there_with_the_menu_off_and_on() {
         let l = Layout::new(1080);
         for menu in [None, Some(keys(false, false))] {
-            let t = sections(&pages(), &l, menu.as_ref(), None);
-            let c = constants(&pages(), menu.is_some(), false);
+            let t = sections(&pages(), &l, menu.as_ref(), None, &[]);
+            let c = constants(&pages(), menu.is_some(), false, &[]);
             // saved, so the app can read it; the frame's flag and the count are not
             assert!(c.contains("global persist $o2 = 0\r\n") && c.contains("global persist $o7 = 0\r\n") && c.contains("global $h7 = 0\r\n"));
             assert!(!c.contains("global persist $s") && !c.contains("global persist $h"));
             // the one that came on screen last is saved too, and what the last run saved is cleared once it loads
             assert!(c.contains("global persist $last = 0\r\n") && c.contains("post $o2 = 0\r\npost $o7 = 0\r\n"), "{c}");
             assert!(t.contains("[Present]\r\n") && t.contains("run = CommandListOnScreen\r\npost $s2 = 0\r\npost $s7 = 0\r\n"), "{t}");
-            assert!(t.contains("[CommandListOnScreen]\r\n; o<group>") && t.contains(&format!("if $o7 == 0\r\n  if $s7 == 1\r\n    $h7 = $h7 + 2\r\n  else if $h7 > 0\r\n    $h7 = $h7 - 1\r\n  endif\r\n  if $h7 >= {}\r\n    $o7 = 1\r\n    $h7 = 0\r\n    $last = 7\r\n  endif\r\nelse\r\n  if $s7 == 1\r\n    $h7 = 0\r\n  else\r\n    $h7 = $h7 + 1\r\n  endif\r\n  if $h7 >= {HOLD}\r\n    $o7 = 0\r\n", 2 * HOLD_ON)), "{t}");
+            assert!(t.contains("[CommandListOnScreen]\r\n; v<group>") && t.contains(&format!("if $v7 == 0\r\n  if $s7 == 1\r\n    $h7 = $h7 + 2\r\n  else if $h7 > 0\r\n    $h7 = $h7 - 1\r\n  endif\r\n  if $h7 >= {}\r\n    $v7 = 1\r\n    $h7 = 0\r\n    $ls = 7\r\n  endif\r\nelse\r\n  if $s7 == 1\r\n    $h7 = 0\r\n  else\r\n    $h7 = $h7 + 1\r\n  endif\r\n  if $h7 >= {HOLD}\r\n    $v7 = 0\r\n", 2 * HOLD_ON)), "{t}");
+            assert!(c.contains("global persist $told = 0\r\n") && c.contains("post $ls = $last\r\n") && !c.contains("persist $v") && !c.contains("persist $ls"));
             balanced(&t, &c);
         }
     }
@@ -3212,57 +3897,132 @@ mod tests {
     fn on_screen_follows_the_flag_after_the_hold() {
         let l = Layout::new(1080);
         for menu in [None, Some(keys(false, false))] {
-            let mut sim = Sim::new(&sections(&pages(), &l, menu.as_ref(), None));
+            let mut sim = Sim::new(&sections(&pages(), &l, menu.as_ref(), None, &[]));
             let seen = |sim: &mut Sim, frames: u32| for _ in 0..frames { sim.set("s7", 1.0); sim.frame(); };
             let gone = |sim: &mut Sim, frames: u32| for _ in 0..frames { sim.frame(); };
             seen(&mut sim, HOLD_ON - 1);
-            assert_eq!(sim.get("o7"), 0.0, "not yet");
+            assert_eq!(sim.get("v7"), 0.0, "not yet");
             assert_eq!(sim.get("s7"), 0.0, "the flag clears after each frame");
             // a frame out of view takes one off the count, so it takes a frame more
             gone(&mut sim, 1);
             seen(&mut sim, 1);
-            assert_eq!(sim.get("o7"), 0.0, "still not");
+            assert_eq!(sim.get("v7"), 0.0, "still not");
             seen(&mut sim, 1);
-            assert_eq!((sim.get("o7"), sim.get("last")), (1.0, 7.0));
-            assert_eq!(sim.get("o2"), 0.0);
+            assert_eq!((sim.get("v7"), sim.get("ls")), (1.0, 7.0));
+            assert_eq!(sim.get("v2"), 0.0);
             // a few frames out of view change nothing, and the count starts again when it's back
             gone(&mut sim, HOLD - 1);
             seen(&mut sim, 1);
             gone(&mut sim, HOLD - 1);
-            assert_eq!(sim.get("o7"), 1.0);
+            assert_eq!(sim.get("v7"), 1.0);
             gone(&mut sim, 1);
-            assert_eq!(sim.get("o7"), 0.0);
-            assert_eq!(sim.get("last"), 7.0, "the character seen last stays known after it left");
+            assert_eq!(sim.get("v7"), 0.0);
+            assert_eq!(sim.get("ls"), 7.0, "the character seen last stays known after it left");
             if menu.is_some() { assert_eq!(sim.get("here"), 1.0, "the menu still knows who was seen last"); }
             // another character comes on screen: it is the last one now
             for _ in 0..HOLD_ON { sim.set("s2", 1.0); sim.frame(); }
-            assert_eq!((sim.get("o2"), sim.get("last")), (1.0, 2.0));
+            assert_eq!((sim.get("v2"), sim.get("ls")), (1.0, 2.0));
         }
+    }
+
+    #[test]
+    fn who_is_on_screen_is_saved_when_asked_and_once_a_minute() {
+        let l = Layout::new(1080);
+        let mut sim = Sim::new(&sections(&pages(), &l, Some(&keys(false, false)), None, &[]));
+        let mut now = 0.0;
+        // `secs` seconds of the game with one character in view, and how often a saved value changed
+        let mut play = |sim: &mut Sim, seen: &str, secs: f64| {
+            let mut saves = 0;
+            for _ in 0..(secs * 60.0) as u32 {
+                now += 1.0 / 60.0;
+                sim.set("time", now);
+                sim.set(seen, 1.0);
+                let was = ["o2", "o7", "last"].map(|v| sim.get(v));
+                sim.frame();
+                if was != ["o2", "o7", "last"].map(|v| sim.get(v)) { saves += 1; }
+            }
+            saves
+        };
+        play(&mut sim, "s2", 1.0);
+        // swaps every few seconds for a minute: the saved values change once at most
+        let swaps: u32 = (0..12).map(|i| play(&mut sim, if i % 2 == 0 { "s7" } else { "s2" }, 5.0)).sum();
+        assert!(swaps <= 2, "{swaps} saves in a minute");
+        // the app asks: what is saved is what is there now, and follows a swap at once
+        sim.set("till", sim.get("time") + TELL_SECS as f64);
+        play(&mut sim, "s2", 0.1);
+        assert_eq!((sim.get("o2"), sim.get("o7"), sim.get("last")), (sim.get("v2"), sim.get("v7"), sim.get("ls")));
+        play(&mut sim, "s7", 1.5);
+        assert_eq!((sim.get("o2"), sim.get("o7"), sim.get("last")), (0.0, 1.0, 7.0));
+        // and stops following when nobody asks any more
+        play(&mut sim, "s7", TELL_SECS as f64);
+        play(&mut sim, "s2", 5.0);
+        assert_eq!((sim.get("v2"), sim.get("o2")), (1.0, 0.0));
+    }
+
+    #[test]
+    fn a_character_without_a_mod_is_seen_and_a_lone_unknown_hash_is_not() {
+        let l = Layout::new(1080);
+        let hashes: Vec<String> = ["aaaaaaaa", "bbbbbbbb"].map(String::from).to_vec();
+        let watch: Vec<Watch> = [(Some(2), 1, "Paged"), (None, 5, "Ellen"), (None, 9, "Jane"), (None, 11, "Belle")].map(|(page, n, name)| Watch { page, n, name, hashes: &hashes }).into();
+        let ini = super::sections(&pages(), &l, None, None, &[]) + &watch_sections(&watch);
+        balanced(&ini, &(super::constants(&pages(), false, false, &[]) + &watch_constants(&watch)));
+        let mut sim = Sim::new(&ini);
+        for w in &watch { sim.set(&format!("t{}", w.n), -10.0); }
+        let mut now = 0.0;
+        // `secs` seconds in which these sections match in every frame
+        let mut play = |sim: &mut Sim, drawn: &[&str], secs: f64, asked: bool| for _ in 0..(secs * 60.0) as u32 {
+            now += 1.0 / 60.0;
+            sim.set("time", now);
+            if asked { sim.set("till", now + 1.0); }
+            for s in drawn { sim.run(s); }
+            sim.frame();
+        };
+        let on = |sim: &Sim| { let mut v: Vec<u32> = (1..=OTHERS).map(|i| sim.get(&format!("w{i}")) as u32).filter(|n| *n > 0).collect(); v.sort_unstable(); v };
+        play(&mut sim, &["TextureOverrideWho9x0", "TextureOverrideWho5x1", "TextureOverrideWho1x0"], 1.0, true);
+        assert_eq!((on(&sim), sim.get("o2")), (vec![5, 9], 1.0), "two without a page, and the one with a page on it");
+        // one leaves, another comes
+        play(&mut sim, &["TextureOverrideWho11x0", "TextureOverrideWho5x0"], 1.5, true);
+        assert_eq!((on(&sim), sim.get("o2")), (vec![5, 11], 0.0));
+        // nobody asks: what is saved doesn't follow, so playing costs no saves
+        play(&mut sim, &[], 1.1, false);
+        let was = on(&sim);
+        play(&mut sim, &["TextureOverrideWho9x0"], 5.0, false);
+        assert_eq!(on(&sim), was);
+
+        // two unknown hashes of a mod: one of them alone, as often as it likes, says nothing; both in a frame do
+        let near = |sim: &mut Sim, which: &[f64], secs: f64| for _ in 0..(secs * 60.0) as u32 {
+            for k in which { sim.set("near", *k); sim.run("CommandListNear7"); }
+            sim.frame();
+        };
+        near(&mut sim, &[1.0, 1.0, 1.0], 2.0);
+        assert_eq!(sim.get("v7"), 0.0);
+        near(&mut sim, &[1.0, 2.0], 1.0);
+        assert_eq!(sim.get("v7"), 1.0);
     }
 
     #[test]
     fn a_character_drawn_every_other_frame_comes_on_screen_and_a_stray_match_fades() {
         let l = Layout::new(1080);
-        let mut sim = Sim::new(&sections(&pages(), &l, Some(&keys(false, false)), None));
+        let mut sim = Sim::new(&sections(&pages(), &l, Some(&keys(false, false)), None, &[]));
         // drawn in every other frame (a game that draws the model in alternate frames, frame generation): with a run
         // of frames in a row it never got there
         let mut frames = 0;
-        while sim.get("o7") == 0.0 && frames < 200 {
+        while sim.get("v7") == 0.0 && frames < 200 {
             if frames % 2 == 0 { sim.set("s7", 1.0); }
             sim.frame();
             frames += 1;
         }
-        assert_eq!((sim.get("o7"), sim.get("last")), (1.0, 7.0));
+        assert_eq!((sim.get("v7"), sim.get("ls")), (1.0, 7.0));
         assert!(frames <= 4 * HOLD_ON, "{frames} frames");
         // and it stays on while it is drawn now and then
         for f in 0..(3 * HOLD) { if f % 2 == 0 { sim.set("s7", 1.0); } sim.frame(); }
-        assert_eq!(sim.get("o7"), 1.0);
+        assert_eq!(sim.get("v7"), 1.0);
         // a hash that matches for one frame every second (a menu picture, a shared texture) never turns another on
         for f in 0..600 { if f % 60 == 0 { sim.set("s2", 1.0); } sim.frame(); }
-        assert_eq!((sim.get("o2"), sim.get("last")), (0.0, 7.0));
+        assert_eq!((sim.get("v2"), sim.get("ls")), (0.0, 7.0));
         // nor does one frame in three
         for f in 0..600 { if f % 3 == 0 { sim.set("s2", 1.0); } sim.frame(); }
-        assert_eq!(sim.get("o2"), 0.0);
+        assert_eq!(sim.get("v2"), 0.0);
     }
 
     /// What the list of characters shows: the character on each row in view (from the picture's rows), the row with the
@@ -3292,13 +4052,13 @@ mod tests {
     fn characters_on_screen_come_first_on_the_list() {
         let l = Layout::new(1080);
         let cast = vec![IniPage { n: 2, slots: vec![1, 2] }, IniPage { n: 5, slots: vec![1] }, IniPage { n: 7, slots: vec![3, 4] }, IniPage { n: 9, slots: vec![1] }];
-        let t = sections(&cast, &l, Some(&keys(false, false)), None);
-        balanced(&t, &constants(&cast, true, false));
+        let t = sections(&cast, &l, Some(&keys(false, false)), None, &[]);
+        balanced(&t, &constants(&cast, true, false, &[]));
         let mut sim = Sim::new(&t);
 
         // two on screen (pages 1 and 3): the menu opens on the list, with them first and checked, on the first of them
-        sim.set("o5", 1.0);
-        sim.set("o9", 1.0);
+        sim.set("v5", 1.0);
+        sim.set("v9", 1.0);
         sim.run("CommandListMenuToggle");
         assert_eq!((sim.get("open"), sim.get("char"), sim.get("seen"), sim.get("sel")), (1.0, 4.0, 2.0, 0.0));
         assert_eq!(list_view(&mut sim, &l), (vec![1, 3, 0, 2], Some((0, 1)), vec![(0, true), (1, false)]));
@@ -3306,8 +4066,8 @@ mod tests {
         assert_eq!(list_view(&mut sim, &l), (vec![1, 3, 0, 2], Some((1, 3)), vec![(0, false), (1, true)]));
         // the second row opens the character on it, and back on the list the rows haven't moved though the game's
         // flags did, with the keys on that character
-        sim.set("o5", 0.0);
-        sim.set("o7", 1.0);
+        sim.set("v5", 0.0);
+        sim.set("v7", 1.0);
         sim.run("CommandListMenuShow");
         assert_eq!(sim.get("char"), 3.0);
         sim.run("CommandListMenuList");
@@ -3325,13 +4085,13 @@ mod tests {
         // one on screen: its skins, as before
         sim.run("CommandListMenuToggle");
         assert_eq!(sim.get("open"), 0.0);
-        sim.set("o9", 0.0);
+        sim.set("v9", 0.0);
         sim.run("CommandListMenuToggle");
         assert_eq!((sim.get("char"), sim.get("seen")), (2.0, 1.0));
 
         // none: the character seen last, and the list in its usual order with the check on them
         sim.run("CommandListMenuToggle");
-        sim.set("o7", 0.0);
+        sim.set("v7", 0.0);
         sim.set("here", 3.0);
         sim.run("CommandListMenuToggle");
         assert_eq!((sim.get("char"), sim.get("seen")), (3.0, 0.0));
@@ -3346,12 +4106,12 @@ mod tests {
     fn a_long_list_scrolls_with_characters_on_screen_first() {
         let l = Layout::new(1080);
         let cast: Vec<IniPage> = (1..=10).map(|n| IniPage { n, slots: vec![1] }).collect();
-        let t = sections(&cast, &l, Some(&keys(false, false)), None);
-        balanced(&t, &constants(&cast, true, false));
+        let t = sections(&cast, &l, Some(&keys(false, false)), None, &[]);
+        balanced(&t, &constants(&cast, true, false, &[]));
         let mut sim = Sim::new(&t);
         // pages 7 and 9 on screen
-        sim.set("o8", 1.0);
-        sim.set("o10", 1.0);
+        sim.set("v8", 1.0);
+        sim.set("v10", 1.0);
         sim.run("CommandListMenuToggle");
         assert_eq!(list_view(&mut sim, &l).0, vec![7, 9, 0, 1, 2, 3, 4, 5]);
         // up from the top goes to the last row, and the list scrolls to it
@@ -3384,26 +4144,26 @@ mod tests {
     fn the_menu_stays_open_on_its_page_across_a_reload() {
         let l = Layout::new(1080);
         let cast = vec![IniPage { n: 2, slots: vec![1, 2] }, IniPage { n: 5, slots: vec![1, 2] }, IniPage { n: 7, slots: vec![3, 4] }];
-        let (t, c) = (sections(&cast, &l, Some(&keys(false, false)), None), constants(&cast, true, false));
+        let (t, c) = (sections(&cast, &l, Some(&keys(false, false)), None, &[]), constants(&cast, true, false, &[]));
         balanced(&t, &c);
         assert!(c.contains("global persist $open = 0") && c.contains("global persist $pg = 0") && c.contains("global $warm = 0"));
-        assert!(constants(&cast, false, false).contains("global $open = 0"), "with the menu off the mods' keys can't wait on a kept $open");
+        assert!(constants(&cast, false, false, &[]).contains("global $open = 0"), "with the menu off the mods' keys can't wait on a kept $open");
         let mut sim = Sim::new(&t);
         sim.frame();
-        sim.set("o5", 1.0);
+        sim.set("v5", 1.0);
         sim.run("CommandListMenuToggle");
         assert_eq!((sim.get("open"), sim.get("char"), sim.get("pg")), (1.0, 1.0, 5.0));
 
         // a profile switch reloads the game's mods: every value not kept starts over, and the first frame opens
         // the same character again
         let mut sim = reload(&sim, &t, &c);
-        assert_eq!((sim.get("open"), sim.get("char"), sim.get("o5")), (1.0, 0.0, 0.0));
+        assert_eq!((sim.get("open"), sim.get("char"), sim.get("v5")), (1.0, 0.0, 0.0));
         sim.frame();
         assert_eq!((sim.get("open"), sim.get("char"), sim.get("warm")), (1.0, 1.0, 1.0));
 
         // the new profile has a character fewer before it: the page is found by its group, not its place
         let fewer = vec![IniPage { n: 5, slots: vec![1] }, IniPage { n: 7, slots: vec![3, 4] }];
-        let (t2, c2) = (sections(&fewer, &l, Some(&keys(false, false)), None), constants(&fewer, true, false));
+        let (t2, c2) = (sections(&fewer, &l, Some(&keys(false, false)), None, &[]), constants(&fewer, true, false, &[]));
         let mut sim = reload(&sim, &t2, &c2);
         sim.frame();
         assert_eq!((sim.get("open"), sim.get("char")), (1.0, 0.0));
@@ -3427,6 +4187,134 @@ mod tests {
         assert_eq!((sim.get("open"), sim.get("char")), (1.0, 2.0));
     }
 
+    /// Three profiles in the app's order, `active` the one in use, each with what groups 2 and 7 show.
+    fn cast_profiles(active: i64) -> Vec<IniProfile> {
+        [(4, [(2, 1), (7, 0)]), (9, [(2, 4), (7, 3)]), (12, [(2, 0), (7, 3)])]
+            .into_iter().map(|(id, picks)| IniProfile { id, active: id == active, picks: picks.to_vec() }).collect()
+    }
+
+    #[test]
+    fn the_profiles_page_switches_and_marks_the_profile_in_use() {
+        let l = Layout::new(1080);
+        let profiles = cast_profiles(9);
+        let (t, c) = (sections(&pages(), &l, Some(&keys(false, false)), None, &profiles), constants(&pages(), true, false, &profiles));
+        balanced(&t, &c);
+        // the profile in use comes from live.ini at each load; the pick and its count are kept for the app to read
+        assert!(c.contains("global $prof = 9\r\n") && c.contains("global persist $pn = 0\r\n") && c.contains("global persist $pp = 0\r\n"), "{c}");
+        assert!(t.contains("[ResourceMenuProfiles]\r\nfilename = menuprofiles.dds\r\n"));
+        let mut sim = Sim::new(&t);
+        for (v, x) in [("prof", 9.0), ("g2", 4.0), ("g7", 3.0)] { sim.set(v, x); }
+        sim.frame();
+        sim.run("CommandListMenuToggle");
+        // left goes to the list of characters, which ends with a Profiles row
+        sim.run("CommandListMenuList");
+        assert_eq!(sim.get("char"), 2.0);
+        sim.run("CommandListMenuUp");
+        assert_eq!(sim.get("sel"), 2.0, "up from the top: the last row, Profiles");
+        assert_eq!(list_view(&mut sim, &l).0, vec![0, 1, 2], "the picture's third row is drawn there");
+        // it opens the profiles on the one in use, with the check on it
+        sim.run("CommandListMenuShow");
+        assert_eq!((sim.get("char"), sim.get("pg"), sim.get("sel"), sim.get("act")), (3.0, PROFILE_PAGE as f64, 1.0, 1.0));
+        sim.run("CommandListMenuFrame");
+        assert_eq!((sim.get("rows"), sim.get("fv")), (3.0, prof_foot_v(&l) as f64));
+        // another one switches: it is marked, its skins show in the same frame, and the app is told
+        sim.run("CommandListMenuDown");
+        sim.run("CommandListMenuShow");
+        assert_eq!((sim.get("prof"), sim.get("pp"), sim.get("pn")), (12.0, 12.0, 1.0));
+        assert_eq!((sim.get("g2"), sim.get("g7")), (0.0, 3.0));
+        sim.run("CommandListMenuFrame");
+        assert_eq!((sim.get("act"), sim.get("char")), (2.0, 3.0), "the menu stays on the profiles");
+        // the one in use again does nothing
+        sim.run("CommandListMenuShow");
+        assert_eq!(sim.get("pn"), 1.0);
+        sim.run("CommandListMenuUp");
+        sim.run("CommandListMenuUp");
+        sim.run("CommandListMenuShow");
+        assert_eq!((sim.get("prof"), sim.get("pn"), sim.get("g2"), sim.get("g7")), (4.0, 2.0, 1.0, 0.0));
+
+        // a reload (the app turning the rest on and off) opens the profiles again; the mark comes from live.ini then
+        let mut sim = reload(&sim, &t, &c);
+        assert_eq!((sim.get("pn"), sim.get("pp"), sim.get("prof")), (2.0, 4.0, 0.0));
+        sim.frame();
+        assert_eq!((sim.get("open"), sim.get("char")), (1.0, 3.0));
+        // back on the list on the Profiles row, by the key or a click on the header's back button
+        sim.run("CommandListMenuList");
+        assert_eq!((sim.get("char"), sim.get("sel"), sim.get("pg")), (2.0, 2.0, 0.0));
+        sim.run("CommandListMenuShow");
+        sim.set("cursor_x", (l.x0 + 100) as f64 / 1920.0);
+        sim.set("cursor_y", (sim.get("y0") + (l.head / 2) as f64) / 1080.0);
+        sim.run("CommandListMenuFrame");
+        assert_eq!(sim.get("zone"), 2.0);
+        sim.run("CommandListMenuClick");
+        assert_eq!((sim.get("char"), sim.get("sel")), (2.0, 2.0));
+    }
+
+    #[test]
+    fn profiles_come_with_one_character_and_need_two() {
+        let l = Layout::new(1080);
+        let one = vec![IniPage { n: 1, slots: vec![1, 2] }];
+        let t = sections(&one, &l, Some(&keys(false, false)), None, &cast_profiles(4));
+        balanced(&t, &constants(&one, true, false, &cast_profiles(4)));
+        // the list of characters is there for the Profiles row, with left to it and a back button
+        assert!(t.contains("[ResourceMenuList]") && t.contains("[KeyMenuList]") && t.contains("if $char == 1\r\n  $rows = 2\r\n"));
+        let mut sim = Sim::new(&t);
+        sim.run("CommandListMenuToggle");
+        sim.run("CommandListMenuList");
+        sim.run("CommandListMenuDown");
+        sim.run("CommandListMenuShow");
+        assert_eq!(sim.get("char"), 2.0);
+        // one profile, or none: nothing of the page, and the menu is what it was
+        let solo = vec![IniProfile { id: 4, active: true, picks: vec![(1, 2)] }];
+        for few in [&solo[..], &[]] {
+            assert_eq!(sections(&one, &l, Some(&keys(false, false)), None, few), sections(&one, &l, Some(&keys(false, false)), None, &[]));
+            assert_eq!(constants(&one, true, false, few), constants(&one, true, false, &[]));
+            let t = sections(&pages(), &l, Some(&keys(false, false)), None, few);
+            assert!(!t.contains("$prof") && !t.contains("Profile"));
+        }
+        // the menu off: no page either
+        assert!(!sections(&one, &l, None, None, &cast_profiles(4)).contains("Profile") && !constants(&one, false, false, &cast_profiles(4)).contains("prof"));
+    }
+
+    #[test]
+    fn what_follows_the_profiles_asks_for_no_reload() {
+        let l = Layout::new(1080);
+        let ini = |p: &[IniProfile]| format!("[Constants]\r\n{}{}", constants(&pages(), true, false, p), sections(&pages(), &l, Some(&keys(false, false)), None, p));
+        let mut other = cast_profiles(12);
+        other[0].picks = vec![(2, 4), (7, 3)];
+        // another profile in use, or a profile's skins changed: the same to the game but for what the app keys in
+        assert_ne!(ini(&cast_profiles(9)), ini(&other));
+        assert_eq!(steady(&ini(&cast_profiles(9)), true), steady(&ini(&other), true));
+        assert!(!steady(&ini(&other), true).contains(&format!("[{PICKS}]")) && steady(&ini(&other), true).contains("[CommandListMenuShow]"));
+        // a profile more is a new page: that needs the game to load it
+        let mut more = cast_profiles(9);
+        more.push(IniProfile { id: 20, active: false, picks: vec![] });
+        assert_ne!(steady(&ini(&cast_profiles(9)), true), steady(&ini(&more), true));
+        // not for a player whose menu is the window
+        assert_eq!(steady(&ini(&cast_profiles(9)), false), steady(&ini(&more), false));
+    }
+
+    #[test]
+    fn the_profiles_picture_comes_and_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let l = Layout::new(1080);
+        let pages = vec![Page { n: 3, character: "Ellen".into(), rows: vec![Row { name: "Maid".into(), preview: None }] }];
+        let rows = |n: usize| (0..n).map(|i| ProfileRow { name: ["Default", "Night out", "夏日"][i].into(), picture: None, color: Some("#ff8800".into()) }).collect::<Vec<_>>();
+        assert!(write_assets(dir.path(), &pages, &rows(3), &l, &HintKeys::standard("F7")).unwrap());
+        // one character gets the list of characters for the Profiles row
+        assert!(dir.path().join("menuprofiles.dds").is_file() && dir.path().join("menu0.dds").is_file());
+        assert!(!write_assets(dir.path(), &pages, &rows(3), &l, &HintKeys::standard("F7")).unwrap());
+        assert!(write_assets(dir.path(), &pages, &rows(2), &l, &HintKeys::standard("F7")).unwrap(), "a profile fewer");
+        assert!(write_assets(dir.path(), &pages, &rows(1), &l, &HintKeys::standard("F7")).unwrap());
+        assert!(!dir.path().join("menuprofiles.dds").exists() && !dir.path().join("menu0.dds").exists());
+        // the pictures are as tall as live.ini lays them out
+        let p = render_profiles(&rows(3), &l);
+        assert_eq!((p.w, p.h), (2 * l.w, l.head + 3 * l.row));
+        let list = render_list(&pages, &l, true);
+        assert_eq!(list.h, l.head + 2 * l.row);
+        assert_eq!(initials("night out party"), "NO");
+        assert_eq!(initials("夏日"), "夏");
+    }
+
     /// Pictures side by side with a gap, for one file per look.
     fn side_by_side(cs: &[Canvas]) -> Canvas {
         let gap = 16;
@@ -3445,42 +4333,52 @@ mod tests {
         out
     }
 
-    /// Set GACHAMOD_MENU_PNG to a folder to get a picture of each look's menu as the game would draw it, and
-    /// GACHAMOD_MENU_THUMB to a picture to use for every skin.
+    /// Set GACHAMOD_MENU_PNG to a folder to get a picture of each look's menu as the game would draw it,
+    /// GACHAMOD_MENU_THUMB to a picture to use for every skin, and GACHAMOD_MENU_WORDS to a file with another language's
+    /// words (`Words` as JSON).
     #[test]
     fn mock_picture() {
         let Some(out) = std::env::var_os("GACHAMOD_MENU_PNG") else { return };
         let out = std::path::Path::new(&out);
         let pic = std::env::var("GACHAMOD_MENU_THUMB").ok();
+        let words: Words = std::env::var_os("GACHAMOD_MENU_WORDS").map(|f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap()).unwrap_or_default();
         let names = ["Beach day", "School uniform (long sleeves, with the jacket off)", "夏日泳装", "Maid", "Casual", "Winter coat", "Idol", "Gym", "Pyjamas"];
         for look in LOOKS {
-            let l = Layout::with_look(1080, look);
+            let l = Layout { words: words.clone(), ..Layout::with_look(1080, look) };
             let rows: Vec<Row> = names.iter().map(|n| Row { name: n.to_string(), preview: pic.clone() }).collect();
             let n = rows.len() as u32 + 1;
-            let (hint, list_hint) = hints(&HintKeys::standard("F7"), true);
-            let chrome = render_chrome(&l, &hint, &list_hint);
+            let (hint, list_hint) = hints(&HintKeys::standard("F7"), true, &l.words);
+            let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &l.words));
             let page = render_page(&Page { n: 1, character: "Ellen Joe".into(), rows }, &l, true);
             // a character's skins scrolled down one, the keys on row 3 and the mouse on the up button; the check on
             // row 2. Then the list of characters with the keys on the one with the check.
             let skins = mock(&page, &chrome, &l, n, 1, 3, 2, 4, 0);
             let cast: Vec<Page> = ["Anby Demara", "Burnice White", "Ellen Joe", "Hoshimi Miyabi", "Jane Doe"].iter().enumerate()
                 .map(|(i, c)| Page { n: i as u32 + 1, character: c.to_string(), rows: vec![Row { name: String::new(), preview: pic.clone() }] }).collect();
-            let list = mock(&render_list(&cast, &l), &chrome, &l, cast.len() as u32, 0, 2, 2, 0, 2 * l.foot);
+            // the list ends with Profiles, the keys on it; then the profiles, the keys on the second, the third in use
+            let list = mock(&render_list(&cast, &l, true), &chrome, &l, cast.len() as u32 + 1, 0, 5, 2, 0, 2 * l.foot);
+            let profiles = [("Default", None), ("Night out", Some("#ff8800")), ("Beach day", Some("#3aa0ff")), ("夏日", None)]
+                .map(|(name, color)| ProfileRow { name: name.into(), picture: None, color: color.map(str::to_string) });
+            let prof = mock(&render_profiles(&profiles, &l), &chrome, &l, profiles.len() as u32, 0, 1, 2, 0, prof_foot_v(&l));
             // the back button under the mouse
             let back = mock(&page, &chrome, &l, n, 0, 0, 0, 2, 0);
-            let mut rows = vec![row("Jacket", "cycle", 3), row("Glow", "hold", 0), row("Hat", "toggle", 2)];
+            // the first rows as the mod's description names them (keylist.rs set_names)
+            let mut rows = vec![row("Toggle the jacket (3 styles)", "cycle", 3), row("Glow", "hold", 0), row("Hat", "toggle", 2)];
             rows[1].keys = vec!["Ctrl+H".into(), "Pad LB+Pad A".into()];
             rows.extend((0..14).map(|i| row(&format!("Accessory {i}"), "toggle", 2)));
-            let (khint, none_hint) = key_hints("F8");
+            let (khint, none_hint) = key_hints("F8", &l.words);
             let sheet = render_sheet(&Sheet { n: 1, slot: 1, name: "Ellen Joe: Maid (School uniform)".into(), rows }, &l, &khint);
             let none = render_no_keys(&l, &none_hint);
-            let all = side_by_side(&[skins, list, back, sheet, none]);
+            let all = side_by_side(&[skins, list, prof, back, sheet, none]);
             let name = format!("menu-{}.png", format!("{look:?}").to_lowercase());
             image::RgbaImage::from_raw(all.w, all.h, all.px).unwrap().save(out.join(name)).unwrap();
+            // the footers, and beside them the same with every control lit as under the mouse
+            let name = format!("footers-{}.png", format!("{look:?}").to_lowercase());
+            image::RgbaImage::from_raw(chrome.w, chrome.h, chrome.px).unwrap().save(out.join(name)).unwrap();
         }
         // and the sections as they go into live.ini, to read through
         let keys = keys(true, true);
-        let text = format!("[Constants]\r\n{}{}", constants(&pages(), true, true), sections(&pages(), &Layout::for_game(1080, "zzz"), Some(&keys), Some(&key_list(None, true))));
+        let text = format!("[Constants]\r\n{}{}", constants(&pages(), true, true, &cast_profiles(9)), sections(&pages(), &Layout::for_game(1080, "zzz"), Some(&keys), Some(&key_list(None, true)), &cast_profiles(9)));
         std::fs::write(out.join("menu-sections.ini"), text).unwrap();
     }
 }

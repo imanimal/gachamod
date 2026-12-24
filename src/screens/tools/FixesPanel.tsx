@@ -7,15 +7,14 @@
 // area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, fixes, shell, type FixInfo, type FixerFile, type GameId, type ModHealthRow } from "../../lib/api";
-import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, madeFixesNow, possibleFixNote, reloadHealth, removeFixer, stopWaiting, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthError, useHealthRows, useMadeFixes } from "../../lib/fixes";
+import { autoMutePref, downloadNewestFixer, fixLabel, fixMods, fixWarningsPref, fixerName, checkHealth, isDeadEnd, madeFixesNow, onlyWrong, possibleFixNote, reloadHealth, removeFixer, stopWaiting, takeBackNote, triedNote, useCheckingHealth, useFixerBusy, useFixerFiles, useHealthError, useHealthRows, useMadeFixes } from "../../lib/fixes";
 import { useHolds } from "../../lib/holds";
 import { gameTools, gbToolId, type GbTool } from "../../lib/gamebanana";
 import { openGbTool } from "../browse/state";
 import { jsonPref } from "../../lib/prefs";
-import { go, useGames } from "../../lib/store";
+import { useGames } from "../../lib/store";
 import { Badge, Button, Checkbox, Panel, Skeleton, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { fixesAutoUpdatePref } from "../settings/automatic";
 import { muteDeadEnds, unmute, unmuteTurnsOn } from "./deadEnds";
 import { problemsPlace } from "../library/problemsPlace";
 import { useExcluded } from "../library/noAutoFix";
@@ -23,6 +22,8 @@ import "../modtools/modtools.css";
 import { ModLink } from "../modtools/ModLink";
 import { MadeFixes } from "./MadeFixes";
 import { knownMod } from "../library/menus";
+import { getUpdate, updateInQueue, useUpdating } from "../library/actions";
+import { useQueueStep } from "../browse/cardQueue";
 import { filtering, filterWords, showsPanel, textMatches, useProblemFilter } from "../modtools/problemFilter";
 import { sentences, stops, t, tb, tn } from "../../lib/i18n";
 import { useProgress } from "../../lib/progress";
@@ -65,7 +66,8 @@ export function FixesPanel({ game }: { game: GameId }) {
   const filtered = filtering(filter);
   const hit = (r: ModHealthRow) => textMatches(words, [r.name, knownMod(game, r.modId)?.character, ...r.reasons]);
   const shownRows = (rows ?? []).filter((r) => hit(r) && (r.status === "fixed" ? filter.state !== "open" : filter.state !== "fixed"));
-  const broken = shownRows.filter((r) => r.status === "broken");
+  // "partly" is a mod with a few old hashes: offered the same fix, never called or counted as broken
+  const broken = shownRows.filter((r) => r.status === "broken" || r.status === "partly");
   const stuck = shownRows.filter((r) => r.status === "unfixable");
   // a mod fixed from its own row this session stays on that row with its Undo, instead of moving to Fixed
   const undoable = (r: ModHealthRow) => madeFixesNow(game, r.modId).some((m) => m.key === "health");
@@ -74,21 +76,22 @@ export function FixesPanel({ game }: { game: GameId }) {
   // everything worth a first try whose fix was checked: hash swaps from reviewed data, and mods whose fixer was tested.
   // A possible fix (nobody checked it), a mod a fixer already failed on, one whose model changed, and one excluded from
   // automatic fixes are each tried from their own row
-  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)].filter((r) => r.reviewed && !excluded.has(r.modId));
+  const fixable = [...broken, ...stuck.filter((r) => r.tool && !r.tried && !r.needsAuthor)].filter((r) => (r.reviewed || r.auto) && !excluded.has(r.modId));
   const all = [...broken, ...stuck].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   // shared with the fix buttons everywhere else, so it stays right after leaving the tab and coming back
   const fixing = waiting || all.some((r) => fixerBusy.has(`mod:${r.modId}`));
   const quiet = all.filter((r) => holds[r.modId]);
   // dead ends (the model changed, no fixer, or the fixer already failed) get one line and one button, not a row each
-  const dead = all.filter((r) => isDeadEnd(r) && !quiet.includes(r));
+  // (one whose author has a newer file isn't one: that file is the way out)
+  const dead = all.filter((r) => isDeadEnd(r) && !quiet.includes(r) && !newerFile(game, r));
   const listed = [...all.filter((r) => !quiet.includes(r) && !dead.includes(r)), ...kept]
-    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || Number(a.status === "partly") - Number(b.status === "partly") || a.name.localeCompare(b.name));
   // no hash changes or fixers known for this game: nothing can be found broken, so there is nothing to list or check
   const noData = !!info && !info.pairs && !info.sources.length;
 
   if (!showsPanel(filter, "fixes")) return null;
   return (
-    <Panel id="fixes" title={t("Fixes")} icon="wand" className="tp tp-fixes" count={rows && warn ? listed.length - kept.length : undefined}
+    <Panel id="fixes" title={t("Fixes")} icon="wand" className="tp tp-fixes" count={rows && warn ? listed.filter((r) => r.status === "broken" || r.status === "unfixable").length : undefined}
       actions={<>
         {!noData && <Button size="sm" variant="ghost" icon={warn ? "bell" : "bell-off"}
           title={warn ? t("Stop warning about mods a game update broke. The mods don't change")
@@ -234,7 +237,8 @@ function DownloadedFixers({ game }: { game: GameId }) {
 
 function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy: string | null; run: (key: string, job: () => Promise<unknown>) => Promise<void> }) {
   const fixerBusy = useFixerBusy();
-  const can = r.status === "broken" || !!r.tool;
+  const swaps = r.status !== "unfixable";
+  const can = swaps || !!r.tool;
   const fix = () => void run(r.modId, () => fixMods(game, [r.modId]));
   // nobody checked this fix: offered as a possible one, with the line that says so (not after a run that didn't help,
   // whose own line says what it did)
@@ -256,9 +260,11 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
         {can && (
           <Button size="sm" variant={possible ? "ghost" : "secondary"} icon="wand" busy={busy === r.modId || fixerBusy.has(`mod:${r.modId}`)} disabled={!!busy}
             title={sentences([
-              r.status === "broken"
-                ? tn(r.swaps, "Swaps {n} outdated hash. A backup is kept and Undo puts it back", "Swaps {n} outdated hashes. A backup is kept and Undo puts it back")
-                : toolTip,
+              !swaps ? toolTip
+                // the hashes are right and something beside them isn't (index counts, texture slots)
+                : onlyWrong(r) ? takeBackNote()
+                : r.swaps ? tn(r.swaps, "Swaps {n} outdated hash. A backup is kept and Undo puts it back", "Swaps {n} outdated hashes. A backup is kept and Undo puts it back")
+                : t("Updates the mod's .ini for the game update. Undo puts the old one back"),
               possible && t("Nobody has checked this fix on a mod like this one yet."),
             ].filter((x): x is string => !!x))}
             onClick={fix}>{fixLabel(r, fixerBusy.has(`mod:${r.modId}`))}</Button>
@@ -268,14 +274,16 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
         {(all ? r.reasons : r.reasons.slice(0, 4)).map((reason, i) => {
           // a model change is the first reason of a mod that has one
           const author = !r.tool || (r.needsAuthor && i === 0);
+          // what gachamod got wrong itself comes first
+          const mistake = !!r.wrong && i === 0;
           return (
             <li key={reason} className="tp-problem-item row">
-              <Badge tone={r.status === "broken" ? "warn" : "bad"}
-                title={r.status === "broken" ? t("Click to swap in the new hashes")
+              <Badge tone={r.status === "partly" ? "info" : swaps ? "warn" : "bad"}
+                title={mistake ? takeBackNote() : swaps ? (r.swaps ? t("Click to swap in the new hashes") : t("Updates the mod's .ini for the game update. Undo puts the old one back"))
                   : author ? (can ? t("A fixer can't redo a changed model, so the mod needs an update from the author. Click to try the fixer anyway") : t("A fixer can't redo a changed model, so the mod needs an update from the author"))
                   : t("{tool} handles this kind of change. Click to get it and run it on this mod", { tool: r.tool!.name })}
                 onClick={busy || !can || fixerBusy.has(`mod:${r.modId}`) ? undefined : fix}>
-                {r.status === "broken" ? t("Outdated hashes") : author ? t("Needs an update") : t("Needs {tool}", { tool: fixerName(r.tool!.name) })}
+                {mistake ? t("Wrong fix") : swaps ? (r.swaps ? t("Outdated hashes") : t("Out of date")) : author ? t("Needs an update") : t("Needs {tool}", { tool: fixerName(r.tool!.name) })}
               </Badge>
               <span className="grow tp-problem-t">{tb(reason)}</span>
             </li>
@@ -284,10 +292,32 @@ function HealthRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy
         {r.reasons.length > 4 && (
           <li><Button size="sm" variant="ghost" onClick={() => setAll(!all)}>{all ? t("Show fewer") : tn(r.reasons.length - 4, "Show {n} more", "Show {n} more")}</Button></li>
         )}
+        {onlyWrong(r) && <li className="hint fx-possible">{takeBackNote()}</li>}
+        <NewerFile game={game} r={r} />
         {possible && can && <li className="hint fx-possible">{possibleFixNote()}</li>}
         {note && <li className="hint tp-problem-tried">{stops([note], true)}</li>}
         <MadeFixes game={game} modId={r.modId} only={(m) => m.key === "health"} />
       </ul>
+    </li>
+  );
+}
+
+/** The mod when its author has put up a newer file than the one installed. */
+const newerFile = (game: GameId, r: ModHealthRow) => { const m = knownMod(game, r.modId); return m?.updateAvailable && m.source ? m : null; };
+
+/** The way to that file, in front of any fix: authors bring the new hashes along with everything else an update changed. */
+function NewerFile({ game, r }: { game: GameId; r: ModHealthRow }) {
+  const mod = newerFile(game, r);
+  const step = useQueueStep(game, mod?.source?.modId ?? 0);
+  const finding = useUpdating(r.modId);
+  if (!mod) return null;
+  const q = step && updateInQueue(step);
+  return (
+    <li className="tp-problem-item row">
+      <span className="grow tp-problem-t">{t("The author has a newer file, which most likely fixes this.")}</span>
+      {q ? <Button size="sm" icon={q.icon} onClick={q.run} title={q.title}>{q.label}</Button>
+        : <Button size="sm" variant="primary" icon="update" busy={finding} onClick={() => void getUpdate(game, mod)}
+            title={t("Download the newest version from GameBanana")}>{finding ? t("Finding file") : t("Update")}</Button>}
     </li>
   );
 }
@@ -326,20 +356,19 @@ function DeadRow({ game, r, busy, run }: { game: GameId; r: ModHealthRow; busy: 
 }
 
 /** New fixer tools for the game on GameBanana, until dismissed, then under Dismissed fixers, where Show as new puts one
- *  back. Off with Settings > Mods a game update broke > Look for new mod fixers. */
+ *  back. */
 function NewFixers({ game }: { game: GameId }) {
-  const on = fixesAutoUpdatePref.use();
   const seen = seenPref.use();
   const dismissedAll = dismissedPref.use();
   const gbId = useGames().find((g) => g.id === game)?.gamebananaId ?? null;
   const [tools, setTools] = useState<GbTool[] | null>(null);
   useEffect(() => {
-    if (!on || !gbId) { setTools(null); return; }
+    if (!gbId) { setTools(null); return; }
     let live = true;
     gameTools(gbId).then((list) => { if (live) setTools(list.filter((x) => FIXER.test(x.name))); }).catch(() => { if (live) setTools(null); });
     return () => { live = false; };
-  }, [on, gbId]);
-  if (!on || !tools) return null;
+  }, [gbId]);
+  if (!tools) return null;
   // until the first Dismiss, only the last 30 days count as new
   const since = seen[game] ?? Math.floor(Date.now() / 1000) - 30 * 86_400;
   const gone = dismissedAll[game] ?? [];
@@ -359,8 +388,6 @@ function NewFixers({ game }: { game: GameId }) {
       <div className="fx-new" role="status">
         <div className="row">
           <strong className="grow">{fresh.length === 1 ? t("A new fixer on GameBanana") : tn(fresh.length, "{n} new fixer on GameBanana", "{n} new fixers on GameBanana")}</strong>
-          <Button size="sm" variant="ghost" icon="sliders" onClick={() => go({ view: "settings", section: "set-fix-updates" })}
-            title={t("Opens Settings, Look for new mod fixers, where this check can be turned off")}>{t("Settings")}</Button>
           <Button size="sm" variant="ghost" icon="check" onClick={dismiss} title={t("Stop listing these here. They move to Dismissed fixers, and newer ones still show up")}>{t("Dismiss")}</Button>
         </div>
         <ul className="tp-list">

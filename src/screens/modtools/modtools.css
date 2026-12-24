@@ -37,7 +37,7 @@
 .pack-what { margin: 0; }
 .pack-mods { display: flex; flex-direction: column; gap: var(--s-1); max-height: 22rem; overflow: auto; }
 .pack-mod { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); }
-.pack-mod .check { flex: 1; min-width: 0; }
+.pack-mod .check { flex: 1; min-width: 0; text-align: left; }
 .pack-mod-main { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
 .pack-mod-img { flex: none; width: 3.5rem; height: 2.4rem; border-radius: var(--radius-sm); overflow: hidden; display: grid; place-items: center;
   background: var(--surface-2); color: var(--text-3); }
@@ -45,8 +45,34 @@
 .pack-mod-t { display: flex; flex-direction: column; min-width: 0; }
 .pack-mod-name, .pack-mod-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pack-mod-tags { display: flex; gap: var(--s-1); flex: none; }
-.pack-pick { gap: var(--s-1); }
-.pack-existing { display: flex; flex-direction: column; gap: var(--s-1); }
+.pack-pick { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.pack-find { flex-wrap: wrap; gap: var(--s-2); }
+.pack-find .search { flex: 1; }
+.pack-count { flex-wrap: wrap; gap: var(--s-1); }
+.pack-n { margin-right: var(--s-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.pack-mods { user-select: none; scrollbar-gutter: stable; }
+.pack-char { padding: var(--s-2) var(--s-2) 0; }
+.pack-char:first-child { padding-top: 0; }
+.pack-char .check { width: 100%; text-align: left; }
+.pack-none { padding: var(--s-3) var(--s-2); }
+.pack-pick .check:disabled { cursor: default; opacity: .55; }
+/* one row for each choice: the words, then the control */
+.pack-sets { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); align-items: center; justify-items: start; gap: var(--s-2) var(--s-3); }
+.pack-set { display: contents; }
+.pack-into { gap: var(--s-2); flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.pack-into-b { max-width: 100%; }
+.pack-into-b .btn-t { overflow: hidden; text-overflow: ellipsis; }
+.pack-into-more { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; }
+.pack-into-i .menu-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-into-name { flex: 1; min-width: 10rem; }
+.pack-which { gap: var(--s-2); flex-wrap: wrap; }
+.pack-import .pack-mods { max-height: clamp(9rem, 100vh - 41.5rem, 22rem); }
+.pack-export .pack-mods { max-height: 14rem; }
+/* a search that finds little, or no mod picked, leaves the window as tall as it was */
+.pack-import .is-long { height: clamp(9rem, 100vh - 41.5rem, 22rem); }
+.pack-export .is-long { height: 14rem; }
+.pack-says { display: flex; flex-direction: column; gap: var(--s-1); min-height: 3.6em; }
+.pack-says p { margin: 0; }
 .pack-files { display: flex; flex-direction: column; gap: var(--s-1); }
 .pack-files .hint { margin: 0; }
 .pack-big { color: var(--warn); }
@@ -64,13 +90,14 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-link:hover, .tp-link:focus-visible { text-decoration: underline; }
 .tp-conflict, .tp-problem { padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.tp-copies { margin-bottom: var(--s-2); }
 /* Hairline rows like Settings, matching the key clash list: the mod or character is the heading and its items sit
-   indented under it. The themes that draw their own boxes for these (gi, ww, ef, hsr in styles/themes) are left out.
+   indented under it. The themes that draw their own boxes for these (gi, ww, ef, hsr, hi3 in styles/themes) are left out.
    The fold selector is listed so the reset beats `.tp-ignored .tp-list` below. */
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"])) :is(.tp-list, .tp-ignored .tp-list):is(.tp-problem-list, .tp-conflict-list) { gap: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"])) :is(.tp-conflict, .tp-problem) { padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"])) :is(.tp-conflict, .tp-problem):last-child { border-bottom: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"])) :is(.tp-conflict-mods, .tp-problem-items) { padding-left: var(--s-4); }
+:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-list, .tp-ignored .tp-list):is(.tp-problem-list, .tp-conflict-list) { gap: 0; }
+:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict, .tp-problem) { padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict, .tp-problem):last-child { border-bottom: 0; }
+:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict-mods, .tp-problem-items) { padding-left: var(--s-4); }
 .tp-conflict-h { display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-1); }
 .tp-conflict-char { font-weight: 600; }
 .tp-conflict-mods, .tp-problem-items { display: flex; flex-direction: column; gap: var(--s-1); }

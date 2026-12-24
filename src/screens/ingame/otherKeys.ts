@@ -4,9 +4,10 @@
 // (stop asking). Owner: INGAME area.
 import { useMemo, useSyncExternalStore } from "react";
 import { errorText, games, otherKeys, shell, type AppKeyClash, type GameId, type KeptKey, type MedalCopy } from "../../lib/api";
-import { linkToast, record, undo } from "../../lib/history";
-import { t, tb } from "../../lib/i18n";
-import { go } from "../../lib/store";
+import { gameName } from "../../lib/games";
+import { record, toastUndo } from "../../lib/history";
+import { stops, t, tb } from "../../lib/i18n";
+import { allGames, go } from "../../lib/store";
 import { held, isMenuWindow } from "../../lib/tauri";
 import { toast, type ToastAction } from "../../ui/toast";
 import { liveReady, reloadLive } from "./data";
@@ -78,12 +79,10 @@ export async function changeOtherKey(c: AppKeyClash) {
     const done = await put(c.key, free, false);
     const label = t("{done}. gachamod keeps {key}", { done: tb(done.text), key: c.key });
     const entry = record({ label, undo: () => put(free, c.key, true), redo: () => put(c.key, free, false) }, true);
-    // the toast's Undo is the entry's, and its second button shows the copy of the app's settings made before the change
-    let tid = 0;
+    // the toast's second button shows the copy of the app's settings made before the change
     const backup = done.backup;
-    tid = toast(t("{label}.", { label }), false, { label: t("Undo"), run: () => { void undo(entry, tid); } },
+    toastUndo(entry, t("{label}.", { label }),
       backup ? { label: t("Show backup"), run: () => { shell.revealPath(backup).catch((e) => toast(errorText(e), true)); } } : undefined);
-    linkToast(entry, tid);
   } catch (e) {
     toast(errorText(e), true);
     void reloadKeyClashes();
@@ -110,6 +109,29 @@ export async function askAgain(k: KeptKey) {
   } catch (e) { toast(errorText(e), true); void reloadKeptKeys(); }
 }
 
+/** "Medal takes a screenshot on F7", without its full stop. */
+const said = (c: Pick<KeptKey, "app" | "does" | "key" | "byDefault">): string => {
+  const p = { app: c.app, does: tb(c.does), key: c.key };
+  return c.byDefault ? t("{app} {does} on {key} by default", p) : t("{app} {does} on {key}", p);
+};
+
+/** "Medal takes a screenshot on F7." */
+export const clashText = (c: Pick<KeptKey, "app" | "does" | "key" | "byDefault">): string => stops([said(c)], true);
+
+/** The same with what the key does in gachamod, and the game when it's only one: "Medal takes a screenshot on F7, the
+ *  key that opens the skin menu in Zenless Zone Zero." */
+export function clashAsk(c: AppKeyClash): string {
+  const what = said(c);
+  const menu = c.menuGames.length > 0;
+  const list = c.keyListGames.length > 0;
+  if (menu && list) return t("{what}, the key that opens the skin menu and shows the key list.", { what });
+  if (!menu && !list) return t("{what}, a key that switches a profile.", { what });
+  const ids = menu ? c.menuGames : c.keyListGames;
+  const game = ids.length === 1 ? gameName(allGames().find((g) => g.id === ids[0])) : "";
+  if (menu) return game ? t("{what}, the key that opens the skin menu in {game}.", { what, game }) : t("{what}, the key that opens the skin menu.", { what });
+  return game ? t("{what}, the key that shows the key list in {game}.", { what, game }) : t("{what}, the key that shows the key list.", { what });
+}
+
 /** A profile hotkey is the player's pick, so that clash gets the way to its setting. */
 const answer = (c: AppKeyClash): ToastAction => c.suggestion
   ? { label: t("Use {key}", { key: c.suggestion }), run: () => moveKey(c) }
@@ -120,7 +142,7 @@ const answer = (c: AppKeyClash): ToastAction => c.suggestion
 export async function askKeyClashes() {
   let ask: AppKeyClash[];
   try { ask = await otherKeys.ask(); } catch { return; }
-  for (const c of ask) toast(c.ask, false, answer(c), { label: t("Keep {key}", { key: c.key }), run: () => keepKey(c) });
+  for (const c of ask) toast(clashAsk(c), false, answer(c), { label: t("Keep {key}", { key: c.key }), run: () => keepKey(c) });
 }
 
 /** Ask a moment after the window shows (the opening screen is over by then) and each time a game starts. Returns

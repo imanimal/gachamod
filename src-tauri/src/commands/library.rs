@@ -1,12 +1,13 @@
 //! Library and character commands. Owner: LIBRARY area.
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::library::{self, CharacterRef, MetaPatch, TrashEntry};
-use gacha_core::model::{Character, ModChange, ModEntry};
+use gacha_core::model::{Character, ModChange, ModEntry, ModStates};
 use gacha_core::Result;
 use tauri::State;
 
 /// The database, or a plain error when an earlier failure left it locked.
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -32,16 +33,25 @@ pub async fn mod_get(st: State<'_, AppState>, game: String, id: String) -> Resul
 #[tauri::command]
 pub async fn mods_overlapping(st: State<'_, AppState>, game: String, ids: Vec<String>, others: Vec<String>) -> Result<Vec<String>> {
     let db = st.db.clone();
-    blocking(move || library::overlapping(&*lock(&db)?, &game, &ids, &others)).await
+    blocking_job("mods_overlapping", move || { let r = lock(&db)?.reader()?; library::overlapping(&r, &game, &ids, &others) }).await
 }
 
 #[tauri::command]
 /// `turn_off_others`: what the user picked when the UI asked about the character's other mods (None follows the
-/// "<game>.oneSkin" setting).
-pub async fn mods_set_enabled(st: State<'_, AppState>, game: String, ids: Vec<String>, on: bool, turn_off_others: Option<bool>) -> Result<ModChange> {
+/// "<game>.oneSkin" setting). `states`: for an Undo or a Redo, how some mods were (`ModChange::states`); they go back to
+/// exactly that and no other mod changes, whatever the rest says.
+pub async fn mods_set_enabled(app: tauri::AppHandle, st: State<'_, AppState>, game: String, ids: Vec<String>, on: bool, turn_off_others: Option<bool>, states: Option<ModStates>) -> Result<ModChange> {
     let db = st.db.clone();
     blocking_job("mods_set_enabled", move || {
-        let mut c = library::set_enabled_with(&*lock(&db)?, &game, &ids, on, turn_off_others)?;
+        let mut c = match states {
+            Some(s) => {
+                let c = library::put_back(&db, &game, &s)?;
+                // skins can be back in in-game switching, or out of it
+                super::ingame::menu_key(&app);
+                c
+            }
+            None => library::set_enabled_with(&*lock(&db)?, &game, &ids, on, turn_off_others)?,
+        };
         // live skins switch in the running game once the database is free, when it's in front
         c.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(c)
@@ -58,7 +68,7 @@ pub async fn mod_parts(st: State<'_, AppState>, game: String, id: String) -> Res
 #[tauri::command]
 pub async fn mod_set_part(st: State<'_, AppState>, game: String, id: String, folder: String, on: bool) -> Result<ModEntry> {
     let db = st.db.clone();
-    blocking(move || library::set_part(&*lock(&db)?, &game, &id, &folder, on)).await
+    blocking_job("mod_set_part", move || library::set_part(&*lock(&db)?, &game, &id, &folder, on)).await
 }
 
 /// Make several mods the parts of one mod (library::merge).
@@ -66,6 +76,42 @@ pub async fn mod_set_part(st: State<'_, AppState>, game: String, id: String, fol
 pub async fn mods_merge(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<ModChange> {
     let db = st.db.clone();
     blocking_job("mods_merge", move || library::merge(&*lock(&db)?, &game, &ids)).await
+}
+
+/// Mods another manager kept as one that are several mods here (library::splits).
+#[tauri::command]
+pub async fn mods_splits(st: State<'_, AppState>, game: String) -> Result<Vec<library::Split>> {
+    let db = st.db.clone();
+    blocking(move || { let r = lock(&db)?.reader()?; library::splits(&r, &game) }).await
+}
+
+/// Make each of these folders one mod. `undo` in what comes back goes to `mods_take_apart`.
+#[tauri::command]
+pub async fn mods_put_together(app: tauri::AppHandle, st: State<'_, AppState>, game: String, folders: Vec<String>) -> Result<library::SplitsDone> {
+    let db = st.db.clone();
+    blocking_job("mods_put_together", move || {
+        let mut done = library::put_together(&db, &game, &folders)?;
+        super::ingame::menu_key(&app);
+        done.notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(done)
+    }).await
+}
+
+#[tauri::command]
+pub async fn mods_take_apart(app: tauri::AppHandle, st: State<'_, AppState>, game: String, undo: Vec<library::SplitBack>) -> Result<ModChange> {
+    let db = st.db.clone();
+    blocking_job("mods_take_apart", move || {
+        let mut c = library::take_apart(&db, &game, &undo)?;
+        super::ingame::menu_key(&app);
+        c.notes.extend(gacha_core::devtools::after_change(&db));
+        Ok(c)
+    }).await
+}
+
+#[tauri::command]
+pub async fn mods_leave_splits(st: State<'_, AppState>, game: String, folders: Vec<String>) -> Result<()> {
+    let db = st.db.clone();
+    blocking(move || library::leave_splits(&*lock(&db)?, &game, &folders)).await
 }
 
 #[tauri::command]
@@ -78,7 +124,14 @@ pub async fn mod_update_meta(st: State<'_, AppState>, game: String, id: String, 
 pub async fn mods_remove(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<ModChange> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
-    blocking_job("mods_remove", move || library::remove(&*lock(&db)?, &data, &game, &ids, "removed")).await
+    let later = db.clone();
+    let change = blocking_job("mods_remove", move || library::remove(&*lock(&db)?, &data, &game, &ids, "removed")).await?;
+    // what waits for Undo goes to the Recycle Bin once that time has passed, also when nothing lists the trash then
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(library::UNDO_SECS as u64 + 5)).await;
+        let _ = blocking(move || library::purge_expired(&*lock(&later)?)).await;
+    });
+    Ok(change)
 }
 
 #[tauri::command]
@@ -90,7 +143,7 @@ pub async fn trash_list(st: State<'_, AppState>, game: String) -> Result<Vec<Tra
 #[tauri::command]
 pub async fn trash_restore(st: State<'_, AppState>, id: i64) -> Result<ModChange> {
     let db = st.db.clone();
-    blocking(move || library::trash_restore(&*lock(&db)?, id)).await
+    blocking_job("trash_restore", move || library::trash_restore(&*lock(&db)?, id)).await
 }
 
 #[tauri::command]
@@ -184,7 +237,7 @@ pub async fn mod_fetch_preview(st: State<'_, AppState>, game: String, id: String
 #[tauri::command]
 pub async fn archive_list(st: State<'_, AppState>, game: Option<String>) -> Result<Vec<library::ArchiveEntry>> {
     let db = st.db.clone();
-    blocking(move || library::archive_list(&*lock(&db)?, game.as_deref())).await
+    blocking_job("archive_list", move || library::archive_list(&*lock(&db)?, game.as_deref())).await
 }
 
 /// Forget removed mods for good ("t<trash id>" / "a<archive id>" keys). With `recycle`, files of mods with no

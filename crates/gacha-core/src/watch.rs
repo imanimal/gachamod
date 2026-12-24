@@ -16,7 +16,7 @@
 //! ever keep answering every scan, `Settler` stops following that echo after a few rounds.
 //!
 //! A folder that can't be watched (missing, a drive that isn't there) is logged once and tried again on the next
-//! `resync`, which runs whenever a game's folders or the "library.watch" setting change.
+//! `resync`, which runs whenever a game's folders change.
 
 use crate::db::Shared;
 use crate::model::ModEntry;
@@ -39,8 +39,6 @@ pub const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const ECHO: Duration = Duration::from_millis(300);
 /// Scans in a row that found nothing and were started only by the scan before them, after which its writes are ignored.
 const ECHO_ROUNDS: u8 = 2;
-/// The setting: "0" turns watching off. Missing means on.
-pub const SETTING: &str = "library.watch";
 
 // ── which changes count ──
 
@@ -55,7 +53,7 @@ pub fn is_noise(rel: &Path) -> bool {
     if parts.iter().any(|p| crate::library::skip_dir(p)) { return true; }
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     name == "d3dx_user.ini" || name == "desktop.ini" || name == "thumbs.db" || name.starts_with("~$")
-        || matches!(ext, "log" | "tmp" | "temp" | "crdownload" | "part" | "partial" | "bak")
+        || matches!(ext, "log" | "tmp" | "temp" | "crdownload" | "part" | "partial" | "bak") || crate::shaders::is_compiled(name)
 }
 
 /// Whether an event changes anything. A folder's own "modified" only says something inside it changed, which comes
@@ -281,7 +279,7 @@ impl Drop for Hold {
     }
 }
 
-fn held(game: &str) -> bool { holds().games.iter().any(|(g, _)| g == game) }
+pub(crate) fn held(game: &str) -> bool { holds().games.iter().any(|(g, _)| g == game) }
 
 /// gachamod is about to rename, move or rewrite `paths` in `game`'s Mods folder while it holds `game`. Changes at or
 /// under them are its own and start no scan, until `ECHO` after the hold ends. Does nothing when `game` isn't held.
@@ -320,7 +318,7 @@ fn send(m: Msg) {
     if let Some(tx) = WORKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() { let _ = tx.send(m); }
 }
 
-/// Look at the games' folders and the setting again: watch new Mods folders, drop removed ones, retry failed ones.
+/// Look at the games' folders again: watch new Mods folders, drop removed ones, retry failed ones.
 /// Cheap and safe from anywhere (it only sends a message), and does nothing before `start`.
 pub fn resync() { send(Msg::Resync); }
 
@@ -381,10 +379,9 @@ pub fn rescan(db: &Shared, game: &str) -> Result<bool> {
     Ok(differs(&before, &after))
 }
 
-/// The Mods folders to watch now: games with one saved and not hidden, when watching is on.
+/// The Mods folders to watch now: games with one saved and not hidden.
 fn wanted(db: &Shared) -> Vec<(String, PathBuf)> {
     let Ok(d) = db.lock() else { return Vec::new() };
-    if d.setting(SETTING).ok().flatten().as_deref() == Some("0") { return Vec::new(); }
     crate::games::GAMES.iter().filter_map(|g| {
         let mods = crate::games::paths(&d, g.id).ok()?.mods_dir.filter(|m| !m.trim().is_empty())?;
         let shown: Option<i64> = d.conn.query_row("SELECT shown FROM game_paths WHERE game = ?1", [g.id], |r| r.get(0)).ok().flatten();
@@ -480,7 +477,7 @@ mod tests {
     fn noise_is_what_a_scan_never_reads() {
         for p in [".gachamod.json", "Ellen/.gachamod.json", "Ellen\\.gachamod.json", "gachamod live/live.ini", "GACHAMOD LIVE",
                   "ShaderCache/abc.bin", "d3dx_user.ini", "Ellen/d3dx.log", "x/~$draft.ini", "Ellen/mod.ini.tmp", "Ellen/Thumbs.db",
-                  "a/.git/index", "Ellen/big.zip.crdownload"] {
+                  "a/.git/index", "Ellen/big.zip.crdownload", "Ellen/menu.vs_5_0.8000.bin"] {
             assert!(is_noise(&win(p)), "{p} is noise");
         }
         for p in ["", "Ellen", "DISABLED Ellen", "Ellen/mod.ini", "Ellen/preview.png", "Group/Ellen/Body.buf", "Ellen/DISABLED_mod.ini"] {

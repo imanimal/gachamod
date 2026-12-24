@@ -21,27 +21,27 @@ vi.mock("./i18n", () => ({
 
 import { autoReloadOf, autoReloadPref, waitingLine } from "./reload";
 
-describe("automatic reload is opt-in", () => {
+describe("automatic reload is on until it is turned off", () => {
   beforeEach(() => { backend.saved.clear(); });
 
-  it("is off for an install that never changed it", async () => {
+  it("is on for an install that never changed it", async () => {
     const p = autoReloadPref("zzz");
-    await p.ready;
-    expect(p.get()).toBe(false);
-  });
-
-  it("stays on for a player who turned it on", async () => {
-    backend.saved.set("gi.autoReload", "1");
-    const p = autoReloadPref("gi");
     await p.ready;
     expect(p.get()).toBe(true);
   });
 
-  it("only a saved 1 is on", () => {
+  it("stays off for a player who turned it off", async () => {
+    backend.saved.set("gi.autoReload", "0");
+    const p = autoReloadPref("gi");
+    await p.ready;
+    expect(p.get()).toBe(false);
+  });
+
+  it("only a saved 0 is off", () => {
     expect(autoReloadOf("1")).toBe(true);
     expect(autoReloadOf("0")).toBe(false);
-    expect(autoReloadOf("")).toBe(false);
-    expect(autoReloadOf("yes")).toBe(false);
+    expect(autoReloadOf("")).toBe(true);
+    expect(autoReloadOf("yes")).toBe(true);
   });
 });
 

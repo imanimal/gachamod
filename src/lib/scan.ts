@@ -1,7 +1,10 @@
 // Reads of each game's Mods folder: one at a time per game (asking again while one runs joins it), and when the last
 // one finished, so a screen or the startup warm-up skips a read that just happened. Owner: LIBRARY area.
 import { useSyncExternalStore } from "react";
+import { HOLD, joins } from "./activity";
 import { library, type GameId, type ModEntry } from "./api";
+import { t } from "./i18n";
+import { openingOver, splashOver } from "../splash/splash";
 
 /** How long a finished read counts as fresh. */
 export const SCAN_AGE = 30_000;
@@ -28,8 +31,9 @@ export const scanStartedBy = (game: GameId): string | undefined => (scans.has(ga
 /** Read a game's Mods folder again, or wait for the read already running. */
 export function scanMods(game: GameId, by?: string): Promise<ModEntry[]> {
   const running = scans.get(game);
-  if (running) return running;
-  const p = library.scan(game)
+  if (running) return joins(running, { what: t("Reading the Mods folder"), hold: HOLD.disk, cmd: "library_scan" });
+  // the first read of a start waits for the opening, which needs every frame
+  const p = (openingOver() ? library.scan(game) : splashOver.then(() => library.scan(game)))
     .then((l) => { lastScan.set(game, Date.now()); return l; })
     .finally(() => { scans.delete(game); startedBy.delete(game); changed(); });
   scans.set(game, p);

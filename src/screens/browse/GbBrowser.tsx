@@ -1,15 +1,16 @@
 // The GameBanana browser as a component: the Browse screen, Home's embedded browser and a character page's Online tab
-// all use it. Filters are remembered per game and shared by every copy (lib: ./state.ts), so Expand on Home opens
-// the full browser with the same filters. Owner: BROWSE area.
+// all use it, each with filters of its own (./state.ts says which stay between visits). Expand on Home opens the full
+// browser with Home's filters. Everything that narrows the list is in one table (`narrowed`): the chips, Clear filters and
+// what an empty list says come from it, so none of them can leave a filter out. Owner: BROWSE area.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId, type GameState } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { cardHasWords, categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
+import { categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
 import { oxford } from "../../lib/notes";
-import { ideasTask, recommend, surpriseMe } from "../../lib/recommend";
+import { ideasTask, surpriseMe } from "../../lib/recommend";
 import { ratingChoicesPref, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { adultSetApart, useAdult } from "../../lib/adult";
-import { consumeRoute, go, useGames, useRoute } from "../../lib/store";
+import { consumeRoute, go, useGames, useNav, useRoute } from "../../lib/store";
 import { Button, Chip, Empty, IconButton, Menu, SearchField, Toggle, Waiting } from "../../ui/kit";
 import { openMenu } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
@@ -23,9 +24,12 @@ import { HiddenMods } from "./HiddenMods";
 import { usePull } from "./Pull";
 import { CardSkeleton, ModCard } from "./ModCard";
 import { moveInGrid } from "../library/gridNav";
+import { FAR_AHEAD } from "../library/useBatched";
+import { inWindow, useRest } from "../../ui/firstFrame";
+import { WaitTip } from "../../ui/WaitTip";
 import { AdultSwitch } from "./AdultSwitch";
 import { applySaved, describe, isPlain, matching, removeSaved, renameSaved, saveFilters, useSavedFilters } from "./saved";
-import { KINDS, SORTS, beginVisit, endCarry, endVisit, kindLabel, kindTitle, openWithFilters, setFilters, sortLabel, takePlace, useFilters, useLibIndex, type BrowseFilters, type BrowseSort } from "./state";
+import { KINDS, SORTS, DEFAULTS, beginVisit, endAsked, endVisit, enterStep, kindLabel, kindTitle, openForYou, openWithFilters, setFilters, sortLabel, takeRouteFilters, useFilters, useLibIndex, type BrowseFilters, type BrowseSort, type BrowseStep, type BrowseWhere } from "./state";
 import type { GbCategoryRef as Cat } from "../../lib/gamebanana";
 import "./browse.css";
 import "./gb-inline.css";
@@ -38,6 +42,8 @@ export interface GbBrowserProps {
   game: GameId;
   /** Smaller, for Home: fewer filters showing, a fixed height. `onExpand` opens the full browser (default: Browse). */
   embedded?: boolean;
+  /** In the menu over a game: the character on screen there (`seenNow`), or the last one (CharRow.tsx). */
+  seen?: string | null; seenNow?: boolean;
   onExpand?: () => void;
   /** Fixed to one character (a character page): the character filter is hidden. */
   character?: string;
@@ -49,7 +55,8 @@ export function GbBrowser(props: GbBrowserProps) {
   const games = useGames();
   const game = games.find((g) => g.id === props.game);
   if (!game) return null;
-  return <Browser key={game.id} {...props} gs={game} />;
+  const where: BrowseWhere = props.embedded ? "home" : props.character ? `char:${props.character}` : props.kind ? `kind:${props.kind}` : "browse";
+  return <Browser key={`${game.id}|${where}`} {...props} gs={game} where={where} />;
 }
 
 interface Query {
@@ -58,8 +65,6 @@ interface Query {
   sort: BrowseSort;
   /** One type of mod, or null for all. */
   kind: GbKind | null;
-  /** The character's name ("For you" filters by it). */
-  character: string | null;
   categoryId: number | null;
   /** Other with no category picked: every Other category at once (gamebanana.ts, listOther). */
   other: OtherPlaces | null;
@@ -73,11 +78,23 @@ interface Query {
 
 interface Pages { items: GbCard[]; pinned: GbCard[]; page: number; complete: boolean; loading: boolean; error: string | null; dropped: number }
 const START: Pages = { items: [], pinned: [], page: 0, complete: false, loading: true, error: null, dropped: 0 };
+/** What each listing had loaded, by its query, for as long as GameBanana's answers themselves are kept
+ *  (lib/gamebanana.ts), so coming back to Browse draws its cards in the first frame. */
+const kept = new Map<string, { at: number; pages: Pages }>();
+const KEEP_MS = 5 * 60_000;
+const keptPages = (key: string): Pages | null => { const k = kept.get(key); return k && Date.now() - k.at < KEEP_MS ? k.pages : null; };
+function keepPages(key: string, pages: Pages) {
+  const at = kept.get(key)?.at;
+  kept.delete(key);
+  // the oldest answer in it decides how long it stays
+  kept.set(key, { at: at !== undefined && Date.now() - at < KEEP_MS ? at : Date.now(), pages });
+  if (kept.size > 12) kept.delete(kept.keys().next().value!);
+}
 
 /** Pages of mods for a query. Each fetch reads pages until `want` mods pass the filters (at most 4 pages a time, 6
  *  with Trending), so the browser can keep a batch ready below the ones it shows. */
-function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) {
-  const [st, setSt] = useState<Pages>(START);
+function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, want: number) {
+  const [st, setSt] = useState<Pages>(() => (q && keptPages(key)) || START);
   const ref = useRef(st);
   ref.current = st;
   const shownRef = useRef(shown);
@@ -98,19 +115,12 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
     set(reset ? START : { ...ref.current, loading: true, error: null });
     const seen = new Set([...items, ...pinned].map((i) => i.id));
     const prio = new Set(q.prio);
-    const put = (loading: boolean, error: string | null = null) => { if (!signal.aborted) set({ items, pinned, page, complete, loading, error, dropped }); };
+    const put = (loading: boolean, error: string | null = null) => {
+      if (signal.aborted) return;
+      set({ items, pinned, page, complete, loading, error, dropped });
+      if (!loading && !error) keepPages(key, ref.current);
+    };
     try {
-      if (q.sort === "foryou") {
-        let list = await recommend(q.game, { limit: 80, signal });
-        const words = q.search.toLowerCase().split(/\s+/).filter(Boolean);
-        if (words.length) list = list.filter((c) => cardHasWords(c, words));
-        if (q.character) list = list.filter((c) => c.character?.toLowerCase() === q.character!.toLowerCase());
-        if (q.followed) list = list.filter((c) => c.submitter && q.followed!.includes(c.submitter.id));
-        if (q.hq) { const before = list.length; list = await filterHq(list, q.gbId, prio, signal, q.kind); dropped = before - list.length; }
-        items = list; page = 1; complete = true;
-        put(false);
-        return;
-      }
       const sort = q.sort;
       if (q.followed) {
         if (!q.followed.length) { complete = true; put(false); return; }
@@ -160,15 +170,16 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
       if (signal.aborted || isAbort(e)) return;
       put(false, errorText(e));
     }
-  }, [q]);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     // a query still waiting on the type or character lists drops the last one's cards, so they don't stay up as if
     // they were the new list
     if (!q) { ctrl.current?.abort(); ref.current = START; setSt(START); return; }
-    void fetchPages(true);
+    const had = keptPages(key);
+    if (had) { ref.current = had; setSt(had); } else void fetchPages(true);
     return () => ctrl.current?.abort();
-  }, [fetchPages, q]);
+  }, [fetchPages, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = useCallback(() => {
     const s = ref.current;
@@ -180,23 +191,20 @@ function usePages(q: Query | null, shown: (c: GbCard) => boolean, want: number) 
   return { ...st, more, retry };
 }
 
-function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind }: GbBrowserProps & { gs: GameState }) {
+function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fixedKind, seen, seenNow }: GbBrowserProps & { gs: GameState; where: BrowseWhere }) {
   const game = gs.id;
   // the Fun pull button takes Surprise me's place while it's on
   const pull = usePull(gs);
-  // a fresh visit starts without the last one's character, category and search; a quick return keeps them, and the
-  // full browser puts back how far it was scrolled
-  const full = !embedded && !fixedChar && !fixedKind;
-  const visited = useRef<GameId | null>(null);
+  const full = where === "browse";
+  // how this page was reached picks the filters and the place to scroll to, before the first frame reads them
+  const visited = useRef(false);
   const resume = useRef<{ scroll: number; limit: number } | null>(null);
-  if (visited.current !== game) {
-    visited.current = game;
-    const kept = beginVisit(game);
-    const p = full ? takePlace(game) : null;
-    resume.current = kept ? p : null;
+  if (!visited.current) {
+    visited.current = true;
+    const place = beginVisit(game, where);
+    resume.current = full ? place : null;
   }
-  useEffect(() => { endCarry(game); }, [game]);
-  const f = useFilters(game);
+  const f = useFilters(game, where);
   const nsfw = useNsfw();
   const view = useAdult();
   const creators = useCreators();
@@ -226,7 +234,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   const [charsOpen, setCharsOpen] = useState(charsOpenAtStart);
   // mods hidden with Not interested show again while this is on (their menu has Show in Browse again)
   const [showHidden, setShowHidden] = useState(false);
-  const set = useCallback((p: Partial<BrowseFilters>) => setFilters(game, p), [game]);
+  const set = useCallback((p: Partial<BrowseFilters>) => { resume.current = null; setFilters(game, p, where); }, [game, where]);
+  const pickChar = useCallback((c: string | null) => set({ character: c }), [set]);
 
   useEffect(() => {
     let live = true;
@@ -259,19 +268,16 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   const subIds = useMemo(() => Object.values(creators).filter((c) => (c.sub || c.prio) && !c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
   const key = JSON.stringify([gs.gamebananaId, f.sort, kind, character, categoryId, !!bundle, search, f.hq, f.followed ? subIds : null, prioIds, embedded]);
   const query = useMemo<Query | null>(() => (waitChars || waitCats ? null : {
-    game, gbId: gs.gamebananaId, sort: f.sort, kind, character, categoryId, other: bundle, search, hq: f.hq, followed: f.followed ? subIds : null, prio: prioIds,
+    game, gbId: gs.gamebananaId, sort: f.sort, kind, categoryId, other: bundle, search, hq: f.hq, followed: f.followed ? subIds : null, prio: prioIds,
     per: 50,
   }), [key, waitChars, waitCats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // cards show a batch at a time, and the next batch is always loaded before it is needed
   const step = embedded ? 18 : 36;
   const [limit, setLimit] = useState(() => Math.max(step, resume.current?.limit ?? 0));
-  const firstQuery = useRef(true);
   useEffect(() => {
-    // the first query of a return keeps the batch count it had, so the old place is there to scroll back to
-    if (!query) return;
-    if (firstQuery.current) { firstQuery.current = false; if (resume.current) return; }
-    setLimit(step);
+    // a return keeps the batch count it had, so the old place is there to scroll back to
+    if (query && !resume.current) setLimit(step);
   }, [query, step]);
 
   /** Why a card is left out, or null when it shows. */
@@ -303,11 +309,16 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   }, [embedded]);
   const cap = embedded ? cols * 2 : limit;
 
-  const pages = usePages(query, shown, embedded ? cap : limit + step);
+  const pages = usePages(query, key, shown, embedded ? cap : limit + step);
   const pinned = pages.pinned.filter(shown).slice(0, cap);
   const pinnedIds = new Set(pinned.map((p) => p.id));
   const ready = pages.items.filter((i) => shown(i) && !pinnedIds.has(i.id));
-  const items = ready.slice(0, embedded ? Math.max(0, cap - pinned.length) : limit);
+  // the first frame has a window's worth of cards
+  const rested = useRest();
+  const placed = useRef(false);
+  if (resume.current?.scroll) placed.current = true;
+  const rest = rested || placed.current;
+  const items = ready.slice(0, embedded ? Math.max(0, cap - pinned.length) : rest ? limit : Math.min(limit, inWindow(230, 260, 12)));
   const filteredOut = pages.items.length + pages.pinned.length - ready.length - pages.pinned.filter(shown).length;
   const loading = pages.loading || waitChars || waitCats;
   // waiting on GameBanana for cards that should already show (the batch below ran out)
@@ -319,60 +330,102 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   useEffect(() => { more(); }, [limit, cap, more]);
 
   // near the end of the grid, the ready batch shows at once; with none ready, the next one loads
+  // Home's copy has no end to scroll to: while the filters leave out everything that came, it reads on by itself
+  const stuck = !!embedded && !pages.loading && !pages.complete && !pages.error && !pinned.length && !ready.length;
+  useEffect(() => { if (stuck) more(); }, [stuck, pages.page, more]);
   const showMore = useCallback(() => {
     if (ready.length > limit) setLimit((l) => l + step);
     else more();
   }, [ready.length, limit, step, more]);
   const sentinel = useRef<HTMLDivElement>(null);
+  const scroller = () => sentinel.current?.closest<HTMLElement>(".view, .ov-scroll") ?? null;
   const [nearEnd, setNearEnd] = useState(0);
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || embedded) return;
-    // observing again after every change reports whether the end is still near. The root is the box that scrolls
-    // (the screen's own, or the embedded list): with the window as root, that box clips the margin away. Three
-    // screens ahead, so the cards are there for their pictures to load that far ahead (ui/LazyImg.tsx).
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNearEnd((n) => n + 1); },
-      { root: scroller(el), rootMargin: "300% 0px" });
+    if (!el || embedded || !rest) return;
+    // observing again after every change reports whether the end is still near. Three screens ahead, so the cards are
+    // there for their pictures to load that far ahead (ui/LazyImg.tsx).
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNearEnd((n) => n + 1); }, FAR_AHEAD);
     io.observe(el);
     return () => io.disconnect();
-  }, [embedded, items.length, ready.length, pages.loading]);
+  }, [embedded, rest, items.length, ready.length, pages.loading]);
   useEffect(() => { if (nearEnd) showMore(); }, [nearEnd]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the full browser remembers how far it was scrolled and puts it back on a quick return
+  // This step of the history keeps the filters, how far the page was scrolled and how many cards it showed. Going to
+  // another step while Browse shows: Back and Forward put that step's back, and a link's filters start at the top
   const scrollAt = useRef(0);
   const limitRef = useRef(limit);
   limitRef.current = limit;
+  const route = useRoute();
+  const navN = useNav().n;
+  const here = useRef<BrowseStep | null>(null);
+  const [backs, setBacks] = useState(0);
   useLayoutEffect(() => {
-    const el = sentinel.current && scroller(sentinel.current);
-    if (!full || !el) return () => endVisit(game);
-    const onScroll = () => { scrollAt.current = el.scrollTop; };
+    if (full) {
+      // the first ones were read by beginVisit
+      const linked = here.current ? takeRouteFilters(game) : false;
+      if (endAsked(game) || linked) {
+        if (here.current) scroller()?.scrollTo({ top: 0, behavior: "instant" });
+        scrollAt.current = 0;
+      }
+      if (route.view === "browse") consumeRoute(["search", "character"]);
+    }
+    const now = enterStep(game, where, here.current, { scroll: scrollAt.current, limit: limitRef.current });
+    here.current = now.step;
+    if (!now.back) return;
+    if (full) { resume.current = { scroll: now.step.scroll, limit: now.step.limit }; setLimit(now.step.limit); }
+    setShowHidden(!!now.step.hid);
+    setMenu(null);
+    // with the same filters nothing new is asked for: drawn again so the place still comes back
+    setBacks((n) => n + 1);
+  }, [navN, route.search, route.character]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (here.current) { here.current.f = f; here.current.limit = limit; here.current.hid = showHidden; } }, [f, limit, showHidden]);
+  const emptyRef = useRef(false);
+  useLayoutEffect(() => {
+    const el = scroller();
+    const leave = () => endVisit(game, where, { scroll: scrollAt.current, limit: limitRef.current }, emptyRef.current);
+    if (!full || !el) return leave;
+    const onScroll = () => { scrollAt.current = el.scrollTop; if (here.current && !resume.current) here.current.scroll = el.scrollTop; };
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => { el.removeEventListener("scroll", onScroll); endVisit(game, { scroll: scrollAt.current, limit: limitRef.current }); };
-  }, [full, game]);
+    return () => { el.removeEventListener("scroll", onScroll); leave(); };
+  }, [full, game, where]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const want = resume.current;
     if (!want) return;
     const timer = window.setTimeout(() => { resume.current = null; }, 15000);
     if (waiting || (items.length < want.limit && !pages.complete && !pages.error)) return () => window.clearTimeout(timer);
     resume.current = null;
-    const el = sentinel.current && scroller(sentinel.current);
-    if (el) { el.style.scrollBehavior = "auto"; el.scrollTop = want.scroll; el.style.scrollBehavior = ""; scrollAt.current = el.scrollTop; }
-    return () => window.clearTimeout(timer);
-  }, [waiting, items.length, pages.complete, pages.error]);
+    window.clearTimeout(timer);
+    // in the next frame, before it is painted: scrolling lays the page out, so it waits until everything has mounted.
+    // Then once more: the page header folds as the page scrolls, which moves it by the height that takes
+    const put = (again: boolean) => requestAnimationFrame(() => {
+      const el = scroller();
+      if (!el) return;
+      el.scrollTo({ top: want.scroll, behavior: "instant" });
+      scrollAt.current = el.scrollTop;
+      if (again) requestAnimationFrame(() => put(false));
+    });
+    if (want.scroll > 0) put(true);
+  }, [waiting, items.length, pages.complete, pages.error, backs]);
 
   const toggleFollowed = () => {
     if (!f.followed && !subIds.length) { toast(t("You don't follow anyone yet. Right-click a creator's name and pick Follow")); return; }
     set({ followed: !f.followed });
   };
-  const expand = () => { openWithFilters(game); (onExpand ?? (() => go({ view: "browse" })))(); };
+  const expand = () => { openWithFilters(game, f); (onExpand ?? (() => go({ view: "browse" })))(); };
 
-  // active filters as removable chips
-  const chips: Array<{ key: string; label: string; icon?: Parameters<typeof Chip>[0]["icon"]; img?: string | null; clear: () => void }> = [];
-  if (!fixedChar && !fixedKind && f.character) chips.push({ key: `c:${f.character}`, label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
-  if (!fixedKind && f.category && !f.character) chips.push({ key: "k", label: f.category.name, icon: "filter", clear: () => set({ category: null }) });
-  if (!fixedKind && f.kind) chips.push({ key: "t", label: kindLabel(f.kind), icon: "shirt", clear: () => set({ kind: null }) });
-  if (f.followed) chips.push({ key: "f", label: t("Creators you follow"), icon: "feed", clear: () => set({ followed: false }) });
-  if (f.hideInstalled) chips.push({ key: "i", label: t("Not installed"), icon: "check", clear: () => set({ hideInstalled: false }) });
+  // everything on that narrows the list, each with the way to take it off. `bar`: it shows in the bar, so it gets no chip
+  const narrowed: Narrow[] = [];
+  if (f.search) narrowed.push({ key: "q", label: `"${f.search}"`, icon: "search", bar: true, clear: () => { setClearText((n) => n + 1); set({ search: "" }); } });
+  if (!fixedChar && !fixedKind && f.character) narrowed.push({ key: `c:${f.character}`, label: f.character, img: charRef?.icon, icon: "characters", clear: () => set({ character: null }) });
+  if (!fixedChar && !fixedKind && f.category && !f.character) narrowed.push({ key: "k", label: f.category.name, icon: "filter", clear: () => set({ category: null }) });
+  if (!fixedKind && f.kind) narrowed.push({ key: "t", label: kindLabel(f.kind), icon: "shirt", clear: () => set({ kind: null }) });
+  if (f.hq) narrowed.push({ key: "hq", label: t("Trending"), icon: "flame", bar: true, clear: () => set({ hq: false }) });
+  if (f.followed) narrowed.push({ key: "f", label: t("Creators you follow"), icon: "feed", clear: () => set({ followed: false }) });
+  if (f.hideInstalled) narrowed.push({ key: "i", label: t("Not installed"), icon: "check", clear: () => set({ hideInstalled: false }) });
+  // these two sorts only list what was added in the last days
+  if (f.sort === "week" || f.sort === "month") narrowed.push({ key: "s", label: sortLabel(f.sort), icon: "sort", bar: true, clear: () => set({ sort: DEFAULTS.sort }) });
+  const chips: Array<Omit<Narrow, "bar">> = narrowed.filter((c) => !c.bar);
   if (showHidden) chips.push({ key: "h", label: t("Mods you hid"), icon: "eye", clear: () => setShowHidden(false) });
   // filters inside the Filters button (Trending and the search show in the bar)
   // any set that isn't the plain view can be saved, Trending or a sort on its own too
@@ -380,8 +433,8 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   // a search for a character's exact name offers the character filter, which finds their mods far better
   const charHit = !fixedChar && !fixedKind && f.search && f.character?.toLowerCase() !== f.search.toLowerCase()
     ? chars.find((c) => c.name.toLowerCase() === f.search.toLowerCase()) ?? null : null;
-  const hidden_n = [!fixedKind && f.kind, !fixedKind && f.category && !f.character, f.followed, f.hideInstalled, showHidden].filter(Boolean).length;
-  const clearAll = () => { setClearText((n) => n + 1); setShowHidden(false); set({ search: "", character: fixedChar ? f.character : null, category: null, kind: null, hq: false, followed: false, hideInstalled: false }); };
+  const hidden_n = [!fixedKind && f.kind, !fixedKind && !fixedChar && f.category && !f.character, f.followed, f.hideInstalled, showHidden].filter(Boolean).length;
+  const clearAll = () => { setClearText((n) => n + 1); setShowHidden(false); set({ ...DEFAULTS, sort: f.sort === "week" || f.sort === "month" || f.sort === "relevance" ? DEFAULTS.sort : f.sort }); };
 
   const hqTip = kind && kind !== "outfit"
     ? t("The best-liked {kind} for how new they are, about the top fifth, leaving out mods you have. Creators you prioritize always show", { kind: kindLabel(kind).toLowerCase() })
@@ -392,7 +445,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
     openMenu({ x: e.clientX, y: e.clientY }, [
       pull.on && { label: pull.word, icon: "gem", onClick: pull.run },
       { label: t("Surprise me"), icon: "dice", onClick: surprise },
-      { label: t("Show all picks for you"), icon: "sparkle", onClick: () => set({ sort: "foryou" }) },
+      { label: t("Show all picks for you"), icon: "sparkle", onClick: openForYou },
       aiShown("extra", aiShow) && { label: t("Ask your chatbot for ideas"), icon: "ai", onClick: () => { void ideasTask(game).then(askAi); } },
     ]);
   };
@@ -407,18 +460,28 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
       const w = leftOut(c);
       if (w) n.set(w, (n.get(w) ?? 0) + 1);
     }
-    const adults = n.get("adults") ?? 0;
+    const adults = n.get("adults") ?? 0, by = new Set(n.keys());
     if (nsfw === "hide") n.delete("adults");
-    return { n: [...n.values()].reduce((a, b) => a + b, 0), why: oxford([...n].map(([w, k]) => leftOutText(w, k))), adults };
+    return { n: [...n.values()].reduce((a, b) => a + b, 0), why: oxford([...n].map(([w, k]) => leftOutText(w, k))), adults, by };
   };
   const out = filteredOut > 0 ? outWhy() : null;
   const adultsHidden = nsfw === "hide" && !!out?.adults ? t("Mods for adults are hidden.") : "";
-  const emptyText = f.followed && !subIds.length ? t("Right-click a creator's name and pick Follow, and their mods show here.")
-    : out?.n ? [tn(out.n, "{n} mod is hidden: {why}.", "{n} mods are hidden: {why}.", { why: out.why }), adultsHidden].filter(Boolean).join(" ")
-    : adultsHidden ? adultsHidden
-    : f.hq && pages.dropped > 0 ? tn(pages.dropped, "{n} mod was left out by Trending.", "{n} mods were left out by Trending.")
-    : f.sort === "foryou" && !lib.byMod.size ? t("Install a few mods and this fills with ones that suit them.")
-    : undefined;
+  // an empty list names what emptied it, each with a button that takes it off: the filters that left out what came, or,
+  // when GameBanana had nothing to send, everything that was asked for
+  const isEmpty = !loading && !pages.error && pages.complete && !items.length && !pinned.length;
+  emptyRef.current = isEmpty;
+  const noFollows = f.followed && !subIds.length;
+  const came = pages.items.length + pages.pinned.length + pages.dropped > 0;
+  const blame = !isEmpty ? [] : noFollows ? narrowed.filter((c) => c.key === "f") : narrowed.filter((c) => !came ? c.key !== "hq" && c.key !== "i"
+    : c.key === "hq" ? pages.dropped > 0 || !!out?.by.has("have")
+    : c.key === "i" ? !!out?.by.has("have")
+    : c.key === "t" ? !!out?.by.has("types") || pages.dropped > 0 : false);
+  const emptyText = noFollows ? t("Right-click a creator's name and pick Follow, and their mods show here.")
+    : !came ? (blame.length > 1 ? t("Nothing on GameBanana matches all of these: {filters}. Take one off to see more.", { filters: oxford(blame.map((c) => c.label)) })
+      // the title has the search already
+      : blame.length && blame[0]!.key !== "q" ? t("Nothing on GameBanana matches {filter}.", { filter: blame[0]!.label }) : undefined)
+    : [pages.dropped > 0 ? tn(pages.dropped, "{n} mod was left out by Trending.", "{n} mods were left out by Trending.") : "",
+      out?.n ? tn(out.n, "{n} mod is hidden: {why}.", "{n} mods are hidden: {why}.", { why: out.why }) : "", adultsHidden].filter(Boolean).join(" ") || undefined;
 
   // the search box's ArrowDown, and Enter once the results are for what's typed, go to the first result
   const firstCard = () => document.querySelector<HTMLElement>(".gbb .gb-grid .gb-card")?.focus();
@@ -443,7 +506,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
       </div>
 
       {!embedded && !fixedChar && !fixedKind && (
-        <CharRow game={game} chars={chars} value={f.character} onChange={(c) => set({ character: c })} expanded={charsOpen} onExpanded={setCharsOpen} />
+        <CharRow game={game} chars={chars} value={f.character} all={!f.character && !f.category} onChange={pickChar} expanded={charsOpen} onExpanded={setCharsOpen} here={seen} hereNow={seenNow} />
       )}
 
       {(chips.length > 0 || canSave || charHit) && (
@@ -461,7 +524,7 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
           ))}
           {chips.length > 1 && <Button size="sm" variant="ghost" icon="x" className="gbb-clear" onClick={clearAll} title={t("Remove every filter")}>{t("Clear all")}</Button>}
           {canSave && (
-            <Button size="sm" variant="ghost" icon="pin" className="gbb-clear" onClick={() => saveFilters(game, true)}
+            <Button size="sm" variant="ghost" icon="pin" className="gbb-clear" onClick={() => saveFilters(game, where, true)}
               title={t("Saved filters are listed under Filters")}>{t("Save filters")}</Button>
           )}
         </div>
@@ -475,17 +538,20 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
       <div>
         {pages.error && !items.length && !pinned.length ? (
           <Empty icon="warn" title={t("Couldn't load GameBanana")} actions={<Button icon="refresh" onClick={pages.retry}>{t("Try again")}</Button>}>{pages.error}</Empty>
-        ) : !loading && pages.complete && !items.length && !pinned.length ? (
-          <Empty icon="browse" title={f.followed && !subIds.length ? t("You don't follow anyone yet") : search ? t("Nothing found for \"{search}\"", { search }) : t("No mods here")}
-            actions={chips.length || filteredOut > 0 ? <>
-              {chips.length > 0 && <Button icon="x" onClick={clearAll}>{t("Clear filters")}</Button>}
+        ) : isEmpty ? (
+          <Empty icon="browse" title={noFollows ? t("You don't follow anyone yet") : search ? t("Nothing found for \"{search}\"", { search }) : t("No mods here")}
+            actions={narrowed.length || filteredOut > 0 ? <>
+              {blame.map((c) => <Button key={c.key} icon="x" title={t("Remove this filter")} onClick={c.clear}>{c.label}</Button>)}
+              {narrowed.length > 1 && <Button variant="ghost" onClick={clearAll} title={t("Remove every filter")}>{t("Clear filters")}</Button>}
               {!showHidden && [...pages.pinned, ...pages.items].some((c) => hidden.includes(c.id)) && (
                 <Button icon="eye" title={t("Show the mods you picked Not interested on")} onClick={() => setShowHidden(true)}>{t("Show mods you hid")}</Button>
               )}
+              {!!out?.by.has("blocked") && <Button icon="block" title={t("Settings, Creators")} onClick={() => go({ view: "settings", section: "set-creators-blocked" })}>{t("Blocked creators")}</Button>}
               {!!out?.adults && <Button icon="eye" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</Button>}
             </> : undefined}>{emptyText}</Empty>
         ) : waiting && !items.length && !pinned.length ? (
           <Waiting what={t("Asking GameBanana for mods")}>
+            <WaitTip />
             <div ref={gridRef} className="cards gb-grid" aria-hidden="true">
               {Array.from({ length: embedded ? cap : 12 }, (_, i) => <CardSkeleton key={`s${i}`} />)}
             </div>
@@ -514,13 +580,13 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("Filters")} width="24em">
           <FiltersPanel game={game} f={f} set={set} cats={fixedChar || fixedKind ? [] : cats ?? []} fixedKind={!!fixedKind} nsfw={nsfw} following={subIds.length > 0} banner={full}
             hiddenCount={hidden.length} showHidden={showHidden} onShowHidden={setShowHidden} startOnHidden={menu.hidden}
-            onFollowed={toggleFollowed} onClear={hidden_n || chips.length ? () => { clearAll(); } : null} onPick={() => setMenu(null)} />
+            onFollowed={toggleFollowed} onClear={narrowed.length || showHidden ? clearAll : null} onPick={() => setMenu(null)} where={where} />
         </Popover>
       )}
       {menu?.kind === "sort" && (
         <Popover anchor={menu.el} onClose={() => setMenu(null)} label={t("Sort")} width="15em">
           <Menu items={SORTS.filter((s) => s.value !== "relevance" || f.search).map((s) => ({
-            label: s.label, hint: s.value === "foryou" && f.search ? t("Only the mods picked for you that match the search") : s.title,
+            label: s.label, hint: s.title,
             icon: s.value === f.sort ? "check" : undefined, onClick: () => { set({ sort: s.value }); setMenu(null); },
           }))} />
         </Popover>
@@ -529,15 +595,10 @@ function Browser({ gs, embedded, onExpand, character: fixedChar, kind: fixedKind
   );
 }
 
-/** The nearest box above `el` that scrolls up and down, or null for the window. */
-function scroller(el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
-  }
-  return null;
-}
-
 const NO_CHARS: Cat[] = [];
+
+/** One thing that narrows the list. */
+interface Narrow { key: string; label: string; icon?: Parameters<typeof Chip>[0]["icon"]; img?: string | null; bar?: boolean; clear: () => void }
 
 /** Why a card is left out of the grid. */
 type LeftOut = "blocked" | "hid" | "adults" | "have" | "types";
@@ -577,8 +638,8 @@ function BrowseSearch({ search, set, clear, placeholder, firstCard }: {
 
 /** Everything past sort and Trending, in one popover: type, category, two switches, mods for adults and saved
  *  sets. Each pick applies at once and leaves it open, so several can be set in a row. */
-function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick, fixedKind }: {
-  game: GameId; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;
+function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount, showHidden, onShowHidden, startOnHidden, onFollowed, onClear, onPick, fixedKind, where }: {
+  game: GameId; where: BrowseWhere; f: BrowseFilters; set: (p: Partial<BrowseFilters>) => void; cats: Cat[]; nsfw: NsfwMode; following: boolean;
   /** The page is one type of mod: no Type choice. */
   fixedKind?: boolean;
   /** Show the banner's switch (the full Browse page has the banner). */
@@ -655,7 +716,7 @@ function FiltersPanel({ game, f, set, cats, nsfw, following, banner, hiddenCount
       </div>
       <div className="gbb-fp-s">
         <span className="gbb-fp-h">{t("Saved filters")}</span>
-        <SavedPanel game={game} f={f} onPick={onPick} />
+        <SavedPanel game={game} where={where} f={f} onPick={onPick} />
       </div>
       {onClear && <Button size="sm" variant="ghost" icon="x" className="gbb-fp-clear" onClick={onClear}>{t("Clear filters")}</Button>}
     </div>
@@ -691,19 +752,19 @@ function SavedRow({ s, on, editing, onEdit, onPick, onRename, onRemove }: {
   );
 }
 
-function SavedPanel({ game, f, onPick }: { game: GameId; f: BrowseFilters; onPick: () => void }) {
+function SavedPanel({ game, where, f, onPick }: { game: GameId; where: BrowseWhere; f: BrowseFilters; onPick: () => void }) {
   const list = useSavedFilters(game);
   const cur = matching(list, f);
   const [edit, setEdit] = useState<string | null>(null);
   return (
     <div className="gbb-saved">
-      <Button size="sm" variant="secondary" icon="plus" disabled={isPlain(f) || !!cur} onClick={() => saveFilters(game)}
+      <Button size="sm" variant="secondary" icon="plus" disabled={isPlain(f) || !!cur} onClick={() => saveFilters(game, where)}
         title={cur ? t("These are saved as \"{name}\"", { name: cur.name }) : isPlain(f) ? t("Pick some filters first") : t("Save as \"{name}\"", { name: describe(f) })}>{t("Save these filters")}</Button>
       {list.length > 0 && (
           <ul className="gbb-saved-l">
             {list.map((s) => (
               <SavedRow key={s.id} s={s} on={cur?.id === s.id} editing={edit === s.id} onEdit={(v) => setEdit(v ? s.id : null)}
-                onPick={() => { applySaved(game, s); onPick(); }} onRename={(n) => renameSaved(game, s.id, n)} onRemove={() => removeSaved(game, s.id)} />
+                onPick={() => { applySaved(game, where, s); onPick(); }} onRename={(n) => renameSaved(game, s.id, n)} onRemove={() => removeSaved(game, s.id)} />
             ))}
           </ul>
         )}

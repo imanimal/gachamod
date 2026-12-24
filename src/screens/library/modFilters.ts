@@ -1,16 +1,20 @@
 // The filters All mods (AllMods.tsx) and a character's or a type's screen (ModsScreen.tsx) share: the search,
 // All/On/Off, Updates and Favourites, All mods' picks, the sort and grid or list, and the mods those leave. Their
 // controls are in ModTools.tsx; this file holds no components, so a live reload swaps both sides together. Sort and grid
-// or list are kept per game for good (localStorage "gm.lib.<game>"); the rest while Mods is open, so the roster and
-// Back don't lose them. Owner: LIBRARY area (docs/spec.md, "Library").
+// or list are kept per game for good (localStorage "gm.lib.<game>"); the rest while Mods is open, so the roster
+// doesn't lose them, and with each step in the history, so Back from another page finds the list as it was. The search
+// is kept for each page on its own, so one typed in All mods never leaves a character's page empty. Show in Mods takes
+// off filters that hide the mod. Owner: LIBRARY area (docs/spec.md, "Library").
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
-import { consumeRoute, useRoute } from "../../lib/store";
+import { consumeRoute, keepOnPage, keptOnPage, patchRoute, useNav, useRoute } from "../../lib/store";
 import { useQueuedMods } from "../browse/cardQueue";
 import { updateDue } from "./actions";
 import { modMatches, searchWords } from "./data";
 import { libKind, type LibKind } from "./kinds";
-import { getUpdates } from "./menus";
+import { onlyList } from "./only";
+import { getUpdates } from "./actions";
+import { useShowRequest } from "./reveal";
 
 export type Show = "all" | "on" | "off";
 export type Flag = "updates" | "favourites";
@@ -28,10 +32,21 @@ export type Pick = string;
 export const charPick = (name: string): Pick => `char:${name.toLowerCase()}`;
 export const typePick = (kind: LibKind): Pick => `type:${kind}`;
 
-interface Kept { search: string; show: Show; flag: Flag | null; picks: Pick[] }
-const kept = new Map<GameId, Kept>();
+interface Kept { show: Show; flag: Flag | null; picks: Pick[] }
+/** By game, apart for All mods and for the characters' and types' screens: On picked in All mods doesn't leave mods out
+ *  of a character opened from there. */
+const kept = new Map<string, Kept>();
+/** What each page was searched for, by game and page ("all" for All mods, else the pick it lists). */
+const searches = new Map<string, string>();
+const searchKey = (game: GameId, page: Pick | "all") => `${game}|${page}`;
+/** All of them as a step in the history had them, so Back from another page (a mod's page in Browse) finds the list as
+ *  it was. */
+interface Step extends Kept { page: Pick | "all"; search: string }
+const STEP = "mods.filters";
 /** Mods was left: the next visit starts on every mod. */
-export const forgetFilters = () => kept.clear();
+export const forgetFilters = () => { kept.clear(); searches.clear(); };
+/** The page is about to open from the roster: it starts without the search it had the last time. */
+export const forgetSearch = (game: GameId, page: Pick) => { searches.delete(searchKey(game, page)); };
 
 function loadPrefs(game: string): Prefs {
   try {
@@ -42,7 +57,7 @@ function loadPrefs(game: string): Prefs {
 }
 
 /** The mods to list and the type of each one without a character. Every installed mod shows: "Mods for adults:
- *  hidden" only keeps them out of Browse, and here their pictures are blurred (ModCard). */
+ *  hidden" only keeps them out of Browse, and here their pictures blur or are left out (Preview.tsx, pictureOf). */
 export function useVisible(mods: ModEntry[]) {
   const visible = mods;
   const kinds = useMemo(() => new Map(visible.filter((m) => !m.character).map((m) => [m.id, libKind(m)])), [visible]);
@@ -56,9 +71,10 @@ export function inPicks(m: ModEntry, picks: Pick[], kinds: Map<string, LibKind>)
   return picks.includes(key);
 }
 
-/** The filters and what they leave of `base` (the mods of the group, or every mod for All mods). With `pickable`,
- *  All mods' picks narrow `base` first, and the counts follow them. */
-export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, LibKind>, pickable = false) {
+/** The filters and what they leave of `base` (the mods of the group, or every mod for All mods). `page` is the group
+ *  as a pick, or "all" for All mods, whose picks narrow `base` first, and the counts follow them. */
+export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, LibKind>, page: Pick | "all") {
+  const pickable = page === "all";
   const route = useRoute();
   const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(gid));
   useEffect(() => { setPrefsState(loadPrefs(gid)); }, [gid]);
@@ -69,11 +85,21 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
       return next;
     });
   }, [gid]);
-  const [show, setShow] = useState<Show>(() => kept.get(gid)?.show ?? "all");
-  const [flag, setFlag] = useState<Flag | null>(() => kept.get(gid)?.flag ?? null);
-  const [search, setSearch] = useState(() => route.search ?? kept.get(gid)?.search ?? "");
-  const [picks, setPicks] = useState<Pick[]>(() => kept.get(gid)?.picks ?? []);
-  useEffect(() => { kept.set(gid, { search, show, flag, picks }); }, [gid, search, show, flag, picks]);
+  const [was] = useState(() => { const s = keptOnPage<Step>(STEP); return s?.page === page ? s : undefined; });
+  const side = `${gid}|${pickable ? "all" : "one"}`;
+  const [show, setShow] = useState<Show>(() => (was ?? kept.get(side))?.show ?? "all");
+  const [flag, setFlag] = useState<Flag | null>(() => (was ?? kept.get(side))?.flag ?? null);
+  const here = searchKey(gid, page);
+  const [search, setSearch] = useState(() => route.search ?? was?.search ?? searches.get(here) ?? "");
+  // [ and ] or the list swap the page in place: the next one has its own search
+  const [searched, setSearched] = useState(here);
+  if (searched !== here) { setSearched(here); setSearch(route.search ?? searches.get(here) ?? ""); }
+  const [picks, setPicks] = useState<Pick[]>(() => (was ?? kept.get(side))?.picks ?? []);
+  useEffect(() => { kept.set(side, { show, flag, picks }); }, [side, show, flag, picks]);
+  useEffect(() => { searches.set(here, search); }, [here, search]);
+  // every step made while the list shows (opening a mod's details) keeps them too
+  const { n: step } = useNav();
+  useEffect(() => { keepOnPage(STEP, { page, search, show, flag, picks } satisfies Step); }, [step, page, search, show, flag, picks]);
   // the box updates at once; the list follows when the typing lets it
   const dSearch = useDeferredValue(search);
   // a route's search fills the box once, and a route's filter turns on ({ view: "library", flag: "favourites" })
@@ -83,7 +109,14 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
     if (f === "updates" || f === "favourites") { setFlag(f); consumeRoute(["flag"]); }
   }, [route.flag]);
 
-  const own = useMemo(() => (pickable && picks.length ? base.filter((m) => inPicks(m, picks, kinds)) : base), [base, pickable, picks, kinds]);
+  // one list of mods and nothing else (the ones just brought in): it opens without the filters that were on
+  const only = pickable ? onlyList(route.only) : null;
+  const [onlyWas, setOnlyWas] = useState<typeof only>(null);
+  if (only !== onlyWas) { setOnlyWas(only); if (only && !was) { setSearch(""); setShow("all"); setFlag(null); setPicks([]); } }
+  const own = useMemo(() => {
+    const of = only ? base.filter((m) => only.ids.has(m.id)) : base;
+    return pickable && picks.length ? of.filter((m) => inPicks(m, picks, kinds)) : of;
+  }, [base, only, pickable, picks, kinds]);
   // Updates and Favourites show while any mod of the group has one, not only the picked ones, so ticking characters in
   // All mods doesn't make them come and go and move the row
   const has = useMemo(() => ({ updates: base.some((m) => m.updateAvailable), favourites: base.some((m) => m.favorite) }), [base]);
@@ -107,8 +140,14 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
       : (a, b) => b.installedAt - a.installedAt || byName(a, b));
     return out;
   }, [own, prefs.sort, show, flag, dSearch]);
-  const filtersOn = show !== "all" || !!flag || !!search.trim() || (pickable && picks.length > 0);
-  const clearFilters = () => { setSearch(""); setShow("all"); setFlag(null); if (pickable) setPicks([]); };
+  const showEvery = () => patchRoute({ only: undefined });
+  const filtersOn = !!only || show !== "all" || !!flag || !!search.trim() || (pickable && picks.length > 0);
+  const clearFilters = () => { setSearch(""); setShow("all"); setFlag(null); if (pickable) setPicks([]); if (only) showEvery(); };
+  // Show in Mods for a mod the filters hide: they come off, and the grid takes the request once its card is there
+  useShowRequest(gid, (id) => {
+    if (!pickable && filtersOn && base.some((m) => m.id === id) && !shown.some((m) => m.id === id)) clearFilters();
+    return false;
+  }, shown);
 
   // Updates: what the queue is already getting doesn't count again. Update all covers the rest, and once every one is
   // going the button says so and opens Downloads
@@ -123,6 +162,6 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
     try { await getUpdates(gid, due, (n, of) => setUpdated(n / of)); } finally { setUpdating(false); setUpdated(null); }
   };
 
-  return { gid, prefs, setPrefs, show, setShow, flag, setFlag, search, setSearch, picks, setPicks, own, has, counts, shown, filtersOn, clearFilters, due, going, updating, updated, updateAll };
+  return { gid, only, showEvery, prefs, setPrefs, show, setShow, flag, setFlag, search, setSearch, picks, setPicks, own, has, counts, shown, filtersOn, clearFilters, due, going, updating, updated, updateAll };
 }
 export type ModsView = ReturnType<typeof useModsView>;

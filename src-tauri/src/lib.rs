@@ -3,10 +3,14 @@
 
 mod background;
 mod commands;
+mod drag;
+mod firstscreen;
 mod hotkeys;
+mod keymenu;
 mod overlay;
 mod render;
 mod runner;
+mod start;
 mod state;
 
 use gacha_core::model::events;
@@ -57,6 +61,12 @@ fn fit_to_screen(w: &tauri::WebviewWindow) {
     let area = m.work_area().size;
     if size.width > area.width || size.height > area.height { let _ = w.maximize(); }
 }
+/// `fit_to_screen`'s question for a window that isn't made yet, on the main screen.
+fn too_big(app: &tauri::AppHandle, conf: &tauri::utils::config::WindowConfig) -> bool {
+    let Ok(Some(m)) = app.primary_monitor() else { return false };
+    let (area, k) = (m.work_area().size, m.scale_factor());
+    conf.width * k > area.width as f64 || conf.height * k > area.height as f64
+}
 
 /// Browser flags as this run started with them: hardware acceleration (setting "app.gpu", Settings > Appearance),
 /// WebView2's own log (`--browser-log`) and the size of each cache (`storage::window_cache_flag` of the window cache
@@ -101,23 +111,40 @@ pub fn browser_args(f: Flags) -> String {
 }
 
 pub fn browser_flags<'a, R: tauri::Runtime, M: Manager<R>>(b: tauri::WebviewWindowBuilder<'a, R, M>, f: Flags) -> tauri::WebviewWindowBuilder<'a, R, M> {
-    b.additional_browser_args(&browser_args(f))
+    let b = b.additional_browser_args(&browser_args(f));
+    // TESTING: a sandbox copy's windows keep their own WebView2 profile, apart from the real copy's
+    match gacha_core::sandbox::webview_dir() { Some(d) => b.data_directory(d), None => b }
 }
 
 /// The main window (tauri.conf.json, "create": false), made here so its browser flags can follow the setting.
 /// `visible` false: made hidden, for a quickstart that only starts the game, or to show once it's there
 /// (background.rs). Closing it goes through `background::close`; it going away ends gachamod unless gachamod moved to
-/// the background.
+/// the background. Until its page is ready it shows the first screen (firstscreen.rs).
 fn main_window(app: &tauri::AppHandle, flags: Flags, visible: bool) -> tauri::Result<tauri::WebviewWindow> {
     let Some(conf) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
         return Err(tauri::Error::WindowNotFound);
     };
+    #[cfg(windows)]
+    let first = app.try_state::<state::AppState>().and_then(|s| {
+        let lang = s.db.lock().ok().and_then(|d| d.setting("ui.lang").ok().flatten());
+        firstscreen::over_main(&s.data_dir, lang.as_deref())
+    });
     let mut tries = 0;
     loop {
-        match browser_flags(tauri::WebviewWindowBuilder::from_config(app, &conf)?, flags).visible(visible).build() {
+        let b = browser_flags(tauri::WebviewWindowBuilder::from_config(app, &conf)?, flags).visible(visible)
+            // in its place from the first moment (a hidden one gets its size when it's shown, background.rs)
+            .maximized(visible && too_big(app, &conf))
+            .on_page_load(|w, e| if w.label() == "main" { start::mark(match e.event() { tauri::webview::PageLoadEvent::Started => "page asked for", tauri::webview::PageLoadEvent::Finished => "page loaded" }) });
+        #[cfg(windows)]
+        let b = if first.is_some() { b.initialization_script(firstscreen::PAGE) } else { b };
+        // TESTING: the taskbar tells a sandbox copy from the real one
+        let b = if gacha_core::sandbox::on() { b.title("gachamod (sandbox)") } else { b };
+        match b.build() {
             Ok(w) => {
+                start::mark("WebView2");
                 render::watch_window(&w);
                 render::hook_webview(&w);
+                keymenu::off(&w);
                 let handle = app.clone();
                 w.on_window_event(move |e| match e {
                     tauri::WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); background::close(&handle, true); }
@@ -137,8 +164,8 @@ fn main_window(app: &tauri::AppHandle, flags: Flags, visible: bool) -> tauri::Re
     }
 }
 
-/// The main window made again after gachamod ran in the background, hidden (background.rs shows it).
-fn open_main(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> { main_window(app, Flags::of(app), false) }
+/// The main window made again after gachamod ran in the background.
+fn open_main(app: &tauri::AppHandle, visible: bool) -> tauri::Result<tauri::WebviewWindow> { main_window(app, Flags::of(app), visible) }
 
 /// What the app was started with, for the UI to pick up once it is listening.
 #[tauri::command]
@@ -161,8 +188,12 @@ pub fn run() {
     gacha_core::devtools::after_restart(&std::env::args().collect::<Vec<_>>());
     // a start that isn't an administrator's while an administrator's copy runs: hand that copy the link or file and
     // quit (Windows hides it from the single-instance check)
-    if gacha_core::devtools::hand_to_elevated_copy(&context.config().identifier) { return; }
-    tauri::Builder::default()
+    // TESTING: a sandbox copy (gacha_core::sandbox) runs beside the real one, so it skips both single-instance checks:
+    // it neither hands its start to the real copy nor takes the real copy's place
+    let sandbox = gacha_core::sandbox::on();
+    if !sandbox && gacha_core::devtools::hand_to_elevated_copy(&context.config().identifier) { return; }
+    let builder = tauri::Builder::default();
+    let builder = if sandbox { builder } else { builder
         // a second start (a gachamod:// link, a double-clicked .gachamod) hands its arguments here and exits
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // SYSTEM: gachamod.exe --disable-gpu while it runs: saved, and gachamod starts again without it
@@ -174,7 +205,8 @@ pub fn run() {
             // SYSTEM: an update's new version starting in the background while this copy still runs: nothing to do
             if argv.iter().any(|a| a == background::BACKGROUND_ARG) { return; }
             background::second_start(app, opened_from_args(argv));
-        }))
+        })) };
+    builder
         .plugin(tauri_plugin_dialog::init())
         // SYSTEM: gachamod's own updates (commands/app.rs)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -189,10 +221,17 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(commands::extensions::serve(&app, &req)));
         })
+        // From here to the window: only what the window needs. After it, nothing on this thread may wait for the database,
+        // a file or the registry: WebView2 asks this thread for the page and everything on it (start.rs)
         .setup(|app| {
+            start::mark("setup");
+            #[cfg(windows)]
+            firstscreen::thread();
             // GACHAMOD_DATA moves the app's own data (database, trash, downloads) elsewhere: a portable copy or a test run.
-            let data_dir = match std::env::var_os("GACHAMOD_DATA") {
-                Some(d) if !d.is_empty() => std::path::PathBuf::from(d),
+            // TESTING: a sandbox copy keeps it in `<sandbox>/data` whatever GACHAMOD_DATA says
+            let data_dir = match (gacha_core::sandbox::data_dir(), std::env::var_os("GACHAMOD_DATA")) {
+                (Some(d), _) => d,
+                (None, Some(d)) if !d.is_empty() => std::path::PathBuf::from(d),
                 _ => app.path().app_data_dir()?,
             };
             // SYSTEM: gachamod's own log, and a crash file for every panic
@@ -205,8 +244,9 @@ pub fn run() {
                 Ok(None) => {}
                 Err(e) => gacha_core::logs::error(format!("Couldn't start over: {e}")),
             }
-            gacha_core::devtools::accept_hand_offs(&app.config().identifier);
+            if !gacha_core::sandbox::on() { gacha_core::devtools::accept_hand_offs(&app.config().identifier); }
             let state = state::AppState::new(data_dir)?;
+            start::mark("database");
             // SYSTEM: Linux, the user's own command for starting Windows programs (wine.rs)
             gacha_core::wine::set_custom_runner(state.db.lock().ok().and_then(|d| d.setting(gacha_core::wine::RUNNER_SETTING).ok().flatten()));
             // SYSTEM: a language picked in gachamod setup becomes the Language setting
@@ -228,19 +268,20 @@ pub fn run() {
             let logs_to = app.handle().clone();
             gacha_core::logs::set_sink(move |level, text| { let _ = logs_to.emit(events::APP_LOG, serde_json::json!({ "level": level.name(), "text": text })); });
             app.manage(flags);
+            // INGAME: the menus' pictures are drawn after the opening ("menus" below), not by the page's first scan
+            gacha_core::live::draw_later();
+            *app.state::<Pending>().0.lock().unwrap() = opened;
+            runner::start(app.handle().clone());
             if away {
                 background::started_away(app.handle());
             } else {
                 background::starting(app.handle());
-                let main = main_window(app.handle(), flags, !hidden)?;
-                // a hidden window gets its size when it's first shown (background::show)
-                if hidden { background::started_hidden(app.handle()); } else { fit_to_screen(&main); }
+                main_window(app.handle(), flags, !hidden)?;
+                if hidden { background::started_hidden(app.handle()); } else { background::tray_later(app.handle()); }
             }
             let sys = app.handle().clone();
-            std::thread::spawn(move || render::write_system(&sys, flags));
+            start::later("system", move || render::write_system(&sys, flags));
             render::start(app.handle().clone());
-            *app.state::<Pending>().0.lock().unwrap() = opened;
-            runner::start(app.handle().clone());
             // SYSTEM: a window cache over its limit (Settings > Storage) is trimmed at the next start. Measured once,
             // a minute in and off the main thread, so the start isn't slowed by it
             if cache_limit.is_some() {
@@ -259,22 +300,43 @@ pub fn run() {
             // LIBRARY: each game's Mods folder is watched, so mods added, renamed or removed outside gachamod show up
             // at once (gacha_core::watch runs the same scan as Rescan and says when the list changed)
             let watched = app.handle().clone();
-            gacha_core::watch::start(app.state::<state::AppState>().db.clone(), move |g| {
+            let watch_db = app.state::<state::AppState>().db.clone();
+            start::later("watch", move || gacha_core::watch::start(watch_db, move |g| {
                 let _ = watched.emit(events::LIBRARY_CHANGED, serde_json::json!({ "game": g }));
-            });
-            // INGAME: live.ini says who holds the menu key for this run (its pictures may be drawn again: off the
-            // main thread)
+            }));
+            // LIBRARY: mods' shaders are compiled ahead, so the game's next reload doesn't stop to do it
+            gacha_core::shaders::start(app.state::<state::AppState>().db.clone());
+            // INGAME: live.ini says who holds the menu key for this run. After an update every picture of the menus is
+            // drawn again, which takes many seconds: on a connection of its own, so nothing waits for it, and once more
+            // when something was written meanwhile, so live.ini and the pictures are never older than what the player did
             let live_db = app.state::<state::AppState>().db.clone();
-            std::thread::spawn(move || { if let Ok(d) = live_db.lock() { gacha_core::live::on_start(&d); } });
+            start::later("menus", move || {
+                let own = live_db.lock().ok().and_then(|d| d.second().ok());
+                let Some(own) = own else { return gacha_core::live::draw_anywhere() };
+                for _ in 0..8 {
+                    let was = own.changes();
+                    gacha_core::live::draw_here();
+                    gacha_core::live::on_start(&own);
+                    gacha_core::live::draw_anywhere();
+                    if own.changes() == was { break; }
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            });
             // SYSTEM: the window shows which running games have changes waiting for a reload
             let waiting = app.handle().clone();
             gacha_core::devtools::on_waiting(move |g, w| { let _ = waiting.emit(events::RELOAD_WAITING, serde_json::json!({ "game": g, "waiting": w })); });
+            let reloads = app.handle().clone();
+            gacha_core::devtools::reloads::on_reload(move |g, phase, names| { let _ = reloads.emit(events::MODS_RELOAD, serde_json::json!({ "game": g, "phase": phase.name(), "names": names, "seconds": gacha_core::devtools::reloads::seconds(g) })); });
             // LIBRARY: cards shown before their thumbnail existed switch to it as it's made
             let thumbs = app.handle().clone();
             gacha_core::previews::on_thumbs(move |made| { let _ = thumbs.emit(events::THUMBS_MADE, made); });
-            // every long command's progress, for the fill on the button that started it (lib/progress.ts)
+            // every long command's progress, for the fill on the button that started it and "12 of 24" beside its words
+            // (lib/progress.ts). A stage that counts nothing has null for both numbers
             let steps = app.handle().clone();
-            gacha_core::progress::set_sink(move |key, value| { let _ = steps.emit(events::WORK_PROGRESS, serde_json::json!({ "key": key, "value": value })); });
+            gacha_core::progress::set_sink(move |key, value, count| {
+                let (done, total) = count.unzip();
+                let _ = steps.emit(events::WORK_PROGRESS, serde_json::json!({ "key": key, "value": value, "done": done, "total": total }));
+            });
             // SYSTEM: game start/stop events and automatic F10 reloads; links and .gachamod files nobody else holds
             let handle = app.handle().clone();
             let notes = app.handle().clone();
@@ -285,6 +347,8 @@ pub fn run() {
                 if r { if let Ok(d) = handle.state::<state::AppState>().db.lock() { gacha_core::live::note_elevation(&d, g); } }
                 // SETTINGS/AI: play time for the year card, counted here so it adds up with no window
                 if let Ok(d) = handle.state::<state::AppState>().db.lock() { gacha_core::playtime::note(&d, g, r); }
+                // LIBRARY: options that waited for the game to close
+                if !r { if let Ok(d) = handle.state::<state::AppState>().db.lock() { gacha_core::library::game_closed(&d, g); } }
                 hotkeys::on_game_state(&handle, r);
                 overlay::on_game_state(&handle);
                 background::on_game_state(&handle, r);
@@ -298,11 +362,18 @@ pub fn run() {
             });
             // INGAME: both sticks pressed in opens the skin menu. The menu window is made again whenever its key is
             // pressed, so the main window going away ends the app (main_window) unless it went to the background
-            overlay::watch_pad(app.handle().clone());
-            commands::app::start_auto_update(app.handle().clone());
+            // TESTING: a sandbox copy leaves the controller and gachamod's updates to the real copy
+            if !gacha_core::sandbox::on() {
+                overlay::watch_pad(app.handle().clone());
+                commands::app::start_auto_update(app.handle().clone());
+            }
             // SYSTEM: usage counts and crash reports go out every few minutes and at quit, when they're on
             let (http, tdb) = { let s = app.state::<state::AppState>(); (s.http.clone(), s.db.clone()) };
-            if let Ok(d) = tdb.lock() { gacha_core::telemetry::note_start(&d); }
+            let started = tdb.clone();
+            start::later("links", move || {
+                let off = started.lock().map(|d| { gacha_core::telemetry::note_start(&d); gacha_core::platform::turned_off(&d) }).unwrap_or_default();
+                if let Ok(exe) = std::env::current_exe() { let _ = gacha_core::platform::register_free(&exe, &off); }
+            });
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                 loop {
@@ -310,12 +381,14 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(300)).await;
                 }
             });
-            let off = app.state::<state::AppState>().db.lock().map(|db| gacha_core::platform::turned_off(&db)).unwrap_or_default();
-            if let Ok(exe) = std::env::current_exe() { let _ = gacha_core::platform::register_free(&exe, &off); }
             // BACKEND: trash older than "trash.days" leaves its files and keeps its details in the archive. It runs off
             // the main thread and takes the database for one mod at a time, so commands never wait on the whole trash
             let purge_db = app.state::<state::AppState>().db.clone();
-            std::thread::spawn(move || {
+            let data = app.state::<state::AppState>().data_dir.clone();
+            start::later("trash", move || {
+                // old thumbnails and pack pictures too (Settings, Storage)
+                let trims = purge_db.lock().is_ok_and(|d| d.setting("storage.trim").ok().flatten().as_deref() != Some("0"));
+                if trims { gacha_core::storage::prune_caches(&data); }
                 let ids = purge_db.lock().ok().and_then(|d| gacha_core::library::expired_trash_ids(&d).ok()).unwrap_or_default();
                 // a row restored or purged in between is read again and skipped
                 for id in ids {
@@ -325,8 +398,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // ── dnd: dragging mods out of the window ──
+            drag::drag_out,
+            drag::drag_fetch,
             // ── skeleton ──
             startup_opened,
+            start::start_done,
+            firstscreen::first_screen_off,
+            firstscreen::first_screen_save,
             commands::common::app_info,
             commands::common::settings_get,
             commands::common::settings_set,
@@ -344,6 +423,10 @@ pub fn run() {
             commands::library::mod_parts,
             commands::library::mod_set_part,
             commands::library::mods_merge,
+            commands::library::mods_splits,
+            commands::library::mods_put_together,
+            commands::library::mods_take_apart,
+            commands::library::mods_leave_splits,
             commands::library::mods_set_enabled,
             commands::library::mods_overlapping,
             commands::nesting::mods_suggest_parents,
@@ -378,6 +461,7 @@ pub fn run() {
             commands::profiles::profile_activate,
             commands::profiles::profile_capture,
             hotkeys::hotkeys_sync,
+            hotkeys::hotkeys_pause,
             // ── MODTOOLS ──
             commands::modtools::mod_inspect,
             commands::modtools::mod_set_var,
@@ -406,11 +490,14 @@ pub fn run() {
             commands::account::gb_remote_queue,
             commands::modtools::fixes_info,
             commands::modtools::fixes_health,
+            commands::modtools::fixes_remote_refresh,
             commands::modtools::fixes_apply,
             commands::modtools::fixers_list,
             commands::modtools::fixers_remove,
             commands::modtools::fixers_download,
             commands::modtools::fixers_github,
+            commands::modtools::fixers_question,
+            commands::modtools::fixers_allow,
             commands::modtools::fixers_run,
             commands::modtools::fixers_run_all,
             commands::modtools::fixers_stop_waiting,
@@ -425,6 +512,9 @@ pub fn run() {
             commands::ingame::keylist_set,
             commands::ingame::keylist_choose,
             commands::ingame::keylist_choose_many,
+            commands::ingame::keylist_names,
+            commands::ingame::keylist_values,
+            commands::ingame::keylist_starts,
             commands::ingame::app_restart_admin,
             commands::otherkeys::otherkeys_clashes,
             commands::otherkeys::otherkeys_ask,
@@ -442,6 +532,18 @@ pub fn run() {
             commands::report::log_write,
             commands::report::log_tail,
             commands::report::report_ui_error,
+            // ── testing: reports, sandbox copies, the Testing page's checklist ──
+            commands::report::reports_list,
+            commands::report::reports_dir,
+            commands::report::report_save,
+            commands::report::sandbox_info,
+            commands::report::sandbox_managers,
+            commands::report::sandbox_list,
+            commands::report::sandbox_start,
+            commands::report::sandbox_open,
+            commands::report::sandbox_close,
+            commands::report::tests_get,
+            commands::report::tests_set,
             render::render_events,
             render::render_state,
             commands::report::admin_state,
@@ -458,7 +560,10 @@ pub fn run() {
             commands::report::game_check_send,
             overlay::overlay_game,
             overlay::overlay_hide,
+            overlay::overlay_seen,
             overlay::overlay_pick,
+            overlay::overlay_clicked,
+            overlay::overlay_toggle,
             overlay::overlay_profile,
             overlay::overlay_open_app,
             commands::modtools::hash_lookup,
@@ -466,6 +571,10 @@ pub fn run() {
             commands::modtools::pack_export,
             commands::modtools::pack_inspect,
             commands::modtools::pack_import,
+            commands::modtools::pack_goes_off,
+            commands::modtools::pack_undo,
+            commands::modtools::pack_stop,
+            commands::modtools::pack_copy,
             commands::modtools::imm_detect,
             commands::modtools::imm_takeover,
             commands::modtools::nrmm_detect,
@@ -477,6 +586,8 @@ pub fn run() {
             commands::modtools::keys_list,
             commands::modtools::keys_rebind,
             commands::modtools::keys_set_off,
+            commands::modtools::keys_numpad,
+            commands::modtools::keys_numpad_move,
             commands::modtools::keys_put_back,
             commands::modtools::keys_on_screen,
             commands::modtools::keys_on_screen_all,
@@ -492,6 +603,9 @@ pub fn run() {
             commands::online::queue_remove_many,
             commands::online::queue_retry_many,
             commands::online::queue_choose,
+            commands::online::queue_put,
+            commands::online::fixes_loose,
+            commands::online::fix_move_in,
             commands::online::install_local,
             // ── SYSTEM ──
             commands::system::games_list,
@@ -537,11 +651,13 @@ pub fn run() {
             background::app_show,
             background::app_close,
             background::app_close_asked,
+            background::app_tray_words,
             // ── BACKEND ──
             commands::library::mod_fetch_preview,
             commands::library::archive_list,
             commands::library::archive_forget,
             commands::profiles::profile_members,
+            commands::profiles::profile_stays_on,
             commands::profiles::profile_snapshot,
             commands::profiles::profile_restore,
             commands::profiles::profile_set_mods,
@@ -585,6 +701,19 @@ pub fn run() {
             commands::extensions::extensions_storage_set,
             commands::extensions::extensions_pack_folder,
             commands::extensions::extensions_pack_theme,
+            commands::extensions::extensions_peek,
+            commands::extensions::extensions_allow,
+            commands::extensions::extensions_page_ready,
+            commands::extensions::extensions_set_mods,
+            commands::extensions::extensions_options,
+            commands::extensions::extensions_set_options,
+            commands::extensions::extensions_profiles,
+            commands::extensions::extensions_use_profile,
+            commands::extensions::extensions_save_profile,
+            commands::extensions::extensions_queue,
+            commands::extensions::extensions_look,
+            commands::extensions::extensions_make,
+            commands::extensions::extensions_made,
         ])
         .build(context)
         .expect("error while running gachamod")

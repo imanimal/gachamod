@@ -2,7 +2,8 @@
 //! OpenAI bills that key's account per token, and nothing goes through a server of ours. The key is kept with the other
 //! providers' keys (`api_keys`) and is sent in a header, never in an address. One streamed request to the Responses
 //! API brings the answer back like a CLI's (`chat_cli::Reply`), with summaries of the model's reasoning and token
-//! counts. The user may pick the model and how hard it thinks. Owner: SETTINGS/AI area.
+//! counts. The user may pick the model and how hard it thinks. A kind of model ("terra") means the newest one of it,
+//! read from OpenAI's list, so no version is written here. Owner: SETTINGS/AI area.
 
 use crate::ai_files::JobFile;
 use crate::chat_cli::{Options, Reply, Run, Usage, TIMEOUT};
@@ -11,12 +12,14 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BASE: &str = "https://api.openai.com/v1";
-/// A fast model that writes well and costs little per token, for names, tags and themes. When OpenAI retires it or the
-/// key can't use it, `find_model` picks another.
-const MODEL: &str = "gpt-6.1-terra";
+/// The kinds of model to use when none is picked, best fit first: Terra is fast, writes well and costs little per token,
+/// for names, tags and themes. The choice (src/lib/ai.ts MODELS) offers the first three.
+const KINDS: [&str; 4] = ["terra", "luna", "sol", "mini"];
+/// How long the model list is kept before it's read again, so a new model is picked up while the app stays open.
+const LIST_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 const SITE: &str = "OpenAI's API";
 /// The name the key is saved under.
 const PROVIDER: &str = "openai";
@@ -65,7 +68,7 @@ pub async fn set_key(dir: &Path, key: &str) -> Result<()> {
         }
     }
     // a new key may belong to another organization, with other models and permissions
-    *chosen().lock().unwrap() = None;
+    *listed().lock().unwrap() = None;
     refused().lock().unwrap().clear();
     api_keys::save(dir, PROVIDER, key)
 }
@@ -191,36 +194,47 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     n("retry-after-ms").map(|ms| ms / 1000.0).or_else(|| n("retry-after")).map(after)
 }
 
-fn model() -> String {
-    chosen().lock().unwrap().clone().unwrap_or_else(|| MODEL.to_string())
+/// The model names OpenAI last listed for the key, and when.
+fn listed() -> &'static Mutex<Option<(Instant, Vec<String>)>> {
+    static L: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    &L
 }
 
-fn chosen() -> &'static Mutex<Option<String>> {
-    static M: Mutex<Option<String>> = Mutex::new(None);
-    &M
+/// The models the key can use.
+async fn list_models(key: &str) -> std::result::Result<Vec<String>, Problem> {
+    if let Some((at, ids)) = listed().lock().unwrap().clone() {
+        if at.elapsed() < LIST_AGE {
+            return Ok(ids);
+        }
+    }
+    let unreachable = |e: reqwest::Error| Problem::Other(format!("Couldn't reach OpenAI: {}", e.without_url()));
+    let resp = client().get(format!("{BASE}/models")).bearer_auth(key).timeout(Duration::from_secs(20)).send().await.map_err(unreachable)?;
+    let code = resp.status().as_u16();
+    if code == 403 {
+        // a restricted key (`set_key`)
+        return Err(Problem::Other("This key isn't allowed to list OpenAI's models. Pick Other model and type a model's name.".into()));
+    }
+    if !resp.status().is_success() {
+        return Err(classify(code, &resp.text().await.unwrap_or_default()).1);
+    }
+    let v: Value = resp.json().await.map_err(unreachable)?;
+    let ids: Vec<String> = items(&v, "data").filter_map(|m| Some(m.get("id")?.as_str()?.to_string())).collect();
+    *listed().lock().unwrap() = Some((Instant::now(), ids.clone()));
+    Ok(ids)
 }
 
-/// A model the key can use, for when OpenAI retires the default or the key's project isn't allowed it.
-async fn find_model(key: &str, failed: &str) -> Option<String> {
-    let resp = client().get(format!("{BASE}/models")).bearer_auth(key).timeout(Duration::from_secs(20)).send().await.ok()?;
-    let v: Value = resp.error_for_status().ok()?.json().await.ok()?;
-    let ids: Vec<&str> = items(&v, "data").filter_map(|m| m.get("id")?.as_str()).filter(|id| *id != failed).collect();
-    pick_model(&ids)
-}
-
-/// The newest plain Terra model, else Luna, Sol or mini: "gpt-6.1-terra" over "gpt-5.6-terra". Dated snapshots and
-/// other kinds of model are left out.
-fn pick_model(ids: &[&str]) -> Option<String> {
-    const KINDS: [&str; 4] = ["terra", "luna", "sol", "mini"];
+/// The newest plain model of the first of `kinds` there is: the highest version of "gpt-<version>-terra". Dated snapshots
+/// and other kinds of model are left out.
+fn pick_model(ids: &[String], kinds: &[&str]) -> Option<String> {
     ids.iter()
         .filter_map(|id| {
             let (version, kind) = id.strip_prefix("gpt-")?.split_once('-')?;
-            let rank = KINDS.iter().position(|k| *k == kind)?;
+            let rank = kinds.iter().position(|k| *k == kind)?;
             let version: Vec<u32> = version.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-            Some((std::cmp::Reverse(rank), version, *id))
+            Some((std::cmp::Reverse(rank), version, id))
         })
         .max()
-        .map(|(_, _, id)| id.to_string())
+        .map(|(_, _, id)| id.clone())
 }
 
 /// What a model wouldn't do for this key: give a reasoning summary or stream its answer. OpenAI keeps both from
@@ -246,7 +260,7 @@ type Emit<'a> = &'a (dyn Fn(&str, bool) + Sync);
 type Think<'a> = &'a (dyn Fn(&str) + Sync);
 
 /// Asks OpenAI with the saved key, with as many of `files` as fit pasted after the request, on the model and effort
-/// level in `opts` (`MODEL` by default). `emit` gets each piece of the answer as it comes, `think` the summaries of
+/// level in `opts` (the newest Terra by default). `emit` gets each piece of the answer as it comes, `think` the summaries of
 /// the model's reasoning.
 #[allow(clippy::too_many_arguments)]
 pub async fn ask(dir: &Path, prompt: &str, system: &str, files: &[JobFile], opts: &Options, run: &Run, emit: Emit<'_>, think: Think<'_>) -> Reply {
@@ -254,19 +268,32 @@ pub async fn ask(dir: &Path, prompt: &str, system: &str, files: &[JobFile], opts
     let request = crate::ai_files::inlined(prompt, files, crate::chat_cli::paste_budget(TOOL));
     let prompt = request.as_str();
     let effort = opts.effort(TOOL);
-    // a model the user picked is asked as it is: if OpenAI doesn't have it, they hear so
-    if let Some(m) = opts.model() {
+    let picked = opts.model();
+    // a whole model name is asked as it is: if OpenAI doesn't have it, they hear so
+    if let Some(m) = picked.filter(|m| !KINDS.contains(m)) {
         return ask_model(&key, m, effort, prompt, system, run, emit, think).await.unwrap_or_else(into_reply);
     }
-    let model = model();
-    let first = ask_model(&key, &model, effort, prompt, system, run, emit, think).await;
-    if !matches!(first, Err(Problem::Model)) {
-        return first.unwrap_or_else(into_reply);
+    let one = picked.map(|m| [m]);
+    let kinds: &[&str] = one.as_ref().map_or(&KINDS, |k| k);
+    let mut ids = tokio::select! {
+        l = list_models(&key) => match l {
+            Ok(ids) => ids,
+            Err(p) => return into_reply(p),
+        },
+        _ = run.until_stopped() => return Reply::failed("stopped", "Stopped"),
+    };
+    // a listed model may still be closed to this key's project: the next one is asked, and the list forgets it
+    while let Some(model) = pick_model(&ids, kinds) {
+        let reply = ask_model(&key, &model, effort, prompt, system, run, emit, think).await;
+        if !matches!(reply, Err(Problem::Model)) {
+            return reply.unwrap_or_else(into_reply);
+        }
+        ids.retain(|id| *id != model);
+        if let Some((_, kept)) = listed().lock().unwrap().as_mut() {
+            kept.retain(|id| *id != model);
+        }
     }
-    // the model is gone or this key can't use it: find one it can and remember it
-    let Some(found) = find_model(&key, &model).await else { return Reply::failed("failed", "OpenAI has no model this key can use.") };
-    *chosen().lock().unwrap() = Some(found.clone());
-    ask_model(&key, &found, effort, prompt, system, run, emit, think).await.unwrap_or_else(into_reply)
+    Reply::failed("failed", "OpenAI has no model this key can use.")
 }
 
 /// One model, asked again in a plainer way when it refuses a reasoning summary, the reasoning options or streaming.
@@ -543,7 +570,7 @@ mod tests {
     fn reads_openais_errors() {
         let bad_key = r#"{"error":{"message":"Incorrect API key provided: sk-proj-****abcd. You can find your API key at https://platform.openai.com/account/api-keys.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#;
         assert_eq!(classify(401, bad_key).0, "key");
-        let limit = r#"{"error":{"message":"Rate limit reached for gpt-6.1-terra in organization org-abc on tokens per min (TPM): Limit 30000, Used 29500, Requested 1200. Please try again in 1.4s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.","type":"tokens","param":null,"code":"rate_limit_exceeded"}}"#;
+        let limit = r#"{"error":{"message":"Rate limit reached for gpt-9.1-terra in organization org-abc on tokens per min (TPM): Limit 30000, Used 29500, Requested 1200. Please try again in 1.4s. Visit https://platform.openai.com/account/rate-limits to learn more. You can increase your rate limit by adding a payment method to your account at https://platform.openai.com/account/billing.","type":"tokens","param":null,"code":"rate_limit_exceeded"}}"#;
         let (kind, p) = classify(429, limit);
         assert_eq!(kind, "limit");
         assert!(matches!(p, Problem::Limit(Some(_))));
@@ -596,9 +623,9 @@ mod tests {
         assert!(matches!(event(r#"{"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}"#), Event::Other));
         assert!(matches!(event("[DONE]"), Event::Other));
 
-        let done = r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-6.1-terra","usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":1024},"output_tokens":300,"output_tokens_details":{"reasoning_tokens":128},"total_tokens":1500}}}"#;
+        let done = r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-9.1-terra","usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":1024},"output_tokens":300,"output_tokens_details":{"reasoning_tokens":128},"total_tokens":1500}}}"#;
         let Event::Done(u, cut) = event(done) else { panic!("not done") };
-        assert_eq!((u.model.as_deref(), u.input, u.cached, u.output, u.thinking, u.context), (Some("gpt-6.1-terra"), Some(1200), Some(1024), Some(300), Some(128), Some(1500)));
+        assert_eq!((u.model.as_deref(), u.input, u.cached, u.output, u.thinking, u.context), (Some("gpt-9.1-terra"), Some(1200), Some(1024), Some(300), Some(128), Some(1500)));
         assert_eq!(cut, None);
         let cut = event(r#"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}"#);
         assert!(matches!(cut, Event::Done(_, Some(r)) if r == "content_filter"));
@@ -613,7 +640,7 @@ mod tests {
 
     #[test]
     fn reads_a_whole_response() {
-        let r: Value = serde_json::from_str(r#"{"model":"gpt-6.1-terra","status":"completed","output":[
+        let r: Value = serde_json::from_str(r#"{"model":"gpt-9.1-terra","status":"completed","output":[
             {"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"First"},{"type":"summary_text","text":"Second"}]},
             {"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Kafka (Summer)","annotations":[]}]}
         ],"usage":{"input_tokens":50,"output_tokens":20,"output_tokens_details":{"reasoning_tokens":12},"total_tokens":70}}"#)
@@ -632,7 +659,7 @@ mod tests {
 
     #[test]
     fn asks_for_reasoning_only_when_it_can() {
-        let b = body("gpt-6.1-terra", "Rules", "Rename these", Some("low"), true, true);
+        let b = body("gpt-9.1-terra", "Rules", "Rename these", Some("low"), true, true);
         assert_eq!(b["reasoning"], json!({ "effort": "low", "summary": "auto" }));
         assert_eq!((b["instructions"].as_str(), b["input"].as_str(), b["store"].as_bool()), (Some("Rules"), Some("Rename these"), Some(false)));
         assert_eq!(body("m", "", "p", None, true, true)["reasoning"], json!({ "summary": "auto" }));
@@ -644,10 +671,13 @@ mod tests {
 
     #[test]
     fn picks_a_model_the_key_has() {
-        let ids = ["gpt-6.2-sol", "gpt-5.6-terra", "gpt-6.1-terra-2026-10-14", "gpt-6.1-terra", "gpt-6-luna", "gpt-4o-mini", "dall-e-3"];
-        assert_eq!(pick_model(&ids).as_deref(), Some("gpt-6.1-terra"));
-        assert_eq!(pick_model(&["gpt-6.2-sol", "gpt-6-luna", "gpt-5.4-mini"]).as_deref(), Some("gpt-6-luna"));
-        assert_eq!(pick_model(&["gpt-5.4-mini", "gpt-4.1-mini"]).as_deref(), Some("gpt-5.4-mini"));
-        assert_eq!(pick_model(&["dall-e-3", "whisper-1"]), None);
+        let pick = |ids: &[&str], kinds: &[&str]| pick_model(&ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(), kinds);
+        let ids = ["gpt-9.2-sol", "gpt-8.6-terra", "gpt-9.1-terra-2099-10-14", "gpt-9.1-terra", "gpt-9-luna", "gpt-4o-mini", "dall-e-3"];
+        assert_eq!(pick(&ids, &KINDS).as_deref(), Some("gpt-9.1-terra"));
+        assert_eq!(pick(&ids, &["sol"]).as_deref(), Some("gpt-9.2-sol"));
+        assert_eq!(pick(&["gpt-9.10-luna", "gpt-9.9-luna"], &["luna"]).as_deref(), Some("gpt-9.10-luna"));
+        assert_eq!(pick(&["gpt-9.2-sol", "gpt-9-luna", "gpt-8.4-mini"], &KINDS).as_deref(), Some("gpt-9-luna"));
+        assert_eq!(pick(&["gpt-9-luna"], &["sol"]), None);
+        assert_eq!(pick(&["dall-e-3", "whisper-1"], &KINDS), None);
     }
 }

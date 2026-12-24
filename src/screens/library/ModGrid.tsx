@@ -5,21 +5,25 @@
 // Space turns on or off (Shift+Space or Shift+click on the switch keeps the character's other mods on), Ctrl+Space selects, Ctrl+A selects all, F2 renames, Delete moves to the trash, Esc clears
 // the selection. F2, the menu's Rename and a double-click on a name rename in place (renaming.ts: in the details'
 // heading when they show the mod, else on the card). On a controller, X (or the right stick pressed in) opens the focused mod's menu, which can select
-// too. Every change records Undo. Owner: LIBRARY area.
+// too. A card, or the selection when it is one of them, drags onto an outfit tab, a character, a profile or the trash
+// (ui/dnd.ts, drops.ts), and out of the window as a copy of its folder. Every change records Undo. Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { type GameId, type ModEntry } from "../../lib/api";
+import { useModsDrag } from "./drops";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
 import { useFixerBusy, useModHealth } from "../../lib/fixes";
 import { holdOn, settleHolds, useHolds } from "../../lib/holds";
 import { usePortraitBatch, usePortraitsVersion, portraitNow } from "../../lib/portraits";
 import { useAdult } from "../../lib/adult";
+import { pictureOf } from "./Preview";
 import { useProgress } from "../../lib/progress";
 import { useTrashDays, useUnsourced } from "../settings/automatic";
 import { menuFor, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Skeleton, Waiting, behindLayer } from "../../ui/kit";
+import { WaitTip } from "../../ui/WaitTip";
 import {
-  clearKeepBoth, exportMods, failToggle, fixForUpdate, getUpdate, keysOnlyOnScreen, noteSwap, openDetails, renameMod, setFavourite, trashMods, updateDue, warmProfiles,
+  clearKeepBoth, exportMods, failToggle, fixForUpdate, getUpdate, getUpdates, keysOnlyOnScreen, noteSwap, openDetails, renameMod, setFavourite, trashMods, updateDue, warmProfiles,
 } from "./actions";
 import { useQueuedMods } from "../browse/cardQueue";
 import { askOverlap } from "./overlap";
@@ -28,9 +32,9 @@ import { askLib } from "./LibDialogs";
 import { RENAME_EVENT, startRename, type RenameRequest } from "./renaming";
 import { useShowRequest } from "./reveal";
 import { jumpToElement } from "../../lib/smoothScroll";
-import { useSelectAllKey } from "../../ui/selectAll";
+import { between, useSelectAllKey } from "../../ui/selectAll";
 import { useRoute } from "../../lib/store";
-import { getUpdates, isBroken, noteLibrary, profileItems } from "./menus";
+import { isBroken, noteLibrary, profileItems } from "./menus";
 import { ModCard } from "./ModCard";
 import { BATCH, scroller, useBatched } from "./useBatched";
 import { t, tn } from "../../lib/i18n";
@@ -79,7 +83,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const openId = useRoute().modId;
   const anchor = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  // every mod given shows: "Mods for adults: hidden" only keeps them out of Browse, and the cards blur their pictures
+  // every mod given shows: with mods for adults hidden, their cards only have no picture (Preview.tsx, pictureOf)
   const shown = mods;
   const shownRef = useRef(shown);
   shownRef.current = shown;
@@ -92,7 +96,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   // a mod waiting for an update that got one shows its warnings again
   useEffect(() => { void settleHolds(game, all); }, [game, all]);
   useEffect(() => { warmProfiles(game); }, [game]);
-  const chars = useMemo(() => [...new Set(shown.filter((m) => !m.preview && m.character).map((m) => m.character!))], [shown]);
+  const chars = useMemo(() => [...new Set(shown.filter((m) => m.character && !pictureOf(m, adult).src).map((m) => m.character!))], [shown, adult]);
   usePortraitBatch(game, chars);
 
   // the selection only holds mods that are showing
@@ -154,6 +158,10 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
 
+  const drag = useModsDrag(game, shownRef, pickedRef);
+  const dragRef = drag.ref;
+  const setGrid = useCallback((el: HTMLDivElement | null) => { gridRef.current = el; dragRef(el); }, [dragRef]);
+
   // the row over the list: while it is in sight the selection's actions are there, and the bar at the bottom only
   // shows once it is scrolled away (or under a theme's header that stays at the top)
   const barRef = useRef<HTMLDivElement>(null);
@@ -162,12 +170,16 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   useEffect(() => {
     const el = barRef.current;
     if (!hasRow || !el || typeof IntersectionObserver === "undefined") { setBarSeen(hasRow); return; }
-    const root = scroller(el);
-    const head = root?.querySelector<HTMLElement>(".page-h");
-    const cover = head && getComputedStyle(head).position === "sticky" ? head.offsetHeight : 0;
-    const io = new IntersectionObserver(([e]) => setBarSeen(!!e?.isIntersecting), { root, rootMargin: `-${cover}px 0px 0px 0px` });
-    io.observe(el);
-    return () => io.disconnect();
+    // in the next frame, once the page has mounted: this measures it
+    let io: IntersectionObserver | null = null;
+    const raf = requestAnimationFrame(() => {
+      const root = scroller(el);
+      const head = root?.querySelector<HTMLElement>(".page-h");
+      const cover = head && getComputedStyle(head).position === "sticky" ? head.offsetHeight : 0;
+      io = new IntersectionObserver(([e]) => setBarSeen(!!e?.isIntersecting), { root, rootMargin: `-${cover}px 0px 0px 0px` });
+      io.observe(el);
+    });
+    return () => { cancelAnimationFrame(raf); io?.disconnect(); };
   }, [hasRow]);
 
   // ── actions ──
@@ -235,11 +247,10 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
 
   const selectRange = (toId: string, add: boolean) => {
     const ids = shownRef.current.map((x) => x.id);
-    const a = anchor.current ? ids.indexOf(anchor.current) : -1, b = ids.indexOf(toId);
-    if (a < 0 || b < 0) return false;
-    const [lo, hi] = a < b ? [a, b] : [b, a];
-    setSelected((s) => new Set([...(add ? s : []), ...ids.slice(lo, hi + 1)]));
-    reveal(hi);
+    const run = between(ids, anchor.current, toId);
+    if (!run.length) return false;
+    setSelected((s) => new Set([...(add ? s : []), ...run]));
+    reveal(ids.indexOf(run[run.length - 1]!));
     return true;
   };
   const flip = (id: string) => {
@@ -285,7 +296,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const hit = (e.target as HTMLElement).closest<HTMLElement>(".mod-card-hit");
-    if (!hit || !gridRef.current || behindLayer(hit)) return;
+    // Alt+Left and Alt+Right are Back and Forward
+    if (!hit || !gridRef.current || behindLayer(hit) || e.altKey) return;
     const idx = Number(hit.dataset.idx ?? -1);
     const m = shown[idx];
     if (!m) return;
@@ -347,11 +359,12 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   // Ctrl+A from anywhere on the page (ui/selectAll.ts), not only from a card
   useSelectAllKey(gridRef, shown.length ? () => setSelected(new Set(shownRef.current.map((x) => x.id))) : null);
 
-  const portraitOf = (m: ModEntry) => (m.preview || !m.character ? null : portraitNow(game, m.character, icons?.get(m.character.toLowerCase()) ?? null));
+  const portraitOf = (m: ModEntry) => (!m.character || pictureOf(m, adult).src ? null : portraitNow(game, m.character, icons?.get(m.character.toLowerCase()) ?? null));
 
   if (loading) {
     return (
       <Waiting what={t("Reading your mods")}>
+        <WaitTip />
         <div className={`mod-grid is-loading${view === "list" ? " is-list" : " cards"}${dense ? " is-dense" : ""}`}>
           {Array.from({ length: view === "list" ? 10 : 8 }, (_, i) => <Skeleton key={i} className="mod-card-skel" />)}
         </div>
@@ -388,7 +401,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
         <IconButton size="sm" icon="keyboard" label={t("Make toggles work only while the character is on screen")}
           onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
       )}
-      <IconButton size="sm" icon="share" label={t("Share these as a .gmod file")} onClick={() => exportMods(game, picked)} />
+      <Button size="sm" variant="ghost" icon="share" title={t("Share these as a .gmod file")} onClick={() => exportMods(game, picked)}>{t("Share")}</Button>
       {/* the AI helper joins the menu, so the bar fits a small window */}
       <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [
         ...menuFor("mod", { game, mod: picked[0]!, selection: picked }),
@@ -397,7 +410,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
       ])} />
       {trashDays > 0
         ? <Button size="sm" variant="danger" icon="trash" busy={bulk === "trash" && bulkFill !== null} progress={bulkFill} title={t("Move to trash (Delete). Undo puts them back")} onClick={() => runBulk("trash", () => trash(picked))}>{t("Trash")}</Button>
-        : <Button size="sm" variant="danger" icon="trash" busy={bulk === "trash" && bulkFill !== null} progress={bulkFill} title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin")} onClick={() => runBulk("trash", () => trash(picked))}>{t("Delete")}</Button>}
+        : <Button size="sm" variant="danger" icon="trash" busy={bulk === "trash" && bulkFill !== null} progress={bulkFill} title={unsourced === "delete" ? t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest are asked about first") : t("Delete their files (Delete). Undo downloads the ones from GameBanana again; the rest go to the Recycle Bin after 10 minutes, and Undo puts them back until then")} onClick={() => runBulk("trash", () => trash(picked))}>{t("Delete")}</Button>}
       <IconButton size="sm" icon="x" label={t("Clear the selection (Esc)")} onClick={() => setSelected(new Set())} />
     </>
   );
@@ -438,7 +451,8 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
   return (
     <div className="mod-grid-wrap">
       {row}
-      <div ref={gridRef} className={`mod-grid ${view === "list" ? "is-list" : "cards"}${dense ? " is-dense" : ""}`} onKeyDown={onKey} onContextMenu={onContextMenu}
+      <div ref={setGrid} className={`mod-grid ${view === "list" ? "is-list" : "cards"}${dense ? " is-dense" : ""}`} onKeyDown={onKey} onContextMenu={onContextMenu}
+        onPointerDownCapture={drag.onPointerDownCapture}
         onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
         {(more ? shown.slice(0, limit) : shown).map((m, i) => (
           <ModCard key={m.id} game={game} mod={m} index={i} row={view === "list"} selected={selected.has(m.id)} adult={adult}

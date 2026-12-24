@@ -1,5 +1,5 @@
-/* The menu shown over a running game (Overlay.tsx): characters down the left, the picked one's mods on the right, a
-   details sheet over the right side. Motion is short fades and slides, off with "reduce motion". Owner: INGAME area. */
+/* The menu shown over a running game (Overlay.tsx): characters down the left with the toggles below them, the picked
+   one's mods, or one mod's details, on the right. Motion is short fades and slides, off with "reduce motion". Owner: INGAME area. */
 /* the window is see-through (overlay.rs): the page under the menu is clear, and the menu covers the game as much as its
    Background setting says (--ov-cover). Tiles and the details sheet stay solid so they read over any scene. */
 /* important: index.html paints the first frame per theme (the ZZZ dark theme black), and those rules outrank a class */
@@ -19,10 +19,11 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-empty { flex: 1; margin: var(--s-8) var(--s-5); }
 .ov-empty.bad { color: var(--bad); }
 
-/* the characters, with a search above them */
-.ov-side { flex: none; width: 15.5rem; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+/* the characters, with a search above them and the toggles below. All that stays covered while a toggle changes, so narrow */
+.ov-side { flex: none; width: 15rem; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .ov-side > .search { flex: none; margin: var(--s-2) var(--s-2) 0; }
 .ov-none { margin: var(--s-3); }
+.ov-page { scrollbar-gutter: stable; }
 .ov-rail { flex: none; width: 15.5rem; overflow-y: auto; padding: var(--s-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .ov-side > .ov-rail { flex: 1; width: auto; min-height: 0; border-right: 0; }
 .ov-who { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: var(--s-1) var(--s-2); border: 0; border-radius: var(--radius-sm); background: none;
@@ -31,46 +32,77 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-who:hover { background: var(--surface); color: var(--text); }
 .ov-who.on { background: var(--surface-2); color: var(--text); }
 .ov-who:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ov-who-i { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--surface-2); color: var(--text-3); }
-.ov-who-i.big { width: 64px; height: 64px; font-size: 1.5rem; }
+.ov-who-i { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text-3); }
 .ov-who-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .ov-who-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the character is on screen in the game: the menu opens on them */
-.ov-who-here { margin-left: var(--s-2); padding: 0 .35rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: .72em; font-weight: 600; vertical-align: .08em; }
-.ov-who-s { color: var(--text-3); font-size: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-who-here { flex: none; padding: 0 .35rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: .92em; font-weight: 600; }
+/* the mark first and whole, then as much of the skin's name as fits */
+.ov-who-s { display: flex; align-items: center; gap: var(--s-1); color: var(--text-3); font-size: var(--t-meta); min-width: 0; }
+.ov-who-s > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-who-c { flex: none; color: var(--text-3); font-size: var(--t-meta); font-variant-numeric: tabular-nums; }
 
-/* the picked character */
-.ov-pane { flex: 1; min-width: 0; overflow-y: auto; padding: var(--s-4) var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4);
-  animation: ov-slide .2s ease-out both; }
-.ov-hero { display: flex; align-items: center; gap: var(--s-4); }
-.ov-hero.slim { min-height: 2.4rem; }
-.ov-hero-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ov-hero h1 { margin: 0; font-family: var(--font-display); font-size: var(--t-title); font-weight: 800; line-height: 1.15;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-h { margin: 0 0 var(--s-2); font-size: .95em; font-weight: 600; color: var(--text-2); }
-.ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: var(--s-3); }
+/* what the mod showing has to toggle, under the characters: a line each, at most the lower half of the column, or all of it */
+.ov-dock { flex: none; display: flex; flex-direction: column; max-height: 50%; min-height: 0; border-top: 1px solid var(--line); }
+.ov-dock.tall { flex: 1; max-height: none; border-top: 0; }
+.ov-dock-h { flex: none; display: flex; align-items: center; gap: 2px; padding: var(--s-1) var(--s-1) 0 var(--s-3); color: var(--text-2); font-size: var(--t-small); font-weight: 600; }
+.ov-dock.folded .ov-dock-h { padding-bottom: var(--s-1); }
+.ov-dock-t { flex: 1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; min-height: 1.9rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ov-dock-t:hover { color: var(--text); }
+.ov-dock-b { min-height: 0; overflow-y: auto; padding: 0 var(--s-2) var(--s-2) var(--s-3); }
+.ov-tname { margin: var(--s-2) 0 0; color: var(--text-3); font-size: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-tp.dock .ov-trows { margin: 0; }
+.ov-tp.dock .ov-trows li { grid-template-areas: "what do"; min-height: 1.9rem; padding: 0; }
+.ov-tp.dock .ov-trows li:last-child { border-bottom: 0; }
+.ov-tp.dock .ov-twhat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
+.ov-tp.dock .ov-tat { min-width: 2.2rem; font-size: var(--t-small); }
 
-.ov-cell { position: relative; animation: ov-rise .24s ease-out both; animation-delay: calc(var(--i, 0) * 18ms); }
-.ov-tile { display: flex; flex-direction: column; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius);
+/* the picked character's mods, or one of them */
+.ov-pane { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--s-3) var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3);
+  animation: ov-slide .2s ease-out both; }
+.ov-bar { flex: none; display: flex; align-items: center; gap: var(--s-3); min-height: 2.2rem; }
+.ov-bar h1 { margin: 0; font-family: var(--font-display); font-size: 1.25em; font-weight: 800; line-height: 1.15; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-bar > .muted { flex: none; font-size: var(--t-small); }
+.ov-bar > .ov-off { margin-left: auto; }
+.ov-bar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.ov-bar-t > .muted { font-size: var(--t-small); }
+.ov-bar > .btn { flex: none; }
+.ov-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 17rem)); gap: .6rem; }
+
+/* a mod: its picture with the name on it. On, and the game shows it: the name filled with the accent, a tick, and without
+   a picture the empty place tinted too. Wanted and not in the game yet (.way): the accent on the edge alone, with the ring or
+   the Next reload tag. The pointer and the focus: an outline of its own in the text's colour, so neither looks picked */
+.ov-cell { position: relative; animation: ov-rise .24s ease-out both; animation-delay: calc(var(--i, 0) * 12ms); }
+.ov-tile { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .12s, opacity .12s; }
-.ov-tile:hover { border-color: var(--text-2); }
-.ov-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ov-tile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.ov-tile.busy { opacity: .55; }
+.ov-tile:hover { outline: 1px solid var(--text); outline-offset: 2px; }
+.ov-tile:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ov-tile:is(.on, .way) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* the character without mods: a small button by the name */
+.ov-tile.ov-off { display: flex; align-items: center; gap: var(--s-1); width: auto; padding: .2rem var(--s-2); font-size: var(--t-small); }
+.ov-tile.ov-off.on { cursor: default; }
 .ov-pic { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); color: var(--text-3); font-size: 1.5rem; }
+.ov-tile.on .ov-pic:has(> .i) { background: color-mix(in srgb, var(--accent) 20%, var(--surface-2)); color: var(--accent-ink); }
 .ov-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center top; transition: transform .25s ease-out; }
 .ov-tile:hover .ov-pic img, html:is(.kbd, .pad) .ov-tile:focus-visible .ov-pic img { transform: scale(1.05); }
-.ov-pic.blur img, .ov-detail-pic.blur img, .ov-kpic.blur img { filter: blur(18px); transform: scale(1.15); }
-.ov-label { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-2); font-size: var(--t-small); }
-.ov-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-outfit { color: var(--text-3); }
-.ov-check { flex: none; display: grid; place-items: center; color: var(--accent-ink); animation: ov-pop .16s ease-out both; }
-.ov-new { flex: none; padding: 0 .35rem; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: var(--t-meta); font-weight: 600;
+.ov-pic.blur img, .ov-kpic.blur img { filter: blur(18px); transform: scale(1.15); }
+.ov-label { position: absolute; inset: auto 0 0; display: flex; align-items: flex-end; gap: var(--s-1); padding: 1.4rem var(--s-2) .35rem; color: #fff;
+  background: linear-gradient(to top, rgb(0 0 0 / .86), rgb(0 0 0 / .62) 55%, transparent); font-size: var(--t-small); font-weight: 600; line-height: 1.2; }
+.ov-tile.on .ov-label { padding-top: .3rem; background: var(--accent); color: var(--on-accent); }
+.ov-t { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.ov-outfit { opacity: .75; }
+.ov-check { flex: none; display: grid; place-items: center; animation: ov-pop .16s ease-out both; }
+.ov-new { position: absolute; top: .35rem; left: .35rem; padding: 0 .35rem; border-radius: 999px; background: var(--bg); color: var(--text); font-size: var(--t-meta); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--line-2); }
-.ov-likes { flex: none; display: inline-flex; align-items: center; gap: .2rem; color: var(--text-3); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .ov-more { position: absolute; top: .35rem; right: .35rem; opacity: 0; background: var(--bg); transition: opacity .12s; }
 .ov-cell:hover .ov-more, html:is(.kbd, .pad) .ov-cell:focus-within .ov-more { opacity: 1; }
+
+/* one mod: the whole picture, on a blurred copy of itself where it doesn't fill the box */
+.ov-one-pic { position: relative; flex: 0 1 auto; height: min(24rem, 54vh); overflow: hidden; border-radius: var(--radius); background: var(--surface-2); }
+.ov-one-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.ov-one-pic img.ov-one-back { object-fit: cover; filter: blur(22px) brightness(.55); transform: scale(1.15); }
+.ov-one-pic.blur img { filter: blur(26px); transform: scale(1.15); }
+.ov-one-facts { margin: 0; }
 
 /* Browse and Downloads: the app's own screens (GbBrowser, CreatorPage, Downloads), scrolling inside the menu */
 .ov-page { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; animation: ov-slide .2s ease-out both; }
@@ -81,85 +113,122 @@ html.ov-window .toasts { bottom: 3.4rem; }
    The negative margin cancels the top and side padding of .page (shell.css). */
 .ov-page .gbb-bar { position: sticky; top: 0; z-index: 3; margin: calc(-1 * var(--s-4)) calc(-1 * var(--inset-page)) 0; padding: .7rem var(--inset-page) .6rem; background: var(--bg); border-bottom: 1px solid var(--line); }
 
-/* Keys: the toggle keys of the mods showing now, by character (OverlayKeys.tsx) */
-.ov-keys { padding: 0 var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
+/* Keys: the toggles of one mod on the left, the mods side by side on the right (OverlayKeys.tsx) */
+.ov-page.ov-keys { display: flex; min-height: 0; padding: 0; overflow: hidden; }
+.ov-ktog { flex: 0 0 50%; min-width: 0; padding: var(--s-3) var(--s-4); border-right: 1px solid var(--line); overflow-y: auto; }
+.ov-klist { flex: 1; min-width: 0; padding: 0 var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-3); overflow-y: auto; }
 .ov-kbar { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); background: var(--bg); border-bottom: 1px solid var(--line); }
 .ov-kbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
-.ov-kbar .search { flex: 1; min-width: 12rem; max-width: 24rem; }
-.ov-kwho-h { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: 1.05em; font-weight: 650; }
-.ov-kwho-h .ov-who-i { width: 30px; height: 30px; }
-.ov-kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--s-2); }
-.ov-kmod { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
-  animation: ov-rise .24s ease-out both; animation-delay: calc(var(--i, 0) * 18ms); }
-.ov-kmod:focus-visible, html.kbd .ov-kmod:focus, html.pad .ov-kmod:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ov-kbar .search { flex: 1; min-width: 9rem; max-width: 24rem; }
+/* the parts: the characters on screen, the other mods that are on, the ones without keys */
+.ov-kpart { margin: 0 0 calc(-1 * var(--s-1)); font-size: .95em; font-weight: 600; color: var(--text-2); }
+.ov-kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: var(--s-2); }
+.ov-kt { display: flex; align-items: center; gap: var(--s-2); min-width: 0; padding: var(--s-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ov-kt:hover { border-color: var(--text-2); }
+.ov-kt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ov-kt.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ov-kt.bare { cursor: default; opacity: .7; }
+.ov-kt.bare:hover { border-color: var(--line); }
+.ov-kt-m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); color: var(--text-2); }
 .ov-kmod-h { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
-.ov-kpic { flex: none; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-3); }
+.ov-kpic { flex: none; display: grid; place-items: center; width: 2.6rem; height: 2.6rem; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-3); }
 .ov-kpic img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .ov-kmod-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .ov-kmod-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-kmod-s { color: var(--text-3); font-size: var(--t-meta); }
-.ov-krows { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
-.ov-krows li { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
-/* the keys are buttons that rebind (ui/KeyEditor.tsx KeyChip), a little smaller here */
-.ov-kchips { flex: none; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); max-width: 62%; }
-.ov-kchips .ke-chip { min-width: 2.9rem; height: 1.9rem; }
-.ov-kwhat { min-width: 0; color: var(--text-2); line-height: 1.35; overflow-wrap: anywhere; }
-.ov-knote { margin-left: var(--s-2); color: var(--text-3); font-size: var(--t-small); }
+.ov-kmod-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--t-meta); }
+.ov-knote { color: var(--text-3); font-size: var(--t-small); }
 .ov-khidden { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin: 0; font-size: var(--t-small); }
 .ov-empty > p { margin: 0 0 var(--s-2); }
-/* no match in Keys: in line with the characters under the search */
-.ov-keys > .ov-none { margin: 0; }
+.ov-keys .ov-none { margin: 0; }
+
+/* a mod's toggles on Keys (OverlayToggles.tsx): what it changes, its key, and the control. Many of them sit closer
+   together, then in two columns where the space is there for it */
+.ov-tp { container: tp / inline-size; }
+.ov-trows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--s-4); margin: var(--s-2) 0 0; padding: 0; list-style: none; }
+.ov-trows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "what do" "keys do"; align-items: center; column-gap: var(--s-2); min-width: 0; padding: .3rem 0; border-bottom: 1px solid var(--line); }
+.ov-twhat { grid-area: what; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.ov-tkeys { grid-area: keys; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-1); min-width: 0; }
+.ov-tkeys .ke-chip { min-width: 0; height: 1.55rem; padding: 0 .3rem 0 .15rem; font-size: .88em; }
+.ov-tdo { grid-area: do; display: inline-flex; align-items: center; gap: 2px; }
+.ov-tat { min-width: 2.6rem; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.ov-tp.tight .ov-trows li { padding: 1px 0; }
+.ov-tp.tight .ov-twhat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
+/* a key and its Back key: on two lines rather than cut */
+.ov-tp.tight .ov-tkeys { gap: 0 var(--s-1); }
+.ov-tp.tight .ov-tkeys .pad { display: none; }
+.ov-tp.tight .ov-tkeys .ke-chip { height: 1.3rem; }
+@container tp (min-width: 26rem) {
+  .ov-tp:not(.tight) .ov-trows li { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "what keys do"; column-gap: var(--s-3); padding: .4rem 0; }
+  .ov-tp.tight:not(.two) .ov-trows li { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "what keys do"; column-gap: var(--s-3); }
+  .ov-tp.two .ov-trows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* While a toggle changes, the side of the menu over the character clears (lookThrough.ts): one mask on the whole
+   menu, opaque up to the end of the toggles' column (--keep), then a soft edge, then as clear as --clear says. */
+@property --clear { syntax: "<number>"; inherits: false; initial-value: 0; }
+.ov { position: relative; }
+.ov:is(.look, .back) { mask-image: linear-gradient(to right, #000 var(--keep, 50%), rgb(0 0 0 / calc(1 - var(--clear))) calc(var(--keep, 50%) + 3rem)); }
+.ov.look { --clear: 1; transition: --clear .12s linear; }
+.ov.back { --clear: 0; transition: --clear .35s ease-out; }
+.ov-shield { position: absolute; z-index: 60; inset: 0 0 0 var(--keep, 50%); }
+@media (prefers-reduced-motion: reduce) { .ov:is(.look, .back) { transition: none; } }
 
 /* Profiles: one row per profile, the one in use marked */
 .ov-profs { padding: var(--s-3) var(--s-4) var(--s-5); }
-.ov-prof-list { display: flex; flex-direction: column; gap: var(--s-2); max-width: 34rem; margin: 0; padding: 0; list-style: none; }
+.ov-prof-list { display: flex; flex-direction: column; gap: var(--s-2); max-width: 42rem; margin: 0; padding: 0; list-style: none; }
 .ov-prof-list > li { animation: ov-rise .24s ease-out both; animation-delay: calc(var(--i, 0) * 18ms); }
 .ov-prof { display: flex; align-items: center; gap: var(--s-3); width: 100%; padding: var(--s-2) var(--s-3); text-align: left; color: var(--text);
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.ov-prof-list > li { display: flex; align-items: stretch; gap: var(--s-2); }
 .ov-prof:hover { border-color: var(--text-2); }
-.ov-prof:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ov-prof.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); cursor: default; }
-.ov-prof.busy, .ov-prof:disabled { opacity: .55; }
+.ov-prof:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ov-prof:is(.on, .way) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ov-prof.on { cursor: default; }
 .ov-prof-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .ov-prof-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-prof-s { display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); font-size: var(--t-meta); }
-.ov-prof-k { padding: 0 var(--s-1); border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--font-mono, monospace); }
+/* its hotkey, or the way to one */
+.ov-prof-k { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-width: 9rem; padding: 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: var(--t-small); cursor: pointer; }
+.ov-prof-k.none { color: var(--text-3); }
+.ov-prof-k:hover { border-color: var(--text-2); color: var(--text); }
+.ov-prof-k:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ov-prof-use { flex: none; display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-2); font-size: var(--t-meta); font-weight: 600; }
 .ov-prof-more { margin: var(--s-3) 0 0; }
 
-/* one mod in full, over the right side */
-.ov-detail { position: absolute; top: 0; right: 0; bottom: 0; width: min(26rem, 62%); overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line-2);
-  display: flex; flex-direction: column; animation: ov-sheet .2s ease-out both; }
-.ov-detail-x { position: absolute; top: .5rem; right: .5rem; z-index: 1; background: var(--bg); }
-.ov-detail-pic { position: relative; flex: none; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); color: var(--text-3); font-size: 2rem; }
-.ov-detail-pic img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
-.ov-detail-t { padding: var(--s-4) var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); }
-.ov-detail-t h1 { margin: 0; font-size: 1.2em; font-weight: 650; }
-.ov-detail-t p { margin: 0; }
-.ov-detail-who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.ov-new.is-bad { background: var(--bad); color: #fff; }
+/* a mod a game update broke: what is wrong, and its fix right there */
+.ov-old { display: flex; align-items: center; gap: var(--s-3); }
+.ov-old > .i { flex: none; color: var(--warn); }
+.ov-old > span { min-width: 0; }
+.ov-old > .btn { flex: none; }
 .ov-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .ov-notes { white-space: pre-wrap; color: var(--text-2); }
 .ov-detail-a { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 
 /* along the bottom: what just happened (or the keys), and the menu's own settings */
-.ov-foot { display: flex; align-items: center; gap: var(--s-2) var(--s-5); flex-wrap: wrap; padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); font-size: var(--t-meta); }
-.ov-say { flex: 1 1 20rem; min-width: 0; color: var(--text-3); }
+.ov-foot { display: flex; align-items: center; gap: var(--s-2) var(--s-3); flex-wrap: wrap; padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); font-size: var(--t-meta); }
+/* always as tall as the keys or two lines of text, whichever is more (a third line uses the space around them): one that comes with the pointer on a tile would
+   otherwise make the list shorter and move that tile away from the pointer */
+.ov-say { flex: 1 1 18rem; min-width: 0; display: grid; align-items: center; min-height: 2lh; color: var(--text-3); }
+.ov-say > * { grid-area: 1 / 1; min-width: 0; }
+.ov-say:has(> .ov-say-t) > .ov-kh-all { visibility: hidden; }
+.ov-say:not(.bad) > .ov-say-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-block: -.5lh; }
 .ov-say.said { color: var(--text); }
 .ov-say.bad { color: var(--bad); }
 .ov-quick { flex: none; display: flex; align-items: center; gap: var(--s-2); margin-left: auto; }
 .ov-quick-l { color: var(--text-2); margin-left: var(--s-2); }
+/* the picks say what they are in their tips, and the row stays one line */
+@media (max-width: 66rem) { .ov-quick-l { display: none; } }
 
 @keyframes ov-open { from { opacity: 0; transform: translateX(-10px); } }
 @keyframes ov-rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ov-slide { from { opacity: 0; transform: translateX(8px); } }
-@keyframes ov-sheet { from { opacity: 0; transform: translateX(24px); } }
 @keyframes ov-pop { from { opacity: 0; transform: scale(.6); } }
 @media (max-width: 640px) {
-  .ov-rail { width: 4rem; }
-  .ov-who-t, .ov-who-c { display: none; }
-  /* the search needs room, so the characters keep a narrow column with their names */
-  .ov-side { width: 11rem; }
-  .ov-side .ov-who-t { display: flex; }
+  .ov-side { width: 12.5rem; }
+  .ov-who-c { display: none; }
 }
-.ov-kh-all { display: inline-flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
-.ov-kh { display: inline-flex; align-items: center; gap: var(--s-1); }
+.ov-kh-all { display: inline-flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+.ov-kh { display: inline-flex; align-items: center; gap: var(--s-1); margin: -.3rem -.35rem; padding: .3rem .35rem; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.ov-kh:hover { background: var(--surface-2); color: var(--text); }
+.ov-kh:active { background: var(--surface); }

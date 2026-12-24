@@ -8,7 +8,7 @@ import { t, tb } from "../../lib/i18n";
 import { Button, formatBytes } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { useLive } from "./data";
-import { askAgain, changeOtherKey, keepKey, moveKey, reloadKeptKeys, reloadKeyClashes, useKeptKeys, useKeyClashes } from "./otherKeys";
+import { askAgain, changeOtherKey, clashAsk, clashText, keepKey, moveKey, reloadKeptKeys, reloadKeyClashes, useKeptKeys, useKeyClashes } from "./otherKeys";
 import "./ingame.css";
 
 /** Under the key that opens the menu: the clashes kept with "Keep F7", each with "Ask again", and the copy of Medal's
@@ -23,7 +23,7 @@ export function KeptKeys() {
     <div className="kept-keys">
       {keys.map((k) => (
         <div key={k.id} className="kept-key">
-          <p>{k.active ? t("{text} You chose to keep {key}.", { text: tb(k.text), key: k.key }) : t("{app} no longer uses {key}. The choice to keep it is still saved.", { app: k.app, key: k.key })}</p>
+          <p>{k.active ? t("{text} You chose to keep {key}.", { text: clashText(k), key: k.key }) : t("{app} no longer uses {key}. The choice to keep it is still saved.", { app: k.app, key: k.key })}</p>
           <Button size="sm" variant="ghost" busy={busy === k.id} disabled={!!busy}
             onClick={() => { setBusy(k.id); void askAgain(k).finally(() => setBusy(null)); }}
             title={t("gachamod asks about {key} again the next time {app} uses it", { key: k.key, app: k.app })}>{t("Ask again")}</Button>
@@ -56,7 +56,7 @@ export function KeyClashNote({ game }: { game: GameId }) {
         return (
           <div key={c.id} className="live-blocked key-clash" role="status">
             <Icon name="warn" />
-            <p>{tb(menu ? c.text : c.ask)}</p>
+            <p>{menu ? clashText(c) : clashAsk(c)}</p>
             <span className="key-clash-b">
               {c.suggestion && (
                 <Button size="sm" variant="primary" busy={busy === `use-${c.id}`} disabled={!!busy} onClick={() => void run(`use-${c.id}`, () => moveKey(c))}

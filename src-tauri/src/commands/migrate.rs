@@ -1,6 +1,6 @@
 //! Moving from other mod managers (gacha-core migrate.rs). Owner: MODTOOLS area.
 use crate::runner::{emit_snapshot, lk, persist};
-use crate::state::{blocking, blocking_job, AppState};
+use crate::state::{blocking_job, AppState};
 use gacha_core::migrate::{self, MigrateOptions, MigrateResult, MigrateUndo, OtherManager};
 use gacha_core::queue::QueueRequest;
 use gacha_core::Result;
@@ -31,7 +31,7 @@ pub async fn migrate_download(app: tauri::AppHandle, st: State<'_, AppState>, do
 #[tauri::command]
 pub async fn migrate_detect(st: State<'_, AppState>, game: String, picked: Option<String>) -> Result<Vec<OtherManager>> {
     let db = st.db.clone();
-    blocking(move || migrate::detect(&db, &game, picked.as_deref())).await
+    blocking_job("migrate_detect", move || migrate::detect(&db, &game, picked.as_deref())).await
 }
 
 #[tauri::command]
@@ -43,5 +43,5 @@ pub async fn migrate_import(st: State<'_, AppState>, game: String, manager: Stri
 #[tauri::command]
 pub async fn migrate_undo(st: State<'_, AppState>, undo: MigrateUndo) -> Result<Vec<String>> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
-    blocking(move || migrate::undo(&db, &data, &undo)).await
+    blocking_job("migrate_undo", move || migrate::undo(&db, &data, &undo)).await
 }

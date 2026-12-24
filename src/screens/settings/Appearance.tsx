@@ -1,7 +1,7 @@
 // Settings > Appearance: Theme and colours (theme per game, accent, light or dark), Layout, text size and animations,
 // and Custom themes. Settings > General: Language and startup, and Hardware acceleration and rendering log.
 // Owner: SETTINGS/AI area. Applying themes is lib/theme.ts (THEMES area); saving custom ones is ./customThemes.ts.
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { currentGame, go, useGame, useGames } from "../../lib/store";
 import { shareTheme } from "../../lib/extensions";
 import { record } from "../../lib/history";
@@ -11,6 +11,7 @@ import {
   setScheme, setSchemeMode, setThemePick, setThemePicks, subscribeTheme, themeAttrs, themePick, tokenHex, useTheme, validateCustomTheme,
   type AccentInfo, type CustomTheme, type LayoutPrefs, type Scheme, type SchemeChoice, type SchemeMode,
 } from "../../lib/theme";
+import { previewThemes } from "../../lib/themeSheets";
 import { anatomyText } from "../../lib/theme-anatomy";
 import { SIZES, ZOOMS, getTextSize, getZoom, setTextSize, setZoom, stepZoom, zoomLabel } from "../../lib/zoom";
 import { Button, Card, IconButton, Panel, Segmented, Select, TextField, Toggle } from "../../ui/kit";
@@ -25,7 +26,8 @@ import { RenderLogRow } from "./Feedback";
 import { hiddenThemePref } from "../../lib/fun";
 import { addThemes, copyTheme, duplicateOf, readThemes, removeEntry, removeTheme, removeTip, saveTheme } from "./customThemes";
 import { readThemeText, themeSettingsText } from "./themeSource";
-import { INTRO_LIST, introPick, replaySplash, setIntroPick, themeIntro } from "../../splash/splash";
+import { INTRO_LIST } from "../../splash/list";
+import { introPick, replaySplash, setIntroPick, themeIntro } from "../../splash/splash";
 import { introTintOn, setIntroTintOn } from "../../splash/tint";
 import { about, errorText } from "../../lib/api";
 import { pref } from "../../lib/prefs";
@@ -222,9 +224,9 @@ function IntroRows() {
   ];
   return (
     <>
-      <SetRow id="set-intro" label={t("Opening screen")} tip={t("Plays while gachamod starts. A click or Escape skips it")}>
+      <SetRow id="set-intro" label={t("Opening screen")} tip={t("Plays while gachamod starts. The app already takes clicks and keys under it, and the first one cuts it short")}>
         <span className="set-btns">
-          <Button size="sm" variant="ghost" icon="play" onClick={replaySplash} disabled={pick === "off"} title={t("Play the opening screen now")}>{t("Play it")}</Button>
+          <Button size="sm" variant="ghost" icon="play" onClick={replaySplash} disabled={pick === "off"} title={pick === "off" ? t("The opening screen is off") : t("Play the opening screen now")}>{t("Play it")}</Button>
           <Select value={pick} options={options} onChange={(v) => { setIntroPick(v); setPick(v); }} />
         </span>
       </SetRow>
@@ -248,7 +250,7 @@ function ZoomControl() {
   return (
     <span className="set-btns">
       <IconButton icon="minus" size="sm" variant="secondary" label={t("Zoom out (Ctrl+-)")} disabled={zoom <= ZOOMS[0]} onClick={() => stepZoom(-1)} />
-      <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1} title={t("Reset to 100% (Ctrl+0)")}>{zoomLabel(zoom)}</Button>
+      <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1} title={zoom === 1 ? t("The zoom is at 100% already") : t("Reset to 100% (Ctrl+0)")}>{zoomLabel(zoom)}</Button>
       <IconButton icon="plus" size="sm" variant="secondary" label={t("Zoom in (Ctrl+=)")} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onClick={() => stepZoom(1)} />
     </span>
   );
@@ -312,9 +314,12 @@ function ThemeCard({ id, name, description, on, onClick, disabled, scheme, token
   { id: string; name: string; description?: string; on: boolean; onClick: () => void; disabled?: boolean; scheme?: Scheme; tokens?: Record<string, string>;
     /** On the name: what renames it (a custom theme's card). */
     nameProps?: ReturnType<typeof useRenameClick> & { title?: string } }) {
+  // in the settings search's results: the Appearance page asks for every theme's CSS itself (Settings.tsx)
+  const preview = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => (preview.current?.closest(".pg-results") ? previewThemes() : undefined), []);
   return (
     <Card className="theme-card" selected={on} onClick={onClick} disabled={disabled} title={description}>
-      <span className="theme-preview" {...themeAttrs(id, scheme)} style={tokens as CSSProperties | undefined} aria-hidden="true">
+      <span ref={preview} className="theme-preview" {...themeAttrs(id, scheme)} style={tokens as CSSProperties | undefined} aria-hidden="true">
         <span className="theme-preview-rail" />
         <span className="theme-preview-body">
           <span className="theme-preview-line" />

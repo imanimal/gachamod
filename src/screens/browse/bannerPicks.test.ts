@@ -1,7 +1,8 @@
-// Tests for the banner's picks: the list file, the pick of the day and how the sources' slides merge.
-import { describe, expect, it } from "vitest";
-import { dayOrder, mergeSlides, pickOfDay, readPicks, type BannerSlide } from "./bannerPicks";
-import { adultName } from "../../lib/adult";
+// Tests for the banner's picks: the list file, the pick of the day, how the sources' slides merge, and that the
+// banner loads once a game whatever the settings do (the "Asking GameBanana for trending mods" hang).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bannerFeeds, bannerSlides, dayOrder, mergeSlides, pickOfDay, readPicks, trendSlides, type BannerContext, type BannerSlide, type BannerSource } from "./bannerPicks";
+import { adultName, adultView, noteRatings } from "../../lib/adult";
 import type { GbCard } from "../../lib/gamebanana";
 
 describe("readPicks", () => {
@@ -68,5 +69,84 @@ describe("mergeSlides", () => {
     const trending = [slide(3), slide(4), slide(5)];
     expect(mergeSlides([trending, [slide(1, true)]], 3).map((s) => s.card.id)).toEqual([3, 4, 1]);
     expect(mergeSlides([trending, null], 2).map((s) => s.card.id)).toEqual([3, 4]);
+  });
+});
+
+/** A source that answers when the test says, counting how often it's asked. */
+function heldSource(kept?: BannerSlide[]) {
+  const answers: Array<{ ok: (s: BannerSlide[]) => void; fail: (e: Error) => void }> = [];
+  const asked = vi.fn();
+  const source: BannerSource = {
+    awaited: true,
+    kept: kept ? () => kept : undefined,
+    load: () => { asked(); return new Promise((ok, fail) => { answers.push({ ok, fail }); }); },
+    pick: trendSlides,
+  };
+  return { source, asked, answers };
+}
+const ctxWith = (view: BannerContext["view"]): BannerContext => ({ game: "zzz", gbId: 19567, view, shown: (c) => view(c) !== "hide", installed: () => false });
+const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+const ids = (r: { slides: BannerSlide[] | null }) => r.slides?.map((s) => s.card.id) ?? null;
+
+describe("banner loading", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("doesn't ask GameBanana again when a mod's ratings come in", async () => {
+    const { source, asked, answers } = heldSource();
+    const feeds = bannerFeeds([source]);
+    // mods for adults hidden: a rating for adults that comes in hides that mod (lib/adult.ts, as useAdult gives it)
+    let ctx = ctxWith((c) => adultView(c, "hide", {}));
+    feeds.open("zzz", 19567, () => ctx);
+    expect(bannerSlides(feeds.get("zzz", 19567), ctx, [source])).toEqual({ slides: null, error: null });
+    // while GameBanana is asked, the cards below learn a rating: the screen draws again with a new view, and even
+    // opening the feed again doesn't start the load over
+    noteRatings(900002, ["sa"]);
+    ctx = ctxWith((c) => adultView(c, "hide", {}));
+    feeds.open("zzz", 19567, () => ctx);
+    answers[0]!.ok([slide(900001), slide(900002), slide(900003)]);
+    await flush();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(ids(bannerSlides(feeds.get("zzz", 19567), ctx, [source]))).toEqual([900001, 900003]);
+    // one that comes in afterwards only picks again
+    noteRatings(900003, ["nu"]);
+    expect(ids(bannerSlides(feeds.get("zzz", 19567), ctx, [source]))).toEqual([900001]);
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("says GameBanana didn't answer after a while, shows a late answer, and Try again asks again keeping what came", async () => {
+    vi.useFakeTimers();
+    const { source, asked, answers } = heldSource();
+    const feeds = bannerFeeds([source], 20_000);
+    const ctx = ctxWith(() => "show");
+    feeds.open("gi", 8552, () => ctx);
+    vi.advanceTimersByTime(19_999);
+    expect(bannerSlides(feeds.get("gi", 8552), ctx, [source])).toEqual({ slides: null, error: null });
+    vi.advanceTimersByTime(1);
+    expect(bannerSlides(feeds.get("gi", 8552), ctx, [source])).toEqual({ slides: [], error: "GameBanana didn't answer for 20 seconds." });
+    answers[0]!.ok([slide(7)]);
+    await flush();
+    expect(bannerSlides(feeds.get("gi", 8552), ctx, [source])).toMatchObject({ error: null });
+    expect(ids(bannerSlides(feeds.get("gi", 8552), ctx, [source]))).toEqual([7]);
+    feeds.retry("gi", 8552, () => ctx);
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(ids(bannerSlides(feeds.get("gi", 8552), ctx, [source]))).toEqual([7]);
+  });
+
+  it("falls back on what's kept when GameBanana fails, and says why when nothing is", async () => {
+    const ctx = ctxWith(() => "show");
+    const bare = heldSource();
+    const feeds = bannerFeeds([bare.source]);
+    feeds.open("ww", 20357, () => ctx);
+    bare.answers[0]!.fail(new Error("GameBanana answered with an error (503). Try again in a minute."));
+    await flush();
+    expect(bannerSlides(feeds.get("ww", 20357), ctx, [bare.source]).error).toMatch(/503/);
+    const kept = heldSource([slide(5)]);
+    const more = bannerFeeds([kept.source]);
+    expect(ids(bannerSlides(more.get("hsr", 18366), ctx, [kept.source]))).toEqual([5]);
+    more.open("hsr", 18366, () => ctx);
+    kept.answers[0]!.fail(new Error("offline"));
+    await flush();
+    expect(bannerSlides(more.get("hsr", 18366), ctx, [kept.source])).toMatchObject({ error: null });
+    expect(ids(bannerSlides(more.get("hsr", 18366), ctx, [kept.source]))).toEqual([5]);
   });
 });

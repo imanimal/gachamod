@@ -1,8 +1,10 @@
 // A GameBanana mod as a card: picture, name, character, creator, likes, views and what the library has of it.
 // Click opens its page; the button on the picture (or I, or X on a controller) installs the newest file, updates it,
 // or opens it in Mods once installed; while the queue has it, the corner shows how far along it is (Pick opens the
-// variant picker). An installed mod has a heart on its picture that likes it on GameBanana (or L). Right-click gives
-// the gbmod menu. Used by the browser, the strips and creator pages. Owner: BROWSE area.
+// variant picker). An installed mod has a heart on its picture that likes it on GameBanana (or L), and a pick
+// for you has Not interested there (or N). Right-click gives
+// the gbmod menu, Copy link to this mod first. It drags like a file (ui/dnd.ts): onto a character, an outfit, a profile
+// or Mods, or out of the window. Used by the browser, the strips and creator pages. Owner: BROWSE area.
 import { memo, useEffect, useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, imageToCover, type GbCard } from "../../lib/gamebanana";
@@ -12,8 +14,9 @@ import { Badge, IconButton, behindLayer, formatBytes, formatCount, timeAgo } fro
 import { Icon } from "../../ui/Icon";
 import { CategoryLink, CharLink, CreatorLink } from "../../ui/Links";
 import { menuFor, menuHandler } from "../../ui/ContextMenu";
-import { go, goIn } from "../../lib/store";
+import { allGames, go, goIn } from "../../lib/store";
 import { hintClass } from "../../shell/hints";
+import { notInterested } from "./menus";
 import { quickAction } from "./quickAction";
 import { openGbMod, type LibIndex } from "./state";
 import { LazyImg } from "../../ui/LazyImg";
@@ -21,16 +24,23 @@ import { openVariantPicker, useQueueItem } from "./cardQueue";
 import { showInMods } from "../library/reveal";
 import { t, tn } from "../../lib/i18n";
 import { LIKE_NUDGE_AFTER_S, checkLiked, toggleLike, useAccount, useLiked } from "../../lib/account";
+import { useArchiveFetch } from "../../lib/gbDrop";
+import { stillBusy } from "../../lib/clickWait";
+import { useDragSource } from "../../ui/dnd";
+
+const gbGameOf = (game: GameId) => allGames().find((g) => g.id === game)?.gamebananaId;
 
 /** The picture box's height over its width (.gb-card-img, browse.css). */
 const BOX_RATIO = 11 / 16;
 
-export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noInstall, hint, className }: {
+export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noInstall, dismiss, hint, className }: {
   game: GameId; mod: GbCard; lib: LibIndex; prio?: boolean;
   /** What the settings for mods for adults give this mod (lib/adult.ts `useAdult`). */
   nsfw: NsfwMode;
   /** Show the install button with the first-start outline (shell/hints.ts). */
   hint?: boolean;
+  /** Not interested on the card itself (and N), for the picks for you. */
+  dismiss?: boolean;
   /** A mod for a game that isn't set up here: no install button. */
   noInstall?: boolean; className?: string;
 }) {
@@ -51,21 +61,29 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const likeable = !!inst && !(acc.user && mod.submitter?.id === acc.user.id);
 
   const quick = noInstall ? null : quickAction(game, mod.id, lib, q);
+  // the card drags like a file: onto a character, an outfit, a profile or Mods (installing the newest file first, as
+  // the button does), or out of the window as its archive, fetched first while the card shows how far (ui/dnd.ts)
+  const drag = useDragSource(() => (noInstall ? null : { kind: "gb", game, gbModId: mod.id, name: mod.name, picture: blurred ? undefined : imageAt(mod.image, 220) }));
+  const out = useArchiveFetch(mod.id);
+  const fetching = !!out && !out.path && !out.error;
   const runQuick = async () => {
-    if (!quick || busy) return;
+    if (busy) { stillBusy(); return; }
+    if (!quick) return;
     setBusy(true);
     try { await quick.run(); } finally { setBusy(false); }
   };
 
+  const no = () => notInterested(mod, gbGameOf(game));
   const onKey = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget || behindLayer(e.currentTarget)) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void runQuick(); }
     else if ((e.key === "l" || e.key === "L") && likeable && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void toggleLike(mod.id, mod.name); }
+    else if ((e.key === "n" || e.key === "N") && dismiss && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); no(); }
   };
 
   return (
-    <div className={`card card-btn gb-card${blurred ? " is-nsfw" : ""}${prio ? " is-prio" : ""}${className ? ` ${className}` : ""}`}
+    <div ref={drag} className={`card card-btn gb-card${blurred ? " is-nsfw" : ""}${prio ? " is-prio" : ""}${className ? ` ${className}` : ""}`}
       role="button" tabIndex={0} data-pad-x title={prio ? t("{name} (from a creator you prioritized)", { name: mod.name }) : mod.name}
       aria-label={mod.name} aria-describedby={stateId}
       onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(() => menuFor("gbmod", { game, card: mod }))}>
@@ -74,11 +92,16 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
           ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
         {likeable && <CardLike mod={mod} inUse={inst!.some((m) => m.enabled && m.installedAt > 0 && Date.now() / 1000 - m.installedAt > LIKE_NUDGE_AFTER_S)} />}
+        {dismiss && !likeable && (
+          <IconButton className="gb-card-no" variant="secondary" size="sm" icon="thumb" label={t("Not interested")} title={t("Not interested: hides this mod and shows fewer like it (N)")} tabIndex={-1}
+            onClick={(e: MouseEvent) => { e.stopPropagation(); no(); }} />
+        )}
         {blurred && <span className="gb-nsfw-badge" title={t("For adults")}>18+</span>}
         {!blurred && isAdult(mod) && <span className="gb-nsfw-mark" title={t("For adults")}>18+</span>}
         <span className="gb-card-state" id={stateId}>
           {prio && <span className="gb-prio" title={t("From a creator you prioritized")} aria-label={t("From a creator you prioritized")} role="img"><Icon name="crown" /></span>}
           {q && !noInstall ? <QueueBadge item={q} />
+            : fetching ? <Badge tone="info" icon="downloads" title={t("Getting the file to drag out of gachamod")}>{out.part != null ? t("File {pct}%", { pct: Math.floor(out.part * 100) }) : t("Getting the file")}</Badge>
             : upd ? <Badge tone="accent" icon="update" title={noInstall ? t("A newer version is out") : t("A newer version is out. Click to update")}
               onClick={noInstall ? undefined : (e) => { e.stopPropagation(); void runQuick(); }}>{t("Update")}</Badge>
             : inst ? <Badge tone={inst.some((m) => m.enabled) ? "ok" : "muted"} icon="check"
@@ -90,6 +113,11 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
               onClick={noInstall ? undefined : (e) => { e.stopPropagation(); goIn(game, { view: "library", tab: "archive" }); }}>{t("Removed")}</Badge>
             : null}
         </span>
+        {fetching && !q && (
+          <span className="gb-card-bar" aria-hidden="true">
+            <span className={out.part != null ? undefined : "is-unknown"} style={out.part != null ? { width: `${Math.min(100, out.part * 100)}%` } : undefined} />
+          </span>
+        )}
         {q?.state === "downloading" && !noInstall && (
           <span className="gb-card-bar" aria-hidden="true">
             <span className={q.total ? undefined : "is-unknown"} style={q.total ? { width: `${Math.min(100, (q.received / q.total) * 100)}%` } : undefined} />
@@ -135,7 +163,7 @@ function CardLike({ mod, inUse }: { mod: GbCard; inUse: boolean }) {
     : t("Like it on GameBanana (L)");
   const click = (e: MouseEvent) => {
     e.stopPropagation();
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     setBusy(true);
     // a short pause before the same button sends again
     void toggleLike(mod.id, mod.name).finally(() => window.setTimeout(() => setBusy(false), 400));
@@ -151,7 +179,7 @@ function QueueBadge({ item }: { item: NonNullable<ReturnType<typeof useQueueItem
   const downloads = (e: MouseEvent) => { e.stopPropagation(); go("downloads"); };
   switch (item.state) {
     case "needsChoice":
-      return <Badge tone="accent" icon="layers" title={t("This download has several parts. Click to pick the ones to install (I)")}
+      return <Badge tone="accent" icon="layers" title={item.home ? t("This goes into one of your mods. Click to pick which one (I)") : t("This download has several parts. Click to pick the ones to install (I)")}
         onClick={(e) => { e.stopPropagation(); openVariantPicker(item.id); }}>{t("Pick")}</Badge>;
     case "downloading": {
       const pct = item.total ? `${Math.floor((item.received / item.total) * 100)}%` : formatBytes(item.received);

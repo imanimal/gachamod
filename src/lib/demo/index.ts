@@ -4,6 +4,7 @@
 import { inTauri, registerDemo } from "../tauri";
 import { registerAccountDemo } from "./account";
 import { registerAiDemo } from "./ai";
+import { registerDragDemo } from "./drag";
 import { registerExtensionsDemo } from "./extensions";
 import { registerIngameDemo } from "./ingame";
 import { registerKeylistDemo } from "./keylist";
@@ -15,17 +16,20 @@ import { registerModtoolsDemo } from "./modtools";
 import { registerOnlineDemo } from "./online";
 import { registerOtherKeysDemo } from "./otherkeys";
 import { registerReportDemo } from "./report";
+import { installSlow } from "./slow";
 import { registerStorageDemo } from "./storage";
 import { registerSystemDemo } from "./system";
 
 export function installDemo() {
   if (inTauri()) return;
+  installSlow();
   registerDemo({
     app_info: () => ({ name: "gachamod", version: "0.1.0-demo" }),
     startup_opened: () => [],
     app_show: () => undefined,
     app_close: () => undefined,
     app_close_asked: () => undefined,
+    app_tray_words: () => undefined,
     settings_get: ({ key }) => demoDb.settings.get(String(key)) ?? null,
     settings_set: ({ key, value }) => { demoDb.settings.set(String(key), String(value)); },
     open_path: () => undefined,
@@ -33,6 +37,8 @@ export function installDemo() {
     open_url: ({ url }) => { window.open(String(url), "_blank", "noopener"); },
     backup_restore: ({ id }) => ({ id: `${String(id)}-before`, game: "", modId: "", modDir: "", files: [], created: [], label: "", at: Math.floor(Date.now() / 1000) }),
     backup_list: () => [],
+    // where Windows' file dialog would open: closed without a pick
+    demo_dialog: () => null,
   });
   registerSystemDemo();
   registerLibraryDemo();
@@ -48,4 +54,5 @@ export function installDemo() {
   registerReportDemo();
   registerStorageDemo();
   registerAccountDemo();
+  registerDragDemo();
 }

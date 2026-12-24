@@ -5,8 +5,11 @@
 //! image that no ini of the mod loads and whose name or folder doesn't look like a texture.
 
 use crate::error::{Error, Result};
-use std::collections::HashSet;
+use crate::library::{Kind, Listing};
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 /// Pictures bigger than this are refused.
@@ -67,29 +70,71 @@ pub fn ini_referenced(dir: &Path) -> HashSet<String> {
         // an ini this big is generated data, not a list of textures
         if e.metadata().is_ok_and(|m| m.len() > 8 * 1024 * 1024) { continue; }
         let Ok(bytes) = std::fs::read(e.path()) else { continue };
-        let text = String::from_utf8_lossy(&bytes);
         let base = e.path().parent().unwrap_or(dir);
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with(';') { continue; }
-            let Some((k, v)) = line.split_once('=') else { continue };
-            if !k.trim().eq_ignore_ascii_case("filename") { continue; }
-            let v = v.split(';').next().unwrap_or("").trim().trim_matches('"').trim();
-            if v.is_empty() { continue; }
-            let joined: PathBuf = v.split(['/', '\\']).fold(base.to_path_buf(), |p, part| if part.is_empty() { p } else { p.join(part) });
-            if let Some(r) = rel_inside(dir, &joined) { out.insert(r); }
-        }
+        out.extend(filenames(&String::from_utf8_lossy(&bytes)).filter_map(|v| loaded_path(dir, base, v)));
     }
+    out
+}
+
+/// The files an ini's `filename` lines name, as written.
+fn filenames(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim).filter(|l| !l.starts_with(';')).filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| k.trim().eq_ignore_ascii_case("filename"))
+        .map(|(_, v)| v.split(';').next().unwrap_or("").trim().trim_matches('"').trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// The file `v` names in an ini in `base`, as a lower-case path inside `dir`.
+fn loaded_path(dir: &Path, base: &Path, v: &str) -> Option<String> {
+    let joined: PathBuf = v.split(['/', '\\']).fold(base.to_path_buf(), |p, part| if part.is_empty() { p } else { p.join(part) });
+    rel_inside(dir, &joined)
+}
+
+type NamedCache = HashMap<PathBuf, (SystemTime, u64, Arc<Vec<String>>)>;
+/// The pictures each ini names, by the ini's size and time, so a scan doesn't read every ini again for them.
+static NAMED: LazyLock<Mutex<NamedCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `ini_referenced` of a folder that was read already, for pictures only.
+fn pictures_referenced(dir: &Path, here: &Listing) -> HashSet<String> {
+    let mut out = HashSet::new();
+    here.files(8, &|_| true, &mut |_, _, s| {
+        let name = s.name.to_ascii_lowercase();
+        if !name.ends_with(".ini") || name == "desktop.ini" || s.len > 8 * 1024 * 1024 { return; }
+        let known = NAMED.lock().ok().and_then(|c| c.get(&s.path).filter(|(t, n, _)| *t == s.time && *n == s.len).map(|(_, _, v)| v.clone()));
+        let named = known.or_else(|| {
+            let bytes = std::fs::read(&s.path).ok()?;
+            let v: Arc<Vec<String>> = Arc::new(filenames(&String::from_utf8_lossy(&bytes)).filter(|v| {
+                let v = v.to_ascii_lowercase();
+                IMAGE_EXT.iter().any(|x| v.contains(&format!(".{x}")))
+            }).map(str::to_string).collect());
+            if let Ok(mut c) = NAMED.lock() {
+                if c.len() > 50_000 { c.clear(); }
+                c.insert(s.path.clone(), (s.time, s.len, v.clone()));
+            }
+            Some(v)
+        });
+        let base = s.path.parent().unwrap_or(dir);
+        for v in named.iter().flat_map(|v| v.iter()) { out.extend(loaded_path(dir, base, v)); }
+    });
     out
 }
 
 /// The first root-level image of a mod (by name) that is a picture and not a texture, from the file names in its
 /// root. `skip` leaves out names the caller doesn't want (the installer's own downloaded preview).
 pub fn root_picture(dir: &Path, files: &[String], skip: impl Fn(&str) -> bool) -> Option<String> {
+    first_not_loaded(files, skip, || ini_referenced(dir))
+}
+
+/// `root_picture` of a mod's folder that was read already.
+pub(crate) fn root_picture_in(dir: &Path, here: &Listing, files: &[String]) -> Option<String> {
+    first_not_loaded(files, |_| false, || pictures_referenced(dir, here))
+}
+
+fn first_not_loaded(files: &[String], skip: impl Fn(&str) -> bool, loaded: impl FnOnce() -> HashSet<String>) -> Option<String> {
     let mut images: Vec<&String> = files.iter().filter(|f| is_image_name(f) && !skip(f) && !looks_like_texture(f)).collect();
     if images.is_empty() { return None; }
     images.sort_by_key(|f| f.to_ascii_lowercase());
-    let loaded = ini_referenced(dir);
+    let loaded = loaded();
     images.into_iter().find(|f| !loaded.contains(&f.to_lowercase())).cloned()
 }
 
@@ -108,24 +153,16 @@ pub fn ext_for_type(content_type: &str) -> Option<&'static str> {
 /// A picture deeper in the mod when its root has none ("Velina/Preview/cover.jpg"): up to three folders down,
 /// preview-named files first, then the shallowest, then by name. Textures, files an ini loads and anything in a
 /// disabled folder are left out. Returns the path inside `dir` with forward slashes.
-pub fn nested_picture(dir: &Path) -> Option<String> {
+pub(crate) fn nested_picture(dir: &Path, here: &Listing) -> Option<String> {
     let mut found: Vec<(bool, usize, String)> = Vec::new();
-    let walk = walkdir::WalkDir::new(dir).max_depth(4).into_iter()
-        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("disabled"));
-    // root files are root_picture's; walkdir hands entries skipped by min_depth to no filter, so depth is checked here
-    for e in walk.flatten() {
-        if !e.file_type().is_file() || e.depth() < 2 { continue; }
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !is_image_name(&name) { continue; }
-        let Ok(rel) = e.path().strip_prefix(dir) else { continue };
-        let rel = rel.to_string_lossy().replace('\\', "/");
-        if looks_like_texture(&rel) { continue; }
-        found.push((!is_preview_name(&name) && !crate::managers::is_cover_name(&name), e.depth(), rel));
-        if found.len() > 200 { break; }
-    }
+    // root files are root_picture's
+    here.files(4, &|s| !s.name.to_ascii_lowercase().starts_with("disabled"), &mut |rel, depth, s| {
+        if depth < 2 || found.len() > 200 || !is_image_name(&s.name) || looks_like_texture(&rel) { return; }
+        found.push((!is_preview_name(&s.name) && !crate::managers::is_cover_name(&s.name), depth, rel));
+    });
     if found.is_empty() { return None; }
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then_with(|| a.2.to_ascii_lowercase().cmp(&b.2.to_ascii_lowercase())));
-    let loaded = ini_referenced(dir);
+    let loaded = pictures_referenced(dir, here);
     found.into_iter().map(|(_, _, rel)| rel).find(|rel| !loaded.contains(&rel.to_lowercase()))
 }
 
@@ -171,25 +208,49 @@ pub enum Thumb {
 }
 
 /// A local picture's thumbnail name (no extension), from its file name, size and modified time: a mod folder that is
-/// renamed or turned off keeps its thumbnail, and a changed picture gets a new one.
-fn thumb_key(preview: &str) -> Option<String> {
+/// renamed or turned off keeps its thumbnail, and a changed picture gets a new one. `seen`: the size and time when the
+/// caller has them already.
+fn thumb_key(preview: &str, seen: Option<(u64, SystemTime)>) -> Option<String> {
     use sha2::{Digest, Sha256};
     if preview.contains("://") { return None; }
     let p = Path::new(preview);
     let name = p.file_name()?.to_string_lossy().to_lowercase();
     if !is_image_name(&name) || ext_of(&name) == "gif" { return None; }
-    let meta = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
-    let t = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+    let (len, time) = match seen {
+        Some(s) => s,
+        None => std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))?,
+    };
+    let t = time.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut h = Sha256::new();
     h.update(name.as_bytes());
-    h.update(meta.len().to_le_bytes());
+    h.update(len.to_le_bytes());
     h.update(t.to_le_bytes());
     Some(hex::encode(&h.finalize()[..10]))
 }
 
+/// The thumbnails in `cache` with the time each was last written, read once for a whole scan.
+pub(crate) fn kept_thumbs(cache: &Path) -> HashMap<String, SystemTime> {
+    Listing::top(cache).unwrap_or_default().all.into_iter().filter(|s| s.kind == Kind::File).map(|s| (s.name, s.time)).collect()
+}
+
+/// `find_thumb` from the size and time a folder lists for the picture and from `kept_thumbs`, with no file opened.
+/// None when that doesn't settle it (not made yet, or its time is due for `in_use`): `find_thumb` knows.
+pub(crate) fn find_kept(cache: &Path, kept: &HashMap<String, SystemTime>, preview: &str, seen: (u64, SystemTime)) -> Option<Thumb> {
+    let key = thumb_key(preview, Some(seen))?;
+    let there = |ext: &str| {
+        let name = format!("{key}.{ext}");
+        kept.get(&name).is_some_and(|t| !stale(*t)).then(|| cache.join(name))
+    };
+    there("jpg").or_else(|| there("png")).map(Thumb::Ready).or_else(|| there("none").map(|_| Thumb::NotNeeded))
+}
+
+fn stale(written: SystemTime) -> bool {
+    written < SystemTime::now() - std::time::Duration::from_secs(crate::storage::THUMB_DAYS * 86_400 / 2)
+}
+
 /// Look up a picture's thumbnail in `cache` without making it.
 pub fn find_thumb(cache: &Path, preview: &str) -> Thumb {
-    let Some(key) = thumb_key(preview) else { return Thumb::NotNeeded };
+    let Some(key) = thumb_key(preview, None) else { return Thumb::NotNeeded };
     for ext in ["jpg", "png"] {
         let p = cache.join(format!("{key}.{ext}"));
         if in_use(&p) { return Thumb::Ready(p); }
@@ -202,10 +263,8 @@ pub fn find_thumb(cache: &Path, preview: &str) -> Thumb {
 fn in_use(p: &Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else { return false };
     if !m.is_file() { return false; }
-    let now = std::time::SystemTime::now();
-    let stale = now - std::time::Duration::from_secs(crate::storage::THUMB_DAYS * 86_400 / 2);
-    if m.modified().is_ok_and(|t| t < stale) {
-        let _ = std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(now));
+    if m.modified().is_ok_and(stale) {
+        let _ = std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(SystemTime::now()));
     }
     true
 }
@@ -224,7 +283,7 @@ pub fn thumb_now(cache: &Path, preview: &str) -> Option<PathBuf> {
 /// be read gets a `.none` marker so it isn't tried again.
 fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
     use image::ImageReader;
-    let key = thumb_key(preview)?;
+    let key = thumb_key(preview, None)?;
     std::fs::create_dir_all(cache).ok()?;
     let made = (|| {
         let (w, h) = ImageReader::open(preview).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
@@ -232,7 +291,10 @@ fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
         // past 40 MP (about 8K by 5K, 160 MB decoded) a picture is left to the webview, so a tiny file that claims a
         // huge size can't hold hundreds of MB here on each of the thumbnail threads
         if u64::from(w) * u64::from(h) > MAX_THUMB_PIXELS { return None; }
-        let img = ImageReader::open(preview).ok()?.with_guessed_format().ok()?.decode().ok()?;
+        // read whole first: Windows won't rename a mod's folder (turning it off, removing it) while a file in it is
+        // open, and decoding a big picture takes up to seconds
+        let bytes = std::fs::read(preview).ok()?;
+        let img = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.decode().ok()?;
         let k = THUMB_SIDE as f64 / w.min(h) as f64;
         // averages each block of pixels: several times faster than a filter on a 4K picture, and as sharp this small
         let small = img.thumbnail_exact(((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
@@ -287,13 +349,13 @@ fn threads_wanted() -> usize { std::thread::available_parallelism().map(|n| (n.g
 
 /// Below normal priority, so a game running next to the app doesn't feel the thumbnails being made.
 #[cfg(windows)]
-fn lower_priority() {
+pub(crate) fn lower_priority() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
     // SAFETY: the pseudo handle of the calling thread is always valid
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 }
 #[cfg(not(windows))]
-fn lower_priority() {}
+pub(crate) fn lower_priority() {}
 
 /// Make these pictures' thumbnails on background threads, several at once. Each one made is passed to the
 /// `on_thumbs` hook, and the next scan picks them up too.
@@ -416,7 +478,8 @@ mod tests {
         make_thumbs_later(&dir.join("cache"), pics.clone());
         let mut got = HashSet::new();
         while got.len() < pics.len() {
-            let (preview, thumb) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("every thumbnail is told");
+            // the queue is every test's that scans, and its threads run below normal priority
+            let (preview, thumb) = rx.recv_timeout(std::time::Duration::from_secs(120)).expect("every thumbnail is told");
             if pics.contains(&preview) { assert!(Path::new(&thumb).is_file()); got.insert(preview); }
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -457,11 +520,12 @@ mod tests {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         std::fs::write(dir.join("Velina/mod.ini"), "[ResourceSkin]\nfilename = Body\\Skin.jpg\n").unwrap();
-        assert_eq!(nested_picture(&dir).as_deref(), Some("Velina/Shots/preview.webp"));
+        let nested = |dir: &Path| nested_picture(dir, &Listing::whole(dir));
+        assert_eq!(nested(&dir).as_deref(), Some("Velina/Shots/preview.webp"));
         std::fs::remove_file(dir.join("Velina/Shots/preview.webp")).unwrap();
-        assert_eq!(nested_picture(&dir).as_deref(), Some("Velina/Shots/a.jpg"));
+        assert_eq!(nested(&dir).as_deref(), Some("Velina/Shots/a.jpg"));
         std::fs::remove_file(dir.join("Velina/Shots/a.jpg")).unwrap();
-        assert_eq!(nested_picture(&dir), None);
+        assert_eq!(nested(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

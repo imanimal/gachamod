@@ -17,13 +17,13 @@ import { go } from "../../lib/store";
 import { menuFor, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, Checkbox, Empty, IconButton, PageHeader, SearchField, Waiting, timeAgo } from "../../ui/kit";
+import { WaitTip } from "../../ui/WaitTip";
 import { CharLink } from "../../ui/Links";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
-import { checkForUpdates, getUpdate, openDetails, updateDue, updateInQueue, useUpdating } from "./actions";
+import { checkForUpdates, getUpdate, getUpdates, openDetails, updateDue, updateInQueue, useUpdating } from "./actions";
 import { partlyChecked, searchWords, useCheckingUpdates, useLastCheck } from "./data";
-import { getUpdates } from "./menus";
 import { KindLink } from "./ModCard";
-import { modAdult } from "./Preview";
+import { pictureOf } from "./Preview";
 import { nameOrder } from "./modFilters";
 import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "./ThumbList";
 
@@ -102,7 +102,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
       menu: () => menu(m),
       lead: <Checkbox checked={on} disabled={!can} onChange={() => flip(m.id)}
         title={can ? (on ? t("Selected. Click to leave it out of Update selected") : t("Click to include it in Update selected")) : t("The update is downloading already")} />,
-      picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
+      picture: pictureOf(m, adult),
       sub: m.character ? <CharLink game={gid} name={m.character} /> : <KindLink mod={m} />,
       meta: <Versions mod={m} />,
       actions: <>
@@ -131,7 +131,7 @@ export function Updates({ game, mods, loaded, failure, tabs }: {
   );
 
   if (failure) return <>{header}{failure}</>;
-  if (!loaded && !mods.length) return <>{header}<Waiting what={t("Reading the Mods folder")} /></>;
+  if (!loaded && !mods.length) return <>{header}<Waiting what={t("Reading the Mods folder")}><WaitTip /></Waiting></>;
   if (!every_.length) {
     const checkButton = (label: string) => (
       <Button icon="refresh" busy={checking} progress={checkFill} disabled={!loaded} onClick={check} title={checkTip}>{checking ? t("Checking for mod updates") : label}</Button>

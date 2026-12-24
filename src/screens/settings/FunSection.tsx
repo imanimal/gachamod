@@ -1,10 +1,9 @@
 // Settings > Fun extras: chill mode, the pull button (in Surprise me's place), seasonal touches (ui/Seasonal.tsx), where
 // the mod of the day in Browse's banner comes from, and the year card. Everything here is off until turned on, except
-// the hand-picked mod of the day. Owner: SETTINGS/AI area.
+// the hand-picked mod of the day and seasonal touches (by the date). Owner: SETTINGS/AI area.
 import { useEffect, useState } from "react";
 import { errorText, library, type ModEntry } from "../../lib/api";
 import { chillPref, PULL_PITY, pullPref, pullsSince, pullWord, seasonPref, type SeasonPick } from "../../lib/fun";
-import { handPicksPref } from "../browse/bannerPicks";
 import { clearPlayed, playedAll, playedIn, playtimePref, restorePlayed } from "../../lib/playtime";
 import { go, useGame, useGames } from "../../lib/store";
 import { Button, Dialog, Panel, Segmented, Select, Toggle, Waiting } from "../../ui/kit";
@@ -25,7 +24,6 @@ export function FunSection() {
   const pulls = pullsSince.use();
   const word = pullWord(useGame()?.id);
   const season = seasonPref.use();
-  const motd = handPicksPref.use();
   const [year, setYear] = useState(false);
   return (
     <Panel title={t("Fun extras")} icon="sparkle" id="fun">
@@ -41,7 +39,7 @@ export function FunSection() {
             : t("Takes the place of Surprise me in Browse and on Home. It opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one", { pity: PULL_PITY })}>
           <Toggle checked={pull} onChange={(v) => void pullPref.set(v, v ? t("Turned on the {pull} button", { pull: word }) : t("Turned off the {pull} button", { pull: word }))} />
         </SetRow>
-        <SetRow id="set-seasonal" label={t("Seasonal touches")} tip={t("A small pattern along the bottom of the title bar and on the logo, drawn to match the theme. By the date: Halloween from 24 October, winter from 20 December to 2 January, Lunar New Year for two weeks, Valentine's Day on 14 February. The light along it stays still while Theme background motion is off")}>
+        <SetRow id="set-seasonal" label={t("Seasonal touches")} tip={t("Snow, bats, petals or paper lanterns drift over the window, drawn to match the theme. They fade around the pointer and while you're in another window. By the date: Halloween from 24 October, winter from 20 December to 2 January, Lunar New Year for two weeks, Valentine's Day on 14 February. Only the decorations along the edges stay while Theme background motion is off")}>
           <span className="set-btns">
             <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-motion-bg" })} title={t("Opens Theme background motion in Appearance")}>{t("Background motion")}</Button>
             <Select<SeasonPick> value={season} onChange={(v) => {
@@ -49,10 +47,6 @@ export function FunSection() {
               void seasonPref.set(v, t("Seasonal touches: {pick}", { pick: v === "off" || v === "date" ? label.toLowerCase() : label }));
             }} options={SEASONS} />
           </span>
-        </SetRow>
-        <SetRow id="set-motd" label={t("Mod of the day")}
-          tip={t("Reads the mods I pick, once a day, for the Mod of the day in Browse's banner. Off, the banner shows a pick from GameBanana's most liked mods instead")}>
-          <Toggle checked={motd} onChange={(v) => void handPicksPref.set(v, v ? t("Mod of the day: picked by me") : t("Mod of the day: picked from GameBanana"))} />
         </SetRow>
         <SetRow id="set-year" label={t("Your {year} in mods", { year: String(new Date().getFullYear()) })}>
           <Button size="sm" icon="calendar" onClick={() => setYear(true)}>{t("See your year")}</Button>

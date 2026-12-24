@@ -54,6 +54,8 @@ pub fn game_for_code(code: &str) -> Option<&'static str> {
 /// first folder that holds it in a Wine or Proton prefix or in the home folder (wine.rs), looked for again every
 /// 20 seconds at most, since the search walks every prefix.
 pub fn default_root() -> Option<PathBuf> {
+    // a sandbox copy (sandbox.rs) has its own fake XXMI
+    if let Some(r) = crate::sandbox::xxmi_root() { return Some(r); }
     #[cfg(windows)]
     { std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("XXMI Launcher")) }
     #[cfg(not(windows))]
@@ -75,7 +77,7 @@ fn looks_right(p: &Path) -> bool { p.join(CONFIG_FILE).is_file() || p.join("Reso
 /// XXMI's folder: a folder the user set (setting "xxmi.root") when it holds XXMI, else %APPDATA%\XXMI Launcher when
 /// its config is there.
 pub fn find_root(custom: Option<&str>) -> Option<PathBuf> {
-    if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty()) {
+    if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty() && crate::sandbox::allows(Path::new(c))) {
         let p = PathBuf::from(c);
         if looks_right(&p) { return Some(p); }
         // the user may have picked Resources\Bin or the exe itself
@@ -179,6 +181,7 @@ pub fn importer_setting(custom_root: Option<&str>, code: &str, key: &str) -> Opt
 
 /// Start a game with mods through XXMI Launcher (no GUI). `importer` is the code, e.g. "ZZMI".
 pub fn launch(custom_root: Option<&str>, importer: &str) -> Result<()> {
+    crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let root = require_root(custom_root)?;
     let exe = exe_path(&root);
     if !exe.is_file() { return Err(Error::NotSetUp("XXMI Launcher's exe is missing. Reinstall XXMI Launcher, or pick the folder in Settings".into())); }
@@ -202,16 +205,24 @@ pub fn starts_exe(custom_root: Option<&str>, code: &str) -> bool {
 /// a Steam that is restarting or running a game's first-time setup takes longer than XXMI's default 30.
 const STEAM_PROCESS_TIMEOUT: u64 = 90;
 
+/// XXMI Launcher hasn't opened since gachamod installed it: xxmi_setup.rs wrote its settings, and they have none of
+/// XXMI's own keys nor its Packages list until it saves them itself. It is the newest release then.
+pub fn never_opened(custom_root: Option<&str>) -> Result<bool> {
+    Ok(read_config(&require_root(custom_root)?.join(CONFIG_FILE))?.get("Packages").is_none())
+}
+
 /// Set XXMI's Game Launch for `code` to Steam, for a game whose Steam copy only starts from Steam, and raise its wait
 /// for the game to STEAM_PROCESS_TIMEOUT (only at this switch, so a value set later in XXMI stays). An XXMI from
 /// before it could start games through Steam has no Steam launch options in its config.
 pub fn launch_through_steam(custom_root: Option<&str>, code: &str) -> Result<()> {
     let cur = importer_config(custom_root, code)?;
-    if cur["Importer"].get("configure_platform_launch_options").is_none() {
+    // one that never opened takes its defaults for what's missing
+    let unsaved = never_opened(custom_root)?;
+    if !unsaved && cur["Importer"].get("configure_platform_launch_options").is_none() {
         return Err(Error::NotSetUp("This XXMI Launcher can't start Steam games. Open XXMI Launcher once so it updates, then try again".into()));
     }
     let mut patch = serde_json::json!({ "Importer": { "game_launch": "STEAM" } });
-    if cur["Importer"]["process_timeout"].as_u64().is_some_and(|t| t < STEAM_PROCESS_TIMEOUT) {
+    if cur["Importer"]["process_timeout"].as_u64().map_or(unsaved, |t| t < STEAM_PROCESS_TIMEOUT) {
         patch["Importer"]["process_timeout"] = STEAM_PROCESS_TIMEOUT.into();
     }
     set_importer_config(custom_root, code, &patch)
@@ -433,6 +444,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Open the XXMI Launcher window.
 pub fn open(custom_root: Option<&str>) -> Result<()> {
+    crate::sandbox::refuse(crate::sandbox::NO_XXMI)?;
     let root = require_root(custom_root)?;
     let exe = exe_path(&root);
     crate::launch::shell_start(&exe, "", &root.join("Resources").join("Bin"))
@@ -609,6 +621,28 @@ mod ojson {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Installed by gachamod and never opened: the first Play of a Steam copy goes through Steam. An XXMI that saved its
+    /// settings without the Steam options is too old for it.
+    #[test]
+    fn a_new_xxmi_starts_a_steam_copy() {
+        let root = std::env::temp_dir().join(format!("gm-xxmi-steam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let at = root.to_string_lossy().into_owned();
+        crate::xxmi_setup::write_config(&root, &[crate::xxmi_setup::Target { code: "ZZMI".into(), game_dir: Some(game) }]).unwrap();
+        assert!(starts_exe(Some(&at), "ZZMI"));
+        launch_through_steam(Some(&at), "ZZMI").unwrap();
+        assert!(!starts_exe(Some(&at), "ZZMI"));
+        let imp = importer_config(Some(&at), "ZZMI").unwrap()["Importer"].clone();
+        assert_eq!((&imp["game_launch"], &imp["process_timeout"]), (&json!("STEAM"), &json!(STEAM_PROCESS_TIMEOUT)));
+        let old = json!({ "Launcher": {}, "Packages": { "packages": {} }, "Importers": { "ZZMI": { "Importer": { "game_folder": "" } } } });
+        std::fs::write(root.join(CONFIG_FILE), old.to_string()).unwrap();
+        *CACHE.lock().unwrap() = None;
+        assert!(matches!(launch_through_steam(Some(&at), "ZZMI"), Err(Error::NotSetUp(m)) if m.contains("can't start Steam games")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     // A trimmed copy of a real config (paths use "Player"), written the way XXMI writes it: 4 spaces, Python escapes.
     const FIXTURE: &str = r###"{

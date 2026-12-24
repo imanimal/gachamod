@@ -4,7 +4,7 @@
 // option outside those two, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
 import { useState } from "react";
 import { type GameId, type LiveGroup, type LiveMod, type MenuSettings } from "../../lib/api";
-import { Badge, Button, Checkbox, Fill, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
+import { Badge, Button, Fill, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
 import { useProgress } from "../../lib/progress";
 import { KeyClashNote } from "./KeyClash";
 import { MenuKeyFields } from "./MenuKeyFields";
@@ -12,19 +12,21 @@ import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { makeLive, patchMenu, pickLive, reloadLive, setAll, setTester, stopLive, useLive, useLiveError } from "./data";
 import "./ingame.css";
-import { TilePic, useAdultBlur } from "./TilePic";
+import { TilePic, useAdultView } from "./TilePic";
+import { notLoadedTip } from "./reloadLine";
+import { autoReloadPref } from "../../lib/reload";
 import { go, goIn, reloadKeyOf, useGames } from "../../lib/store";
 import { openGameCheck } from "../../lib/feedback";
 import { AdminRow } from "../settings/Feedback";
-import { ReloadAfterChangeSwitch } from "../settings/Sections";
 import { menuHandler } from "../../ui/ContextMenu";
 import { gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
+import type { NsfwMode } from "../../lib/prefs";
 
 
 export function InGamePanel({ game }: { game: GameId }) {
   const info = useLive(game);
-  const blurOf = useAdultBlur(game);
+  const viewOf = useAdultView(game);
   const name = gameName(useGames().find((g) => g.id === game)) || t("this game");
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (key: string, job: () => Promise<unknown>) => { setBusy(key); try { await job(); } finally { setBusy(null); } };
@@ -53,7 +55,6 @@ export function InGamePanel({ game }: { game: GameId }) {
           {busy === "all" && <Fill value={switching} />}
         </div>
       )}
-      {on && <div className="live-all"><ReloadAfterChangeSwitch size="sm" label={t("Reload mods after each change")} /></div>}
       {on && info?.blocked && <Blocked game={game} menu={info.menu} drawn={info.allowed} />}
       {on && <KeyClashNote game={game} />}
       {on && info && <MenuOptions game={game} name={name} menu={info.menu} drawn={info.allowed} checked={info.checked} />}
@@ -61,7 +62,7 @@ export function InGamePanel({ game }: { game: GameId }) {
       {info && info.groups.length > 0 && (
         <div className="live-list">
           {info.groups.map((g) => (
-            <LiveRow key={g.group} game={game} g={g} busy={busy} run={run} blurOf={blurOf} />
+            <LiveRow key={g.group} game={game} g={g} blocked={info.blocked} busy={busy} run={run} viewOf={viewOf} />
           ))}
         </div>
       )}
@@ -136,8 +137,7 @@ function MenuOptions({ game, name, menu, drawn, checked }:
         </div>
       )}
       <MenuKeyFields game={game} menu={menu} />
-      {drawn && <Checkbox checked={menu.fastSave} onChange={(fastSave) => set({ fastSave })} label={t("Show skins picked in the game right away")}
-        title={t("A skin picked in the game's menu shows here within a second, not a minute. Changes the save interval in d3dx.ini")} />}
+
       {!drawn && (
         <p className="hint row"><span>{t("The menu over the game needs borderless or windowed mode. For exclusive fullscreen, turn on tester options.")}</span>
           <Button size="sm" variant="ghost" icon="settings" onClick={() => void setTester(true)}
@@ -149,9 +149,10 @@ function MenuOptions({ game, name, menu, drawn, checked }:
   );
 }
 
-function LiveRow({ game, g, busy, run, blurOf }: { game: GameId; g: LiveGroup; busy: string | null; run: (k: string, job: () => Promise<unknown>) => Promise<void>;
-  blurOf: (modId: string, name: string) => boolean }) {
+function LiveRow({ game, g, blocked, busy, run, viewOf }: { game: GameId; g: LiveGroup; blocked: boolean; busy: string | null; run: (k: string, job: () => Promise<unknown>) => Promise<void>;
+  viewOf: (modId: string, name: string) => NsfwMode }) {
   const pick = (slot: number) => void run(`pick-${g.group}`, () => pickLive(game, g, slot));
+  const auto = autoReloadPref(game).use() && !blocked;
   return (
     <div className="live-row">
       <div className="live-row-h">
@@ -169,14 +170,16 @@ function LiveRow({ game, g, busy, run, blurOf }: { game: GameId; g: LiveGroup; b
           <span className="live-thumb"><Icon name="block" /></span>
           <span className="live-chip-t">{t("None")}</span>
         </button>
-        {g.mods.map((m) => <Chip key={m.modId} m={m} on={g.active === m.slot} busy={busy === `pick-${g.group}`} blur={blurOf(m.modId, m.name)} onPick={() => pick(m.slot)}
+        {g.mods.map((m) => <Chip key={m.modId} m={m} on={g.active === m.slot} busy={busy === `pick-${g.group}`} view={viewOf(m.modId, m.name)} onPick={() => pick(m.slot)}
+          title={m.needsReload && m.enabled ? notLoadedTip(m.name, reloadKeyOf(game), auto) : t("Show {name}", { name: m.name })}
           onStop={() => void run(`stop-${g.group}`, () => stopLive(game, [m.modId], m.name))} />)}
       </div>
     </div>
   );
 }
 
-function Chip({ m, on, busy, blur, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; blur: boolean; onPick: () => void; onStop: () => void }) {
+/** `title`: its tip while another one shows. */
+function Chip({ m, on, busy, view, title, onPick, onStop }: { m: LiveMod; on: boolean; busy: boolean; view: NsfwMode; title: string; onPick: () => void; onStop: () => void }) {
   const menu = menuHandler(() => [
     { label: t("Show in game"), icon: "eye", disabled: on || busy, onClick: onPick },
     { label: t("View in Mods"), icon: "mods", onClick: () => go({ view: "library", modId: m.modId }) },
@@ -185,8 +188,8 @@ function Chip({ m, on, busy, blur, onPick, onStop }: { m: LiveMod; on: boolean; 
   return (
     <button type="button" role="radio" aria-checked={on} className={`live-chip${on ? " on" : ""}${m.enabled ? "" : " is-off"}`} disabled={busy} onClick={onPick}
       onContextMenu={menu}
-      title={on ? t("{name} is showing", { name: m.name }) : m.enabled ? t("Show {name}", { name: m.name }) : t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })}>
-      <span className={`live-thumb${blur ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
+      title={on ? t("{name} is showing", { name: m.name }) : m.enabled ? title : t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })}>
+      <span className={`live-thumb${view === "blur" ? " blur" : ""}`}><TilePic view={view} preview={m.preview} thumb={m.thumb} /></span>
       <span className="live-chip-t">{m.name}</span>
       {on && <Icon name="check" className="live-chip-on" />}
     </button>

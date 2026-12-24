@@ -1,13 +1,15 @@
-// The Default theme's opening, in grey glass. The hold screen is Default's background with the tip in Geist. On play
-// the tip blurs away and "gachamod" comes into focus letter by letter, with a short bar in the game's colour beside it
+// The Default theme's opening, in grey glass, on Default's background: "gachamod" comes into focus letter by letter, with
+// a short bar in the game's colour beside it
 // (the mark the sidebar puts on the open page). Then the screen turns to frosted glass with the app showing through,
 // the word lifts off, and the frost clears to the app. The frost is the app itself blurred (a filter the compositor
 // runs) under the stage's colour thinning out, never a backdrop blur, which drops frames when it fades. With the GPU
 // option off the app isn't blurred, so the glass just thins out. In another theme the grey is that theme's background
 // and text, and the bar its colour. Owner: SHELL area.
-import type { Intro } from "../types";
+import type { First, Intro, View } from "../types";
+import { fade, plate } from "../draw";
 
 const WORD = "gachamod";
+const GEIST = `"Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 /** Each letter comes into focus this long after the one before. */
 const STAGGER = 32;
 const LETTERS_IN = 150;
@@ -37,7 +39,33 @@ function alpha(color: string, a: number): string {
   return m ? `rgb(${m[1]} ${m[2]} ${m[3]} / ${a})` : `rgb(16 16 18 / ${a})`;
 }
 
+/** Before it plays: the word with its bar over the ring, small, in Geist. */
+function first({ W, H, scheme, tint }: View): First {
+  const bg = tint?.bg ?? (scheme === "light" ? "#fbfbfb" : "#101012"), ink = tint?.ink ?? (scheme === "light" ? "#18181b" : "#f2f2f3");
+  const name: First["name"] = { font: ["600", 34, GEIST], ink, y: -60, space: -0.045 };
+  return {
+    bg,
+    scene(g) { g.fillStyle = bg; g.fillRect(0, 0, W, H); },
+    ring: { r: 21, w: 2.6, color: ink },
+    name,
+    tip: { font: ["450", 17, GEIST], ink: fade(ink, 0.78), y: 52, lead: 28, space: 0.005 },
+    icon: { size: 24, ink: fade(ink, 0.6), at: "ring" },
+    key: { font: ["550", 13.6, GEIST], ink: fade(ink, 0.78), h: 21, pad: 6, plate(g, x, y, w, h) { plate(g, x, y, w, h, 6, null, fade(ink, 0.26)); } },
+    around(g) {
+      const [weight, px, family] = name.font;
+      g.font = `${weight} ${px}px ${family}`; g.letterSpacing = `${name.space! * px}px`;
+      const wide = g.measureText(WORD).width;
+      g.fillStyle = tint?.mark ?? markColor();
+      g.beginPath(); g.roundRect(-wide / 2 - 0.375 * px, name.y - 0.45 * px, 0.075 * px, 0.72 * px, px); g.fill();
+    },
+  };
+}
+
 export const intro: Intro = {
+  length: CLEAR,
+  from: LETTERS_IN - 20,
+  first,
+
   build({ stage, tint }) {
     stage.style.setProperty("--gl-mark", tint?.mark ?? markColor());
     const grain = document.createElement("div");
@@ -56,7 +84,7 @@ export const intro: Intro = {
     stage.append(grain, word);
   },
 
-  async play({ stage, tip, app }) {
+  async play({ stage, app }) {
     const word = stage.querySelector<HTMLElement>(".gl-word");
     const bar = stage.querySelector<HTMLElement>(".gl-bar");
     const grain = stage.querySelector<HTMLElement>(".gl-grain");
@@ -66,8 +94,6 @@ export const intro: Intro = {
     const at = (delay: number, duration: number, easing = OUT): KeyframeAnimationOptions => ({ delay, duration, easing, fill: "both" });
     const all: Animation[] = [];
 
-    all.push(tip.animate([{ opacity: 1, filter: "blur(0px)", transform: "none" }, { opacity: 0, filter: "blur(6px)", transform: "translateY(-4px)" }],
-      at(0, 220, "ease-in")));
     letters.forEach((s, i) => all.push(s.animate(
       [{ opacity: 0, filter: "blur(12px)", transform: "translateY(.2em)" }, { opacity: 1, filter: "blur(0px)", transform: "none" }],
       at(LETTERS_IN + i * STAGGER, LETTER))));
@@ -82,7 +108,11 @@ export const intro: Intro = {
       { offset: FROSTED / CLEAR, backgroundColor: alpha(bg, 0.45), easing: "cubic-bezier(.4, 0, .2, 1)" },
       { offset: 1, backgroundColor: alpha(bg, 0) },
     ], { duration: CLEAR, fill: "both" }));
-    if (grain) all.push(grain.animate([{ opacity: 1 }, { opacity: 0 }], at(FROSTED, CLEAR - FROSTED, "ease-in")));
+    // (the grain comes in with the letters: the first screen before has none)
+    if (grain) all.push(grain.animate([
+      { offset: 0, opacity: 0 }, { offset: LETTERS_IN / CLEAR, opacity: 0 }, { offset: (LETTERS_IN + LETTER) / CLEAR, opacity: 1 },
+      { offset: FROSTED / CLEAR, opacity: 1, easing: "ease-in" }, { offset: 1, opacity: 0 },
+    ], { duration: CLEAR, fill: "both" }));
     // the app under the glass: blurred and a little close, then sharp as the glass clears
     const blur = (px: number, sat: number) => (gpu ? { filter: `blur(${px}px) saturate(${sat})` } : {});
     all.push(app.animate([

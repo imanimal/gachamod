@@ -9,10 +9,10 @@ use std::time::Duration;
 const GB: &str = "https://gamebanana.com/apiv11";
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct RemoteFile { pub id: u64, pub name: String, pub size: u64, pub md5: Option<String>, pub added: i64, pub archived: bool }
+pub(crate) struct RemoteFile { pub id: u64, pub name: String, pub size: u64, pub md5: Option<String>, pub added: i64, pub archived: bool, pub about: String }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct RemoteMod { pub id: u64, pub files: Vec<RemoteFile>, pub thumb: Option<String>, pub image: Option<String> }
+pub(crate) struct RemoteMod { pub id: u64, pub files: Vec<RemoteFile>, pub thumb: Option<String>, pub image: Option<String>, pub text: String }
 
 fn num(v: &Value) -> Option<u64> { v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())) }
 fn text(v: &Value) -> Option<String> { v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from) }
@@ -29,12 +29,46 @@ pub(crate) fn parse_multi(json: &str) -> Option<Vec<RemoteMod>> {
             md5: text(&f["_sMd5Checksum"]),
             added: num(&f["_tsDateAdded"]).unwrap_or(0) as i64,
             archived: f["_bIsArchived"].as_bool().unwrap_or(false),
+            about: text(&f["_sDescription"]).unwrap_or_default(),
         })).collect()).unwrap_or_default();
         let img = &m["_aPreviewMedia"]["_aImages"][0];
         let base = text(&img["_sBaseUrl"]).filter(|b| b.starts_with("https://"));
         let at = |k: &str| base.as_ref().zip(text(&img[k])).map(|(b, f)| format!("{b}/{f}"));
-        Some(RemoteMod { id, files, thumb: at("_sFile220").or_else(|| at("_sFile")), image: at("_sFile530").or_else(|| at("_sFile")) })
+        Some(RemoteMod { id, files, text: text(&m["_sText"]).unwrap_or_default(), thumb: at("_sFile220").or_else(|| at("_sFile")), image: at("_sFile530").or_else(|| at("_sFile")) })
     }).collect())
+}
+
+/// Passwords a page gives for its archives ("password: x", "password is x", "解压密码x"), as `passwordsIn` in
+/// src/lib/gamebanana.ts reads them for a download from its page. Tried only on an archive that asks for one.
+pub(crate) fn passwords_in(html: &str) -> Vec<String> {
+    const WORDS: [&str; 11] = ["password", "pass word", "passcode", "解压码", "密码", "密碼", "パスワード", "비밀번호", "пароль", "contraseña", "senha"];
+    let mut plain = String::with_capacity(html.len());
+    let mut tag = false;
+    for c in html.replace("&nbsp;", " ").chars() {
+        match c { '<' => { tag = true; plain.push('\n'); } '>' if tag => tag = false, _ if !tag => plain.push(c), _ => {} }
+    }
+    // one lowercase letter per letter, so places in both are the same
+    let (text, low): (Vec<char>, Vec<char>) = plain.chars().map(|c| (c, c.to_lowercase().next().unwrap_or(c))).unzip();
+    let starts = |at: usize, w: &str| w.chars().enumerate().all(|(i, c)| low.get(at + i) == Some(&c));
+    let skip = |mut at: usize| { while matches!(text.get(at), Some(' ' | '\t')) { at += 1; } at };
+    let mut out: Vec<String> = Vec::new();
+    for at in 0..text.len() {
+        let Some(w) = WORDS.iter().find(|w| starts(at, w)) else { continue };
+        if w.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == 'п') && at > 0 && low[at - 1].is_alphanumeric() { continue; }
+        let mut i = skip(at + w.chars().count());
+        for link in ["is", "es", "为", "為", "是", "=", ":", "："] {
+            let end = i + link.chars().count();
+            if starts(i, link) && !(link.is_ascii() && link.len() == 2 && low.get(end).is_some_and(|c| c.is_alphanumeric())) { i = skip(end); break; }
+        }
+        if matches!(text.get(i), Some('"' | '\'' | '“' | '「')) { i += 1; }
+        let part = |c: char| c.is_alphanumeric() || "_@#$%^&*+!?-".contains(c);
+        let found: String = text[i..].iter().enumerate().take_while(|(k, c)| *k < 41 && (part(**c) || *k > 0 && **c == '.')).map(|(_, c)| *c).collect();
+        if found.chars().count() < 2 { continue; }
+        let found = found.trim_end_matches(['.', '!', '?']).to_string();
+        if !found.is_empty() && !out.contains(&found) { out.push(found); }
+    }
+    out.truncate(6);
+    out
 }
 
 /// The file to download: the shared one when it is still there (archived files too), else a live file with the same
@@ -67,6 +101,7 @@ pub(crate) fn apply(reqs: &mut Vec<QueueRequest>, info: &HashMap<u64, RemoteMod>
         r.file_name = f.name.clone();
         r.size = f.size;
         r.md5 = f.md5.clone();
+        r.meta.passwords = passwords_in(&format!("{}\n{}", f.about, m.text));
         if let Some(src) = r.meta.source.as_mut() {
             src.file_id = Some(f.id);
             src.file_name = Some(f.name.clone());
@@ -76,6 +111,8 @@ pub(crate) fn apply(reqs: &mut Vec<QueueRequest>, info: &HashMap<u64, RemoteMod>
         if r.meta.preview_url.is_none() { r.meta.preview_url = m.image.clone(); }
         true
     });
+    // files that are gone can both come down to the page's newest one: that is one download for all their mods
+    for r in std::mem::take(reqs) { super::add_request(reqs, r); }
     let list = |v: &[String]| if v.len() > 3 { format!("{}, and {} more", v[..3].join(", "), v.len() - 3) } else { v.join(", ") };
     let mut notes = Vec::new();
     if newer > 0 {
@@ -96,7 +133,7 @@ pub async fn resolve(http: &reqwest::Client, reqs: &mut Vec<QueueRequest>) -> Ve
     let mut unknown = HashSet::new();
     for chunk in ids.chunks(50) {
         let csv = chunk.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-        let url = format!("{GB}/Mod/Multi?_csvRowIds={csv}&_csvProperties=_idRow,_aFiles,_aPreviewMedia");
+        let url = format!("{GB}/Mod/Multi?_csvRowIds={csv}&_csvProperties=_idRow,_aFiles,_aPreviewMedia,_sText");
         let body = match http.get(&url).timeout(Duration::from_secs(20)).send().await {
             Ok(r) if r.status().is_success() => r.text().await.ok(),
             _ => None,

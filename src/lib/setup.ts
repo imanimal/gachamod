@@ -3,8 +3,8 @@
 // window comes back to the front. Every place that offers setup uses this: the first start, Settings, Games, and a
 // download that had nowhere to go. Owner: SYSTEM area.
 import { useSyncExternalStore } from "react";
-import { dialogs, errorText, games as gamesApi, xxmi, type GameId, type GameState, type SetupProgress } from "./api";
-import { allGames, setGames } from "./store";
+import { dialogs, errorEnglish, errorText, games as gamesApi, xxmi, type GameId, type GameState, type SetupProgress } from "./api";
+import { allGames, go, setGames } from "./store";
 import { held } from "./tauri";
 import { toast } from "../ui/toast";
 import { gameName } from "./games";
@@ -48,10 +48,13 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
     const list = await xxmi.install(ids);
     setGames(list);
     put({ running: false, step: null });
-    const ready = list.filter((g) => hasMods(g) && !before.has(g.id));
+    // asked for by name (Install again after something removed the launcher): that game counts, ready before or not
+    const ready = list.filter((g) => hasMods(g) && (ids?.length ? ids.includes(g.id) : !before.has(g.id)));
     toast(ready.length === 1 ? t("The game is ready for mods")
       : ready.length ? tn(ready.length, "{n} game is ready for mods", "{n} games are ready for mods")
-      : t("XXMI Launcher is installed, ready for games you install later"));
+      : t("XXMI Launcher is installed, ready for games you install later"), false,
+      // nothing to play with yet: the next step is a first mod
+      ready.length && ready.every((g) => !g.modCount) ? { label: t("Browse mods"), run: () => go("browse") } : undefined);
     return list;
   } catch (e) {
     const msg = errorText(e);
@@ -153,6 +156,28 @@ export async function getReady(id: GameId): Promise<boolean> {
     toast(t("Still no Mods folder for this game. Install a 3DMigoto loader for it, then pick the Mods folder next to the loader's d3dx.ini"), false, pick);
   }
   return false;
+}
+
+/** Pick a game's own folder by hand, or its exe with `exeIn`, the folder to look in first. A folder without the game in
+ *  it is refused by the exe's name (gacha-core games.rs save_paths); where a copy with another exe name can be used, the
+ *  message says so and gets the button that picks the exe. True when one was set. */
+export async function pickGameFolder(id: GameId, exeIn?: string): Promise<boolean> {
+  const g = allGames().find((x) => x.id === id);
+  if (!g) return false;
+  let picked: string | null = null;
+  try {
+    picked = exeIn ? (await dialogs.pickFiles({ title: t("{game}'s exe", { game: gameName(g) }), extensions: ["exe"], defaultPath: exeIn }))?.[0] ?? null
+      : await dialogs.pickFolder(t("{game}'s game folder", { game: gameName(g) }));
+    if (!picked) { if (!("__TAURI_INTERNALS__" in window)) toast(t("Picking folders works in the app")); return false; }
+    // the row shows the new path
+    setGames(await gamesApi.setPaths(id, { gameDir: picked, importerDir: g.importerDir, modsDir: g.modsDir, viaXxmi: g.viaXxmi }));
+    return true;
+  } catch (e) {
+    const dir = picked;
+    const byExe = !!dir && /or the game's exe if it has another name$/.test(errorEnglish(e));
+    toast(errorText(e), true, byExe ? { label: t("Pick the exe"), run: async () => { await pickGameFolder(id, dir); } } : undefined);
+    return false;
+  }
 }
 
 /** Pick a game's Mods folder by hand (the way past detection). True when one was set. */

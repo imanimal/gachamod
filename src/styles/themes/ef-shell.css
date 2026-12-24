@@ -16,6 +16,7 @@
   .crumb::before { content: "//"; letter-spacing: 0; color: #6a6a6a; }
   .crumb-view { display: inline-flex; align-items: center; gap: .4rem; color: #f4f4f4; }
   .crumb-view::before { content: ""; width: 6px; height: 6px; background: var(--acc); animation: efBlink 1.6s steps(1) infinite; }
+  .crumb-view[data-wait]::before { visibility: hidden; } /* the loading ring stands there */
   .sp { display: flex; align-items: center; padding: 0 1.2rem; overflow: hidden; }
   .sp .glyphs { flex: 1; color: #3b3b3b; pointer-events: none; }
   .titlebar > .ibtn { color: #9a9a9a; }
@@ -35,7 +36,8 @@
   .player-card .player-av { outline: 0; border-radius: 4px; box-shadow: 0 0 0 2px #262626, 0 0 0 3px rgb(255 255 255 / .4); }
   .player-text { padding-top: 1.35rem; }
   .player-name { font-weight: 600; }
-  .player-title { color: #9a9a9a; font-weight: 500; }
+  .player-title { color: #c4c4c4; font-weight: 500; }
+  .player-card:hover .player-title { color: #d0d0d0; }
   .player-uid { border-radius: 2px; border: 0; background: transparent; color: #7d7d7d; padding: 0; font-size: .66em; letter-spacing: .06em; }
   /* the nav is a numbered list unless a custom layout asks for the grid (data-nav="grid") */
   .side-nav { counter-reset: efnv; gap: 2px; }
@@ -68,7 +70,7 @@
   .nv.on .i, .nv.on .nv-t::before { color: var(--on-accent); }
   .nv-b { border-radius: 2px; background: #f4f4f4; color: #111; font-weight: 700; }
   .nv.on .nv-b { background: #111; color: var(--acc-text, var(--acc)); }
-  .nv-b.t-bad { background: var(--red); color: #fff; }
+  .nv-b.t-bad { background: #c8323a; color: #fff; }
   .nv-b.t-run { background: var(--lime); color: #111; }
   .nv-b.t-run:empty { border-radius: 1px; }
   .nv-b.t-run::after { border-radius: 1px; border-color: var(--lime); }
@@ -91,7 +93,7 @@
   .side-game-add:hover { background: var(--acc); color: var(--on-accent); box-shadow: none; }
   .side-g { border-radius: 4px; }
   .side-g.running::after { border-radius: 1px; background: var(--lime); border-color: var(--stage); }
-  .side-h { font-size: .62rem; font-weight: 600; letter-spacing: .16em; color: #7d7d7d; }
+  .side-h { font-size: .62rem; font-weight: 600; letter-spacing: .16em; color: #8c8c8c; }
   .side-h::before { content: "// "; }
   .side-prof-h { padding-left: .3rem; background: linear-gradient(rgb(255 255 255 / .14) 0 0) 0 100% / 100% 1px no-repeat; padding-bottom: .15rem; }
   .side-hk { border-radius: 50%; color: #9a9a9a; }
@@ -139,7 +141,8 @@
   .play-btn.btn-primary::after { display: none; }
   .play-btn.btn-primary > .i:first-child { width: .95em; height: .95em; padding: .38em; --i-solid: 1; --i-add: .65px; color: var(--acc-text, var(--acc)); }
   .play-btn.btn-lg::before { margin-left: -.6rem; margin-right: .2rem; }
-  .side[data-collapsed] .play-btn.btn-lg::before { display: none; }
+  /* the longer words of a start and a run take the line's place */
+  .side[data-collapsed] .play-btn.btn-lg::before, .side .play:is(.starting, .running) .play-btn.btn-lg::before { display: none; }
   .play-btn.btn-primary:hover:not(:disabled) { outline-color: #f4f4f4; }
   /* .ibtn in these selectors outranks ef.css's .ibtn.btn-primary, which loads after this file */
   .play .ibtn.play-more { width: 2.85rem; height: 2.85rem; border-radius: 50%; background: #f4f4f4; color: #111; outline: 1px solid transparent; outline-offset: 2px; box-shadow: none; filter: none; }
@@ -150,7 +153,8 @@
   .play.running .play-btn .btn-t { background: var(--lime); padding: .15rem .5rem; border-radius: 2px; }
   .play.running .play-btn > .i:first-child { background: #111; color: var(--lime); --i-solid: 0; }
   .play.running .ibtn.play-more:not(:hover, .on) { background: #2b2b2b; color: var(--lime); }
-  .play.starting .play-btn { background: var(--stripes); background-size: 34px 34px; animation: efMarch .8s linear infinite; }
+  .play.starting .play-btn { background: var(--stripes); background-size: 34px 34px; animation: efMarch .8s linear infinite; font-size: 1em; letter-spacing: .02em; }
+  .side .play:is(.starting, .running) .play-btn { padding-left: .8rem; }
   .play.starting .play-btn .btn-t { background: var(--acc); padding: .15rem .5rem; border-radius: 2px; }
   .play-btn.play-setup { justify-content: center; font-size: .95em; text-transform: none; letter-spacing: 0; }
   .play-big .play-btn.btn { height: 3rem; }

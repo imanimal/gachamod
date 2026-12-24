@@ -1,26 +1,27 @@
-// Genshin Impact's opening: a night sky over Teyvat. The tip waits on deep indigo with a few faint stars. Then the
-// sky wakes: stars fade in and twinkle, the tip breaks up into gold dust from left to right, a constellation links
-// itself up in gold round the middle and a gold astrolabe blooms there and turns. The sky then opens from the centre of
-// the astrolabe through a widening circle with a soft gold edge, the stars drifting outward, and the app settles in
-// behind it. The sky is one canvas, drawn once for the hold and every frame only while the intro plays.
+// Genshin Impact's opening: a night sky over Teyvat on deep indigo. The sky wakes: stars fade in and twinkle, a
+// constellation links itself up in gold round the middle and a gold astrolabe blooms there and turns. The sky then opens
+// from the centre of the astrolabe through a widening circle with a soft gold edge, the stars drifting outward, and the
+// app settles in behind it. The sky is one canvas.
 // In another theme (ctx.tint) the indigo, cream and gold become that theme's ground, ink and colour.
 // Owner: SHELL area.
+import { plate, seeded, TAU, type G } from "../draw";
 import { mixHex, rgbOf } from "../tint";
-import type { Intro, IntroCtx, IntroTint } from "../types";
+import type { First, Intro, IntroCtx, IntroTint, View } from "../types";
 
 const BG = "#0d1328";
 const INK = "#ece5d8";
+const LAILA = `"Laila", "Manrope", "Segoe UI", system-ui, sans-serif`;
 
 /** When each part runs, in ms from the start of play. */
 const T = {
-  tip: [40, 600],     // the tip's dissolve sweeps across it
   link: 150,          // the constellation starts linking up
   linkFor: 680,       // and takes this long along its main line
   astro: [300, 900],  // the astrolabe draws itself
   open: [860, 1860],  // the sky opens
 } as const;
+/** Where the opening starts in them. */
+const FROM = T.link - 30;
 
-const TAU = Math.PI * 2;
 const GOLD = "211, 188, 142";
 const COLS = ["246, 243, 255", "198, 214, 255", "255, 236, 204"]; // star colours: white, blue, warm
 
@@ -70,11 +71,11 @@ function palette({ bg, ink, mark, light }: IntroTint): Pal {
     links between them, and how many stars make the main line (the rest are its branch). */
 interface Shape { nodes: [number, number, number][]; links: [number, number][]; chain: number }
 
-/** A new constellation each start. A line of 7 to 10 stars runs part way round a ring that keeps clear of the tip and
-    of the window's edges, starting anywhere and going either way, with jittered spacing and depth. One or two stars
+/** A new constellation each start. A line of 7 to 10 stars runs part way round a ring that keeps clear of the astrolabe
+    and of the window's edges, starting anywhere and going either way, with jittered spacing and depth. One or two stars
     branch off a middle star, sideways and in or out wherever there's room. Links run in order, each from a star
     already lit, so the branch grows while the main line goes on. */
-function constellation(rnd = Math.random): Shape {
+function constellation(rnd: () => number): Shape {
   const m = 7 + Math.floor(rnd() * 4);
   const dir = rnd() < 0.5 ? 1 : -1;
   const step = (Math.PI * (1.05 + rnd() * 0.5)) / (m - 1);
@@ -108,9 +109,7 @@ function constellation(rnd = Math.random): Shape {
   return { nodes, links, chain: m };
 }
 
-type G = CanvasRenderingContext2D;
 interface Star { u: number; v: number; z: number; r: number; a: number; tw: number; ph: number; deep: number; col: number; at: number; hold: number; spark: boolean }
-interface Mote { x: number; y: number; at: number; life: number; vx: number; vy: number; r: number; ph: number; gold: boolean }
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const span = (t: number, a: number, b: number) => clamp((t - a) / (b - a));
@@ -118,16 +117,6 @@ const smooth = (x: number) => x * x * (3 - 2 * x);
 const outCubic = (x: number) => 1 - (1 - x) ** 3;
 const inOutCubic = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const rgba = (rgb: string, a: number) => `rgba(${rgb}, ${a})`;
-
-/** The same sky every time (a seeded random). */
-function seeded(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function sprite(size: number, paint: (g: G, s: number) => void) {
   const c = document.createElement("canvas");
@@ -152,6 +141,7 @@ const sparkSprite = (rgb: string, glow: string, c: Pal) => sprite(96, (g, s) => 
   g.fillStyle = gr; g.fill(STAR);
 });
 
+/** The same sky every time. */
 function makeStars(n: number): Star[] {
   const rnd = seeded(11);
   const stars: Star[] = [];
@@ -170,7 +160,7 @@ function makeStars(n: number): Star[] {
       tw: 1.4 + rnd() * 3.2, ph: rnd() * TAU, deep: rnd() < 0.3 ? 0.65 : 0.22, col: pick < 0.16 ? 1 : pick < 0.3 ? 2 : 0,
       at: rnd() * 620, hold: 0, spark });
   }
-  // the hold shows a few of the brightest, spread out and clear of the tip
+  // the first frame shows a few of the brightest, spread out and clear of the middle
   const held: Star[] = [];
   for (const s of [...stars].sort((p, q) => q.r * q.a - p.r * p.a)) {
     if (held.length >= 16) break;
@@ -183,53 +173,43 @@ function makeStars(n: number): Star[] {
   return stars;
 }
 
+/** The sky on a canvas, for a window of a size. */
 class Sky {
-  readonly canvas = document.createElement("canvas");
   private readonly g: G;
   private readonly light: boolean;
   private stars: Star[];
-  private motes: Mote[] = [];
   private W = 0; private H = 0; private dpr = 1;
   /** The constellation in px from the centre, and when each star lights and each link draws. */
   private pts: [number, number][] = [];
   private lit: number[] = [];
   private links: { a: number; b: number; t0: number; t1: number }[] = [];
-  private playing = false;
+  playing = false;
   private readonly c: Pal;
   private readonly glow: HTMLCanvasElement[];
   private readonly spark: HTMLCanvasElement[];
   private readonly glowGold: HTMLCanvasElement;
   private readonly sparkGold: HTMLCanvasElement;
   /** This start's constellation (kept through a resize). */
-  private readonly shape = constellation();
+  private readonly shape: Shape;
 
-  constructor(ctx: IntroCtx) {
-    const c = this.c = ctx.tint ? palette(ctx.tint) : OWN;
+  constructor(look: Pick<View, "tint" | "scheme" | "seed">, readonly canvas: HTMLCanvasElement, W: number, H: number, dpr: number) {
+    const c = this.c = look.tint ? palette(look.tint) : OWN;
     this.glow = c.glows.map((rgb) => glowSprite(rgb, c.glowA));
     this.spark = c.cols.map((rgb, i) => sparkSprite(rgb, c.glows[i]!, c));
     this.glowGold = glowSprite(c.glowGold, c.glowA);
     this.sparkGold = sparkSprite(c.gold, c.glowGold, c);
-    if (ctx.tint) {
-      // the tip's cream, gold and keys (gi.css)
-      const { ink, mark } = ctx.tint, st = ctx.stage.style;
-      st.setProperty("--gi-ink", ink); st.setProperty("--gi-gold", mark); st.setProperty("--gi-key", mixHex(mark, ink, 0.6));
-    }
-    this.canvas.className = "gi-sky";
-    this.canvas.setAttribute("aria-hidden", "true");
-    this.g = this.canvas.getContext("2d")!;
-    this.light = ctx.scheme === "light";
-    ctx.stage.prepend(this.canvas);
-    this.size();
+    this.g = canvas.getContext("2d")!;
+    this.light = look.scheme === "light";
+    this.shape = constellation(seeded(look.seed));
+    this.size(W, H, dpr);
     this.stars = makeStars(Math.round(clamp((this.W * this.H) / 4200, 140, 380)));
-    this.frame(0);
-    window.addEventListener("resize", () => { this.size(); if (!this.playing) this.frame(0); }, { signal: ctx.signal });
   }
 
-  private size() {
-    this.W = Math.max(1, innerWidth); this.H = Math.max(1, innerHeight);
-    this.dpr = Math.min(2, devicePixelRatio || 1);
-    this.canvas.width = Math.round(this.W * this.dpr); this.canvas.height = Math.round(this.H * this.dpr);
-    // the constellation: an ellipse that keeps clear of the tip and of the window's edges
+  size(W: number, H: number, dpr: number) {
+    this.W = Math.max(1, W); this.H = Math.max(1, H);
+    this.dpr = dpr;
+    this.canvas.width = Math.round(this.W * dpr); this.canvas.height = Math.round(this.H * dpr);
+    // the constellation: an ellipse that keeps clear of the astrolabe and of the window's edges
     const U = Math.min(this.W, this.H);
     const ax = Math.min(this.W * 0.42, U * 0.74), ay = Math.min(this.H * 0.4, U * 0.42);
     const { nodes, links, chain } = this.shape;
@@ -246,48 +226,11 @@ class Sky {
     });
   }
 
-  /** The tip turns to gold dust where its dissolve passes (read once, when play starts). */
-  private dust(tip: HTMLElement) {
-    const box = tip.getBoundingClientRect();
-    if (!box.width) return;
-    const rects = [...(tip.querySelector(".splash-tip-t")?.getClientRects() ?? [])];
-    const icon = tip.querySelector(".splash-tip-i")?.getBoundingClientRect();
-    const area = rects.reduce((n, r) => n + r.width * r.height, 0);
-    const n = Math.round(clamp(area / 150, 50, 150));
-    const rnd = Math.random;
-    for (let i = 0; i < n; i++) {
-      let x: number, y: number;
-      const r = rects[Math.floor(rnd() * rects.length)];
-      if (icon && (rnd() < 0.14 || !r)) {
-        const a = rnd() * TAU, d = icon.width * (0.25 + rnd() * 0.75);
-        x = icon.left + icon.width / 2 + Math.cos(a) * d; y = icon.top + icon.height / 2 + Math.sin(a) * d;
-      } else if (r) {
-        x = r.left + rnd() * r.width; y = r.top + r.height * (0.25 + rnd() * 0.55);
-      } else continue;
-      // the sweep's soft edge passes a point a fraction u across the tip at (u + 0.25) / 1.5 of its run
-      const u = clamp((x - box.left) / box.width);
-      const at = T.tip[0] + (T.tip[1] - T.tip[0]) * ((u + 0.25) / 1.5) + (rnd() - 0.5) * 70;
-      const out = (x - this.W / 2) / this.W;
-      this.motes.push({ x, y, at, life: 650 + rnd() * 550, vx: (rnd() - 0.5) * 26 + out * 40, vy: -(14 + rnd() * 38),
-        r: 0.45 + rnd() * 0.9, ph: rnd() * TAU, gold: rnd() < 0.7 });
-    }
-  }
-
   play(ctx: IntroCtx): Promise<void> {
-    const { stage, tip, app, signal } = ctx;
+    const { stage, app, signal } = ctx;
     this.playing = true;
-    this.canvas.getAnimations().forEach((a) => a.finish());
-    this.dust(tip);
     this.frame(0);
     stage.style.background = "transparent"; // the canvas is the sky from here, so it can open
-
-    // a soft edge sweeps across the tip from the left, and the dust rises where it passes
-    const sweep = "linear-gradient(90deg, transparent 40%, #000 60%)";
-    tip.animate([
-      { maskImage: sweep, maskSize: "250% 100%", maskRepeat: "no-repeat", maskPosition: "100% 0", transform: "none", filter: "blur(0)", opacity: 1 },
-      { opacity: 1, offset: 0.75 },
-      { maskImage: sweep, maskSize: "250% 100%", maskRepeat: "no-repeat", maskPosition: "0% 0", transform: "translateY(-5px)", filter: "blur(1.2px)", opacity: 0 },
-    ], { duration: T.tip[1] - T.tip[0], delay: T.tip[0], easing: "linear", fill: "both" });
 
     // the app comes up out of the night and settles from slightly near
     const [o0, o1] = T.open;
@@ -314,7 +257,7 @@ class Sky {
   }
 
   /** One frame of the sky at t ms into play (0 is the hold). */
-  private frame(t: number) {
+  frame(t: number) {
     const { g, W, H, dpr, c } = this;
     const cx = W / 2, cy = H / 2, U = Math.min(W, H);
     const [o0, o1] = T.open;
@@ -366,7 +309,6 @@ class Sky {
 
     this.constellation(t, cx, cy, cr, sr, 1 + 1.15 * drift, 1 - smooth(span(tau, 0.3, 0.85)));
     this.astrolabe(t, cx, cy, U, open, tau);
-    this.drawDust(t);
 
     // the sky opens: a soft-edged hole from the centre, lit gold round its rim
     if (open > 0) {
@@ -562,28 +504,63 @@ class Sky {
     }
     g.restore();
   }
-
-  private drawDust(t: number) {
-    const { g } = this;
-    for (const m of this.motes) {
-      const age = t - m.at, p = age / m.life;
-      if (p <= 0 || p >= 1) continue;
-      const a = Math.sin(Math.PI * p) ** 0.7 * (0.65 + 0.35 * Math.sin(m.ph + t * 0.02));
-      const s = age / 1000, x = m.x + m.vx * s, y = m.y + m.vy * s - 18 * s * s;
-      g.globalAlpha = a * 0.55;
-      g.drawImage(m.gold ? this.glowGold : this.glow[2]!, x - m.r * 4, y - m.r * 4, m.r * 8, m.r * 8);
-      g.globalAlpha = a;
-      g.fillStyle = `rgb(${m.gold ? this.c.hi : this.c.cols[0]})`;
-      g.beginPath(); g.arc(x, y, m.r * 0.8, 0, TAU); g.fill();
-    }
-  }
 }
 
 const skies = new WeakMap<HTMLElement, Sky>();
 
+/** Before it plays: the ring is a small astrolabe with the tip's icon in it, and a gold rule with the star ends the tip. */
+function first({ W, H, ...look }: View): First {
+  const { tint } = look, c = tint ? palette(tint) : OWN, ink = tint?.ink ?? INK, gold = `rgb(${c.gold})`;
+  return {
+    bg: c.bg,
+    scene: (g) => new Sky(look, g.canvas, W, H, g.getTransform().a).frame(FROM),
+    ring: { r: 21.5, w: 1.7, color: tint?.mark ?? "#d3bc8e", rest: 0.4 },
+    name: { font: ["700", 34, LAILA], ink, y: -62 },
+    tip: { font: ["400", 18.2, LAILA], ink: rgba(rgbOf(ink).join(", "), 0.9), y: 52, lead: 31, space: 0.012 },
+    icon: { size: 22, ink: gold, at: "ring" },
+    key: {
+      font: ["500", 13.5, LAILA], ink: tint ? mixHex(tint.mark, tint.ink, 0.6) : "#e9d8b4", space: 0.05, h: 21, pad: 7,
+      plate(g, x, y, w, h) { plate(g, x, y, w, h, 3, rgba(c.gold, 0.07), rgba(c.gold, 0.55)); },
+    },
+    around(g, last) {
+      g.strokeStyle = gold; g.fillStyle = gold; g.lineCap = "round";
+      g.globalAlpha = 0.22; g.lineWidth = 0.7;
+      g.beginPath(); g.arc(0, 0, 18.9, 0, TAU); g.stroke();
+      g.globalAlpha = 0.8; g.lineWidth = 0.9;
+      g.beginPath();
+      for (const [x, y] of [[0, -1], [0, 1], [-1, 0], [1, 0]] as const) { g.moveTo(x * 21.6, y * 21.6); g.lineTo(x * 25.1, y * 25.1); }
+      g.stroke();
+      g.translate(0, last + 37);
+      for (const side of [-1, 1]) {
+        const l = g.createLinearGradient(side * 72, 0, side * 10, 0);
+        l.addColorStop(0, rgba(c.gold, 0)); l.addColorStop(1, rgba(c.gold, 0.6));
+        g.globalAlpha = 1; g.fillStyle = l;
+        g.fillRect(side < 0 ? -72 : 10, -0.5, 62, 1);
+      }
+      g.scale(10 / 24, 10 / 24); g.translate(-12, -12);
+      g.fillStyle = gold; g.fill(STAR);
+    },
+  };
+}
+
+/** The window's own sharpness, 2 at most: past it nobody sees more and every frame costs more. */
+const sharp = () => Math.min(2, devicePixelRatio || 1);
+
 export const intro: Intro = {
   bg: BG,
   ink: INK,
-  build(ctx) { skies.set(ctx.stage, new Sky(ctx)); },
-  play(ctx) { return (skies.get(ctx.stage) ?? new Sky(ctx)).play(ctx); },
+  length: T.open[1],
+  from: FROM,
+  first,
+  build(ctx) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "gi-sky";
+    canvas.setAttribute("aria-hidden", "true");
+    ctx.stage.prepend(canvas);
+    const sky = new Sky(ctx, canvas, innerWidth, innerHeight, sharp());
+    sky.frame(0);
+    window.addEventListener("resize", () => { sky.size(innerWidth, innerHeight, sharp()); if (!sky.playing) sky.frame(0); }, { signal: ctx.signal });
+    skies.set(ctx.stage, sky);
+  },
+  play(ctx) { return skies.get(ctx.stage)!.play(ctx); },
 };

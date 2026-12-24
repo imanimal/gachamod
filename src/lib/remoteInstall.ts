@@ -28,6 +28,10 @@ export const useRemoteInstall = () => useSyncExternalStore((f) => { start(); sub
 /** A pairing link from GameBanana's "Enroll & Pair" button. */
 export const isPairingLink = (url: string) => /^gachamod:(\/\/)?rdl(\/|%2f)/i.test((url ?? "").trim());
 
+/** The member id in a pairing link ("?" when it has none, and then Rust refuses the link). */
+export const pairingMember = (url: string) => /rdl(?:\/|%2f)+(\d+)/i.exec(url)?.[1] ?? "?";
+
+/** Pair from such a link. Only after askPairing said yes: any web page can send one. */
 export async function pairFromLink(url: string) {
   try {
     set(await call<RemoteState>("gb_remote_pair", { url }));

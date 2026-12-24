@@ -60,6 +60,10 @@ function flush() {
   if (lines.length) report.log(lines).catch(() => {});
 }
 
+/** The browser's own note that a box changed size while its ResizeObserver ran (Home's profile chips fit themselves in
+ *  one): the next frame settles it, so it's no error to report. */
+export const harmless = (message: string) => String(message).startsWith("ResizeObserver loop");
+
 /** An error in the window's code: logged and kept as a crash report (each message once per run, five at most). */
 export function reportError(e: unknown, where = "") {
   const err = e instanceof Error ? e : new Error(String(e));
@@ -96,7 +100,7 @@ export function installTelemetry(where: "main" | "overlay") {
   window.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" || e.pointerType === "touch") input("mouse"); }, true);
   window.addEventListener("keydown", (e) => { if (["Tab", "ArrowDown", "ArrowUp", "Enter"].includes(e.key)) input("keyboard"); }, true);
   window.addEventListener("gamepadconnected", () => input("controller"));
-  window.addEventListener("error", (e) => reportError(e.error ?? e.message));
+  window.addEventListener("error", (e) => { if (!harmless(e.message)) reportError(e.error ?? e.message); });
   window.addEventListener("unhandledrejection", (e) => reportError(e.reason, "unhandled"));
   for (const level of ["warn", "error"] as const) {
     const before = console[level].bind(console);

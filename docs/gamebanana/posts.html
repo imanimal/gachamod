@@ -75,44 +75,74 @@
 // Each page's address once it's posted. Empty ones show as plain text in the copied body.
 const LINKS = { gi: "", hsr: "", zzz: "", ww: "", ef: "", hi3: "", pgr: "", p5x: "", gf2: "", idv: "", ss: "", at: "" };
 // Hosted copies of the pictures (GameBanana's own image upload, imgur, postimg...), keyed by file name without .jpg,
-// for example "zzz-browse": "https://i.imgur.com/abc123.jpg". Until a picture has one, the copied body says
+// for example "zzz-2-install": "https://i.imgur.com/abc123.jpg". Until a picture has one, the copied body says
 // [picture: ...] in its place.
 const IMAGES = {};
-// Draft pictures in shots/, taken from the browser demo.
-const LOCAL = [
-  "gi-home", "gi-mods", "gi-mod-drawer", "gi-browse", "gi-browse-drawer", "gi-profiles", "gi-mod-3d", "gi-mod-keys", "gi-characters", "gi-tools",
-  "hsr-home", "hsr-browse", "hsr-browse-drawer",
-  "zzz-home", "zzz-mods", "zzz-mod-drawer", "zzz-browse", "zzz-browse-drawer", "zzz-profiles", "zzz-mod-3d", "zzz-mod-keys", "zzz-characters", "zzz-tools", "zzz-default-home",
-  "ww-home", "ww-mods", "ww-mod-drawer", "ww-browse", "ww-browse-drawer", "ww-profiles", "ww-mod-3d", "ww-mod-keys", "ww-characters", "ww-tools",
-  "ef-home", "ef-browse", "ef-browse-drawer",
-  "hi3-home", "hi3-browse", "hi3-browse-drawer",
-  "pgr-home", "pgr-browse", "pgr-browse-drawer", "p5x-home", "p5x-browse", "p5x-browse-drawer",
-  "gf2-home", "gf2-browse", "idv-home", "idv-browse", "idv-browse-drawer", "ss-home", "ss-browse-drawer"];
+// The cards in pictures/, made by docs/brand/render.mjs: <game>-<number>-<card>.jpg, numbered in gallery order. Keep
+// this the same as KINDS in docs/brand/cards.mjs. The cover is GameBanana's thumbnail. The body shows a card only
+// where the game has one.
+const SHOTS = {
+  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
+  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
+  hsr: ["cover", "install", "toggles", "move", "profiles"],
+  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
+  ef: ["cover", "install", "toggles", "move", "profiles"],
+  hi3: ["cover", "install", "toggles", "move", "profiles"],
+  pgr: ["cover", "install", "profiles"],
+  p5x: ["cover", "install", "profiles"],
+  gf2: ["cover", "install", "profiles"],
+  idv: ["cover", "install", "profiles"],
+  ss: ["cover", "install", "profiles"],
+  at: [],
+};
+// Whose mods each page's pictures show: [mod, its name, who made it]. docs/brand/credits.mjs writes this after the
+// pictures were taken again; everyone who worked on them is in the full list.
+const MODS = {
+};
+const CREDITS = "https://github.com/imanimal/gachamod/blob/main/docs/brand/credits.md";
+
+// Every release, for people who'd rather not take an exe from GameBanana.
+const RELEASES = "https://github.com/imanimal/gachamod/releases/latest";
+const KOFI = "https://ko-fi.com/aanimal";
 
 const XXMI = ["gi", "hsr", "zzz", "ww", "ef", "hi3"];
+// What's true for each game decides what its page says:
+// live: swapping mid-game is on by default (CHECKED in crates/gacha-core/src/live.rs). Elsewhere the page says it's a
+//   setting that hasn't been tested there.
+// fixTo: the newest patch in the game's fix data (crates/gacha-core/data/fixes/<game>.json). None: no fix section.
+// chars: GameBanana lists the game's characters, so the app has pages for them.
+// from, more: managers it brings mods over from in that game, and how many others (docs/managers.md, Imported, Games
+//   column). moves: the ones whose mods move, so Undo can't bring them back.
 const GAMES = {
-  gi: { name: "Genshin Impact", short: "Genshin", importer: "GIMI", who: "character", example: "Furina", chars: true,
-    theme: "Teyvat", themeFrom: "the Paimon menu and the Archive", fix: "data",
-    owned: "Genshin Optimizer, Inventory Kamera, Irminsul or an Enka.Network profile", launch: "the FPS unlock and HDR" },
-  hsr: { name: "Honkai: Star Rail", short: "Star Rail", importer: "SRMI", who: "character", example: "Firefly", chars: true,
-    theme: "Astral Express", themeFrom: "the phone menu and the Omni-Synthesizer", fix: "data",
-    owned: "Fribbels HSR Optimizer, SROD, HSR-Scanner or an Enka.Network profile", launch: "window mode and process priority" },
-  zzz: { name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", who: "agent", example: "Ellen", chars: true,
-    theme: "New Eridu", themeFrom: "the Schedule notebook and the Agents screen", fix: "data",
-    owned: "a ZOD export from a ZZZ optimizer or an Enka.Network profile", launch: "window mode and process priority" },
-  ww: { name: "Wuthering Waves", short: "WuWa", importer: "WWMI", who: "resonator", example: "Changli", chars: true,
-    theme: "Solaris", themeFrom: "the Terminal and the Data Bank", fix: "data",
-    owned: "Inventory Kamera or your wuwatracker pull history", launch: "the FPS unlock and turning off the low HP screen effect" },
-  ef: { name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", who: "operator", example: "Perlica", chars: true,
-    theme: "Talos-II", themeFrom: "the operator and depot screens", fix: "watch",
-    owned: "a pasted list of names", launch: "window mode and process priority" },
-  hi3: { name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", who: "valkyrie", example: "Kiana", chars: true,
-    theme: null, fix: null, owned: "a pasted list of names", launch: "window mode and process priority" },
+  gi: { name: "Genshin Impact", short: "Genshin", chars: true, live: true, fixTo: "5.4", from: ["JASM", "XXMM", "IMM"], more: 15,
+    moves: ["IMM", "No Reload Mod Manager"],
+    laterFix: { name: "Fix All Character Mods", url: "https://gamebanana.com/tools/16433" } },
+  hsr: { name: "Honkai: Star Rail", short: "Star Rail", chars: true, fixTo: "3.4", from: ["JASM", "XXMM", "IMM"], more: 13,
+    moves: ["IMM", "No Reload Mod Manager"] },
+  zzz: { name: "Zenless Zone Zero", short: "ZZZ", chars: true, live: true, fixTo: "3.3", from: ["JASM", "XXMM", "IMM"], more: 19,
+    moves: ["IMM", "No Reload Mod Manager"] },
+  ww: { name: "Wuthering Waves", short: "WuWa", chars: true, fixTo: "3.7", from: ["JASM", "XXMM", "IMM"], more: 12,
+    moves: ["IMM"] },
+  ef: { name: "Arknights: Endfield", short: "Endfield", chars: true, newFixers: true, from: ["JASM", "IMM", "Hestia"], more: 6,
+    moves: ["IMM", "No Reload Mod Manager"] },
+  hi3: { name: "Honkai Impact 3rd", short: "HI3", chars: true, from: ["FlairX", "Nahida Desktop"], more: 0, moves: [] },
 };
 // Chinese names, from docs/i18n/glossary.md: [full, short].
 const ZH = { gi: ["原神", "原神"], hsr: ["崩坏：星穹铁道", "星铁"], zzz: ["绝区零", "绝区零"], ww: ["鸣潮", "鸣潮"],
   ef: ["明日方舟：终末地", "终末地"], hi3: ["崩坏3", "崩坏3"], pgr: ["战双帕弥什", "战双"], p5x: ["女神异闻录：夜幕魅影", "P5X"],
   gf2: ["少女前线2：追放", "少前2"], idv: ["第五人格", "第五人格"], ss: ["星塔旅人", "星塔旅人"], at: ["对魔忍 RPG", "对魔忍"] };
+// Japanese, Korean and Traditional Chinese names, each game's official ones there: [full, short]. The glossary gets
+// these columns in the i18n phase; if it picks other words, change them here to match.
+const JA = { gi: ["原神", "原神"], hsr: ["崩壊：スターレイル", "スタレ"], zzz: ["ゼンレスゾーンゼロ", "ゼンゼロ"], ww: ["鳴潮", "鳴潮"],
+  ef: ["アークナイツ：エンドフィールド", "エンドフィールド"], hi3: ["崩壊3rd", "崩壊3rd"], pgr: ["パニシング：グレイレイヴン", "パニグレ"],
+  p5x: ["ペルソナ5：ザ・ファントム X", "P5X"], gf2: ["ドールズフロントライン2：エクシリウム", "ドルフロ2"], idv: ["Identity V 第五人格", "第五人格"],
+  ss: ["ステラソラ", "ステラソラ"], at: ["アクション対魔忍", "アクション対魔忍"] };
+const KO = { gi: ["원신", "원신"], hsr: ["붕괴: 스타레일", "스타레일"], zzz: ["젠레스 존 제로", "젠레스"], ww: ["명조: 워더링 웨이브", "명조"],
+  ef: ["명일방주: 엔드필드", "엔드필드"], hi3: ["붕괴3rd", "붕괴3rd"], pgr: ["퍼니싱: 그레이 레이븐", "퍼니싱"], p5x: ["페르소나5: 더 팬텀 X", "P5X"],
+  gf2: ["소녀전선2: 망명", "소전2"], idv: ["제5인격", "제5인격"], ss: ["스텔라 소라", "스텔라 소라"], at: ["Action Taimanin", "Taimanin"] };
+const TW = { gi: ["原神", "原神"], hsr: ["崩壞：星穹鐵道", "星鐵"], zzz: ["絕區零", "絕區零"], ww: ["鳴潮", "鳴潮"],
+  ef: ["明日方舟：終末地", "終末地"], hi3: ["崩壞3rd", "崩壞3rd"], pgr: ["戰雙帕彌什", "戰雙"], p5x: ["女神異聞錄：夜幕魅影", "P5X"],
+  gf2: ["少女前線2：追放", "少前2"], idv: ["第五人格", "第五人格"], ss: ["星塔旅人", "星塔旅人"], at: ["Action Taimanin", "Taimanin"] };
 // Games XXMI doesn't support, which load mods through a community 3DMigoto loader.
 const COMMUNITY = {
   pgr: { name: "Punishing: Gray Raven", short: "PGR", who: "construct", example: "Lucia", chars: true,
@@ -128,197 +158,329 @@ const COMMUNITY = {
 };
 
 // ── The text ──
+// Titles and first lines come from docs/brand/brand.md, the same words the cards carry. Change them there first.
 
 function summary(g) {
-  if (g.community) return `Install and update ${g.short} mods from GameBanana without leaving the app. It works with the community 3DMigoto loader.`;
-  return g.fix === "data"
-    ? `Install, update and fix ${g.short} mods from GameBanana without leaving the app. It works next to XXMI Launcher.`
-    : `Install and update ${g.short} mods from GameBanana without leaving the app. It works next to XXMI Launcher.`;
+  return g.community
+    ? `Grab ${g.short} mods off GameBanana in one click and swap your whole setup with a hotkey. Free.`
+    : `Grab ${g.short} skins off GameBanana and swap them mid-game. gachamod does all the setup. Free.`;
 }
 
 function blocks(g, L) {
-  const who = g.who, whos = g.who + "s";
-  const where = g.chars ? `under the ${who}'s name` : "in its own folder";
   const out = [];
   const p = (s) => out.push({ p: s });
   const h = (s) => out.push({ h: s });
   const pic = (name, alt) => out.push({ img: name, alt });
-  const html = (s) => out.push({ html: s });
+  const items = (tag, list) => out.push({ html: `<${tag}>${list.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</${tag}>` });
 
-  p(`Also in ${LANGS.map((l) => l.label).join(", ").replace(/, ([^,]*)$/, " and $1")} at the bottom of this page.`);
+  // Someone skimming stops after the first line. The second is for people new to mods, the third for people with a manager.
   if (g.community) {
-    const loader = g.loader ? `the community loader (${L.url(g.loader.url, g.loader.name)})` : "a community 3DMigoto loader";
-    p(`gachamod is a free mod manager for ${g.name}. It works with ${loader}: point gachamod at the loader's folder once and it looks after the Mods folder from then on. Browse GameBanana inside the app, press Install, and the mod goes into Mods ${where}, already turned on.`);
-    p(`Download the installer from this page and run it. If you mod other gacha games too, the same install handles all of them.`);
+    p(`gachamod is a free mod manager for ${g.name}. Grab mods off GameBanana, turn them on, and swap your whole setup with a hotkey.`);
+    p(`Never modded before? Get the loader first. The steps are below.<br>Already have mods? They show up once you pick the folder.`);
   } else {
-    p(`gachamod is a free mod manager for ${g.name}. Browse GameBanana inside it, press Install, and the mod goes into your ${g.importer} Mods folder ${where}, already turned on. It works next to XXMI Launcher, so mods load the way they always have.`);
-    p(`Download the installer from this page and run it. gachamod finds XXMI, your games and the mods you already have on its own. If you play more than one XXMI game, the same install handles all of them.`);
-    if (g.theme) p(`On ${g.short} the app takes on a ${g.theme} look, drawn from ${g.themeFrom}. There's a plain look in Settings if you'd rather.`);
+    p(`gachamod is a free mod manager for ${g.name}. Grab skins off GameBanana and swap them mid-game.`);
+    p(`Never modded before? gachamod does all the setup, so you don't need to know anything about modding.<br>Already use a mod manager? Your mods come with you.`);
   }
-  pic("home", `gachamod's Home for ${g.short}`);
+  p(`中文, 日本語, 한국어, Español, Português, Русский: below.`);
 
-  h("GameBanana in the app");
-  p(`Search ${g.short} mods, sort them by new or most liked${g.chars ? `, filter by ${who}` : ""}, and open any mod to see its pictures, description, files and comments. Install puts it in the right folder. When an archive holds several versions (three hair colours, say), you tick the ones you want. You can also paste a GameBanana link anywhere in the app, or drop a .zip, .7z or .rar on the window.`);
-  pic("browse", `Browse${g.chars ? `, filtered to one ${who}` : ""}`);
+  h("Install in one click");
+  p(`Browse GameBanana right in the app. Press Install and the mod's on.`);
+  pic("install", "Install in one click");
 
-  h("Updates that keep your settings");
-  p(`Mods with a newer file on GameBanana get an Update badge. Update one, or all of them from Home. The new version keeps the old one's folder, whether it was on, and the options you picked in it.`);
-
-  h(g.chars ? "One skin at a time, and profiles" : "Profiles");
-  p(`${g.chars ? `Turn on a new ${g.example ? `${g.example} skin` : "skin"} and the old one turns off by itself (you can change that in Settings if you like stacking mods). ` : ""}Profiles remember which mods are on and how each one is set up. Keep a clean one for streaming and one for yourself, give each a hotkey, and switch while the game runs: gachamod swaps the mods and reloads them in the game.`);
-  pic("profiles", "Profiles");
-
-  h("Toggle keys you can see and change");
-  p(`Each mod's keys are listed in plain words, like "Ctrl+Alt+Up: jacket". Click one and press a new key, mouse button or controller button to rebind it, or switch it off. When two mods share a key, gachamod says so. Turn on Toggles only while on screen and a mod's keys do nothing while its ${who} is off screen, so a key meant for one outfit stops changing another. The author's files are kept, and one click puts them back.`);
-  pic("mod-keys", "A mod's toggles and keys");
-
-  h("See a mod in 3D");
-  p(`View in 3D draws the parts a mod replaces, with its toggles as they're set now. Check what an option does without starting the game, then save the view as the mod's picture if you like it better than the one it came with.`);
-  pic("mod-3d", "The 3D view");
-
-  if (g.fix === "data") {
-    h("Fixes after a game update");
-    p(`When a ${g.short} update breaks mods, the Fixes page lists them. Most get fixed in one click, using data from the community fixers credited on this page. For the rest it points you to the fixer to run.`);
-    pic("tools", "The Fixes page");
-  } else if (g.fix === "watch") {
-    h("Fixes after a game update");
-    p(`gachamod has no fix data for ${g.short} yet. The Fixes page still lists new fixers posted on GameBanana, so you hear about one when it comes out.`);
+  if (!g.community) {
+    h("Swap skins mid-game");
+    p(g.live
+      ? `Press <kbd>F7</kbd> while you play, pick a skin, and your character's wearing it. No F10.`
+      : `Press <kbd>F7</kbd> while you play, pick a skin, and your character's wearing it. No F10. Turn this on in Settings, In game (only tested in Genshin and ZZZ).`);
+    pic("swap", "Swap skins mid-game");
   }
 
-  h("Nothing gets lost");
-  p(`Removed mods stay in gachamod's trash for 14 days (you pick how long). After that it still remembers the name, settings and GameBanana link, so Download again brings the mod back the way you had it. Most changes show an Undo, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> works anywhere in the app. Config files are backed up before gachamod first writes to them.`);
+  h("Your toggles stay put");
+  p(`Set a mod up once, and everything's still like that next time you play.`);
+  pic("toggles", "Your toggles stay put");
 
-  const more = [
-    `<b>Mods for adults:</b> pick Show, Blur or Hide once and it applies everywhere, from Browse to your own mods. You can also mark a mod by hand.`,
-    `<b>Trending new mods:</b> a row on Home with roughly the best fifth of new mods of each type, judged by likes and views for the mod's age and by how the creator's other mods did, leaving out ones you have. A good one can show up within hours.`,
-    `<b>For you and Surprise me:</b> picks based on the ${g.chars ? `${whos} you mod most and the ` : ""}creators you follow, never ones you already have or removed.`,
-    `<b>Creators:</b> follow, favourite, prioritize or block them. Prioritized creators' mods come first, and blocked ones disappear from every list.`,
-    g.chars && !g.community ? `<b>${cap(who)} pages:</b> every ${who} with their mods, which skin is on, and their new mods on GameBanana. Mark who you own, or import the list from ${g.owned}.` : null,
-    `<b>Problems and conflicts:</b> missing files, broken .ini files and two versions of a mod left on together are found for you, with a Fix button when the fix is certain. When two mods change the same thing, Keep this one turns the other off.`,
-    `<b>Mod options:</b> the switches a mod saves (outfit parts, colours) show as buttons on its page. Change them while the game is closed.`,
-    `<b>Pictures:</b> mods show their GameBanana picture instead of whatever texture came first in the folder. Paste or drop an image to use your own.`,
-    `<b>Share your setup:</b> a .gmod file with only links is a few KB. Whoever opens it gets the same mods from GameBanana, with your options and profiles. Put the files in too and it works as a backup.`,
-    g.community ? null : `<b>Coming from another manager:</b> mods set up by JASM, XX Mod Manager, FlairX, EMMM, Fairy's Secret Folder or No Reload Mod Manager keep their names, pictures and links. Mods inside IMM's folders can be moved back into normal folders.`,
-    g.community ? `<b>Play:</b> starts the game. The menu next to it has Play without mods.` : `<b>Play:</b> starts the game through XXMI. The menu next to it has Play without mods and the launch options XXMI keeps, like ${g.launch}.`,
-    `<b>Controller, keyboard or mouse:</b> everything works with any of them. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches mods, ${g.chars ? `${whos}, ` : ""}settings and actions.`,
-    `<b>Looks:</b> a theme for each game, light and dark, accent colours, and custom themes you can share as a file. Home is a set of rows you can reorder or hide.`,
-    `<b>Moving PCs:</b> settings and profiles go into one file you open on the new PC.`,
-    `<b>You decide:</b> update checks, automatic rescans and deleting downloaded archives can each be turned off.`,
-    `<b>Chatbot helper (optional):</b> writes a prompt for the chatbot you already use (ChatGPT, Gemini, Copilot and others) to tidy names or set ${g.chars ? whos : "tags"} for many mods at once. You see every change before it applies. No account or API key needed, and you can turn it off.`,
-  ].filter(Boolean);
-  html(`<details><summary>Everything else it does</summary><ul>${more.map((m) => `<li>${m}</li>`).join("")}</ul></details>`);
+  if (g.fixTo) {
+    h("Fix mods after patches");
+    p(`See which mods a patch broke, and fix the ones that can be fixed. Covers ${g.short} up to ${g.fixTo}.${g.laterFix ? ` For newer patches, use ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`);
+    pic("fix", "Fix mods after patches");
+  }
 
-  h("Questions");
-  const qa = g.community ? [
-    ["Do I still need the loader?", `Yes. The loader puts mods in the game. gachamod looks after the Mods folder and starts the game.`],
-  ] : [
-    ["Does it replace XXMI Launcher?", `No. XXMI still loads the mods and keeps its own settings. gachamod sorts your Mods folder and starts the game through XXMI. If XXMI isn't installed, gachamod's first screen links to it.`],
-  ];
-  qa.push(
-    ["What does it do to my Mods folder?", `Mods stay normal folders${g.chars ? `, sorted by ${who}` : ""}. Turning one off adds DISABLED to its folder name, which 3DMigoto already skips. Each mod also gets a small .gachamod.json with its name and GameBanana link. Uninstall gachamod and your mods keep working.`],
-    ["What do I need?", `Windows 10 or 11${g.community ? ` and the game's 3DMigoto loader` : ` and XXMI Launcher`}. You don't need a GameBanana account.`],
-    ["Found a bug?", `Leave a comment here with what you did and what happened.`],
-  );
-  p(qa.map(([q, a]) => `<b>${q}</b><br>${a}`).join("<br><br>"));
+  if (!g.community) {
+    h("Bring your mods over");
+    p(`From ${g.more ? `${g.from.join(", ")} and ${g.more} more ${g.short} managers` : list(g.from)}, in one click. You can undo it${g.moves.length ? `, except from ${list(g.moves)}` : ""}.`);
+    pic("move", "Bring your mods over");
+  }
 
-  h("Other games");
-  const others = XXMI.filter((id) => id !== g.id).map((id) => L.page(id, GAMES[id].name));
-  const comm = Object.keys(COMMUNITY).filter((id) => id !== g.id).map((id) => L.page(id, COMMUNITY[id].name));
-  p(`gachamod has a page in each game's section. It's the same app, so one install is enough: ${list(others)}. It also works with community 3DMigoto loaders for ${list(comm)}.`);
+  h("Swap your whole setup");
+  p(`Save what you've got on as a profile, and switch with a hotkey.`);
+  pic("profiles", "Swap your whole setup");
 
-  html(LANGS.map((l) => `<details><summary>${l.label}</summary>${l.body(g, L)}</details>`).join(""));
+  h("Everything else");
+  items("ul", [
+    g.chars && `New characters show up by themselves.`,
+    g.chars && `Mods that don't clash can stay on together.`,
+    g.chars && `Random skins every time you press Play.`,
+    g.community ? `See every key a mod uses, and change any of them.`
+      : `Press <kbd>F8</kbd> for every key of every mod you've got on${g.live ? "" : " (same setting as F7)"}.`,
+    `Ctrl+Z takes back almost anything.`,
+    g.newFixers && `No fixes for broken ${g.short} mods yet. New fixers show up in Mods, Problems.`,
+  ]);
+
+  h("Get started");
+  items("ol", [
+    `Run the installer from this page (Windows 10 or 11).`,
+    g.community
+      ? `Get ${g.loader ? L.url(g.loader.url, g.loader.name) : `a 3DMigoto loader for ${g.short}`}, then pick the folder with d3dx.ini in gachamod.`
+      : `Pick your game. No XXMI yet? gachamod installs that too.`,
+    `Press Install on a mod, then Play.`,
+  ]);
+
+  h("Before you download");
+  items("ul", [
+    `Mods are against ${g.short}'s rules. We don't know of a ban wave over skins, but hide your UID when you post pictures.`,
+    g.id === "gi" && `Genshin sometimes kicks people over XXMI's d3d11.dll. You get a warning before you start.`,
+    `The installer isn't signed yet. When Windows warns you: More info, then Run anyway.`,
+    `Antivirus may flag d3d11.dll, the file ${g.community ? "the loader" : "XXMI"} loads mods with.`,
+    `gachamod sends crash reports and which features get used, never your mods. Settings turns both off.`,
+  ]);
+
+  h("Links");
+  const xxmi = XXMI.filter((id) => id !== g.id).map((id) => L.page(id, GAMES[id].short));
+  // a community game is listed once its page is up
+  const others = Object.keys(COMMUNITY).filter((id) => id !== g.id && LINKS[id]).map((id) => L.page(id, COMMUNITY[id].short));
+  items("ul", [
+    L.url(RELEASES, "GitHub releases"),
+    `Same app for ${list([...xxmi, ...others])}`,
+    `Help I'm poor: ${L.url(KOFI, "Ko-fi")}`,
+  ]);
+
+  if (MODS[g.id]) {
+    h("Mods in the pictures");
+    items("ul", MODS[g.id].map(([id, name, by]) => `${L.url(`https://gamebanana.com/mods/${id}`, esc(name))} by ${esc(list(by))}`));
+    p(`${L.url(CREDITS, "Everyone who worked on them")}. If one is yours and you want it out of the pictures, leave a comment here.`);
+  }
+
+  out.push({ html: LANGS.map((l) => `<details><summary>${l.label}</summary>${l.body(g, L)}</details>`).join("") });
   return out;
 }
 
 // ── Other languages ──
-// A short version of the page in each language the app ships in. Button and page names match the app's own
-// translations (src/lib/i18n), so people find what the text names. Words come from docs/i18n/glossary.md.
+// The same page, shorter, in each language the app ships in. Buttons and pages are named by the app's own labels
+// (src/lib/i18n), so people find what the text names. Words come from docs/i18n/glossary.md. Traditional Chinese,
+// Japanese and Korean name a button by its English label with the meaning in brackets until the app has those
+// languages; then use the app's own.
 
-const WHO = {
-  character: { zh: "角色", es: "el personaje", pt: "o personagem" },
-  agent: { zh: "代理人", es: "el agente", pt: "o agente" },
-  resonator: { zh: "共鸣者", es: "el resonador", pt: "o ressonador" },
-  valkyrie: { zh: "女武神", es: "la valquiria", pt: "a valquíria" },
-  operator: { zh: "干员", es: "el operador", pt: "o operador" },
-  construct: { zh: "构造体", es: "el constructo", pt: "o construto" },
-};
-const loaderLink = (g, L, [open, close] = [" (", ")"]) => g.loader ? `${open}${L.url(g.loader.url, g.loader.name)}${close}` : "";
-// Chinese labels end in a full-width colon, which takes no space after it.
+const loaderName = (g, L, fallback) => g.loader ? L.url(g.loader.url, g.loader.name) : fallback;
+// Chinese and Japanese labels end in a full-width colon, which takes no space after it.
 const bullets = (items, gap = " ") => `<ul>${items.filter(Boolean).map(([b, t]) => `<li><b>${b}</b>${gap}${t}</li>`).join("")}</ul>`;
+const steps = (items) => `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>`;
+const lines = (items) => `<ul>${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</ul>`;
 
 const LANGS = [
   { label: "简体中文", body: (g, L) => {
-    const [n, s] = ZH[g.id], w = WHO[g.who].zh;
+    const [n, s] = ZH[g.id];
     const intro = g.community
-      ? `gachamod 是免费的${n} Mod 管理器，配合社区的 3DMigoto 加载器${loaderLink(g, L, ["（", "）"])}使用。第一次把加载器的文件夹告诉 gachamod，之后 Mods 文件夹就交给它管理。在应用里浏览 GameBanana，点“安装”，Mod 就会放进 Mods 文件夹并自动启用。`
-      : `gachamod 是免费的${n} Mod 管理器。在应用里浏览 GameBanana，点“安装”，Mod 就会放进 ${g.importer} 的 Mods 文件夹并自动启用。它和 XXMI Launcher 一起使用，Mod 的加载方式不变。`;
-    return `${intro}<br><br>界面有简体中文：默认跟随 Windows 的语言，也可以在“设置 > 通用 > 语言”里切换。<br><br>下载本页的安装程序并运行。${g.community ? "" : "gachamod 会自己找到 XXMI、你的游戏和已有的 Mod。"}`
+      ? `从 GameBanana 一键装 Mod，还能用一个快捷键换掉整套 Mod。<br>没玩过 Mod？先装加载器，步骤在下面。<br>已经有 Mod？选好文件夹就会显示出来。`
+      : `帮你配好 Mod 环境，从 GameBanana 装皮肤，边玩边换。<br>没玩过 Mod？装上就能用，环境它帮你配。<br>在用别的管理器？原来的 Mod 一键搬过来。`;
+    return `gachamod 是免费的${n} Mod 管理器。${intro}`
       + bullets([
-        ["更新：", "GameBanana 上有新版本的 Mod 会显示“更新”。更新后保留原来的文件夹、启用状态和你选的选项。"],
-        ["皮肤和配置：", `启用新皮肤时，同一${w}之前的皮肤会自动停用。配置记住哪些 Mod 已启用、各自怎么设置。给配置设一个快捷键，游戏运行时也能切换。`],
-        ["切换项按键：", "每个 Mod 的按键用文字列出，比如“Ctrl+Alt+Up：外套”。点一下再按新的键、鼠标键或手柄键就能改绑。两个 Mod 用了同一个键时会提示。"],
-        ["3D 查看：", "不开游戏也能看 Mod 替换了哪些部分，以及切换项的效果。"],
-        g.fix === "data" && ["游戏更新后：", `${s}更新导致 Mod 失效时，“修复”页会列出它们，大多数一键就能修好。`],
-        g.fix === "watch" && ["游戏更新后：", `gachamod 还没有${s}的修复数据，但“修复”页会列出 GameBanana 上新发布的修复工具。`],
-        ["不会丢文件：", "移除的 Mod 先进 gachamod 的垃圾箱，保留 14 天。大多数操作都能撤销，Ctrl+Z 在应用里随处可用。"],
+        ["Mod 一键安装：", "软件里就能逛 GameBanana，点“安装”，Mod 装完直接启用。"],
+        !g.community && ["游戏里直接换皮肤：", g.live ? "按 F7 选皮肤，当场就换，不用按 F10。"
+          : `按 F7 选皮肤，当场就换，不用按 F10。目前只在原神和绝区零里测过，${s}要先在“设置 > 游戏内 > 游戏内切换皮肤”里打开。`],
+        ["切换项不用重设：", `设置一次就行，下次玩还是你调好的样子。`],
+        g.fixTo && ["修好失效的 Mod：", `找出被更新弄坏的 Mod，能修的直接修好。支持到${s} ${g.fixTo} 版本。${g.laterFix ? `更新的版本请用 ${L.url(g.laterFix.url, g.laterFix.name)}。` : ""}`],
+        !g.community && ["旧 Mod 一键搬过来：", `支持 ${g.from.join("、")}${g.more ? ` 和另外 ${g.more} 个管理器` : ""}，点一下就行，可以撤销。${g.moves.length ? `只有 ${g.moves.join(" 和 ")} 不能撤销，因为它们的 Mod 是移动过来的，不是复制。` : ""}`],
+        ["整套 Mod 一键切换：", "把现在的 Mod 存成配置，按一个快捷键全部换掉。"],
+        ["还有：", `${g.chars ? `新角色会自动出现，不冲突的 Mod 可以同时穿在一个角色身上，可以设成每次点“开始游戏”就随机换装，` : ""}${g.community ? "查看和修改 Mod 的按键" : `按 F8 看所有已启用 Mod 的按键${g.live ? "" : "（同一个开关）"}，也能改键`}，支持手柄。`],
       ], "")
-      + `需要 Windows 10 或 11 和${g.community ? "这个游戏的 3DMigoto 加载器" : " XXMI Launcher"}，不需要 GameBanana 账号。遇到问题可以在本页留言，用中文写也可以。`;
+      + steps(["下载本页的安装程序并运行。",
+        g.community ? `先装${loaderName(g, L, "这个游戏的 3DMigoto 加载器")}，再在 gachamod 里选它的文件夹（里面有 d3dx.ini）。` : "选游戏。没装 XXMI 的话，gachamod 会帮你装好。",
+        "挑个 Mod 点“安装”，再点“开始游戏”。"])
+      + lines([
+        `用 Mod 违反${s}的用户协议。目前没听说过因为换皮 Mod 大规模封号，不过发截图时记得遮住 UID。`,
+        g.id === "gi" && "原神的反作弊会检测 XXMI 的 d3d11.dll，可能不让进游戏。开始游戏前 gachamod 会提醒你。",
+        "安装程序没有签名，Windows 会弹提示：点“更多信息”，再点“仍要运行”。之后的更新都有签名。",
+        `d3d11.dll 可能会被杀毒软件报毒，那是${g.community ? "加载器" : " XXMI "}用来加载 Mod 的文件。`,
+        "gachamod 会发送使用统计和崩溃报告，不会上传你的 Mod。两样都能在“设置 > 反馈和隐私”里关掉。",
+        "需要 Windows 10 或 11。支持简体中文。有问题在本页留言，写中文就行。",
+        MODS[g.id] && "图片里的 Mod 和作者都列在上面的“Mods in the pictures”里。不想让自己的 Mod 出现在图里，在本页留言就行。",
+      ]);
+  } },
+  { label: "繁體中文", body: (g, L) => {
+    const [n, s] = TW[g.id];
+    const intro = g.community
+      ? `從 GameBanana 一鍵裝模組，還能用一個快速鍵換掉整套模組。<br>沒玩過模組？先裝載入器，步驟在下面。<br>已經有模組？選好資料夾就會顯示出來。`
+      : `幫你設定好模組環境，從 GameBanana 裝造型，邊玩邊換。<br>沒玩過模組？裝好就能用，環境它幫你設定。<br>在用別的管理器？原本的模組一鍵搬過來。`;
+    return `gachamod 是免費的${n}模組管理器。${intro}`
+      + bullets([
+        ["一鍵安裝：", "在應用程式裡就能逛 GameBanana，按「安裝」，模組裝好就直接啟用。"],
+        !g.community && ["遊戲裡換造型：", g.live ? "按 F7 選造型，當場就換，不用按 F10。"
+          : `按 F7 選造型，當場就換，不用按 F10。目前只在原神和絕區零測過，${s}要先在「設定 > 遊戲內 > 遊戲內切換造型」裡打開。`],
+        ["切換設定不會跑掉：", `設定一次就好，下次玩還是你調好的樣子。`],
+        g.fixTo && ["更新後修模組：", `找出被更新弄壞的模組，能修的直接修好。支援到${s} ${g.fixTo} 版本。${g.laterFix ? `更新的版本請用 ${L.url(g.laterFix.url, g.laterFix.name)}。` : ""}`],
+        !g.community && ["把模組搬過來：", `支援 ${g.from.join("、")}${g.more ? ` 和另外 ${g.more} 個管理器` : ""}，按一下就好，可以復原。${g.moves.length ? `只有 ${g.moves.join(" 和 ")} 不能復原，因為它們的模組是搬過來的，不是複製。` : ""}`],
+        ["一鍵換整套：", "把現在的模組存成設定檔，按一個快速鍵全部換掉。"],
+        ["還有：", `${g.chars ? `新角色會自動出現，不衝突的模組可以同時穿在一個角色身上，可以設成每次按「開始遊戲」就隨機換裝，` : ""}${g.community ? "查看和修改模組的按鍵" : `按 F8 看所有已啟用模組的按鍵${g.live ? "" : "（同一個開關）"}，也能改鍵`}，支援手把。`],
+      ], "")
+      + steps(["下載本頁的安裝程式並執行。",
+        g.community ? `先裝${loaderName(g, L, "這個遊戲的 3DMigoto 載入器")}，再在 gachamod 裡選它的資料夾（裡面有 d3dx.ini）。` : "選遊戲。沒裝 XXMI 的話，gachamod 會幫你裝好。",
+        "挑個模組按「安裝」，再按「開始遊戲」。"])
+      + lines([
+        `用模組違反${s}的使用條款，可能被停權，用哪個管理器都一樣。`,
+        g.id === "gi" && "原神的反作弊會偵測 XXMI 的 d3d11.dll，可能不讓你進遊戲。開始遊戲前 gachamod 會提醒你。",
+        "安裝程式沒有簽章，Windows 會跳出提示：按「其他資訊」，再按「仍要執行」。之後的更新都有簽章。",
+        `防毒軟體可能會擋 d3d11.dll，那是${g.community ? "載入器" : " XXMI "}用來載入模組的檔案。`,
+        "gachamod 會傳送使用統計和當機報告，不會上傳你的模組。兩樣都能在「設定 > 意見回饋與隱私權」關掉。",
+        "需要 Windows 10 或 11。有問題在本頁留言，寫中文就可以。",
+        MODS[g.id] && "圖片裡的模組和作者都列在上面的「Mods in the pictures」裡。不想讓自己的模組出現在圖裡，在本頁留言就可以。",
+      ]);
+  } },
+  { label: "日本語", body: (g, L) => {
+    const [n, s] = JA[g.id];
+    const intro = g.community
+      ? `GameBanana の MOD をワンクリックで入れて、ホットキー一つで MOD をまるごと入れ替えます。<br>MOD は初めて？先にローダーを入れます。手順は下にあります。<br>もう MOD がある？フォルダーを選べばそのまま並びます。`
+      : `MOD 環境を用意して、GameBanana からスキンを入れて、プレイ中に着せ替えます。<br>MOD は初めて？ここから始めれば、準備は gachamod がやります。<br>もうマネージャーを使っている？今の MOD も一緒に移せます。`;
+    return `gachamod は${n}用の無料 MOD マネージャーです。${intro}`
+      + bullets([
+        ["ワンクリックで導入：", "アプリの中で GameBanana を見て「インストール」を押すと、MOD が入ってオンになります。"],
+        !g.community && ["プレイ中に着せ替え：", g.live ? "F7 を押してスキンを選ぶと、その場で変わります。F10 はいりません。"
+          : `F7 を押してスキンを選ぶと、その場で変わります。F10 はいりません。試したのは原神とゼンゼロだけなので、${s}では「設定 > ゲーム内 > ゲーム中のスキン切り替え」でオンにしてください。`],
+        ["トグルはそのまま：", `一度設定すれば、次に遊ぶときも前のままです。`],
+        g.fixTo && ["アップデート後の修正：", `アップデートで壊れた MOD を見つけて、直せるものは直します。${s}のバージョン ${g.fixTo} まで対応。${g.laterFix ? `それより新しいバージョンは ${L.url(g.laterFix.url, g.laterFix.name)} を使ってください。` : ""}`],
+        !g.community && ["今までの MOD を移す：", `${g.from.join("、")}${g.more ? ` など ${g.more + g.from.length} 種類のマネージャー` : ""}からワンクリックで移せて、元に戻せます。${g.moves.length ? `${g.moves.join(" と ")} だけは、コピーではなく移動するので戻せません。` : ""}`],
+        ["まるごと入れ替え：", "今の MOD をプロファイルに保存して、ホットキー一つで全部切り替えます。"],
+        ["ほかにも：", `${g.chars ? `新キャラは自動で追加、ぶつからない MOD は 1 キャラにいくつでも、「プレイ」を押すたびにスキンをシャッフル、` : ""}${g.community ? "MOD のキーの確認と変更" : `F8${g.live ? "" : "（同じ設定）"}でオンの MOD のキー一覧とキー変更`}、コントローラー対応。`],
+      ], "")
+      + steps(["このページのインストーラーをダウンロードして実行します。",
+        g.community ? `${loaderName(g, L, "このゲーム用の 3DMigoto ローダー")}を入れて、そのフォルダー（d3dx.ini がある所）を gachamod で選びます。` : "ゲームを選びます。XXMI がなければ gachamod が入れます。",
+        "MOD の「インストール」を押して、「プレイ」を押します。"])
+      + lines([
+        `MOD は${s}の利用規約違反です。見た目の MOD で一斉 BAN があったという話は聞いていませんが、スクショを載せるときは UID を隠してください。`,
+        g.id === "gi" && "原神のアンチチートは XXMI の d3d11.dll を検知して、ゲームを止めることがあります。gachamod は起動前に警告します。",
+        "インストーラーには署名がないので、Windows の警告が出ます。「詳細情報」、「実行」の順に押してください。その後の更新は署名付きです。",
+        `ウイルス対策ソフトが d3d11.dll に反応することがあります。${g.community ? "ローダー" : "XXMI"} が MOD を読み込むためのファイルです。`,
+        "使用状況の集計とクラッシュレポートを送ります。MOD は送りません。どちらも「設定 > フィードバックとプライバシー」でオフにできます。",
+        "Windows 10 か 11 が必要です。質問や不具合はこのページにコメントしてください。日本語で大丈夫です。",
+        MODS[g.id] && "画像に出てくる MOD と作者は、上の「Mods in the pictures」に載せています。自分の MOD を画像から外してほしいときは、このページにコメントしてください。",
+      ]);
+  } },
+  { label: "한국어", body: (g, L) => {
+    const [n, s] = KO[g.id];
+    const intro = g.community
+      ? `GameBanana 모드를 클릭 한 번으로 설치하고, 단축키 하나로 모드 전체를 바꿉니다.<br>모드가 처음인가요? 로더부터 설치하세요. 순서는 아래에 있습니다.<br>이미 모드가 있나요? 폴더를 고르면 바로 나타납니다.`
+      : `모드 환경을 준비해 주고, GameBanana에서 스킨을 받아 게임 중에 바꿉니다.<br>모드가 처음인가요? 여기서 시작하세요. 준비는 gachamod가 합니다.<br>이미 매니저를 쓰고 있나요? 쓰던 모드도 같이 옮겨집니다.`;
+    return `gachamod는 ${n}용 무료 모드 매니저입니다. ${intro}`
+      + bullets([
+        ["클릭 한 번에 설치:", `앱 안에서 GameBanana를 보고 "설치"를 누르면 모드가 설치되고 바로 켜집니다.`],
+        !g.community && ["게임 중에 스킨 바꾸기:", g.live ? "F7을 누르고 스킨을 고르면 그 자리에서 바뀝니다. F10은 필요 없습니다."
+          : `F7을 누르고 스킨을 고르면 그 자리에서 바뀝니다. F10은 필요 없습니다. 아직 원신과 젠레스에서만 확인해서, ${s}에서는 "설정 > 게임 내 > 게임 중 스킨 전환"에서 먼저 켜야 합니다.`],
+        ["토글은 그대로:", `한 번만 설정하면 다음에 플레이할 때도 그대로입니다.`],
+        g.fixTo && ["패치 후 모드 수정:", `패치로 깨진 모드를 찾아서 고칠 수 있는 건 고칩니다. ${s} ${g.fixTo} 버전까지 지원합니다.${g.laterFix ? ` 그 이후 버전은 ${L.url(g.laterFix.url, g.laterFix.name)}를 쓰세요.` : ""}`],
+        !g.community && ["쓰던 모드 옮기기:", `${g.from.join(", ")}${g.more ? ` 등 매니저 ${g.more + g.from.length}종` : ""}에서 클릭 한 번으로 옮기고, 되돌릴 수도 있습니다.${g.moves.length ? ` ${g.moves.join(", ")}만은 복사가 아니라 이동이라 되돌릴 수 없습니다.` : ""}`],
+        ["한 번에 전부 바꾸기:", "지금 모드를 프로필로 저장하고 단축키 하나로 전부 바꿉니다."],
+        ["그 밖에:", `${g.chars ? `새 캐릭터는 저절로 추가, 겹치지 않는 모드는 한 캐릭터에 여러 개, "플레이"를 누를 때마다 스킨 섞기, ` : ""}${g.community ? "모드 키 확인과 변경" : `F8${g.live ? "" : "(같은 설정)"}로 켜진 모드의 키 목록 보기와 키 변경`}, 컨트롤러 지원.`],
+      ])
+      + steps(["이 페이지의 설치 프로그램을 받아 실행합니다.",
+        g.community ? `${loaderName(g, L, "이 게임용 3DMigoto 로더")}를 설치하고, gachamod에서 그 폴더(d3dx.ini가 있는 곳)를 고릅니다.` : "게임을 고릅니다. XXMI가 없으면 gachamod가 설치해 줍니다.",
+        `모드의 "설치"를 누르고 "플레이"를 누릅니다.`])
+      + lines([
+        `모드는 ${s} 이용약관 위반이라 계정이 정지될 수 있습니다. 어떤 매니저를 써도 마찬가지입니다.`,
+        g.id === "gi" && "원신의 안티치트는 XXMI의 d3d11.dll을 감지해서 게임을 막을 수 있습니다. gachamod가 게임을 시작하기 전에 알려 줍니다.",
+        `설치 프로그램에 서명이 없어서 Windows 경고가 뜹니다. "추가 정보"를 누르고 "실행"을 누르세요. 그다음 업데이트는 서명되어 있습니다.`,
+        `백신이 d3d11.dll을 잡을 수 있습니다. ${g.community ? "로더가" : "XXMI가"} 모드를 불러올 때 쓰는 파일입니다.`,
+        `사용 통계와 충돌 보고서를 보내고, 모드는 보내지 않습니다. 둘 다 "설정 > 피드백 및 개인정보"에서 끌 수 있습니다.`,
+        "Windows 10 또는 11이 필요합니다. 문제가 있으면 이 페이지에 댓글을 남겨 주세요. 한국어로 써도 됩니다.",
+        MODS[g.id] && `그림에 나오는 모드와 제작자는 위의 "Mods in the pictures"에 있습니다. 내 모드를 그림에서 빼고 싶으면 이 페이지에 댓글을 남겨 주세요.`,
+      ]);
   } },
   { label: "Español", body: (g, L) => {
-    const w = WHO[g.who].es;
     const intro = g.community
-      ? `gachamod es un gestor de mods gratis para ${g.name}. Funciona con el cargador 3DMigoto de la comunidad${loaderLink(g, L)}: indícale la carpeta del cargador una vez y gachamod se encarga de la carpeta Mods desde entonces. Explora GameBanana dentro de la app, pulsa Instalar y el mod se guarda en Mods, ya activado.`
-      : `gachamod es un gestor de mods gratis para ${g.name}. Explora GameBanana dentro de la app, pulsa Instalar y el mod se guarda en la carpeta Mods de ${g.importer}, ya activado. Funciona junto a XXMI Launcher, así que los mods cargan como siempre.`;
-    return `${intro}<br><br>La app está en español: usa el idioma de Windows, o lo cambias en Configuración > General > Idioma.<br><br>Descarga el instalador de esta página y ejecútalo.${g.community ? "" : " gachamod encuentra solo XXMI, tus juegos y los mods que ya tienes."}`
+      ? `Instala mods de GameBanana con un clic y cambia todo lo que llevas con un atajo.<br>¿Nunca has usado mods? Instala primero el cargador. Los pasos están abajo.<br>¿Ya tienes mods? Aparecen en cuanto eliges la carpeta.`
+      : `Prepara los mods por ti, instala skins de GameBanana y las cambia mientras juegas.<br>¿Nunca has usado mods? Empieza aquí. gachamod hace la preparación.<br>¿Ya usas un gestor de mods? Tus mods vienen contigo.`;
+    return `gachamod es un gestor de mods gratis para ${g.name}. ${intro}`
       + bullets([
-        ["Actualizaciones:", "los mods con una versión nueva en GameBanana muestran Actualizar. La versión nueva conserva la carpeta, si estaba activado y las opciones que elegiste."],
-        ["Skins y perfiles:", `activa una skin nueva y la que tenía puesta ${w} se desactiva sola. Los perfiles recuerdan qué mods están activados y cómo está configurado cada uno. Dale un atajo a cada perfil y cambia de uno a otro con el juego abierto.`],
-        ["Teclas de las opciones:", `las teclas de cada mod aparecen en palabras, como "Ctrl+Alt+Up: chaqueta". Haz clic en una y pulsa otra tecla, botón del mouse o del control para cambiarla. Si dos mods usan la misma tecla, gachamod te avisa.`],
-        ["Ver en 3D:", "mira qué partes cambia un mod y cómo quedan sus opciones sin abrir el juego."],
-        g.fix === "data" && ["Después de una actualización:", `cuando una actualización de ${g.short} rompe mods, la página Arreglos los muestra y la mayoría se arregla con un clic.`],
-        g.fix === "watch" && ["Después de una actualización:", `gachamod aún no tiene datos de arreglo para ${g.short}, pero la página Arreglos muestra los reparadores nuevos que salen en GameBanana.`],
-        ["No se pierde nada:", "los mods que quitas pasan 14 días en la papelera de gachamod. Casi todo se puede deshacer, y Ctrl+Z funciona en toda la app."],
+        ["Instala con un clic:", "explora GameBanana en la app y pulsa Instalar. El mod queda activado."],
+        !g.community && ["Cambia skins en plena partida:", g.live ? "pulsa F7 y elige una skin. Cambia al momento, sin F10."
+          : `pulsa F7 y elige una skin. Cambia al momento, sin F10. Solo se ha probado en Genshin y ZZZ, así que en ${g.short} tienes que activarlo en Configuración > En el juego > Cambiar skins en el juego.`],
+        ["Tus opciones no se pierden:", `configura un mod una vez. La próxima vez que juegues, estará como lo dejaste.`],
+        g.fixTo && ["Arregla mods tras un parche:", `encuentra los mods que rompió un parche y arregla los que puede. Llega hasta la versión ${g.fixTo} de ${g.short}.${g.laterFix ? ` Para las siguientes, usa ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
+        !g.community && ["Trae tus mods:", `desde ${g.more ? `${g.from.join(", ")} y ${g.more} gestores más` : g.from.join(" y ")}. Es un clic y se puede deshacer.${g.moves.length ? ` Lo único que no se deshace es ${g.moves.join(" y ")}: esos mods se mueven en vez de copiarse.` : ""}`],
+        ["Cambia todo de una vez:", "guarda tus mods como perfil y cámbialos todos con un atajo."],
+        ["Y además:", `${g.chars ? `los personajes nuevos aparecen solos, varios mods en un personaje si no chocan, skins al azar cada vez que pulsas Jugar, ` : ""}${g.community ? "ver y cambiar las teclas de cada mod" : `F8${g.live ? "" : " (con el mismo ajuste)"} muestra las teclas de los mods activados y puedes cambiarlas`}, y compatible con control.`],
       ])
-      + `Necesitas Windows 10 u 11 y ${g.community ? "el cargador 3DMigoto del juego" : "XXMI Launcher"}. No hace falta cuenta de GameBanana. Si encuentras un error, deja un comentario aquí. Puedes escribir en español.`;
+      + steps(["Descarga el instalador de esta página y ejecútalo.",
+        g.community ? `Instala ${loaderName(g, L, "un cargador 3DMigoto para el juego")} y elige su carpeta en gachamod (la que tiene d3dx.ini).` : "Elige tu juego. Si no tienes XXMI, gachamod lo instala.",
+        "Pulsa Instalar en un mod y luego Jugar."])
+      + lines([
+        `Los mods van contra los términos de ${g.short}, así que te pueden banear. Pasa con cualquier gestor.`,
+        g.id === "gi" && "El antitrampas de Genshin detecta el d3d11.dll de XXMI y puede cerrar el juego. gachamod te avisa antes de jugar.",
+        "El instalador no está firmado y Windows te avisa: pulsa Más información y luego Ejecutar de todas formas. Las actualizaciones sí están firmadas.",
+        `El antivirus puede marcar d3d11.dll. Es el archivo con el que ${g.community ? "el cargador" : "XXMI"} carga los mods.`,
+        "gachamod envía estadísticas de uso e informes de errores, nunca tus mods. Puedes desactivar las dos cosas en Configuración > Comentarios y privacidad.",
+        "Necesitas Windows 10 u 11. La app está en español. Si algo falla, comenta aquí en español.",
+        MODS[g.id] && `Los mods de las imágenes y sus autores están arriba, en "Mods in the pictures". Si uno es tuyo y quieres que lo quite, deja un comentario aquí.`,
+      ]);
   } },
   { label: "Português (Brasil)", body: (g, L) => {
-    const w = WHO[g.who].pt;
     const intro = g.community
-      ? `O gachamod é um gerenciador de mods gratuito para ${g.name}. Ele funciona com o carregador 3DMigoto da comunidade${loaderLink(g, L)}: mostre a pasta do carregador uma vez e o gachamod cuida da pasta Mods daí em diante. Explore o GameBanana dentro do app, clique em Instalar e o mod vai para Mods, já ativado.`
-      : `O gachamod é um gerenciador de mods gratuito para ${g.name}. Explore o GameBanana dentro do app, clique em Instalar e o mod vai para a pasta Mods do ${g.importer}, já ativado. Ele funciona junto com o XXMI Launcher, então os mods carregam como sempre.`;
-    return `${intro}<br><br>O app está em português: ele segue o idioma do Windows, ou você muda em Configurações > Geral > Idioma.<br><br>Baixe o instalador desta página e execute.${g.community ? "" : " O gachamod encontra sozinho o XXMI, seus jogos e os mods que você já tem."}`
+      ? `Instale mods do GameBanana com um clique e troque tudo de uma vez com um atalho.<br>Nunca usou mods? Instale o carregador primeiro. Os passos estão abaixo.<br>Já tem mods? Eles aparecem assim que você escolhe a pasta.`
+      : `Ele prepara os mods para você, instala skins do GameBanana e troca enquanto você joga.<br>Nunca usou mods? Comece aqui. O gachamod faz a preparação.<br>Já usa um gerenciador de mods? Seus mods vêm junto.`;
+    return `O gachamod é um gerenciador de mods gratuito para ${g.name}. ${intro}`
       + bullets([
-        ["Atualizações:", "mods com versão nova no GameBanana mostram Atualização. A versão nova mantém a pasta, se estava ativado e as opções que você escolheu."],
-        ["Skins e perfis:", `ative uma skin nova e a que ${w} usava é desativada sozinha. Os perfis lembram quais mods estão ativados e como cada um está configurado. Dê um atalho a cada perfil e troque com o jogo aberto.`],
-        ["Teclas das opções:", `as teclas de cada mod aparecem por escrito, como "Ctrl+Alt+Up: jaqueta". Clique em uma e aperte outra tecla, botão do mouse ou do controle para trocar. Se dois mods usam a mesma tecla, o gachamod avisa.`],
-        ["Ver em 3D:", "veja quais partes um mod muda e como ficam as opções sem abrir o jogo."],
-        g.fix === "data" && ["Depois de uma atualização:", `quando uma atualização do ${g.short} quebra mods, a página Correções mostra quais são, e a maioria é corrigida com um clique.`],
-        g.fix === "watch" && ["Depois de uma atualização:", `o gachamod ainda não tem dados de correção para ${g.short}, mas a página Correções mostra os corretores novos publicados no GameBanana.`],
-        ["Nada se perde:", "mods removidos ficam 14 dias na lixeira do gachamod. Quase tudo pode ser desfeito, e Ctrl+Z funciona no app todo."],
+        ["Instale com um clique:", "explore o GameBanana no app e clique em Instalar. O mod já fica ativado."],
+        !g.community && ["Troque skins no meio do jogo:", g.live ? "aperte F7 e escolha uma skin. Ela muda na hora, sem F10."
+          : `aperte F7 e escolha uma skin. Ela muda na hora, sem F10. Só foi testado no Genshin e no ZZZ, então no ${g.short} você precisa ligar em Configurações > No jogo > Trocar skins no jogo.`],
+        ["Suas opções ficam como estão:", `configure um mod uma vez. Na próxima vez que jogar, ele estará como você deixou.`],
+        g.fixTo && ["Conserte mods depois de um patch:", `encontra os mods que um patch quebrou e conserta os que dá. Vai até a versão ${g.fixTo} do ${g.short}.${g.laterFix ? ` Para as mais novas, use o ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
+        !g.community && ["Traga seus mods:", `do ${g.more ? `${g.from.join(", ")} e mais ${g.more} gerenciadores` : g.from.join(" e do ")}. É um clique, e dá para desfazer.${g.moves.length ? ` Só não dá para desfazer com ${g.moves.join(" e ")}: esses mods são movidos em vez de copiados.` : ""}`],
+        ["Troque tudo de uma vez:", "salve seus mods como perfil e troque todos com um atalho."],
+        ["E mais:", `${g.chars ? `personagens novos aparecem sozinhos, vários mods no mesmo personagem quando não há conflito, skins aleatórias cada vez que você clica em Jogar, ` : ""}${g.community ? "ver e trocar as teclas de cada mod" : `F8${g.live ? "" : " (com a mesma opção)"} mostra as teclas dos mods ativados e você pode trocar`}, e funciona com controle.`],
       ])
-      + `Você precisa do Windows 10 ou 11 e ${g.community ? "do carregador 3DMigoto do jogo" : "do XXMI Launcher"}. Não precisa de conta no GameBanana. Achou um bug? Deixe um comentário aqui, pode ser em português.`;
+      + steps(["Baixe o instalador desta página e execute.",
+        g.community ? `Instale ${loaderName(g, L, "um carregador 3DMigoto para o jogo")} e escolha a pasta dele no gachamod (a que tem o d3dx.ini).` : "Escolha seu jogo. Se você não tem o XXMI, o gachamod instala.",
+        "Clique em Instalar em um mod e depois em Jogar."])
+      + lines([
+        `Mods vão contra os termos do ${g.short}, então você pode ser banido. Isso vale para qualquer gerenciador.`,
+        g.id === "gi" && "O anti-cheat do Genshin detecta o d3d11.dll do XXMI e pode fechar o jogo. O gachamod avisa antes de você jogar.",
+        "O instalador não é assinado e o Windows avisa: clique em Mais informações e em Executar assim mesmo. As atualizações são assinadas.",
+        `O antivírus pode acusar o d3d11.dll. É o arquivo que ${g.community ? "o carregador" : "o XXMI"} usa para carregar os mods.`,
+        "O gachamod envia contagens de uso e relatórios de falha, nunca seus mods. Dá para desligar os dois em Configurações > Feedback e privacidade.",
+        "Precisa do Windows 10 ou 11. O app está em português. Se algo der errado, comente aqui em português.",
+        MODS[g.id] && `Os mods das imagens e seus autores estão acima, em "Mods in the pictures". Se um deles é seu e você quer que eu tire, deixe um comentário aqui.`,
+      ]);
   } },
   { label: "Русский", body: (g, L) => {
     const intro = g.community
-      ? `gachamod: бесплатный менеджер модов для ${g.name}. Он работает с загрузчиком 3DMigoto от сообщества${loaderLink(g, L)}: один раз укажите папку загрузчика, и дальше gachamod следит за папкой Mods сам. Открывайте GameBanana прямо в приложении, нажмите «Установить», и мод попадёт в Mods уже включённым.`
-      : `gachamod: бесплатный менеджер модов для ${g.name}. Открывайте GameBanana прямо в приложении, нажмите «Установить», и мод попадёт в папку Mods для ${g.importer} уже включённым. Он работает вместе с XXMI Launcher, так что моды загружаются как обычно.`;
-    return `${intro}<br><br>Приложение на русском: язык берётся из Windows, а сменить его можно в разделе «Настройки > Общие > Язык».<br><br>Скачайте установщик с этой страницы и запустите.${g.community ? "" : " gachamod сам найдёт XXMI, ваши игры и уже установленные моды."}`
+      ? `Ставьте моды с GameBanana в один клик и меняйте весь набор одной клавишей.<br>Никогда не ставили моды? Сначала поставьте загрузчик, шаги ниже.<br>Моды уже есть? Они появятся, как только вы укажете папку.`
+      : `Он сам готовит всё для модов, ставит скины с GameBanana и меняет их прямо в игре.<br>Никогда не ставили моды? Начните здесь: настройку gachamod берёт на себя.<br>Уже есть менеджер модов? Ваши моды переедут вместе с вами.`;
+    return `gachamod: бесплатный менеджер модов для ${g.name}. ${intro}`
       + bullets([
-        ["Обновления:", "у модов с новой версией на GameBanana появляется «Обновление». Новая версия сохраняет папку, состояние мода и выбранные параметры."],
-        ["Скины и профили:", "когда вы включаете новый скин, прежний выключается сам. Профили запоминают, какие моды включены и как настроен каждый. Назначьте профилю горячую клавишу и переключайтесь прямо в игре."],
-        ["Клавиши переключателей:", "клавиши каждого мода показаны словами, например «Ctrl+Alt+Up: куртка». Нажмите на одну, затем новую клавишу, кнопку мыши или геймпада, чтобы переназначить. Если два мода используют одну клавишу, gachamod предупредит."],
-        ["Посмотреть в 3D:", "видно, какие части меняет мод и как выглядят его переключатели, без запуска игры."],
-        g.fix === "data" && ["После обновления игры:", `если обновление ${g.short} ломает моды, страница «Исправления» покажет их, и большинство чинится в один клик.`],
-        g.fix === "watch" && ["После обновления игры:", `данных для исправлений ${g.short} у gachamod пока нет, но страница «Исправления» показывает новые исправители с GameBanana.`],
-        ["Ничего не теряется:", "удалённые моды 14 дней лежат в корзине gachamod. Почти всё можно отменить, Ctrl+Z работает во всём приложении."],
+        ["Установка в один клик:", "листайте GameBanana в приложении и нажмите «Установить». Мод сразу включён."],
+        !g.community && ["Смена скинов в игре:", g.live ? "нажмите F7 и выберите скин. Он меняется сразу, без F10."
+          : `нажмите F7 и выберите скин. Он меняется сразу, без F10. Проверено только в Genshin и ZZZ, поэтому для ${g.short} это нужно включить: «Настройки > В игре > Смена скинов в игре».`],
+        ["Переключатели не сбиваются:", `настройте мод один раз. При следующем запуске игры всё будет как было.`],
+        g.fixTo && ["Починка после патча:", `находит моды, которые сломал патч, и чинит те, что может. Знает патчи ${g.short} до ${g.fixTo}.${g.laterFix ? ` Для более новых возьмите ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
+        !g.community && ["Перенос модов:", `из ${g.more ? `${g.from.join(", ")} и ещё ${g.more} менеджеров` : g.from.join(" и ")}. Один клик, и это можно отменить.${g.moves.length ? ` Нельзя отменить только перенос из ${g.moves.join(" и ")}: эти моды перемещаются, а не копируются.` : ""}`],
+        ["Весь набор сразу:", "сохраните моды как профиль и меняйте их все одной горячей клавишей."],
+        ["Ещё:", `${g.chars ? `новые персонажи появляются сами, несколько модов на одном персонаже, если они не конфликтуют, случайные скины при каждом нажатии «Играть», ` : ""}${g.community ? "клавиши каждого мода можно посмотреть и поменять" : `F8${g.live ? "" : " (та же настройка)"} показывает клавиши включённых модов, их можно поменять`}, поддержка геймпада.`],
       ])
-      + `Нужны Windows 10 или 11 и ${g.community ? "загрузчик 3DMigoto для этой игры" : "XXMI Launcher"}. Аккаунт GameBanana не нужен. Нашли ошибку? Оставьте комментарий здесь, можно на русском.`;
+      + steps(["Скачайте установщик с этой страницы и запустите.",
+        g.community ? `Поставьте ${loaderName(g, L, "загрузчик 3DMigoto для этой игры")} и укажите в gachamod его папку (ту, где d3dx.ini).` : "Выберите игру. Если XXMI нет, gachamod его установит.",
+        "Нажмите «Установить» у мода, потом «Играть»."])
+      + lines([
+        `Моды нарушают правила ${g.short}, за них могут забанить. Это касается любого менеджера.`,
+        g.id === "gi" && "Античит Genshin замечает d3d11.dll от XXMI и может закрыть игру. gachamod предупредит перед запуском.",
+        "Установщик не подписан, и Windows предупредит: нажмите «Подробнее», потом «Выполнить в любом случае». Обновления подписаны.",
+        `Антивирус может ругаться на d3d11.dll. Через этот файл ${g.community ? "загрузчик" : "XXMI"} загружает моды.`,
+        "gachamod отправляет статистику использования и отчёты о сбоях, но не ваши моды. И то и другое отключается в «Настройки > Отзывы и конфиденциальность».",
+        "Нужна Windows 10 или 11. Приложение есть на русском. Если что-то не работает, напишите здесь, можно на русском.",
+        MODS[g.id] && "Моды с картинок и их авторы перечислены выше, в «Mods in the pictures». Если среди них есть ваш мод и вы хотите его убрать, напишите здесь.",
+      ]);
   } },
 ];
 
 // ── Rendering ──
 
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const list = (a) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`;
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
@@ -328,21 +490,22 @@ function render(g, mode) {
     url: (href, text) => `<a href="${esc(href)}">${text}</a>`,
     page: (id, text) => LINKS[id] ? `<a href="${esc(LINKS[id])}">${text}</a>` : (mode === "preview" ? `<span class="nolink" title="No address yet: add it to LINKS">${text}</span>` : text),
   };
-  const image = (name, alt) => {
-    const own = `${g.id}-${name}`;
-    if (IMAGES[own]) return `<img src="${esc(IMAGES[own])}" alt="${esc(alt)}" width="100%">`;
-    missing.push(own);
-    if (mode === "copy") return `<b>[picture: ${alt}]</b>`;
-    const local = [own, `zzz-${name}`].find((k) => LOCAL.includes(k));
-    return local
-      ? `<img src="shots/${local}.jpg" alt="${esc(alt)}" title="${local === own ? "Draft from the demo" : `Draft borrowed from ${local}`}">`
-      : `<span class="missing">[picture: ${alt}]</span>`;
+  const image = (card, alt) => {
+    const n = (SHOTS[g.id] ?? []).indexOf(card) + 1;
+    if (!n) return null;
+    const name = `${g.id}-${n}-${card}`;
+    if (IMAGES[name]) return `<img src="${esc(IMAGES[name])}" alt="${esc(alt)}" width="100%">`;
+    missing.push(name);
+    return mode === "copy" ? `<b>[picture: ${alt}]</b>` : `<img src="pictures/${name}.jpg" alt="${esc(alt)}" title="${name}.jpg">`;
   };
   let html = "", inline = false;
   for (const b of blocks(g, L)) {
     if (b.h) { html += `<h3>${b.h}</h3>`; inline = false; }
     else if (b.html) { html += b.html; inline = false; }
-    else { html += (inline ? "<br><br>" : "") + (b.p ?? image(b.img, b.alt)); inline = true; }
+    else {
+      const part = b.p ?? image(b.img, b.alt);
+      if (part) { html += (inline ? "<br><br>" : "") + part; inline = true; }
+    }
   }
   return { html, missing };
 }
@@ -368,13 +531,16 @@ function show() {
   $("count").textContent = `${s.length} characters`;
   const r = render(g, "preview");
   $("body").innerHTML = r.html;
+  $("body").querySelectorAll("img").forEach((img) => {
+    img.onerror = () => { const box = document.createElement("span"); box.className = "missing"; box.textContent = `[picture: ${img.title || img.alt}]`; img.replaceWith(box); };
+  });
   $("note").textContent = r.missing.length
     ? `${r.missing.length} pictures have no hosted copy yet (${r.missing.join(", ")}). Copies say [picture: ...] there.`
     : "";
 }
 
 // Puts exactly this HTML and text on the clipboard. Copying a selection instead would drop what's inside closed
-// <details> blocks (Everything else, the other languages), since the browser only copies what's drawn.
+// <details> blocks (the other languages), since the browser only copies what's drawn.
 function put(html, text) {
   const on = (e) => {
     if (html) e.clipboardData.setData("text/html", html);

@@ -21,7 +21,7 @@ you, read this first, then `CLAUDE.md` for the working rules.
 | `crates/gacha-core/src` | All logic: games, library, profiles, mod inis, `.gachamod` packs, installs, the download queue, XXMI, launching. No UI code. |
 | `src-tauri/src` | Thin Tauri commands that call gacha-core through `state::blocking`. |
 | `src` | React UI. `src/screens` per page, `src/ui` the kit, `src/lib/api` mirrors the Tauri commands, `src/lib/demo` fakes them for the browser demo. |
-| `src/lib/i18n` | Translations. English text is the key; `zh-CN.json`, `es.json`, `pt-BR.json` and `ru.json` map it to the other languages. |
+| `src/lib/i18n` | Translations. English text is the key; `zh-CN.json`, `zh-TW.json`, `ja.json`, `ko.json`, `es.json`, `pt-BR.json` and `ru.json` map it to the other languages. |
 | `docs/spec.md` | What each screen does, which area owns which files, and the shared contract between Rust and TypeScript. Read the section for the area you're changing. |
 | `docs/research.md` | Facts about the games, GameBanana's API, XXMI and other mod managers. |
 | `docs/i18n.md` | Rules for any text a player reads. |
@@ -30,7 +30,7 @@ Each Rust file starts with a `//!` comment saying what it does and which area ow
 
 ## Setup
 
-Windows only. Needs Rust (stable), Node 20 or newer, WebView2 and the MSVC build tools.
+Windows only. Needs Rust (stable), Node 22.12 or newer, WebView2 and the MSVC build tools.
 
 ```
 npm install
@@ -41,6 +41,13 @@ npm run app
 rebuild and restart the window. `npm run dev` runs only the UI in a browser at http://localhost:1420 with fake local
 data and the real GameBanana, which is enough for most UI bugs. Don't run `npm run installer` or `npm run release`
 to test a change.
+
+`npm run app:admin` runs the same as administrator, which the in-game menu needs in games that run as one (Zenless Zone
+Zero does). It doesn't restart by itself after Rust changes: press Enter in its window for that. It always
+uses your real gachamod data: Windows doesn't pass `GACHAMOD_DATA` on to a program started as administrator.
+
+`npm run app:attach` is `npm run app` on a dev server that already runs on port 1420. `npm run setup` opens the
+installer's window from source while `npm run dev` runs. The `.gmod` file format is in `crates/gacha-core/src/pack.rs`.
 
 ## Finding the code behind an error
 
@@ -60,7 +67,13 @@ to test a change.
 - Keep it to what the bug needs. Follow the existing code in the file rather than adding a new pattern.
 - Logic goes in gacha-core with a unit test next to it. UI code only calls commands.
 - A new Tauri command needs its wrapper in `src/lib/api`, a fake in `src/lib/demo` and a line in
-  `src/lib/activity.ts` saying what it's waiting on.
+  `src/lib/activity.ts` saying what it's waiting on. If a big library can keep it busy for over a second, it runs in
+  `blocking_job` and counts what it does (`progress::each`).
+- No press may look ignored. The loading ring, the words and the tick come by themselves with any backend call or web
+  request, so don't add a spinner. What's left to you: long work that is neither goes through `track()`, a disabled
+  control says why in its `title`, a shortcut with nothing to do says so, and an error is never thrown away. "What a press
+  shows" in `docs/spec.md` has the rest. Check it with the demo slowed down: `slow 2500` in the developer console, or
+  `?slow=2500`.
 - Any text a player reads goes through `t()` with a plain string literal (`docs/i18n.md`). A new message from Rust
   gets its pattern in `src/lib/i18n/backend.ts`. Leave the translation files alone unless you're fixing a
   translation.

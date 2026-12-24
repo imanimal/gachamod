@@ -13,10 +13,10 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Badge, Button, Confirm, IconButton, Panel, Progress, Segmented, Select, Spinner, Toggle, Waiting, formatBytes, timeAgo, type ButtonVariant } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { modAdult } from "../library/Preview";
+import { pictureOf } from "../library/Preview";
 import { useAdult } from "../../lib/adult";
 import { SelectionBar, ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
-import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
+import { about, backups, dev, errorText, library, shell, storage, type BackupEntry, type GameId, type ModEntry, type ModStates, type StorageCategory, type StorageClearKind, type StorageDuplicate, type StorageItem, type StorageMod, type StorageReport, type StorageStep } from "../../lib/api";
 import { FolderLine, ListBar, ageFits, ageOptions, sizeFits, sizeOptions, sortList, sortOptions, useListState, type AgePick, type SizePick } from "./ListTools";
 import { cacheBytes, cacheCount, clearCaches } from "../../lib/cacheKeys";
 import { pref } from "../../lib/prefs";
@@ -29,7 +29,8 @@ import { openProblems } from "../library/problemsPlace";
 import { record } from "../../lib/history";
 import { HOLD } from "../../lib/activity";
 import { registerCommands } from "../../lib/search";
-import { onPublish, publish, removeMods, searchWords } from "../library/data";
+import { onPublish, publish, putStates, removeMods, searchWords } from "../library/data";
+import { removeWords, useTrashDays, useUnsourced } from "./automatic";
 import { gameName, gameShort } from "../../lib/games";
 import { stops, t, tb, tn } from "../../lib/i18n";
 import "./storage.css";
@@ -444,6 +445,7 @@ async function removeCopies(groups: StorageDuplicate[]) {
   const byGame = new Map<GameId, string[]>();
   for (const d of groups) byGame.set(d.game, [...(byGame.get(d.game) ?? []), ...d.remove]);
   let gone = new Map<GameId, string[]>();
+  const states = new Map<GameId, ModStates | undefined>();
   const send = async () => {
     const next = new Map<GameId, string[]>();
     for (const [game, ids] of byGame) {
@@ -451,6 +453,7 @@ async function removeCopies(groups: StorageDuplicate[]) {
       publish(game, change);
       if (change.notes.length) toast(change.notes.join(". "), true);
       if (change.removed.length) next.set(game, change.removed);
+      states.set(game, change.states?.was);
     }
     gone = next;
   };
@@ -467,6 +470,8 @@ async function removeCopies(groups: StorageDuplicate[]) {
           const tr = trash.find((x) => x.modId === id);
           if (tr) publish(game, await library.trashRestore(tr.id));
         }
+        // a skin that showed in game shows again
+        await putStates(game, states.get(game));
       }
     },
     redo: send,
@@ -922,6 +927,9 @@ const gameFilter = (ids: GameId[], value: string, onChange: (v: string) => void)
 type ModState = "all" | "on" | "off";
 
 export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
+  // what the delete buttons say follows these two settings
+  useTrashDays();
+  useUnsourced();
   const { report } = useReport(onPage);
   const sc = useScope();
   const adult = useAdult();
@@ -941,14 +949,14 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
     title: m.name,
     sub: <>{[m.character ?? t("No character"), sc === "all" ? shortOf(m.game) : ""].filter(Boolean).join(" · ")}<FolderLine path={m.path} /></>,
     meta: <>{sizeMeta(m.bytes, m.files)}<span title={new Date(m.installedAt * 1000).toLocaleString()}><Icon name="clock" />{t("Added {when}", { when: timeAgo(m.installedAt) })}</span></>,
-    picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
+    picture: pictureOf(m, adult),
     badge: m.enabled ? undefined : <Badge>{t("Off")}</Badge>,
     off: !m.enabled,
     open: () => openMod(m),
     tip: t("{mod}. Enter opens it in Mods, arrow keys move between mods", { mod: m.name }),
     actions: <>
       <IconButton size="sm" icon="folder" label={t("Show in Explorer")} onClick={() => reveal(m.path)} />
-      <IconButton size="sm" icon="trash" label={t("Move to trash")} onClick={() => void trashMods([m])} />
+      <IconButton size="sm" icon="trash" label={removeWords().label} title={removeWords().title} onClick={() => void trashMods([m])} />
     </>,
   }));
   return (
@@ -968,7 +976,7 @@ export function BiggestModsPanel({ onPage }: { onPage?: boolean }) {
           : <ThumbList items={items} view={view} label={t("Biggest mods")} page={10} reset={`${game}:${ls.key}`} min="12rem" selected={picked} onSelect={setPicked} />}
       <SelectionBar count={sel.length} onClear={() => setPicked(new Set())}>
         <Button size="sm" variant="danger" icon="trash" onClick={() => { setPicked(new Set()); void trashMods(sel); }}
-          title={t("Moves them to the trash. Undo puts them back")}>{t("Move to trash")}</Button>
+          title={removeWords().title}>{removeWords().label}</Button>
       </SelectionBar>
     </Panel>
   );
@@ -1002,7 +1010,7 @@ export function DuplicatesPanel({ onPage }: { onPage?: boolean }) {
       title: m.name,
       sub: <>{[m.character ?? "", m.enabled ? t("On") : t("Off"), t("added {when}", { when: timeAgo(m.installedAt) })].filter(Boolean).join(" · ")}<FolderLine path={m.path} /></>,
       meta: sizeMeta(m.bytes, m.files),
-      picture: { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" },
+      picture: pictureOf(m, adult),
       badge: id === d.keep ? <Badge tone="ok">{t("Stays")}</Badge> : <Badge>{t("Goes to trash")}</Badge>,
       off: !m.enabled,
       open: () => openMod(m),
@@ -1199,7 +1207,7 @@ export function BackupsPanel({ onPage }: { onPage?: boolean }) {
       title: m ? m.name : backupTitle(e),
       sub: <>{[m ? backupTitle(e) : "", m?.character ?? "", m?.removed ? t("Removed mod") : "", g].filter(Boolean).join(" · ")}<FolderLine path={e.path} /></>,
       meta: <>{sizeMeta(e.bytes, e.kind === "mod" ? e.files : 0)}<span title={new Date(e.at * 1000).toLocaleString()}><Icon name="clock" />{timeAgo(e.at)}</span></>,
-      picture: m ? { src: m.preview, thumb: m.thumb, blur: adult(modAdult(m)) !== "show" } : { src: null, icon: BK_ICON[e.kind] },
+      picture: m ? pictureOf(m, adult) : { src: null, icon: BK_ICON[e.kind] },
       open: m && !m.removed ? () => openMod(m) : undefined,
       tip: m && !m.removed ? t("{tip}. Enter opens the mod in Mods", { tip: backupTip(e) }) : backupTip(e),
       actions: <>

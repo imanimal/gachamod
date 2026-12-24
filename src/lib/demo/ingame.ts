@@ -3,7 +3,7 @@
 import { MENU_BINDS, type LiveChange, type LiveGroup, type LiveInfo, type LiveMod, type MenuSettings, type ModChange, type ModEntry } from "../api";
 import { call, registerDemo } from "../tauri";
 import { demoDb, demoWait } from "./db";
-import { liveHooks, setEnabled, setFolders } from "./library";
+import { liveHooks, noted, setEnabled, setFolders } from "./library";
 
 interface Group { n: number; character: string; active: number; next: number; slots: Array<{ slot: number; modId: string }> }
 const store = new Map<string, Group[]>();
@@ -11,12 +11,12 @@ const groupsOf = (game: string) => { let g = store.get(game); if (!g) { g = []; 
 const modsOf = (game: string): ModEntry[] => demoDb.mods.get(game) ?? [];
 const liveMod = (m: ModEntry | undefined, id: string, slot: number): LiveMod =>
   ({ modId: id, slot, name: m?.name ?? "A mod that's gone", enabled: !!(m?.enabled || m?.standby), preview: m?.preview ?? null });
-const fail = (message: string) => { throw { kind: "invalid", message }; };
+const fail = (message: string, kind = "invalid") => { throw { kind, message }; };
 const alls = new Map<string, boolean>();
 const menus = new Map<string, MenuSettings>();
 // like live.rs menu_settings: "game" without tester options reads as the window over the game
 const menuOf = (game: string): MenuSettings => {
-  const m = menus.get(game) ?? { style: "window", key: "F7", pad: true, fastSave: true, binds: { ...MENU_BINDS } };
+  const m = menus.get(game) ?? { style: "window", key: "F7", pad: true, binds: { ...MENU_BINDS } };
   return m.style === "game" && !allowed(game) ? { ...m, style: "window" } : m;
 };
 const loaded = (m: ModEntry) => m.enabled || !!m.standby;
@@ -85,6 +85,42 @@ liveHooks.release = (game, ids) => {
   return out;
 };
 
+// for an Undo or a Redo (backend library/states.rs)
+liveHooks.places = (game) => new Map(groupsOf(game).flatMap((g) => g.slots.map((s) => [s.modId, [g.n, s.slot] as [number, number]])));
+liveHooks.putIn = (game, places) => { if (places.size) join(game, [...places].sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1]).map(([id]) => id), places); };
+liveHooks.all = (game) => alls.get(game) ?? false;
+liveHooks.setAll = (game, on) => { alls.set(game, on); };
+
+/** Put mods into their characters' groups, each in the place `places` says when it's free (backend live::add_some). */
+function join(g: string, ids: string[], places?: Map<string, [number, number]>): LiveChange {
+  const byId = new Map(modsOf(g).map((m) => [m.id, m]));
+  const groups = groupsOf(g);
+  const out: LiveChange = { changed: [], skipped: [], backups: [], turnedOn: [], turnedOff: [] };
+  for (const id of ids) {
+    const m = byId.get(id);
+    if (!m || groups.some((x) => x.slots.some((s) => s.modId === id))) continue;
+    if (!m.character) { out.skipped.push({ modId: id, name: m.name, reason: "it has no character" }); continue; }
+    const had = places?.get(id);
+    let grp = groups.find((x) => x.character.toLowerCase() === m.character!.toLowerCase());
+    if (!grp) {
+      let n = had && !groups.some((x) => x.n === had[0]) ? had[0] : 1;
+      while (groups.some((x) => x.n === n)) n++;
+      grp = { n, character: m.character, active: 0, next: 1, slots: [] };
+      groups.push(grp);
+    }
+    const slot = had && !grp.slots.some((s) => s.slot === had[1]) ? had[1] : grp.next;
+    grp.next = Math.max(grp.next, slot + 1);
+    grp.slots.push({ slot, modId: id });
+    grp.slots.sort((a, b) => a.slot - b.slot);
+    if (loaded(m) && grp.active === 0) grp.active = slot;
+    if (!loaded(m)) out.turnedOn.push(id);
+    out.changed.push(id);
+  }
+  if (out.turnedOn.length) setFolders(g, out.turnedOn, true, false);
+  syncRows(g, groups);
+  return out;
+}
+
 function info(game: string): LiveInfo {
   const mods = modsOf(game);
   const byId = new Map(mods.map((m) => [m.id, m]));
@@ -104,7 +140,7 @@ function info(game: string): LiveInfo {
     .map((l) => ({ character: l[0]!.character!, mods: l.filter((m) => !live.has(m.id)).map((m) => liveMod(m, m.id, 0)) }))
     .sort((a, b) => a.character.localeCompare(b.character));
   const running = !!demoDb.games.find((g) => g.id === game)?.running;
-  return { groups: out, ready, running, menu: menuOf(game), blocked: false, all: alls.get(game) ?? false, allowed: allowed(game), checked: drawnMenuOpen(game), onScreen };
+  return { groups: out, ready, running, menu: menuOf(game), blocked: false, all: alls.get(game) ?? false, allowed: allowed(game), checked: drawnMenuOpen(game), onScreen, onScreenSure: running };
 }
 
 /** live.rs CHECKED: the games where switching in game is on by default. */
@@ -133,32 +169,13 @@ export function registerIngameDemo() {
     live_add: async ({ game, ids }) => {
       await demoWait(300);
       const g = String(game);
-      const byId = new Map(modsOf(g).map((m) => [m.id, m]));
-      const groups = groupsOf(g);
-      const out: LiveChange = { changed: [], skipped: [], backups: [], turnedOn: [], turnedOff: [] };
-      for (const id of ids as string[]) {
-        const m = byId.get(id);
-        if (!m || groups.some((x) => x.slots.some((s) => s.modId === id))) continue;
-        if (!m.character) { out.skipped.push({ modId: id, name: m.name, reason: "it has no character" }); continue; }
-        let grp = groups.find((x) => x.character.toLowerCase() === m.character!.toLowerCase());
-        if (!grp) {
-          let n = 1;
-          while (groups.some((x) => x.n === n)) n++;
-          grp = { n, character: m.character, active: 0, next: 1, slots: [] };
-          groups.push(grp);
-        }
-        const slot = grp.next++;
-        grp.slots.push({ slot, modId: id });
-        if (loaded(m) && grp.active === 0) grp.active = slot;
-        if (!loaded(m)) out.turnedOn.push(id);
-        out.changed.push(id);
-      }
-      if (out.turnedOn.length) setFolders(g, out.turnedOn, true, false);
-      syncRows(g, groups);
-      if (!out.changed.length && out.skipped[0]) fail(`${out.skipped[0].name} can't be switched in game: ${out.skipped[0].reason}`);
-      return out;
+      return noted(g, () => {
+        const out = join(g, ids as string[]);
+        if (!out.changed.length && out.skipped[0]) fail(`${out.skipped[0].name} can't be switched in game: ${out.skipped[0].reason}`);
+        return out;
+      });
     },
-    live_remove: async ({ game, ids }) => {
+    live_remove: async ({ game, ids }) => noted(String(game), async () => {
       await demoWait(250);
       const g = String(game);
       const byId = new Map(modsOf(g).map((m) => [m.id, m]));
@@ -177,8 +194,8 @@ export function registerIngameDemo() {
       if (out.turnedOff.length) setFolders(g, out.turnedOff, false, false);
       for (const m of modsOf(g)) if (out.changed.includes(m.id) && m.standby) { m.enabled = true; m.standby = false; }
       return out;
-    },
-    live_set_all: async ({ game, on }) => {
+    }),
+    live_set_all: async ({ game, on }) => noted(String(game), async () => {
       const g = String(game);
       alls.set(g, !!on);
       const none: LiveChange = { changed: [], skipped: [], backups: [], turnedOn: [], turnedOff: [] };
@@ -191,7 +208,7 @@ export function registerIngameDemo() {
       const ids = modsOf(g).filter((m) => m.character && m.iniCount > 0 && !m.parent && !live.has(m.id)).map((m) => m.id);
       if (!ids.length) return none;
       try { return await call<LiveChange>("live_add", { game: g, ids }); } catch { return none; }
-    },
+    }),
     live_menu_set: async ({ game, menu }) => {
       await demoWait(120);
       const m = menu as MenuSettings;
@@ -219,6 +236,8 @@ export function registerIngameDemo() {
       return g;
     },
     overlay_hide: async () => {},
+    overlay_seen: async () => {},
+    overlay_clicked: async () => {},
     overlay_profile: async ({ id }) => call("profile_activate", { id }),
     // the demo has one window, so there is no other one to bring forward
     overlay_open_app: async () => { fail("That page is in the main gachamod window, which the demo doesn't have"); },
@@ -236,11 +255,11 @@ export function registerIngameDemo() {
       await demoWait(150);
       const g = String(game);
       const grp = groupsOf(g).find((x) => x.n === Number(group));
-      if (!grp) fail("That character doesn't switch in game any more");
+      if (!grp) fail("That character doesn't switch in game any more", "gone");
       const s = grp!.slots.find((x) => x.slot === Number(slot));
-      if (Number(slot) !== 0 && !s) fail("That mod doesn't switch in game any more");
       const shown = grp!.slots.find((x) => x.slot === grp!.active);
       const m = s ? modsOf(g).find((x) => x.id === s.modId) : undefined;
+      if (Number(slot) !== 0 && !m) fail("That mod doesn't switch in game any more", "gone");
       const reload = !!m && !loaded(m);
       // the same as turning that skin on (or the one showing off) in the library
       if (s) setEnabled(g, [s.modId], true, false);

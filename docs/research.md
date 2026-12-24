@@ -310,7 +310,7 @@ The launcher's own desktop shortcut runs `"XXMI Launcher.exe" --nogui --xxmi <CO
 - MSI "Quick Installation" default root: `%AppData%\XXMI Launcher` (README). Portable zip can be anywhere.
 - Exe: `<root>\Resources\Bin\XXMI Launcher.exe` (root = exe's parent's parent's parent, per app.py).
 - Config: `<root>\XXMI Launcher Config.json`. Other root folders: `Resources`, `Themes`, `Backups`, `Locale`.
-- Importer folder: `Importers.<CODE>.Importer.importer_folder` (default `GIMI/` etc.), relative to root unless absolute. So mods are in `<root>\<CODE>\Mods`, d3dx.ini is `<root>\<CODE>\d3dx.ini`, persisted vars are `<root>\<CODE>\d3dx_user.ini`, and the importer core is `<root>\<CODE>\Core\<CODE>\main.ini`.
+- Importer folder: `Importers.<CODE>.Importer.importer_folder` (default `GIMI/` etc.), relative to root unless absolute. So mods are in `<root>\<CODE>\Mods`, d3dx.ini is `<root>\<CODE>\d3dx.ini`, persisted vars are `<root>\<CODE>\d3dx_user.ini`, and the importer core is `<root>\<CODE>\Core\<CODE>\main.ini` (WWMI: `Core\WWMI\WuWa-Model-Importer.ini`, it has no main.ini).
 
 ### Config JSON keys
 

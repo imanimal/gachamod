@@ -29,7 +29,8 @@ pub struct LaunchConfig {
     pub window_mode: String,
     pub pre_launch: Hook,
     pub post_load: Hook,
-    /// A different exe to start (direct launches only).
+    /// A different exe to start (direct launches only). When it is the game itself, it counts as the game running
+    /// (`note_other_exes`).
     pub custom_exe: Option<String>,
     /// Game-specific XXMI switches it offers (unlock_fps, disable_wounded_fx, force_max_lod_bias ...), by key.
     pub extras: BTreeMap<String, Value>,
@@ -178,6 +179,7 @@ pub fn set_kick_fix(db: &Db, done: bool) -> Result<()> {
 
 const XXMI_SIGNED: &str = "Only XXMI Launcher can set this";
 const XXMI_MISSING: &str = "Your XXMI Launcher version doesn't have this option";
+const XXMI_UNOPENED: &str = "Open XXMI Launcher once first";
 
 fn own_key(game: &str) -> String { format!("{game}.launch") }
 
@@ -189,6 +191,10 @@ pub fn config(db: &Db, game: &str) -> Result<LaunchConfig> {
     let root = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
     let xxmi_cfg = if g.xxmi && paths.via_xxmi { crate::xxmi::importer_config(root.as_deref(), g.importer).ok() } else { None };
     let mut c = merge_config(own, xxmi_cfg.as_ref(), close_on_launch(db, game));
+    // an XXMI that gachamod installed and nobody opened yet has these options, its settings just don't list them
+    if crate::xxmi::never_opened(root.as_deref()).unwrap_or(false) {
+        for why in c.locked.values_mut().filter(|w| *w == XXMI_MISSING) { *why = XXMI_UNOPENED.into(); }
+    }
     if !CONFIGURES_GAME.contains(&g.importer) { c.extras.remove("configure_game"); }
     // what the game will get: a launch lowers a higher one first (unless the player turned the cap off)
     if setting_on(db, GI_FPS_CAP_SETTING) { cap_fps(game, &mut c.extras); }
@@ -359,7 +365,18 @@ pub fn set_config(db: &Db, game: &str, cfg: &LaunchConfig) -> Result<LaunchConfi
     own.locked.clear();
     db.set_setting_json(&own_key(game), &own)?;
     db.set_setting(&format!("{game}.closeOnLaunch"), if cfg.close_on_launch { "1" } else { "0" })?;
+    note_other_exes(db);
     config(db, game)
+}
+
+/// The exe Play starts from the game folder ("Different exe"), or None for the ones gachamod knows (games::save_paths,
+/// when the player picks the game by its exe).
+pub(crate) fn set_custom_exe(db: &Db, game: &str, exe: Option<String>) -> Result<()> {
+    let mut own: LaunchConfig = db.setting_json(&own_key(game))?.unwrap_or_default();
+    own.custom_exe = exe;
+    db.set_setting_json(&own_key(game), &own)?;
+    note_other_exes(db);
+    Ok(())
 }
 
 /// Turn XXMI's Unsafe Mode off for this game (its own command, so a form read before the player turned it on in XXMI
@@ -464,7 +481,9 @@ fn steam_only(g: &GameDef, game_dir: &Path) -> Option<u32> {
 pub fn launch(db: &Db, game: &str, vanilla: bool) -> Result<()> { start(plan(db, game, vanilla)?).map(|_| ()) }
 
 pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
+    crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let g = games::require_def(game)?;
+    note_other_exes(db);
     if running(game) { return Err(Error::Conflict(format!("{} is already running", g.name))); }
     let cfg = config(db, game)?;
     let paths = games::paths(db, game)?;
@@ -521,6 +540,27 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     Ok(Plan::Direct { exe, args, dir, pre_launch, loader, steam })
 }
 
+/// XXMI Launcher would start this game, and neither gachamod nor XXMI knows a folder with it: XXMI only opens a window
+/// asking where it is, and no game ever comes. Not for a game XXMI starts another way (Steam finds its own copy).
+pub fn game_missing(db: &Db, game: &str, vanilla: bool) -> Result<bool> {
+    let g = games::require_def(game)?;
+    let cfg = config(db, game)?;
+    if !cfg!(windows) || vanilla || !cfg.xxmi_available || cfg.via != "xxmi" { return Ok(false); }
+    let root = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
+    if !crate::xxmi::starts_exe(root.as_deref(), g.importer) { return Ok(false); }
+    let theirs = crate::xxmi::importer_setting(root.as_deref(), g.importer, "game_folder");
+    Ok(has_no_game(g, [games::paths(db, game)?.game_dir, theirs]))
+}
+
+fn has_no_game(g: &GameDef, dirs: [Option<String>; 2]) -> bool {
+    !dirs.iter().flatten().any(|d| games::find_game_dir_deep(g, Path::new(d)).is_some())
+}
+
+/// What a start says then.
+pub fn missing_error(game: &str) -> Error {
+    Error::NotSetUp(format!("Can't find {} on this PC. If it's installed, pick the game folder", games::def(game).map_or(game, |g| g.name)))
+}
+
 /// The folder a direct start runs `exe` in: the exe's own folder, except for an Epic copy of Star Rail or Zenless Zone
 /// Zero. HoYoPlay for Epic puts `launcher_epic.exe` three folders above the game's exe (or says "epic" in the
 /// config.ini beside it), and the game's sign-in fails unless it starts in that folder, as XXMI starts it
@@ -538,6 +578,7 @@ pub fn work_dir(g: &GameDef, exe: &Path) -> Option<PathBuf> {
 }
 
 pub fn start(plan: Plan) -> Result<Started> {
+    crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let mut started = Started::default();
     match plan {
         Plan::Xxmi { root, importer, game, to_steam, steam, restart, cap, .. } => {
@@ -776,8 +817,44 @@ fn start_from_explorer(file: &Path, params: &str, dir: &Path) -> windows::core::
 #[derive(Debug, Clone)]
 pub struct Proc { pub pid: u32, pub name: String }
 
-/// Every running process (one Toolhelp snapshot, a few milliseconds; on Linux one pass over /proc).
+/// Every running process (one Toolhelp snapshot, a few milliseconds; on Linux one pass over /proc). A sandbox copy
+/// (sandbox.rs) sees only stand-ins inside its own folder ("stand-in-ZenlessZoneZero.exe" counts as the game): the real
+/// games and apps running on the PC aren't its own, so it never reloads or covers them, and the real copy, which goes by
+/// name, never takes a stand-in for the game.
 pub fn processes() -> Vec<Proc> {
+    #[cfg(test)]
+    if let Some(p) = TEST_PROCS.with(|t| t.borrow().clone()) { return p; }
+    if !crate::sandbox::on() { return every_process(); }
+    every_process().into_iter().filter_map(|p| {
+        let name = p.name.strip_prefix("stand-in-")?.to_string();
+        program_of(p.pid).is_some_and(|at| crate::sandbox::allows(&at)).then_some(Proc { pid: p.pid, name })
+    }).collect()
+}
+
+/// When a process started. None when Windows doesn't say.
+#[cfg(windows)]
+pub fn started(pid: u32) -> Option<std::time::SystemTime> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let none = || FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut made, mut end, mut kernel, mut user) = (none(), none(), none(), none());
+    // SAFETY: the handle is checked before use and closed; the four times are live locals.
+    let got = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() { return None; }
+        let got = GetProcessTimes(h, &mut made, &mut end, &mut kernel, &mut user) != 0;
+        CloseHandle(h);
+        got
+    };
+    // in 100 ns since 1601
+    const TO_1970: u64 = 116_444_736_000_000_000;
+    let at = ((made.dwHighDateTime as u64) << 32 | made.dwLowDateTime as u64).checked_sub(TO_1970)?;
+    got.then(|| std::time::UNIX_EPOCH + std::time::Duration::from_nanos(at * 100))
+}
+#[cfg(not(windows))]
+pub fn started(_pid: u32) -> Option<std::time::SystemTime> { None }
+
+fn every_process() -> Vec<Proc> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -830,29 +907,97 @@ fn proc_name(cmdline: &[u8], comm: &str) -> String {
 /// Exe names match without regard to case ("genshinimpact.EXE" is "GenshinImpact.exe").
 pub fn name_matches(process: &str, wanted: &str) -> bool { process.eq_ignore_ascii_case(wanted) }
 
+// The program of each game whose exe has a name gachamod doesn't know, by game id.
+crate::live::shared_list!(other_exes, (&'static str, PathBuf));
+
+/// Note the games whose Different exe is the game itself, so its process counts as the game running. The questions
+/// below have no database at hand, so this is called at the start and when a game's folders or launch options change.
+/// The exe is this PC's own: a shared settings file never brings one (settings_file.rs `clean_launch`).
+pub fn note_other_exes(db: &Db) {
+    let found: Vec<(&'static str, PathBuf)> = games::GAMES.iter().filter_map(|g| Some((g.id, other_exe(db, g)?))).collect();
+    other_exes(|l| *l = found);
+}
+
+/// A game's Different exe when it is the game itself: it has its Unity data beside it ("ZZZ CN_Data"), or it sits in
+/// the game folder, the game's own exe isn't in or below there, and it isn't called a launcher. Any other starts the
+/// game (Steam, HoYoPlay, an FPS unlocker) and can be open without it. The game that one starts is found by its own name.
+fn other_exe(db: &Db, g: &GameDef) -> Option<PathBuf> {
+    let own: LaunchConfig = db.setting_json(&own_key(g.id)).ok()??;
+    own.custom_exe.filter(|e| !e.trim().is_empty())?;
+    // none when XXMI Launcher starts the game (merge_config)
+    let exe = config(db, g.id).ok()?.custom_exe?;
+    let dir = PathBuf::from(games::paths(db, g.id).ok()?.game_dir?);
+    let exe = dir.join(exe.trim());
+    let name = exe.file_stem()?.to_string_lossy().into_owned();
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let the_game = exe.with_file_name(format!("{name}_Data")).is_dir()
+        || (real(&exe).starts_with(real(&dir)) && !name.to_lowercase().contains("launcher") && games::find_game_dir_deep(g, &dir).is_none());
+    the_game.then_some(exe)
+}
+
+/// A process of this very program. Its name decides when Windows doesn't say where it runs from.
+fn runs_program(p: &Proc, exe: &Path) -> bool {
+    exe.file_name().is_some_and(|n| name_matches(&p.name, &n.to_string_lossy()))
+        && match (program_of(p.pid).and_then(|at| std::fs::canonicalize(at).ok()), std::fs::canonicalize(exe)) {
+            (Some(at), Ok(exe)) => at == exe,
+            _ => true,
+        }
+}
+
+/// Where a process's program is.
+#[cfg(windows)]
+fn program_of(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: the handle is checked before use and closed; the buffer is a live local of the length passed.
+    let got = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() { return None; }
+        let got = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(h);
+        got
+    };
+    got.then(|| std::ffi::OsString::from_wide(&buf[..len as usize]).into())
+}
+
+/// Under Wine a process only tells its path inside the prefix.
+#[cfg(not(windows))]
+fn program_of(_pid: u32) -> Option<PathBuf> { None }
+
 /// The ids of the game's processes in a snapshot.
 pub fn game_pids(procs: &[Proc], game: &str) -> Vec<u32> {
     let Some(g) = games::def(game) else { return vec![] };
-    procs.iter().filter(|p| g.process_names.iter().any(|n| name_matches(&p.name, n))).map(|p| p.pid).collect()
+    let other = other_exes(|l| l.iter().find(|(id, _)| *id == g.id).map(|(_, exe)| exe.clone()));
+    procs.iter()
+        .filter(|p| g.process_names.iter().any(|n| name_matches(&p.name, n)) || other.as_deref().is_some_and(|exe| runs_program(p, exe)))
+        .map(|p| p.pid).collect()
 }
 
 /// The games running in a snapshot.
 pub fn running_in(procs: &[Proc]) -> Vec<&'static str> {
-    games::GAMES.iter().filter(|g| procs.iter().any(|p| g.process_names.iter().any(|n| name_matches(&p.name, n)))).map(|g| g.id).collect()
+    games::GAMES.iter().filter(|g| !game_pids(procs, g.id).is_empty()).map(|g| g.id).collect()
 }
 
 /// Every game running now, from one snapshot.
 pub fn running_games() -> Vec<&'static str> { running_in(&processes()) }
 
 /// True while one of the game's processes runs.
-/// In unit tests this is always false, so a game open on the PC running the tests can't change their results.
+/// In unit tests this is only what the test says, so a game open on the PC running the tests can't change their results.
 pub fn running(game: &str) -> bool {
-    if cfg!(test) { return TEST_RUNNING.with(|r| r.get()); }
+    #[cfg(test)]
+    if TEST_PROCS.with(|t| t.borrow().is_none()) { return TEST_RUNNING.with(|r| r.get()); }
     !game_pids(&processes(), game).is_empty()
 }
 
-// Tests never look at the real processes: a game counts as running when a test on this thread says so.
-thread_local! { pub(crate) static TEST_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+// Tests never look at the real processes: a game counts as running when a test on this thread says so, or lists its
+// process.
+thread_local! {
+    pub(crate) static TEST_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static TEST_PROCS: std::cell::RefCell<Option<Vec<Proc>>> = const { std::cell::RefCell::new(None) };
+}
 
 /// True while a process with this exe name runs (case-insensitive, e.g. "XXMI Launcher.exe"). One cheap process
 /// snapshot; other areas use it to check for XXMI Launcher and IMM.
@@ -930,6 +1075,82 @@ mod tests {
         assert!(!name_matches("XXMI Launcher2.exe", "XXMI Launcher.exe"));
     }
 
+    /// A copy whose exe has another name ("PGR CN.exe"), picked by it, and what else can be in Different exe: a program
+    /// that only starts the game can be open all day (Steam), and that isn't the game running.
+    #[test]
+    fn a_different_exe_that_is_the_game_counts_as_running() {
+        let db = Db::memory().unwrap();
+        let base = std::env::temp_dir().join(format!("gachamod-other-exe-{}-{}", std::process::id(), crate::library::new_id()));
+        let file = |rel: &str| { let p = base.join(rel); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, b"MZ").unwrap(); p };
+        let pick = |game: &str, at: &Path| games::save_paths(&db, game, &games::GamePaths { game_dir: Some(at.to_string_lossy().into()), via_xxmi: game == "zzz", ..Default::default() }).unwrap();
+        // ids no process has
+        let procs: Vec<Proc> = ["pgr cn.EXE", "start.exe", "steam.exe", "PGR Launcher.exe", "PGR Test.exe", "ZZZ CN.exe"].into_iter().enumerate().map(|(i, n)| p(u32::MAX - i as u32, n)).collect();
+        let runs = || running_in(&procs);
+        assert!(runs().is_empty());
+        pick("pgr", &file("PGR CN/PGR CN.exe"));
+        assert_eq!((runs(), game_pids(&procs, "pgr")), (vec!["pgr"], vec![u32::MAX]));
+        // gachamod starts again while the game is open
+        other_exes(|l| l.clear());
+        note_other_exes(&db);
+        assert_eq!(runs(), ["pgr"]);
+        // everything asks one of these two
+        TEST_PROCS.with(|t| *t.borrow_mut() = Some(procs.clone()));
+        assert!(running("pgr") && !running("gi") && running_games() == ["pgr"]);
+        assert_eq!(plan(&db, "pgr", false).unwrap_err().to_string(), "Punishing: Gray Raven is already running");
+        TEST_PROCS.with(|t| *t.borrow_mut() = None);
+
+        // the game's own exe is in the game folder: that one runs then, whatever starts it
+        pick("pgr", file("PGR/PGR.exe").parent().unwrap());
+        assert!(runs().is_empty(), "the exe gachamod knows was picked");
+        let set = |exe: &Path| { set_config(&db, "pgr", &LaunchConfig { custom_exe: Some(exe.to_string_lossy().into()), ..Default::default() }).unwrap(); };
+        for starter in ["PGR/start.exe", "Steam/steam.exe"] { set(&file(starter)); assert!(runs().is_empty(), "{starter}"); }
+        // a launcher picked as the game's exe, with the game below its folder or an exe gachamod doesn't know
+        file("Kuro/games/Punishing Gray Raven/PGR.exe");
+        for starter in ["Kuro/start.exe", "PGR CN/PGR Launcher.exe"] { pick("pgr", &file(starter)); assert!(runs().is_empty(), "{starter}"); }
+        // another copy of it, with its own data beside it
+        set(&file("Beta/PGR Test.exe"));
+        assert!(runs().is_empty());
+        std::fs::create_dir_all(base.join("Beta/PGR Test_Data")).unwrap();
+        set(&base.join("Beta/PGR Test.exe"));
+        assert_eq!(runs(), ["pgr"]);
+        set_config(&db, "pgr", &LaunchConfig::default()).unwrap();
+        assert!(runs().is_empty());
+
+        // XXMI Launcher starts this game and never reads the exe saved here
+        let xxmi = base.join("XXMI");
+        std::fs::create_dir_all(&xxmi).unwrap();
+        crate::xxmi_setup::write_config(&xxmi, &[crate::xxmi_setup::Target { code: "ZZMI".into(), game_dir: None }]).unwrap();
+        db.set_setting("xxmi.root", &xxmi.to_string_lossy()).unwrap();
+        set_custom_exe(&db, "zzz", Some(file("ZZZ CN/ZZZ CN.exe").to_string_lossy().into())).unwrap();
+        pick("zzz", Path::new(""));
+        assert!(runs().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A real process, by its name and by where it runs from: another program of the same name isn't the game.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_of_the_different_exe_is_told_by_its_path() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let db = Db::memory().unwrap();
+        let base = std::env::temp_dir().join(format!("gachamod-other-exe-real-{}-{}", std::process::id(), crate::library::new_id()));
+        // a small Windows program that waits for its input to end
+        let sort = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("sort.exe");
+        let copies = ["PGR CN", "Other"].map(|d| { std::fs::create_dir_all(base.join(d)).unwrap(); let to = base.join(d).join("PGR CN.exe"); std::fs::copy(&sort, &to).unwrap(); to });
+        // no console window of their own
+        let mut open = copies.clone().map(|exe| Command::new(exe).creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let ids = [open[0].id(), open[1].id()];
+        let procs = processes();
+        assert!(ids.iter().all(|id| procs.iter().any(|p| p.pid == *id)));
+        games::save_paths(&db, "pgr", &games::GamePaths { game_dir: Some(copies[0].to_string_lossy().into()), ..Default::default() }).unwrap();
+        let found = game_pids(&procs, "pgr");
+        for c in &mut open { drop(c.stdin.take()); let _ = c.wait(); }
+        assert_eq!(found, ids[..1]);
+        assert!(game_pids(&processes(), "pgr").is_empty(), "closed");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn snapshot_is_quick_and_sees_itself() {
         let t = std::time::Instant::now();
@@ -951,6 +1172,24 @@ mod tests {
         assert_eq!(proc_name(b"", "kworker/0:1\n"), "kworker/0:1");
         let procs = vec![p(7, &proc_name(br"Z:\g\ZenlessZoneZero.exe", "ZenlessZoneZero\n"))];
         assert_eq!(running_in(&procs), vec!["zzz"]);
+    }
+
+    #[test]
+    fn a_game_no_folder_has_is_missing() {
+        let g = games::def("gi").unwrap();
+        let t = std::env::temp_dir().join(format!("gachamod-missing-{}", std::process::id()));
+        let (with, without) = (t.join("Genshin Impact").join("Genshin Impact game"), t.join("empty"));
+        std::fs::create_dir_all(&with).unwrap();
+        std::fs::create_dir_all(&without).unwrap();
+        std::fs::write(with.join("GenshinImpact.exe"), "x").unwrap();
+        let at = |p: &Path| Some(p.to_string_lossy().into_owned());
+        assert!(has_no_game(g, [None, None]));
+        // a folder XXMI still remembers, gone or without the game in it
+        assert!(has_no_game(g, [None, at(&t.join("gone"))]));
+        assert!(has_no_game(g, [at(&without), None]));
+        assert!(!has_no_game(g, [at(&with), None]));
+        assert!(!has_no_game(g, [None, at(&with)]));
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]
@@ -984,6 +1223,29 @@ mod tests {
         let direct = merge_config(LaunchConfig { via: "xxmi".into(), ..Default::default() }, None, false);
         assert_eq!(direct.via, "direct");
         assert!(direct.extras.is_empty());
+    }
+
+    /// gachamod installed XXMI and nobody opened it yet: its settings don't list the options, and none of them is
+    /// missing. One that saved its settings without them is too old.
+    #[test]
+    fn an_xxmi_that_never_opened_only_has_to_be_opened() {
+        let (dir, db) = (tempfile::tempdir().unwrap(), Db::memory().unwrap());
+        let locked = |root: &Path| {
+            db.set_setting("xxmi.root", &root.to_string_lossy()).unwrap();
+            games::save_paths(&db, "zzz", &games::GamePaths { importer_dir: Some(root.join("ZZMI").to_string_lossy().into_owned()), via_xxmi: true, ..Default::default() }).unwrap();
+            let c = config(&db, "zzz").unwrap();
+            let said = |why: &str| c.locked.values().filter(|w| *w == why).count();
+            (said(XXMI_UNOPENED), said(XXMI_MISSING))
+        };
+        let new = dir.path().join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        crate::xxmi_setup::write_config(&new, &[crate::xxmi_setup::Target { code: "ZZMI".into(), game_dir: None }]).unwrap();
+        assert_eq!(locked(&new), (10, 0));
+        let old = dir.path().join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        let cfg = json!({ "Launcher": {}, "Packages": { "packages": {} }, "Importers": { "ZZMI": { "Importer": { "importer_folder": "ZZMI/" } } } });
+        std::fs::write(old.join(crate::xxmi::CONFIG_FILE), cfg.to_string()).unwrap();
+        assert_eq!(locked(&old), (0, 10));
     }
 
     #[test]

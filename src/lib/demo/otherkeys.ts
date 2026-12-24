@@ -35,11 +35,9 @@ async function clashes(): Promise<AppKeyClash[]> {
     if (suggestion) used.add(suggestion);
     // the other app only gets a bare F key
     const otherKey = suggestion && /^F\d+$/.test(suggestion) ? suggestion : null;
-    const said = `${o.app} ${o.does} on ${o.key}`;
     out.push({
       id, app: o.app, appId: o.appId, does: o.does, key: o.key, byDefault: false,
       menuGames: hit.map((g) => g.game), keyListGames: [], profile: false, suggestion, otherKey, otherNeeds: otherKey ? NEEDS : null,
-      text: `${said}.`, ask: `${said}, the key that opens the skin menu${hit.length === 1 ? ` in ${hit[0]!.name}` : ""}.`,
     });
   }
   return out;
@@ -49,7 +47,6 @@ export function registerOtherKeysDemo() {
   registerDemo({
     otherkeys_clashes: async () => { await demoWait(80); return clashes(); },
     otherkeys_ask: async () => {
-      if (demoDb.settings.get("otherKeys.ask") === "0") return [];
       const ask = (await clashes()).filter((c) => (asked.get(c.id) ?? 0) < 3);
       ask.forEach((c) => asked.set(c.id, (asked.get(c.id) ?? 0) + 1));
       return ask;
@@ -81,7 +78,7 @@ export function registerOtherKeysDemo() {
         const [appId = "", key = ""] = id.split("|");
         const theirs = OTHERS.find((o) => o.appId === appId && o.key === key);
         const active = !!theirs && games.some((g) => g.info.groups.length > 0 && g.info.menu.key === key);
-        return { id, app: theirs?.app ?? "Medal", appId, key, active, text: theirs && active ? `${theirs.app} ${theirs.does} on ${key}.` : `${theirs?.app ?? "Medal"} used ${key}.` };
+        return { id, app: theirs?.app ?? "Medal", appId, does: active ? theirs.does : "", key, byDefault: false, active };
       });
     },
     otherkeys_copies: () => (changedKeys ? { path: "C:\\Demo\\Medal\\medal-guest.db.gachamod.bak", folder: "C:\\Demo\\Medal", bytes: 18_400_000, files: 2 } : null),

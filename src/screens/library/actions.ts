@@ -7,6 +7,7 @@ import type { MetaPatch } from "../../lib/api/library";
 import { modPage, queueLatest, updatable } from "../../lib/gamebanana";
 import { fixMods } from "../../lib/fixes";
 import { record } from "../../lib/history";
+import { fineModsPref } from "../../lib/prefs";
 import { currentGame, currentRoute, emitApp, go, goIn, patchRoute, replaceRoute } from "../../lib/store";
 import { onCharacterPage } from "../../lib/here";
 import { USUAL_LOOK, outfitFromName } from "../../lib/outfits";
@@ -15,13 +16,14 @@ import { useSyncExternalStore } from "react";
 import { retoast, toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { profilesChanged } from "../profiles/data";
-import { changeStates, checkingUpdates, findUpdates, partlyChecked, publish, removeMods, toggleMods, updateCheck } from "./data";
+import { changeStates, checkingUpdates, findUpdates, partlyChecked, publish, putStates, removeMods, stillHere, toggleMods, undoToast, updateCheck } from "./data";
+import { livePlaceOf } from "../ingame/data";
 import { previewChanged } from "./Preview";
 import { askOverlap } from "./overlap";
 import { notesText } from "../../lib/notes";
 import { english, stops, t, tn } from "../../lib/i18n";
 import type { IconName } from "../../ui/Icon";
-import { openVariantPicker, queuedNow, type QueueStep } from "../browse/cardQueue";
+import { asksMod, openVariantPicker, queuedNow, type QueueStep } from "../browse/cardQueue";
 
 /** "Ellen hoodie" or "3 mods". */
 export const modsName = (list: ModEntry[]) => (list.length === 1 ? list[0]!.name : tn(list.length, "{n} mod", "{n} mods"));
@@ -112,13 +114,16 @@ export async function setParent(game: GameId, mod: ModEntry, parent: string, all
   if (before === parent) return true;
   const list = all ?? await library.list(game).catch(() => [] as ModEntry[]);
   const name = (id: string) => list.find((m) => m.id === id)?.name ?? t("the other mod");
+  // a skin that becomes a sub-mod stops switching in game (library.rs update_meta), so Undo puts it back in its place
+  const place = parent ? livePlaceOf(game, mod.id) : null;
+  const was = place && { mods: [{ id: mod.id, name: mod.name, on: mod.enabled, standby: !!mod.standby, live: place }] };
   try {
     const run = async (p: string) => publish(game, { changed: [await library.updateMeta(game, mod.id, { parent: p })], removed: [], notes: [] });
     await run(parent);
     record({
       label: parent ? t("Made {mod} a sub-mod of {parent}", { mod: mod.name, parent: name(parent) }) : t("{mod} is a separate mod again", { mod: mod.name }),
       brief: parent ? t("Made the mod a sub-mod") : t("Made the sub-mod a separate mod again"),
-      undo: () => run(before),
+      undo: async () => { await run(before); if (was) await putStates(game, was); },
       redo: () => run(parent),
     });
     return true;
@@ -143,8 +148,9 @@ function oldValues(m: ModEntry, p: MetaPatch): MetaPatch {
 }
 
 /** Change details of some mods as one step with Undo. `patchOf` gives each mod's change, or null to leave it. The
- *  field that changed shows it, so there's no toast unless `brief` says what to toast (no names). */
-export async function patchMods(game: GameId, list: ModEntry[], patchOf: (m: ModEntry) => MetaPatch | null, label: string, brief?: string): Promise<boolean> {
+ *  field that changed shows it, so there's no toast unless `brief` says what to toast (no names). `lead` goes in
+ *  front of it in that toast only (data.ts undoToast). */
+export async function patchMods(game: GameId, list: ModEntry[], patchOf: (m: ModEntry) => MetaPatch | null, label: string, brief?: string, lead?: string): Promise<boolean> {
   const after: Array<[string, MetaPatch]> = [];
   const before: Array<[string, MetaPatch]> = [];
   for (const m of list) {
@@ -154,16 +160,25 @@ export async function patchMods(game: GameId, list: ModEntry[], patchOf: (m: Mod
     before.push([m.id, oldValues(m, p)]);
   }
   if (!after.length) return false;
+  const changed: ModEntry[] = [];
   const apply = async (rows: Array<[string, MetaPatch]>) => {
-    const changed: ModEntry[] = [];
-    for (const [id, p] of rows) changed.push(await library.updateMeta(game, id, p));
-    publish(game, { changed, removed: [], notes: [] });
+    changed.length = 0;
+    // one that can't change (a read-only folder) leaves the ones before it changed: the screens show those
+    try { for (const [id, p] of rows) changed.push(await library.updateMeta(game, id, p)); }
+    finally { if (changed.length) publish(game, { changed: [...changed], removed: [], notes: [] }); }
   };
   try {
     await apply(after);
-    record({ label, brief, undo: () => apply(before), redo: () => apply(after) }, !brief);
+    const e = record({ label, brief, undo: () => apply(before), redo: () => apply(after) }, !brief || !!lead);
+    if (brief && lead) undoToast(e, lead, brief);
     return true;
-  } catch (e) { fail(e); return false; }
+  } catch (e) {
+    // and Undo takes those back
+    const n = changed.length;
+    if (n) record({ label, undo: () => apply(before.slice(0, n)), redo: () => apply(after.slice(0, n)) }, true);
+    fail(e);
+    return false;
+  }
 }
 
 export function renameMod(game: GameId, m: ModEntry, name: string) {
@@ -250,7 +265,13 @@ export function setNoAutoFix(game: GameId, list: ModEntry[], on: boolean) {
     on ? t("Excluded {mods} from automatic fixes", { mods: modsName(list) }) : t("Included {mods} in automatic fixes", { mods: modsName(list) }), say);
 }
 
-export function setAdult(game: GameId, list: ModEntry[], on: boolean) {
+export async function setAdult(game: GameId, list: ModEntry[], on: boolean) {
+  const ids = new Set(list.map((m) => m.id)), was = fineModsPref.get();
+  const fine = [...was.filter((id) => !ids.has(id)), ...(on ? [] : ids)];
+  const alone = !on && list.every((m) => !m.nsfw);
+  // its Undo is the mark's below, unless there was no mark
+  if (alone) return fineModsPref.set(fine, t("Marked {mods} as fine for everyone", { mods: modsName(list) }));
+  await fineModsPref.set(fine);
   return patchMods(game, list, (m) => (m.nsfw === on ? null : { nsfw: on }),
     on ? t("Marked {mods} as for adults", { mods: modsName(list) }) : t("Marked {mods} as fine for everyone", { mods: modsName(list) }));
 }
@@ -382,7 +403,7 @@ export async function checkForUpdates(game: GameId, list: ModEntry[]) {
       window.clearInterval(hold);
       if (!hits.length) say(part ?? (withSource.length === 1 ? t("The mod is up to date") : t("They're all up to date")));
       else say(stops([withSource.length === 1 ? t("The mod has an update") : tn(hits.length, "{n} mod has an update", "{n} mods have an update"), ...(part ? [part] : [])]),
-        { label: t("Get it"), run: () => void Promise.all(hits.map((m) => getUpdate(game, m))) });
+        { label: t("Get it"), run: () => getUpdates(game, hits.map((m) => ({ ...m, updateAvailable: true }))) });
     } catch (e) {
       window.clearInterval(hold);
       if (!retoast(waitId, errorText(e), undefined, true)) fail(e);
@@ -409,7 +430,8 @@ export const updateDue = (m: ModEntry, queued: ReadonlyMap<number, unknown>) => 
  *  Downloads, "Pick parts" opens the picker when the file holds several mods. */
 export function updateInQueue(q: QueueStep): { icon: IconName; label: string; title: string; run: () => void } {
   if (q.state === "needsChoice") {
-    return { icon: "layers", label: t("Pick parts"), title: t("The file holds several mods. Click to pick which to install"), run: () => openVariantPicker(q.id) };
+    const mod = asksMod(q.id);
+    return { icon: "layers", label: mod ? t("Pick the mod") : t("Pick parts"), title: mod ? t("This goes into one of your mods. Pick which one") : t("The file holds several mods. Click to pick which to install"), run: () => openVariantPicker(q.id) };
   }
   const [label, title] = q.state === "installing" ? [t("Installing"), t("Installing it now. Click to see it in Downloads")]
     : q.state === "waiting" ? [t("Queued"), t("Waiting for the downloads before it. Click to see it in Downloads")]
@@ -423,10 +445,35 @@ export async function getUpdate(game: GameId, m: ModEntry) {
   try {
     const item = await queueLatest(game, m.source.modId, m.id);
     if (item) toast(t("Downloading the update"), false, showDownloads());
-    // several can run at once (Get it after a check): the name says which one failed
     else toast(t("Couldn't find a newer file for {mod} on GameBanana", { mod: m.name }), true);
   } catch (e) { fail(e); }
   finally { setUpdating(m.id, false); }
+}
+
+/** Download the update of each of these mods that has one and isn't downloading yet, with one toast for all of them. */
+export async function getUpdates(game: GameId, list: ModEntry[], onStep?: (done: number, total: number) => void) {
+  const queued = queuedNow(game);
+  const due = list.filter((m) => updateDue(m, queued));
+  if (due.length === 1) return getUpdate(game, due[0]!);
+  if (!due.length) return;
+  // a mod whose page has no newer file is named; a download that couldn't start (offline, no Mods folder, a full
+  // drive) is counted apart, with the first reason
+  const missed: string[] = [];
+  let failed = 0, firstError: unknown = null;
+  for (const [n, m] of due.entries()) {
+    onStep?.(n, due.length);
+    try { if (!(await queueLatest(game, m.source!.modId, m.id))) missed.push(m.name); }
+    catch (e) { if (!failed++) firstError = e; }
+  }
+  const got = due.length - missed.length - failed;
+  const first = missed.slice(0, 3).join(", ");
+  const names = missed.length > 3 ? t("{names}, and {n} more", { names: first, n: missed.length - 3 }) : first;
+  const downloading = tn(got, "Downloading {n} update", "Downloading {n} updates");
+  const found = !missed.length ? (got ? downloading : null)
+    : got ? t("{text}. Couldn't find a newer file for {names}", { text: downloading, names })
+    : t("Couldn't find a newer file for {names}", { names });
+  const broke = failed ? tn(failed, "Couldn't download {n} update: {error}", "Couldn't download {n} updates: {error}", { error: errorText(firstError) }) : null;
+  toast(stops([found, broke].filter((x): x is string => !!x)), !got, got ? showDownloads() : undefined);
 }
 
 // ── fixes and keys ──
@@ -483,11 +530,16 @@ export async function setInProfile(game: GameId, p: Profile, list: ModEntry[], o
       return;
     }
     const members = new Set(await profiles.members(p.id));
-    const ids = list.filter((m) => members.has(m.id) !== on).map((m) => m.id);
-    if (!ids.length) { toast(on ? t("Already in the profile") : t("Not in the profile")); return; }
-    const put = async (want: boolean) => { await profiles.setMods(p.id, ids, want); profilesChanged(game); };
+    const moving = list.filter((m) => members.has(m.id) !== on);
+    if (!moving.length) { toast(on ? t("Already in the profile") : t("Not in the profile")); return; }
+    const put = async (want: boolean) => {
+      const { change } = await profiles.setMods(p.id, (await stillHere(game, moving)).map((m) => m.id), want);
+      // Undo can come once this profile is in use (its hotkey): the mods turn on or off then, and the screens show it
+      if (change.changed.length) publish(game, change);
+      profilesChanged(game);
+    };
     await put(on);
-    record({ label, brief: briefOf(ids.length), undo: () => put(!on), redo: () => put(on) });
+    record({ label, brief: briefOf(moving.length), undo: () => put(!on), redo: () => put(on) });
   } catch (e) { fail(e); }
 }
 

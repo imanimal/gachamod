@@ -66,6 +66,15 @@ fn the_setting_keeps_when_it_was_first_turned_on() {
     assert_eq!(baseline(&Unused::default(), 900), 900, "with nothing tracked yet, every mod counts as used now");
 }
 
+/// Every game's mods are one count, though each is read twice (for copies, then for what is broken).
+#[test]
+fn the_list_counts_the_mods_of_every_game() {
+    let d = temp("count");
+    let db = library_of(d.path(), &FOLDERS);
+    db.conn.execute("INSERT INTO mods (id, game, rel_path, data, scanned_at) SELECT id || '-gi', 'gi', rel_path, data, scanned_at FROM mods", []).unwrap();
+    assert_eq!(crate::progress::counted(|| candidates_with(&db, None, 30, true, &|_| None, Stop::Never, now()).unwrap()).1, 2 * FOLDERS.len());
+}
+
 #[test]
 fn a_mod_off_for_the_set_days_is_offered_and_favourites_profiles_and_recent_ones_never_are() {
     let d = temp("unused");

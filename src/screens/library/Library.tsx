@@ -6,12 +6,12 @@
 // "updates", "problems" or "archive", character (that character's mods), kind with tab "all" (mods without a character of that
 // type), modId (the details drawer), section with tab "problems" (a panel or list on it, problemsPlace.ts).
 // Owner: LIBRARY area (docs/spec.md, "Library").
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { library, settings, type GameId, type GameState, type ModEntry } from "../../lib/api";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { library, settings, type GameId, type GameState } from "../../lib/api";
 import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
 import { modsStartPref } from "../../lib/prefs";
 import { useProgress } from "../../lib/progress";
-import { currentRoute, patchRoute, recountMods, replaceRoute, useGame, useRoute, type Route } from "../../lib/store";
+import { currentRoute, fillRoute, patchRoute, recountMods, useGame, useRoute, type Route } from "../../lib/store";
 import { Badge, Button, Empty, Segmented } from "../../ui/kit";
 import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
 import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
@@ -61,7 +61,7 @@ export function Library() {
     const lock = () => {
       startRead = true;
       const r = currentRoute();
-      if (live && r.view === "library" && !r.character && !r.tab) replaceRoute({ ...r, tab: libTab(r) });
+      if (live && r.view === "library" && !r.character && !r.tab) fillRoute({ tab: libTab(r) });
     };
     if (startRead) lock(); else void modsStartPref.ready.then(lock);
     return () => { live = false; };
@@ -72,7 +72,10 @@ export function Library() {
   const found = !!game.modsDir && !game.modsMissing;
   const notSetUp = error?.kind === "not_set_up";
   useEffect(() => { if (found && notSetUp) void rescan(true); }, [found, notSetUp, game.modsDir, rescan]);
-  const failure = useFailure(game, mods, error, scanning, rescan);
+  // the folder is missing, or nothing could be read and there is no list to fall back on. The game's own state counts
+  // too, so a folder that went missing hides the old cards before any scan runs
+  const failure = notSetUp || !game.modsDir || game.modsMissing || (error && !mods.length)
+    ? <Failure game={game} error={error} scanning={scanning} rescan={rescan} /> : null;
 
   // update check: on open and every 30 minutes while Mods is open
   const modsRef = useRef(mods);
@@ -109,8 +112,8 @@ export function Library() {
 
   // a character or a type: its own screen. The layout picked in Settings, Appearance puts its list on the left (chars)
   // and the details docked on the right (panes, in All mods too); the roster, Problems and Trash keep their pages
-  const group: Group | null = character ? { kind: "char", name: character }
-    : tab === "all" && LIB_KINDS.some((k) => k.value === route.kind) ? { kind: "type", type: route.kind as LibKind } : null;
+  const kind = tab === "all" && LIB_KINDS.some((k) => k.value === route.kind) ? route.kind as LibKind : null;
+  const group = useMemo<Group | null>(() => (character ? { kind: "char", name: character } : kind ? { kind: "type", type: kind } : null), [character, kind]);
   const all = !group && tab === "all";
   const format = useModsFormat();
   const side = !!group && (format === "chars" || format === "panes");
@@ -147,7 +150,7 @@ function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: n
   const noun = charNoun(game);
   return (
     <Segmented size="sm" label={t("Show")} value={tab}
-      onChange={(v) => { if (v === "roster" || v === "all") void modsStartPref.set(v); patchRoute({ tab: v, modId: undefined, character: undefined, kind: undefined }); }}
+      onChange={(v) => { if (v === "roster" || v === "all") void modsStartPref.set(v); patchRoute({ tab: v, modId: undefined, character: undefined, kind: undefined, only: undefined }); }}
       options={[
         { value: "roster", label: noun, icon: "characters", title: t("Every {noun} with their mods and the skin each one wears", { noun: noun.toLowerCase() }) },
         { value: "all", label: t("All mods"), icon: "mods", title: t("Every mod in one list") },
@@ -161,10 +164,8 @@ function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: n
   );
 }
 
-/** Why Mods can't list the game's mods (the folder is missing, or nothing could be read and there is no list to fall
- *  back on), with what fixes it. Null while there's nothing wrong. The game's own state counts too, so a folder that
- *  went missing hides the old cards before any scan runs. */
-function useFailure(game: GameState, mods: ModEntry[], error: ModsError | null, scanning: boolean, rescan: (quiet?: boolean) => Promise<void>): ReactNode | null {
+/** Why Mods can't list the game's mods, with what fixes it. */
+function Failure({ game, error, scanning, rescan }: { game: GameState; error: ModsError | null; scanning: boolean; rescan: (quiet?: boolean) => Promise<void> }) {
   const setup = useSetup();
   const scanFill = useProgress(scanning && "library_scan");
   // the install's current download, when its size is known
@@ -172,7 +173,6 @@ function useFailure(game: GameState, mods: ModEntry[], error: ModsError | null, 
   const gid = game.id, name = gameName(game), short = gameShort(game);
   const gameSaysMissing = !game.modsDir || !!game.modsMissing;
   const notSetUp = error?.kind === "not_set_up" || gameSaysMissing;
-  if (!notSetUp && !(error && !mods.length)) return null;
   const missingText = error?.kind === "not_set_up" ? error.text : game.modsDir
     ? t("{game} has no Mods folder there right now. If it's on a drive that isn't plugged in, plug it in. Otherwise pick it again, or install the mod loader again", { game: name })
     : t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: name });

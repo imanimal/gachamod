@@ -110,7 +110,7 @@ static BUILT_IN: &[GameDef] = &[
         accent: "#e9d58a", theme: "ww", exe_names: &["Wuthering Waves.exe"], process_names: &["Client-Win64-Shipping.exe"],
         folder_names: &["Wuthering Waves Game"], folder_children: &["Client", "Engine"], steam_app: Some(3513350) },
     GameDef { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", xxmi: true, gamebanana_id: 10349, gb_character_category: Some(23620),
-        accent: "#59c3f5", theme: "default", exe_names: &["BH3.exe"], process_names: &["BH3.exe"],
+        accent: "#59c3f5", theme: "hi3", exe_names: &["BH3.exe"], process_names: &["BH3.exe"],
         folder_names: &["Honkai Impact 3rd game"], folder_children: &["BH3_Data"], steam_app: Some(1671200) },
     GameDef { id: "ef", name: "Arknights: Endfield", short: "Endfield", importer: "EFMI", xxmi: true, gamebanana_id: 21842, gb_character_category: Some(42770),
         accent: "#f2e33a", theme: "ef", exe_names: &["Endfield.exe"], process_names: &["Endfield.exe"],
@@ -189,10 +189,41 @@ fn user_set(db: &Db, id: &str) -> Result<bool> {
 }
 
 /// Save folders the user picked. Empty strings clear a folder. A missing mods_dir falls back to `<importer_dir>\Mods`.
-/// Detection never overwrites these while they exist.
+/// Detection never overwrites these while they exist. A new game folder without the game in it is refused. `game_dir`
+/// can be the game's exe instead of the folder: a copy whose exe has another name is picked that way, and the exe
+/// becomes the launch options' "Different exe".
 /// Picking XXMI's own loader folder for a game keeps launching it through XXMI.
 pub fn save_paths(db: &Db, id: &str, p: &GamePaths) -> Result<()> {
     let mut p = p.clone();
+    let picked = p.game_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(PathBuf::from);
+    // the exe picked, when Play starts this game's exe itself: None in it is the one gachamod knows
+    let mut picked_exe: Option<Option<String>> = None;
+    if let (Some(mut dir), Some(g)) = (picked, def(id)) {
+        // with XXMI Launcher starting the game, "Different exe" does nothing (launch.rs merge_config)
+        let launch = crate::launch::config(db, id).ok().filter(|c| !c.xxmi_available);
+        if dir.is_file() {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if launch.is_some() { picked_exe = Some((!g.exe_names.iter().any(|e| e.eq_ignore_ascii_case(&name))).then_some(name)); }
+            dir.pop();
+            p.game_dir = Some(dir.to_string_lossy().into_owned());
+        }
+        match find_game_dir_deep(g, &dir) {
+            _ if matches!(picked_exe, Some(Some(_))) => {}
+            // a folder around the game's own (the launcher's, the drive's Games folder) works too: the one with the exe
+            // is saved
+            Some(found) => p.game_dir = Some(found.to_string_lossy().into_owned()),
+            // the one saved before comes along with every other folder edit, also while its drive isn't plugged in
+            None if paths(db, id)?.game_dir.is_some_and(|was| Path::new(&was) == dir) => {}
+            // another client of the game with its own exe name, which the player set
+            None if launch.as_ref().is_some_and(|c| c.custom_exe.as_ref().is_some_and(|e| !e.trim().is_empty() && dir.join(e.trim()).is_file())) => {}
+            None => {
+                let exe = g.exe_names.join(" / ");
+                // the window offers to pick the exe with the second one (lib/setup.ts pickGameFolder)
+                return Err(Error::Invalid(if launch.is_none() { format!("There's no {exe} in that folder. Pick the folder {} is installed in", g.name) }
+                    else { format!("There's no {exe} in that folder. Pick the folder {} is installed in, or the game's exe if it has another name", g.name) }));
+            }
+        }
+    }
     if let (false, Some(dir), true) = (p.via_xxmi, p.importer_dir.clone(), def(id).is_some_and(|g| g.xxmi)) {
         let root = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
         let norm = |s: &str| s.trim().trim_end_matches(['/', '\\']).replace('/', "\\").to_lowercase();
@@ -200,7 +231,9 @@ pub fn save_paths(db: &Db, id: &str, p: &GamePaths) -> Result<()> {
             i.game.as_deref() == Some(id) && i.importer_dir.as_deref().is_some_and(|d| norm(d) == norm(&dir))
         }));
     }
-    write_paths(db, id, &p, true)
+    write_paths(db, id, &p, true)?;
+    if let Some(exe) = picked_exe { crate::launch::set_custom_exe(db, id, exe)?; }
+    Ok(())
 }
 
 /// Forget a game's mod loader after it was uninstalled (its game folder stays), so detection can find a new one.
@@ -220,6 +253,7 @@ fn write_paths(db: &Db, id: &str, p: &GamePaths, by_user: bool) -> Result<()> {
         params![id, clean(&p.game_dir), clean(&p.importer_dir), mods, p.via_xxmi as i64, crate::db::now(), by_user as i64],
     )?;
     crate::watch::resync();
+    crate::launch::note_other_exes(db);
     Ok(())
 }
 
@@ -350,6 +384,8 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
             out.push(Found { game: game.id, game_dir: gdir, importer_dir: dir, via_xxmi: true });
         }
     }
+    // a sandbox copy (sandbox.rs) sees only the fake installs in its folder, never the launchers or the registry
+    if let Some(sb) = crate::sandbox::root() { sandbox_games(&sb, &mut out); return out; }
     let mui = registry_exe_folders();
     let epic = epic_paths();
     for g in GAMES {
@@ -377,6 +413,20 @@ pub fn discover(xxmi_root: Option<&str>) -> Vec<Found> {
         }
     }
     out
+}
+
+/// The game folders under a sandbox's `Games` and the community loaders under its `Loaders` (fixtures.rs layout).
+fn sandbox_games(root: &Path, out: &mut Vec<Found>) {
+    for g in GAMES {
+        let loader = (!g.xxmi).then(|| crate::fixtures::loader_dir(root, g.id)).filter(|d| d.join("d3dx.ini").is_file());
+        let have = out.iter().any(|f| f.game == g.id && f.game_dir.is_some());
+        let dir = if have { None } else { find_game_dir_deep(g, &root.join("Games")) };
+        if dir.is_none() && loader.is_none() { continue; }
+        match out.iter_mut().find(|f| f.game == g.id) {
+            Some(f) => { if dir.is_some() { f.game_dir = dir; } }
+            None => out.push(Found { game: g.id, game_dir: dir, importer_dir: loader, via_xxmi: false }),
+        }
+    }
 }
 
 /// Save a detection pass. A folder the user picked stays while it exists; detected folders are refreshed.
@@ -525,6 +575,7 @@ fn vdf_tokens(line: &str) -> Vec<String> {
 }
 
 fn steam_root() -> Option<PathBuf> {
+    if crate::sandbox::on() { return None; }
     #[cfg(windows)]
     {
         use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -707,6 +758,75 @@ mod tests {
         assert!(!elsewhere.exists());
         assert!(list(&db).unwrap().iter().find(|g| g.id == "zzz").unwrap().mods_missing);
         let _ = std::fs::remove_dir_all(imp.parent().unwrap());
+    }
+
+    #[test]
+    fn a_folder_around_the_game_saves_the_one_with_the_exe() {
+        let db = Db::memory().unwrap();
+        let base = temp("around");
+        let game = base.join("HoYo").join("ZenlessZoneZero Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("ZenlessZoneZero.exe"), "").unwrap();
+        let pick = |d: &Path| { save_paths(&db, "zzz", &GamePaths { game_dir: Some(d.to_string_lossy().into()), ..Default::default() }).unwrap(); paths(&db, "zzz").unwrap().game_dir.map(PathBuf::from) };
+        assert_eq!(pick(&base), Some(game.clone()));
+        assert_eq!(pick(&base.join("HoYo")), Some(game.clone()));
+        assert_eq!(pick(&game), Some(game.clone()));
+        // no game in it: refused by the exe's name, and the folder saved before stays
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let folders = |game: &Path, loader: Option<&Path>| GamePaths { game_dir: Some(game.to_string_lossy().into()), importer_dir: loader.map(|l| l.to_string_lossy().into()), ..Default::default() };
+        let no = save_paths(&db, "zzz", &folders(&empty, None)).unwrap_err().to_string();
+        assert!(no.contains("ZenlessZoneZero.exe") && no.contains("Zenless Zone Zero"), "{no}");
+        assert_eq!(paths(&db, "zzz").unwrap().game_dir.map(PathBuf::from), Some(game.clone()));
+        // a client whose exe has another name, which the player set in Launch options
+        std::fs::write(empty.join("ZZZ CN.exe"), b"MZ").unwrap();
+        db.set_setting_json("zzz.launch", &crate::launch::LaunchConfig { via: "direct".into(), custom_exe: Some("ZZZ CN.exe".into()), ..Default::default() }).unwrap();
+        save_paths(&db, "zzz", &folders(&empty, None)).unwrap();
+        save_paths(&db, "zzz", &folders(&game, None)).unwrap();
+        db.set_setting_json("zzz.launch", &crate::launch::LaunchConfig::default()).unwrap();
+        // the saved one comes along with another folder's edit, whether the game is still in it or not
+        std::fs::remove_file(game.join("ZenlessZoneZero.exe")).unwrap();
+        save_paths(&db, "zzz", &folders(&game, Some(&empty))).unwrap();
+        let now = paths(&db, "zzz").unwrap();
+        assert_eq!((now.game_dir.map(PathBuf::from), now.importer_dir.map(PathBuf::from)), (Some(game), Some(empty)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The message for a folder without the game says only what the player can do. Where gachamod starts the game itself,
+    /// that is picking the exe too, for a copy whose exe has another name: Play starts that one then. XXMI Launcher picks
+    /// the exe of the games it manages.
+    #[test]
+    fn a_copy_with_another_exe_name_is_picked_by_its_exe() {
+        let db = Db::memory().unwrap();
+        let base = temp("by-exe");
+        let copy = base.join("PGR CN");
+        std::fs::create_dir_all(&copy).unwrap();
+        for exe in ["PGR CN.exe", "PGR_CN2.exe"] { std::fs::write(copy.join(exe), b"MZ").unwrap(); }
+        let save = |game: &str, at: &Path| save_paths(&db, game, &GamePaths { game_dir: Some(at.to_string_lossy().into()), via_xxmi: game == "zzz", ..Default::default() });
+        let starts = || match crate::launch::plan(&db, "pgr", false).unwrap() { crate::launch::Plan::Direct { exe, .. } => exe, p => panic!("{p:?}") };
+        assert_eq!(save("pgr", &copy).unwrap_err().to_string(), "There's no PGR.exe in that folder. Pick the folder Punishing: Gray Raven is installed in, or the game's exe if it has another name");
+        save("pgr", &copy.join("PGR CN.exe")).unwrap();
+        assert_eq!(paths(&db, "pgr").unwrap().game_dir.map(PathBuf::from), Some(copy.clone()));
+        assert_eq!(starts(), copy.join("PGR CN.exe"));
+        save("pgr", &copy.join("PGR_CN2.exe")).unwrap();
+        assert_eq!(starts(), copy.join("PGR_CN2.exe"));
+        // picked by the exe gachamod knows: that one starts again
+        let usual = base.join("PGR");
+        std::fs::create_dir_all(&usual).unwrap();
+        std::fs::write(usual.join("PGR.exe"), b"MZ").unwrap();
+        save("pgr", &usual.join("PGR.exe")).unwrap();
+        assert_eq!(starts(), usual.join("PGR.exe"));
+
+        // XXMI Launcher manages this one, and never reads the exe set here
+        let xxmi = base.join("XXMI");
+        std::fs::create_dir_all(&xxmi).unwrap();
+        crate::xxmi_setup::write_config(&xxmi, &[crate::xxmi_setup::Target { code: "ZZMI".into(), game_dir: None }]).unwrap();
+        db.set_setting("xxmi.root", &xxmi.to_string_lossy()).unwrap();
+        save("zzz", Path::new("")).unwrap();
+        let no = "There's no ZenlessZoneZero.exe / ZenlessZoneZeroBeta.exe in that folder. Pick the folder Zenless Zone Zero is installed in";
+        assert_eq!(save("zzz", &copy).unwrap_err().to_string(), no);
+        assert_eq!(save("zzz", &copy.join("PGR CN.exe")).unwrap_err().to_string(), no);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

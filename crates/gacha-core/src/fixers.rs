@@ -2,12 +2,17 @@
 //! `<data>/fixers/<game>/<tool name>/<file name>/` (archives are extracted there) and is listed in
 //! `<data>/fixers/<game>/fixers.json`. When a mod needs more than the hash swap gachamod does itself, gachamod
 //! downloads the fixer the fix data names and runs it on that mod, as its readme says to (from inside the mod's
-//! folder), with a backup of the mod first. Its code and data are never copied into gachamod. Owner: FIXES area.
+//! folder), with a backup of the mod first, once the player said yes to it (consent.rs). Its code and data are never
+//! copied into gachamod. Owner: FIXES area.
 
 use crate::download::{download, safe_file_name};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+mod consent;
+pub use consent::{allow, question, Question};
+use consent::{clear, Cleared};
 
 /// A downloaded fixer file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -79,8 +84,8 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 /// Delete a downloaded fixer: its folder and its line in the list. The next time a mod needs it, it is downloaded
-/// again. Only a folder of its own inside the game's fixers folder is deleted. An id that matches nothing is an error,
-/// so nobody is told something was deleted when it wasn't.
+/// again, and asks again before it runs. Only a folder of its own inside the game's fixers folder is deleted. An id that
+/// matches nothing is an error, so nobody is told something was deleted when it wasn't.
 pub fn remove(data_dir: &Path, game: &str, file_id: u64) -> Result<()> {
     let base = root(data_dir, game)?;
     let path = base.join(LIST);
@@ -92,7 +97,8 @@ pub fn remove(data_dir: &Path, game: &str, file_id: u64) -> Result<()> {
     let dir = PathBuf::from(&gone.dir);
     if own_folder(&base, &dir) { std::fs::remove_dir_all(&dir)?; }
     if let Some(up) = dir.parent().filter(|p| own_folder(&base, p)) { let _ = std::fs::remove_dir(up); }
-    save_list(&path, &all)
+    save_list(&path, &all)?;
+    consent::forget(data_dir, &gone)
 }
 
 /// Write the list whole or not at all.
@@ -233,6 +239,18 @@ fn programs(dir: &Path) -> Vec<PathBuf> {
         if !found.is_empty() { return found; }
     }
     Vec::new()
+}
+
+/// A file in the fixers folder, which can be a program. Only a fix starts those, so the window can't open one.
+pub fn is_fixer_file(data_dir: &Path, path: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    path.is_file() && matches!((real(path), real(&data_dir.join("fixers"))), (Some(p), Some(all)) if p.starts_with(&all))
+}
+
+/// Why a fixer can't start: main_of gave its folder, which has several programs of one kind, or none gachamod can run.
+fn no_start(main: &Path, tool: &str) -> Error {
+    Error::Invalid(if programs(main).is_empty() { format!("{tool} has no program gachamod can run (.exe, .bat, or .py). Open the tool's folder to run it yourself") }
+        else { format!("{tool} has more than one program in it, so gachamod can't tell which to run") })
 }
 
 // ── fixers that live on GitHub ──
@@ -389,10 +407,11 @@ fn answers_version(python: &Path) -> bool {
 
 struct Ran { window: bool, stopped: bool, output: String }
 
-/// Start `main` in `cwd` and wait for it. A console program runs hidden: its questions get the folder and then Enter.
-fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
+/// Start a fixer in `cwd` and wait for it. A console program runs hidden: its questions get the folder and then Enter.
+fn launch(fixer: &mut Cleared, cwd: &Path, tool: &str) -> Result<Ran> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    let main = &fixer.main.clone();
     let ext = main.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let window = ext == "exe" && is_window_exe(main);
     // the retry copy sits in the mod's folder, among files that came from the mod
@@ -401,7 +420,11 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
         "exe" => Command::new(main),
         "bat" | "cmd" => {
             let mut c = Command::new("cmd");
-            c.arg("/C").arg(main);
+            // the path holds names strangers picked (the fixer's, the mod's), and cmd would act on an & or %TEMP% in it:
+            // read from a variable it's only a path
+            c.env("GACHAMOD_FIXER", main);
+            #[cfg(windows)]
+            { use std::os::windows::process::CommandExt; c.raw_arg("/D /V:OFF /S /C \"\"%GACHAMOD_FIXER%\"\""); }
             // cwd is the mod's folder: without this cmd looks there first for every program the script calls
             c.env("NoDefaultCurrentDirectoryInExePath", "1");
             c
@@ -415,11 +438,11 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
             if in_mod { c.env("PYTHONSAFEPATH", "1"); }
             c
         }
-        // main_of gave the folder: it has several programs of one kind, or none gachamod can run
-        _ if programs(main).is_empty() => return Err(Error::Invalid(format!("{tool} has no program gachamod can run (.exe, .bat, or .py). Open the tool's folder to run it yourself"))),
-        _ => return Err(Error::Invalid(format!("{tool} has more than one program in it, so gachamod can't tell which to run"))),
+        _ => return Err(no_start(main, tool)),
     };
     cmd.current_dir(cwd);
+    // Python (a .bat can start it too) leaves no __pycache__ in the fixer's folder: new programs there ask the player again
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let log = std::env::temp_dir().join(format!("gachamod-fixer-{}-{}.log", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     if !window {
@@ -428,7 +451,7 @@ fn launch(main: &Path, cwd: &Path, tool: &str) -> Result<Ran> {
         #[cfg(windows)]
         { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
     }
-    let mut child = cmd.spawn().map_err(|e| Error::detailed(Error::Invalid(format!("{tool} didn't start")), e))?;
+    let mut child = fixer.start(&mut cmd, tool)?;
     if let Some(mut input) = child.stdin.take() {
         let answers = format!("{}\n{}", cwd.display(), "\n".repeat(30));
         // dropping it at the end closes the input, so a question after these gets "end of input"
@@ -477,13 +500,15 @@ fn remove_soon(path: &Path) {
     }
 }
 
-fn lock(shared: &crate::db::Shared) -> Result<std::sync::MutexGuard<'_, crate::db::Db>> {
+#[track_caller]
+fn lock(shared: &crate::db::Shared) -> Result<crate::db::Guard<'_>> {
     shared.lock().map_err(|_| Error::Db("The local database is stuck. Restart gachamod".into()))
 }
 
+fn gone() -> Error { Error::Invalid("That fixer isn't downloaded any more. Try again".into()) }
+
 fn fixer_of(data_dir: &Path, game: &str, file_id: u64) -> Result<FixerFile> {
-    list(data_dir, game)?.into_iter().find(|f| same_id(f.file_id, file_id))
-        .ok_or_else(|| Error::Invalid("That fixer isn't downloaded any more. Try again".into()))
+    list(data_dir, game)?.into_iter().find(|f| same_id(f.file_id, file_id)).ok_or_else(gone)
 }
 
 /// A mod with every file copied, ready for a fixer.
@@ -592,12 +617,12 @@ fn settle_other(shared: &crate::db::Shared, game: &str, g: Guarded, tool: &str) 
 /// Open a fixer that has its own window and watch what it does. Nobody has to close it: it is done when it has
 /// changed files under `watch` (the Mods folder) and they have then stayed the same for a few seconds, when its
 /// window is closed, when the player says to stop waiting, or after ten minutes. The window is left open.
-fn launch_window(main: &Path, cwd: &Path, tool: &str, watch: &Path) -> Result<()> {
+fn launch_window(fixer: &mut Cleared, cwd: &Path, tool: &str, watch: &Path) -> Result<()> {
     use std::sync::atomic::Ordering;
     // Windows reports changes under the folder; only when it can't watch it is the folder listed again each time
     let events = watch_changes(watch);
-    let mut child = std::process::Command::new(main).current_dir(cwd).spawn()
-        .map_err(|e| Error::detailed(Error::Invalid(format!("{tool} didn't start")), e))?;
+    let mut cmd = std::process::Command::new(&fixer.main);
+    let mut child = fixer.start(cmd.current_dir(cwd), tool)?;
     STOP_WAITING.store(false, Ordering::Relaxed);
     let start = std::time::Instant::now();
     let mut last = if events.is_none() { Some(snapshot(watch)) } else { None };
@@ -642,7 +667,8 @@ fn watch_changes(dir: &Path) -> Option<(notify::RecommendedWatcher, std::sync::m
 
 /// Run a downloaded fixer (`file_id`) on one mod the way fixers' readmes say: from inside the mod's folder. Every
 /// file is copied first, and the backup keeps the ones that changed (restoring it undoes the run).
-/// A fixer that changes nothing from its own folder gets one more try as a copy placed in the mod's folder.
+/// A fixer that changes nothing from its own folder gets one more try as a copy placed in the mod's folder. One the
+/// player hasn't said yes to is refused (`Error::AskFirst`) before anything is copied.
 pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_id: &str) -> Result<FixerRun> {
     let fixer = fixer_of(data_dir, game, file_id)?;
     if fixer.window {
@@ -650,9 +676,9 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
         let runs = run_on_mods(shared, data_dir, game, file_id, &[mod_id.to_string()], Some(mod_id))?;
         return runs.into_iter().find(|r| r.mod_id == mod_id).ok_or_else(|| Error::Invalid("That mod isn't there any more".into()));
     }
+    let mut cleared = clear(data_dir, &fixer)?;
     let r = ready(shared, game, mod_id, &fixer.tool)?;
-    let main = PathBuf::from(&fixer.main);
-    let mut ran = match launch(&main, &r.dir, &fixer.tool) {
+    let mut ran = match launch(&mut cleared, &r.dir, &fixer.tool) {
         Ok(ran) => ran,
         Err(e) => { trim(shared, r.backup, &r.dir, &r.before); return Err(e); }
     };
@@ -660,11 +686,11 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
     let alone = walkdir::WalkDir::new(&fixer.dir).into_iter().flatten().filter(|e| e.file_type().is_file()).count() == 1;
     // a copy run from inside the mod would load the mod's own DLLs, Python modules or scripts, so a mod that ships
     // any of those only gets the normal run
-    if after == r.before && !ran.window && main.is_file() && alone && !r.before.keys().any(|k| runnable(k)) {
-        if let Some(name) = main.file_name() {
+    if after == r.before && !ran.window && alone && !r.before.keys().any(|k| runnable(k)) {
+        if let Some(name) = cleared.main.file_name() {
             let copy = r.dir.join(name);
-            if !copy.exists() && std::fs::copy(&main, &copy).is_ok() {
-                let again = launch(&copy, &r.dir, &fixer.tool);
+            if !copy.exists() {
+                let again = cleared.copy_into(&r.dir).and_then(|mut c| launch(&mut c, &r.dir, &fixer.tool));
                 remove_soon(&copy);
                 if let Ok(x) = again { ran = x; }
                 after = snapshot(&r.dir);
@@ -682,7 +708,7 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
 /// Mods excluded from automatic fixes are left out, except `by_hand`: the one mod the player started this fix on.
 /// Since the window can change any mod in the folder, every other mod's inis are copied too (every file of an excluded
 /// one): what the fixer changed in them gets a backup of its own (`other` runs), and an excluded mod's files are put
-/// back once the run is done.
+/// back once the run is done. Refused like `run_on_mod` when the player hasn't said yes to the fixer.
 pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_ids: &[String], by_hand: Option<&str>) -> Result<Vec<FixerRun>> {
     let fixer = fixer_of(data_dir, game, file_id)?;
     let all = crate::library::list(&*lock(shared)?, game)?;
@@ -691,6 +717,7 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
     if wanted.is_empty() && !mod_ids.is_empty() {
         return Err(Error::Invalid("Those mods are excluded from automatic fixes".into()));
     }
+    let mut cleared = clear(data_dir, &fixer)?;
     let mut readied: Vec<Readied> = Vec::new();
     let mut first_error = None;
     for id in wanted {
@@ -704,7 +731,6 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
     let Some(first) = readied.first() else {
         return Err(first_error.unwrap_or_else(|| Error::Invalid("None of those mods are there any more".into())));
     };
-    let main = PathBuf::from(&fixer.main);
     let first_dir = first.dir.clone();
     // the window goes through the whole Mods folder: the other mods are copied too
     let guarded = if fixer.window {
@@ -715,9 +741,9 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
     } else { Vec::new() };
     let started = if fixer.window {
         let watch = crate::games::mods_dir(&*lock(shared)?, game).unwrap_or_else(|_| first_dir.clone());
-        launch_window(&main, &first_dir, &fixer.tool, &watch).map(|()| (false, String::new()))
+        launch_window(&mut cleared, &first_dir, &fixer.tool, &watch).map(|()| (false, String::new()))
     } else {
-        launch(&main, &first_dir, &fixer.tool).map(|ran| (ran.stopped, ran.output))
+        launch(&mut cleared, &first_dir, &fixer.tool).map(|ran| (ran.stopped, ran.output))
     };
     let (stopped, output) = match started {
         Ok(x) => x,
@@ -785,12 +811,14 @@ mod tests {
     #[test]
     fn a_console_fixer_runs_hidden_in_the_mod_folder() {
         let d = tempfile::tempdir().unwrap();
-        let fixer = d.path().join("fix.bat");
+        let dl = d.path().join("fix.bat");
         // asks for the folder, writes in the folder it runs in, then waits for a key
-        std::fs::write(&fixer, "@echo off\r\nset /p where=Mod folder: \r\necho fixed> fixed.txt\r\necho %where%> where.txt\r\npause\r\n").unwrap();
+        std::fs::write(&dl, "@echo off\r\nset /p where=Mod folder: \r\necho fixed> fixed.txt\r\necho %where%> where.txt\r\npause\r\n").unwrap();
+        let fixer = place(d.path(), "zzz", &req("fix.bat", 1), &dl).unwrap();
+        allow(d.path(), "zzz", 1, &question(d.path(), "zzz", 1).unwrap().unwrap().print).unwrap();
         let m = d.path().join("Ellen");
         std::fs::create_dir_all(&m).unwrap();
-        let r = launch(&fixer, &m, "Fix").unwrap();
+        let r = launch(&mut clear(d.path(), &fixer).unwrap(), &m, "Fix").unwrap();
         assert!(!r.stopped && !r.window);
         assert_eq!(std::fs::read_to_string(m.join("fixed.txt")).unwrap().trim(), "fixed");
         assert_eq!(std::fs::read_to_string(m.join("where.txt")).unwrap().trim(), m.display().to_string());
@@ -935,7 +963,7 @@ mod tests {
         std::fs::write(d.path().join("a.exe"), b"").unwrap();
         std::fs::write(d.path().join("b.exe"), b"").unwrap();
         assert_eq!(main_of(d.path()), d.path());
-        let e = launch(d.path(), d.path(), "Fix").err().unwrap().to_string();
+        let e = no_start(d.path(), "Fix").to_string();
         assert!(e.contains("more than one program"), "{e}");
     }
 
@@ -944,8 +972,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("fix.ps1"), b"").unwrap();
         assert_eq!(main_of(d.path()), d.path());
-        let e = launch(d.path(), d.path(), "Fix").err().unwrap().to_string();
+        let e = no_start(d.path(), "Fix").to_string();
         assert!(e.contains("has no program gachamod can run"), "{e}");
+    }
+
+    #[test]
+    fn the_window_cant_open_a_file_in_the_fixers_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let dl = d.path().join("fix.exe");
+        std::fs::write(&dl, b"MZ not really").unwrap();
+        let f = place(d.path(), "gi", &req("fix.exe", 1), &dl).unwrap();
+        let mine = d.path().join("notes.txt");
+        std::fs::write(&mine, "mine").unwrap();
+        assert!(is_fixer_file(d.path(), Path::new(&f.main)));
+        assert!(is_fixer_file(d.path(), &Path::new(&f.dir).join("..").join("fix").join("fix.exe")), "a roundabout path is the same file");
+        assert!(!is_fixer_file(d.path(), Path::new(&f.dir)), "the folder opens in File Explorer");
+        assert!(!is_fixer_file(d.path(), &mine));
     }
 
     #[test]

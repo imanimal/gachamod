@@ -1,14 +1,17 @@
-// Arknights: Endfield's opening, an industrial boot-up. The hold screen is charcoal with the tip inside four yellow
-// corner marks. On play the tip steps aside and slides off, the marks fly out to the window corners, and a yellow scan
+// Arknights: Endfield's opening, an industrial boot-up on charcoal. Four yellow corner marks fly out from round the first
+// screen's words to the window corners, and a yellow scan
 // bar sweeps across, leaving a hairline grid on four rows of shutters that meet at a hazard-striped seam. Row by row
 // the shutters unlock and slide apart while the app settles in behind them, then the marks run along the edges into a
 // yellow frame that blinks and fades. Everything moves with transforms on the stage; #root only scales. In another
 // theme the charcoal, ink and yellow are that theme's background, text and colour. Owner: SHELL area.
-import type { Intro, IntroTint } from "../types";
+import type { First, Intro, IntroTint, View } from "../types";
+import { fade, plate } from "../draw";
 import { mixHex, rgbOf } from "../tint";
 
 const BG = "#1b1b1b";
 const INK = "#ebeae6";
+const YELLOW = "#ffee00";
+const FIGTREE = `"Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 
 /** Total length of the opening (ms). Every piece runs on this one timeline, with keyframes at absolute times. */
 const T = 1720;
@@ -18,15 +21,13 @@ const ROW_GAP = 60;
 const ROWS = 4;
 /** Each row's seam, from the middle of the window (px). Alternating, so the seam steps like interlocking teeth. */
 const JOG = [-30, 30, -30, 30];
-/** Corner marks: inset from the window edges, arm length (px, scaled from there), distance from the tip's box. Keep
-    in step with ef.css. */
+/** Corner marks: inset from the window edges, arm length and width (px, scaled from there), distance from the window's
+    middle at the start, round the first screen's words (in sixteenths of a rem). Keep in step with ef.css. */
 const M = 20;
 const ARM = 10;
-const OX = 14;
-const OY = 16;
-
-/** The tip's size per stage, kept by a ResizeObserver so the marks hug it while fonts load or the window changes. */
-const tipSize = new WeakMap<HTMLElement, { w: number; h: number }>();
+const THICK = 2;
+const OX = 300;
+const OY = 106;
 
 const add = (parent: HTMLElement, cls: string, tag = "div") => {
   const e = document.createElement(tag);
@@ -67,11 +68,37 @@ function paint(stage: HTMLElement, t: IntroTint) {
   set("--ef-grid", grid(t.ink));
 }
 
+/** Before it plays: the words inside the four corner marks. */
+function first({ W, H, u, tint }: View): First {
+  const bg = tint?.bg ?? BG, ink = tint?.ink ?? INK, yellow = tint?.mark ?? YELLOW;
+  return {
+    bg,
+    scene(g) {
+      g.fillStyle = bg;
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = yellow;
+      for (const [, x, y] of CORNERS) {
+        const cx = W / 2 - x * OX * u, cy = H / 2 - y * OY * u;
+        g.fillRect(cx, cy, x * ARM, y * THICK);
+        g.fillRect(cx, cy, x * THICK, y * ARM);
+      }
+    },
+    ring: { r: 21, w: 2.4, color: yellow },
+    name: { font: ["600", 34, FIGTREE], ink, y: -60, space: 0.02 },
+    tip: { font: ["400", 17.3, FIGTREE], ink: fade(ink, 0.88), y: 52, lead: 30, space: 0.012 },
+    icon: { size: 23, ink: fade(ink, 0.66), at: "ring" },
+    key: { font: ["700", 12.8, FIGTREE], ink: bg, space: 0.03, h: 21, pad: 6.5, plate(g, x, y, w, h) { plate(g, x, y, w, h, 2, fade(ink, 0.88)); } },
+  };
+}
+
 export const intro: Intro = {
   bg: BG,
   ink: INK,
+  length: T,
+  from: 50,
+  first,
 
-  build({ stage, tip, tint, signal }) {
+  build({ stage, tint }) {
     if (tint) paint(stage, tint);
     const doors = add(stage, "ef-doors");
     for (let i = 0; i < ROWS; i++) {
@@ -93,29 +120,15 @@ export const intro: Intro = {
       add(k, "ef-h", "i");
       add(k, "ef-v", "i");
     }
-
-    const size = { w: 0, h: 0 };
-    tipSize.set(stage, size);
-    const ro = new ResizeObserver(([e]) => {
-      const box = e?.borderBoxSize?.[0];
-      if (!box) return;
-      size.w = box.inlineSize;
-      size.h = box.blockSize;
-      stage.style.setProperty("--ef-tw", `${size.w}px`);
-      stage.style.setProperty("--ef-th", `${size.h}px`);
-    });
-    ro.observe(tip);
-    signal.addEventListener("abort", () => ro.disconnect(), { once: true });
   },
 
-  async play({ stage, tip, app, tint }) {
+  async play({ stage, app, tint, u }) {
     const bg = tint?.bg ?? BG;
     const W = innerWidth;
     const H = innerHeight;
-    const size = tipSize.get(stage) ?? { w: 0, h: 0 };
-    // where the marks sit around the tip, measured from their places at the window corners
-    const dx = W / 2 - size.w / 2 - OX - M;
-    const dy = H / 2 - size.h / 2 - OY - M;
+    // where the marks start around the words, measured from their places at the window corners
+    const dx = W / 2 - OX * u - M;
+    const dy = H / 2 - OY * u - M;
     const out = 2.6; // arm length at the window corners, as a multiple of ARM
     const sx = (W / 2 + 2) / ARM; // arm length as half an edge, for the frame
     const sy = (H / 2 + 2) / ARM;
@@ -123,15 +136,7 @@ export const intro: Intro = {
     const all: Animation[] = [];
     const q = <E extends Element | null>(sel: string) => stage.querySelector(sel) as E;
 
-    // the tip: a short step back, a beat, then off to the right as its left side is cut away
-    all.push(track(tip, [
-      [0, { transform: "none", opacity: 1, clipPath: "inset(0 0 0 0)", easing: "cubic-bezier(.2,.9,.3,1)" }],
-      [80, { transform: "translateX(-10px)", opacity: 1, clipPath: "inset(0 0 0 0)" }],
-      [150, { transform: "translateX(-10px)", opacity: 1, clipPath: "inset(0 0 0 0)", easing: "cubic-bezier(.7,0,.9,.5)" }],
-      [370, { transform: "translateX(84px)", opacity: 0, clipPath: "inset(0 0 0 100%)" }],
-    ]));
-
-    // the marks leave the tip for the window corners, then reach along the edges into a frame
+    // the marks leave the words for the window corners, then reach along the edges into a frame
     for (const [c, kx, ky] of CORNERS) {
       const k = q<HTMLElement>(`.ef-c[data-c="${c}"]`);
       if (!k) continue;

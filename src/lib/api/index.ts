@@ -1,6 +1,7 @@
 // Typed calls to the Rust side, one file per area (docs/spec.md, "Areas"). Import from here.
 export * from "./types";
 export * from "./common";
+export * from "./drag";
 export * from "./extensions";
 export * from "./ingame";
 export * from "./keylist";

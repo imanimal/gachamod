@@ -1,136 +1,281 @@
 # Extensions and themes
 
-A package adds themes, a tab on every character's page, a page of its own, or a mix. People install them from
-Extensions (Settings, Extensions, Browse extensions), which lists the packages in
-[gachamod-extensions](https://github.com/imanimal/gachamod-extensions) and any other lists added in Settings.
+An extension is a small package of web files that runs inside gachamod, a mod manager for gacha games. An extension can
+add a page of its own, a tab on every character's page, entries in the menus of mods and characters, and themes. With the
+player's permission it can read their mods, turn them on and off, set their options, switch profiles, and offer mods from
+GameBanana.
 
-## A package
+No build step, no libraries, no framework: plain HTML, CSS and JavaScript files.
 
-A folder (or a zip of it) with `extension.json` at the top:
+## The rules that break most first tries
+
+1. **Scripts go in their own `.js` file**, loaded with `<script src="page.js"></script>` at the end of the body. A script
+   written inside the HTML, `onclick="..."` and other `on...=""` attributes, and scripts or styles from the web are
+   blocked. Use `addEventListener`. `<style>` and `style=""` are fine.
+2. **Nothing from the web loads by itself**: no CDN, no web fonts, no `fetch()`. Use `gachamod.fetch` with
+   `permissions.net`. Pictures from `https://images.gamebanana.com` work in `<img>`.
+3. **No `localStorage`, `sessionStorage`, cookies or IndexedDB**: they throw. Use `gachamod.storage`.
+4. **No `alert`, `confirm` or `prompt`**: draw it in the page.
+5. **Changes only work right after a click or a key press** in the page, within 5 seconds. Never on load, in a timer or in
+   a `"context"` handler.
+6. **Everything on `gachamod` returns a promise** and can fail: `await` it, and show `error.message` when it does.
+7. **Put names into the page with `textContent`**, never with `innerHTML`. Mod names come from strangers.
+
+## A full example
+
+The character's mods as buttons: click one to wear it. Three files:
+
+`extension.json`
 
 ```json
 {
   "format": 1,
-  "id": "build-notes",
-  "name": "Build notes",
-  "version": "1.2.0",
+  "id": "quick-wear",
+  "name": "Quick wear",
+  "version": "1.0.0",
   "author": "you",
-  "description": "Adds a Build tab to each character's page.",
-  "icon": "icon.png",
-  "games": ["gi", "hsr"],
-  "characterTab": { "title": "Build", "entry": "build.html" },
-  "permissions": { "library": true }
+  "description": "A tab on each character's page: click a mod to wear it.",
+  "characterTab": { "title": "Wear", "entry": "wear.html" },
+  "permissions": { "library": true, "manage": ["mods"] }
 }
 ```
 
-| Field | What it does |
-|---|---|
-| `format` | Always 1 for now. A newer number means an older gachamod refuses it. |
-| `id` | Lower case letters, digits and dashes, 2 to 40 long. Installing a package with the same id replaces it. |
-| `name`, `version`, `author`, `description` | Shown on its card. Versions compare like `1.10.0` > `1.9.2`. |
-| `homepage` | An https link, shown in its menu. |
-| `icon` | A png, jpg, webp or svg in the package. |
-| `app` | The oldest gachamod version it works with, like `"0.4.0"`. |
-| `games` | Game ids it's for (`gi`, `hsr`, `zzz`, `ww`, `ef`). Leave it out for every game. |
-| `themes` | Theme files in the package, see below. |
-| `characterTab` | `{ title, entry }`: a tab on each character's page that shows the HTML file `entry`. |
-| `page` | `{ title, entry, icon }`: a page of its own, listed in the sidebar. `icon` is one of the app's icon names. |
-| `permissions` | What its pages can reach. See below. |
-| `needs` | Other apps it works with. See below. |
-
-Limits: 20 MB for the zip, 64 MB and 2000 files unpacked. No absolute paths or `..` in the zip.
-
-## Themes
-
-A theme file is the JSON that Settings, Custom themes, Export writes. List them in `themes`:
-
-```json
-{ "format": 1, "id": "sakura-night", "name": "Sakura night", "version": "1.0.0", "author": "you",
-  "description": "Deep plum panels with a soft pink accent.", "themes": ["theme.json"] }
-```
-
-Installing it adds the themes under Custom themes. Turning the package off or removing it takes them away again. The
-quickest way to make one is to build the theme in Settings, then pick Share to the theme list from its menu, which
-saves a package zip and opens the submission page.
-
-## Pages
-
-A page is plain HTML, CSS and JavaScript from the package. It runs in a sandboxed frame inside gachamod, with no
-access to the app, the PC or the network except through `window.gachamod`, which gachamod adds before the page's own
-scripts:
+`wear.html`
 
 ```html
 <!doctype html>
-<html>
-<head><link rel="stylesheet" href="build.css"></head>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    main { display: grid; gap: 8px; padding: 2px 2px 12px; }
+    button { padding: 8px 12px; text-align: left; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
+    button.on { background: var(--accent); color: var(--on-accent); }
+    #say { margin: 0; color: var(--text-2); }
+  </style>
+</head>
 <body>
-  <p id="who"></p>
-  <script src="build.js"></script>
+  <main>
+    <p id="say"></p>
+    <div id="list"></div>
+  </main>
+  <script src="wear.js"></script>
 </body>
 </html>
 ```
 
+`wear.js`
+
 ```js
-gachamod.on("context", async (ctx) => {
-  document.getElementById("who").textContent = ctx.character ? ctx.character.name : ctx.game.name;
-  const mods = await gachamod.mods({ character: ctx.character?.name });
-});
-if (gachamod.context) { /* already here: draw it now */ }
+const say = document.getElementById("say");
+const list = document.getElementById("list");
+
+async function draw() {
+  const { character } = gachamod.context;
+  const mods = await gachamod.mods({ character: character.name });
+  say.textContent = mods.length ? "" : `No mods for ${character.name} yet.`;
+  list.replaceChildren(...mods.map((mod) => {
+    const button = document.createElement("button");
+    button.textContent = mod.name;
+    button.className = mod.enabled ? "on" : "";
+    button.addEventListener("click", async () => {
+      try {
+        await gachamod.setMods([mod.id], !mod.enabled);
+      } catch (error) {
+        say.textContent = error.message;
+      }
+    });
+    return button;
+  }));
+}
+
+gachamod.ready.then(draw);      // the first time
+gachamod.on("context", draw);   // another character or game
+gachamod.on("mods", draw);      // mods changed, by this page, Undo or anything else
 ```
 
-The page gets the app's colours as CSS variables (`--bg`, `--surface`, `--text`, `--text-2`, `--accent`,
-`--accent-ink`, `--line`, `--radius` and the rest of the theme tokens), so it matches whatever theme is on. Its body
-starts transparent with the app's font. The frame grows to the page's height, so don't give the page its own scroll
-bar. A game controller moves between the page's buttons, links and fields, and the app's shortcuts still work while
-the page has focus.
+## extension.json
 
-### What a page can call
+| Field | |
+|---|---|
+| `format` | `1` |
+| `id` | Lower case letters, digits and dashes, 2 to 40 long |
+| `name`, `author` | Up to 60 characters each |
+| `version` | Like `1.0.0`. An update needs a higher one |
+| `description` | Optional, up to 300 characters |
+| `icon` | Optional: a `.svg`, `.png`, `.jpg` or `.webp` in the package |
+| `homepage` | Optional: an `https://` link |
+| `games` | Optional: only for these games, any of `gi` (Genshin Impact), `hsr` (Honkai: Star Rail), `zzz` (Zenless Zone Zero), `ww` (Wuthering Waves), `ef` (Arknights: Endfield), `hi3` (Honkai Impact 3rd). Leave it out for every game |
+| `page` | `{ "title", "entry", "icon" }`: a page of its own, listed in the sidebar |
+| `characterTab` | `{ "title", "entry" }`: a tab on every character's page |
+| `menus` | Entries in menus, see below. Needs `"menu"` in `permissions.manage` |
+| `themes` | Theme files, see below |
+| `permissions` | What it may reach, see below. Ask only for what it uses |
+| `needs` | Other apps it works with, see below |
+| `app` | Optional: the oldest gachamod version it works with |
 
-Everything returns a promise. A call the package has no permission for fails with a message that says so.
+A package needs at least one of `page`, `characterTab`, `menus` and `themes`. `entry` is an `.html` file in the package. Titles
+are up to 30 characters. `icon` of a page or a menu entry is one of: `star heart eye play list grid image folder file link
+tag shirt sword gem crown trophy dice gift calendar clock bell flag leaf snow cloud music camera controller sparkle wand
+palette sliders filter search edit check info warn help user characters mods layers swap power refresh puzzle`.
 
-| Call | Needs | Gives |
-|---|---|---|
-| `gachamod.context` | | `{ extension, slot, game: { id, name, short }, character: { name, owned } \| null }` |
-| `gachamod.on("context", f)` | | Calls `f` when the game or character changes. Also `"theme"`. |
-| `gachamod.characters()` | `library` | `[{ name, icon, mods, on, owned }]` for the current game |
-| `gachamod.mods({ character })` | `library` | `[{ id, name, character, enabled, tags, version, favorite, nsfw, installedAt, gamebanana, url }]` |
-| `gachamod.player()` | `player` | `{ name, title, uid }` from the player card |
-| `gachamod.fetch(url, { method, headers, body })` | `net` | `{ status, ok, contentType, body, text(), json() }`. No redirects, no cookies, 8 MB at most. |
-| `gachamod.readFile(path)`, `readJson(path)` | `files` | A text file's contents, 8 MB at most |
-| `gachamod.listDir(path)` | `files` | `[{ name, dir, size, modified }]` |
-| `gachamod.apps()` | | The apps in `needs`: `[{ name, url, required, installed, path, running, canOpen }]` |
-| `gachamod.openApp(name)` | | Starts an app from `needs` |
-| `gachamod.openUrl(url)` | | Opens an https link in the browser |
-| `gachamod.go({ view, character, search, tab, modId })` | | Moves the app to a page: `go({ view: "library", character: "Furina" })` |
-| `gachamod.toast(text, bad)` | | Shows a toast with the package's name in front |
-| `gachamod.storage.get(key)`, `set(key, value)`, `remove(key)`, `all()` | | The package's own saved data, JSON, 1 MB in all. It stays when the package is removed. |
+### Menus
+
+```json
+"menus": [
+  { "id": "note", "title": "Write a note", "icon": "edit", "on": "mod", "entry": "note.html" },
+  { "id": "team", "title": "Add to my team", "on": "character" }
+]
+```
+
+- Up to 6. `on` is `"mod"` (a mod's right-click and More menus) or `"character"`. `title` is up to 40 characters.
+- With `entry`, that page opens in a small panel. Without it, the extension's `page` opens.
+- The page gets what it was opened on: `gachamod.context.menu` is the entry's `id`, `context.mods` the mods
+  (`[{ id, name, character, enabled }]`, several when several were selected) and `context.character` the character.
+- `gachamod.close()` closes the panel.
 
 ### Permissions
 
 ```json
 "permissions": {
   "library": true,
-  "player": false,
-  "net": ["https://api.example.com", "http://127.0.0.1:47900"],
+  "manage": ["mods", "options", "profiles", "install", "menu"],
+  "player": true,
+  "net": ["https://api.example.com"],
   "files": ["%LOCALAPPDATA%\\Some App\\exports"]
 }
 ```
 
-- `library`: read the current game's mods and characters.
-- `player`: read the player card.
-- `net`: origins `fetch` may call. https anywhere, plain http only for this PC (`127.0.0.1`, `localhost`, `[::1]`).
-  Images from these origins and from GameBanana can also be used in `<img>` tags.
-- `files`: folders `readFile` and `listDir` may read, starting with one of `%LOCALAPPDATA%`, `%APPDATA%`,
-  `%USERPROFILE%`, `%PROGRAMDATA%`, `%PROGRAMFILES%`, `%PROGRAMFILES(X86)%` or `%PUBLIC%`. Pages pass the same form
-  (`"%LOCALAPPDATA%\\Some App\\exports\\builds.json"`). Nothing outside these folders can be read, and nothing can be
-  written.
+| | Lets the page |
+|---|---|
+| `library` | read the mods and characters of the game on screen |
+| `manage: "mods"` | turn mods on and off |
+| `manage: "options"` | read and set a mod's toggles and options |
+| `manage: "profiles"` | list profiles, switch to one, make one from the mods on now |
+| `manage: "install"` | ask the player to add a mod from GameBanana |
+| `manage: "menu"` | have `menus` |
+| `player` | read the player's GameBanana name |
+| `net` | call these addresses with `gachamod.fetch`, and show their pictures. https, or http on this PC (`http://127.0.0.1:47900`) |
+| `files` | read these folders. Each starts with `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%PROGRAMFILES%`, `%PROGRAMFILES(X86)%` or `%PUBLIC%` |
 
-The card shows each permission in plain words before anyone installs it ("Talks to an app on this PC (port 47900)").
+The player sees each one in plain words before the extension runs and can take any of them away later. The call then
+fails with a message that says so. An update that asks for more stays off until they say yes.
+
+## What a page can call
+
+`gachamod` is there before the page's scripts run.
+
+### Where the page is
+
+| | |
+|---|---|
+| `gachamod.ready` | A promise. Wait for it before using `gachamod.context` |
+| `gachamod.context` | `{ extension: { id, name, version }, slot: "page" \| "characterTab" \| "menu", game: { id, name, short }, character: { name, owned } \| null, menu: string \| null, mods: [] }`. `character` is set on a character's tab and in menus, and `null` on the page |
+| `gachamod.on("context", f)` | Another game or character. Not called the first time: use `ready` for that |
+| `gachamod.on("mods", f)` | Mods, options or the profile in use changed, by this page, Undo or anything else: read again what the page shows |
+| `gachamod.on("theme", f)` | The colours changed. Pages using the CSS variables need nothing |
+
+`on` returns a function that stops listening.
+
+### Reading
+
+| Call | Needs | Gives |
+|---|---|---|
+| `mods()`, `mods({ character: "Belle" })` | `library` | `[{ id, name, character, enabled, tags, version, favorite, nsfw, installedAt, gamebanana, url, parent }]`. `id` is a string. `character` is a name or `null`. `gamebanana` is the page's number or `null`. `parent` is the id of the mod this one is an add-on to, or `null`. `installedAt` is in seconds |
+| `characters()` | `library` | `[{ name, icon, mods, on, owned }]`. `icon` is a picture's address or `null`, `mods` and `on` are counts |
+| `options(modId)` | `manage: "options"` | `[{ id, label, kind, value, values, names }]`. `kind` is `"switch"` (values `"0"` and `"1"`) or `"list"`. Values are strings. `names[value]` is a value's name when the mod has one. `[]` when the mod has none |
+| `profiles()` | `manage: "profiles"` | `[{ id, name, active, mods }]`. `id` is a number, `mods` a count |
+| `player()` | `player` | `{ name, title, uid }`, empty strings when unknown |
+
+Everything is about the game on screen. Mods the player hides because they're for adults are never listed.
+
+### Changing
+
+Each works only right after a click or a key press in the page, needs its permission, and shows the player a message
+with Undo that names the extension, so a page needs no message or Undo of its own. One call is one Undo: change several
+things with one call where there is one. The app's own rules stay: turning a skin on turns off the character's other skin.
+
+| Call | Needs | Gives |
+|---|---|---|
+| `setMods(ids, on)` | `manage: "mods"` | `{ changed: [{ id, name, enabled }], notes: [string] }`. `ids` is one id or a list of up to 50. `on` is `true` or `false`. Turn many on with one call, not one call each |
+| `setOption(modId, optionId, value)` | `manage: "options"` | `{ id, was, value }`. `value` is one of the option's `values`. Fails while the game runs |
+| `setOptions(modId, { [optionId]: value })` | `manage: "options"` | `[{ id, was, value }]`. Several options of one mod in one call: one Undo, and all of them or none |
+| `useProfile(id)` | `manage: "profiles"` | `{ id, name, changed }`. `changed` counts the mods that moved |
+| `saveProfile(name)` | `manage: "profiles"` | `{ id, name }`. A new profile from the mods on now, which becomes the one in use |
+| `install({ page, file })` | `manage: "install"` | `{ queued: true }`, or `{ queued: false }` when the player said no. `page` is the mod's number on GameBanana, `file` the file's number on that page. Leave `file` out for the one gachamod would pick. gachamod shows its own window first |
+
+### The rest
+
+| Call | Needs | Gives |
+|---|---|---|
+| `storage.get(key)`, `.set(key, value)`, `.remove(key)`, `.all()` | | Data the extension saves, any JSON, 1 MB in all. `get` gives `null` for a key that isn't there |
+| `toast(text, bad)` | | Shows a short message. `bad: true` for an error |
+| `go({ view, character, search, tab, modId })` | | Opens a page of the app. `view` is `home`, `library` (Mods), `browse`, `downloads`, `profiles` or `settings`: `go({ view: "library", character: "Furina" })`, `go({ view: "library", modId: mod.id })`, `go({ view: "browse", search: "hat" })` |
+| `openUrl(url)` | | Opens an https link in the browser. Only right after a click |
+| `close()` | | Closes the panel a menu entry opened |
+| `fetch(url, { method, headers, body })` | `net` | `{ status, ok, contentType, body, text(), json() }`. `body` is text. `json()` and `text()` aren't promises. No redirects, no cookies, 8 MB at most |
+| `readFile(path)`, `readJson(path)` | `files` | A file's text, or its JSON. 8 MB at most |
+| `listDir(path)` | `files` | `[{ name, dir, size, modified }]` |
+| `apps()`, `openApp(name)` | `needs` | `[{ name, url, required, installed, path, running, canOpen }]`, and starting one of them |
+
+### When a call fails
+
+The promise rejects with an `Error` whose `message` is a sentence the player can read:
+
+| Message | Why |
+|---|---|
+| `Quick wear doesn't ask for "options" in permissions.manage` | The permission isn't in `extension.json` |
+| `You took away the permission Quick wear needs for this. ...` | The player took it away |
+| `setMods() works only right after someone clicks or presses a key in the page` | No click, or it was over 5 seconds ago |
+| `Only a page on screen can change something` | The page is scrolled away or hidden |
+| `Too many changes at once. Wait a second, then try again` | More than 4 changes in a second |
+| `Too many calls at once. ...` | More than 300 calls in a second, or 200 waiting for an answer |
+| `50 mods at a time is the most` | Split the list |
+| `There's no mod "..." in this game's library` | The id is wrong, or from another game |
+| `"7" isn't one of 0, 1` | Not one of the option's `values` |
+| `Close the game first. It overwrites saved options when it closes` | `setOption` while the game runs |
+| `gachamod is moving mod files right now. Try again when it's done` | An install is running |
+
+## How it looks
+
+The page starts transparent, with the app's font and colours, and the frame grows with its content: no scroll bar of its
+own, no `100vh`, no fixed or sticky parts, no big outer padding. Use these variables and it fits every theme, light and
+dark:
+
+| | |
+|---|---|
+| Backgrounds | `--bg`, `--bg-2` (inputs), `--surface` (cards), `--surface-2` (buttons, chips), `--surface-3` (hovered), `--hover` |
+| Lines | `--line` (hairline), `--line-2` (border) |
+| Text | `--text`, `--text-2` (secondary), `--text-3` (faint) |
+| Accent | `--accent` with `--on-accent` on it, `--accent-ink` (accent-coloured text), `--accent-soft` (picked background) |
+| Meaning | `--ok`, `--warn`, `--bad` with `--on-bad` on it, `--info` |
+| Shapes | `--radius` (cards), `--radius-sm` (buttons, fields), `--radius-xs` (tags), `--shadow` |
+| Type | `--font`, `--font-display`, `--font-mono`, `--font-num` |
+| Motion | `--dur`, `--dur-fast`, `--ease` |
+
+Buttons, fields and lists have no look of their own: give them a background, a border and padding. `option` needs
+`background: var(--surface); color: var(--text)`. A panel from a menu is about 520 px wide. Use real `<button>`s and
+`<label>`s: a game controller moves between them.
+
+## What no extension can do
+
+Delete or uninstall mods, write or change files, run programs, download from any address but a GameBanana page's own files,
+change settings, read sign-ins or keys, use the AI helper, see or change other extensions, change another game than the
+one on screen, change anything without a click or while its page isn't showing, run in the background, change how the app's
+own pages look or work (but for themes), or show the pictures of installed mods.
+
+## Themes
+
+A theme file is the JSON that Settings, Custom themes, Export writes. List them in `themes`. Turning the package off takes
+them away again.
+
+```json
+{ "format": 1, "id": "sakura-night", "name": "Sakura night", "version": "1.0.0", "author": "you", "themes": ["theme.json"] }
+```
 
 ## Working with another app
 
-A package can build on another app the player installs separately, for example a companion app that reads their
-characters' builds. Name it in `needs`:
+A package can build on an app the player installs separately. Name it in `needs`:
 
 ```json
 "needs": [{
@@ -142,35 +287,33 @@ characters' builds. Name it in `needs`:
   "open": "companion://",
   "required": true
 }],
-"permissions": { "library": true, "net": ["http://127.0.0.1:47900"] }
+"permissions": { "net": ["http://127.0.0.1:47900"] }
 ```
 
-- gachamod looks for the app at `paths`, then by `uninstallName` in Windows' installed apps.
-- While a required app is missing, the package's tab and page show a note saying so, with a button to `url`.
-- `running` is checked with a quick request, so `gachamod.apps()` can tell the page whether to ask the player to
-  start it. Its origin has to be in `permissions.net`.
-- `open` is a link the app registered, or leave it out to start the first `.exe` in `paths`.
-- The page then talks to the app over `fetch` on this PC, or reads files it writes (`files`).
-
-A page that shows build advice could do:
-
-```js
-const [app] = await gachamod.apps();
-if (app.installed && !app.running) await gachamod.openApp(app.name);
-const r = await gachamod.fetch(`http://127.0.0.1:47900/build?character=${encodeURIComponent(ctx.character.name)}`);
-if (r.ok) draw(r.json());
-```
+gachamod looks for it at `paths`, then by `uninstallName` in Windows' installed apps. While a required app is missing, the
+page shows a note with a button to `url`. `running` is asked to tell whether the app runs, and its address has to be in
+`permissions.net`. `open` is a link the app registered. The page then talks to the app with `fetch`, or reads files the
+app writes.
 
 ## Making one
 
-1. Make a folder with `extension.json` and your page.
-2. In Extensions, More, Link a folder. gachamod uses the folder where it is, so saving a file and picking Reload
-   pages from its menu shows the change.
-3. When it works, More, Share a package zips it and opens the submission page.
+- **With a chatbot**: Extensions, Make one. Say what it should do. With the AI helper on, gachamod asks your chatbot and
+  shows what came back. With any other chatbot, Copy instructions copies this guide and the answer format, and the answer
+  goes back in with Paste, or as a .zip. A problem goes back with Fix this, and Change it changes the same extension later.
+- **By hand**: make a folder with the files, then Extensions, More, Link a folder. gachamod uses the folder where it is, so
+  saving a file and picking Reload pages from its menu shows the change. Script errors and refused calls show above the
+  page.
 
-## Lists (repos)
+A package is a folder, or a .zip of it, with `extension.json` at the top: 20 MB zipped, 64 MB and 2000 files unpacked, no
+absolute paths or `..`.
 
-A list is an `index.json` on the web:
+## Sharing it
+
+Extensions, More, Share a package zips the folder and opens the page where you send it in. People install it from
+Extensions, which lists the packages in [gachamod-extensions](https://github.com/imanimal/gachamod-extensions) and any
+other lists added in Settings, or from the file.
+
+A list is an `index.json` on the web. Anyone can host one:
 
 ```json
 {
@@ -181,23 +324,24 @@ A list is an `index.json` on the web:
     "id": "character-notes", "name": "Character notes", "version": "1.0.0", "kind": "extension",
     "author": "gachamod", "description": "...", "games": [], "icon": "https://.../icon.svg",
     "download": "https://.../character-notes-1.0.0.zip", "sha256": "...", "size": 4096, "updated": 1794000000,
-    "permissions": { "library": true }, "needs": []
+    "permissions": { "library": true, "manage": [] }, "needs": []
   }]
 }
 ```
 
-gachamod refuses a download whose SHA-256 doesn't match, and the package inside has to have the same id and version
-as its entry. Lists are cached for 6 hours (Refresh on the Extensions page fetches them again). Anyone can host a
-list; players add its link in Settings, Extensions, Extension lists.
-
-gachamod's own list is built by `tools/build_index.py` in gachamod-extensions from the folders under `packages/`.
+gachamod refuses a download whose SHA-256 doesn't match, one with another id or version than its entry, and one that asks
+for more than its entry said. Lists are cached for 6 hours. gachamod's own is built by `tools/build_index.py` in
+gachamod-extensions from the folders under `packages/`.
 
 ## Safety
 
-- Pages run in a sandboxed frame with their own origin and a content security policy that blocks network calls
-  except through gachamod. Each call is checked against the package's permissions in the UI and again in Rust.
-- `fetch` doesn't follow redirects, so an allowed origin can't send a page elsewhere. File reads resolve links and
-  `..` first, then check the folder.
-- A page can still navigate its own frame to another site. It can't reach gachamod's API from there, but this is why
-  gachamod's list reads every package before listing it, and why installing from a file says where it came from.
+- Pages run in a sandboxed frame with an origin of their own and rules that block every network call but gachamod's. The
+  page and gachamod talk over a private channel that only a page gachamod served for that extension can open, so another
+  site in the frame can't use it.
+- Each call is checked against the package's permissions in the window and again in Rust, against the package on disk and
+  what the player said yes to. `fetch` follows no redirects. File reads resolve links and `..` first.
+- What changes the library runs through the app's own code, one Undo step each. Nothing is downloaded before the player
+  says yes in gachamod's window.
+- gachamod's list reads every package before listing it. A file from somewhere else says "From a file", and gachamod shows
+  what it asks for before it's installed.
 - Removing or replacing a package moves it to the app's trash, so Undo works. Copies go after 14 days.

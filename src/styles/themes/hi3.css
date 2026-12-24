@@ -1,0 +1,43 @@
+/* themes/hi3.css: "Hyperion", the Honkai Impact 3rd menu look. Rules it follows are in docs/theme-hi3.md.
+   Dark is the game's own look; light (data-scheme="light") takes the pale haze of its Attack page.
+   Part 1 (hi3-kit.css): tokens, textures and every kit class. Part 2 (hi3-shell.css): the window. Part 3
+   (hi3-screens.css): screen classes. Part 4 (hi3-cards.css): the Valkyrie cards. This file pulls them in, in that order, and adds the scrollbars, the keyframes
+   and the other accents. No game art or fonts: shapes are CSS and inline SVG.
+
+   The look in one paragraph: thin smoked sheets with a broken second outline float over a dim scene with a glow at the
+   horizon. What you pick turns into a white plate with dark words. Cells carry a white name plate under the picture.
+   A pop-up is a blue screen with a white rim, cyan brackets at its sides and two flat keys, sky blue and yellow. */
+@import "/src/styles/themes/hi3-kit.css";
+@import "/src/styles/themes/hi3-shell.css";
+@import "/src/styles/themes/hi3-screens.css";
+@import "/src/styles/themes/hi3-cards.css";
+
+/* counts and values are heavy and narrow, the words beside them stay in the text font: Anton for the digits alone */
+@font-face { font-family: "Hyperion Digits"; font-weight: 100 900; font-display: swap; size-adjust: 91%; unicode-range: U+0030-0039; src: url("../fonts/anton-latin-400-normal.woff2") format("woff2"); }
+
+[data-theme="hi3"] { --scroll: rgb(190 192 212 / .42); --scroll-on: rgb(236 236 244 / .85); --scroll-press: #fff; }
+[data-theme="hi3"] .dialog { --scroll: rgb(1 195 255 / .6); --scroll-on: #01c3ff; --scroll-press: #ffe14b; }
+[data-theme="hi3"] ::selection { background: #2f9fc4; color: #fff; }
+[data-theme="hi3"][data-scheme="light"] { --scroll: rgb(60 62 98 / .38); --scroll-on: rgb(44 46 76 / .75); --scroll-press: #2c2e4c; }
+[data-theme="hi3"][data-scheme="light"] .dialog { --scroll: rgb(0 120 170 / .45); --scroll-on: #0090c8; --scroll-press: #006a96; }
+
+@keyframes hi3Sheet { from { opacity: 0; transform: translateX(14px); } }
+@keyframes hi3Side { from { opacity: 0; transform: translateX(44px); } }
+@keyframes hi3Open { from { opacity: 0; transform: scaleY(.86); } }
+@keyframes hi3Drop { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes hi3Band { from { opacity: 0; clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+@keyframes hi3Dust { to { transform: translate3d(-460px, 230px, 0); } }
+@keyframes hi3Glow { 50% { opacity: .55; } }
+@keyframes hi3Codes { to { -webkit-mask-position: -96px 0; mask-position: -96px 0; } }
+
+/* the other Valkyrie types (data-accent on the root). Mecha is the default. */
+[data-theme="hi3"][data-accent="biologic"] { --type: #ffa928; --type-hi: #ffd79a; --type-dk: #7d4a00; --type-on: #2c1c05; }
+[data-theme="hi3"][data-accent="psychic"] { --type: #f56fe0; --type-hi: #fdc4f4; --type-dk: #8f2380; --type-on: #330a2c; }
+[data-theme="hi3"][data-accent="quantum"] { --type: #8f82ff; --type-hi: #cfc9ff; --type-dk: #4a3cc4; --type-on: #100b34; }
+[data-theme="hi3"][data-accent="imaginary"] { --type: #e8cf94; --type-hi: #f6e8c6; --type-dk: #6d5417; --type-on: #2b2209; }
+[data-theme="hi3"][data-accent="stardust"] { --type: #ff9a92; --type-hi: #ffd2ce; --type-dk: #983a33; --type-on: #3a100c; }
+/* any colour from the picker (lib/theme.ts sets --accent-pick and a darker shade that reads on white) */
+[data-theme="hi3"][data-accent^="#"] {
+  --type: var(--accent-pick); --type-hi: color-mix(in srgb, var(--accent-pick-hi) 55%, #fff);
+  --type-dk: var(--accent-pick-dk); --type-on: var(--accent-pick-on);
+}

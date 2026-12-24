@@ -15,8 +15,9 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-/// The branch releases are made from, like the hand-picked mods (src/screens/browse/bannerPicks.ts).
-pub const URL: &str = "https://raw.githubusercontent.com/imanimal/gachamod/animal/game-themes/curated/games.json";
+/// On main, like the hand-picked mods (src/screens/browse/bannerPicks.ts). Copies up to 1.0.0-alpha.3 read the branch
+/// animal/game-themes, so that branch has to stay while anyone runs one.
+pub const URL: &str = "https://raw.githubusercontent.com/imanimal/gachamod/main/curated/games.json";
 const BUNDLED: &str = include_str!("../../../curated/games.json");
 const SETTING: &str = "games.remote";
 /// Games the remote data may change.

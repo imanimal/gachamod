@@ -1,7 +1,7 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, bestFile, borrowedRecord, buildRequest, characterList, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, onCharacters, parseGbLink, topMods } from "./gamebanana";
-import type { ModEntry } from "./api";
+import { HQ_PASS, bestFile, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, passwordsIn, queueModFile, topMods, updateFile } from "./gamebanana";
+import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
 describe("nameClose", () => {
@@ -161,6 +161,99 @@ describe("picking the file to install", () => {
   });
 });
 
+// pages as they are on GameBanana, names changed
+describe("pages with several files", () => {
+  const D = 86400;
+  const f = (id: number, name: string, description: string, added: number, size: number, downloads = 0): GbFile =>
+    ({ id, name, description, added, size, downloads, md5: null, downloadUrl: `https://gamebanana.com/dl/${id}`, analysis: "clean", archived: false });
+  const page = (files: GbFile[]) => ({ files } as unknown as GbMod);
+  const names = (l: GbFile[]) => l.map((x) => x.name);
+
+  it("takes the look most players take of those that came out together", () => {
+    expect(bestFile(page([f(1, "fox_default.zip", "", 100 * D, 30e6, 2076), f(2, "fox_yellow.zip", "yellow version", 100 * D + 900, 30e6, 253)]))?.id).toBe(1);
+    // an older version isn't it, however often it was downloaded
+    expect(bestFile(page([f(1, "fox_v1.zip", "", 10 * D, 30e6, 9000), f(2, "fox_v2.zip", "", 100 * D, 30e6, 100)]))?.id).toBe(2);
+  });
+
+  it("passes over a small patch, textures and pictures beside the mod", () => {
+    expect(bestFile(page([f(1, "abs.zip", "", 10 * D, 38e6, 900), f(2, "patch_1-1_ini_files.zip", "mod.ini files with updated hashes", 40 * D, 9000, 300)]))?.id).toBe(1);
+    expect(bestFile(page([f(1, "bar_icons.zip", "", 10 * D, 266e3, 714), f(2, "bar_icons_screenshots.zip", "Screenshots Only", 11 * D, 8e6, 78)]))?.id).toBe(1);
+    // a small library stays what it is next to its bigger examples
+    expect(bestFile(page([f(1, "examples_03249.zip", "", 10 * D, 8e6, 17000), f(2, "glow-main_443fc.zip", "7.3", 900 * D, 29e3, 1400)]))?.id).toBe(2);
+    expect(bestFile(page([f(1, "showcase.zip", "", 10 * D, 3e6, 3000), f(2, "v710.zip", "Main file", 400 * D, 9e3, 28000)]))?.id).toBe(2);
+  });
+
+  it("puts a new .ini for the game's last update over the main file", async () => {
+    const m = { ...page([f(1, "abs.zip", "", 10 * D, 38e6, 900), f(2, "patch_1-1_ini_files.zip", "for version 1.1", 40 * D, 9000, 300), f(3, "patch_1-2_ini_files.zip", "for version 1.2", 80 * D, 9000, 200), f(4, "golden_eyes.zip", "optional", 90 * D, 9000, 10)]), id: 9, name: "Abs", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
+    const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
+    await queueModFile("ef", m, bestFile(m)!, undefined, true);
+    expect(sent.mock.calls.map(([r]) => [r.fileId, r.then?.map((x) => x.fileId), r.meta.others])).toEqual([[1, [3], false]]);
+    // the patch waits for the main file, and a page of nothing but small ones has none
+    sent.mockClear();
+    await queueModFile("ef", m, m.files[2]!);
+    await queueModFile("ww", { ...m, files: [f(4, "hide_wings.zip", "", D, 4600), f(5, "hide_glide.zip", "", D, 1800)] }, f(5, "hide_glide.zip", "", D, 1800));
+    expect(sent.mock.calls.map(([r]) => r.meta.others)).toEqual([true, false]);
+    sent.mockRestore();
+  });
+
+  it("knows files that only work together", () => {
+    const reskin = [f(1, "ui_pre_v340.rar", "Prerequisite mod: for all UI Reskins", 10 * D, 9000), f(2, "e1_core.rar", "1/2 Core: contains configuration", 10 * D, 44e6), f(3, "e2_assets.rar", "2/2 Assets: contains textures.", 10 * D, 604e6)];
+    expect(names(fileSet(page(reskin), reskin[2]!))).toEqual(["ui_pre_v340.rar", "e1_core.rar", "e2_assets.rar"]);
+    const parts = [f(1, "remake_part1.rar", "", D, 1e9), f(2, "remake_part2.rar", "", D, 9e8)];
+    expect(names(fileSet(page(parts), parts[0]!))).toEqual(["remake_part1.rar", "remake_part2.rar"]);
+    // milestones of one mod: 0/5 to 5/5, each complete
+    const steps = [f(1, "maid_5.rar", "5/5 Early Options (750 Likes)", 5 * D, 44e6), f(2, "maid_4.rar", "4/5 Wings (600 Likes)", 4 * D, 41e6), f(3, "maid.rar", "0/5 - Release (0 Likes)", D, 20e6)];
+    expect(names(fileSet(page(steps), steps[0]!))).toEqual(["maid_5.rar"]);
+  });
+
+  it("updates to the look that is installed", () => {
+    const had = (fileName: string) => ({ site: "gamebanana", modId: 9, fileId: 1, url: "", submitter: null, fileName, remoteUpdated: 10 * D });
+    const m = page([f(5, "coat_blue_v2_1a2b3.zip", "", 60 * D, 3e7, 10), f(6, "coat_red_v2.zip", "", 60 * D + 60, 3e7, 900)]);
+    expect(updateFile(m, had("coat_blue.zip"))?.id).toBe(5);
+    expect(updateFile(m, had("coat_red.zip"))?.id).toBe(6);
+    expect(updateFile(m, had("something.zip"))?.id).toBe(6);
+  });
+
+  it("doesn't call the looks posted with a mod an update", () => {
+    const mod = { source: { modId: 1, fileId: 1, remoteUpdated: 10 * D }, installedAt: 0 } as unknown as ModEntry;
+    const own = { id: 1, added: 10 * D, archived: false };
+    expect(hasNewerFile(mod, [own, { id: 2, added: 10 * D + 300, archived: false }])).toBe(false);
+    expect(hasNewerFile(mod, [own, { id: 2, added: 12 * D, archived: false }])).toBe(true);
+    // replaced on the same day: the installed file is gone from the page
+    expect(hasNewerFile(mod, [{ id: 2, added: 10 * D + 300, archived: false }])).toBe(true);
+  });
+
+  it("finds the password a page gives for its archive", () => {
+    expect(passwordsIn("<b>Unzip the password：saye</b><br>more")).toEqual(["saye"]);
+    expect(passwordsIn("Creating mods.password is saye.<br>解压密码saye")).toEqual(["saye"]);
+    expect(passwordsIn("password=fooyet666")).toEqual(["fooyet666"]);
+    expect(passwordsIn("解压密码：怮情")).toEqual(["怮情"]);
+    expect(passwordsIn("Password: fEFmZF0")).toEqual(["fEFmZF0"]);
+    expect(passwordsIn("去除了压缩包的密码")).toEqual([]);
+    expect(passwordsIn("A coat for her")).toEqual([]);
+  });
+
+  it("tells an install what the page says, and when it says to put the files into another mod", () => {
+    const m = { id: 9, name: "Fix", images: [], files: [], url: "" } as unknown as GbMod;
+    const file = (description: string) => ({ id: 1, name: "a.zip", description, size: 1, added: 0 }) as unknown as GbFile;
+    const meta = (descriptionHtml: string, description = "") => buildRequest("zzz", { ...m, descriptionHtml }, file(description)).meta;
+    // the words of real pages
+    for (const html of ["ORIGINAL MOD REQUIRED<br>&bull; replace original files with this mod", "Installation : copy or drag the folders into the ming chen mod folder and replace", "You must download the original mod and move my files into the other",
+      "使用方法：解压后将face文件夹放入原mod中覆盖", "Drag that into his mod folder as well"]) expect(meta(html).intoOther, html).toBe(true);
+    for (const html of ["Unzip and drop it into your Mods folder", "I replaced the original makeup with one I created myself", "Requires ORFix", "This mod is NOT an add-on, uninstall the previous mod"]) expect(meta(html).intoOther, html).toBe(false);
+    expect(meta("<p>Overwrite the folder in <b>Hakuhou Ver. v1.1 (2.5fix)</b>.</p>", "New eyes").says).toBe("New eyes\n Overwrite the folder in Hakuhou Ver. v1.1 (2.5fix) .");
+    expect(meta("x".repeat(20_000)).says).toHaveLength(12_000);
+  });
+
+  it("reads which mods a page needs", () => {
+    const html = 'Goes over <a href="https://gamebanana.com/mods/700">Big Coat</a>, see https://gamebanana.com/mods/701 and <a href="https://gamebanana.com/mods/9">this page</a>';
+    expect(neededMods(9, [["RabbitFX", "https://gamebanana.com/mods/527815"], ["Icon Fix", "https://gamebanana.com/mods/600"], ["XXMI", "https://github.com/x/y"], ["GIMI", ""]], html)).toEqual([
+      { id: 600, name: "Icon Fix", required: true }, { id: 700, name: "", required: false }, { id: 701, name: "", required: false }]);
+    expect(neededMods(9, [["Original mod", "https://gamebanana.com/mods/600"]], "")).toEqual([{ id: 600, name: "", required: true }]);
+    expect(neededMods(9, undefined, "")).toEqual([]);
+  });
+});
+
 // ── added with the BROWSE redesign ──
 
 describe("gbLinkTarget", () => {
@@ -262,16 +355,14 @@ describe("the Trending score", () => {
 });
 
 describe("kindOf", () => {
-  const skin = (name: string, category: string, software?: string[]) => kindOf({ name, root: "Skins", category, isCharacter: true, software });
+  const skin = (name: string, category: string, id?: number) => kindOf({ id, name, root: "Skins", category, isCharacter: true });
   it("tells outfits from texture edits", () => {
     expect(skin("Danica Darker Recolor", "Danica")).toBe("texture");
     expect(skin("Claret Eye Recolour", "Claret Flint")).toBe("texture");
     expect(skin("arlecchino makeup", "Arlecchino")).toBe("texture");
     expect(skin("Tanned Xiao", "Xiao")).toBe("texture");
     expect(skin("[Tex] Ellen Joe SHINING ERIDU (FES Animation CM)", "Ellen Joe")).toBe("texture");
-    expect(skin("severian but black", "Severian")).toBe("texture");
     expect(skin("Dainsleif with Official 2k Textures", "Dainsleif")).toBe("texture");
-    expect(skin("felixstrum's caelus", "Caelus", ["Paint.NET", "Photoshop"])).toBe("texture");
     expect(skin("Velina - Deathblow (New skirt+color)", "Velina Airgid")).toBe("outfit");
     expect(skin("Rina Thicc + Makeup", "Alexandrina Sebastiane")).toBe("outfit");
     expect(skin("Cozy Winter Freminet (+ Serpent Spine Recolour)", "Freminet")).toBe("outfit");
@@ -279,8 +370,13 @@ describe("kindOf", () => {
     expect(skin("Burnice White", "Burnice White")).toBe("outfit");
     expect(skin("Black Swan", "Black Swan")).toBe("outfit");
     expect(skin("Mysterious Mommy - Remielle - v1.3.1-Full Fix 3.2", "Remielle Dan")).toBe("outfit");
-    expect(skin("Alice over Yanfei", "Yanfei", ["Blender", "Paint.NET"])).toBe("outfit");
+    expect(skin("Alice over Yanfei", "Yanfei")).toBe("outfit");
     expect(skin("Office Velina", "Velina Airgid")).toBe("outfit");
+  });
+  it("goes by the files when the name says nothing", () => {
+    // a whole model whose only tag is "Software Used: Photoshop", and a mod that only brings textures
+    expect(skin("Saint Yanagi", "Yanagi Tsukishiro", 562973)).toBe("outfit");
+    expect(skin("Albedo", "Albedo", 384181)).toBe("texture");
   });
   it("sorts the other categories", () => {
     expect(kindOf({ name: "Censor Remover & No Outlines", root: "Other/Misc", category: null, isCharacter: false })).toBe("tool");

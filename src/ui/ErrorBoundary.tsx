@@ -2,6 +2,7 @@
 // Kinds: a screen (the default) says what failed in place; `quiet` draws nothing and says it once in a toast with
 // Try again; `slot` keeps a layout slot (the sidebar, the title bar) with a small note; `whole` is the last resort
 // around the window itself. `resetKey` clears the error when it changes (App passes the route).
+import { appReady } from "../splash/splash";
 import { Component, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { toast } from "./toast";
@@ -46,6 +47,8 @@ export class ErrorBoundary extends Component<Props, { error: Error | null }> {
   said: string | null = null;
 
   componentDidCatch(error: Error, info: { componentStack?: string | null }) {
+    // the page that says so is what the start was waiting for (splash/splash.ts)
+    if (this.props.whole) appReady();
     console.error(`${english(this.props.where)} failed:`, error);
     if (this.said === error.message) return;
     this.said = error.message;

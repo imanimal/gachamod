@@ -54,7 +54,7 @@ describe("settings phrasings", () => {
     ["how do i change the language", "set-lang"],
     ["light mode", "set-scheme"],
     ["minimize to tray", "set-background"],
-    ["after the game closes", "set-quickstart-after"],
+    ["after the game closes", "set-background"],
     ["auto update", "set-app-updates"],
     ["font size", "set-text-size"],
     ["ui scale", "set-zoom"],

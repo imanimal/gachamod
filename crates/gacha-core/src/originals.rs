@@ -170,11 +170,15 @@ pub fn clear(db: &Db, game: Option<&str>, only_gone: bool) -> Result<u64> {
 /// `exists` tells which mod ids still exist; copies of those stay. None deletes every copy.
 fn clear_in(root: &Path, game: Option<&str>, exists: Option<&dyn Fn(&str) -> bool>) -> Result<u64> {
     let mut freed = 0;
-    for g in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        let gp = g.path();
-        // a link in place of a game's folder isn't followed
-        if !g.file_type().is_ok_and(|t| t.is_dir()) || game.is_some_and(|x| !g.file_name().to_string_lossy().eq_ignore_ascii_case(x)) { continue; }
-        for m in std::fs::read_dir(&gp).into_iter().flatten().flatten() {
+    let inside = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().collect::<Vec<_>>();
+    // a link in place of a game's folder isn't followed
+    let games: Vec<PathBuf> = inside(root).into_iter()
+        .filter(|g| g.file_type().is_ok_and(|t| t.is_dir()) && game.is_none_or(|x| g.file_name().to_string_lossy().eq_ignore_ascii_case(x))).map(|g| g.path()).collect();
+    let (all, mut done) = (games.iter().map(|g| inside(g).len()).sum(), 0);
+    for gp in games {
+        for m in inside(&gp) {
+            crate::progress::count(done, all);
+            done += 1;
             let mp = m.path();
             if !mp.is_dir() || exists.is_some_and(|f| f(&m.file_name().to_string_lossy())) { continue; }
             let n = dir_bytes(&mp);
@@ -184,6 +188,7 @@ fn clear_in(root: &Path, game: Option<&str>, exists: Option<&dyn Fn(&str) -> boo
         // a game's folder left empty goes too
         let _ = std::fs::remove_dir(&gp);
     }
+    crate::progress::count(done, all);
     Ok(freed)
 }
 

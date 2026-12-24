@@ -2,26 +2,32 @@
 // updates, turns off or removes, each with Undo. A package's card says plainly what it can reach and which other
 // apps it works with. `route.ext` shows an extension's own page. Reached from Settings, Custom themes and search.
 // Owner: EXTENSIONS area (docs/extensions.md).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fileUrl, shell, type ExtPermissions, type InstalledExt } from "../../lib/api";
 import { DEFAULT_EXT_SOURCE } from "../../lib/api/extensions";
-import { extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
+import { askAi } from "../../lib/ai";
+import { permsOf } from "../../lib/extensionPerms";
+import { allowPermission, extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
   setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useExtensionsError, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
 import { go, patchRoute, useGame, useGames, useRoute } from "../../lib/store";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
-import { Icon, type IconName } from "../../ui/Icon";
-import { ICONS } from "../../ui/icons";
+import { Icon } from "../../ui/Icon";
 import { Badge, Button, Empty, IconButton, PageHeader, SearchField, Segmented, Skeleton, Tabs, Waiting, Toggle, formatBytes, timeAgo } from "../../ui/kit";
+import { permIcon } from "./AskExtension";
 import { ExtensionFrame, NeedsNote } from "./ExtensionFrame";
-import { lang, stops, t, tb, tn } from "../../lib/i18n";
+import { extIcon } from "./extIcon";
+import { forgetOpened, openedFor } from "./menus";
+import { lang, sentenceGap, stops, t, tb, tn } from "../../lib/i18n";
 import { gameShort } from "../../lib/games";
 import { onlineExtensionsPref } from "../../lib/prefs";
 import "./extensions.css";
 
 export const DOCS_URL = "https://github.com/imanimal/gachamod-extensions/blob/main/docs/extensions.md";
 
-/** An icon name a package picked, if the app has it. */
-export const extIcon = (name: string | null | undefined, fallback: IconName = "puzzle"): IconName => (name && name in ICONS ? name as IconName : fallback);
+export { extIcon };
+
+/** The AI helper's window for a new extension. With AI off it only copies the instructions and takes the answer. */
+export const makeOne = () => askAi({ kind: "extension" });
 
 type Kind = "all" | "theme" | "extension";
 
@@ -55,6 +61,7 @@ function Catalog() {
     { label: t("Install a package folder"), icon: "folder", title: t("Copies a folder that has extension.json in it"), disabled: jobs.fromFile, onClick: () => void installFromDisk(true) },
     "-",
     { header: t("Making one") },
+    { label: t("Make one with a chatbot"), icon: "wand", title: t("Say what it should do. The chatbot writes it and gachamod checks it"), onClick: makeOne },
     { label: t("Link a folder"), icon: "link", title: t("Uses the folder where it is, so your edits show when you open the page again"), onClick: () => void linkFolder() },
     { label: t("Share a package"), icon: "upload", title: t("Zips a package folder and opens the page where you send it in"), disabled: jobs.zipping, onClick: () => void sharePackage(repos) },
     { label: t("How to make one"), icon: "help", onClick: () => void shell.openUrl(DOCS_URL) },
@@ -71,6 +78,8 @@ function Catalog() {
           <IconButton icon="refresh" label={t("Check the lists again")} onClick={() => void loadRepos(true)} disabled={loading} />
           <Button icon="import" busy={jobs.fromFile} onClick={() => void installFromDisk(false)}
             title={jobs.fromFile ? t("Installing the package") : t("Install a package .zip someone sent you")}>{jobs.fromFile ? t("Installing") : t("Install from file")}</Button>
+          <Button icon="wand" onClick={makeOne} title={t("Say what it should do. The chatbot writes it and gachamod checks it")}>{t("Make one")}</Button>
+          <IconButton icon="help" label={t("How to make one")} onClick={() => void shell.openUrl(DOCS_URL)} />
           <IconButton icon="more" label={t("More: install a folder, make and share a package")} onClick={(e) => more(e.currentTarget)} />
         </>}>
         <div className="ext-bar">
@@ -94,7 +103,7 @@ function Catalog() {
         <>
           {errors.map((r) => (
             <p key={r.source} className="hint ext-err" title={r.source}>
-              {r.name ? `${r.name}: ` : ""}{stops([r.error ? tb(r.error) : ""], true)}{r.fetchedAt ? (lang === "zh-CN" ? "" : " ") + t("Showing the list from {when}.", { when: timeAgo(r.fetchedAt) }) : ""}
+              {r.name ? `${r.name}: ` : ""}{stops([r.error ? tb(r.error) : ""], true)}{r.fetchedAt ? sentenceGap + t("Showing the list from {when}.", { when: timeAgo(r.fetchedAt) }) : ""}
             </p>
           ))}
           {repoError && <p className="hint ext-err">{repoError}</p>}
@@ -142,23 +151,23 @@ function ListError({ error }: { error: string }) {
 
 // ── cards ──
 
-/** What a package can reach, in plain words. */
-export function permissionLines(p: ExtPermissions): string[] {
-  const out: string[] = [];
-  if (p.library) out.push(t("Reads your mods and characters"));
-  if (p.player) out.push(t("Reads your GameBanana name"));
-  for (const o of p.net) {
-    const m = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/.exec(o);
-    out.push(m ? (m[2] ? t("Talks to an app on this PC (port {port})", { port: m[2] }) : t("Talks to an app on this PC")) : t("Connects to {site}", { site: o.replace(/^https:\/\//, "") }));
-  }
-  for (const f of p.files) out.push(t("Reads files in {folder}", { folder: f }));
-  return out;
-}
-
-function Perms({ p, kind }: { p: ExtPermissions; kind: string }) {
-  const lines = permissionLines(p);
-  if (!lines.length) return kind === "theme" ? null : <p className="ext-perm-none">{t("Needs no permissions")}</p>;
-  return <ul className="ext-perms" aria-label={t("Permissions")}>{lines.map((l) => <li key={l}><Icon name="shield" size={14} />{l}</li>)}</ul>;
+/** What a package can reach and change, in plain words. The ones that change something stand out; `taken`: the ones the
+ *  player took away. */
+function Perms({ p, kind, taken = [] }: { p: ExtPermissions; kind: string; taken?: string[] }) {
+  const list = permsOf(p);
+  if (!list.length) return kind === "theme" ? null : <p className="ext-perm-none">{t("Needs no permissions")}</p>;
+  return (
+    <ul className="ext-perms" aria-label={t("Permissions")}>
+      {list.map((x) => {
+        const off = taken.includes(x.key);
+        return (
+          <li key={x.key} className={off ? "is-taken" : x.changes ? "changes" : undefined} title={off ? t("You took this away. The menu gives it back") : undefined}>
+            <Icon name={off ? "block" : permIcon(x.key)} size={14} /><span>{x.text}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function Games({ ids }: { ids: string[] }) {
@@ -236,6 +245,18 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
   );
 }
 
+/** Each permission with a check mark: unchecking one takes it away from the extension by itself. */
+function permissionsItem(e: InstalledExt): MenuEntry {
+  const list = e.manifest ? permsOf(e.manifest.permissions).filter((p) => !e.pending.includes(p.key)) : [];
+  return list.length > 0 && {
+    label: t("Permissions"), icon: "shield",
+    items: list.map((p) => {
+      const has = !e.taken.includes(p.key);
+      return { label: p.text, checked: has, title: has ? t("Click to take it away") : t("Click to give it back"), onClick: () => void allowPermission(e, p, !has) };
+    }),
+  };
+}
+
 function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }) {
   const jobs = useExtJobs();
   const busy = jobs.now.has(e.id) || jobs.queued.has(e.id);
@@ -247,10 +268,12 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
     !!m && { label: e.enabled ? t("Turn off {name}", { name }) : t("Turn on {name}", { name }), icon: "power", onClick: () => void setExtensionEnabled(e, !e.enabled) },
     m?.page && e.enabled && { label: t("Open {page}", { page: m.page.title }), icon: extIcon(m.page.icon), onClick: () => go({ view: "extensions", ext: e.id }) },
     { label: t("Open folder"), icon: "folder", onClick: () => void shell.openPath(e.dir) },
+    e.made && { label: t("Change it"), icon: "wand", title: t("Say what should be different. The chatbot changes the same extension"), onClick: () => askAi({ kind: "extension", ext: e.id }) },
     e.linked && { label: t("Reload pages"), icon: "refresh", title: t("Shows your latest edits"), onClick: () => { void reloadExtensions(); reloadPages(); } },
+    permissionsItem(e),
     !!m?.homepage && { label: t("Homepage"), icon: "external", onClick: () => void shell.openUrl(m.homepage!) },
     "-",
-    { label: e.linked ? t("Unlink") : t("Remove"), icon: "trash", danger: true, onClick: () => void removeExtension(e) },
+    { label: e.linked && !e.made ? t("Unlink") : t("Remove"), icon: "trash", danger: true, onClick: () => void removeExtension(e) },
   ];
   return (
     <article className={`ext-card${e.enabled ? "" : " is-off"}`} onContextMenu={menuHandler(() => menu)}>
@@ -260,7 +283,8 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
           <div className="ext-top">
             <h3>{name}</h3>
             {m && <span className="ext-ver">{m.version}</span>}
-            {e.linked && <Badge tone="info" icon="link" onClick={() => void shell.openPath(e.dir)} title={t("Used from {folder}. Click to open the folder", { folder: e.dir })}>{t("Linked folder")}</Badge>}
+            {e.made ? <Badge tone="info" icon="wand" onClick={() => askAi({ kind: "extension", ext: e.id })} title={t("Made here. Click to change it")}>{t("Made here")}</Badge>
+              : e.linked && <Badge tone="info" icon="link" onClick={() => void shell.openPath(e.dir)} title={t("Used from {folder}. Click to open the folder", { folder: e.dir })}>{t("Linked folder")}</Badge>}
           </div>
           <div className="ext-act">
             {update && <Button variant="primary" size="sm" icon="update" busy={busy} onClick={run}
@@ -276,10 +300,15 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
           <div className="ext-where">
             {m.characterTab && <Badge tone="muted" icon="characters" onClick={() => go({ view: "library", tab: "roster" })} title={t("A tab on each character's page. Click to go to Mods")}>{t("Tab: {title}", { title: m.characterTab.title })}</Badge>}
             {m.page && <Badge tone="muted" icon={extIcon(m.page.icon)} onClick={() => go({ view: "extensions", ext: e.id })} title={e.enabled ? t("Has a page, also in the sidebar. Click to open it") : t("Turn it on to open the page")}>{t("Page: {title}", { title: m.page.title })}</Badge>}
+            {m.menus.length > 0 && <Badge tone="muted" icon="menu" title={t("In the right-click and More menus: {titles}", { titles: m.menus.map((x) => x.title).join(", ") })}>{tn(m.menus.length, "{n} menu entry", "{n} menu entries")}</Badge>}
             {m.themes.length > 0 && <Badge tone="muted" icon="palette" onClick={() => go({ view: "settings", section: "themes" })} title={t("Listed under Custom themes, where you pick one for a game")}>{tn(m.themes.length, "{n} theme", "{n} themes")}</Badge>}
           </div>
         )}
-        {m && <Perms p={m.permissions} kind={e.kind} />}
+        {m && <Perms p={m.permissions} kind={e.kind} taken={e.taken} />}
+        {m && e.pending.length > 0 && (
+          <p className="ext-pending"><Icon name="lock" size={14} /><span>{t("Off until you say yes to what it asks for.")}</span>
+            <Button size="sm" onClick={() => void setExtensionEnabled(e, true)}>{t("See what")}</Button></p>
+        )}
         {m && e.enabled && <NeedsNote ext={e} />}
       </div>
     </article>
@@ -293,6 +322,9 @@ function ExtensionPage({ id }: { id: string }) {
   const listError = useExtensionsError();
   const game = useGame();
   const e = list?.find((x) => x.id === id);
+  // opened from a menu: what it was opened on, until this page is left
+  const on = openedFor(id);
+  useEffect(() => () => forgetOpened(id), [id]);
   if (!list) return listError ? <div className="page"><ListError error={listError} /></div> : <Waiting className="ext-wait" what={t("Reading your extensions")} />;
   const m = e?.manifest;
   if (!e || !m?.page || !e.enabled || !game) {
@@ -309,15 +341,20 @@ function ExtensionPage({ id }: { id: string }) {
   }
   const menu: MenuEntry[] = [
     { label: t("View in Extensions"), icon: "puzzle", onClick: () => go({ view: "extensions", tab: "installed" }) },
+    e.made && { label: t("Change it"), icon: "wand", title: t("Say what should be different. The chatbot changes the same extension"), onClick: () => askAi({ kind: "extension", ext: e.id }) },
+    permissionsItem(e),
     e.linked && { label: t("Reload page"), icon: "refresh", onClick: () => { void reloadExtensions(); reloadPages(); } },
     { label: t("Turn off {name}", { name: m.name }), icon: "power", onClick: () => void setExtensionEnabled(e, false, true) },
   ];
   return (
     <div className="page ext-page">
       <PageHeader title={m.page.title} icon={extIcon(m.page.icon)} sub={m.page.title === m.name ? t("By {author}", { author: m.author }) : t("{name}, by {author}", { name: m.name, author: m.author })}
-        actions={<IconButton icon="more" label={t("More")} onClick={(ev) => openMenu(ev.currentTarget, menu)} />} />
+        actions={<>
+          {e.made && <Button icon="wand" onClick={() => askAi({ kind: "extension", ext: e.id })} title={t("Say what should be different. The chatbot changes the same extension")}>{t("Change it")}</Button>}
+          <IconButton icon="more" label={t("More")} onClick={(ev) => openMenu(ev.currentTarget, menu)} />
+        </>} />
       <NeedsNote ext={e} />
-      <ExtensionFrame key={`${e.id}:${m.version}`} ext={e} slot="page" game={game} />
+      <ExtensionFrame key={`${e.id}:${m.version}`} ext={e} slot="page" game={game} character={on?.character} menu={on?.menu} />
     </div>
   );
 }

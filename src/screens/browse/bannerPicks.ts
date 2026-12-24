@@ -10,10 +10,16 @@
 // game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), the app picks one only
 // from the best: an outfit among GameBanana's most liked of the last year that passes the Trending filter and has nothing for
 // adults (lib/adult.ts isAdult: GameBanana's mark, its content ratings, words in its name). With none that pass, there is no mod of the day.
-// Either way the date picks it, and it stays the whole day. Owner: BROWSE area.
-import { useEffect, useState } from "react";
-import type { GameId } from "../../lib/api";
-import { filterHq, isAbort, keptTopMods, modCards, modPage, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
+// Either way the date picks it, and it stays the whole day.
+//
+// The sources load once a game (again after half an hour, or on Try again), never because a setting changed: what
+// the settings leave out (a mod's ratings coming in, a mod hidden, a creator blocked) is picked from what came at each
+// draw. Restarting the load on those made the banner hang on "Asking GameBanana for trending mods" while the cards
+// below learned their ratings. With nothing to show after BANNER_WAIT_MS it says GameBanana didn't answer, with Try
+// again. Owner: BROWSE area.
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { errorText, type GameId } from "../../lib/api";
+import { filterHq, keptTopMods, modCards, modPage, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
 import { pref, type NsfwMode } from "../../lib/prefs";
 import { isAdult } from "../../lib/adult";
 import type { IconName } from "../../ui/Icon";
@@ -37,6 +43,8 @@ export interface BannerSlide {
   why: string;
   /** The mod of the day: one shows, after the trending mods. */
   daily?: boolean;
+  /** Popular rather than trending: shows only when trending leaves fewer than FILL_TO. */
+  fill?: boolean;
 }
 
 export interface BannerContext {
@@ -49,10 +57,13 @@ export interface BannerContext {
   view: (c: GbCard) => NsfwMode;
 }
 
-interface Source {
+export interface BannerSource {
   /** Slides from what's kept, with no request, so the banner draws at once. */
-  kept?: (ctx: BannerContext) => BannerSlide[] | null;
-  load: (ctx: BannerContext, signal: AbortSignal) => Promise<BannerSlide[]>;
+  kept?: (game: GameId, gbId: number) => BannerSlide[] | null;
+  /** Every slide it could show. `ctx` answers with the settings as they are when it's asked. */
+  load: (ctx: BannerContext) => Promise<BannerSlide[]>;
+  /** The ones the settings let show now, in order (the default: the ones `ctx.shown` takes). */
+  pick?: (slides: BannerSlide[], ctx: BannerContext) => BannerSlide[];
   /** The banner waits for this one before it has anything to show (the others join when they arrive). */
   awaited?: boolean;
 }
@@ -90,7 +101,7 @@ function writeKept(key: string, value: unknown) {
 // ── the hand-picked list ──
 
 /** The branch releases are made from: the list is read from there. */
-export const PICKS_BRANCH = "animal/game-themes";
+export const PICKS_BRANCH = "main";
 const PICKS_URL = `https://raw.githubusercontent.com/imanimal/gachamod/${PICKS_BRANCH}/curated/picks.json`;
 const PICKS_KEY = "gm.motd.picks";
 const DAY_MS = 86_400_000;
@@ -146,11 +157,11 @@ function picksList(): Promise<Picks> {
 
 /** Cards for a game's picks, kept for the session (one Mod/Multi request). */
 const pickCards = new Map<string, Promise<GbCard[]>>();
-function cardsFor(game: GameId, ids: number[], signal: AbortSignal): Promise<GbCard[]> {
+function cardsFor(game: GameId, ids: number[]): Promise<GbCard[]> {
   const key = `${game}:${ids.join(",")}`;
   let p = pickCards.get(key);
   if (!p) {
-    p = modCards(ids, signal);
+    p = modCards(ids);
     pickCards.set(key, p);
     p.catch(() => pickCards.delete(key));
   }
@@ -161,13 +172,13 @@ const DAILY = t("Mod of the day");
 const dayKey = (game: GameId) => `gm.motd.day.${game}`;
 
 /** Today's hand pick for a game, or null when it has none it can show. */
-async function handPick({ game, shown }: BannerContext, signal: AbortSignal): Promise<BannerSlide | null> {
+async function handPick({ game, shown }: BannerContext): Promise<BannerSlide | null> {
   await handPicksPref.ready;
   if (!handPicksPref.get()) return null;
   const list = (await picksList())[game] ?? [];
   if (!list.length) return null;
   // mods GameBanana withholds or removed don't come back
-  const cards = (await cardsFor(game, list.map((p) => p.id), signal)).filter(shown);
+  const cards = (await cardsFor(game, list.map((p) => p.id))).filter(shown);
   const card = pickOfDay(cards, localDay());
   if (!card) return null;
   const note = list.find((p) => p.id === card.id)?.note;
@@ -184,14 +195,14 @@ const TRENDING: Partial<Record<GbTopPeriod, { tag: string; why: string }>> = {
  *  version close to this one. */
 const DAILY_FROM: readonly GbTopPeriod[] = ["month", "3month", "6month", "year"];
 
-/** One read of the top mods for both sources. */
-const topsNow = new Map<number, Promise<GbTop[]>>();
-function tops(gbId: number, signal: AbortSignal): Promise<GbTop[]> {
-  let p = topsNow.get(gbId);
-  if (!p) {
-    p = topMods(gbId, signal).finally(() => topsNow.delete(gbId));
-    topsNow.set(gbId, p);
-  }
+/** One read of the top mods for both sources. Nothing cancels it, so a banner that goes away half way leaves it for
+ *  the next one; one still out after BANNER_WAIT_MS (Try again) is asked again. */
+const topsNow = new Map<number, { at: number; p: Promise<GbTop[]> }>();
+function tops(gbId: number): Promise<GbTop[]> {
+  const now = topsNow.get(gbId);
+  if (now && Date.now() - now.at < BANNER_WAIT_MS) return now.p;
+  const p = topMods(gbId).finally(() => { if (topsNow.get(gbId)?.p === p) topsNow.delete(gbId); });
+  topsNow.set(gbId, { at: Date.now(), p });
   return p;
 }
 
@@ -199,18 +210,18 @@ function tops(gbId: number, signal: AbortSignal): Promise<GbTop[]> {
  *  year, not in the trending slides, that passes the Trending filter and has nothing for adults: not GameBanana's mark, no words like
  *  "nude" in its name, and no content ratings on its page. One the user doesn't have comes first. Null when none
  *  passes. */
-async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerSlide | null> {
-  const all = await tops(ctx.gbId, signal);
+async function topPick(ctx: BannerContext): Promise<BannerSlide | null> {
+  const all = await tops(ctx.gbId);
   const trending = new Set(all.filter((x) => TRENDING[x.period]).map((x) => x.card.id));
   const seen = new Set<number>();
   const pool = all.filter((x) => DAILY_FROM.includes(x.period)).map((x) => x.card)
     .filter((c) => !seen.has(c.id) && (seen.add(c.id), true) && !trending.has(c.id) && !!c.image && !isAdult(c) && ctx.shown(c));
-  const best = await filterHq(pool, ctx.gbId, new Set(), signal, "outfit");
+  const best = await filterHq(pool, ctx.gbId, new Set(), undefined, "outfit");
   const day = localDay();
   const order = [...dayOrder(best.filter((c) => !ctx.installed(c.id)), day), ...dayOrder(best.filter((c) => ctx.installed(c.id)), day)];
   // the page has the content ratings the lists leave out
   for (const card of order.slice(0, 4)) {
-    const page = await modPage(card.id, signal).catch((e) => { if (isAbort(e)) throw e; return null; });
+    const page = await modPage(card.id).catch(() => null);
     if (page && !isAdult(page)) {
       return { card, tag: DAILY, icon: "gift", why: t("One of GameBanana's best-liked outfits, picked for today"), daily: true };
     }
@@ -220,15 +231,15 @@ async function topPick(ctx: BannerContext, signal: AbortSignal): Promise<BannerS
 
 /** The mod of the day: the hand pick, else the best of GameBanana's top mods. Kept for the day once picked, so a
  *  change in GameBanana's lists during the day doesn't swap it. */
-const daily: Source = {
-  kept: ({ game, shown }) => {
+const daily: BannerSource = {
+  kept: (game) => {
     const k = readKept<{ day: string; slide: BannerSlide }>(dayKey(game));
-    return k?.day === localDay() && k.slide?.card && shown(k.slide.card) ? [k.slide] : null;
+    return k?.day === localDay() && k.slide?.card ? [k.slide] : null;
   },
-  load: async (ctx, signal) => {
-    const kept = daily.kept!(ctx);
-    if (kept) return kept;
-    const slide = (await handPick(ctx, signal)) ?? (await topPick(ctx, signal));
+  load: async (ctx) => {
+    const kept = daily.kept!(ctx.game, ctx.gbId)?.filter((s) => ctx.shown(s.card));
+    if (kept?.length) return kept;
+    const slide = (await handPick(ctx)) ?? (await topPick(ctx));
     if (slide) writeKept(dayKey(ctx.game), { day: localDay(), slide });
     return slide ? [slide] : [];
   },
@@ -241,27 +252,35 @@ const POPULAR: Partial<Record<GbTopPeriod, { tag: string; why: string }>> = {
 /** Fewer trending slides than this and popular ones fill in. */
 const FILL_TO = 4;
 
+/** The top mods as slides: the trending ones, and the popular ones with a picture to fill in (`fill`). */
+function topSlides(list: GbTop[]): BannerSlide[] {
+  return list.flatMap((x): BannerSlide[] => {
+    const trend = TRENDING[x.period], popular = POPULAR[x.period];
+    if (trend) return [{ card: x.card, tag: trend.tag, icon: "flame", why: trend.why }];
+    return popular && x.card.image ? [{ card: x.card, tag: popular.tag, icon: "flame", why: popular.why, fill: true }] : [];
+  });
+}
+
 /** Trending slides, then popular ones when trending leaves fewer than FILL_TO; pictures that show before blurred
  *  ones. */
-function trendSlides(list: GbTop[], ctx: BannerContext): BannerSlide[] {
-  const slide = (x: GbTop, from: typeof TRENDING): BannerSlide => ({ card: x.card, tag: from[x.period]!.tag, icon: "flame", why: from[x.period]!.why });
-  const order = (l: GbTop[]) => l.filter((x) => ctx.shown(x.card)).sort((a, b) => Number(blurred(a.card, ctx)) - Number(blurred(b.card, ctx)));
-  const trend = order(list.filter((x) => TRENDING[x.period])).map((x) => slide(x, TRENDING));
+export function trendSlides(slides: BannerSlide[], ctx: BannerContext): BannerSlide[] {
+  const order = (l: BannerSlide[]) => l.filter((s) => ctx.shown(s.card)).sort((a, b) => Number(blurred(a.card, ctx)) - Number(blurred(b.card, ctx)));
+  const trend = order(slides.filter((s) => !s.fill));
   if (trend.length >= FILL_TO) return trend;
   const seen = new Set(trend.map((s) => s.card.id));
-  const popular = order(list.filter((x) => POPULAR[x.period] && !!x.card.image))
-    .filter((x) => !seen.has(x.card.id) && (seen.add(x.card.id), true)).map((x) => slide(x, POPULAR));
+  const popular = order(slides.filter((s) => s.fill)).filter((s) => !seen.has(s.card.id) && (seen.add(s.card.id), true));
   return [...trend, ...popular.slice(0, FILL_TO - trend.length)];
 }
 
-const trending: Source = {
-  kept: (ctx) => { const k = keptTopMods(ctx.gbId); return k ? trendSlides(k, ctx) : null; },
-  load: async (ctx, signal) => trendSlides(await tops(ctx.gbId, signal), ctx),
+const trending: BannerSource = {
+  kept: (_, gbId) => { const k = keptTopMods(gbId); return k ? topSlides(k) : null; },
+  load: async (ctx) => topSlides(await tops(ctx.gbId)),
+  pick: trendSlides,
   awaited: true,
 };
 
 /** In the order they show. */
-const SOURCES: Source[] = [trending, daily];
+const SOURCES: BannerSource[] = [trending, daily];
 
 /** The slides in source order, each mod once, then one mod of the day (the first one not already shown), at most
  *  `max` with the mod of the day always among them. */
@@ -273,33 +292,110 @@ export function mergeSlides(lists: ReadonlyArray<readonly BannerSlide[] | null |
   return daily ? [...rest.slice(0, max - 1), daily] : rest.slice(0, max);
 }
 
-/** The banner's slides: null while the awaited sources have nothing yet, [] when there is nothing to show. Each
- *  source's slides join as they arrive. `key` changes when what `ctx` leaves out changes (hidden mods, blocked
- *  creators, mods for adults and their ratings, the library). */
-export function useBannerSlides(on: boolean, ctx: BannerContext, key: unknown): BannerSlide[] | null {
-  const [lists, setLists] = useState<Array<BannerSlide[] | null>>(() => SOURCES.map((s) => s.kept?.(ctx) ?? null));
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!on) return;
-    const c = new AbortController();
-    setFailed(false);
-    setLists(SOURCES.map((s) => s.kept?.(ctx) ?? null));
-    let left = SOURCES.filter((s) => s.awaited).length;
-    SOURCES.forEach((s, i) => {
-      s.load(ctx, c.signal).then((got) => {
-        if (!c.signal.aborted) setLists((l) => l.map((x, j) => (j === i ? got : x)));
+// ── loading: once a game, whatever the settings do ──
+
+/** How long the banner waits for GameBanana before it says GameBanana didn't answer, with Try again. An answer that
+ *  comes later still shows. */
+export const BANNER_WAIT_MS = 20_000;
+/** A banner shown again after this long asks again (lib/gamebanana.ts keeps the top mods as long). */
+const FRESH_MS = 30 * 60_000;
+
+/** What the sources sent for one game. */
+export interface BannerFeed {
+  /** Each source's slides as they came, before the settings pick (null: nothing yet). */
+  lists: ReadonlyArray<BannerSlide[] | null>;
+  /** Why an awaited source has nothing: it failed, or GameBanana didn't answer in BANNER_WAIT_MS. */
+  error: string | null;
+}
+
+interface Feed { state: BannerFeed; subs: Set<() => void>; ctx: () => BannerContext; at: number; loads: number; running: boolean }
+
+/** The loads of every game's banner, kept for the session. `open` loads a game's sources unless they're loading or
+ *  loaded in the last FRESH_MS; `retry` loads them again. A load keeps what came before until the new answer is in,
+ *  and nothing cancels it. */
+export function bannerFeeds(sources: readonly BannerSource[] = SOURCES, wait = BANNER_WAIT_MS) {
+  const feeds = new Map<string, Feed>();
+  const feedOf = (game: GameId, gbId: number): Feed => {
+    const key = `${game}|${gbId}`;
+    let f = feeds.get(key);
+    if (!f) {
+      const lists = sources.map((s) => s.kept?.(game, gbId) ?? null);
+      f = { state: { lists, error: null }, subs: new Set(), ctx: () => { throw new Error("banner not open"); }, at: 0, loads: 0, running: false };
+      feeds.set(key, f);
+    }
+    return f;
+  };
+  const set = (f: Feed, next: Partial<BannerFeed>) => { f.state = { ...f.state, ...next }; f.subs.forEach((s) => s()); };
+  const missing = (f: Feed) => sources.some((s, i) => s.awaited && f.state.lists[i] === null);
+
+  function load(f: Feed, game: GameId, gbId: number) {
+    const n = ++f.loads;
+    f.at = Date.now();
+    f.running = true;
+    // the sources ask the settings as they are when they need them, through the banner that opened the feed last
+    const live: BannerContext = { game, gbId, shown: (c) => f.ctx().shown(c), installed: (id) => f.ctx().installed(id), view: (c) => f.ctx().view(c) };
+    if (f.state.error) set(f, { error: null });
+    const timer = setTimeout(() => { if (n === f.loads && missing(f)) set(f, { error: t("GameBanana didn't answer for {n} seconds.", { n: String(wait / 1000) }) }); }, wait);
+    let left = sources.length;
+    sources.forEach((s, i) => {
+      s.load(live).then((got) => {
+        const lists = f.state.lists.map((x, j) => (j === i ? got : x));
+        set(f, { lists, error: sources.some((o, j) => o.awaited && lists[j] === null) ? f.state.error : null });
       }, (e) => {
-        if (c.signal.aborted || isAbort(e)) return;
         console.warn("Browse banner:", e);
-        // an awaited source that fails leaves what it kept; with nothing kept, the banner goes
-        if (s.awaited && --left === 0) setFailed(true);
+        // an awaited source that fails leaves what it kept; with nothing kept, the banner says why
+        if (s.awaited && f.state.lists[i] === null) set(f, { error: errorText(e) });
+      }).finally(() => {
+        if (--left || n !== f.loads) return;
+        clearTimeout(timer);
+        f.running = false;
       });
     });
-    return () => c.abort();
-    // ctx's functions change with `key`
-  }, [on, ctx.game, ctx.gbId, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the trending slides go first, so nothing shows until they're here (or failed): a mod of the day drawn alone would
-  // move along when they arrive
-  if (!failed && SOURCES.some((s, i) => s.awaited && lists[i] === null)) return null;
-  return mergeSlides(lists);
+  }
+
+  return {
+    get: (game: GameId, gbId: number): BannerFeed => feedOf(game, gbId).state,
+    subscribe: (game: GameId, gbId: number, cb: () => void) => {
+      const f = feedOf(game, gbId);
+      f.subs.add(cb);
+      return () => { f.subs.delete(cb); };
+    },
+    /** A banner showing `game`: loads unless that's under way or done lately. `ctx` gives its settings now. */
+    open: (game: GameId, gbId: number, ctx: () => BannerContext) => {
+      const f = feedOf(game, gbId);
+      f.ctx = ctx;
+      if (!f.running && Date.now() - f.at > FRESH_MS) load(f, game, gbId);
+    },
+    /** Try again: loads now, even while an earlier load still waits on GameBanana. */
+    retry: (game: GameId, gbId: number, ctx: () => BannerContext) => {
+      const f = feedOf(game, gbId);
+      f.ctx = ctx;
+      load(f, game, gbId);
+    },
+  };
+}
+
+const shownOnly = (slides: BannerSlide[], ctx: BannerContext) => slides.filter((s) => ctx.shown(s.card));
+
+/** The slides the settings let show from what came: null while an awaited source has nothing yet, [] when nothing
+ *  passes. `error` only when there's nothing to show because of it. */
+export function bannerSlides(feed: BannerFeed, ctx: BannerContext, sources: readonly BannerSource[] = SOURCES): { slides: BannerSlide[] | null; error: string | null } {
+  if (!feed.error && sources.some((s, i) => s.awaited && feed.lists[i] === null)) return { slides: null, error: null };
+  const slides = mergeSlides(feed.lists.map((l, i) => l && (sources[i]?.pick ?? shownOnly)(l, ctx)));
+  return { slides, error: slides.length ? null : feed.error };
+}
+
+const feeds = bannerFeeds();
+
+/** The banner's slides (bannerSlides) and Try again. Loads once a game: `ctx` changing (a mod's ratings coming in, a
+ *  mod hidden, a creator blocked, an install) only picks again from what came. */
+export function useBannerSlides(on: boolean, ctx: BannerContext): { slides: BannerSlide[] | null; error: string | null; retry: () => void } {
+  const latest = useRef(ctx);
+  latest.current = ctx;
+  const { game, gbId } = ctx;
+  const sub = useCallback((cb: () => void) => feeds.subscribe(game, gbId, cb), [game, gbId]);
+  const feed = useSyncExternalStore(sub, () => feeds.get(game, gbId));
+  useEffect(() => { if (on) feeds.open(game, gbId, () => latest.current); }, [on, game, gbId]);
+  const retry = useCallback(() => feeds.retry(game, gbId, () => latest.current), [game, gbId]);
+  return { ...bannerSlides(feed, ctx), retry };
 }

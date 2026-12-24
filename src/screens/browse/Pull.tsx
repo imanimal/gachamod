@@ -13,6 +13,7 @@ import { adultView } from "../../lib/adult";
 import { toast } from "../../ui/toast";
 import { libIndexNow, openGbMod } from "./state";
 import { t, tn } from "../../lib/i18n";
+import { stillBusy } from "../../lib/clickWait";
 
 type Stars = 3 | 4 | 5;
 /** Where each rarity draws from: a sort and the pages of it. */
@@ -68,7 +69,7 @@ export function usePull(game: GameState): { on: boolean; word: string; busy: boo
   const [busy, setBusy] = useState(false);
   const word = pullWord(game.id);
   const run = async () => {
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     setBusy(true);
     try {
       let stars = roll();

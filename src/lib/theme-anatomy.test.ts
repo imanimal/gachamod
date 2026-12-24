@@ -136,6 +136,7 @@ const ZZ = '[data-theme="zzz"]', ZZL = '[data-theme="zzz"][data-scheme="light"]'
 const EF_BADGES =[EF, ".badge.t-warn, .badge.t-ok, .badge.t-info"];
 const PP = '[data-theme="pp"]', PPD = '[data-theme="pp"][data-scheme="dark"]';
 const PP_MENUS = [PP, ":is(.popover*"], PP_BADGES = [PP, ".badge.t-ok, .badge.t-warn, .badge.t-info"];
+const HI = '[data-theme="hi3"]', HIL = '[data-theme="hi3"][data-scheme="light"]';
 const DOT = '[data-theme="dot"]', DOTL = '[data-theme="dot"][data-scheme="light"]';
 const DOT_SLABS = ["--bg", "--bg-2", "--surface", "--surface-2", "--surface-3", "--pop"];
 const DOT_CONTROLS: [string, string][] = [["--inv-ink", "--inv"], ["--inv-ink", "--inv-hover"], ["--inv-ink", "--inv-press"],
@@ -180,6 +181,14 @@ const CONTRAST: { name: string; file: string | string[]; chain: string[][]; pair
   { name: "Astral Express glass", file: "hsr.css", chain: [[`${HSR}, ${HSR} :is(.card*`], [HSR]], pairs: on(TEXT, ["--bg", "--surface"]) },
   { name: "Astral Express plates", file: "hsr.css", chain: [[`${HSR} :is(.dialog*`], [HSR]], pairs: [...on([...TEXT, ...TONES], ["--surface"]), ...on(TEXT, ["--surface-2"])] },
   { name: "Astral Express light page", file: "hsr.css", chain: [[HSRL], [HSR]], pairs: on([...TEXT, ...TONES], ["--bg", "--surface"]) },
+  // Hyperion. #13142b is the menus' and the palette's own fill, #186a96 where a pop-up is at its brightest behind words.
+  { name: "Hyperion sheets", file: "hi3-kit.css", chain: [[HI, "&, :is(.popover*"], [HI]], pairs: on([...TEXT, ...TONES, "--accent-ink"], ["--bg", "--surface", "#13142b"]) },
+  { name: "Hyperion name plates", file: "hi3-kit.css", chain: [[HI, ":is(.tile-body*"], [HI]], pairs: on([...TEXT, ...TONES, "--accent-ink"], ["--bg", "--plate", "#fbfbfc"]) },
+  { name: "Hyperion what is off", file: "hi3-kit.css", chain: [[HI]], pairs: [["#f0f0f4", "--plate-off"], ["#cdced9", "--plate-off"]] },
+  { name: "Hyperion pop-ups", file: "hi3-kit.css", chain: [[HI, ".dialog, .dropzone-card"], [HI]], pairs: on([...TEXT, ...TONES, "--accent-ink"], ["--bg", "#17608e"]) },
+  { name: "Hyperion picked", file: "hi3-kit.css", chain: [[HI, "&, :is(.popover*"], [HI]], pairs: [["--pick-fg", "--pick"], ["--plate-ink", "--plate"], ["--amber-ink", "--amber"], ["#fff", "--alert"], ["#fff", "--wine"]] },
+  { name: "Hyperion light page", file: "hi3-kit.css", chain: [[HIL, "&, :is(.popover*"], [HIL], [HI]], pairs: on([...TEXT, ...TONES, "--accent-ink"], ["--bg", "--surface"]) },
+  { name: "Hyperion light pop-ups", file: "hi3-kit.css", chain: [[HIL, ".dialog, .dropzone-card"], [HIL], [HI]], pairs: on([...TEXT, ...TONES, "--accent-ink"], ["--bg", "#cbe8f7"]) },
   // New Eridu
   { name: "New Eridu sheets", file: "zzz.css", chain: [[ZZ]], pairs: on([...TEXT, ...TONES], ["--bg", "--surface", "--surface-2"]) },
   { name: "New Eridu light sheets", file: "zzz.css", chain: [[ZZL], [ZZ]], pairs: on([...TEXT, ...TONES], ["--bg", "--bg-2", "--surface", "--surface-2"]) },

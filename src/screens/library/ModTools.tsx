@@ -37,7 +37,6 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
   scanning: boolean; rescan: (quiet?: boolean) => Promise<void>;
 }) {
   const format = useModsFormat();
-  const scanFill = useProgress(scanning && "library_scan");
   const { counts, has, flag, setFlag, prefs, setPrefs, due, going, updating } = v;
   // shown while the group has something to show, or while it is the filter that is on
   const flagChips = ([
@@ -49,6 +48,7 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
       <SearchField value={v.search} onChange={v.setSearch} className="library-search" placeholder={placeholder}
         title={t("Finds mods by name, character, tag, or creator. Arrow down or Enter goes to the first match")}
         onEnter={() => document.querySelector<HTMLElement>(".library .mod-grid .mod-card-hit")?.focus()} />
+      {v.only && <Chip on icon="x" className="only-chip" count={v.own.length} title={t("Click to show every mod again")} onClick={v.showEvery}>{v.only.name}</Chip>}
       {after}
       <Segmented size="sm" label={t("Show")} value={v.show} onChange={v.setShow}
         options={[
@@ -71,13 +71,21 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
       {format !== "rows" && <Segmented size="sm" label={t("Layout")} value={prefs.view} onChange={(view) => setPrefs({ view })}
         options={[{ value: "grid", label: "", icon: "grid", title: t("Grid") }, { value: "list", label: "", icon: "list", title: t("List") }]} />}
       <span className="mods-tools-end">
-        <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} disabled={scanning} progress={scanFill} onClick={() => void rescan()}
-          label={scanning ? t("Reading the Mods folder") : t("Rescan: read the Mods folder again and check for updates")} />
+        <Rescan scanning={scanning} rescan={rescan} />
         <IconButton icon="dice" label={t("Shuffle outfits: turn on one random mod for each character. Right-click to shuffle at each Play")}
           onClick={() => void shuffleOutfits(v.gid).catch((e) => toast(errorText(e), true))} onContextMenu={menuHandler(shuffleMenu)} />
         {end}
       </span>
     </>
+  );
+}
+
+/** On its own, so a scan's steps draw only this button again. */
+function Rescan({ scanning, rescan }: { scanning: boolean; rescan: (quiet?: boolean) => Promise<void> }) {
+  const scanFill = useProgress(scanning && "library_scan");
+  return (
+    <IconButton icon="refresh" className={scanning ? "lib-scanning" : undefined} disabled={scanning} progress={scanFill} onClick={() => void rescan()}
+      label={scanning ? t("Reading the Mods folder") : t("Rescan: read the Mods folder again and check for updates")} />
   );
 }
 

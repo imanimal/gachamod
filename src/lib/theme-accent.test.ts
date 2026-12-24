@@ -13,9 +13,9 @@ const fs = nodeFs as unknown as {
 
 const DIR = new URL("../styles/themes/", import.meta.url);
 /** Fills that follow the picked colour. Fixed colours (New Eridu's yellow) and light mixes (Solaris' --gold-hi) don't. */
-const PICKED_FILL = /var\(--(acc|acc-lo|acc-hi|accent|gold|sig|accent-pick)\)/;
+const PICKED_FILL = /var\(--(acc|acc-lo|acc-hi|accent|gold|sig|type|accent-pick)\)/;
 /** Themes with a colour picker (THEMES[].accents in lib/theme-info.ts). */
-const PICKABLE = /^(zzz|gi|ww|ef|pp|dot)[-.]/;
+const PICKABLE = /^(zzz|gi|ww|ef|pp|hi3|dot)[-.]/;
 const FIXED_COLOR = /(?:^|[;\s])color\s*:\s*(#[0-9a-f]{3,8}|black|white|rgb\([^)]*\))/i;
 
 function offenders(file: string): string[] {

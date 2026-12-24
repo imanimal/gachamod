@@ -90,6 +90,12 @@ export function NameField({ value, onDone, label, className, maxLength = 120 }: 
   );
 }
 
+/** Whether the player has just dragged over the text in `el` to select it, so the click that ends the drag isn't one. */
+export function picksText(el: Element): boolean {
+  const s = window.getSelection();
+  return !!s && !s.isCollapsed && s.containsNode(el, true);
+}
+
 /** A heading that renames on a click (or Enter, F2 or a controller's A when it has focus): a profile's name on its
  *  page. `as` is the heading's element. `editing` and `onEditing` let the caller open the field too (a menu's
  *  Rename). */
@@ -117,7 +123,7 @@ export function RenameTitle({ value, onRename, as: Tag = "h1", className, label,
   return (
     <Tag ref={box} className={`rename-title${className ? ` ${className}` : ""}`} tabIndex={0} role="button"
       title={t("Click to rename (F2)")} aria-label={t("{name}. Click to rename", { name: value })}
-      onClick={() => setEditing(true)}
+      data-no-drag onClick={(e: React.MouseEvent) => { if (!picksText(e.currentTarget)) setEditing(true); }}
       onKeyDown={(e: React.KeyboardEvent) => {
         if (e.key === "Enter" || e.key === " " || e.key === "F2") { e.preventDefault(); setEditing(true); }
       }}>

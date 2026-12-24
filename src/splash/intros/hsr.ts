@@ -1,22 +1,23 @@
-// Honkai: Star Rail's opening. The hold screen is deep space with a few faint stars and the tip. Then the stars rush
-// toward you and stretch into warp streaks, two rails of light run from the bottom edge to the vanishing point with
-// sleepers ticking past, the tip is pulled into that point, it flashes, and the app flies out of the flash while the
+// Honkai: Star Rail's opening, in deep space. The stars rush toward you and stretch into warp streaks, two rails of light
+// run from the bottom edge to the vanishing point with sleepers ticking past, it flashes, and the app flies out of the
+// flash while the
 // streaks pass over it. One canvas draws space, rails, stars and the flash; the app is shown through a hole the size
 // of #root, whose transform and filter are the only things animated on it. In another theme (ctx.tint) space takes
 // its background, the light its text colour, and the violet and gold its own colour. Owner: SHELL area.
-import type { Intro, IntroCtx, IntroTint } from "../types";
-import { rgbOf } from "../tint";
+import type { First, Intro, IntroCtx, IntroTint, View } from "../types";
+import { fade as faded, plate, seeded } from "../draw";
+import { mixHex, rgbOf } from "../tint";
 import { intro as plain } from "./plain";
 
 const BG = "#090b18";
 const INK = "#e6e9f6";
+const SOFIA = `"Sofia Sans", "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 const BG_RGB: RGB = [9, 11, 24];
 const WHITE: RGB = [255, 255, 255];
 
 // the sequence, in ms from the start of play
 const RAIL_IN = 40;        // the rails start at the bottom edge
 const RAIL_AT = 560;       // and reach the vanishing point
-const TIP_OUT = 520;       // the tip is pulled in by then
 const FLASH = 540;         // the flash at the vanishing point
 const APP_IN = 560;        // the app comes out of it
 const APP_DUR = 1000;      // and has settled
@@ -150,34 +151,34 @@ function size(sc: Scene) {
 
 const focal = (sc: Scene) => Math.max(sc.W, sc.H) / 2;
 
-function place(sc: Scene, s: Star) {
+function place(sc: Scene, s: Star, rnd = Math.random) {
   const F = focal(sc);
-  s.x = (Math.random() * 2 - 1) * 1.15 * sc.W / (2 * F);
-  s.y = (Math.random() * 2 - 1) * 1.15 * sc.H / (2 * F);
+  s.x = (rnd() * 2 - 1) * 1.15 * sc.W / (2 * F);
+  s.y = (rnd() * 2 - 1) * 1.15 * sc.H / (2 * F);
 }
 
-function seed(sc: Scene) {
+function seed(sc: Scene, rnd: () => number) {
   const n = Math.round(Math.min(640, Math.max(170, sc.W * sc.H / 2300)));
   const holdN = Math.round(n * 0.13);
   const F = focal(sc);
   sc.stars = [];
   for (let i = 0; i < n; i++) {
     const hold = i < holdN;
-    const r = Math.random();
-    const s: Star = { x: 0, y: 0, z: 0, size: 0.6 + Math.random() ** 3 * 1.2, a: 0, col: r < 0.66 ? 0 : r < 0.9 ? 1 : 2, hold, dead: false };
+    const r = rnd();
+    const s: Star = { x: 0, y: 0, z: 0, size: 0.6 + rnd() ** 3 * 1.2, a: 0, col: r < 0.66 ? 0 : r < 0.9 ? 1 : 2, hold, dead: false };
     if (hold) {
-      // the hold screen's faint stars: on screen, and clear of the tip
-      s.a = 0.14 + Math.random() ** 2 * 0.36;
+      // the first frame's faint stars: on screen, and clear of the middle
+      s.a = 0.14 + rnd() ** 2 * 0.36;
       for (let k = 0; k < 12; k++) {
-        place(sc, s);
-        s.z = 0.85 + Math.random() * 1.8;
+        place(sc, s, rnd);
+        s.z = 0.85 + rnd() * 1.8;
         const dx = s.x / s.z * F, dy = s.y / s.z * F;
         if (Math.abs(dx) < sc.W / 2 - 8 && Math.abs(dy) < sc.H / 2 - 8 && !(Math.abs(dx) < 300 && Math.abs(dy) < 90)) break;
       }
     } else {
-      s.a = 0.35 + Math.random() * 0.65;
-      place(sc, s);
-      s.z = Z0 + 0.1 + Math.random() * (Z1 - Z0 - 0.1);
+      s.a = 0.35 + rnd() * 0.65;
+      place(sc, s, rnd);
+      s.z = Z0 + 0.1 + rnd() * (Z1 - Z0 - 0.1);
     }
     sc.stars.push(s);
   }
@@ -442,70 +443,82 @@ function drawHold(sc: Scene) {
   sc.g.globalCompositeOperation = "source-over";
 }
 
-/** A thin rule through the icon with small gold diamonds at its ends. */
-function rule() {
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("class", "hsr-rule");
-  svg.setAttribute("viewBox", "0 0 300 12");
-  svg.setAttribute("aria-hidden", "true");
-  const line = document.createElementNS(NS, "path");
-  line.setAttribute("class", "hsr-rule-l");
-  line.setAttribute("d", "M11 6H124M176 6H289");
-  const dots = document.createElementNS(NS, "path");
-  dots.setAttribute("class", "hsr-rule-p");
-  dots.setAttribute("d", "M117 6h.01M183 6h.01");
-  const ends = document.createElementNS(NS, "path");
-  ends.setAttribute("class", "hsr-rule-d");
-  ends.setAttribute("d", "M4.5 2.5 8 6 4.5 9.5 1 6ZM295.5 2.5 299 6 295.5 9.5 292 6Z");
-  svg.append(line, dots, ends);
-  return svg;
+/** An empty scene to draw on `g`. */
+function sceneOn(g: CanvasRenderingContext2D, { accent, scheme, tint }: Pick<View, "accent" | "scheme" | "tint">): Scene {
+  // the theme's colour when tinted, the game's own when Star Rail is the current game, else its usual lavender
+  const ac = tint ? rgbOf(tint.mark) : hex(document.documentElement.dataset.game === "hsr" ? accent : "#a596f5");
+  return {
+    cv: g.canvas, g, W: 1, H: 1, dpr: 1, stars: [], light: scheme === "light", accent: ac, travel: 0, open: false, playing: false,
+    ...paint(ac, tint),
+  };
+}
+
+/** Before it plays: the still stars, and the ring in the middle of a thin rule with gold diamonds at its ends. */
+function first(v: View): First {
+  const { W, H, tint } = v, ink = tint?.ink ?? INK, gold = tint?.mark ?? "#e2c78e", dark = tint?.bg ?? "#10121f";
+  return {
+    bg: tint?.bg ?? BG,
+    scene(g) {
+      const sc = Object.assign(sceneOn(g, v), { W, H });
+      seed(sc, seeded(v.seed));
+      drawSpace(sc);
+      drawStars(sc, RAIL_IN, 0, false, 0);
+      g.globalCompositeOperation = "source-over";
+    },
+    ring: { r: 21, w: 1.8, color: gold },
+    name: { font: ["700", 34, SOFIA], ink, y: -60, space: 0.015 },
+    tip: { font: ["400", 18.6, SOFIA], ink: faded(ink, 0.88), y: 54, lead: 31.5, space: 0.024 },
+    icon: { size: 23, ink: faded(ink, 0.7), at: "ring" },
+    key: {
+      font: ["600", 14.1, `"Sofia Sans Semi Condensed", ${SOFIA}`], ink: dark, space: 0.05, h: 22, pad: 7,
+      plate(g, x, y, w, h) {
+        plate(g, x, y, w, h, [1.5, 6, 1.5, 1.5], tint ? ink : "#dfe2ea");
+        plate(g, x, y + h - 1, w, 1, 0, faded(dark, 0.18));
+      },
+    },
+    around(g) {
+      // the rule in units of its own, 300 on 336
+      g.scale(1.12, 1.12);
+      g.strokeStyle = faded(ink, 0.3); g.lineWidth = 0.9;
+      g.beginPath();
+      for (const s of [-1, 1]) { g.moveTo(s * 139, 0); g.lineTo(s * 26, 0); }
+      g.stroke();
+      g.fillStyle = mixHex(dark, ink, 0.6);
+      for (const s of [-1, 1]) { g.beginPath(); g.arc(s * 33, 0, 1.1, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = faded(gold, 0.9);
+      for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * 145.5 - 3.5, 0); g.lineTo(s * 145.5, -3.5); g.lineTo(s * 145.5 + 3.5, 0); g.lineTo(s * 145.5, 3.5); g.fill(); }
+    },
+  };
 }
 
 export const intro: Intro = {
   bg: BG,
   ink: INK,
+  length: END,
+  from: RAIL_IN,
+  first,
 
-  build({ stage, tip, accent, scheme, tint, signal }: IntroCtx) {
-    const tn = tint ?? null;
-    tip.prepend(rule());
-    if (tn) {
-      // the gold diamonds in the theme's colour, the key plates in its ink with its background for text
-      stage.style.setProperty("--hsr-gold", tn.mark);
-      stage.style.setProperty("--hsr-key", tn.ink);
-      stage.style.setProperty("--hsr-key-ink", tn.bg);
-    }
+  build(ctx: IntroCtx) {
+    const { stage, signal } = ctx;
     const cv = document.createElement("canvas");
     cv.className = "hsr-sky";
     cv.setAttribute("aria-hidden", "true");
     const g = cv.getContext("2d");
     if (!g) return;
     stage.prepend(cv);
-    // the theme's colour when tinted, the game's own when Star Rail is the current game, else its usual lavender
-    const ac = tn ? rgbOf(tn.mark) : hex(document.documentElement.dataset.game === "hsr" ? accent : "#a596f5");
-    const sc: Scene = {
-      cv, g, W: 1, H: 1, dpr: 1, stars: [], light: scheme === "light", accent: ac, travel: 0, open: false, playing: false,
-      ...paint(ac, tn),
-    };
+    const sc = sceneOn(g, ctx);
     size(sc);
-    seed(sc);
+    seed(sc, seeded(ctx.seed));
     drawHold(sc);
     scenes.set(stage, sc);
     window.addEventListener("resize", () => { if (scenes.get(stage) !== sc) return; size(sc); if (!sc.playing) drawHold(sc); }, { signal });
   },
 
   play(ctx: IntroCtx) {
-    const { stage, tip, app, signal } = ctx;
+    const { stage, app, signal } = ctx;
     const sc = scenes.get(stage);
     if (!sc) return plain.play(ctx);
     sc.playing = true;
-
-    // the tip gives a little, then is drawn into the vanishing point
-    tip.animate([
-      { offset: 0, transform: "none", opacity: 1, filter: "blur(0px)", easing: "cubic-bezier(.3,0,.4,1)" },
-      { offset: 0.2, transform: "scale(1.03)", opacity: 1, filter: "blur(0px)", easing: "cubic-bezier(.62,0,.92,.42)" },
-      { offset: 1, transform: "scale(.012)", opacity: 0, filter: "blur(2px)" },
-    ], { duration: TIP_OUT, fill: "forwards" });
 
     // the app: held small and hidden behind the canvas until the flash, then flies in. Its clock runs the canvas.
     // will-change keeps it on its own layer for the whole flight (the shell clears the style afterwards)
@@ -514,7 +527,7 @@ export const intro: Intro = {
 
     return new Promise<void>((resolve) => {
       let raf = 0;
-      let last = 0;
+      let last = RAIL_IN;
       const done = () => { cancelAnimationFrame(raf); resolve(); };
       signal.addEventListener("abort", done, { once: true });
       const tick = () => {

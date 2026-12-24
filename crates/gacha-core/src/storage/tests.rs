@@ -402,10 +402,9 @@ fn a_trim_deletes_the_biggest_cache_folders_until_the_rest_fits() {
     assert_eq!(trim_plan(&profile, 100, Stop::Never), (vec!["Default/Cache", "Default/Code Cache"], 900));
 
     // the next start deletes only the folders the note names, and keeps the debug log
-    let db = Db::memory().unwrap();
     write(&profile.join("chrome_debug.log"), 5);
     fs::write(d.path().join(WEBVIEW_CLEAR), format!("{}\nDefault/Cache\nDefault/Local Storage\n", profile.display())).unwrap();
-    on_start(&db, d.path());
+    on_start(d.path());
     assert!(!profile.join("Default/Cache").exists());
     assert!(profile.join("Default/Code Cache/js/b").is_file() && profile.join("GrShaderCache/c").is_file());
     assert!(profile.join("Default/Local Storage/keep").is_file(), "a folder that isn't a cache is never deleted, even when named");
@@ -429,14 +428,13 @@ fn a_trim_leaves_a_queued_clear_alone_and_drops_itself_without_a_limit() {
 fn the_window_cache_clear_uses_the_queued_folder_and_stays_queued_until_it_is_done() {
     let d = temp("webview");
     let p = d.path();
-    let db = Db::memory().unwrap();
     let profile = p.join("elsewhere/EBWebView");
     write(&profile.join("Default/Cache/a.bin"), 30);
     write(&profile.join("GrShaderCache/b.bin"), 20);
     write(&profile.join("chrome_debug.log"), 5);
     write(&profile.join("Default/Local Storage/keep.bin"), 7);
     fs::write(p.join(WEBVIEW_CLEAR), profile.to_string_lossy().as_bytes()).unwrap();
-    on_start(&db, p);
+    on_start(p);
     assert!(!profile.join("Default/Cache").exists() && !profile.join("GrShaderCache").exists() && !profile.join("chrome_debug.log").exists());
     assert!(profile.join("Default/Local Storage/keep.bin").is_file(), "saved page data stays");
     assert!(profile.is_dir(), "the profile itself stays");
@@ -447,7 +445,7 @@ fn the_window_cache_clear_uses_the_queued_folder_and_stays_queued_until_it_is_do
     fs::write(p.join(WEBVIEW_CLEAR), profile.to_string_lossy().as_bytes()).unwrap();
     // a folder where the log should be can't be removed as a file, so the clear is not finished
     write(&profile.join("chrome_debug.log/inner.bin"), 1);
-    on_start(&db, p);
+    on_start(p);
     assert!(!profile.join("Default/Cache").exists());
     assert!(p.join(WEBVIEW_CLEAR).is_file(), "the log could not be deleted, so the request is kept");
 }
@@ -456,12 +454,11 @@ fn the_window_cache_clear_uses_the_queued_folder_and_stays_queued_until_it_is_do
 fn a_clear_note_that_names_another_folder_deletes_nothing() {
     let d = temp("webview-odd");
     let p = d.path();
-    let db = Db::memory().unwrap();
     let other = p.join("Documents");
     write(&other.join("Default/Cache/mine.bin"), 10);
     write(&other.join("ShaderCache/mine.bin"), 10);
     fs::write(p.join(WEBVIEW_CLEAR), other.to_string_lossy().as_bytes()).unwrap();
-    on_start(&db, p);
+    on_start(p);
     assert!(other.join("Default/Cache/mine.bin").is_file() && other.join("ShaderCache/mine.bin").is_file());
     assert!(!p.join(WEBVIEW_CLEAR).exists(), "a note naming no window profile is dropped");
 }

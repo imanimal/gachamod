@@ -5,7 +5,7 @@
 // Rust side is crates/gacha-core/src/keys.rs. Owner: KEYBINDS area.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aiShown, askAi, useAiShow } from "../lib/ai";
-import { backups, errorText, library, modKeys, type Backup, type GameId, type KeyEdit, type KeyEntry, type KeyLine, type ModEntry, type ModKeys } from "../lib/api";
+import { backups, errorText, library, modKeys, type Backup, type GameId, type KeyEdit, type KeyEntry, type KeyLine, type ModEntry, type ModKeys, type NumpadMove } from "../lib/api";
 import { modPage } from "../lib/gamebanana";
 import { record } from "../lib/history";
 import { detectKeybinds, type DescKey } from "../lib/keybinds";
@@ -14,7 +14,7 @@ import { Icon } from "./Icon";
 import { Button, Panel, Skeleton, Toggle } from "./kit";
 import { toast } from "./toast";
 import "./key-editor.css";
-import { t } from "../lib/i18n";
+import { t, tn } from "../lib/i18n";
 
 // ── keys changed: the editor and the clashes list stay in step ──
 
@@ -290,6 +290,52 @@ const what = (e: KeyEntry) => {
   }
 };
 
+// ── number pad keys ──
+
+const keptPad = (game: string, modId: string) => `gm.keeppad.${game}.${modId}`;
+function padKept(game: string, modId: string): boolean {
+  try { return localStorage.getItem(keptPad(game, modId)) === "1"; } catch { return false; }
+}
+
+/** The line above the keys of a mod that uses the number pad. `shown`: the list has the new keys beside the old. */
+export function NumpadLine({ moves, shown, busy, disabled, onShow, onCancel, onMove, onKeep }:
+  { moves: NumpadMove[]; shown: boolean; busy: boolean; disabled: boolean; onShow: () => void; onCancel: () => void; onMove: () => void; onKeep: () => void }) {
+  const n = new Set(moves.map((m) => `${m.ini}|${m.section}`)).size;
+  const free = moves.some((m) => m.to !== null);
+  return (
+    <div className="ke-pad">
+      <span className="hint">
+        {!shown ? tn(n, "{n} toggle uses the number pad. No number pad? Move it to another key.", "{n} toggles use the number pad. No number pad? Move them to other keys.")
+          : free ? t("Old and new keys are below. Nothing has changed yet.") : t("No other key is free, so the number pad keys stay.")}
+      </span>
+      <span className="ke-pad-acts">
+        {!shown ? (
+          <>
+            <Button size="sm" disabled={disabled} onClick={onShow}>{t("Move keys")}</Button>
+            <Button size="sm" variant="ghost" onClick={onKeep}>{t("Keep them")}</Button>
+          </>
+        ) : (
+          <>
+            {free && <Button size="sm" variant="primary" busy={busy} disabled={disabled && !busy} onClick={onMove}>{t("Use new keys")}</Button>}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>{t("Cancel")}</Button>
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** One line of the preview: the key now and the key it would get. */
+export function NumpadKeys({ move }: { move: NumpadMove }) {
+  return (
+    <span className="ke-move">
+      <span className="kbd ke-old">{move.label}</span>
+      <span aria-hidden="true">→</span>
+      {move.to !== null ? <span className="kbd ke-new">{move.to}</span> : <span className="hint">{t("No free key")}</span>}
+    </span>
+  );
+}
+
 // ── the editor ──
 
 export function KeyEditor({ game, modId, compact }: { game: GameId; modId: string; compact?: boolean }) {
@@ -298,6 +344,9 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
   const [busy, setBusy] = useState<string | null>(null);
   const [mod, setMod] = useState<ModEntry | null>(null);
   const [desc, setDesc] = useState<DescKey[]>([]);
+  const [pad, setPad] = useState<NumpadMove[]>([]);
+  const [padShown, setPadShown] = useState(false);
+  const [kept, setKept] = useState(false);
   useAiShow();
   const current = useRef(`${game}|${modId}`);
   current.current = `${game}|${modId}`;
@@ -332,6 +381,19 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
     const off = onKeysChanged((g, id) => { if (g === game && id === modId) load(); });
     return () => { live = false; off(); };
   }, [game, modId, load]);
+
+  useEffect(() => { setPad([]); setPadShown(false); setKept(padKept(game, modId)); }, [game, modId]);
+  // asked again after every change to the keys
+  useEffect(() => {
+    if (!keys?.keys.length) return;
+    let live = true;
+    modKeys.numpad(game, modId).then((p) => {
+      if (!live) return;
+      setPad(p);
+      if (!p.length) setPadShown(false);
+    }).catch(() => { if (live) setPad([]); });
+    return () => { live = false; };
+  }, [game, modId, keys]);
 
   const run = useCallback(async (what: string, job: () => Promise<KeyEdit>, fallback: string, brief: string, quiet = false) => {
     setBusy(what);
@@ -383,6 +445,12 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
   const body = (
     <>
       {onScreenRow}
+      {pad.length > 0 && !kept && keys.modId === modId && (
+        <NumpadLine moves={pad} shown={padShown} busy={busy === "pad"} disabled={busy !== null}
+          onShow={() => setPadShown(true)} onCancel={() => setPadShown(false)}
+          onMove={() => run("pad", () => modKeys.numpadMove(game, modId), t("No change"), t("Moved the number pad keys"))}
+          onKeep={() => { setKept(true); try { localStorage.setItem(keptPad(game, modId), "1"); } catch { /* storage off */ } }} />
+      )}
       <ul className="ke-list">
         {keys.keys.map((e) => {
           const said = descFor(e, desc);
@@ -396,13 +464,16 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
                 {!compact && <span className="ke-kind hint">{said ? t("{name}, {kind}", { name: e.name, kind: what(e).toLowerCase() }) : what(e)}</span>}
               </span>
               <span className="ke-keys">
-                {e.lines.map((l) => (
-                  <span key={`${l.field}-${l.index}`} className="ke-line">
-                    {l.field === "back" && <span className="ke-back hint" title={t("Steps back through the looks")}>{t("Back")}</span>}
-                    <KeyChip line={l} disabled={busy !== null || l.off}
-                      onBinding={(b) => run(`k${at}`, () => modKeys.rebind(game, modId, { ini: e.ini, section: e.section, field: l.field, index: l.index }, b), t("That's already the key"), t("Changed the key"))} />
-                  </span>
-                ))}
+                {e.lines.map((l) => {
+                  const move = padShown && !kept ? pad.find((p) => p.ini === e.ini && p.section === e.section && p.field === l.field && p.index === l.index) : undefined;
+                  return (
+                    <span key={`${l.field}-${l.index}`} className="ke-line">
+                      {l.field === "back" && <span className="ke-back hint" title={t("Steps back through the looks")}>{t("Back")}</span>}
+                      {move ? <NumpadKeys move={move} /> : <KeyChip line={l} disabled={busy !== null || l.off}
+                        onBinding={(b) => run(`k${at}`, () => modKeys.rebind(game, modId, { ini: e.ini, section: e.section, field: l.field, index: l.index }, b), t("That's already the key"), t("Changed the key"))} />}
+                    </span>
+                  );
+                })}
               </span>
               <span className="ke-on" title={e.off ? t("Turn this toggle back on") : t("Turn this toggle off. The mod stays on, only this toggle stops working")}>
                 <Toggle size="sm" checked={!e.off} disabled={busy !== null} ariaLabel={t("{name} toggle", { name: said ?? e.name })}

@@ -4,18 +4,23 @@
 // applied in place.
 // Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { errorKind, errorText, library, type GameId, type ModChange, type ModEntry } from "../../lib/api";
+import { errorKind, errorText, library, queue, type GameId, type ModChange, type ModEntry, type ModState, type ModStates, type StateChange } from "../../lib/api";
+import { writtenOut } from "../../lib/shortForms";
 import { held } from "../../lib/tauri";
-import { lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
+import { UPDATE_CHECK, lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
 import { noteMods, onApp, recountMods } from "../../lib/store";
+import { learnRatings } from "../../lib/adult";
+import { modAdult } from "./Preview";
+import { background } from "../../lib/clickWait";
+import { HOLD, joins, track } from "../../lib/activity";
 import { oneAtATime } from "../../lib/rerun";
 import { scanMods, scanningMods, scanStartedBy, scannedAt, scanFresh, useScanning } from "../../lib/scan";
-import { record, undo } from "../../lib/history";
+import { Gone, record, toastUndo, type Entry } from "../../lib/history";
 import { toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { stops, t, tn } from "../../lib/i18n";
-import { notesText } from "../../lib/notes";
-import { autoRescanPref, trashDaysPref, unsourcedPref, watchModsPref } from "../settings/automatic";
+import { notesText, oxford } from "../../lib/notes";
+import { trashDaysPref, unsourcedPref } from "../settings/automatic";
 import { confirmDelete } from "./confirmDelete";
 import { sayF10 } from "../../lib/elevation";
 import { note as noteUsage } from "../../lib/telemetry";
@@ -30,7 +35,7 @@ const hays = new WeakMap<ModEntry, string>();
 export function modMatches(m: ModEntry, words: string[]): boolean {
   if (!words.length) return true;
   const hay = hays.get(m) ?? hayOf(m);
-  return words.every((w) => hay.includes(w));
+  return words.every((w) => hay.includes(w) || writtenOut(w).some((x) => x.every((y) => hay.includes(y))));
 }
 function hayOf(m: ModEntry): string {
   const hay = [m.name, m.character ?? "", m.tags.join(" "), m.source?.submitter ?? "", m.folder].join(" ").toLowerCase();
@@ -57,8 +62,9 @@ export const useCheckingUpdates = (game: GameId | null | undefined) => useSyncEx
 /** Run a game's update check, or wait for the one already running (which says the result). */
 export function updateCheck(game: GameId, job: () => Promise<void>): Promise<void> {
   const running = checks.get(game);
-  if (running) return running;
-  const p = job().finally(() => { checks.delete(game); busyChanged(); });
+  const what = t("Checking for mod updates");
+  if (running) return joins(running, { what, hold: HOLD.gb, cmd: UPDATE_CHECK });
+  const p = track(job(), what, HOLD.gb, UPDATE_CHECK).finally(() => { checks.delete(game); busyChanged(); });
   checks.set(game, p);
   busyChanged();
   return p;
@@ -97,7 +103,8 @@ const listeners = new Set<Listener>();
  *  library again for them. */
 const counting = new Map<GameId, number>();
 export function publish(game: GameId, change: ModChange) {
-  listeners.forEach((f) => f(game, change));
+  // what they read again to keep up isn't what the press that made the change waits for
+  background(() => listeners.forEach((f) => f(game, change)));
   if (!counting.get(game)) recountMods(game);
 }
 /** Hear every published change (live switching keeps its picks in step with the library). */
@@ -164,7 +171,7 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
 
   // a list read here is the truth for the game's counts (the game card, the corner, the Mods badge)
   const counts = owner === game && loaded && !error && readHere;
-  useEffect(() => { if (counts) { lastList.set(game, mods); noteMods(game, mods); } }, [counts, game, mods]);
+  useEffect(() => { if (counts) { lastList.set(game, mods); noteMods(game, mods); learnRatings(mods.map(modAdult)); } }, [counts, game, mods]);
   useEffect(() => {
     if (!counts) return;
     counting.set(game, (counting.get(game) ?? 0) + 1);
@@ -235,14 +242,8 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
       setError(null);
       // an empty list waits for the scan below, so a first visit doesn't flash "No mods yet"
       setLoaded(l.length > 0);
-      // a watched Mods folder is scanned by the backend when it changes: only the session's first visit scans here
-      if (!scanFresh(game)) void Promise.all([autoRescanPref.ready, watchModsPref.ready]).then(() => {
-        if (!live) return;
-        if (watchModsPref.get() && scannedAt(game) !== undefined && l.length) setLoaded(true);
-        else if (autoRescanPref.get() || !l.length) void rescan(true);
-        else setLoaded(true);
-      });
-      else setLoaded(true);
+      // the backend scans the Mods folder when it changes: only the session's first visit scans here
+      if (scanFresh(game) || (scannedAt(game) !== undefined && l.length)) setLoaded(true); else void rescan(true);
     }).catch((e) => { if (live) fail(e); });
     if (!purged) { purged = true; library.trashPurge(null).catch(() => {}); }
     const onChange: Listener = (g, change) => {
@@ -264,7 +265,7 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
 
 // ── actions with Undo ──
 
-const nameOf = (list: ModEntry[], names = true) => (names && list.length === 1 ? list[0]!.name : count(list.length));
+export const nameOf = (list: ModEntry[], names = true) => (names && list.length === 1 ? list[0]!.name : count(list.length));
 
 /** "Turned on 2, turned off Coca Cola" style summary of a change. `names` false counts every side, for a toast
  *  ("Turned on 2 mods, turned off 1 mod"). */
@@ -301,7 +302,7 @@ export function briefNotes(notes: string[]): string[] {
 }
 
 /** What a switch changed besides the mods asked for, counted: "Turned off 1 other mod for this character". */
-function othersText(change: ModChange, asked: Set<string>, before: Map<string, boolean>, prior: ModEntry[], sayOffs = true): string[] {
+export function othersText(change: ModChange, asked: Set<string>, before: Map<string, boolean>, prior: ModEntry[], sayOffs = true): string[] {
   const others = change.changed.filter((m) => !asked.has(m.id) && before.get(m.id) !== m.enabled && (sayOffs || m.enabled));
   if (!others.length) return [];
   const on = others.filter((m) => m.enabled), off = others.filter((m) => !m.enabled);
@@ -314,12 +315,52 @@ function othersText(change: ModChange, asked: Set<string>, before: Map<string, b
   return out;
 }
 
-/** Put mods back to earlier on/off states (undo). Offs first so the one-skin rule never undoes the ons. */
-export async function restoreStates(game: GameId, prior: Map<string, boolean>, ids: string[]) {
-  const offs = ids.filter((id) => prior.get(id) === false);
-  const ons = ids.filter((id) => prior.get(id) === true);
-  if (offs.length) publish(game, await library.setEnabled(game, offs, false));
-  if (ons.length) publish(game, await library.setEnabled(game, ons, true));
+// ── Undo and Redo of what turned mods on or off ──
+// The backend says how every mod it touched was before and after (`ModChange.states`), and takes either back: those mods
+// go back to exactly that, and no other mod changes. Turning them on or off again the usual way would turn the
+// character's other skins off, or take a skin out of in-game switching. So every step that switches mods records `flips`.
+
+/** An error for an Undo to throw: with what it would put back gone for good (`Error::Gone`), the step leaves the list
+ *  instead of staying in the way of the ones before it. */
+export const orGone = (e: unknown) => (errorKind(e) === "gone" ? new Gone(errorText(e)) : e);
+
+/** Put mods back to how a change found them (`states.was`) or left them (`states.now`). A mod whose folder is gone since
+ *  is said once and the rest still go back; with none left the step can never work. */
+export async function putStates(game: GameId, states: ModStates | undefined): Promise<void> {
+  if (!states?.mods.length && states?.liveAll === undefined) return;
+  let change: ModChange;
+  try { change = await library.putStates(game, states!); }
+  catch (e) { throw orGone(e); }
+  publish(game, change);
+  const rest = briefNotes(sayF10(change.notes));
+  if (rest.length) toast(notesText(rest), rest.some((n) => /couldn't|can't|any more$/i.test(n)));
+}
+
+/** The Undo and Redo of a change, for `record`. */
+export const flips = (game: GameId, c: { states?: StateChange }) => ({ undo: () => putStates(game, c.states?.was), redo: () => putStates(game, c.states?.now) });
+
+/** The mods of a step on a profile that are still in the library, for its Undo and Redo. The ones that are gone since
+ *  are said once. */
+export async function stillHere(game: GameId, mods: ModEntry[]): Promise<ModEntry[]> {
+  const ids = new Set((await library.list(game)).map((m) => m.id));
+  const gone = mods.filter((m) => !ids.has(m.id)).map((m) => m.name);
+  if (gone.length) toast(gone.length === 1 ? t("{mod} isn't in the Mods folder any more", { mod: gone[0]! }) : t("{mods} aren't in the Mods folder any more", { mods: oxford(gone, 4) }), true);
+  return mods.filter((m) => ids.has(m.id));
+}
+
+/** The states of two changes made one after the other, as one step: how a mod was before the first that touched it, and
+ *  how the last one left it. */
+export function bothStates(a: StateChange | undefined, b: StateChange | undefined): StateChange | undefined {
+  if (!a || !b) return a ?? b;
+  const one = (first: ModStates, then: ModStates, firstWins: boolean): ModStates => {
+    const byId = new Map<string, ModState>();
+    for (const m of firstWins ? [...then.mods, ...first.mods] : [...first.mods, ...then.mods]) {
+      // its place in in-game switching is there only in the one that moved it
+      byId.set(m.id, { ...m, live: m.live ?? byId.get(m.id)?.live });
+    }
+    return { mods: [...byId.values()], liveAll: firstWins ? first.liveAll ?? then.liveAll : then.liveAll ?? first.liveAll };
+  };
+  return { was: one(a.was, b.was, true), now: one(a.now, b.now, false) };
 }
 
 /** Turn mods on or off with an Undo step. `prior` is every mod's state before. A switch shows its own new state, so
@@ -345,12 +386,7 @@ export async function toggleMods(game: GameId, ids: string[], on: boolean, prior
   const asked = new Set(ids);
   const mine = change.changed.filter((m) => asked.has(m.id) && before.get(m.id) !== m.enabled);
   const brief = notesText([...(mine.length > 1 ? [summarize({ ...change, changed: mine }, false)] : []), ...othersText(change, asked, before, prior, sayOffs), ...briefNotes(rest)]);
-  record({
-    label: notesText([main, ...rest]),
-    brief: brief || undefined,
-    undo: () => restoreStates(game, before, changedIds),
-    redo: async () => { publish(game, await library.setEnabled(game, ids, on, turnOffOthers)); },
-  }, !brief);
+  record({ label: notesText([main, ...rest]), brief: brief || undefined, ...flips(game, change) }, !brief);
   return change;
 }
 
@@ -358,12 +394,20 @@ export async function toggleMods(game: GameId, ids: string[], on: boolean, prior
  *  list; the toast says `brief` (no names), or the label when it's left out, plus what changed besides and notes.
  *  `brief` null keeps it quiet unless something else changed. `asked`: the mods the user picked, when that's not every
  *  mod in `ons` and `offs` (Wear picks one; the others it turns off are counted as other mods). */
+/** Offer Undo for a step recorded quietly in a toast that says `lead` before what the step did (`brief`): a drop that
+ *  installed the mod first says so, while Undo and Redo still say only the step. */
+export function undoToast(e: Entry, lead: string, brief: string) {
+  toastUndo(e, t("{label}.", { label: stops([lead, brief]) }));
+}
+
+/** `lead`: words for the toast before what changed (undoToast). */
 export async function changeStates(game: GameId, label: string, ons: string[], offs: string[], prior: ModEntry[], brief?: string | null,
-  asked: string[] = [...ons, ...offs]): Promise<ModChange> {
+  asked: string[] = [...ons, ...offs], lead?: string): Promise<ModChange> {
   const merged: ModChange = { changed: [], removed: [], notes: [] };
   const add = (c: ModChange) => {
     for (const m of c.changed) { const i = merged.changed.findIndex((x) => x.id === m.id); if (i >= 0) merged.changed[i] = m; else merged.changed.push(m); }
     merged.notes.push(...c.notes);
+    merged.states = bothStates(merged.states, c.states);
   };
   if (offs.length) add(await library.setEnabled(game, offs, false));
   // offs already done when the ons fail still reach the screens and get an Undo; the caller shows the error
@@ -381,89 +425,121 @@ export async function changeStates(game: GameId, label: string, ons: string[], o
   }
   const rest = sayF10(merged.notes);
   const said = notesText([...(brief === undefined ? [label] : brief ? [brief] : []), ...othersText(merged, new Set(asked), before, prior), ...briefNotes(rest)]);
-  record({
-    label: notesText([label, ...rest]),
-    brief: said || undefined,
-    undo: () => restoreStates(game, before, changedIds),
-    redo: async () => {
-      if (offs.length) publish(game, await library.setEnabled(game, offs, false));
-      if (ons.length) publish(game, await library.setEnabled(game, ons, true));
-    },
-  }, !said || failed);
+  const e = record({ label: notesText([label, ...rest]), brief: said || undefined, ...flips(game, merged) }, !said || failed || !!lead);
+  if (said && !failed && lead) undoToast(e, lead, said);
   if (failed) throw error;
   return merged;
 }
 
-/** Send mods to the trash with Undo (restores them from the trash, or downloads them again). When the trash keeps no
- *  files, the files of mods with no GameBanana link go to the Recycle Bin, or with "trash.unsourced" at "delete"
- *  they're deleted for good and can't come back, so that is asked first. */
+/** Removed mods an Undo is downloading again (`row` in the queue), as they were when they went: the install puts them
+ *  back that way (afterInstall.ts) instead of turning them on as new mods. */
+const awaited = new Map<string, { row: number; was: ModState }>();
+export async function takeAwaited(ids: string[]): Promise<ModStates | undefined> {
+  const mine = ids.flatMap((id) => awaited.get(id) ?? []);
+  for (const id of ids) awaited.delete(id);
+  if (!mine.length) return undefined;
+  // that download was cancelled and the player installed the mod again since: it's a new one
+  const rows = (await queue.get().catch(() => null))?.items ?? [];
+  const mods = mine.filter((a) => rows.find((i) => i.id === a.row)?.state !== "cancelled").map((a) => a.was);
+  return mods.length ? { mods } : undefined;
+}
+
+/** Send mods to the trash with Undo (restores them from the trash, or downloads them again, each on or off and in its
+ *  place in game as it was). When the trash keeps no files, the files of mods with no GameBanana link wait 10 minutes
+ *  for Undo and then go to the Recycle Bin. With "trash.unsourced" at "delete" they're deleted for good, so that is
+ *  asked first: Undo covers the others, and the toast says how many stay gone. */
 export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModChange> {
   await unsourcedPref.ready;
-  const binned = unsourcedPref.get() !== "delete";
-  const lost = trashDaysPref.get() > 0 || binned ? [] : list.filter((m) => !m.source);
+  const keeps = trashDaysPref.get() > 0, binned = unsourcedPref.get() !== "delete";
+  const lost = keeps || binned ? [] : list.filter((m) => !m.source);
   if (lost.length && !(await confirmDelete(lost, list.length))) return { changed: [], removed: [], notes: [] };
-  const ids = list.map((m) => m.id);
-  const change = await library.remove(game, ids);
+  const change = await library.remove(game, list.map((m) => m.id));
   publish(game, change);
   if (change.notes.length) toast(notesText(change.notes), true);
-  if (!change.removed.length) return change;
-  const removedNames = list.filter((m) => change.removed.includes(m.id));
-  let gone = change.removed;
-  const many = removedNames.length >= 50;
+  const gone = list.filter((m) => change.removed.includes(m.id));
+  if (!gone.length) return change;
+  // with no link to download a mod again, only files the trash still has bring it back
+  const kept = keeps || gone.every((m) => m.source) ? null : new Set((await library.trash(game).catch(() => [])).map((x) => x.modId));
+  const back = kept ? gone.filter((m) => m.source || kept.has(m.id)) : gone;
+  const stay = gone.length - back.length;
+  if (!back.length) {
+    toast(binned ? (stay === 1 ? t("Moved the mod to the Recycle Bin") : tn(stay, "Moved {n} mod to the Recycle Bin", "Moved {n} mods to the Recycle Bin"))
+      : stay === 1 ? t("Deleted the mod") : tn(stay, "Deleted {n} mod", "Deleted {n} mods"));
+    return change;
+  }
+  // each mod's id now (one restored beside another copy gets a new one), and the downloads Undo started
+  const ids = new Map(back.map((m) => [m.id, m.id]));
+  const was = new Map(change.states?.was.mods.map((s) => [s.id, s]));
+  let rows: number[] = [];
+  const idsHere = async () => new Set((await library.list(game)).map((m) => m.id));
   const entry = record({
-    label: t("Removed {mods}", { mods: nameOf(removedNames) }),
-    brief: removedNames.length === 1 ? t("Removed the mod") : t("Removed {n} mods", { n: removedNames.length }),
+    label: t("Removed {mods}", { mods: nameOf(back) }),
+    brief: back.length === 1 ? t("Removed the mod") : t("Removed {n} mods", { n: back.length }),
     undo: async () => {
-      const trash = await library.trash(game);
-      const back: string[] = [];
+      const [trash, have] = await Promise.all([library.trash(game), idsHere()]);
+      let restored = 0;
       const fetch: ModEntry[] = [];
       const stuck: string[] = [];
-      for (const id of gone) {
-        const tr = trash.find((x) => x.modId === id);
+      // one that came back beside another copy is a mod of its own, on or off as its folder says
+      const states: ModState[] = [];
+      const here = (m: ModEntry) => { const s = was.get(m.id); restored++; if (s && ids.get(m.id) === m.id) states.push(s); };
+      for (const m of back) {
+        // an Undo that stopped partway goes on with the rest
+        if (have.has(ids.get(m.id)!)) { here(m); continue; }
+        const tr = trash.find((x) => x.modId === ids.get(m.id));
         if (tr) {
           const ch = await library.trashRestore(tr.id);
           publish(game, ch);
-          back.push(...ch.changed.map((m) => m.id));
-          continue;
+          if (ch.changed[0]) ids.set(m.id, ch.changed[0].id);
+          here(m);
         }
         // its files were deleted (Keep removed mods' files is off): download it again, its settings come back
-        const m = list.find((x) => x.id === id);
-        if (m?.source) fetch.push(m);
-        else stuck.push(m?.name ?? id);
+        else if (m.source) fetch.push(m);
+        else stuck.push(m.name);
       }
+      // a skin that showed in game shows again
+      if (states.length) await putStates(game, { mods: states });
       // only what went into the queue is counted: a mod whose page has no file left, or a download that couldn't be
       // queued, is said apart
-      let queued = 0, failed = 0, firstError: unknown = null;
+      rows = [];
+      let failed = 0, firstError: unknown = null;
       const noFile: string[] = [];
       for (const m of fetch) {
-        try { if (await queueLatest(game, m.source!.modId)) queued++; else noFile.push(m.name); }
-        catch (e) { if (!failed++) firstError = e; }
+        try {
+          const row = await queueLatest(game, m.source!.modId);
+          if (!row) { noFile.push(m.name); continue; }
+          rows.push(row.id);
+          if (was.has(m.id)) awaited.set(m.id, { row: row.id, was: was.get(m.id)! });
+        } catch (e) { if (!failed++) firstError = e; }
       }
       const namesOf = (list: string[]) => {
         const first = list.slice(0, 3).join(", ");
         return list.length > 3 ? t("{names}, and {n} more", { names: first, n: list.length - 3 }) : first;
       };
-      if (queued) toast(tn(queued, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, showDownloads());
-      if (noFile.length) toast(t("Couldn't find a file of {names} on GameBanana", { names: namesOf(noFile) }), true);
+      const never = [
+        noFile.length && t("Couldn't find a file of {names} on GameBanana", { names: namesOf(noFile) }),
+        stuck.length === 1 && (binned ? t("Couldn't bring back {names}. There's no GameBanana link, but the files are in the Recycle Bin", { names: stuck[0]! })
+          : t("Couldn't bring back {names}. The files were deleted and there's no GameBanana link", { names: stuck[0]! })),
+        stuck.length > 1 && (binned ? t("Couldn't bring back {names}. They have no GameBanana link, but their files are in the Recycle Bin", { names: namesOf(stuck) })
+          : t("Couldn't bring back {names}. Their files were deleted and they have no GameBanana link", { names: namesOf(stuck) })),
+      ].filter((x): x is string => !!x);
+      // nothing came back, so there is nothing to redo: it can be tried again, or never works
+      if (!restored && !rows.length) throw failed ? firstError : new Gone(stops(never));
+      if (rows.length) toast(tn(rows.length, "Downloading {n} mod again. Settings come back when they install", "Downloading {n} mods again. Settings come back when they install"), false, showDownloads());
+      for (const why of never) toast(why, true);
       if (failed) toast(tn(failed, "Couldn't download {n} mod again: {error}", "Couldn't download {n} mods again: {error}", { error: errorText(firstError) }), true);
-      if (stuck.length) {
-        const names = namesOf(stuck);
-        toast(binned
-          ? stuck.length === 1
-            ? t("Couldn't bring back {names}. There's no GameBanana link, but the files are in the Recycle Bin", { names })
-            : t("Couldn't bring back {names}. They have no GameBanana link, but their files are in the Recycle Bin", { names })
-          : stuck.length === 1
-            ? t("Couldn't bring back {names}. The files were deleted and there's no GameBanana link", { names })
-            : t("Couldn't bring back {names}. Their files were deleted and they have no GameBanana link", { names }), true);
-      }
-      gone = back;
     },
     redo: async () => {
-      const ch = await library.remove(game, gone);
-      publish(game, ch);
-      gone = ch.removed;
+      for (const m of back) awaited.delete(m.id);
+      // the downloads Undo started stop, and the ones that are in go again
+      for (const i of (await queue.get()).items) {
+        if (rows.includes(i.id) && i.state !== "done" && i.state !== "failed" && i.state !== "cancelled") await queue.cancel(i.id);
+      }
+      const have = await idsHere();
+      const now = [...ids.values()].filter((id) => have.has(id));
+      if (now.length) publish(game, await library.remove(game, now));
     },
-  }, many);
-  if (many) toast(t("Removed {n} mods", { n: removedNames.length }), false, { label: t("Undo"), run: () => void undo(entry) });
+  }, stay > 0);
+  if (stay) toastUndo(entry, tn(stay, "Removed {all} mods. Undo can't bring back {n}, which isn't on GameBanana", "Removed {all} mods. Undo can't bring back {n}, which aren't on GameBanana", { all: gone.length }));
   return change;
 }

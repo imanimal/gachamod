@@ -11,9 +11,9 @@ import { Icon } from "../../ui/Icon";
 import { LanguagePicker } from "../../ui/LanguagePicker";
 import { toast } from "../../ui/toast";
 import { HOLD } from "../../lib/activity";
-import { imm, migrate, otherManagers, settings, type GameState } from "../../lib/api";
-import { bringInAll, findAll, foundNames, offerDownloads, type Found } from "../../lib/bringIn";
-import { record } from "../../lib/history";
+import { imm, otherManagers, settings, type GameState } from "../../lib/api";
+import { bringInAll, findAll, foundText, offerDownloads, recordBringIn, resultText, type Found } from "../../lib/bringIn";
+import { undo as undoOp, useHistory, type Entry as HistoryEntry } from "../../lib/history";
 import { findOtherManagers } from "../../lib/otherManagers";
 import { layoutPick, setModsFormat, type ModsFormat } from "../../lib/theme";
 import { FormatPicker } from "./FormatPicker";
@@ -102,63 +102,40 @@ async function offerFirstStart(list: GameState[]) {
   setOffer({ manager, layout, found });
 }
 
-/** "JASM and Integrated Mod Manager: 140 mods and 5 presets on this PC. Copies take 2.1 GB, and JASM keeps
- *  working. Integrated Mod Manager's mods move into Mods." */
-function foundText(found: Found[]): string {
-  const names = oxford(foundNames(found));
-  const mods = found.reduce((n, f) => n + f.mods, 0), presets = found.reduce((n, f) => n + f.presets, 0);
-  const counts = mods && presets ? t("{managers}: {mods} and {presets} on this PC.", { managers: names, mods: tn(mods, "{n} mod", "{n} mods"), presets: tn(presets, "{n} preset", "{n} presets") })
-    : presets ? t("{managers}: {presets} on this PC.", { managers: names, presets: tn(presets, "{n} preset", "{n} presets") })
-    : t("{managers}: {mods} on this PC.", { managers: names, mods: tn(mods, "{n} mod", "{n} mods") });
-  const copied = found.filter((f) => f.kind === "other"), moved = found.filter((f) => f.kind !== "other");
-  const bytes = copied.reduce((n, f) => n + f.bytes, 0);
-  const parts = [counts];
-  const keep = foundNames(copied);
-  if (bytes > 0) parts.push(tn(keep.length, "Copies take {size}, and {managers} keeps working.", "Copies take {size}, and {managers} keep working.", { size: formatBytes(bytes), managers: oxford(keep) }));
-  if (moved.length) parts.push(t("Mods from {managers} move into Mods.", { managers: oxford(foundNames(moved)) }));
-  if (presets) parts.push(t("Presets become profiles."));
-  return parts.join(" ");
-}
-
-/** "Brought in 12 mods and made 3 profiles." */
-function resultText(mods: number, profiles: number): string {
-  const m = tn(mods, "{n} mod", "{n} mods"), p = tn(profiles, "{n} profile", "{n} profiles");
-  if (mods && profiles) return t("Brought in {mods} and made {profiles}.", { mods: m, profiles: p });
-  return mods ? t("Brought in {mods}.", { mods: m }) : t("Made {profiles}.", { profiles: p });
-}
-
 /** One click that brings in every manager's mods and presets, with what it's doing while it runs. */
 function BringInAll({ found }: { found: Found[] }) {
   const [step, setStep] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [open, setOpen] = useState<string[]>([]);
+  const [undoEntry, setUndoEntry] = useState<HistoryEntry | null>(null);
   const run = async () => {
     setStep(t("Bringing in mods"));
     try {
       const r = await bringInAll(found, (what) => setStep(t("Bringing in {what}", { what })));
       for (const g of r.games) emitApp({ type: "library-refresh", game: g });
       setOpen(r.open);
-      setResult(r.mods || r.profiles ? resultText(r.mods, r.profiles)
-        : r.problems.length ? t("Nothing came in.") : t("Everything was already here."));
+      setResult(resultText(r)
+        ?? (r.problems.length ? t("Nothing came in.") : t("Everything was already here.")));
       if (r.problems.length) toast(notesText(r.problems), true, { label: t("Other managers"), run: () => go({ view: "settings", section: "others" }) });
-      if (r.undo.length) {
-        const undos = r.undo;
-        const others = found.filter((f) => f.kind === "other" && !f.running);
-        record({
-          label: t("Brought in mods from other managers"),
-          undo: async () => {
-            for (const u of undos) { const left = await migrate.undo(u); if (left.length) toast(notesText(left)); emitApp({ type: "library-refresh", game: u.game }); }
-          },
-          redo: async () => {
-            const again = await bringInAll(others);
-            undos.splice(0, undos.length, ...again.undo);
-            for (const g of again.games) emitApp({ type: "library-refresh", game: g });
-          },
-        }, true);
-      }
+      setUndoEntry(recordBringIn(r, found));
       offerDownloads(r.downloads);
     } finally { setStep(null); }
   };
+  // undone from here, Ctrl+Z or the title bar: offer again what can still come in. Mods moved out of IMM or No Reload
+  // Mod Manager stayed in Mods, so those two aren't found any more
+  useHistory();
+  const undone = !!undoEntry && undoEntry.state !== "done";
+  useEffect(() => {
+    if (!undone) return;
+    let on = true;
+    void findAll(allGames()).catch(() => found).then((now) => {
+      if (!on) return;
+      if (offer) setOffer({ ...offer, found: now });
+      setUndoEntry(null);
+      setResult(null);
+    });
+    return () => { on = false; };
+  }, [undone]); // eslint-disable-line react-hooks/exhaustive-deps
   if (result) {
     return (
       <>
@@ -166,6 +143,8 @@ function BringInAll({ found }: { found: Found[] }) {
         {open.length > 0 && <p className="hint">{tn(open.length, "{managers} was open, so nothing came from it. Close it, then bring the mods in from Other managers.", "{managers} were open, so nothing came from them. Close them, then bring the mods in from Other managers.", { managers: oxford(open) })}</p>}
         <div className="row fmt-intro-a">
           {open.length > 0 && <Button size="sm" variant="ghost" icon="swap" onClick={() => { setOffer(null); go({ view: "settings", section: "others" }); }}>{t("Other managers")}</Button>}
+          {undoEntry && <Button size="sm" variant="ghost" icon="undo" busy={undone} onClick={() => void undoOp(undoEntry)}
+            title={t("Takes the copies and profiles back out. Mods moved out of IMM or No Reload Mod Manager stay in Mods")}>{t("Undo")}</Button>}
           <Button size="sm" icon="mods" onClick={() => { setOffer(null); go({ view: "library" }); }}>{t("View mods")}</Button>
         </div>
       </>
@@ -329,9 +308,10 @@ export function SetupPage({ looking, error, retry }: { looking: boolean; error?:
       ) : (
         <>
           <h1>{t("No games found yet")}</h1>
-          <p>{t("gachamod looks in HoYoPlay, the Wuthering Waves launcher, GRYPHLINK, Steam, and XXMI Launcher. Install a game and it shows up here.")}</p>
+          <p>{t("gachamod looks in HoYoPlay, the Wuthering Waves launcher, GRYPHLINK, Steam, Epic Games, and XXMI Launcher. Install a game and it shows up here.")}</p>
           <div className="row setup-go">
             <Button variant="primary" size="lg" icon="search" busy={busy} autoFocus onClick={() => void lookAgain()}>{t("Look again")}</Button>
+            <Button size="lg" icon="folder" onClick={() => go({ view: "settings", section: "games" })} title={t("Pick the game folder")}>{t("Game folders")}</Button>
           </div>
         </>
       )}

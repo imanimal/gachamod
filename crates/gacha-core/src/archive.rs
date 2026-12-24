@@ -4,7 +4,7 @@
 //! are extracted, never through a link, and never more files or bytes than the archive claims and the drive can hold.
 
 use crate::error::{Error, Result};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ const RATIO_FREE: u64 = 1 << 30;
 const MAX_RATIO: u64 = 200;
 
 pub const TOO_BIG: &str = "This archive unpacks to more than 200,000 files or 128 GB, too much for one mod";
-const TOO_DENSE: &str = "This archive says it unpacks to more than 200 times its own size, which no mod does";
+const TOO_DENSE: &str = "This archive says it unpacks to more than 200 times its size, which no mod does";
 const RAR_TOO_BIG: &str = "This .rar holds a file over 512 MB, which gachamod can't unpack. Unpack it with 7-Zip, then drop the folder on gachamod";
 
 /// What an archive says it holds, checked against the limits and the free space under `dest`. `written` is what
@@ -147,13 +147,19 @@ fn damaged(e: impl std::fmt::Display) -> Error { Error::Archive(format!("{DAMAGE
 /// An archive with a password, or packed in a way these readers don't know. Downloading it again won't help, so
 /// these don't start with DAMAGED.
 const LOCKED: &str = "This archive has a password, which gachamod can't open. Unpack it with 7-Zip, then drop the folder on gachamod";
+/// One volume of a .rar split over several downloads.
+const VOLUME: &str = "This is one piece of a .rar that is split over several files. Download all of them, unpack them with 7-Zip, then drop the folder on gachamod";
 const UNSUPPORTED: &str = "This archive is packed in a way gachamod can't open. Unpack it with 7-Zip, then drop the folder on gachamod";
+
+/// The archive wants a password, or another one than it got.
+pub fn is_locked(e: &Error) -> bool { matches!(e, Error::Archive(m) if m == LOCKED) }
 
 fn zip_error(e: zip::result::ZipError) -> Error {
     use zip::result::ZipError as Z;
     match e {
         Z::InvalidPassword => Error::Archive(LOCKED.into()),
-        Z::UnsupportedArchive(m) if m == Z::PASSWORD_REQUIRED => Error::Archive(LOCKED.into()),
+        // AES, as newer WinRAR locks a zip, is one this reader can't open even with the password
+        Z::UnsupportedArchive(m) if m == Z::PASSWORD_REQUIRED || m.contains("AES") => Error::Archive(LOCKED.into()),
         Z::UnsupportedArchive(_) => Error::Archive(UNSUPPORTED.into()),
         e => damaged(e),
     }
@@ -254,10 +260,10 @@ pub fn list(path: &Path) -> Result<Vec<String>> {
 }
 
 /// Extract every regular file into `dest` (created if needed). Returns the relative paths written.
-pub fn extract(path: &Path, dest: &Path) -> Result<Vec<String>> { extract_with(path, dest, &mut |_| {}) }
+pub fn extract(path: &Path, dest: &Path) -> Result<Vec<String>> { extract_with(path, dest, None, &mut |_| {}) }
 
-/// `extract`, telling `written` the size of each file once it is out.
-pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)) -> Result<Vec<String>> {
+/// `extract` with the archive's password, telling `written` the size of each file once it is out.
+pub fn extract_with(path: &Path, dest: &Path, password: Option<&str>, written_bytes: &mut dyn FnMut(u64)) -> Result<Vec<String>> {
     let format = detect(path)?;
     fs::create_dir_all(dest)?;
     if fs::symlink_metadata(dest)?.file_type().is_symlink() {
@@ -277,20 +283,27 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
             }
             // zip entries are read one by one, so skipped ones are never unpacked
             budget(files, bytes, bytes, Some(packed), dest)?;
+            let mut jobs: Vec<Entry> = Vec::with_capacity(files);
+            let mut at: HashMap<String, usize> = HashMap::new();
+            let key = |p: &Path| rel_string(p).to_lowercase();
             for (i, name) in names.iter().enumerate() {
-                let mut f = z.by_index(i).map_err(zip_error)?;
-                if !f.is_file() { continue; }
+                let (is_file, claim) = { let f = z.by_index_raw(i).map_err(zip_error)?; (f.is_file(), f.size()) };
+                if !is_file { continue; }
                 let Some(rel) = keep(name) else { continue };
+                // under another entry's file there is nowhere to go
+                if rel.ancestors().skip(1).any(|a| at.contains_key(&key(a))) { continue; }
                 let Some(t) = target(dest, &rel, &mut made)? else { continue };
-                let claim = f.size();
-                let out = File::create(&t)?;
-                let n = copy_entry(&mut f, out, claim).map_err(|e| if !writing(&e) && matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() })?;
-                written_bytes(n);
+                // of two entries with one name the later one counts
+                match at.entry(key(&rel)) {
+                    std::collections::hash_map::Entry::Occupied(o) => { jobs[*o.get()].index = i; jobs[*o.get()].claim = claim; }
+                    std::collections::hash_map::Entry::Vacant(v) => { v.insert(jobs.len()); jobs.push(Entry { index: i, to: t, claim }); }
+                }
                 written.push(rel_string(&rel));
             }
+            unzip(path, &jobs, password, written_bytes)?;
         }
         Format::SevenZ => {
-            let mut r = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).map_err(sevenz_error)?;
+            let mut r = sevenz_rust2::ArchiveReader::open(path, password.map_or_else(sevenz_rust2::Password::empty, sevenz_rust2::Password::from)).map_err(sevenz_error)?;
             let wanted = |e: &sevenz_rust2::ArchiveEntry| !e.is_directory() && !e.is_anti_item() && keep(e.name()).is_some();
             let all = &r.archive().files;
             let (files, bytes) = all.iter().filter(|e| wanted(e)).fold((0usize, 0u64), |(n, b), e| (n + 1, b.saturating_add(e.size())));
@@ -319,16 +332,20 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
                 }
             });
             if let Some(e) = err { return Err(e); }
-            res.map_err(sevenz_error)?;
+            res.map_err(|e| if password.is_some() { Error::Archive(LOCKED.into()) } else { sevenz_error(e) })?;
         }
         Format::Rar => {
-            let (mut files, mut bytes, mut decoded, mut split) = (0usize, 0u64, 0u64, false);
-            for e in unrar::Archive::new(path).open_for_listing().map_err(rar_error)? {
+            let rar = || match password { Some(p) => unrar::Archive::with_password(path, p), None => unrar::Archive::new(path) };
+            let entries = rar().open_for_listing().map_err(rar_error)?;
+            // one piece of a split .rar: what fails in it is that the other pieces aren't there
+            let split = entries.volume_info() != unrar::VolumeInfo::None;
+            let rar_error = |e: unrar::error::UnrarError| { let e = rar_error(e); if split && !is_locked(&e) { Error::Archive(VOLUME.into()) } else { e } };
+            let (mut files, mut bytes, mut decoded) = (0usize, 0u64, 0u64);
+            for e in entries {
                 let e = e.map_err(rar_error)?;
                 if !e.is_file() { continue; }
                 // a solid .rar unpacks skipped entries too, so every file counts toward what is decoded
                 decoded = decoded.saturating_add(e.unpacked_size);
-                split |= e.is_split();
                 if keep(&e.filename.to_string_lossy()).is_none() { continue; }
                 if e.unpacked_size > RAR_FILE_MAX { return Err(Error::Archive(RAR_TOO_BIG.into())); }
                 files += 1;
@@ -336,7 +353,7 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
             }
             // a .rar in several parts is bigger than this first file, so the size ratio can't be judged from it
             budget(files, bytes, decoded, (!split).then_some(packed), dest)?;
-            let mut arch = unrar::Archive::new(path).open_for_processing().map_err(rar_error)?;
+            let mut arch = rar().open_for_processing().map_err(rar_error)?;
             while let Some(header) = arch.read_header().map_err(rar_error)? {
                 let entry = header.entry();
                 let claim = entry.unpacked_size;
@@ -360,6 +377,40 @@ pub fn extract_with(path: &Path, dest: &Path, written_bytes: &mut dyn FnMut(u64)
         }
     }
     Ok(written)
+}
+
+/// A file of a zip and where it goes. `claim`: the size the zip says it has.
+struct Entry { index: usize, to: PathBuf, claim: u64 }
+
+/// Unpack a zip's files. Each is packed on its own, so several threads share the work, and a big skin takes a third of the
+/// time.
+fn unzip(path: &Path, jobs: &[Entry], password: Option<&str>, written_bytes: &mut dyn FnMut(u64)) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    let bytes: u64 = jobs.iter().map(|j| j.claim).sum();
+    let half = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4);
+    let threads = if jobs.len() < 4 || (bytes < 4 << 20 && jobs.len() < 100) { 1 } else { half };
+    let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let work = |done: &std::sync::mpsc::Sender<u64>| -> Result<()> {
+        let mut z = zip::ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+        while let Some(j) = jobs.get(next.fetch_add(1, Relaxed)).filter(|_| !stop.load(Relaxed)) {
+            let mut f = match password { Some(p) => z.by_index_decrypt(j.index, p.as_bytes()), None => z.by_index(j.index) }.map_err(zip_error)?;
+            let n = copy_entry(&mut f, File::create(&j.to)?, j.claim).map_err(|e| {
+                if writing(&e) { return e.into(); }
+                // a wrong password can slip through a zip's own check and only shows in the data
+                if password.is_some() { return Error::Archive(LOCKED.into()); }
+                if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { damaged(e) } else { e.into() }
+            })?;
+            let _ = done.send(n);
+        }
+        Ok(())
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads).map(|_| { let (tx, work, stop) = (tx.clone(), &work, &stop); s.spawn(move || work(&tx).inspect_err(|_| stop.store(true, Relaxed))) }).collect();
+        drop(tx);
+        for n in rx { written_bytes(n); }
+        all.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err(Error::Archive(DAMAGED.into()))))
+    })
 }
 
 /// MD5 of a file, as Nexus uses for file hashes. Hex, lower case.
@@ -579,6 +630,53 @@ mod tests {
     }
 
     #[test]
+    fn many_files_unpack_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("skin.zip");
+        let body = |i: usize| -> Vec<u8> { (0..120_000usize).map(|k| ((k * (i + 3)) >> 3) as u8).collect() };
+        {
+            let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            for i in 0..60 { z.start_file(format!("Skin/Textures/{i}.dds"), o).unwrap(); z.write_all(&body(i)).unwrap(); }
+            // the same file in another case: Windows keeps one, the later
+            z.start_file("Skin/mod.ini", o).unwrap(); z.write_all(b"old").unwrap();
+            z.start_file("Skin/Mod.ini", o).unwrap(); z.write_all(b"new").unwrap();
+            z.finish().unwrap();
+        }
+        let out = dir.path().join("out");
+        let mut told = 0;
+        extract_with(&p, &out, None, &mut |n| told += n).unwrap();
+        for i in 0..60 { assert_eq!(fs::read(out.join(format!("Skin/Textures/{i}.dds"))).unwrap(), body(i), "{i}"); }
+        if cfg!(windows) { assert_eq!(fs::read(out.join("Skin/mod.ini")).unwrap(), b"new"); }
+        assert!(told >= 60 * 120_000);
+        // cut short, it says so and doesn't hang
+        let whole = fs::read(&p).unwrap();
+        let mut broken = whole.clone();
+        let mid = whole.len() / 3;
+        broken[mid..mid + 4000].fill(0xff);
+        fs::write(&p, broken).unwrap();
+        let e = extract(&p, &dir.path().join("out2")).unwrap_err().to_string();
+        assert!(e.starts_with(DAMAGED), "{e}");
+    }
+
+    /// The first and the second piece of a split .rar, each alone: a file starts in one and ends in the other.
+    #[test]
+    fn a_piece_of_a_split_rar_is_not_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, hex) in [
+            ("coat_part1.rar", "526172211a070100532a34450301000129c624d319021204040820502aefae00000c436f61742f436f61742e6962616263648f823d4203050001"),
+            ("coat_part2.rar", "526172211a070100ed5534d70401000301aa85427e19020a04040820502aefae00000c436f61742f436f61742e69626566676819b23a3503050000"),
+        ] {
+            let p = dir.path().join(name);
+            let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+            // the other piece isn't there
+            fs::write(&p, bytes).unwrap();
+            assert_eq!(extract(&p, &dir.path().join("out")).unwrap_err().to_string(), VOLUME, "{name}");
+            fs::remove_file(&p).unwrap();
+        }
+    }
+
+    #[test]
     fn a_password_is_not_damage() {
         use zip::unstable::write::FileOptionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -589,16 +687,20 @@ mod tests {
             z.write_all(b"x").unwrap();
             z.finish().unwrap();
         }
-        let e = extract(&zp, &dir.path().join("out")).unwrap_err().to_string();
-        assert!(e.starts_with("This archive has a password") && !e.starts_with(DAMAGED), "{e}");
+        let e = extract(&zp, &dir.path().join("out")).unwrap_err();
+        assert!(is_locked(&e) && !e.to_string().starts_with(DAMAGED), "{e}");
+        assert!(is_locked(&extract_with(&zp, &dir.path().join("out"), Some("no"), &mut |_| {}).unwrap_err()));
+        assert_eq!(extract_with(&zp, &dir.path().join("out"), Some("pw"), &mut |_| {}).unwrap(), ["a.ini"]);
 
         let src = dir.path().join("src");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("a.ini"), b"x").unwrap();
         let p = dir.path().join("locked.7z");
         sevenz_rust2::compress_to_path_encrypted(&src, &p, "pw".into()).unwrap();
-        let e = extract(&p, &dir.path().join("out7")).unwrap_err().to_string();
-        assert!(e.starts_with("This archive has a password"), "{e}");
+        let e = extract(&p, &dir.path().join("out7")).unwrap_err();
+        assert!(is_locked(&e), "{e}");
+        assert!(is_locked(&extract_with(&p, &dir.path().join("out7"), Some("no"), &mut |_| {}).unwrap_err()));
+        assert_eq!(extract_with(&p, &dir.path().join("out7"), Some("pw"), &mut |_| {}).unwrap(), ["a.ini"]);
     }
 
     #[test]

@@ -3,18 +3,18 @@
 // folders before anything else asks. Runs quietly in the background. Settings, Online lookups can turn the character
 // list refresh off (onlineCharactersPref).
 //
-// Also once a session per game, while the opening screen shows: the pictures each screen had in view the last time it
-// opened (localStorage gm.warm.<game>, noted by rememberScreen) are fetched and decoded, the screen on now first, then
-// the rest newest first, so each screen's first visit draws with its pictures (LazyImg's cache) instead of filling in.
+// Also once a session per game, from the start on: the pictures each screen had in view the last time it opened
+// (localStorage gm.warm.<game>, noted by rememberScreen) are fetched and decoded, the screen on now first, then the rest
+// newest first, so each screen's first visit draws with its pictures (LazyImg's cache) instead of filling in.
 // The roster's portraits are looked up and the mod viewer's code is loaded the same way. Owner: skeleton.
-import { characters, settings, type GameId, type GameState } from "./api";
+import { characters, type GameId, type GameState } from "./api";
 import { characterList } from "./gamebanana";
-import { onlineCharactersPref, onlinePicturesPref } from "./prefs";
+import { onlinePicturesPref } from "./prefs";
 import { requestPortraits } from "./portraits";
 import { scanFresh, scanMods, scanningMods } from "./scan";
 import { emitApp, type Route } from "./store";
-import { drawnPictures, splashHold } from "../splash/splash";
 import { preloadPicture } from "../ui/LazyImg";
+import { splashOver } from "../splash/splash";
 
 const done = new Set<string>();
 const DAY = 86_400_000;
@@ -29,11 +29,12 @@ function markSync(game: string) {
 export async function warmUp(game: GameState): Promise<void> {
   if (!game.modsDir || done.has(game.id)) return;
   done.add(game.id);
+  // not during the opening: it needs every frame
+  await splashOver;
   // the roster changed: a read of the folder that started before it matched mods against the old one
   let synced = false;
   try {
-    await onlineCharactersPref.ready;
-    if (game.gbCharacterCategory && onlineCharactersPref.get() && Date.now() - lastSync(game.id) > DAY) {
+    if (game.gbCharacterCategory && Date.now() - lastSync(game.id) > DAY) {
       const have = await characters.list(game.id).catch(() => []);
       const refs = await characterList(game.id);
       if (refs.length) {
@@ -46,8 +47,6 @@ export async function warmUp(game: GameState): Promise<void> {
     console.warn("character list:", e);
   }
   try {
-    // Settings, Mods, Watching the Mods folders, "Rescan mods when Mods opens" off: leave the folder alone
-    if ((await settings.get("library.autoScan").catch(() => null)) === "0") return;
     // Home and Mods read the folder when they open: join that read, or skip one that just finished, so a launch reads
     // the folder once
     if (synced) {
@@ -82,11 +81,14 @@ export function screenKey(r: Route): string {
   return [r.view, r.tab ?? "", r.character ?? "", r.kind ?? "", r.profile ?? "", r.user ?? ""].join("|");
 }
 
-/** At a game's first open this session: fetch and decode what its screens showed last, the one on now `at` first (the
- *  opening screen waits for those), and look up the roster's portraits. */
+/** At a game's first open this session: fetch and decode what its screens showed last, the one on now `at` first, and
+ *  look up the roster's portraits. Nothing waits for it. */
 export function warmScreens(game: GameId, at: Route): void {
   if (warmed.has(game)) return;
   warmed.add(game);
+  void splashOver.then(() => fetchScreens(game, at));
+}
+function fetchScreens(game: GameId, at: Route): void {
   const seen = readSeen(game), key = screenKey(at);
   const urls = new Set<string>();
   const fresh = (s: SeenScreen | undefined) => (s?.pics ?? []).filter(([, url]) => !urls.has(url) && !!urls.add(url));
@@ -94,7 +96,6 @@ export function warmScreens(game: GameId, at: Route): void {
   const rest = Object.entries(seen).filter(([k]) => k !== key).sort((a, b) => b[1].at - a[1].at)
     .flatMap(([, s]) => fresh(s)).slice(0, Math.max(0, PICS_WARMED - here.length));
   const first = Promise.all(here.map(([src, url]) => preloadPicture(src, url)));
-  splashHold(first);
   // the other screens' pictures a few at a time, so they never crowd out what the screen on now is still loading
   const next = async () => { for (let p = rest.shift(); p; p = rest.shift()) await preloadPicture(p[0], p[1]); };
   void first.then(() => Promise.all(Array.from({ length: 6 }, next)));
@@ -103,6 +104,18 @@ export function warmScreens(game: GameId, at: Route): void {
   void first.then(() => import("../screens/library/ModViewer")).catch(() => {});
   // the profile list, so Profiles opens with it instead of a blank frame
   void first.then(() => import("../screens/profiles/data")).then((m) => m.loadProfiles(game)).catch(() => {});
+}
+
+const inView = (el: Element) => {
+  const b = el.getBoundingClientRect();
+  return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth;
+};
+/** The pictures in view on the screen, or null while it still shows a Waiting line or a picture that hasn't arrived. */
+function drawnPictures(): HTMLImageElement[] | null {
+  const view = document.querySelector(".app > .view");
+  if (!view || [...view.querySelectorAll(".waiting")].some(inView)) return null;
+  const pics = [...view.querySelectorAll("img")].filter(inView);
+  return pics.some((i) => i.hasAttribute("data-loading") || (!!i.getAttribute("src") && !i.complete)) ? null : pics;
 }
 
 /** Note the pictures in view once the screen on now has them all (looking for 4 s), for the next start's warmScreens.

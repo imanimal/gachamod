@@ -1,0 +1,44 @@
+/* The look of every card: docs/brand/brand.md, "Cards". Sizes are for the 1600x900 master. */
+@font-face { font-family: "Science Gothic"; src: url("../../site/src/fonts/science-gothic-latin-standard-normal.woff2") format("woff2-variations"); font-weight: 100 900; font-stretch: 50% 200%; }
+@font-face { font-family: "Geist"; src: url("../../site/src/fonts/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+
+* { box-sizing: border-box; margin: 0; }
+body { background: #0d0b0c; color: #f5f0ea; font-family: "Geist", "Microsoft YaHei", sans-serif; }
+
+.card { position: relative; overflow: hidden; width: var(--w); height: var(--h); background: #0d0b0c; }
+.stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* the words: top left on every card, under the capsule */
+.words { position: absolute; left: 88px; top: 72px; z-index: 2; }
+.capsule { display: block; width: auto; height: 74px; }
+.title { margin-top: 44px; font: 680 106px/.98 "Science Gothic", sans-serif; font-stretch: 84%; letter-spacing: -.022em; }
+.title span { display: block; white-space: nowrap; width: max-content; }
+.line { margin-top: 34px; width: 520px; font-size: 38px; line-height: 1.34; font-weight: 440; letter-spacing: -.008em; color: rgb(245 240 234 / .86); text-wrap: balance; white-space: pre-line; }
+.wide .title { margin-top: 26px; font-size: 116px; }
+.wide .line { width: max-content; margin-top: 20px; }
+
+/* covers: the name small, the game as large as its column takes (cards.js sizes it), to read in a 218 px list */
+.name { display: flex; align-items: center; gap: 22px; font: 680 70px/1 "Science Gothic", sans-serif; font-stretch: 84%; letter-spacing: -.022em; }
+.name .capsule { height: 92px; }
+.cover .title { font-size: 100px; margin-top: 56px; color: var(--lid); }
+
+/* banners: the headline, and what gachamod is next to its name */
+.banner .title { margin-top: 52px; font-size: 128px; line-height: 1; }
+.banner .label { margin-left: 8px; padding-left: 30px; border-left: 2px solid rgb(245 240 234 / .28); font: 460 31px/1.24 "Geist", sans-serif; letter-spacing: -.008em; color: rgb(245 240 234 / .86); white-space: pre-line; }
+
+/* Chinese: the system's heaviest sans, whose letters fill their box */
+:lang(zh-CN) .title { font-family: "Science Gothic", "Microsoft YaHei", sans-serif; font-weight: 700; font-size: 104px; line-height: 1.2; letter-spacing: 0; }
+:lang(zh-CN) .wide .title { font-size: 120px; line-height: 1.14; margin-top: 16px; }
+:lang(zh-CN) .cover .title { line-height: 1.1; }
+:lang(zh-CN) .line { font-size: 36px; line-height: 1.5; letter-spacing: 0; }
+:lang(zh-CN) .wide .line { margin-top: 10px; line-height: 1.4; }
+
+/* the piece of the app */
+.piece { position: absolute; overflow: hidden; border-radius: 26px; z-index: 1;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 6px 18px rgb(0 0 0 / .22), 0 40px 110px rgb(0 0 0 / .5); }
+.piece img { position: absolute; max-width: none; transform-origin: 0 0; }
+
+.list { padding: 40px; display: grid; grid-template-columns: repeat(auto-fill, 400px); gap: 24px; font: 14px "Geist"; }
+.list a { color: inherit; }
+.list iframe { border: 0; width: 1600px; height: 900px; transform: scale(.25); transform-origin: 0 0; pointer-events: none; }
+.list div { width: 400px; height: 225px; overflow: hidden; }

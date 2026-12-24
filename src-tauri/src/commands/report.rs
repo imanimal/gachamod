@@ -1,12 +1,17 @@
-//! Logs, crash reports, usage counts and feedback (gacha_core::logs, gacha_core::telemetry), starting as
-//! administrator, and the desktop shortcuts (gacha_core::shortcuts). Owner: SYSTEM area.
-use crate::state::{blocking, AppState};
+//! Logs, crash reports, usage counts, feedback and the reports folder (gacha_core::logs, telemetry, reports), starting
+//! as administrator, the desktop shortcuts (gacha_core::shortcuts), and the Testing page: sandbox copies
+//! (gacha_core::sandbox) and its checklist. Owner: SYSTEM area (testing).
+use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::Result;
-use gacha_core::telemetry::{self, Feedback, UiEvent};
+use gacha_core::reports::{self, Context, Report};
+use gacha_core::sandbox::{self, Made};
+use gacha_core::telemetry::{self, Feedback, FeedbackSent, UiEvent};
 use gacha_core::{devtools, gamecheck, logs, shortcuts};
+use std::path::{Path, PathBuf};
 use tauri::State;
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -37,8 +42,9 @@ pub async fn telemetry_events(st: State<'_, AppState>, events: Vec<UiEvent>) -> 
     blocking(move || { telemetry::note(&*lock(&db)?, events); Ok(()) }).await
 }
 
+/// Feedback: saved as a report in `<data>/reports`, then sent.
 #[tauri::command]
-pub async fn feedback_send(st: State<'_, AppState>, feedback: Feedback) -> Result<()> {
+pub async fn feedback_send(st: State<'_, AppState>, feedback: Feedback) -> Result<FeedbackSent> {
     telemetry::send_feedback(&st.http, &st.db, feedback).await
 }
 
@@ -57,10 +63,174 @@ pub async fn log_tail(max: usize) -> Result<String> {
     blocking(move || Ok(logs::tail(max.min(2_000_000)))).await
 }
 
-/// An error in the window's code, kept as a crash report.
+/// An error in the window's code, kept as a crash report and, with what the window knows, as a report.
 #[tauri::command]
-pub async fn report_ui_error(message: String, stack: String) -> Result<()> {
-    blocking(move || { telemetry::ui_error(&message, &stack); Ok(()) }).await
+pub async fn report_ui_error(st: State<'_, AppState>, message: String, stack: String, context: Option<Context>) -> Result<()> {
+    let db = st.db.clone();
+    blocking(move || {
+        telemetry::ui_error(&message, &stack);
+        let mut ctx = context.unwrap_or_default();
+        ctx.errors.push(serde_json::json!({ "at": chrono::Utc::now().to_rfc3339(), "source": "window", "message": message, "stack": stack }));
+        // the database may be held by whatever failed: the report goes without its parts then
+        let d = db.try_lock().ok();
+        let mut r = reports::build(d.as_deref(), "ui-error", None, ctx, serde_json::Value::Null);
+        drop(d);
+        reports::save(&mut r, None)?;
+        Ok(())
+    }).await
+}
+
+// ── reports (gacha_core::reports) ──
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportItem { path: PathBuf, id: String, kind: String, time: String, summary: String }
+
+/// The newest `n` reports, newest first.
+#[tauri::command]
+pub async fn reports_list(n: usize) -> Result<Vec<ReportItem>> {
+    blocking(move || Ok(reports::list(n.min(200)).into_iter()
+        .map(|(path, r)| ReportItem { path, id: r.id, kind: r.kind, time: r.time, summary: r.summary }).collect())).await
+}
+
+/// The reports folder.
+#[tauri::command]
+pub fn reports_dir() -> Option<PathBuf> { reports::dir() }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved { path: PathBuf, report: Report }
+
+/// Save a report from the Testing page (kind "testing"): its checklist goes in `extra`.
+#[tauri::command]
+pub async fn report_save(st: State<'_, AppState>, words: Option<String>, context: Option<Context>, extra: serde_json::Value) -> Result<Saved> {
+    let db = st.db.clone();
+    blocking(move || {
+        let mut r = reports::build(Some(&*lock(&db)?), "testing", words.as_deref(), context.unwrap_or_default(), extra);
+        let path = reports::save(&mut r, None)?;
+        Ok(Saved { path, report: r })
+    }).await
+}
+
+// ── testing: sandbox copies (gacha_core::sandbox) and the Testing page's checklist ──
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxInfo { root: PathBuf, data: PathBuf }
+
+/// This copy's sandbox, or None for the real gachamod.
+#[tauri::command]
+pub fn sandbox_info(st: State<'_, AppState>) -> Option<SandboxInfo> {
+    sandbox::root().map(|root| SandboxInfo { root, data: st.data_dir.clone() })
+}
+
+/// The managers the fixtures can fake, and their games.
+#[tauri::command]
+pub fn sandbox_managers() -> Vec<gacha_core::fixtures::FixtureManager> { gacha_core::fixtures::managers() }
+
+/// Sandboxes made before, newest first.
+#[tauri::command]
+pub async fn sandbox_list() -> Result<Vec<Made>> { blocking(|| Ok(sandbox::list(&sandbox::base()))).await }
+
+/// Where the checklist lives: the real copy's data folder, which the copies it starts are told about.
+fn tests_home(data_dir: &Path) -> PathBuf {
+    std::env::var_os(sandbox::TESTS_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| data_dir.to_path_buf())
+}
+
+/// Start this gachamod.exe again in the sandbox `root`. A gachamod set to always start as administrator can only be
+/// started through Windows' shell, which drops the environment, so the folder also goes on the command line.
+fn start_copy(root: &Path, tests: &Path) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg(format!("{}{}", sandbox::ARG, root.display())).env(sandbox::ENV, root).env(sandbox::TESTS_ENV, tests).env_remove("GACHAMOD_DATA")
+        .current_dir(root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(_) => { logs::info(format!("started a sandbox copy in {}", root.display())); Ok(()) }
+        // ERROR_ELEVATION_REQUIRED
+        Err(e) if e.raw_os_error() == Some(740) => gacha_core::launch::shell_start(&exe, &format!("{}\"{}\"", sandbox::ARG, root.display()), root),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Make a sandbox and start a copy of gachamod in it. `kind`: "fresh" (`games`, every XXMI game when empty), "from"
+/// (`manager`'s fake library for `games[0]`), or "copy" (a copy of the real folder `from` as `games[0]`'s Mods).
+#[tauri::command]
+pub async fn sandbox_start(st: State<'_, AppState>, kind: String, games: Vec<String>, manager: Option<String>, from: Option<String>) -> Result<Made> {
+    let tests = tests_home(&st.data_dir);
+    blocking_job("sandbox_start", move || {
+        let tag = match kind.as_str() {
+            "fresh" => format!("fresh-{}", if games.len() == 1 { games[0].as_str() } else { "all" }),
+            "from" => format!("{}-{}", manager.as_deref().unwrap_or("none"), games.first().map(String::as_str).unwrap_or("")),
+            _ => format!("copy-{}", games.first().map(String::as_str).unwrap_or("")),
+        };
+        let root = sandbox::new_root(&sandbox::base(), &tag)?;
+        let made = match kind.as_str() {
+            "fresh" => sandbox::make_fresh(&root, &games),
+            "from" => sandbox::make_from(&root, manager.as_deref().unwrap_or_default(), games.first().map(String::as_str)),
+            "copy" => match (games.first(), from) {
+                (Some(g), Some(f)) => sandbox::make_copy(&root, g, Path::new(&f)),
+                _ => Err(gacha_core::Error::Invalid("Pick a game and a folder first".into())),
+            },
+            _ => Err(gacha_core::Error::Invalid(format!("Unknown sandbox kind {kind}"))),
+        };
+        // a half-made sandbox isn't left behind
+        let made = made.inspect_err(|_| { let _ = std::fs::remove_dir_all(&root); })?;
+        start_copy(&made.root, &tests)?;
+        Ok(made)
+    }).await
+}
+
+/// Start a copy of gachamod in a sandbox made before.
+#[tauri::command]
+pub async fn sandbox_open(st: State<'_, AppState>, root: String) -> Result<()> {
+    let tests = tests_home(&st.data_dir);
+    blocking(move || {
+        let root = PathBuf::from(root);
+        if !root.join("data").is_dir() || !root.starts_with(sandbox::base()) { return Err(gacha_core::Error::NotSetUp("That sandbox is gone".into())); }
+        start_copy(&root, &tests)
+    }).await
+}
+
+/// Quit this sandbox copy (the sandbox bar's Close sandbox). The real gachamod can't be closed this way.
+#[tauri::command]
+pub fn sandbox_close(app: tauri::AppHandle) -> Result<()> {
+    if !sandbox::on() { return Err(gacha_core::Error::Invalid("This isn't a sandbox copy".into())); }
+    logs::quitting();
+    app.exit(0);
+    Ok(())
+}
+
+fn tests_file(data_dir: &Path) -> PathBuf { tests_home(data_dir).join("testing").join("checks.json") }
+
+/// The Testing page's checklist: each check's result and note.
+#[tauri::command]
+pub async fn tests_get(st: State<'_, AppState>) -> Result<serde_json::Value> {
+    let file = tests_file(&st.data_dir);
+    blocking(move || read_checks(&file)).await
+}
+
+/// The saved checklist, Null when there is none. One that can't be read goes to a name of its own first: the page
+/// starts empty then, and its first mark saves over `checks.json`.
+fn read_checks(file: &Path) -> Result<serde_json::Value> {
+    let read = match std::fs::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Value::Null),
+        r => r.map_err(gacha_core::Error::from).and_then(|b| Ok(serde_json::from_slice(&b)?)),
+    };
+    read.or_else(|e| {
+        let name = (1..).map(|n| if n == 1 { "checks.json.bad".to_string() } else { format!("checks.json.bad{n}") })
+            .find(|n| !file.with_file_name(n).exists()).unwrap_or_default();
+        std::fs::rename(file, file.with_file_name(&name))?;
+        Err(gacha_core::Error::detailed(gacha_core::Error::Invalid(format!("Your saved test results are damaged. They're kept as {name}, and the list starts empty")), e))
+    })
+}
+
+#[tauri::command]
+pub async fn tests_set(st: State<'_, AppState>, state: serde_json::Value) -> Result<()> {
+    let file = tests_file(&st.data_dir);
+    blocking(move || {
+        if let Some(p) = file.parent() { std::fs::create_dir_all(p)?; }
+        gacha_core::xxmi::write_atomic(&file, serde_json::to_string_pretty(&state).unwrap_or_default().as_bytes())
+    }).await
 }
 
 // ── Check this game (gacha_core::gamecheck) ──
@@ -115,6 +285,7 @@ pub async fn shortcuts_state() -> Result<shortcuts::State> { blocking(|| Ok(shor
 pub async fn shortcuts_create(st: State<'_, AppState>, kind: shortcuts::Kind) -> Result<shortcuts::State> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
+        sandbox::refuse(sandbox::NO_SHORTCUTS)?;
         let s = shortcuts::create(kind, &*lock(&db)?, &data)?;
         logs::info(format!("Made the {kind:?} shortcut on the desktop"));
         Ok(s)
@@ -123,13 +294,16 @@ pub async fn shortcuts_create(st: State<'_, AppState>, kind: shortcuts::Kind) ->
 
 /// Take a desktop shortcut away.
 #[tauri::command]
-pub async fn shortcuts_remove(kind: shortcuts::Kind) -> Result<shortcuts::State> { blocking(move || shortcuts::remove(kind)).await }
+pub async fn shortcuts_remove(kind: shortcuts::Kind) -> Result<shortcuts::State> {
+    blocking(move || { sandbox::refuse(sandbox::NO_SHORTCUTS)?; shortcuts::remove(kind) }).await
+}
 
 /// Make a game's own quickstart on the desktop (again), with the game's icon.
 #[tauri::command]
 pub async fn shortcuts_create_game(st: State<'_, AppState>, game: String) -> Result<shortcuts::State> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || {
+        sandbox::refuse(sandbox::NO_SHORTCUTS)?;
         let s = shortcuts::create_game(&game, &*lock(&db)?, &data)?;
         logs::info(format!("Made the {game} quickstart on the desktop"));
         Ok(s)
@@ -137,11 +311,36 @@ pub async fn shortcuts_create_game(st: State<'_, AppState>, game: String) -> Res
 }
 
 #[tauri::command]
-pub async fn shortcuts_remove_game(game: String) -> Result<shortcuts::State> { blocking(move || shortcuts::remove_game(&game)).await }
+pub async fn shortcuts_remove_game(game: String) -> Result<shortcuts::State> {
+    blocking(move || { sandbox::refuse(sandbox::NO_SHORTCUTS)?; shortcuts::remove_game(&game) }).await
+}
 
-/// The game the quickstart shortcut starts is now `game`: its icon follows.
+/// The game the quickstart shortcut starts is now `game`: its icon follows. A sandbox copy leaves the real shortcut
+/// alone.
 #[tauri::command]
 pub async fn shortcuts_follow(st: State<'_, AppState>, game: String) -> Result<()> {
+    if sandbox::on() { return Ok(()); }
     let (db, data) = (st.db.clone(), st.data_dir.clone());
     blocking(move || shortcuts::follow(&game, &*lock(&db)?, &data)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A checklist that can't be read is set aside before the page starts an empty one, and never over an earlier one.
+    #[test]
+    fn a_damaged_checklist_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("checks.json");
+        assert!(read_checks(&file).unwrap().is_null());
+        std::fs::write(&file, r#"{"v":1,"results":{"a":{"r":"pass"}}}"#).unwrap();
+        assert_eq!(read_checks(&file).unwrap()["results"]["a"]["r"], "pass");
+        for (text, kept) in [("{\"v\":1,", "checks.json.bad"), ("", "checks.json.bad2")] {
+            std::fs::write(&file, text).unwrap();
+            assert!(read_checks(&file).unwrap_err().to_string().contains(&format!("kept as {kept},")));
+            assert_eq!(std::fs::read_to_string(tmp.path().join(kept)).unwrap(), text);
+            assert!(read_checks(&file).unwrap().is_null());
+        }
+    }
 }

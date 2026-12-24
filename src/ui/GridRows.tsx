@@ -5,6 +5,7 @@
 // remembered: a grid opens with its first rows each time. gridKeys moves focus with the arrow keys in any row or grid
 // that wraps. Owner: UI kit.
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "./kit";
 import { t } from "../lib/i18n";
 import "./grid-rows.css";
@@ -25,9 +26,13 @@ export interface GridRows {
   toggle: (e: MouseEvent) => void;
 }
 
-/** Shows `start` rows of a grid of `total` items, and two more rows each time Show more is pressed. */
-export function useGridRows(start: number, total: number): GridRows {
-  const [cols, setCols] = useState(4);
+/** How many columns each kind of grid had last, so the next one draws the right number of items at once. */
+const lastCols = new Map<string, number>();
+
+/** Shows `start` rows of a grid of `total` items, and two more rows each time Show more is pressed. `kind` names grids
+ *  that are as wide as each other with columns alike. */
+export function useGridRows(start: number, total: number, kind: string): GridRows {
+  const [cols, setCols] = useState(() => lastCols.get(kind) ?? 4);
   const [rows, setRows] = useState(start);
   const grid = useRef<HTMLElement | null>(null);
   const ref = useCallback((el: HTMLElement | null) => {
@@ -36,16 +41,19 @@ export function useGridRows(start: number, total: number): GridRows {
     const measure = () => {
       const tracks = getComputedStyle(el).gridTemplateColumns;
       const n = tracks && tracks !== "none" ? tracks.split(" ").filter(Boolean).length : 0;
-      if (n) setCols(n);
+      if (!n) return;
+      lastCols.set(kind, n);
+      setCols(n);
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    // answers first with the page's own layout, before it is painted: the rows a wrong guess left short are there in
+    // the same frame, and nothing is measured while the page mounts
+    const ro = new ResizeObserver(() => flushSync(measure));
     ro.observe(el);
     return () => {
       ro.disconnect();
       if (grid.current === el) grid.current = null;
     };
-  }, []);
+  }, [kind]);
 
   const limit = rows * cols;
   const more = total > limit ? true : rows > start ? false : null;

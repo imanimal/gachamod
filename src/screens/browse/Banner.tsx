@@ -3,9 +3,10 @@
 // itself, and the wheel scrolls the page over it like anywhere else. The big arrows on its sides and the arrow keys
 // go round from the last slide to the first and back, a thumbnail under it goes straight to its slide, and a mouse
 // drag or a touch swipe turns one slide and comes to rest on it. Enter or a click opens a slide's mod page, I (X on a
-// controller) runs its main button, right-click gives the mod menu with Hide banner at the end. Not interested turns
+// controller) runs its main button, right-click gives the mod menu with Hide banner before Not interested. Not interested turns
 // the banner off, with Undo and a link to the switch that brings it back (Settings, GameBanana, Browse; Browse's
-// Filters has it too). Owner: BROWSE area.
+// Filters has it too). When GameBanana doesn't send the trending mods and nothing kept can show, a line says so with
+// Try again. Owner: BROWSE area.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, type GbCard } from "../../lib/gamebanana";
@@ -23,6 +24,7 @@ import { useQueueItem } from "./cardQueue";
 import { quickAction } from "./quickAction";
 import { openGbMod, useLibIndex, type LibIndex } from "./state";
 import { t, tn } from "../../lib/i18n";
+import { stillBusy } from "../../lib/clickWait";
 import "./banner.css";
 
 export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
@@ -31,16 +33,26 @@ export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
   const creators = useCreators();
   const hidden = useHiddenMods();
   const lib = useLibIndex(game);
-  const blocked = useMemo(() => Object.values(creators).filter((c) => c.blocked).map((c) => c.id).sort((a, b) => a - b), [creators]);
-  // `view` changes with the settings and as mods' ratings come in
-  const key = `${blocked.join(",")}|${hidden.join(",")}|${lib.byMod.size}`;
+  const blocked = useMemo(() => Object.values(creators).filter((c) => c.blocked).map((c) => c.id), [creators]);
+  // `view` changes with the settings and as mods' ratings come in: that only picks the slides again, it never loads
+  // them again (bannerPicks.ts)
   const ctx = useMemo<BannerContext>(() => ({
     game, gbId, view,
     shown: (c: GbCard) => !(c.submitter && blocked.includes(c.submitter.id)) && !hidden.includes(c.id) && view(c) !== "hide",
     installed: (id: number) => lib.byMod.has(id),
-  }), [game, gbId, key, view]); // eslint-disable-line react-hooks/exhaustive-deps
-  const slides = useBannerSlides(on, ctx, ctx);
-  if (!on || (slides && !slides.length)) return null;
+  }), [game, gbId, view, blocked, hidden, lib]);
+  const { slides, error, retry } = useBannerSlides(on, ctx);
+  if (!on) return null;
+  if (error) {
+    return (
+      <div className="gb-banner-fail" role="status">
+        <Icon name="warn" />
+        <span className="gb-banner-fail-t"><strong>{t("Couldn't get the trending mods")}</strong><span className="hint">{error}</span></span>
+        <Button size="sm" icon="refresh" onClick={retry}>{t("Try again")}</Button>
+        <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
+      </div>
+    );
+  }
   if (!slides) {
     return (
       <Waiting className="gb-banner-wait" what={t("Asking GameBanana for trending mods")}>
@@ -48,6 +60,7 @@ export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
       </Waiting>
     );
   }
+  if (!slides.length) return null;
   return <Slides game={game} slides={slides} lib={lib} view={view} />;
 }
 
@@ -97,7 +110,7 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
     const el = track.current;
     if (!el) return;
     const lefts = () => [...el.children].map((_, i) => leftOf(el, i));
-    let prev = el.scrollLeft, heading = 0, still = 0;
+    let prev: number | null = null, heading = 0, still = 0;
     let drag: { id: number; x: number; left: number; moved: boolean } | null = null;
     let dragged = false;
     // a drag or a swipe that stops between two slides goes on to the next one the way it was going, so each turns
@@ -111,7 +124,7 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
       if (to !== undefined) glideTo(el, "x", Math.min(to, max));
     };
     const onScroll = () => {
-      if (el.scrollLeft !== prev) heading = Math.sign(el.scrollLeft - prev);
+      if (prev !== null && el.scrollLeft !== prev) heading = Math.sign(el.scrollLeft - prev);
       prev = el.scrollLeft;
       const ls = lefts();
       let best = 0;
@@ -242,7 +255,7 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
   const tab = current ? 0 : -1;
   const open = () => openGbMod(card.id);
   const run = async () => {
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     setBusy(true);
     try { await quick.run(); } finally { setBusy(false); }
   };
@@ -251,8 +264,12 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); void run(); }
   };
-  // the mod's menu (its own Not interested hides the mod), then one for the banner, for keyboard and controller
-  const menu = (): MenuEntry[] => [...menuFor("gbmod", { game, card }), "-", { label: t("Hide banner"), icon: "hide", title: hideTip(), onClick: hideBanner }];
+  // the mod's menu with one for the banner before its last ones, Not interested and Hide mods from, for keyboard and controller
+  const menu = (): MenuEntry[] => {
+    const items = menuFor("gbmod", { game, card });
+    const last = items.lastIndexOf("-") + 1;
+    return [...items.slice(0, last), { label: t("Hide banner"), icon: "hide", title: hideTip(), onClick: hideBanner }, "-", ...items.slice(last)];
+  };
   return (
     <div className={`gb-banner-slide${blurred ? " is-nsfw" : ""}`} role="group" tabIndex={tab} data-pad-x aria-label={label}
       title={card.name} onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(menu)}>

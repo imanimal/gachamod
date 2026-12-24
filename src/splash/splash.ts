@@ -1,38 +1,41 @@
-// The opening screen: a solid colour with a one-line tip (splash/tips.ts) while the app renders and reads its games
-// behind it, then an intro reveals the app (a TV turning on for New Eridu, one file per theme in splash/intros). By
-// default it's the intro of the theme in use, which comes from the game's own theme unless another is picked;
-// Settings, General can pick any intro or turn it off ("gm.intro"). An intro from another theme plays in the theme's
-// colours (splash/tint.ts) unless that's turned off too. index.html paints the colour before any script
-// runs (html[data-splash]); App calls splashReady() once the games are read, and the intro plays once the first screen
-// is drawn with every picture in view decoded (lib/warmup.ts preloads each screen's pictures meanwhile), or after
-// MAX_HOLD whatever is still loading. Every intro plays at RATE, a fifth shorter than its own timings. A click,
-// Escape, Enter, Space or a controller button skips it; the Konami code's keys don't, so the code can be tried right
-// there. With Interface
-// animations off the tip still shows and the screen just fades. Owner: SHELL area.
+// The start and its opening. From the first moment the window shows the first screen (first.ts): the opening's own first
+// frame, and over it the name, a tip and a turning ring (on Windows the program shows it, src-tauri firstscreen.rs, over
+// this page; elsewhere the page does, `ownFirst` below). Behind it the app
+// loads and draws its first page. Then the opening gets ready: everything it draws is drawn once, unseen, because WebView2
+// compiles a shader the first time each kind of drawing is used, 40 to 300 ms each, and the frames wait for it. Only then
+// the words go and the opening plays, from its first frame to its last, over an app that already works.
+//
+// The opening is an intro that reveals the app (a TV turning on for New Eridu, one file per theme in splash/intros). By
+// default it's the intro of the theme in use, which comes from the game's own theme unless another is picked; Settings,
+// General can pick any intro or turn it off ("gm.intro"). An intro from another theme plays in the theme's colours
+// (splash/tint.ts) unless that's turned off too. index.html paints the intro's colour before any script runs
+// (html[data-splash]).
+// Nothing here takes the app's input: the stage lets clicks through and keys and buttons are only listened to. The first
+// one also hurries the intro off, from wherever it is. With Interface animations off the colour just fades to the app.
+// Work a start sets off by itself waits for `splashOver` (lib/warmup.ts, lib/scan.ts). Owner: SHELL area.
 import "./splash.css";
-import { konamiBusy } from "../lib/fun";
-import { pickTip, tipNodes } from "./tips";
 import type { Intro, IntroCtx } from "./types";
+import { stillOf } from "./draw";
 import { introTintOn, readTint } from "./tint";
 import { intro as plain } from "./intros/plain";
-import { t } from "../lib/i18n";
 
 // each game's intro (script and CSS) loads only when it plays; the plain one is always here, and stands in when one
 // fails to load
 const INTROS: Record<string, () => Promise<Intro>> = {
   plain: () => Promise.resolve(plain),
-  zzz: () => import("./intros/zzz.css").then(() => import("./intros/zzz")).then((m) => m.intro),
-  gi: () => import("./intros/gi.css").then(() => import("./intros/gi")).then((m) => m.intro),
-  hsr: () => import("./intros/hsr.css").then(() => import("./intros/hsr")).then((m) => m.intro),
-  ww: () => import("./intros/ww.css").then(() => import("./intros/ww")).then((m) => m.intro),
-  ef: () => import("./intros/ef.css").then(() => import("./intros/ef")).then((m) => m.intro),
-  pp: () => import("./intros/pp.css").then(() => import("./intros/pp")).then((m) => m.intro),
-  dot: () => import("./intros/dot.css").then(() => import("./intros/dot")).then((m) => m.intro),
-  default: () => import("./intros/default.css").then(() => import("./intros/default")).then((m) => m.intro),
+  zzz: () => Promise.all([import("./intros/zzz"), import("./intros/zzz.css")]).then(([m]) => m.intro),
+  gi: () => Promise.all([import("./intros/gi"), import("./intros/gi.css")]).then(([m]) => m.intro),
+  hsr: () => Promise.all([import("./intros/hsr"), import("./intros/hsr.css")]).then(([m]) => m.intro),
+  ww: () => Promise.all([import("./intros/ww"), import("./intros/ww.css")]).then(([m]) => m.intro),
+  ef: () => Promise.all([import("./intros/ef"), import("./intros/ef.css")]).then(([m]) => m.intro),
+  pp: () => Promise.all([import("./intros/pp"), import("./intros/pp.css")]).then(([m]) => m.intro),
+  hi3: () => Promise.all([import("./intros/hi3"), import("./intros/hi3.css")]).then(([m]) => m.intro),
+  dot: () => Promise.all([import("./intros/dot"), import("./intros/dot.css")]).then(([m]) => m.intro),
+  default: () => Promise.all([import("./intros/default"), import("./intros/default.css")]).then(([m]) => m.intro),
 };
 const loaded = new Map<string, Promise<Intro>>();
 /** The intro named `id`, loading it the first time. */
-function loadIntro(id: string): Promise<Intro> {
+export function loadIntro(id: string): Promise<Intro> {
   let p = loaded.get(id);
   if (!p) {
     p = (INTROS[id] ?? INTROS.plain!)().catch((e: unknown) => { loaded.delete(id); console.error("opening screen", e); return plain; });
@@ -40,24 +43,29 @@ function loadIntro(id: string): Promise<Intro> {
   }
   return p;
 }
-/** Every intro by name, for Settings. Each theme with one shares its id. */
-export const INTRO_LIST: Array<{ id: string; name: string }> = [
-  { id: "zzz", name: t("New Eridu") }, { id: "gi", name: t("Teyvat") },
-  { id: "hsr", name: t("Astral Express") }, { id: "ww", name: t("Solaris") },
-  { id: "ef", name: t("Talos-II") }, { id: "pp", name: t("Starsea") },
-  { id: "dot", name: t("Dot Matrix") },
-  { id: "default", name: t("Default") }, { id: "plain", name: t("Fade") },
-];
 /** An intro id as given, else the plain one. */
 export const introFor = (id: string | null | undefined) => (id && id in INTROS ? id : "plain");
 
-/** Longest the opening screen waits on the app before playing anyway (it has its own loading lines), so a slow disk
-    or network never keeps anyone on it. */
-const MAX_HOLD = 4000;
-/** Longest an intro may take before the shell takes the screen away itself. */
-const MAX_PLAY = 3200;
-/** Every intro plays at this speed (IntroCtx.rate): their timings are as designed, the whole opening a fifth shorter. */
+/** The least an intro is sped up: their own timings (Intro.length) run a quarter longer than they play. */
 const RATE = 1.25;
+/** The longest an opening takes (ms): a longer one plays that much faster. */
+const LONGEST = 1170;
+/** Longest an intro may take before the shell takes the screen away itself. */
+const MAX_PLAY = 2500;
+/** From the first input to the app alone. */
+const HURRY = 150;
+/** How many moments of an intro are drawn once before it plays, spread over its length. */
+const SHOTS = 14;
+/** Drawing those takes a quarter of a second on a graphics card that has seen them before. Past this it had shaders to
+ *  make, so the rest is looked for more closely. */
+const NEW_HERE = 1100;
+const FRAME = 1000 / 60;
+/** Longest the getting ready may take: past it the intro plays as it is. */
+const MAX_READY = 8000;
+/** An app that drew something but never said its first page is there gets its opening after this. */
+const NO_WORD = 8000;
+/** How fast an intro plays (IntroCtx.rate). */
+export const introRate = (i: Pick<Intro, "length" | "from">) => Math.max(RATE, ((i.length ?? 0) - (i.from ?? 0)) / LONGEST);
 
 // "gm.intro": "0" off, missing or "theme" the theme's own, else an intro id (index.html reads it too)
 const KEY = "gm.intro";
@@ -69,80 +77,213 @@ export function introPick(): IntroPick {
 }
 export function setIntroPick(p: IntroPick) {
   try { if (p === "theme") localStorage.removeItem(KEY); else localStorage.setItem(KEY, p === "off" ? "0" : p); } catch { /* no storage */ }
+  // the next start's first screen is that opening's (nextStart.ts)
+  window.dispatchEvent(new Event("gm-intro"));
 }
 /** The intro the theme in use has (a custom theme counts as its base; html[data-theme] is the base). */
 export const themeIntro = () => introFor(document.documentElement.dataset.theme);
 /** The intro that plays now: the one picked, else the theme's. */
 const introNow = () => { const p = introPick(); return p === "off" || p === "theme" ? themeIntro() : introFor(p); };
-
-// ── the app says it's ready ──
-
-let appReady = false;
-const waiters = new Set<() => void>();
-/** The games are read and the first screen has rendered (App). */
-export function splashReady() { appReady = true; waiters.forEach((f) => f()); waiters.clear(); }
-const whenReady = () => (appReady ? Promise.resolve() : new Promise<void>((res) => waiters.add(res)));
-/** Work the opening screen waits for (lib/warmup.ts: the pictures each screen shows), within MAX_HOLD. */
-const holds: Promise<unknown>[] = [];
-export function splashHold(p: Promise<unknown>) { if (showing) holds.push(p.catch(() => {})); }
-
-const inView = (el: Element) => {
-  const b = el.getBoundingClientRect();
-  return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth;
-};
-/** The pictures in view on the screen (behind the opening, or any time), or null while it still shows a Waiting line
-    or a picture that hasn't arrived. */
-export function drawnPictures(): HTMLImageElement[] | null {
-  const view = document.querySelector(".app > .view");
-  if (!view || [...view.querySelectorAll(".waiting")].some(inView)) return null;
-  const pics = [...view.querySelectorAll("img")].filter(inView);
-  return pics.some((i) => i.hasAttribute("data-loading") || (!!i.getAttribute("src") && !i.complete)) ? null : pics;
+/** The intro the next start plays, or none. */
+export const nextOpening = () => (introPick() === "off" ? null : introNow());
+/** What an intro draws with now. */
+export function lookNow(id: string | null): Pick<IntroCtx, "scheme" | "accent" | "tint" | "u"> {
+  const r = document.documentElement, css = getComputedStyle(r);
+  return {
+    scheme: r.dataset.scheme === "light" ? "light" : "dark",
+    accent: css.getPropertyValue("--game-accent").trim() || "#8b7cff",
+    u: parseFloat(css.fontSize) / 16,
+    // another theme's intro takes this theme's colours (the plain one already has them)
+    tint: id && id !== "plain" && id !== themeIntro() && introTintOn() ? readTint() : null,
+  };
 }
+
+// ── the program around the page ──
+
+interface Around { __gmFirst?: boolean; __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }
+const around = (): Around => (typeof window === "undefined" ? {} : (window as unknown as Around));
+/** The program's own first screen is over the page. A page that was loaded again has none. */
+const nativeFirst = () => around().__gmFirst === true && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type !== "reload";
+/** Straight to the program: this script loads before anything else, so it brings no client along. */
+const tell = (cmd: string, args?: Record<string, unknown>) => around().__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => undefined) ?? Promise.resolve(undefined);
+
+const SEED = "gm.first";
+/** What this start's first screen and opening throw their dice with, so the same stars stand in both: as kept with the
+ *  picture of it. */
+export const startSeed = (() => {
+  let kept: string | null = null;
+  try { if (nativeFirst()) kept = localStorage.getItem(SEED); } catch { /* no storage */ }
+  return Number(kept) || Math.floor(Math.random() * 2 ** 31);
+})();
+export function keepSeed(seed: number) { try { localStorage.setItem(SEED, String(seed)); } catch { /* no storage */ } }
+/** The window's size as this start opened it. */
+export const opened: [number, number] = typeof innerWidth === "undefined" ? [0, 0] : [innerWidth, innerHeight];
+
+/** The start's steps, for its line in the log (src-tauri start.rs): name and ms since 1970. */
+const steps: Array<[string, number]> = [];
+const step = (name: string) => { steps.push([name, performance.timeOrigin + performance.now()]); };
+
+// ── is the app there yet ──
+
+const root = () => document.getElementById("root")!;
+/** Resolves once the app has drawn something (its error page counts). */
+const drawn = new Promise<void>((res) => {
+  const app = typeof document === "undefined" ? null : document.getElementById("root");
+  if (!app) return;
+  const seen = new MutationObserver(() => { seen.disconnect(); res(); });
+  seen.observe(app, { childList: true });
+});
+let ready!: () => void;
+const pageThere = new Promise<void>((res) => { ready = res; });
+/** The app's first page is drawn, or what went wrong instead: the opening may start. */
+export const appReady = () => ready();
+
+let isOver = false;
+let over!: () => void;
+/** Resolves once the start's opening has ended, or there was none: from then on a wait shows (ui/WaitTip.tsx), and the
+ *  work a start sets off by itself begins. */
+export const splashOver = new Promise<void>((res) => { over = () => { isOver = true; res(); }; });
+export const openingOver = () => isOver;
+// a test has no window, so no opening to wait for
+if (typeof document === "undefined") over();
 
 const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
-const frame = () => new Promise<void>((res) => requestAnimationFrame(() => res()));
 const reduced = () => document.documentElement.dataset.motion === "reduced";
+/** The next frame's time. A window that draws none (minimized) answers anyway, after a while. */
+const frame = () => new Promise<number>((res) => {
+  const late = setTimeout(() => res(performance.now()), 400);
+  requestAnimationFrame((t) => { clearTimeout(late); res(t); });
+});
+/** Wait until frames come on time again, for `max` ms at most: what was just drawn is on screen and nothing is behind. */
+async function calm(max: number) {
+  const until = performance.now() + max;
+  let good = 0, last = await frame();
+  while (good < 3 && performance.now() < until) { const t = await frame(); good = t - last < 27 ? good + 1 : 0; last = t; }
+}
+
+/** The page's own first screen, where the program has none (Linux, a browser, a page loaded again). */
+function ownFirst(id: string | null): () => Promise<void> {
+  const gone = new AbortController();
+  let off: (() => Promise<void>) | undefined;
+  void import("./first").then((m) => m.showFirst(id, gone.signal)).then((f) => { off = f; }).catch((e: unknown) => console.warn("first screen", e));
+  return async () => { gone.abort(); await off?.(); };
+}
+
+/** Whether an earlier start in this window kept a game (index.html painted its look then). */
+export const keptGame = () => { try { return !!(localStorage.getItem("gm.game") || localStorage.getItem("gm.onlyGame")); } catch { return true; } };
+
+let started = false;
+/** At start, once: the first screen until the app has its first page, then the opening if index.html marked one. */
+export function startSplash() {
+  if (started) return;
+  started = true;
+  const id = document.documentElement.dataset.splash;
+  // the menu over a game, or an opening turned off where nothing covers the page
+  if (!id && !nativeFirst()) { over(); return; }
+  step("first script");
+  void start(id ? introFor(id) : null).catch((e: unknown) => console.error("opening screen", e)).finally(over);
+}
+
+async function start(id: string | null) {
+  // on its way while the app loads
+  if (id) void loadIntro(id);
+  const own = nativeFirst() ? null : ownFirst(id);
+  const uncover = async () => { await tell("first_screen_off"); await own?.(); };
+  await Promise.race([pageThere, drawn.then(() => sleep(NO_WORD))]);
+  step("app drawn");
+  // a window nobody can see (minimized, or a quickstart's) gets its opening when it's looked at; nothing waits for it
+  if (document.visibilityState === "hidden") {
+    over();
+    await new Promise<void>((res) => document.addEventListener("visibilitychange", () => res(), { once: true }));
+  }
+  let opening: Played | null = null;
+  if (id) opening = await run(id, false, async () => { step("opening ready"); await uncover(); });
+  else { await calm(1500); await uncover(); }
+  over();
+  const paint = performance.getEntriesByType("paint")[0];
+  if (paint) steps.push(["first picture", performance.timeOrigin + paint.startTime]);
+  void tell("start_done", { page: { steps, opening } });
+}
+
+/** Play the opening over the running app (Settings, "Play it"): the one picked, else the theme's. The button shows its
+ *  ring while the intro gets ready. */
+export function replaySplash(): void {
+  if (showing) return;
+  const id = introNow();
+  let go!: () => void;
+  const up = new Promise<void>((res) => { go = res; });
+  void run(id, true, async () => { go(); }).finally(go);
+  waitShows(up);
+}
+let waitShows: (ready: Promise<void>) => void = () => {};
+/** What shows that an opening played from Settings is getting ready: boot.tsx gives it the ring on the button. */
+export const onReplayWait = (f: typeof waitShows) => { waitShows = f; };
 
 let showing = false;
+/** How an opening went, for the log. */
+interface Played { id: string; from: number; to: number; frames: number; longest: number; slow: Array<[number, number]>; hurried: boolean }
 
-/** At start, before the app renders (main.tsx): show the opening screen if index.html marked one. Resolves once its
-    intro has loaded and the screen is up, so the app can render behind it. */
-export function startSplash(): Promise<void> {
-  const id = document.documentElement.dataset.splash;
-  if (!id) return Promise.resolve();
-  void run(introFor(id), false);
-  return loadIntro(introFor(id)).then(() => {});
-}
+const tidy = (app: HTMLElement) => { app.getAnimations().forEach((a) => a.cancel()); app.removeAttribute("style"); };
 
-/** Play the opening over the running app (Settings, "Play it"): the one picked, else the theme's. */
-export function replaySplash() {
-  if (!showing) void run(introNow(), true);
-}
-
-/** Whatever goes wrong, the screen goes away and the app takes clicks again. */
-async function run(id: string, replay: boolean) {
-  try { await show(id, replay); } catch (e) { console.error("opening screen", e); } finally {
-    document.querySelectorAll(".splash").forEach((s) => s.remove());
+/** Whatever goes wrong, the screen goes away. */
+async function run(id: string, replay: boolean, reveal: () => Promise<unknown>): Promise<Played | null> {
+  const app = root();
+  let shown = false;
+  const once = async () => { if (!shown) { shown = true; await reveal(); } };
+  showing = true;
+  try { return await show(id, replay, app, once); } catch (e) { console.error("opening screen", e); return null; } finally {
+    document.querySelectorAll(".splash, .splash-try").forEach((s) => s.remove());
     delete document.documentElement.dataset.splash;
     delete document.documentElement.dataset.splashTint;
+    tidy(app);
     showing = false;
+    await once();
   }
 }
 
-async function show(id: string, replay: boolean) {
-  showing = true;
-  const r = document.documentElement;
-  const t0 = performance.now();
-  // index.html's colour covers the screen while the intro loads
-  const intro = await loadIntro(id);
-  const app = document.getElementById("root")!;
-  const ac = new AbortController();
+const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
+/** What is at a point once the app stands in its place: an intro may hold it a little close, or squeezed to a line. */
+function under(app: HTMLElement, x: number, y: number): Element | null {
+  app.style.setProperty("transform", "none", "important");
+  const el = document.elementFromPoint(x, y);
+  app.style.removeProperty("transform");
+  return el;
+}
+/** The press's click goes to `el`, wherever the app was as it was pressed. A press let go outside the window makes no
+ *  click, so this ends with the press: soon after it's let go (its click comes at once), or at the next press or key. */
+function land(el: Element) {
+  const ends = ["pointerdown", "pointercancel", "keydown"];
+  const off = () => {
+    window.removeEventListener("click", on, true);
+    window.removeEventListener("pointerup", soon, true);
+    for (const e of ends) window.removeEventListener(e, off, true);
+  };
+  const soon = () => { setTimeout(off, 100); };
+  const on = (e: MouseEvent) => {
+    off();
+    if (el.contains(e.target as Node) || !el.isConnected) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    el.closest<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, view: window, detail: 1,
+      clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey }));
+  };
+  window.addEventListener("click", on, true);
+  window.addEventListener("pointerup", soon, true);
+  for (const e of ends) window.addEventListener(e, off, true);
+}
 
+// ── the stage ──
+
+/** An intro on its stage, held at its first frame until `go`. */
+interface Act { stage: HTMLElement; playing: Promise<void>; signal: AbortSignal; stop: () => void; speed: number; from: number; moving: () => Animation[]; at: (t: number) => void; go: () => void }
+
+/** Put `intro` on a stage in `host`, revealing `app`, and hold it where it starts. */
+function setStage(id: string, intro: Intro, look: ReturnType<typeof lookNow>, seed: number, host: HTMLElement, app: HTMLElement, there: Promise<void>): Act {
+  const ac = new AbortController(), { signal } = ac, { tint } = look;
   const stage = document.createElement("div");
   stage.className = "splash";
   stage.dataset.intro = id;
-  // another theme's intro takes this theme's colours (the plain one already has them)
-  const tint = id !== "plain" && id !== themeIntro() && introTintOn() ? readTint() : null;
+  stage.setAttribute("aria-hidden", "true");
   if (tint) {
     stage.dataset.tint = tint.light ? "light" : "dark";
     stage.style.setProperty("--splash-bg", tint.bg);
@@ -152,126 +293,149 @@ async function show(id: string, replay: boolean) {
     if (intro.bg) stage.style.setProperty("--splash-bg", intro.bg);
     if (intro.ink) stage.style.setProperty("--splash-ink", intro.ink);
   }
-  const pick = pickTip();
-  const tip = document.createElement("div");
-  tip.className = "splash-tip";
-  tip.setAttribute("role", "status");
-  tip.dataset.tip = pick.id;
-  tip.append(...tipNodes(pick));
-  stage.append(tip);
-  document.body.append(stage);
-  r.dataset.splash = "hold";
-
-  const accent = getComputedStyle(r).getPropertyValue("--game-accent").trim() || "#8b7cff";
-  const ctx: IntroCtx = { stage, tip, app, scheme: r.dataset.scheme === "light" ? "light" : "dark", accent, tint, signal: ac.signal, rate: RATE };
-  try { intro.build?.(ctx); } catch (e) { console.error("opening screen", e); }
-  // the tip shows once its fonts are in (never in a stand-in font), or after 480 ms at most
-  tip.dataset.wait = "";
-  const fonts = [tip.querySelector(".splash-tip-t"), tip.querySelector("kbd")].filter((el): el is Element => !!el)
-    .map((el) => { const s = getComputedStyle(el); return document.fonts.load(`${s.fontStyle} ${s.fontWeight} 16px ${s.fontFamily}`, el.textContent ?? ""); });
-  void Promise.race([Promise.all(fonts), sleep(480)]).catch(() => {}).then(() => { delete tip.dataset.wait; });
-  // while the intro plays, everything on the stage and the app's own reveal run at RATE, animations added later too
-  const speedUp = () => {
-    for (const a of [...stage.getAnimations({ subtree: true }), ...app.getAnimations()]) if (a.playbackRate !== RATE) a.playbackRate = RATE;
-  };
-
-  // skipping: a click, Escape, Enter, Space or a controller button (not the Konami code's keys). A tip's link (Ko-fi)
-  // opens instead: clicked, Tab then Enter or Space, or the controller's Y; the opening carries on meanwhile
-  let skip!: () => void;
-  const skipped = new Promise<"skip">((res) => { skip = () => res("skip"); });
-  const KONAMI_KEYS = /^(Arrow(Up|Down|Left|Right)|[abAB]|Shift|Control|Alt|Meta)$/;
-  const link = tip.querySelector<HTMLElement>(".splash-tip-link");
-  const onKey = (e: KeyboardEvent) => {
-    if (KONAMI_KEYS.test(e.key)) return;
-    if (link && (e.key === "Tab" || (document.activeElement === link && (e.key === "Enter" || e.key === " ")))) {
-      e.preventDefault(); e.stopImmediatePropagation();
-      if (e.key === "Tab") link.focus(); else link.click();
-      return;
-    }
-    if (e.key === "Escape" || e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopImmediatePropagation(); }
-    skip();
-  };
-  const onPointer = (e: Event) => {
-    if (link && e.target instanceof Node && link.contains(e.target)) { if (e.type === "contextmenu") e.preventDefault(); return; }
-    e.preventDefault(); e.stopPropagation(); skip();
-  };
-  window.addEventListener("keydown", onKey, true);
-  stage.addEventListener("pointerdown", onPointer);
-  stage.addEventListener("contextmenu", onPointer);
-  // controller: any button down now that wasn't down at the start; the D-pad, A and B only while no Konami code is going
-  const downAt = new Set<string>();
-  const pads = () => (navigator.getGamepads?.() ?? []).filter((p): p is Gamepad => !!p);
-  for (const p of pads()) p.buttons.forEach((b, i) => { if (b.pressed) downAt.add(`${p.index}:${i}`); });
-  let raf = 0;
-  const poll = () => {
-    for (const p of pads()) p.buttons.forEach((b, i) => {
-      const k = `${p.index}:${i}`;
-      if (!b.pressed) { downAt.delete(k); return; }
-      if (downAt.has(k)) return;
-      downAt.add(k);
-      if (i >= 12 && i <= 15) return;
-      if ((i === 0 || i === 1) && konamiBusy()) return;
-      if (i === 3 && link) { link.click(); return; }
-      skip();
-    });
-    if (r.dataset.splash === "play") speedUp();
-    raf = requestAnimationFrame(poll);
-  };
-  raf = requestAnimationFrame(poll);
-
-  const finish = () => {
-    ac.abort();
-    cancelAnimationFrame(raf);
-    window.removeEventListener("keydown", onKey, true);
-    stage.remove();
-    delete r.dataset.splash;
-    app.getAnimations().forEach((a) => a.cancel());
-    app.removeAttribute("style");
-    showing = false;
-  };
-
-  try {
-    // hold: long enough to read the tip, and until the app has its games and its first screen is drawn with every
-    // picture in view decoded (lib/warmup.ts preloads them while this shows)
-    const minHold = pick.hold ?? Math.min(2080, Math.max(1040, 560 + pick.text.length * 20.8));
-    const held = import.meta.env.DEV && new URLSearchParams(location.search).has("hold");
-    const ready = (async () => {
-      await Promise.all([replay ? null : whenReady(), sleep(minHold)]);
-      while (holds.length) await holds.shift();
-      let pics = drawnPictures();
-      while (!pics && performance.now() - t0 < MAX_HOLD) { await sleep(50); pics = drawnPictures(); }
-      await Promise.all((pics ?? []).map((i) => i.decode().catch(() => {})));
-      // the pointer on the tip's link, or focus on it: it's about to be clicked
-      while (link?.matches(":hover, :focus-visible") && performance.now() - t0 < MAX_HOLD) await sleep(50);
-      await frame(); await frame();
-    })();
-    const went = await Promise.race([skipped, ...(held ? [] : [ready, sleep(Math.max(MAX_HOLD, minHold))])]);
-
-    // a window nobody can see (minimized, or started in the background) skips the show
-    if (went !== "skip" && document.visibilityState === "hidden") { finish(); return; }
-    if (went !== "skip") {
-      r.dataset.splash = "play";
-      const playing = reduced()
-        ? stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: "ease-out", fill: "forwards" }).finished.then(() => {})
-        : intro.play(ctx);
-      speedUp();
-      const end = await Promise.race([playing.then(() => "done" as const, (e) => { console.error("opening screen", e); return "done" as const; }), skipped, sleep(MAX_PLAY)]);
-      if (end === "done") { finish(); return; }
-    }
-    // skipped (or the intro took too long): stop it where it is and fade out quickly
-    ac.abort();
-    r.dataset.splash = "out";
-    stage.getAnimations({ subtree: true }).forEach((a) => a.pause());
-    app.getAnimations().forEach((a) => a.cancel());
-    app.removeAttribute("style");
-    // a window that draws no frames never finishes the fade, so it ends on a timer too
-    const fade = stage.animate([{ opacity: getComputedStyle(stage).opacity }, { opacity: 0 }], { duration: 112, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
-    await Promise.race([fade, sleep(320)]);
-    finish();
-  } catch (e) {
-    console.error("opening screen", e);
-    finish();
+  host.append(stage);
+  const from = intro.from ?? 0, speed = introRate(intro);
+  const moving = () => [...stage.getAnimations({ subtree: true }), ...app.getAnimations()];
+  // the clock of what an intro draws itself: an animation of nothing, so it starts, stops and speeds up with the others
+  let clock: Animation | null = null;
+  const ctx: IntroCtx = { stage, app, ...look, seed, signal, now: () => Number(clock?.currentTime ?? from), drawn: there };
+  const act: Act = { stage, playing: Promise.resolve(), signal, stop: () => ac.abort(), speed, from, moving, at: () => {}, go: () => {} };
+  // a plain fade starts as it is called. With animations off it's the first screen's picture that fades
+  if (reduced() || id === "plain") {
+    const still = intro.first?.({ W: innerWidth, H: innerHeight, ...look, seed });
+    if (still) stage.append(stillOf(still, innerWidth, innerHeight, devicePixelRatio || 1).all);
+    act.go = () => { act.playing = plain.play(ctx); };
+    return act;
   }
+  intro.build?.(ctx);
+  // what already moves on the stage by itself (a twinkle) isn't on the intro's timeline
+  const still = new Set(moving());
+  clock = stage.animate([], { duration: 600_000 });
+  act.playing = intro.play(ctx);
+  const mine = () => moving().filter((a) => !still.has(a));
+  act.at = (t) => { for (const a of mine()) { a.pause(); a.currentTime = t; } };
+  act.go = () => { for (const a of mine()) { a.playbackRate = speed; a.play(); } };
+  act.at(from);
+  return act;
 }
 
-if (import.meta.env.DEV) (window as unknown as { gmSplash: (id?: string) => void }).gmSplash = (id) => { if (!showing) void run(id ? introFor(id) : introNow(), true); };
+/** What was drawn once already in this window: an intro in one look and size needs it only the first time. */
+const tried = new Set<string>();
+
+/** Draw an intro's moments once, unseen, so every shader, picture and font it needs is there when it plays. At the start
+ *  that happens under the first screen, with the app itself; later nearly see-through, with a stand-in for the app. */
+async function rehearse(id: string, intro: Intro, look: ReturnType<typeof lookNow>, app: HTMLElement | null) {
+  let host = document.body, on = app;
+  if (!on) {
+    host = document.createElement("div");
+    host.className = "splash-try";
+    host.setAttribute("aria-hidden", "true");
+    on = document.createElement("div");
+    on.className = "splash-try-app";
+    on.append(...["gachamod", "", ""].map((words) => { const e = document.createElement("p"); e.textContent = words; return e; }));
+    host.append(on);
+    document.body.append(host);
+  }
+  const act = setStage(id, intro, look, startSeed, host, on, Promise.resolve());
+  act.playing.catch(() => {});
+  const until = performance.now() + MAX_READY, end = intro.length ?? 0;
+  const shoot = async (t: number) => { act.at(t); await frame(); };
+  await calm(1500);
+  const t0 = performance.now();
+  for (let i = 0; i <= SHOTS && performance.now() < until; i++) await shoot(act.from + ((end - act.from) * i) / SHOTS);
+  await calm(Math.max(0, until - performance.now()));
+  // new to this graphics card: every frame it will play, as some of its turns last a frame or two, and a blur takes another
+  // shader for each few sizes it passes through
+  if (performance.now() - t0 > NEW_HERE) {
+    for (let t = act.from; t < end && performance.now() < until; t += FRAME * act.speed) await shoot(t);
+    await calm(Math.max(0, until - performance.now()));
+  }
+  act.stop();
+  act.moving().forEach((a) => a.cancel());
+  act.stage.remove();
+  if (app) tidy(app); else host.remove();
+}
+
+async function show(id: string, replay: boolean, app: HTMLElement, reveal: () => Promise<void>): Promise<Played | null> {
+  const r = document.documentElement;
+  // index.html's colour covers the window while the intro loads
+  const intro = await loadIntro(id);
+  // a window nobody can see (minimized, or started in the background) skips the show
+  if (document.visibilityState === "hidden") return null;
+  const look = lookNow(id), { tint } = look;
+  const same = [id, look.scheme, tint ? `${tint.bg}${tint.ink}${tint.mark}` : "", innerWidth, innerHeight, devicePixelRatio].join("|");
+  if (!reduced() && id !== "plain" && !tried.has(same)) { await rehearse(id, intro, look, replay ? null : app); tried.add(same); }
+  // the words it writes are in their font
+  await Promise.race([document.fonts?.ready, sleep(800)]);
+
+  const act = setStage(id, intro, look, replay ? Math.floor(Math.random() * 2 ** 31) : startSeed, document.body, app, Promise.resolve());
+  const { stage, signal, moving } = act;
+  r.dataset.splash = "play";
+  // its first frame is on screen before what covers it goes
+  await frame();
+  await calm(600);
+  await reveal();
+  // it stays there, for work/build/start/first-check.mjs
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("hold")) await new Promise(() => {});
+
+  let speed = act.speed;
+  const leaving = new Set<Animation>();
+  // everything on the stage and the app's own reveal run at the intro's speed, animations added later too
+  const speedUp = () => { for (const a of moving()) if (a.playbackRate !== speed && !leaving.has(a)) a.playbackRate = speed; };
+  act.go();
+  speedUp();
+
+  // the first input goes to the app like any other, and takes the intro off: it runs on, faster, as the stage fades,
+  // and the app goes the rest of the way to its place from where it is
+  let gone!: () => void;
+  const off = new Promise<void>((res) => { gone = res; });
+  let hurried = false;
+  const hurry = () => {
+    if (hurried) return;
+    hurried = true;
+    speed *= 3;
+    speedUp();
+    const { transform, transformOrigin, filter, opacity } = getComputedStyle(app);
+    const how: KeyframeAnimationOptions = { duration: HURRY, easing: "ease-out", fill: "forwards" };
+    leaving.add(app.animate([{ transform, transformOrigin, filter, opacity }, { transform: "none", transformOrigin, filter: "none", opacity: 1 }], how));
+    const fade = stage.animate([{ opacity: getComputedStyle(stage).opacity }, { opacity: 0 }], how);
+    leaving.add(fade);
+    // a window that draws no frames never finishes the fade, so it ends on a timer too
+    void Promise.race([fade.finished.catch(() => {}), sleep(HURRY * 2)]).then(gone);
+  };
+  window.addEventListener("keydown", (e) => { if (!/^(Shift|Control|Alt|Meta)$/.test(e.key)) hurry(); }, { capture: true, signal });
+  window.addEventListener("wheel", hurry, { capture: true, passive: true, signal });
+  window.addEventListener("pointerdown", (e) => {
+    const el = e.button === 0 && !hurried ? under(app, e.clientX, e.clientY) : null;
+    if (el && el !== e.target) land(el);
+    hurry();
+  }, { capture: true, signal });
+  // controller: any button that wasn't down at the start
+  const pads = () => (navigator.getGamepads?.() ?? []).filter((p): p is Gamepad => !!p);
+  const pressed = () => pads().flatMap((p) => p.buttons.flatMap((b, i) => (b.pressed ? [`${p.index}:${i}`] : [])));
+  let held = new Set(pressed());
+  // how its frames came
+  const t0 = performance.now(), times: number[] = [];
+  const tick = () => {
+    if (signal.aborted) return;
+    times.push(performance.now() - t0);
+    const now = pressed();
+    if (now.some((k) => !held.has(k))) hurry();
+    held = new Set(now);
+    speedUp();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  try {
+    // once hurried, only the fade ends it: the intro's own pieces may be done before
+    // (cut at its time limit on a slow PC, its pieces end with an AbortError, which is no fault)
+    const played = act.playing.catch((e: unknown) => { if ((e as Error)?.name !== "AbortError") console.error("opening screen", e); }).then(() => (hurried ? off : undefined));
+    await Promise.race([played, off, sleep(MAX_PLAY)]);
+  } finally { act.stop(); }
+  const gaps = times.map((t, i): [number, number] => [t - (times[i - 1] ?? 0), times[i - 1] ?? 0]);
+  const wall = performance.timeOrigin + t0;
+  return { id, from: wall, to: performance.timeOrigin + performance.now(), frames: times.length, longest: gaps.reduce((m, [g]) => Math.max(m, g), 0), slow: gaps.filter(([g]) => g > 34), hurried };
+}
+
+if (import.meta.env.DEV && typeof window !== "undefined") (window as unknown as { gmSplash: (id?: string) => void }).gmSplash = (id) => { if (!showing) void run(id ? introFor(id) : introNow(), true, async () => {}); };

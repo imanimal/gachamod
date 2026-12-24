@@ -34,8 +34,35 @@ export function registerReportDemo() {
     render_state: () => ({ on: on("render.log"), dir: "%APPDATA%\app.gachamod.desktop\logs\rendering", incidents: 0 }),
     feedback_send: async ({ feedback }) => {
       await demoWait(700);
-      if (!String((feedback as { text?: string }).text ?? "").trim()) throw new Error("Write something first");
+      const f = feedback as { text?: string; screenshot?: string };
+      if (!String(f.text ?? "").trim() && !f.screenshot) throw new Error("Write something first");
+      return demoReport("feedback", String(f.text ?? "").split("\n")[0]);
     },
+    // TESTING: reports, sandbox copies and the checklist (lib/api/report.ts `reports`, `sandbox`)
+    reports_list: ({ n }) => demoReports.slice(0, Number(n) || 20),
+    reports_dir: () => "%APPDATA%\\app.gachamod.desktop\\reports",
+    report_save: async ({ words, extra }) => {
+      await demoWait(300);
+      const r = demoReport("testing", String(words ?? "") || "checklist");
+      return { path: r.report, report: { summary: r.summary, kind: "testing", extra } };
+    },
+    sandbox_info: () => (location.hash.includes("sandbox") ? { root: "%TEMP%\\gachamod-sandboxes\\20261221-120000-fresh-all", data: "%TEMP%\\gachamod-sandboxes\\20261221-120000-fresh-all\\data" } : null),
+    sandbox_managers: () => [
+      { key: "jasm", name: "JASM", games: ["gi", "hsr", "zzz", "ww"] }, { key: "xxmi", name: "XXMI Launcher only", games: ["gi", "zzz"] },
+      { key: "imm", name: "Inazuma Mod Manager", games: ["gi"] },
+    ],
+    sandbox_list: () => [...sandboxes],
+    sandbox_start: async ({ kind, games, manager, from }) => {
+      await demoWait(900);
+      const gs = (games as string[]).length ? (games as string[]) : ["gi", "hsr", "zzz", "ww", "hi3", "ef"];
+      const made = { root: `%TEMP%\\gachamod-sandboxes\\20261221-12${String(sandboxes.length).padStart(2, "0")}00-${String(kind)}-${gs[0]}`, kind, games: gs, manager: manager ?? null, from: from ?? null, mods: kind === "fresh" ? 0 : 42, made: Date.now() };
+      sandboxes.unshift(made);
+      return made;
+    },
+    sandbox_open: async () => { await demoWait(300); },
+    sandbox_close: () => undefined,
+    tests_get: () => checks,
+    tests_set: ({ state: s }) => { checks = s; },
     admin_state: () => ({ elevated: false, always }),
     admin_set_always: ({ on: v }) => { always = !!v; return { elevated: false, always }; },
     shortcuts_state: () => linkState(),
@@ -79,3 +106,17 @@ export function registerReportDemo() {
 }
 
 const asked = new Map<string, number>();
+
+// TESTING: what the demo's reports folder, sandboxes and checklist hold
+let checks: unknown = null;
+const sandboxes: Array<Record<string, unknown>> = [];
+const demoReports: Array<{ path: string; id: string; kind: string; time: string; summary: string }> = [
+  { path: "%APPDATA%\\app.gachamod.desktop\\reports\\20261221-101500-120-crash.json", id: "20261221-101500-120-crash", kind: "crash", time: "2026-12-21T10:15:00Z", summary: "crash 1.0.0 on exit crash: the run ended without quitting [1 error]" },
+];
+function demoReport(kind: string, first: string) {
+  const d = new Date();
+  const id = `${d.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${String(d.getMilliseconds()).padStart(3, "0")}-${kind}`;
+  const item = { path: `%APPDATA%\\app.gachamod.desktop\\reports\\${id}.json`, id, kind, time: d.toISOString(), summary: `${kind} demo on ${location.hash || "library"}: ${first.slice(0, 120)}` };
+  demoReports.unshift(item);
+  return { report: item.path, summary: item.summary };
+}

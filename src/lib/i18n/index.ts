@@ -6,7 +6,7 @@
 // toast helpers) still works: english(text) gives the words back. docs/i18n.md has the rules for adding text.
 import { createElement, Fragment, type ReactNode } from "react";
 
-export type Lang = "en" | "zh-CN" | "es" | "pt-BR" | "ru";
+export type Lang = "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "pt-BR" | "ru";
 /** What the Language setting holds: a language, or "auto" to follow Windows. */
 export type LangChoice = Lang | "auto";
 
@@ -14,6 +14,9 @@ export type LangChoice = Lang | "auto";
 export const LANGS: Array<{ id: Lang; name: string; english: string }> = [
   { id: "en", name: "English", english: "English" },
   { id: "zh-CN", name: "简体中文", english: "Chinese (Simplified)" },
+  { id: "zh-TW", name: "繁體中文", english: "Chinese (Traditional)" },
+  { id: "ja", name: "日本語", english: "Japanese" },
+  { id: "ko", name: "한국어", english: "Korean" },
   { id: "es", name: "Español", english: "Spanish" },
   { id: "pt-BR", name: "Português (Brasil)", english: "Portuguese (Brazil)" },
   { id: "ru", name: "Русский", english: "Russian" },
@@ -25,7 +28,8 @@ export type Catalog = Record<string, Entry>;
 // only the language in use is loaded (each catalog is about 400 KB); modules that import this wait for it. Each comes
 // in as one string for JSON.parse, which starts faster than the same catalog as a script object.
 const CATALOGS: Record<Exclude<Lang, "en">, () => Promise<{ default: string }>> = {
-  "zh-CN": () => import("./zh-CN.json?raw"), es: () => import("./es.json?raw"), "pt-BR": () => import("./pt-BR.json?raw"), ru: () => import("./ru.json?raw"),
+  "zh-CN": () => import("./zh-CN.json?raw"), "zh-TW": () => import("./zh-TW.json?raw"), ja: () => import("./ja.json?raw"), ko: () => import("./ko.json?raw"),
+  es: () => import("./es.json?raw"), "pt-BR": () => import("./pt-BR.json?raw"), ru: () => import("./ru.json?raw"),
 };
 
 const KEY = "gm.lang";
@@ -37,7 +41,9 @@ export function systemLang(): Lang {
   for (const raw of list) {
     const tag = (raw ?? "").toLowerCase();
     if (tag === "zh" || tag.startsWith("zh-cn") || tag.startsWith("zh-sg") || tag.startsWith("zh-hans")) return "zh-CN";
-    if (tag.startsWith("zh")) continue; // Traditional Chinese readers get English until zh-TW exists
+    if (tag.startsWith("zh")) return "zh-TW"; // Taiwan, Hong Kong, Macau, zh-Hant
+    if (tag.startsWith("ja")) return "ja";
+    if (tag.startsWith("ko")) return "ko";
     if (tag.startsWith("es")) return "es";
     if (tag.startsWith("pt")) return "pt-BR";
     if (tag.startsWith("ru")) return "ru";
@@ -156,12 +162,17 @@ export function tx(key: string, params: Record<string, ReactNode>): ReactNode {
   return createElement(Fragment, null, ...parts);
 }
 
-/** Separately translated sentences as one text: joined by a space, or by nothing in Chinese. */
-export const sentences = (parts: string[]): string => parts.join(lang === "zh-CN" ? "" : " ");
+/** Chinese and Japanese end a sentence with 。 and put no space before the next one. */
+const fullStop = lang === "zh-CN" || lang === "zh-TW" || lang === "ja";
+/** What goes between two sentences. */
+export const sentenceGap = fullStop ? "" : " ";
+
+/** Separately translated sentences as one text: joined by a space, or by nothing in Chinese and Japanese. */
+export const sentences = (parts: string[]): string => parts.join(sentenceGap);
 
 /** Lines without their full stops as one text: "A. B" in English, "A。B" in Chinese. `end` adds the last stop. */
 export const stops = (parts: string[], end = false): string => {
-  const stop = lang === "zh-CN" ? "。" : ". ";
+  const stop = fullStop ? "。" : ". ";
   return parts.join(stop) + (end && parts.length ? stop.trimEnd() : "");
 };
 
@@ -170,37 +181,110 @@ export const english = (text: string): string => back.get(text) ?? text;
 
 // ── messages from the backend ──
 
-interface Pattern { re: RegExp; names: string[]; key: string }
-let patterns: Pattern[] | null = null;
-function compiled(): Pattern[] {
-  return patterns ??= BACKEND.map((key) => {
-    const names: string[] = [];
-    const src = key.split(/(\{\w+\})/).map((part) => {
-      const m = /^\{(\w+)\}$/.exec(part);
-      if (!m) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      names.push(m[1]);
-      // a placeholder never runs past the end of a sentence, so "Installed {name}" can't swallow the notes after it
-      return "((?:(?![.!?] ).)+?)";
-    }).join("");
-    return { re: new RegExp(`^${src}$`, "s"), names, key };
+// What a placeholder holds goes by its name. One that isn't in these lists holds a name somebody gave (a mod, a profile,
+// a folder, a file), a key or a number, and shows as it is: a profile called "Home" isn't the page, nor is the Home key.
+/** Another message of the backend, or Windows' own words. */
+const MESSAGE = /^(?:e|err|error|message|reason)$/;
+/** The app's own words or a game's name: "an hour", "The game", "Genshin Impact". */
+const OURS = /^(?:does|game|manager|provider|site|wait|what)$/;
+/** Names in a list: "a.dds, b.dds, and 2 more". */
+const LIST = /^(?:files|folders|inis|list|mods|parts|sections|slots)$/;
+/** Lists of names the word "and" is never in: ini files, sections, texture slots. */
+const NO_AND = /^(?:inis|list|sections|slots)$/;
+/** What the backend writes in place of a name it doesn't know. */
+const NAMELESS = new Set(["the mod", "That mod", "the skin showing", "the fixer", "the game's exe"]);
+
+/** `around`: for a pattern with another message in it, what comes before that message (`head`, then the fixed words
+ *  `gap`) and after it (`tail`). */
+interface Pattern { key: string; names: string[]; re: RegExp; around?: { head: RegExp; gap: string; tail: string } }
+// a placeholder never runs past the end of a sentence, so "Installed {name}" can't swallow the notes after it. What
+// Windows adds to its own ("Access is denied. (os error 5)") belongs to that sentence
+const END = "[.!?] (?!\\(os error )";
+const PART = `((?:(?!${END}).)+?)`;
+const shape = (key: string) => `^${key.split(/(\{\w+\})/).map((part) => (/^\{\w+\}$/.test(part) ? PART : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`;
+let patterns: { all: Pattern[]; outer: Pattern[] } | null = null;
+/** How much of a pattern is its own words. The one with the most is tried first, so "Copying gachamod ({done} of
+ *  {total} MB)" never loses to "Copying {name}", wherever the two are in the list. */
+const ownWords = (key: string) => key.replace(/\{\w+\}/g, "").length;
+/** The patterns, and of those the ones with another message in them: first the ones with a fixed beginning. */
+function compiled() {
+  if (patterns) return patterns;
+  const all = [...BACKEND].sort((a, b) => ownWords(b) - ownWords(a)).map((key): Pattern => {
+    const names = [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
+    const p: Pattern = { key, names, re: new RegExp(shape(key), "s") };
+    const inner = names.find((n) => MESSAGE.test(n));
+    const [before = "", tail = "{"] = inner ? key.split(`{${inner}}`) : [];
+    if (tail.includes("{")) return p;
+    const at = before.lastIndexOf("}") + 1;
+    return { ...p, around: { head: new RegExp(shape(before.slice(0, at)), "s"), gap: before.slice(at), tail } };
   });
+  const outer = all.filter((p) => p.around);
+  return patterns = { all, outer: [...outer.filter((p) => !p.key.startsWith("{")), ...outer.filter((p) => p.key.startsWith("{"))] };
+}
+
+/** A list the backend wrote, joined the way this language joins one. Two names joined by a bare "and" can also be one
+ *  name ("Black and White"), so those only count where that can't be. */
+function listed(name: string, text: string): string | undefined {
+  const cut = text.lastIndexOf(", and ");
+  const two = NO_AND.test(name) ? text.split(" and ") : [];
+  const items = cut > 0 ? [...text.slice(0, cut).split(", "), text.slice(cut + 6)] : two.length === 2 ? two : null;
+  if (!items) return undefined;
+  const more = /^(\d+) more$/.exec(items[items.length - 1]);
+  if (more) items.splice(-1, 1, tn(Number(more[1]), "{n} more", "{n} more"));
+  return new Intl.ListFormat(lang, { type: "conjunction" }).format(items);
+}
+
+/** A pattern's translation with what each placeholder holds, in the user's language where that isn't a name. */
+function put(p: Pattern, held: string[]): string | undefined {
+  const tr = lookup(p.key);
+  return tr && fill(tr, Object.fromEntries(p.names.map((name, i) => {
+    const text = held[i]!;
+    return [name, (OURS.test(name) || NAMELESS.has(text) ? lookup(text) : LIST.test(name) ? listed(name, text) : undefined) ?? text];
+  })));
+}
+
+/** `text` as `p` with a message gachamod knows in it, which can be several sentences: "Couldn't move Bunny: The drive is
+ *  full. Free some space, then try again". A name can have the words in it that come before the message ("Re: Zero"), so
+ *  each place they are at counts. */
+function carrying(p: Pattern, text: string): string | undefined {
+  const { head, gap, tail } = p.around!, end = text.length - tail.length;
+  if (!text.endsWith(tail)) return undefined;
+  for (let i = text.indexOf(gap); i >= 0 && i + gap.length < end; i = text.indexOf(gap, i + 1)) {
+    const m = head.exec(text.slice(0, i));
+    const said = m ? whole(text.slice(i + gap.length, end)) : undefined;
+    if (said !== undefined) return put(p, [...m!.slice(1), said]);
+  }
+  return undefined;
 }
 
 /** One sentence or a whole message, if a catalog line or pattern covers it. */
 function backendOne(text: string): string | undefined {
   const exact = lookup(text);
   if (exact) return exact;
-  for (const p of compiled()) {
+  const { all, outer } = compiled();
+  // a message with another one in it goes first. The one inside fits a pattern too, and one that starts with a name
+  // would take everything before it for the name ("Couldn't change Bunny: Bunny")
+  for (const p of outer) {
+    const said = carrying(p, text);
+    if (said !== undefined) return said;
+  }
+  for (const p of all) {
     const m = p.re.exec(text);
-    if (!m) continue;
-    const tr = lookup(p.key);
-    if (!tr) return undefined;
-    const params: Params = {};
-    // a game name or another known phrase inside the message is translated too
-    p.names.forEach((name, i) => { params[name] = lookup(m[i + 1]) ?? m[i + 1]; });
-    return fill(tr, params);
+    if (m) return put(p, m.slice(1));
+  }
+  // what Windows said, or a path, in brackets after a message that stands without it (error.rs Detailed)
+  for (let i = text.endsWith(")") ? text.indexOf(" (") : -1; i > 0; i = text.indexOf(" (", i + 1)) {
+    const said = whole(text.slice(0, i)), raw = text.slice(i + 2, -1);
+    if (said !== undefined) return `${said} (${whole(raw) ?? raw})`;
   }
   return undefined;
+}
+/** The same for a message that may keep its full stop, which its pattern may not have. */
+function whole(text: string): string | undefined {
+  const hit = backendOne(text);
+  if (hit !== undefined || !text.endsWith(".")) return hit;
+  const bare = backendOne(text.slice(0, -1));
+  return bare === undefined ? undefined : /[.!?。！？]$/.test(bare) ? bare : bare + (fullStop ? "。" : ".");
 }
 
 /** A message from the backend (an error, a toast it sent) in the user's language. Unknown text stays English. */
@@ -209,25 +293,18 @@ export function tb(text: string): string {
   let out = backendOne(text);
   if (out === undefined) {
     // several sentences joined: translate the ones we know
-    const sentences = text.split(/(?<=[.!?])\s+/);
+    const sentences = text.split(/(?<=[.!?])\s+(?!\(os error )/);
     if (sentences.length > 1) {
-      // a sentence cut from a message keeps its full stop, which its pattern may not have
-      const one = (s: string) => {
-        const hit = backendOne(s);
-        if (hit !== undefined || !s.endsWith(".")) return hit;
-        const bare = backendOne(s.slice(0, -1));
-        return bare === undefined ? undefined : /[.!?。！？]$/.test(bare) ? bare : bare + (lang === "zh-CN" ? "。" : ".");
-      };
       // take the longest run of sentences a pattern knows, so a two-sentence message joined to another still matches
       const done: string[] = [];
       let known = false;
       for (let i = 0; i < sentences.length;) {
         let j = sentences.length;
         let hit: string | undefined;
-        for (; j > i; j--) if ((hit = one(sentences.slice(i, j).join(" "))) !== undefined) break;
+        for (; j > i; j--) if ((hit = whole(sentences.slice(i, j).join(" "))) !== undefined) break;
         if (hit !== undefined) { done.push(hit); known = true; i = j; } else { done.push(sentences[i]); i++; }
       }
-      if (known) out = done.join(lang === "zh-CN" ? "" : " ");
+      if (known) out = done.join(sentenceGap);
     }
   }
   if (out === undefined) return text;

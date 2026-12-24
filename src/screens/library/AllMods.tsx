@@ -10,6 +10,7 @@ import { useProgress } from "../../lib/progress";
 import { go } from "../../lib/store";
 import { Icon, type IconName } from "../../ui/Icon";
 import { Button, Empty, PageHeader, SearchField, formatBytes } from "../../ui/kit";
+import { WaitTip } from "../../ui/WaitTip";
 import { Popover } from "../../ui/Popover";
 import { Portrait } from "../../ui/Portrait";
 import type { RosterChar } from "../characters/roster";
@@ -17,7 +18,8 @@ import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModGrid } from "./ModGrid";
 import { charPick, typePick, useModsView, useVisible, type ModsView, type Pick } from "./modFilters";
 import { ModTools, NoMatch } from "./ModTools";
-import { matcher } from "./SideSearch";
+import { placeMatcher, searchNames } from "./charSearch";
+import { ModsNotices } from "./ModsNotices";
 
 const labelOrder = new Intl.Collator(undefined, { sensitivity: "base" });
 
@@ -34,7 +36,7 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
 }) {
   const gid = game.id;
   const { visible, kinds } = useVisible(mods);
-  const v = useModsView(gid, visible, kinds, true);
+  const v = useModsView(gid, visible, kinds, "all");
   const icons = useMemo(() => new Map((roster ?? []).map((x) => [x.name.toLowerCase(), x.icon])), [roster]);
   const size = useMemo(() => v.own.reduce((n, m) => n + m.sizeBytes, 0), [v.own]);
   // only the empty list's Rescan button draws the fill, so a full grid doesn't redraw on every scan step
@@ -42,7 +44,7 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
   const sub = failure ? undefined : !loaded && !mods.length ? t("Reading the Mods folder")
     : tn(v.own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: v.counts.on, size: formatBytes(size) });
 
-  const empty = !visible.length ? (
+  const empty = !visible.length ? <>
     <Empty icon="mods" title={t("No mods yet")}
       actions={<>
         <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
@@ -50,9 +52,13 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
       </>}>
       {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
     </Empty>
-  ) : <NoMatch v={v} />;
+    {scanning && <WaitTip />}
+  </> : <NoMatch v={v} />;
 
-  const content = failure ?? <ModGrid game={gid} mods={v.shown} all={mods} setMods={setMods} view={v.prefs.view} loading={!loaded && !mods.length} icons={icons} empty={empty} bar />;
+  const content = failure ?? <>
+    <ModsNotices game={gid} ready={loaded} />
+    <ModGrid game={gid} mods={v.shown} all={mods} setMods={setMods} view={v.prefs.view} loading={!loaded && !mods.length} icons={icons} empty={empty} bar />
+  </>;
   return (
     <>
       <PageHeader title={t("Mods")} icon="mods" sub={sub}
@@ -120,8 +126,9 @@ function PickFilter({ game, roster, visible, kinds, v }: {
   if (!entries.length) return null;
 
   const names = picks.map((p) => entries.find((e) => e.key === p)?.label ?? p.slice(p.indexOf(":") + 1));
-  const fits = matcher(find);
-  const listed = fits ? entries.filter((e) => fits(e.label)) : entries;
+  // the same search as a character's page's list: other names and groups count (charSearch.ts)
+  const fits = placeMatcher(find);
+  const listed = fits ? entries.filter((e) => fits(e.portrait ? searchNames(game, e.label) : [e.label, e.title ?? ""])) : entries;
   const toggle = (key: Pick) => change((now) => (now.includes(key) ? now.filter((p) => p !== key) : [...now, key]));
   const close = () => { setAnchor(null); setFind(""); };
 

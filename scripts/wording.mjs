@@ -39,11 +39,16 @@ export const WORDING = [
   [/\b(we won'?t (ask|judge|tell)|no judge?ment|you did this to yourself)\b/, "jokey aside: say what it does and stop"],
 ];
 
+/** For pages, posts and release notes on top of WORDING: a sentence that starts with "It" leaves out what it is about. */
+export const PAGES = [
+  [/(^|["\u0027`>]|[.!?]\s+)It(\u0027s|&apos;s| [a-z]+)/, "sentence starts with \"It\": name the thing, or tell the reader what to do", "m"],
+];
+
 /** Each problem as "<the words>: <why>". */
-export function wordingProblems(text) {
+export function wordingProblems(text, rules = WORDING) {
   const out = [];
-  for (const [re, why] of WORDING) {
-    const m = new RegExp(re.source, "i").exec(text);
+  for (const [re, why, flags = "i"] of rules) {
+    const m = new RegExp(re.source, flags).exec(text);
     if (m) out.push(`"${m[0].trim()}": ${why}`);
   }
   return out;
@@ -52,7 +57,7 @@ export function wordingProblems(text) {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replaceAll("\\", "/").split("/").pop())) {
   let bad = 0;
   for (const f of process.argv.slice(2)) {
-    for (const p of wordingProblems(readFileSync(f, "utf8"))) { console.log(`${f}: ${p}`); bad++; }
+    for (const p of wordingProblems(readFileSync(f, "utf8"), [...WORDING, ...PAGES])) { console.log(`${f}: ${p}`); bad++; }
   }
   process.exit(bad ? 1 : 0);
 }

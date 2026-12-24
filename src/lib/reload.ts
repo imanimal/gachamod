@@ -1,17 +1,19 @@
 // Changes a running game hasn't loaded yet, and "Reload mods in game". Turning mods on and off is live; a change that
-// needs the game's reload key (a fix, an ini edit, a mod the game didn't load) never takes the game's window and never
-// presses the key by default: the title bar shows one steady "Press F10 in game to load the change" line until the
-// game reloaded (shell/ReloadWaiting.tsx). The player reloads with the game's key, or asks gachamod to: the shortcut
+// needs the game's reload key (a fix, an ini edit, a mod the game didn't load) never takes the game's window, and gachamod
+// doesn't press the key for it: the title bar shows one steady line (shell/ReloadWaiting.tsx). Only what the player did in
+// the menu over the game, or asked to see there, reloads by itself ("Reload automatically", on unless turned off). The
+// player reloads with the game's key, or asks gachamod to: the shortcut
 // (F10 in gachamod's window unless changed in Settings, Hotkeys), View + X on a controller, the palette, or the line.
-// Opt-in: "Reload when you go back" presses the key when the game is next in front, and "Reload the game after each
-// change" (Settings, Mods) brings it forward. Backend: gacha-core devtools.rs. Owner: SYSTEM area.
+// Opt-in: "Reload the game after each change" (Settings, Mods) brings the game forward for it. Backend: gacha-core devtools.rs. Owner: SYSTEM area.
 import { useSyncExternalStore } from "react";
 import { dev, errorText, type GameId, type GameState } from "./api";
 import { allGames, currentGame, useGames } from "./store";
 import { pref, reloadShortcutPref } from "./prefs";
 import { registerCommands } from "./search";
 import { english, t } from "./i18n";
+import { gameName } from "./games";
 import { toast } from "../ui/toast";
+import { pressNow, stillOn, type Job } from "./clickWait";
 
 // ── which running games have changes waiting ──
 
@@ -41,14 +43,14 @@ export function useReloadWaiting(): GameState[] {
   return games.filter((g) => g.running && set.has(g.id)).sort((a, b) => Number(b.id === cur) - Number(a.id === cur));
 }
 
-/** The saved "<game>.autoReload": only "1" is on. Installs that never changed it (nothing saved) get the default, off. */
-export const autoReloadOf = (raw: string): boolean => raw === "1";
+/** The saved "<game>.autoReload": only "0" is off. Installs that never changed it (nothing saved) get the default, on. */
+export const autoReloadOf = (raw: string): boolean => raw !== "0";
 
-/** A game's "Reload when you go back": gachamod presses the reload key when the game is next in front after a change.
- *  Off unless the player turned it on: on/off is live, and other changes show the steady "Press F10" line until the
- *  game reloaded. The same setting on Settings' Mods and In game pages and in Files and logs. */
+/** A game's "Reload automatically": gachamod presses the reload key after a change made in the menu over the game, when the
+ *  change needs it. On unless the player turned it off. The same setting in that menu,
+ *  on Settings' Mods and In game pages and in Files and logs. */
 export const autoReloadPref = (game: GameId) =>
-  pref<boolean>(`${game}.autoReload`, false, autoReloadOf, (v) => (v ? "1" : "0"));
+  pref<boolean>(`${game}.autoReload`, true, autoReloadOf, (v) => (v ? "1" : "0"));
 
 /** A game's "Load only skins you'll switch to soon" ("<game>.livePreload" = "soon", gacha-core live.rs `PRELOAD`):
  *  the game loads the mods on now, favourites, profile members and the on-screen and recent characters' skins, and
@@ -74,12 +76,14 @@ function target(): GameState | null {
 }
 
 let busy = false;
+let busyFor: Job | null = null;
 /** Bring the game to the front and load what changed: held live skins by keys, changed files by the game's reload key. */
 export async function reloadInGame(game?: GameState | null) {
   const g = game ?? target();
   if (!g?.running) { toast(t("No game is running")); return; }
-  if (busy) return;
+  if (busy) { stillOn(busyFor); return; }
   busy = true;
+  busyFor = pressNow();
   try { await dev.reload(g.id); } catch (e) { toast(errorText(e), true); } finally { busy = false; }
 }
 
@@ -118,6 +122,6 @@ registerCommands("system.reload", () => {
   return [{
     id: "act:reload-in-game", title, section: "Actions", icon: "refresh", priority: 6,
     keywords: `${english(title) === title ? "" : english(title)} reload refresh f10 load apply changes game front focus switch back`,
-    hint: reloadShortcutPref.get() || undefined, where: g ? g.name : undefined, run: () => void reloadInGame(),
+    hint: reloadShortcutPref.get() || undefined, where: g ? gameName(g) : undefined, run: () => void reloadInGame(),
   }];
 });

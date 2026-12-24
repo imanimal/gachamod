@@ -62,7 +62,12 @@ export function useBackendRoster(game: GameId): Character[] | null {
   useEffect(() => {
     let live = true;
     setList(cache.get(game) ?? null);
-    charactersApi.list(game).then((l) => { cache.set(game, l); if (live) setList(l); }).catch(() => { if (live) setList((x) => x ?? []); });
+    charactersApi.list(game).then((l) => {
+      // the same characters stay the same list, so the roster isn't drawn a second time on every visit
+      const had = cache.get(game), same = had && JSON.stringify(had) === JSON.stringify(l) ? had : l;
+      cache.set(game, same);
+      if (live) setList(same);
+    }).catch(() => { if (live) setList((x) => x ?? []); });
     return () => { live = false; };
   }, [game, tick]);
   useEffect(() => {

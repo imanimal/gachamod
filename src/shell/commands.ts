@@ -4,10 +4,10 @@
 import { errorText, games as gamesApi, library, shell, type GameId, type GameState } from "../lib/api";
 import { charNoun, gameName, gameShort } from "../lib/games";
 import { english, t, tn } from "../lib/i18n";
-import { canRedo, canUndo, record, redo, undo } from "../lib/history";
+import { entries as historySteps, canRedo, canUndo, record, redo, undo } from "../lib/history";
 import { settingPlace } from "../lib/where";
 import { adultPresetOf, setAdultPreset, type AdultPreset } from "../lib/prefs";
-import { allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
+import { goIndex, recentPages, allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
 import { registerCommands, type Command } from "../lib/search";
 import { openKofi } from "../lib/support";
 import { registerMenu, type MenuEntry } from "../ui/ContextMenu";
@@ -17,6 +17,8 @@ import { play } from "../screens/home/PlayButton";
 import { refreshGameIcon } from "../ui/GameBadge";
 import { sideCollapsed, toggleHelp, toggleSide } from "./state";
 import { openActivity } from "./Activity";
+import { pageName, VIEW_INFO } from "./names";
+import { timeAgo } from "../ui/kit";
 import { shuffleOutfits } from "../screens/library/shuffle";
 import { checkingUpdates, findUpdates, scanMods, scanningMods, updateCheck, updatesText } from "../screens/library/data";
 
@@ -124,8 +126,9 @@ const PAGES: Array<{ route: Route; title: (g: GameId | null) => string; keywords
   { route: { view: "library", tab: "roster" }, title: (g) => charNoun(g), keywords: "characters agents resonators roster heroes cast skins", icon: "characters", where: t("Mods") },
   { route: { view: "library", tab: "all" }, title: () => t("All mods"), keywords: "all mods list every installed flat", icon: "mods", where: t("Mods") },
   { route: { view: "browse" }, title: () => t("Browse GameBanana"), keywords: "browse gamebanana online find new mods download discover store shop", icon: "browse", hint: "Ctrl+2" },
+  { route: { view: "browse", tab: "foryou" }, title: () => t("For you"), keywords: "for you picks recommended recommendations suggestions suggested discover ideas", icon: "sparkle", where: t("Browse › For you") },
   { route: { view: "downloads" }, title: () => t("Downloads"), keywords: "queue downloading progress installs transfers", icon: "downloads", hint: "Ctrl+4" },
-  { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "presets loadouts sets outfits teams switch save", icon: "profiles", hint: "Ctrl+5" },
+  { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "all presets loadouts sets outfits teams switch save manage", icon: "profiles", hint: "Ctrl+5" },
   { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup tools utilities", icon: "settings", hint: "Ctrl+6" },
   { route: { view: "library", tab: "updates" }, title: () => t("Mod updates"), keywords: "updates update new version newer outdated update all selected gamebanana", icon: "update", where: t("Mods › Updates") },
   { route: { view: "library", tab: "problems" }, title: () => t("Problems"), keywords: "problems broken conflicts conflicting missing files no ini errors not showing game update fix", icon: "warn", where: t("Mods › Problems") },
@@ -182,6 +185,25 @@ registerCommands("shell.actions", () => {
   // game runs
   const idle = new Set([!canUndo() && "act:undo", !canRedo() && "act:redo", g?.running && "act:play", g?.running && "act:vanilla"]);
   return list.filter((c) => !idle.has(c.id)).map((c) => ({ ...c, keywords: findable(c.title, c.keywords ?? "") }));
+});
+
+// What you did and where you were, each step a result of its own: "undo history" or "past pages" lists them, and so does any
+// word in one ("jasm" finds the step that brought mods in from there). The title bar's menus have the same.
+registerCommands("shell.history", (query) => {
+  if (query.trim().length < 2) return [];
+  const steps: Command[] = historySteps().filter((e) => e.state === "done").slice(0, 20).map((e, i) => ({
+    id: `undo:${e.id}`, title: e.label, section: "Actions", icon: "undo", keywords: findable(t("Undo history"), "undo back to undo list steps changes revert take back what did i do"),
+    where: t("Undo history"), hint: timeAgo(e.at / 1000), priority: -1 - i / 10, run: () => void undo(e),
+  }));
+  const seen = new Set<string>(), pages: Command[] = [];
+  for (const dir of [-1, 1] as const) for (const p of recentPages(dir, 40)) {
+    const g = allGames().find((x) => x.id === p.game), name = pageName(p.route, p.game), key = `${p.game ?? ""}|${name}`;
+    if (seen.has(key) || pages.length >= 20) continue;
+    seen.add(key);
+    pages.push({ id: `past:${key}`, title: g && p.game !== currentGame()?.id ? t("{page}, {game}", { page: name, game: gameShort(g) }) : name, section: "Pages", icon: VIEW_INFO[p.route.view].icon,
+      keywords: findable(t("History"), "page history past pages recent pages previous visited back to"), where: t("History"), priority: -1 - pages.length / 10, run: () => goIndex(p.index) });
+  }
+  return [...steps, ...pages];
 });
 
 registerCommands("shell.games", () => allGames().filter((g) => g.shown).map((g) => ({

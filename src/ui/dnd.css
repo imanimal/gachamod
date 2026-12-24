@@ -1,0 +1,37 @@
+/* dnd.ts: the drag ghost, the page while dragging, and the highlight a drop target can put on (`dnd-over`). Owner: dnd. */
+html.dnd-dragging, html.dnd-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+/* a layer's backdrop (a mod's page over Browse) lets the drag reach the targets around it and shows them: no dim and
+   no blur, whatever the theme gives it. Its panel still takes drops */
+html.dnd-dragging .overlay { pointer-events: none; background: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.dnd-dragging .overlay > * { pointer-events: auto; }
+
+.dnd-ghost { position: fixed; top: 0; left: 0; z-index: 200; display: flex; align-items: center; gap: var(--s-2);
+  max-width: 22rem; padding: var(--s-1) var(--s-3) var(--s-1) var(--s-1); pointer-events: none; will-change: transform;
+  border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg), 0 0 0 1px var(--line);
+  opacity: .92; animation: dndLift 120ms var(--ease-out); }
+.dnd-ghost.over { opacity: 1; box-shadow: var(--shadow-lg), 0 0 0 2px var(--accent); }
+.dnd-ghost.gone { display: none; }
+/* outside the window, waiting for a GameBanana file before Windows takes the drag */
+.dnd-ghost.waiting { opacity: 1; box-shadow: var(--shadow-lg), 0 0 0 2px var(--accent); }
+.dnd-ghost.waiting .dnd-ghost-label { color: var(--text-2); }
+.dnd-ghost-pics { position: relative; flex: none; width: 2.75rem; height: 2.75rem; }
+.dnd-ghost-pics img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius-sm);
+  background: var(--bg-2); box-shadow: 0 0 0 1.5px var(--surface); }
+.dnd-ghost-pics img:nth-child(2) { transform: translate(4px, -4px) rotate(5deg); z-index: -1; opacity: .85; }
+.dnd-ghost-pics img:nth-child(3) { transform: translate(8px, -8px) rotate(10deg); z-index: -2; opacity: .7; }
+.dnd-ghost-pics.empty { display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--bg-2); color: var(--accent-ink); }
+.dnd-ghost-pics.empty svg { width: 1.5rem; height: 1.5rem; fill: currentColor; }
+.dnd-ghost-count { position: absolute; top: -.45rem; left: 2.2rem; min-width: 1.3rem; height: 1.3rem; padding: 0 .3rem;
+  display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: .75rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.dnd-ghost-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.dnd-ghost-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 650; }
+.dnd-ghost-label { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85rem; color: var(--accent-ink); }
+.dnd-ghost.labelled .dnd-ghost-label { display: block; }
+
+/* a drop target under a drag it takes (targets add it from useDropTarget's `over`); the ink colour reads on every
+   theme's surfaces, where a pale accent (Genshin's gold on its beige) would not */
+.dnd-over { outline: 2px solid var(--accent-ink) !important; outline-offset: -2px; background-color: color-mix(in srgb, var(--accent) 24%, transparent) !important; }
+
+@keyframes dndLift { from { opacity: 0; scale: .9; } }
+@media (prefers-reduced-motion: reduce) { .dnd-ghost { animation: none; } }

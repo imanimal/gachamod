@@ -2,12 +2,12 @@
 // open character, mod, creator or section; the chevrons between them open a menu), the search box in the middle
 // (it opens the palette, and grows in when the app opens to show it's there), Undo and Redo (right-click lists the
 // history), Reload in game while a running game hasn't loaded changes (shell/ReloadWaiting.tsx), what gachamod is
-// waiting on (shell/Activity.tsx), Help (shortcuts, feedback) and the window keys. The empty parts drag the window. Owner: SHELL area.
+// waiting on (shell/Activity.tsx), Help (shortcuts, feedback, Testing) and the window keys. The empty parts drag the window. Owner: SHELL area.
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "../ui/Icon";
 import { menuFor, menuIsOpen, openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { Glyphs } from "../ui/Deco";
-import { inTauri, windowAction } from "../lib/tauri";
+import { useMaximized, inTauri, windowAction } from "../lib/tauri";
 import { redo, undo, useHistory } from "../lib/history";
 import { allGames, back, currentGame, forward, go, goIndex, recentPages, useDailyGames, useGame, useNav, useRoute, useShownGames, VIEWS, type Route } from "../lib/store";
 import { pageName, subCrumbs, useNamesVersion, VIEW_INFO, viewLabel } from "./names";
@@ -15,6 +15,7 @@ import { switchEntries } from "./Sidebar";
 import { openPalette, toggleHelp, useSearchIntro } from "./state";
 import { openKofi } from "../lib/support";
 import { openFeedback, openGameCheck } from "../lib/feedback";
+import { openTesting } from "../screens/testing/state";
 import { menuTestShown } from "../screens/ingame/data";
 import { Activity } from "./Activity";
 import { ReloadWaiting } from "./ReloadWaiting";
@@ -54,6 +55,7 @@ export function Titlebar() {
   const route = useRoute();
   const hist = useHistory();
   const introN = useSearchIntro();
+  const big = useMaximized();
   useNamesVersion();
   const gameBtn = useRef<HTMLButtonElement>(null);
   // which button's menu is open, for aria-expanded
@@ -79,6 +81,11 @@ export function Titlebar() {
     const und = hist.entries.filter((e) => e.state === "undone").reverse().slice(0, 15);
     return und.length ? [{ header: t("Redo up to") }, ...und.map((e) => ({ label: e.label, icon: "redo" as const, onClick: () => void redo(e) }))] : [];
   };
+  // both ways in one list, on a button of its own: nobody finds a right-click
+  const stepsMenu = (): MenuEntry[] => {
+    const older = (e: MenuEntry, i: number): MenuEntry => (e && e !== "-" && "label" in e && i > 1 ? { ...e, title: t("Undoes everything newer, too") } : e);
+    return [...undoMenu().map(older), "-", ...redoMenu()];
+  };
   const nextUndo = hist.entries.find((e) => e.state === "done");
   const nextRedo = [...hist.entries].reverse().find((e) => e.state === "undone");
 
@@ -92,6 +99,7 @@ export function Titlebar() {
     { label: t("Search anything"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
     "-",
     { label: t("Send feedback"), icon: "help", title: t("Tell me about a problem or an idea. It goes straight from here"), onClick: () => openFeedback() },
+    { label: t("Testing"), icon: "bug", title: t("Try gachamod as a new player or as if moving from another manager, without touching your setup, and the release checklist"), onClick: openTesting },
     // only with tester options on, in a game whose in-game menu I haven't confirmed
     ...(menuTestShown(currentGame()?.id) ? [{ label: t("Test the in-game menu"), icon: "check" as const, title: t("I can't test every game myself. Walks you through trying the in-game menu, then sends me what worked and what didn't. About ten minutes"), onClick: openGameCheck }] : []),
     { label: t("Tip on Ko-fi"), icon: "coffee", title: t("gachamod is free. Tips go to me (ko-fi.com/aanimal)"), onClick: openKofi },
@@ -102,9 +110,9 @@ export function Titlebar() {
       <div className="tb-side tb-l" data-tauri-drag-region>
         <span className="brand" data-tauri-drag-region title="gachamod"><span className="brand-mark" aria-hidden="true" /></span>
         <span className="tb-nav">
-          <button type="button" className="tb-k" disabled={!nav.back} aria-label={t("Back")} title={t("Back (Alt+Left, mouse button 4). Right-click for recent pages")}
+          <button type="button" className="tb-k" disabled={!nav.back} aria-label={t("Back")} title={nav.back ? t("Back (Alt+Left, mouse button 4). Right-click for recent pages") : t("Nothing to go back to")}
             onClick={() => back()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), historyMenu(-1)); }}><Icon name="left" /></button>
-          <button type="button" className="tb-k" disabled={!nav.forward} aria-label={t("Forward")} title={t("Forward (Alt+Right, mouse button 5). Right-click for recent pages")}
+          <button type="button" className="tb-k" disabled={!nav.forward} aria-label={t("Forward")} title={nav.forward ? t("Forward (Alt+Right, mouse button 5). Right-click for recent pages") : t("Nothing to go forward to")}
             onClick={() => forward()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), historyMenu(1)); }}><Icon name="right" /></button>
         </span>
 
@@ -123,8 +131,7 @@ export function Titlebar() {
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;
             return (
-              // the page you're on keeps room for a few letters while the parts before it shrink first
-              <span key={c.key} className="crumb-part" style={last ? { flexShrink: 0.25, minWidth: "4.5rem" } : { flexShrink: 4 }}>
+              <span key={c.key} className="crumb-part">
                 <button type="button" className={`crumb-b${last ? " crumb-view" : ""}`} aria-current={last ? "page" : undefined} title={c.title ?? (last ? c.label : t("Go to {page}", { page: c.label }))}
                   onClick={() => go(c.route)}
                   onContextMenu={c.menu ? (e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), c.menu!()); } : undefined}>
@@ -148,8 +155,8 @@ export function Titlebar() {
       </button>
 
       <div className="tb-side tb-r" data-tauri-drag-region>
-        <ReloadWaiting />
-        <Activity />
+        {/* these come and go: they get the room that is free here and never move the search box or the path */}
+        <span className="tb-now" data-tauri-drag-region><ReloadWaiting /><Activity /></span>
         <span className="tb-nav">
           <button type="button" className="tb-k" disabled={!hist.canUndo} aria-label={t("Undo")}
             title={nextUndo ? t("Undo: {what} (Ctrl+Z). Right-click for more", { what: nextUndo.label }) : t("Nothing to undo (Ctrl+Z)")}
@@ -157,6 +164,8 @@ export function Titlebar() {
           <button type="button" className="tb-k" disabled={!hist.canRedo} aria-label={t("Redo")}
             title={nextRedo ? t("Redo: {what} (Ctrl+Y). Right-click for more", { what: nextRedo.label }) : t("Nothing to redo (Ctrl+Y)")}
             onClick={() => void redo()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), redoMenu()); }}><Icon name="redo" /></button>
+          <button type="button" className="tb-k tb-steps" disabled={!hist.canUndo && !hist.canRedo} aria-label={t("Undo history")} title={t("Undo history")}
+            aria-haspopup="menu" aria-expanded={menuOf === "steps"} onClick={(e) => openFrom("steps", e.currentTarget, stepsMenu())}><Icon name="down" /></button>
         </span>
         <button type="button" className="tb-k tb-help" aria-label={t("Help")} title={t("Help: shortcuts and feedback (? for shortcuts)")}
           aria-haspopup="menu" aria-expanded={menuOf === "help"}
@@ -164,7 +173,7 @@ export function Titlebar() {
 
         <span className="winkeys">
           <button type="button" className="wk" aria-label={t("Minimise")} onClick={() => void windowAction("minimize")}><Icon name="minus" /></button>
-          <button type="button" className="wk" aria-label={t("Maximise")} onClick={() => void windowAction("toggleMaximize")}><Icon name="max" /></button>
+          <button type="button" className="wk" aria-label={big ? t("Restore down") : t("Maximise")} title={big ? t("Restore down") : t("Maximise")} onClick={() => void windowAction("toggleMaximize")}><Icon name={big ? "copy" : "max"} /></button>
           <button type="button" className="wk wk-x" aria-label={t("Close")} onClick={() => { if (inTauri()) void windowAction("close"); }}><Icon name="x" /></button>
         </span>
       </div>

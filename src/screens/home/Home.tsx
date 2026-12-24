@@ -7,6 +7,7 @@
 // with nothing to show is left out (in Customise it says so instead), except From creators you follow, which says how
 // to follow someone. Owner: HOME/PROFILES area.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { dialogs, errorText, fileUrl, PACK_EXTS, type GameState, type ModEntry, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
 import { place } from "../../lib/where";
@@ -21,12 +22,13 @@ import { t, tn } from "../../lib/i18n";
 import { emitApp, go, useGame } from "../../lib/store";
 import { gameInfo, gbToolId } from "../../lib/gamebanana";
 import { checkLiked, toggleLike, useAccount, useLiked, useLikedIds } from "../../lib/account";
-import { Badge, Button, Fill, IconButton, Skeleton, timeAgo } from "../../ui/kit";
+import { Badge, Button, Fill, IconButton, Skeleton, timeAgo, Hint } from "../../ui/kit";
 import { useProgress } from "../../lib/progress";
 import { Icon } from "../../ui/Icon";
 import { Portrait } from "../../ui/Portrait";
 import { menuFor, menuHandler, openMenu } from "../../ui/ContextMenu";
 import { withoutKeys } from "../../lib/menuHints";
+import { stillBusy } from "../../lib/clickWait";
 import { toast } from "../../ui/toast";
 import { checkModUpdates, openModsFolder, rescan } from "../../shell/commands";
 import { GbBrowser } from "../browse/GbBrowser";
@@ -35,8 +37,8 @@ import { GbStrip } from "../browse/GbStrip";
 import { usePull } from "../browse/Pull";
 import { ShowMore, gridKeys, useGridRows } from "../../ui/GridRows";
 import { useCheckingUpdates, useMods, useScanning } from "../library/data";
-import { getUpdate, updateInQueue, useUpdating } from "../library/actions";
-import { modAdult } from "../library/Preview";
+import { getUpdate, getUpdates, updateInQueue, useUpdating } from "../library/actions";
+import { pictureOf } from "../library/Preview";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { useRoster } from "../characters/roster";
 import { quickNewProfile, switchTo } from "../profiles/actions";
@@ -49,6 +51,9 @@ import { DEFAULT_LAYOUT, WIDGETS, homeLayoutPref, move, normalize, setHomeEditin
 import "./commands";
 import "./home.css";
 import { LazyImg } from "../../ui/LazyImg";
+import { useRest } from "../../ui/firstFrame";
+
+const FIRST_WIDGETS = 2;
 
 export function Home() {
   const game = useGame();
@@ -133,6 +138,7 @@ function HomeFor({ game }: { game: GameState }) {
     }
   };
 
+  const rest = useRest();
   const shown = layout.order.filter((id) => editing || !layout.hidden.includes(id));
   // no mods yet: the getting-started prompt (in Recently installed) goes right after Play
   if (!editing && lib.loaded && !lib.mods.length && shown.includes("recent")) {
@@ -150,7 +156,8 @@ function HomeFor({ game }: { game: GameState }) {
           <Button size="sm" variant="primary" icon="check" onClick={finish} title={t("Done (Esc)")}>{t("Done")}</Button>
         </div>
       )}
-      {shown.map((id, i) => {
+      {/* the first frame has Play and the section under it, which fill the window */}
+      {(rest || editing ? shown : shown.slice(0, FIRST_WIDGETS)).map((id, i) => {
         const hidden = layout.hidden.includes(id);
         if (!editing) return <div key={id} className={`home-w home-w-${id}`} onContextMenu={headerMenu(id)}>{body(id)}</div>;
         const onKey = (e: KeyboardEvent) => {
@@ -162,11 +169,11 @@ function HomeFor({ game }: { game: GameState }) {
           <div key={id} className={`home-w home-w-${id} is-edit${hidden ? " is-hidden" : ""}`} onKeyDown={onKey}>
             <div className="home-w-edit">
               <Icon name={WIDGETS[id].icon} />
-              <span className="home-w-edit-t" title={tipOf(id)}>{titleOf(id)}</span>
+              <Hint tip={tipOf(id)}>{titleOf(id)}</Hint>
               {hidden && <Badge tone="muted">{t("Hidden")}</Badge>}
               <span className="grow" />
-              <IconButton size="sm" icon="up" label={t("Move {widget} up", { widget: titleOf(id) })} title={t("Move up (Alt+Up)")} disabled={i === 0} onClick={() => put(move(layout, id, -1))} />
-              <IconButton size="sm" icon="down" label={t("Move {widget} down", { widget: titleOf(id) })} title={t("Move down (Alt+Down)")} disabled={i === shown.length - 1} onClick={() => put(move(layout, id, 1))} />
+              <IconButton size="sm" icon="up" label={t("Move {widget} up", { widget: titleOf(id) })} title={i === 0 ? t("Already at the top") : t("Move up (Alt+Up)")} disabled={i === 0} onClick={() => put(move(layout, id, -1))} />
+              <IconButton size="sm" icon="down" label={t("Move {widget} down", { widget: titleOf(id) })} title={i === shown.length - 1 ? t("Already at the bottom") : t("Move down (Alt+Down)")} disabled={i === shown.length - 1} onClick={() => put(move(layout, id, 1))} />
               <Button size="sm" variant={hidden ? "primary" : "secondary"} icon={hidden ? "eye" : "hide"} onClick={() => put(setShown(layout, id, hidden))}
                 title={hidden ? t("Show it on Home") : t("Hide it from Home")}>{hidden ? t("Show") : t("Hide")}</Button>
             </div>
@@ -174,7 +181,7 @@ function HomeFor({ game }: { game: GameState }) {
           </div>
         );
       })}
-      {!editing && (
+      {!editing && rest && (
         <div className="home-foot">
           <Button size="sm" variant="ghost" icon="layout" onClick={() => setHomeEditing(true)} title={t("Show, hide, and reorder what's on Home")}>{t("Customise Home")}</Button>
         </div>
@@ -269,6 +276,7 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
 
 /** The profile chips: the ones that fit on one line, then a +N chip that shows the rest on more lines (and puts them
  *  away again), then the new-profile chip. The profile that's on always keeps its chip on the first line. */
+let lastFit: { sizes: string; width: number; fit: Set<Profile["id"]> } | null = null;
 function ProfileRow({ game }: { game: GameState }) {
   const { list } = useProfiles(game.id);
   // a switch started anywhere (here, the sidebar, a menu, search) shows on its chip
@@ -279,25 +287,33 @@ function ProfileRow({ game }: { game: GameState }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // the profiles whose chips fit on the first line; null while the chips are measured
-  const [fit, setFit] = useState<Set<Profile["id"]> | null>(null);
-  const [width, setWidth] = useState(0);
   const all = list ?? [];
   // what changes how wide the chips are
   const sizes = `${all.map((p) => `${p.id}:${p.name}:${p.active ? 1 : 0}`).join("|")}|${busy ?? ""}`;
+  // the last answer, so Home opens with its chips as they were instead of measuring them again
+  const [fit, setFit] = useState<Set<Profile["id"]> | null>(() => (lastFit?.sizes === sizes ? lastFit.fit : null));
+  const [width, setWidth] = useState(() => lastFit?.width ?? 0);
 
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    // the first answer comes with the page's own layout, before it is painted
+    const ro = new ResizeObserver(() => flushSync(() => setWidth(el.clientWidth)));
     ro.observe(el);
     // a font that loads late changes how wide the chips are
-    void document.fonts?.ready.then(() => setFit(null));
+    if (document.fonts?.status === "loading") void document.fonts.ready.then(() => setFit(null));
     return () => ro.disconnect();
   }, []);
-  useLayoutEffect(() => { setFit(null); }, [sizes, width]);
+  const measured = useRef(`${sizes}${width}`);
+  useLayoutEffect(() => {
+    if (measured.current === `${sizes}${width}`) return;
+    measured.current = `${sizes}${width}`;
+    setFit(null);
+  }, [sizes, width]);
+  useLayoutEffect(() => { if (fit && list && width) lastFit = { sizes, width, fit }; }, [fit, list, sizes, width]);
   useLayoutEffect(() => {
     const el = box.current;
-    if (fit !== null || open || !list || !el) return;
+    if (fit !== null || open || !list || !el || !width) return;
     // every chip is drawn for this pass, so each can be measured
     const w = (x: Element | null) => (x ? x.getBoundingClientRect().width : 0);
     const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
@@ -317,7 +333,7 @@ function ProfileRow({ game }: { game: GameState }) {
       keep.add(p.id);
     }
     setFit(keep);
-  }, [fit, open, list]);
+  }, [fit, open, list, width]);
 
   const pick = (p: Profile) => {
     if (p.active) { go({ view: "profiles", profile: p.id }); return; }
@@ -375,7 +391,7 @@ function Row({ title, count, items, kind, actions, more, moreLabel, moreTip }: {
   actions?: ReactNode;
   more?: () => void; moreLabel?: string; moreTip?: string;
 }) {
-  const grid = useGridRows(1, items.length);
+  const grid = useGridRows(1, items.length, kind ?? "tiles");
   return (
     <section className="home-section" aria-label={title}>
       <header className="home-section-h">
@@ -390,12 +406,13 @@ function Row({ title, count, items, kind, actions, more, moreLabel, moreTip }: {
   );
 }
 
-function ModThumb({ src, mod }: { src?: string | null; mod: ModEntry }) {
-  const adult = useAdult();
+function ModThumb({ mod }: { mod: ModEntry }) {
+  const pic = pictureOf(mod, useAdult());
+  const src = fileUrl(pic.thumb ?? pic.src);
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   return (
-    <span className={`home-tile-img${adult(modAdult(mod)) !== "show" ? " nsfw-blur" : ""}`}>
+    <span className={`home-tile-img${pic.blur ? " nsfw-blur" : ""}`}>
       {src && !broken ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} /> : <Icon name="image" className="thumb-ph" />}
     </span>
   );
@@ -428,7 +445,7 @@ function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; e
     const todo = [...due];
     setBusy(true);
     setDone([0, todo.length]);
-    try { for (const [i, m] of todo.entries()) { await getUpdate(game.id, m); setDone([i + 1, todo.length]); } } finally { setBusy(false); }
+    try { await getUpdates(game.id, todo, (n, of) => setDone([n, of])); } finally { setBusy(false); }
   };
   return (
     <Row title={WIDGETS.updates.title} count={list.length}
@@ -441,7 +458,7 @@ function Updates({ game, mods, editing }: { game: GameState; mods: ModEntry[]; e
       items={list.map((m) => (
         <div key={m.id} role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
           <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: m.id })} title={t("{mod}. Click for details", { mod: m.name })}>
-            <ModThumb src={fileUrl(m.thumb ?? m.preview)} mod={m} />
+            <ModThumb mod={m} />
             <span className="home-tile-name">{m.name}</span>
           </button>
           <UpdateTileButton game={game.id} mod={m} />
@@ -509,7 +526,7 @@ function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: M
         <div key={m.id} role="listitem" className="home-cell">
           <button type="button" className={`home-item home-tile${m.enabled ? "" : " off"}`} onClick={() => go({ view: "library", modId: m.id })}
             title={m.enabled ? m.name : t("{mod} (off)", { mod: m.name })} onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game: game.id, mod: m }), ["Enter"]))}>
-            <ModThumb src={fileUrl(m.thumb ?? m.preview)} mod={m} />
+            <ModThumb mod={m} />
             <span className="home-tile-name">{m.name}</span>
             <span className="hint home-tile-sub">{t("{character}, {when}", { character: m.character ?? t("No character"), when: timeAgo(m.installedAt) })}</span>
           </button>
@@ -558,7 +575,7 @@ function LikeTile({ game, mod, onLike }: { game: GameState["id"]; mod: ModEntry;
   useEffect(() => { if (signedIn) checkLiked(id); }, [id, signedIn]);
   const creator = mod.source?.submitter;
   const like = () => {
-    if (busy) return;
+    if (busy) { stillBusy(); return; }
     setBusy(true);
     if (!liked) onLike(id);
     // a short pause before the same button sends again
@@ -567,7 +584,7 @@ function LikeTile({ game, mod, onLike }: { game: GameState["id"]; mod: ModEntry;
   return (
     <div role="listitem" className="home-tile" onContextMenu={menuHandler(() => withoutKeys(menuFor("mod", { game, mod }), ["Enter"]))}>
       <button type="button" className="home-item home-tile-main" onClick={() => go({ view: "library", modId: mod.id })} title={t("{mod}. Click for details", { mod: mod.name })}>
-        <ModThumb src={fileUrl(mod.thumb ?? mod.preview)} mod={mod} />
+        <ModThumb mod={mod} />
         <span className="home-tile-name">{mod.name}</span>
         {creator && <span className="hint home-tile-sub">{t("by {creator}", { creator })}</span>}
       </button>

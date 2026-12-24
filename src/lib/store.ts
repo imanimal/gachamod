@@ -5,6 +5,7 @@ import type { AiTask } from "./ai";
 import { useSyncExternalStore } from "react";
 import { games as gamesApi, library as libraryApi, type GameId, type GameState } from "./api";
 import { held, isMenuWindow } from "./tauri";
+import { background } from "./clickWait";
 
 type Sub = () => void;
 function store<T>(initial: T) {
@@ -95,6 +96,7 @@ export function setGame(id: GameId) {
   const r = route.get();
   const keep: Route = { view: r.view };
   if (r.view === "settings" && r.section) keep.section = r.section;
+  if (r.view === "browse" && r.tab) keep.tab = r.tab;
   push({ game: id, route: keep });
 }
 
@@ -149,10 +151,10 @@ const recountTimers = new Map<GameId, ReturnType<typeof setTimeout>>();
 /** Read a game's mods again for its counts, soon (a burst of changes reads once). */
 export function recountMods(game: GameId) {
   clearTimeout(recountTimers.get(game));
-  recountTimers.set(game, setTimeout(() => {
+  recountTimers.set(game, background(() => setTimeout(() => {
     recountTimers.delete(game);
     libraryApi.list(game).then((l) => noteMods(game, l)).catch(() => { /* the next change tries again */ });
-  }, 200));
+  }, 200)));
 }
 
 // ── pages, with back and forward ──
@@ -175,6 +177,8 @@ export interface Route {
   kind?: string;
   /** library and browse: start with this search text. */
   search?: string;
+  /** library, in All mods: only the mods of this list (library/only.ts), like the ones just brought in. */
+  only?: string;
   /** library: start with this filter chip on ("updates" or "favourites" in All mods, "hidden" on the roster). Read
    *  once. */
   flag?: string;
@@ -190,7 +194,7 @@ export interface Route {
   /** profiles: this profile's page, with its mods. */
   profile?: number;
   /** A tab on the page ("roster", "all", "updates", "problems" or "archive" in Mods, "online" or "ext:<extension id>" on a
-   *  character's page, "all" in Downloads, "installed" in Extensions). */
+   *  character's page, "foryou" in Browse, "all" in Downloads, "installed" in Extensions). */
   tab?: string;
   /** extensions: this extension's own page. */
   ext?: string;
@@ -200,7 +204,8 @@ export interface Route {
  *  data-keep-scroll (a Settings page, the Mods list). Panes at the top aren't listed. */
 export interface Scroll { top: number; parts: Record<string, number> }
 /** `keep`: what screens keep with the step (keepOnPage), like the Settings page that showed. */
-interface Entry { game: GameId | null; route: Route; scroll?: Scroll; keep?: Record<string, unknown> }
+/** `closed`: a page of Browse's (a mod, a tool) that was closed. It stays one step behind, so Back opens it again. */
+interface Entry { game: GameId | null; route: Route; scroll?: Scroll; keep?: Record<string, unknown>; closed?: boolean }
 
 /** The lists on Mods' Problems tab, which were Tools' Problems and Conflicts pages. */
 const PROBLEM_LISTS = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
@@ -253,11 +258,29 @@ function show() {
   keep(LAST_VIEW, e.route.view);
 }
 
-function push(e: Entry) {
+/** One of the player's own mods is open on this page (a library id; Browse's mods have a number). */
+const ownMod = (r: Route) => typeof r.modId === "string";
+const withoutMod = (r: Route): Route => clean({ ...r, modId: undefined });
+
+/** The page that's open is left. One of the player's own mods on it is a click away on that page, so it's no step behind:
+ *  Back goes to the page itself, a character's say. */
+function leaveMod() {
+  const cur = entries[at], prev = entries[at - 1];
+  if (!cur || !ownMod(cur.route)) return;
+  const page = withoutMod(cur.route);
+  if (prev && prev.game === cur.game && sameRoute(prev.route, page)) entries.splice(at--, 1); else cur.route = page;
+}
+
+function push(e: Entry, again = false) {
   const cur = entries[at];
-  if (cur && cur.game === e.game && sameRoute(cur.route, e.route)) return;
-  if (cur) cur.scroll = scrollOfView();
+  if (!again && cur && cur.game === e.game && sameRoute(cur.route, e.route)) return;
+  const scroll = scrollOfView();
   entries.splice(at + 1);
+  leaveMod();
+  const here = entries[at];
+  if (here) here.scroll = scroll;
+  // the page itself, clicked while one of its mods was open
+  if (!again && here && here.game === e.game && sameRoute(here.route, e.route)) { restoring = scroll; show(); return; }
   entries.push(e);
   if (entries.length > 120) entries.shift();
   at = entries.length - 1;
@@ -287,6 +310,11 @@ export function go(to: Route | View) {
   const r = clean(typeof to === "string" ? { view: to } : to);
   push({ game: current.get(), route: r });
 }
+/** Go to a page that may be the one that's open, showing something else now (Browse with other filters): always a step of
+ *  its own, so Back returns to how it was. */
+export function goAgain(to: Route) { push({ game: current.get(), route: clean(to) }, true); }
+/** That page is the one that's open. */
+export const isHere = (to: Route) => sameRoute(currentRoute(), clean(to));
 
 /** Go to a page of another game (a mod installed in that game's Mods), switching to it. */
 export function goIn(game: GameId, to: Route | View) {
@@ -307,6 +335,16 @@ export function replaceRoute(to: Route) {
 
 /** Set some fields of the current page in place (`undefined` clears one). */
 export function patchRoute(p: Partial<Route>) { replaceRoute({ ...route.get(), ...p }); }
+
+/** A page fills in what its route left open (Mods the tab it shows). When that makes it the page of the step before (Mods
+ *  clicked in the sidebar while it's open), it was no step: Back from it would change nothing. */
+export function fillRoute(p: Partial<Route>) {
+  patchRoute(p);
+  const e = entries[at], prev = entries[at - 1];
+  if (!e || !prev || prev.game !== e.game || !sameRoute(prev.route, e.route)) return;
+  entries.splice(at--, 1);
+  nav.set({ ...nav.get(), back: at > 0 });
+}
 
 export function back() {
   if (at <= 0) return false;
@@ -332,13 +370,34 @@ export function previousRoute(): Route | null {
 }
 
 /** Leave a part of the page (close a drawer, leave a character's page): Back when the step before is the same page
- *  without it, otherwise drop those fields in place. Keeps the history free of dead ends. */
-export function closeRoute(keys: Array<keyof Route>) {
+ *  without it, otherwise drop those fields in place. Keeps the history free of dead ends. A mod's or tool's page of Browse's
+ *  that is closed stays the step behind instead, so Back opens it again when it was closed by accident: only the last one,
+ *  so Back never goes through everything that was looked at. One of the player's own mods doesn't (`leaveMod`). `gone`:
+ *  there's nothing to open again. */
+export function closeRoute(keys: Array<keyof Route>, gone = false) {
   const cur = route.get();
   const without = { ...cur };
   for (const k of keys) delete without[k];
   const prev = entries[at - 1];
-  if (prev && prev.game === current.get() && sameRoute(prev.route, clean(without))) { back(); return; }
+  const here = entries[at];
+  if (!gone && here && !ownMod(cur) && (["modId", "toolId"] as const).some((k) => keys.includes(k) && cur[k] !== undefined)) {
+    // the one closed before it, and the list it was closed to, make room
+    if (entries[at - 2]?.closed && prev && sameRoute(prev.route, clean(without))) { entries.splice(at - 2, 2); at -= 2; }
+    here.closed = true;
+    here.scroll = scrollOfView();
+    entries.splice(at + 1);
+    entries.push({ game: here.game, route: clean(without), keep: prev?.keep && { ...prev.keep } });
+    at = entries.length - 1;
+    restoring = here.scroll;
+    show();
+    return;
+  }
+  if (prev && prev.game === current.get() && sameRoute(prev.route, clean(without))) {
+    // the list beside an open mod stays where it was scrolled to
+    if (ownMod(cur)) prev.scroll = scrollOfView();
+    back();
+    return;
+  }
   replaceRoute(without);
 }
 
@@ -352,6 +411,9 @@ export function consumeRoute(keys: Array<keyof Route>) {
 
 /** The scroll position to put back after Back or Forward, once (the shell asks after the page renders). */
 export function takeRestoreScroll(): Scroll | undefined { const s = restoring; restoring = undefined; return s; }
+
+/** Whether the page being drawn is about to be scrolled back to where it was, so all of it has to be there. */
+export const restoringScroll = () => !!restoring && (restoring.top > 0 || Object.keys(restoring.parts).length > 0);
 
 /** Keep a screen's own state with this step in the history, for Back and Forward to bring back: Settings keeps the
  *  page it shows and its search, which aren't in the route. No history step. */
@@ -407,7 +469,11 @@ export type AppEvent =
   /** Open the AI helper (lib/ai.ts askAi). */
   | { type: "ai"; task: AiTask };
 
-export function emitApp(e: AppEvent) { window.dispatchEvent(new CustomEvent("gm-app", { detail: e })); }
+export function emitApp(e: AppEvent) {
+  const send = () => window.dispatchEvent(new CustomEvent("gm-app", { detail: e }));
+  // every screen reads its lists again: what was pressed is done by then
+  if (e.type === "library-refresh") background(send); else send();
+}
 export function onApp(cb: (e: AppEvent) => void): () => void {
   const h = (ev: Event) => cb((ev as CustomEvent<AppEvent>).detail);
   window.addEventListener("gm-app", h);

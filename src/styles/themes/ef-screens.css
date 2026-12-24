@@ -22,7 +22,7 @@
   .mod-card.is-off .mod-card-img img { filter: grayscale(.85) brightness(.85) contrast(.9); }
   .mod-card.is-off .mod-card-body { background: #5b5b5b; }
   .mod-card.is-off .mod-card-name { color: #d6d6d6; }
-  .mod-card.is-off .mod-card-char { color: #a9a9a9; }
+  .mod-card.is-off .mod-card-char { color: #d6d6d6; }
   .mod-card::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; background: var(--brackets); --br-c: var(--acc); --br-l: 12px; transition: opacity var(--dur-fast) var(--ease); }
   .mod-card:hover { box-shadow: 0 0 0 1.5px var(--ink), 0 3px 8px rgb(0 0 0 / .2); }
   .mod-card:hover::before { opacity: 1; }
@@ -52,7 +52,7 @@
   .mod-drawer-img { border-radius: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / .25), 0 4px 0 -1px var(--acc); }
   .mod-drawer-facts { border-top: 1px dashed var(--line-2); }
   .mod-drawer-tagin { border-radius: 999px; background: var(--pill); color: var(--pill-ink); border: 0; box-shadow: 0 0 0 1px rgb(0 0 0 / .4); }
-  .link-btn { color: var(--blue); font-weight: 600; }
+  .link-btn { color: var(--blue-ink); font-weight: 600; }
 
   /* ── home ── */
   .home-hero { border-radius: 4px; box-shadow: 0 0 0 1px #000; background: var(--contour) 0 0 / 420px, var(--stage); min-height: 11rem; }
@@ -169,7 +169,7 @@
   .gb-card-meta { color: #b0b0b0; }
   .gb-card-by { color: #c4c4c4; }
   .gb-card.card-btn:hover:not(:disabled) { background: var(--brackets), var(--plate-2); --br-c: var(--acc); box-shadow: 0 0 0 1.5px var(--ink), 0 3px 8px rgb(0 0 0 / .2); }
-  .gb-nsfw-badge { border-radius: 2px; background: var(--red); font-weight: 700; }
+  .gb-nsfw-badge { border-radius: 2px; background: #c8323a; font-weight: 700; }
   .gb-file { border-radius: 3px; background: var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .1), inset 3px 0 0 var(--plate); padding: .5rem .6rem .5rem .9rem; }
   .gb-gallery-main { border-radius: 4px; background: var(--stage); box-shadow: 0 0 0 1px rgb(0 0 0 / .3); }
   .gb-thumb { border-radius: 3px; box-shadow: 0 0 0 1px rgb(0 0 0 / .2); }
@@ -224,3 +224,4 @@
   .pack-mod-img { border-radius: 2px; }
   .tools-other summary { font-weight: 600; }
 }
+/* the settings search is a pale pill in both schemes: its light (settings/searchCall.tsx) is the plain accent, no white */

@@ -5,6 +5,7 @@
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse").
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Badge, Button, Empty, IconButton, PageHeader, Panel, Progress, Spinner, Toggle, formatBytes, timeAgo } from "../../ui/kit";
+import { WaitTip } from "../../ui/WaitTip";
 import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
@@ -15,7 +16,7 @@ import { useQueueState } from "../browse/useQueue";
 import { openVariantPicker, useQueueStep } from "../browse/cardQueue";
 import { copyText, openExternal } from "../browse/actions";
 import { EnableNewSwitch } from "../settings/Sections";
-import { keepArchivesPref, otherServersPref } from "../settings/automatic";
+import { keepArchivesPref } from "../settings/automatic";
 import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
 import { moveInGrid } from "../library/gridNav";
 import { showInMods } from "../library/reveal";
@@ -23,8 +24,10 @@ import "./downloads.css";
 import { LazyImg } from "../../ui/LazyImg";
 import { notesText } from "../../lib/notes";
 import { useAdult } from "../../lib/adult";
+import { pictureAs } from "../library/Preview";
 import { record } from "../../lib/history";
 import { BatchHead, InstalledList, ModSwitch, ModsToggle, batches, dropsFile, modsOf, useInstalledState } from "./Batches";
+import { nextStep } from "./nextStep";
 import { isNotice, isSeen, markSeen, unseen, useSeen } from "./seen";
 import { gameName as gameTitle, gameShort as shortName } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
@@ -163,7 +166,7 @@ function timeLeft(secs: number): string {
   return t("{n} h left", { n: Math.round(secs / 360) / 10 });
 }
 
-function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietSecs: number, moveSlow: boolean): string {
+function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietSecs: number): string {
   // the backend writes its steps in English
   const note = i.progress?.step ? tb(i.progress.step) : undefined;
   switch (i.state) {
@@ -176,14 +179,13 @@ function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietS
       if (speed) parts.push(t("{size}/s", { size: formatBytes(speed) }));
       if (speed && i.total) { const left = timeLeft((i.total - i.received) / speed); if (left) parts.push(left); }
       if (note) parts.push(note);
-      else if (quietSecs >= 10) parts.push(moveSlow
-        ? t("No data for {n} s. GameBanana's server may be busy; gachamod moves to another one if it stays slow", { n: quietSecs })
-        : t("No data for {n} s. GameBanana's server may be busy", { n: quietSecs }));
+      else if (quietSecs >= 10) parts.push(t("No data for {n} s. GameBanana's server may be busy; gachamod moves to another one if it stays slow", { n: quietSecs }));
       return parts.join(" · ");
     }
     case "installing": return note || t("Getting ready to unpack");
-    case "needsChoice": return tn(i.candidates.length, "{n} mod inside. Pick which to install", "{n} mods inside. Pick which to install");
+    case "needsChoice": return i.home ? t("Waiting for you: which mod is this for?") : tn(i.candidates.length, "{n} mod inside. Pick which to install", "{n} mods inside. Pick which to install");
     case "done": {
+      if (i.elsewhere) return tb(i.elsewhere);
       const n = i.modIds?.length ?? 0;
       if (n > 1) return i.finishedAt ? t("Installed {n} mods {ago}", { n, ago: timeAgo(i.finishedAt) }) : t("Installed {n} mods", { n });
       return i.finishedAt ? t("Installed {ago}", { ago: timeAgo(i.finishedAt) }) : t("Installed");
@@ -233,7 +235,6 @@ interface RowProps {
   quietSecs: number;
   aheadDownloading: number;
   aheadInstalling: string | null;
-  moveSlow: boolean;
   /** Belongs to another game than the current one. */
   other: boolean;
   all: boolean;
@@ -248,23 +249,25 @@ interface RowProps {
   loaded: boolean;
 }
 
-const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, moveSlow, other, all, gameShort: short, nf, setupRunning, setupFill, installed, loaded }: RowProps) {
+const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, other, all, gameShort: short, nf, setupRunning, setupFill, installed, loaded }: RowProps) {
   const c = ctx.current!;
-  const thumb = fileUrl(i.req.thumb ?? i.req.meta.previewUrl ?? null);
   const name = i.req.meta.name || i.req.fileName || t("Mod");
-  const blur = useAdult()({ id: i.req.gbModId > 0 ? i.req.gbModId : null, name, nsfw: !!i.req.meta.nsfw }) !== "show";
+  const pic = pictureAs(useAdult()({ id: i.req.gbModId > 0 ? i.req.gbModId : null, name, nsfw: !!i.req.meta.nsfw }), i.req.thumb ?? i.req.meta.previewUrl);
+  const thumb = fileUrl(pic.src ?? null);
   const p = i.state === "installing" ? i.progress : null;
   const progress = i.state === "downloading" && i.total ? i.received / i.total : p && p.total > 0 ? p.done / p.total : null;
   const mods = useMemo(() => modsOf(i, installed), [i, installed]);
   const gone = i.state === "done" && loaded ? (i.modIds?.length ?? 0) - mods.length : 0;
   const removed = gone > 0 && mods.length === 0;
   const canReinstall = i.req.gbModId > 0 || !!i.req.localPath;
-  let line = stateLine(i, speed, { downloading: aheadDownloading, installing: aheadInstalling }, quietSecs, moveSlow);
+  let line = stateLine(i, speed, { downloading: aheadDownloading, installing: aheadInstalling }, quietSecs);
   if (removed) line = gone > 1 ? t("{line}. They were removed since", { line }) : t("{line}. It was removed since", { line });
   else if (gone > 0) line = tn(gone, "{line}. {n} of them was removed since", "{line}. {n} of them were removed since", { line });
-  const slowOff = quietSecs >= 10 && !moveSlow && !i.progress?.step;
   const failed = i.state === "failed" || i.state === "cancelled";
   const fixable = failed ? nf : null;
+  // nothing in it was a mod for the game's loader
+  const elsewhere = i.state === "done" && !!i.elsewhere;
+  const step = elsewhere ? nextStep(i.id, i.req.game, i.next) : null;
   const gb = i.req.gbModId > 0;
   // a removed mod being installed again has its own row above, so Reinstall doesn't queue it twice
   const reinstalling = !!useQueueStep(i.req.game, removed && gb ? i.req.gbModId : 0);
@@ -288,7 +291,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
 
   const menu = (): MenuEntry[] => {
     const list: MenuEntry[] = [
-      i.state === "needsChoice" && { label: t("Pick mods to install"), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
+      i.state === "needsChoice" && { label: i.home ? t("Pick the mod") : t("Pick mods to install"), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
       i.state === "done" && mods[0] && { label: t("Show in Mods"), icon: "mods", keys: "Enter", onClick: () => c.showInMods(mods[0]!) },
       removed && { label: t("View trash"), icon: "trash", keys: "Enter", title: t("Open Mods, Trash, to put it back"), onClick: () => c.showTrash(i.req.game) },
       removed && canReinstall && !reinstalling && { label: t("Reinstall"), icon: "install", onClick: () => reinstall(i) },
@@ -303,7 +306,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       "-",
       !finished(i) && i.state !== "installing" && { label: t("Cancel"), icon: "x", keys: "Del", onClick: cancel },
       i.state === "installing" && { label: t("Cancel"), icon: "x", disabled: true, title: t("It's being installed right now and will be done in a moment") },
-      finished(i) && { label: t("Clear from list"), icon: "x", keys: "Del", title: dropsFile(i) ? t("Also deletes the unfinished download file") : t("The mod stays installed"), onClick: clear },
+      finished(i) && { label: t("Clear from list"), icon: "x", keys: "Del", title: dropsFile(i) ? t("Also deletes the unfinished download file") : elsewhere ? t("Also deletes the downloaded file") : t("The mod stays installed"), onClick: clear },
     ];
     // a finished one-mod row also gets that mod's own menu
     if (i.state === "done" && mods.length === 1) list.push("-", { header: mods[0]!.name }, ...menuFor("mod", { game: i.req.game, mod: mods[0]! }));
@@ -315,7 +318,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       className={`dl-item is-${i.state}${fresh ? " is-new" : ""}`}
       onMouseEnter={() => c.see(i)} onFocus={() => { c.see(i); c.focused(i.id); }} onPointerDown={() => c.see(i)}
       onContextMenu={menuHandler(menu)}>
-      <span className={`dl-thumb${blur ? " is-blurred" : ""}`}>
+      <span className={`dl-thumb${pic.blur ? " is-blurred" : ""}`}>
         {thumb ? <LazyImg src={thumb} alt="" decoding="async" onError={(e) => { e.currentTarget.style.display = "none"; }} />
           : <Icon name={i.req.localPath ? "folder" : "package"} />}
       </span>
@@ -333,15 +336,9 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
             <Badge tone="muted" title={t("{files} had no mod in it, so gachamod took the mod's next file. Click to open the GameBanana page", { files: i.skipped.join(", ") })}
               onClick={gb ? openPage : undefined}>{tn(i.skipped.length, "Skipped {n} file", "Skipped {n} files")}</Badge>
           )}
-          {i.state === "done" && i.unsure && (
-            <Badge tone="warn" icon="warn" title={t("{note}. Click to see the files", { note: tb(i.unsure) })}
-              onClick={() => { const at = mods[0]?.path ?? file; if (at) act(() => mods[0] ? shell.openPath(at) : shell.revealPath(at)); }}>{t("Check files")}</Badge>
-          )}
         </div>
         <div className={`dl-line hint${i.state === "failed" ? " dl-bad" : ""}`}>
           {line}
-          {slowOff && <> <button type="button" className="dl-more" title={t("Open the setting that moves slow downloads to another of GameBanana's servers")}
-            onClick={() => go({ view: "settings", section: "set-other-servers" })}>{t("Move slow downloads")}</button></>}
         </div>
         {(i.state === "downloading" || i.state === "installing") && <Progress value={progress} label={t("{name}: {status}", { name, status: line })} />}
         {p && p.mods.length > 1 && (
@@ -360,7 +357,10 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       <div className="dl-act">
         {mods.length > 1 && <ModsToggle mods={mods} open={open} onToggle={() => c.flip(i)} />}
         {mods.length === 1 && <ModSwitch mod={mods[0]!} all={installed} />}
-        {i.state === "needsChoice" && <Button variant="primary" size="sm" icon="layers" onClick={() => openVariantPicker(i.id)} title={t("This download has more than one version. Pick the ones to install (Enter)")}>{t("Pick")}</Button>}
+        {i.state === "needsChoice" && <Button variant="primary" size="sm" icon="layers" onClick={() => openVariantPicker(i.id)} title={i.home ? t("This goes into one of your mods. Pick which one (Enter)") : t("This download has more than one version. Pick the ones to install (Enter)")}>{t("Pick")}</Button>}
+        {step && <Button size="sm" variant="primary" onClick={step.run}>{step.label}</Button>}
+        {elsewhere && i.next?.do === "getMod" && <Button size="sm" icon="refresh" onClick={() => queue.retry(i.id)} title={t("Installs this download again, once you have that mod")}>{t("Try again")}</Button>}
+        {elsewhere && !step && file && <Button size="sm" icon="folder" onClick={() => shell.revealPath(file)}>{t("Show file")}</Button>}
         {i.state === "done" && mods[0] && (
           <Button size="sm" icon="mods" onClick={() => c.showInMods(mods[0]!)}
             title={other ? t("Switch to {game} and open it in Mods (Enter)", { game: short }) : t("Open it in Mods (Enter)")}>{t("Show in Mods")}</Button>
@@ -402,7 +402,6 @@ export function Downloads() {
   const { snap, error, loading, reload } = useQueueState();
   const { speeds, quietSince } = useSpeeds(snap);
   useTicking(snap.items.some((i) => i.state === "downloading"));
-  const moveSlow = otherServersPref.use();
   const keepArchives = keepArchivesPref.use();
   const aheadDownloading = snap.items.filter((i) => i.state === "downloading").length;
   const aheadInstalling = (() => { const x = snap.items.find((i) => i.state === "installing"); return x ? x.req.meta.name || x.req.fileName || t("another mod") : null; })();
@@ -509,7 +508,7 @@ export function Downloads() {
       <DlRow key={i.id} i={i} ctx={ctx} fresh={fresh(i)} tabStop={i.id === tabStop} open={isOpen(i)}
         speed={speeds.get(i.id)}
         quietSecs={i.state === "downloading" && i.received && since ? Math.floor((performance.now() - since) / 1000) : 0}
-        aheadDownloading={aheadDownloading} aheadInstalling={aheadInstalling} moveSlow={moveSlow}
+        aheadDownloading={aheadDownloading} aheadInstalling={aheadInstalling}
         other={!!game && i.req.game !== game.id} all={all} gameShort={gameName(i.req.game)}
         nf={i.state === "failed" || i.state === "cancelled" ? noFolder(i) : null} setupRunning={setup.running}
         setupFill={i.state === "failed" || i.state === "cancelled" ? setup.step?.overall ?? null : null}
@@ -545,7 +544,7 @@ export function Downloads() {
         actions={<>
           <span title={t("A mod turns on as soon as it installs, and the character's other skin turns off")}><EnableNewSwitch size="sm" label={t("Turn on new mods")} /></span>
           {game && <span title={t("Show the downloads of every game, grouped by game")}><Toggle size="sm" checked={all} onChange={setAll} label={t("All games")} /></span>}
-          <Button icon="import" busy={busy} disabled={!game} onClick={() => void addFiles()} title={t("Install .zip, .7z, or .rar files from this PC (or drop them on the window)")}>{t("Install from files")}</Button>
+          <Button icon="import" busy={busy} disabled={!game} onClick={() => void addFiles()} title={game ? t("Install .zip, .7z, or .rar files from this PC (or drop them on the window)") : t("Set up a game first")}>{t("Install from files")}</Button>
           {toRetry > 0 && <Button icon="refresh" onClick={() => retryAll(done)} title={t("Try every failed download on this page again")}>{t("Retry failed ({n})", { n: toRetry })}</Button>}
           <Button variant="ghost" icon="trash" disabled={!done.length} title={(all || !game ? t("Clear every finished download from the list. The mods stay installed") : t("Clear {game}'s finished downloads from the list. The mods stay installed", { game: shortName(game) })) + (done.some(dropsFile) ? " " + t("Failed and cancelled downloads lose their unfinished files.") : "")}
             onClick={() => clearRows(done)}>{t("Clear finished")}</Button>
@@ -572,6 +571,7 @@ export function Downloads() {
           {active.length > 0 && (
             <Panel title={t("In progress")} icon="downloads" count={active.length} className="dl-sec">{grouped(activeGroups, row)}</Panel>
           )}
+          {running > 0 && <WaitTip />}
           {done.length > 0 && (
             <Panel title={t("Finished")} icon="check" count={done.length} className="dl-sec">{grouped(doneGroups, batchRows)}</Panel>
           )}

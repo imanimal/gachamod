@@ -12,9 +12,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { GameId } from "../../lib/api";
 import { moveFocusFrom } from "../../lib/gamepad";
+import { gameName } from "../../lib/games";
 import { t } from "../../lib/i18n";
 import { jumpToElement } from "../../lib/smoothScroll";
-import { consumeRoute, goIn, useRoute, useShownGames } from "../../lib/store";
+import { consumeRoute, goIn, keepOnPage, keptOnPage, useNav, useRoute, useShownGames } from "../../lib/store";
 import { Button, PageHeader, SearchField, Segmented, Select } from "../../ui/kit";
 import {
   filtering, NO_FILTER, ProblemFilterContext, type ProblemFilter, type ProblemKind, type ProblemState,
@@ -33,7 +34,10 @@ const MOVES_FROM = "button, a[href], input[type='checkbox'], [role='button']";
 
 export function Problems({ game, tabs }: { game: GameId; tabs: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const [filter, setFilter] = useState<ProblemFilter>(NO_FILTER);
+  // the filters go with this step of the history, so Back from a mod's page finds them
+  const [filter, setFilter] = useState<ProblemFilter>(() => keptOnPage<ProblemFilter>("problems.filter") ?? NO_FILTER);
+  const { n: step } = useNav();
+  useEffect(() => { keepOnPage("problems.filter", filter); }, [step, filter]);
   useSection(box);
   // a route to one panel or list shows it, whatever the filters hid
   const section = useRoute().section;
@@ -57,8 +61,9 @@ export function Problems({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       <div ref={box} className="lib-problems" onKeyDown={onKey}>
         <ProblemFilters game={game} filter={filter} onChange={setFilter} box={box} />
         <ProblemFilterContext.Provider value={filter}>
-          <ProblemsPanel />
+          {/* a mod that shows broken in game is why most people come here */}
           <FixesPanel game={game} />
+          <ProblemsPanel />
           <ConflictsPanel />
           <KeyClashesPanel />
         </ProblemFilterContext.Provider>
@@ -91,7 +96,7 @@ function ProblemFilters({ game, filter, onChange, box }: {
         ]} />
       {games.length > 1 && (
         <Select<GameId> value={game} title={t("Game")} onChange={(id) => goIn(id, { view: "library", tab: "problems" })}
-          options={games.map((g) => ({ value: g.id, label: g.name }))} />
+          options={games.map((g) => ({ value: g.id, label: gameName(g) }))} />
       )}
       <Segmented<ProblemState> size="sm" label={t("Fixed or not")} value={filter.state} onChange={(state) => set({ state })}
         options={[

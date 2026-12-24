@@ -8,7 +8,8 @@ import { t } from "../../lib/i18n";
 
 /** The "Other model" choice, which no model can be named. */
 const OTHER = "\u0000other";
-const EXAMPLE: Partial<Record<AppTool, string>> = { claude: "claude-opus-5-5", codex: "gpt-5", gemini: "gemini-2.5-pro", "gemini-api": "gemini-2.5-flash", "claude-api": "claude-opus-5", "openai-api": "gpt-5.4-mini" };
+/** How each maker's model names start. */
+const EXAMPLE: Partial<Record<AppTool, string>> = { claude: "claude-...", codex: "gpt-...", gemini: "gemini-...", "gemini-api": "gemini-...", "claude-api": "claude-...", "openai-api": "gpt-..." };
 
 export function RunOptions({ tool }: { tool: AppTool }) {
   const o = runOpts(tool, aiRunPref.use());
@@ -20,7 +21,7 @@ export function RunOptions({ tool }: { tool: AppTool }) {
   const [draft, setDraft] = useState(listed ? "" : o.model);
   const canType = typesModel(tool);
   const efforts = EFFORTS[tool];
-  const saveDraft = () => { const v = draft.trim(); if (v && v !== o.model) void setRunOpts(tool, { model: v }); };
+  const saveDraft = () => { const v = draft.trim(); if (v && v !== o.model) void setRunOpts(tool, { model: v, typed: true }); };
 
   return (
     <div className="ai-opts">
@@ -31,7 +32,7 @@ export function RunOptions({ tool }: { tool: AppTool }) {
             onChange={(v) => {
               if (v === OTHER) { setTyping(true); return; }
               setTyping(false);
-              void setRunOpts(tool, { model: v });
+              void setRunOpts(tool, { model: v, typed: undefined });
             }}
             options={[
               ...models.map((m) => ({ value: m.value, label: m.label, title: m.title })),

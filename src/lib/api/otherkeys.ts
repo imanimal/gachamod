@@ -9,12 +9,11 @@ import type { GameId } from "./types";
  *  `menuGames`: games whose skin menu opens with the key; `keyListGames`: games whose key list shows with it;
  *  `profile`: it switches a profile. `suggestion`: a free key for gachamod, null when only a profile hotkey is hit.
  *  `otherKey`: the free key the other app would get, null when gachamod can't change that app's key (only Medal's
- *  can be). `otherNeeds`: what that change needs ("Medal has to be closed first. Quit it from its tray icon").
- *  `text`: "Medal takes a screenshot on F7." `ask`: the same with what the key does in gachamod, for a toast. */
+ *  can be). `otherNeeds`: what that change needs ("Medal has to be closed first. Quit it from its tray icon"). */
 export interface AppKeyClash {
   id: string; app: string; appId: string; does: string; key: string; byDefault: boolean;
   menuGames: GameId[]; keyListGames: GameId[]; profile: boolean; suggestion: string | null;
-  otherKey: string | null; otherNeeds: string | null; text: string; ask: string;
+  otherKey: string | null; otherNeeds: string | null;
 }
 
 /** What moving a key changed. `text`: "The skin menu opens with F9 now". */
@@ -24,9 +23,9 @@ export interface AppKeyMove { from: string; to: string; menuGames: GameId[]; key
  *  app's settings made before the change, the file to show. */
 export interface AppKeyChange { app: string; appId: string; from: string; to: string; text: string; backup: string | null }
 
-/** A clash the player chose to keep. `text`: "Medal takes a screenshot on F7." `active`: the app still has the key and
- *  it is one of gachamod's, so taking the choice back brings the question back. */
-export interface KeptKey { id: string; app: string; appId: string; key: string; text: string; active: boolean }
+/** A clash the player chose to keep. `active`: the app still has the key and it is one of gachamod's, so taking the
+ *  choice back brings the question back. `does` is empty when it isn't. */
+export interface KeptKey { id: string; app: string; appId: string; does: string; key: string; byDefault: boolean; active: boolean }
 
 /** The copies gachamod made of Medal's settings: `path` is one file to show, `folder` where they are, `bytes` all of
  *  them together, `files` how many (a database and its write-ahead file). */
@@ -35,8 +34,7 @@ export interface MedalCopy { path: string; folder: string; bytes: number; files:
 export const otherKeys = {
   /** Every key of a known app on this PC that is also one of gachamod's, the ones the player keeps left out. */
   clashes: () => call<AppKeyClash[]>("otherkeys_clashes"),
-  /** The clashes to ask about in a toast now (at start and when a game starts): each three times in all, none when
-   *  the setting "otherKeys.ask" is "0". */
+  /** The clashes to ask about in a toast now (at start and when a game starts): each three times in all. */
   ask: () => call<AppKeyClash[]>("otherkeys_ask"),
   /** Move gachamod's key: every game whose skin menu or key list uses `from` uses `to`. Undo is the same call the
    *  other way round. */

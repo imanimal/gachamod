@@ -1,7 +1,8 @@
 // The one place the UI touches Tauri. Outside Tauri (plain `npm run dev` in a browser) calls go to the
 // in-memory demo backend instead, so the UI can be worked on and tested without the Rust side.
+import { useEffect, useState } from "react";
 import type { InvokeArgs } from "@tauri-apps/api/core";
-import { describeCall, track } from "./activity";
+import { trackCall } from "./activity";
 import { callEnded, callStarted, noteProgress } from "./progress";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -15,6 +16,9 @@ const demo: Record<string, Handler> = {};
 
 /** Register demo handlers used when running outside Tauri. */
 export function registerDemo(handlers: Record<string, Handler>) { Object.assign(demo, handlers); }
+/** What each demo call waits for before it answers, null for nothing (lib/demo/slow.ts). */
+let pace: ((cmd: string) => Promise<void> | null) | null = null;
+export function paceDemo(f: NonNullable<typeof pace>) { pace = f; }
 
 /** What hears about every call (usage counts and the log, lib/telemetry.ts). */
 let watcher: { ran: (cmd: string, args: Record<string, unknown>) => void; failed: (cmd: string, e: unknown) => void } | null = null;
@@ -23,6 +27,8 @@ export function watchCalls(w: NonNullable<typeof watcher>) { watcher = w; }
 /** A finished call, for the console (src/dev/console): how long it took and what came back or went wrong. */
 export interface CallDone { cmd: string; args: Record<string, unknown>; ms: number; ok: boolean; result?: unknown; error?: unknown }
 const callDone = new Set<(c: CallDone) => void>();
+/** An argument they never see: a pasted API key would go out with the next report (lib/feedback.ts). */
+const SECRET_ARG: Record<string, string> = { ai_key_set: "key" };
 export function onCallDone(f: (c: CallDone) => void): () => void { callDone.add(f); return () => { callDone.delete(f); }; }
 
 /** Run a backend command. Each one is noted in lib/activity.ts while it runs, so a slow one shows what it is. */
@@ -39,16 +45,16 @@ export function callRaw<T>(cmd: string, data: Uint8Array, headers: Record<string
 }
 
 function watched<T>(cmd: string, args: Record<string, unknown>, start: () => Promise<T>): Promise<T> {
-  const d = describeCall(cmd);
   watcher?.ran(cmd, args);
   hearProgress();
   callStarted(cmd);
-  const job = start().finally(() => callEnded(cmd));
-  const p = d ? track(job, d[0], d[1], cmd) : job;
+  const p = trackCall(cmd, start().finally(() => callEnded(cmd)), args);
   if (watcher) p.catch((e) => watcher?.failed(cmd, e));
   if (callDone.size) {
     const t0 = performance.now();
-    const tell = (c: Omit<CallDone, "cmd" | "args" | "ms">) => callDone.forEach((f) => f({ cmd, args, ms: performance.now() - t0, ...c }));
+    const hide = SECRET_ARG[cmd];
+    const shown = hide ? { ...args, [hide]: "(hidden)" } : args;
+    const tell = (c: Omit<CallDone, "cmd" | "args" | "ms">) => callDone.forEach((f) => f({ cmd, args: shown, ms: performance.now() - t0, ...c }));
     p.then((result) => tell({ ok: true, result }), (error) => tell({ ok: false, error }));
   }
   return p;
@@ -59,7 +65,7 @@ let hearing = false;
 function hearProgress() {
   if (hearing) return;
   hearing = true;
-  void listen<{ key: string; value: number }>("work-progress", (p) => noteProgress(p.key, p.value));
+  void listen<{ key: string; value: number; done?: number | null; total?: number | null }>("work-progress", (p) => noteProgress(p.key, p.value, p.done, p.total));
 }
 
 async function run<T>(cmd: string, args: InvokeArgs): Promise<T> {
@@ -69,6 +75,8 @@ async function run<T>(cmd: string, args: InvokeArgs): Promise<T> {
   }
   const h = demo[cmd];
   if (!h) throw new Error(`No demo handler for ${cmd}`);
+  const slowed = pace?.(cmd);
+  if (slowed) await slowed;
   return (await h(args as Record<string, unknown>)) as T;
 }
 
@@ -81,6 +89,8 @@ async function runRaw<T>(cmd: string, data: Uint8Array, headers: Record<string, 
   }
   const h = demo[cmd];
   if (!h) throw new Error(`No demo handler for ${cmd}`);
+  const slowed = pace?.(cmd);
+  if (slowed) await slowed;
   return (await h({ ...headers, data })) as T;
 }
 
@@ -118,4 +128,18 @@ export async function windowAction(action: "minimize" | "toggleMaximize" | "clos
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const w = getCurrentWindow();
   await w[action]();
+}
+
+/** Whether the window fills the screen, however it got there (its button, a double-click, Win+Up, dragging it to the top). */
+export function useMaximized(): boolean {
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    if (!inTauri()) return;
+    let on = true;
+    const look = () => { void import("@tauri-apps/api/window").then((w) => w.getCurrentWindow().isMaximized()).then((v) => { if (on) setBig(v); }).catch(() => { /* the button keeps the state it shows */ }); };
+    look();
+    window.addEventListener("resize", look);
+    return () => { on = false; window.removeEventListener("resize", look); };
+  }, []);
+  return big;
 }

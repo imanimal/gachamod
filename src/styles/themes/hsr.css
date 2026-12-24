@@ -68,6 +68,9 @@
   font-weight: 500; letter-spacing: .012em;
 }
 
+/* cards on the slate: their faintest text and the gold are a step lighter than on the dark glass */
+[data-theme="hsr"][data-theme] :is(.gb-card, .profile-card, .theme-card) { --text-3: #c3c7d4; --gold-t: #dcc4a4; }
+
 /* ── plate: dialogs, menus and list rows. Ink text, darker status colours ── */
 [data-theme="hsr"] :is(.dialog, .popover, .palette, .apptip, .ai-intro, .list-row, .set-row, .set-game, .tools-dev-row, .dl-item, .gb-file, .gb-post, .trash-item, .tp-conflict, .tp-problem, .mi-opt, .mi-key-row, .pack-mod, .set-importer, .set-pergame-r, .keys-list, .kv, .note.t-warn, .tools-blocked) {
   color-scheme: light;
@@ -114,24 +117,24 @@
   .btn-secondary, .ibtn.btn-secondary { color: var(--ink); background: var(--btn-bg); box-shadow: inset 0 0 0 3px var(--btn-bg), inset 0 0 0 4px var(--btn-line), 0 1px 4px rgb(0 0 0 / .28); }
   .btn-secondary:hover:not(:disabled), .ibtn.btn-secondary:hover:not(:disabled) { background: #fff; box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 4px #9d9da1, 0 0 0 2px rgb(255 255 255 / .35), 0 1px 4px rgb(0 0 0 / .28); }
   /* a button's icon sits in a small black disc */
-  .btn-secondary > .i:first-child, .btn-primary > .i:first-child, .btn-secondary > .spin:first-child { box-sizing: content-box; width: .82em; height: .82em; padding: .22em; margin-left: -.35rem; border-radius: 50%; background: #17171a; color: #ecd9ac; --i-add: 1.3px; }
+  .btn-secondary > .i:first-child, .btn-primary > .i:first-child { box-sizing: content-box; width: .82em; height: .82em; padding: .22em; margin-left: -.35rem; border-radius: 50%; background: #17171a; color: #ecd9ac; --i-add: 1.3px; }
   /* an icon button keeps the icon disc but not the text button's pull to the left, so the icon stays centred */
-  .ibtn.btn-secondary > .i:first-child, .ibtn.btn-primary > .i:first-child, .ibtn.btn-secondary > .spin:first-child { margin-left: 0; }
+  .ibtn.btn-secondary > .i:first-child, .ibtn.btn-primary > .i:first-child { margin-left: 0; }
   /* so does a text button with its label hidden (Buttons set to Icons only); pulled left, the disc would sit on the inner line */
-  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > .i:first-child { margin-left: 0; }
   .btn-primary, .ibtn.btn-primary { color: var(--ink); background: linear-gradient(180deg, var(--gold-hi), var(--gold) 60%); box-shadow: inset 0 0 0 3px rgb(240 215 156 / .0), inset 0 0 0 4px rgb(120 90 30 / .0), inset 0 0 0 1px rgb(255 255 255 / .35), 0 1px 5px rgb(0 0 0 / .3); }
   .btn-primary::before { content: ""; position: absolute; inset: 3px; border-radius: inherit; border: 1px solid rgb(110 80 20 / .35); pointer-events: none; }
   .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { filter: brightness(1.07); transform: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .5), 0 0 0 2px rgb(240 215 156 / .4), 0 1px 5px rgb(0 0 0 / .3); }
   .btn-ghost { color: var(--text); box-shadow: inset 0 0 0 1px var(--ctl-line); }
   .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-2); }
-  .btn-danger { color: #fff; background: var(--red); box-shadow: inset 0 0 0 3px var(--red), inset 0 0 0 4px rgb(255 255 255 / .35), 0 1px 4px rgb(0 0 0 / .28); }
+  .btn-danger { color: #fff; background: #bd4f45; box-shadow: inset 0 0 0 3px #bd4f45, inset 0 0 0 4px rgb(255 255 255 / .35), 0 1px 4px rgb(0 0 0 / .28); }
   .btn-danger > .i:first-child { color: #fff; }
-  .btn-danger:hover:not(:disabled) { background: #d8685d; color: #fff; box-shadow: inset 0 0 0 3px #d8685d, inset 0 0 0 4px rgb(255 255 255 / .5), 0 0 0 2px rgb(201 90 80 / .4); }
+  .btn-danger:hover:not(:disabled) { background: #a9443b; color: #fff; box-shadow: inset 0 0 0 3px #a9443b, inset 0 0 0 4px rgb(255 255 255 / .5), 0 0 0 2px rgb(201 90 80 / .4); }
   .btn:active:not(:disabled), .ibtn:active:not(:disabled) { transform: scale(.975); filter: brightness(.94); }
   /* a button that can't be pressed keeps its shape and loses its fill */
-  .btn:disabled:not(.busy), .ibtn:disabled { opacity: .5; filter: none; background: transparent; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--ctl-line); }
-  .btn:disabled:not(.busy)::before, .ibtn:disabled::before { display: none; }
-  .btn:disabled:not(.busy) > .i:first-child { background: transparent; color: inherit; }
+  .btn:disabled, .ibtn:disabled { opacity: .5; filter: none; background: transparent; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--ctl-line); }
+  .btn:disabled::before, .ibtn:disabled::before { display: none; }
+  .btn:disabled > .i:first-child { background: transparent; color: inherit; }
   .ibtn { box-shadow: none; }
   .ibtn.btn-ghost { color: var(--text-2); box-shadow: none; }
   .ibtn.btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--ctl-line); }
@@ -166,6 +169,7 @@
   .chip-img { width: 1.5rem; height: 1.5rem; margin-left: -.6rem; box-shadow: 0 0 0 1px var(--ctl-line); }
   .chip.on .chip-img { box-shadow: 0 0 0 1px rgb(0 0 0 / .4); }
   .chip-n { font-family: var(--font-num); font-weight: 700; font-size: .86em; background: rgb(0 0 0 / .35); color: #fff; padding: .1rem .4rem; margin-right: -.35rem; }
+  .chip:not(.news, .on):hover .chip-n { background: rgb(0 0 0 / .62); }
   .chip.on .chip-n { background: var(--ctl-on-fg); color: var(--ctl-on-bg); }
 
   /* ── segmented: a hairline pill; the picked part is a filled pill ── */
@@ -199,7 +203,7 @@
   .field input, .field textarea, .select select { background: var(--well); border-radius: 999px; box-shadow: inset 0 0 0 1px var(--well-line); font-weight: 500; padding: .5rem .95rem; }
   .field textarea { border-radius: var(--cut-sm); padding: .55rem .8rem; }
   .field :is(input, textarea):hover:not(:disabled), .select select:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
-  .field :is(input, textarea):focus, .select select:focus { box-shadow: inset 0 0 0 1.5px var(--text); }
+  .field :is(input, textarea):focus:not(:disabled), .select select:focus { box-shadow: inset 0 0 0 1.5px var(--text); }
   /* a select is the value well from the settings rows: pale, with a solid caret */
   .select select { border-radius: var(--cut-sm); background: var(--row-hi); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); padding-right: 2.1rem; }
   .select select:hover { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .4); background: #fff; }
@@ -243,9 +247,9 @@
   .badge.t-ok { --tone-fill: #61e6cd; }
   .badge.t-warn { --tone-fill: var(--orange); }
   .badge.t-info { --tone-fill: #9cc8f5; }
-  .badge.t-bad { --tone-fill: var(--red); color: #fff; }
+  .badge.t-bad { --tone-fill: #bb534a; color: #fff; }
   .badge.t-muted { background: var(--well); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--ctl-line); }
-  .tile-tl .badge, .tile-tr .badge, .tile-tl .badge.t-muted, .tile-tr .badge.t-muted { background: rgb(10 11 18 / .72); color: #fff; }
+  .tile-tl .badge, .tile-tr .badge, .tile-tl .badge.t-muted, .tile-tr .badge.t-muted, .badge.t-muted.mb-live { background: rgb(10 11 18 / .72); color: #fff; }
   .tile-tl .badge[class*="t-"]:not(.t-muted), .tile-tr .badge[class*="t-"]:not(.t-muted) { background: var(--tone-fill, var(--tone)); color: var(--ink); }
   .tile-tl .badge.t-bad, .tile-tr .badge.t-bad { color: #fff; }
 
@@ -255,7 +259,6 @@
   .progress.t-ok .progress-bar { background-color: var(--teal); }
   .progress.t-bad .progress-bar { background-color: var(--red); }
   .skel { border-radius: var(--cut-sm); background: linear-gradient(100deg, rgb(255 255 255 / .05) 30%, rgb(255 255 255 / .13) 50%, rgb(255 255 255 / .05) 70%); background-size: 250% 100%; }
-  .spin { border-width: 2px; }
 
   /* ── empty state: the icon sits in orbit rings ── */
   .empty { padding: 1.8rem 1rem; gap: .35rem; color: var(--text-2); }
@@ -279,7 +282,7 @@
   .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 2.4rem; height: 2.4rem; color: var(--text); }
   .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1.7rem; height: 1.7rem; --i-add: 0px; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: var(--hover); box-shadow: inset 0 0 0 1px var(--ctl-line); transform: rotate(90deg); }
-  .dialog-b { position: relative; padding: .9rem 1.4rem 1.2rem; }
+  .dialog-b { position: relative; padding: .9rem calc(1.4rem - var(--scroll-room)) 1.2rem 1.4rem; }
   .dialog-f, .drawer-f { justify-content: center; gap: .8rem; padding: .7rem 1.2rem; border-top: 0; border-radius: 0; background: var(--rings), var(--bar); }
   .dialog-f .btn, .drawer-f .btn { min-width: 9.5rem; }
   .dialog-f .btn-sm, .drawer-f .btn-sm { min-width: 0; }
@@ -290,7 +293,7 @@
   .drawer { border-radius: 0; background: linear-gradient(180deg, rgb(20 21 26 / .96), rgb(16 17 22 / .97)); box-shadow: -1px 0 0 rgb(255 255 255 / .14), -30px 0 80px rgb(0 0 0 / .5); animation: hsrSlide var(--dur-slow) var(--ease-out); }
   .drawer-h { position: relative; padding: 1rem 1rem .8rem 1.4rem; border-bottom: 0; min-height: 3.6rem; }
   .drawer-h h2 { font-size: 1.35rem; }
-  .drawer-b { padding: 1rem 1.4rem 1.4rem; }
+  .drawer-b { padding: 1rem calc(1.4rem - var(--scroll-room)) 1.4rem 1.4rem; }
   .drawer-f { box-shadow: inset 0 1px 0 rgb(255 255 255 / .1); }
 
   /* ── popover, menu: the pale dropdown list ── */
@@ -413,7 +416,7 @@
   color-scheme: light;
   --bg: #e3e4e8; --bg-2: #d7d9de; --surface: #eeeff1; --surface-2: #e2e3e6; --surface-3: #d4d5d9; --raised: #26262a;
   --line: rgb(0 0 0 / .12); --line-2: rgb(0 0 0 / .24);
-  --text: #111113; --text-2: #35363b; --text-3: #5e5f66;
+  --text: #111113; --text-2: #35363b; --text-3: #56575e;
   --accent: var(--gold); --on-accent: #111113; --accent-soft: rgb(199 150 60 / .2); --accent-ink: #7a4f12; --accent-2: #a85f10;
   --ok: #0c6650; --warn: #8a5208; --bad: #b23a30; --info: #2563a8; --on-bad: #fff;
   --ring: #111113; --hover: rgb(0 0 0 / .06);
@@ -428,6 +431,8 @@
   .btn-secondary:hover:not(:disabled), .ibtn.btn-secondary:hover:not(:disabled) { box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 4px #9d9da1, 0 0 0 2px rgb(0 0 0 / .12), 0 1px 4px rgb(0 0 0 / .2); }
   .btn-secondary, .ibtn.btn-secondary { box-shadow: inset 0 0 0 3px var(--btn-bg), inset 0 0 0 4px var(--btn-line), 0 1px 3px rgb(0 0 0 / .18); }
   .panel-b { background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .07); }
+  .chip:not(.on, .news) .chip-n { background: rgb(0 0 0 / .62); }
+  .chip:not(.on, .news):hover .chip-n { background: rgb(0 0 0 / .76); }
   .drawer { background: linear-gradient(180deg, rgb(236 237 240 / .97), rgb(229 230 234 / .98)); box-shadow: -1px 0 0 rgb(0 0 0 / .12), -30px 0 80px rgb(30 34 60 / .25); }
   .drawer-b .panel-b { background: rgb(255 255 255 / .6); }
   .skel { background: linear-gradient(100deg, rgb(0 0 0 / .05) 30%, rgb(0 0 0 / .1) 50%, rgb(0 0 0 / .05) 70%); background-size: 250% 100%; }
@@ -453,13 +458,9 @@
 [data-theme="hsr"] :is(.gb-post, .gb-file, .dialog, .popover) .gb-desc { --gb-l-lo: .32; --gb-l-hi: .55; }
 [data-theme="hsr"][data-scheme="light"] :is(.card, .tile, .codeblock) .gb-desc { --gb-l-lo: .74; --gb-l-hi: .95; }
 
-/* scrollbars: a thin pale line */
-[data-theme="hsr"] ::-webkit-scrollbar { width: 9px; height: 9px; }
-[data-theme="hsr"] ::-webkit-scrollbar-thumb { background: rgb(160 165 180 / .45); border-radius: 9px; border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="hsr"] ::-webkit-scrollbar-thumb:hover { background: rgb(200 205 220 / .8); background-clip: padding-box; border: 3px solid transparent; }
+[data-theme="hsr"] { --scroll: rgb(160 165 180 / .45); --scroll-on: rgb(200 205 220 / .8); --scroll-press: #e0be78; }
 [data-theme="hsr"] ::selection { background: #e0be78; color: #111113; }
-[data-theme="hsr"][data-scheme="light"] ::-webkit-scrollbar-thumb { background: rgb(60 64 80 / .35); background-clip: padding-box; }
-[data-theme="hsr"][data-scheme="light"] ::-webkit-scrollbar-thumb:hover { background: rgb(60 64 80 / .6); background-clip: padding-box; }
+[data-theme="hsr"][data-scheme="light"] { --scroll: rgb(60 64 80 / .35); --scroll-on: rgb(60 64 80 / .6); --scroll-press: rgb(60 64 80 / .8); }
 
 @keyframes hsrTurn { to { transform: rotate(360deg); } }
 @keyframes hsrPop { from { opacity: 0; transform: translateY(10px) scale(.985); } }

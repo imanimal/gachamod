@@ -40,7 +40,8 @@
   .player-card .player-av { outline: 0; border-radius: 50%; box-shadow: 0 0 0 2.5px var(--paper-hi), 0 0 0 4.5px var(--acc); background: var(--cocoa-2); color: var(--cream); }
   .player-text { padding-top: 1.2rem; }
   .player-name { font-weight: 700; color: var(--ink); }
-  .player-title { color: var(--text-3); font-weight: 500; }
+  .player-title { color: var(--text-2); font-weight: 500; }
+  .player-card:hover .player-title { color: var(--text); }
   .player-uid { border: 0; border-radius: 999px; background: var(--well); color: var(--ink-2); font-family: var(--font); font-weight: 500; }
   .side-top .player-card { border-radius: 16px; }
   .side-top .player-card .player-banner { border-radius: 12px; }
@@ -87,7 +88,6 @@
   .side-p.on { background: var(--cocoa-2); color: var(--cream); font-weight: 600; box-shadow: none; }
   .side-p.on .side-p-on { color: var(--acc-text, var(--acc)); }
   .side-p .pthumb-mini { border-radius: 50%; }
-  .side-p-k { color: inherit; }
   .side[data-collapsed] .side-p.on { background: none; }
   .side[data-collapsed] .side-p.on .pthumb { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4.5px var(--acc); }
   .side-me { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--acc); }

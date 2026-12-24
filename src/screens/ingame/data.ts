@@ -1,12 +1,12 @@
 // Live switching state for Settings > In game and the mod drawer: one store per game, reloaded when the library
 // changes, and the actions with their Undo. Owner: INGAME area.
 import { useEffect, useSyncExternalStore } from "react";
-import { errorText, games, library, live, settings, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type MenuSettings } from "../../lib/api";
+import { dev, errorText, games, library, live, settings, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type MenuSettings } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
 import { allGames, emitApp, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
-import { onPublish } from "../library/data";
+import { flips, onPublish, orGone } from "../library/data";
 import { sayF10Note } from "../../lib/elevation";
 import { held } from "../../lib/tauri";
 import { heldOf, modifierOf, tokenOf } from "../modtools/keyNames";
@@ -19,8 +19,15 @@ const errors = new Map<GameId, string>();
 const subs = new Set<() => void>();
 const ping = () => subs.forEach((f) => f());
 
+/** How often each game's live info was asked for, and which of those is on screen. */
+const asks = new Map<GameId, { last: number; shown: number }>();
+
 export async function reloadLive(game: GameId) {
-  try { infos.set(game, await live.info(game)); errors.delete(game); } catch (e) { errors.set(game, errorText(e)); infos.set(game, { groups: [], ready: [], running: false, menu: { style: "window", key: "F7", pad: true, fastSave: true, binds: {} }, blocked: false, all: false, allowed: false, checked: false }); }
+  const ask = asks.get(game) ?? { last: 0, shown: 0 }, mine = ++ask.last;
+  asks.set(game, ask);
+  // an answer that comes after a later question's is older than what shows
+  const old = () => mine < ask.shown || !(ask.shown = mine);
+  try { const info = await live.info(game); if (old()) return; infos.set(game, info); errors.delete(game); } catch (e) { if (old()) return; errors.set(game, errorText(e)); infos.set(game, infos.get(game) ?? { groups: [], ready: [], running: false, menu: { style: "window", key: "F7", pad: true, binds: {} }, blocked: false, all: false, allowed: false, checked: false }); }
   ping();
 }
 
@@ -57,6 +64,9 @@ export async function setTester(on: boolean): Promise<boolean> {
   } catch (e) { toast(errorText(e), true); return !!tester; }
 }
 
+/** The game's live info as it was read last. */
+export const liveNow = (game: GameId): LiveInfo | null => infos.get(game) ?? null;
+
 /** Whether the game's live info has loaded. */
 export const liveReady = (game: GameId): boolean => !!infos.get(game);
 
@@ -75,6 +85,8 @@ function wire() {
   // the game saved its values (a pick it took at a reload clears "Next reload"), or it started or closed
   held(library.onChanged((p) => later(p.game)));
   held(games.onState((p) => later(p.game)));
+  // a pick the game didn't take waits for a reload
+  held(dev.onReloadWaiting((p) => later(p.game)));
   onPublish((game) => later(game));
 }
 
@@ -117,6 +129,21 @@ export function menuTestShown(game: GameId | undefined): boolean {
 export const liveCharacterOf = (game: GameId, modId: string): string | null =>
   infos.get(game)?.groups.find((g) => g.mods.some((m) => m.modId === modId))?.character ?? null;
 
+/** Where a live skin switches in game (its group and its number there), or null: for an Undo that puts it back. */
+export function livePlaceOf(game: GameId, modId: string): [number, number] | null {
+  for (const g of infos.get(game)?.groups ?? []) {
+    const m = g.mods.find((x) => x.modId === modId);
+    if (m) return [g.group, m.slot];
+  }
+  return null;
+}
+
+/** The mod is off here, but the running game still draws it until it reloads its mods (LiveInfo.stillOn). */
+export function useStillOn(game: GameId, modId: string): boolean {
+  wire();
+  return useSyncExternalStore(subscribe, () => !!infos.get(game)?.stillOn?.includes(modId));
+}
+
 /** The live skin is the one its character shows next, but the running game gets it only at its next reload. */
 export function useLiveWaiting(game: GameId, modId: string): boolean {
   wire();
@@ -148,6 +175,14 @@ function skippedNote(c: LiveChange) {
     : t("{name} can't be switched in game: {reason}", p), true);
 }
 
+/** Two mods that were on changed the same parts: the page shows one of them now. */
+function replacedNote(c: LiveChange) {
+  const r = c.replaced?.[0];
+  if (!r) return;
+  toast(c.replaced!.length > 1 ? tn(c.replaced!.length - 1, "{name} is off now. {by} changes the same parts, and only one of them can show (and {n} more)", "{name} is off now. {by} changes the same parts, and only one of them can show (and {n} more)", r)
+    : t("{name} is off now. {by} changes the same parts, and only one of them can show", r));
+}
+
 /** The toast after mods joined live switching: how many, not which. */
 const madeLive = (game: GameId, n: number) => runs(game)
   ? tn(n, "Made {n} mod switch in game. It starts after the game reloads once", "Made {n} mods switch in game. It starts after the game reloads once")
@@ -155,18 +190,24 @@ const madeLive = (game: GameId, n: number) => runs(game)
 /** Whether the game runs now: only then is there a reload to wait for. */
 const runs = (game: GameId) => !!allGames().find((g) => g.id === game)?.running;
 
+/** The Undo and Redo of a change to what switches in game: each mod is on, off and in its place again (`flips`). */
+function liveFlips(game: GameId, c: LiveChange) {
+  const { undo, redo } = flips(game, c);
+  return { undo: () => undo().then(() => after(game)), redo: () => redo().then(() => after(game)) };
+}
+
 /** Make mods live (normally all of one character's). One Undo step takes them out again. */
 export async function makeLive(game: GameId, ids: string[], who: string) {
   try {
     const c = await live.add(game, ids);
     after(game);
     skippedNote(c);
+    replacedNote(c);
     if (!c.changed.length) return;
     record({
       label: runs(game) ? t("Made {name} switch in game. It starts after the game reloads once", { name: who }) : t("Made {name} switch in game", { name: who }),
       brief: madeLive(game, c.changed.length),
-      undo: async () => { await live.remove(game, c.changed); after(game); },
-      redo: async () => { await live.add(game, c.changed); after(game); },
+      ...liveFlips(game, c),
     });
   } catch (e) { toast(errorText(e), true); }
 }
@@ -180,24 +221,24 @@ export async function stopLive(game: GameId, ids: string[], who: string) {
     record({
       label: t("Stopped switching {name} in game", { name: who }),
       brief: tn(c.changed.length, "Stopped switching {n} mod in game", "Stopped switching {n} mods in game"),
-      undo: async () => { await live.add(game, c.changed); after(game); },
-      redo: async () => { await live.remove(game, c.changed); after(game); },
+      ...liveFlips(game, c),
     });
   } catch (e) { toast(errorText(e), true); }
 }
 
 /** The panel's one switch. On: every mod that has a character switches in game, and new ones join by themselves.
- *  Off: every character stops switching and keeps the skin it shows. Undo flips it back. */
+ *  Off: every character stops switching and keeps the skin it shows. Undo flips it back, and leaves the mods that
+ *  switched or didn't before as they were. */
 export async function setAll(game: GameId, on: boolean) {
   try {
     const c = await live.setAll(game, on);
     after(game);
     skippedNote(c);
+    replacedNote(c);
     record({
       label: on ? (runs(game) ? t("Turned on switching skins in game. It starts after the game reloads once") : t("Turned on switching skins in game"))
         : t("Turned off switching skins in game. Each character keeps the skin it showed"),
-      undo: async () => { await live.setAll(game, !on); after(game); },
-      redo: async () => { await live.setAll(game, on); after(game); },
+      ...liveFlips(game, c),
     }, true);
   } catch (e) { toast(errorText(e), true); }
 }
@@ -332,7 +373,7 @@ export async function pickLive(game: GameId, g: LiveGroup, slot: number, say = f
     record({
       label: note ? t("{label}. {note}", { label, note }) : label,
       brief: note ? t("{label}. {note}", { label: lead, note }) : tip ?? said ?? undefined,
-      undo: async () => { await put(before); }, redo: async () => { await put(slot); },
+      undo: () => put(before).catch((e: unknown) => { throw orGone(e); }), redo: () => put(slot),
     }, !note && !tip && !said);
   } catch (e) { toast(errorText(e), true); }
 }

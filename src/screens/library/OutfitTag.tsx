@@ -2,15 +2,20 @@
 // character's page, one per outfit, that each list the mods for it. Most mods are for the usual outfit and show no
 // tag. Browse's details use GbOutfitTag, which only has the mod's name to go on. Owner: LIBRARY area (docs/spec.md,
 // "Characters").
-import { useMemo, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitFromName, outfitsOf, type Outfit } from "../../lib/outfits";
 import { usePortrait } from "../../lib/portraits";
+import { useTheme } from "../../lib/theme";
 import { Badge, Select } from "../../ui/kit";
 import { Portrait } from "../../ui/Portrait";
+import { SideRow } from "../../ui/SideRow";
+import { reveal, useSideScroll } from "../browse/sideScroll";
 import { setOutfit, showOutfitMods } from "./actions";
+import { useOutfitDrop } from "./drops";
 import "./outfit.css";
+import "./skintabs.css";
 
 function Tag({ game, character, outfit, browse, className }: { game: GameId; character: string; outfit: Outfit; browse?: boolean; className?: string }) {
   const name = character;
@@ -61,8 +66,10 @@ export function OutfitField({ game, mod }: { game: GameId; mod: ModEntry }) {
 /** On a character's page with official outfits: a tab for the usual outfit, then one per official outfit
  *  (lib/outfits.ts skinTabsOf), each with its picture and how many of the mods showing are under it. The outfit's
  *  picture is the wiki's for its name, found the way portraits are (lib/portraits.ts), and the character's while there
- *  is none. Left and Right move along them and pick, Home and End go to the ends; Q and E, and the controller's
- *  bumpers, work anywhere on the page (ModsScreen.tsx). */
+ *  is none. Left and Right move along them and pick, Home and End go to the ends; Q and E, and the controller's bumpers,
+ *  work anywhere on the page (ModsScreen.tsx). Mods dragged onto a tab move to that outfit (drops.ts). New Eridu draws
+ *  them as one of its segmented bars (the kit's .seg, with skintabs.css for the picture and the number); every other
+ *  theme has folder tabs. */
 export function SkinTabs({ game, character, icon, tabs, value, counts, onPick }: {
   game: GameId; character: string;
   /** GameBanana's icon for the character, the last fallback for every picture. */
@@ -70,6 +77,14 @@ export function SkinTabs({ game, character, icon, tabs, value, counts, onPick }:
   tabs: Outfit[]; value: string; counts: Map<string, number>; onPick: (id: string) => void;
 }) {
   const face = usePortrait(game, character, icon).src;
+  const bar = useTheme().id === "zzz";
+  const row = useRef<HTMLDivElement>(null);
+  // the bar scrolls sideways where the window is too narrow for every name: the picked one stays in view
+  const scroll = useSideScroll(row, [tabs.length, bar]);
+  useEffect(() => {
+    const el = bar ? row.current?.querySelector<HTMLElement>(".on") : null;
+    if (el) reveal(row.current!, el);
+  }, [value, bar]);
   const ids = [USUAL_LOOK, ...tabs.map((o) => o.id)];
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = ids.indexOf(value);
@@ -79,25 +94,34 @@ export function SkinTabs({ game, character, icon, tabs, value, counts, onPick }:
     e.preventDefault();
     e.stopPropagation();
     onPick(ids[to]!);
-    e.currentTarget.querySelectorAll<HTMLElement>(".skin-tab")[to]?.focus();
+    e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
   };
-  return (
-    <div className="tabs skin-tabs" role="tablist" aria-label={t("{name}'s outfits", { name: character })} onKeyDown={keys}>
-      {ids.map((id) => {
-        const o = tabs.find((x) => x.id === id);
-        const n = counts.get(id) ?? 0;
-        const on = id === value;
-        return (
-          <button key={id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1}
-            className={`tab skin-tab${on ? " on" : ""}${n ? "" : " is-empty"}`} onClick={() => onPick(id)}
-            title={o ? t("Mods that only show while {name} wears {outfit} in game (Q and E switch)", { name: character, outfit: o.name })
-              : t("Mods for {name}'s default outfit, the one every player has, and mods that work on more than one (Q and E switch)", { name: character })}>
-            {o ? <Portrait game={game} name={o.name} icon={face} size="1.9rem" /> : <Portrait game={game} name={character} icon={icon} size="1.9rem" />}
-            <span>{o ? o.name : t("Default")}</span>
-            <span className="tab-n">{n}</span>
-          </button>
-        );
-      })}
+  const list = (
+    <div ref={row} className={bar ? "zskin-l" : "tabs skin-tabs"} role="tablist" aria-label={t("{name}'s outfits", { name: character })} onKeyDown={keys}>
+      {ids.map((id) => (
+        <SkinTab key={id} game={game} character={character} icon={icon} face={face} outfit={tabs.find((x) => x.id === id)} id={id}
+          n={counts.get(id) ?? 0} on={id === value} bar={bar} onPick={onPick} />
+      ))}
     </div>
+  );
+  return bar ? <div className="skin-tabs"><div className="seg zskin"><SideRow scroll={scroll}>{list}</SideRow></div></div> : list;
+}
+
+function SkinTab({ game, character, icon, face, outfit, id, n, on, bar, onPick }: {
+  game: GameId; character: string; icon?: string | null; face: string | null; outfit: Outfit | undefined; id: string;
+  n: number; on: boolean; bar: boolean; onPick: (id: string) => void;
+}) {
+  const drop = useOutfitDrop(game, character, id, outfit?.name ?? null);
+  const name = outfit ? outfit.name : t("Default");
+  const title = outfit ? t("Mods that only show while {name} wears {outfit} in game (Q and E switch)", { name: character, outfit: outfit.name })
+    : t("Mods for {name}'s default outfit, the one every player has, and mods that work on more than one (Q and E switch)", { name: character });
+  const size = bar ? "1.5rem" : "1.9rem";
+  return (
+    <button ref={drop.ref} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => onPick(id)} title={title}
+      className={`${bar ? "seg-o" : "tab skin-tab"}${on ? " on" : ""}${n ? "" : " is-empty"}${drop.over ? " dnd-over" : ""}`}>
+      {outfit ? <Portrait game={game} name={outfit.name} icon={face} size={size} /> : <Portrait game={game} name={character} icon={icon} size={size} />}
+      <span>{name}</span>
+      <span className="tab-n">{n}</span>
+    </button>
   );
 }

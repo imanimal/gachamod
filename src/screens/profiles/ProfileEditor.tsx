@@ -13,7 +13,8 @@ import { Button, Dialog, Segmented, Tabs, TextField, Waiting } from "../../ui/ki
 import { Popover } from "../../ui/Popover";
 import { toast } from "../../ui/toast";
 import { Preview, modAdult } from "../library/Preview";
-import { isAdult } from "../../lib/adult";
+import { adultView, isAdult } from "../../lib/adult";
+import { stillBusy } from "../../lib/clickWait";
 import { closeNewProfile, makeProfile, patchProfile, requestEdit, useNewProfileRequest, type NewStart } from "./actions";
 import { knownProfiles, openHotkeySettings, useCharacters, useHotkeysOn } from "./data";
 import { HotkeyField } from "./HotkeyField";
@@ -125,7 +126,7 @@ export function ProfileEditor({ game, profile, chars, onClose, focus, start: sta
   };
 
   const save = async () => {
-    if (saving) return;
+    if (saving) { stillBusy(); return; }
     setSaving(true);
     try {
       if (!profile) { await create(); return; }
@@ -305,7 +306,7 @@ function BannerPicker({ game, banner, onPick }: { game: GameId; banner: string; 
     let live = true;
     library.list(game).then((l) => {
       if (!live) return;
-      const withPics = l.filter((m) => m.preview && !isAdult(modAdult(m)));
+      const withPics = l.filter((m) => m.preview && !isAdult(modAdult(m)) && adultView(modAdult(m)) === "show");
       setMods(withPics);
       // a banner taken from a mod's preview opens on that tab
       if (!touched.current && banner && withPics.some((m) => m.preview === banner)) setTab("mods");

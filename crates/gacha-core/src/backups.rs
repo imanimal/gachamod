@@ -29,6 +29,9 @@ pub struct Backup {
     pub files: Vec<String>,
     /// Paths that did not exist yet: the change creates them, so a restore removes them.
     pub created: Vec<String>,
+    /// Folders that did not exist yet, the deepest last: a restore removes the ones that are empty again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<String>,
     /// What the change was ("Rebound F6 to F7").
     pub label: String,
     pub at: i64,
@@ -40,6 +43,9 @@ pub struct Backup {
     /// (in-game switching, key changes). The mod's details list both with Undo.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix: bool,
+    /// The fix whose files this put into the mod, by name. An update of the mod takes them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The mod's files are as they were before this change, so it is undone. Only filled in by `list` for one mod,
     /// never saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -92,7 +98,7 @@ fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[Strin
     };
     let mut b = Backup {
         id, game: game.into(), mod_id: mod_id.into(), mod_dir: mod_dir.to_string_lossy().into_owned(),
-        files: vec![], created: vec![], label: label.into(), at: now(), open: false, fix: false, undone: false, moved: false,
+        files: vec![], created: vec![], made: vec![], label: label.into(), at: now(), open: false, fix: false, from: None, undone: false, moved: false,
     };
     let copied = (|| {
         for rel in files {
@@ -104,6 +110,10 @@ fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[Strin
                 std::fs::copy(&src, &dst)?;
                 b.files.push(rel);
             } else if !b.created.contains(&rel) {
+                for (i, _) in rel.match_indices('/') {
+                    let up = rel[..i].to_string();
+                    if !b.made.contains(&up) && !inside(mod_dir, &up)?.exists() { b.made.push(up); }
+                }
                 b.created.push(rel);
             }
         }
@@ -127,6 +137,23 @@ pub fn take_fix(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[Stri
     b.fix = true;
     write_manifest(&root(db).join(&b.id), &b)?;
     Ok(b)
+}
+
+/// `take_fix` for the files of another download, `from`, that go into the mod.
+pub fn take_from(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str, from: Option<&str>) -> Result<Backup> {
+    let mut b = take_fix(db, game, mod_id, mod_dir, files, label)?;
+    b.from = from.map(String::from);
+    write_manifest(&root(db).join(&b.id), &b)?;
+    Ok(b)
+}
+
+/// The fixes that went into a mod (`take_from`) and are still in it, by name.
+pub fn fixes_in(db: &Db, game: &str, mod_id: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for b in list(db, Some(game), Some(mod_id)).unwrap_or_default().into_iter().filter(|b| !b.undone && !b.moved) {
+        if let Some(f) = b.from.filter(|f| !v.contains(f)) { v.push(f); }
+    }
+    v
 }
 
 /// Copy every one of `files` before a change that may touch any of them (a fixer, so it counts as a fix). `keep_only`
@@ -193,7 +220,7 @@ pub fn differing(copies: &Path, mod_dir: &Path, files: &[String]) -> Vec<String>
 }
 
 /// Two files with the same bytes, read a piece at a time so big textures aren't read whole.
-fn same_bytes(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
     use std::io::Read;
     let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
     if !x.is_file() || !y.is_file() || x.len() != y.len() { return false; }
@@ -222,9 +249,9 @@ fn read_manifest(root: &Path, id: &str) -> Result<Backup> {
 pub fn restore(db: &Db, id: &str) -> Result<Backup> {
     let b = read_manifest(&root(db), id)?;
     let current = crate::library::mod_path(db, &b.game, &b.mod_id).ok().filter(|p| p.is_dir());
-    let before = restore_in(&root(db), id, current)?;
+    let before = crate::progress::part(0.0, 0.7, || restore_in(&root(db), id, current))?;
     // put-back parts can make a conflict again (or a removed one go away)
-    crate::library::recount_conflicts(db, &b.game);
+    crate::progress::aside(0.7, 1.0, || crate::library::recount_conflicts(db, &b.game));
     Ok(before)
 }
 
@@ -239,10 +266,23 @@ fn restore_in(root: &Path, id: &str, current_dir: Option<PathBuf>) -> Result<Bac
     let before = take_in(root, &b.game, &b.mod_id, &mod_dir, &touched, &format!("Before undoing: {}", b.label))?;
     if let Err(e) = put_back(root, &b, &mod_dir) {
         // a restore cut short (a file in use) puts back what was there, so the mod is never left half one way
-        if put_back(root, &before, &mod_dir).is_ok() { let _ = std::fs::remove_dir_all(root.join(&before.id)); }
+        if crate::progress::aside(1.0, 1.0, || put_back(root, &before, &mod_dir)).is_ok() { let _ = std::fs::remove_dir_all(root.join(&before.id)); }
         return Err(e);
     }
     Ok(before)
+}
+
+/// A change that stopped halfway goes back, and its backup with it. Only files that differ by now are written: the one it
+/// stopped at may be open in another program.
+pub(crate) fn take_back(db: &Db, b: Backup, mod_dir: &Path) {
+    let copies = folder(db, &b.id);
+    let in_mod = |rel: &String| inside(mod_dir, rel).ok();
+    for rel in differing(&copies, mod_dir, &b.files) {
+        if let (Ok(from), Some(to)) = (inside(&copies, &rel), in_mod(&rel)) { let _ = copy_over(&from, &to); }
+    }
+    for p in b.created.iter().filter_map(in_mod).filter(|p| p.is_file()) { let _ = std::fs::remove_file(p); }
+    for p in b.made.iter().rev().filter_map(in_mod) { let _ = std::fs::remove_dir(p); }
+    crate::keys::settle(db, b, mod_dir);
 }
 
 /// `mod_dir` still holds what the backup was taken of. Copies put back after the mod moved into a folder with others
@@ -257,7 +297,7 @@ fn fits(b: &Backup, mod_dir: &Path) -> bool {
 
 /// Copy a backup's files into `mod_dir` and remove the ones its change created.
 fn put_back(root: &Path, b: &Backup, mod_dir: &Path) -> Result<()> {
-    for rel in &b.files {
+    for rel in crate::progress::each(&b.files) {
         let dst = inside(mod_dir, rel)?;
         if let Some(p) = dst.parent() { std::fs::create_dir_all(p)?; }
         copy_over(&inside(&root.join(&b.id), rel)?, &dst)?;
@@ -266,6 +306,7 @@ fn put_back(root: &Path, b: &Backup, mod_dir: &Path) -> Result<()> {
         let p = inside(mod_dir, rel)?;
         if p.is_file() { std::fs::remove_file(p)?; }
     }
+    for rel in b.made.iter().rev() { let _ = std::fs::remove_dir(inside(mod_dir, rel)?); }
     Ok(())
 }
 
@@ -319,7 +360,7 @@ pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Bac
     let root = root(db);
     let mut out = vec![];
     let Ok(rd) = std::fs::read_dir(&root) else { return Ok(out) };
-    for e in rd.flatten() {
+    for e in crate::progress::each(rd.flatten().collect::<Vec<_>>()) {
         let Some(id) = e.file_name().to_str().map(String::from) else { continue };
         let Ok(mut b) = read_manifest(&root, &id) else { continue };
         let of = |m: &str| m == b.mod_id || b.mod_id.strip_suffix("-split") == Some(m);
@@ -391,8 +432,8 @@ pub struct Entry {
 /// Everything in the backups folder, newest first. Backups an unfinished run left open are trimmed first, and one a
 /// change is still working on is left out.
 pub fn entries(db: &Db) -> Vec<Entry> {
-    let _ = list(db, None, None);
-    entries_in(&root(db))
+    let _ = crate::progress::aside(0.0, 0.3, || list(db, None, None));
+    crate::progress::part(0.3, 1.0, || entries_in(&root(db)))
 }
 
 fn secs(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
@@ -411,7 +452,8 @@ fn size_of(p: &Path) -> (u64, u32) {
 
 fn entries_in(root: &Path) -> Vec<Entry> {
     let mut out = vec![];
-    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+    let all: Vec<std::fs::DirEntry> = std::fs::read_dir(root).into_iter().flatten().flatten().collect();
+    for e in crate::progress::each(all) {
         let id = e.file_name().to_string_lossy().into_owned();
         if active().contains(&id) { continue; }
         let path = e.path();
@@ -448,7 +490,7 @@ pub fn recycle(db: &Db, ids: &[String]) -> Result<u64> {
 fn recycle_in(root: &Path, ids: &[String]) -> Result<u64> {
     let mut paths = vec![];
     let mut bytes = 0;
-    for id in ids {
+    crate::progress::aside(0.0, 0.2, || -> Result<()> { for id in crate::progress::each(ids) {
         let mut parts = Path::new(id).components();
         if !matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) {
             return Err(Error::Invalid("Bad backup id".into()));
@@ -458,12 +500,12 @@ fn recycle_in(root: &Path, ids: &[String]) -> Result<u64> {
         if !p.exists() { continue; }
         bytes += size_of(&p).0;
         paths.push(p);
-    }
+    } Ok(()) })?;
     // tests delete for good, so they don't fill the Recycle Bin
     if cfg!(test) {
         for p in &paths { if p.is_dir() { std::fs::remove_dir_all(p)?; } else { std::fs::remove_file(p)?; } }
     } else {
-        crate::recycle::to_recycle_bin(&paths)?;
+        crate::progress::part(0.2, 1.0, || crate::recycle::to_recycle_bin(&paths))?;
     }
     Ok(bytes)
 }

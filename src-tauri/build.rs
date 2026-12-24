@@ -6,11 +6,14 @@ use std::path::Path;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../marketplace");
-    println!("cargo:rerun-if-changed={}", root.display());
+    // cargo takes a folder that isn't there for one that changed, and would build the app again at every start
+    let watch = |p: &Path| if p.exists() { println!("cargo:rerun-if-changed={}", p.display()) };
+    println!("cargo:rerun-if-changed=build.rs");
+    watch(&root);
     let mut files = Vec::new();
     for sub in ["", "themes", "extensions"] {
         let dir = if sub.is_empty() { root.clone() } else { root.join(sub) };
-        println!("cargo:rerun-if-changed={}", dir.display());
+        watch(&dir);
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
@@ -27,5 +30,26 @@ fn main() {
     for (rel, p) in &files { let _ = writeln!(out, "    ({rel:?}, include_str!({:?})),", p.to_string_lossy()); }
     out.push_str("];\n");
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("market_bundle.rs"), out).expect("write the marketplace bundle");
+    first_tips();
     tauri_build::build()
+}
+
+/// The tips the first screen can draw by itself (src/firstscreen.rs), in every language, from the page's catalogs.
+fn first_tips() {
+    const TIPS: [&str; 4] = [
+        "[Ctrl+K] searches the whole app. Or just start typing", "Paste a GameBanana link anywhere to open it here",
+        "[Ctrl+Tab] switches to your next game", "Press [F1] to see every shortcut",
+    ];
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/i18n");
+    let mut out = format!("static TIPS: &[(&str, &[&str])] = &[(\"en\", &{TIPS:?}),\n");
+    for lang in ["zh-CN", "zh-TW", "ja", "ko", "es", "pt-BR", "ru"] {
+        let file = dir.join(format!("{lang}.json"));
+        // the catalogs change all the time while somebody works on the texts; four tips can be a build behind there
+        if std::env::var("PROFILE").is_ok_and(|p| p == "release") { println!("cargo:rerun-if-changed={}", file.display()); }
+        let words: serde_json::Value = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let list: Vec<&str> = TIPS.iter().map(|t| words[*t].as_str().unwrap_or(t)).collect();
+        let _ = writeln!(out, "    ({lang:?}, &{list:?}),");
+    }
+    out.push_str("];\n");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("first_tips.rs"), out).expect("write the first screen's tips");
 }

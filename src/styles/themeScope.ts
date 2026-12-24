@@ -1,9 +1,11 @@
 // Build step (vite.config.ts): a creator page wearing the member's Uberstyle shows the plain kit in their colours, so
 // no theme rule reaches inside it. Every rule under [data-theme=...], in any stylesheet, gets a filter on the element
-// it styles: `.gb-card` becomes `.gb-card:where(:not(.uber *))`. :where keeps the specificity the theme
+// it styles: `.gb-card` becomes `.gb-card:where(:not([data-uber]))`. CreatorPage marks everything inside such a page
+// with data-uber (markUber): asking each element for a mark is much quicker than `:not(.uber *)`, which looked through
+// everything around it, for every rule, on every page of the app. :where keeps the specificity the theme
 // was written with. Pseudo-elements stay last, `.x::after` becomes `.x:where(...)::after`.
 
-export const UBER_FILTER = ":where(:not(.uber *))";
+export const UBER_FILTER = ":where(:not([data-uber]))";
 
 /** Splits at `sep` outside brackets, parentheses and strings. */
 function splitTop(s: string, isSep: (s: string, i: number) => boolean): number[] {

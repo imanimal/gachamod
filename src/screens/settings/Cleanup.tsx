@@ -8,17 +8,17 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Badge, Button, Checkbox, IconButton, Panel, Select, Waiting, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { modAdult } from "../library/Preview";
+import { pictureOf } from "../library/Preview";
 import { useAdult } from "../../lib/adult";
 import { ThumbList, ViewSwitch, matchesSearch, useListView, type ThumbItem } from "../library/ThumbList";
 import { errorText, library, shell, storage, type CleanupAuto, type CleanupCandidate, type CleanupReason, type GameId, type UnusedSetting } from "../../lib/api";
 import { record } from "../../lib/history";
 import { allGames, go, goIn } from "../../lib/store";
-import { publish, removeMods, searchWords } from "../library/data";
+import { publish, putStates, removeMods, searchWords } from "../library/data";
 import { gameName, gameShort } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
 import { SetRow } from "./parts";
-import { useTrashDays } from "./automatic";
+import { removeWords, useTrashDays } from "./automatic";
 import { FolderLine, ListBar, sizeFits, sizeOptions, sortList, sortOptions, useListState, type SizePick } from "./ListTools";
 
 const DAYS = [30, 60, 90, 180];
@@ -60,6 +60,7 @@ async function putBack(moved: CleanupAuto["moved"]) {
       const tr = trash.find((x) => x.modId === id);
       if (tr) publish(game, await library.trashRestore(tr.id));
     }
+    await putStates(game, change.states?.was);
   }
 }
 
@@ -111,7 +112,7 @@ function reasonText(r: CleanupReason): string {
   }
 }
 
-const reasonBadge = (r: CleanupReason) => ({ unused: t("Unused"), copy: t("Copy"), older: t("Older version"), broken: t("Broken") })[r.kind];
+const reasonBadge = (r: CleanupReason) => ({ unused: t("Unused"), copy: t("Extra copy"), older: t("Older version"), broken: t("Broken") })[r.kind];
 
 type Why = "all" | CleanupReason["kind"];
 
@@ -186,7 +187,7 @@ export function CleanupPanel() {
         <span title={t("When it was last on")}><Icon name="clock" />{c.enabled ? t("On now") : c.lastOn ? t("On {when}", { when: timeAgo(c.lastOn) }) : t("Added {when}", { when: timeAgo(c.installedAt) })}</span>
       </>,
       badge: <span className="st-why">{c.reasons.map((r) => <Badge key={r.kind} tone={r.kind === "broken" ? "bad" : r.kind === "unused" ? "muted" : "warn"}>{reasonBadge(r)}</Badge>)}</span>,
-      picture: { src: c.preview, thumb: c.thumb, blur: adult(modAdult(c)) !== "show" },
+      picture: pictureOf(c, adult),
       on,
       off: !on,
       open: () => flip(c),
@@ -252,7 +253,7 @@ export function CleanupPanel() {
             <Checkbox checked={allShownTicked} onChange={tickAll} label={t("Select all")} title={allShownTicked ? t("Unticks every mod in the list") : t("Ticks every mod in the list")} />
             <span className="hint">{ticked.length ? tn(ticked.length, "{n} ticked, {size}", "{n} ticked, {size}", { size: formatBytes(ticked.reduce((s, c) => s + c.bytes, 0)) }) : t("None ticked")}</span>
             <Button size="sm" variant="danger" icon="trash" disabled={!ticked.length} busy={moving} onClick={() => void move()}
-              title={t("Moves the ticked mods to the trash. Undo puts them back")}>{t("Move to trash")}</Button>
+              title={removeWords().title}>{removeWords().label}</Button>
           </div>
           {items.length
             ? <ThumbList items={items} view={view} label={t("Mods to clean up")} page={20} reset={ls.key} min="12rem" />

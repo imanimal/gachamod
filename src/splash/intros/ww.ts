@@ -1,11 +1,11 @@
-// Wuthering Waves: the look of sound, with nothing played. The hold screen is a cold near-black with the tip over a
-// flat trace, like an idle oscilloscope. On play the trace wakes into a layered waveform with mirrored spectrum bars
-// around it, the tip shimmers away and the line rises to the centre, where it curls up around the gold mark into a
+// Wuthering Waves: the look of sound, with nothing played. On a cold near-black a flat trace, like an idle oscilloscope,
+// wakes into a layered waveform with mirrored spectrum bars around it and curls up around the gold mark into a
 // ring (a round equalizer) as it builds to a peak. A resonance pulse then fires from the mark: the opening onto the app
 // grows from the centre and carries the ring out with it, ringing down as it goes, with thin gold and white rings
 // following. In another theme it draws in that theme's ground, ink and colour (for the gold). Owner: SHELL area.
+import { fade, plate, type G } from "../draw";
 import { mixHex, rgbOf } from "../tint";
-import type { Intro, IntroCtx, IntroTint } from "../types";
+import type { First, Intro, IntroCtx, IntroTint, View } from "../types";
 
 const BG = "#080b13";
 const INK = "#eceef2";
@@ -13,16 +13,18 @@ const INK = "#eceef2";
 const GOLD = "#e9d58a";
 /** The muted gold of the trace's end diamonds. */
 const LINE = "#ceb99c";
+const LATO = `"Lato", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 
 /** Milliseconds from the start of play. */
 const T = {
-  sweep: 100, sweepFor: 620, // the shimmer crosses the tip, left to right
-  rise: 470, riseFor: 460, // the trace moves up to the centre
   bend: 640, bendFor: 480, // the line curls into a ring around the centre mark
   pulse: 1150, // the resonance pulse
   openFor: 820, // the first ring reaches the far corner
   end: 2020,
 };
+
+/** Where the opening starts in them: the trace is just waking. */
+const FROM = 300;
 
 /** Rings after the first: start and length (ms after the pulse), reach (share of the first ring's), gold, width, alpha. */
 const RINGS: [number, number, number, boolean, number, number][] = [
@@ -72,13 +74,55 @@ const ringEase = bezier(0.2, 0.55, 0.25, 1);
 /** The game's accent when this is its own intro and the accent is known (the shell falls back to #8b7cff). */
 const gold = (accent: string) => (document.documentElement.dataset.game === "ww" && rgb(accent) && accent.toLowerCase() !== "#8b7cff" ? accent : GOLD);
 
-/** The intro's colours, or the theme's when it plays in another theme: the line gold leans toward the ink there, and
-    the white that crosses the tip is the ink. */
+/** The intro's colours, or the theme's when it plays in another theme: the line gold leans toward the ink there. */
 const palette = (accent: string, tint: IntroTint | null | undefined) => (tint
-  ? { bg: tint.bg, ink: tint.ink, gold: tint.mark, line: mixHex(tint.mark, tint.ink, 0.3), shine: tint.ink }
-  : { bg: BG, ink: INK, gold: gold(accent), line: LINE, shine: "#fff" });
+  ? { bg: tint.bg, ink: tint.ink, gold: tint.mark, line: mixHex(tint.mark, tint.ink, 0.3) }
+  : { bg: BG, ink: INK, gold: gold(accent), line: LINE });
 
 const PI = Math.PI;
+/** How long the trace is in a window of this width. */
+const spanOf = (W: number) => Math.min(658, W * 0.86);
+/** A diamond at (x, y) with two of its points on the axis (tx, ty), added to the path. */
+const diamond = (g: G, x: number, y: number, s: number, tx = 1, ty = 0) => {
+  g.moveTo(x - tx * s, y - ty * s); g.lineTo(x + ty * s, y - tx * s); g.lineTo(x + tx * s, y + ty * s); g.lineTo(x - ty * s, y + tx * s); g.closePath();
+};
+/** The trace at rest, like an idle oscilloscope's: a hairline with a short tick every 32nd and a taller one every 8th of
+    it, all fading toward the ends. */
+function flat(g: G, W: number, H: number, ink: string, a: number) {
+  const span = spanOf(W), x0 = (W - span) / 2, cy = H / 2;
+  const across = (list: Array<[number, number]>) => { const l = g.createLinearGradient(x0, 0, x0 + span, 0); for (const [at, k] of list) l.addColorStop(at, fade(ink, a * k)); return l; };
+  g.fillStyle = across([[0, 0.12], [0.5, 0.62], [1, 0.12]]);
+  g.fillRect(x0, cy - 0.5, span, 1);
+  for (const [n, tall, k] of [[32, 3, 0.22], [8, 9, 0.3]] as const) {
+    g.fillStyle = across([[0, 0], [0.03, 0], [0.32, k], [0.68, k], [0.97, 0], [1, 0]]);
+    for (let i = 0; i <= n; i++) g.fillRect(x0 + (span * i) / n - 0.5, cy - tall / 2, 1, tall);
+  }
+}
+/** The gold mark in the middle, and the diamonds at the ends of a flat trace. */
+function marks(g: G, W: number, H: number, c: { gold: string; line: string }) {
+  const half = spanOf(W) / 2;
+  g.beginPath(); diamond(g, W / 2, H / 2, 2.8); g.fillStyle = fade(c.gold, 0.9); g.fill();
+  g.beginPath(); for (const s of [-1, 1]) diamond(g, W / 2 + s * (half + 3.5), H / 2, 3.5);
+  g.strokeStyle = fade(c.line, 0.85); g.lineWidth = 1; g.stroke();
+}
+
+/** Before it plays: the trace lies flat, with the ring round the gold mark in its middle. */
+function first({ W, H, accent, tint }: View): First {
+  const c = palette(accent, tint);
+  return {
+    bg: c.bg,
+    scene(g) { g.fillStyle = c.bg; g.fillRect(0, 0, W, H); flat(g, W, H, c.ink, 1); marks(g, W, H, c); },
+    ring: { r: 13, w: 1.6, color: c.gold },
+    name: { font: ["700", 34, LATO], ink: c.ink, y: -56, space: -0.01 },
+    tip: { font: ["400", 16.8, LATO], ink: fade(c.ink, 0.84), y: 48, lead: 29, space: 0.012 },
+    icon: { size: 17, ink: fade(c.ink, 0.6), at: "tip" },
+    key: {
+      font: ["700", 11.8, LATO], ink: fade(c.ink, 0.84), space: 0.08, caps: true, h: 20, pad: 6.5,
+      plate(g, x, y, w, h) { plate(g, x, y, w, h, 2, null, fade(c.ink, 0.4)); },
+    },
+  };
+}
+
 /** The waveform's three layers, each a few harmonics travelling along the line. `c` is a clock that runs faster as the
     energy builds; `h` is how much of the highest harmonic shows (more near the peak). Every harmonic is a whole number
     of half turns across u = -1..1, so the two ends meet without a seam once the line closes into a ring. */
@@ -91,42 +135,16 @@ const LAYERS = [
 export const intro: Intro = {
   bg: BG,
   ink: INK,
+  length: T.end,
+  from: FROM,
+  first,
 
-  build({ stage, tip, accent, tint }: IntroCtx) {
-    const c = palette(accent, tint);
-    stage.style.setProperty("--ww-gold", c.gold);
-    stage.style.setProperty("--ww-line", c.line);
-    stage.style.setProperty("--ww-shine", c.shine);
-    const trace = document.createElement("div");
-    trace.className = "ww-trace";
-    trace.setAttribute("aria-hidden", "true");
-    for (const k of ["ticks", "line", "d ww-trace-l", "d ww-trace-r", "c"]) {
-      const i = document.createElement("i");
-      i.className = `ww-trace-${k}`;
-      trace.append(i);
-    }
-    tip.append(trace);
-  },
-
-  play({ stage, tip, app, scheme, accent, tint, signal }: IntroCtx) {
+  play({ stage, app, scheme, accent, tint, signal }: IntroCtx) {
     // every layout read happens here, once, before anything moves
     const W = stage.clientWidth, H = stage.clientHeight;
-    const trace = stage.querySelector<HTMLElement>(".ww-trace");
-    const lineBox = stage.querySelector(".ww-trace-line")?.getBoundingClientRect();
-    const tipBox = tip.getBoundingClientRect();
-    const text = tip.querySelector<HTMLElement>(".splash-tip-t");
-    const textBox = text?.getBoundingClientRect();
-    const keys = [...tip.querySelectorAll<HTMLElement>("kbd")].map((el) => {
-      const b = el.getBoundingClientRect();
-      return { el, f: textBox && textBox.width ? (b.left + b.width / 2 - textBox.left) / textBox.width : 0.5 };
-    });
     const appBox = app.getBoundingClientRect();
 
-    const ok = !!lineBox && lineBox.width > 40;
-    const span = ok ? lineBox.width : Math.min(640, W * 0.86);
-    const x0 = ok ? lineBox.left : (W - span) / 2;
-    const y0 = ok ? lineBox.top + lineBox.height / 2 : tipBox.bottom + 24;
-    const half = span / 2, cx = x0 + half, cy = H / 2;
+    const span = spanOf(W), half = span / 2, cx = W / 2, cy = H / 2, x0 = cx - half;
     const R = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)) + 64;
     /** The ring the line closes into: its length stays the same, so the radius is span / 2π. */
     const rho = half / PI;
@@ -142,23 +160,6 @@ export const intro: Intro = {
     const overGold: Rgb = tint ? au : light ? shade(au, 0.55) : au;
     /** Another theme's light ground, where a soft glow of dark ink would only smudge: the glow is the colour instead. */
     const pale = !!tint?.light;
-
-    // ── the tip: a bright band crosses it and takes the words with it, keys and icon as it passes ──
-    const sweep = { delay: T.sweep, duration: T.sweepFor, easing: "linear", fill: "both" } as const;
-    // background-position 80% to 15% moves the band from just off the left edge to past the right (see ww.css)
-    text?.animate([{ backgroundPosition: "80% 0" }, { backgroundPosition: "15% 0" }], sweep);
-    for (const { el, f } of keys) {
-      const at = T.sweep + T.sweepFor * ((clamp01(f) + 0.28) / 1.3);
-      el.animate([{ opacity: 1 }, { opacity: 0 }], { delay: at - 70, duration: 130, easing: "ease-in", fill: "both" });
-    }
-    const icon = tip.querySelector(".splash-tip-i");
-    icon?.animate([
-      { opacity: 0.6, color: "currentColor", transform: "none", filter: "blur(0)" },
-      { opacity: 1, color: rgba(au, 1), transform: "none", filter: "blur(0)", offset: 0.3 },
-      { opacity: 0, color: rgba(au, 1), transform: "translateY(-5px)", filter: "blur(2px)" },
-    ], { delay: T.sweep + T.sweepFor * 0.36, duration: 340, easing: "ease-out", fill: "both" });
-    // the drawn trace takes over from the static one
-    trace?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: "linear", fill: "forwards" });
 
     // ── the app settles in from slightly large as the pulse passes ──
     const origin = `${cx - appBox.left}px ${cy - appBox.top}px`;
@@ -206,7 +207,7 @@ export const intro: Intro = {
     // circle of radius `gr`, kept centred on (cx, gy) so it curls up around the centre mark; after the pulse, a ring of
     // radius `gr` that grows with the opening. `dyc` is the bend's centre below that point, and the whole shape turns
     // by the angle whose cosine and sine are `rc` and `rs`.
-    let gy = y0, ga = 0, gr = 0, dyc = 0, rc = 1, rs = 0;
+    let gy = cy, ga = 0, gr = 0, dyc = 0, rc = 1, rs = 0;
     // the point place() found, and the way out from the line there
     let bx = 0, by = 0, nx = 0, ny = 1;
     /** The point on the line at u (-1 at the left end, 1 at the right). */
@@ -236,16 +237,10 @@ export const intro: Intro = {
       }
       g.lineTo(px, py);
     };
-    /** A diamond at (x, y) with two of its points on the axis (tx, ty). */
-    const diamond = (x: number, y: number, s: number, tx = 1, ty = 0) => {
-      g.moveTo(x - tx * s, y - ty * s); g.lineTo(x + ty * s, y - tx * s); g.lineTo(x + tx * s, y + ty * s); g.lineTo(x - ty * s, y + tx * s); g.closePath();
-    };
-
     const draw = (t: number, dt: number) => {
       const e = energy(t);
       clock += dt * (0.7 + 1.9 * Math.min(1, e));
       const h = 0.05 + 0.32 * Math.min(1, e);
-      const y = y0 + (cy - y0) * inOut(clamp01((t - T.rise) / T.riseFor));
       const d = t - T.pulse;
       const p = clamp01(d / T.openFor);
       const r = d >= 0 ? R * ringEase(p) : -1;
@@ -258,11 +253,11 @@ export const intro: Intro = {
       const turn = -0.7 * smooth(clamp01((t - T.bend) / (T.bendFor + 700)));
       rc = Math.cos(turn); rs = Math.sin(turn);
       if (d < 0) {
-        gy = y; ga = PI * bend;
+        ga = PI * bend;
         gr = ga < 1e-3 ? 0 : half / ga;
         dyc = ga < 1e-3 ? 0 : (-gr * Math.sin(ga)) / ga;
       } else {
-        gy = cy; ga = PI; gr = Math.hypot(rho, r); dyc = 0;
+        ga = PI; gr = Math.hypot(rho, r); dyc = 0;
       }
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -280,7 +275,9 @@ export const intro: Intro = {
         g.fillRect(0, 0, W, H);
       }
 
-      const fadeIn = smooth(clamp01(t / 180));
+      // the waves rise out of the flat trace
+      const fadeIn = smooth(clamp01((t - FROM) / 120));
+      if (fadeIn < 1) flat(g, W, H, c.ink, 1 - fadeIn);
       const fadeOut = d < 0 ? 1 : 1 - smooth(clamp01((d - 140) / 460));
 
       // what sits on the dark stage is cut where the hole is
@@ -313,7 +310,7 @@ export const intro: Intro = {
           g.lineTo(bx + nx * l, by + ny * l);
         }
       }
-      g.globalAlpha = fadeOut;
+      g.globalAlpha = fadeIn * fadeOut;
       g.lineCap = "butt";
       g.lineWidth = bw;
       g.strokeStyle = along(ink, 0.17, ring);
@@ -341,13 +338,13 @@ export const intro: Intro = {
         g.lineCap = "round";
         g.lineJoin = "round";
         wave(0, a, h, ring);
-        g.strokeStyle = pale ? goldStyle : inkStyle; g.lineWidth = 6; g.globalAlpha = (pale ? 0.12 : 0.06) * on * fadeOut;
+        g.strokeStyle = pale ? goldStyle : inkStyle; g.lineWidth = 6; g.globalAlpha = (pale ? 0.12 : 0.06) * on * fadeIn * fadeOut;
         g.stroke();
         wave(1, a * 0.8, h, ring);
-        g.strokeStyle = inkStyle; g.lineWidth = 1; g.globalAlpha = 0.3 * on * fadeOut;
+        g.strokeStyle = inkStyle; g.lineWidth = 1; g.globalAlpha = 0.3 * on * fadeIn * fadeOut;
         g.stroke();
         wave(2, a * 0.9, h, ring);
-        g.strokeStyle = goldStyle; g.lineWidth = 1; g.globalAlpha = 0.8 * on * fadeOut;
+        g.strokeStyle = goldStyle; g.lineWidth = 1; g.globalAlpha = 0.8 * on * fadeIn * fadeOut;
         g.stroke();
         wave(0, a, h, ring);
         g.strokeStyle = inkStyle; g.lineWidth = 1 + 0.4 * on; g.globalAlpha = (0.62 + 0.36 * on) * fadeIn * fadeOut;
@@ -357,13 +354,13 @@ export const intro: Intro = {
       lines(along(ink, 1, edge), along(au, 1, edge));
 
       // the diamonds at the ends ride them up as the line curls and fade before they meet
-      const ends = fadeIn * (1 - smooth(clamp01((bend - 0.3) / 0.45)));
+      const ends = 1 - smooth(clamp01((bend - 0.3) / 0.45));
       if (ends > 0) {
         g.beginPath();
         place(-1);
-        diamond(bx - ny * 3.5, by + nx * 3.5, 3.5, ny, -nx);
+        diamond(g, bx - ny * 3.5, by + nx * 3.5, 3.5, ny, -nx);
         place(1);
-        diamond(bx + ny * 3.5, by - nx * 3.5, 3.5, ny, -nx);
+        diamond(g, bx + ny * 3.5, by - nx * 3.5, 3.5, ny, -nx);
         g.strokeStyle = rgba(lineGold, 0.85 * ends);
         g.globalAlpha = 1;
         g.lineWidth = 1;
@@ -386,12 +383,12 @@ export const intro: Intro = {
         // the centre mark brightens and swells as the peak nears, with the ring closing around it
         const k = smooth(clamp01((t - (T.pulse - 400)) / 400));
         g.beginPath();
-        diamond(cx, y, 2.8 + 1.6 * k);
-        g.fillStyle = rgba(au, fadeIn * (0.9 + 0.1 * k));
+        diamond(g, cx, cy, 2.8 + 1.6 * k);
+        g.fillStyle = rgba(au, 0.9 + 0.1 * k);
         g.fill();
         if (k > 0) {
           g.beginPath();
-          diamond(cx, y, 6 + 5 * k);
+          diamond(g, cx, cy, 6 + 5 * k);
           g.strokeStyle = rgba(au, 0.45 * k);
           g.lineWidth = 1;
           g.stroke();
@@ -440,7 +437,7 @@ export const intro: Intro = {
       }
     };
 
-    // the canvas keeps time with an animation of its own, so it stays in step with the tip and the app (and pausing
+    // the canvas keeps time with an animation of its own, so it stays in step with the app (and pausing
     // every animation freezes it too)
     const time = cv.animate([{ opacity: 1 }, { opacity: 1 }], { duration: T.end, fill: "forwards" });
     const now = () => { const c = time.currentTime; return typeof c === "number" ? c : 0; };

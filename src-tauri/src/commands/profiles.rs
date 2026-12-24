@@ -6,7 +6,8 @@ use gacha_core::Result;
 use tauri::State;
 
 /// The database, or a plain error when an earlier failure left it locked.
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -26,7 +27,7 @@ pub async fn profiles_reorder(st: State<'_, AppState>, game: String, ids: Vec<i6
 #[tauri::command]
 pub async fn profile_create(st: State<'_, AppState>, game: String, name: String, copy_from: Option<i64>) -> Result<Profile> {
     let db = st.db.clone();
-    blocking(move || profiles::create(&*lock(&db)?, &game, &name, copy_from)).await
+    blocking_job("profile_create", move || profiles::create(&*lock(&db)?, &game, &name, copy_from)).await
 }
 
 #[tauri::command]
@@ -60,7 +61,7 @@ pub async fn profile_activate(st: State<'_, AppState>, id: i64) -> Result<Switch
 #[tauri::command]
 pub async fn profile_capture(st: State<'_, AppState>, id: i64) -> Result<Profile> {
     let db = st.db.clone();
-    blocking(move || profiles::capture(&*lock(&db)?, id)).await
+    blocking_job("profile_capture", move || profiles::capture(&*lock(&db)?, id)).await
 }
 
 /// Library ids of the mods that are on in a profile.
@@ -68,6 +69,13 @@ pub async fn profile_capture(st: State<'_, AppState>, id: i64) -> Result<Profile
 pub async fn profile_members(st: State<'_, AppState>, id: i64) -> Result<Vec<String>> {
     let db = st.db.clone();
     blocking(move || profiles::members(&*lock(&db)?, id)).await
+}
+
+/// The libraries that stay on in a profile because mods that switch in game use them.
+#[tauri::command]
+pub async fn profile_stays_on(st: State<'_, AppState>, id: i64) -> Result<Vec<profiles::StaysOn>> {
+    let db = st.db.clone();
+    blocking(move || profiles::stays_on(&db, id)).await
 }
 
 #[tauri::command]
@@ -79,7 +87,7 @@ pub async fn profile_snapshot(st: State<'_, AppState>, id: i64) -> Result<profil
 #[tauri::command]
 pub async fn profile_restore(st: State<'_, AppState>, snapshot: profiles::ProfileSnapshot) -> Result<Profile> {
     let db = st.db.clone();
-    blocking(move || profiles::restore(&*lock(&db)?, &snapshot)).await
+    blocking_job("profile_restore", move || profiles::restore(&*lock(&db)?, &snapshot)).await
 }
 
 /// Turn mods on or off in a profile without switching to it.

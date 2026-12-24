@@ -18,6 +18,9 @@ fn write_pkg(dir: &Path, id: &str) {
     fs::write(dir.join("notes.html"), "<!doctype html><html><head></head><body>hi</body></html>").unwrap();
 }
 
+/// A yes to everything `manifest(id)` asks for.
+fn yes() -> Vec<String> { keys(&listed("a-b", "1.0.0").permissions) }
+
 /// What a repo lists for `manifest(id)`.
 fn listed(id: &str, version: &str) -> IndexEntry {
     IndexEntry {
@@ -100,19 +103,19 @@ fn installs_replaces_removes_and_restores() {
     let z = src.path().join("p.zip");
     zip_dir(&src.path().join("pkg"), &z, "build-notes-main/");
 
-    let r = install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), Some("https://x/index.json".into())).unwrap();
+    let r = install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), Some("https://x/index.json".into()), &yes()).unwrap();
     assert!(r.replaced.is_none());
     assert!(r.extension.enabled);
     assert_eq!(r.extension.source.as_deref(), Some("https://x/index.json"));
     assert!(root(data.path()).join("build-notes").join(MANIFEST).is_file());
 
     // the repo said another version
-    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "2.0.0")), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "2.0.0")), None, &yes()).is_err());
 
     // turned off stays off across an update
-    set_enabled(&db, "build-notes", false).unwrap();
-    let r2 = install_zip(&db, data.path(), &z, None, None).unwrap();
-    assert!(!r2.extension.enabled);
+    set_enabled(&db, data.path(), "build-notes", false, &[]).unwrap();
+    let r2 = install_zip(&db, data.path(), &z, None, None, &[]).unwrap();
+    assert!(!r2.extension.enabled && r2.extension.pending.is_empty());
     let old = r2.replaced.unwrap();
     assert!(trash_root(data.path()).join(&old).is_dir());
 
@@ -138,7 +141,7 @@ fn refuses_unsafe_zips() {
         w.finish().unwrap();
     }
     // the manifest's page is missing, and nothing was written outside staging
-    assert!(install_zip(&db, data.path(), &z, None, None).is_err());
+    assert!(install_zip(&db, data.path(), &z, None, None, &yes()).is_err());
     assert!(!data.path().join("outside.txt").exists());
     assert!(!data.path().join("staging").join("outside.txt").exists());
 }
@@ -149,11 +152,11 @@ fn links_folders_and_serves_files() {
     let src = tempfile::tempdir().unwrap();
     let db = Db::memory().unwrap();
     write_pkg(src.path(), "dev-pkg");
-    let e = link_folder(&db, data.path(), src.path()).unwrap();
+    let e = link_folder(&db, data.path(), src.path(), &yes()).unwrap();
     assert!(e.linked);
     assert!(page_file(&db, data.path(), "dev-pkg", "notes.html").unwrap().is_some());
     assert!(page_file(&db, data.path(), "dev-pkg", "../x").unwrap().is_none());
-    set_enabled(&db, "dev-pkg", false).unwrap();
+    set_enabled(&db, data.path(), "dev-pkg", false, &[]).unwrap();
     assert!(page_file(&db, data.path(), "dev-pkg", "notes.html").is_err());
     // unlinking leaves the folder alone
     assert!(remove(&db, data.path(), "dev-pkg").unwrap().is_none());
@@ -183,6 +186,12 @@ fn checks_urls_and_paths() {
     assert!(read_file(&m, d, "%PUBLIC%\\secret.txt").is_err());
     assert!(read_file(&m, d, &tmp.path().join("Other app").join("exports").join("..").join("..").join("secret.txt").to_string_lossy()).is_err());
     assert_eq!(list_dir(&m, d, "%PUBLIC%\\Other app\\exports").unwrap().len(), 1);
+    // a path on another computer is refused before anything touches it
+    for far in ["\\\\203.0.113.5\\s\\a.json", "//203.0.113.5/s/a.json", "\\\\?\\UNC\\203.0.113.5\\s\\a.json"] {
+        assert!(on_network(Path::new(far)), "{far}");
+        assert!(read_file(&m, d, far).unwrap_err().to_string().contains("doesn't ask to read"), "{far}");
+    }
+    assert!(!on_network(Path::new("\\\\?\\C:\\a.json")) && !on_network(Path::new("C:\\a.json")));
     // the app is found by its path
     let exe = tmp.path().join("Other app").join("other.exe");
     fs::write(&exe, "").unwrap();
@@ -238,7 +247,7 @@ fn packs_folders_and_themes() {
     let t = pack_theme(&theme, ThemeMeta { id: "night".into(), name: "Night".into(), author: "Player".into(), ..Default::default() }, &out2).unwrap();
     assert_eq!(t.version, "1.0.0");
     let db = Db::memory().unwrap();
-    let r = install_zip(&db, tmp.path(), &out2, None, None).unwrap();
+    let r = install_zip(&db, tmp.path(), &out2, None, None, &[]).unwrap();
     assert_eq!(r.extension.kind, "theme");
     assert_eq!(themes(&db, tmp.path(), "night").unwrap()[0]["name"], "Night");
 }
@@ -308,7 +317,7 @@ fn repo_examples_check_out() {
         // tools/build_index.py makes the zips and they aren't in this repo, so a fresh clone has none to check
         if !zip.is_file() { continue; }
         assert_eq!(hex::encode(Sha256::digest(fs::read(&zip).unwrap())), p.sha256, "{}", p.id);
-        let r = install_zip(&db, data.path(), &zip, Some(p), None).unwrap();
+        let r = install_zip(&db, data.path(), &zip, Some(p), None, &keys(&p.permissions)).unwrap();
         assert_eq!(r.extension.kind, p.kind);
     }
 }
@@ -319,12 +328,12 @@ fn a_failed_update_puts_the_old_version_back() {
     let db = Db::memory().unwrap();
     let src = data.path().join("src");
     write_pkg(&src, "build-notes");
-    install_folder(&db, data.path(), &src).unwrap();
+    install_folder(&db, data.path(), &src, &yes()).unwrap();
     let dest = root(data.path()).join("build-notes");
     assert!(dest.join("notes.html").is_file());
     // a staged copy that isn't there can't be put in place: the installed one must come back
     let m = read_manifest(&src).unwrap();
-    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None, false).is_err());
+    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None, false, &yes()).is_err());
     assert!(dest.join("notes.html").is_file(), "the old version came back");
 }
 
@@ -368,20 +377,20 @@ fn installs_only_what_the_repo_listed() {
     // the list showed fewer permissions, another kind, or fewer apps than the package has
     let mut e = listed("build-notes", "1.0.0");
     e.permissions.library = false;
-    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None, &yes()).is_err());
     let mut e = listed("build-notes", "1.0.0");
     e.permissions.net.pop();
-    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None, &yes()).is_err());
     let mut e = listed("build-notes", "1.0.0");
     e.kind = "theme".into();
-    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None, &yes()).is_err());
     let mut e = listed("build-notes", "1.0.0");
     e.needs.clear();
-    assert!(install_zip(&db, data.path(), &z, Some(&e), None).is_err());
+    assert!(install_zip(&db, data.path(), &z, Some(&e), None, &yes()).is_err());
     assert!(list(&db, data.path()).unwrap().is_empty());
 
     // installed as listed, then an update that asks to read files goes in turned off
-    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), None).unwrap().extension.enabled);
+    assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", "1.0.0")), None, &yes()).unwrap().extension.enabled);
     let mut v = manifest("build-notes");
     v["version"] = "1.1.0".into();
     v["permissions"]["files"] = serde_json::json!(["%USERPROFILE%"]);
@@ -390,9 +399,9 @@ fn installs_only_what_the_repo_listed() {
     zip_dir(&src.path().join("pkg"), &z2, "");
     let mut e = listed("build-notes", "1.1.0");
     e.permissions.files = vec!["%USERPROFILE%\\".into()];
-    let r = install_zip(&db, data.path(), &z2, Some(&e), None).unwrap();
+    let r = install_zip(&db, data.path(), &z2, Some(&e), None, &[]).unwrap();
     assert!(!r.extension.enabled, "an update that asks for more starts off");
     // the same permissions again keep it as it is
-    set_enabled(&db, "build-notes", true).unwrap();
-    assert!(install_zip(&db, data.path(), &z2, Some(&e), None).unwrap().extension.enabled);
+    set_enabled(&db, data.path(), "build-notes", true, &r.extension.pending).unwrap();
+    assert!(install_zip(&db, data.path(), &z2, Some(&e), None, &[]).unwrap().extension.enabled);
 }

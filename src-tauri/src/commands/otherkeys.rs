@@ -5,7 +5,8 @@ use gacha_core::otherkeys::{self, Changed, Clash, KeptKey, MedalCopy, Moved};
 use gacha_core::Result;
 use tauri::State;
 
-fn lock(db: &gacha_core::db::Shared) -> Result<std::sync::MutexGuard<'_, gacha_core::db::Db>> {
+#[track_caller]
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
     db.lock().map_err(|_| gacha_core::Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 

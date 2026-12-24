@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caimogu drafts</title>
+<style>
+  :root { --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --accent: #e0632b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --panel: #1d1d20; --text: #e9e9ec; --muted: #9a9aa2; --line: #333338; --accent: #ff8a50; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 16px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .field { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+  .field h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .field h2 button { font-weight: 400; padding: 1px 10px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .note { color: var(--muted); font-size: 13px; }
+  .where { font-size: 14px; }
+  .where a { color: var(--accent); }
+  /* a rough stand-in for a Caimogu post */
+  .post { background: #fff; color: #222; border-radius: 6px; padding: 20px 24px; line-height: 1.75; overflow-wrap: anywhere; }
+  .post h3 { font-size: 18px; margin: 22px 0 6px; }
+  .post a { color: #2f6fd6; }
+  .post ul, .post ol { padding-left: 22px; margin: 6px 0; }
+  .post li { margin: 4px 0; }
+  .post img { max-width: 100%; height: auto; display: block; border-radius: 4px; margin: 8px 0; }
+  .post .pic { display: block; border: 1px dashed #aaa; border-radius: 4px; padding: 22px; margin: 8px 0; text-align: center; color: #888; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Caimogu posts</h1>
+  <p class="lead">One post per game, in Simplified Chinese. Pick a game, check where it goes, then copy the title and the body into Caimogu's editor. How to post: README.md next to this file.</p>
+  <nav id="tabs" aria-label="Game"></nav>
+  <section class="field"><h2>Where</h2><div id="where" class="where"></div></section>
+  <section class="field"><h2>Title <button type="button" data-copy="title">Copy</button></h2><div id="title"></div><small class="note" id="count"></small></section>
+  <section class="field"><h2>Tags</h2><div id="tags"></div></section>
+  <section class="field">
+    <h2>Body</h2>
+    <div class="actions">
+      <button id="copyRich" type="button">Copy formatted</button>
+      <button id="copyText" type="button">Copy plain text</button>
+      <span class="note" id="note"></span>
+    </div>
+    <article class="post" id="body"></article>
+  </section>
+</div>
+
+<script>
+// ── Fill these in as pages go up ──
+// The GameBanana page of each game, once posted (docs/gamebanana/posts.html LINKS). Empty: the post leaves the line out.
+const GB = { gi: "", hsr: "", zzz: "", ww: "", ef: "", hi3: "" };
+// Optional mirror for people who can't reach GitHub (a 蓝奏云 or 百度网盘 share): { url, code }. Empty: left out.
+const MIRROR = { url: "", code: "" };
+const RELEASES = "https://github.com/imanimal/gachamod/releases/latest";
+
+// The Chinese cards in pictures/ (docs/brand/render.mjs), <game>-<number>-<card>.jpg. Keep this the same as KINDS in
+// docs/brand/cards.mjs, for the games it makes Chinese cards of. A post shows a card only where the game has one.
+const CARDS = {
+  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
+  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
+  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
+  ef: ["cover", "install", "toggles", "move", "profiles"],
+};
+// Whose mods each post's pictures show: [mod, its name, who made it]. docs/brand/credits.mjs writes this after the
+// pictures were taken again; everyone who worked on them is in the full list.
+const MODS = {
+};
+const CREDITS = "https://github.com/imanimal/gachamod/blob/main/docs/brand/credits.md";
+
+// The circle each post goes in (checked 2026-12-21). Star Rail and HI3 have no MOD circle that could be found.
+// live, fixTo, from, more and moves mean the same as in docs/gamebanana/posts.html: change them in both.
+const GAMES = {
+  gi: { name: "原神", live: true, fixTo: "5.4", from: "XXMM、JASM、IMM", more: 15, moves: "IMM 和 No Reload Mod Manager", circle: ["原神MOD", "https://www.caimogu.cc/circle/451.html"], tags: ["讨论"] },
+  hsr: { name: "崩坏：星穹铁道", short: "星铁", fixTo: "3.4", from: "XXMM、JASM、IMM", more: 13, moves: "IMM 和 No Reload Mod Manager", circle: null, tags: [] },
+  zzz: { name: "绝区零", live: true, fixTo: "3.3", from: "XXMM、JASM、IMM", more: 19, moves: "IMM 和 No Reload Mod Manager", circle: ["绝区零MOD", "https://www.caimogu.cc/circle/437.html"], tags: ["工具整合"] },
+  ww: { name: "鸣潮", fixTo: "3.7", from: "XXMM、JASM、IMM", more: 12, moves: "IMM", circle: ["鸣潮MOD", "https://www.caimogu.cc/circle/440.html"], tags: ["工具整合"] },
+  ef: { name: "明日方舟：终末地", short: "终末地", from: "JASM、IMM、Hestia", more: 6, moves: "IMM 和 No Reload Mod Manager", circle: ["终末地mod圈", "https://www.caimogu.cc/circle/485.html"], tags: ["讨论"] },
+  hi3: { name: "崩坏3", from: "FlairX、Nahida Desktop", more: 0, moves: "", circle: null, tags: [] },
+};
+
+// Whose fix data each game uses, from docs/gamebanana/README.md (Credits).
+const FIXDATA = {
+  gi: "SilentNightSound、leotorrez、ZaRe4p3r、golanah921、LeoMods_、Sanddino",
+  hsr: "petrascyll、leotorrez、SilentNightSound、solomoncyj",
+  zzz: "Vonksdesu、hefengchang（GreenLzz）、Satan1c、leotorrez、the-sea-man、petrascyll",
+  ww: "Moonholder（Wuwa_Mod_Fixer）",
+};
+
+// ── The post ──
+// Titles and lines are docs/brand/brand.md's, the way a player here would say them.
+
+const short = (g) => g.short ?? g.name;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function title(g) {
+  return `【管理器】gachamod：${short(g)}Mod管理器，一键安装、游戏里换皮肤、${g.fixTo ? "更新后修复" : "旧管理器一键搬家"}`;
+}
+
+function post(g) {
+  const s = short(g);
+  const out = [];
+  const p = (x) => out.push(`<p>${x}</p>`);
+  const h = (x) => out.push(`<h3>${x}</h3>`);
+  const list = (tag, items) => out.push(`<${tag}>${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</${tag}>`);
+  const a = (href, text) => `<a href="${href}">${text ?? href}</a>`;
+  const pic = (card, alt) => {
+    const n = (CARDS[g.id] ?? []).indexOf(card) + 1;
+    if (n) out.push(`<span class="pic" data-pic="${g.id}-${n}-${card}">[图：${alt}]</span>`);
+  };
+
+  pic("cover", "封面");
+  p(`gachamod 是免费的${s} Mod 管理器。帮你配好 Mod 环境，从香蕉网（GameBanana）装皮肤，边玩边换。支持简体中文。`);
+  p(`没玩过 Mod？装上就能用，环境它帮你配。<br>在用别的管理器？原来的 Mod 一键搬过来。`);
+
+  h("Mod 一键安装");
+  p(`软件里就能逛香蕉网，点“安装”，Mod 装完直接启用。`);
+  pic("install", "Mod 一键安装");
+
+  h("游戏里直接换皮肤");
+  p(g.live
+    ? `按 F7 选皮肤，当场就换，不用按 F10。`
+    : `按 F7 选皮肤，当场就换，不用按 F10。目前只在原神和绝区零里测过，${s}要先在“设置 > 游戏内 > 游戏内切换皮肤”里打开。`);
+  pic("swap", "游戏里直接换皮肤");
+
+  h("切换项不用重设");
+  p(`设置一次就行，下次玩还是你调好的样子。`);
+  pic("toggles", "切换项不用重设");
+
+  if (g.fixTo) {
+    h("修好失效的 Mod");
+    p(`找出被更新弄坏的 Mod，能修的直接修好。支持到${s} ${g.fixTo} 版本。${g.id === "gi" ? "更新的版本请用香蕉网上的 Fix All Character Mods。" : ""}`);
+    pic("fix", "修好失效的 Mod");
+  }
+
+  h("旧 Mod 一键搬过来");
+  p(`支持 ${g.from}${g.more ? ` 和另外 ${g.more} 个管理器` : ""}，点一下就行，可以撤销${g.moves ? `（${g.moves} 除外）` : ""}。`);
+  pic("move", "旧 Mod 一键搬过来");
+
+  h("整套 Mod 一键切换");
+  p(`把现在的 Mod 存成配置，按一个快捷键全部换掉。`);
+  pic("profiles", "整套 Mod 一键切换");
+
+  h("其他功能");
+  list("ul", [
+    `新角色会自动出现，不用等更新`,
+    `不冲突的 Mod 可以同时穿在一个角色身上`,
+    `可以设成每次点“开始游戏”就随机换装`,
+    `按 F8 看所有已启用 Mod 的按键，也能改键${g.live ? "" : "（和 F7 是同一个开关）"}`,
+    `Ctrl+Z 几乎什么都能撤销`,
+    `支持手柄`,
+  ]);
+
+  h("怎么用");
+  list("ol", [
+    `下载安装包并运行，需要 Windows 10 或 11。`,
+    `选游戏。没装 XXMI 的话，gachamod 会帮你装好。`,
+    `挑个 Mod 点“安装”，再点“开始游戏”。`,
+  ]);
+
+  h("下载");
+  list("ul", [
+    `GitHub：${a(RELEASES)}（下载 gachamod-setup.exe）`,
+    GB[g.id] && `香蕉网：${a(GB[g.id])}`,
+    MIRROR.url && `网盘：${a(MIRROR.url)}${MIRROR.code ? `，提取码 ${MIRROR.code}` : ""}`,
+    `GitHub 和香蕉网在国内可能很慢或打不开，需要加速器。软件里逛香蕉网也一样。`,
+  ]);
+
+  h("下载前先看");
+  list("ul", [
+    `用 Mod 违反${s}的用户协议。目前没听说过因为换皮 Mod 大规模封号，不过发截图时记得遮住 UID。`,
+    g.id === "gi" && `原神会检测 XXMI 的 d3d11.dll，可能不让进游戏。开始游戏前 gachamod 会提醒你。`,
+    `安装包没有签名，Windows 会弹提示：点“更多信息”，再点“仍要运行”。`,
+    `d3d11.dll 可能会被杀毒软件报毒，那是 XXMI 用来加载 Mod 的文件。`,
+    `gachamod 会发送使用统计和崩溃报告，不会上传你的 Mod。在“设置 > 反馈和隐私”里可以关掉。`,
+    `有问题直接在帖子下面说，或者点软件顶部的“?”，选“发送反馈”。`,
+  ]);
+
+  // names without links: a post full of links to another site can get deleted
+  if (MODS[g.id]) {
+    h("图片里的 Mod");
+    list("ul", MODS[g.id].map(([, name, by]) => `${esc(name)}，作者：${esc(by.join("、"))}`));
+    p(`都是香蕉网上的 Mod，${a(CREDITS, "完整名单在这里")}。不想让自己的 Mod 出现在图里，在帖子下面说一声就行。`);
+  }
+
+  h("致谢");
+  p([`XXMI 和 3DMigoto：SpectrumQT、SilentNightSound、leotorrez、Gustav0_、bo3b、Chiri、DarkStarSword`,
+    FIXDATA[g.id] && `修复数据：${FIXDATA[g.id]}`,
+    `Mod 列表和图片：香蕉网。${GB[g.id] ? "完整名单在香蕉网页面的 Credits 里" : ""}`].filter(Boolean).join("<br>"));
+  return out.join("");
+}
+
+// ── Page ──
+
+const $ = (id) => document.getElementById(id);
+let current = location.hash.slice(1) in GAMES ? location.hash.slice(1) : "zzz";
+
+function show() {
+  const g = { id: current, ...GAMES[current] };
+  $("tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === current)));
+  $("where").innerHTML = g.circle
+    ? `Circle <a href="${g.circle[1]}">${g.circle[0]}</a>${g.tags.length ? `, tag ${g.tags.join(", ")}` : ""}. Read its pinned rules post first.`
+    : `No MOD circle for ${g.name} was found. Search 圈子广场 for it; if there's none, don't post this one (off-topic posts are deleted).`;
+  $("title").textContent = title(g);
+  $("count").textContent = `${title(g).length} characters`;
+  $("tags").textContent = g.tags.length ? `${g.tags.join(", ")} (in 参与话题, type it and pick the match)` : "None";
+  $("body").innerHTML = post(g);
+  // the cards in pictures/ show here; Caimogu needs them uploaded
+  for (const el of $("body").querySelectorAll("[data-pic]")) {
+    const img = new Image();
+    img.onload = () => el.replaceWith(img);
+    img.alt = el.textContent;
+    img.title = `${el.dataset.pic}.jpg`;
+    img.src = `pictures/${el.dataset.pic}.jpg`;
+  }
+  $("note").textContent = "";
+  history.replaceState(null, "", "#" + current);
+}
+
+// Puts exactly this HTML and text on the clipboard.
+function put(html, text) {
+  const on = (e) => {
+    if (html) e.clipboardData.setData("text/html", html);
+    e.clipboardData.setData("text/plain", text);
+    e.preventDefault();
+  };
+  document.addEventListener("copy", on);
+  document.execCommand("copy");
+  document.removeEventListener("copy", on);
+}
+
+function plain(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html.replace(/<li>/g, "<li>· ");
+  box.style.position = "fixed"; box.style.left = "-9999px";
+  document.body.append(box);
+  const text = box.innerText;
+  box.remove();
+  return text;
+}
+
+for (const id of Object.keys(GAMES)) {
+  const b = document.createElement("button");
+  b.type = "button"; b.dataset.id = id; b.textContent = GAMES[id].short ?? GAMES[id].name;
+  b.onclick = () => { current = id; show(); };
+  $("tabs").append(b);
+}
+$("copyRich").onclick = () => { const html = post({ id: current, ...GAMES[current] }); put(html, plain(html)); $("note").textContent = "Copied. Paste into the editor, then upload each [图：...] picture where it stands."; };
+$("copyText").onclick = () => { put(null, plain(post({ id: current, ...GAMES[current] }))); $("note").textContent = "Plain text copied."; };
+document.querySelectorAll("[data-copy]").forEach((b) => { b.onclick = () => { put(null, $(b.dataset.copy).textContent); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1200); }; });
+show();
+</script>
+</body>
+</html>

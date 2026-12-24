@@ -126,6 +126,8 @@ export const about = {
   setupGames: () => call<GameId[]>("setup_games"),
   /** Save the look on screen for gachamod setup, which shows it during repair and uninstall (lib/theme.ts sends it). */
   saveLook: (look: Record<string, unknown>) => call<void>("save_look", { look }),
+  /** Save the picture the window shows at the next start while its page loads (splash/nextStart.ts sends it). */
+  saveFirst: (first: Record<string, unknown>) => call<void>("first_screen_save", { first }),
   /** True when gachamod setup sits next to the app (installed copies). */
   setupAvailable: () => call<boolean>("setup_available"),
   /** Open gachamod setup for repair or uninstall. */

@@ -1,27 +1,30 @@
 // Switching skins in game without a reload (gacha-core live.rs, docs/ingame.md). Owner: INGAME area.
+import { pressesKeys, RELOAD_CODE } from "../gameKeys";
 import { call } from "../tauri";
 import type { ModBackup, ModSkip } from "./modtools";
 import type { SwitchReport } from "./library";
-import type { GameId } from "./types";
+import type { GameId, StateChange } from "./types";
 import type { AiTask } from "../ai";
 import type { Route } from "../store";
 
 export interface LiveMod { modId: string; slot: number; name: string; enabled: boolean; preview: string | null;
   /** The small copy of `preview` for tiles. */
   thumb?: string | null;
+  /** The running game hasn't read this skin yet, or not since its files changed: picking it needs a reload. */
+  needsReload?: boolean;
 }
 /** One character's live mods. `active` is the slot showing; 0 is none of them (vanilla). */
-/** `waiting`: the app's pick couldn't be keyed into the running game, so it shows at the game's next reload. */
-export interface LiveGroup { group: number; character: string; active: number; mods: LiveMod[]; waiting: boolean }
+/** `waiting`: the app's pick couldn't be keyed into the running game, so it shows at the game's next reload.
+ *  `coming`: it is on its way: keys for it are pressed, or held until the game hears them again. */
+export interface LiveGroup { group: number; character: string; active: number; mods: LiveMod[]; waiting: boolean; coming?: boolean }
 /** A character with two or more mods that aren't all live yet. */
 export interface LiveReady { character: string; mods: LiveMod[] }
 /** How the skin menu opens while playing. "window": gachamod's menu over the game (in exclusive fullscreen the game
  *  draws its own). "game": always the one the game draws. `key` is written like a hotkey ("F7", "Ctrl+Alt+M"). */
-/** `fastSave`: the game saves its values every second (d3dx.ini `settings_auto_save_interval`), so a pick made in its
- *  own menu shows in gachamod at once. `pad`: a controller works the menu too. `binds`: the keys of everything else
+/** `pad`: a controller works the menu too. `binds`: the keys of everything else
  *  the menu does (MENU_BINDS), as 3DMigoto bindings ("VK_UP", "ctrl J", "XB_A"); a thing left out of a change keeps
  *  its keys. */
-export interface MenuSettings { style: "window" | "game"; key: string; pad: boolean; fastSave: boolean; binds: Record<string, string[]> }
+export interface MenuSettings { style: "window" | "game"; key: string; pad: boolean; binds: Record<string, string[]> }
 /** live.rs MENU_BINDS: what a key can do in the skin menu, with its keys until the player picks others. "open" holds
  *  only a controller's buttons; the keyboard key that opens the menu is `MenuSettings.key`. */
 export const MENU_BINDS: Readonly<Record<string, string[]>> = {
@@ -45,12 +48,29 @@ export interface LiveInfo {
    *  one that came on screen last first. Empty while the game is closed. The menu over the game opens on these
    *  characters. */
   onScreen?: number[];
+  /** Characters on screen that have no group: they have no mod, or none that switches in game. */
+  others?: string[];
   /** The group whose character came on screen last, on screen now or not. Null while the game is closed. The menu
    *  over the game opens on it when nobody is on screen (a menu or a loading screen in the game). */
   lastSeen?: number | null;
+  /** `onScreen` is what the game shows now. False while the game saves its values so rarely that it can be a minute
+   *  old. */
+  onScreenSure?: boolean;
+  /** When the game saved `onScreen` (Unix ms). Null while nobody is on screen or the game is closed. */
+  onScreenAt?: number | null;
+  /** Mods that are off here while the running game still draws them, until it reloads its mods. */
+  stillOn?: string[];
+  /** Mods that are on here and that the running game hasn't read yet, or not since their files changed. */
+  notYet?: string[];
 }
-export interface LiveChange { changed: string[]; skipped: ModSkip[]; backups: ModBackup[]; turnedOn: string[]; turnedOff: string[] }
-/** `reload`: the mod was off and was turned on, so it shows after a reload. `send`: the pick went to the running game. */
+export interface LiveChange {
+  changed: string[]; skipped: ModSkip[]; backups: ModBackup[]; turnedOn: string[]; turnedOff: string[];
+  /** Mods that were on and went on standby: another one that was on (`by`) changes the same parts. */
+  replaced?: Array<{ name: string; by: string }>;
+  /** For its Undo and Redo, as in ModChange. */
+  states?: StateChange;
+}
+/** `reload`: the running game doesn't have the mod as it is now, so the pick shows after a reload. `send`: the game runs. */
 export interface Picked { reload: boolean; send: boolean; note?: string | null }
 
 export const live = {
@@ -70,16 +90,28 @@ export const live = {
   restartAsAdmin: () => call<boolean>("app_restart_admin"),
 };
 
+let lastTurn = 0;
+/** Each click in the menu gets a number, bigger than the ones before it: the backend goes by the newest. */
+const turn = () => (lastTurn = Math.max(lastTurn + 1, Date.now()));
+
 /** The skin menu's own window over the game (src-tauri overlay.rs). */
 export const skinMenu = {
   /** The game the menu was opened for. */
   game: () => call<GameId | null>("overlay_game"),
   /** Close the menu and bring the game back to the front. */
   hide: (game: GameId) => call<void>("overlay_hide", { game }),
+  /** The menu is drawn on screen. Until then a press of its key doesn't close it. */
+  seen: () => call<void>("overlay_seen"),
   /** `close`: a skin that shows at once closes the menu and leaves the game in front. */
-  pick: (game: GameId, group: number, slot: number, close = false) => call<Picked>("overlay_pick", { game, group, slot, close }),
+  pick: (game: GameId, group: number, slot: number, close = false) => call<Picked>("overlay_pick", { game, group, slot, close, turn: turn() }),
+  /** Something was clicked whose change comes a moment later: an older pick of `group` on its way ends, and none closes the menu. */
+  clicked: (game: GameId, group = 0) => call<void>("overlay_clicked", { game, group, turn: turn() }),
+  /** Change a mod's toggle: its own key (or the one that steps back) pressed `times` times in the game. The menu stays.
+   *  `took`: the game got it; `why`: the reason when it didn't. */
+  toggle: (game: GameId, modId: string, row: { ini: string; section: string; codes?: number[] }, back: boolean, times: number) =>
+    pressesKeys(call<{ took: boolean; why: string | null }>("overlay_toggle", { game, modId, ini: row.ini, section: row.section, back, times }), row.codes ?? []),
   /** Switch to a profile from the menu: its live skins go to the game at once, and the menu stays open. */
-  profile: (game: GameId, id: number) => call<SwitchReport>("overlay_profile", { game, id }),
+  profile: (game: GameId, id: number) => pressesKeys(call<SwitchReport>("overlay_profile", { game, id, turn: turn() }), [RELOAD_CODE]),
   /** Show a page the menu doesn't have (Settings, Mods' Problems tab), or start a job for the AI helper, in gachamod's own
    *  window. That window comes to the front, so the menu closes. */
   openInApp: (game: GameId, route: Route | null, ai: AiTask | null = null) => call<void>("overlay_open_app", { game, route, ai }),

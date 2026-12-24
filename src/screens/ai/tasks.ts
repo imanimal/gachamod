@@ -4,7 +4,7 @@
 // have) are left out and listed. Nothing is applied until the user presses Apply, and every apply records Undo.
 // Owner: SETTINGS/AI area.
 import {
-  characters, errorText, library, modKeys, type Backup, type DrawRef, type GameState, type IniOutline, type MetaPatch,
+  characters, errorText, library, modKeys, type Backup, type DrawRef, type ExtPermissions, type GameState, type IniOutline, type MetaPatch,
   type ModEntry,
 } from "../../lib/api";
 import { hideFromAi, neutralName, nothingToSendNote, type AiTask, type JobFile } from "../../lib/ai";
@@ -14,6 +14,7 @@ import { allGames, currentGame, emitApp, go } from "../../lib/store";
 import { keysChanged, recordBackups } from "../../ui/KeyEditor";
 import { ReplyError } from "./reply";
 import { buildThemeTask, themeToEdit } from "./themeTask";
+import { EXTENSION_NOTE, buildExtensionTask, extensionGoals, extensionText, extensionTitle } from "./extensionTask";
 import { gameName, gameShort } from "../../lib/games";
 import { sentences, t, tb, tn } from "../../lib/i18n";
 
@@ -36,6 +37,13 @@ export interface Preview {
   /** Set when the answer stops partway, saying how to get the rest. What's there can be applied, and the chatbot's
    *  next answer can be pasted after it. */
   cut?: string;
+  /** The Apply button's words and tip, when "Apply" says too little. */
+  applyLabel?: string;
+  applyTip?: string;
+  /** An extension's permissions, shown as in the window that asks for a yes. `had`: what was agreed to before. */
+  asks?: { p: ExtPermissions; had: string[] };
+  /** Runs once it's applied, in place of the list of what changed: the window closes. */
+  finish?: () => void;
 }
 /** The summary when the answer had changes but every one was skipped. The list of reasons opens under it. */
 const allSkipped = (n: number) => tn(n, "Skipped the only change", "Skipped all {n} changes");
@@ -46,19 +54,29 @@ export interface Built {
   shares: string[];
   /** How to take the answer out of the pasted reply, when it isn't one json block (parseReply). */
   parse?: (text: string) => unknown;
-  read: (reply: unknown) => Preview;
+  /** A promise when the backend checks the answer. */
+  read: (reply: unknown) => Preview | Promise<Preview>;
+  /** Reads a .zip picked instead of a pasted answer, for tasks that take one. */
+  readZip?: (path: string) => Promise<Preview>;
   /** Reference files, sent only when the chatbot answers in the app (context.ts). */
   files?: JobFile[];
 }
 /** `rich`: the chatbot answers in the app, so the prompt can be long and come with files. */
-export interface TaskInput { goal: string; text: string; rich?: boolean }
+export interface TaskInput { goal: string; text: string; rich?: boolean; round?: Round | null }
+/** An answer going back to the chatbot with what was wrong with it ("Fix this"). */
+export interface Round { answer: string; problem: string }
+/** A text box. `required`: the prompt can't be made without it ("here": only when the answer comes in the app, since a
+ *  website's chatbot can ask back). `examples`: one is shown at random as the placeholder, and Tab fills it in. */
+export interface TextDef { label: string; examples: string[]; required: boolean | "here"; forGoal?: string }
 export interface TaskDef {
   title: (task: AiTask) => string;
-  goals?: Goal[];
+  /** The first step's heading, when it isn't "What to ask". */
+  step?: string;
+  goals?: Goal[] | ((task: AiTask) => Goal[]);
   defaultGoal?: string;
-  /** A text box: required means the prompt can't be made without it. */
-  /** A text box. `examples`: one is shown at random as the placeholder, and Tab fills it in. */
-  text?: { label: string; examples: string[]; required: boolean; forGoal?: string };
+  text?: TextDef | ((task: AiTask) => TextDef);
+  /** What's wrong with an answer can go back with one press ("Fix this"). */
+  fixes?: boolean;
   /** A line under the chatbot choice, for tasks that need more than a small model. */
   note?: string;
   build: (task: AiTask, input: TaskInput) => Promise<Built>;
@@ -348,7 +366,7 @@ const DRAW_SHAPE = `{"mods":[{"mod":1,"draw":[{"file":"Ellen.ini","section":"Tex
 
 const keysTask: TaskDef = {
   title: (task) => (task.modIds && task.modIds.length > 1 ? tn(task.modIds.length, "Toggles only while on screen for {n} mod", "Toggles only while on screen for {n} mods") : t("Toggles only while on screen")),
-  note: t("This takes a strong chatbot, like Claude Opus 5.5. Weaker ones often pick the wrong sections."),
+  note: t("This takes a strong chatbot, like the newest Claude Opus. Weaker ones often pick the wrong sections."),
   async build(task, input) {
     const game = gameOf(task);
     const { mods: picked } = await modsFor(task, game, 8);
@@ -508,7 +526,14 @@ const THEME_EDIT_EXAMPLES = [
   t("Make a light version of it"), t("Tone down the glow and the gradients"),
 ];
 
+/** The one task that also works with the AI helper turned off: its window then only copies the prompt and takes the answer. */
+export const BY_HAND = "extension";
+
 export const TASKS: Record<string, TaskDef> = {
+  extension: {
+    title: extensionTitle, step: t("What to make"), goals: extensionGoals, defaultGoal: "all", text: extensionText, note: EXTENSION_NOTE, fixes: true,
+    build: buildExtensionTask,
+  },
   mods: modsTask,
   custom: customTask,
   "keys-offscreen": keysTask,

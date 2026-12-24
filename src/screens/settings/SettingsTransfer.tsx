@@ -2,17 +2,17 @@
 // About and updates page. Owner: SETTINGS/AI area. Rust: commands/app.rs, gacha-core settings_file.rs and app_update.rs.
 import { useEffect, useState } from "react";
 import { oxford } from "../../lib/notes";
-import { Button, Checkbox, Panel, Segmented, formatBytes } from "../../ui/kit";
+import { Button, Checkbox, Panel, Segmented, formatBytes, Hint } from "../../ui/kit";
 import { Steps, type StepItem } from "../../ui/Steps";
 import { toast } from "../../ui/toast";
 import { appUpdate, dialogs, errorText, settingsFile, shell, type ImportSummary, type UpdateCheck } from "../../lib/api";
-import { record, undo } from "../../lib/history";
+import { linkToast, record, undo } from "../../lib/history";
 import { reloadPrefs } from "../../lib/prefs";
 import { currentGame, go, refreshGames } from "../../lib/store";
 import { applyGameTheme } from "../../lib/theme";
 import { getTextSize, getZoom, setTextSize, setZoom } from "../../lib/zoom";
 import { appUpdateModePref, type AppUpdateMode } from "./automatic";
-import { sentences, t, tn } from "../../lib/i18n";
+import { sentences, t, tb, tn } from "../../lib/i18n";
 import { gameName } from "../../lib/games";
 
 // ── the window's own choices (kept in localStorage, not the database) ──
@@ -97,8 +97,9 @@ export function TransferSection() {
       undo: async () => { writeUi(await settingsFile.undo(backup), true); await refreshGamesSafe(); },
       redo: async () => { const again = await settingsFile.import(path, readUi()); backup = again.backup; writeUi(again.ui, false); await refreshGamesSafe(); },
     }, true);
-    const id: number = toast(sentences([t("Imported settings."), ...notes]), false, { label: t("Undo import"), run: () => void undo(entry, id) },
+    const id: number = toast(sentences([t("Imported settings."), ...notes]), false, { label: t("Undo import"), run: () => undo(entry, id).then(() => {}) },
       { label: t("View backups"), run: () => go({ view: "settings", section: "disk-backups" }) }, { detail });
+    linkToast(entry, id);
   };
 
   return (
@@ -128,7 +129,7 @@ function importDetail(plan: ImportSummary, changes: string[]): string | undefine
   const lines = [...changes];
   if (plan.missingMods > 0) lines.push(tn(plan.missingMods, "The file's profiles name {mods}, which isn't on this PC. Profiles get the rest.", "The file's profiles name {mods}, which aren't on this PC. Profiles get the rest.",
     { mods: plan.missingNames?.length ? oxford(plan.missingNames, 20) : tn(plan.missingMods, "{n} mod", "{n} mods") }));
-  if (plan.skippedPaths.length) lines.push(t("Not on this PC, so skipped:"), ...plan.skippedPaths);
+  if (plan.skippedPaths.length) lines.push(t("Not on this PC, so skipped:"), ...plan.skippedPaths.map(tb));
   return lines.length ? lines.join("\n") : undefined;
 }
 
@@ -204,7 +205,7 @@ export function UpdateRow() {
   return (
     <div className="set-rows set-update">
       <div className="set-row" id="set-app-updates">
-        <span><b className="set-tip" title={t("gachamod looks for a new version at start and every 6 hours. Off, it never looks by itself: use Check now")}>{t("Update gachamod automatically")}</b></span>
+        <span><b><Hint tip={t("gachamod looks for a new version at start and every 6 hours. Off, it never looks by itself: use Check now")}>{t("Update gachamod automatically")}</Hint></b></span>
         <Segmented size="sm" label={t("Update gachamod automatically")} value={mode} options={UPDATE_MODES}
           onChange={(v) => { if (v !== mode) void appUpdateModePref.set(v, MODE_SAID[v]); }} />
       </div>

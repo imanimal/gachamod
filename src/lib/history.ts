@@ -6,25 +6,32 @@
 // removed (the trash) for days, so a removal can be put back after a restart too. An operation can name the place
 // where it's changed back later (lib/where.ts): its Undo toast ends with a link there, for once the toast is gone.
 import { useEffect, useState } from "react";
-import { retoast, toast } from "../ui/toast";
+import { dismissToast, retoast, toast, type ToastAction } from "../ui/toast";
+import { pressNow, stillOn, type Job } from "./clickWait";
 import { t, tb } from "./i18n";
 import type { Place } from "./where";
 
 export interface Op {
   /** Past tense, sentence case: "Turned off 3 mods". The title bar's undo list shows it. */
   label: string;
-  /** What the toast says when the label names things: "Hid the mod from Browse" for "Hid Beach Walk from Browse".
+  /** What the toast says when the label names things: "Turned off the mod" for "Turned off Beach Walk".
    *  Toasts never list names; the undo list keeps them. A label that names things needs one even when recorded
-   *  quietly, since undoing and redoing toast `brief ?? label` ("Undone: hid the mod from Browse."). */
+   *  quietly, since undoing and redoing toast `brief ?? label` ("Undone: turned off the mod."). */
   brief?: string;
+  /** The words open with a name ("Build notes turned on 3 mods"), so "Undone: ..." keeps their capital. */
+  named?: boolean;
   /** Where to change it back later (lib/where.ts): the Undo toast links to it. The Redo toast doesn't. */
   place?: Place;
   undo: () => Promise<unknown>;
   redo: () => Promise<unknown>;
   at: number;
 }
-/** "gone": undone, then a new change was made, so it can no longer be redone. */
+/** "gone": undone, then a new change was made, so it can no longer be redone; or its undo can't work any more (Gone). */
 export interface Entry extends Op { id: number; state: "done" | "undone" | "gone" }
+
+/** Thrown by an undo that can never work (the files are gone for good). Its message is the whole toast, and the step
+ *  leaves the list, so the ones before it can still be undone. */
+export class Gone extends Error {}
 
 let seq = 1;
 const past: Entry[] = [];
@@ -32,6 +39,8 @@ const future: Entry[] = [];
 const log: Entry[] = []; // everything this session, newest first, for the History panel
 const subs = new Set<() => void>();
 let running = false;
+/** What was pressed for the step that runs, which shows it's still on it when another is asked for meanwhile. */
+let runningFor: Job | null = null;
 const changed = () => subs.forEach((f) => f());
 const nothing = async () => {};
 /** An entry that can't be undone or redone any more lets go of what its steps hold (whole preview images, say). */
@@ -52,7 +61,13 @@ export function record(op: Omit<Op, "at">, quiet = false): Entry {
   past.push(e);
   if (past.length > 100) retire(past.shift());
   // a new change ends the redo chain: those entries stay in the list, marked gone
-  for (const f of future) { f.state = "gone"; retire(f); }
+  for (const f of future) {
+    f.state = "gone";
+    retire(f);
+    // its toast still offers Redo, which would do nothing now
+    const id = toastOf.get(f.id);
+    if (id) { dismissToast(id); toastOf.delete(f.id); }
+  }
   future.length = 0;
   log.unshift(e);
   // an entry that leaves the list takes its toast link with it
@@ -70,9 +85,15 @@ const toastOf = new Map<number, number>();
 /** Tie a quietly recorded entry to the toast that offers its Undo (one with other buttons too, like a fix run's View
  *  mod), so undoing it from anywhere turns that toast into Redo. */
 export function linkToast(e: Entry, id: number) { toastOf.set(e.id, id); }
+/** Offer Undo for a quietly recorded entry in a toast with words of its own. Undone from anywhere, it turns into Redo. */
+export function toastUndo(e: Entry, text: string, more?: ToastAction): number {
+  const id: number = toast(text, false, { label: t("Undo"), run: () => undo(e, id).then(() => {}) }, more);
+  linkToast(e, id);
+  return id;
+}
 function show(e: Entry, text: string, label: "Undo" | "Redo", toastId?: number) {
   let id = toastId ?? toastOf.get(e.id) ?? 0;
-  const action = { label: label === "Undo" ? t("Undo") : t("Redo"), run: () => void (label === "Undo" ? undo(e, id) : redo(e, id)) };
+  const action = { label: label === "Undo" ? t("Undo") : t("Redo"), run: () => (label === "Undo" ? undo(e, id) : redo(e, id)).then(() => {}) };
   // where to change it back later goes with Undo; once undone, the change is gone and so is the link
   const place = label === "Undo" ? e.place : undefined;
   // the toast's other buttons (View mod, a second Undo) belong to what it said before, so they go
@@ -87,11 +108,11 @@ function lowerFirst(label: string): string {
   if (!/^\p{Lu}\p{Ll}+$/u.test(first) || /^\p{Lu}/u.test(second)) return label;
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
-function offerRedo(e: Entry, toastId?: number) { show(e, t("Undone: {label}.", { label: lowerFirst(e.brief ?? e.label) }), "Redo", toastId); }
+function offerRedo(e: Entry, toastId?: number) { show(e, t("Undone: {label}.", { label: e.named ? e.brief ?? e.label : lowerFirst(e.brief ?? e.label) }), "Redo", toastId); }
 
 /** Undo the newest operation, or the one given (it must be the newest still done). */
 export async function undo(target?: Entry, toastId?: number): Promise<boolean> {
-  if (running) return false;
+  if (running) { stillOn(runningFor); return false; }
   const e = target ?? past[past.length - 1];
   if (!e || e.state !== "done" || !past.includes(e)) return false;
   // undoing an older one first undoes what came after it, so the inverse runs on the state it expects
@@ -102,18 +123,29 @@ export async function undo(target?: Entry, toastId?: number): Promise<boolean> {
 }
 async function undoOne(e: Entry): Promise<boolean> {
   running = true;
+  runningFor = pressNow();
   try {
     await e.undo();
     past.splice(past.indexOf(e), 1);
     e.state = "undone";
     future.push(e);
     return true;
-  } catch (err) { toast(t("Couldn't undo. {error}", { error: errText(err) }), true); return false; }
+  } catch (err) {
+    if (err instanceof Gone) {
+      past.splice(past.indexOf(e), 1);
+      e.state = "gone";
+      retire(e);
+      const id = toastOf.get(e.id);
+      if (id) { dismissToast(id); toastOf.delete(e.id); }
+    }
+    toast(err instanceof Gone ? err.message : t("Couldn't undo. {error}", { error: errText(err) }), true);
+    return false;
+  }
   finally { running = false; changed(); }
 }
 
 export async function redo(target?: Entry, toastId?: number): Promise<boolean> {
-  if (running) return false;
+  if (running) { stillOn(runningFor); return false; }
   const e = target ?? future[future.length - 1];
   if (!e || e.state !== "undone" || !future.includes(e)) return false;
   while (future.length && future[future.length - 1] !== e) { const later = future[future.length - 1]; if (!(await redoOne(later))) return false; }
@@ -123,6 +155,7 @@ export async function redo(target?: Entry, toastId?: number): Promise<boolean> {
 }
 async function redoOne(e: Entry): Promise<boolean> {
   running = true;
+  runningFor = pressNow();
   try {
     await e.redo();
     future.splice(future.indexOf(e), 1);
@@ -151,8 +184,9 @@ export function installUndoKeys(): () => void {
     const el = ev.target as HTMLElement | null;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && (el as HTMLInputElement).type !== "checkbox") return;
     const k = ev.key.toLowerCase();
-    if (k === "z" && !ev.shiftKey) { ev.preventDefault(); void undo(); }
-    else if (k === "y" || (k === "z" && ev.shiftKey)) { ev.preventDefault(); void redo(); }
+    // the keys have no button to grey out, so nothing to do is said
+    if (k === "z" && !ev.shiftKey) { ev.preventDefault(); if (running || canUndo()) void undo(); else toast(t("Nothing to undo"), "info"); }
+    else if (k === "y" || (k === "z" && ev.shiftKey)) { ev.preventDefault(); if (running || canRedo()) void redo(); else toast(t("Nothing to redo"), "info"); }
   };
   window.addEventListener("keydown", h);
   return () => window.removeEventListener("keydown", h);

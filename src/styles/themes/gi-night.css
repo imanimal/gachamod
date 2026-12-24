@@ -6,6 +6,10 @@
   /* the cream materials, at night */
   --parch: #243041; --paper: #2a3547; --band: #344055; --tan: #3e4a60; --tan-2: #56627a; --tan-ink: #aab1c0;
   --weave: var(--weave-l); --rule-ink: var(--rule);
+  --corners: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23ffe9a6'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23ffe9a6'/%3E%3C/svg%3E") 0 0 no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(-1 0 0 1 20 0)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23ffe9a6'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23ffe9a6'/%3E%3C/g%3E%3C/svg%3E") 100% 0 no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(1 0 0 -1 0 20)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23ffe9a6'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23ffe9a6'/%3E%3C/g%3E%3C/svg%3E") 0 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(-1 0 0 -1 20 20)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23ffe9a6'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23ffe9a6'/%3E%3C/g%3E%3C/svg%3E") 100% 100% no-repeat;
 
   /* the sheets keep the sky's tokens; --ink, their text colour, turns cream */
   .side, .panel, .dialog, .card, .tile, .mod-card, .gb-card, .home-tile, .dl-item, .portraits > .portrait, .profile-card, .dropzone-card {
@@ -13,7 +17,7 @@
     --f-bg: rgb(10 14 24 / .35); --f-ring: rgb(236 229 216 / .5); --row: var(--slate-row);
     --bg-2: #1d2633; --surface: var(--paper); --surface-2: var(--band); --surface-3: var(--tan); --raised: #5d677b;
     --line: rgb(236 229 216 / .13); --line-2: rgb(236 229 216 / .26);
-    --text: #ece5d8; --text-2: #c9c3b6; --text-3: #a3abbb;
+    --text: #ece5d8; --text-2: #d0cabe; --text-3: #b0b7c5;
     --accent-ink: var(--acc-text, var(--acc)); --accent-soft: rgb(211 188 142 / .18);
     --ok: var(--lime); --warn: var(--orange-lt); --bad: var(--red-lt); --info: var(--blue-lt); --on-bad: #1b2232;
     --hover: rgb(236 229 216 / .08); --img-bg: #2a3242; --ring: #fff;
@@ -33,19 +37,20 @@
     box-shadow: inset -1px 0 0 rgb(211 188 142 / .2), 6px 0 18px rgb(4 7 14 / .35); }
   .player-card { box-shadow: inset 0 0 0 1px rgb(236 229 216 / .1), 0 1px 3px rgb(4 7 14 / .3); }
   .side-game-cur:hover { background: var(--band); }
-  .side-deco::before { opacity: .35; }
-  .side-deco::after { opacity: .5; }
+  .side-deco::before { opacity: .45; }
+  .side-deco::after { opacity: .75; }
   .side .play.running .play-btn:disabled { color: var(--lime); }
-  /* the open view and the profile that's on: cream pills */
+  /* the open view is a cream pill, the profile that's on a cream row */
   .nv.on, .nv.on:hover:not(:disabled) { color: #3b4255; }
   .nv.on .i, .nv.on:hover:not(:disabled) .i { color: #3b4255; }
-  .nv-b { color: #3b4255; }
+  .nv-b:not(.t-bad) { color: #3b4255; }
   .nv-b.t-bad { box-shadow: 0 0 0 1.5px var(--paper); }
   &:not([data-nav="grid"]) .nv:hover:not(:disabled), .side-p:hover { background: rgb(236 229 216 / .08); }
-  &:not([data-nav="grid"]) .nv.on, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled), .side:not([data-collapsed]) .side-p.on {
+  &:not([data-nav="grid"]) .nv.on, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled) {
     background: var(--cream); color: #3b4255; box-shadow: 0 1px 4px rgb(4 7 14 / .35); }
-  .side:not([data-collapsed]) .side-p.on { box-shadow: inset 0 0 0 1.5px var(--p-color, var(--acc)), 0 1px 4px rgb(4 7 14 / .35); }
-  &:not([data-nav="grid"]) .nv.on .i, .side-p.on .side-p-on { color: #3b4255; }
+  .side:not([data-collapsed]) .side-p { box-shadow: inset 0 0 0 1px rgb(236 229 216 / .13); }
+  .side:not([data-collapsed]) .side-p.on { background: linear-gradient(var(--p-color, var(--yellow)) 0 0) 0 0 / 4px 100% no-repeat, #e6ddd0; color: #3b4255; box-shadow: 0 1px 4px rgb(4 7 14 / .35); --ring: #3b4255; }
+  &:not([data-nav="grid"]) .nv.on .i, &:not([data-nav="grid"]) .nv.on:hover:not(:disabled) .i, .side-p.on .side-p-on { color: #3b4255; }
 
   /* ── panels and dialogs: navy sheets with a faint gold hairline ── */
   .panel { background: var(--weave-l), linear-gradient(180deg, #2c3849, var(--parch) 4rem); box-shadow: 0 8px 24px rgb(4 7 14 / .45), 0 1px 3px rgb(4 7 14 / .3); }
@@ -53,7 +58,7 @@
   .dialog { background: var(--weave-l), linear-gradient(180deg, #2d394b, var(--parch) 6rem); }
   .dialog::before { border-color: rgb(211 188 142 / .22); }
   .dialog-h h2 { color: var(--gold); }
-  .card { box-shadow: 0 1px 3px rgb(4 7 14 / .35), inset 0 0 0 1px rgb(236 229 216 / .08); }
+  .card:where(:not(.sel)) { box-shadow: 0 1px 3px rgb(4 7 14 / .35), inset 0 0 0 1px rgb(236 229 216 / .08); }
   :is(.panel, .dialog, .card) .progress { background: rgb(0 0 0 / .3); box-shadow: inset 0 0 0 1px rgb(236 229 216 / .1); }
   :is(.panel, .dialog) .skel { background: linear-gradient(100deg, rgb(73 83 102 / .55) 30%, rgb(110 120 140 / .6) 50%, rgb(73 83 102 / .55) 70%); background-size: 250% 100%; }
   .dropzone-card span { color: var(--text-2); }
@@ -71,4 +76,3 @@
   .set-pergame-r:nth-child(odd) { background: rgb(255 255 255 / .04); }
 }
 
-[data-theme="gi"]:not([data-scheme="light"]) :is(.side, .panel, .dialog) ::-webkit-scrollbar-thumb { background: rgb(236 229 216 / .25); background-clip: padding-box; border: 3px solid transparent; }

@@ -160,7 +160,7 @@
   .field-l { font-weight: 700; color: var(--text-2); }
   .field input, .field textarea, .select select { border-radius: 3px; background: var(--well); box-shadow: inset 0 0 0 1px var(--well-line); font-weight: 700; padding: .55rem .8rem; }
   .field :is(input, textarea):hover:not(:disabled), .select select:hover { box-shadow: inset 0 0 0 1px var(--key2-line), inset 0 0 0 1px var(--well-line); }
-  .field :is(input, textarea):focus, .select select:focus { box-shadow: inset 0 0 0 1px var(--well-line-hi); }
+  .field :is(input, textarea):focus:not(:disabled), .select select:focus { box-shadow: inset 0 0 0 1px var(--well-line-hi); }
   .select select { padding-right: 2.6rem; background: linear-gradient(var(--well-line), var(--well-line)) right 2.1rem center / 1px 55% no-repeat, var(--key2); color: var(--key2-fg); }
   .select select option { background: #14161d; color: #ebe6e2; }
   .select .i { right: .58rem; color: var(--gold-hi); --i-add: 1px; }
@@ -231,7 +231,7 @@
   .dialog-h > .ibtn:last-child::before, .drawer-h > .ibtn:last-child::before { content: ""; width: 1.6rem; height: 1.6rem; background: currentColor; -webkit-mask: var(--xstar) center / contain no-repeat; mask: var(--xstar) center / contain no-repeat; transition: transform var(--dur-slow) var(--ease-out); }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: none; color: #16181b; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled)::before, .drawer-h > .ibtn:last-child:hover:not(:disabled)::before { transform: rotate(90deg); }
-  .dialog-b { padding: 1rem 1.3rem 1.2rem; }
+  .dialog-b { padding: 1rem calc(1.3rem - var(--scroll-room)) 1.2rem 1.3rem; }
   .dialog-f { border-top: 0; background: none; padding: .1rem 1.3rem 1.2rem; gap: .6rem; }
   .dialog-sm .dialog-f .btn { flex: 1; }
   .dialog .panel-b { box-shadow: inset 0 0 0 1px var(--line); }
@@ -245,7 +245,7 @@
   .drawer-h h2::before { content: ""; flex: none; width: .95rem; height: .95rem; background: var(--dia-fill) center / contain no-repeat; }
   .drawer-h > .ibtn:last-child { color: var(--cream); }
   .drawer-h > .ibtn:last-child:hover:not(:disabled) { color: #fff; }
-  .drawer-b { padding: 1.1rem 1.3rem 1.4rem; }
+  .drawer-b { padding: 1.1rem calc(1.3rem - var(--scroll-room)) 1.4rem 1.3rem; }
   .drawer-f { border-top: 0; background: rgb(58 51 67 / .6); box-shadow: inset 0 1px 0 var(--line-2); padding: .7rem 1.3rem; }
 
   /* ── popover, menu: an ink box; the row under the pointer turns white ── */
@@ -342,7 +342,7 @@
   &, :is(.popover, .palette, .drawer, .floatbar, .card, .tile, .home-tile, .portraits > .portrait) {
     --bg: #e4e4e1; --bg-2: #d6d6d3; --surface: #f4f4f2; --surface-2: #e6e6e3; --surface-3: #d8d8d5; --raised: #fff;
     --line: rgb(0 0 0 / .1); --line-2: rgb(70 60 40 / .32);
-    --text: #16181b; --text-2: #383e46; --text-3: #5c626b;
+    --text: #16181b; --text-2: #383e46; --text-3: #4f555e;
     --accent: var(--gold-dk); --on-accent: #fff; --accent-soft: color-mix(in srgb, var(--gold-dk) 14%, transparent);
     --accent-ink: color-mix(in oklab, var(--gold-dk) 82%, #000); --accent-2: #5f6a86;
     --ok: #2f7d3a; --warn: #8a5a00; --bad: #b52a43; --info: #23638c; --on-bad: #fff; --on-ok: #fff; --on-warn: #fff; --on-info: #fff;

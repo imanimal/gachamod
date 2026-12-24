@@ -555,7 +555,7 @@ fn duplicates(game: &str, mods: &[ModEntry], variant: &dyn Fn(&ModEntry) -> Opti
     let family: HashSet<&str> = mods.iter().filter_map(|m| m.parent.as_deref()).collect();
     // same names and sizes first (cheap), then the bytes of only those
     let mut shapes: HashMap<Vec<(String, u64)>, Vec<(usize, Vec<Content>)>> = HashMap::new();
-    for (i, m) in mods.iter().enumerate() {
+    for (i, m) in crate::progress::each(mods.iter().enumerate()) {
         if stop.hit() { return Vec::new(); }
         let files = content_files(Path::new(&m.path), stop);
         if files.is_empty() { continue; }
@@ -597,7 +597,8 @@ fn duplicates(game: &str, mods: &[ModEntry], variant: &dyn Fn(&ModEntry) -> Opti
 
 // ── measuring ──
 
-fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, Db>> {
+#[track_caller]
+fn lock(db: &Shared) -> Result<crate::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -794,6 +795,8 @@ const STAGING_RECENT_SECS: u64 = 600;
 /// the local app data folder.
 pub fn webview_dir(data_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = crate::render_log::webview_folder().filter(|p| p.is_dir() && is_profile(p)) { return Some(p); }
+    // a sandbox copy's windows keep their profile in the sandbox (sandbox.rs)
+    if let Some(w) = crate::sandbox::webview_dir() { let p = w.join("EBWebView"); return p.is_dir().then_some(p); }
     let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(data_dir.file_name()?).join("EBWebView");
     p.is_dir().then_some(p)
 }
@@ -884,9 +887,9 @@ fn clear_webview_profile(profile: &Path, only: &[&str]) -> bool {
     webview_cache_dirs(profile).is_empty() && !log.exists()
 }
 
-/// At start, before the window opens: finish a window cache clear or trim, and drop thumbnails and pack pictures that
-/// weren't made lately (unless "storage.trim" is "0"). The note stays when something couldn't be deleted.
-pub fn on_start(db: &Db, data_dir: &Path) {
+/// At start, before the window opens: finish a window cache clear or trim. The note stays when something couldn't be
+/// deleted. (`prune_caches` can wait until the window is there.)
+pub fn on_start(data_dir: &Path) {
     let note = data_dir.join(WEBVIEW_CLEAR);
     if note.is_file() {
         let text = std::fs::read_to_string(&note).unwrap_or_default();
@@ -898,7 +901,6 @@ pub fn on_start(db: &Db, data_dir: &Path) {
         let profile = queued.or_else(|| webview_dir(data_dir));
         if profile.as_deref().is_none_or(|p| clear_webview_profile(p, &only)) { let _ = std::fs::remove_file(&note); }
     }
-    if db.setting("storage.trim").ok().flatten().as_deref() != Some("0") { prune_caches(data_dir); }
 }
 
 /// Delete pack pictures older than 30 days and thumbnails not used in 60 days.
@@ -923,8 +925,7 @@ fn remove_older(dir: &Path, days: u64) {
 fn empty(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> u64 {
     let mut freed = 0;
     let all: Vec<std::fs::DirEntry> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
-    for (n, e) in all.iter().enumerate() {
-        crate::progress::step(n, all.len());
+    for e in crate::progress::each(&all) {
         let p = e.path();
         if keep(&p) { continue; }
         let bytes = walk(&p, &no_skip, Stop::now()).bytes;
@@ -951,10 +952,13 @@ fn unused_media(db: &Db, data_dir: &Path) -> Result<u64> {
 /// written and crash files not sent yet stay. Returns the bytes freed.
 fn clear_old_logs(data_dir: &Path) -> u64 {
     let logs = data_dir.join("logs");
+    let rendering = logs.join("rendering");
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let top = crate::progress::part(0.0, 0.5, || empty(&logs, &|p| { let n = name(p); !(n == "gachamod.old.log" || n.ends_with(".sent.json")) }));
-    let rendering = crate::progress::part(0.5, 1.0, || empty(&logs.join("rendering"), &|p| { let n = name(p); !(n == "rendering.old.log" || n.starts_with("incident-")) }));
-    top + rendering
+    let files = |d: &Path| std::fs::read_dir(d).map_or(0, |r| r.count());
+    let (a, b) = (files(&logs), files(&rendering));
+    let top = crate::progress::share(0, a, a + b, || empty(&logs, &|p| { let n = name(p); !(n == "gachamod.old.log" || n.ends_with(".sent.json")) }));
+    let rest = crate::progress::share(a, b, a + b, || empty(&rendering, &|p| { let n = name(p); !(n == "rendering.old.log" || n.starts_with("incident-")) }));
+    top + rest
 }
 
 /// Move what No Reload Mod Manager made, kept in `<data>/trash/nrmm` after a takeover, to the Recycle Bin.

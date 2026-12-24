@@ -1,13 +1,13 @@
 // Demo handlers for the MODTOOLS area's commands (lib/api/modtools.ts). Owner: MODTOOLS area.
 // Keys and options are made up from each mod's name, so every mod in the demo library has something to show.
-import { demoEmit, registerDemo } from "../tauri";
-import { demoDb, demoId, demoNow, demoWait } from "./db";
+import { call, demoEmit, registerDemo } from "../tauri";
+import { demoCount, demoDb, demoId, demoNow, demoWait } from "./db";
 import { demoLog, onDemoReset, scenario } from "./scenario";
 import { demoChanged } from "./system";
 import type {
-  Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
-  KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix,
-  MergedInfo, ModMesh, SplitResult, VarInfo, VarValue,
+  Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerQuestion, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
+  KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
+  MergedInfo, ModMesh, NumpadMove, SplitResult, VarInfo, VarValue,
 } from "../api";
 import { queue } from "../api/online";
 import { bindingLabel } from "../../screens/modtools/keyNames";
@@ -117,6 +117,14 @@ function demoLint(game: string): ModProblems[] {
     detail: `${v[0]}, ${v[1]}, and ${v[2]} change the same parts of the model, so they draw over each other in game. Keep one of them on`,
     fix: { kind: "keep", ini: v[0]!, from: null, to: null, inis: v },
   }]);
+  // backups a fixer left beside the inis, which the game loads too
+  for (const m of [list[6], list[7]]) {
+    const old = m && [`BACKUP_1759892772.${iniOf(m)}`, `RABBITFXBACKUP_${iniOf(m)}`].slice(m === list[6] ? 0 : 1);
+    if (old) add(m, [{ kind: "old_copy", severity: "warn", ini: old[0]!,
+      detail: old.length > 1 ? `${old.join(" and ")} are old copies that the game loads too, so the mod gets drawn twice or the keys clash`
+        : `${old[0]} is an old copy of ${iniOf(m)}, and the game loads both, so the mod gets drawn twice or the keys clash`,
+      fix: { kind: "copies", ini: old[0]!, from: null, to: null, inis: old } }]);
+  }
   if (list[3]) add(list[3], [{ kind: "missing_file", detail: `${iniOf(list[3])} needs Textures/Face.dds, which isn't in the mod folder`, ini: iniOf(list[3]), severity: "warn", fix: null }]);
   if (scenario().newChecks) {
     if (list[5]) add(list[5], [{ kind: "duplicate_library", severity: "bad", ini: "ORFix.ini",
@@ -148,6 +156,8 @@ const fixTried = new Map<string, { tool: string; at: number; changed: number }>(
 const fixBackups = new Map<string, string>();
 /** Fixers "downloaded" in the demo, per game. */
 const fixerFiles = new Map<string, FixerFile[]>();
+/** Fixers the player said yes to in the demo: "<game>|<fileId>". */
+const fixerYes = new Set<string>();
 const FIXERS: Record<string, { version: string; tool: { name: string; url: string } }> = {
   zzz: { version: "2.5", tool: { name: "ZZZ Mod Fixer", url: "https://github.com/Vonksdesu/ZZZ-Mod-Fixer" } },
   ww: { version: "3.5", tool: { name: "Wuwa Mod Fixer", url: "https://github.com/Moonholder/Wuwa_Mod_Fixer" } },
@@ -192,11 +202,15 @@ function demoHash(game: string, hash: string): HashHit[] {
 /** Fake progress: a few pack-progress events over `ms`. */
 async function fakeProgress(total: number, ms = 1600) {
   const steps = 12;
-  for (let i = 1; i <= steps; i++) {
+  stopPack = false;
+  for (let i = 1; i <= steps && !stopPack; i++) {
     await demoWait(ms / steps);
     demoEmit("pack-progress", { done: Math.round((total * i) / steps), total });
   }
 }
+
+/** Cancel was pressed in the share or import window. */
+let stopPack = false;
 
 const immMoved = new Set<string>();
 const nrmmMoved = new Set<string>();
@@ -223,11 +237,11 @@ function demoPick(r: Pick<ExportRequest, "game" | "modIds" | "profileId" | "scop
   }
 }
 
-type PlanReq = Pick<ExportRequest, "game" | "modIds" | "profileId" | "scope" | "only" | "skipProfiles">;
+type PlanReq = Pick<ExportRequest, "game" | "modIds" | "profileId" | "scope" | "only" | "skipProfiles" | "leave">;
 
 /** demoPick, less the mods and profiles the request leaves out (a profile file keeps its own). */
 function demoNarrow(r: PlanReq): DemoPack["parts"] {
-  const parts = demoPick(r);
+  const parts = demoPick(r).map((p) => ({ ...p, mods: p.mods.filter((m) => !r.leave?.includes(m.id)) }));
   if (r.scope === "profile") return parts;
   const keep = (m: ModEntry) => (r.only === "on" ? m.enabled : r.only === "off" ? !m.enabled : true);
   return parts.map((p) => ({ ...p, mods: p.mods.filter(keep), profiles: r.skipProfiles ? [] : p.profiles }))
@@ -239,7 +253,6 @@ function demoPlan(r: PlanReq): ExportPlan {
   const allProfiles = demoPick(r).reduce((s, p) => s + p.profiles.length, 0);
   const parts = demoNarrow(r);
   const mods = parts.flatMap((p) => p.mods);
-  if (!mods.length) fail("invalid", "There are no mods to export. Pick at least one");
   const unlinked = mods.filter((m) => !linkOf(m));
   const unlinkedSize = unlinked.reduce((s, m) => s + sizeOf(m), 0);
   const short = demoDb.games.find((g) => g.id === r.game)?.short ?? "Game";
@@ -251,12 +264,16 @@ function demoPlan(r: PlanReq): ExportPlan {
     suggested: unlinked.length === mods.length || unlinkedSize <= 20 * 1024 * 1024 ? "unlinked" : "links",
     unlinkedNames: unlinked.slice(0, 30).map((m) => m.name),
     allOn: before.filter((m) => m.enabled).length, allOff: before.filter((m) => !m.enabled).length, allProfiles,
-    links: mods.filter(linkOf).map((m) => `${m.name}: ${linkOf(m)!.url}`).join("\n"),
+    links: mods.filter(linkOf).map((m) => `${m.name}${linkOf(m)!.submitter ? ` by ${linkOf(m)!.submitter}` : ""}: ${linkOf(m)!.url}`).join("\n"),
+    noted: mods.filter((m) => m.favorite || m.tags.length || m.notes).length,
+    list: demoNarrow({ ...r, leave: [] }).flatMap((p) => p.mods.map((m) => ({
+      id: m.id, game: p.game, name: m.name, character: m.character, size: sizeOf(m), enabled: m.enabled, nsfw: m.nsfw, preview: m.preview ?? null, gbModId: linkOf(m)?.modId ?? null,
+    }))),
   };
 }
 
 /** The sample file the demo opens when nothing was saved at that path: a link list a friend sent. */
-function samplePack(): DemoPack {
+function samplePack(many = 0): DemoPack {
   const lib = modsOf("zzz");
   const base = lib.find(linkOf) ?? lib[0];
   // copies stand for mods the friend has and you don't: their own made-up GameBanana ids
@@ -273,13 +290,15 @@ function samplePack(): DemoPack {
         ...copy(lib[2] ?? base, { name: "Maid outfit", character: "Ellen Joe", relPath: "Ellen Joe/Maid outfit" }, 9_900_001),
         ...copy(lib[3] ?? base, { name: "Winter coat", character: "Miyabi", relPath: "Miyabi/Winter coat", enabled: false }, 9_900_002),
         ...copy(base, { name: "Recoloured hair", character: "Ellen Joe", relPath: "Ellen Joe/Recoloured hair", source: null }, 0),
+        // "31 mods.gmod" opens as a file with that many
+        ...Array.from({ length: Math.max(0, many - 4) }, (_, i) => copy(lib[i % lib.length], { name: `${lib[i % lib.length]!.name} ${i + 2}`, enabled: i % 3 !== 2 }, 9_900_010 + i)).flat(),
       ],
     }],
   };
 }
 
 function demoPackInspect(path: string): PackPreview {
-  const pack = packs.get(path) ?? samplePack();
+  const pack = packs.get(path) ?? samplePack(Number(/(\d+) mods/.exec(path)?.[1] ?? 0));
   let index = 0;
   const mods: PackPreviewMod[] = [];
   const profiles: PreviewProfile[] = [];
@@ -317,8 +336,9 @@ async function demoPackImport(path: string, opts: ImportOptions): Promise<Import
   const ready = new Set(p.games.filter((g) => g.ready).map((g) => g.game));
   const chosen = p.mods.filter((m) => ready.has(m.game) && (opts.only.length === 0 || opts.only.includes(m.index)));
   await fakeProgress(chosen.filter((m) => m.how === "inside").reduce((s, m) => s + m.size, 0) || 1, 900);
-  const res: ImportResult = { added: [], replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], notes: [] };
-  for (const m of chosen) {
+  const res: ImportResult = { added: [], replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], notes: [], stopped: stopPack, on: [], offer: null, turnedOff: [], undo: [] };
+  const undo: DemoPackUndo = { game: p.game, mods: [], replaced: [], made: [], links: [], mods0: modsOf(p.game).slice(), profiles0: demoDb.profiles.get(p.game)?.slice() ?? [] };
+  for (const m of stopPack ? chosen.slice(0, 1) : chosen) {
     if (m.how === "missing") { res.missing.push(m.name); continue; }
     if (m.existing && opts.onExisting === "skip") { res.skipped++; continue; }
     const replaces = m.existing && opts.onExisting === "replace" ? m.existing : null;
@@ -328,6 +348,7 @@ async function demoPackImport(path: string, opts: ImportOptions): Promise<Import
         meta: { name: m.name, character: m.character, replaces, source: { site: "gamebanana", modId: m.gbModId!, fileId: null, url: m.url ?? "", submitter: null, fileName: null, remoteUpdated: null } },
       });
       res.queued++;
+      undo.links.push(m.gbModId!);
       continue;
     }
     if (replaces) { res.replaced.push(replaces); continue; }
@@ -335,15 +356,45 @@ async function demoPackImport(path: string, opts: ImportOptions): Promise<Import
     const base = list.find((x) => x.id === m.existing) ?? list[0];
     if (!base) continue;
     const id = demoId();
-    list.push({ ...base, id, name: m.name, character: m.character, relPath: m.relPath, folder: m.relPath.split("/").pop() ?? m.name, enabled: m.enabled, installedAt: demoNow(), conflicts: 0, updateAvailable: false });
+    list.push({ ...base, id, name: m.name, character: m.character, relPath: m.relPath, folder: m.relPath.split("/").pop() ?? m.name, enabled: false, installedAt: demoNow(), conflicts: 0, updateAvailable: false });
     demoDb.mods.set(m.game, list);
     res.added.push(id);
+    if (m.enabled) res.on.push(id);
+    undo.mods.push(id);
   }
-  if (opts.applyProfile && p.profiles.length) {
-    res.profiles = p.profiles.map((_, i) => (Date.now() % 100000) + i);
-    res.profileId = res.profiles[0]!;
-  }
+  const list = demoDb.profiles.get(p.game) ?? [];
+  const make = opts.into.kind === "file" ? p.profiles.map((x) => x.name) : opts.into.kind === "new" ? [opts.into.name] : [];
+  const made = make.map((name, i) => ({ ...list[0]!, id: (Date.now() % 100000) + i, name, active: false, modCount: chosen.filter((m) => m.enabled).length, icon: null, color: null, banner: null, description: null, hotkey: null }));
+  demoDb.profiles.set(p.game, [...list, ...made]);
+  res.profiles = undo.made = made.map((x) => x.id);
+  const to = list.find((x) => opts.into.kind === "profile" && x.id === opts.into.id);
+  if (to?.active) {
+    const off = new Set(demoGoesOff(path, opts).mods), on = new Set(res.on.splice(0));
+    demoDb.mods.set(p.game, modsOf(p.game).map((m) => (on.has(m.id) ? { ...m, enabled: true } : m.enabled && off.has(m.name) ? { ...m, enabled: false } : m)));
+    res.turnedOff = [...off];
+  } else res.offer = to?.id ?? res.profiles[0] ?? null;
+  if (opts.switch && res.offer !== null) { await call("profile_activate", { id: res.offer }); res.profileId = res.offer; res.offer = null; }
+  res.undo = [undo];
   return res;
+}
+
+type DemoPackUndo = PackUndo & { links: number[]; mods0: ModEntry[]; profiles0: Profile[] };
+
+async function demoPackUndo(list: DemoPackUndo[]): Promise<string[]> {
+  await demoWait(400);
+  for (const u of list) { demoDb.mods.set(u.game, u.mods0); demoDb.profiles.set(u.game, u.profiles0); }
+  const { items } = await queue.get();
+  for (const i of items) if (list.some((u) => u.links.includes(i.req.gbModId))) await queue.remove(i.id).catch(() => {});
+  return [];
+}
+
+/** The mods on for the same characters as the picked ones; ones that still download make it "up to". */
+function demoGoesOff(path: string, opts: ImportOptions): GoesOff {
+  const p = demoPackInspect(path);
+  const coming = p.mods.filter((m) => m.enabled && (!opts.only.length || opts.only.includes(m.index)) && m.how !== "missing");
+  const here = new Set(coming.map((m) => m.existing));
+  const off = modsOf(p.game).filter((m) => m.enabled && !m.parent && !here.has(m.id) && coming.some((c) => c.character && c.character === m.character));
+  return { mods: off.map((m) => m.name), upTo: off.length > 0 && coming.some((c) => c.how === "download") };
 }
 
 // ── keys ──
@@ -440,6 +491,21 @@ function demoClashes(game: string): KeyClash[] {
   return [...groups.values()].map((keys) => ({ label: keys[0]!.label, keys })).sort((a, b) => b.keys.length - a.keys.length || a.label.localeCompare(b.label));
 }
 
+const NUMPAD_TO = [...["ctrl", "shift", "alt"].flatMap((m) => [8, 9, 11, 7].map((f) => `${m} VK_F${f}`)).filter((v) => v !== "alt VK_F9"), "VK_F8", "VK_F9", "VK_F11"];
+
+/** The demo's number pad lines, each with the next function key the mod doesn't use, in the pad's order. */
+function demoNumpad(game: string, id: string): Array<NumpadMove & { value: string | null }> {
+  const keys = demoKeysOf(game, id).keys;
+  const used = new Set(keys.flatMap((k) => k.lines.map((l) => DEMO_COMBO(l.value))));
+  const free = NUMPAD_TO.filter((v) => !used.has(DEMO_COMBO(v)));
+  const pad = keys.flatMap((k) => k.lines.filter((l) => !l.off && /NUMPAD\d/i.test(l.value)).map((l) => ({ k, l })));
+  pad.sort((a, b) => a.l.label.localeCompare(b.l.label));
+  return pad.map(({ k, l }, n) => {
+    const value = free[n] ?? null;
+    return { ini: k.ini, section: k.section, field: l.field, index: l.index, label: l.label, value, to: value === null ? null : bindingLabel(value) };
+  });
+}
+
 function gate(s: DemoKeys, on: boolean) {
   s.onScreen = on ? "on" : "off";
   for (const k of s.keys) k.onScreen = on;
@@ -447,6 +513,7 @@ function gate(s: DemoKeys, on: boolean) {
 
 /** What a demo fixer does to one mod. */
 async function demoFixerRun(game: unknown, fileId: unknown, modId: unknown): Promise<FixerRun> {
+    if (!fixerYes.has(`${game}|${fileId}`)) fail("ask_first", "gachamod hasn't asked you about this fixer yet, so it didn't run. Try again");
     await demoWait(1600);
     const g = String(game);
     const m = findMod(g, String(modId));
@@ -486,6 +553,22 @@ export function registerModtoolsDemo() {
         l.value = back ? l.original! : b;
         l.label = bindingLabel(l.value);
         if (back) { l.original = null; l.originalLabel = null; }
+      });
+    },
+    keys_numpad: async ({ game, id }) => { await demoWait(120); return demoNumpad(String(game), String(id)); },
+    keys_numpad_move: async ({ game, id }) => {
+      await demoWait(140);
+      const m = findMod(String(game), String(id));
+      const moves = demoNumpad(String(game), String(id));
+      return demoEdit(String(game), String(id), `Moved the number pad keys of ${m.name}`, (s) => {
+        for (const move of moves) {
+          if (move.value === null) continue;
+          const l = s.keys.find((k) => k.section === move.section)?.lines.find((x) => x.field === move.field && x.index === move.index);
+          if (!l) continue;
+          if (l.original === null) { l.original = l.value; l.originalLabel = l.label; }
+          l.value = move.value;
+          l.label = bindingLabel(l.value);
+        }
       });
     },
     keys_set_off: async ({ game, id, section, off }) => {
@@ -604,7 +687,7 @@ export function registerModtoolsDemo() {
       const v = value as VarValue;
       saved.set(savedKey(String(game), m.id, v.ini, v.var), v.value);
     },
-    conflicts_scan: async ({ game }) => { await demoWait(260); return demoConflicts(String(game)); },
+    conflicts_scan: async ({ game }) => { await demoCount("conflicts_scan", (demoDb.mods.get(String(game)) ?? []).length, 260); return demoConflicts(String(game)); },
     conflict_ignore: async ({ game, ids, on }) => {
       await demoWait(120);
       const key = `${String(game)}|${groupKey(ids as string[])}`;
@@ -629,7 +712,7 @@ export function registerModtoolsDemo() {
       const n = (hashes as string[]).length;
       return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: ["mod.ini"], created: [], label: `Took ${n === 1 ? "1 shared part" : `${n} shared parts`} out of ${m.name}`, at: demoNow() };
     },
-    lint_scan: async ({ game }) => { await demoWait(300); return demoLint(String(game)); },
+    lint_scan: async ({ game }) => { await demoCount("lint_scan", (demoDb.mods.get(String(game)) ?? []).length, 300); return demoLint(String(game)); },
     lint_fix: async ({ game, id, fix }) => {
       await demoWait(220);
       const m = findMod(String(game), String(id));
@@ -639,10 +722,11 @@ export function registerModtoolsDemo() {
       lintFixed.add(key);
       const bid = `lint-${demoId()}`;
       lintBackups.set(bid, key);
-      const label = f.kind === "keep" ? `Kept ${f.ini} on and turned off ${f.inis.length - 1} others` : f.kind === "orfix" ? `Added the ORFix call to ${f.ini}` : `${f.ini} now uses ${(f.to ?? "").replace(/\\/g, "/")}`;
+      const label = f.kind === "keep" ? `Kept ${f.ini} on and turned off ${f.inis.length - 1} others` : f.kind === "orfix" ? `Added the ORFix call to ${f.ini}`
+        : f.kind === "copies" ? (f.inis.length === 1 ? `Turned off the old copy ${f.ini}` : `Turned off ${f.inis.length} old copies`) : `${f.ini} now uses ${(f.to ?? "").replace(/\\/g, "/")}`;
       // an ini edit needs the reload key, like the backend's: the steady line asks for it
       demoChanged(String(game));
-      return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: [f.ini ?? ""], created: [], label, at: demoNow() };
+      return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: [f.ini ?? ""], created: f.kind === "copies" ? f.inis.map((i) => `DISABLED_${i}`) : [], label, at: demoNow() };
     },
     hash_lookup: async ({ game, hash }) => { await demoWait(200); return demoHash(String(game), String(hash)); },
     merged_split: async ({ game, id }): Promise<SplitResult> => {
@@ -659,6 +743,7 @@ export function registerModtoolsDemo() {
         mods: merged!.variants.map((v) => v.name), on: m.enabled ? on.name : null, copiedFiles: merged!.copyFiles, copiedBytes: merged!.copyBytes, notes: [],
       };
     },
+    fixes_remote_refresh: () => false,
     fixes_info: async ({ game }): Promise<FixInfo> => {
       await demoWait(80);
       const f = FIXERS[String(game)];
@@ -667,7 +752,7 @@ export function registerModtoolsDemo() {
         sources: f ? [{ id: "demo", name: f.tool.name, author: "The community", url: f.tool.url, license: "MIT", checked: "2026-11-13", used: "data and rules", reviewed: game === "hsr" ? "" : "The fixer's own data, taken as it is", tested: "" }] : [],
       };
     },
-    fixes_health: async ({ game }) => { await demoWait(240); return demoHealth(String(game)); },
+    fixes_health: async ({ game }) => { await demoCount("fixes_health", (demoDb.mods.get(String(game)) ?? []).length, 240); return demoHealth(String(game)); },
     fixes_apply: async ({ game, ids }): Promise<FixAll> => {
       await demoWait(400);
       const g = String(game);
@@ -697,6 +782,11 @@ export function registerModtoolsDemo() {
       return f;
     },
     fixers_remove: async ({ game, fileId }) => { fixerFiles.set(String(game), (fixerFiles.get(String(game)) ?? []).filter((x) => x.fileId !== fileId)); },
+    fixers_question: async ({ game, fileId }): Promise<FixerQuestion | null> => {
+      await demoWait(60);
+      return fixerYes.has(`${game}|${fileId}`) ? null : { print: `${game}|${fileId}`, changed: false, admin: false };
+    },
+    fixers_allow: async ({ print }) => { fixerYes.add(String(print)); },
     fixers_stop_waiting: async () => {},
     fixers_run: async ({ game, fileId, modId }) => demoFixerRun(game, fileId, modId),
     fixers_run_all: async ({ game, fileId, modIds, byHand }): Promise<FixerRun[]> => {
@@ -722,8 +812,10 @@ export function registerModtoolsDemo() {
       const r = req as ExportRequest;
       const files: PackFiles = (r.files || "files") as PackFiles;
       const plan = demoPlan(r);
+      if (!plan.mods) fail("invalid", "There are no mods to export. Pick at least one");
       const inside = files === "files" ? plan.totalSize : files === "unlinked" ? plan.unlinkedSize : 0;
       await fakeProgress(inside || 1, inside ? 1600 : 500);
+      if (stopPack) fail("cancelled", "Cancelled");
       packs.set(r.dest, { title: r.title || plan.title, kind: r.scope, files, parts: demoNarrow(r) });
       const linkBytes = Math.max(2048, plan.mods * 700 + plan.profiles * 400);
       const links = files === "files" ? 0 : plan.linked;
@@ -731,6 +823,10 @@ export function registerModtoolsDemo() {
     },
     pack_inspect: async ({ path }) => { await demoWait(300); return demoPackInspect(String(path)); },
     pack_import: ({ path, opts }) => demoPackImport(String(path), opts as ImportOptions),
+    pack_goes_off: async ({ path, opts }) => { await demoWait(150); return demoGoesOff(String(path), opts as ImportOptions); },
+    pack_undo: ({ undo }) => demoPackUndo(undo as DemoPackUndo[]),
+    pack_stop: () => { stopPack = true; },
+    pack_copy: async () => { await demoWait(120); },
     imm_detect: async (): Promise<ImmInfo> => {
       await demoWait(150);
       return {
@@ -747,7 +843,7 @@ export function registerModtoolsDemo() {
       immMoved.add(String(game));
       demoLog(`IMM takeover (${String(game)}): moved the mods to Mods/<Character>/<mod>, 2 restore points left`);
       const n = game === "gi" ? 7 : 23;
-      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], notes: [`Moved ${n} mods from Integrated Mod Manager`] };
+      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from Integrated Mod Manager`] };
     },
     nrmm_detect: async (): Promise<NrmmInfo> => {
       await demoWait(150);
@@ -759,7 +855,7 @@ export function registerModtoolsDemo() {
       nrmmMoved.add(String(game));
       demoLog(`NRMM takeover (${String(game)}): 4 groups, inis put back from .ini_managed_backup, _MANAGED_ sent to the trash`);
       const n = 15;
-      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], notes: [`Moved ${n} mods from No Reload Mod Manager`] };
+      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from No Reload Mod Manager`] };
     },
   });
 }

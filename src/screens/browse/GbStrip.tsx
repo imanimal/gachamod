@@ -1,6 +1,7 @@
 // A section of GameBanana mods on Home ("For you", "Trending new mods"). The mods sit in a grid that wraps and
 // shows its first rows (one, or two for a big section), with Show more under it (ui/GridRows.tsx); nothing scrolls
-// sideways. Arrow keys and a controller's D-pad move between the cards. "See all" opens Browse with the same filters.
+// sideways. Arrow keys and a controller's D-pad move between the cards. "See all" opens Browse with the same filters and
+// no others, or For you's own page.
 // Owner: BROWSE area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId } from "../../lib/api";
@@ -13,7 +14,7 @@ import { go, useGames } from "../../lib/store";
 import { Button, Waiting } from "../../ui/kit";
 import { ShowMore, gridKeys, useGridRows } from "../../ui/GridRows";
 import { CardSkeleton, ModCard } from "./ModCard";
-import { openWithFilters, useLibIndex } from "./state";
+import { openBrowse, openForYou, useLibIndex } from "./state";
 import "./browse.css";
 import "./gb-inline.css";
 import { t, tn } from "../../lib/i18n";
@@ -37,6 +38,9 @@ const MANY = 60, SOME = 24;
 /** Pages of 40 a section reads past its usual two (four with Trending) when the settings leave out most of what came. */
 const EXTRA_PAGES = 3;
 
+/** What each section showed last, by what it asked for. */
+const lastItems = new Map<string, GbCard[]>();
+
 /** `big` is a main section: a larger heading and bigger cards, two rows to start. */
 export function GbStrip({ game, title, query, more, big }: { game: GameId; title: string; query: GbStripQuery; more?: () => void; big?: boolean }) {
   const gs = useGames().find((g) => g.id === game);
@@ -47,7 +51,6 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const nsfw = useNsfw();
   const view = useAdult();
   const lib = useLibIndex(game);
-  const [items, setItems] = useState<GbCard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const sort = SORT[query.sort ?? "new"];
@@ -61,6 +64,10 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const mine = useMemo(() => Object.values(modSubs).filter((s) => s.game === null || s.game === gs?.gamebananaId)
     .sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || b.updated - a.updated), [modSubs, gs?.gamebananaId]);
   const modKey = query.subscribed ? mine.map((s) => s.id).join(",") : "";
+  // coming back to Home shows the section as it was at once; what it asks GameBanana for meanwhile takes its place only
+  // when it differs
+  const key = JSON.stringify([gs?.gamebananaId, sort, charId, query.character, query.followed, query.hq, query.subscribed, subKey, modKey, want]);
+  const [items, setItems] = useState<GbCard[] | null>(() => lastItems.get(key) ?? null);
 
   /** Why the settings leave a mod out, or null when it shows. */
   const reason = (m: GbCard): "have" | "blocked" | "hid" | "adults" | null =>
@@ -78,7 +85,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
     if (!gs || !gs.gamebananaId || waitChars) return;
     const c = new AbortController();
     const signal = c.signal;
-    setItems(null); setError(null);
+    setItems(lastItems.get(key) ?? null); setError(null);
     (async () => {
       const base = { gbGameId: gs.gamebananaId, sort: sort === "foryou" ? "newest" as const : sort, categoryId: charId, search: query.character && !charId ? query.character : undefined, signal };
       let out: GbCard[] = [];
@@ -105,7 +112,13 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
           if (r.complete) break;
         }
       }
-      if (!signal.aborted) setItems(out);
+      if (signal.aborted) return;
+      const had = lastItems.get(key);
+      if (had && had.length === out.length && had.every((m, i) => m === out[i])) return;
+      lastItems.delete(key);
+      lastItems.set(key, out);
+      if (lastItems.size > 24) lastItems.delete(lastItems.keys().next().value!);
+      setItems(out);
     })().catch((e) => { if (!signal.aborted && !isAbort(e)) setError(errorText(e)); });
     return () => c.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,14 +135,14 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const adults = nsfw === "hide" ? 0 : out.adults;
   // every subscribed mod shows; the other sections stop at what they loaded for
   const shown = query.subscribed ? kept : kept.slice(0, want);
-  const grid = useGridRows(big ? 2 : 1, shown.length);
+  const grid = useGridRows(big ? 2 : 1, shown.length, big ? "strip-big" : "strip");
   const leftOut = out.blocked + out.hid + adults;
   const why = leftOut > 0 && (
     <>
       {tn(leftOut, "{n} mod is left out:", "{n} mods are left out:")}{" "}
       {[
         out.blocked > 0 && <span key="b">{tn(out.blocked, "{n} from creators you blocked", "{n} from creators you blocked")} <button type="button" className="link-btn" title={t("Settings, Creators")} onClick={() => go({ view: "settings", section: "set-creators-blocked" })}>{t("Blocked creators")}</button></span>,
-        out.hid > 0 && <span key="h">{tn(out.hid, "{n} you hid", "{n} you hid")} <button type="button" className="link-btn" title={t("Browse, Filters, View hidden mods")} onClick={() => go({ view: "browse" })}>{t("Browse")}</button></span>,
+        out.hid > 0 && <span key="h">{tn(out.hid, "{n} you hid", "{n} you hid")} <button type="button" className="link-btn" title={t("Opens the list of mods you hid")} onClick={() => go({ view: "browse", filters: "hidden" })}>{t("View hidden mods")}</button></span>,
         adults > 0 && <span key="a">{tn(adults, "{n} for adults", "{n} for adults")} <button type="button" className="link-btn" title={t("Settings, GameBanana")} onClick={() => go({ view: "settings", section: "set-nsfw" })}>{t("Mods for adults")}</button></span>,
       ].filter(Boolean).flatMap((x, i) => (i ? [", ", x] : [x]))}
     </>
@@ -139,8 +152,8 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   const fix = placeFor(error);
 
   const seeAll = more ?? (() => {
-    openWithFilters(game, { sort, hq: !!query.hq, followed: !!query.followed, character: query.character ?? null, search: "" });
-    go({ view: "browse" });
+    if (sort === "foryou") openForYou();
+    else openBrowse(game, { sort, hq: !!query.hq, followed: !!query.followed, character: query.character ?? null });
   });
 
   return (
@@ -148,7 +161,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       <header className="gb-strip-h">
         {big ? <h2 className="sub-h">{title}</h2> : <h3 className="sub-h">{title}</h3>}
         <span className="grow" />
-        {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={t("Open these in Browse")}>{t("See all")}</Button>}
+        {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={sort === "foryou" ? t("Shows every pick for you") : t("Open these in Browse")}>{t("See all")}</Button>}
       </header>
       {error ? (
         <div className="gb-strip-msg hint">
@@ -168,7 +181,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       ) : (
         <>
           <div ref={grid.ref} className="cards gb-grid gb-strip-grid" onKeyDown={(e) => gridKeys(e, ".gb-card")}>
-            {shown.slice(0, grid.limit).map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={view(m)} prio={!!(m.submitter && prio.has(m.submitter.id))} />)}
+            {shown.slice(0, grid.limit).map((m) => <ModCard key={m.id} game={game} mod={m} lib={lib} nsfw={view(m)} prio={!!(m.submitter && prio.has(m.submitter.id))} dismiss={sort === "foryou"} />)}
           </div>
           <ShowMore grid={grid} items=".gb-card" />
         </>

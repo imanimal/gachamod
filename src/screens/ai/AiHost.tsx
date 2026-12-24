@@ -3,11 +3,13 @@
 // this PC (Claude Code for Claude), or Gemini has a free key, the helper asks it and the answer streams in; with a
 // website it copies the prompt, opens the site and the user pastes the answer back. Also the one-time suggestion card
 // after setup. Under the answer, what the run did: the files it read (some at the same time), its thinking, the model
-// and the tokens it used. Hidden completely while AI is off. Owner: SETTINGS/AI area.
+// and the tokens it used. Hidden completely while AI is off, but for making an extension: then the window has no chatbot
+// in it, only the prompt to copy and the answer to paste (`byHand`). Owner: SETTINGS/AI area.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorText, settings, shell } from "../../lib/api";
+import { dialogs, errorText, settings, shell } from "../../lib/api";
 import { CLI_NAME, KEYS, aiClaudeCodePref, aiCliPref, aiIntroPref, allowedClis, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, isKeyTool, keyOf, keyUnreadable, pickBot, runOpts, runOptsText, useAiKeys, useAiShow, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
 import { seconds } from "../../lib/activity";
+import { PermSections } from "../extensions/AskExtension";
 import { RunOptions } from "./RunOptions";
 import { placeFor } from "../../lib/places";
 import { ApiKey } from "./ApiKey";
@@ -15,7 +17,7 @@ import { onApp } from "../../lib/store";
 import { Badge, Button, Chip, Dialog, Spinner, TextField, Waiting, formatCount } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { Icon } from "../../ui/Icon";
-import { CutOff, ReplyError, TASKS, parseReply, type Built, type Preview } from "./tasks";
+import { BY_HAND, CutOff, ReplyError, TASKS, parseReply, type Built, type Preview, type Round } from "./tasks";
 import { english, t, tn } from "../../lib/i18n";
 import { settingPlace } from "../../lib/where";
 import "./ai.css";
@@ -24,13 +26,14 @@ export function AiHost() {
   const show = useAiShow();
   const [task, setTask] = useState<{ n: number; task: AiTask } | null>(null);
   useEffect(() => onApp((e) => {
-    if (e.type === "ai" && aiShowPref.get() !== "off") setTask((cur) => ({ n: (cur?.n ?? 0) + 1, task: e.task }));
+    if (e.type === "ai" && (aiShowPref.get() !== "off" || e.task.kind === BY_HAND)) setTask((cur) => ({ n: (cur?.n ?? 0) + 1, task: e.task }));
   }), []);
-  if (show === "off") return null;
+  const byHand = show === "off";
+  if (byHand && task?.task.kind !== BY_HAND) return null;
   return (
     <>
-      {task && <Helper key={task.n} task={task.task} onClose={() => setTask(null)} />}
-      <AiIntro />
+      {task && <Helper key={task.n} task={task.task} byHand={byHand} onClose={() => setTask(null)} />}
+      {!byHand && <AiIntro />}
     </>
   );
 }
@@ -86,11 +89,14 @@ function statusText(s: CliStatus | "think" | null, name: string): string {
   return t("{name} is writing the answer", { name });
 }
 
-function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
+/** `byHand`: the AI helper is off, so nothing here asks a chatbot. */
+function Helper({ task, byHand, onClose }: { task: AiTask; byHand: boolean; onClose: () => void }) {
   const def = TASKS[task.kind] ?? TASKS.custom!;
+  const goals = useMemo(() => (typeof def.goals === "function" ? def.goals(task) : def.goals), [def, task]);
+  const ask1 = useMemo(() => (typeof def.text === "function" ? def.text(task) : def.text), [def, task]);
   const key = useMemo(() => JSON.stringify(task), [task]);
   const [kept] = useState(() => drafts.get(key));
-  const [goal, setGoal] = useState(() => kept?.goal ?? (def.goals?.some((g) => g.id === task.detail) ? task.detail! : def.defaultGoal ?? ""));
+  const [goal, setGoal] = useState(() => kept?.goal ?? (goals?.some((g) => g.id === task.detail) ? task.detail! : def.defaultGoal ?? ""));
   const [text, setText] = useState(() => kept?.text ?? (task.kind === "theme" || task.kind === "custom" ? task.detail ?? "" : ""));
   const [built, setBuilt] = useState<Built | null>(null);
   const [buildErr, setBuildErr] = useState<string | null>(null);
@@ -102,10 +108,10 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const useCli = aiCliPref.use();
   const keys = useAiKeys();
   // nothing picked yet: a chatbot that answers here or has an app on this PC, saved once it's used
-  const bot = pickBot(saved, clis, installed, keys);
+  const bot = byHand ? "" : pickBot(saved, clis, installed, keys);
   const botInfo = chatbotOf(bot);
   // what answers in the window; undefined means the website
-  const tool = botTool(botInfo, clis, keys, useCli);
+  const tool = byHand ? undefined : botTool(botInfo, clis, keys, useCli);
   // the key that would make this chatbot answer here: its own, or Gemini's free one for a chatbot without a key
   const offerKey = botInfo?.key ?? "gemini";
   const cliName = tool ? CLI_NAME[tool] : "";
@@ -113,6 +119,11 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const [sent, setSent] = useState(kept?.sent ?? false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string[] | null>(null);
+  // an answer that goes back with what was wrong with it, and how it goes once the prompt is built: asked here, or
+  // copied (and the website opened, when no chat with it is open yet)
+  const [round, setRound] = useState<Round | null>(null);
+  const [next, setNext] = useState<"send" | "open" | null>(task.problem ? "open" : null);
+  const [zip, setZip] = useState<string | null>(null);
   // a CLI writing its answer: `stop` ends it, and closing the window does too
   const [asking, setAsking] = useState(false);
   const stop = useRef<(() => void) | null>(null);
@@ -127,9 +138,10 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const opts = runOpts(tool ?? "claude", aiRunPref.use());
   useEffect(() => () => stop.current?.(), []);
   const replyBox = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
   useEffect(() => {
     drafts.delete(key);
-    if (done) return;
+    if (done || closing.current) return;
     drafts.set(key, { goal, text, reply, sent });
     // the oldest goes first: a reply can be a whole theme
     if (drafts.size > DRAFTS_KEPT) drafts.delete(drafts.keys().next().value!);
@@ -140,9 +152,9 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
     if (box) box.scrollTop = box.scrollHeight;
   }, [reply, asking]);
 
-  const showText = !!def.text && (!def.text.forGoal || def.text.forGoal === goal);
+  const showText = !!ask1 && (!ask1.forGoal || ask1.forGoal === goal);
   // an example picked at random, and a new one each time the box is emptied again
-  const examples = def.text?.examples ?? [];
+  const examples = ask1?.examples ?? [];
   const pickExample = (not?: string) => { const pool = examples.filter((x) => x !== not); return pool[Math.floor(Math.random() * pool.length)] ?? not ?? ""; };
   const [example, setExample] = useState(() => pickExample());
   const hadText = useRef(!!text);
@@ -150,13 +162,13 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
     if (text && !hadText.current) hadText.current = true;
     else if (!text && hadText.current) { hadText.current = false; setExample((x) => pickExample(x)); }
   }, [text]);
-  const needText = showText && def.text!.required && !text.trim();
+  const needText = showText && (ask1!.required === true || (ask1!.required === "here" && !!tool)) && !text.trim() && !round && !task.problem;
 
   // build the prompt as the input changes (it also tells what gets shared before anything is copied). An answer that
   // comes back here gets the longer prompt with reference files; a pasted one stays short. Typing waits for a pause;
   // a goal or chatbot change builds at once. Until the new prompt is in, Ask and Copy wait, so the old one never goes.
   const rich = !!tool;
-  const input = JSON.stringify([key, goal, text, rich]);
+  const input = JSON.stringify([key, goal, text, rich, round]);
   const building = builtFor !== input;
   const typed = useRef(text);
   useEffect(() => {
@@ -164,17 +176,40 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
     const pause = typed.current !== text ? 250 : 0;
     typed.current = text;
     const timer = window.setTimeout(() => {
-      def.build(task, { goal, text, rich }).then((b) => { if (live) { setBuilt(b); setBuildErr(null); setBuiltFor(input); } })
+      def.build(task, { goal, text, rich, round }).then((b) => { if (live) { setBuilt(b); setBuildErr(null); setBuiltFor(input); } })
         .catch((e) => { if (live) { setBuilt(null); setBuildErr(errorText(e)); setBuiltFor(input); } });
     }, pause);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [def, task, goal, text, rich, input]);
+  }, [def, task, goal, text, rich, round, input]);
 
-  const read = useMemo((): { preview?: Preview; error?: string; cut?: boolean } => {
-    if (!reply.trim() || !built || asking) return {};
-    try { const preview = built.read((built.parse ?? parseReply)(reply)); return { preview, cut: !!preview.cut }; }
-    catch (e) { return { error: e instanceof ReplyError ? e.message : errorText(e), cut: e instanceof CutOff }; }
-  }, [reply, built, asking]);
+  // some answers are checked by the backend: until it says, `read` is empty and `checking` shows
+  type Read = { preview?: Preview; error?: string; cut?: boolean };
+  const failure = (e: unknown): Read => ({ error: e instanceof ReplyError ? e.message : errorText(e), cut: e instanceof CutOff });
+  const first = useMemo((): Read | Promise<Read> => {
+    if (!built || asking || (!reply.trim() && !zip)) return {};
+    const ok = (preview: Preview): Read => ({ preview, cut: !!preview.cut });
+    try {
+      const p = zip && built.readZip ? built.readZip(zip) : built.read((built.parse ?? parseReply)(reply));
+      return p instanceof Promise ? p.then(ok, failure) : ok(p);
+    } catch (e) { return failure(e); }
+  }, [reply, zip, built, asking]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [later, setLater] = useState<{ of: unknown; read: Read } | null>(null);
+  useEffect(() => {
+    if (!(first instanceof Promise)) return;
+    let live = true;
+    void first.then((r) => { if (live) setLater({ of: first, read: r }); });
+    return () => { live = false; };
+  }, [first]);
+  const checking = first instanceof Promise && later?.of !== first;
+  const read: Read = first instanceof Promise ? (later?.of === first ? later.read : {}) : first;
+
+  /** Send the answer back with what's wrong with it. */
+  const fix = (problem: string) => { setRound({ answer: reply, problem }); setZip(null); setNext("send"); };
+  useEffect(() => {
+    if (!next || building || !built) return;
+    setNext(null);
+    if (tool) void ask(); else void send(next === "open" && !byHand);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a CLI on this PC or Gemini's key: the answer streams into the reply box, then reads like a pasted one
   const ask = async () => {
@@ -218,10 +253,11 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
     try { await navigator.clipboard.writeText(built.prompt); } catch { copied = false; }
     const link = open && bot ? chatbotLink(bot, built.prompt) : null;
     if (link) { try { await shell.openUrl(link.url); } catch (e) { toast(errorText(e), true); } }
+    if (copied) setReply("");
     const name = botInfo?.id === "other" || !botInfo ? t("your chatbot") : botInfo.name;
     // a chatbot opened with the prompt in its box says it all by itself
     if (!copied && !link?.prefilled) toast(t("Couldn't copy the prompt. Open \"See the prompt\" and copy it from there"), true);
-    else if (!link?.prefilled) toast(t("Prompt copied. Paste it in {name}, then copy the whole answer", { name }));
+    else if (!link?.prefilled) toast(byHand || (built.readZip && !open) ? t("Copied. Paste it in any chatbot, then copy the whole answer") : t("Prompt copied. Paste it in {name}, then copy the whole answer", { name }));
     setSent(true);
     window.setTimeout(() => replyBox.current?.querySelector("textarea")?.focus(), 60);
   };
@@ -230,6 +266,8 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
   const pasteReply = async () => {
     let add: string;
     try { add = await navigator.clipboard.readText(); } catch { toast(t("Couldn't read the clipboard. Paste with Ctrl+V"), true); return; }
+    if (!add.trim()) { toast(t("There's no text to paste. Copy it first"), "info"); return; }
+    if (reply.trim() === add.trim()) { toast(t("That's pasted already"), "info"); return; }
     setReply((r) => {
       if (!read.cut || !r.trim() || r.includes(add.trim())) return add;
       const open = (r.match(/^\s*```/gm) ?? []).length % 2 === 1;
@@ -241,7 +279,10 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
     const p = read.preview;
     if (!p?.apply) return;
     setBusy(true);
-    try { setDone(await p.apply()); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
+    try {
+      const lines = await p.apply();
+      if (p.finish) { drafts.delete(key); closing.current = true; onClose(); p.finish(); } else setDone(lines);
+    } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
 
   // Ctrl+Enter: ask (or copy and open), or apply once an answer is in
@@ -253,17 +294,22 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
       else if (asking) return;
       else if (read.preview?.apply) void apply();
       else if (tool) void ask();
-      else void send(true);
+      else void send(!byHand);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   });
 
-  const openLabel = !bot || bot === "other" ? t("Copy the prompt") : t("Copy and open {name}", { name: botInfo?.name ?? "" });
+  const pickZip = async () => {
+    const got = (await dialogs.pickFiles({ title: t("Pick the .zip the chatbot made"), extensions: ["zip"] }))?.[0];
+    if (got) { setReply(""); setZip(got); setSent(true); } else if (!("__TAURI_INTERNALS__" in window)) toast(t("Installing from a file works in the app"), true);
+  };
+
+  const openLabel = byHand ? t("Copy instructions") : !bot || bot === "other" ? t("Copy the prompt") : t("Copy and open {name}", { name: botInfo?.name ?? "" });
 
   if (done) {
     return (
-      <Dialog title={def.title(task)} icon="ai" size="lg" className="ai-help" onClose={onClose}
+      <Dialog title={def.title(task)} icon={byHand ? "wand" : "ai"} size="lg" className="ai-help" onClose={onClose}
         footer={<>
           <Button variant="ghost" icon="copy" onClick={() => { void navigator.clipboard.writeText(done.join("\n")).then(() => toast(t("Copied the list"))); }} title={t("Copy what changed as text")}>{t("Copy the list")}</Button>
           <Button variant="primary" autoFocus onClick={onClose}>{t("Done")}</Button>
@@ -279,13 +325,17 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
 
   const p = read.preview;
   return (
-    <Dialog title={def.title(task)} icon="ai" size="lg" className="ai-help" onClose={onClose}
+    <Dialog title={def.title(task)} icon={byHand ? "wand" : "ai"} size="lg" className="ai-help" onClose={onClose}
       footer={<>
         <Button variant="ghost" onClick={onClose}>{t("Close")}</Button>
+        {!!built?.readZip && !byHand && bot !== "other" && !asking && !p?.apply && (
+          <Button variant="ghost" icon="copy" disabled={!built || building} onClick={() => void send(false)}
+            title={t("Copies the guide, what you wrote, and how to answer, for any chatbot")}>{t("Copy instructions")}</Button>
+        )}
         {asking
           ? <Button variant="secondary" icon="x" onClick={() => stop.current?.()} title={t("Stops {name} now", { name: cliName })}>{t("Stop")}</Button>
           : p?.apply
-          ? <Button variant="primary" icon="check" busy={busy} onClick={() => void apply()} title={t("Apply these changes (Ctrl+Enter). Undo puts them back")}>{t("Apply")}</Button>
+          ? <Button variant="primary" icon="check" busy={busy} onClick={() => void apply()} title={p.applyTip ?? t("Apply these changes (Ctrl+Enter). Undo puts them back")}>{p.applyLabel ?? t("Apply")}</Button>
           : tool
           ? <Button variant={sent ? "secondary" : "primary"} icon="ai" disabled={!built || needText} busy={building} onClick={() => void ask()}
               title={tool === "gemini-api" ? t("Sends the prompt to Gemini with your free key (Ctrl+Enter)")
@@ -293,19 +343,20 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
                 : t("Sends the prompt to {name} on this PC (Ctrl+Enter)", { name: cliName })}>
               {sent ? t("Ask again") : t("Ask {name}", { name: cliName })}</Button>
           : <Button variant={sent ? "secondary" : "primary"} icon={bot && bot !== "other" ? "external" : "copy"} disabled={!built || needText} busy={building}
-              onClick={() => void send(true)} title={t("Copies the prompt and opens your chatbot (Ctrl+Enter)")}>{sent ? t("Copy again") : openLabel}</Button>}
+              onClick={() => void send(!byHand)} title={byHand ? t("Copies the guide, what you wrote, and how to answer, for any chatbot") : t("Copies the prompt and opens your chatbot (Ctrl+Enter)")}>{sent ? t("Copy again") : openLabel}</Button>}
       </>}>
       <section className="ai-step">
-        <h3 className="ai-step-h"><span className="ai-n">1</span>{t("What to ask")}</h3>
-        {def.goals && (
+        <h3 className="ai-step-h"><span className="ai-n">1</span>{def.step ?? t("What to ask")}</h3>
+        {!!goals?.length && (
           <div className="ai-goals" role="radiogroup" aria-label={t("What to ask")}>
-            {def.goals.map((g) => <Chip key={g.id} on={goal === g.id} onClick={() => setGoal(g.id)} title={g.title}>{g.label}</Chip>)}
+            {goals.map((g) => <Chip key={g.id} on={goal === g.id} onClick={() => setGoal(g.id)} title={g.title}>{g.label}</Chip>)}
           </div>
         )}
-        {showText && <TextField label={def.text!.label} value={text} onChange={setText} suggest={example} multiline rows={2} autoFocus />}
+        {showText && <TextField label={ask1!.label} value={text} onChange={setText} suggest={example} multiline rows={2} autoFocus />}
+        {task.problem && !round && <div className="note t-warn" role="status"><Icon name="warn" /><span className="ai-problem selectable">{task.problem}</span></div>}
         <div className="ai-bot-row">
-          <span className="field-l">{t("Your chatbot")}</span>
-          <BotPicker value={bot} onPick={(id) => void chatbotPref.set(id)} />
+          {!byHand && <span className="field-l">{t("Your chatbot")}</span>}
+          {!byHand && <BotPicker value={bot} onPick={(id) => void chatbotPref.set(id)} />}
           {tool && (
             <details className="ai-more">
               <summary title={t("Pick the model and how long it thinks. Settings, AI helper has the same choice")}>
@@ -315,7 +366,7 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
             </details>
           )}
           {def.note && <span className="hint">{def.note}</span>}
-          {!tool && !keys.includes(offerKey) && (
+          {!tool && !byHand && !keys.includes(offerKey) && (
             <details className="ai-key-offer">
               <summary>{t("Get answers here instead of pasting")}</summary>
               <ApiKey provider={offerKey} />
@@ -338,25 +389,34 @@ function Helper({ task, onClose }: { task: AiTask; onClose: () => void }) {
         )}
       </section>
 
-      <section className={`ai-step${sent || reply ? "" : " dim"}`} ref={replyBox}>
-        <h3 className="ai-step-h"><span className="ai-n">2</span>{tool ? t("The answer") : t("Paste the answer")}</h3>
+      <section className={`ai-step${sent || reply || zip ? "" : " dim"}`} ref={replyBox}>
+        <h3 className="ai-step-h"><span className="ai-n">2</span>{tool ? t("{name} answers here", { name: cliName }) : t("Paste the answer")}</h3>
         {asking && tool && <Waiting what={statusText(now, cliName)}
           hold={built?.files?.length
             ? t("Reading the files and writing a long answer, like a whole theme, can take several minutes. Stop ends it.")
             : t("Long answers, like hundreds of mod names or a whole theme, take a minute or two. Stop ends it.")} />}
         <TextField value={reply} onChange={setReply} multiline rows={4} mono
           placeholder={tool ? t("The answer shows here as it's written") : t("The chatbot's whole reply, with the code blocks")} />
-        {!tool && (
+        {(!tool || (!!built?.readZip && !asking)) && (
           <div className="row">
             {read.cut
               ? <Button size="sm" icon="paste" onClick={() => void pasteReply()} title={t("Adds the chatbot's next answer after this one")}>{t("Paste the rest")}</Button>
               : <Button size="sm" icon="paste" onClick={() => void pasteReply()} title={t("Paste the chatbot's answer from the clipboard")}>{t("Paste")}</Button>}
-            {reply && <Button size="sm" variant="ghost" icon="x" onClick={() => setReply("")}>{t("Clear")}</Button>}
+            {built?.readZip && <Button size="sm" variant="ghost" icon="archive" onClick={() => void pickZip()} title={t("For a chatbot that hands you a file")}>{t("Pick a .zip")}</Button>}
+            {(reply || zip) && <Button size="sm" variant="ghost" icon="x" onClick={() => { setReply(""); setZip(null); }}>{t("Clear")}</Button>}
+            {zip && <span className="hint selectable">{zip}</span>}
           </div>
         )}
         {tool && (asking || steps.length > 0 || !!thinking || !!usage) && <RunDetails steps={steps} thinking={thinking} usage={usage} took={took} asking={asking} />}
         {failed && tool && <CliFailure r={failed} name={cliName} tool={tool} onGo={onClose} />}
-        {read.error && !failed && <p className="ai-err" role="alert">{read.error}</p>}
+        {checking && <Waiting what={t("Checking the answer")} />}
+        {read.error && !failed && (
+          <div className="ai-err" role="alert">
+            <p className="selectable">{read.error}</p>
+            {def.fixes && !read.cut && <Button size="sm" icon="wand" busy={!!next} onClick={() => fix(english(read.error!))}
+              title={tool ? t("Sends the answer and the problem back to {name}", { name: cliName }) : t("Copies the answer and the problem for the chatbot")}>{t("Fix this")}</Button>}
+          </div>
+        )}
       </section>
 
       {p && <PreviewView p={p} />}
@@ -513,6 +573,7 @@ function PreviewView({ p }: { p: Preview }) {
           ))}
         </div>
       )}
+      {p.asks && <div className="ext-ask ai-asks"><PermSections p={p.asks.p} had={p.asks.had} /></div>}
       {p.links.length > 0 && (
         <div className="ai-links">
           {p.links.map((l, i) => <Button key={i} size="sm" icon={english(l.label).startsWith("Open") ? "folder" : "browse"} onClick={l.run} title={l.hint}>{l.label}</Button>)}

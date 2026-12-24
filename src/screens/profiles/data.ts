@@ -2,13 +2,13 @@
 // last list per game (for menus and search, which are built at once), the game's character portraits for
 // "char:<Name>" icons, and switching with Undo. Owner: HOME/PROFILES area.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { characters, errorText, library, profiles, settings, type Character, type GameId, type Profile } from "../../lib/api";
+import { characters, errorText, library, profiles, settings, type Character, type GameId, type Profile, type SwitchReport } from "../../lib/api";
 import { record } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
 import { held } from "../../lib/tauri";
-import { go } from "../../lib/store";
+import { go, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
-import { briefNotes, publish, summarize } from "../library/data";
+import { briefNotes, publish, stillHere, summarize } from "../library/data";
 import { sayF10 } from "../../lib/elevation";
 import { note as noteUsage } from "../../lib/telemetry";
 
@@ -16,6 +16,15 @@ const subs = new Set<(game: GameId) => void>();
 const lastLists = new Map<GameId, Profile[]>();
 /** Tell every profile list for this game to reload. */
 export function profilesChanged(game: GameId) { lastLists.delete(game); subs.forEach((f) => f(game)); }
+/** Hears everything that changes a game's profiles: profilesChanged, a library-refresh (another manager's presets
+ *  brought in, its Undo and Redo), and the backend's library-changed, for switches made by an in-game hotkey. */
+export function onProfilesChanged(game: GameId, reload: () => void): () => void {
+  const f = (g: GameId) => { if (g === game) reload(); };
+  subs.add(f);
+  const offApp = onApp((e) => { if (e.type === "library-refresh") f(e.game); });
+  const offLibrary = held(library.onChanged((p) => f(p.game)));
+  return () => { subs.delete(f); offApp(); offLibrary(); };
+}
 
 /** The list loaded last for a game (null before any), and a fresh one on the way. */
 export function knownProfiles(game: GameId): Profile[] | null {
@@ -67,13 +76,7 @@ export function useProfiles(game: GameId | undefined) {
     });
     return () => { live = false; };
   }, [game, tick]);
-  useEffect(() => {
-    const f = (g: GameId) => { if (g === game) reload(); };
-    subs.add(f);
-    // the backend's library-changed covers switches made by an in-game hotkey
-    const off = held(library.onChanged((p) => f(p.game)));
-    return () => { subs.delete(f); off(); };
-  }, [game, reload]);
+  useEffect(() => (game ? onProfilesChanged(game, reload) : undefined), [game, reload]);
   // a new game's list replaces the old one only when it arrives (at once when it was loaded before)
   useEffect(() => { setList(game ? lastLists.get(game) ?? null : null); setError(null); }, [game]);
   return { list, reload, error };
@@ -132,30 +135,34 @@ const setSwitching = (s: Switching | null) => { switching = s; switchSubs.forEac
 export const switchingNow = () => switching;
 export const useSwitching = () => useSyncExternalStore((f) => { switchSubs.add(f); return () => { switchSubs.delete(f); }; }, () => switching);
 
+/** An extension that switches: its name for the messages, and its own call, which the backend checks. */
+export interface SwitchedBy { name: string; activate: (id: number) => Promise<SwitchReport> }
+
 /** Switch to a profile, show what changed, and offer Undo (switch back). Does nothing while another switch runs. */
-export async function switchProfile(game: GameId, to: Profile, from: Profile | null): Promise<void> {
+export async function switchProfile(game: GameId, to: Profile, from: Profile | null, by?: SwitchedBy): Promise<void> {
   if (switching) return;
   setSwitching({ game, id: to.id, name: to.name });
-  try { await switchNow(game, to, from); } finally { setSwitching(null); }
+  try { await switchNow(game, to, from, by); } finally { setSwitching(null); }
 }
 
-async function switchNow(game: GameId, to: Profile, from: Profile | null): Promise<void> {
-  const go = async (p: Profile) => {
-    const r = await profiles.activate(p.id);
+async function switchNow(game: GameId, to: Profile, from: Profile | null, by?: SwitchedBy): Promise<void> {
+  const go = async (p: Profile, activate = profiles.activate) => {
+    const r = await activate(p.id);
     publish(game, r.change);
     profilesChanged(game);
     return r;
   };
-  const r = await go(to);
+  const r = await go(to, by?.activate);
   noteUsage("profile switched", { game });
   // the undo list names the profile and the mods, the toast counts
   const notes = sayF10(r.change.notes);
   const after = r.varsPending ? [t("Mod options apply after you close the game")] : [];
   const changed = (names: boolean) => (r.change.changed.length ? summarize(r.change, names) : t("No mods needed changing"));
-  const parts = [t("Switched to {name}", { name: to.name }), changed(true), ...after, ...notes.map(tb)];
-  const brief = [t("Switched profiles"), changed(false), ...after, ...briefNotes(notes).map(tb)];
+  const parts = [by ? t("{name} switched to {profile}", { name: by.name, profile: to.name }) : t("Switched to {name}", { name: to.name }), changed(true), ...after, ...notes.map(tb)];
+  const brief = [by ? t("{name} switched profiles", { name: by.name }) : t("Switched profiles"), changed(false), ...after, ...briefNotes(notes).map(tb)];
   if (from && from.id !== to.id) {
-    record({ label: stops(parts), brief: stops(brief), undo: () => go(from), redo: () => go(to) });
+    const again = async (p: Profile) => { await go(p); await stillHere(game, r.change.changed); };
+    record({ named: !!by, label: stops(parts), brief: stops(brief), undo: () => again(from), redo: () => again(to) });
   } else {
     toast(stops(brief, true));
   }

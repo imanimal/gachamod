@@ -3,11 +3,42 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>gachamod</title>
+    <title>gachamod: the mod manager for gacha games</title>
+    <meta name="description" content="Grab skins off GameBanana and swap them mid-game. gachamod does all the setup, so you don't need to know anything about modding. Free, for Windows 10 and 11." />
+    <meta name="theme-color" content="#0d0b0c" />
+    <meta name="color-scheme" content="dark" />
+
+    <!-- SITE_URL (vite.config.ts) adds the canonical link and og:url, and makes the picture's address absolute. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="gachamod" />
+    <meta property="og:title" content="gachamod: the mod manager for gacha games" />
+    <meta property="og:description" content="Grab skins off GameBanana and swap them mid-game. gachamod does all the setup." />
+    <meta property="og:image" content="./og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="gachamod, the mod manager for gacha games" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="gachamod: the mod manager for gacha games" />
+    <meta name="twitter:description" content="Grab skins off GameBanana and swap them mid-game. gachamod does all the setup." />
+    <meta name="twitter:image" content="./og.png" />
+
+    <link rel="icon" href="./favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/science-gothic-latin-standard-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/geist-latin-wght-normal.woff2" />
+    <style>html { background: #0d0b0c; }</style>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <p style="font: 16px/1.5 system-ui, sans-serif; color: #f5f0ea; max-width: 36em; margin: 15vh auto; padding: 0 24px">
+        gachamod is a free mod manager for gacha games on Windows 10 and 11.
+        <a style="color: inherit" href="https://github.com/imanimal/gachamod/releases/latest/download/gachamod-setup.exe">Download for Windows</a>
+        or see it on <a style="color: inherit" href="https://github.com/imanimal/gachamod" target="_blank" rel="noopener">GitHub (opens in a new tab)</a>.
+        This page needs JavaScript.
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

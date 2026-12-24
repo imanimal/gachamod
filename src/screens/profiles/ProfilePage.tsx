@@ -15,8 +15,9 @@ import { placeFor } from "../../lib/places";
 import { portraitNow, usePortraitBatch, usePortraitsVersion } from "../../lib/portraits";
 import { jsonPref } from "../../lib/prefs";
 import { useAdult } from "../../lib/adult";
+import { pictureOf } from "../library/Preview";
 import { useProgress } from "../../lib/progress";
-import { closeRoute, patchRoute, useRoute } from "../../lib/store";
+import { closeRoute, keepOnPage, keptOnPage, patchRoute, useNav, useRoute } from "../../lib/store";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { withoutKeys } from "../../lib/menuHints";
 import { Icon } from "../../ui/Icon";
@@ -28,13 +29,14 @@ import { toast } from "../../ui/toast";
 import { getUpdate, modsName, openDetails, setOn, setParent, trashMods } from "../library/actions";
 import { anchorFor, askOverlap, overlappingAll } from "../library/overlap";
 import { liveCharacterOf } from "../ingame/data";
-import { useMods } from "../library/data";
+import { publish, stillHere, useMods } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
+import { useModsDrag } from "../library/drops";
 import { ModCard } from "../library/ModCard";
 import { ModDrawerHost } from "../library/ModDrawer";
-import { BATCH, scroller, useBatched } from "../library/useBatched";
+import { BATCH, useBatched } from "../library/useBatched";
 import { useTrashDays } from "../settings/automatic";
-import { patchProfile, renameProfile, restoreVersion, takeVersionsRequest, useVersionsRequest, type EditFocus } from "./actions";
+import { exportProfile, patchProfile, renameProfile, restoreVersion, takeVersionsRequest, useVersionsRequest, type EditFocus } from "./actions";
 import { profilesChanged, type useCharacters } from "./data";
 import { IconPicker } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
@@ -58,10 +60,18 @@ const SORTS: Record<Sort, (a: ModEntry, b: ModEntry) => number> = {
 };
 const sortLabel = (s: Sort) => (s === "name" ? t("Name") : s === "newest" ? t("Newest first") : t("Character"));
 
-/** Put mods in another profile (not the one in use) and take others out, as one step. Only its list changes. */
-async function setMembers(game: GameId, id: number, ins: string[], outs: string[]) {
-  if (outs.length) await profiles.setMods(id, outs, false);
-  if (ins.length) await profiles.setMods(id, ins, true);
+/** Put mods in another profile (not the one in use) and take others out, as one step. Only its list changes, unless
+ *  an Undo or Redo comes once that profile is in use (its hotkey): the mods turn on or off then, and the screens show it. */
+async function setMembers(game: GameId, id: number, ins: ModEntry[], outs: ModEntry[]) {
+  const here = new Set((await stillHere(game, [...outs, ...ins])).map((m) => m.id));
+  const put = async (mods: ModEntry[], want: boolean) => {
+    const ids = mods.filter((m) => here.has(m.id)).map((m) => m.id);
+    if (!ids.length) return;
+    const { change } = await profiles.setMods(id, ids, want);
+    if (change.changed.length) publish(game, change);
+  };
+  await put(outs, false);
+  await put(ins, true);
   profilesChanged(game);
 }
 
@@ -80,7 +90,10 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const trashDays = useTrashDays();
   const sort = sortPref.use();
   usePortraitsVersion();
-  const [query, setQuery] = useState("");
+  // the search goes with this step of the history, so Back from a mod finds it
+  const [query, setQuery] = useState(() => keptOnPage<string>("profile.search") ?? "");
+  const { n: step } = useNav();
+  useEffect(() => { keepOnPage("profile.search", query); }, [step, query]);
   const [members, setMembersState] = useState<Set<string> | null>(null);
   // mods taken out during this visit to the tab stay on screen
   const [kept, setKept] = useState<Set<string>>(new Set());
@@ -107,6 +120,14 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
     return () => { live = false; };
   }, [p.id, p.active, stamp, attempt]);
 
+  // a library stays on for the mods that need it, whatever this profile's list says: say so, or it looks like a mistake
+  const [stays, setStays] = useState<Array<{ modId: string; name: string; usedBy: number }>>([]);
+  useEffect(() => {
+    let live = true;
+    profiles.staysOn(p.id).then((l) => { if (live) setStays(l); }).catch(() => { if (live) setStays([]); });
+    return () => { live = false; };
+  }, [p.id, stamp]);
+
   // "Restore an earlier version" from a menu anywhere opens here
   const asked = useVersionsRequest();
   useEffect(() => { if (asked === p.id) { takeVersionsRequest(); setVersionsOpen(true); } }, [asked, p.id]);
@@ -121,7 +142,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const isIn = useCallback((m: ModEntry) => !!inIds?.has(m.id), [inIds]);
   const real = useCallback((m: ModEntry) => mods.find((x) => x.id === m.id) ?? m, [mods]);
 
-  // every installed mod is in one tab or the other; the cards blur the pictures of mods for adults unless the setting is Show
+  // every installed mod is in one tab or the other; the cards of mods for adults blur or have no picture, as the setting says
   const visible = mods;
   const inCount = useMemo(() => visible.filter(isIn).length, [visible, isIn]);
   // the cards follow the search a moment behind the typing, so the field stays quick on a long list
@@ -159,10 +180,14 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   const picked = useMemo(() => shown.filter((m) => selected.has(m.id)), [shown, selected]);
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
+  // a card (or the selection it is in) drags onto a profile in the sidebar, a character or the trash (library/drops.ts)
+  const drag = useModsDrag(game, shownRef, pickedRef);
+  const dragRef = drag.ref;
+  const setGrid = useCallback((el: HTMLDivElement | null) => { gridRef.current = el; dragRef(el); }, [dragRef]);
   const selectAll = useCallback(() => setSelected(new Set(shownRef.current.map((m) => m.id))), []);
   useSelectAllKey(boxRef, ready && shown.length ? selectAll : null);
 
-  usePortraitBatch(game, useMemo(() => [...new Set(shown.filter((m) => !m.preview && m.character).map((m) => m.character!))], [shown]));
+  usePortraitBatch(game, useMemo(() => [...new Set(shown.filter((m) => m.character && !pictureOf(m, adult).src).map((m) => m.character!))], [shown, adult]));
 
   // ── changes, each with Undo ──
 
@@ -210,8 +235,9 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
       : loud ? (on ? tn(ids.length, "Added {n} mod to the profile", "Added {n} mods to the profile") : tn(ids.length, "Took {n} mod out of the profile", "Took {n} mods out of the profile"))
       : undefined;
     try {
-      await setMembers(game, p.id, ins, outs);
-      record({ label, brief, undo: () => setMembers(game, p.id, outs, ins), redo: () => setMembers(game, p.id, ins, outs) }, !brief);
+      const [came, went] = [ins, outs].map((ids) => mods.filter((m) => ids.includes(m.id))) as [ModEntry[], ModEntry[]];
+      await setMembers(game, p.id, came, went);
+      record({ label, brief, undo: () => setMembers(game, p.id, went, came), redo: () => setMembers(game, p.id, came, went) }, !brief);
     } catch (e) {
       setMembersState(before);
       toast(errorText(e), true);
@@ -383,14 +409,14 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
   useEffect(() => {
     const el = barRef.current;
     if (!hasRow || !el || typeof IntersectionObserver === "undefined") { setBarSeen(hasRow); return; }
-    const io = new IntersectionObserver(([e]) => setBarSeen(!!e?.isIntersecting), { root: scroller(el) });
+    const io = new IntersectionObserver(([e]) => setBarSeen(!!e?.isIntersecting));
     io.observe(el);
     return () => io.disconnect();
   }, [hasRow]);
 
   const tipFor = (m: ModEntry) => (m.enabled ? t("{mod}. Enter opens the details, Space or Del takes it out of {profile}", { mod: m.name, profile: p.name })
     : t("{mod}. Enter opens the details, Space adds it to {profile}", { mod: m.name, profile: p.name }));
-  const portraitOf = (m: ModEntry) => (m.preview || !m.character ? null : portraitNow(game, m.character, null));
+  const portraitOf = (m: ModEntry) => (!m.character || pictureOf(m, adult).src ? null : portraitNow(game, m.character, null));
   const total = visible.length;
 
   const pickedIn = picked.filter(isIn), pickedOut = picked.filter((m) => !isIn(m));
@@ -468,6 +494,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
           {p.active
             ? <Badge tone="accent" icon="check" title={t("The profile in use. Turning mods on or off anywhere saves here")}>{t("On now")}</Badge>
             : <Button variant="primary" icon="swap" busy={busy} progress={switchFill} onClick={onSwitch} title={t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch to it")}</Button>}
+          <IconButton icon="share" label={t("Share")} title={t("A small file with links to the mods and your settings, to send to a friend or another PC")} onClick={() => exportProfile(game, p)} />
           <IconButton icon="history" label={t("Restore an earlier version")} title={t("Restore an earlier version: the mods {name} had before a change", { name: p.name })}
             onClick={() => setVersionsOpen(true)} />
           <IconButton icon="edit" label={t("Edit")} title={t("Edit the name, icon, colour, banner, and hotkey")} onClick={() => onEdit()} />
@@ -487,6 +514,11 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
             : t("Changes here wait until you switch to {name}. Then {changes}.", { name: p.name,
                 changes: changes.length === 2 ? t("{a} and {b}", { a: changes[0]!, b: changes[1]! }) : changes[0]! })}
         </span>
+        {stays.map((s) => (
+          <span key={s.modId} className="hint" title={t("Those mods switch while you play, so they stay loaded in every profile. Turn {name} off here to leave it out of {profile}", { name: s.name, profile: p.name })}>
+            {tn(s.usedBy, "{name} stays on: {n} mod needs it.", "{name} stays on: {n} mods need it.", { name: s.name })}
+          </span>
+        ))}
       </div>
 
       <div ref={boxRef} className="mod-grid-wrap">
@@ -514,7 +546,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
         ) : (
           <>
             {row}
-            <div ref={gridRef} className="mod-grid cards" onKeyDown={onKey} onContextMenu={onContextMenu}
+            <div ref={setGrid} className="mod-grid cards" onKeyDown={onKey} onContextMenu={onContextMenu} onPointerDownCapture={drag.onPointerDownCapture}
               onKeyUp={(e) => { if (e.key === " " && (e.target as HTMLElement).closest(".mod-card-hit")) e.preventDefault(); }}>
               {(more ? shown.slice(0, limit) : shown).map((m, i) => (
                 <ModCard key={m.id} game={game} mod={m} index={i} row={false} selected={selected.has(m.id)} adult={adult} showCharacter

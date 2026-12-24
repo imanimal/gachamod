@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mods (
@@ -73,10 +75,20 @@ pub fn migrate(db: &Db) -> Result<()> {
     Ok(())
 }
 
+mod listing;
+pub(crate) use listing::{Kind, Listing};
 mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
+pub(crate) use parts::same_look;
+mod bodies;
+pub(crate) use bodies::{a_skin, another_form};
+mod splits;
+pub use splits::{leave_splits, put_together, splits, take_apart, Split, SplitBack, SplitPart, SplitsDone};
+mod states;
+pub use states::put_back;
+pub(crate) use states::{noted, put};
 mod removed;
-pub use removed::{archive_forget, archive_list, drop_removed, expired_trash_ids, in_trash, purge_expired, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed};
+pub use removed::{archive_forget, archive_list, drop_removed, expired_trash_ids, in_trash, purge_expired, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed, UNDO_SECS};
 
 /// IMM keeps every mod here (3DMigoto skips it because of the DISABLED prefix) ...
 pub const IMM_STORE: &str = "DISABLED - ALL MODS ARE STORED HERE (Managed by IMM)";
@@ -137,6 +149,39 @@ pub fn new_id() -> String {
 
 pub fn read_sidecar(dir: &Path) -> Option<Sidecar> {
     std::fs::read_to_string(dir.join(SIDECAR_FILE)).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+}
+
+fn is_sidecar(s: &listing::Seen) -> bool { s.name == SIDECAR_FILE || (cfg!(windows) && s.name.eq_ignore_ascii_case(SIDECAR_FILE)) }
+
+type SidecarCache = HashMap<PathBuf, (SystemTime, u64, Sidecar)>;
+static SIDECARS: LazyLock<Mutex<SidecarCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `read_sidecar` of a folder that was read already. The file is opened again only when the folder lists another size
+/// or time for it. One written in the last two seconds isn't kept: a second write that soon could list the same time.
+fn sidecar_in(here: &Listing) -> Option<Sidecar> {
+    let s = here.all.iter().find(|s| is_sidecar(s))?;
+    let known = SIDECARS.lock().ok().and_then(|c| c.get(&s.path).filter(|(t, n, _)| *t == s.time && *n == s.len).map(|(_, _, sc)| sc.clone()));
+    if known.is_some() { return known; }
+    let sc = read_sidecar(s.path.parent()?)?;
+    if s.kind == Kind::File && s.time.elapsed().is_ok_and(|e| e.as_secs() >= 2) {
+        if let Ok(mut c) = SIDECARS.lock() {
+            if c.len() > 50_000 { c.clear(); }
+            c.insert(s.path.clone(), (s.time, s.len, sc.clone()));
+        }
+    }
+    Some(sc)
+}
+
+/// The sidecar of a mod a scan just found, which has none yet. Whole or not at all, like `write_sidecar`, but there is
+/// no old file to compare with or keep, and several can be on their way to the disk at once.
+fn write_first_sidecar(dir: &Path, s: &Sidecar) -> Result<()> {
+    use std::io::Write;
+    let text = serde_json::to_string_pretty(s)?;
+    let tmp = dir.join(format!("{SIDECAR_FILE}.new.gachamod-tmp"));
+    let done = fs::File::create(&tmp).and_then(|mut f| { f.write_all(text.as_bytes())?; f.sync_all() })
+        .and_then(|_| rename_retry(&tmp, &dir.join(SIDECAR_FILE)));
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    Ok(done?)
 }
 
 /// Written whole or not at all (a crash mid-write would cost the mod its id), and not at all when nothing changed.
@@ -263,7 +308,7 @@ pub(crate) fn rename_dir(from: &Path, to: &Path) -> Result<()> {
 fn move_across(from: &Path, to: &Path) -> Result<()> {
     let (Some(to_parent), Some(from_parent)) = (to.parent(), from.parent()) else { return Err(taken(to)) };
     let tmp = unique_child(to_parent, &format!("{MOVING}{}", name_of(to)));
-    if let Err(e) = copy_tree(from, &tmp) {
+    if let Err(e) = crate::progress::part(0.0, 0.9, || copy_tree(from, &tmp)) {
         let _ = remove_tree(&tmp);
         return Err(e);
     }
@@ -291,14 +336,15 @@ fn move_across(from: &Path, to: &Path) -> Result<()> {
 /// (a mod folder linked to another manager's), whose files are copied; a link further in stops the copy, since what it
 /// points at isn't the mod's to move.
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    fn file(from: &Path, to: &Path, len: u64) -> Result<()> {
+    fn file(from: &Path, to: &Path, len: u64, copied: &mut dyn FnMut(u64)) -> Result<()> {
         let n = fs::copy(from, to)?;
         if n != len || fs::metadata(to)?.len() != len {
             return Err(Error::Invalid(format!("The copy of {} came out the wrong size, so the original was kept", name_of(from))));
         }
+        copied(len);
         Ok(())
     }
-    fn tree(from: &Path, to: &Path, top: &Path) -> Result<()> {
+    fn tree(from: &Path, to: &Path, top: &Path, copied: &mut dyn FnMut(u64)) -> Result<()> {
         fs::create_dir(to)?;
         for e in fs::read_dir(from)? {
             let e = e?;
@@ -307,12 +353,15 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             if ft.is_symlink() {
                 return Err(Error::Conflict(format!("{} holds a link to another folder, which gachamod doesn't copy between drives. Move or delete it in File Explorer instead", name_of(top))));
             }
-            if ft.is_dir() { tree(&e.path(), &target, top)?; } else { file(&e.path(), &target, e.metadata()?.len())?; }
+            if ft.is_dir() { tree(&e.path(), &target, top, copied)?; } else { file(&e.path(), &target, e.metadata()?.len(), copied)?; }
         }
         Ok(())
     }
     let meta = fs::metadata(from)?;
-    if meta.is_dir() { tree(from, to, from) } else { file(from, to, meta.len()) }
+    // one big mod can take many seconds, so the bar moves with its bytes
+    let (all, mut done) = (dir_facts(from).size, 0);
+    let mut copied = |n: u64| { done += n; crate::progress::step(done as usize, all as usize); };
+    if meta.is_dir() { tree(from, to, from, &mut copied) } else { file(from, to, meta.len(), &mut copied) }
 }
 
 /// Delete a file or folder gachamod made itself (a copy, a hidden half-done move). A link goes, never what it points at.
@@ -340,11 +389,16 @@ pub(crate) fn character_names(db: &Db, game: &str) -> Result<Vec<String>> {
 }
 
 /// A matcher over the game's roster and alias table.
-pub fn matcher(db: &Db, game: &str) -> Result<Matcher> { Ok(Matcher::new(game, &character_names(db, game)?)) }
+/// Before GameBanana's list has come in once (the first scan, or no connection) the names of the characters gachamod
+/// knows the models of stand in for it.
+pub fn matcher(db: &Db, game: &str) -> Result<Matcher> {
+    let names = character_names(db, game)?;
+    Ok(Matcher::new(game, &if names.is_empty() { crate::live::known_characters(game) } else { names }))
+}
 
 // ── reading a mod folder ──
 
-fn is_ini(name: &str) -> bool {
+pub(crate) fn is_ini(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
     l.ends_with(".ini") && l != "desktop.ini"
 }
@@ -363,26 +417,12 @@ fn live_ini_name(name: &str) -> Option<String> {
     (is_ini(n) && n.len() > 4).then(|| n.to_string())
 }
 
-/// A mod folder that 3DMigoto skips although its name doesn't say so: every ini in it, at any depth, was turned off
-/// by renaming (another manager's way of turning a mod off).
-fn only_off_inis(dir: &Path) -> bool {
-    fn walk(dir: &Path, off: &mut bool, depth: u32) -> bool {
-        if depth > 8 { return true; }
-        let Ok(rd) = fs::read_dir(dir) else { return true };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Ok(ft) = e.file_type() else { continue };
-            if ft.is_dir() {
-                // Hestia's box of a mod's files
-                if depth == 0 && name.eq_ignore_ascii_case(HESTIA_OFF) { *off = true; continue; }
-                if !is_disabled_name(&name) && !skip_dir(&name) && !walk(&e.path(), off, depth + 1) { return false; }
-            } else if is_off_ini(&name) { *off = true; }
-            else if is_ini(&name) { return false; }
-        }
-        true
-    }
-    let mut off = false;
-    walk(dir, &mut off, 0) && off
+/// `Listing::only_off_inis` of a mod's folder. Most mods have a live ini right in it, which answers without the rest.
+pub(crate) fn only_off_inis(dir: &Path) -> bool {
+    let mut here = Listing::top(dir).unwrap_or_default();
+    if here.all.iter().any(|s| s.kind != Kind::Dir && is_ini(&s.name) && !is_off_ini(&s.name)) { return false; }
+    here.deepen();
+    here.only_off_inis()
 }
 
 fn is_image(name: &str) -> bool {
@@ -408,38 +448,16 @@ pub(crate) fn skip_dir(name: &str) -> bool {
 const GENERIC: &[&str] = &["mod", "mods", "files", "file", "data", "content", "mod files", "modfiles"];
 
 #[derive(Default)]
-struct Facts { size: u64, files: u32, inis: u32, root_files: Vec<String> }
+pub(crate) struct Facts { size: u64, files: u32, inis: u32, root_files: Vec<String> }
 
-/// Size, file count and ini count of a mod folder, from metadata only. Links are not followed.
-fn dir_facts(dir: &Path) -> Facts {
-    // size and file count include turned-off variants inside the mod; the ini count doesn't (3DMigoto skips them)
-    fn walk(dir: &Path, f: &mut Facts, root: bool, off: bool, depth: u32) {
-        if depth > 16 { return; }
-        let Ok(rd) = fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let Ok(ft) = e.file_type() else { continue };
-            let name = e.file_name().to_string_lossy().into_owned();
-            if ft.is_dir() {
-                walk(&e.path(), f, false, off || is_disabled_name(&name), depth + 1);
-            } else if ft.is_file() {
-                if name == SIDECAR_FILE { continue; }
-                f.files += 1;
-                f.size += e.metadata().map(|m| m.len()).unwrap_or(0);
-                if !off && is_ini(&name) && !is_disabled_name(&name) { f.inis += 1; }
-                if root { f.root_files.push(name); }
-            }
-        }
-    }
-    let mut f = Facts::default();
-    walk(dir, &mut f, true, false, 0);
-    f
-}
+/// Size, file count and ini count of a mod folder.
+fn dir_facts(dir: &Path) -> Facts { Listing::whole(dir).facts() }
 
 /// The picture that shows a mod (docs/spec.md, "Previews"): the user's own (set_preview) when its file is there, else
 /// preview.(png|jpg|jpeg|webp|gif) in the mod root, else the sidecar's preview (the GameBanana picture saved at install,
 /// a file there or a URL), else the first root-level image that no ini loads and that isn't named like a texture, else
 /// such a picture up to three folders down (previews::nested_picture).
-fn pick_preview(dir: &Path, files: &[String], sc: &Sidecar) -> Option<String> {
+fn pick_preview(dir: &Path, here: &Listing, files: &[String], sc: &Sidecar) -> Option<String> {
     if let Some(full) = custom_preview_path(dir, sc) { return Some(full.to_string_lossy().into_owned()); }
     let mut images: Vec<&String> = files.iter().filter(|f| is_image(f)).collect();
     images.sort_by_key(|f| f.to_ascii_lowercase());
@@ -450,16 +468,17 @@ fn pick_preview(dir: &Path, files: &[String], sc: &Sidecar) -> Option<String> {
         if p.starts_with("http://") || p.starts_with("https://") { return Some(p.to_string()); }
         if let Some(rel) = safe_rel(p) {
             // a pack made on Windows may spell the name in another case than the file
-            let full = crate::ini::find_ci(dir, p).unwrap_or_else(|| dir.join(rel));
-            if full.is_file() && !previews::looks_like_texture(p) { return Some(full.to_string_lossy().into_owned()); }
+            let listed = files.iter().any(|f| f == p);
+            let full = if listed { dir.join(p) } else { crate::ini::find_ci(dir, p).unwrap_or_else(|| dir.join(rel)) };
+            if (listed || full.is_file()) && !previews::looks_like_texture(p) { return Some(full.to_string_lossy().into_owned()); }
         }
     }
     // pictures other managers save: JASM's .JASM_Cover.png, EMMM's preview_custom.png, FlairX's preview001.jpg ...
     if let Some(p) = images.iter().find(|f| managers::is_cover_name(f)) {
         return Some(dir.join(p).to_string_lossy().into_owned());
     }
-    previews::root_picture(dir, files, |_| false)
-        .or_else(|| previews::nested_picture(dir))
+    previews::root_picture_in(dir, here, files)
+        .or_else(|| previews::nested_picture(dir, here))
         .map(|p| dir.join(p).to_string_lossy().into_owned())
 }
 
@@ -480,9 +499,11 @@ fn hints_for<'a>(rel: &'a str, name: &'a str) -> Vec<&'a str> {
     v
 }
 
-fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, qf: &QuickFacts, m: &Matcher) -> ModEntry {
+/// A mod's row from its folder as read (`here`), and the hashes its inis change.
+fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, here: &Listing, m: &Matcher) -> (ModEntry, Vec<String>) {
     let dir = root.join(rel);
-    let facts = dir_facts(&dir);
+    let facts = here.facts();
+    let qf: QuickFacts = ini::quick_facts_in(here);
     let folder = rel.rsplit('/').next().unwrap_or(rel).to_string();
     let group = group_of(rel);
     // a character saved under another name ("Ei", "RaidenShogun") shows under the roster's name
@@ -509,7 +530,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         size_bytes: facts.size,
         file_count: facts.files,
         ini_count: if qf.ini_count > 0 { qf.ini_count } else { facts.inis },
-        preview: pick_preview(&dir, &facts.root_files, sc),
+        preview: pick_preview(&dir, here, &facts.root_files, sc),
         thumb: None,
         custom_preview: custom_preview_path(&dir, sc).is_some(),
         tags: sc.tags.clone(),
@@ -519,7 +540,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         has_keys: qf.has_keys,
         conflicts: 0,
         update_available: false,
-        parts: parts_in(&dir).len() as u32,
+        parts: here.part_folders().len() as u32,
         parent: sc.parent.clone().filter(|p| !p.is_empty() && *p != sc.id),
         outfit: None,
         outfit_set: false,
@@ -527,20 +548,24 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
     };
     // the official outfit it needs equipped (outfits.rs)
     (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &qf.hashes);
-    e
+    bodies::note(&e, &qf);
+    (e, qf.active)
 }
 
 /// Where mod card thumbnails are kept (previews::find_thumb).
 fn thumbs_dir(db: &Db) -> PathBuf { crate::pack::data_dir_of(db).join("cache").join("thumbs") }
 
 /// Fill each entry's `thumb` from the cache. Ones not made yet are made right away (`now`, for one mod) or on
-/// background threads, which tell the UI as each is made (previews::on_thumbs).
-fn attach_thumbs(cache: &Path, entries: &mut [ModEntry], now: bool) {
+/// background threads, which tell the UI as each is made (previews::on_thumbs). `seen`: the size and time a scan read
+/// with each mod's folder for its picture.
+fn attach_thumbs(cache: &Path, entries: &mut [ModEntry], now: bool, seen: &[Option<(u64, SystemTime)>]) {
     use previews::Thumb;
     let mut later = Vec::new();
-    for e in entries.iter_mut() {
+    let kept = if seen.is_empty() { HashMap::new() } else { previews::kept_thumbs(cache) };
+    for (i, e) in entries.iter_mut().enumerate() {
         let Some(p) = e.preview.clone() else { e.thumb = None; continue };
-        let t = match previews::find_thumb(cache, &p) {
+        let quick = seen.get(i).copied().flatten().and_then(|s| previews::find_kept(cache, &kept, &p, s));
+        let t = match quick.unwrap_or_else(|| previews::find_thumb(cache, &p)) {
             Thumb::Ready(t) => Some(t),
             Thumb::NotNeeded => None,
             Thumb::ToMake if now => previews::thumb_now(cache, &p),
@@ -563,26 +588,54 @@ fn custom_preview_path(dir: &Path, sc: &Sidecar) -> Option<PathBuf> {
 
 // ── finding mods ──
 
-struct Found { dir: PathBuf, rel: String, name_hint: String, ini_off: bool }
+/// `around`: the folder another manager keeps as one mod, for one of its variants that gachamod already has as a mod of
+/// its own, and whether it is the first of them.
+struct Found { dir: PathBuf, rel: String, name_hint: String, ini_off: bool, here: Listing, around: Option<(PathBuf, bool)> }
 
-struct Walk { canon_root: Option<PathBuf>, found: Vec<Found>, links: HashSet<PathBuf> }
+/// `whole`: the caller wants everything in each mod's folder, not only where the mods are. `before`: how many mods there
+/// were last time, for the bar. `chars`: the game's characters, when the caller has them.
+struct Walk<'a> { canon_root: Option<PathBuf>, found: Vec<Found>, links: HashSet<PathBuf>, whole: bool, before: usize, chars: Option<&'a Matcher> }
+
+/// The mods found in the folder at `rel` (`below`) are the parts of one mod, by the rules an install goes by (install.rs
+/// `bundle_groups`): they aren't for different characters, and of several, none has a file of its own from another
+/// manager. One about the GameBanana mod `gb` doesn't count: that is the mod they are the parts of. A folder at the top
+/// of Mods named like a character holds that character's mods, whatever a manager wrote into it.
+fn are_parts(rel: &str, below: &[Found], gb: Option<u64>, chars: Option<&Matcher>) -> bool {
+    let of_its_own = |f: &Found| { let o = managers::own(&f.dir, &f.here.file_names()); !o.managers.is_empty() && (gb.is_none() || o.gb_mod_id != gb) };
+    if below.is_empty() || (below.len() > 1 && below.iter().any(of_its_own)) { return false; }
+    let Some(m) = chars else { return true };
+    if !rel.contains('/') && m.exact(display_folder(rel)).is_some() { return false; }
+    let who: HashSet<String> = below.iter().filter_map(|f| {
+        let hints: Vec<&str> = f.rel[rel.len()..].split('/').filter(|p| !p.is_empty()).rev().map(display_folder).collect();
+        m.best(&hints)
+    }).collect();
+    who.len() < 2
+}
+
+/// The folder isn't a mod by itself, but what is in it are the parts of one (`are_parts`), for a folder that came in as
+/// one mod of another manager's.
+pub(crate) fn holds_parts(root: &Path, dir: &Path, m: &Matcher) -> bool {
+    let Some(rel) = rel_of(root, dir) else { return false };
+    let mut w = Walk { canon_root: fs::canonicalize(root).ok(), found: Vec::new(), links: HashSet::new(), whole: false, before: 0, chars: Some(m) };
+    walk_dir(&mut w, dir, &rel, None, 0, Listing::top(dir).unwrap_or_default());
+    !w.found.iter().any(|f| f.dir == dir || f.here.all.iter().any(is_sidecar)) && are_parts(&rel, &w.found, None, Some(m))
+}
 
 /// One pass over the tree (docs/spec.md, "Finding mods"). `outer`: the parent's display name when the parent holds
-/// only this folder, so a generic inner name ("mod", "files") takes the outer one.
-fn walk_dir(w: &mut Walk, dir: &Path, rel: &str, outer: Option<&str>, depth: u32) {
+/// only this folder, so a generic inner name ("mod", "files") takes the outer one. `here`: the folder, read.
+fn walk_dir(w: &mut Walk, dir: &Path, rel: &str, outer: Option<&str>, depth: u32, mut here: Listing) {
     if depth > 12 { return; }
-    let Ok(rd) = fs::read_dir(dir) else { return };
+    crate::progress::step(w.found.len(), w.before);
     let mut has_side = false;
     let mut has_ini = false;
     let mut off_ini = false;
     let mut kids: Vec<(PathBuf, String)> = Vec::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = e.file_type() else { continue };
-        let mut is_dir = ft.is_dir();
-        if ft.is_symlink() {
+    for s in &here.all {
+        let name = s.name.as_str();
+        let mut is_dir = s.kind == Kind::Dir;
+        if s.kind == Kind::Link {
             // a link back into Mods (IMM's enabled mods) would list a mod twice: note where it points and stop
-            let Ok(target) = fs::canonicalize(e.path()) else { continue };
+            let Ok(target) = fs::canonicalize(&s.path) else { continue };
             if w.canon_root.as_ref().is_some_and(|r| target.starts_with(r)) {
                 w.links.insert(target);
                 continue;
@@ -590,12 +643,12 @@ fn walk_dir(w: &mut Walk, dir: &Path, rel: &str, outer: Option<&str>, depth: u32
             is_dir = target.is_dir();
         }
         if is_dir {
-            if !skip_dir(&name) { kids.push((e.path(), name)); }
+            if !skip_dir(name) { kids.push((s.path.clone(), name.to_string())); }
         } else if name == SIDECAR_FILE {
             has_side = true;
-        } else if is_off_ini(&name) {
+        } else if is_off_ini(name) {
             off_ini = true;
-        } else if is_ini(&name) {
+        } else if is_ini(name) {
             has_ini = true;
         }
     }
@@ -603,40 +656,68 @@ fn walk_dir(w: &mut Walk, dir: &Path, rel: &str, outer: Option<&str>, depth: u32
     let scaffold = crate::nrmm::is_scaffold(rel);
     let hestia_off = kids.iter().any(|(_, n)| n.eq_ignore_ascii_case(HESTIA_OFF));
     if !rel.is_empty() && !scaffold && (has_side || has_ini || off_ini || hestia_off) {
-        let folder = name_of(dir);
-        let own = display_folder(&folder);
-        let name_hint = match outer {
-            Some(o) if GENERIC.contains(&own.to_ascii_lowercase().as_str()) || own.eq_ignore_ascii_case(o) => o.to_string(),
-            _ => own.to_string(),
-        };
+        let name_hint = hinted(&name_of(dir), outer);
         // only turned-off inis here: off, unless a sub-folder still has a live one
-        let ini_off = (off_ini || hestia_off) && !has_ini && only_off_inis(dir);
-        w.found.push(Found { dir: dir.to_path_buf(), rel: rel.to_string(), name_hint, ini_off });
+        let by_ini = (off_ini || hestia_off) && !has_ini;
+        if w.whole || by_ini { here.deepen(); }
+        let ini_off = by_ini && here.only_off_inis();
+        w.found.push(Found { dir: dir.to_path_buf(), rel: rel.to_string(), name_hint, ini_off, here, around: None });
         return;
     }
+    kids.sort_by_key(|(_, n)| n.to_ascii_lowercase());
+    // the folders below are read here, several at once, and each read is all that folder needs
+    let whole = w.whole;
+    let inside = ini::spread(&kids, |(p, _)| if whole { Listing::for_walk(p) } else { Listing::top(p).unwrap_or_default() });
     // one folder holds the ini and loads files from the folders beside it ("resources/Roxy.ini" loading
-    // "../toggles/Menu.dds"): this folder is the mod
+    // "../toggles/Menu.dds"): this folder is the mod. Not when that one has been a mod of its own: then the other mods
+    // beside it, which load files from there too, are gone
     if !rel.is_empty() && !scaffold && kids.len() >= 2 {
-        let with_ini: Vec<&PathBuf> = kids.iter().map(|(p, _)| p).filter(|p| fs::read_dir(p).into_iter().flatten().flatten().any(|e| is_ini(&e.file_name().to_string_lossy()))).collect();
-        if with_ini.len() == 1 && crate::install::reaches_out(with_ini[0], dir) {
-            w.found.push(Found { dir: dir.to_path_buf(), rel: rel.to_string(), name_hint: display_folder(&name_of(dir)).to_string(), ini_off: false });
+        let with_ini: Vec<(&PathBuf, &Listing)> = kids.iter().zip(&inside).filter(|(_, l)| l.all.iter().any(|s| is_ini(&s.name))).map(|((p, _), l)| (p, l)).collect();
+        if with_ini.len() == 1 && !with_ini[0].1.all.iter().any(|s| s.name == SIDECAR_FILE) && crate::install::reaches_out(with_ini[0].0, dir) {
+            if w.whole { here.deepen(); }
+            w.found.push(Found { dir: dir.to_path_buf(), rel: rel.to_string(), name_hint: display_folder(&name_of(dir)).to_string(), ini_off: false, here, around: None });
             return;
         }
     }
-    kids.sort_by_key(|(_, n)| n.to_ascii_lowercase());
     let own_name = name_of(dir);
     let only = if kids.len() == 1 && !rel.is_empty() { Some(display_folder(&own_name).to_string()) } else { None };
-    for (path, name) in kids {
+    let at = w.found.len();
+    for ((path, name), l) in kids.into_iter().zip(inside) {
         let child_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        walk_dir(w, &path, &child_rel, only.as_deref(), depth + 1);
+        walk_dir(w, &path, &child_rel, only.as_deref(), depth + 1, l);
+    }
+    if rel.is_empty() || scaffold || w.found.len() == at { return; }
+    // another manager keeps the folder as one mod (its file for a mod is in here): it is one, and what is in it are its
+    // parts, like the folders of an archive gachamod installs. Ones gachamod has as mods already stay that
+    let theirs = managers::own(dir, &here.file_names());
+    if theirs.managers.is_empty() || !are_parts(rel, &w.found[at..], theirs.gb_mod_id, w.chars) { return; }
+    if w.found[at..].iter().any(|f| f.here.all.iter().any(is_sidecar)) {
+        for (i, f) in w.found[at..].iter_mut().enumerate() { f.around.get_or_insert_with(|| (dir.to_path_buf(), i == 0)); }
+        return;
+    }
+    w.found.truncate(at);
+    if w.whole { here.deepen(); }
+    let ini_off = w.whole && here.only_off_inis();
+    w.found.push(Found { dir: dir.to_path_buf(), rel: rel.to_string(), name_hint: hinted(&own_name, outer), ini_off, here, around: None });
+}
+
+/// What to call the mod in a folder: the folder's name, or the one around it when that says more.
+fn hinted(folder: &str, outer: Option<&str>) -> String {
+    let own = display_folder(folder);
+    match outer {
+        Some(o) if GENERIC.contains(&own.to_ascii_lowercase().as_str()) || own.eq_ignore_ascii_case(o) => o.to_string(),
+        _ => own.to_string(),
     }
 }
 
 /// Every mod folder under `root` by the rules of "Finding mods": (folder, path from root). Read-only.
-pub(crate) fn mod_dirs(root: &Path) -> Vec<(PathBuf, String)> {
-    let mut w = Walk { canon_root: fs::canonicalize(root).ok(), found: Vec::new(), links: HashSet::new() };
-    walk_dir(&mut w, root, "", None, 0);
-    w.found.into_iter().map(|f| (f.dir, f.rel)).collect()
+pub(crate) fn mod_dirs(root: &Path) -> Vec<(PathBuf, String)> { mods_around(root, None).into_iter().map(|(d, rel, _)| (d, rel)).collect() }
+
+/// `mod_dirs`, with the folder another manager keeps as one mod around some of them (`Found::around`).
+pub(crate) fn mods_around(root: &Path, chars: Option<&Matcher>) -> Vec<(PathBuf, String, Option<(PathBuf, bool)>)> {
+    let mut w = Walk { canon_root: fs::canonicalize(root).ok(), found: Vec::new(), links: HashSet::new(), whole: false, before: 0, chars };
+    walk_dir(&mut w, root, "", None, 0, Listing::top(root).unwrap_or_default());
+    w.found.into_iter().map(|f| (f.dir, f.rel, f.around)).collect()
 }
 
 fn valid_id(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') }
@@ -675,8 +756,10 @@ pub(crate) fn recount_conflicts(db: &Db, game: &str) -> Vec<(String, u32)> {
 fn recount(db: &Db, game: &str) -> Result<(Vec<ModEntry>, Vec<(String, u32)>)> {
     let mut entries = list(db, game)?;
     let before: Vec<u32> = entries.iter().map(|e| e.conflicts).collect();
-    let hashes: Vec<Vec<String>> = entries.iter()
-        .map(|e| if e.enabled { ini::quick_facts(Path::new(&e.path)).active } else { Vec::new() }).collect();
+    // only the mods that are on count
+    let on: Vec<&Path> = entries.iter().filter(|e| e.enabled).map(|e| Path::new(&e.path)).collect();
+    let mut facts = crate::progress::aside(0.0, 1.0, || ini::quick_facts_all(&on)).into_iter();
+    let hashes: Vec<Vec<String>> = entries.iter().map(|e| if e.enabled { facts.next().map(|f| f.active).unwrap_or_default() } else { Vec::new() }).collect();
     let live = crate::live::groups_by_mod(db, game);
     compute_conflicts(&mut entries, &hashes, &live, &ini::ignored_pairs(db, game));
     let mut moved = Vec::new();
@@ -713,7 +796,8 @@ fn recount_into(db: &Db, game: &str, change: &mut ModChange, before: Option<&[Mo
     change.recounted = Some(recounted);
 }
 
-fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, Db>> {
+#[track_caller]
+fn lock(db: &Shared) -> Result<crate::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
@@ -723,9 +807,28 @@ fn lock(db: &Shared) -> Result<std::sync::MutexGuard<'_, Db>> {
 /// the `mods` table, and return every mod. Rules for what counts as a mod are in docs/spec.md ("Finding mods").
 pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
     let _hold = crate::watch::hold(game);
+    let seen = crate::progress::part(0.0, 0.9, || read_mods(db, game))?;
+    crate::shaders::later(game);
+    let d = lock(db)?;
+    crate::progress::aside(0.9, 1.0, || save_scan(&d, game, seen))
+}
+
+/// What a scan read from the folders (`read_mods`), before it has the database again to save it (`save_scan`).
+struct Scanned {
+    root: PathBuf,
+    /// The rows as they were before the folders were read.
+    prev: HashMap<String, ModEntry>,
+    entries: Vec<ModEntry>,
+    /// The hashes each entry's inis override, for the conflict counts.
+    hashes: Vec<Vec<String>>,
+}
+
+/// The part of a scan that takes seconds on a big library. It runs without the database, so the app can change mods
+/// meanwhile.
+fn read_mods(db: &Shared, game: &str) -> Result<Scanned> {
     let (root, prev, chars, thumbs, slots) = {
         let d = lock(db)?;
-        parts::merge_split_installs(&d, game);
+        crate::progress::aside(0.0, 0.0, || parts::merge_split_installs(&d, game));
         let root = games::mods_dir(&d, game)?;
         let prev: HashMap<String, ModEntry> = list(&d, game)?.into_iter().map(|m| (m.id.clone(), m)).collect();
         // which mod of each No Reload Mod Manager group shows
@@ -734,17 +837,18 @@ pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
     };
 
     // a Mods folder that can't be read lists nothing, and saving that would forget every mod's row
-    fs::read_dir(&root)?;
-    let mut w = Walk { canon_root: fs::canonicalize(&root).ok(), found: Vec::new(), links: HashSet::new() };
-    walk_dir(&mut w, &root, "", None, 0);
+    let top = Listing::top(&root)?;
+    let mut w = Walk { canon_root: fs::canonicalize(&root).ok(), found: Vec::new(), links: HashSet::new(), whole: true, before: prev.len(), chars: Some(&chars) };
+    crate::progress::part(0.0, 0.2, || walk_dir(&mut w, &root, "", None, 0, top));
 
     // sidecars first, so a copied folder (same id twice) gives the new id to the copy, not to the original
-    let sidecars: Vec<Option<Sidecar>> = w.found.iter().map(|f| read_sidecar(&f.dir)).collect();
+    let found = std::mem::take(&mut w.found);
+    let sidecars: Vec<Option<Sidecar>> = ini::spread(&found, |f| sidecar_in(&f.here));
     let mut keeper: HashMap<String, usize> = HashMap::new();
     for (i, s) in sidecars.iter().enumerate() {
         let Some(s) = s else { continue };
         if !valid_id(&s.id) { continue; }
-        let at_home = prev.get(&s.id).is_some_and(|p| p.rel_path == w.found[i].rel);
+        let at_home = prev.get(&s.id).is_some_and(|p| p.rel_path == found[i].rel);
         match keeper.get(&s.id) {
             None => { keeper.insert(s.id.clone(), i); }
             Some(_) if at_home => { keeper.insert(s.id.clone(), i); }
@@ -752,52 +856,94 @@ pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
         }
     }
 
-    let mut entries = Vec::with_capacity(w.found.len());
-    let mut hashes = Vec::with_capacity(w.found.len());
-    // Rescan's fill: the walk above has no count, so reading each mod found fills most of the bar
-    crate::progress::part(0.1, 0.95, || {
-        for (i, (f, sc)) in w.found.iter().zip(sidecars).enumerate() {
-            crate::progress::step(i, w.found.len());
-            let (sc, write) = match sc {
-                Some(mut s) => {
-                    let mut write = false;
-                    if !valid_id(&s.id) || keeper.get(&s.id) != Some(&i) { s.id = new_id(); write = true; }
-                    if s.name.trim().is_empty() { s.name = f.name_hint.clone(); write = true; }
-                    (s, write)
-                }
-                None => {
-                    let hints = hints_for(&f.rel, &f.name_hint);
-                    let mut sc = Sidecar {
-                        format: 1, id: new_id(), name: f.name_hint.clone(), character: chars.best(&hints),
-                        installed_at: folder_time(&f.dir), ..Default::default()
-                    };
-                    // what another mod manager knew about it: name, character, GameBanana link, picture ...
-                    if let Some(fm) = managers::read(&f.dir) { managers::merge(&mut sc, &fm, &chars, &f.name_hint, true); }
-                    (sc, true)
-                }
-            };
-            if write { let _ = write_sidecar(&f.dir, &sc); }
-            let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
-                fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
-            } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
-            let qf = ini::quick_facts(&f.dir);
-            let mut e = build_entry(game, &root, &f.rel, enabled, &sc, &qf, &chars);
-            if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
-            hashes.push(qf.active);
-            entries.push(e);
+    let mods: Vec<(usize, Found, Option<Sidecar>)> = found.into_iter().zip(sidecars).enumerate().map(|(i, (f, sc))| (i, f, sc)).collect();
+    let read = |(i, f, sc): &(usize, Found, Option<Sidecar>)| {
+        let (sc, write) = match sc.clone() {
+            Some(mut s) => {
+                let mut write = false;
+                if !valid_id(&s.id) || keeper.get(&s.id) != Some(i) { s.id = new_id(); write = true; }
+                if s.name.trim().is_empty() { s.name = f.name_hint.clone(); write = true; }
+                (s, write)
+            }
+            None => {
+                let hints = hints_for(&f.rel, &f.name_hint);
+                let mut sc = Sidecar {
+                    format: 1, id: new_id(), name: f.name_hint.clone(), character: chars.best(&hints),
+                    installed_at: folder_time(&f.dir), ..Default::default()
+                };
+                // what another mod manager knew about it: name, character, GameBanana link, picture ...
+                if let Some(fm) = managers::read(&f.dir) { managers::merge(&mut sc, &fm, &chars, &f.name_hint, true); }
+                (sc, true)
+            }
+        };
+        if write { let _ = if f.here.all.iter().any(is_sidecar) { write_sidecar(&f.dir, &sc) } else { write_first_sidecar(&f.dir, &sc) }; }
+        let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
+            fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
+        } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
+        let (mut e, active) = build_entry(game, &root, &f.rel, enabled, &sc, &f.here, &chars);
+        if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
+        let picture = e.preview.as_deref().and_then(|p| Path::new(p).strip_prefix(root.join(&f.rel)).ok()).and_then(|p| f.here.find(p)).map(|s| (s.len, s.time));
+        (e, active, picture)
+    };
+    let mut entries = Vec::with_capacity(mods.len());
+    let mut hashes = Vec::with_capacity(mods.len());
+    let mut pictures = Vec::with_capacity(mods.len());
+    // Rescan's fill: the walk above can only guess how many there are, so reading each mod found fills most of the bar
+    crate::progress::part(0.2, 1.0, || {
+        for some in mods.chunks(64) {
+            crate::progress::count(entries.len(), mods.len());
+            for (e, active, picture) in ini::spread(some, &read) {
+                entries.push(e);
+                hashes.push(active);
+                pictures.push(picture);
+            }
         }
+        crate::progress::count(entries.len(), mods.len());
     });
-    // live skins that aren't showing count as off (live.rs)
-    let (live, ignored) = lock(db).map(|d| {
-        crate::live::overlay(&d, game, &mut entries);
-        (crate::live::groups_by_mod(&d, game), ini::ignored_pairs(&d, game))
-    }).unwrap_or_default();
-    compute_conflicts(&mut entries, &hashes, &live, &ignored);
-    attach_thumbs(&thumbs, &mut entries, false);
+    attach_thumbs(&thumbs, &mut entries, false, &pictures);
+    Ok(Scanned { root, prev, entries, hashes })
+}
 
-    let d = lock(db)?;
+/// The same mod in the same place with the same details. What a scan works out again (conflicts, which live skin
+/// shows) or only passes on (an update found) doesn't count.
+fn same_row(a: &ModEntry, b: &ModEntry) -> bool {
+    let plain = |e: &ModEntry| ModEntry { enabled: e.loaded(), standby: false, conflicts: 0, update_available: false, ..e.clone() };
+    plain(a) == plain(b)
+}
+
+/// Save what a scan read and return every mod. A mod the app changed, removed or added while the folders were read has
+/// a newer row than what the scan saw, so that row stays.
+fn save_scan(d: &Db, game: &str, seen: Scanned) -> Result<Vec<ModEntry>> {
+    let Scanned { root, prev, entries: read, hashes: read_hashes } = seen;
     // the folder went away during the walk (a drive pulled out): keep the rows for when it comes back
     if !root.is_dir() { return Err(games::mods_gone(game, &root)); }
+    let rows: HashMap<String, ModEntry> = list(d, game)?.into_iter().map(|m| (m.id.clone(), m)).collect();
+    let newer = |r: &ModEntry| !prev.get(&r.id).is_some_and(|p| same_row(p, r));
+    let taken: HashSet<&str> = rows.values().filter(|r| newer(r)).map(|r| r.rel_path.as_str()).collect();
+    let there = |e: &ModEntry| Path::new(&e.path).is_dir();
+    let (mut entries, mut hashes) = (Vec::with_capacity(read.len()), Vec::with_capacity(read.len()));
+    for (mut e, active) in read.into_iter().zip(read_hashes) {
+        match rows.get(&e.id) {
+            // the second: turned off and on again meanwhile, and read in between
+            Some(r) if newer(r) || (e.rel_path != r.rel_path && !there(&e)) => e = r.clone(),
+            Some(r) => e.update_available = r.update_available,
+            // removed meanwhile, or added by the app under another id
+            None if taken.contains(e.rel_path.as_str()) || !there(&e) => continue,
+            None => {}
+        }
+        entries.push(e);
+        hashes.push(active);
+    }
+    // added or renamed by the app while the folders were read, which didn't show it
+    let listed: HashSet<String> = entries.iter().map(|e| e.id.clone()).collect();
+    for r in rows.values().filter(|r| newer(r) && !listed.contains(&r.id) && there(r)) {
+        hashes.push(ini::quick_facts(Path::new(&r.path)).active);
+        entries.push(r.clone());
+    }
+    // live skins that aren't showing count as off (live.rs)
+    crate::live::overlay(d, game, &mut entries);
+    compute_conflicts(&mut entries, &hashes, &crate::live::groups_by_mod(d, game), &ini::ignored_pairs(d, game));
+
     let stamp = now();
     let tx = d.conn.unchecked_transaction()?;
     {
@@ -806,16 +952,20 @@ pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
              ON CONFLICT(id) DO UPDATE SET game = excluded.game, rel_path = excluded.rel_path, data = excluded.data, scanned_at = excluded.scanned_at")?;
         for e in &entries { up.execute(params![e.id, game, e.rel_path, serde_json::to_string(e)?, stamp])?; }
     }
-    tx.execute("DELETE FROM mods WHERE game = ?1 AND scanned_at <> ?2", params![game, stamp])?;
+    // by id: two scans can end in the same second, so `scanned_at` can't tell which rows this one wrote
+    let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    tx.execute("DELETE FROM mods WHERE game = ?1 AND id NOT IN (SELECT value FROM json_each(?2))", params![game, serde_json::to_string(&ids)?])?;
     tx.commit()?;
 
-    let added: Vec<ModEntry> = entries.iter().filter(|e| !prev.contains_key(&e.id)).cloned().collect();
-    if !added.is_empty() { let _ = profiles::on_change(&d, game, &ModChange { changed: added, ..Default::default() }); }
-    if !launch::running(game) {
-        if let Ok(cx) = ctx(&d, game) { flush_mod_vars(&d, &cx, None); }
-        let _ = profiles::flush_pending(&d, game);
-    }
-    if crate::live::settle(&d, game) { return list(&d, game); }
+    let added: Vec<ModEntry> = entries.iter().filter(|e| !rows.contains_key(&e.id)).cloned().collect();
+    // and mods whose folders were turned on or off outside gachamod: that is the player's doing too. (A skin that switches
+    // in game stays as its character's pick says: `live::open_folders`.)
+    let live = crate::live::groups_by_mod(d, game);
+    let outside = entries.iter().filter(|e| !live.contains_key(&e.id) && rows.get(&e.id).is_some_and(|r| r.loaded() != e.loaded())).cloned();
+    let news: Vec<ModEntry> = added.into_iter().chain(outside).collect();
+    if !news.is_empty() { let _ = profiles::on_change(d, game, &ModChange { changed: news, ..Default::default() }); }
+    game_closed(d, game);
+    if crate::live::settle(d, game) { return list(d, game); }
     Ok(entries)
 }
 
@@ -876,13 +1026,22 @@ fn keep_vars(db: &Db, game: &str, id: &str, values: &[VarValue], replace: bool) 
     Ok(())
 }
 
+/// Forget the values kept for a mod.
+pub(crate) fn drop_kept(db: &Db, game: &str, id: &str) -> Result<()> { keep_vars(db, game, id, &[], true) }
+
 /// Copy a mod's values out of d3dx_user.ini before it is turned off or removed. Values already kept stay unless
 /// the file has newer ones.
 fn stash_from_ini(db: &Db, cx: &Ctx, e: &ModEntry) {
     let Some(imp) = &cx.importer else { return };
-    if let Ok(v) = ini::user_vars(imp, &e.rel_path) {
-        if !v.is_empty() { let _ = keep_vars(db, &cx.game, &e.id, &v, false); }
+    let Ok(mut v) = ini::user_vars(imp, &e.rel_path) else { return };
+    if v.is_empty() { return; }
+    // options that waited for the game to close: what it saved without them is the mod's start value, not a pick
+    let waiting = kept_vars(db, &cx.game, &e.id).unwrap_or_default();
+    if !waiting.is_empty() {
+        let still = ini::without_newer(imp, &e.rel_path, Path::new(&e.path), waiting);
+        v.retain(|n| !still.iter().any(|w| w.ini.eq_ignore_ascii_case(&n.ini) && w.var.eq_ignore_ascii_case(&n.var)));
     }
+    let _ = keep_vars(db, &cx.game, &e.id, &v, false);
 }
 
 /// Write a turned-on mod's kept values into d3dx_user.ini. True when there was nothing to write or it worked.
@@ -905,8 +1064,24 @@ fn flush_mod_vars(db: &Db, cx: &Ctx, only: Option<&str>) {
     };
     for id in ids {
         if only.is_some_and(|o| o != id) { continue; }
-        if let Ok(e) = get(db, &cx.game, &id) { if e.loaded() { write_kept(db, cx, &e); } }
+        let Ok(e) = get(db, &cx.game, &id) else { continue };
+        if !e.loaded() { continue; }
+        // options the player set again in the game while these waited are the newer ones
+        if let (Some(imp), Ok(waiting)) = (&cx.importer, kept_vars(db, &cx.game, &id)) {
+            let left = ini::without_newer(imp, &e.rel_path, Path::new(&e.path), waiting.clone());
+            if left.len() < waiting.len() && keep_vars(db, &cx.game, &id, &left, true).is_err() { continue; }
+        }
+        write_kept(db, cx, &e);
     }
+}
+
+/// The game closed (`devtools::watch` saw it go): options that waited for that go into d3dx_user.ini, so its next
+/// start loads them.
+pub fn game_closed(db: &Db, game: &str) {
+    if launch::running(game) { return; }
+    crate::live::game_closed(db, game);
+    if let Ok(cx) = ctx(db, game) { flush_mod_vars(db, &cx, None); }
+    let _ = profiles::flush_pending(db, game);
 }
 
 /// A mod's saved option values wherever they are right now: from d3dx_user.ini when it is on, or from gachamod's own
@@ -915,9 +1090,14 @@ pub fn saved_vars(db: &Db, game: &str, id: &str) -> Result<Vec<VarValue>> {
     let e = get(db, game, id)?;
     let kept = kept_vars(db, game, id)?;
     if !e.loaded() { return Ok(kept); }
-    let mut out = games::importer_dir(db, game).ok().and_then(|imp| ini::user_vars(&imp, &e.rel_path).ok()).unwrap_or_default();
-    // values still waiting to be written win over what the file has
-    for k in kept {
+    let importer = games::importer_dir(db, game).ok();
+    let mut out = importer.as_deref().and_then(|imp| ini::user_vars(imp, &e.rel_path).ok()).unwrap_or_default();
+    // values still waiting to be written win over what the file has, unless the player set them again in the game
+    let waiting = match &importer {
+        Some(imp) if !kept.is_empty() => ini::without_newer(imp, &e.rel_path, Path::new(&e.path), kept),
+        _ => kept,
+    };
+    for k in waiting {
         match out.iter_mut().find(|v| v.ini.eq_ignore_ascii_case(&k.ini) && v.var.eq_ignore_ascii_case(&k.var)) {
             Some(v) => v.value = k.value,
             None => out.push(k),
@@ -1025,13 +1205,7 @@ fn toggle_one(db: &Db, cx: &Ctx, e: &mut ModEntry, on: bool, notes: &mut Vec<Str
     if on {
         if !rel_disabled(&e.rel_path) {
             // another manager turned it off by renaming its inis ("DISABLED_mod.ini", "mod.ini.disabled"): name them back
-            let mut renamed = 0;
-            for f in root_files(&old).into_iter().filter(|f| is_off_ini(f)) {
-                let Some(live) = live_ini_name(&f) else { continue };
-                if old.join(&live).exists() { continue; }
-                fs::rename(old.join(&f), old.join(&live))?;
-                renamed += 1;
-            }
+            let mut renamed = wake_inis(&old, 0)?;
             // Hestia's box: its files go back up into the mod's folder
             renamed += open_hestia_box(&old)?;
             if renamed == 0 && !opened { return Err(Error::Invalid(format!("{} has no ini that gachamod can turn on. Open the folder to check it", e.name))); }
@@ -1070,6 +1244,21 @@ fn toggle_one(db: &Db, cx: &Ctx, e: &mut ModEntry, on: bool, notes: &mut Vec<Str
     Ok(true)
 }
 
+/// Name back the inis another manager turned off by name: the ones right in the folder, or with none there the ones in
+/// its parts that are on. How many.
+fn wake_inis(dir: &Path, depth: u32) -> Result<u32> {
+    let mut renamed = 0;
+    for f in root_files(dir).into_iter().filter(|f| is_off_ini(f)) {
+        let Some(live) = live_ini_name(&f) else { continue };
+        if dir.join(&live).exists() { continue; }
+        fs::rename(dir.join(&f), dir.join(&live))?;
+        renamed += 1;
+    }
+    if renamed > 0 || depth > 8 { return Ok(renamed); }
+    for d in Listing::top(dir).unwrap_or_default().dirs().filter(|d| !skip_dir(&d.name) && !is_disabled_name(&d.name)) { renamed += wake_inis(&d.path, depth + 1)?; }
+    Ok(renamed)
+}
+
 /// Move the files Hestia put in DISABLED_BY_HESTIA back up into the mod folder. How many moved.
 fn open_hestia_box(dir: &Path) -> Result<u32> {
     let Some(b) = fs::read_dir(dir)?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(HESTIA_OFF) && e.path().is_dir()) else { return Ok(0) };
@@ -1084,9 +1273,14 @@ fn open_hestia_box(dir: &Path) -> Result<u32> {
     Ok(items.len() as u32)
 }
 
-fn finish(db: &Db, game: &str, change: &ModChange) {
+fn finish(db: &Db, game: &str, change: &ModChange) { finish_as(db, game, change, devtools::mark_changed); }
+
+/// `finish` for mods that only went on or off: a reload is only needed when they stay that way.
+fn finish_toggles(db: &Db, game: &str, change: &ModChange) { finish_as(db, game, change, devtools::mark_toggled); }
+
+fn finish_as(db: &Db, game: &str, change: &ModChange, mark: fn(&str)) {
     if change.changed.is_empty() && change.removed.is_empty() { return; }
-    devtools::mark_changed(game);
+    mark(game);
     let _ = profiles::on_change(db, game, change);
     crate::storage::cleanup::note_on(db, game, change);
 }
@@ -1110,50 +1304,58 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
         None => db.setting(&format!("{game}.oneSkin"))?.map(|v| v != "0").unwrap_or(true),
     };
     let before = list(db, game)?;
+    let look = states::Look::at(db, game, &before);
     // "keep the others on" for a live skin while its character shows another: it leaves in-game switching, since a
     // live character shows one skin at a time
-    let (mut released, mut notes) = if on && turn_off_others == Some(false) { crate::live::release(db, game, ids)? } else { (Vec::new(), Vec::new()) };
+    let (mut released, mut notes) = if on && turn_off_others == Some(false) { crate::progress::aside(0.0, 0.1, || crate::live::release(db, game, ids))? } else { (Vec::new(), Vec::new()) };
     let again;
     let rows = if released.is_empty() { &before } else { again = list(db, game)?; &again };
     let (targets, flags, family) = with_family(rows, ids, on);
     notes.extend(family);
     if on {
-        let (out, said) = leave_groups(db, game, rows, &targets)?;
+        let (out, said) = crate::progress::aside(0.0, 0.1, || leave_groups(db, game, rows, &targets))?;
         released.extend(out);
         notes.extend(said);
     }
-    let mut change = route(db, game, &targets, one_skin)?;
+    let mut change = crate::progress::part(0.1, 0.7, || route(db, game, &targets, one_skin))?;
     for id in &released {
         if !change.changed.iter().any(|e| &e.id == id) { if let Ok(e) = get(db, game, id) { change.changed.push(e); } }
     }
     for (id, flag) in flags { let _ = set_off_with_parent(db, game, &id, flag); }
     change.notes.splice(0..0, notes);
     // the mods it shared parts with gain or lose their Conflict tag too
-    recount_into(db, game, &mut change, Some(&before));
+    crate::progress::aside(0.7, 1.0, || recount_into(db, game, &mut change, Some(&before)));
+    change.states = states::Look::at(db, game, &change.changed).since(look, false);
+    // every path above keeps the profile in step; one that just got a group of its own changed no pick, so it is new here
+    let _ = profiles::on_change(db, game, &change);
+    profiles::note_choice_now(db, game, ids, on);
     Ok(change)
 }
 
-/// The parts a mod changes: the hashes of its inis' sections that do something (`ini::quick_facts`).
-fn parts_of(m: &ModEntry) -> HashSet<String> {
-    ini::quick_facts(Path::new(&m.path)).active.iter()
-        .map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect()
-}
+/// Two mods change the same parts of the game, so only one of them can show. Two that dress a character's body clash when
+/// it is the same body, in whatever outfit, and never when each dresses another form (`bodies::same_body`). For the rest
+/// their parts say. They clash when they draw the same meshes
+/// (`parts::same_look`), or when they override hashes in common and neither changes just a piece of what the other changes:
+/// a mod whose shared hashes are at most half of the other's (a bottom or a hair mesh next to a full outfit) goes on top of
+/// it. The hashes alone miss most pairs in Wuthering Waves, where outfits of one character bring other textures and share
+/// little but the meshes. A mod whose parts can't be read clashes, as it did when only the character was compared.
+pub(crate) fn share_parts(a: &ModEntry, b: &ModEntry) -> bool { same_thing((a, &ini::quick_facts(Path::new(&a.path))), (b, &ini::quick_facts(Path::new(&b.path)))) }
 
-/// Two mods change the same parts of the game, so only one of them can show. They clash when they override hashes in
-/// common and neither changes just a piece of what the other changes: a mod whose shared hashes are at most half of
-/// the other's (a bottom or a hair mesh next to a full outfit) goes on top of it. A mod whose parts can't be read
-/// clashes, as it did when only the character was compared.
-pub(crate) fn share_parts(a: &ModEntry, b: &ModEntry) -> bool {
-    let (pa, pb) = (parts_of(a), parts_of(b));
-    if pa.is_empty() || pb.is_empty() { return true; }
-    let shared = pa.intersection(&pb).count();
-    shared > 0 && shared * 2 > pa.len().max(pb.len())
+fn same_thing(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)) -> bool { bodies::same_body(a, b).unwrap_or_else(|| same_parts(a.1, b.1)) }
+
+fn same_parts(a: &QuickFacts, b: &QuickFacts) -> bool {
+    if a.active.is_empty() || b.active.is_empty() || parts::same_look(a, b) { return true; }
+    let theirs: HashSet<&str> = b.active.iter().map(String::as_str).collect();
+    let shared = a.active.iter().filter(|h| theirs.contains(h.as_str())).count();
+    shared > 0 && shared * 2 > a.active.len().max(b.active.len())
 }
 
 /// The one-skin rule's test: `b` goes off when `a` comes on. Never within one family (a sub-mod and its parent), never
 /// for a pair whose conflict the user ignored (`ignored`: ini::ignored_pairs), else when they change the same parts.
-fn clashes(a: &ModEntry, b: &ModEntry, ignored: &HashSet<String>) -> bool {
-    a.root() != b.root() && !ignored.contains(&ini::pair_key(&a.id, &b.id)) && share_parts(a, b)
+fn clashes(a: &ModEntry, b: &ModEntry, ignored: &HashSet<String>) -> bool { may_clash(a, b, ignored) && share_parts(a, b) }
+
+fn may_clash(a: &ModEntry, b: &ModEntry, ignored: &HashSet<String>) -> bool {
+    a.root() != b.root() && !ignored.contains(&ini::pair_key(&a.id, &b.id))
 }
 
 /// Of `others`, the mods that change the same parts as any of `ids` (the UI asks before turning a mod on only about
@@ -1164,12 +1366,20 @@ pub fn overlapping(db: &Db, game: &str, ids: &[String], others: &[String]) -> Re
         None => Some(g),
         Some(p) => get(db, game, p).ok().filter(|p| !p.enabled && !ids.contains(&p.id)),
     }).collect();
-    Ok(others.iter().filter(|o| get(db, game, o).is_ok_and(|o| going.iter().any(|g| clashes(g, &o, &ignored)))).cloned().collect())
+    let near: Vec<ModEntry> = others.iter().filter_map(|o| get(db, game, o).ok()).filter(|o| going.iter().any(|g| may_clash(g, o, &ignored))).collect();
+    // each mod's inis are read once, however many it is compared with
+    let dirs: Vec<&Path> = going.iter().chain(&near).map(|m| Path::new(&m.path)).collect();
+    let read = ini::quick_facts_all(&dirs);
+    let (ours, theirs) = read.split_at(going.len());
+    Ok(near.iter().zip(theirs)
+        .filter(|(o, facts)| going.iter().zip(ours).any(|(g, own)| may_clash(g, o, &ignored) && same_thing((g, own), (o, facts))))
+        .map(|(o, _)| o.id.clone()).collect())
 }
 
 /// Live skins among the mods going on that have to show next to another mod of their group, which a group can't do
 /// (it shows one of its mods at a time): a sub-mod, and a mod that doesn't clash with the skin its group shows (a
-/// bottom next to an outfit). They stop switching in game and go on as plain mods. The ids taken out, and notes.
+/// bottom next to an outfit, another form of the character). Each gets a group of its own (`live::stand_beside`). The
+/// ids taken out, and notes.
 fn leave_groups(db: &Db, game: &str, rows: &[ModEntry], targets: &[(String, bool)]) -> Result<(Vec<String>, Vec<String>)> {
     let live = crate::live::groups_by_mod(db, game);
     if live.is_empty() { return Ok((Vec::new(), Vec::new())); }
@@ -1191,7 +1401,7 @@ fn leave_groups(db: &Db, game: &str, rows: &[ModEntry], targets: &[(String, bool
     // a sub-mod whose group shows none of its mods, or shows it: taken out all the same
     let rest: Vec<String> = subs.into_iter().filter(|s| !out.contains(s)).collect();
     if !rest.is_empty() {
-        crate::live::remove(db, game, &rest)?;
+        crate::live::stand_beside(db, game, &rest)?;
         out.extend(rest);
     }
     Ok((out, notes))
@@ -1257,8 +1467,8 @@ fn set_off_with_parent(db: &Db, game: &str, id: &str, flag: bool) -> Result<()> 
 /// Set each mod to a state, without the one-skin rule (profile switches). Live skins switch in game.
 pub(crate) fn apply_states(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<ModChange> {
     let before = list(db, game)?;
-    let mut change = route(db, game, targets, false)?;
-    recount_into(db, game, &mut change, Some(&before));
+    let mut change = crate::progress::part(0.0, 0.7, || route(db, game, targets, false))?;
+    crate::progress::aside(0.7, 1.0, || recount_into(db, game, &mut change, Some(&before)));
     Ok(change)
 }
 
@@ -1273,8 +1483,9 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     let live = crate::live::groups_by_mod(db, game);
     let (picks, rest): (Vec<(String, bool)>, Vec<(String, bool)>) = targets.iter().cloned().partition(|(i, _)| live.contains_key(i));
     if picks.is_empty() { return apply_inner(db, game, &rest, one_skin); }
-    let mut change = if rest.is_empty() { ModChange::default() } else { apply_inner(db, game, &rest, one_skin)? };
-    let sw = match crate::live::switch(db, game, &picks) {
+    let all = targets.len();
+    let mut change = if rest.is_empty() { ModChange::default() } else { crate::progress::share(0, rest.len(), all, || apply_inner(db, game, &rest, one_skin))? };
+    let sw = match crate::progress::share(rest.len(), picks.len(), all, || crate::live::switch(db, game, &picks)) {
         Ok(sw) => sw,
         // the plain mods were already renamed: return them so the cards and Undo match the disk, the error as a note
         Err(e) if !change.changed.is_empty() => {
@@ -1296,10 +1507,14 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
             .map(|o| (o.id, false)).collect();
         if !offs.is_empty() {
             // the swap the player asked for: no note, the cards show it
-            let off = apply_inner(db, game, &offs, false)?;
+            let off = crate::progress::aside(1.0, 1.0, || apply_inner(db, game, &offs, false))?;
             change.notes.extend(off.notes);
             change.changed.extend(off.changed);
         }
+        // also one that was on already: it may have just got a group of its own next to the page (`leave_groups`)
+        let on: Vec<ModEntry> = targets.iter().filter(|(_, on)| *on).filter_map(|(i, _)| get(db, game, i).ok()).filter(|e| e.enabled && e.parent.is_none()).collect();
+        let beside = hide_beside(db, game, &on.iter().collect::<Vec<_>>(), &listed, &ignored)?;
+        change.changed.extend(beside);
     }
     let _ = profiles::on_change(db, game, &sw);
     change.changed.extend(sw.changed);
@@ -1307,10 +1522,34 @@ fn route(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Res
     Ok(change)
 }
 
+/// The one-skin rule among live mods of one character in different groups: its page, and the mods that stand beside it
+/// (`live::stand_beside`). The ones that change the same parts as a mod that just went on (`turned`) go off, live. The
+/// rows that changed.
+fn hide_beside(db: &Db, game: &str, turned: &[&ModEntry], listed: &HashSet<&str>, ignored: &HashSet<String>) -> Result<Vec<ModEntry>> {
+    let live = crate::live::groups_by_mod(db, game);
+    let same = |a: &ModEntry, b: &ModEntry| a.character.as_deref().is_some_and(|c| b.character.as_deref().is_some_and(|d| c.eq_ignore_ascii_case(d)));
+    let offs: Vec<(String, bool)> = list(db, game)?.into_iter()
+        .filter(|o| o.enabled && o.parent.is_none() && live.contains_key(&o.id) && !listed.contains(o.id.as_str())
+            && turned.iter().any(|t| t.id != o.id && same(t, o) && live.get(&t.id) != live.get(&o.id) && clashes(t, o, ignored)))
+        .map(|o| (o.id, false)).collect();
+    if offs.is_empty() { return Ok(Vec::new()); }
+    let c = crate::live::switch(db, game, &offs)?;
+    let _ = profiles::on_change(db, game, &c);
+    Ok(c.changed)
+}
+
+/// `hide_beside` for a skin picked in a menu, with the one-skin rule on.
+pub(crate) fn one_skin_after_pick(db: &Db, game: &str, id: &str) -> Result<()> {
+    if db.setting(&format!("{game}.oneSkin"))?.as_deref() == Some("0") { return Ok(()); }
+    let picked = get(db, game, id)?;
+    if picked.enabled && picked.parent.is_none() { hide_beside(db, game, &[&picked], &HashSet::from([id]), &ini::ignored_pairs(db, game))?; }
+    Ok(())
+}
+
 /// `apply_inner`, then the Conflict counts again.
 fn apply(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) -> Result<ModChange> {
-    let mut change = apply_inner(db, game, targets, one_skin)?;
-    recount_into(db, game, &mut change, None);
+    let mut change = crate::progress::part(0.0, 0.7, || apply_inner(db, game, targets, one_skin))?;
+    crate::progress::aside(0.7, 1.0, || recount_into(db, game, &mut change, None));
     Ok(change)
 }
 
@@ -1331,8 +1570,7 @@ fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) 
     let mut seen: HashSet<&str> = HashSet::new();
     let mut turned_on: Vec<String> = Vec::new();
     let mut moved: Vec<ModEntry> = Vec::new();
-    for (n, (id, on)) in targets.iter().enumerate() {
-        crate::progress::step(n, targets.len());
+    for (id, on) in crate::progress::each(targets) {
         if !seen.insert(id.as_str()) { continue; }
         let Some(e) = rows.get_mut(id) else { continue };
         if *on { turned_on.push(id.clone()); }
@@ -1358,6 +1596,7 @@ fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) 
             let Some(turned) = rows.get(id).filter(|e| e.enabled && e.parent.is_none()).cloned() else { continue };
             let Some(c) = turned.character.clone() else { continue };
             change.changed.extend(crate::live::hide_group(db, game, &c, &turned));
+            change.changed.extend(hide_beside(db, game, &[&turned], &listed, &ignored)?);
             // only mods that change the same parts go off: a hair recolour or a bottom stays on next to an outfit
             let others: Vec<String> = rows.values()
                 .filter(|o| o.enabled && o.id != *id && !listed.contains(o.id.as_str()) && !live.contains_key(&o.id) && o.character.as_deref().is_some_and(|oc| oc.eq_ignore_ascii_case(&c)))
@@ -1379,7 +1618,7 @@ fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) 
     } else {
         for (name, err) in errors { change.notes.push(format!("Couldn't change {name}: {err}")); }
     }
-    finish(db, game, &change);
+    finish_toggles(db, game, &change);
     if !cx.running { flush_mod_vars(db, &cx, None); }
     Ok(change)
 }
@@ -1484,9 +1723,10 @@ fn root_files(dir: &Path) -> Vec<String> {
 /// Write the sidecar and refresh the row's preview after a preview change.
 fn save_preview(db: &Db, game: &str, mut e: ModEntry, dir: &Path, sc: &Sidecar) -> Result<ModEntry> {
     write_sidecar(dir, sc)?;
-    e.preview = pick_preview(dir, &root_files(dir), sc);
+    let here = Listing::whole(dir);
+    e.preview = pick_preview(dir, &here, &here.facts().root_files, sc);
     e.custom_preview = custom_preview_path(dir, sc).is_some();
-    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true);
+    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true, &[]);
     save_row(db, &e)?;
     finish(db, game, &ModChange { changed: vec![e.clone()], ..Default::default() });
     Ok(e)
@@ -1651,10 +1891,10 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
         sc.id = new_id();
     }
     if existing.as_ref() != Some(&sc) { write_sidecar(dir, &sc)?; }
-    let qf = ini::quick_facts(dir);
-    let mut e = build_entry(game, &cx.root, &rel, !rel_disabled(&rel) && !only_off_inis(dir), &sc, &qf, &chars);
+    let here = Listing::whole(dir);
+    let (mut e, _) = build_entry(game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
     crate::live::overlay(db, game, std::slice::from_mut(&mut e));
-    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true);
+    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true, &[]);
     save_row(db, &e)?;
     if e.loaded() && !cx.running { flush_mod_vars(db, &cx, Some(&e.id)); }
     let mut change = ModChange { changed: vec![e], ..Default::default() };
@@ -1667,19 +1907,33 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
 
 /// Move mods to the app's trash folder (`<data>/trash/<game>/<trash id>`), kept "trash.days" days (removed.rs).
 pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
+    let (mut change, states) = noted(db, game, || remove_mods(db, data_dir, game, ids, reason))?;
+    change.states = states;
+    Ok(change)
+}
+
+fn remove_mods(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     let _hold = crate::watch::hold(game);
+    // "trash.days" at 0 deletes the files after the move, which is as much work again: the move counts for half of the
+    // mods. Not for copies something replaced, which stay a while either way
+    let (delete_now, all) = (trash_days(db) == 0, ids.len());
+    let half = if delete_now && reason != "replaced" { all.div_ceil(2) } else { all };
+    let change = crate::progress::share(0, half, all, || to_trash(db, data_dir, game, ids, reason))?;
+    // the files go now and only the details stay
+    if delete_now { let _ = crate::progress::share(half, all - half, all, || purge_expired(db)); }
+    Ok(change)
+}
+
+/// `remove` up to the trash.
+fn to_trash(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     // a live mod that shows goes to "none" by keys first, so it leaves the running game at once
-    crate::live::before_remove(db, game, ids);
+    crate::progress::aside(0.0, 0.0, || crate::live::before_remove(db, game, ids));
     let cx = ctx(db, game)?;
     let before = list(db, game)?;
     let mut change = ModChange::default();
     // each error with the mod's name, when its row could be read
     let mut errors: Vec<(Option<String>, Error)> = Vec::new();
-    // "trash.days" at 0 deletes the files after the move: the moves fill the first half of the bar, the deleting the rest
-    let delete_now = trash_days(db) == 0;
-    let steps = if delete_now { ids.len() * 2 } else { ids.len() };
-    for (n, id) in ids.iter().enumerate() {
-        crate::progress::step(n, steps);
+    crate::progress::part(0.0, 0.8, || -> Result<()> { for id in crate::progress::each(ids) {
         let e = match get(db, game, id) { Ok(e) => e, Err(err) => { errors.push((None, err)); continue; } };
         if is_imm_rel(&e.rel_path) { errors.push((Some(e.name.clone()), imm_error())); continue; }
         let Some(rel) = safe_rel(&e.rel_path) else { continue };
@@ -1708,7 +1962,7 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
         }
         db.conn.execute("DELETE FROM mods WHERE id = ?1", [id])?;
         change.removed.push(id.clone());
-    }
+    } Ok(()) })?;
     if change.removed.is_empty() {
         if let Some((_, err)) = errors.into_iter().next() { return Err(err); }
     } else {
@@ -1716,10 +1970,8 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
             change.notes.push(match name { Some(name) => format!("Couldn't remove {name}: {err}"), None => err.to_string() });
         }
     }
-    recount_into(db, game, &mut change, Some(&before));
+    crate::progress::aside(0.8, 1.0, || recount_into(db, game, &mut change, Some(&before)));
     finish(db, game, &change);
-    // "trash.days" at 0: the files go now and only the details stay
-    if delete_now { let _ = crate::progress::part(0.5, 1.0, || purge_expired(db)); }
     Ok(change)
 }
 
@@ -1773,7 +2025,7 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     fs::create_dir_all(&parent)?;
     let target = unique_child(&parent, &name_of(&want));
     crate::watch::expect(&game, &[&target]);
-    rename_dir(&kept, &target)?;
+    crate::progress::part(0.0, 0.7, || rename_dir(&kept, &target))?;
     if let Some(p) = kept.parent() { let _ = fs::remove_dir(p); }
 
     let prev: Option<ModEntry> = data.and_then(|d| serde_json::from_str(&d).ok());
@@ -1789,16 +2041,16 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     if db.conn.query_row("SELECT 1 FROM mods WHERE id = ?1", [&sc.id], |_| Ok(())).optional()?.is_some() { sc.id = new_id(); write = true; }
     if write { write_sidecar(&target, &sc)?; }
     let chars = matcher(db, &game)?;
-    let qf = ini::quick_facts(&target);
-    let mut e = build_entry(&game, &cx.root, &rel, !rel_disabled(&rel) && !only_off_inis(&target), &sc, &qf, &chars);
+    let here = Listing::whole(&target);
+    let (mut e, _) = build_entry(&game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
     e.update_available = prev.is_some_and(|p| p.update_available);
     crate::live::restored(db, &game, &mut e);
-    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true);
+    attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true, &[]);
     save_row(db, &e)?;
     db.conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
     if e.loaded() && !cx.running { flush_mod_vars(db, &cx, Some(&e.id)); }
     let mut change = ModChange { changed: vec![e], ..Default::default() };
-    recount_into(db, &game, &mut change, Some(&before));
+    crate::progress::aside(0.7, 1.0, || recount_into(db, &game, &mut change, Some(&before)));
     finish(db, &game, &change);
     Ok(change)
 }
@@ -1872,3 +2124,6 @@ pub fn mod_path(db: &Db, game: &str, id: &str) -> Result<PathBuf> { Ok(PathBuf::
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod speed_tests;
+

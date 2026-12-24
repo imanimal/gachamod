@@ -8,7 +8,7 @@
   --slate: #495366; --slate-row: #3b4354; --slate-btn: #4b5367; --navy: #273341; --navy-bar: #3a4552; --cap: #313131;
   --ink: #3b4255; --cream: #ece5d8;
   /* the accent: gold unless the user picks an element colour (data-accent) */
-  --acc: #d3bc8e; --acc-hi: #e6d3ab; --acc-ink: #7a5722;
+  --acc: #d3bc8e; --acc-hi: #e6d3ab; --acc-ink: #735120;
   --gold: #d3bc8e; --yellow: #ffcc32; --orange: #f39000; --lime: #c3f436; --red: #b75b4a; --red-hi: #e0523f; --blue: #39a0e3;
   /* the status colours lightened for text on navy sheets and drawers */
   --orange-lt: #ffb347; --red-lt: #ff9a8a; --blue-lt: #6cc0f0;
@@ -18,12 +18,16 @@
   /* textures: background layers, e.g. `background: var(--weave), var(--paper)` */
   --star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z' fill='%23d3bc8e'/%3E%3C/svg%3E");
   --star-w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z' fill='%23fff6dc'/%3E%3C/svg%3E");
-  --dia: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1L11 6L6 11L1 6Z' fill='none' stroke='%23d3bc8e' stroke-width='1.2'/%3E%3Cpath d='M6 4L8 6L6 8L4 6Z' fill='%23d3bc8e'/%3E%3C/svg%3E");
-  --dia-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1L11 6L6 11L1 6Z' fill='none' stroke='%23bfb29c' stroke-width='1.2'/%3E%3Cpath d='M6 4L8 6L6 8L4 6Z' fill='%23bfb29c'/%3E%3C/svg%3E");
-  --rule: var(--dia) 0 50% / 10px 10px no-repeat, var(--dia) 100% 50% / 10px 10px no-repeat,
-    linear-gradient(90deg, transparent, rgb(211 188 142 / .5) 12%, rgb(211 188 142 / .5) 88%, transparent) 50% 50% / calc(100% - 22px) 1px no-repeat;
-  --rule-ink: var(--dia-ink) 0 50% / 10px 10px no-repeat, var(--dia-ink) 100% 50% / 10px 10px no-repeat,
-    linear-gradient(90deg, transparent, #cfc2ab 12%, #cfc2ab 88%, transparent) 50% 50% / calc(100% - 22px) 1px no-repeat;
+  /* a dialog's corners: a bracket 4px outside the board, 3px thick on whole pixels, and a four-point star with hollow sides */
+  --corners: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23fff0c0'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23dd9f3e'/%3E%3C/svg%3E") 0 0 no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(-1 0 0 1 20 0)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23fff0c0'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23dd9f3e'/%3E%3C/g%3E%3C/svg%3E") 100% 0 no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(1 0 0 -1 0 20)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23fff0c0'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23dd9f3e'/%3E%3C/g%3E%3C/svg%3E") 0 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg transform='matrix(-1 0 0 -1 20 20)'%3E%3Cpath d='M0 2Q0 0 2 0H20Q18 3 12 3H6Q3 3 3 6V12Q3 18 0 20Z' fill='%23fff0c0'/%3E%3Cpath d='M7 7C10.5 9.5 14.5 9.5 18 7C15.5 10.5 15.5 14.5 18 18C14.5 15.5 10.5 15.5 7 18C9.5 14.5 9.5 10.5 7 7Z' fill='%23dd9f3e'/%3E%3C/g%3E%3C/svg%3E") 100% 100% no-repeat;
+  /* a hairline with a long star at each end, on slate and on cream */
+  --rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'%3E%3Cpath d='M0 5C5.5 4.6 7.2 3.6 8 0C8.8 3.6 10.5 4.6 16 5C10.5 5.4 8.8 6.4 8 10C7.2 6.4 5.5 5.4 0 5Z' fill='%23b9a780'/%3E%3C/svg%3E") 0 50% / 20px 10px no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 0 20 10'%3E%3Cpath d='M0 5C5.5 4.6 7.2 3.6 8 0C8.8 3.6 10.5 4.6 16 5C10.5 5.4 8.8 6.4 8 10C7.2 6.4 5.5 5.4 0 5Z' fill='%23b9a780'/%3E%3C/svg%3E") 100% 50% / 20px 10px no-repeat,
+    linear-gradient(rgb(211 188 142 / .42) 0 0) 50% calc(50% + .5px) / calc(100% - 40px) 1px no-repeat;
+  --rule-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'%3E%3Cpath d='M0 5C5.5 4.6 7.2 3.6 8 0C8.8 3.6 10.5 4.6 16 5C10.5 5.4 8.8 6.4 8 10C7.2 6.4 5.5 5.4 0 5Z' fill='%23bfb29c'/%3E%3C/svg%3E") 0 50% / 20px 10px no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 0 20 10'%3E%3Cpath d='M0 5C5.5 4.6 7.2 3.6 8 0C8.8 3.6 10.5 4.6 16 5C10.5 5.4 8.8 6.4 8 10C7.2 6.4 5.5 5.4 0 5Z' fill='%23bfb29c'/%3E%3C/svg%3E") 100% 50% / 20px 10px no-repeat,
+    linear-gradient(#cfc2ab 0 0) 50% calc(50% + .5px) / calc(100% - 40px) 1px no-repeat;
   --weave: repeating-linear-gradient(45deg, rgb(120 100 70 / .045) 0 1px, transparent 1px 13px), repeating-linear-gradient(-45deg, rgb(120 100 70 / .045) 0 1px, transparent 1px 13px);
   --weave-l: repeating-linear-gradient(45deg, rgb(255 255 255 / .03) 0 1px, transparent 1px 13px), repeating-linear-gradient(-45deg, rgb(255 255 255 / .03) 0 1px, transparent 1px 13px);
   --dust: radial-gradient(circle at 20% 30%, rgb(255 255 255 / .55) 0 .8px, transparent 1.4px) 0 0 / 260px 260px,
@@ -42,7 +46,7 @@
   /* the shared tokens (base.css) */
   --bg: #1b2232; --bg-2: #141a27; --surface: #3b4354; --surface-2: #495366; --surface-3: #566074; --raised: #5d677b;
   --line: rgb(236 229 216 / .14); --line-2: rgb(236 229 216 / .28);
-  --text: #ece5d8; --text-2: #c9c3b6; --text-3: #959cab;
+  --text: #ece5d8; --text-2: #d0cabe; --text-3: #b0b7c5;
   --accent: var(--acc); --on-accent: #2a3040; --accent-soft: rgb(211 188 142 / .18); --accent-ink: var(--acc-text, var(--acc)); --accent-2: var(--yellow);
   --ok: var(--lime); --warn: var(--orange); --bad: var(--red-hi); --info: var(--blue); --on-bad: #fff;
   --ring: #fff; --hover: rgb(236 229 216 / .08);
@@ -91,25 +95,21 @@
   .btn-sm { height: 1.95rem; padding: 0 .85rem; font-size: .93em; }
   .btn-lg { height: 2.85rem; padding: 0 1.5rem; font-size: 1.1em; }
   .btn .i { --i-add: .6px; }
-  .btn > .i:first-child, .btn > .spin:first-child { box-sizing: content-box; width: 1.02em; height: 1.02em; padding: .4em; margin-left: -.86rem; border-radius: 50%; background: var(--cap); color: var(--yellow); --i-add: .9px; }
-  .btn > .spin:first-child { width: .8em; height: .8em; padding: 0; border-width: 2px; margin: 0 .2rem 0 -.5rem; border-color: rgb(255 204 50 / .3); border-top-color: var(--yellow); background: none; box-shadow: 0 0 0 .45em var(--cap); }
+  .btn > .i:first-child { box-sizing: content-box; width: 1.02em; height: 1.02em; padding: .4em; margin-left: -.86rem; border-radius: 50%; background: var(--cap); color: var(--yellow); --i-add: .9px; }
   .btn.btn-sm > .i:first-child { padding: .3em; margin-left: -.64rem; }
-  /* a small button's spinner gets the small cap, centred on the pill's end like the icon's */
-  .btn.btn-sm > .spin:first-child { margin-left: -.4rem; box-shadow: 0 0 0 .3em var(--cap); }
   .btn.btn-lg > .i:first-child { padding: .45em; margin-left: -1.15rem; }
   .btn.btn-ghost > .i:first-child { background: none; color: inherit; padding: 0; margin-left: 0; }
-  .btn.btn-ghost > .spin:first-child { margin: 0; box-shadow: none; border-color: color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; }
   /* with Buttons set to Icons only the label is hidden, so the cap sits in the middle, not pulled to the left end */
-  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > .i:first-child { margin-left: 0; }
   .btn-primary, .ibtn.btn-primary { color: var(--b-ink); background: var(--b-fill); box-shadow: 0 1px 3px rgb(8 12 22 / .25); }
-  .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { filter: none; transform: none; box-shadow: 0 0 0 2px #fff, 0 0 12px 2px rgb(255 255 255 / .4); }
+  .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--b-fill) 92%, var(--b-ink)); filter: none; transform: none; box-shadow: 0 0 0 2px #fff, 0 0 12px 2px rgb(255 255 255 / .4); }
   .btn-secondary, .ibtn.btn-secondary { color: var(--b-line-ink); background: color-mix(in srgb, var(--b-fill) 8%, transparent); box-shadow: inset 0 0 0 1.5px var(--b-line); }
   .btn-secondary:hover:not(:disabled), .ibtn.btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--b-fill) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--b-line-ink), 0 0 10px rgb(255 255 255 / .18); }
   .btn-ghost { color: var(--text-2); }
   .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .btn-danger { color: #fff; background: var(--red); box-shadow: 0 1px 3px rgb(8 12 22 / .25); }
   .btn-danger > .i:first-child { color: #ffb3a6; }
-  .btn-danger:hover:not(:disabled) { background: #c4624f; color: #fff; box-shadow: 0 0 0 2px #fff, 0 0 12px 2px rgb(255 255 255 / .35); }
+  .btn-danger:hover:not(:disabled) { background: #ad5443; color: #fff; box-shadow: 0 0 0 2px #fff, 0 0 12px 2px rgb(255 255 255 / .35); }
   .btn:active:not(:disabled), .ibtn:active:not(:disabled) { transform: scale(.97); filter: sepia(.35) brightness(.97); }
   .btn:disabled, .ibtn:disabled { opacity: .45; filter: saturate(.4); }
   .ibtn { border-radius: 50%; }
@@ -158,6 +158,12 @@
   .tab.on { color: var(--title); }
   .tab.on .i { box-sizing: content-box; padding: .28em; margin: -.28em 0; border-radius: 50%; background: var(--b-fill); color: var(--b-ink); }
   .tab-n { background: rgb(0 0 0 / .22); color: inherit; font-weight: 700; }
+  /* the tabs of Mods are the same: no frame round them. Every icon has the disc's room, so nothing moves when one opens */
+  .library > .page-h .page-h-a > .seg:first-child { gap: .15rem; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+  .library > .page-h .page-h-a > .seg:first-child > .seg-o { height: 2.35rem; padding: 0 .55rem 0 .35rem; gap: .3rem; border-radius: 0; }
+  .library > .page-h .page-h-a > .seg:first-child > .seg-o > .i { box-sizing: content-box; padding: .36em; border-radius: 50%; }
+  .library > .page-h .page-h-a > .seg:first-child > .seg-o.on { color: var(--title); background: linear-gradient(var(--gold) 0 0) 50% 100% / calc(100% - .5rem) 3px no-repeat; box-shadow: none; }
+  .library > .page-h .page-h-a > .seg:first-child > .seg-o.on > .i { background: var(--b-fill); }
 
   /* ── fields: outlined pills on dark, paper pills on cream ── */
   .search { height: 2.3rem; border-radius: 999px; padding-left: .9rem; background: var(--f-bg); box-shadow: inset 0 0 0 1.5px var(--f-ring); color: var(--text-2); }
@@ -171,15 +177,21 @@
   .field input { border-radius: 999px; }
   .field textarea { border-radius: 8px; }
   .field :is(input, textarea):hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--text-2); }
-  .field :is(input, textarea):focus { box-shadow: inset 0 0 0 1.5px var(--text), 0 0 10px rgb(255 255 255 / .18); }
+  .field :is(input, textarea):focus:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--text), 0 0 10px rgb(255 255 255 / .18); }
   .select select { border-radius: 999px; background: var(--b-fill); color: var(--b-ink); box-shadow: 0 1px 3px rgb(8 12 22 / .22); font-weight: 700; padding-right: 2.2rem; }
   .select select:hover { box-shadow: 0 0 0 2px #fff, 0 0 10px rgb(255 255 255 / .3); }
   .select select:focus { box-shadow: 0 0 0 2px #fff; }
   .select select option { background: #3b4354; color: #ece5d8; }
-  .select .i { color: var(--b-ink); --i-add: 1px; }
+  .select .i { color: var(--b-ink); right: .95rem; }
+  /* whatever opens a list or a menu has the same small filled triangle */
+  .select > .i { width: 11px; height: 6px; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  :is(.pick-chip > .i:last-of-type, .home-pchip.add.is-menu > .i, .side-p-more > .i, .side-game .side-game-dd, .crumb-dd, .crumb-part:last-child .crumb-sep-b > .i, .tb-k.tb-steps > .i, .btn[aria-haspopup] > .btn-ir,
+    .btn[aria-expanded]:not(.gbb-fp-hid) > .btn-ir, .gbb-sort > .btn-ir, .gbb-filters > .btn-ir, .profile-page-bar .btn > .btn-ir, :is(.floatbar, .mod-listbar) .btn > .btn-ir) { width: 9px; height: 5px; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  :is(.select > .i, .pick-chip > .i:last-of-type, .is-menu > .i, .side-p-more > .i, .side-game-dd, .crumb-dd, .crumb-part:last-child .crumb-sep-b > .i, .tb-steps > .i, .btn:not(.gbb-fp-hid):is([aria-haspopup], [aria-expanded], .gbb-sort, .gbb-filters) > .btn-ir,
+    .profile-page-bar .btn-ir, .floatbar .btn-ir, .mod-listbar .btn-ir) > path { display: none; }
   .hint { color: var(--text-3); font-weight: 500; }
 
-  /* ── panel: cream over the sky, a title over a hairline with diamond ends ── */
+  /* ── panel: cream over the sky, a title over a hairline with a star at each end ── */
   .panel { border-radius: 6px; background: var(--weave), linear-gradient(180deg, #f1ebdf, var(--parch) 4rem); box-shadow: 0 8px 24px rgb(6 10 20 / .4), 0 1px 3px rgb(6 10 20 / .25); }
   .panel::before { content: ""; position: absolute; inset: 4px; border: 1px solid #dfd4c1; border-radius: 3px; pointer-events: none; }
   .panel-h { position: relative; min-height: 2.9rem; padding: .55rem .9rem .5rem 1.1rem; border-bottom: 0; }
@@ -239,15 +251,14 @@
 
   /* ── dialog: cream with an inner hairline and gold sparkles at the corners ── */
   .overlay { background: var(--scrim); backdrop-filter: blur(6px) saturate(.8); }
-  .dialog { border-radius: 6px; overflow: visible; background: var(--weave), linear-gradient(180deg, #f2ece1, var(--parch) 6rem); box-shadow: var(--shadow-lg); animation: giPop var(--dur-slow) var(--ease-out); }
+  .dialog { border-radius: 3px; overflow: visible; background: var(--weave), linear-gradient(180deg, #f2ece1, var(--parch) 6rem); box-shadow: var(--shadow-lg); animation: giPop var(--dur-slow) var(--ease-out); }
   .dialog::before { content: ""; position: absolute; inset: 6px; border: 1.5px solid #ddd1bc; border-radius: 3px; pointer-events: none; }
-  .dialog::after { content: ""; position: absolute; inset: -7px; pointer-events: none;
-    background: var(--star) 0 0 / 20px no-repeat, var(--star) 100% 0 / 20px no-repeat, var(--star) 0 100% / 20px no-repeat, var(--star) 100% 100% / 20px no-repeat; }
+  .dialog::after { content: ""; position: absolute; inset: -4px; pointer-events: none; background: var(--corners); }
   .dialog-h { position: relative; justify-content: center; padding: 1.05rem 3.2rem .7rem; }
   .dialog-h::after { content: ""; position: absolute; left: 1.4rem; right: 1.4rem; bottom: 0; height: 10px; background: var(--rule-ink); }
   .dialog-h h2 { flex: 0 1 auto; justify-content: center; text-align: center; font-size: 1.4rem; font-weight: 700; color: var(--ink); letter-spacing: 0; }
   .dialog-h h2 .i { color: #b08d57; --i-add: 1px; }
-  .dialog-b { padding: .9rem 1.5rem 1rem; }
+  .dialog-b { padding: .9rem calc(1.5rem - var(--scroll-room)) 1rem 1.5rem; }
   .dialog-f { position: relative; justify-content: center; gap: .9rem; border-top: 0; background: none; padding: .9rem 1.5rem 1.15rem; }
   .dialog-f::before { content: ""; position: absolute; left: 1.4rem; right: 1.4rem; top: 0; height: 10px; background: var(--rule-ink); }
   .dialog-f .btn { min-width: 9.5rem; }
@@ -255,7 +266,7 @@
   .dialog-f .btn-ghost:hover:not(:disabled) { background: var(--b-fill); color: var(--b-ink); box-shadow: 0 0 0 2px #fff, 0 0 10px rgb(80 90 110 / .35); }
   /* close: a cream disc with a dark ring and cross */
   .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 2.25rem; height: 2.25rem; color: var(--ink); background: #eee5d8; box-shadow: inset 0 0 0 2.5px #eee5d8, inset 0 0 0 4.5px var(--ink), 0 1px 4px rgb(0 0 0 / .3); }
-  .dialog-h > .ibtn:last-child { position: absolute; right: .7rem; top: .7rem; }
+  .dialog-h > .ibtn:last-child { position: absolute; right: .9rem; top: .9rem; }
   .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { width: 1.05rem; height: 1.05rem; --i-add: 1.6px; }
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2.5px #fff, inset 0 0 0 4.5px var(--ink), 0 0 12px rgb(255 255 255 / .5); }
   /* a sideways row's arrows (ui/SideRow.tsx): the same cream disc, smaller */
@@ -269,7 +280,7 @@
   .drawer-h { position: relative; border-bottom: 0; padding: .9rem 1rem .8rem 1.4rem; gap: .5rem; }
   .drawer-h::after { content: ""; position: absolute; left: 1rem; right: 1rem; bottom: 0; height: 10px; background: var(--rule); }
   .drawer-h h2 { font-size: 1.35rem; font-weight: 700; color: var(--gold); letter-spacing: 0; }
-  .drawer-b { padding: 1rem 1.4rem 1.4rem; }
+  .drawer-b { padding: 1rem calc(1.4rem - var(--scroll-room)) 1.4rem 1.4rem; }
   .drawer-f { border-top: 0; background: rgb(10 14 24 / .25); box-shadow: inset 0 1px 0 rgb(236 229 216 / .08); padding: .8rem 1.4rem; }
 
   /* ── popover, menu: a slate sheet, the picked row is a lighter pill ── */
@@ -344,11 +355,22 @@
   .prose a, a { color: var(--accent-ink); }
 }
 
-/* scrollbars: a thin cream thumb */
-[data-theme="gi"] ::-webkit-scrollbar { width: 9px; height: 9px; }
-[data-theme="gi"] ::-webkit-scrollbar-thumb { background: rgb(236 229 216 / .3); border-radius: 9px; border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="gi"] ::-webkit-scrollbar-thumb:hover { background: rgb(236 229 216 / .55); background-clip: padding-box; border: 3px solid transparent; }
-[data-theme="gi"] :is(.side, .panel, .dialog) ::-webkit-scrollbar-thumb { background: rgb(141 131 114 / .45); background-clip: padding-box; border: 3px solid transparent; }
+/* the scroll bar: solid, 5px, pointed at both ends, on a thin line (7px under the pointer) */
+[data-theme="gi"] { --scroll-w: 11px; --scroll: #d6d3c9; --scroll-on: #fff; --scroll-press: var(--gold); --scroll-line: rgb(170 176 188 / .3); }
+[data-theme="gi"], [data-theme="gi"] :is(.popover, .toast, .floatbar, .library-bulk) {
+  --scroll-track: linear-gradient(var(--scroll-line) 0 0) 50% 0 / 3px 100% no-repeat;
+  --scroll-thumb: conic-gradient(from 135deg at 50% 0, var(--scroll) 90deg, transparent 0) 50% 0 / 5px 4px no-repeat, conic-gradient(from -45deg at 50% 100%, var(--scroll) 90deg, transparent 0) 50% 100% / 5px 4px no-repeat,
+    linear-gradient(var(--scroll) 0 0) 50% 50% / 5px calc(100% - 6px) no-repeat;
+  --scroll-thumb-on: conic-gradient(from 135deg at 50% 0, var(--scroll-on) 90deg, transparent 0) 50% 0 / 7px 5px no-repeat, conic-gradient(from -45deg at 50% 100%, var(--scroll-on) 90deg, transparent 0) 50% 100% / 7px 5px no-repeat,
+    linear-gradient(var(--scroll-on) 0 0) 50% 50% / 7px calc(100% - 8px) no-repeat;
+  --scroll-thumb-press: conic-gradient(from 135deg at 50% 0, var(--scroll-press) 90deg, transparent 0) 50% 0 / 7px 5px no-repeat, conic-gradient(from -45deg at 50% 100%, var(--scroll-press) 90deg, transparent 0) 50% 100% / 7px 5px no-repeat,
+    linear-gradient(var(--scroll-press) 0 0) 50% 50% / 7px calc(100% - 8px) no-repeat;
+}
+/* a dialog's hairline runs where its bar does: it is the line there, and lies under the bar */
+[data-theme="gi"] .dialog { --scroll-track: transparent; isolation: isolate; }
+[data-theme="gi"] .dialog::before { z-index: -1; }
+[data-theme="gi"] .quiet-bar::before { width: 5px; }
+[data-theme="gi"] .quiet-bar:is(:hover, .held)::before { width: 7px; }
 [data-theme="gi"] ::selection { background: var(--gold); color: var(--ink); }
 
 @keyframes giPop { from { opacity: 0; transform: scale(.96); } }
@@ -423,6 +445,5 @@
   /* the first-start Mods layout card is a cream sheet like the dialogs, a shade darker than the paper cards around it */
   .fmt-intro { background: var(--weave), linear-gradient(180deg, #f2ece1, var(--parch) 6rem); }
 }
-[data-theme="gi"][data-scheme="light"] ::-webkit-scrollbar-thumb { background: rgb(141 131 114 / .45); background-clip: padding-box; border: 3px solid transparent; }
-[data-theme="gi"][data-scheme="light"] ::-webkit-scrollbar-thumb:hover { background: rgb(141 131 114 / .7); background-clip: padding-box; border: 3px solid transparent; }
-[data-theme="gi"][data-scheme="light"] :is(.popover, .toast, .floatbar, .library-bulk) ::-webkit-scrollbar-thumb { background: rgb(236 229 216 / .3); background-clip: padding-box; }
+[data-theme="gi"][data-scheme="light"] { --scroll: #8c826e; --scroll-on: #6a604e; --scroll-press: var(--acc-ink); --scroll-line: rgb(120 108 84 / .22); }
+[data-theme="gi"][data-scheme="light"] :is(.popover, .toast, .floatbar, .library-bulk) { --scroll: #d6d3c9; --scroll-on: #fff; --scroll-press: var(--gold); --scroll-line: rgb(170 176 188 / .3); }

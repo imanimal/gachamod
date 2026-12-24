@@ -27,10 +27,19 @@
   --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .11 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --glyphs: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 117 9' fill-rule='evenodd'%3E%3Cpath d='M0 0h7v9H0zM2 2v5h3V2z'/%3E%3Cpath transform='translate(9)' d='M0 0h7v9H0zM2 2v5h3V2z'/%3E%3Cpath transform='translate(18)' d='M0 0h7v2H2v5h5v2H0z'/%3E%3Cpath transform='translate(27)' d='M0 0h7v2H2v1.5h5V9H0V7h5V5.5H0z'/%3E%3Cpath transform='translate(36)' d='M0 0h7v9H0V7h5V2H0z'/%3E%3Cpath transform='translate(45)' d='M0 0h7v9H0zM2 2v5h3V2z'/%3E%3Cpath transform='translate(54)' d='M0 0h7v2H0zM0 3.5h7v2H0zM0 7h7v2H0z'/%3E%3Cpath transform='translate(63)' d='M0 0h7v2H2v5h5v2H0z'/%3E%3Cpath transform='translate(72)' d='M0 0h2v3.5h3V0h2v9H5V5.500H2V9H0z'/%3E%3Cpath transform='translate(81)' d='M0 0h7v2H4.500v7h-2V2H0z'/%3E%3Cpath transform='translate(90)' d='M0 0h7v2L2.500 7H7v2H0V7l4.500-5H0z'/%3E%3Cpath transform='translate(99)' d='M0 0h7v2H2v1.5h5V9H0V7h5V5.500H0z'/%3E%3Cpath transform='translate(108)' d='M0 6.500h2.500V9H0z'/%3E%3C/svg%3E");
 
+  /* going back: a red outline with one side leaning in. Closing is a plain key like the ones beside it */
+  --key-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 34'%3E%3Cpath d='M37 2H7Q1 2 3 7.6L9.6 26.4Q11.6 32 17.6 32H37Q50 32 50 19V15Q50 2 37 2Z' fill='%230a0a0a' stroke='%23d9301f' stroke-width='3'/%3E%3C/svg%3E");
+  --key-back-hi: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 34'%3E%3Cpath d='M37 2H7Q1 2 3 7.6L9.6 26.4Q11.6 32 17.6 32H37Q50 32 50 19V15Q50 2 37 2Z' fill='%233a0905' stroke='%23ff4b36' stroke-width='3'/%3E%3C/svg%3E");
+  --key-back-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 34'%3E%3Cpath d='M37 2H7Q1 2 3 7.6L9.6 26.4Q11.6 32 17.6 32H37Q50 32 50 19V15Q50 2 37 2Z' fill='%230a0a0a' stroke='%233b3b3b' stroke-width='2.4'/%3E%3C/svg%3E");
+  /* flat things: the row of a setting, an open menu, the black window over a page */
+  --row: #212121; --row-edge: #363636; --menu: #2f2f2f; --menu-on: #454646; --danger-ink: #ff7a69;
+  --cell-rim: #404040;
+  --win: #0a0a0a; --win-line: #3c3c3c; --win-h: #0d0d0d; --win-edge: #1d1d1d; --win-title: #c8c8c8; --win-well: #030303;
+
   /* the shared tokens (base.css) */
   --bg: #070707; --bg-2: #000; --surface: #222; --surface-2: #2c2c2c; --surface-3: #383838; --raised: #444;
   --line: rgb(255 255 255 / .1); --line-2: rgb(255 255 255 / .24);
-  --text: #fff; --text-2: #c6c6c6; --text-3: #939393;
+  --text: #fff; --text-2: #c6c6c6; --text-3: #9d9d9d;
   --accent: var(--acc); --on-accent: #0a0a0a; --accent-soft: color-mix(in srgb, var(--acc) 16%, transparent); --accent-ink: var(--acc-ink); --accent-2: var(--yellow);
   --ok: var(--green); --warn: #ffb400; --bad: #ef675e; --info: #38c6ff; --on-bad: #0a0a0a;
   --ring: var(--acc-text, var(--acc)); --hover: rgb(255 255 255 / .09);
@@ -63,22 +72,30 @@
   .btn-secondary, .ibtn.btn-secondary { color: #fff; background: var(--dots), #0c0c0c; box-shadow: 0 0 0 1.5px var(--rim), 0 3px 0 1px rgb(0 0 0 / .55); }
   .btn-secondary:hover:not(:disabled), .ibtn.btn-secondary:hover:not(:disabled) { background: var(--dots), #0c0c0c; color: var(--acc-text, var(--acc)); box-shadow: 0 0 0 2px var(--acc), 0 3px 0 1px rgb(0 0 0 / .55); }
   /* the round coloured puck that holds a button's icon */
-  .btn-secondary > .i:first-child, .btn-secondary > .spin:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: var(--yellow); color: #0a0a0a; --i-add: 1.15px; }
+  .btn-secondary > .i:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: var(--yellow); color: #0a0a0a; --i-add: 1.15px; }
   .btn-secondary.btn-sm > .i:first-child { margin-left: -.5rem; padding: .2em; }
   .btn-secondary:hover:not(:disabled) > .i:first-child { background: var(--acc); }
   .btn-primary, .ibtn.btn-primary { color: var(--on-accent); border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc) 55%, var(--acc-lo)); box-shadow: 0 0 0 1.5px var(--acc-dk), 0 3px 0 1px rgb(0 0 0 / .6); }
   .btn-primary:hover:not(:disabled), .ibtn.btn-primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 0 0 2px #fff, 0 4px 0 1px rgb(0 0 0 / .6); }
   .btn-primary > .i:first-child { box-sizing: content-box; width: 1em; height: 1em; padding: .26em; margin-left: -.62rem; border-radius: 50%; background: #0a0a0a; color: var(--acc-text, var(--acc)); --i-add: 1.15px; }
   /* an icon button keeps the icon disc but not the text button's pull to the left, so the icon stays centred */
-  .ibtn.btn-secondary > .i:first-child, .ibtn.btn-primary > .i:first-child, .ibtn.btn-secondary > .spin:first-child { margin-left: 0; }
+  .ibtn.btn-secondary > .i:first-child, .ibtn.btn-primary > .i:first-child { margin-left: 0; }
   /* buttons cut to their icon (Appearance, Buttons: icons) lose the pull too, so the disc stays centred */
-  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > :is(.i, .spin):first-child { margin-left: 0; }
+  &[data-buttons="icons"] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn) > .i:first-child { margin-left: 0; }
   .btn-ghost { color: var(--text-2); border-color: transparent; }
   .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
   .btn-danger { color: #0a0a0a; border-color: var(--ink); background: var(--dots-ink), linear-gradient(180deg, var(--red-hi), var(--red)); box-shadow: 0 0 0 1.5px #7c150d, 0 3px 0 1px rgb(0 0 0 / .6); }
   .btn-danger:hover:not(:disabled) { background: var(--dots-ink), linear-gradient(180deg, #ff6a57, var(--red-hi)); color: #0a0a0a; box-shadow: 0 0 0 2px #fff, 0 3px 0 1px rgb(0 0 0 / .6); }
   .btn:active:not(:disabled), .ibtn:active:not(:disabled) { transform: translateY(2px) scale(.98); box-shadow: 0 0 0 1.5px var(--rim); }
+  /* pressed (mouse, key or controller), a black capsule fills with the accent in the same frame, which is its answer, so
+     the kit's dimming goes; let go, it fades back */
+  .btn-secondary, .btn-ghost, .chip { transition: background-color .18s var(--ease), color .18s var(--ease), box-shadow var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+  :is(.btn-secondary, .btn-ghost, .chip:not(.on)):is(:active, [data-press]):not(:disabled, #_) { opacity: 1 !important; color: var(--on-accent); background-color: var(--acc); transition: none; }
+  .btn-secondary:is(:active, [data-press]):not(:disabled) > .i:first-child { color: var(--acc-text, var(--acc)); background: #0a0a0a; }
   .btn:disabled, .ibtn:disabled { opacity: .4; filter: saturate(.3); }
+  /* a capsule that can't be pressed goes out: black, grey ring, grey words */
+  .btn:is(.btn-primary, .btn-secondary, .btn-danger):disabled:not(.play-btn) { opacity: 1; filter: none; color: #6e6e6e; border-color: #313131; background: var(--dots), #0a0a0a; box-shadow: none; }
+  .btn:is(.btn-primary, .btn-secondary, .btn-danger):disabled:not(.play-btn) > .i:first-child { color: #0a0a0a; background: #4a4a4a; }
   .ibtn { border-color: transparent; }
   .ibtn.btn-ghost { color: var(--text-2); }
   .ibtn.btn-ghost:hover:not(:disabled) { background: #0c0c0c; color: var(--acc-text, var(--acc)); box-shadow: 0 0 0 1.5px var(--rim); }
@@ -107,21 +124,49 @@
   .chip-n { font-style: normal; font-weight: 800; background: #2c2c2c; color: #fff; padding: .12rem .42rem; margin-right: -.3rem; }
   .chip.on .chip-n { background: #0a0a0a; color: var(--acc-text, var(--acc)); }
 
-  /* ── segmented: one capsule, the picked part is a slanted lime block ── */
+  /* ── segmented: one capsule. The picked part is a flat block that covers the bar and its ring exactly, leans 26.5
+     degrees and has corners of 29 % of its height; at the bar's ends it is round. Measured in the game (3.4). It is a
+     pseudo of its own, so the words neither move nor blur when it pulses. ── */
+  --pick-mid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='134' height='84'%3E%3Cpath d='M57 0L119.17 0.00C132.43 0.00 137.80 10.74 131.17 24.00L113.17 60.00C106.54 73.26 90.43 84.00 77.17 84.00L14.83 84.00C1.57 84.00 -3.80 73.26 2.83 60.00L20.83 24.00C27.46 10.74 43.57 0.00 56.83 0.00Z'/%3E%3C/svg%3E");
+  --pick-first: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='119' height='84'%3E%3Cpath d='M42 0L104.17 0.00C117.43 0.00 122.80 10.74 116.17 24.00L98.17 60.00C91.54 73.26 75.43 84.00 62.17 84.00L42 84A42 42 0 0 1 42 0Z'/%3E%3C/svg%3E");
+  --pick-last: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='119' height='84'%3E%3Cpath d='M57 0L77 0A42 42 0 0 1 77 84L14.83 84.00C1.57 84.00 -3.80 73.26 2.83 60.00L20.83 24.00C27.46 10.74 43.57 0.00 56.83 0.00Z'/%3E%3C/svg%3E");
   .seg { gap: 2px 0; padding: 3px; border-radius: var(--seg-r); background: var(--dots), #0c0c0c; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); }
-  .seg-o { height: 1.85rem; padding: 0 1rem; border-radius: 999px; color: #d4d4d4; font-weight: 800; font-style: italic; }
+  .seg-o { --part: 1.85rem; --pick-h: calc(var(--part) + 9px); height: var(--part); padding: 0 1rem; border-radius: 999px; color: #d4d4d4; font-weight: 800; font-style: italic; }
   .seg-o:hover { color: var(--acc-text, var(--acc)); }
-  .seg-o.on { color: var(--on-accent); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: none; clip-path: polygon(.55rem 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 0; padding: 0 1.2rem; }
-  .seg-o.on:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - .55rem) 100%, 0 100%); border-radius: 999px 0 0 999px; }
-  .seg-o.on:last-child { clip-path: polygon(.55rem 0, 100% 0, 100% 100%, 0 100%); border-radius: 0 999px 999px 0; }
+  .seg-o.on { z-index: 0; color: var(--on-accent); background: none; box-shadow: none; border-radius: 0; transition: none; }
+  /* 9 px taller than the part: the bar's 3 px of padding and its 1.5 px line on both sides. The leaning ends reach .14 of
+     the height past the part, as the slant needs; the picture is cut in three, so only its middle stretches */
+  .seg-o.on::before { content: ""; position: absolute; z-index: -1; inset: -4.5px calc(var(--pick-h) * -.141); background: var(--acc); -webkit-mask-box-image: var(--pick-mid) 0 57 fill / 0 calc(var(--pick-h) * .679); }
+  .seg-o.on:first-child::before { left: -4.5px; -webkit-mask-box-image: var(--pick-first) 0 57 0 42 fill / 0 calc(var(--pick-h) * .679) 0 calc(var(--pick-h) * .5); }
+  .seg-o.on:last-child::before { right: -4.5px; -webkit-mask-box-image: var(--pick-last) 0 42 0 57 fill / 0 calc(var(--pick-h) * .5) 0 calc(var(--pick-h) * .679); }
+  .seg-o.on:only-child::before { -webkit-mask-box-image: none; border-radius: 999px; }
+  /* the page's main bar pulses: every edge goes out by 16 % of the height, .27 s out, .17 s back, .23 s still. A part
+     picked just now has its first peak after .17 s. One bar in a window, no other, and only one that is switched often:
+     Mods' tabs, on a character's page its outfits or, without any, All / On / Off (a profile's page has those too). The
+     sidebar, the settings and what is picked once stay still. --pick-w is what 16 % of the height are of the part's width */
+  &:not([data-idle], [data-motion="reduced"], [data-motion="0"]) .page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o.on::before { --pick-w: 1.09; will-change: transform; animation: zzPickFirst .333s, zzPickPulse .667s .567s infinite; }
+  &:not([data-idle], [data-motion="reduced"], [data-motion="0"]) :is(.zskin-l > .seg-o.on, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o.on)::before { will-change: transform; animation: zzPickFirst .333s, zzPickPulse .667s .567s infinite; }
+  /* the outfits' bar is higher and scrolls sideways: a smaller pulse, with room for it in the part that scrolls
+     (skintabs.css) */
+  .zskin-l > .seg-o.on::before { --pick-w: 1.05; --pick-y: 1.2; }
+  .char-hero .mods-tools .seg-o.on::before { --pick-w: 1.2; }
+  &:not([data-idle]) .page-h .seg:has(> .seg-o:nth-child(4)) > .seg-o.on:nth-last-child(2):has(.lib-tab-n)::before { --pick-w: 1.15; }
+  &:not([data-idle]) .page-h .seg:has(> .seg-o:nth-child(4)) > .seg-o.on:has(> .i:only-child)::before { --pick-w: 1.22; }
+  /* a little depth: a lighter middle that comes and goes over 4.5 s, always away from the colour of the words */
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o.on, .zskin-l > .seg-o.on, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o.on)::after { content: ""; position: absolute; z-index: -1; inset: 0 .3rem; border-radius: 999px; background: var(--shine, var(--acc-hi)); filter: blur(5px); opacity: .3; }
+  &:not([data-motion="reduced"], [data-motion="0"]) :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o.on, .zskin-l > .seg-o.on, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o.on)::after { opacity: 0; animation: zzShine 2.25s ease-in-out infinite alternate; }
+  &[data-idle] :is(.page-h, .char-hero, .zskin) .seg-o.on::after { animation-play-state: paused !important; }
+  /* the game pulses one thing at a time: while a list is open that is the ring on its button */
+  &:has(.select.is-open) :is(.page-h, .char-hero, .zskin) .seg-o.on::before { animation: none !important; }
+  &:has(.select.is-open) :is(.page-h, .char-hero, .zskin) .seg-o.on::after { animation-play-state: paused !important; }
+  /* with the keyboard's ring round the bar it stands still, so the ring stays whole */
+  .seg-o.on:focus-visible::before, &.kbd .seg-o.on:focus::before { animation: none !important; }
   .seg-o.on .i { color: var(--on-accent); }
-  .seg-sm .seg-o { padding: 0 .7rem; }
-  .seg-sm .seg-o.on { padding: 0 .9rem; }
+  .seg-sm .seg-o { --part: 1.55rem; padding: 0 .7rem; }
   /* the slanted block's clip-path would cut its own focus ring, so the whole capsule takes it */
   .seg:has(> .seg-o.on:focus-visible), &.kbd .seg:has(> .seg-o.on:focus) { outline: 2px solid var(--ring); outline-offset: 2px; }
   &.pad .seg:has(> .seg-o.on:focus) { outline-width: 3px; outline-offset: 3px; }
   .seg-o.on:focus-visible, &.kbd .seg-o.on:focus { outline: none; }
-  .seg-sm .seg-o { height: 1.55rem; }
   .seg-o .badge { font-style: normal; } /* a count on a segment stands upright, like the tab and chip counts */
 
   /* ── tabs: real folder tabs; the open one is yellow and stands taller ── */
@@ -138,16 +183,28 @@
   .search { height: 2.3rem; border-radius: 999px; background: var(--dots), #0a0a0a; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); color: var(--text-3); font-weight: 600; }
   .search:hover { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px #999; }
   .search:focus-within { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 2px var(--acc); color: var(--acc-text, var(--acc)); }
-  .search-k, kbd, .kbd { border-radius: 5px; background: #fff; color: #0a0a0a; font-weight: 800; box-shadow: 0 2px 0 #7a7a7a; font-style: normal; }
+  .search-k, kbd, .kbd { padding-inline: .5em; border-radius: 999px; background: #050505; color: #fff; font-family: var(--font); font-weight: 800; box-shadow: 0 0 0 1.5px #3c3c3c; font-style: normal; }
   .search-x { border-radius: 50%; }
   .field-l { font-weight: 800; font-style: italic; color: var(--text); font-size: .9em; }
   .field input, .field textarea, .select select { background: var(--dots), #0a0a0a; border-radius: 12px; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); font-weight: 600; padding: .55rem .9rem; }
   .field input, .select select { border-radius: 999px; }
   .field :is(input, textarea):hover:not(:disabled), .select select:hover { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px #999; }
-  .field :is(input, textarea):focus, .select select:focus { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 2px var(--acc); }
+  .field :is(input, textarea):focus:not(:disabled), .select select:focus { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 2px var(--acc); }
   /* the shorthand above drops the kit's room for the arrow; italic letters lean right, so a little more */
   .select select { font-weight: 800; font-style: italic; padding-right: 2.3rem; }
-  .select .i { color: #fff; --i-add: 1.3px; }
+  .select .i { visibility: hidden; }
+  .select::after { content: ""; position: absolute; right: 1.05rem; top: 50%; width: 10px; height: 8px; margin-top: -4px; background: #fff; clip-path: polygon(0 0, 100% 0, 50% 100%); pointer-events: none; }
+  .select:has(select:disabled)::after { background: #6e6e6e; }
+  /* its list is open: a ring round it, 3 px off, that grows outward and back like the picked tab */
+  .select.is-open { isolation: isolate; }
+  .select.is-open::before { content: ""; position: absolute; z-index: -1; inset: -4.5px; border-radius: 999px; background: var(--acc); }
+  .select.is-open select { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 3px #050505; }
+  &:not([data-idle], [data-motion="reduced"], [data-motion="0"]) .select.is-open:not(.ov *)::before { --pick-w: 1.05; --pick-y: 1.2; will-change: transform; animation: zzPickFirst .333s, zzPickPulse .667s .567s infinite; }
+
+  /* ── a setting: a grey bar with round ends, its control in the right end ── */
+  .set-rows > .set-row { min-height: 3rem; margin: 3px 0; padding: 5px 5px 5px 1.2rem; border: 0; border-radius: 1.5rem; background: var(--row); box-shadow: inset 0 1px 0 var(--row-edge);
+    --hit-x: 3px; --hit-r: calc(1.5rem - 3px); }
+  .set-rows + .set-rows { border-top: 0; }
   .hint { color: var(--text-3); font-weight: 500; }
 
   /* ── panel: a grey frame holding a black well ── */
@@ -166,7 +223,8 @@
   .cards { gap: .6rem; }
   .card { border-radius: 13px; border: 2.5px solid var(--ink); background: var(--noise), linear-gradient(180deg, var(--card-hi), var(--card-lo)); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .1), 0 3px 0 rgb(0 0 0 / .75); overflow: hidden; }
   .card-btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .12), 0 0 0 2px var(--acc), 0 5px 0 rgb(0 0 0 / .75); }
-  .card.sel { border-color: var(--ink); box-shadow: 0 0 0 3px var(--acc), 0 3px 0 3px rgb(0 0 0 / .75); }
+  /* the ring lies straight on the card's grey rim */
+  .card.sel { border-color: var(--cell-rim); box-shadow: 0 0 0 5px var(--acc); }
   .kv { padding: .38rem 0; }
   .kv + .kv { border-top: 1.5px dashed var(--line); }
   .kv-l { color: var(--text-3); font-weight: 700; }
@@ -203,37 +261,48 @@
   .avatar { background: #0a0a0a; color: #fff; box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px var(--rim); font-style: italic; }
   .avatar.ring { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--acc); }
 
-  /* ── dialog, drawer: framed objects; the close key is a red capsule hanging off the corner ── */
+  /* ── dialog: a black window with one square corner, where its red key sits. drawer: a framed object ── */
   .overlay { background: var(--dots), var(--scrim); backdrop-filter: blur(7px) saturate(.7); padding: 2rem 2.4rem; }
   .dialog, .drawer { border: 3px solid var(--ink); background: var(--noise), linear-gradient(180deg, var(--frame-hi), var(--frame) 3.2rem); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .14), 0 5px 0 #000, 0 24px 60px rgb(0 0 0 / .7); }
-  .dialog { border-radius: 20px; padding: 0 7px 7px; overflow: visible; animation: zzPop var(--dur-slow) var(--ease-spring); }
+  .dialog { padding: 0; border: 1.5px solid var(--win-line); border-radius: 18px 0 18px 18px; background: var(--win); box-shadow: 0 24px 60px rgb(0 0 0 / .7); overflow: visible; animation: zzPop var(--dur-slow) var(--ease-spring); }
   .dialog-h, .drawer-h { padding: .5rem .2rem .5rem .75rem; min-height: 3rem; border: 0; }
   .dialog-h h2, .drawer-h h2 { font-size: 1.15rem; font-weight: 800; font-style: italic; text-shadow: var(--tshadow-sm); letter-spacing: 0; }
+  .dialog-h { padding: .7rem .8rem .7rem 1.4rem; border-bottom: 3px solid var(--win-edge); border-radius: 17px 0 0 0; background: var(--dots), var(--win-h); }
+  .dialog-h h2 { color: var(--win-title); font-style: normal; text-shadow: none; }
   .dialog-h h2 .i { box-sizing: content-box; width: 1.05em; height: 1.05em; padding: .3em; border-radius: 50%; background: var(--yellow); color: #0a0a0a; --i-add: 1.1px; }
-  .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 3.1rem; height: 2.1rem; margin-right: .35rem; border: 3px solid var(--ink); border-radius: 999px; color: #0a0a0a; background: var(--dots-ink), linear-gradient(180deg, var(--red-hi), var(--red)); box-shadow: 0 0 0 1.5px #5a5a5a, 0 3px 0 1px #000; }
-  .dialog-h > .ibtn:last-child .i, .drawer-h > .ibtn:last-child .i { --i-add: 2.1px; width: 1.15rem; height: 1.15rem; }
-  .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: linear-gradient(180deg, #ff7a69, var(--red-hi)); color: #0a0a0a; box-shadow: 0 0 0 2px #fff, 0 3px 0 1px #000; }
-  .dialog-b, .drawer-b { border-radius: 13px; background: var(--dots), var(--well); box-shadow: inset 0 0 0 2px var(--ink), inset 0 4px 12px rgb(0 0 0 / .6); padding: .9rem 1rem 1rem; }
+  .dialog-b, .drawer-b { border-radius: 13px; background: var(--dots), var(--well); box-shadow: inset 0 0 0 2px var(--ink), inset 0 4px 12px rgb(0 0 0 / .6); padding: .9rem calc(1rem - var(--scroll-room)) 1rem 1rem; }
   .dialog-f, .drawer-f { border-top: 0; padding: .6rem .3rem .1rem; background: none; }
+  .dialog-b { margin: .9rem 1.2rem 0; background: var(--win-well); box-shadow: none; }
+  .dialog-f { padding: .8rem 1.2rem 1rem; }
   .overlay-side { padding: .5rem .5rem .5rem 0; }
   .drawer { height: 100%; border-radius: 20px; padding: 0 7px 7px; animation: zzSlide var(--dur-slow) var(--ease-out); }
   .drawer-h > .ibtn:last-child { margin-right: .1rem; }
-  .drawer-b { padding: .9rem 1rem 1.2rem; }
+  .drawer-b { padding: .9rem calc(1rem - var(--scroll-room)) 1.2rem 1rem; }
 
   /* ── popover, menu ── */
   .popover { padding: 5px; border-radius: 14px; border: 2.5px solid var(--ink); background: var(--noise), var(--frame); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .12), 0 4px 0 #000, 0 16px 34px rgb(0 0 0 / .6); animation: zzPop 150ms var(--ease-spring); }
-  .menu { gap: 2px; padding: 3px; border-radius: 9px; background: var(--dots), var(--well); box-shadow: inset 0 0 0 2px var(--ink); }
+  /* a list that opens lies flat on the page, the row pointed at is a pill across it */
+  .popover:has(> .menu) { padding: 4px; border: 0; border-radius: 18px; background: var(--menu); animation: zzListIn .1s cubic-bezier(.2, .7, .4, 1); box-shadow: 0 12px 28px rgb(0 0 0 / .55); }
+  .popover:has(> .menu) { --pop-out: 1; }
+  .pop-out { animation: zzListOut .1s ease-in forwards; }
+  .menu { gap: 2px; padding: 3px; }
   .menu hr { border-top: 1.5px dashed var(--line); margin: .2rem .5rem; }
-  .menu-i { padding: .42rem .7rem; border-radius: 7px; color: var(--well-text); font-weight: 800; font-style: italic; }
+  .menu-i { padding: .42rem .7rem; border-radius: 999px; color: var(--well-text); font-weight: 800; font-style: italic; }
   .menu-i .i { color: var(--text-3); --i-add: .9px; }
-  .menu-i:hover:not(:disabled) { background: var(--dots-ink), var(--acc); color: var(--on-accent); }
+  .menu-i:hover:not(:disabled) { background: var(--acc); color: var(--on-accent); }
   .menu-i:hover:not(:disabled) .i { color: var(--on-accent); }
-  .menu-i.danger, .menu-i.danger .i { color: var(--red-hi); }
+  /* a list to pick from (kit Select, its .menu has role none) opens with a pill on what is picked; the pill goes along with
+     the pointer or the arrow keys */
+  .menu[role="none"] { padding: 0; }
+  .menu[role="none"] > .menu-i { gap: .35rem; padding-inline: .55rem .45rem; }
+  .menu[role="none"]:not(:has(> .menu-i:not(.on):is(:hover, :focus-visible))) > .menu-i.on, .menu[role="none"] > .menu-i:focus-visible { outline: none; color: var(--on-accent); background: var(--acc); }
+  .menu[role="none"]:not(:has(> .menu-i:not(.on):is(:hover, :focus-visible))) > .menu-i.on :is(.i, .menu-c) { color: var(--on-accent); }
+  .menu-i.danger, .menu-i.danger .i { color: var(--danger-ink); }
   .menu-i.danger:hover:not(:disabled) { background: var(--red); color: #0a0a0a; }
   .menu-i.danger:hover:not(:disabled) .i { color: #0a0a0a; }
 
   /* ── toast: a black capsule with a status puck ── */
-  .toast { border-radius: 1.7rem; padding: .45rem .5rem .45rem .5rem; gap: .6rem; background: var(--dots), #0c0c0c; border: 3px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim), 0 4px 0 1px #000, 0 14px 30px rgb(0 0 0 / .55); font-weight: 700; animation: zzToast var(--dur-slow) var(--ease-spring); }
+  .toast { border-radius: 1.7rem; padding: .45rem .5rem .45rem .5rem; gap: .6rem; color: var(--text); background: var(--dots), #0c0c0c; border: 3px solid var(--ring-g); box-shadow: 0 0 0 1.5px var(--rim), 0 4px 0 1px #000, 0 14px 30px rgb(0 0 0 / .55); font-weight: 700; animation: zzToast var(--dur-slow) var(--ease-spring); }
   .toast > .i { box-sizing: content-box; width: 1.05rem; height: 1.05rem; padding: .32rem; border-radius: 50%; background: var(--green); color: #0a0a0a; --i-add: 1.3px; }
   .toast.bad > .i { background: var(--red); color: #0a0a0a; }
   .toast-act { font-style: italic; font-weight: 800; border-radius: 999px; padding: .3rem .8rem; color: var(--on-accent); background: var(--acc); }
@@ -288,16 +357,20 @@
   a { color: var(--yellow-ink); }
 }
 
-/* scrollbars: a thin lime-on-black track */
-[data-theme="zzz"] ::-webkit-scrollbar { width: 10px; height: 10px; }
-[data-theme="zzz"] ::-webkit-scrollbar-thumb { background: #5a5a5a; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
-[data-theme="zzz"] ::-webkit-scrollbar-thumb:hover { background: var(--acc); background-clip: padding-box; border: 3px solid transparent; }
+[data-theme="zzz"] { --scroll: #5a5a5a; --scroll-on: var(--acc); --scroll-press: var(--acc-hi); }
 [data-theme="zzz"] ::selection { background: var(--acc); color: var(--on-accent); }
 /* black controls on the dark sheets need a lighter rim to stand out at 3:1 */
 [data-theme="zzz"]:not([data-scheme="light"]) :is(.toggle-track, .check-box, .search, .field input, .field textarea, .select select, .seg) { --rim: #828282; }
 
 @keyframes zzGlyphs { to { -webkit-mask-position: -117rem 50%; mask-position: -117rem 50%; } }
 @keyframes zzRun { to { transform: translateX(22px); } }
+/* measured frame by frame in the game's own bar */
+@keyframes zzShine { to { opacity: .55; } }
+/* a list is there at once and slides into its place; closing, it goes back up and fades */
+@keyframes zzListIn { from { transform: translateY(-14px); } }
+@keyframes zzListOut { to { transform: translateY(-16px); opacity: 0; } }
+@keyframes zzPickPulse { 0% { transform: none; animation-timing-function: cubic-bezier(.59, .22, .08, .01); } 40% { transform: scale(var(--pick-w), var(--pick-y, 1.32)); animation-timing-function: cubic-bezier(.37, .38, .25, .70); } 65%, 100% { transform: none; } }
+@keyframes zzPickFirst { 0% { transform: none; animation-timing-function: cubic-bezier(.59, .22, .08, .01); } 50% { transform: scale(var(--pick-w), var(--pick-y, 1.32)); animation-timing-function: cubic-bezier(.37, .38, .25, .70); } 100% { transform: none; } }
 @keyframes zzPop { from { opacity: 0; transform: scale(.94) rotate(-.6deg); } }
 @keyframes zzSlide { from { opacity: 0; transform: translateX(3rem) skewX(-3deg); } }
 @keyframes zzToast { from { opacity: 0; transform: translateX(2rem) skewX(-8deg); } }
@@ -309,28 +382,33 @@
   --frame: #e2e2e2; --frame-hi: #ececec; --frame-lo: #d4d4d4; --well: #f7f7f7; --well-hi: #e6e6e6; --rim: #9a9a9a;
   --card-hi: #fff; --card-lo: #ececec; --card-off: #dcdcdc; --tab-hi: #ebebeb; --tab-lo: #d2d2d2; --tab-text: #141414; --tab-shadow: none;
   --stage: #cdcdcd; --bar: #ececec; --bar-line: #c8c8c8; --bar-text: #3a3a3a; --page-h-bg: rgb(238 238 238 / .86); --deco: #b0b0b0;
-  --well-text: #141414; --acc-ink: color-mix(in oklab, var(--acc-dk) 82%, #000); --yellow-ink: #7a5c00;
+  --well-text: #141414; --acc-ink: color-mix(in oklab, var(--acc-dk) 82%, #000); --yellow-ink: #6a5000;
   --tshadow: none; --tshadow-sm: none; --ghost: rgb(0 0 0 / .05);
   --dots: radial-gradient(circle at 1px 1px, rgb(0 0 0 / .07) .85px, transparent 1.1px) 0 0 / 4px 4px;
   --bg: #dcdcdc; --bg-2: #cdcdcd; --surface: #f4f4f4; --surface-2: #e8e8e8; --surface-3: #dadada; --raised: #fff;
   --line: rgb(0 0 0 / .12); --line-2: rgb(0 0 0 / .26);
-  --text: #0d0d0d; --text-2: #383838; --text-3: #565656;
+  --text: #0d0d0d; --text-2: #383838; --text-3: #4e4e4e;
   --ok: #17650f; --warn: #7b4e00; --bad: #ac1a0f; --info: #095d86; --on-bad: #fff;
   --hover: rgb(0 0 0 / .07);
   --shadow: 0 3px 0 rgb(0 0 0 / .3); --shadow-lg: 0 4px 0 rgb(0 0 0 / .55), 0 20px 44px rgb(0 0 0 / .22);
   --scrim: rgb(30 30 30 / .38); --img-bg: #d2d2d2;
+  --row: #fbfbfb; --row-edge: #fff; --menu: #f1f1f1; --menu-on: #dcdcdc; --danger-ink: #ac1a0f;
+  --cell-rim: var(--ink);
+  --win: #ececec; --win-line: #090909; --win-h: #f7f7f7; --win-edge: #cfcfcf; --win-title: #1a1a1a; --win-well: #fff;
 
   .backdrop-wall { filter: invert(.84); }
   .backdrop::after { background: radial-gradient(120% 90% at 60% 40%, transparent 30%, rgb(255 255 255 / .55)); }
   .side { box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .7), 0 4px 0 rgb(0 0 0 / .6), 0 14px 30px rgb(0 0 0 / .18); }
   .page-h { box-shadow: inset 0 -2px 0 var(--bar-line), 0 6px 14px rgb(0 0 0 / .08); }
-  .panel, .dialog, .drawer, .popover, .palette { box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .7), 0 4px 0 rgb(0 0 0 / .6), 0 18px 40px rgb(0 0 0 / .2); }
-  :is(.panel-b, .dialog-b, .drawer-b, .menu, .side-nav, .player-card, .side-game-cur, .palette-list) { box-shadow: inset 0 0 0 2px var(--ink), inset 0 3px 8px rgb(0 0 0 / .08); }
+  .panel, .drawer, .popover:not(:has(> .menu)) { box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .7), 0 4px 0 rgb(0 0 0 / .6), 0 18px 40px rgb(0 0 0 / .2); }
+  .dialog, .palette, .popover:has(> .menu) { box-shadow: 0 0 0 1.5px var(--ink), 0 18px 40px rgb(0 0 0 / .25); }
+  .set-rows > .set-row { box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
+  :is(.panel-b, .drawer-b, .side-nav, .player-card, .side-game-cur) { box-shadow: inset 0 0 0 2px var(--ink), inset 0 3px 8px rgb(0 0 0 / .08); }
   .skel { background: linear-gradient(100deg, #e4e4e4 30%, #f2f2f2 50%, #e4e4e4 70%); background-size: 250% 100%; }
   .empty-i { box-shadow: 0 3px 0 rgb(0 0 0 / .5), 0 0 0 1.5px #8a6f00; }
   /* the light tones are dark, so their sticker tags take white text */
   .badge[class*="t-"]:not(.t-accent) { color: #fff; }
-  ::-webkit-scrollbar-thumb { background: #9a9a9a; background-clip: padding-box; }
+  --scroll: #9a9a9a;
 }
 
 /* other accents for New Eridu (Settings, Appearance) */
@@ -344,6 +422,7 @@
   --acc-text: var(--accent-pick-hi);
   --acc: var(--accent-pick); --acc-hi: color-mix(in srgb, var(--accent-pick) 72%, #fff); --acc-lo: color-mix(in srgb, var(--accent-pick) 86%, #000);
   --acc-dk: var(--accent-pick-dk); --on-accent: var(--accent-pick-on);
+  --shine: color-mix(in srgb, var(--acc) 72%, rgb(from var(--on-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
 }
 /* a pick that hardly shows on the panels (black on dark, white on light): the edge round its fills turns grey */
 [data-theme="zzz"][data-accent-faint] { --acc-dk: #808080; }

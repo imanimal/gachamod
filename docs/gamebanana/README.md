@@ -3,18 +3,31 @@
 Drafts of gachamod's GameBanana pages. Open `posts.html` in a browser (or `npm run dev`, then
 http://localhost:1420/docs/gamebanana/posts.html), pick a game, read it, and use the copy buttons.
 
+The titles and lines come from `docs/brand/brand.md`, the same words the cards, the site and Caimogu use. Change a line
+there first, then here.
+
 ## How the pages fit together
 
 - A GameBanana tool belongs to one game, so each game gets its own page in its Tools section: Genshin, Star Rail,
   ZZZ, WuWa, Endfield and HI3. The community games (PGR, P5X, GF2, Identity V, Stella Sora, Action Taimanin) share
-  one template; only post those once Play and the loader setup work there.
+  one template; only post those once Play and the loader setup work there. The other pages list a community game once
+  its address is in `LINKS`.
 - Every page has the installer. People download from the game they play, and "get it from the Genshin page" loses
   them. JASM, FlairX and Mod Manager Pro do the same.
-- Most of the text is shared. Each page changes the opening, the theme, the example names and the fixes part. Edit
-  the text once in `posts.html` and every page follows.
+- Every page has the same shape: what it is, a line for people new to mods, a line for people with a manager, then a
+  heading, a line or two and a card for each thing it does, one short list for the rest, three steps to start, what to
+  know before downloading, links, whose mods are in the pictures, and the other languages. The English part stays under
+  340 words, not counting that list. A new feature goes in
+  the short list unless it gets a card, and something weaker comes out.
+- `docs/brand/brand.md`, "Pitch", says who the pages speak to. Never name another manager as worse, never write "best".
+- What's true for a game is in `GAMES` at the top of the text: whether swapping mid-game is on by default (`live`), the
+  newest patch in its fix data (`fixTo`), and how many managers it brings mods over from (`from`, `more`, `moves`).
+  A section without its fact isn't shown.
 - To edit on the page, click any text in the summary or body, type, and press Save or Ctrl+S. The change goes into
   the string it came from in `posts.html`, so shared text changes on every page. Under `npm run dev` Save writes the
   file through the dev server; opened as a file, it asks for `posts.html` once (Chrome and Edge) or downloads a copy.
+- "Mods in the pictures" is `MODS` at the top of `posts.html`: only the mods in that page's own pictures.
+  `node docs/brand/credits.mjs` writes it after the pictures were taken again. Never by hand.
 - Each page ends with links to the others. Post all of them, put their addresses in `LINKS` at the top of
   `posts.html`, then paste every body again so each page links to the rest.
 - GameBanana's rule R.11 bans submitting the same thing to several games. Managers do it anyway and their pages stay
@@ -23,57 +36,64 @@ http://localhost:1420/docs/gamebanana/posts.html), pick a game, read it, and use
 
 ## Filling in each page
 
-- Title: gachamod. Summary: the line `posts.html` shows (about 110 characters).
-- File: the installer. GameBanana marks exes "contains exe", which is normal for tools. Add the GitHub releases page
-  as an alternate source once it's public.
+- Title: gachamod. Summary: the line `posts.html` shows (under 110 characters).
+- File: the installer (`gachamod-setup.exe` from the GitHub release). GameBanana marks exes "contains exe", which is
+  normal for tools. Add https://github.com/imanimal/gachamod/releases/latest as an alternate source.
 - Screenshots: the gallery below. At least one is required.
-- Body pictures: host them (the editor's image upload, imgur or postimg), add each address to `IMAGES`, then copy.
-  The copied body says `[picture: ...]` wherever an address is missing. The editor keeps headings, lists, links,
-  `<details>` and `<kbd>`, but drops tables and inline styles.
-- Other languages: GameBanana has one description per page, so each body opens with a line naming the other
-  languages and ends with a collapsed block for each language the app ships in (zh-CN, es, pt-BR, ru). They're
-  short versions, not full translations, and name buttons and pages by the app's own translated labels. Edit them
-  in `LANGS` in `posts.html`. Title and summary stay in English.
-- Credits: in GameBanana's credits module, not the text (rule R.23). List below.
+- Body pictures: host them (the editor's image upload, imgur or postimg), add each address to `IMAGES` by its file name,
+  then copy. The copied body says `[picture: ...]` wherever an address is missing. The editor keeps headings, lists,
+  links, `<details>` and `<kbd>`, but drops tables and inline styles.
+- Other languages: GameBanana has one description per page, so each body names the other languages near the top and ends
+  with a collapsed block for each one (zh-CN, zh-TW, ja, ko, es, pt-BR, ru): the same page, shorter. They name buttons
+  and pages by the app's own translated labels (`src/lib/i18n/<lang>.json`). Edit them in `LANGS` in `posts.html`. Title
+  and summary stay in English.
+- Credits: in GameBanana's credits module, not the text (rule R.23). List below. The mods in the pictures are listed in
+  the text, because the text is what shows them.
 - Embedded media: a YouTube video if you make one.
 - Tags: Windows, development state, Rust and TypeScript.
-- Content rating: none needed while every picture keeps adult mods blurred, which is the app's default.
+- Content rating: none needed. Every mod in the cards is fully dressed.
 - Releases: post a GameBanana Update on every page with the changelog. GameBanana only accepts one when the page's
   file is the new version. Ticking "significant" bumps the page in the game's lists.
 
 ## Pictures
 
-Gallery for each game, in this order. The first one is the thumbnail in GameBanana's lists, so make it the best.
+Every picture is a card: the game's colours, one title, one line and a piece of the app big enough to read
+(`docs/brand/brand.md`, "Cards"). `node docs/brand/render.mjs` captures the app and makes them all; its top comment
+says how to redo only some. They come out as `pictures/<game>-<number>-<card>.jpg`, 1600x900, numbered in gallery
+order. Upload them in that order: the cover is the thumbnail in GameBanana's lists. `pictures/` is ignored by git.
 
-1. Home in the game's theme, with updates showing and a few mods on
-2. Browse filtered to one character
-3. A mod opened from Browse, showing its files and Install
-4. Mods (the library)
-5. A mod's page at Toggles, ideally mid-rebind
-6. The 3D view of a mod with a few toggles
-7. Profiles with hotkeys set
-8. Characters
-9. Fixes with a few mods broken by an update
-10. The plain theme, for people who don't want the game look
+- Genshin: cover, install, swap, toggles, move, profiles, keys
+- ZZZ: cover, install, swap, toggles, fix, move, profiles, keys
+- WuWa: cover, install, toggles, fix, move, profiles
+- Star Rail, Endfield and HI3: cover, install, toggles, move, profiles
+- PGR, P5X, GF2, Identity V, Stella Sora: cover, install, profiles
+- Action Taimanin: none yet
 
-The body uses `home`, `browse`, `profiles`, `mod-keys`, `mod-3d` and `tools`, named `<game>-<picture>` (`ww-browse`).
+The body shows install, swap, toggles, fix, move and profiles where the game has the card. A game without one has no picture
+there, never another game's. The list is `KINDS` in `docs/brand/cards.mjs`; when it changes, change `SHOTS` at the top
+of `posts.html` and `CARDS` in `docs/caimogu/posts.html` to match.
 
 Moving pictures sell it better than another still. Worth making: a GIF from Install in Browse to the mod showing up in
-Mods (under 10 seconds), a clip of a profile hotkey changing skins in the game, and a key being rebound.
-
-`shots/` holds drafts from the browser demo: fake libraries, a stand-in 3D model, and empty libraries for Star Rail, HI3, Endfield and the community games. They're
-ignored by git. Retake them from the finished app with a real library. For the demo,
-`node docs/gamebanana/shoot.mjs docs/gamebanana/shots` takes them all at 1600×900 while `npm run dev` runs.
+Mods (under 10 seconds), a clip of a skin changing in the game from the F7 menu with no F10, and a mod dragged from
+Browse onto a character.
 
 ## Check before posting
 
-- Fixes: the pages say most broken mods get fixed in one click. Try it after a real update in each game, and check
-  what each game's data covers (`docs/fixers.md`). Endfield has no data and HI3 has no fixer, so their pages say so.
-- Profile hotkeys switching and reloading mods in each game.
-- The app's update check reads the GitHub releases of `imanimal/gachamod`, which is private. Make the releases public
-  before launch or the check never finds anything.
-- Switching skins without F10, GameBanana sign-in and extensions: check each one in the app, then add a line for it
-  to the "Everything else" list.
+- `fixTo` in `GAMES` is the newest patch with hash pairs in `crates/gacha-core/data/fixes/<game>.json`. Genshin's data
+  stops at 5.4 (the game is at 7.2) and Star Rail's at 3.4, and the pages say so. Raise it when the data grows. Try a
+  fix after a real update in each game (`docs/fixers.md`). Endfield has no data and HI3 has no fixer, so neither page has a fix section.
+- `more` is the managers in "Imported" of `docs/managers.md` whose Games column has the game, minus the ones in `from`.
+  Recount when that table changes. IMM's and No Reload Mod Manager's mods move instead of being copied, so Undo can't
+  bring those back (`src/lib/bringIn.ts`).
+- Swapping mid-game is on by default in Genshin and ZZZ (`CHECKED` in `crates/gacha-core/src/live.rs`). Once another game
+  checks out, set `live: true` for it in `GAMES`, here and in `docs/caimogu/posts.html`.
+- Toggles: gachamod keeps a mod's saved toggle values when it's turned off and writes them back when it's turned on
+  (`crates/gacha-core/src/library.rs`, "Saved options"). While the game runs they wait until it
+  closes (`library::game_closed`), so a mod turned on mid-game and loaded with F10 shows its defaults until the next start.
+  That's why the pages say "next time you play", not "next time you turn it on". Only values the mod's author made the game save (`persist`) can be kept.
+- "Shuffle your skins" is a setting, off by default (Settings, Mods, Shuffle outfits).
+- Setting up XXMI from the app has only run against the demo (`docs/testing.md`, "Still to check: installing XXMI from
+  the app"), and every page says it does that. Try it on a PC without XXMI first.
 - After the first release, ask GameBanana staff for 1-click install and Remote Install (their wiki page 1999). The app
   already handles both; `docs/research.md` section 2.6 has the formats. Tell them: scheme `gachamod`, link
   `gachamod:<archive URL>,Mod,<modId>` (or `gachamod://gb/Mod/<modId>/<archive URL>`), Remote Install alias

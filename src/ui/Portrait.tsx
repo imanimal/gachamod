@@ -2,7 +2,7 @@
 // otherwise, initials when neither loads. Owner: skeleton.
 import { useEffect, useState, type CSSProperties } from "react";
 import type { GameId } from "../lib/api";
-import { usePortrait } from "../lib/portraits";
+import { toneOf, usePortrait } from "../lib/portraits";
 import { LazyImg } from "./LazyImg";
 
 /** `wait` says what is loading while a new picture comes in, in a pill at the bottom (LazyImg); for big portraits. */
@@ -16,7 +16,7 @@ export function Portrait({ game, name, icon, size = 40, className, square, ring,
   const src = p.src && broken !== p.src ? p.src : icon && broken !== icon ? icon : null;
   return (
     <span className={`portrait avatar${square ? " square" : ""}${ring ? " ring" : ""}${p.sharp && src === p.src ? " sharp" : " soft"}${className ? ` ${className}` : ""}`}
-      style={{ width: dim, height: dim } as CSSProperties} title={title}>
+      data-tone={toneOf(name)} style={{ width: dim, height: dim } as CSSProperties} title={title}>
       {src
         ? <LazyImg src={src} alt="" decoding="async" draggable={false} wait={wait} onError={() => setBroken(src)}
             style={src === p.src ? p.style : undefined} />

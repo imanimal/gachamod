@@ -11,33 +11,36 @@ import { Backdrop } from "./ui/Deco";
 import { ContextMenuHost, menuForFocus } from "./ui/ContextMenu";
 import { about as aboutApi, app as appApi, appUpdate, errorText, games as gamesApi, isPackFile, queue as queueApi, settings as settingsApi, shell as shellApi, type GoEvent, type Opened } from "./lib/api";
 import { held } from "./lib/tauri";
-import { reviewUnsurePref } from "./screens/settings/automatic";
-import { allGames, back, currentGame, emitApp, forward, go, onRoute, currentRoute, patchGame, refreshGames, setGame, setOnlyGame, takeRestoreScroll, useDailyGames, useGame, useGames, useNav, useRoute, type View } from "./lib/store";
+import { nextStep, putBack, withUndo } from "./screens/downloads/nextStep";
+import { allGames, currentGame, emitApp, go, onRoute, currentRoute, patchGame, refreshGames, setGame, setOnlyGame, takeRestoreScroll, useDailyGames, useGame, useGames, useNav, useRoute, type View } from "./lib/store";
 import { applyGameTheme, setThemePick, themePick, watchSystemScheme } from "./lib/theme";
 import { chillPref, HIDDEN_THEME, onKonami, watchKonamiKeys } from "./lib/fun";
 import { Seasonal } from "./ui/Seasonal";
 import { rememberScreen, screenKey, warmScreens, warmUp } from "./lib/warmup";
 import { refreshGameData } from "./lib/remoteGames";
-import { installKeys } from "./lib/keys";
+import { installKeys, refuse } from "./lib/keys";
 import { installGamepad } from "./lib/gamepad";
 import { installUndoKeys } from "./lib/history";
+import { opened, pressed } from "./lib/clickWait";
 import { applyTextSize, applyZoom, installZoomKeys } from "./lib/zoom";
 import { Titlebar } from "./shell/Titlebar";
 import { Sidebar } from "./shell/Sidebar";
 import { CommandPalette } from "./shell/CommandPalette";
 import { CloseAsk } from "./shell/CloseAsk";
 import { ShortcutGroups } from "./shell/Shortcuts";
-import { installGlobalInput } from "./shell/globalInput";
+import { goBack, goForward, installGlobalInput } from "./shell/globalInput";
 import { introSearch, openPalette, setHelpOpen, toggleHelp, toggleSide, useHelpOpen, useSideCollapsed } from "./shell/state";
 import { doneHint } from "./shell/hints";
 import { KEY_VIEWS, viewLabel } from "./shell/names";
 import "./shell/commands";
+import "./shell/hiddenCommands";
 import { AiHost } from "./screens/ai/AiHost";
 import { Home } from "./screens/home/Home";
 import { Library } from "./screens/library/Library";
 import { Browse } from "./screens/browse/Browse";
 import { Downloads } from "./screens/downloads/Downloads";
 import { OnlineOverlays } from "./screens/browse/OnlineOverlays";
+import { HotkeyAsk } from "./screens/profiles/HotkeyAsk";
 import { Profiles } from "./screens/profiles/Profiles";
 import { NewProfileHost } from "./screens/profiles/ProfileEditor";
 import { Settings } from "./screens/settings/Settings";
@@ -51,12 +54,15 @@ import "./lib/places";
 import { ModtoolsOverlays } from "./screens/modtools/ModtoolsOverlays";
 import { afterInstall } from "./screens/library/afterInstall";
 import { watchKeyClashes } from "./screens/ingame/otherKeys";
+import { installKeyNames } from "./screens/ingame/keyDesc";
+import { saveMenuWords } from "./screens/ingame/menuWords";
 import { installSmoothScroll } from "./lib/smoothScroll";
+import { installQuietBars } from "./ui/quietBars";
 import { installModSubWatch } from "./lib/subscriptions";
 import { followGame, isPlayLink, quickstart } from "./screens/home/quickstart";
-import { splashReady } from "./splash/splash";
+import { WaitTip } from "./ui/WaitTip";
+import { appReady, splashOver } from "./splash/splash";
 import { t } from "./lib/i18n";
-import { settingPlace } from "./lib/where";
 
 
 export function App() {
@@ -75,6 +81,8 @@ export function App() {
   const ready = games.some((g) => g.modsDir);
   const sawSetup = useRef(false);
   const viewRef = useRef<HTMLElement>(null);
+  // a page is the answer to the press that opened it: what it reads as it draws shows on the page, not on that press
+  useLayoutEffect(opened, [route, game?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // the overlays that take links and files (OnlineOverlays, ModtoolsOverlays) mount once the games are read: what the
   // app was started with waits for them, or a 1-click link that started gachamod would go to no one
   const overlaysUp = useRef<{ promise: Promise<void>; done: () => void } | null>(null);
@@ -88,9 +96,9 @@ export function App() {
     catch (e) { setStartError(errorText(e)); setLoaded(true); setLooked(true); return; }
     setStartError(null);
     setLoaded(true);
-    void refreshGameData();
+    void splashOver.then(() => refreshGameData());
     const first =(await settingsApi.get("onboarded").catch(() => null)) !== "1";
-    // the games picked in setup, when main.tsx didn't take them: one is one-game mode, two or more are the sidebar
+    // the games picked in setup, when boot.tsx didn't take them: one is one-game mode, two or more are the sidebar
     // (the backend showed them, so the list is read again), and gachamod opens on the first
     const picked = await aboutApi.setupGames().catch(() => []);
     const named = picked[0];
@@ -106,14 +114,14 @@ export function App() {
     introSearch();
   }).current;
   useEffect(() => { void start(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // the first page is there: the opening can play over it
+  useEffect(() => { if (loaded) appReady(); }, [loaded]);
   // a later read that worked (Look again, the setup page's own checks) sets a new list: nothing is failing any more,
   // even when that list is empty
   useEffect(() => { setStartError(null); }, [games]);
   // children's effects run first, so the overlays are listening by now (a failed start lets them through too)
   const overlaysShown = games.length > 0;
   useEffect(() => { if (overlaysShown || startError !== null) overlaysUp.current?.done(); }, [overlaysShown, startError]);
-  // the opening screen plays once the games are read and the first screen is drawn (splash/splash.ts)
-  useEffect(() => { if (loaded) splashReady(); }, [loaded]);
   // the setup page made a game ready: that was the first start
   useEffect(() => {
     if (!ready && looked) sawSetup.current = true;
@@ -130,6 +138,7 @@ export function App() {
 
   // the mouse wheel: which box a gesture scrolls, and notches that glide (lib/smoothScroll.ts)
   useEffect(() => installSmoothScroll(), []);
+  useEffect(() => installQuietBars(), []);
   useEffect(() => installModSubWatch(), []);
 
   // Settings, Fun extras: chill mode, and the Konami code, which reveals a hidden theme (lib/fun.ts)
@@ -148,8 +157,8 @@ export function App() {
   useEffect(() => { applyGameTheme(game); }, [game?.id, game?.theme, game?.accent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => watchSystemScheme(currentGame), []);
 
-  // first open of a game this session: its character list and a scan, in the background, and each screen's pictures
-  // fetched and decoded while the opening screen shows
+  // first open of a game this session: its character list and a scan, and each screen's pictures fetched and decoded,
+  // all in the background
   useEffect(() => { if (game) { void warmUp(game); warmScreens(game.id, currentRoute()); } }, [game?.id, game?.modsDir]); // eslint-disable-line react-hooks/exhaustive-deps
   // what each screen shows in view, for the next start's warmScreens
   const screenNow = screenKey(route);
@@ -159,10 +168,14 @@ export function App() {
   useEffect(() => held(gamesApi.onState((p) => { patchGame(p.game, { running: p.running }); })), []);
   // another app's key that is also gachamod's (Medal's screenshot key and the skin menu's): ask in a toast
   useEffect(() => (loaded ? watchKeyClashes() : undefined), [loaded]);
+  // the key list the game draws says what the mods' descriptions call their keys (screens/ingame/keyDesc.ts)
+  useEffect(() => (loaded ? installKeyNames() : undefined), [loaded]);
 
-  // the tray icon's menu, in this language, for when gachamod runs in the background (src-tauri background.rs)
+  // the tray icon's menu, in this language (src-tauri background.rs)
   useEffect(() => {
-    settingsApi.set("tray.labels", JSON.stringify({ open: t("Open gachamod"), play: t("Quickstart"), quit: t("Quit gachamod") })).catch(() => {});
+    settingsApi.set("tray.labels", JSON.stringify({ open: t("Open gachamod"), play: t("Quickstart"), quit: t("Quit gachamod") })).then(() => appApi.trayWords()).catch(() => {});
+    // and the words of the menu the game draws
+    void saveMenuWords();
   }, []);
 
   // the quickstart shortcut starts the game open now, so its icon becomes that game's
@@ -184,8 +197,8 @@ export function App() {
     };
     // asked once the listeners are in place: from then on the backend sends events instead of keeping them
     const listening = [
-      appApi.onDeepLink((p) => open({ kind: "link", url: p.url })),
-      appApi.onOpenFile((p) => open({ kind: "file", path: p.path })),
+      appApi.onDeepLink((p) => pressed("link", () => open({ kind: "link", url: p.url }))),
+      appApi.onOpenFile((p) => pressed("file", () => open({ kind: "file", path: p.path }))),
       // the menu over a game handed a page or an AI job to this window, which is in front now (overlay.rs)
       appApi.onGo(goTo),
     ];
@@ -200,16 +213,15 @@ export function App() {
       ...listening.map(held),
       held(appApi.onToast((p) => {
         const o = p.open;
-        const review = p.review;
-        if (review) {
-          void reviewUnsurePref.ready.then(() => {
-            if (!reviewUnsurePref.get()) return;
-            toast(t("gachamod wasn't sure where some of this mod's files go. Check the folder against the mod's install steps"), false,
-              { label: t("Review files"), run: () => { shellApi.openPath(review).catch((e) => toast(errorText(e), true)); } },
-              { label: t("Don't show again"), run: () => void reviewUnsurePref.set(false, t("Stopped asking about files gachamod can't place"), true, undefined, settingPlace("set-review-unsure")) });
-          });
+        // not a mod for the game's loader: what gachamod can do with it, and the file
+        const e = p.elsewhere;
+        if (e) {
+          const file = e.file, showFile = file ? { label: t("Show file"), run: () => { shellApi.revealPath(file).catch((x) => toast(errorText(x), true)); } } : undefined;
+          const step = nextStep(e.item, e.game, e.next);
+          if (step) toast(p.text, true, { label: step.label, run: () => void step.run() }, showFile); else toast(p.text, true, showFile);
+          return;
         }
-        if (o && p.installed?.length) { void afterInstall(p.text, o.game, p.installed); return; }
+        if (o && p.installed?.length) { void afterInstall(p.text, o.game, p.installed, p.asSent); return; }
         // nowhere to install: offer the loader (or a fresh look) and retry, not a dead end
         const f = p.failed, fg = f && allGames().find((g) => g.id === f.game);
         if (f && fg && !fg.modsDir) {
@@ -224,6 +236,7 @@ export function App() {
           toast(p.text, !!p.bad, { label: f?.file ? t("Show file") : t("Show folder"), run: () => { shellApi.revealPath(show).catch((e) => toast(errorText(e), true)); } }, retry);
           return;
         }
+        if (o && p.undo) { toast(withUndo(p.text), false, putBack(o.game, p.undo, t("Put the mod's own files back")), viewMod(o.game, o.modId)); return; }
         toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId) : retry);
       })),
       // an update downloaded in the background (commands/app.rs); a revert goes back to an earlier version
@@ -262,12 +275,15 @@ export function App() {
       const list = shownRef.current;
       const i = list.findIndex((g) => g.id === currentGame()?.id);
       const n = list[(i + d + list.length) % list.length];
-      if (n) setGame(n.id);
+      if (n && n.id !== currentGame()?.id) setGame(n.id); else toast(t("There's no other game to switch to"), "info");
     };
     // Set up shares the play-btn class but installs things, so it never answers a shortcut
-    const play = () => (document.querySelector(".side .play-btn:not(.play-setup)") as HTMLElement | null)?.click();
+    const play = () => {
+      const b = document.querySelector<HTMLButtonElement>(".side .play-btn");
+      if (!b) toast(t("Set up a game first"), "info"); else if (b.disabled || b.matches(".play-setup")) refuse(b); else b.click();
+    };
     const offKeys = installKeys({
-      views: KEY_VIEWS, go: (v) => go(v as View), help: toggleHelp, back: () => back(), forward: () => forward(), nextGame, play,
+      views: KEY_VIEWS, go: (v) => go(v as View), help: toggleHelp, back: goBack, forward: goForward, nextGame, play,
       palette: (typed) => openPalette(typed, !!typed), sidebar: toggleSide, menu: menuForFocus,
     });
     const offPad = installGamepad({
@@ -278,7 +294,7 @@ export function App() {
         const cur = KEY_VIEWS.indexOf(routeRef.current);
         go(KEY_VIEWS[cur < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (cur + d + KEY_VIEWS.length) % KEY_VIEWS.length]!);
       },
-      nextGame, back: () => back(), play, menu: menuForFocus, palette: () => openPalette(),
+      nextGame, back: goBack, play, menu: menuForFocus, palette: () => openPalette(),
     });
     const offMouse = installGlobalInput();
     const offUndo = installUndoKeys();
@@ -292,9 +308,14 @@ export function App() {
 
   // Back and Forward bring the page back where it was scrolled, panes that scroll by themselves too (data-keep-scroll).
   // Screens load in steps and Settings turns to its page first, so try for a moment
+  const pageNow = `${game?.id}|${screenKey(route)}|${route.ext ?? ""}`;
+  const pageWas = useRef(pageNow);
   useLayoutEffect(() => {
     const want = takeRestoreScroll();
     const el = viewRef.current;
+    const other = pageWas.current !== pageNow;
+    // another page of the same screen (a creator's from Browse, a character's from Mods) starts at its top
+    if (!want && other && el && el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "instant" });
     if (!want || !el) return;
     let raf = 0;
     const until = performance.now() + 1200;
@@ -319,18 +340,24 @@ export function App() {
     el.addEventListener("wheel", stop, { once: true, passive: true });
     return () => { stop(); el.removeEventListener("wheel", stop); };
   }, [nav.n]);
+  // after it: a page that fills in its own tab is still the same page
+  useLayoutEffect(() => { pageWas.current = pageNow; }, [pageNow]);
 
   // focus never drops to the page body: a new screen takes it (Tab starts there), and a focused control that goes away
   // (Attempt fix, Play anyway) hands it to the nearest one left
   const mainKey = `${game?.id}-${route.view}${route.ext ? `-${route.ext}` : ""}`;
+  // (in the next frame: focusing lays the page out, which its first frame does anyway once everything has mounted)
   useLayoutEffect(() => {
-    const a = document.activeElement;
-    if (!a || a === document.body || !a.isConnected) viewRef.current?.focus({ preventScroll: true });
+    const raf = requestAnimationFrame(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.isConnected) viewRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [mainKey, route.character, nav.n]);
   useEffect(() => keepFocus(), []);
 
   const view = route.view;
-  const screen = !loaded ? <Waiting className="nogame" what={t("Reading your games")} />
+  const screen = !loaded ? <Waiting className="nogame" what={t("Reading your games")}><WaitTip start /></Waiting>
     : !ready && view !== "settings" && view !== "extensions" ? <SetupPage looking={!looked} error={startError} retry={start} />
     : view === "home" ? <Home />
     : view === "library" ? <Library />
@@ -371,6 +398,7 @@ export function App() {
         </Dialog>
       )}
       <Seasonal />
+      <HotkeyAsk />
       <ContextMenuHost />
       <CloseAsk />
       <Toasts />
@@ -394,9 +422,15 @@ function keepFocus() {
     last = tg; region = r.classList.contains("view") ? ".app > .view" : r.classList.contains("side") ? ".app > .side" : ".app > .titlebar";
     at = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
   };
+  let raf = 0;
+  // in the next frame: this measures every control in the region, and the page may still be drawing
   const check = () => {
     if (!last || last.isConnected) return;
     last = null;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(place);
+  };
+  const place = () => {
     const a = document.activeElement;
     if (a && a !== document.body) return;
     const root = document.querySelector<HTMLElement>(region);
@@ -415,7 +449,7 @@ function keepFocus() {
   const app = document.querySelector(".app");
   if (app) obs.observe(app, { childList: true, subtree: true });
   document.addEventListener("focusin", onIn);
-  return () => { obs.disconnect(); document.removeEventListener("focusin", onIn); };
+  return () => { cancelAnimationFrame(raf); obs.disconnect(); document.removeEventListener("focusin", onIn); };
 }
 
 function useLatest<T>(v: T) { const r = useRef(v); r.current = v; return r; }

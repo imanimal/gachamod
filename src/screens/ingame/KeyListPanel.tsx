@@ -5,28 +5,32 @@ import { useMemo, useState } from "react";
 import { errorText, keyList, type GameId, type KeyListSettings, type ModKeyList } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
+import type { NsfwMode } from "../../lib/prefs";
 import { go } from "../../lib/store";
 import { Badge, Button, Checkbox, Panel, SearchField, Segmented, Skeleton, Toggle } from "../../ui/kit";
-import { TilePic, useAdultBlur } from "./TilePic";
+import { TilePic, useAdultView } from "./TilePic";
 import { toast } from "../../ui/toast";
 import { menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { HotkeyField } from "../profiles/HotkeyField";
 import { keyHits, saveKeyList, useKeyList } from "./KeyListParts";
 import { descName, useDescKeys } from "./keyDesc";
 import type { DescKey } from "../../lib/keybinds";
+import { useBatched } from "../library/useBatched";
 
 const MENUS_TIP = t("Stops listing every mod that shows a key menu in game, now and for mods added later");
 const ALL_TIP = t("Stops listing every mod here. Tick Listed on a mod to show it again");
 
 export function KeyListPanel({ game }: { game: GameId }) {
   const kl = useKeyList(game);
-  const { list } = kl;
-  const blurOf = useAdultBlur(game);
+  // the mods the game has: one whose folder is off can't show in game
+  const list = useMemo(() => (kl.list ? { ...kl.list, mods: kl.list.mods.filter((m) => m.loaded) } : null), [kl.list]);
+  const viewOf = useAdultView(game);
   const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const words = q.trim().toLowerCase();
-  const desc = useDescKeys(list?.mods ?? []);
+  const desc = useDescKeys(list?.mods ?? [], game);
   const found = useMemo(() => list?.mods.filter((m) => keyHits(m, words, (r) => descName(r, desc.get(m.modId)))) ?? [], [list, words, desc]);
+  const { limit, more, sentinel } = useBatched(found.length, words);
 
   // the same save as the key list's key in Settings > Hotkeys
   const save = async (next: KeyListSettings) => {
@@ -86,9 +90,10 @@ export function KeyListPanel({ game }: { game: GameId }) {
   const s = list.settings;
   const menusListed = list.mods.some((m) => m.ownHelp && m.listed);
   const anyListed = list.mods.some((m) => m.listed);
+  const menusTip = menusListed ? MENUS_TIP : t("No listed mod has a menu"), allTip = anyListed ? ALL_TIP : t("Every mod is left out already");
   const bulk: MenuEntry[] = [
-    { label: t("Leave out mods with menus"), icon: "hide", disabled: !menusListed || !!busy, title: MENUS_TIP, onClick: () => void leaveOutMenus() },
-    { label: t("Leave out all"), icon: "x", disabled: !anyListed || !!busy, title: ALL_TIP, onClick: () => void leaveOutAll() },
+    { label: t("Leave out mods with menus"), icon: "hide", disabled: !menusListed || !!busy, title: menusTip, onClick: () => void leaveOutMenus() },
+    { label: t("Leave out all"), icon: "x", disabled: !anyListed || !!busy, title: allTip, onClick: () => void leaveOutAll() },
   ];
   return (
     <Panel id="keylist" title={t("Key list in game")} icon="keyboard" count={list.mods.length || undefined}>
@@ -108,7 +113,7 @@ export function KeyListPanel({ game }: { game: GameId }) {
             <div className="kl-opts-row">
               <span className="kl-opts-l">{t("Where it shows")}</span>
               <Segmented label={t("Where it shows")} size="sm" value={s.style} disabled={busy === "settings"} onChange={(style) => void save({ ...s, style })} options={[
-                { value: "window", label: t("Over the game"), title: t("The Keys tab of gachamod's menu over the game, which {key} opens. In exclusive fullscreen the game always draws it", { key: s.key }) },
+                { value: "window", label: t("Over the game"), title: t("The Keys tab of gachamod's menu over the game, which {key} opens", { key: s.key }) },
                 { value: "game", label: t("Inside the game"), title: t("The game draws it in the top right corner and it stays there while you play. Also works in exclusive fullscreen") },
               ]} />
             </div>
@@ -121,8 +126,8 @@ export function KeyListPanel({ game }: { game: GameId }) {
           <div className="kl-h">
             <h3>{t("Mods with keys")}</h3>
             {list.mods.length > 0 && <>
-              <Button size="sm" variant="ghost" icon="hide" disabled={!menusListed || !!busy} busy={busy === "menus"} onClick={() => void leaveOutMenus()} title={MENUS_TIP}>{t("Leave out mods with menus")}</Button>
-              <Button size="sm" variant="ghost" icon="x" disabled={!anyListed || !!busy} busy={busy === "all"} onClick={() => void leaveOutAll()} title={ALL_TIP}>{t("Leave out all")}</Button>
+              <Button size="sm" variant="ghost" icon="hide" disabled={!menusListed || !!busy} busy={busy === "menus"} onClick={() => void leaveOutMenus()} title={menusTip}>{t("Leave out mods with menus")}</Button>
+              <Button size="sm" variant="ghost" icon="x" disabled={!anyListed || !!busy} busy={busy === "all"} onClick={() => void leaveOutAll()} title={allTip}>{t("Leave out all")}</Button>
               <SearchField value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a mod, character, or key")} />
             </>}
           </div>
@@ -130,7 +135,8 @@ export function KeyListPanel({ game }: { game: GameId }) {
             : !found.length ? <p className="muted kl-none">{t("No mod, character, or key matches that.")}</p>
             : (
               <ul className="kl-list">
-                {found.map((m) => <KeyModRow key={m.modId} m={m} desc={desc.get(m.modId)} own={s.own} busy={busy === m.modId} blur={blurOf(m.modId, m.name)} onChoose={(v) => void choose(m, v)} bulk={bulk} />)}
+                {found.slice(0, limit).map((m) => <KeyModRow key={m.modId} m={m} desc={desc.get(m.modId)} own={s.own} busy={busy === m.modId} view={viewOf(m.modId, m.name)} onChoose={(v) => void choose(m, v)} bulk={bulk} />)}
+                {more && <li ref={sentinel} style={{ height: 1 }} aria-hidden="true" />}
               </ul>
             )}
         </>
@@ -139,7 +145,7 @@ export function KeyListPanel({ game }: { game: GameId }) {
   );
 }
 
-function KeyModRow({ m, desc, own, busy, blur, onChoose, bulk }: { m: ModKeyList; desc: DescKey[] | undefined; own: boolean; busy: boolean; blur: boolean; onChoose: (listed: boolean | null) => void; bulk: MenuEntry[] }) {
+function KeyModRow({ m, desc, own, busy, view, onChoose, bulk }: { m: ModKeyList; desc: DescKey[] | undefined; own: boolean; busy: boolean; view: NsfwMode; onChoose: (listed: boolean | null) => void; bulk: MenuEntry[] }) {
   const facts = [m.character, tn(m.rows.length, "{n} key", "{n} keys"), m.showing ? t("showing now") : null].filter(Boolean).join(", ");
   const auto = m.ownHelp && !own;
   const items = (): MenuEntry[] => [
@@ -151,7 +157,7 @@ function KeyModRow({ m, desc, own, busy, blur, onChoose, bulk }: { m: ModKeyList
   ];
   return (
     <li className="kl-mod" onContextMenu={menuHandler(items)}>
-      <span className={`kl-thumb${blur ? " blur" : ""}`}><TilePic preview={m.preview} thumb={m.thumb} /></span>
+      <span className={`kl-thumb${view === "blur" ? " blur" : ""}`}><TilePic view={view} preview={m.preview} thumb={m.thumb} /></span>
       <span className="kl-name">
         <button type="button" className="kl-link" title={t("Open in Mods")} onClick={() => go({ view: "library", modId: m.modId })}>{m.name}</button>
         <span className="hint" title={m.rows.map((r) => t("{keys}: {what}", { keys: r.keys.reduce((a, b) => t("{a} or {b}", { a, b })), what: descName(r, desc) ?? r.what })).join("\n")}>{facts}</span>

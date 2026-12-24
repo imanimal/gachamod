@@ -18,10 +18,12 @@ export interface Scenario {
   blockedSplit: boolean;
   /** The new problem checks show on some mods (second copy of a library, missing library, FPS cost). */
   newChecks: boolean;
+  /** Honkai Impact 3rd is installed, with its seeded mods. */
+  hi3: boolean;
 }
 
 const KEY = "gm.demo.scenario";
-const DEFAULTS: Scenario = { imm: true, nrmm: true, others: true, running: false, blockedSplit: false, newChecks: true };
+const DEFAULTS: Scenario = { imm: true, nrmm: true, others: true, running: false, blockedSplit: false, newChecks: true, hi3: false };
 
 function read(): Scenario {
   try { return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Scenario>) }; } catch { return { ...DEFAULTS }; }
