@@ -5,9 +5,9 @@ community games (PGR, P5X, GF2, Identity V, Stella Sora, Action Taimanin).
 
 | File | What it is |
 | --- | --- |
-| `posts.html` | the English text (`EN`), what's true per game (`GAMES`), and the page to read, edit and copy them. Open it in a browser |
+| `posts.html` | the English text (`EN`, the form's other fields in `HEAD`, one page's own wording in `ONLY`, lines left out in `GONE`), what's true per game (`GAMES`), and the page to read, edit and copy them. Open it in a browser |
 | `lang/<code>.js` | the same texts in seven languages. `lang/README.md` has the rules and the English of every text |
-| `build.mjs` | checks everything and writes the finished pages to `out/`: `<game>.html`, `<game>.title.txt`, `<game>.summary.txt` |
+| `build.mjs` | checks everything and writes the finished pages to `out/`: `<game>.html`, `<game>.title.txt`, `<game>.summary.txt`, `<game>.feedback.html`, `<game>.file.txt` |
 | `pictures/` | the cards, made by `docs/brand/render.mjs` |
 
 ```
@@ -33,8 +33,9 @@ code: F7 on by default (live.rs), the newest patch in the fix data, the count of
 - Never name another manager as worse, never write "best" or "safe". Not a word about bans.
 - "Mods in the pictures" is `MODS`, written by `node docs/brand/credits.mjs` after the pictures were taken again. `SHOTS` is
   written by `build.mjs` from the folder. Neither by hand.
-- To edit on the page, click any English text, type, and press Save or Ctrl+S. Shared text changes on every page. Under
-  `npm run dev` Save writes the file; opened as a file, the page asks for `posts.html` once (Chrome and Edge) or downloads a copy.
+- To edit on the page, click any English text and type. "Every page" or "Only this page" says where it changes; Remove line,
+  Put a line back and Undo do what they say. Under `npm run dev` it saves by itself; opened as a file, Save asks for
+  `posts.html` once (Chrome and Edge) or downloads a copy. The other languages have to follow by hand in `lang/`.
 - Each page lists the others in a fold. Once all are up, put their addresses in `LINKS`, build and paste every body again.
 - GameBanana's rule R.11 bans submitting the same thing to several games. Managers do it anyway and their pages stay
   up. If a moderator objects, keep the Genshin page whole and cut the others down to the opening plus a link to it

@@ -6,7 +6,7 @@
 <title>GameBanana pages</title>
 <style>
   :root {
-    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --accent: #5b4fd6;
+    color-scheme: light dark; --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --accent: #5b4fd6;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { --bg: #141416; --panel: #1d1d20; --text: #e9e9ec; --muted: #9a9aa2; --line: #333338; --accent: #a89dff; }
@@ -50,6 +50,18 @@
   .editbar button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 14px; cursor: pointer; }
   .editbar button:disabled { opacity: .5; cursor: default; }
   .editbar .dirty { color: var(--accent); }
+  .editbar .two { display: flex; }
+  .editbar .two button { border-radius: 6px 0 0 6px; }
+  .editbar .two button + button { border-radius: 0 6px 6px 0; margin-left: -1px; }
+  .editbar .two button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; z-index: 1; }
+  .editbar select { max-width: 150px; }
+  [hidden] { display: none !important; }
+  .post { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 12px; }
+  .post a { color: var(--accent); }
+  .post label { display: flex; align-items: center; gap: 8px; flex: 1 1 320px; color: var(--muted); }
+  .post input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  .suite h1.top, .suite .lead { display: none; }
+  .suite .wrap { padding-top: 12px; }
   .ed { border-radius: 3px; outline: none; }
   .ed:hover, .ed:focus { background: rgba(127, 127, 127, .16); }
   .ed:focus { box-shadow: 0 0 0 2px var(--accent); }
@@ -57,12 +69,13 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>GameBanana pages</h1>
+  <h1 class="top">GameBanana pages</h1>
   <p class="lead">One page per game, in the order to post them. Pick a game, then copy each field into GameBanana's form. "Copy HTML" goes into the editor's source view, "Copy formatted" into the editor itself.</p>
   <nav id="tabs" aria-label="Game"></nav>
   <div class="field" id="pickRow" hidden>
     <label>Community game <select id="pick"></select></label>
   </div>
+  <div class="post"><a id="form" target="_blank" rel="noopener">Open GameBanana's form</a><label>Posted at <input id="link" type="url" placeholder="https://gamebanana.com/tools/..." spellcheck="false"></label></div>
   <section class="field"><h2>Title <button type="button" class="copy" data-copy="title">Copy</button></h2><div id="title"></div></section>
   <section class="field"><h2>Summary <button type="button" class="copy" data-copy="summary">Copy</button></h2><div id="summary"></div><small id="count"></small></section>
   <section class="field">
@@ -74,6 +87,8 @@
     </div>
     <div class="gb-page"><article class="gb" id="body"></article><div class="foldline">GameBanana folds the text here</div></div>
   </section>
+  <section class="field"><h2>Feedback instructions <button type="button" class="copy" data-copy="feedback">Copy</button></h2><div id="feedback"></div></section>
+  <section class="field"><h2>File description <button type="button" class="copy" data-copy="file">Copy</button></h2><div id="file"></div></section>
 </div>
 
 <script src="lang/zh-CN.js"></script>
@@ -87,6 +102,8 @@
 // ── Fill these in as pages go up ──
 // Each page's address once it's posted. Empty ones show as plain text in the copied body.
 const LINKS = { sp: "", gi: "", zzz: "", nte: "", hsr: "", ww: "", ef: "", hi3: "", pgr: "", p5x: "", gf2: "", idv: "", ss: "", at: "" };
+// Each game's number there, for the form's address (gamebanana.com/tools/add?gameid=).
+const FORMS = { sp: 24145, gi: 8552, zzz: 19567, nte: 23012, hsr: 18366, ww: 20357, ef: 21842, hi3: 10349 };
 const SITE = "https://imanimal.github.io/gachamod/";
 const REPO = "https://github.com/imanimal/gachamod";
 const RELEASES = `${REPO}/releases/latest`;
@@ -330,12 +347,34 @@ const EN = {
   issues: "open an issue on GitHub",
 };
 
-const title = () => "gachamod";
-function summary(g) {
-  if (g.community) return `Grab ${g.short} mods off GameBanana in one click, and switch your whole setup with a key. Free.`;
-  if (g.pak) return `One click import, and it looks just like ${g.name}. The last mod manager you'll ever need.`;
-  return `One click import, and an F7 menu in ${g.short}. The last mod manager you'll ever need.`;
-}
+// The form's other fields, in English only.
+const HEAD = {
+  title: "gachamod",
+  summaryXxmi: "One click import, and an F7 menu in {short}. The last mod manager you'll ever need.",
+  summaryPak: "One click import, and it looks just like {game}. The last mod manager you'll ever need.",
+  summaryCommunity: "Grab {short} mods off GameBanana in one click, and switch your whole setup with a key. Free.",
+  feedback: "Something broken? Tell me here or on {github}, in your own language.",
+  file: "Installer for every game",
+};
+
+// Texts of EN and HEAD that one page says differently, by page.
+const ONLY = {
+};
+
+// Lines that are left out: on every page, or on one. The text stays in EN, so a line can come back.
+const GONE = {
+  all: [],
+};
+// ── The texts end here ──
+
+/** A text of EN or HEAD by key, the way this page says it. */
+const english = (g, key) => ONLY[g.id]?.[key] ?? EN[key] ?? HEAD[key];
+const gone = (g, key) => GONE.all.includes(key) || !!GONE[g.id]?.includes(key);
+const named = (g, key) => english(g, key).replaceAll("{game}", g.name).replaceAll("{short}", g.short);
+const title = (g) => named(g, "title");
+const summary = (g) => named(g, g.community ? "summaryCommunity" : g.pak ? "summaryPak" : "summaryXxmi");
+const feedback = (g) => esc(named(g, "feedback")).replace("{github}", `<a href="${ISSUES}">GitHub</a>`);
+const file = (g) => named(g, "file");
 
 // The order of the other languages. The first gets a row of its own, the rest share one. In the comments on 18 Silver Palace
 // pages (2026-12-24) 60 of 232 were Chinese and next to none in another of these languages.
@@ -345,10 +384,10 @@ const langs = () => ORDER.map((code) => globalThis.GM_LANG?.[code]).filter(Boole
 /** One game's page: pieces of HTML and pictures ({ img, alt }) in order. */
 function blocks(g, L) {
   const out = [], T = EN, p = (html) => out.push({ html });
-  const t = say(T, g, L), h = (key) => p(`<h2>${t(key)}</h2>`);
+  const t = say(T, g, L), h = (key) => t(key) && p(`<h2>${t(key)}</h2>`);
 
   // GameBanana folds the text after 600 px, about 26 lines. Everything up to the first picture has to fit above that.
-  p(`<h1>${orange(t("headline"))}</h1>${t("what")}<br><b>${t("site")}</b>`);
+  p(`${t("headline") && `<h1>${orange(t("headline"))}</h1>`}${t("what") && `${t("what")}<br>`}${t("site") && `<b>${t("site")}</b>`}`);
   p(features(T, g, L));
   p(translations(g, L));
   p(`${points(T, g, L)}<br>`);
@@ -379,8 +418,8 @@ function blocks(g, L) {
 
 /** The page in one of the other languages: the same parts without the pictures, links and credits. */
 function translated(T, g, L) {
-  const t = say(T, g, L), h = (key) => `<b>${t(key)}</b><br>`;
-  return `<br><b>${orange(t("headline"))}</b><br>${t("what")}<br><b>${t("site")}</b>${features(T, g, L)}${points(T, g, L)}<br>`
+  const t = say(T, g, L), h = (key) => t(key) && `<b>${t(key)}</b><br>`;
+  return `<br>${t("headline") && `<b>${orange(t("headline"))}</b><br>`}${t("what") && `${t("what")}<br>`}${t("site") && `<b>${t("site")}</b>`}${features(T, g, L)}${points(T, g, L)}<br>`
     + `${h("fixTitle")}${fixes(T, g, L)}<br><br>${h("startTitle")}${steps(T, g, L)}<br>${h("knowTitle")}${know(T, g, L)}<br>${h("helpTitle")}${t("helpText")}<br><br>`;
 }
 
@@ -402,13 +441,13 @@ function points(T, g, L) {
     g.look && ["lookTitle", "lookText"],
     ["cliTitle", "cliText"],
     ["newTitle", "newText"],
-  ].filter(Boolean).map(([head, ...text], i) => `<b>${(i ? blue : orange)(t(head))}</b><br>${text.map(t).join(T.gap ?? " ")}`));
+  ].filter(Boolean).map(([head, text], i) => [t(head) && `<b>${(i ? blue : orange)(t(head))}</b>`, t(text)].filter(Boolean).join("<br>")));
 }
 
 /** Every feature this game has, in a few words each, folded up. */
 function features(T, g, L) {
   const t = say(T, g, L), xxmi = !g.community && !g.pak, menu = g.live || g.f7;
-  return fold(`<b>${green(t("listTitle"))}</b>`, [
+  return fold(t("listTitle") && `<b>${green(t("listTitle"))}</b>`, [
     ["inInstall", "hasBrowse", "hasInstall", "hasDrop", "hasUpdates", "hasAccount", "hasTranslate", "hasAdult", g.chars && "hasChars"],
     menu && ["inGame", g.pak ? "hasF7Pak" : "hasF7", xxmi && "hasNoF10", xxmi && "hasF8"],
     ["inMods", g.chars && "hasSort", "hasProfiles", !g.pak && "hasToggles", !xxmi && !g.pak && "hasKeys", g.chars && !g.pak && "hasMany", g.chars && "hasShuffle", !g.pak && "has3d",
@@ -417,12 +456,12 @@ function features(T, g, L) {
     ["inOld", "hasImport", "hasKept"],
     ["inLook", g.look ? "hasTheme" : "hasDark", "hasOwn", "hasSeason", "hasLangs"],
     ["inMore", !g.community && "hasReshade", g.pak && "hasOpti", "hasExt", "hasAi", "hasCli", "hasPad", "hasSelf"],
-  ].filter(Boolean).map(([head, ...has]) => `<b>${t(head)}</b>${ul(has.filter(Boolean).map(t))}<br>`).join("") + `<b>${blue(t("listMore"))}</b><br><br>`);
+  ].filter(Boolean).map(([head, ...has]) => `${t(head) && `<b>${t(head)}</b>`}${ul(has.filter(Boolean).map(t))}<br>`).join("") + (t("listMore") && `<b>${blue(t("listMore"))}</b><br><br>`));
 }
 
 function fixes(T, g, L) {
   const t = say(T, g, L);
-  return !g.fix ? t("fixNone") : [t("fixText"), t(g.fixer ? "fixTool" : g.untried ? "fixNew" : g.fixSome ? "fixSome" : "fixAll")].join(T.gap ?? " ");
+  return !g.fix ? t("fixNone") : [t("fixText"), t(g.fixer ? "fixTool" : g.untried ? "fixNew" : g.fixSome ? "fixSome" : "fixAll")].filter(Boolean).join(T.gap ?? " ");
 }
 function steps(T, g, L) {
   return ol(["start1", g.community ? "start2Loader" : g.id === "sp" ? "start2Sp" : g.id === "nte" ? "start2Nte" : "start2Xxmi", "start3"].map(say(T, g, L)));
@@ -436,12 +475,13 @@ function know(T, g, L) {
 /** Gives a text of T by key, with the {words} filled in for the game. */
 function say(T, g, L) {
   const [game, short] = T.games?.[g.id] ?? [g.name, g.short];
+  const own = (key) => (T === EN ? english(g, key) : T[key]) || L.missing(T, key);
   const put = (text, words) => esc(text).replace(/\{(\w+)\}/g, (m, k) => words[k] ?? m);
   const words = { game: esc(game), short: esc(short), site: L.url(SITE, "imanimal.github.io/gachamod"), all: ALL_MANAGERS, more: g.more, fix: g.fix, fixSome: g.fixSome,
-    from: g.from && esc(g.more ? g.from.join(T.comma) : list(g.from, T)), moves: g.moves && esc(list(g.moves, T)), issues: L.url(ISSUES, esc(T.issues ?? EN.issues)),
+    from: g.from && esc(g.more ? g.from.join(T.comma) : list(g.from, T)), moves: g.moves && esc(list(g.moves, T)), issues: L.url(ISSUES, esc(own("issues"))),
     fixer: g.fixer && L.url(g.fixer.url, esc(g.fixer.name)), fixerBy: g.fixer && esc(g.fixer.by) };
-  words.loader = g.loader ? L.url(g.loader.url, esc(g.loader.name)) : put(T.loaderAny || EN.loaderAny, words);
-  return (key) => put(T[key] || L.missing(T, key), words);
+  words.loader = g.loader ? L.url(g.loader.url, esc(g.loader.name)) : put(own("loaderAny"), words);
+  return (key) => gone(g, key) ? "" : put(own(key), words);
 }
 
 // ── Rendering ──
@@ -451,9 +491,9 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").repl
 const orange = (html) => `<span class="OrangeColor">${html}</span>`;
 const green = (html) => `<span class="GreenColor">${html}</span>`;
 const blue = (html) => `<span class="BlueColor">${html}</span>`;
-const ul = (items) => `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
-const ol = (items) => `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>`;
-const fold = (name, html) => `<details><summary>${name}</summary>${html}</details>`;
+const ul = (items) => `<ul>${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</ul>`;
+const ol = (items) => `<ol>${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</ol>`;
+const fold = (name, html) => name && `<details><summary>${name}</summary>${html}</details>`;
 
 /** The body as HTML. mode "preview": pictures from this folder, and what's missing is marked. "copy": what goes to GameBanana.
  *  `without`: pictures that aren't there. missing: texts a language doesn't have yet. */
@@ -494,6 +534,11 @@ function show() {
   const s = summary(g);
   $("summary").textContent = s;
   $("count").textContent = `${s.length} characters`;
+  $("feedback").innerHTML = feedback(g);
+  $("file").textContent = file(g);
+  $("form").hidden = !FORMS[g.id];
+  $("form").href = `https://gamebanana.com/tools/add?gameid=${FORMS[g.id]}`;
+  $("link").value = LINKS[g.id];
   const r = render(g, "preview");
   $("body").innerHTML = r.html;
   $("body").querySelectorAll("img").forEach((img) => {
@@ -539,7 +584,7 @@ function copy(kind) {
 }
 
 function copyField(id) {
-  put(null, $(id).textContent);
+  put(null, id === "feedback" ? feedback(game()) : $(id).textContent);
   const b = document.querySelector(`[data-copy="${id}"]`);
   b.textContent = "Copied";
   setTimeout(() => { b.textContent = "Copy"; }, 1200);
@@ -561,12 +606,13 @@ show();
 
 <script>
 // ── Editing in place ──
-// Click any English text in the summary or body to change it. An edit goes into the string in the script above that the
-// text came from, so shared text changes on every page and text from GAMES or COMMUNITY only where that entry is used.
-// The other languages are in lang/<code>.js and are changed there. To know which string drew which text, the script above runs a second time with marker characters around its
-// strings, from GAMES to the Rendering comment. Words that are filled in ({game}) can't be edited.
-// Save (Ctrl+S) writes only that script back into posts.html: through the dev server (vite.config.ts) under
-// `npm run dev`, otherwise into the posts.html picked the first time, otherwise as a download.
+// Click any English text to change it. An edit goes into the string in the script above that the text came from: into EN or
+// HEAD for "Every page", into ONLY for "Only this page". A removed line is listed in GONE and keeps its text. The other
+// languages are in lang/<code>.js and are changed there. To know which string drew which text, the script above runs a
+// second time with marker characters around its strings, from GAMES to the Rendering comment. Words that are filled in
+// ({game}) can't be edited.
+// Every change is saved after a moment, only that script and back into posts.html: through the dev server (vite.config.ts)
+// or work/suite. Opened as a file there's a Save button (Ctrl+S) instead, for the posts.html picked the first time or a download.
 (() => {
   const OPEN = "\uE000", SEP = "\uE001", CLOSE = "\uE002";
   const strip = (s) => s.replace(/\uE000\d*\uE001|\uE002/g, "");
@@ -577,11 +623,14 @@ show();
   })();
   const CHANGED = "posts.html changed on disk after this page loaded. Reload the page, then make the edits again.";
   let saved = $("posts").textContent, source = saved, runs = [], recs = [], app = null, stale = false, handle = null, timer = 0;
+  let here = false, auto = location.protocol.startsWith("http"), saving = false, wait = 0, now = null, last = 0;
+  const past = [];
+  if (location.search.includes("suite")) document.documentElement.classList.add("suite");
 
   // The file as it was before the first script filled it in, for the download when nothing else can save.
   const shell = (() => {
     const doc = document.documentElement.cloneNode(true);
-    for (const id of ["tabs", "pick", "title", "summary", "count", "body", "note"]) doc.querySelector("#" + id).replaceChildren();
+    for (const id of ["tabs", "pick", "title", "summary", "count", "body", "note", "feedback", "file"]) doc.querySelector("#" + id).replaceChildren();
     doc.querySelector("#pickRow").setAttribute("hidden", "");
     doc.querySelectorAll('script[type="module"], style[data-vite-dev-id]').forEach((e) => { if (e.previousSibling?.nodeType === 3 && !e.previousSibling.data.trim()) e.previousSibling.remove(); e.remove(); });
     return `<!doctype html>\n${doc.outerHTML}\n`.replace(/^(<!doctype html>\n<html[^>]*>)/, "$1\n").replace(' hidden=""', " hidden")
@@ -640,14 +689,16 @@ show();
   function textRuns(src) {
     const from = src.indexOf("const GAMES"), to = src.indexOf("// ── Rendering ──");
     if (from < 0 || to < 0) throw new Error("the script has no GAMES or Rendering comment to find the text by.");
-    const out = [];
+    const out = [], texts = [src.indexOf("const EN = {"), src.indexOf("// ── The texts end here ──")];
     for (const lit of literals(src)) {
       const start = lit.parts[0][0], end = lit.parts[lit.parts.length - 1][1];
       if (start < from || start > to) continue;
       if (/(==|!=)$/.test(src.slice(start - 6, start - 1).trimEnd()) || /^\s*(==|!=)/.test(src.slice(end + 1, end + 6))) continue;
       const add = (s, e) => {
         const text = decode(src.slice(s, e), false).text;
-        if ((text.match(/\p{L}/gu) || []).length < 2 || /^[a-z][A-Za-z0-9-]*$/.test(text) || /^https?:/.test(text) || /\$[\d&`']/.test(text)) return;
+        if ((text.match(/\p{L}/gu) || []).length < 2) return;
+        if (s > texts[0] && s < texts[1]) { if (src.slice(src.lastIndexOf("\n", s) + 1, s).includes(": \"")) out.push({ start: s, end: e, q: lit.q }); return; }
+        if (/^[a-z][A-Za-z0-9-]*$/.test(text) || /^https?:/.test(text) || /\$[\d&`']/.test(text)) return;
         out.push({ start: s, end: e, q: lit.q });
       };
       let tag = false;
@@ -731,7 +782,7 @@ return {
     const walk = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT), nodes = [];
     while (walk.nextNode()) if (/[\uE000-\uE002]/.test(walk.currentNode.data)) nodes.push(walk.currentNode);
     for (const node of nodes) {
-      const box = node.parentElement.closest("#summary, #body"), html = box?.id === "body";
+      const box = node.parentElement.closest("#title, #summary, #body, #feedback, #file"), html = box?.id === "body" || box?.id === "feedback";
       const { text, segs } = parse(node.data, html);
       if (!box || !segs.length) { node.data = text; continue; }
       const host = document.createElement("span");
@@ -742,6 +793,8 @@ return {
       recs.push({ host, text, segs, html });
     }
     count();
+    now = null;
+    offer();
     if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
   }
 
@@ -761,6 +814,14 @@ return {
       } else text += data[k];
     }
     return { text, segs: segs.filter((g) => runs[g.run] && text.slice(g.a, g.b) === shown(g.run, html)).sort((x, y) => x.a - y.a) };
+  }
+
+  // The page again after the script changed, with the same folds open.
+  function redraw(id = app.id()) {
+    const open = [...$("body").querySelectorAll("details")].map((d) => d.open), y = scrollY;
+    compile(id);
+    $("body").querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+    scrollTo(0, y);
   }
 
   const count = () => { $("count").textContent = `${$("summary").textContent.length} characters`; };
@@ -784,7 +845,59 @@ return {
     getSelection().addRange(r);
   }
 
-  function edited(rec) {
+  // ── Which page a line is for ──
+
+  const block = (name) => { const from = source.indexOf(`const ${name} = {`); return [from, source.indexOf("\n};", from) + 1]; };
+  const inside = (name, at) => { const [from, to] = block(name); return at > from && at < to; };
+  /** The line of the script a string is on, its key, and whether every page has it. */
+  function lineOf(i) {
+    const at = runs[i].start, from = source.lastIndexOf("\n", at) + 1, to = source.indexOf("\n", at);
+    const m = /^\s*(\w+): (".*"),$/.exec(source.slice(from, to));
+    const place = ["EN", "HEAD", "ONLY"].find((n) => inside(n, at));
+    return m && place ? { from, to, key: m[1], raw: m[2], place } : { place: "game" };
+  }
+  const list = (id) => JSON.parse(new RegExp(`^  ${id}: (\\[.*\\]),$`, "m").exec(source.slice(...block("GONE")))?.[1] ?? "[]");
+  function setList(id, keys) {
+    const [from, to] = block("GONE"), row = new RegExp(`^  ${id}: \\[.*\\],\\n`, "m"), text = source.slice(from, to);
+    const line = keys.length || id === "all" ? `  ${id}: ${JSON.stringify(keys)},\n` : "";
+    source = source.slice(0, from) + (row.test(text) ? text.replace(row, () => line) : `${text}${line}`) + source.slice(to);
+  }
+  function snapshot() {
+    if (Date.now() - last > 900 || !past.length) past.push(source);
+    last = Date.now();
+  }
+  /** Gives this page a copy of a shared text, to change. */
+  function branch(line) {
+    const id = app.id(), at = block("ONLY")[0] + "const ONLY = {\n".length, page = `  ${id}: {\n`, found = source.indexOf(page, at), known = found >= 0 && found < block("ONLY")[1];
+    const entry = `    ${line.key}: ${line.raw},\n`;
+    source = known ? source.slice(0, found + page.length) + entry + source.slice(found + page.length) : `${source.slice(0, at)}${page}${entry}  },\n${source.slice(at)}`;
+  }
+  /** Takes this page's own text away, so the shared one shows again. */
+  function unbranch(line) {
+    source = (source.slice(0, line.from) + source.slice(line.to + 1)).replace(new RegExp(`(const ONLY = \\{[\\s\\S]*?)  ${app.id()}: \\{\\n  \\},\\n`), "$1");
+  }
+  function remove(rec) {
+    const line = rec?.segs.length ? lineOf(rec.segs[0].run) : { place: "game" };
+    if (line.place === "game" || !(line.key in EN_KEYS())) return say("This one has to stay.", 3000);
+    past.push(source); last = 0;
+    const id = here || line.place === "ONLY" ? app.id() : "all";
+    setList(id, [...new Set([...list(id), line.key])]);
+    redraw(); later();
+    say(id === "all" ? "Removed from every page" : "Removed from this page", 2500);
+  }
+  const EN_KEYS = () => Object.fromEntries([...source.slice(...block("EN")).matchAll(/^  (\w+): (".*"),$/gm)].map((m) => [m[1], JSON.parse(m[2])]));
+  /** The removed lines of this page, to put back. */
+  function offer() {
+    const back = $("back"), keys = EN_KEYS(), id = app?.id() ?? location.hash.slice(1), all = list("all"), mine = list(id).filter((k) => !all.includes(k));
+    if (!back) return;
+    back.replaceChildren(new Option("Put a line back", ""), ...[...all, ...mine].map((k) => new Option(keys[k], k)));
+    back.hidden = back.options.length < 2;
+    $("shared").hidden = !now || lineOf(now.segs[0]?.run ?? 0).place !== "ONLY";
+    $("drop").disabled = !now;
+    $("undo").disabled = !past.length;
+  }
+
+  function edited(rec, again) {
     const old = rec.text, now = rec.host.textContent.replace(/[\u00a0\r\n]/g, " ");
     if (now === old) return;
     const end = offset(rec.host) ?? now.length;
@@ -795,9 +908,23 @@ return {
     const seg = rec.segs.find((g) => g.a <= a && b <= g.b);
     if (!seg) {
       rec.host.textContent = old;
+      if (!now.trim()) return remove(rec);
       caret(rec.host, a);
       say("That part is filled in by the code, so it can't be changed here.", 4000);
       return;
+    }
+    if (!again) snapshot();
+    const line = lineOf(seg.run);
+    if (here && !again && (line.place === "EN" || line.place === "HEAD")) {
+      const i = recs.indexOf(rec);
+      branch(line);
+      redraw();
+      const next = recs[i];
+      if (next?.text !== old) return;
+      next.host.focus();
+      next.host.textContent = now;
+      caret(next.host, end);
+      return edited(next, true);
     }
     rec.text = now;
     for (const g of rec.segs) if (g !== seg && g.a >= b) { g.a += d; g.b += d; }
@@ -806,7 +933,9 @@ return {
     for (const r of recs) for (const g of r.segs) if (g.run === seg.run && g !== seg) replace(r, g, shown(g.run, r.html));
     stale = true;
     count();
+    offer();
     state();
+    later();
   }
 
   // Puts new text into a string in the code, changing as little of it as possible.
@@ -897,18 +1026,34 @@ return {
     return "download";
   }
 
+  // Saves by itself a moment after the last change, where a server answers.
+  function later(after = 700) {
+    clearTimeout(wait);
+    if (auto) wait = setTimeout(async () => {
+      if (saving) return later();
+      saving = true;
+      await save();
+      saving = false;
+      if (source !== saved && auto) later(2500);
+    }, after);
+  }
+
   async function save() {
     if (source === saved) return say("No changes to save.", 2500);
     const next = source;
     say("Saving...");
     try {
-      const how = await toServer(next) ?? await toFile(next) ?? toDownload(next);
+      const server = await toServer(next);
+      if (!server && auto) { auto = false; $("save").hidden = false; return say("Nothing here can save by itself. Press Save.", 6000); }
+      const how = server ?? await toFile(next) ?? toDownload(next);
       if (how === "cancel") return say("Not saved.", 3000);
       saved = next;
       try { sessionStorage.setItem("posts-saved", String(Date.now())); } catch {}
-      say(how === "download" ? "Downloaded posts.html. Move it into docs/gamebanana to keep the changes." : "Saved posts.html", 4000);
+      if (parent !== window) parent.postMessage("posts-saved", location.origin);
+      say(how === "download" ? "Downloaded posts.html. Move it into docs/gamebanana to keep the changes." : "Saved", 2000);
     } catch (e) {
-      say(e.message, 10000);
+      if (e.message === CHANGED) auto = false;
+      say(e.message === CHANGED || !auto ? e.message : "Not saved yet. Trying again.", 10000);
     }
   }
 
@@ -916,16 +1061,44 @@ return {
 
   const bar = document.createElement("div");
   bar.className = "editbar";
-  bar.innerHTML = `<button type="button" id="save" title="Save changes to posts.html (Ctrl+S)">Save</button><span class="note" id="editState" role="status"></span>`;
-  $("tabs").before(bar);
+  bar.innerHTML = `<span class="two" role="group" aria-label="What an edit changes"><button type="button" id="every" aria-pressed="true">Every page</button><button type="button" id="one" aria-pressed="false">Only this page</button></span>
+    <button type="button" id="drop" disabled>Remove line</button><button type="button" id="undo" disabled>Undo</button><button type="button" id="shared" hidden>Use the shared text</button><select id="back" aria-label="Removed lines" hidden></select>
+    <button type="button" id="save" title="Save changes to posts.html (Ctrl+S)">Save</button><span class="note" id="editState" role="status"></span>`;
+  $("tabs").after(bar);
+  $("save").hidden = auto;
   $("save").onclick = save;
+  // the line being edited keeps its place while a button is pressed
+  bar.addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  for (const [id, on] of [["every", false], ["one", true]]) $(id).onclick = () => { here = on; $("every").setAttribute("aria-pressed", String(!on)); $("one").setAttribute("aria-pressed", String(on)); state(); };
+  $("drop").onclick = () => remove(now);
+  $("undo").onclick = undo;
+  $("shared").onclick = () => { const line = lineOf(now.segs[0].run); past.push(source); last = 0; unbranch(line); redraw(); later(); say("The same as on the other pages again", 2500); };
+  $("back").onchange = (e) => {
+    const key = e.target.value;
+    past.push(source); last = 0;
+    for (const id of ["all", app.id()]) if (list(id).includes(key)) setList(id, list(id).filter((k) => k !== key));
+    redraw(); later();
+  };
+  $("link").onchange = (e) => {
+    const url = e.target.value.trim(), id = app.id();
+    if (url && !/^https:\/\/gamebanana\.com\/\w+\/\d+$/.test(url)) return say("Paste the page's address, like https://gamebanana.com/tools/12345", 5000);
+    past.push(source); last = 0;
+    source = source.replace(new RegExp(`(const LINKS = \\{[^}]*\\b${id}: ")[^"]*`), (m, before) => before + url);
+    redraw(); later();
+  };
+  function undo() {
+    if (!past.length) return;
+    source = past.pop(); last = 0;
+    redraw(); state(); later();
+  }
 
   function state() {
     const dirty = source !== saved;
     $("save").disabled = !dirty;
     if (timer) return;
-    $("editState").textContent = dirty ? "Unsaved changes" : "Click any English text in the summary or body to change it.";
-    $("editState").classList.toggle("dirty", dirty);
+    const place = now?.segs.length ? lineOf(now.segs[0].run).place : null;
+    $("editState").textContent = dirty && !auto ? "Unsaved changes" : place === "ONLY" || place === "game" ? "This line is only on this page" : here ? "Edits stay on this page" : "Click any English text to change it";
+    $("editState").classList.toggle("dirty", dirty && !auto);
   }
   function say(text, ms) {
     clearTimeout(timer);
@@ -937,10 +1110,27 @@ return {
 
   document.addEventListener("input", (e) => {
     const rec = recs.find((r) => r.host === e.target);
-    if (rec) { clearTimeout(timer); timer = 0; edited(rec); }
+    if (rec && !e.isComposing) { clearTimeout(timer); timer = 0; edited(rec); }
+  });
+  document.addEventListener("compositionend", (e) => { const rec = recs.find((r) => r.host === e.target); if (rec) edited(rec); });
+  document.addEventListener("focusin", (e) => {
+    const rec = recs.find((r) => r.host === e.target);
+    if (!rec) return;
+    now = rec; offer(); state();
+  });
+  // An emptied line is a removed one: the text comes back into the script, and the line goes on the list.
+  document.addEventListener("focusout", (e) => {
+    const rec = recs.find((r) => r.host === e.target);
+    if (!rec) return;
+    if (!rec.text.trim() && rec.segs.length) {
+      const line = lineOf(rec.segs[0].run), i = recs.indexOf(rec), full = past.findLast((p) => p !== source && !/^""$/.test(new RegExp(`^ +${line.key}: (".*"),$`, "m").exec(p)?.[1] ?? '""'));
+      if (line.place === "game" || !full || runs.filter((r) => r.start > line.from && r.end < line.to).length > rec.segs.length) return undo();
+      source = full; redraw(); remove(recs[i]);
+    } else if (!e.relatedTarget?.closest?.(".editbar")) { now = null; offer(); state(); }
   });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s" && bar.isConnected) { e.preventDefault(); save(); }
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && e.target.id !== "link") { e.preventDefault(); undo(); }
     else if (e.target.closest?.(".ed") && e.key === "Enter") e.preventDefault();
     else if (e.target.closest?.(".ed") && e.key === "Escape") e.target.blur();
   });
@@ -961,7 +1151,7 @@ return {
     if (!stale) return;
     const tab = t.closest?.("#tabs button");
     if (tab) { e.stopImmediatePropagation(); compile(tab.dataset.id === "community" ? app.pick() : tab.dataset.id); }
-    else if (t.closest?.("[data-copy], #copyRich, #copyHtml")) compile(app.id());
+    else if (t.closest?.("[data-copy], #copyRich, #copyHtml")) redraw();
   }, true);
   document.addEventListener("change", (e) => {
     if (stale && e.target.id === "pick") { e.stopImmediatePropagation(); compile(e.target.value); }
@@ -977,7 +1167,7 @@ return {
     state();
     let at = 0;
     try { at = +sessionStorage.getItem("posts-saved"); sessionStorage.removeItem("posts-saved"); } catch {}
-    if (Date.now() - at < 5000) say("Saved posts.html", 4000);
+    if (Date.now() - at < 5000) say("Saved", 2000);
   } catch (e) {
     console.error(e);
     $("tabs").replaceChildren(); $("pick").replaceChildren();

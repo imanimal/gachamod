@@ -1,5 +1,5 @@
 // Writes every GameBanana page, finished, to out/: <game>.html (the body, for the editor's source view), <game>.title.txt
-// and <game>.summary.txt. out/ is emptied first, so what's in there passed every check. The text is in posts.html and lang/<code>.js. Also keeps SHOTS in posts.html and the table in
+// <game>.summary.txt, <game>.feedback.html and <game>.file.txt (the form's last two texts). out/ is emptied first, so what's in there passed every check. The text is in posts.html and lang/<code>.js. Also keeps SHOTS in posts.html and the table in
 // lang/README.md up to date.
 //
 //   node docs/gamebanana/build.mjs             checks everything and writes out/
@@ -64,7 +64,7 @@ if (!filled.includes(shots)) throw new Error("posts.html has no SHOTS to fill");
 
 const CODES = [...posts.matchAll(/<script src="lang\/([\w-]+)\.js">/g)].map((m) => m[1]);
 const page = runInNewContext(`${CODES.map((c) => read(`docs/gamebanana/lang/${c}.js`)).join("\n")}\n${filled.split("// ── Page ──")[0]}
-;({ EN, GAMES, COMMUNITY, SHOTS, MODS, PICTURES, SITE, REPO, ALL_MANAGERS, render, title, summary, LANGS: globalThis.GM_LANG })`, {});
+;({ EN, GAMES, COMMUNITY, SHOTS, MODS, PICTURES, SITE, REPO, ALL_MANAGERS, render, title, summary, feedback, file, HEAD, ONLY, LANGS: globalThis.GM_LANG })`, {});
 const { EN, GAMES, COMMUNITY, LANGS, REPO } = page;
 const games = [...Object.entries(GAMES).map(([id, g]) => ({ id, ...g })), ...Object.entries(COMMUNITY).map(([id, g]) => ({ id, community: true, ...g }))];
 
@@ -92,6 +92,10 @@ for (const code of CODES) {
   }
 }
 for (const [k, text] of Object.entries(EN)) if ([...text].length > note(k)[0]) problems.push(`posts.html, ${k}: ${text.length} letters, ${note(k)[0]} fit`);
+for (const [id, own] of Object.entries(page.ONLY)) for (const [k, text] of Object.entries(own)) {
+  if (!(k in EN) && !(k in page.HEAD)) problems.push(`posts.html, ONLY.${id}: no such text as ${k}`);
+  else if (k in EN && [...text].length > note(k)[0]) problems.push(`${id}, ${k}: ${text.length} letters, ${note(k)[0]} fit`);
+}
 
 // ── What the code says ──
 
@@ -147,7 +151,7 @@ function unfolded(html) {
 const out = [], links = new Map(), uploaded = new Map();
 for (const g of games) {
   const bad = (what) => problems.push(`${g.id}: ${what}`);
-  const { html, shown } = page.render(g, "copy"), title = page.title(g), summary = page.summary(g);
+  const { html, shown } = page.render(g, "copy"), title = page.title(g), summary = page.summary(g), feedback = page.feedback(g), file = page.file(g);
   tags(html, bad);
   const left = /\{\w+\}|undefined|\bNaN\b/.exec(words(html));
   if (left) bad(`"${left[0]}" was never filled in`);
@@ -155,12 +159,12 @@ for (const g of games) {
   if (count > WORDS) bad(`${count} words outside the folded parts, ${WORDS} at most`);
   if (bytes > LONGEST) bad(`${bytes} bytes, ${LONGEST} at most`);
   if (summary.length > 110) bad(`the summary has ${summary.length} letters, 110 at most`);
-  for (const p of wordingProblems(`${title}\n${summary}\n${words(english)}`, [...WORDING, ...PAGES])) bad(p);
+  for (const p of wordingProblems(`${title}\n${summary}\n${words(english)}\n${words(feedback)}\n${file}`, [...WORDING, ...PAGES])) bad(p);
   for (const m of html.matchAll(/(?:href|src)="([^"]+)"/g)) links.set(m[1].replaceAll("&amp;", "&"), g.id);
   for (const name of shown) uploaded.set(`${page.PICTURES}${name}.jpg`, g.id);
   if (!shown.length) before.push(`${g.id}: no pictures in pictures/ yet, so the page has none`);
   else if (!page.MODS[g.id]) before.push(`${g.id}: nobody's credited for the mods in the pictures (node docs/brand/credits.mjs)`);
-  out.push({ id: g.id, html, title, summary, count, bytes });
+  out.push({ id: g.id, html, title, summary, feedback, file, count, bytes });
 }
 for (const p of wordingProblems(Object.values(EN).join("\n"), [...WORDING, ...PAGES])) problems.push(`posts.html: ${p}`);
 
@@ -201,6 +205,8 @@ if (!stop || has("--draft")) {
     save(`${dir}/${p.id}.html`, p.html);
     save(`${dir}/${p.id}.title.txt`, p.title);
     save(`${dir}/${p.id}.summary.txt`, p.summary);
+    save(`${dir}/${p.id}.feedback.html`, p.feedback);
+    save(`${dir}/${p.id}.file.txt`, p.file);
   }
 }
 console.log(out.map((p) => `${p.id.padEnd(4)} ${String(p.count).padStart(3)} words, ${Math.round(p.bytes / 1024)} KB`).join("\n"));
