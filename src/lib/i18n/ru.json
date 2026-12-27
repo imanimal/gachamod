@@ -10208,5 +10208,12 @@
  "Tab goes to the next of the tabs at the top": "Tab переходит к следующей вкладке сверху",
  "Enter shows what is wrong and what can be done": "Enter показывает, что не так и что можно сделать",
  "Changes the same parts as {mods}": "Меняет те же части, что и {mods}",
- "Everything that is wrong with it, and what can be done": "Всё, что с ним не так, и что можно сделать"
+ "Everything that is wrong with it, and what can be done": "Всё, что с ним не так, и что можно сделать",
+ "Change to {key}": "Сменить на {key}",
+ "Or press your own key": "Или нажмите свою клавишу",
+ "Click, then press the new key": "Нажмите сюда, затем новую клавишу",
+ "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "Меняет клавишу с {old} на {key} в {ini}. Отмена вернёт прежнюю строку",
+ "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "Нажмите клавишу для этого переключателя, и gachamod запишет её в {ini}. Отмена вернёт прежнюю строку",
+ "Opens the details, to press the new key": "Открывает подробности, чтобы нажать новую клавишу",
+ "Changed the key of {section} in {ini} from {old} to {key}": "Клавиша {section} в {ini} изменена с {old} на {key}"
 }

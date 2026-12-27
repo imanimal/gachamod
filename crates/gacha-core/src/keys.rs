@@ -869,6 +869,45 @@ pub(crate) fn readable(value: &str) -> bool {
     })
 }
 
+/// The key somebody meant by a `key =` line the loader can't read, written the way it can: "_" is the key with "-" on it,
+/// "ALT+1" is Alt and 1, "num 1" the 1 on the number pad. None when it isn't plain.
+pub(crate) fn meant(value: &str) -> Option<String> {
+    // what Shift makes of a key on a US keyboard, which the names of 3DMigoto's keys go by
+    const SHIFTED: [(&str, &str); 21] = [("_", "-"), ("+", "="), ("{", "["), ("}", "]"), (":", ";"), ("\"", "'"), ("<", ","), (">", "."), ("?", "/"), ("~", "`"), ("|", "\\"),
+        ("!", "1"), ("@", "2"), ("#", "3"), ("$", "4"), ("%", "5"), ("^", "6"), ("&", "7"), ("*", "8"), ("(", "9"), (")", "0")];
+    let low = value.trim().to_ascii_lowercase();
+    // "ctrl+j", "ctrl + j", and "ctrl++" for the plus itself
+    let plus = low == "+" || low.ends_with("++") || low.ends_with(" +");
+    let body = if plus { &low[..low.len() - 1] } else { low.as_str() };
+    let mut words: Vec<String> = body.split(|c: char| c == '+' || c.is_whitespace()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    if plus { words.push("+".into()); }
+    let mut out: Vec<String> = Vec::new();
+    let mut words = words.into_iter().peekable();
+    while let Some(w) = words.next() {
+        let bare = w.strip_prefix("vk_").filter(|r| !r.is_empty() && vk_code(&w).is_none()).unwrap_or(&w).to_string();
+        let digit = |s: &str| s.len() == 1 && s.as_bytes()[0].is_ascii_digit();
+        let pad = ["numpad", "num"].iter().find_map(|p| bare.strip_prefix(p)).map(|r| r.trim_start_matches(['_', '-']).to_string());
+        out.push(match (bare.as_str(), pad) {
+            ("control", _) => "ctrl".into(),
+            ("win", _) => "windows".into(),
+            (_, Some(n)) if digit(&n) => format!("VK_NUMPAD{n}"),
+            (_, Some(n)) if n.is_empty() && words.peek().is_some_and(|n| digit(n)) => format!("VK_NUMPAD{}", words.next()?),
+            (b, _) => SHIFTED.iter().find(|(s, _)| *s == b).map_or(b, |(_, k)| k).to_string(),
+        });
+    }
+    let line = out.join(" ");
+    // one key, held modifiers aside: anything else is a guess
+    (readable(&line) && out.iter().filter(|t| !MODS.contains(&t.as_str()) && !t.starts_with("no_")).count() == 1).then(|| compose("", &line).ok()).flatten()
+}
+
+/// Whether one press can fire both `key =` lines.
+pub(crate) fn same_press(a: &str, b: &str) -> bool { matches!((combo(a), combo(b)), (Some(a), Some(b)) if overlap(&a, &b)) }
+
+/// The first key of a section changed to `binding`, for the repair of one the loader can't read (ini/refused.rs): what it said and says now.
+pub(crate) fn repair_key(doc: &mut Doc, rel: &str, section: &str, binding: &str) -> Result<(String, String)> {
+    rebind_doc(doc, rel, &KeyTarget { ini: rel.into(), section: section.into(), field: "key".into(), index: 0 }, binding)
+}
+
 /// A pad button token ("XB_A", "xb2_dpad_up") as 3DMigoto spells it, and the button without the pad number.
 fn pad_token(token: &str) -> Option<(String, String)> {
     let up = token.trim().to_ascii_uppercase();

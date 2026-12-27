@@ -14,8 +14,8 @@ import { modsOf, named } from "./mods";
 import { TRUST } from "./risks";
 
 /** A fix the command line can make: the others open a page, or need the player to pick which copy stays. */
-const MAKES = new Set(["point", "off", "copies", "orfix", "declare", "endif", "rename"]);
-const canMake = (p: Problem) => !!p.fix && MAKES.has(p.fix.kind);
+const MAKES = new Set(["point", "off", "copies", "orfix", "declare", "endif", "rename", "key"]);
+const canMake = (p: Problem) => !!p.fix && MAKES.has(p.fix.kind) && (p.fix.kind !== "key" || !!p.fix.to);
 /** Nobody checked it, or the player said it doesn't work on this mod. */
 const untestedFix = (g: GameState, modId: string, p: Problem) => fileFix(p, isFailed(failedNow(g.id), modId, fileKey(p.fix!))) !== "fix";
 

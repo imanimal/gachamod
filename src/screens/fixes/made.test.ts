@@ -60,6 +60,7 @@ describe("an entry", () => {
     expect(key("Closed the open if in a.ini")).toBe(fileKey(f("endif", "a.ini")));
     expect(key("Set up the missing variables in a.ini")).toBe(fileKey(f("declare", "a.ini")));
     expect(key("Gave the second sections in a.ini their own names")).toBe(fileKey(f("rename", "a.ini")));
+    expect(key("Changed the key of [KeySwapBracelet] in 1/merged.ini from _ to -")).toBe(fileKey(f("key", "1/merged.ini")));
     expect(key("Kept 1/a.ini on and turned off 2 others")).toBe(fileKey(f("keep", "1/a.ini")));
     // the check remembers a fixer's run itself, and files from another download were picked by hand
     expect([key("Ran ZZZ Mod Fixer on Maid", "ZZZ Mod Fixer"), key("Put 2 inis from Fix into the mod")]).toEqual([null, null]);

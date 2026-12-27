@@ -1,6 +1,5 @@
 // Demo handlers for sub-mod suggestions (lib/api/library.ts suggestParents, dismissParent). The name rule of
-// library/nesting.rs over the demo's mods, plus one pair the demo's seed names don't show by name (a hair mod
-// that only changes a few of an outfit's parts), and the dismissed pairs kept in the demo settings. Owner: LIBRARY area.
+// library/nesting.rs over the demo's mods, and the dismissed pairs kept in the demo settings. Owner: LIBRARY area.
 import { registerDemo } from "../tauri";
 import type { ParentSuggestion } from "../api/library";
 import { demoDb, demoWait } from "./db";
@@ -28,10 +27,6 @@ export function registerNestingDemo() {
           .filter(({ theirs }) => theirs.length < mine.length && mine.join(" ").includes(theirs.join(" ")) && mine.some((w) => !theirs.includes(w) && ADDON_WORDS.has(w)))
           .sort((a, b) => b.theirs.length - a.theirs.length)[0];
         if (best) out.push({ modId: m.id, parentId: best.p.id, reason: "name" });
-      }
-      const hairMod = mods.find((m) => m.name === "Ellen pink hair"), outfit = mods.find((m) => m.name === "The troubles of a shark");
-      if (hairMod && outfit && !hairMod.parent && !outfit.parent && !kids.has(hairMod.id) && !off.has(`${hairMod.id}>${outfit.id}`) && !out.some((s) => s.modId === hairMod.id)) {
-        out.push({ modId: hairMod.id, parentId: outfit.id, reason: "hashes" });
       }
       return out;
     },

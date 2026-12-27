@@ -4,7 +4,7 @@
 import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModChange, type ModEntry, type Profile, type ToolLink } from "../../lib/api";
 import { keysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import type { MetaPatch } from "../../lib/api/library";
-import { isAbort, modPage, queueLatest, updatable } from "../../lib/gamebanana";
+import { gbToolId, isAbort, modPage, queueLatest, updatable } from "../../lib/gamebanana";
 import { fixMods } from "../../lib/fixes";
 import { record } from "../../lib/history";
 import { fineModsPref } from "../../lib/prefs";
@@ -301,6 +301,13 @@ export function exportMods(game: GameId, list: ModEntry[]) {
 }
 
 export function openFolder(m: ModEntry) { shell.openPath(m.path).catch(fail); }
+/** The mod's page, here in Browse. */
+export function openModPage(m: ModEntry) {
+  if (!m.source) return;
+  const tool = gbToolId(m.source.url);
+  go(tool === null ? { view: "browse", modId: m.source.modId } : { view: "browse", toolId: tool });
+}
+/** The same page on the website, for the menu's "Open on GameBanana". */
 export function openOnGb(m: ModEntry) { if (m.source) shell.openUrl(m.source.url).catch(fail); }
 
 /** Open a mod's details: in place on a page that shows mods, else in Mods. */

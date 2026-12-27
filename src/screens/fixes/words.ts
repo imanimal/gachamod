@@ -93,6 +93,7 @@ export function actWords(game: GameId, c: Card): { label: string; icon: IconName
     try: () => ({ label: t("Try a fix"), icon: "wand", title: v?.fails ? t("{text}. Undo puts the files back", { text: said! }) : plus(t("Nobody has checked this fix on a mod like this one. Undo puts the files back")) }),
     update: () => ({ label: t("Get the update"), icon: "update", title: t("The author has a newer file, which most likely fixes this") }),
     choose: () => c.type === "keys" ? { label: t("Change a key"), icon: "keyboard", title: t("Shows the mods, to give one another key") }
+      : mainOf(c as ModCard)?.fix?.kind === "key" ? { label: t("Change a key"), icon: "keyboard", title: t("Opens the details, to press the new key") }
       : c.type === "conflict" ? { label: t("Choose one"), icon: "check", title: t("Shows the mods side by side, to keep one of them on") }
       : { label: t("Choose a version"), icon: "layers", title: t("Shows what there is, to pick the one that stays on") },
     go: () => { const f = go!.fix!, m = (c as ModCard).lint!; return { label: fixLabel(game, f, m), icon: fixIcon(game, f, m), title: fixHint(game, f, m) }; },

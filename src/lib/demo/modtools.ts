@@ -148,6 +148,8 @@ function demoLint(game: string): ModProblems[] {
     if (list[5]) add(list[5], [{ kind: "duplicate_library", severity: "bad", ini: "ORFix.ini",
       detail: "ORFix.ini is a copy of ORFix, which the loader already loads from Core\\GIMI\\Libraries. Two copies of a library break the mods that use it. Turn this copy off",
       fix: { kind: "off", ini: "ORFix.ini", from: null, to: null, inis: [] } }]);
+    if (list[7]) add(list[7], [{ kind: "bad_key", severity: "warn", ini: iniOf(list[7]), detail: `[KeySwapBracelet] in ${iniOf(list[7])} uses the key "_", which the loader can't read, so the toggle does nothing`,
+      fix: { kind: "key", ini: iniOf(list[7]), from: "_", to: "VK_OEM_MINUS", inis: ["KeySwapBracelet"] } }]);
     // XXMI brings Genshin's own, the other games' RabbitFX has a page on GameBanana (modtools/libraries.ts)
     const lib = game === "gi" ? "TexFX" : "RabbitFX";
     if (list[8]) add(list[8], [{ kind: "missing_library", severity: "warn", ini: iniOf(list[8]),
@@ -790,7 +792,7 @@ export function registerModtoolsDemo() {
       const bid = `lint-${demoId()}`;
       lintBackups.set(bid, key);
       const label = f.kind === "keep" ? `Kept ${f.ini} on and turned off ${f.inis.length - 1} others` : f.kind === "orfix" ? `Added the ORFix call to ${f.ini}`
-        : f.kind === "declare" ? `Set up the missing variables in ${f.ini}` : f.kind === "endif" ? `Closed the open if in ${f.ini}` : f.kind === "rename" ? `Gave the second sections in ${f.ini} their own names`
+        : f.kind === "declare" ? `Set up the missing variables in ${f.ini}` : f.kind === "endif" ? `Closed the open if in ${f.ini}` : f.kind === "rename" ? `Gave the second sections in ${f.ini} their own names` : f.kind === "key" ? `Changed the key of [${f.inis[0]}] in ${f.ini} from ${f.from} to ${bindingLabel(f.to ?? "")}`
         : f.kind === "copies" ? (f.inis.length === 1 ? `Turned off the old copy ${f.ini}` : `Turned off ${f.inis.length} old copies`) : `${f.ini} now uses ${(f.to ?? "").replace(/\\/g, "/")}`;
       demoNoteFix(String(game), m, label, bid, f.kind === "copies" ? f.inis : [f.ini ?? ""]);
       // an ini edit needs the reload key, like the backend's: the steady line asks for it

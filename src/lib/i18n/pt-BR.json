@@ -9750,5 +9750,12 @@
  "Tab goes to the next of the tabs at the top": "Tab vai para a próxima aba no topo",
  "Enter shows what is wrong and what can be done": "Enter mostra o que há de errado e o que dá para fazer",
  "Changes the same parts as {mods}": "Muda as mesmas partes que {mods}",
- "Everything that is wrong with it, and what can be done": "Tudo o que há de errado com ele e o que dá para fazer"
+ "Everything that is wrong with it, and what can be done": "Tudo o que há de errado com ele e o que dá para fazer",
+ "Change to {key}": "Mudar para {key}",
+ "Or press your own key": "Ou aperte a tecla que quiser",
+ "Click, then press the new key": "Clique e aperte a nova tecla",
+ "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "Muda a tecla de {old} para {key} em {ini}. Desfazer traz a linha antiga de volta",
+ "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "Aperte a tecla que quiser para esta opção e o gachamod a escreve em {ini}. Desfazer traz a linha antiga de volta",
+ "Opens the details, to press the new key": "Abre os detalhes para apertar a nova tecla",
+ "Changed the key of {section} in {ini} from {old} to {key}": "A tecla de {section} em {ini} mudou de {old} para {key}"
 }

@@ -1042,3 +1042,26 @@ fn real_clashes() {
         for k in &c.keys { println!("    {} [{}] {} {} [{}] on_screen={} fixable={}", k.name, k.character.as_deref().unwrap_or("-"), k.what, k.ini, k.section, k.on_screen, k.fixable); }
     }
 }
+
+/// The owner's Chenyu Vale Xianyun has "_" on one toggle, beside "[", "]" and "=" on the others (2026-12-27).
+#[test]
+fn the_key_somebody_meant() {
+    for (written, key) in [("_", "VK_OEM_MINUS"), ("+", "VK_OEM_PLUS"), ("{", "VK_OEM_4"), ("?", "VK_OEM_2"), ("!", "1"), ("ALT+1", "alt 1"), ("Ctrl + J", "ctrl J"), ("ctrl++", "ctrl VK_OEM_PLUS"),
+        ("num 1", "VK_NUMPAD1"), ("NUM5", "VK_NUMPAD5"), ("num_3", "VK_NUMPAD3"), ("shift+num 2", "shift VK_NUMPAD2"), ("VK_[", "VK_OEM_4"), ("CONTROL+K", "ctrl K")] {
+        assert!(!readable(written), "{written} is read already");
+        assert_eq!(meant(written).as_deref(), Some(key), "{written}");
+        assert!(readable(key));
+    }
+    for vague in ["the big one", "a+b", "alt+", "", "F10+", "ß"] { assert_eq!(meant(vague), None, "{vague}"); }
+    assert!(same_press("-", "VK_OEM_MINUS") && !same_press("-", "="));
+}
+
+#[test]
+fn a_key_the_loader_cant_read_is_changed_in_its_place() {
+    let text = "[KeySwap]\r\nkey = ]\r\n$a = 0,1\r\n\r\n[KeySwapBracelet]\r\ncondition = $on == 1\r\nkey = _\r\ntype = cycle\r\n$b = 0,1,2\r\n";
+    let mut doc = Doc::from_bytes(text.as_bytes());
+    let (_, new) = repair_key(&mut doc, "merged.ini", "KeySwapBracelet", "VK_OEM_MINUS").unwrap();
+    let out = String::from_utf8(doc.to_bytes()).unwrap();
+    assert_eq!(new, "-");
+    assert!(out.contains("\r\nkey = VK_OEM_MINUS\r\ntype = cycle") && out.contains("[KeySwap]\r\nkey = ]\r\n"), "{out}");
+}

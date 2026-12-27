@@ -17,7 +17,7 @@ import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
   cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, runGameFixer, getUpdates, keysOnlyOnScreen, openDetails,
-  noAutoFixTip, openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
+  noAutoFixTip, openFolder, openModPage, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
@@ -213,6 +213,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       { label: t("Profiles"), icon: "profiles", items: profileItems(game, list) },
       !many && copyModName(mod.name),
       !many && { label: t("Open folder"), icon: "folder", onClick: () => openFolder(mod) },
+      !many && mod.source && { label: t("Open mod page"), icon: "browse", onClick: () => openModPage(mod) },
       !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
       !many && mod.source && { label: t("Remove the GameBanana link"), icon: "x", title: t("For a mod linked to the wrong page. It gets no updates from there any more"), onClick: () => void unlinkPage(game, mod) },
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },

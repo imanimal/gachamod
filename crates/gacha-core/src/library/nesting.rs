@@ -2,11 +2,13 @@
 //! outfit), so the UI can offer "Make it a sub-mod?" once. Owner: LIBRARY area (the menus role of the Dec 2026 pass;
 //! `library.rs` keeps `set_parent`, this only finds the pairs and remembers the ones the player turned down).
 //!
-//! Three signs, strongest first, one suggestion per mod:
-//! - folder: the mod sits inside the other mod's folder, or in a folder named after it ("Coca Cola/Hair").
+//! Two signs, strongest first, one suggestion per mod:
+//! - folder: the mod sits inside the other mod's folder, or in a folder named after it ("Coca Cola/Hair"). A folder named
+//!   after the character ("Sunbringer") holds all of her mods, also when one of them has only her name.
 //! - name: its name holds the other mod's whole name plus an add-on word (hair, recolor, addon, patch, fix, part).
-//! - hashes: every part it changes (`ini::QuickFacts::active`) is also changed by exactly one other mod of the same
-//!   character, which changes more. Two or more such mods is a hair mod that fits every outfit: no suggestion.
+//!
+//! A mod that draws a part the other one draws too stands in for it, so it's a skin of its own whatever it's called or
+//! wherever it sits (`stands_in`). Parts in common say nothing for an add-on, only against it.
 //!
 //! A mod that is a sub-mod already, or has sub-mods, gets no suggestion, and a parent is never a sub-mod itself.
 //! Dismissed pairs live in the settings table under "<game>.subModDismissed" and are never suggested again.
@@ -23,7 +25,7 @@ use std::path::Path;
 /// Why a mod looks like an add-on of another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Reason { Folder, Name, Hashes }
+pub enum Reason { Folder, Name }
 
 /// "`mod_id` looks like an add-on for `parent_id`".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,15 +48,19 @@ fn dismissed(db: &Db, game: &str) -> Result<Vec<(String, String)>> {
 pub fn suggest_parents(db: &Db, game: &str) -> Result<Vec<ParentSuggestion>> {
     let mods = list(db, game)?;
     let off: HashSet<(String, String)> = dismissed(db, game)?.into_iter().collect();
-    // only mods of a character that has two or more can match on hashes, so only those are read
-    let mut per_char: HashMap<String, u32> = HashMap::new();
-    for m in &mods { if let Some(c) = &m.character { *per_char.entry(c.to_lowercase()).or_default() += 1; } }
-    let read: Vec<&ModEntry> = mods.iter()
-        .filter(|m| m.ini_count > 0 && !m.path.is_empty() && m.character.as_ref().is_some_and(|c| per_char.get(&c.to_lowercase()).copied().unwrap_or(0) > 1))
-        .collect();
-    let facts = ini::quick_facts_all(&read.iter().map(|m| Path::new(&m.path)).collect::<Vec<_>>());
-    let parts: HashMap<String, HashSet<String>> = read.iter().zip(facts).map(|(m, f)| (m.id.clone(), active_parts(&f))).collect();
-    Ok(suggest(&mods, &parts, &off))
+    let mut found = suggest(&mods, &off);
+    // only the pairs are read
+    let ids: HashSet<&str> = found.iter().flat_map(|s| [s.mod_id.as_str(), s.parent_id.as_str()]).collect();
+    let read: Vec<&ModEntry> = mods.iter().filter(|m| ids.contains(m.id.as_str()) && !m.path.is_empty()).collect();
+    let facts: HashMap<&str, ini::QuickFacts> = read.iter().map(|m| m.id.as_str()).zip(ini::quick_facts_all(&read.iter().map(|m| Path::new(&m.path)).collect::<Vec<_>>())).collect();
+    found.retain(|s| match (facts.get(s.mod_id.as_str()), facts.get(s.parent_id.as_str())) { (Some(a), Some(b)) => !stands_in(a, b), _ => true });
+    Ok(found)
+}
+
+/// Both draw a mesh of the game themselves, or both replace a file of it: only one of them can show.
+fn stands_in(a: &ini::QuickFacts, b: &ini::QuickFacts) -> bool {
+    if a.paks || b.paks { return a.active.iter().any(|h| b.active.contains(h)); }
+    a.draws.iter().any(|(h, _)| b.draws.iter().any(|(o, _)| o == h))
 }
 
 /// Never suggest `parent_id` for `mod_id` again.
@@ -62,11 +68,6 @@ pub fn dismiss_parent_suggestion(db: &Db, game: &str, mod_id: &str, parent_id: &
     let mut all = dismissed(db, game)?;
     if !all.iter().any(|(m, p)| m == mod_id && p == parent_id) { all.push((mod_id.to_string(), parent_id.to_string())); }
     db.set_setting_json(&dismissed_key(game), &all)
-}
-
-fn active_parts(f: &ini::QuickFacts) -> HashSet<String> {
-    f.active.iter()
-        .map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect()
 }
 
 /// The path from Mods with every folder's DISABLED prefix taken off, lower case.
@@ -101,8 +102,8 @@ impl<'a> Look<'a> {
     fn folder(&self) -> &str { self.rel.rsplit('/').next().unwrap_or(&self.rel) }
 }
 
-/// The rules over a list of mods. `parts`: each mod's active hashes (missing or empty: the hash rule skips it).
-pub(crate) fn suggest(mods: &[ModEntry], parts: &HashMap<String, HashSet<String>>, dismissed: &HashSet<(String, String)>) -> Vec<ParentSuggestion> {
+/// The rules over a list of mods.
+pub(crate) fn suggest(mods: &[ModEntry], dismissed: &HashSet<(String, String)>) -> Vec<ParentSuggestion> {
     let has_kids: HashSet<&str> = mods.iter().filter_map(|m| m.parent.as_deref()).collect();
     let looks: Vec<Look> = mods.iter().map(Look::new).collect();
     let can_parent: Vec<&Look> = looks.iter().filter(|p| p.m.parent.is_none()).collect();
@@ -118,26 +119,23 @@ pub(crate) fn suggest(mods: &[ModEntry], parts: &HashMap<String, HashSet<String>
         let rel = look.rel.as_str();
         let group = rel.rsplit_once('/').map(|(g, _)| g);
         let group_name = group.map(|g| g.rsplit('/').next().unwrap_or(g));
+        let of = |c: &Option<String>| c.as_deref().map(words).unwrap_or_default();
+        let char_words: HashSet<String> = of(&m.character).into_iter().collect();
+        // a mod named only after the character ("Ellen") would claim every add-on for her
+        let named_after_her = |p: &Look, name: &[String]| { let hers = of(&p.m.character); name.iter().all(|w| char_words.contains(w) || hers.contains(w)) };
         let folder = others().filter(fits).find(|p| {
-            rel.strip_prefix(p.rel.as_str()).is_some_and(|r| r.starts_with('/')) || (group_name == Some(p.folder()) && group != Some(p.rel.as_str()))
+            rel.strip_prefix(p.rel.as_str()).is_some_and(|r| r.starts_with('/'))
+                || (group_name == Some(p.folder()) && group != Some(p.rel.as_str()) && !named_after_her(p, &words(p.folder())))
         });
         if let Some(p) = folder { found(p, Reason::Folder); continue; }
 
         let adds = |w: &[String]| w.iter().any(|w| ADDON_WORDS.contains(&w.as_str())) || w.windows(2).any(|w| w[0] == "add" && w[1] == "on");
-        let char_words: HashSet<String> = m.character.as_deref().map(words).unwrap_or_default().into_iter().collect();
         // the longest name wins: "Coca Cola" over "Cola". A name without an add-on word can't match any
         let by_name = others().filter(|_| adds(&look.words)).filter(fits).filter_map(|p| {
-            // a mod named only after the character ("Ellen") would claim every add-on for her
-            if p.words.iter().map(String::len).sum::<usize>() < 4 || p.words.iter().all(|w| char_words.contains(w)) { return None; }
+            if p.words.iter().map(String::len).sum::<usize>() < 4 || named_after_her(p, &p.words) { return None; }
             adds(&rest_after(&look.words, &p.words)?).then_some((p.words.len(), p))
         }).max_by_key(|(n, _)| *n);
-        if let Some((_, p)) = by_name { found(p, Reason::Name); continue; }
-
-        let Some(own) = parts.get(&m.id).filter(|s| !s.is_empty()) else { continue };
-        let mut covers = others().filter(|p| same_character(m, p.m)).filter(|p| {
-            parts.get(&p.m.id).is_some_and(|theirs| theirs.len() > own.len() && own.is_subset(theirs))
-        });
-        if let (Some(p), None) = (covers.next(), covers.next()) { found(p, Reason::Hashes); }
+        if let Some((_, p)) = by_name { found(p, Reason::Name); }
     }
     out
 }
@@ -149,10 +147,8 @@ mod tests {
     fn m(id: &str, name: &str, rel: &str, character: Option<&str>) -> ModEntry {
         ModEntry { id: id.into(), name: name.into(), rel_path: rel.into(), character: character.map(Into::into), ini_count: 1, ..Default::default() }
     }
-    fn set(hs: &[&str]) -> HashSet<String> { hs.iter().map(|h| h.to_string()).collect() }
-    fn run(mods: &[ModEntry], parts: &[(&str, &[&str])]) -> Vec<(String, String, Reason)> {
-        let parts = parts.iter().map(|(id, hs)| (id.to_string(), set(hs))).collect();
-        suggest(mods, &parts, &HashSet::new()).into_iter().map(|s| (s.mod_id, s.parent_id, s.reason)).collect()
+    fn run(mods: &[ModEntry]) -> Vec<(String, String, Reason)> {
+        suggest(mods, &HashSet::new()).into_iter().map(|s| (s.mod_id, s.parent_id, s.reason)).collect()
     }
 
     #[test]
@@ -162,8 +158,12 @@ mod tests {
             m("b", "Shiny hair", "Ellen Joe/DISABLED Coca Cola/Shiny hair", Some("Ellen Joe")),
             m("c", "Glasses", "Coca Cola/Glasses", Some("Ellen Joe")),
             m("d", "Maid", "Ellen Joe/Maid", Some("Ellen Joe")),
+            // the character's own folder, and a mod called nothing but her name
+            m("e", "Sunbringer", "Sunbringer/Sunbringer", Some("Sunbringer")),
+            m("f", "Race Queen", "Sunbringer/Race Queen", Some("Sunbringer")),
         ];
-        let got = run(&mods, &[]);
+        let got = run(&mods);
+        assert!(!got.iter().any(|g| g.0 == "f"), "{got:?}");
         assert!(got.contains(&("b".into(), "a".into(), Reason::Folder)), "{got:?}");
         assert!(got.contains(&("c".into(), "a".into(), Reason::Folder)), "{got:?}");
         // a mod beside another in the character's folder is not inside it
@@ -181,7 +181,7 @@ mod tests {
             m("f", "Coca Cola add-on", "Jane Doe/Coca Cola add-on", Some("Jane Doe")),
             m("g", "Maid patch", "Ellen Joe/Maid patch", Some("Ellen Joe")),
         ];
-        let got = run(&mods, &[]);
+        let got = run(&mods);
         assert!(got.contains(&("b".into(), "a".into(), Reason::Name)), "{got:?}");
         // a newer version is not an add-on, a mod named only after the character claims nothing, and another
         // character's mod never matches
@@ -189,27 +189,30 @@ mod tests {
         assert!(!got.iter().any(|g| g.0 == "g"), "no mod called Maid: {got:?}");
     }
 
+    /// Files on disk: the owner's Chenyu Vale Xianyun, a finished skin, was called an add-on for another skin of hers
+    /// that changes the same parts and a few more (2026-12-27).
     #[test]
-    fn hashes_that_only_one_other_mod_covers() {
-        let mods = [
-            m("outfit", "Coca Cola", "Ellen Joe/Coca Cola", Some("Ellen Joe")),
-            m("bits", "Shiny thing", "Ellen Joe/Shiny thing", Some("Ellen Joe")),
-            m("maid", "Maid", "Ellen Joe/Maid", Some("Ellen Joe")),
-            m("hair", "Pink", "Ellen Joe/Pink", Some("Ellen Joe")),
-            m("jane", "Jane outfit", "Jane Doe/Jane outfit", Some("Jane Doe")),
-        ];
-        let parts: &[(&str, &[&str])] = &[
-            ("outfit", &["body", "face", "bag"]),
-            ("bits", &["bag"]),
-            ("maid", &["body", "face", "hair"]),
-            ("hair", &["face"]),
-            ("jane", &["body", "face", "bag", "x"]),
-        ];
-        let got = run(&mods, parts);
-        assert!(got.contains(&("bits".into(), "outfit".into(), Reason::Hashes)), "{got:?}");
-        // "face" is in two outfits: it fits both, so neither is suggested; Jane's mod is another character
-        assert!(!got.iter().any(|g| g.0 == "hair" || g.0 == "outfit" || g.0 == "maid"), "{got:?}");
-        assert_eq!(got.len(), 1, "{got:?}");
+    fn a_skin_that_draws_the_same_parts_is_no_add_on() {
+        let root = std::env::temp_dir().join(format!("gachamod-test-nesting-{}", std::process::id()));
+        let db = Db::memory().unwrap();
+        let part = |n: &str, hash: &str| format!("[TextureOverride{n}]\nhash = {hash}\nib = Resource{n}IB\ndrawindexed = auto\n[Resource{n}IB]\ntype = Buffer\nfilename = {n}.ib\n");
+        let look = |n: &str, hash: &str| format!("[TextureOverride{n}]\nhash = {hash}\nps-t0 = Resource{n}\n[Resource{n}]\nfilename = {n}.dds\n");
+        let all = format!("{}{}{}", part("Body", "aaaa0001"), part("Head", "aaaa0002"), part("Glasses", "aaaa0003"));
+        for (id, name, ini) in [
+            ("sister", "Aponia Sister", all.clone()),
+            ("vale", "Chenyu Vale", format!("{}{}", part("Body", "aaaa0001"), part("Head", "aaaa0002"))),
+            ("fixed", "Aponia Sister fix", all),
+            ("color", "Aponia Sister recolor", look("Bag", "bbbb0001")),
+        ] {
+            let dir = root.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("mod.ini"), ini).unwrap();
+            crate::library::put_row(&db, &ModEntry { game: "gi".into(), path: dir.to_string_lossy().into_owned(), ..m(id, name, &format!("Xianyun/{name}"), Some("Xianyun")) }).unwrap();
+        }
+        let got = suggest_parents(&db, "gi").unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        // the recolor goes with the skin; the other two are skins of their own, one of them by its name an add-on
+        assert_eq!(got, vec![ParentSuggestion { mod_id: "color".into(), parent_id: "sister".into(), reason: Reason::Name }]);
     }
 
     #[test]
@@ -223,7 +226,7 @@ mod tests {
             m("d", "Coca Cola recolor patch", "Ellen Joe/Coca Cola recolor patch", Some("Ellen Joe")),
         ];
         let off: HashSet<(String, String)> = [("c".to_string(), "a".to_string())].into();
-        let got: Vec<_> = suggest(&mods, &HashMap::new(), &off).into_iter().map(|s| (s.mod_id, s.parent_id)).collect();
+        let got: Vec<_> = suggest(&mods, &off).into_iter().map(|s| (s.mod_id, s.parent_id)).collect();
         // b is a sub-mod already, c was dismissed for a, and a has sub-mods so it can't become one
         assert!(!got.iter().any(|g| g.0 == "a" || g.0 == "b"), "{got:?}");
         assert!(!got.contains(&("c".into(), "a".into())), "{got:?}");

@@ -51,7 +51,7 @@ import { ModInsides, TopProblems } from "../modtools/ModInsides";
 import { downloadAgain, findOnline, problemKey } from "../modtools/problems";
 import { characterNames } from "../characters/roster";
 import {
-  addTag, fixForUpdate, getUpdate, openDetails, openFolder, openOnGb, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
+  addTag, fixForUpdate, getUpdate, openDetails, openFolder, openModPage, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
   clearDrawerSection, drawerSectionFor, noAutoFixTip, ownPreview, previewSaved, putPreview, resetPreview, setFavourite, setNoAutoFix, setOn, setParent, trashMods,
   updateInQueue, useUpdating,
 } from "./actions";
@@ -385,8 +385,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
               {!dead && card?.act === "update" && <UpdateButton game={game} mod={mod} primary title={t("The author has a newer file, which most likely fixes this")} />}
               {dead && (mod.source ? (<>
                 <UpdateButton game={game} mod={mod} primary={mod.updateAvailable} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
-                <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
-                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
+                <Button size="sm" variant="ghost" icon="browse" onClick={() => openModPage(mod)}
+                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open mod page")}</Button>
               </>) : (
                 <Button size="sm" icon="search" onClick={() => go({ view: "browse", search: mod.name })}
                   title={t("Search GameBanana for a newer version of this mod")}>{t("Search GameBanana")}</Button>
@@ -437,8 +437,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             <span className="mod-drawer-health-a">
               {hold.kind === "update" && mod.source && (<>
                 <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
-                <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
-                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
+                <Button size="sm" variant="ghost" icon="browse" onClick={() => openModPage(mod)}
+                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open mod page")}</Button>
               </>)}
               {/* muted and turned off together: Unmute turns it back on too (tools/deadEnds.ts) */}
               {hold.off && !mod.enabled
@@ -514,7 +514,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
       <div className="mod-drawer-facts">
         {mod.source && (
           <Row label="GameBanana">
-            <button type="button" className="link-btn" onClick={() => openOnGb(mod)} title={t("Open the GameBanana page")}>{t("Mod {id}", { id: String(mod.source.modId) })} <Icon name="external" /></button>
+            <button type="button" className="link-btn" onClick={() => openModPage(mod)} title={t("Open the mod's page")}>{t("Mod {id}", { id: String(mod.source.modId) })}</button>
           </Row>
         )}
         {mod.goes && <Row label={t("Goes into")}><span title={goesTo(mod.goes).title}>{goesTo(mod.goes).place}</span></Row>}

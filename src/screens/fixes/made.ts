@@ -25,7 +25,7 @@ const BACK = /^Took back the wrong fix in /;
 const FILES: Array<[RegExp, string]> = [
   [/^(.+) now uses .+$/s, "point"], [/^Added the ORFix call to /, "orfix"], [/^Turned off (?:the old copy .+|\d+ old copies)$/s, "copies"],
   [/^Turned off (.+)$/s, "off"], [/^Kept (.+?) on and turned off .+$/s, "keep"], [/^Set up the missing variables in (.+)$/s, "declare"],
-  [/^Closed the open if in (.+)$/s, "endif"], [/^Gave the second sections in (.+) their own names$/s, "rename"],
+  [/^Closed the open if in (.+)$/s, "endif"], [/^Gave the second sections in (.+) their own names$/s, "rename"], [/^Changed the key of \[.+?\] in (.+) from \S.* to \S.*$/s, "key"],
 ];
 
 /** Which fix an entry was, to know the same one when it's offered again. Null for one nothing offers by itself: a fixer

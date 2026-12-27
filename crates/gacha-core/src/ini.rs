@@ -114,6 +114,7 @@ pub struct ProblemFix {
     /// "page": open the mod's page, for an ini whose model files are all missing (an add-on installed on its own).
     /// "declare": declare the variables `ini` asks about. "endif": close the `if`s it leaves open. "rename": give its
     /// second sections names of their own (refused.rs).
+    /// "key": in `ini`, the section `inis[0]` gets the key `to` for `from`, which the loader can't read. No `to`: the player picks one.
     /// "loader": open XXMI Launcher, which updates `to` (WWMI, EFMI) when it starts.
     /// "version": keep one of the sets `inis` on, versions of the same thing (`MetaPatch::pick`). `ini` is the one in the game now, `to` what they
     /// are: "outfit", "weapon", "vehicle" or the name of their folder.
@@ -2233,6 +2234,20 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
                 "endif" => format!("Closed the open if in {ini}"),
                 _ => format!("Gave the second sections in {ini} their own names"),
             };
+            let b = crate::backups::take_fix(db, game, &m.id, &dir, std::slice::from_ref(&ini), &label)?;
+            if let Err(e) = crate::xxmi::write_atomic(&ini_abs, &doc.to_bytes()) {
+                crate::keys::settle(db, b, &dir);
+                return Err(e);
+            }
+            b
+        }
+        "key" => {
+            let (Some(section), Some(to)) = (fix.inis.first(), fix.to.as_deref()) else { return Err(changed()) };
+            let raw = std::fs::read(&ini_abs)?;
+            if !crate::keys::exact(&raw) { return Err(Error::Invalid(format!("{ini} has text gachamod can't keep exactly, so it left the file alone"))); }
+            let mut doc = crate::keys::Doc::from_bytes(&raw);
+            let (old, new) = crate::keys::repair_key(&mut doc, &ini, section, to)?;
+            let label = format!("Changed the key of [{section}] in {ini} from {old} to {new}");
             let b = crate::backups::take_fix(db, game, &m.id, &dir, std::slice::from_ref(&ini), &label)?;
             if let Err(e) = crate::xxmi::write_atomic(&ini_abs, &doc.to_bytes()) {
                 crate::keys::settle(db, b, &dir);

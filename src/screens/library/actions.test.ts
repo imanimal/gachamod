@@ -6,6 +6,7 @@ const fake = vi.hoisted(() => ({
   published: [] as string[][],
   steps: [] as Array<{ undo: () => Promise<void>; redo: () => Promise<void> }>,
   toasts: [] as string[],
+  went: [] as unknown[],
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -19,10 +20,10 @@ vi.mock("../../lib/api", () => ({
   errorText: (e: Error) => e.message,
 }));
 vi.mock("../../ui/KeyEditor", () => ({}));
-vi.mock("../../lib/gamebanana", () => ({}));
+vi.mock("../../lib/gamebanana", () => ({ gbToolId: (url: string) => (url.includes("/tools/") ? 9 : null) }));
 vi.mock("../../lib/fixes", () => ({}));
 vi.mock("../../lib/history", () => ({ record: (op: (typeof fake.steps)[number]) => { fake.steps.push(op); return op; } }));
-vi.mock("../../lib/store", () => ({}));
+vi.mock("../../lib/store", () => ({ go: (to: unknown) => { fake.went.push(to); } }));
 vi.mock("../../lib/here", () => ({}));
 vi.mock("../../lib/outfits", () => ({ USUAL_LOOK: "usual" }));
 vi.mock("../../lib/theme", () => ({ layoutPick: () => ({}) }));
@@ -37,11 +38,21 @@ vi.mock("../../lib/notes", () => ({}));
 vi.mock("../../lib/i18n", () => ({ t: (s: string) => s, tn: (_: number, one: string) => one }));
 vi.mock("../browse/cardQueue", () => ({}));
 
-import { patchMods } from "./actions";
+import { openModPage, patchMods } from "./actions";
 import type { ModEntry } from "../../lib/api";
 
 const mods = ["a", "b", "c"].map((id) => ({ id, name: id, character: "Ellen" }) as ModEntry);
 const toBelle = () => patchMods("zzz", mods, () => ({ character: "Belle" }), "Set 3 mods to Belle", "Changed");
+
+describe("a mod's page", () => {
+  it("opens in gachamod, never on the website", () => {
+    const of = (url: string) => ({ source: { modId: 581562, url } }) as ModEntry;
+    openModPage(of("https://gamebanana.com/mods/581562"));
+    openModPage(of("https://gamebanana.com/tools/9"));
+    openModPage({} as ModEntry);
+    expect(fake.went).toEqual([{ view: "browse", modId: 581562 }, { view: "browse", toolId: 9 }]);
+  });
+});
 
 describe("changing several mods at once", () => {
   beforeEach(() => {

@@ -50,8 +50,7 @@ function useParentSuggestions(game: GameId): ParentSuggestion[] | null {
 
 const reasonTip = (s: ParentSuggestion, parent: string) =>
   s.reason === "folder" ? t("It sits inside {mod}'s folder", { mod: parent })
-  : s.reason === "name" ? t("The name is {mod}'s name with an add-on word", { mod: parent })
-  : t("It only changes parts that {mod} changes too", { mod: parent });
+  : t("The name is {mod}'s name with an add-on word", { mod: parent });
 
 async function dismiss(game: GameId, s: ParentSuggestion) {
   try { await library.dismissParent(game, s.modId, s.parentId); stale(); }

@@ -24,6 +24,7 @@ import { setOn } from "../library/actions";
 import { leftIn, oneFixed, seeLeft } from "../fixes/left";
 import type { IconName } from "../../ui/Icon";
 import { fileKey, isPossibleFix } from "./fixKinds";
+import { bindingLabel } from "./keyNames";
 import { libraryFrom } from "./libraries";
 import { problemSeenKey } from "./toolsBadge";
 
@@ -109,7 +110,7 @@ export function loadLint(game: GameId, fresh = false): Promise<void> {
 // a fix, or its Undo, changed a mod's files: check that game again
 onKeysChanged((game) => { if (snap.game === game) void loadLint(game, true); });
 
-const sameFix = (a: ProblemFix, b: ProblemFix) => a === b || (a.kind === b.kind && a.ini === b.ini && a.to === b.to && a.inis.join("|") === b.inis.join("|"));
+const sameFix = (a: ProblemFix, b: ProblemFix) => a === b || (a.kind === b.kind && a.ini === b.ini && (a.to === b.to || a.kind === "key") && a.inis.join("|") === b.inis.join("|"));
 /** These are fixed: they leave the list at once. The check that follows (a second or two with many mods) says the rest. */
 export function fixedNow(game: GameId, made: Array<{ modId: string; fix: ProblemFix }>) {
   if (snap.game !== game || !snap.list || !made.length) return;
@@ -136,6 +137,7 @@ export function fixLabel(game: GameId, f: ProblemFix, m?: ModProblems): string {
   if (f.kind === "declare") return t("Try a fix: add the variables");
   if (f.kind === "endif") return t("Try a fix: close the if");
   if (f.kind === "rename") return t("Try a fix: rename the second");
+  if (f.kind === "key") return t("Change to {key}", { key: bindingLabel(f.to ?? "") });
   if (f.kind === "version") return t("Pick a version");
   if (f.kind === "allow") return t("Set up mod loader");
   if (f.kind === "mine") return t("Use it anyway");
@@ -161,6 +163,7 @@ export function fixHint(game: GameId, f: ProblemFix, m?: ModProblems): string {
   if (f.kind === "endif") return t("Adds the missing endif to {ini}, so the condition counts again. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
   if (f.kind === "rename") return t("Gives the second section in {ini} another name, so the loader reads both. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
   if (f.kind === "loader") return t("Opens XXMI Launcher, which updates {name} when it starts", { name });
+  if (f.kind === "key") return f.to ? t("Changes the key from {old} to {key} in {ini}. Undo puts the old line back", { old: f.from ?? "", key: bindingLabel(f.to), ini: f.ini ?? "" }) : t("Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back", { ini: f.ini ?? "" });
   if (f.kind === "version") return t("Shows the versions in this mod. The one you pick goes into the game");
   if (f.kind === "allow") return t("Sets it up once for all mods like this");
   if (f.kind === "mine") return t("Only if you know where the program came from");
@@ -174,7 +177,7 @@ export function fixIcon(game: GameId, f: ProblemFix, m?: ModProblems): IconName 
   const from = f.kind === "find" ? libraryFrom(game, f.to) : null;
   if (from === "xxmi" || f.kind === "loader") return "external";
   if (f.kind === "find" || f.kind === "page") return from || m?.source ? "browse" : "search";
-  return f.kind === "on" ? "power" : f.kind === "version" ? "layers" : "wand";
+  return f.kind === "on" ? "power" : f.kind === "version" ? "layers" : f.kind === "key" ? "keyboard" : "wand";
 }
 
 /** Turn on the library an "on" fix names, with Undo (the toggle's own). True when it's on. */

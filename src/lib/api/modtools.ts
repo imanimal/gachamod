@@ -45,6 +45,7 @@ export interface FixVotes { yes: number; no: number; own: boolean; fails: boolea
  *  "copies": `inis`, old copies of inis that load beside them, are renamed DISABLED_<name>.
  *  "declare": the variables `ini` asks about get declared. "endif": the `if`s it leaves open get closed. "rename": its
  *  second sections of one name get names of their own (all three: ini/refused.rs).
+ *  "key": the section `inis[0]` of `ini` gets the key `to` for `from`, which the loader can't read. No `to`: the player presses one.
  *  "loader": open XXMI Launcher, which updates `to` (WWMI, EFMI) when it starts.
  *  "on": turn on the mod `modId`, a library the mod uses that is installed but off; `to` is the library's name.
  *  "find": search GameBanana for `to`, a library the mod uses that isn't installed.
@@ -54,7 +55,7 @@ export interface FixVotes { yes: number; no: number; own: boolean; fails: boolea
  *  into the game, not another's of the same name.
  *  "on", "find", "page", "loader", "version", "allow", "mine" and "first" aren't made by modtools.fix: the app does them itself (problems.ts). */
 export interface ProblemFix {
-  kind: "point" | "keep" | "off" | "orfix" | "copies" | "declare" | "endif" | "rename" | "loader" | "on" | "find" | "page" | "version" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
+  kind: "point" | "keep" | "off" | "orfix" | "copies" | "declare" | "endif" | "rename" | "key" | "loader" | "on" | "find" | "page" | "version" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
   modId?: string | null;
 }
 /** `parts`: the shared parts by their section names ("ZhuYuan.Body.IB (6619364f)"), at most 40. */

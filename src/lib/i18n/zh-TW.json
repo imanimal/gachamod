@@ -7764,5 +7764,12 @@
  "Tab goes to the next of the tabs at the top": "Tab 切換到頂端的下一個分頁",
  "Enter shows what is wrong and what can be done": "按 Enter 查看問題和解決辦法",
  "Changes the same parts as {mods}": "與 {mods} 修改了相同的部件",
- "Everything that is wrong with it, and what can be done": "它的所有問題，以及能做什麼"
+ "Everything that is wrong with it, and what can be done": "它的所有問題，以及能做什麼",
+ "Change to {key}": "改為 {key}",
+ "Or press your own key": "或按下你想用的按鍵",
+ "Click, then press the new key": "點擊，然後按下新按鍵",
+ "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "把 {ini} 中的按鍵從 {old} 改為 {key}。復原會恢復原來的那一行",
+ "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "按下你想給這個開關用的按鍵，gachamod 會把它寫進 {ini}。復原會恢復原來的那一行",
+ "Opens the details, to press the new key": "開啟詳細資訊，在那裡按下新按鍵",
+ "Changed the key of {section} in {ini} from {old} to {key}": "已把 {ini} 中 {section} 的按鍵從 {old} 改為 {key}"
 }

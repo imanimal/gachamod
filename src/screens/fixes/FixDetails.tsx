@@ -18,9 +18,9 @@ import { KeyChip, recordEdit } from "../../ui/KeyEditor";
 import { CharLink } from "../../ui/Links";
 import { toast, useToastFloor } from "../../ui/toast";
 import { versionLine } from "../browse/versions";
-import { getUpdate, openDetails, openOnGb } from "../library/actions";
+import { getUpdate, openDetails, openModPage } from "../library/actions";
 import type { NsfwMode } from "../library/Preview";
-import { FixButton } from "../modtools/FixButton";
+import { FixButton, KeyPick } from "../modtools/FixButton";
 import { SharedParts } from "../modtools/ModInsides";
 import { ModLink } from "../modtools/ModLink";
 import { KeepRows, VersionRows } from "../modtools/PickRows";
@@ -59,7 +59,7 @@ function Top({ game, mod, name, adult, children }: { game: GameId; mod?: ModEntr
       <div className="fix-top-t">
         {mod?.character && <CharLink game={game} name={mod.character} portrait />}
         {mod?.source?.submitter && <span className="hint">{t("by {creator}", { creator: mod.source.submitter })}</span>}
-        {mod?.source && <button type="button" className="link-btn hint" onClick={() => openOnGb(mod)} title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Mod page")}</button>}
+        {mod?.source && <button type="button" className="link-btn hint" onClick={() => openModPage(mod)} title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Mod page")}</button>}
         {children}
       </div>
     </div>
@@ -84,7 +84,7 @@ function UpdateItem({ game, card, several }: { game: GameId; card: ModCard; seve
       {isDeadEnd(r) && card.mod?.source && (
         <span className="row fix-wrap">
           {!card.newer && <Button size="sm" icon="update" onClick={() => void getUpdate(game, card.mod!)} title={t("Looks on GameBanana for a newer file of this mod and downloads it")}>{t("Update")}</Button>}
-          <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(card.mod!)} title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
+          <Button size="sm" variant="ghost" icon="browse" onClick={() => openModPage(card.mod!)} title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open mod page")}</Button>
         </span>
       )}
       {how === "none" ? <p className="hint">{t("gachamod knows no fix for this one. The author, or somebody on the mod's page, may have one.")}</p> : (
@@ -134,7 +134,8 @@ function ModBody({ game, card, adult, history }: { game: GameId; card: ModCard; 
               <Checked yes={how !== "try"} votes={p.votes} />
             </dl>
           )}
-          {p.fix && !rows && (several || how === "choose") && <FixButton game={game} m={m} fix={p.fix} votes={p.votes} busyKey={`d${i}`} busy={busy} run={run} />}
+          {p.fix?.kind === "key" && !several && <KeyPick game={game} m={m} fix={p.fix} busyKey={`d${i}`} busy={busy} run={run} />}
+          {p.fix && !rows && (several || (how === "choose" && p.fix.kind !== "key")) && <FixButton game={game} m={m} fix={p.fix} votes={p.votes} busyKey={`d${i}`} busy={busy} run={run} />}
         </section>
         {p === first && update}
       </Fragment>;
@@ -244,7 +245,7 @@ export function FixDetails({ game, card, adult, docked, ignored, history, alike,
   const mod = card.type === "mod" ? card.mod : undefined;
   const title = card.type === "mod" ? card.name : card.type === "conflict" ? t("Conflict") : tn(card.clashes.length, "Shared key: {key}", "Shared keys: {key}", { key: oxford(card.clashes.map((c) => c.label)) });
   // a card whose button only opens these details has nothing to press here
-  const inHere = card.act === "choose" && (card.type !== "mod" || !!card.lint?.problems.some((p) => p.fix?.kind === "version" || p.fix?.kind === "keep"));
+  const inHere = card.act === "choose" && (card.type !== "mod" || !!card.lint?.problems.some((p) => p.fix?.kind === "version" || p.fix?.kind === "keep" || p.fix?.kind === "key"));
   const acts = ignored || (card.act !== "open" && !inHere);
   const bar = useRef<HTMLSpanElement>(null);
   useToastFloor(bar);

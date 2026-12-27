@@ -20,7 +20,7 @@ import { Popover } from "../../ui/Popover";
 import { toast } from "../../ui/toast";
 import { Banner } from "./Banner";
 import { BannerSwitch } from "./BrowseSettings";
-import { CharRow, charsOpenAtStart } from "./CharRow";
+import { CharRow } from "./CharRow";
 import { HiddenMods } from "./HiddenMods";
 import { IsThis } from "./IsThis";
 import { usePull } from "./Pull";
@@ -243,7 +243,8 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   }, [full, wantFilters]);
   const savedSets = useSavedFilters(game);
   const savedNow = matching(savedSets, f);
-  const [charsOpen, setCharsOpen] = useState(charsOpenAtStart);
+  // one row again whenever Browse opens (owner, 2026-12-27)
+  const [charsOpen, setCharsOpen] = useState(false);
   // mods hidden with Not interested show again while this is on (their menu has Show in Browse again)
   const [showHidden, setShowHidden] = useState(false);
   const set = useCallback((p: Partial<BrowseFilters>) => { resume.current = null; setFilters(game, p, where); }, [game, where]);

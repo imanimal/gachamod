@@ -7764,5 +7764,12 @@
  "Tab goes to the next of the tabs at the top": "Tabで上のタブを順に切り替えます",
  "Enter shows what is wrong and what can be done": "Enterで問題の内容とできることを表示します",
  "Changes the same parts as {mods}": "{mods}と同じパーツを変更しています",
- "Everything that is wrong with it, and what can be done": "このMODの問題すべてと、できること"
+ "Everything that is wrong with it, and what can be done": "このMODの問題すべてと、できること",
+ "Change to {key}": "{key}に変更",
+ "Or press your own key": "または好きなキーを押す",
+ "Click, then press the new key": "クリックして、新しいキーを押す",
+ "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "{ini}のキーを{old}から{key}に変更します。元に戻すと前の行に戻ります",
+ "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "この切り替えに使いたいキーを押すと、gachamodが{ini}に書き込みます。元に戻すと前の行に戻ります",
+ "Opens the details, to press the new key": "詳細を開いて、新しいキーを押します",
+ "Changed the key of {section} in {ini} from {old} to {key}": "{ini}の{section}のキーを{old}から{key}に変更しました"
 }

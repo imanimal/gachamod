@@ -17,6 +17,8 @@ export type FixState = "fix" | "try" | "choose" | "go" | "again" | "none";
 export function fileFix(p: Problem, failed = false): FixState {
   if (!p.fix) return "none";
   if (failed) return "again";
+  // no key it was surely meant to be: the player presses one
+  if (p.fix.kind === "key" && !p.fix.to) return "choose";
   // one that didn't work for most players is only tried, whoever checked it
   return isPossibleFix(p.fix) ? "try" : CHOICE.has(p.fix.kind) ? "choose" : ELSEWHERE.has(p.fix.kind) ? "go" : p.votes?.fails ? "try" : "fix";
 }

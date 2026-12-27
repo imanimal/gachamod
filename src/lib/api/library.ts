@@ -76,7 +76,7 @@ export interface ProfileSnapshot { profile: Profile; mods: Array<{ modId: string
 
 /** "`modId` looks like an add-on for `parentId`": inside its folder, its name plus an add-on word, or a few of its
  *  parts (hashes). */
-export interface ParentSuggestion { modId: string; parentId: string; reason: "folder" | "name" | "hashes" }
+export interface ParentSuggestion { modId: string; parentId: string; reason: "folder" | "name" }
 
 export const library = {
   scan: (game: GameId) => call<ModEntry[]>("library_scan", { game }),

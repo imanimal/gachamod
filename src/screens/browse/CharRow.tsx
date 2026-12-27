@@ -15,8 +15,6 @@ import { inWindow, useRest } from "../../ui/firstFrame";
 import { placeMatcher, searchNames } from "../library/charSearch";
 import { reveal, rowKeys, useRovingTab, useSideScroll } from "./sideScroll";
 
-const EXPAND_KEY = "gm.browse.charsOpen";
-
 /** Drawn again only when its characters or the pick change: Browse draws itself again with every batch of cards, and this
  *  row holds a hundred portraits and more. Its first frame has the ones in view (all when one is picked). */
 export const CharRow = memo(function CharRow({ game, chars, value, all, onChange, expanded, onExpanded, here, hereNow }: {
@@ -89,9 +87,7 @@ export const CharRow = memo(function CharRow({ game, chars, value, all, onChange
       </SideRow>
       <IconButton className="gb-chars-more" size="sm" icon={expanded ? "collapse" : "grid"} on={expanded}
         label={expanded ? t("Show {noun} in one row", { noun: noun.toLowerCase() }) : t("Show every {noun} ({n})", { noun: many, n: chars.length })}
-        onClick={() => { onExpanded(!expanded); setQuery(""); try { localStorage.setItem(EXPAND_KEY, expanded ? "0" : "1"); } catch { /* storage off */ } }} />
+        onClick={() => { onExpanded(!expanded); setQuery(""); }} />
     </div>
   );
 });
-
-export const charsOpenAtStart = () => { try { return localStorage.getItem(EXPAND_KEY) === "1"; } catch { return false; } };

@@ -89,6 +89,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-link:hover, .tp-link:focus-visible { text-decoration: underline; }
 .tp-fix { gap: var(--s-1); flex: none; align-self: center; }
+.tp-key { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
 .tp-ignored { margin-top: var(--s-3); }
 .tp-ignored > summary { cursor: pointer; width: max-content; }
 .tp-ignored .tp-list { margin-top: var(--s-2); gap: var(--s-1); }

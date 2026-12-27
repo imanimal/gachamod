@@ -1238,6 +1238,7 @@ export const BACKEND: string[] = [
   "Set up the missing variables in {ini}",
   "Closed the open if in {ini}",
   "Gave the second sections in {ini} their own names",
+  "Changed the key of {section} in {ini} from {old} to {key}",
   "gachamod can't find {ini}, one of the mods that went into the merge, so it can't split it",
   "{name} looks for {file} outside the mod folder, so it can't stand alone",
   "{name} needs {file}, which the merge kept only in another variant's folder, and that copy is gone too",

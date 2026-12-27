@@ -214,6 +214,8 @@ pub(super) fn lint(inis: &[ModIni], skip: &dyn Fn(usize) -> bool, ctx: &LintCtx,
         p.fix = Some(fix("declare", rel));
         out.push(p);
     }
+    let taken: Vec<&str> = files.iter().flat_map(|(_, _, secs)| secs).filter(|s| s.lower.starts_with("key")).flat_map(|s| &s.lines).filter_map(|(_, l)| l.split_once('='))
+        .filter(|(k, v)| (k.trim().eq_ignore_ascii_case("key") || k.trim().eq_ignore_ascii_case("back")) && crate::keys::readable(v)).map(|(_, v)| v.trim()).collect();
     for (i, _, secs) in &files {
         let (m, rel) = (&inis[*i], &inis[*i].rel);
         let lines: Vec<&str> = m.text.split('\n').collect();
@@ -234,7 +236,11 @@ pub(super) fn lint(inis: &[ModIni], skip: &dyn Fn(usize) -> bool, ctx: &LintCtx,
             out.push(p);
         }
         for (sec, key) in bad_keys(secs) {
-            out.push(problem("bad_key", "warn", Some(rel), format!("[{sec}] in {rel} uses the key \"{key}\", which the loader can't read, so the toggle does nothing")));
+            let mut p = problem("bad_key", "warn", Some(rel), format!("[{sec}] in {rel} uses the key \"{key}\", which the loader can't read, so the toggle does nothing"));
+            // a key another toggle of the mod has is no help: then the player picks one
+            let to = crate::keys::meant(&key).filter(|to| !taken.iter().any(|t| crate::keys::same_press(t, to)));
+            p.fix = Some(ProblemFix { from: Some(key), to, inis: vec![sec.to_string()], ..fix("key", rel) });
+            out.push(p);
         }
     }
 }
@@ -375,9 +381,21 @@ mod tests {
     #[test]
     fn a_key_the_loader_cant_read() {
         let key = |k: &str| found(&[("mod.ini", &format!("[KeySwap]\nkey = {k}\n$x = 0,1\n"))], &[]);
-        assert_eq!(key("ALT+1"), [("bad_key".to_string(), "[KeySwap] in mod.ini uses the key \"ALT+1\", which the loader can't read, so the toggle does nothing".to_string(), None)]);
+        assert_eq!(key("ALT+1"), [("bad_key".to_string(), "[KeySwap] in mod.ini uses the key \"ALT+1\", which the loader can't read, so the toggle does nothing".to_string(), Some("key".to_string()))]);
         assert_eq!(key("num 1").len(), 1);
         for ok in ["VK_F6", "no_modifiers NO_VK_LWIN x", "ctrl alt VK_NUMPAD1", "XB_LEFT_TRIGGER", "0x41", "/", "no_tab VK_UP"] { assert!(key(ok).is_empty(), "{ok}"); }
+        // what was meant, unless another toggle of the mod has that key already
+        let to = |text: &str| {
+            let (root, dir) = at(&[("mod.ini", text)], &[]);
+            let mut out = Vec::new();
+            lint(&super::super::read_mod(&dir), &|_| false, &LintCtx::new(Some(root.clone()), Some(root.join("Mods")), false), &mut out);
+            let _ = std::fs::remove_dir_all(root);
+            let f = out.into_iter().find(|p| p.kind == "bad_key").unwrap().fix.unwrap();
+            (f.from.unwrap(), f.inis, f.to)
+        };
+        assert_eq!(to("[KeySwap]\nkey = ]\n$x = 0,1\n[KeyBracelet]\nkey = _\n$y = 0,1\n"), ("_".to_string(), vec!["KeyBracelet".to_string()], Some("VK_OEM_MINUS".to_string())));
+        assert_eq!(to("[KeySwap]\nkey = -\n$x = 0,1\n[KeyBracelet]\nkey = _\n$y = 0,1\n").2, None);
+        assert_eq!(to("[KeyBracelet]\nkey = the big one\n$y = 0,1\n").2, None);
         // a pad button beside a bad key still works
         assert!(found(&[("mod.ini", "[KeySwap]\nkey = ALT+1\nkey = XB_A\n")], &[]).is_empty());
     }
