@@ -55,6 +55,8 @@ export const THEMES: ThemeInfo[] = [
       { id: "psychic", name: t("Psychic"), color: "#f56fe0" }, { id: "quantum", name: t("Quantum"), color: "#8f82ff" },
       { id: "imaginary", name: t("Imaginary"), color: "#e8cf94" }, { id: "stardust", name: t("Stardust"), color: "#ff9a92" },
     ] },
+  { id: "sp", name: t("Silvernia"), look: "Silver Palace's menus: warm black plates in brass frames, gold bars with pointed ends, ivory for what is picked, a serif face", schemes: ["dark", "light"], native: "dark" },
+  { id: "nte", name: t("Hethereau"), look: "Neverness to Everness' menus: near-black with a crimson tape across, light grey pills, hot pink for the picked tab, bold leaning titles", schemes: ["dark", "light"], native: "dark" },
   { id: "dot", name: t("Dot Matrix"), look: "A monochrome device: black slabs on a dot grid, dot-matrix titles, mono caps labels, one red signal dot (or the game's colour)", schemes: ["dark", "light"], native: "dark",
     accents: [
       { id: "red", name: t("Red"), color: "#ff3d33" }, { id: "game", name: t("Game colour"), color: "#8b7cff", game: true }, { id: "amber", name: t("Amber"), color: "#ffb020" },

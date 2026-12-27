@@ -8,10 +8,21 @@
    negative margin, meant for Play's triangle) */
 .play .play-more { display: grid; place-items: center; padding: 0; }
 .play .ibtn.play-more > .i { display: block; margin: 0 !important; }
+.play-w { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .play-big { min-width: 15rem; }
 .play-big .play-btn { min-width: 11rem; }
+/* the quiet line under it (RunLine.tsx) */
+.run-line { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-1); color: var(--text-2); font-size: var(--t-small); line-height: 1.35; text-align: center; }
+.run-line .btn { white-space: normal; height: auto; min-height: 1.85rem; }
+.run-line.is-warn > span { color: var(--warn); font-weight: 650; }
+.run-line-b { border-radius: var(--radius-sm); padding: .1rem var(--s-1); }
+.run-line-b:hover { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.side[data-collapsed] .run-line { display: none; }
+.home-quick .play-w { max-width: 18rem; }
+/* on the game's banner, which can be white or black: nearly solid, so the words read on any */
+.home-quick .run-line { padding: var(--s-1) var(--s-2); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg) 95%, transparent); color: var(--text); }
 /* a running game makes the window idle (lib/idle.ts): the running pulse stops so the window draws nothing behind it */
-html[data-idle] .play.running .play-btn > .i:first-child, html[data-idle] .play.running .play-btn:disabled { animation: none; }
+html[data-idle] .play.running .play-btn > .i:first-child, html[data-idle] .play.running .play-btn.is-on { animation: none; }
 
 /* the GameBanana account card at the top of the sidebar (shell/AccountCard.tsx). It keeps the old player card's classes
    so the game themes still dress it. The 1.4rem top padding and the text's 1.1rem follow the 2.6rem banner. */

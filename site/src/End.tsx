@@ -3,7 +3,7 @@ import Credits from "./Credits";
 import Out from "./Out";
 import { useSupporters } from "./release";
 import { tie } from "./tie";
-import { DOWNLOAD, FAQ, KOFI, LABEL, REPO } from "./words";
+import { DOWNLOAD, FAQ, FIXED_BY, KOFI, LABEL, MANAGERS, MOVES, REPO } from "./words";
 import wordmarkUrl from "./wordmark.svg";
 
 /** Below the screens comes an ordinary page, which scrolls freely: questions, support, and whose mods the pictures show, then the footer. */
@@ -25,6 +25,13 @@ export const End = memo(function End() {
         </div>
         <Out className="btn" href={KOFI}>Leave a tip on Ko-fi</Out>
       </section>
+      <section className="wrap support" id="fixers" aria-labelledby="fixers-title">
+        <h2 id="fixers-title">Fixes</h2>
+        <div>
+          <p>When a patch breaks a mod, gachamod fixes that with other people&apos;s work. Thank&nbsp;you!</p>
+          <ul className="fixers">{FIXED_BY.map((f) => <li key={f.game}>{f.game}: {f.people.map(([name, link, kofi], i) => <span key={name}>{i > 0 && ", "}<Out href={link}>{name}</Out>{kofi && <> (<Out href={kofi}>Ko-fi</Out>)</>}</span>)}</li>)}</ul>
+        </div>
+      </section>
       <Credits />
     </div>
   );
@@ -43,7 +50,7 @@ export const Footer = memo(function Footer({ onDownload }: { onDownload: () => v
         <a href={DOWNLOAD} onClick={onDownload}>Download</a>
         <Out href={`${REPO}/releases`}>Release notes</Out>
         <a href="#start">Get started</a>
-        <a href="#safe">Is it safe?</a>
+        <a href="#safe">Before you install</a>
       </nav>
       <nav aria-label="Project">
         <h2>Project</h2>
@@ -53,7 +60,8 @@ export const Footer = memo(function Footer({ onDownload }: { onDownload: () => v
         <Out href={`${REPO}/blob/main/LICENSE`}>Licence (CC BY-ND 4.0)</Out>
         <a href="#credits">Credits</a>
       </nav>
-      <p className="footer-small">Not affiliated with HoYoverse, Kuro Games, Hypergryph, NetEase or GameBanana. Game names and icons belong to their owners.</p>
+      <p className="footer-small" id="managers">* gachamod brings mods over from basically any manager: {MANAGERS.join(", ")}. Mods from {MOVES.join(" and ")} move out of those instead of being copied, and that can&apos;t be&nbsp;undone.</p>
+      <p className="footer-small">Not affiliated with GameBanana or any game company. Game names and icons belong to their owners.</p>
       </div>
     </footer>
   );

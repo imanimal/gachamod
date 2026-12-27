@@ -47,7 +47,7 @@ fn the_data_folder_is_sorted_by_game_and_kind() {
     write(&p.join("logs/gachamod.log"), 12);
     write(&p.join("look.json"), 3);
 
-    let out = data_items(p, Stop::Never);
+    let out = data_items(p, &[], Stop::Never);
     assert_eq!(key(&out.app, "database").unwrap().bytes, 120);
     assert_eq!(key(&out.app, "thumbs").unwrap().bytes, 30);
     assert_eq!(key(&out.app, "cache").unwrap().bytes, 40, "the thumbnails aren't counted twice");
@@ -262,6 +262,25 @@ fn age(p: &Path, days: u64) {
 }
 
 #[test]
+fn a_banner_stays_while_its_deleted_profile_can_be_restored() {
+    use crate::{model::ProfilePatch, profiles};
+    let d = temp("trash-banner");
+    let (kept, loose) = (d.path().join("media/banners/kept.png"), d.path().join("media/banners/loose.png"));
+    write(&kept, 9);
+    write(&loose, 7);
+    let db = Db::memory().unwrap();
+    profiles::list(&db, "zzz").unwrap();
+    let id = profiles::create(&db, "zzz", "Beach", None).unwrap().id;
+    profiles::update(&db, id, &ProfilePatch { banner: Some(kept.to_string_lossy().into()), ..Default::default() }).unwrap();
+    profiles::delete_kept(&db, id).unwrap();
+    assert_eq!(unused_media(&db, d.path()).unwrap(), 7);
+    assert!(kept.is_file() && !loose.exists());
+    db.conn.execute("UPDATE profile_trash SET deleted_at = 0", []).unwrap();
+    assert!(profiles::deleted(&db, "zzz").unwrap().is_empty());
+    assert_eq!(unused_media(&db, d.path()).unwrap(), 9);
+}
+
+#[test]
 fn the_new_items_are_sorted_out() {
     assert_eq!(category_of("originals"), "backups");
     assert_eq!(category_of("live-menu"), "loader");
@@ -273,7 +292,7 @@ fn the_new_items_are_sorted_out() {
     write(&p.join("media/banners/a.png"), 9);
     write(&p.join("icons/zzz.png"), 11);
     write(&p.join(WEBVIEW_CLEAR), 0);
-    let out = data_items(p, Stop::Never);
+    let out = data_items(p, &[], Stop::Never);
     let o = key(&out.games["zzz"], "originals").unwrap();
     assert_eq!((o.bytes, o.count), (25, 2));
     assert_eq!(key(&out.app, "extension-data").unwrap().bytes, 7);
@@ -287,6 +306,27 @@ fn the_new_items_are_sorted_out() {
     assert_eq!(key(&v, "live-menu").unwrap().bytes, 4000);
 }
 
+/// Neverness and Silver Palace have no loader folder of their own, so gachamod keeps their Mods folder in its data folder.
+#[test]
+fn mods_in_gachamods_folder_count_once_and_with_their_game() {
+    let d = temp("homes");
+    let p = d.path();
+    let home = p.join("Silver Palace");
+    write(&home.join("About this folder.txt"), 3);
+    write(&home.join("Mods/Ashley/a.pak"), 5000);
+    write(&p.join("silverium/winmm.dll"), 40);
+    write(&p.join("anomaly/Anomaly/core.dll"), 20);
+    write(&p.join("nte-loader/loader.dll"), 2);
+    let db = Db::memory().unwrap();
+    games::save_paths(&db, "sp", &GamePaths { mods_dir: Some(home.join("Mods").to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+    let db = Arc::new(Mutex::new(db));
+    library::scan(&db, "sp").unwrap();
+    let r = measure(&db, p, &Options { full: true, outside: false }, &|_| {}).unwrap();
+    let of = |g: &str, k: &str| r.games.iter().find(|x| x.game == g).and_then(|x| key(&x.items, k)).map(|i| i.bytes);
+    assert_eq!((of("sp", "mods-on"), of("sp", "loader"), of("nte", "loader")), (Some(5000), Some(43), Some(22)));
+    assert!(r.app.iter().all(|i| i.key != "other"), "{:?}", r.app);
+}
+
 #[test]
 fn what_other_files_held_has_rows_of_its_own() {
     let d = temp("named");
@@ -298,7 +338,7 @@ fn what_other_files_held_has_rows_of_its_own() {
     write(&p.join("trash/nrmm/zzz~1/Mods/a/mod.ini"), 70);
     write(&p.join("trash/odd/x.bin"), 2);
     write(&p.join("setup-game.json"), 1);
-    let out = data_items(p, Stop::Never);
+    let out = data_items(p, &[], Stop::Never);
     let login = key(&out.app, "login").unwrap();
     assert_eq!(login.bytes, 34);
     assert!(login.path.as_deref().is_some_and(|x| x.ends_with("gb-login")));

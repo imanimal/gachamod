@@ -1,0 +1,68 @@
+/* The covers' look, one part per edition. Sizes are for the 1600x900 master; GameBanana's lists show it 218 wide, 7.3
+   times smaller, so nothing that has to be read is under 100 px. */
+@font-face { font-family: "Science Gothic"; src: url("../../site/src/fonts/science-gothic-latin-standard-normal.woff2") format("woff2-variations"); font-weight: 100 900; font-stretch: 50% 200%; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #0d0b0c; }
+.cover { position: relative; overflow: hidden; width: 1600px; height: 900px; background: var(--field); color: var(--ink); font: 720 150px/.93 "Science Gothic", sans-serif; font-stretch: 84%; letter-spacing: -.028em; }
+.cover > * { position: absolute; }
+.cover canvas, .cover img { display: block; }
+.grain { inset: 0; opacity: .5; mix-blend-mode: overlay; pointer-events: none; }
+.t span { display: block; white-space: nowrap; width: max-content; }
+/* a cut-out or a crop of the app; .in is laid out in the app's own pixels */
+.app { position: absolute; overflow: hidden; }
+.app .in { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.app .in img { width: 100%; height: 100%; }
+.name { display: flex; align-items: center; gap: .3em; font-weight: 700; letter-spacing: -.022em; line-height: 1; }
+.name svg { width: auto; height: 1.32em; }
+
+/* g: only the logo, in front of a place in the game out of focus */
+.g { background: var(--deep); color: #fff; }
+.g .dark { inset: 0; background: radial-gradient(60% 62% at 50% 50%, color-mix(in oklab, var(--tint), white 10%) 0%, color-mix(in oklab, var(--tint), white 24%) 42%, color-mix(in oklab, var(--tint), white 66%) 74%, #fff 100%); mix-blend-mode: multiply; }
+.g .light { left: -100px; top: -50px; width: 1800px; height: 1000px; background: radial-gradient(closest-side, color-mix(in srgb, var(--light), transparent 20%) 0%, color-mix(in srgb, var(--light), transparent 30%) 14%, color-mix(in srgb, var(--light), transparent 50%) 30%, color-mix(in srgb, var(--light), transparent 72%) 48%, color-mix(in srgb, var(--light), transparent 89%) 68%, color-mix(in srgb, var(--light), transparent 97%) 85%, transparent 100%); mix-blend-mode: screen; }
+.g .name { width: max-content; font-size: 160px; z-index: 2; filter: drop-shadow(0 2px 3px color-mix(in srgb, var(--tint), transparent 40%)) drop-shadow(0 0 26px color-mix(in srgb, var(--light), transparent 30%)) drop-shadow(0 0 80px color-mix(in srgb, var(--light), transparent 40%)); }
+
+/* a: the app in the game's look, on the game's colour */
+.a { background: radial-gradient(120% 130% at 84% 8%, color-mix(in oklab, var(--field), white 34%) 0%, var(--field) 46%, color-mix(in oklab, var(--field), var(--deep) 30%) 100%); }
+.a .t { left: 76px; top: 76px; font-size: 150px; z-index: 2; }
+.a .floor { inset: 0; perspective: 2400px; perspective-origin: 40% 42%; }
+.a .app { left: 736px; top: 34px; border-radius: 22px; transform-origin: 0 40%; transform: rotateY(-21deg) rotateX(3deg) rotateZ(.6deg);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / .16), -34px 60px 90px rgb(0 0 0 / .42), -8px 14px 22px rgb(0 0 0 / .3); }
+.a .name { left: 80px; bottom: 74px; font-size: 74px; z-index: 2; }
+
+/* b: the capsule, with mods coming out of it */
+.b { background: radial-gradient(80% 108% at 72% 44%, color-mix(in oklab, var(--air), white 26%) 0%, var(--air) 30%, color-mix(in oklab, var(--air), var(--deep) 55%) 66%, color-mix(in oklab, var(--air), var(--deep) 88%) 100%); color: #f7f3ec; }
+.b .t { left: 76px; bottom: 74px; font-size: 158px; z-index: 6; }
+.b .name { left: 80px; top: 74px; font-size: 74px; z-index: 6; }
+.b .mod { filter: drop-shadow(0 26px 34px rgb(0 0 0 / .42)) drop-shadow(0 4px 6px rgb(0 0 0 / .3)); }
+.b .star { z-index: 5; }
+
+/* c: one window, cut into the looks of several games */
+.c { background: #0d0b0c; color: #f7f3ec; }
+.c .cut { inset: 0; }
+.c .bar { left: 0; right: 0; bottom: 0; height: 226px; background: var(--field); }
+.c .t { left: 236px; bottom: 58px; font-size: 118px; color: var(--ink); }
+.c .mark { left: 72px; bottom: 40px; }
+.c .mark svg { display: block; height: 146px; width: auto; }
+
+/* d: only type. covers.js makes every row as wide as the picture by its letters' width */
+.d .t { inset: 60px 62px; display: flex; flex-direction: column; justify-content: space-between; font-weight: 820; letter-spacing: -.012em; }
+.d .t span { width: max-content; font-size: 232px; line-height: .75; text-transform: uppercase; }
+.d .t .hot { font-size: 236px; }
+.d .t .hot { color: var(--hot); }
+.d svg { position: absolute; right: 4px; bottom: -8px; height: 222px; width: auto; }
+
+/* e: the menu over the game and the key that opens it */
+.e { background: var(--deep); color: #fffdf8; }
+.e .land { inset: -20px; filter: blur(4.5px) saturate(1.12); }
+.e .shade { inset: 0; background: radial-gradient(56% 74% at 18% 24%, rgb(0 0 0 / .44) 0%, rgb(0 0 0 / .26) 46%, transparent 100%); }
+.e .t { left: 72px; top: 68px; font-size: 140px; z-index: 3; text-shadow: 0 4px 10px rgb(0 0 0 / .28), 0 8px 44px rgb(0 0 0 / .5); }
+.e .app { border-radius: 14px; box-shadow: 0 0 0 2px rgb(255 255 255 / .18), 0 50px 120px rgb(0 0 0 / .6), 0 10px 26px rgb(0 0 0 / .36); }
+.e .keys { z-index: 4; }
+
+/* f: one button */
+.f { background: var(--page); color: var(--on-page); }
+.f.plain { background: var(--field); color: var(--ink); }
+.f .ground { inset: 0; width: 1600px; height: 900px; }
+.f .t { left: 80px; top: 76px; font-size: 176px; line-height: 1; z-index: 2; }
+.f .t span + span { font-size: 146px; }
+.f .press { filter: drop-shadow(0 30px 40px rgb(0 0 0 / .34)) drop-shadow(0 5px 7px rgb(0 0 0 / .26)); }

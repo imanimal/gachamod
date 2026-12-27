@@ -160,10 +160,10 @@ async function syncAllThemes(list: InstalledExt[]) {
 
 /** What the player says to what a package asks for: every permission they agreed to, or null when they said no. Asks
  *  only when there's something they haven't seen: a file or a folder shows nothing before, a list's card does, except that
- *  one that changes things is asked about by itself. */
+ *  one that changes things or works with another app is asked about by itself. */
 async function yesTo(m: ExtManifest, why: AskWhy, from?: string): Promise<string[] | null> {
   const had = agreedKeys(installed.get()?.find((e) => e.id === m.id));
-  const keys = permKeys(m.permissions);
+  const keys = permKeys(m);
   return keys.every((k) => had.includes(k)) ? keys : askPermissions(m, why, { had, from });
 }
 
@@ -265,10 +265,10 @@ async function installOne(p: Listed, yes: string[] = []): Promise<{ r: ExtInstal
 /** Install or update a listed package. Does nothing while that package is already installing or waiting. */
 export async function installListed(p: Listed): Promise<boolean> {
   if (isRunning(p.id)) return false;
-  // the card said what it reads. One that changes things says so in a window of its own first
+  // the card said what it reads. One that changes things or can start an app says so in a window of its own first
   const fresh = !installed.get()?.some((e) => e.id === p.id);
-  const yes = !fresh ? [] : p.permissions.manage?.length
-    ? await askPermissions({ ...p, format: 1, themes: [], menus: [], needs: [] }, "add", { icon: p.icon }) : permKeys(p.permissions);
+  const yes = !fresh ? [] : p.permissions.manage?.length || p.needs.length
+    ? await askPermissions({ ...p, format: 1, themes: [], menus: [] }, "add", { icon: p.icon }) : permKeys(p);
   if (!yes || isRunning(p.id)) return false;
   setJobs({ now: new Set([...jobs.get().now, p.id]) });
   try {

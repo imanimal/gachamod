@@ -25,6 +25,8 @@ const DATA: &[(&str, &str)] = &[
     ("ef", include_str!("../data/characters/ef.json")),
     ("pgr", include_str!("../data/characters/pgr.json")),
     ("at", include_str!("../data/characters/at.json")),
+    ("sp", include_str!("../data/characters/sp.json")),
+    ("nte", include_str!("../data/characters/nte.json")),
 ];
 
 /// One character in a game's table.
@@ -57,13 +59,20 @@ pub struct Table {
     pub characters: Vec<Entry>,
 }
 
-/// The table of a game (empty for games without one).
+static TABLES: crate::patches::Tables<Table> = crate::patches::Tables::new();
+
+/// The table of a game (empty for games without one), with the characters that came after this version (remote_characters.rs).
 pub fn table(game: &str) -> &'static Table {
-    static ALL: OnceLock<HashMap<&'static str, Table>> = OnceLock::new();
     static EMPTY: OnceLock<Table> = OnceLock::new();
-    let all = ALL.get_or_init(|| DATA.iter().map(|(g, text)| (*g, serde_json::from_str(text).unwrap_or_default())).collect());
-    all.get(game).unwrap_or_else(|| EMPTY.get_or_init(Table::default))
+    let Some((_, text)) = DATA.iter().find(|(g, _)| *g == game) else { return EMPTY.get_or_init(Table::default) };
+    TABLES.get(game, || {
+        let mut t: Table = serde_json::from_str(text).unwrap_or_default();
+        if let Some(g) = crate::remote_characters::newer(game) { g.add_names(&mut t); }
+        t
+    })
 }
+
+pub(crate) fn forget() { TABLES.forget(); }
 
 /// Games that have a table.
 pub fn games() -> impl Iterator<Item = &'static str> { DATA.iter().map(|(g, _)| *g) }
@@ -368,6 +377,20 @@ mod tests {
         assert_eq!(ww.best(&["Jinxi"]).as_deref(), Some("Jinhsi"));
         assert_eq!(ww.best(&["NPCs"]), None);
         assert_eq!(ww.by_id("1502").as_deref(), Some("Rover Female"));
+        // the player is the brother or the sister
+        let sp = Matcher::new("sp", &roster(&["Hugin", "Munin", "Gratia"]));
+        assert_eq!(sp.best(&["Male MC Casual"]).as_deref(), Some("Hugin"));
+        assert_eq!(sp.best(&["FMC_Summer_P"]).as_deref(), Some("Munin"));
+        assert_eq!((sp.group("mc"), sp.best(&["MC Swimsuit"])), (Some(vec!["Hugin".to_string(), "Munin".to_string()]), None), "either of them, so nobody guesses");
+        let nte = Matcher::new("nte", &roster(&["Zero (F)", "Zero (M)", "Sakiri", "Mint"]));
+        assert_eq!(nte.group("MC"), Some(vec!["Zero (F)".to_string(), "Zero (M)".to_string()]));
+        assert_eq!(nte.best(&["Caligula over male mc"]).as_deref(), Some("Zero (M)"));
+        assert_eq!(nte.best(&["FMC Porsche"]).as_deref(), Some("Zero (F)"));
+        assert_eq!(nte.best(&["MC Bunny"]), None);
+        // every game's main character goes by it
+        for (game, both) in [("gi", ["Aether", "Lumine"]), ("hsr", ["Caelus", "Stelle"]), ("ww", ["Rover Female", "Rover Male"]), ("zzz", ["Wise", "Belle"]), ("ef", ["Endministrator (F)", "Endministrator (M)"])] {
+            assert_eq!(Matcher::new(game, &roster(&both)).group("mc"), Some(both.map(String::from).to_vec()), "{game}");
+        }
     }
 
     #[test]

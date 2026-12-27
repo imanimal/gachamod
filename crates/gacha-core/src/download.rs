@@ -7,15 +7,18 @@ use md5::{Digest, Md5};
 use reqwest::Url;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 pub const CANCELLED: &str = "Cancelled. Retry resumes it";
 /// The finished file isn't the one the site lists (its MD5 differs).
-pub const DAMAGED: &str = "The download was damaged. Try again.";
+pub const DAMAGED: &str = "The download came out damaged. Press Retry to download it again";
 
 /// How often a download checks that the drive still has room, in bytes written.
 const ROOM_EVERY: u64 = 64 << 20;
+/// A download that got this much further since its first failed try gets its tries back.
+const GOT_ON: u64 = 1 << 20;
 
 pub struct Downloaded { pub path: PathBuf, pub size: u64, pub md5: String }
 
@@ -53,12 +56,17 @@ pub fn gb_other_servers(at: &Url) -> Vec<Url> {
     }).collect()
 }
 
-/// The site a link is on, as people know it: GameBanana and GitHub by name (their file servers too), else the host.
+/// The site a link is on, as people know it: the known ones by name (their file servers too), else the host.
 pub fn site_of(url: &str) -> String {
     let host = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)).unwrap_or_default();
     let on = |d: &str| host == d || host.ends_with(&format!(".{d}"));
     if on("gamebanana.com") { "GameBanana".into() }
     else if on("github.com") || on("githubusercontent.com") { "GitHub".into() }
+    else if on("gitlab.com") { "GitLab".into() }
+    else if on("codeberg.org") { "Codeberg".into() }
+    else if on("huggingface.co") || on("hf.co") { "Hugging Face".into() }
+    else if on("dropbox.com") { "Dropbox".into() }
+    else if on("drive.google.com") { "Google Drive".into() }
     else if host.is_empty() { "The server".into() }
     else { host.trim_start_matches("www.").to_string() }
 }
@@ -94,7 +102,7 @@ pub fn part_path(dir: &Path, file_name: &str) -> PathBuf {
 }
 
 /// `progress(received, total)` is called as bytes arrive. A connection that drops is picked up again where it
-/// stopped (a Range request), up to five times with a growing pause, so a long download survives
+/// stopped (a Range request), up to five times in a row with a growing pause, so a long download survives
 /// a hiccup. With `switch`, a download that stays slow carries on from another server with the same file, and goes
 /// back to `url` if that server fails.
 pub async fn download(http: &reqwest::Client, url: &str, dir: &Path, file_name: &str, switch: Option<&Switch>,
@@ -113,6 +121,8 @@ pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file
     let path = dir.join(safe_file_name(file_name));
     let part = part_path(dir, file_name);
     let mut attempt = 0u32;
+    // how far it was when the tries were counted from none
+    let mut reached = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     // the server the download moved to, the ones it left (slow or failed), and the full size `url` gave
     let mut other: Option<Url> = None;
     let mut left: HashSet<String> = HashSet::new();
@@ -154,11 +164,14 @@ pub async fn download_noting(http: &reqwest::Client, url: &str, dir: &Path, file
                     left.insert(origin(&failed));
                     moved = "Back on the first server, the other one stopped".into();
                 }
-                None if worth_again(&e) && attempt < 5 => {
+                None if worth_again(&e) => {
+                    let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+                    // a line that drops now and then still gets a large file: the tries count only while nothing comes
+                    if have >= reached + GOT_ON { reached = have; attempt = 0; }
+                    if attempt >= 5 { return Err(e); }
                     attempt += 1;
                     // a cancel is otherwise only seen when bytes arrive: ask before and after the pause, so a dead
                     // connection doesn't keep the download's place for minutes
-                    let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
                     if !progress(have, size) { return Err(Error::Invalid(CANCELLED.into())); }
                     let secs = pause_secs(attempt);
                     note(match &e {
@@ -208,10 +221,24 @@ fn worth_again(e: &Error) -> bool {
     matches!(e, Error::Network(_) | Error::Unreachable { .. } | Error::Site { status: 408 | 500..=599, .. })
 }
 
+/// A download that ended because nothing came back: the site can't be reached, or the connection keeps dropping.
+pub fn no_answer(e: &Error) -> bool { matches!(e, Error::Network(_) | Error::Unreachable { .. }) }
+
+/// Whether the site of `url` answers at all, whatever it says.
+pub async fn answers(http: &reqwest::Client, url: &str) -> bool {
+    let Ok(mut at) = Url::parse(url) else { return true };
+    at.set_path("/");
+    at.set_query(None);
+    match http.head(at).timeout(Duration::from_secs(10)).send().await { Ok(_) => true, Err(e) => e.is_redirect() }
+}
+
 fn mb(bytes: u64) -> String { format!("{:.1}", bytes as f64 / 1_048_576.0) }
 
 fn pause_secs(attempt: u32) -> u64 { 2u64.pow(attempt.min(4)) }
-async fn pause(attempt: u32) { tokio::time::sleep(Duration::from_secs(pause_secs(attempt))).await; }
+async fn pause(attempt: u32) { tokio::time::sleep(Duration::from_millis(pause_secs(attempt) * SECOND.load(Ordering::Relaxed))).await; }
+/// What a second of those pauses lasts, in milliseconds. Tests make it short.
+#[doc(hidden)]
+pub static SECOND: AtomicU64 = AtomicU64::new(1000);
 
 fn origin(u: &Url) -> String { u.origin().ascii_serialization() }
 
@@ -271,6 +298,10 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
     if !resp.status().is_success() {
         return Err(Error::Site { site: site.into(), status: code, message: format!("{name} didn't download") });
     }
+    // a page about the file, a sign-in or a question, sent as if it were the file
+    if resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html")) {
+        return Err(Error::Site { site: site.into(), status: code, message: format!("{name} didn't download") });
+    }
     let resumed = have > 0 && resp.status().as_u16() == 206;
     let mut received = if resumed { have } else { 0 };
     let total = resp.content_length().map(|l| l + received);
@@ -300,7 +331,7 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
         let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| {
             crate::logs::warn(format!("download from {site} dropped: {}", e.without_url()));
-            Error::Network(format!("The connection to {site} dropped. Retry to resume"))
+            Error::Network(format!("The connection to {site} keeps dropping. Press Retry, and the download goes on from where it stopped"))
         })?;
         file.write_all(&chunk).await?;
         received += chunk.len() as u64;
@@ -327,7 +358,7 @@ async fn try_download(http: &reqwest::Client, url: &str, part: &Path, strict: bo
     drop(file);
     if total.is_some_and(|t| t != received) {
         // keep the part: the next try asks for the rest
-        return Err(Error::Network(format!("The download stopped at {} of {} MB. Retry to resume", mb(received), mb(total.unwrap_or(0)))));
+        return Err(Error::Network(format!("The download stopped at {} of {} MB. Press Retry, and it goes on from there", mb(received), mb(total.unwrap_or(0)))));
     }
     Ok(Step::Done)
 }
@@ -429,6 +460,55 @@ mod tests {
         assert!(slow_starts.lock().unwrap().len() >= 2);
     }
 
+    /// A server that sends `piece` bytes of the file and then hangs up, every time.
+    fn serve_dropping(body: &'static [u8], piece: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let seen = starts.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut from = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                    if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { from = v.trim().trim_end_matches('-').parse().unwrap_or(0); }
+                }
+                seen.lock().unwrap().push(from);
+                let rest = &body[from.min(body.len())..];
+                let _ = write!(s, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if from > 0 { "206 Partial Content" } else { "200 OK" }, rest.len());
+                let _ = s.write_all(&rest[..rest.len().min(piece)]);
+            }
+        });
+        (format!("http://{addr}/mods/file.zip"), starts)
+    }
+
+    #[tokio::test]
+    async fn a_line_that_keeps_dropping_still_gets_a_large_file() {
+        SECOND.store(5, Ordering::Relaxed);
+        let body = bytes(12 << 20);
+        let (url, starts) = serve_dropping(body, 3 << 19);
+        let dir = tempfile::tempdir().unwrap();
+        let d = download(&http(), &url, dir.path(), "m.zip", None, |_, _| true).await.unwrap();
+        assert!(std::fs::read(&d.path).unwrap() == body);
+        assert_eq!(starts.lock().unwrap().len(), 8, "more drops than tries, each a step further");
+        // one that never gets anywhere ends after its tries, with the part kept
+        let (url, starts) = serve_dropping(body, 1000);
+        let e = download(&http(), &url, dir.path(), "n.zip", None, |_, _| true).await.err().unwrap();
+        assert!(no_answer(&e), "{e}");
+        assert_eq!((starts.lock().unwrap().len(), std::fs::metadata(dir.path().join("n.zip.part")).unwrap().len()), (6, 6000));
+    }
+
+    #[tokio::test]
+    async fn a_site_that_says_no_still_answers() {
+        assert!(answers(&http(), &serve_status("503 Service Unavailable")).await);
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x.zip?a=1", l.local_addr().unwrap());
+        drop(l);
+        assert!(!answers(&http(), &url).await);
+    }
+
     #[test]
     fn other_gamebanana_servers() {
         let at: Url = "https://filecache46.gamebanana.com/mods/vela_503c4.zip".parse().unwrap();
@@ -464,6 +544,9 @@ mod tests {
         let e = download(&http(), &serve_status("404 Not Found"), dir.path(), "m.zip", None, |_, _| true).await.err().unwrap();
         assert!(matches!(&e, Error::Site { status: 404, .. }), "{e}");
         assert_eq!(e.to_string(), "127.0.0.1 answered 404. m.zip didn't download");
+        let e = download(&http(), &serve_status("200 OK\r\nContent-Type: text/html"), dir.path(), "m.zip", None, |_, _| true).await.err().unwrap();
+        assert!(matches!(&e, Error::Site { status: 200, .. }), "{e}");
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
         let e = download(&http(), &serve_status("429 Too Many Requests"), dir.path(), "m.zip", None, |_, _| true).await.err().unwrap();
         assert!(matches!(&e, Error::RateLimited { .. }), "{e}");
     }

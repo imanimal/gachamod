@@ -56,12 +56,14 @@ function tidy(rows: Row[]): Row[] {
   return out.filter((r, n, a) => r !== "-" || (n > 0 && n < a.length - 1 && a[n - 1] !== "-"));
 }
 
-/** A menu's rows split for Show more: the first `max` items not marked rare, in their order, and the rest. A header
- *  goes with the item under it, a line with both sides. `rest` is empty when everything fits. */
+/** A menu's rows split for Show more: the first `max` items not marked rare, in their order, and the rest. A red one (Delete)
+ *  is always among the first. A header goes with the item under it, a line with both sides. `rest` is empty when everything
+ *  fits. */
 export function splitMore(rows: Row[], max = MENU_ROWS): { shown: Row[]; rest: Row[] } {
   const items = rows.filter(isItem);
   if (items.length <= max && !items.some((i) => i.more)) return { shown: rows, rest: [] };
-  const front = new Set(items.filter((i) => !i.more).slice(0, max));
+  const usual = items.filter((i) => !i.more), red = usual.filter((i) => i.danger);
+  const front = new Set([...usual.filter((i) => !i.danger).slice(0, max - red.length), ...red]);
   if (front.size === items.length) return { shown: rows, rest: [] };
   const shown: Row[] = [], rest: Row[] = [];
   let header: Row | null = null;

@@ -9,8 +9,8 @@ const gameIcons = import.meta.glob<string>("./icons/*.webp", { eager: true, impo
 export const icons = Object.fromEntries(Object.entries(gameIcons).map(([path, url]) => [path.slice(8, -5), url]));
 const clips = import.meta.glob<string>("./clips/*.mp4", { eager: true, import: "default" });
 export const shot = (name: string): string | undefined => shots[`./shots/${name}.webp`];
-/** A card's picture for a game. The ones in gachamod's own theme were taken on Honkai Impact 3rd, which has no other. */
-const pictureOf = (card: string, game: string) => `${card}-${game === "default" ? "hi3" : game}`;
+/** A card's picture for a game. "default" is gachamod's own theme, taken on Zenless Zone Zero's mods. */
+const pictureOf = (card: string, game: string) => `${card}-${game}`;
 export const shotOf = (card: string, game: string) => shot(pictureOf(card, game));
 export const hasPicture = (card: string, game: string) => !!shot(pictureOf(card, game));
 

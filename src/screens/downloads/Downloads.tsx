@@ -1,7 +1,7 @@
 // Downloads: the queue of GameBanana files and local installs, with progress, speed and time left. Shows the current
 // game's downloads; "All games" (remembered, or route tab "all") shows every game's, grouped by game.
-// Arrow keys move between rows, Enter does a row's main action, Delete cancels or clears it, and each row has a
-// right-click menu. Rows are memo components: a progress event redraws only the row that moved.
+// Arrow keys move between rows, Enter does a row's main action, Delete cancels or clears it, P pauses and resumes it, and
+// each row has a right-click menu. Rows are memo components: a progress event redraws only the row that moved.
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse").
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Badge, Button, Empty, IconButton, PageHeader, Panel, Progress, Spinner, Toggle, formatBytes, timeAgo } from "../../ui/kit";
@@ -10,14 +10,15 @@ import { Icon } from "../../ui/Icon";
 import { CharLink } from "../../ui/Links";
 import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { retoast, toast } from "../../ui/toast";
-import { about, dialogs, errorText, fileUrl, installs, queue, shell, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
+import { about, dialogs, errorText, fileUrl, installs, library, queue, shell, type GameId, type ModEntry, type QueueItem, type QueueSnapshot } from "../../lib/api";
 import { go, patchRoute, setGame, useGame, useGames, useRoute } from "../../lib/store";
 import { useQueueState } from "../browse/useQueue";
 import { openVariantPicker, useQueueStep } from "../browse/cardQueue";
+import { choiceButton, choiceKind, choiceShort, choiceTip } from "../browse/choiceWords";
 import { copyText, openExternal } from "../browse/actions";
 import { EnableNewSwitch } from "../settings/Sections";
 import { keepArchivesPref } from "../settings/automatic";
-import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
+import { askToInstall, isKept } from "../../lib/needs";
 import { moveInGrid } from "../library/gridNav";
 import { showInMods } from "../library/reveal";
 import "./downloads.css";
@@ -26,7 +27,7 @@ import { notesText } from "../../lib/notes";
 import { useAdult } from "../../lib/adult";
 import { pictureAs } from "../library/Preview";
 import { record } from "../../lib/history";
-import { BatchHead, InstalledList, ModSwitch, ModsToggle, batches, dropsFile, modsOf, useInstalledState } from "./Batches";
+import { BatchHead, InstalledList, ModSwitch, ModsToggle, batches, dropsFile, modsOf, twins, useInstalledState, type Twin } from "./Batches";
 import { nextStep } from "./nextStep";
 import { isNotice, isSeen, markSeen, unseen, useSeen } from "./seen";
 import { gameName as gameTitle, gameShort as shortName } from "../../lib/games";
@@ -121,6 +122,32 @@ function useSeenOnScreen(items: QueueItem[]) {
   };
 }
 
+/** The one mod a finished row installed, when it's off and another skin of its character is on: that one, by the mod's id. */
+function useOffFor(done: QueueItem[], installed: Map<string, ModEntry>): Map<string, ModEntry> {
+  const [by, setBy] = useState<Record<string, string>>({});
+  const asks = useMemo(() => {
+    const on = new Map<string, string[]>();
+    const who = (m: ModEntry) => `${m.game}/${m.character?.toLowerCase()}`;
+    for (const m of installed.values()) if (m.enabled && m.character && !m.parent) on.set(who(m), [...on.get(who(m)) ?? [], m.id]);
+    const games = new Map<GameId, { ids: Set<string>; key: string }>();
+    for (const i of done) {
+      const mods = modsOf(i, installed), m = mods[0], near = m && !m.enabled && m.character && !m.parent ? on.get(who(m)) : undefined;
+      if (mods.length !== 1 || !m || !near) continue;
+      const g = games.get(m.game) ?? { ids: new Set(), key: "" };
+      if (!g.ids.has(m.id)) { g.ids.add(m.id); g.key += `${m.id}<${near.join(",")} `; }
+      games.set(m.game, g);
+    }
+    return [...games];
+  }, [done, installed]);
+  const key = asks.map(([g, a]) => `${g}:${a.key}`).join("|");
+  useEffect(() => {
+    let live = true;
+    void Promise.all(asks.map(([g, a]) => library.offFor(g, [...a.ids]).catch(() => ({})))).then((l) => { if (live) setBy(Object.assign({}, ...l)); });
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => new Map(Object.entries(by).flatMap(([id, o]) => { const m = installed.get(o); return m?.enabled && !installed.get(id)?.enabled ? [[id, m] as const] : []; })), [by, installed]);
+}
+
 // Rows being cleared: hidden at once, removed from the queue once the Undo toast has had its time.
 const clearing = new Set<number>();
 const clearSubs = new Set<() => void>();
@@ -171,6 +198,8 @@ function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietS
   const note = i.progress?.step ? tb(i.progress.step) : undefined;
   switch (i.state) {
     case "waiting":
+      if (i.paused) return !i.paused.received ? t("Paused") : i.paused.total ? t("Paused at {done} of {total}", { done: formatBytes(i.paused.received), total: formatBytes(i.paused.total) }) : t("Paused at {done}", { done: formatBytes(i.paused.received) });
+      if (i.offline) return t("No connection to {site}. Goes on by itself when it's back", { site: i.offline });
       if (i.archive || i.req.localPath) return ahead.installing ? t("Waiting for {name} to finish installing", { name: ahead.installing }) : t("Waiting to install");
       return ahead.downloading >= MAX_DOWNLOADS ? t("Waiting for a free slot. {n} files download at a time", { n: MAX_DOWNLOADS }) : t("Waiting to download");
     case "downloading": {
@@ -183,7 +212,7 @@ function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietS
       return parts.join(" · ");
     }
     case "installing": return note || t("Getting ready to unpack");
-    case "needsChoice": return i.home ? t("Waiting for you: which mod is this for?") : tn(i.candidates.length, "{n} mod inside. Pick which to install", "{n} mods inside. Pick which to install");
+    case "needsChoice": return choiceShort(i);
     case "done": {
       if (i.elsewhere) return tb(i.elsewhere);
       const n = i.modIds?.length ?? 0;
@@ -195,22 +224,26 @@ function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietS
   }
 }
 
-/** A row's main action (Enter) and its Delete action. */
-interface RowKeys { primary?: () => void; del?: () => void }
+/** A row's main action (Enter), its Delete action, and P for Pause and Resume. */
+interface RowKeys { primary?: () => void; del?: () => void; pause?: () => void }
+
+/** A row that is downloading or waits for its turn to. */
+const canPause = (i: QueueItem) => i.state === "downloading" || (i.state === "waiting" && !i.paused && !i.archive && !i.staging && !i.req.localPath);
 
 type Game = ReturnType<typeof useGames>[number];
 
 const act = (job: () => Promise<unknown>) => { job().catch((e) => toast(errorText(e), true)); };
 /** The downloaded archive (or the file picked on this PC), when it is kept. */
 const fileOf = (i: QueueItem) => i.archive || i.req.localPath || null;
+/** What the core says (runner.rs) when a site refuses a file, and when another file has to be picked. */
+const REFUSED = / refused this file \(| sent a web page instead of this file/, ON_PAGE = /another file on the mod's page/;
+const pageOf = (i: QueueItem) => i.req.meta.source?.url || (i.req.gbModId > 0 ? gbUrl(i) : null);
 const gbUrl = (i: QueueItem) => i.req.meta.source?.url || `https://gamebanana.com/mods/${i.req.gbModId}`;
 /** Install a removed mod again from where it came from. */
 const reinstall = (i: QueueItem) => act(async () => {
   // the new row says so
   await queue.add({ ...i.req, meta: { ...i.req.meta, replaces: null } });
 });
-/** Get the game ready (mod loader or Mods folder), then retry. */
-const fixFolder = (i: QueueItem) => void getReady(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); });
 
 /** What a row needs from the page that changes with it. Held in a ref, so passing it never redraws a row. */
 interface RowCtx {
@@ -241,15 +274,16 @@ interface RowProps {
   gameShort: string;
   /** The game a failed row had nowhere to go in (no Mods folder yet, or the saved one is gone). */
   nf: Game | null;
-  setupRunning: boolean;
-  /** How far the mod loader install's current download is, when its size is known (failed rows only). */
-  setupFill?: number | null;
+  /** The skin that is on in the place of the one it installed. */
+  offFor: string | null;
+  /** Its words when other rows are about the same mod (Batches.tsx `twins`). */
+  file: string | null; by: string | null; again: boolean; idle: boolean;
   installed: Map<string, ModEntry>;
   /** Its game's mod list has loaded, so a missing mod was removed rather than not read yet. */
   loaded: boolean;
 }
 
-const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, other, all, gameShort: short, nf, setupRunning, setupFill, installed, loaded }: RowProps) {
+const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSecs, aheadDownloading, aheadInstalling, other, all, gameShort: short, nf, offFor, file: named, by, again, idle, installed, loaded }: RowProps) {
   const c = ctx.current!;
   const name = i.req.meta.name || i.req.fileName || t("Mod");
   const pic = pictureAs(useAdult()({ id: i.req.gbModId > 0 ? i.req.gbModId : null, name, nsfw: !!i.req.meta.nsfw }), i.req.thumb ?? i.req.meta.previewUrl);
@@ -263,15 +297,23 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
   let line = stateLine(i, speed, { downloading: aheadDownloading, installing: aheadInstalling }, quietSecs);
   if (removed) line = gone > 1 ? t("{line}. They were removed since", { line }) : t("{line}. It was removed since", { line });
   else if (gone > 0) line = tn(gone, "{line}. {n} of them was removed since", "{line}. {n} of them were removed since", { line });
+  else if (by !== null) line = by ? t("Replaced by {file}", { file: by }) : t("Replaced by another file");
+  else if (again) line = t("{line}. Installed again since", { line });
+  else if (offFor && mods.length === 1 && !mods[0]!.enabled) line = t("{line}. Off while {mod} is on", { line, mod: offFor });
   const failed = i.state === "failed" || i.state === "cancelled";
-  const fixable = failed ? nf : null;
+  // it's here and waits for its game to be set up (lib/needs.ts), then it goes in by itself
+  const fixable = isKept(i) ? nf : null;
+  if (fixable) line = t("Downloaded. Goes in once {game} is set up", { game: shortName(fixable) });
+  if (named) line = `${named} · ${line}`;
   // nothing in it was a mod for the game's loader
   const elsewhere = i.state === "done" && !!i.elsewhere;
-  const step = elsewhere ? nextStep(i.id, i.req.game, i.next) : null;
+  const step = i.state === "done" && !removed ? nextStep(i.id, i.req.game, i.next, !i.elsewhere) : null;
   const gb = i.req.gbModId > 0;
   // a removed mod being installed again has its own row above, so Reinstall doesn't queue it twice
   const reinstalling = !!useQueueStep(i.req.game, removed && gb ? i.req.gbModId : 0);
   const file = fileOf(i);
+  // what went wrong is solved on the mod's page: in the browser when the site refuses gachamod, else in Browse
+  const refused = i.state === "failed" && REFUSED.test(i.message) && !!pageOf(i), onPage = i.state === "failed" && !refused && gb && !other && ON_PAGE.test(i.message);
   const openPage = () => c.openPage(i);
   // the .part stays, so Undo (or Retry) carries on where it stopped
   const cancel = () => act(async () => {
@@ -280,24 +322,31 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
     record({ label: what ? t("Cancelled {name}", { name: what }) : t("Cancelled the download"), brief: t("Cancelled the download"), undo: () => queue.retry(i.id), redo: () => queue.cancel(i.id) });
   });
   const clear = () => clearRows([i]);
+  const pause = () => act(() => queue.pause([i.id])), resume = () => act(() => queue.resume([i.id])), retry = () => act(() => queue.retry(i.id));
+  // the .part a cancel leaves
+  const cancelTip = (i.state === "downloading" && i.received) || i.paused?.received ? t("Cancel (Delete). The part that's here stays, and Retry goes on from it") : t("Cancel (Delete)");
 
   // Enter: the row's main action; Delete: cancel or clear
   const primary = i.state === "needsChoice" ? () => openVariantPicker(i.id)
     : i.state === "done" && mods[0] ? () => c.showInMods(mods[0]!)
     : removed ? () => c.showTrash(i.req.game)
-    : failed ? (fixable ? () => fixFolder(i) : () => act(() => queue.retry(i.id)))
+    : failed ? (fixable ? () => askToInstall(i.req.game) : retry)
+    : i.paused ? resume
+    : i.offline ? retry
     : gb && !other ? openPage : undefined;
-  c.rowKeys.set(i.id, { primary, del: finished(i) ? clear : i.state !== "installing" ? cancel : undefined });
+  c.rowKeys.set(i.id, { primary, del: finished(i) ? clear : i.state !== "installing" ? cancel : undefined, pause: i.paused ? resume : canPause(i) ? pause : undefined });
 
   const menu = (): MenuEntry[] => {
     const list: MenuEntry[] = [
-      i.state === "needsChoice" && { label: i.home ? t("Pick the mod") : t("Pick mods to install"), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
+      i.state === "needsChoice" && { label: choiceButton(choiceKind(i)), icon: "layers", keys: "Enter", onClick: () => openVariantPicker(i.id) },
       i.state === "done" && mods[0] && { label: t("Show in Mods"), icon: "mods", keys: "Enter", onClick: () => c.showInMods(mods[0]!) },
       removed && { label: t("View trash"), icon: "trash", keys: "Enter", title: t("Open Mods, Trash, to put it back"), onClick: () => c.showTrash(i.req.game) },
       removed && canReinstall && !reinstalling && { label: t("Reinstall"), icon: "install", onClick: () => reinstall(i) },
-      failed && fixable && { label: canInstallLoader(fixable) ? t("Install mod loader") : t("Find Mods folder"), icon: canInstallLoader(fixable) ? "install" : "search", keys: "Enter", onClick: () => fixFolder(i) },
-      failed && fixable && { label: t("Pick folder"), icon: "folder", onClick: () => void pickModsFolder(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); }) },
-      failed && !fixable && { label: t("Retry"), icon: "refresh", keys: "Enter", onClick: () => act(() => queue.retry(i.id)) },
+      fixable && { label: t("Set up {game}", { game: shortName(fixable) }), icon: "zap", keys: "Enter", onClick: () => askToInstall(i.req.game) },
+      failed && !fixable && { label: t("Retry"), icon: "refresh", keys: "Enter", onClick: retry },
+      !!i.paused && { label: t("Resume"), icon: "play", keys: "Enter", onClick: resume },
+      !!i.offline && { label: t("Retry"), icon: "refresh", keys: "Enter", title: t("Asks {site} again now", { site: i.offline }), onClick: retry },
+      canPause(i) && { label: t("Pause"), icon: "pause", keys: "P", title: t("Stops this download for now. Resume goes on from there, also after a restart"), onClick: pause },
       !!file && { label: t("Show file"), icon: "folder", more: true, onClick: () => act(() => shell.revealPath(file)) },
       "-",
       gb && !other && { label: t("Open mod page"), icon: "browse", keys: primary === openPage ? "Enter" : undefined, onClick: openPage },
@@ -329,7 +378,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
             : <span className="dl-t" title={i.req.fileName}>{name}</span>}
           {i.req.meta.character && <CharLink game={i.req.game} name={i.req.meta.character} className="dl-c" />}
           {other && !all && <Badge title={t("Installs into {game}. Click to switch to it", { game: short })} onClick={() => setGame(i.req.game)}>{short}</Badge>}
-          {i.req.meta.replaces && (
+          {i.req.meta.replaces && !i.req.swap && (
             <span className="dl-upd" title={t("Updates a mod you have")}><Icon name="update" />{t("Update")}</span>
           )}
           {!!i.skipped?.length && (
@@ -337,7 +386,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
               onClick={gb ? openPage : undefined}>{tn(i.skipped.length, "Skipped {n} file", "Skipped {n} files")}</Badge>
           )}
         </div>
-        <div className={`dl-line hint${i.state === "failed" ? " dl-bad" : ""}`}>
+        <div className={`dl-line hint${i.state === "failed" && !fixable ? " dl-bad" : ""}`}>
           {line}
         </div>
         {(i.state === "downloading" || i.state === "installing") && <Progress value={progress} label={t("{name}: {status}", { name, status: line })} />}
@@ -356,9 +405,9 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
       </div>
       <div className="dl-act">
         {mods.length > 1 && <ModsToggle mods={mods} open={open} onToggle={() => c.flip(i)} />}
-        {mods.length === 1 && <ModSwitch mod={mods[0]!} all={installed} />}
-        {i.state === "needsChoice" && <Button variant="primary" size="sm" icon="layers" onClick={() => openVariantPicker(i.id)} title={i.home ? t("This goes into one of your mods. Pick which one (Enter)") : t("This download has more than one version. Pick the ones to install (Enter)")}>{t("Pick")}</Button>}
-        {step && <Button size="sm" variant="primary" onClick={step.run}>{step.label}</Button>}
+        {mods.length === 1 && !idle && <ModSwitch mod={mods[0]!} all={installed} />}
+        {i.state === "needsChoice" && <Button variant="primary" size="sm" icon="layers" onClick={() => openVariantPicker(i.id)} title={choiceTip(choiceKind(i))}>{t("Pick")}</Button>}
+        {step && <Button size="sm" variant={elsewhere ? "primary" : undefined} title={step.title} onClick={step.run}>{step.label}</Button>}
         {elsewhere && i.next?.do === "getMod" && <Button size="sm" icon="refresh" onClick={() => queue.retry(i.id)} title={t("Installs this download again, once you have that mod")}>{t("Try again")}</Button>}
         {elsewhere && !step && file && <Button size="sm" icon="folder" onClick={() => shell.revealPath(file)}>{t("Show file")}</Button>}
         {i.state === "done" && mods[0] && (
@@ -369,23 +418,20 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
         {removed && canReinstall && (reinstalling
           ? <Button size="sm" icon="install" disabled title={t("Installing the mod again. The new download is in the list above")}>{t("Reinstalling")}</Button>
           : <Button size="sm" icon="install" onClick={() => reinstall(i)} title={gb ? t("Download it from GameBanana and install it again") : t("Install it again from the same file")}>{t("Reinstall")}</Button>)}
+        {refused && <Button size="sm" variant="primary" icon="external" title={pageOf(i)!} onClick={() => openExternal(pageOf(i)!)}>{gb ? t("Open on GameBanana") : t("Open the page")}</Button>}
+        {onPage && <Button size="sm" variant="primary" icon="browse" onClick={openPage}>{t("Open mod page")}</Button>}
         {failed && (fixable
-          ? <>
-              <Button size="sm" variant="primary" icon={canInstallLoader(fixable) ? "install" : "search"} busy={setupRunning} progress={setupFill}
-                title={canInstallLoader(fixable) ? t("Installs XXMI Launcher and {game}'s mod loader, then installs this mod (Enter)", { game: shortName(fixable) }) : t("Looks for {game}'s Mods folder again, then installs this mod (Enter)", { game: shortName(fixable) })}
-                onClick={() => fixFolder(i)}>
-                {canInstallLoader(fixable) ? t("Install mod loader") : t("Find Mods folder")}
-              </Button>
-              <Button size="sm" icon="folder" title={t("Pick {game}'s Mods folder yourself, then install this mod", { game: shortName(fixable) })}
-                onClick={() => void pickModsFolder(i.req.game).then((ok) => { if (ok) act(() => queue.retry(i.id)); })}>{t("Pick folder")}</Button>
-            </>
-          : <Button size="sm" icon="refresh" title={t("Try this download again (Enter)")} onClick={() => act(() => queue.retry(i.id))}>{t("Retry")}</Button>)}
+          ? <Button size="sm" variant="primary" icon="zap" onClick={() => askToInstall(i.req.game)}>{t("Set up {game}", { game: shortName(fixable) })}</Button>
+          : <Button size="sm" icon="refresh" title={t("Try this download again (Enter)")} onClick={retry}>{t("Retry")}</Button>)}
+        {!!i.paused && <Button size="sm" icon="play" title={i.paused.received ? t("Go on from where it stopped (Enter)") : t("Start this download (Enter)")} onClick={resume}>{t("Resume")}</Button>}
+        {!!i.offline && <Button size="sm" icon="refresh" title={t("Asks {site} again now (Enter)", { site: i.offline })} onClick={retry}>{t("Retry")}</Button>}
+        {canPause(i) && <IconButton icon="pause" label={t("Pause")} title={t("Pause (P)")} onClick={pause} />}
         {failed && file && (
           <Button size="sm" icon="folder" title={i.req.fileName ? t("Show {file} in File Explorer, to place the files yourself", { file: i.req.fileName }) : t("Show the file in File Explorer, to place the files yourself")}
             onClick={() => act(() => shell.revealPath(file))}>{t("Show file")}</Button>
         )}
         {i.state === "done" && file && <IconButton icon="folder" label={t("Show file")} title={i.req.fileName ? t("Show {file} in File Explorer", { file: i.req.fileName }) : t("Show the downloaded file in File Explorer")} onClick={() => act(() => shell.revealPath(file))} />}
-        {!finished(i) && i.state !== "installing" && <IconButton icon="x" label={t("Cancel")} title={t("Cancel (Delete)")} onClick={cancel} />}
+        {!finished(i) && i.state !== "installing" && <IconButton icon="x" label={t("Cancel")} title={cancelTip} onClick={cancel} />}
         {i.state === "installing" && (
           <span title={t("It's being installed right now and will be done in a moment")}><IconButton icon="x" label={t("Cancel")} title="" disabled /></span>
         )}
@@ -405,7 +451,6 @@ export function Downloads() {
   const keepArchives = keepArchivesPref.use();
   const aheadDownloading = snap.items.filter((i) => i.state === "downloading").length;
   const aheadInstalling = (() => { const x = snap.items.find((i) => i.state === "installing"); return x ? x.req.meta.name || x.req.fileName || t("another mod") : null; })();
-  const setup = useSetup();
   const [busy, setBusy] = useState(false);
   const [allPref, setAllPref] = useState(readAll);
   const all = route.tab === "all" || allPref || !game;
@@ -426,7 +471,9 @@ export function Downloads() {
   const failedElsewhere = all ? 0 : unseen(items.filter((i) => i.req.game !== game?.id), seen).filter((i) => i.state === "failed").length;
   const active = mine.filter((i) => !finished(i));
   const done = mine.filter(finished).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
-  const { byId: installed, loaded } = useInstalledState(done.filter((i) => i.state === "done").map((i) => i.req.game));
+  const { byId: installed, loaded } = useInstalledState(mine.map((i) => i.req.game));
+  const offFor = useOffFor(done, installed);
+  const twin = twins(mine, installed);
   // a row's mod list: what the user chose this session, else open for a bundle that finished in the last quarter hour
   const [, bump] = useState(0);
   const isOpen = (i: QueueItem) => openedRows.get(i.id) ?? (!!i.finishedAt && Date.now() / 1000 - i.finishedAt < 15 * 60);
@@ -460,7 +507,7 @@ export function Downloads() {
   /** The game a failed download had nowhere to go in (no Mods folder yet, or the saved one is gone), or null. */
   const noFolder = (i: QueueItem) => { const g = games.find((x) => x.id === i.req.game); return g && (!g.modsDir || g.modsMissing) ? g : null; };
   /** Failed rows a plain Retry can help (not the ones still missing a Mods folder). */
-  const retryable = (list: QueueItem[]) => list.filter((i) => i.state === "failed" && !noFolder(i));
+  const retryable = (list: QueueItem[]) => list.filter((i) => i.state === "failed" && !(isKept(i) && noFolder(i)));
   const retryAll = (list: QueueItem[]) => act(() => queue.retryMany(retryable(list).map((i) => i.id)));
 
   // keyboard: Enter and Delete per row, the arrows between rows (one Tab stop for the whole list)
@@ -487,6 +534,7 @@ export function Downloads() {
     const keys = ctx.current.rowKeys.get(Number(rowEl.dataset.dlId));
     if (e.key === "Enter" && el === rowEl && keys?.primary) { e.preventDefault(); keys.primary(); }
     else if (e.key === "Delete" && keys?.del) { e.preventDefault(); keys.del(); }
+    else if (e.key.toLowerCase() === "p" && keys?.pause) { e.preventDefault(); keys.pause(); }
   };
 
   /** Rows by game when showing every game (current game first), else one group. */
@@ -510,8 +558,8 @@ export function Downloads() {
         quietSecs={i.state === "downloading" && i.received && since ? Math.floor((performance.now() - since) / 1000) : 0}
         aheadDownloading={aheadDownloading} aheadInstalling={aheadInstalling}
         other={!!game && i.req.game !== game.id} all={all} gameShort={gameName(i.req.game)}
-        nf={i.state === "failed" || i.state === "cancelled" ? noFolder(i) : null} setupRunning={setup.running}
-        setupFill={i.state === "failed" || i.state === "cancelled" ? setup.step?.overall ?? null : null}
+        nf={i.state === "failed" ? noFolder(i) : null}
+        offFor={(i.state === "done" && i.modIds?.length === 1 && offFor.get(i.modIds[0]!)?.name) || null} {...(twin.get(i.id) as Twin)}
         installed={installed} loaded={loaded.has(i.req.game)} />
     );
   };
@@ -533,9 +581,10 @@ export function Downloads() {
     ));
 
   const running = active.filter((i) => i.state === "downloading" || i.state === "installing").length;
-  const waiting = active.filter((i) => i.state === "waiting").length;
-  const failedHere = done.filter((i) => i.state === "failed").length;
-  const counts = [running && t("{n} running", { n: running }), waiting && t("{n} waiting", { n: waiting }), failedHere && t("{n} failed", { n: failedHere })].filter(Boolean);
+  const waiting = active.filter((i) => i.state === "waiting" && !i.paused).length;
+  const pausable = active.filter(canPause), paused = active.filter((i) => i.paused);
+  const failedHere = done.filter((i) => i.state === "failed" && !(isKept(i) && noFolder(i))).length;
+  const counts = [running && t("{n} running", { n: running }), waiting && t("{n} waiting", { n: waiting }), paused.length && t("{n} paused", { n: paused.length }), failedHere && t("{n} failed", { n: failedHere })].filter(Boolean);
   const sub = counts.length ? counts.join(", ") : undefined;
   const toRetry = retryable(done).length;
   return (
@@ -545,6 +594,8 @@ export function Downloads() {
           <span title={t("A mod turns on as soon as it installs, and the character's other skin turns off")}><EnableNewSwitch size="sm" label={t("Turn on new mods")} /></span>
           {game && <span title={t("Show the downloads of every game, grouped by game")}><Toggle size="sm" checked={all} onChange={setAll} label={t("All games")} /></span>}
           <Button icon="import" busy={busy} disabled={!game} onClick={() => void addFiles()} title={game ? t("Install .zip, .7z, or .rar files from this PC (or drop them on the window)") : t("Set up a game first")}>{t("Install from files")}</Button>
+          {pausable.length > 1 && <Button icon="pause" onClick={() => act(() => queue.pause(pausable.map((i) => i.id)))} title={t("Stop these downloads for now. Resume goes on from there, also after a restart")}>{t("Pause all")}</Button>}
+          {paused.length > 1 && <Button icon="play" onClick={() => act(() => queue.resume(paused.map((i) => i.id)))} title={t("Every paused download goes on from where it stopped")}>{t("Resume all")}</Button>}
           {toRetry > 0 && <Button icon="refresh" onClick={() => retryAll(done)} title={t("Try every failed download on this page again")}>{t("Retry failed ({n})", { n: toRetry })}</Button>}
           <Button variant="ghost" icon="trash" disabled={!done.length} title={(all || !game ? t("Clear every finished download from the list. The mods stay installed") : t("Clear {game}'s finished downloads from the list. The mods stay installed", { game: shortName(game) })) + (done.some(dropsFile) ? " " + t("Failed and cancelled downloads lose their unfinished files.") : "")}
             onClick={() => clearRows(done)}>{t("Clear finished")}</Button>

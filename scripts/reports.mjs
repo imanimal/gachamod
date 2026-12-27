@@ -9,13 +9,11 @@
 //
 // Options: --data <folder> reads another data folder (a sandbox's `<sandbox>\data`); default
 // %APPDATA%\app.gachamod.desktop. --kind <feedback|crash|ui-error|testing> keeps one kind.
-// PostHog needs a personal API key with query read access: GACHAMOD_POSTHOG_READ_KEY in
-// %USERPROFILE%\.tauri\gachamod.env (or the environment). GACHAMOD_POSTHOG_HOST (the project's ingest host, written by
-// npm run posthog-key) picks the US or EU server; GACHAMOD_POSTHOG_PROJECT names the project when the key sees more
-// than one.
+// scripts/posthog.mjs says which key --posthog needs.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ask } from "./posthog.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v ?? ""; };
@@ -36,18 +34,6 @@ function local() {
 
 const print = (r) => console.log(JSON.stringify(r, null, 1));
 
-function env() {
-  const out = { ...process.env };
-  for (const file of [path.join(os.homedir(), ".tauri", "gachamod.env"), path.resolve(".env")]) {
-    if (!fs.existsSync(file)) continue;
-    for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
-      const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
-      if (m && !process.env[m[1]]) out[m[1]] = m[2].replace(/^["']|["']$/g, "");
-    }
-  }
-  return out;
-}
-
 /** A feedback event as a report: new ones carry the report whole; older ones are rebuilt from their fields. */
 function fromEvent(time, p) {
   let r = p.report;
@@ -62,23 +48,8 @@ function fromEvent(time, p) {
 }
 
 async function pull(n) {
-  const e = env();
-  const key = e.GACHAMOD_POSTHOG_READ_KEY;
-  if (!key) fail("No GACHAMOD_POSTHOG_READ_KEY. Make a personal API key in PostHog (Settings, Personal API keys, scope query:read and project:read) and add GACHAMOD_POSTHOG_READ_KEY=<key> to %USERPROFILE%\\.tauri\\gachamod.env");
-  const ingest = e.GACHAMOD_POSTHOG_HOST ?? "https://us.i.posthog.com";
-  const host = e.GACHAMOD_POSTHOG_API_HOST ?? ingest.replace("://us.i.", "://us.").replace("://eu.i.", "://eu.");
-  const auth = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
-  let project = e.GACHAMOD_POSTHOG_PROJECT;
-  if (!project) {
-    const r = await fetch(`${host}/api/projects/@current/`, { headers: auth });
-    if (!r.ok) fail(`PostHog answered ${r.status} for the project. Check the key's scopes, or set GACHAMOD_POSTHOG_PROJECT`);
-    project = (await r.json()).id;
-  }
-  const query = `SELECT timestamp, properties FROM events WHERE event = 'feedback' ORDER BY timestamp DESC LIMIT ${Math.max(1, Math.min(500, n))}`;
-  const r = await fetch(`${host}/api/projects/${project}/query/`, { method: "POST", headers: auth, body: JSON.stringify({ query: { kind: "HogQLQuery", query } }) });
-  if (!r.ok) fail(`PostHog answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  const body = await r.json();
-  return (body.results ?? []).map(([time, props]) => fromEvent(time, typeof props === "string" ? JSON.parse(props) : props ?? {}));
+  const rows = await ask(`SELECT timestamp, properties FROM events WHERE event = 'feedback' ORDER BY timestamp DESC LIMIT ${Math.max(1, Math.min(500, n))}`).catch((e) => fail(e.message));
+  return rows.map(([time, props]) => fromEvent(time, typeof props === "string" ? JSON.parse(props) : props ?? {}));
 }
 
 const [cmd, arg] = argv;

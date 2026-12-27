@@ -3,17 +3,17 @@
 
 use super::*;
 use crate::ini::QuickFacts;
-use crate::library::same_look;
+use crate::library::{same_look, PartMark};
 
 /// Where `combine` gathers the parts inside a staging folder when they can't stay where they are.
 const PARTS_DIR: &str = ".gachamod-parts";
 
 pub(super) fn plural_parts(n: usize) -> String { if n == 1 { "1 part".into() } else { format!("{n} parts") } }
 
-fn dir_of(staging: &Path, key: &str) -> PathBuf { if key.is_empty() { staging.to_path_buf() } else { staging.join(key) } }
+pub(super) fn dir_of(staging: &Path, key: &str) -> PathBuf { if key.is_empty() { staging.to_path_buf() } else { staging.join(key) } }
 
 /// The deepest folder around all of these, as a key ("" for the staging folder itself).
-fn around(keys: &[&str]) -> String {
+pub(super) fn around(keys: &[&str]) -> String {
     let mut common: Vec<&str> = match keys.first() { Some(k) => k.split('/').collect(), None => return String::new() };
     common.pop();
     for k in &keys[1..] {
@@ -24,14 +24,29 @@ fn around(keys: &[&str]) -> String {
     common.join("/")
 }
 
-/// Turn a folder of the mod off or on by its name, where it is.
-fn switch(src: &Path, on: bool) -> Result<()> {
+/// Turn a folder of the mod off or on by its name, where it is. Returns where it is then.
+pub(super) fn switch(src: &Path, on: bool) -> Result<PathBuf> {
     let parent = src.parent().unwrap_or(src);
     let shown = crate::library::display_folder(&name_of(src)).to_string();
     let want = if on { shown.clone() } else { format!("{DISABLED_PREFIX}{shown}") };
     // only another folder of that name is in the way, not this one under its other name
     let taken = child_dirs(parent).iter().any(|d| d != src && crate::library::display_folder(&name_of(d)).eq_ignore_ascii_case(&shown));
-    move_dir(src, &if taken { unique_child(parent, &want) } else { parent.join(want) })
+    let to = if taken { unique_child(parent, &want) } else { parent.join(want) };
+    move_dir(src, &to)?;
+    Ok(to)
+}
+
+/// The folders of an archive with `.pak` sets, the ones that are versions of the same thing marked and side by side, the author's main one
+/// first: that one is picked, or stays on, when nobody says.
+pub(super) fn group_versions(staging: &Path, mut all: Vec<Candidate>) -> Vec<Candidate> {
+    let facts: Vec<QuickFacts> = all.iter().map(|c| crate::ini::quick_facts(&dir_of(staging, &c.key))).collect();
+    for i in 0..all.len() {
+        let mut alike = (0..all.len()).filter(|&j| j == i || same_look(&facts[i], &facts[j]));
+        let first = alike.next();
+        if alike.next().is_some() { all[i].group = first.map(|f| f as u32); }
+    }
+    all.sort_by_cached_key(|c| (c.group.is_none(), c.group, c.group.is_some() && !crate::paks::checks::is_main(&c.key)));
+    all
 }
 
 /// The author shipped this folder turned off ("DISABLED_Arrow" beside "Sphere_Lines").
@@ -93,6 +108,8 @@ pub(super) fn folders_of(all: &[Candidate], parts: &[crate::library::ModPart]) -
 /// the author shipped turned off. Returns the candidate for the whole and how many looks start off.
 pub(super) fn combine(staging: &Path, all: &[Candidate], chosen: &[Candidate], was: &[crate::library::ModPart]) -> Result<(Candidate, usize)> {
     let (off, looks) = off_at_first(staging, chosen, was);
+    // for the next update: these are the mod's own, whatever the player calls them by then
+    for c in chosen { PartMark { own: true, variant: Some(c.key.clone()), source: None }.put(&dir_of(staging, &c.key)); }
     let keys: Vec<&str> = chosen.iter().map(|c| c.key.as_str()).collect();
     let top = around(&keys);
     let in_top = |k: &str| top.is_empty() || k.starts_with(&format!("{top}/"));
@@ -127,7 +144,7 @@ pub(super) fn combine(staging: &Path, all: &[Candidate], chosen: &[Candidate], w
 }
 
 /// An update keeps the parts of a mod as the player has them: one with the same name is on or off as in the old copy.
-pub(super) fn keep_part_states(new: &Path, was: &[crate::library::ModPart]) {
+pub(crate) fn keep_part_states(new: &Path, was: &[crate::library::ModPart]) {
     for p in crate::library::parts_in(new) {
         let Some(old) = was.iter().find(|o| o.name.eq_ignore_ascii_case(&p.name)) else { continue };
         if old.enabled != p.enabled { let _ = switch(&new.join(&p.folder), old.enabled); }

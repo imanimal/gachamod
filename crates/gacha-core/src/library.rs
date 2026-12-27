@@ -12,7 +12,7 @@
 //! close; rows for a mod that is off are its kept values.
 
 use crate::db::{now, Db, Shared};
-use crate::error::{Error, Result};
+use crate::error::{Error, IoAt, Result};
 use crate::ini::{self, QuickFacts, VarValue};
 use crate::aliases::Matcher;
 use crate::model::{Character, ModChange, ModEntry, Recount, Sidecar, DISABLED_PREFIX, SIDECAR_FILE};
@@ -70,6 +70,8 @@ pub fn migrate(db: &Db) -> Result<()> {
     }
     // characters the player has (CREATE ... IF NOT EXISTS)
     db.conn.execute_batch(crate::owned::SCHEMA)?;
+    // the size and time of the sidecar a mod's row was last read from (`stamp`)
+    if !db.has_column("mods", "side")? { db.conn.execute_batch("ALTER TABLE mods ADD COLUMN side TEXT")?; }
     // removed mods whose files are gone (CREATE ... IF NOT EXISTS, safe on every database)
     db.conn.execute_batch(removed::ARCHIVE_SCHEMA)?;
     Ok(())
@@ -77,18 +79,31 @@ pub fn migrate(db: &Db) -> Result<()> {
 
 mod listing;
 pub(crate) use listing::{Kind, Listing};
+mod origin;
+pub(crate) use origin::{holds_others, pieces, CameFrom, PartMark, Piece, PART_FILE};
+use origin::same_download;
 mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
-pub(crate) use parts::same_look;
+pub(crate) use parts::{drawn_by, same_look};
 mod bodies;
-pub(crate) use bodies::{a_skin, another_form};
+pub(crate) use bodies::{a_skin, another_form, forget as forget_bodies};
 mod splits;
 pub use splits::{leave_splits, put_together, splits, take_apart, Split, SplitBack, SplitPart, SplitsDone};
+pub(crate) use splits::states_of;
+mod together;
+pub use together::{off_for, together};
 mod states;
 pub use states::put_back;
 pub(crate) use states::{noted, put};
+mod own;
+pub use own::Own;
+mod pages;
+pub use pages::{set_pages, PageLink};
 mod removed;
-pub use removed::{archive_forget, archive_list, drop_removed, expired_trash_ids, in_trash, purge_expired, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed, UNDO_SECS};
+#[cfg(test)]
+pub(crate) use removed::binned;
+pub(crate) use removed::{last_trash_id, replaced_copy};
+pub use removed::{archive_forget, archive_list, drop_removed, expired_trash_ids, in_trash, purge_expired, purge_expired_shared, removed_by_gb, trash_days, trash_purge, unsourced_to_recycle_bin, ArchiveEntry, Removed, UNDO_SECS};
 
 /// IMM keeps every mod here (3DMigoto skips it because of the DISABLED prefix) ...
 pub const IMM_STORE: &str = "DISABLED - ALL MODS ARE STORED HERE (Managed by IMM)";
@@ -113,6 +128,8 @@ pub struct MetaPatch {
     pub outfit: Option<String>,
     /// Leave it out of fixes that run on many mods at once or by themselves (Sidecar::no_auto_fix).
     pub no_auto_fix: Option<bool>,
+    /// Of its sets that are versions of the same thing, the one for the game (Sidecar::versions).
+    pub pick: Option<String>,
 }
 
 /// A character name with its GameBanana category and icon, as the UI found it in GameBanana's category tree.
@@ -147,35 +164,88 @@ pub fn new_id() -> String {
     hex::encode(b)
 }
 
-pub fn read_sidecar(dir: &Path) -> Option<Sidecar> {
-    std::fs::read_to_string(dir.join(SIDECAR_FILE)).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+/// What a mod's folder has for a sidecar.
+enum Side {
+    /// None, or an empty one: a mod gachamod hasn't met.
+    New,
+    Read(Sidecar),
+    /// It is there and can't be read now (`xxmi::read_there`). What it holds isn't known, so nothing is written over it.
+    Held(std::io::Error),
+    /// Its text isn't a sidecar's anymore.
+    Damaged,
 }
 
-fn is_sidecar(s: &listing::Seen) -> bool { s.name == SIDECAR_FILE || (cfg!(windows) && s.name.eq_ignore_ascii_case(SIDECAR_FILE)) }
+fn look(dir: &Path) -> Side {
+    match crate::xxmi::read_there(&dir.join(SIDECAR_FILE)) {
+        Ok(b) if b.as_ref().is_none_or(|b| b.is_empty()) => Side::New,
+        Ok(b) => b.and_then(|b| serde_json::from_str(std::str::from_utf8(&b).ok()?.trim_start_matches('\u{feff}')).ok()).map_or(Side::Damaged, Side::Read),
+        Err(e) => Side::Held(e),
+    }
+}
+
+pub fn read_sidecar(dir: &Path) -> Option<Sidecar> { match look(dir) { Side::Read(s) => Some(s), _ => None } }
+
+/// The sidecar as the library's row knows it.
+pub(crate) fn from_row(e: &ModEntry) -> Sidecar {
+    let picture = e.preview.as_deref();
+    Sidecar {
+        format: 1, id: e.id.clone(), name: e.name.clone(), character: e.character.clone(), source: e.source.clone(), version: e.version.clone(),
+        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw,
+        preview: picture.filter(|p| p.starts_with("https://") || p.starts_with("http://")).map(String::from),
+        custom_preview: picture.filter(|_| e.custom_preview).map(|p| name_of(Path::new(p))),
+        parent: e.parent.clone(), no_auto_fix: e.no_auto_fix, no_page: e.no_page, goes: e.goes,
+        outfit: e.outfit_set.then(|| e.outfit.clone().unwrap_or_else(|| crate::outfits::DEFAULT.into())), ..Default::default()
+    }
+}
+
+/// The mod's sidecar, or one from its row when the folder has none or a damaged one. An error when it is there and can't
+/// be read: a change saved without knowing what it holds would drop the rest.
+pub(crate) fn sidecar_of_entry(dir: &Path, e: &ModEntry) -> Result<Sidecar> {
+    let mut sc = match look(dir) {
+        Side::Read(s) => s,
+        Side::Held(err) => return Err(err).at(dir.join(SIDECAR_FILE)),
+        Side::New | Side::Damaged => from_row(e),
+    };
+    sc.id = e.id.clone();
+    Ok(sc)
+}
+
+fn is_sidecar(s: &listing::Seen) -> bool { s.kind != Kind::Dir && (s.name == SIDECAR_FILE || (cfg!(windows) && s.name.eq_ignore_ascii_case(SIDECAR_FILE))) }
 
 type SidecarCache = HashMap<PathBuf, (SystemTime, u64, Sidecar)>;
 static SIDECARS: LazyLock<Mutex<SidecarCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// `read_sidecar` of a folder that was read already. The file is opened again only when the folder lists another size
+/// `look` at a folder that was read already. The file is opened again only when the folder lists another size
 /// or time for it. One written in the last two seconds isn't kept: a second write that soon could list the same time.
-fn sidecar_in(here: &Listing) -> Option<Sidecar> {
-    let s = here.all.iter().find(|s| is_sidecar(s))?;
+/// None: it is still the one the mod's row was read from (`stamp`), and it or an ini is online only, so nothing is
+/// downloaded to learn what the row has.
+fn sidecar_in(here: &Listing, row: Option<&str>) -> Option<Side> {
+    fn away(l: &Listing) -> bool { l.all.iter().any(|s| s.away && (is_sidecar(s) || is_ini(&s.name) || crate::paks::makes_mod(&s.name)) || away(&s.inside)) }
+    let Some(s) = here.all.iter().find(|s| is_sidecar(s)) else { return Some(Side::New) };
+    if row == Some(stamp(s).as_str()) && away(here) { return None; }
     let known = SIDECARS.lock().ok().and_then(|c| c.get(&s.path).filter(|(t, n, _)| *t == s.time && *n == s.len).map(|(_, _, sc)| sc.clone()));
-    if known.is_some() { return known; }
-    let sc = read_sidecar(s.path.parent()?)?;
-    if s.kind == Kind::File && s.time.elapsed().is_ok_and(|e| e.as_secs() >= 2) {
+    if let Some(sc) = known { return Some(Side::Read(sc)); }
+    let side = s.path.parent().map_or(Side::New, look);
+    if let (Side::Read(sc), Kind::File, true) = (&side, s.kind, s.time.elapsed().is_ok_and(|e| e.as_secs() >= 2)) {
         if let Ok(mut c) = SIDECARS.lock() {
             if c.len() > 50_000 { c.clear(); }
             c.insert(s.path.clone(), (s.time, s.len, sc.clone()));
         }
     }
-    Some(sc)
+    Some(side)
+}
+
+/// Which version of a sidecar a row was read from: its size and time (`mods.side`).
+fn stamp(s: &listing::Seen) -> String {
+    format!("{}-{}", s.len, s.time.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
 }
 
 /// The sidecar of a mod a scan just found, which has none yet. Whole or not at all, like `write_sidecar`, but there is
-/// no old file to compare with or keep, and several can be on their way to the disk at once.
+/// no old file to compare with or keep, and several can be on their way to the disk at once. One that came in since the
+/// scan read the folder stays.
 fn write_first_sidecar(dir: &Path, s: &Sidecar) -> Result<()> {
     use std::io::Write;
+    if !matches!(look(dir), Side::New) { return Ok(()); }
     let text = serde_json::to_string_pretty(s)?;
     let tmp = dir.join(format!("{SIDECAR_FILE}.new.gachamod-tmp"));
     let done = fs::File::create(&tmp).and_then(|mut f| { f.write_all(text.as_bytes())?; f.sync_all() })
@@ -184,11 +254,18 @@ fn write_first_sidecar(dir: &Path, s: &Sidecar) -> Result<()> {
     Ok(done?)
 }
 
-/// Written whole or not at all (a crash mid-write would cost the mod its id), and not at all when nothing changed.
+/// Written whole or not at all (a crash mid-write would cost the mod its id), and not at all when nothing changed or when
+/// the one there can't be read. A damaged one is kept beside it.
 pub fn write_sidecar(dir: &Path, s: &Sidecar) -> Result<()> {
+    let file = dir.join(SIDECAR_FILE);
+    match look(dir) {
+        Side::Held(e) => return Err(e).at(file),
+        Side::Damaged => crate::xxmi::set_aside(&file).at(&file)?,
+        Side::New | Side::Read(_) => {}
+    }
     let mut s = s.clone();
     if s.format == 0 { s.format = 1; }
-    crate::xxmi::write_atomic(&dir.join(SIDECAR_FILE), serde_json::to_string_pretty(&s)?.as_bytes())
+    crate::xxmi::write_atomic(&file, serde_json::to_string_pretty(&s)?.as_bytes())
 }
 
 /// The folder name without the DISABLED prefix (any case, with any spaces, underscores or dashes after it).
@@ -303,8 +380,8 @@ pub(crate) fn rename_dir(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// A move to another drive: copy into a hidden folder beside `to`, check each file's size, put the copy in place, and
-/// only then take the original away. Every failure before that removes the copy and leaves the original as it was, so
-/// the files are always whole in one place or the other.
+/// only then, with all of it written through to the drive, take the original away. Every failure before that removes
+/// the copy and leaves the original as it was, so the files are always whole in one place or the other.
 fn move_across(from: &Path, to: &Path) -> Result<()> {
     let (Some(to_parent), Some(from_parent)) = (to.parent(), from.parent()) else { return Err(taken(to)) };
     let tmp = unique_child(to_parent, &format!("{MOVING}{}", name_of(to)));
@@ -320,6 +397,7 @@ fn move_across(from: &Path, to: &Path) -> Result<()> {
         let _ = remove_tree(&tmp);
         return Err(e.into());
     }
+    crate::platform::flush_dir(to_parent);
     // the original first goes out of sight under a hidden name: a file in use stops it here, before anything is deleted
     let hidden = unique_child(from_parent, &format!("{MOVING}{}", name_of(from)));
     if let Err(e) = rename_retry(from, &hidden) {
@@ -335,9 +413,9 @@ fn move_across(from: &Path, to: &Path) -> Result<()> {
 /// Copy a file or a folder's tree to `to`, which must not exist yet, checking each file's size. The top may be a link
 /// (a mod folder linked to another manager's), whose files are copied; a link further in stops the copy, since what it
 /// points at isn't the mod's to move.
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     fn file(from: &Path, to: &Path, len: u64, copied: &mut dyn FnMut(u64)) -> Result<()> {
-        let n = fs::copy(from, to)?;
+        let n = crate::platform::copy_through(from, to)?;
         if n != len || fs::metadata(to)?.len() != len {
             return Err(Error::Invalid(format!("The copy of {} came out the wrong size, so the original was kept", name_of(from))));
         }
@@ -365,7 +443,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Delete a file or folder gachamod made itself (a copy, a hidden half-done move). A link goes, never what it points at.
-fn remove_tree(p: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_tree(p: &Path) -> std::io::Result<()> {
     let m = fs::symlink_metadata(p)?;
     if m.file_type().is_symlink() { return fs::remove_dir(p).or_else(|_| fs::remove_file(p)); }
     if m.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
@@ -545,7 +623,16 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         outfit: None,
         outfit_set: false,
         no_auto_fix: sc.no_auto_fix,
+        no_page: sc.no_page,
+        code: games::def(game).is_some_and(|g| g.paks()) && crate::paks::code::in_listing(here),
+        code_only: false,
+        goes: sc.goes,
     };
+    if e.code {
+        let mut sets = false;
+        here.files(10, &|_| true, &mut |_, _, s| sets |= crate::paks::makes_mod(&s.name));
+        e.code_only = !sets;
+    }
     // the official outfit it needs equipped (outfits.rs)
     (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &qf.hashes);
     bodies::note(&e, &qf);
@@ -643,14 +730,16 @@ fn walk_dir(w: &mut Walk, dir: &Path, rel: &str, outer: Option<&str>, depth: u32
             is_dir = target.is_dir();
         }
         if is_dir {
-            if !skip_dir(name) { kids.push((s.path.clone(), name.to_string())); }
+            if !skip_dir(name) && !crate::install::underway(&s.path) { kids.push((s.path.clone(), name.to_string())); }
         } else if name == SIDECAR_FILE {
             has_side = true;
         } else if is_off_ini(name) {
             off_ini = true;
-        } else if is_ini(name) {
+        } else if is_ini(name) || crate::paks::makes_mod(name) {
             has_ini = true;
         }
+        // a mod with a program, in the shape gachamod keeps one in (paks/code.rs)
+        has_ini |= is_dir && name == crate::paks::code::WIN && crate::paks::code::holds(dir);
     }
     // No Reload Mod Manager's own folder and its group folders hold its inis next to the mods: groups, never mods
     let scaffold = crate::nrmm::is_scaffold(rel);
@@ -809,6 +898,8 @@ pub fn scan(db: &Shared, game: &str) -> Result<Vec<ModEntry>> {
     let _hold = crate::watch::hold(game);
     let seen = crate::progress::part(0.0, 0.9, || read_mods(db, game))?;
     crate::shaders::later(game);
+    crate::paks::later(game);
+    crate::placed::later(game);
     let d = lock(db)?;
     crate::progress::aside(0.9, 1.0, || save_scan(&d, game, seen))
 }
@@ -821,21 +912,27 @@ struct Scanned {
     entries: Vec<ModEntry>,
     /// The hashes each entry's inis override, for the conflict counts.
     hashes: Vec<Vec<String>>,
+    /// The `stamp` of the sidecar each entry was read from, None when it is about to change or couldn't be read.
+    stamps: Vec<Option<String>>,
 }
 
 /// The part of a scan that takes seconds on a big library. It runs without the database, so the app can change mods
 /// meanwhile.
 fn read_mods(db: &Shared, game: &str) -> Result<Scanned> {
-    let (root, prev, chars, thumbs, slots) = {
+    crate::install::finish_half_done(db, game);
+    let (root, prev, stamps, chars, thumbs, slots) = {
         let d = lock(db)?;
         crate::progress::aside(0.0, 0.0, || parts::merge_split_installs(&d, game));
         let root = games::mods_dir(&d, game)?;
         let prev: HashMap<String, ModEntry> = list(&d, game)?.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let mut st = d.conn.prepare("SELECT id, side FROM mods WHERE game = ?1 AND side IS NOT NULL")?;
+        let stamps: HashMap<String, String> = st.query_map([game], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
         // which mod of each No Reload Mod Manager group shows
         let slots = games::importer_dir(&d, game).map(|i| crate::nrmm::active_slots(&i)).unwrap_or_default();
-        (root, prev, matcher(&d, game)?, thumbs_dir(&d), slots)
+        (root, prev, stamps, matcher(&d, game)?, thumbs_dir(&d), slots)
     };
 
+    if games::def(game).is_some_and(|g| g.paks()) { crate::paks::code::shape_new(&root); }
     // a Mods folder that can't be read lists nothing, and saving that would forget every mod's row
     let top = Listing::top(&root)?;
     let mut w = Walk { canon_root: fs::canonicalize(&root).ok(), found: Vec::new(), links: HashSet::new(), whole: true, before: prev.len(), chars: Some(&chars) };
@@ -843,65 +940,83 @@ fn read_mods(db: &Shared, game: &str) -> Result<Scanned> {
 
     // sidecars first, so a copied folder (same id twice) gives the new id to the copy, not to the original
     let found = std::mem::take(&mut w.found);
-    let sidecars: Vec<Option<Sidecar>> = ini::spread(&found, |f| sidecar_in(&f.here));
+    let rows: HashMap<&str, &ModEntry> = prev.values().map(|e| (e.rel_path.as_str(), e)).collect();
+    let sides: Vec<Option<Side>> = ini::spread(&found, |f| sidecar_in(&f.here, rows.get(f.rel.as_str()).and_then(|r| stamps.get(&r.id)).map(String::as_str)));
+    let held: Vec<&std::io::Error> = sides.iter().filter_map(|s| match s { Some(Side::Held(e)) => Some(e), _ => None }).collect();
+    if let Some(e) = held.first() { crate::logs::warn(format!("{game}: the details of {} mods can't be read right now ({e}), so the library keeps what it knew", held.len())); }
     let mut keeper: HashMap<String, usize> = HashMap::new();
-    for (i, s) in sidecars.iter().enumerate() {
-        let Some(s) = s else { continue };
-        if !valid_id(&s.id) { continue; }
-        let at_home = prev.get(&s.id).is_some_and(|p| p.rel_path == found[i].rel);
-        match keeper.get(&s.id) {
-            None => { keeper.insert(s.id.clone(), i); }
-            Some(_) if at_home => { keeper.insert(s.id.clone(), i); }
-            Some(_) => {}
-        }
+    let row_at = |i: usize| rows.get(found[i].rel.as_str()).copied();
+    for (i, s) in sides.iter().enumerate() {
+        let id = match s { Some(Side::Read(s)) => &s.id, None => match row_at(i) { Some(r) => &r.id, None => continue }, _ => continue };
+        if !valid_id(id) { continue; }
+        let at_home = prev.get(id).is_some_and(|p| p.rel_path == found[i].rel);
+        if at_home || !keeper.contains_key(id) { keeper.insert(id.clone(), i); }
+    }
+    // one that can't be read is the mod the library had there, unless that mod's sidecar turned up in another folder
+    for (i, s) in sides.iter().enumerate() {
+        if let (Some(Side::Held(_) | Side::Damaged), Some(r)) = (s, row_at(i)) { keeper.entry(r.id.clone()).or_insert(i); }
     }
 
-    let mods: Vec<(usize, Found, Option<Sidecar>)> = found.into_iter().zip(sidecars).enumerate().map(|(i, (f, sc))| (i, f, sc)).collect();
-    let read = |(i, f, sc): &(usize, Found, Option<Sidecar>)| {
-        let (sc, write) = match sc.clone() {
-            Some(mut s) => {
-                let mut write = false;
+    let mods: Vec<(usize, Found, Option<Side>)> = found.into_iter().zip(sides).enumerate().map(|(i, (f, s))| (i, f, s)).collect();
+    let read = |(i, f, side): &(usize, Found, Option<Side>)| {
+        let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
+            fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
+        } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
+        let row = rows.get(f.rel.as_str()).copied().filter(|r| keeper.get(&r.id) == Some(i));
+        let picture = |e: &ModEntry| e.preview.as_deref().and_then(|p| Path::new(p).strip_prefix(root.join(&f.rel)).ok()).and_then(|p| f.here.find(p)).map(|s| (s.len, s.time));
+        // the sidecar can't be read now, or is online only and known: the row stands, and nothing is written. The inis of
+        // a mod that is off aren't read either, since its row has what they say
+        if let (None | Some(Side::Held(_)), Some(r)) = (side, row) {
+            let e = ModEntry { enabled, standby: false, path: root.join(&f.rel).to_string_lossy().into_owned(), ..r.clone() };
+            let active = if enabled { ini::quick_facts_in(&f.here).active } else { Vec::new() };
+            let at = picture(&e);
+            return (e, active, at, side.is_none().then(|| stamps.get(&r.id).cloned()).flatten());
+        }
+        let (sc, write) = match (side, row) {
+            (Some(Side::Read(s)), _) => {
+                let (mut s, mut write) = (s.clone(), false);
                 if !valid_id(&s.id) || keeper.get(&s.id) != Some(i) { s.id = new_id(); write = true; }
                 if s.name.trim().is_empty() { s.name = f.name_hint.clone(); write = true; }
                 (s, write)
             }
-            None => {
+            (Some(Side::Damaged), Some(r)) => (from_row(r), true),
+            _ => {
                 let hints = hints_for(&f.rel, &f.name_hint);
                 let mut sc = Sidecar {
-                    format: 1, id: new_id(), name: f.name_hint.clone(), character: chars.best(&hints),
+                    format: 1, id: new_id(), name: f.name_hint.clone(), character: crate::paks::hero_of(&f.here, &|n| chars.exact(n)).or_else(|| chars.best(&hints)),
                     installed_at: folder_time(&f.dir), ..Default::default()
                 };
                 // what another mod manager knew about it: name, character, GameBanana link, picture ...
                 if let Some(fm) = managers::read(&f.dir) { managers::merge(&mut sc, &fm, &chars, &f.name_hint, true); }
-                (sc, true)
+                (sc, !matches!(side, Some(Side::Held(_))))
             }
         };
-        if write { let _ = if f.here.all.iter().any(is_sidecar) { write_sidecar(&f.dir, &sc) } else { write_first_sidecar(&f.dir, &sc) }; }
-        let enabled = if f.rel.split('/').next().is_some_and(|p| p.eq_ignore_ascii_case(IMM_STORE)) {
-            fs::canonicalize(&f.dir).is_ok_and(|c| w.links.contains(&c))
-        } else { !rel_disabled(&f.rel) && !f.ini_off && crate::nrmm::shows(&f.rel, &f.dir, &slots) };
+        let file = f.here.all.iter().find(|s| is_sidecar(s));
+        if write { let _ = if file.is_some() { write_sidecar(&f.dir, &sc) } else { write_first_sidecar(&f.dir, &sc) }; }
         let (mut e, active) = build_entry(game, &root, &f.rel, enabled, &sc, &f.here, &chars);
         if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
-        let picture = e.preview.as_deref().and_then(|p| Path::new(p).strip_prefix(root.join(&f.rel)).ok()).and_then(|p| f.here.find(p)).map(|s| (s.len, s.time));
-        (e, active, picture)
+        let at = picture(&e);
+        (e, active, at, file.filter(|_| !write && matches!(side, Some(Side::Read(_)))).map(stamp))
     };
     let mut entries = Vec::with_capacity(mods.len());
     let mut hashes = Vec::with_capacity(mods.len());
     let mut pictures = Vec::with_capacity(mods.len());
+    let mut read_from = Vec::with_capacity(mods.len());
     // Rescan's fill: the walk above can only guess how many there are, so reading each mod found fills most of the bar
     crate::progress::part(0.2, 1.0, || {
         for some in mods.chunks(64) {
             crate::progress::count(entries.len(), mods.len());
-            for (e, active, picture) in ini::spread(some, &read) {
+            for (e, active, picture, from) in ini::spread(some, &read) {
                 entries.push(e);
                 hashes.push(active);
                 pictures.push(picture);
+                read_from.push(from);
             }
         }
         crate::progress::count(entries.len(), mods.len());
     });
     attach_thumbs(&thumbs, &mut entries, false, &pictures);
-    Ok(Scanned { root, prev, entries, hashes })
+    Ok(Scanned { root, prev, entries, hashes, stamps: read_from })
 }
 
 /// The same mod in the same place with the same details. What a scan works out again (conflicts, which live skin
@@ -914,18 +1029,18 @@ fn same_row(a: &ModEntry, b: &ModEntry) -> bool {
 /// Save what a scan read and return every mod. A mod the app changed, removed or added while the folders were read has
 /// a newer row than what the scan saw, so that row stays.
 fn save_scan(d: &Db, game: &str, seen: Scanned) -> Result<Vec<ModEntry>> {
-    let Scanned { root, prev, entries: read, hashes: read_hashes } = seen;
+    let Scanned { root, prev, entries: read, hashes: read_hashes, stamps: read_from } = seen;
     // the folder went away during the walk (a drive pulled out): keep the rows for when it comes back
     if !root.is_dir() { return Err(games::mods_gone(game, &root)); }
     let rows: HashMap<String, ModEntry> = list(d, game)?.into_iter().map(|m| (m.id.clone(), m)).collect();
     let newer = |r: &ModEntry| !prev.get(&r.id).is_some_and(|p| same_row(p, r));
     let taken: HashSet<&str> = rows.values().filter(|r| newer(r)).map(|r| r.rel_path.as_str()).collect();
     let there = |e: &ModEntry| Path::new(&e.path).is_dir();
-    let (mut entries, mut hashes) = (Vec::with_capacity(read.len()), Vec::with_capacity(read.len()));
-    for (mut e, active) in read.into_iter().zip(read_hashes) {
+    let (mut entries, mut hashes, mut stamps) = (Vec::with_capacity(read.len()), Vec::with_capacity(read.len()), Vec::with_capacity(read.len()));
+    for ((mut e, active), mut from) in read.into_iter().zip(read_hashes).zip(read_from) {
         match rows.get(&e.id) {
             // the second: turned off and on again meanwhile, and read in between
-            Some(r) if newer(r) || (e.rel_path != r.rel_path && !there(&e)) => e = r.clone(),
+            Some(r) if newer(r) || (e.rel_path != r.rel_path && !there(&e)) => (e, from) = (r.clone(), None),
             Some(r) => e.update_available = r.update_available,
             // removed meanwhile, or added by the app under another id
             None if taken.contains(e.rel_path.as_str()) || !there(&e) => continue,
@@ -933,24 +1048,26 @@ fn save_scan(d: &Db, game: &str, seen: Scanned) -> Result<Vec<ModEntry>> {
         }
         entries.push(e);
         hashes.push(active);
+        stamps.push(from);
     }
     // added or renamed by the app while the folders were read, which didn't show it
     let listed: HashSet<String> = entries.iter().map(|e| e.id.clone()).collect();
     for r in rows.values().filter(|r| newer(r) && !listed.contains(&r.id) && there(r)) {
         hashes.push(ini::quick_facts(Path::new(&r.path)).active);
         entries.push(r.clone());
+        stamps.push(None);
     }
     // live skins that aren't showing count as off (live.rs)
     crate::live::overlay(d, game, &mut entries);
     compute_conflicts(&mut entries, &hashes, &crate::live::groups_by_mod(d, game), &ini::ignored_pairs(d, game));
 
-    let stamp = now();
+    let at = now();
     let tx = d.conn.unchecked_transaction()?;
     {
         let mut up = tx.prepare(
-            "INSERT INTO mods (id, game, rel_path, data, scanned_at) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(id) DO UPDATE SET game = excluded.game, rel_path = excluded.rel_path, data = excluded.data, scanned_at = excluded.scanned_at")?;
-        for e in &entries { up.execute(params![e.id, game, e.rel_path, serde_json::to_string(e)?, stamp])?; }
+            "INSERT INTO mods (id, game, rel_path, data, scanned_at, side) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET game = excluded.game, rel_path = excluded.rel_path, data = excluded.data, scanned_at = excluded.scanned_at, side = excluded.side")?;
+        for (e, from) in entries.iter().zip(&stamps) { up.execute(params![e.id, game, e.rel_path, serde_json::to_string(e)?, at, from])?; }
     }
     // by id: two scans can end in the same second, so `scanned_at` can't tell which rows this one wrote
     let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
@@ -1082,6 +1199,7 @@ pub fn game_closed(db: &Db, game: &str) {
     crate::live::game_closed(db, game);
     if let Ok(cx) = ctx(db, game) { flush_mod_vars(db, &cx, None); }
     let _ = profiles::flush_pending(db, game);
+    crate::placed::later(game);
 }
 
 /// A mod's saved option values wherever they are right now: from d3dx_user.ini when it is on, or from gachamod's own
@@ -1238,7 +1356,11 @@ fn toggle_one(db: &Db, cx: &Ctx, e: &mut ModEntry, on: bool, notes: &mut Vec<Str
     save_row(db, e)?;
 
     if on && kept_vars(db, &cx.game, &e.id).is_ok_and(|v| !v.is_empty()) {
-        if cx.running { notes.push(format!("Options for {} come back after you close the game", e.name)); }
+        // they come with the load that brings the mod
+        if cx.running {
+            let vals = kept_vars(db, &cx.game, &e.id).unwrap_or_default();
+            if !crate::live::options::with_the_mod(db, &cx.game, e, &vals) { notes.push(format!("Options for {} come back the next time the game starts", e.name)); }
+        }
         else { write_kept(db, cx, e); }
     }
     Ok(true)
@@ -1280,7 +1402,8 @@ fn finish_toggles(db: &Db, game: &str, change: &ModChange) { finish_as(db, game,
 
 fn finish_as(db: &Db, game: &str, change: &ModChange, mark: fn(&str)) {
     if change.changed.is_empty() && change.removed.is_empty() { return; }
-    mark(game);
+    // only mods of other places: the loader has nothing to read again
+    if change.removed.is_empty() && change.changed.iter().all(|m| m.goes.is_some_and(|g| g != crate::model::Goes::Eff)) { devtools::mark_placed(game); } else { mark(game); }
     let _ = profiles::on_change(db, game, change);
     crate::storage::cleanup::note_on(db, game, change);
 }
@@ -1304,6 +1427,18 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
         None => db.setting(&format!("{game}.oneSkin"))?.map(|v| v != "0").unwrap_or(true),
     };
     let before = list(db, game)?;
+    // a game with `.pak` mods crashes on two sets that change the same file: of several asked for at once, the newest goes on
+    let mut left = Vec::new();
+    let fewer: Vec<String>;
+    let ids = if on && ids.len() > 1 && games::def(game).is_some_and(|g| g.paks()) {
+        let row = |id: &str| before.iter().find(|m| m.id == id);
+        let mut newest = ids.to_vec();
+        newest.sort_by_key(|i| std::cmp::Reverse(row(i).map_or(0, |m| m.installed_at)));
+        let (go, stay) = together::without_crash(db, game, &newest)?;
+        left.extend(stay.iter().filter_map(|(a, b)| Some(format!("{} stays off. {} changes the same files, and the game can only load one of them", row(a)?.name, row(b)?.name))));
+        fewer = go;
+        &fewer[..]
+    } else { ids };
     let look = states::Look::at(db, game, &before);
     // "keep the others on" for a live skin while its character shows another: it leaves in-game switching, since a
     // live character shows one skin at a time
@@ -1317,12 +1452,15 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
         released.extend(out);
         notes.extend(said);
     }
+    notes.extend(left);
     let mut change = crate::progress::part(0.1, 0.7, || route(db, game, &targets, one_skin))?;
     for id in &released {
         if !change.changed.iter().any(|e| &e.id == id) { if let Ok(e) = get(db, game, id) { change.changed.push(e); } }
     }
     for (id, flag) in flags { let _ = set_off_with_parent(db, game, &id, flag); }
     change.notes.splice(0..0, notes);
+    change.notes.extend(crate::paks::checks::left_for_the_start(game, &before, &change.changed));
+    change.notes.extend(crate::placed::left_for_the_start(game, &change.changed));
     // the mods it shared parts with gain or lose their Conflict tag too
     crate::progress::aside(0.7, 1.0, || recount_into(db, game, &mut change, Some(&before)));
     change.states = states::Look::at(db, game, &change.changed).since(look, false);
@@ -1341,7 +1479,12 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
 /// little but the meshes. A mod whose parts can't be read clashes, as it did when only the character was compared.
 pub(crate) fn share_parts(a: &ModEntry, b: &ModEntry) -> bool { same_thing((a, &ini::quick_facts(Path::new(&a.path))), (b, &ini::quick_facts(Path::new(&b.path)))) }
 
-fn same_thing(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)) -> bool { bodies::same_body(a, b).unwrap_or_else(|| same_parts(a.1, b.1)) }
+fn same_thing(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)) -> bool {
+    if a.0.goes.is_some() || b.0.goes.is_some() { return crate::placed::clash(a.0, b.0); }
+    // the game crashes on two sets that both change the same file, however little else they share
+    if a.1.paks && b.1.paks { return a.1.active.is_empty() || b.1.active.is_empty() || a.1.active.iter().any(|h| b.1.active.binary_search(h).is_ok()); }
+    bodies::same_body(a, b).unwrap_or_else(|| same_parts(a.1, b.1))
+}
 
 fn same_parts(a: &QuickFacts, b: &QuickFacts) -> bool {
     if a.active.is_empty() || b.active.is_empty() || parts::same_look(a, b) { return true; }
@@ -1468,6 +1611,8 @@ fn set_off_with_parent(db: &Db, game: &str, id: &str, flag: bool) -> Result<()> 
 pub(crate) fn apply_states(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<ModChange> {
     let before = list(db, game)?;
     let mut change = crate::progress::part(0.0, 0.7, || route(db, game, targets, false))?;
+    change.notes.extend(crate::paks::checks::left_for_the_start(game, &before, &change.changed));
+    change.notes.extend(crate::placed::left_for_the_start(game, &change.changed));
     crate::progress::aside(0.7, 1.0, || recount_into(db, game, &mut change, Some(&before)));
     Ok(change)
 }
@@ -1628,11 +1773,7 @@ fn apply_inner(db: &Db, game: &str, targets: &[(String, bool)], one_skin: bool) 
 pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<ModEntry> {
     let mut e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
-    let mut sc = read_sidecar(&dir).unwrap_or_else(|| Sidecar {
-        format: 1, id: e.id.clone(), name: e.name.clone(), character: e.character.clone(), source: e.source.clone(), version: e.version.clone(),
-        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, no_auto_fix: e.no_auto_fix, ..Default::default()
-    });
-    sc.id = e.id.clone();
+    let mut sc = sidecar_of_entry(&dir, &e)?;
     let text = |s: &str| { let t = s.trim(); (!t.is_empty()).then(|| t.to_string()) };
     if let Some(n) = &patch.name { sc.name = text(n).unwrap_or_else(|| display_folder(&e.folder).to_string()); }
     if let Some(c) = &patch.character { sc.character = text(c); }
@@ -1646,6 +1787,11 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     if let Some(n) = patch.nsfw { sc.nsfw = n; }
     if let Some(n) = patch.no_auto_fix { sc.no_auto_fix = n; }
     if let Some(v) = &patch.version { sc.version = text(v); }
+    if let Some(p) = &patch.pick {
+        let of = crate::paks::checks::versions_of(&dir, p).ok_or_else(|| Error::Invalid(format!("{} changed since the last check. Check again", e.name)))?;
+        sc.versions.retain(|v| !of.iter().any(|o| o.eq_ignore_ascii_case(v)));
+        sc.versions.push(p.clone());
+    }
     if let Some(p) = &patch.parent {
         sc.parent = match text(p) {
             None => None,
@@ -1668,6 +1814,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
         (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &ini::quick_facts(&dir).hashes);
     }
     save_row(db, &e)?;
+    if patch.pick.is_some() && e.loaded() { devtools::mark_changed(game); }
     // a sub-mod shows next to its parent, which its character's live group can't do (it shows one of its mods at a
     // time): it leaves that group, and keeps showing or staying off as it did. A group of its own (live.rs `solo`) is
     // fine, it shows with its parent
@@ -1705,16 +1852,6 @@ pub fn preview_ext(name_or_ext: &str) -> Option<String> {
     PREVIEW_EXTS.contains(&ext).then(|| ext.to_string())
 }
 
-/// The mod's sidecar, or one built from its row when the folder has none yet.
-fn sidecar_of_entry(dir: &Path, e: &ModEntry) -> Sidecar {
-    let mut sc = read_sidecar(dir).unwrap_or_else(|| Sidecar {
-        format: 1, id: e.id.clone(), name: e.name.clone(), character: e.character.clone(), source: e.source.clone(), version: e.version.clone(),
-        installed_at: e.installed_at, tags: e.tags.clone(), notes: e.notes.clone(), favorite: e.favorite, nsfw: e.nsfw, no_auto_fix: e.no_auto_fix, ..Default::default()
-    });
-    sc.id = e.id.clone();
-    sc
-}
-
 fn root_files(dir: &Path) -> Vec<String> {
     fs::read_dir(dir).map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
@@ -1742,7 +1879,7 @@ pub fn set_preview(db: &Db, game: &str, id: &str, bytes: &[u8], ext: &str) -> Re
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
     if !dir.is_dir() { return Err(Error::Invalid("That mod's folder isn't there anymore. Rescan to refresh the list".into())); }
-    let mut sc = sidecar_of_entry(&dir, &e);
+    let mut sc = sidecar_of_entry(&dir, &e)?;
     let name = format!("preview.{ext}");
     let placed = place_picture(&dir, &name, bytes, || {
         // the last custom preview is gachamod's own copy: replace it
@@ -1808,7 +1945,7 @@ pub fn save_fetched_preview(db: &Db, game: &str, id: &str, bytes: &[u8], ext: &s
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
     if !dir.is_dir() { return Err(Error::Invalid("That mod's folder isn't there anymore. Rescan to refresh the list".into())); }
-    let mut sc = sidecar_of_entry(&dir, &e);
+    let mut sc = sidecar_of_entry(&dir, &e)?;
     let custom = custom_preview_path(&dir, &sc).is_some();
     let name = if custom { format!("preview-gamebanana.{ext}") } else { format!("preview.{ext}") };
     place_picture(&dir, &name, bytes, || {
@@ -1834,7 +1971,7 @@ pub fn save_fetched_preview(db: &Db, game: &str, id: &str, bytes: &[u8], ext: &s
 pub fn custom_preview_bytes(db: &Db, game: &str, id: &str) -> Result<Option<Vec<u8>>> {
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
-    let sc = sidecar_of_entry(&dir, &e);
+    let sc = sidecar_of_entry(&dir, &e)?;
     Ok(match custom_preview_path(&dir, &sc) { Some(p) => Some(fs::read(p)?), None => None })
 }
 
@@ -1842,7 +1979,7 @@ pub fn custom_preview_bytes(db: &Db, game: &str, id: &str) -> Result<Option<Vec<
 pub fn clear_preview(db: &Db, game: &str, id: &str) -> Result<ModEntry> {
     let e = get(db, game, id)?;
     let dir = PathBuf::from(&e.path);
-    let mut sc = sidecar_of_entry(&dir, &e);
+    let mut sc = sidecar_of_entry(&dir, &e)?;
     if let Some(p) = custom_preview_path(&dir, &sc) { fs::remove_file(p)?; }
     sc.custom_preview = None;
     for b in std::mem::take(&mut sc.preview_backups) {
@@ -1867,7 +2004,7 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
     if !dir.is_dir() { return Err(Error::Invalid("That mod folder isn't there".into())); }
     let rel = rel_of(&cx.root, dir).ok_or_else(|| Error::Invalid("That folder isn't inside the game's Mods folder".into()))?;
     let chars = matcher(db, game)?;
-    let existing = read_sidecar(dir);
+    let existing = match look(dir) { Side::Read(s) => Some(s), Side::Held(e) => return Err(e).at(dir.join(SIDECAR_FILE)), Side::New | Side::Damaged => None };
     let folder = name_of(dir);
     let mut sc = match (sidecar, existing.clone()) {
         (Some(mut s), ex) => {
@@ -1912,11 +2049,31 @@ pub fn remove(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str
     Ok(change)
 }
 
+/// Files that wait for nothing: "trash.days" is 0, and mods without a page are deleted for good.
+fn deletes_now(db: &Db) -> bool { trash_days(db) == 0 && !removed::unsourced_to_recycle_bin(db) }
+
+/// `remove` for the window: files that go at once go a mod at a time, and the database is free in between.
+pub fn remove_shared(db: &crate::db::Shared, data_dir: &Path, game: &str, ids: &[String]) -> Result<ModChange> {
+    let (all, half) = (ids.len(), ids.len().div_ceil(2));
+    {
+        let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
+        if !deletes_now(&d) { return remove(&d, data_dir, game, ids, "removed"); }
+        let _hold = crate::watch::hold(game);
+        let (mut change, states) = noted(&d, game, || crate::progress::share(0, half, all, || to_trash(&d, data_dir, game, ids, "removed")))?;
+        change.states = states;
+        drop(d);
+        let _ = crate::progress::share(half, all - half, all, || purge_expired_shared(db));
+        Ok(change)
+    }
+}
+
 fn remove_mods(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     let _hold = crate::watch::hold(game);
-    // "trash.days" at 0 deletes the files after the move, which is as much work again: the move counts for half of the
-    // mods. Not for copies something replaced, which stay a while either way
-    let (delete_now, all) = (trash_days(db) == 0, ids.len());
+    // the settings of a mod with a program lie in the game's folder while it is on (paks/code.rs): the player's go to the trash with it
+    if games::def(game).is_some_and(|g| g.paks()) { crate::paks::fetch_settings(db, game, ids); }
+    // deleting the files after the move is as much work again: the move counts for half of the mods. Not for copies
+    // something replaced, which stay a while either way
+    let (delete_now, all) = (deletes_now(db), ids.len());
     let half = if delete_now && reason != "replaced" { all.div_ceil(2) } else { all };
     let change = crate::progress::share(0, half, all, || to_trash(db, data_dir, game, ids, reason))?;
     // the files go now and only the details stay
@@ -1927,7 +2084,7 @@ fn remove_mods(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &st
 /// `remove` up to the trash.
 fn to_trash(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) -> Result<ModChange> {
     // a live mod that shows goes to "none" by keys first, so it leaves the running game at once
-    crate::progress::aside(0.0, 0.0, || crate::live::before_remove(db, game, ids));
+    let mut hidden = crate::progress::aside(0.0, 0.0, || crate::live::before_remove(db, game, ids));
     let cx = ctx(db, game)?;
     let before = list(db, game)?;
     let mut change = ModChange::default();
@@ -1947,7 +2104,7 @@ fn to_trash(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) 
         if e.loaded() { stash_from_ini(db, &cx, &e); }
         // the folder's own name on disk, never a name from the row
         let folder = Some(name_of(&old)).filter(|n| !n.is_empty() && n != "." && n != "..").unwrap_or_else(|| "Mod".into());
-        let (tid, kept) = match trash_slot(db, data_dir, game, &e, reason, &folder) {
+        let (tid, kept) = match trash_slot(db, data_dir, game, &e, reason, &folder, holds_others(&old)) {
             Ok(x) => x,
             Err(err) => { errors.push((Some(e.name.clone()), err)); continue; }
         };
@@ -1963,6 +2120,8 @@ fn to_trash(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) 
         db.conn.execute("DELETE FROM mods WHERE id = ?1", [id])?;
         change.removed.push(id.clone());
     } Ok(()) })?;
+    hidden.retain(|id| !change.removed.contains(id));
+    crate::live::stays(db, game, hidden);
     if change.removed.is_empty() {
         if let Some((_, err)) = errors.into_iter().next() { return Err(err); }
     } else {
@@ -1978,11 +2137,13 @@ fn to_trash(db: &Db, data_dir: &Path, game: &str, ids: &[String], reason: &str) 
 /// A new trash row for a mod and the path its folder goes to, both written before anything moves, so a crash midway
 /// leaves a row that points where the files are. A numbered folder already on disk (left by an older database) is
 /// never shared: the row takes the next number.
-fn trash_slot(db: &Db, data_dir: &Path, game: &str, e: &ModEntry, reason: &str, folder: &str) -> Result<(i64, PathBuf)> {
+fn trash_slot(db: &Db, data_dir: &Path, game: &str, e: &ModEntry, reason: &str, folder: &str, others: bool) -> Result<(i64, PathBuf)> {
+    let mut data = serde_json::to_value(e)?;
+    data[removed::OTHERS] = others.into();
     for _ in 0..20 {
         db.conn.execute(
             "INSERT INTO trash (game, mod_id, name, kept_path, original_rel, size, reason, removed_at, data) VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7, ?8)",
-            params![game, e.id, e.name, e.rel_path, e.size_bytes as i64, reason, now(), serde_json::to_string(e)?],
+            params![game, e.id, e.name, e.rel_path, e.size_bytes as i64, reason, now(), data.to_string()],
         )?;
         let tid = db.conn.last_insert_rowid();
         let holder = data_dir.join("trash").join(game).join(tid.to_string());
@@ -2008,10 +2169,10 @@ pub fn trash_list(db: &Db, game: &str) -> Result<Vec<TrashEntry>> {
 }
 
 pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
-    let (game, mod_id, kept, original_rel, data): (String, String, String, String, Option<String>) = db.conn.query_row(
-        "SELECT game, mod_id, kept_path, original_rel, data FROM trash WHERE id = ?1", [trash_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
-    let kept = PathBuf::from(kept);
+    let (game, mod_id, kept, original_rel, data, reason): (String, String, String, String, Option<String>, String) = db.conn.query_row(
+        "SELECT game, mod_id, kept_path, original_rel, data, reason FROM trash WHERE id = ?1", [trash_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+    let mut kept = PathBuf::from(kept);
     if !kept.is_dir() {
         db.conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
         return Err(Error::Invalid("That mod's files aren't in the trash anymore".into()));
@@ -2019,25 +2180,54 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     let _hold = crate::watch::hold(&game);
     let cx = ctx(db, &game)?;
     let before = list(db, &game)?;
+    let holder = kept.parent().map(Path::to_path_buf);
     let rel = safe_rel(&original_rel).unwrap_or_else(|| PathBuf::from(name_of(&kept)));
-    let want = cx.root.join(&rel);
+    let mut want = cx.root.join(&rel);
+    // the copy an update replaced, while the new one is there: they change places, so the profiles, the sub-mods and the
+    // places in the game that know the mod by its id know this one again
+    let newer = if reason == "replaced" { get(db, &game, &mod_id).ok().filter(|n| Path::new(&n.path).is_dir()) } else { None };
+    let mut swapped = None;
+    if let Some(n) = &newer {
+        want = PathBuf::from(&n.path);
+        let mut own = Own::of(&want, n)?;
+        own.stays = pieces(&want).into_iter().filter(|p| p.from == CameFrom::Player).map(|p| p.rel).collect();
+        // beside the new copy first (off), which only leaves once the old one is on its drive
+        let next = unique_child(want.parent().unwrap_or(&cx.root), &format!("{DISABLED_PREFIX}gachamod undo {}", &new_id()[..8]));
+        crate::watch::expect(&game, &[&next, &want]);
+        crate::progress::part(0.0, 0.4, || rename_dir(&kept, &next))?;
+        let out = holder.as_deref().and_then(removed::data_dir_of).ok_or_else(|| Error::Invalid("That mod's files aren't in the trash anymore".into()))
+            .and_then(|data| crate::progress::aside(0.4, 0.7, || noted(db, &game, || to_trash(db, &data, &game, std::slice::from_ref(&n.id), "replaced"))));
+        match out {
+            Ok((_, states)) => swapped = Some((own, states.was)),
+            Err(e) => { rename_dir(&next, &kept)?; return Err(e); }
+        }
+        kept = next;
+    }
     let parent = want.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
     fs::create_dir_all(&parent)?;
-    let target = unique_child(&parent, &name_of(&want));
+    let mut target = unique_child(&parent, &name_of(&want));
     crate::watch::expect(&game, &[&target]);
-    crate::progress::part(0.0, 0.7, || rename_dir(&kept, &target))?;
-    if let Some(p) = kept.parent() { let _ = fs::remove_dir(p); }
+    match crate::progress::part(0.0, 0.7, || rename_dir(&kept, &target)) {
+        Ok(()) => {}
+        // in the Mods folder already, and the new copy is out: it stays under that name
+        Err(_) if swapped.is_some() => target = kept,
+        Err(e) => return Err(e),
+    }
+    if let Some(p) = holder { let _ = fs::remove_dir(p); }
 
     let prev: Option<ModEntry> = data.and_then(|d| serde_json::from_str(&d).ok());
     let rel = rel_of(&cx.root, &target).unwrap_or_else(|| name_of(&target));
-    let mut sc = read_sidecar(&target).unwrap_or_else(|| {
-        let p = prev.clone().unwrap_or_default();
-        Sidecar { format: 1, id: mod_id.clone(), name: p.name, character: p.character, source: p.source, version: p.version, installed_at: p.installed_at,
-            tags: p.tags, notes: p.notes, favorite: p.favorite, nsfw: p.nsfw, ..Default::default() }
-    });
+    let mut sc = read_sidecar(&target).unwrap_or_else(|| from_row(&ModEntry { id: mod_id.clone(), ..prev.clone().unwrap_or_default() }));
     let mut write = false;
     if !valid_id(&sc.id) { sc.id = mod_id.clone(); write = true; }
-    // a newer copy took the id meanwhile (an update replaced it): this one comes back as its own mod
+    // with what the player set since the update
+    if let Some((own, _)) = &swapped {
+        crate::install::keep_part_states(&target, &own.parts);
+        own.details(&mut sc);
+        own.options(db, &game, &mod_id, &target)?;
+        write = true;
+    }
+    // another mod took the id meanwhile: this one comes back as its own mod
     if db.conn.query_row("SELECT 1 FROM mods WHERE id = ?1", [&sc.id], |_| Ok(())).optional()?.is_some() { sc.id = new_id(); write = true; }
     if write { write_sidecar(&target, &sc)?; }
     let chars = matcher(db, &game)?;
@@ -2049,7 +2239,14 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     save_row(db, &e)?;
     db.conn.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
     if e.loaded() && !cx.running { flush_mod_vars(db, &cx, Some(&e.id)); }
-    let mut change = ModChange { changed: vec![e], ..Default::default() };
+    let mut notes = Vec::new();
+    if let Some((own, was)) = &swapped {
+        own.files(db, &game, e.clone(), &mut notes);
+        crate::live::settle(db, &game);
+        put(db, &game, was)?;
+        e = get(db, &game, &e.id)?;
+    }
+    let mut change = ModChange { changed: vec![e], notes, ..Default::default() };
     crate::progress::aside(0.7, 1.0, || recount_into(db, &game, &mut change, Some(&before)));
     finish(db, &game, &change);
     Ok(change)

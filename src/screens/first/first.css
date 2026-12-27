@@ -1,0 +1,229 @@
+/* The first start (First.tsx): the page over a still, blurred gachamod (Behind.tsx), the games as cards with their own art, and the
+   sheet for what a press still needs (shell/NeedSheet.tsx). Colours come from the theme's own tokens. Owner: SETTINGS/AI area. */
+
+.app.is-first { display: block; }
+.first { position: fixed; inset: 0; z-index: 5; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; background: var(--bg); color: var(--text);
+  --lit: var(--accent); --on-lit: var(--on-accent); --rise: 14px; isolation: isolate; }
+.first[data-look="default"] { --lit: var(--game-accent, #8b7cff); --on-lit: var(--game-on-accent, #0c0e13); }
+
+/* ── gachamod behind it: painted once, nothing in it moves ── */
+
+.first-behind { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
+.first-behind::after { content: ""; position: absolute; inset: 0; background: radial-gradient(56rem 34rem at 50% 46%, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 58%, transparent)); }
+.fb { position: absolute; inset: -60px; display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: 1.6rem; padding: 96px 80px 0 76px; filter: blur(20px); }
+.fb-side { display: flex; flex-direction: column; gap: .8rem; }
+.fb-side b { height: 4.4rem; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 34%, var(--surface)); }
+.fb-side i { height: 2.4rem; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 9%, transparent); }
+.fb-side i.on { background: var(--accent); }
+.fb-side u { flex: 0 0 1rem; }
+.fb-side i.is-p { height: 3rem; background: color-mix(in srgb, var(--text) 13%, transparent); }
+.fb-main { display: grid; grid-template-rows: 12.5rem auto; gap: 1.8rem; }
+.fb-hero { position: relative; border-radius: var(--radius); background: var(--art) 50% 30% / cover no-repeat var(--surface); }
+.fb-hero b { position: absolute; right: 2rem; bottom: 1.8rem; width: 11rem; height: 3.4rem; border-radius: 99px; background: var(--accent); }
+.fb-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.3rem; }
+.fb-cards i { position: relative; aspect-ratio: 1 / 1.08; border-radius: var(--radius); background: var(--art) var(--x) var(--y) / 900% auto no-repeat color-mix(in srgb, var(--text) 11%, var(--surface)); }
+.fb-cards u { position: absolute; inset: auto 0 0; height: 26%; background: var(--surface); }
+
+/* what is behind keeps off the words */
+.first :is(.first-h, .first-note, .first-after > p, .first-bring, .first-mods h2) { text-shadow: 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 4px var(--bg), 0 0 6px var(--bg), 0 0 8px var(--bg); }
+.first-after .btn { text-shadow: none; }
+
+/* ── the bar on top and the foot ── */
+
+.first-bar { display: flex; align-items: center; height: 40px; padding-left: var(--s-4); }
+.first-bar .brand { gap: var(--s-2); margin-right: auto; }
+.first-bar .brand b { font-family: var(--font-display); font-weight: 700; font-size: .95rem; }
+.first-bar .winkeys { height: 100%; }
+/* themes colour these for their own dark or light title bar; here they stand on the page */
+:root .first .brand, :root .first .brand b { color: var(--text); }
+:root .first .wk { color: var(--text-2); }
+.first-lang { display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); margin-right: var(--s-3); }
+/* it stays in the bar at every text size */
+:root .first .first-lang select { height: 30px; padding-block: 0; font-size: min(1rem, 15px); }
+.first-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s-2) var(--s-5); padding: var(--s-3) var(--s-5) var(--s-4); }
+.first-way { grid-area: 1 / 2; min-height: 2.3rem; display: grid; place-items: center; }
+.first-adult { grid-area: 1 / 1; }
+.first-foot > .hint { grid-area: 1 / 3; justify-self: end; max-width: 30rem; margin: 0; text-align: right; font-size: var(--t-small); text-wrap: pretty; }
+.first-adult { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-3); font-size: var(--t-small); }
+
+/* ── the middle ── */
+
+.first-main { overflow: hidden auto; display: grid; padding: var(--s-2) var(--s-5); scrollbar-gutter: stable both-edges; }
+.first-col { margin: auto; width: 100%; max-width: 74rem; display: flex; flex-direction: column; align-items: center; gap: clamp(.7rem, 2.4vh, 1.7rem); text-align: center; }
+.first-h { margin: 0; font-family: var(--font-display); font-size: clamp(1.7rem, .7rem + 3.7vw, 4.4rem); font-weight: 800; line-height: 1.12; letter-spacing: -.015em; text-wrap: balance; }
+.first-h.is-long { font-size: clamp(1.6rem, .9rem + 2.7vw, 3.4rem); }
+[data-theme="zzz"] .first-h { font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: -.01em; }
+[data-theme="nte"] .first-h { font-style: italic; }
+[data-theme="ef"] .first-h { text-transform: uppercase; letter-spacing: .01em; }
+[data-theme="hsr"] .first-h, [data-theme="ww"] .first-h { font-weight: 700; letter-spacing: 0; }
+[data-theme="gi"] .first-h, [data-theme="sp"] .first-h { font-weight: 700; letter-spacing: 0; }
+
+.first-tiles { --w: 17.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-4); padding: .5rem; max-width: calc(var(--w) * 4 + 5rem); }
+.first-tiles[data-n="1"] { --w: min(27rem, 62vh); }
+.first-tiles:is([data-n="2"], [data-n="3"]) { --w: 21rem; }
+.first-tiles:is([data-n="7"], [data-n="8"], [data-n="9"]) { --w: 15.5rem; }
+/* a game: its art, and on it the icon and the name */
+.first-tile { position: relative; isolation: isolate; width: var(--w); aspect-ratio: 460 / 215; display: flex; align-items: flex-end; padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: linear-gradient(135deg, color-mix(in srgb, var(--lit) 36%, var(--t-bg)), var(--t-bg) 70%);
+  color: #fff; text-align: left; box-shadow: 0 8px 24px rgb(0 0 0 / .32); cursor: pointer; transition: transform .16s var(--ease), box-shadow .16s var(--ease), filter .16s var(--ease), opacity .16s var(--ease); }
+.first-art { position: absolute; inset: 0; z-index: -1; background: var(--art) center / cover no-repeat; opacity: 0; transition: opacity .25s var(--ease); }
+.first-art.is-in { opacity: 1; }
+.first-who { width: 100%; display: flex; align-items: center; gap: .65rem; padding: 2.6rem .75rem .7rem; background: linear-gradient(transparent, rgb(0 0 0 / .84) 62%); }
+.first-who .gbadge { flex: none; box-shadow: 0 2px 10px rgb(0 0 0 / .5); }
+.first-tile-t { min-width: 0; font-weight: 700; font-size: 1.05rem; line-height: 1.15; overflow-wrap: anywhere; text-shadow: 0 1px 4px rgb(0 0 0 / .8); }
+.first-tile-t small { display: block; margin-top: .15em; font-size: .78em; font-weight: 600; opacity: .85; font-variant-numeric: tabular-nums; }
+.first-tile.is-one { cursor: default; }
+.first-tile.is-one .first-tile-t { font-size: 1.3rem; }
+/* the ring lies over the art */
+.first-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); pointer-events: none; transition: box-shadow .16s var(--ease); }
+button.first-tile:hover { transform: translateY(-3px); box-shadow: 0 14px 30px rgb(0 0 0 / .4); }
+button.first-tile:hover::after { box-shadow: inset 0 0 0 2px rgb(255 255 255 / .5); }
+.first-tile.is-on::after, .first-tile.is-lead::after { box-shadow: inset 0 0 0 2.5px var(--lit); }
+button.first-tile:active, button.first-tile[data-press] { transform: scale(.97); transition-duration: .06s; }
+button.first-tile:not(.is-on):not(:hover) { filter: saturate(.35) brightness(.72); }
+/* one of them is picked, the others are as good: they step back without looking switched off */
+.first.is-ready button.first-tile:not(.is-lead):not(:hover) { filter: brightness(.8); }
+.first.is-ready button.first-tile.is-lead { transform: scale(1.06); z-index: 1; filter: none; box-shadow: 0 0 0 3px var(--lit), 0 14px 34px rgb(0 0 0 / .45); }
+.first.is-ready button.first-tile.is-lead::after { box-shadow: none; }
+.first.is-ready button.first-tile.is-lead[data-press], .first.is-ready button.first-tile.is-lead:active { transform: scale(1.02); }
+.first-which { margin: -.6rem 0 0; font-size: 1.15rem; font-weight: 600; color: var(--text-2); text-shadow: 0 0 3px var(--bg), 0 0 6px var(--bg); }
+/* none is here: each is as good a guess as the next */
+.first-tiles.is-guess button.first-tile { filter: none; }
+.first-tile:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+/* while the first look goes on: places that wait for a game */
+.first-tile.is-ghost { background: color-mix(in srgb, var(--text) 7%, var(--bg)); filter: none !important; cursor: default; }
+
+.first-tick { position: absolute; right: .6rem; top: .6rem; width: 1.75rem; height: 1.75rem; display: grid; place-items: center; border-radius: 50%; background: var(--lit); color: #14120e; box-shadow: 0 2px 8px rgb(0 0 0 / .45); }
+.first-tick .i { width: 1.05rem; height: 1.05rem; --i-add: 1px; }
+.first-tick.is-off { background: rgb(0 0 0 / .45); box-shadow: inset 0 0 0 2px rgb(255 255 255 / .75); }
+
+.first-more { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .1rem .6rem; color: var(--text-2); }
+
+/* the cards make room once the work goes on */
+.first:is(.is-going, .is-ready) .first-tiles { --w: 13rem; }
+.first:is(.is-going, .is-ready) .first-tiles[data-n="1"] { --w: min(18rem, 40vh); }
+.first:is(.is-going, .is-ready) .first-tiles:is([data-n="5"], [data-n="6"], [data-n="7"], [data-n="8"], [data-n="9"]) { --w: 11rem; }
+.first:is(.is-going, .is-ready) .first-who { padding: 1.6rem .5rem .45rem; gap: .5rem; }
+.first:is(.is-going, .is-ready) .first-tile .gbadge { width: 30px !important; height: 30px !important; --gb-size: 30px !important; }
+.first:is(.is-going, .is-ready) .first-tile-t { font-size: .88rem; }
+
+.first-bring { display: flex; flex-direction: column; align-items: center; gap: .35rem; max-width: 74rem; animation: first-in .3s var(--ease) backwards; }
+.first-bring .check-t { font-weight: 600; font-size: 1.05rem; }
+.first-bring .hint { margin: 0; color: var(--text-2); line-height: 1.45; text-wrap: balance; }
+.first-bring .hint > span { display: block; }
+.first-list-go { margin-top: .2rem; white-space: nowrap; }
+.first-list-go .i { width: .8em; height: .8em; margin-left: .2em; vertical-align: -.08em; transition: transform .2s var(--ease); }
+.first-list-go[aria-expanded="true"] .i { transform: rotate(180deg); }
+/* every manager, a column per game */
+.first-list { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-3) var(--s-6); margin-top: var(--s-2); padding: var(--s-3) var(--s-5); border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 84%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); text-align: left; animation: first-in .2s var(--ease); }
+.first-list section { display: grid; grid-template-columns: auto auto auto; align-content: start; gap: .1rem var(--s-3); }
+.first-list h3 { grid-column: 1 / -1; margin: 0 0 .15rem; font-family: var(--font-display); font-size: 1rem; }
+.first-list h3 > span { margin-left: .5em; font-family: var(--font-body, inherit); font-size: .88rem; font-weight: 500; color: var(--text-2); }
+.first-list p { display: contents; font-size: .88rem; }
+.first-list p > * { font-size: .84rem; max-width: 14rem; font-weight: 500; color: var(--text-2); }
+.first-list p > b { font-weight: 600; color: var(--text); }
+/* a folder's name is a part of its path */
+.first-list p > :first-child { max-width: 24rem; overflow-wrap: anywhere; }
+@keyframes first-in { from { transform: translateY(8px); opacity: 0; } }
+
+/* the big button never leaves the window: where the page has to scroll it stands at the bottom, on a ground of its own */
+.first-acts { align-self: stretch; position: sticky; bottom: 0; z-index: 2; isolation: isolate; container-type: scroll-state; min-height: 5.8rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-3); }
+.first-acts::before { content: ""; pointer-events: none; position: absolute; z-index: -1; inset: -1.4rem calc(50% - 50vw) -1rem; background: color-mix(in srgb, var(--bg) 72%, transparent); mask-image: linear-gradient(transparent, #000 1.4rem); opacity: 0; transition: opacity .15s; }
+@container scroll-state(stuck: bottom) { .first-acts::before { -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); opacity: 1; } }
+:root .first .first-go { min-width: min(24rem, 84vw); max-width: 34rem; min-height: 3.7rem; padding-inline: 1.6rem; font-size: 1.24rem; justify-content: center; view-transition-name: first-go; }
+:root .first .first-go > .i { width: min(1.4rem, 21px); height: min(1.4rem, 21px); }
+:root .first.is-ready .first-go { min-width: 15rem; }
+/* it works, it isn't off: its full colour, with its progress in it */
+:root :is(.first.is-going .first-go, .need .need-go)[data-wait] { filter: none !important; -webkit-text-fill-color: currentColor; }
+/* the part still to come is veiled, away from the ink so the words stay readable on both */
+@property --far { syntax: "<number>"; inherits: true; initial-value: 0; }
+:root :is(.first-go, .need-go) > .wait-fill { transition: --far .24s linear; background: linear-gradient(90deg, transparent calc(var(--far) * 100%), oklch(from currentColor calc(1 - l) 0 0 / .38) 0); }
+:is(.first-go, .need-go) > .wait-fill > .wait-fill-bar { display: none; }
+.first-pct { margin-left: .6em; font-variant-numeric: tabular-nums; opacity: .8; display: inline-block; min-width: 3ch; }
+.first.is-going .first-note::first-letter { text-transform: uppercase; }
+.first-note { flex-basis: 100%; min-height: 1.4em; margin: 0; color: var(--text-2); font-size: .95rem; font-variant-numeric: tabular-nums; }
+.first-err { display: inline-block; max-width: 44rem; color: var(--bad); overflow-wrap: anywhere; user-select: text; }
+.first-skip { padding: .3rem 1rem; border-radius: 99px; background: color-mix(in srgb, var(--bg) 72%, transparent); font-size: 1rem; }
+
+.first-after { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); }
+.first-after:empty { display: none; }
+.first-after p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--s-2); }
+.first-after .fmt-picker { max-width: 40rem; }
+
+/* ── three mods meanwhile ── */
+
+.first-mods { width: min(56rem, 100%); animation: first-in .4s var(--ease) .1s backwards; }
+.first-mods-h { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-2); }
+.first-mods h2 { margin: 0; text-align: start; font-family: var(--font-display); font-size: 1.05rem; font-weight: 700; }
+.first-mods-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.first-mod { position: relative; display: flex; flex-direction: column; justify-content: flex-end; aspect-ratio: 16 / 9; min-width: 0; overflow: hidden; border-radius: var(--radius); background: var(--img-bg, var(--surface-2)); text-align: left; color: #fff;
+  box-shadow: 0 6px 18px rgb(0 0 0 / .22); transition: transform .24s cubic-bezier(.2, 1.3, .4, 1); isolation: isolate; }
+.first-mod:not(.is-wait):hover { transform: translateY(-3px); }
+.first-mod > img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; }
+.first-mod::after { content: ""; position: absolute; inset: 40% 0 0; z-index: -1; background: linear-gradient(transparent, rgb(0 0 0 / .82)); }
+.first-mod.is-wait::after { display: none; }
+.first-mod-t { padding: 0 var(--s-3) var(--s-3); display: grid; line-height: 1.25; }
+.first-mod-t b, .first-mod-t span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.first-mod-t span { font-size: var(--t-small); opacity: .9; }
+.first-mod-t .gbadge { display: inline-block; vertical-align: -.25em; margin-right: .4em; opacity: 1; }
+/* how far it is, along the card's lower edge */
+.first-mod-far { position: absolute; inset: auto 0 0; height: 5px; background: linear-gradient(90deg, var(--lit) calc(var(--far) * 100%), rgb(255 255 255 / .22) 0); transition: --far .24s linear; }
+.first-mod > .btn, .first-mod-in { position: absolute; right: var(--s-2); top: var(--s-2); }
+/* on a picture a see-through button needs a ground of its own (Silver Palace's has one) */
+:root:not([data-theme="sp"]) .first .first-mod > .btn-secondary { background: rgb(14 14 17 / .86); color: #fff; }
+.first-mod-in { display: inline-flex; align-items: center; gap: .35em; padding: .3rem .7rem; border-radius: 99px; background: var(--lit); color: var(--on-lit); font-size: var(--t-small); font-weight: 700; animation: first-pop .34s cubic-bezier(.2, 1.7, .4, 1); }
+.first-mod-in.is-next { background: rgb(0 0 0 / .78); color: #fff; }
+
+/* ── looking for a game (Catch.tsx) ── */
+
+.catch { display: flex; flex-direction: column; align-items: center; gap: .25rem; padding: .9rem 1.6rem; border: 2px dashed color-mix(in srgb, var(--lit, var(--accent)) 45%, transparent); border-radius: var(--radius); transition: background-color .15s, border-color .15s, transform .2s cubic-bezier(.2, 1.4, .4, 1); }
+.catch.is-over { border-color: var(--lit, var(--accent)); background: color-mix(in srgb, var(--lit, var(--accent)) 14%, transparent); transform: scale(1.03); }
+.catch p { margin: 0; }
+.catch-say { display: flex; align-items: center; justify-content: center; gap: .6em; font-weight: 600; font-size: 1.05rem; }
+.catch-acts { justify-content: center; flex-wrap: wrap; margin-top: .2rem; }
+.catch-where { max-width: 38rem; }
+
+/* a message stands over the foot, whose lines have to stay readable */
+.app.is-first .toasts { bottom: 6rem; }
+
+/* ── into another look, into the next step, into the app ── */
+
+html[data-turn="step"] { view-transition-name: none; }
+html:not([data-turn="step"]) :is(.first-tile, .first-go) { view-transition-name: none !important; }
+html[data-turn="step"] .first { view-transition-name: first-page; }
+/* a plain fade of the whole window */
+html[data-turn="fade"]::view-transition-old(root), html[data-turn="fade"]::view-transition-new(root) { animation-duration: .34s; animation-timing-function: ease-in-out; }
+/* messages stay on top of the pictures */
+html[data-turn] .toasts { view-transition-name: first-toasts; }
+html[data-turn]::view-transition-group(first-toasts) { animation: none; }
+html[data-turn="step"]::view-transition-group(*) { animation-duration: .38s; animation-timing-function: cubic-bezier(.3, .9, .25, 1); }
+
+/* ── a small window, large text ── */
+
+@media (max-height: 700px) {
+  .first-tiles { --w: min(15rem, 30vh); gap: .7rem; }
+  .first-tiles[data-n="1"] { --w: min(20rem, 56vh); }
+  .first-tiles:is([data-n="2"], [data-n="3"]) { --w: min(17rem, 44vh); }
+  .first-tiles:is([data-n="7"], [data-n="8"], [data-n="9"]) { --w: min(12.5rem, 27vh); }
+  /* all of them in one row */
+  :root .first .first-go { min-height: 3.1rem; font-size: 1.1rem; }
+  .first-mods { width: min(42rem, 100%); }
+  .first-col { gap: .6rem; }
+  .first-foot { padding-block: 0 .6rem; gap: 0 var(--s-4); }
+  .first-h { font-size: clamp(1.3rem, 5.6vh, 2.2rem); }
+  .first-acts { min-height: 0; }
+  .first-note:empty { display: none; }
+}
+/* the way out on a row of its own once the three don't fit beside each other */
+@media (max-width: 74rem) { .first-foot { grid-template-columns: auto minmax(0, 1fr); } .first-way { grid-area: 1 / 1 / 2 / 3; } .first-adult { grid-area: 2 / 1; } .first-foot > .hint { grid-area: 2 / 2; }
+  .first-adult { flex-direction: column; align-items: flex-start; } }
+/* a big window: the same page, larger */
+@media (min-width: 1800px) and (min-height: 960px) { .first-main { zoom: 1.2; } .first-foot { zoom: 1.1; } }
+@media (min-width: 2300px) and (min-height: 1250px) { .first-main { zoom: 1.55; } .first-foot { zoom: 1.3; } }
+
+/* ── the sheet for what a press needs ── */
+
+.need-b { display: grid; gap: var(--s-3); }
+.need-top { position: relative; height: 9rem; margin: calc(var(--s-2) * -1) 0 0; overflow: hidden; border-radius: var(--radius-sm); background: var(--t-bg); isolation: isolate; display: grid; place-items: end start; padding: .8rem; }
+.need p { margin: 0; }
+:root .need .need-go { width: 100%; min-height: 3.2rem; justify-content: center; font-size: 1.1rem; }
+.need-acts { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--s-2); }

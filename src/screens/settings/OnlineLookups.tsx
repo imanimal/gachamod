@@ -5,7 +5,7 @@
 // Owner: SETTINGS/AI area.
 import { handPicksPref } from "../browse/bannerPicks";
 import { onlineExtensionsPref, onlineGameDataPref, onlinePicturesPref, onlineSupportersPref } from "../../lib/prefs";
-import { refreshGameData } from "../../lib/remoteGames";
+import { refreshPatches } from "../../lib/patches";
 import { go } from "../../lib/store";
 import { t } from "../../lib/i18n";
 import { Button, Panel, Toggle } from "../../ui/kit";
@@ -27,10 +27,10 @@ export function OnlineLookupsSection() {
           <Toggle checked={pictures} onChange={(v) => void onlinePicturesPref.set(v, v ? t("Turned on icon and portrait lookups") : t("Turned off icon and portrait lookups"))} />
         </SetRow>
         <SetRow id="set-lookups-gamedata" label={t("Game data")}
-          tip={t("Reads two small files from GitHub (raw.githubusercontent.com) when gachamod starts, at most every 6 hours: where a new game like Petit Planet has a GameBanana page and a mod loader, and which hashes a game update changed, so gachamod finds the mods that broke without waiting for a gachamod update. The files never change a mod. Nothing is sent but the request. Off: gachamod keeps what this version knows")}>
+          tip={t("Reads a few small files from GitHub (raw.githubusercontent.com) when gachamod starts, every 2 hours while it's open, and after a game update: what the update changed, which fixes to stay away from, new characters, and where the mods of a new game are. That way broken mods are found and fixed without an update of gachamod. Nothing is sent but the request. Off: gachamod only looks when you ask for it under Fixes")}>
           <Toggle checked={gameData} onChange={(v) => {
             void onlineGameDataPref.set(v, v ? t("Turned on game data") : t("Turned off game data"));
-            if (v) void refreshGameData(true);
+            if (v) void refreshPatches(true);
           }} />
         </SetRow>
         <ExtensionListsRow id="set-lookups-extensions" />

@@ -19,8 +19,9 @@ export function viewingMod(game: GameId, modId: string): boolean {
   return r.view === "library" && r.modId === modId && currentGame()?.id === game;
 }
 
-/** View mod (its details on its page in Mods, switching to its game first), unless they're open already. */
-export function viewMod(game: GameId, modId: string): ToastAction | undefined {
-  if (viewingMod(game, modId)) return undefined;
+/** View mod (its details on its page in Mods, switching to its game first), unless they're open already. `page`: its GameBanana page,
+ *  which has the button to its place in Mods itself while it is open. */
+export function viewMod(game: GameId, modId: string, page?: number | null): ToastAction | undefined {
+  if (viewingMod(game, modId) || (page && Number(currentRoute().modId) === page)) return undefined;
   return { label: t("View mod"), run: () => showModIdInMods(game, modId, true) };
 }

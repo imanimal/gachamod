@@ -1,9 +1,13 @@
-// The button for a download that isn't a mod for the game's loader (install.rs, `elsewhere`): what gachamod can do with
-// its files. Used by its row in Downloads and by the toast.
-import { backups, errorText, queue, type GameId, type NextStep } from "../../lib/api";
-import { t, tb } from "../../lib/i18n";
-import { emitApp, go, setGame } from "../../lib/store";
+// The button for a download that didn't go in, or needs something more (install.rs, `next`). Used by its row in Downloads and by
+// the toast.
+import { backups, errorText, installs, queue, type GameId, type NextStep } from "../../lib/api";
+import { gameShort } from "../../lib/games";
+import { isAbort, queueLatest } from "../../lib/gamebanana";
+import { t } from "../../lib/i18n";
+import { pickGameFolder } from "../../lib/setup";
+import { allGames, emitApp, go, setGame } from "../../lib/store";
 import { toast } from "../../ui/toast";
+import { openExternal } from "../browse/actions";
 
 /** Undo for files an install put over others: gives those back by the backups taken before, then says `done`. */
 export function putBack(game: GameId, ids: string | string[], done: string): { label: string; run: () => void } {
@@ -17,19 +21,37 @@ export function putBack(game: GameId, ids: string | string[], done: string): { l
 /** The message for a toast with that Undo: it needn't say where else to undo it. */
 export const withUndo = (text: string) => text.replace(". Undo it in the mod's details", "");
 
-export function nextStep(item: number, game: GameId, next: NextStep | null | undefined): { label: string; run: () => Promise<void> } | null {
+/** Download the mod that `item` waits for. Once it's in, the waiting download goes in by itself (runner.rs). Its page instead, when
+ *  GameBanana doesn't have a file of it. */
+async function getMod(game: GameId, id: number, isIn: boolean) {
+  const page = () => { setGame(game); go({ view: "browse", modId: id }); };
+  try {
+    const got = await queueLatest(game, id);
+    const name = got && (got.req.meta.name || got.req.fileName);
+    if (name) toast(isIn ? t("Downloading {name}", { name }) : t("Downloading {name}. The other one goes in after it", { name })); else page();
+  } catch (e) { if (!isAbort(e)) toast(errorText(e), true, { label: t("Open mod page"), run: page }); }
+}
+
+/** Install the file of a row in another game, and go there. */
+async function inOther(item: number, game: GameId) {
+  try {
+    const row = (await queue.get()).items.find((i) => i.id === item), path = row?.req.localPath ?? row?.archive;
+    if (!path) return;
+    setGame(game);
+    await installs.local(game, [path]);
+  } catch (e) { toast(errorText(e), true); }
+}
+
+/** `isIn`: the download itself is installed already and only lacks something. */
+export function nextStep(item: number, game: GameId, next: NextStep | null | undefined, isIn = false): { label: string; title?: string; run: () => Promise<void> } | null {
   if (!next) return null;
-  if (next.do === "getMod") return {
-    label: t("Get that mod"),
-    run: async () => { setGame(game); go({ view: "browse", modId: next.id }); },
-  };
-  return {
-    label: t("Put in the game folder"),
-    run: async () => {
-      try {
-        const [line, backup] = await queue.put(item);
-        toast(tb(line), false, putBack(game, backup, t("Put the game's own files back")));
-      } catch (e) { toast(errorText(e), true); }
-    },
-  };
+  switch (next.do) {
+    case "getMod": return { label: t("Get that mod"), title: isIn ? next.name && t("Downloads {name}", { name: next.name }) : next.name ? t("Downloads {name}. This one goes in after it", { name: next.name }) : t("Downloads the other mod. This one goes in after it"), run: () => getMod(game, next.id, isIn) };
+    case "open": return { label: t("Open {name}", { name: next.name }), title: next.url, run: async () => { openExternal(next.url); } };
+    case "pickGame": return { label: t("Pick the game folder"), run: async () => { if (await pickGameFolder(game)) await queue.retry(item); } };
+    case "reShade": return { label: t("Set up ReShade"), run: async () => { setGame(game); go({ view: "settings", section: "reshade" }); } };
+    case "problems": return { label: t("See Problems"), run: async () => { setGame(game); go({ view: "library", tab: "problems" }); } };
+    case "otherGame": return { label: t("Install in {game}", { game: gameShort(allGames().find((g) => g.id === next.game)) || next.game }), run: () => inOther(item, next.game) };
+    case "gameFolder": return { label: t("Try again"), run: async () => { await queue.retry(item).catch((e) => toast(errorText(e), true)); } };
+  }
 }

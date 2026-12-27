@@ -436,7 +436,8 @@ impl<'a> Throttle<'a> {
         self.done += n;
         self.one.0 += n;
         crate::progress::step(self.one.0 as usize, self.one.1 as usize);
-        if self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
+        // in tests every time: a fast PC is through their small mods within 100 ms, and nothing could be stopped halfway
+        if cfg!(test) || self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
             self.last = Some(Instant::now());
             (self.cb)(self.done.min(self.total), self.total);
         }
@@ -466,7 +467,7 @@ fn copy_with(from: &mut dyn Read, to: &mut dyn Write, t: &mut Throttle) -> io::R
 fn junk(name: &str, is_dir: bool) -> bool {
     let l = name.to_ascii_lowercase();
     if is_dir { return l == "shadercache" || l == ".git"; }
-    l == "desktop.ini" || l == "thumbs.db" || l.ends_with(".bak") || l == SIDECAR_FILE
+    l == "desktop.ini" || l == "thumbs.db" || l.ends_with(".bak") || l.starts_with(SIDECAR_FILE) || l == crate::paks::code::SHIPPED
 }
 
 /// Already compressed: stored as is, since deflating them again only costs time.
@@ -516,7 +517,7 @@ fn local_banner(banner: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -719,11 +720,7 @@ pub fn plan(db: &Db, req: &ExportRequest) -> Result<ExportPlan> {
 // ── export ──
 
 fn sidecar_of(m: &ModEntry) -> Sidecar {
-    let mut s = library::read_sidecar(Path::new(&m.path)).unwrap_or_else(|| Sidecar {
-        format: 1, id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), source: m.source.clone(),
-        version: m.version.clone(), installed_at: m.installed_at, tags: m.tags.clone(), notes: m.notes.clone(),
-        favorite: m.favorite, nsfw: m.nsfw, preview: None, ..Default::default()
-    });
+    let mut s = library::read_sidecar(Path::new(&m.path)).unwrap_or_else(|| library::from_row(m));
     if s.id.is_empty() { s.id = m.id.clone(); }
     if s.name.is_empty() { s.name = m.name.clone(); }
     if s.format == 0 { s.format = 1; }
@@ -1206,6 +1203,9 @@ fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)
         if let Some(plain) = crate::live::plain(&fs::read(&abs)?) { fs::write(&abs, plain)?; }
     }
 
+    let unreal = crate::games::def(ctx.game).is_some_and(|g| g.paks());
+    if unreal { crate::paks::code::shape(&stage, &display)?; }
+
     // 2. its sidecar
     let mut sidecar = pm.sidecar.clone();
     // the player's profiles know the copy it replaces by its id
@@ -1261,7 +1261,7 @@ fn import_one(ctx: &Ctx, z: &mut zip::ZipArchive<File>, names: &[(usize, String)
     let id = {
         let db = lock(ctx.db);
         match library::add_folder(&db, ctx.game, &target, Some(sidecar.clone())) {
-            Ok(m) => m.id,
+            Ok(m) => { if unreal { crate::paks::code::brought(&db, std::slice::from_ref(&m))?; } m.id }
             // the next scan picks it up through its sidecar
             Err(Error::Todo(_)) => sidecar.id.clone(),
             Err(e) => { notes.push(format!("{display} is in the Mods folder but couldn't be added to the list ({e}). Rescan to see it")); sidecar.id.clone() }
@@ -1678,7 +1678,7 @@ fn make_profile(db: &Shared, z: &mut zip::ZipArchive<File>, names: &[(usize, Str
     let snap = ProfileSnapshot {
         profile: Profile {
             id: 0, game: part.game.clone(), name: base, icon, color: pp.color.clone(), banner, description: pp.description.clone(),
-            active: false, mod_count: 0, created_at: now, updated_at: now, hotkey,
+            active: false, mod_count: 0, created_at: now, updated_at: now, hotkey, hidden: false,
         },
         mods, vars, sort: None,
     };

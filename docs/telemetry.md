@@ -1,6 +1,6 @@
 # Usage counts, crash reports, feedback and logs
 
-gachamod sends four kinds of data to my PostHog project. Each one is listed here, along with what it
+gachamod sends seven kinds of data to my PostHog project. Each one is listed here, along with what it
 holds and how to turn it off. All of it is text, apart from a screenshot the player adds to feedback themselves. No
 mod folder, mod file, archive or ini is ever uploaded, and the
 app says so where it mentions usage counts (the first start and Settings, Feedback and privacy).
@@ -10,6 +10,9 @@ app says so where it mentions usage counts (the first start and Settings, Feedba
 | Usage counts | Every 5 minutes and when the app quits | Settings, Feedback and privacy, Usage counts |
 | Crash reports | Same, for crash files not sent yet | Settings, Feedback and privacy, Crash reports |
 | Feedback | When the player presses Send (the whole report, below) | Only sent by hand |
+| Answers about fixes | Every 5 minutes and when the app quits, after the player pressed "Works" or "Doesn't work" on a fix (only that, below) | Only sent by hand |
+| A fix that doesn't work | When the player ticks "Tell me about it" and presses Send (only that fix, below) | Only sent by hand |
+| Something in the F7 menu that doesn't work | When the player presses Send in its form (only what the form shows, below) | Only sent by hand |
 | Game checks | When the player sends the results of Test the in-game menu | Only sent by hand |
 
 A build sends nothing unless `GACHAMOD_POSTHOG_KEY` was set when it was built (`npm run installer` warns when it
@@ -17,7 +20,7 @@ isn't). `GACHAMOD_POSTHOG_HOST` points at the EU server (`https://eu.i.posthog.c
 `npm run posthog-key` asks for the key (typed hidden), finds which server knows it and writes both to
 `%USERPROFILE%\.tauri\gachamod.env`, which the installer build reads from any checkout.
 Debug builds (`npm run app`) send usage counts and crashes only with `GACHAMOD_TELEMETRY_DEV=1`, so my own
-clicks don't count. Feedback goes from any build that has the key.
+clicks don't count. The same goes for answers about fixes. Feedback goes from any build that has the key.
 
 ## What every event carries
 
@@ -69,7 +72,7 @@ grouped by `$exception_fingerprint`.
   folders) and the last events. No picture is sent. Five per run at most, and none while the rendering log is off.
 
 Messages, source lines and stacks go through `logs::scrub`, which replaces the user's home folder with `%USERPROFILE%`
-and their Windows account name with `<user>`. `npm run installer` builds with `--remap-path-prefix`, so paths from
+and their Windows account name with `<user>`, and blanks the member id and key in a GameBanana pairing link. `npm run installer` builds with `--remap-path-prefix`, so paths from
 the build machine show as `~`. Sent files stay in the logs folder as `crash-*.sent.json`, and only the newest 20 are
 kept.
 
@@ -111,24 +114,57 @@ writes them:
 | `words` | The player's words exactly as typed |
 | `app` | `version`, `build` (debug or release), `os` (Windows name, version and build), `arch`, `elevated`, `sandbox`, `lang`, `window` (size, scale, theme, density, the dialog open) |
 | `place` | `game` and `route` (the page, tab, character, mod) |
-| `steps` | The window's last 50 actions, oldest first, each `{ at, what }`: pages opened, clicks (the control's name and where it sits), shortcut keys, backend calls with their arguments (never a pasted API key or what an extension sends), result and time, toasts |
+| `steps` | The window's last 50 actions, oldest first, each `{ at, what }`: pages opened, clicks (the control's name and where it sits), shortcut keys, backend calls with their arguments (never a pasted API key, a GameBanana pairing link or what an extension sends; web links without what follows their `?`), result and time, toasts |
 | `errors` | Failed calls, error toasts, the window's errors with stacks, and crash files from the last day |
 | `settings` | Every saved setting except secrets (tokens, keys, cookies, sessions, contacts) |
 | `library` | Per game: mods, on, shown, running, loader and its version, folders found |
 | `logs` | `gachamod` (the last 500 lines), `loader` (the last 120 lines of the game's d3d11_log.txt), `render` (the newest rendering incident and system.txt) |
 | `extra` | What only that kind has |
 
-Text from logs, settings, crash stacks, steps and errors goes through `logs::scrub` first. `node scripts/reports.mjs` lists the
+Text from logs, settings, crash stacks, steps, errors and the page goes through `logs::scrub` first. The player's own
+GameBanana name and member id are taken out of steps, errors, the page and logs too, while they're signed in. `node scripts/reports.mjs` lists the
 reports of a data folder (`--data <folder>` for another, like a sandbox's), `show <n>` and `full [n]` print them,
 and `--posthog [n]` pulls the newest feedback from PostHog in the same shape. That needs a personal API key with
 `query:read` and `project:read`: `GACHAMOD_POSTHOG_READ_KEY=<key>` in `%USERPROFILE%\.tauri\gachamod.env`.
 `GACHAMOD_POSTHOG_HOST` there (from `npm run posthog-key`) picks the server, and `GACHAMOD_POSTHOG_PROJECT` the project
-when the key sees more than one. A sandbox copy (docs/testing.md) writes reports in its own data folder and sends no
-usage counts or crashes.
+when the key sees more than one.
+
+"Doesn't work" on a fix (Mods › Problems, History) sends a report of the same shape with next to nothing in it, only when
+"Tell me about it" is ticked and the button pressed: `extra.openedAs` "fix" and `extra.fix` (`fixlog.rs` `facts`) with the fix
+in words without the mod's name, the fixer, when, how many files, the game version of the fix data, the mod's GameBanana page
+and file id, and the hashes before and after, or the mod's hashes when the fix changed none (200 at most). `steps`, `errors`,
+`settings`, `library` and `logs` stay empty. The window shows `extra.fix` before it goes.
+
+"Doesn't work" in the F7 menu (`screens/ingame/OverlayReport.tsx`) sends the same bare report: `extra.openedAs` "f7" and
+`extra.facts` with what doesn't work (the skin, a toggle, the menu), the game, the mod's name and GameBanana page, the toggle
+and its key, and the log's lines about the last switch in the menu (20 at most, only that game's). The form shows
+`extra.facts` before it goes. Without words, `words` says what doesn't work. Without a connection nothing goes and the form
+stays, to send again.
+
+A sandbox copy (docs/testing.md) writes reports in its own data folder and sends no
+usage counts, crashes or answers about fixes.
+
+## Answers about fixes
+
+"Works" and "Doesn't work" on a fix that was made (Mods › Problems, History, and a mod's details) go out as one `fix vote` event each
+(gacha-core `votes.rs`), with the time of the press. They go with usage counts off too, since the player pressed for it. Pressed back and
+forth between two sends, only what stands goes. A fix from before gachamod wrote down which one it was sends nothing.
+
+| Value | What it is |
+| --- | --- |
+| `fix` | Which fix: `zzz/3.0/belle` (gachamod's own for what 3.0 changed on Belle), `zzz/fixer/vonks-zzz-mod-fixer@<file id>`, `zzz/file/orfix`. The list is at the top of `votes.rs` |
+| `game` | The game's short id |
+| `mod`, `mod_file` | The mod's number on GameBanana and the date of its file (unix seconds), when the mod is linked |
+| `works` | `yes`, `no` or `taken back` |
+| `voter` | A random id made for these answers alone (`votes.id` in the app's settings), so a changed one takes the place of the first. Reset with the install id |
+
+No mod name, no path, no file. `scripts/fix-votes.mjs` counts them once a day into `curated/votes.json` (docs/game-updates.md, "Without a
+release"): the last answer of each `voter` for a fix on one file of a mod, without installs that answered more than 30 times in a minute or
+about more than 200 things in a day. Nothing stops somebody from making many ids, so a fix whose numbers jump is worth a look.
 
 ## Game checks
 
-Help, Test the in-game menu (shown with Tester options on, in games whose menu isn't confirmed) sends one `game check` event when the player presses Send (docs/testing.md has the steps). Like
+Help, Test the in-game menu (only in a gachamod run from source, with Tester options on, in games whose menu isn't confirmed) sends one `game check` event when the player presses Send (docs/testing.md has the steps). Like
 feedback, it goes only by hand and with usage counts off.
 
 | Value | What it is |

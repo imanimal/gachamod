@@ -36,8 +36,8 @@ search, and GitHub search. Release dates: technode.com and the official site.
   page, and Browse and Home's GameBanana rows stay empty instead of asking for game 0 (which means every game).
 - The Starsea theme (docs/theme-pp.md) is Petit Planet's look, picked by default for the game and listed in
   Appearance.
-- `curated/games.json` is read from GitHub at start, at most every 6 hours, while Settings, Online lookups, Game
-  data is on (`remote_games.rs`).
+- `curated/games.json` is read from GitHub at start and every 2 hours, while Settings, Online lookups, Game
+  data is on (`patches.rs`, `remote_games.rs`).
 
 ## Launch day
 
@@ -70,7 +70,8 @@ release instead, move its entry from `WAITING` to the built-in table in `games.r
 
 - An XXMI importer: set `importer` to its code (`PPMI`), `xxmi` to `true` and `packageRepo` to its GitHub package
   repo (`SpectrumQT/PPMI-Package`), bump `updated` and push as above. gachamod's Install mod loader then installs it
-  through XXMI's packages, and detection finds its folder. Players need an XXMI Launcher new enough to know the code.
+  through XXMI's packages, and detection finds its folder. Players need an XXMI Launcher new enough to know the code. A
+  package of anyone but SilentNightSound, SpectrumQT or leotorrez needs a release (`OWNERS`).
   Only put a repo there that XXMI's own launcher uses: whatever it names is downloaded and loaded into the game.
 - A community 3DMigoto loader: set `loaderUrl` to its GameBanana or GitHub page. Settings, Games shows the link,
   and players point Mod loader at the folder with its d3dx.ini.

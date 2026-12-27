@@ -3,7 +3,7 @@
 // installed app they say so instead of running.
 import { inTauri, demoEmit } from "../../lib/tauri";
 import { currentGame, allGames, go, movedRoute, setGame, type View } from "../../lib/store";
-import { problemsRoute, type ProblemsSection } from "../../screens/library/problemsPlace";
+import { PROBLEM_SECTIONS, problemsRoute, type ProblemsSection } from "../../screens/library/problemsPlace";
 import { LANGS, lang, setLangChoice, tb, type Lang } from "../../lib/i18n";
 import { setModsFormat, type ModsFormat } from "../../lib/theme";
 import { toast } from "../../ui/toast";
@@ -22,7 +22,6 @@ export interface Command {
 }
 
 const VIEWS: View[] = ["home", "browse", "library", "profiles", "downloads", "settings", "extensions"];
-const PROBLEM_LISTS: ProblemsSection[] = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
 const FORMATS: ModsFormat[] = ["cards", "chars", "panes", "rows"];
 const SCENARIO_KEYS = ["imm", "nrmm", "others", "running", "blockedSplit", "newChecks", "hi3"] as const;
 const gameIds = () => allGames().map((g) => g.id);
@@ -84,9 +83,9 @@ export const COMMANDS: Command[] = [
       if (!VIEWS.includes(v as View)) { print(`Views: ${VIEWS.join(", ")}`, "warn"); return; }
       go(section ? { view: v as View, section } : (v as View));
     } },
-  { name: "problems", args: "[list]", help: "Open Mods > Problems, at a list: problems fixes, problems conflicts", complete: (i) => (i === 0 ? PROBLEM_LISTS : []),
+  { name: "problems", args: "[list]", help: "Open Mods > Problems, at a list: problems fixes, problems conflicts", complete: (i) => (i === 0 ? PROBLEM_SECTIONS : []),
     run: ([list]) => {
-      if (list && !PROBLEM_LISTS.includes(list as ProblemsSection)) { print(`Lists: ${PROBLEM_LISTS.join(", ")}`, "warn"); return; }
+      if (list && !PROBLEM_SECTIONS.includes(list as ProblemsSection)) { print(`Lists: ${PROBLEM_SECTIONS.join(", ")}`, "warn"); return; }
       go(problemsRoute(list as ProblemsSection | undefined));
     } },
   { name: "game", args: "<id>", help: "Switch the current game", complete: () => gameIds(), run: ([id]) => { if (game(id)) print(`Game: ${id}`); } },
@@ -119,11 +118,12 @@ export const COMMANDS: Command[] = [
       go({ view: "settings", section: "others" });
       if (inTauri()) print("Opened Settings > Mods. It lists the managers on this PC; the dummy ones are only in the browser demo (npm run dev)", "warn");
     } },
-  { name: "firststart", args: "[fresh]", demo: true, help: "Start over as a first start; fresh also takes the mod loaders away (setup page)",
-    complete: () => ["fresh"],
-    run: ([f]) => {
+  { name: "firststart", args: "<one|noxxmi|several|ready|managers|fail|none|nothing> [game]", demo: true, help: "Start over as a new player (lib/demo/scenario.ts says what each one has). off: back to the usual demo",
+    complete: (at) => (at ? gameIds() : ["one", "noxxmi", "several", "ready", "managers", "fail", "none", "nothing", "off"]),
+    run: ([what, id]) => {
       const url = new URL(location.href);
-      if (f === "fresh") url.searchParams.set("fresh", ""); else url.searchParams.delete("fresh");
+      if (what === "off") url.searchParams.delete("first"); else url.searchParams.set("first", what || "several");
+      if (id) url.searchParams.set("game", id); else url.searchParams.delete("game");
       location.href = url.toString();
     } },
   { name: "merged", args: "[game]", demo: true, help: "Open a merged mod (three outfits in one) to try its names and Split", complete: () => gameIds(),

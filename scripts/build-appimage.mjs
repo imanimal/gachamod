@@ -53,6 +53,7 @@ if (!signed) {
 }
 const run = (cmd, a, opts = {}) => spawnSync(cmd, a, { cwd: root, stdio: opts.quiet ? "pipe" : "inherit", encoding: "utf8", env: buildEnv });
 if (run("npx", tauriArgs).status !== 0) fail("The AppImage didn't build.");
+if (run("node", [at("scripts/no-testing.mjs"), at("dist")]).status !== 0) fail("Players would get the testing tools (above).");
 
 const dir = at("target/release/bundle/appimage");
 const name = `gachamod_${version}_amd64.AppImage`;

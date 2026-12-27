@@ -67,7 +67,7 @@ is 星布谷地 in both Chinese ones. The names live in `crates/gacha-core/src/g
 | Support links (a creator's Patreon, Ko-fi) | 支持链接 | Enlaces de apoyo | Links de apoio | Ссылки поддержки | 支援リンク | 후원 링크 | 贊助連結 |
 | Supporters (people who tip gachamod monthly on Ko-fi) | 支持者 | quienes apoyan | apoiadores | спонсоры | 支援者 | 후원자 | 贊助者 |
 | Test the in-game menu | 测试游戏内菜单 | Probar el menú en el juego | Testar o menu no jogo | Протестировать внутриигровое меню | ゲーム内メニューを試す | 게임 내 메뉴 테스트 | 測試遊戲內選單 |
-| Put back / Forget (in the trash) | 恢复 / 忘记 | Restaurar / Olvidar | Restaurar / Esquecer | Вернуть / Забыть | 復元 / 記録を消す | 복원 / 기록 지우기 | 放回 / 清除記錄 |
+| Put back / Remove from list (in the trash) | 恢复 / 从列表中移除 | Restaurar / Quitar de la lista | Restaurar / Tirar da lista | Вернуть / Убрать из списка | 復元 / リストから外す | 복원 / 목록에서 빼기 | 放回 / 從清單中移除 |
 | toggles (key-switched options inside a mod) | 切换项 | opciones | opções | переключатели | トグル | 토글 | 切換選項 |
 | options (a mod's saved `$var` values) | 选项 | opciones ("opciones y ajustes" when a line names both) | opções | параметры | オプション | 옵션 | 選項 |
 | sub-mod / parts | 子 Mod / 部分 | submod / partes | submod / partes | подмод / части | サブMOD / パーツ | 하위 모드 / 파트 | 子模組 / 部件 |
@@ -76,7 +76,7 @@ is 星布谷地 in both Chinese ones. The names live in `crates/gacha-core/src/g
 | push to talk (a key of another app) | 按键说话 | pulsar para hablar | apertar para falar | режим рации | プッシュトゥトーク | 눌러서 말하기 | 按鍵發話 |
 | on-screen check | 画面检查 | comprobación en pantalla | verificação de tela | проверка экрана | 画面チェック | 화면 확인 | 畫面檢查 |
 | Rescan | 重新扫描 | Volver a escanear | Reescanear | Пересканировать | 再スキャン | 다시 검사 | 重新掃描 |
-| Fixes / Attempt fix | 修复 / 尝试修复 | Arreglos / Intentar arreglar | Correções / Tentar corrigir | Исправления / Попробовать исправить | 修正 / 修正を試す | 수정 / 수정 시도 | 修復 / 嘗試修復 |
+| Fixes / Try a fix | 修复 / 试着修复 | Arreglos / Probar un arreglo | Correções / Testar correção | Исправления / Попробовать | 修正 / 修正を試す | 수정 / 수정해 보기 | 修復 / 試著修復 |
 | Mute / Unmute | 静音 / 取消静音 | Silenciar / Reactivar | Silenciar / Reativar avisos | Заглушить / Вернуть | ミュート / ミュート解除 | 알림 끄기 / 알림 켜기 | 靜音 / 取消靜音 |
 | Ignore / Ignored | 忽略 / 已忽略 | Ignorar / Ignorados | Ignorar / Ignorados | Игнорировать / Игнорируемые | 無視 / 無視中 | 무시 / 무시됨 | 忽略 / 已忽略 |
 | Hide / Blur / Show (mods for adults) | 隐藏 / 模糊 / 显示 | Ocultar / Difuminar / Mostrar | Ocultar / Desfocar / Mostrar | Скрыть / Размыть / Показать | 隠す / ぼかす / 表示 | 숨기기 / 흐리게 / 표시 | 隱藏 / 模糊 / 顯示 |
@@ -91,6 +91,7 @@ is 星布谷地 in both Chinese ones. The names live in `crates/gacha-core/src/g
 | follow / block (a creator) | 关注 / 屏蔽 | seguir / bloquear | seguir / bloquear | подписаться / заблокировать | フォロー / ブロック | 팔로우 / 차단 | 追蹤 / 封鎖 |
 | conflict (two mods change the same thing) | 冲突 | conflicto | conflito | конфликт | 競合 | 충돌 | 衝突 |
 | fixer (a script that updates mods after a game patch) | 修复工具 | reparador | corretor | исправитель | 修正ツール | 수정 도구 | 修復工具 |
+| Licences (of the parts other people made, Settings › About) | 许可证 | Licencias | Licenças | Лицензии | ライセンス | 라이선스 | 授權條款 |
 | mod loader | Mod 加载器 | cargador de mods | carregador de mods | загрузчик модов | MODローダー | 모드 로더 | 模組載入器 |
 | Mods folder | Mods 文件夹 | carpeta Mods | pasta Mods | папка Mods | Modsフォルダー | Mods 폴더 | Mods 資料夾 |
 | hotkey | 快捷键 | atajo | atalho | горячая клавиша | ホットキー | 단축키 | 快速鍵 |
@@ -133,10 +134,10 @@ that sends people to a page uses the page's name exactly as translated here.
 | Mod maker switches (panel) | Mod 制作者开关 | Opciones para creadores de mods | Opções para criadores de mods | Переключатели для авторов модов | MOD制作者向けスイッチ | 모드 제작자용 스위치 | 模組製作者開關 |
 | Tester options | 测试者选项 | Opciones de prueba | Opções de teste | Параметры для тестеров | テスター向けオプション | 테스터 옵션 | 測試者選項 |
 
-A place named in a sentence ("Settings, Appearance", "Tools > Fixes"):
+A place named in a sentence ("Settings, Appearance", "Mods › Problems"):
 
 - zh-CN: “设置 > 外观”, with corner quotes (none inside parentheses).
-- es and pt-BR: the English punctuation, "Configuración, Apariencia", "Ferramentas > Correções".
+- es and pt-BR: the English punctuation, "Configuración, Apariencia", "Mods › Problemas".
 - ru: «Настройки > Оформление» in guillemets, "в разделе «Настройки > Оформление»".
 - Breadcrumbs ("Settings › {page}") keep ›.
 

@@ -131,8 +131,7 @@ pub fn status(data: &Path, config: &Path, program: &Path) -> Vec<Integration> {
 
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() { fs::create_dir_all(dir)?; }
-    fs::write(path, bytes)?;
-    Ok(())
+    crate::xxmi::write_atomic(path, bytes)
 }
 
 /// The desktop's caches of entries and file types. Neither tool has to be there: the files themselves are enough
@@ -155,7 +154,8 @@ fn mimes_after(data: &Path, mime: &str, on: bool) -> Vec<String> {
 
 fn set_default(config: &Path, mime: &str, app: Option<&str>) -> Result<()> {
     let path = config.join("mimeapps.list");
-    let old = fs::read_to_string(&path).unwrap_or_default();
+    // every app's choices are in this file: one that can't be read is left alone
+    let old = match fs::read_to_string(&path) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()), t => t.unwrap_or_default() };
     let new = with_default(&old, mime, app);
     if new != old { write(&path, new.as_bytes())?; }
     Ok(())

@@ -6,7 +6,7 @@
 // wheel always scrolls the page. The profile chips show what fits on one line and a +N chip for the rest. A widget
 // with nothing to show is left out (in Customise it says so instead), except From creators you follow, which says how
 // to follow someone. Owner: HOME/PROFILES area.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { dialogs, errorText, fileUrl, PACK_EXTS, type GameState, type ModEntry, type Profile } from "../../lib/api";
 import { record } from "../../lib/history";
@@ -17,9 +17,10 @@ import { useAdult } from "../../lib/adult";
 import { useModSubs } from "../../lib/subscriptions";
 import { surpriseMe } from "../../lib/recommend";
 import { usePortraitBatch } from "../../lib/portraits";
-import { charNoun, gameName } from "../../lib/games";
+import { charNoun, gameName, gameShort, loadsItself, needsPakLoader } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { emitApp, go, useGame } from "../../lib/store";
+import { askToInstall, lackOf } from "../../lib/needs";
 import { gameInfo, gbToolId } from "../../lib/gamebanana";
 import { checkLiked, toggleLike, useAccount, useLiked, useLikedIds } from "../../lib/account";
 import { Badge, Button, Fill, IconButton, Skeleton, timeAgo, Hint } from "../../ui/kit";
@@ -41,8 +42,8 @@ import { getUpdate, getUpdates, updateInQueue, useUpdating } from "../library/ac
 import { pictureOf } from "../library/Preview";
 import { useQueuedMods, useQueueStep } from "../browse/cardQueue";
 import { useRoster } from "../characters/roster";
-import { quickNewProfile, switchTo } from "../profiles/actions";
-import { useProfiles, useSwitching } from "../profiles/data";
+import { pickProfile, quickNewProfile } from "../profiles/actions";
+import { shownProfiles, useProfiles, useSwitching } from "../profiles/data";
 import { newProfileMenu } from "../profiles/menus";
 import { ProfileThumb } from "../profiles/ProfileThumb";
 import "../profiles/menus";
@@ -226,9 +227,9 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
   const on = mods.length ? mods.filter((m) => m.enabled).length : game.enabledCount;
   const total = mods.length || game.modCount;
   const importerUpdate = !!(game.importerLatest && game.importerVersion && game.importerLatest !== game.importerVersion);
-  const status = game.viaXxmi
+  const status = unready(game) ? t("Not set up for mods yet") : game.viaXxmi
     ? t("{loader} via XXMI", { loader: `${game.importer}${game.importerVersion ? ` ${game.importerVersion}` : ""}` })
-    : game.importerDir ? t("{loader} loader", { loader: game.importer ?? "" }) : game.gameDir ? t("No mod loader set") : t("Not set up yet");
+    : needsPakLoader(game) && game.gameDir ? (game.loaderSeen ?? t("No mod loader found")) : loadsItself(game) && game.gameDir ? t("Needs no mod loader") : game.importerDir ? t("{loader} loader", { loader: game.importer ?? "" }) : game.gameDir ? t("No mod loader set") : t("Not set up yet");
 
   const job = (id: string, f: () => Promise<unknown>) => async () => {
     setBusy(id);
@@ -249,8 +250,9 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
             <span>{status}</span>
             {total
               ? <button type="button" className="home-quick-count" onClick={() => go("library")} title={t("Open your mods (Ctrl+3)")}>{tn(total, "{on} of {n} mod on", "{on} of {n} mods on", { on })}</button>
-              : <button type="button" className="home-quick-count" onClick={() => go("browse")} title={t("Find mods on GameBanana (Ctrl+2)")}>{t("No mods yet")}</button>}
-            {importerUpdate && <Badge tone="info" icon="update" title={t("XXMI Launcher installs {loader} {version} when it next starts. Click for the settings", { loader: game.importer ?? "", version: game.importerLatest ?? "" })} onClick={() => go({ view: "settings", section: "xxmi" })}>{t("{version} available", { version: game.importerLatest ?? "" })}</Badge>}
+              : !unready(game) && <button type="button" className="home-quick-count" onClick={() => go("browse")} title={t("Find mods on GameBanana (Ctrl+2)")}>{t("No mods yet")}</button>}
+            {importerUpdate && <Badge tone="info" icon="update" title={game.importerUpdates ? t("{loader} {version} is out. Play installs it before the game starts. Click for the settings", { loader: game.importer ?? "", version: game.importerLatest ?? "" }) : t("{loader} {version} is out. XXMI Launcher doesn't install updates by itself here. Click for the settings", { loader: game.importer ?? "", version: game.importerLatest ?? "" })}
+              onClick={() => go({ view: "settings", section: "xxmi" })}>{game.importerUpdates ? t("Updates at the next Play") : t("{version} available", { version: game.importerLatest ?? "" })}</Badge>}
           </p>
         </div>
         <PlayButton big />
@@ -278,10 +280,10 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
  *  away again), then the new-profile chip. The profile that's on always keeps its chip on the first line. */
 let lastFit: { sizes: string; width: number; fit: Set<Profile["id"]> } | null = null;
 function ProfileRow({ game }: { game: GameState }) {
-  const { list } = useProfiles(game.id);
+  const { list: every } = useProfiles(game.id);
+  const list = useMemo(() => shownProfiles(every), [every]);
   // a switch started anywhere (here, the sidebar, a menu, search) shows on its chip
-  const sw = useSwitching();
-  const busy = sw?.game === game.id ? sw.id : null;
+  const busy = useSwitching(game.id)?.id ?? null;
   // how far the switch is: its chip fills as the mods are renamed
   const filled = useProgress(busy !== null && "profile_activate");
   const box = useRef<HTMLDivElement>(null);
@@ -335,10 +337,6 @@ function ProfileRow({ game }: { game: GameState }) {
     setFit(keep);
   }, [fit, open, list, width]);
 
-  const pick = (p: Profile) => {
-    if (p.active) { go({ view: "profiles", profile: p.id }); return; }
-    if (!sw) void switchTo(game.id, p, list);
-  };
   const measuring = fit === null && !open;
   const shown = open || fit === null ? all : all.filter((p) => fit.has(p.id));
   const rest = measuring ? all.length : all.length - shown.length;
@@ -352,7 +350,7 @@ function ProfileRow({ game }: { game: GameState }) {
           title={busy === p.id ? t("Switching to {profile}", { profile: p.name })
             : p.active ? (p.hotkey ? t("{profile} is on ({key} in game). Click to see the mods", { profile: p.name, key: p.hotkey }) : t("{profile} is on. Click to see the mods", { profile: p.name }))
             : p.hotkey ? t("Switch to {profile} ({key} in game)", { profile: p.name, key: p.hotkey }) : t("Switch to {profile}", { profile: p.name })}
-          onClick={() => void pick(p)} onContextMenu={menuHandler(() => withoutKeys(menuFor("profile", { game: game.id, id: p.id })))}>
+          onClick={() => pickProfile(game.id, p, list)} onContextMenu={menuHandler(() => withoutKeys(menuFor("profile", { game: game.id, id: p.id })))}>
           <ProfileThumb game={game.id} profileId={p.id} profile={p} size="mini" px={26} />
           <span className="home-pchip-t">{p.name}</span>
           {busy === p.id ? <span className="spin" aria-hidden="true" /> : p.active ? <Icon name="check" className="home-pchip-on" /> : null}
@@ -492,12 +490,27 @@ function Characters({ game, mods, loaded, editing }: { game: GameState; mods: Mo
   );
 }
 
+/** Mods can't work in the game yet. A Mods folder that is gone for now was set up. */
+const unready = (g: GameState) => { const lack = lackOf(g); return !!lack && lack !== "gone"; };
+
 function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: ModEntry[]; loaded: boolean; editing: boolean;
   /** The list's read: a failed one is said with Try again, never as "No mods yet". */
   lib: Pick<ReturnType<typeof useMods>, "error" | "scanning" | "rescan"> }) {
   const scanFill = useProgress(lib.scanning && "library_scan");
   const recent = [...mods].sort((a, b) => b.installedAt - a.installedAt).slice(0, 16);
   if (!loaded) return null;
+  if (!mods.length && !editing && unready(game)) {
+    return (
+      <section className="home-section home-first">
+        <header className="home-section-h"><h3 className="sub-h">{t("{game} isn't set up for mods yet", { game: gameName(game) })}</h3></header>
+        <p className="hint">{t("Mods you download meanwhile are kept.")}</p>
+        <span className="row">
+          <Button variant="primary" icon="zap" onClick={() => askToInstall(game.id)}>{t("Set up {game}", { game: gameShort(game) })}</Button>
+          <Button icon="browse" onClick={() => go("browse")}>{t("Browse mods")}</Button>
+        </span>
+      </section>
+    );
+  }
   if (lib.error && !mods.length) {
     const fix = placeFor(lib.error.text);
     return (
@@ -515,8 +528,8 @@ function Recent({ game, mods, loaded, editing, lib }: { game: GameState; mods: M
     return editing ? <Nothing title={WIDGETS.recent.title}>{t("Mods you install show here.")}</Nothing> : mods.length ? null : (
       <section className="home-section home-first">
         <header className="home-section-h"><h3 className="sub-h">{t("No mods yet")}</h3></header>
-        <p className="hint">{t("Install from Browse, or drop an archive anywhere on this window.")}</p>
-        <span><Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button></span>
+        <p className="hint">{t("Pick one in Browse and press Install. A mod file you downloaded yourself can be dropped anywhere on this window.")}</p>
+        <span><Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse mods")}</Button></span>
       </section>
     );
   }

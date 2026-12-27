@@ -27,7 +27,7 @@ is not a status, and it is thin: a line, a number, a small diamond.
 3. **Paper sheet**: light grey (`#dadada`, white for dialogs) with dark slate text. Dialogs, drawers, list rows
    that carry an action, toasts' keys and the picked row of a list are paper. A finished or switched-off row drops
    to mid grey (`#b2b2b2`).
-4. **Keys flip tone**: on ink the main key is paper with dark text, on paper every key is black with white text.
+4. **Keys flip tone**: on ink the main key is paper with dark text, on paper every key is black with white text (in a window's foot only the main one, spec.md).
    Both carry faint contour lines that sweep in from the left. Corners are 2 to 3 px, never a capsule. Lesser keys
    on ink are ink boxes with a thin slate line.
 5. **Picked is white**: the current row, tab, segment or chip turns into a white card with black text. A picked

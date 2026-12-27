@@ -5,9 +5,11 @@
 import { Panel, Toggle } from "../../ui/kit";
 import { SetRow } from "../settings/parts";
 import { bannerPref } from "./bannerPicks";
+import { canTranslate, translatePref } from "../../lib/translate";
 import { t } from "../../lib/i18n";
 
 export function BrowseSection() {
+  const translate = translatePref.use();
   return (
     <Panel title={t("Browse")} icon="browse" id="browse">
       <div className="set-rows">
@@ -15,6 +17,12 @@ export function BrowseSection() {
           tip={t("Trending mods and the mod of the day, shown when nothing is searched or filtered")}>
           <BannerSwitch />
         </SetRow>
+        {canTranslate() && (
+          <SetRow id="set-translate" label={t("Translate mod pages")}
+            tip={t("Descriptions, toggles, files, comments, and names in another language, in yours. It happens on this PC, so nothing is sent anywhere. A language downloads once")}>
+            <Toggle checked={translate} onChange={(v) => void translatePref.set(v, v ? t("Mod pages are translated") : t("Mod pages stay in the author's language"))} />
+          </SetRow>
+        )}
       </div>
     </Panel>
   );

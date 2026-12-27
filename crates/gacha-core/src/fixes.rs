@@ -2,7 +2,7 @@
 //! and the community's fixers rewrite the mods. `data/fixes/<game>.json` holds those fixers' hash tables and rules
 //! (docs/fixers.md says what each field means). This finds installed mods that still use a hash an update replaced
 //! and swaps it for the new one: the old line stays as a comment and the files get a backup, so Undo puts them back.
-//! Hashes that changed after a release come from a file on GitHub (`remote.rs`).
+//! What changed after a release comes from files on GitHub (`remote.rs`, `rules.rs`, `known_bad.rs`).
 //!
 //! Only hash swaps are done here, with the index count beside the hash where a loader wants one (Endfield, `counts`) and
 //! the texture slots an update moved (`slots.rs`), and a part that an update made two of (`split.rs`). When a mod also needs a buffer rewrite or moved index ranges (a rule's trigger hash is in it), the hash swap alone
@@ -16,11 +16,16 @@ use crate::keys::{ModBackup, ModSkip};
 use crate::model::ModEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 
-pub mod remote;
+pub(crate) mod known_bad;
+pub(crate) mod remote;
+pub(crate) mod rules;
+#[cfg(test)]
+mod make;
 mod slots;
 mod split;
 mod takeback;
@@ -59,12 +64,18 @@ pub struct Source {
     /// When and on what a run of this fixer was checked on a real broken mod. Empty: never, so running it shows as a
     /// possible fix.
     pub tested: String,
+    /// Where its author takes support ("https://ko-fi.com/..."), from their own page.
+    pub support: String,
+    /// The game's fixer: the one a player can also run on a mod nothing is known about. At most one a game.
+    pub main: bool,
+    /// Its author let gachamod use the table and is named beside every fix that goes by it (`ModHealth::credits`).
+    pub credit: bool,
 }
 
-/// A fixer to run by hand: its name and page.
+/// A fixer: its name and page, who made it and where they take support (empty: unknown), said wherever it's offered.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ToolLink { pub name: String, pub url: String }
+pub struct ToolLink { pub name: String, pub url: String, pub by: String, pub support: String }
 
 /// What a game update did to one installed mod. Mods with nothing known wrong are left out.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -77,7 +88,7 @@ pub struct ModHealth {
     /// words, never counted), "unfixable" (needs a fixer gachamod can't run) or "fixed" (gachamod
     /// swapped its hashes and nothing else is known wrong).
     pub status: String,
-    /// One line each: "Uses Belle's Body Blend hash from before 1.1".
+    /// One line each: "The mod still points to Belle's old Body from before 1.1, so that part doesn't show (hash)".
     pub reasons: Vec<String>,
     /// The oldest game version a broken hash comes from.
     pub since: Option<String>,
@@ -97,6 +108,10 @@ pub struct ModHealth {
     /// The fix goes in by itself, when the mod is installed or the update is known (`at_install`): it was checked, or all that
     /// nobody looked at is whether the bones kept their numbers. With the old hash such a mod is broken in any case.
     pub auto: bool,
+    /// Whose hash tables the fix goes by, or went by for a fixed mod: the sources that are named beside it (`Source::credit`).
+    pub credits: Vec<ToolLink>,
+    /// How the fix went for other players, when enough of them said so (votes.rs).
+    pub votes: Option<crate::votes::Votes>,
 }
 
 /// A fixer run that didn't fix a mod.
@@ -120,6 +135,10 @@ pub struct FixInfo {
     /// Hash pairs gachamod can swap.
     pub pairs: u32,
     pub sources: Vec<Source>,
+    /// The game's own fixer (`Source::main`), which a player can run on any mod.
+    pub fixer: Option<ToolLink>,
+    /// The sources that are named beside every fix by their table (`Source::credit`), for the credits in Settings.
+    pub credits: Vec<ToolLink>,
 }
 
 /// The result of fixing several mods: one backup per changed mod (Undo restores them) and why others were left.
@@ -132,8 +151,14 @@ pub struct FixAll { pub changed: Vec<ModBackup>, pub skipped: Vec<ModSkip> }
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 /// `counts`: how many indices the game draws a part with, by the part's hash. From `counts_since` on the loader only takes
-/// a part whose section says so (`match_index_count`), and skips every other. `slots`: the texture slots updates moved.
-struct RawFile { current_version: String, generated: String, sources: Vec<Source>, versions: Vec<RawBlock>, counts: HashMap<String, u32>, counts_since: String, slots: Vec<SlotMove>, minor: Minor }
+/// a part whose section says so (`match_index_count`), and skips every other. `counts_tool`: the fixer for a mod from before
+/// that whose parts these hashes don't tell. `cuts`: parts the game draws in two since (`cut_parts`). `slots`: the texture slots updates moved.
+struct RawFile { current_version: String, generated: String, sources: Vec<Source>, versions: Vec<RawBlock>, counts: HashMap<String, u32>, counts_since: String, counts_tool: String, cuts: Vec<Cut>, slots: Vec<SlotMove>, minor: Minor }
+
+/// An update cut this part in two: the game draws the rest of it by itself, under a hash of its own.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+struct Cut { character: String, part: String, rest: String }
 
 /// When a mod is only a little out of date: at most `percent` of its hashes are old, and with `textures` no mesh is among
 /// them. Players of such mods hardly notice (docs/fixers.md, "A little out of date").
@@ -164,7 +189,9 @@ struct RawPair {
 /// later version can't loop.
 #[derive(Debug, Clone)]
 /// `sure`: its block's source has a `reviewed` note. `reviewed`: that, and its bones are no open question. `held`: the part's bones have new numbers that nobody listed.
-struct Step { new: String, rank: usize, version: String, character: String, also: Vec<String>, part: String, kind: String, reviewed: bool, sure: bool, held: bool }
+/// `credit`: the source to name beside a fix by it, by its place in the list.
+/// `off`: gachamod's fix for this update broke mods (known_bad.rs).
+struct Step { new: String, rank: usize, version: String, character: String, also: Vec<String>, part: String, kind: String, reviewed: bool, sure: bool, held: bool, off: bool, credit: Option<usize> }
 
 /// A change that needs more than a hash swap, and how to spot a mod that needs it.
 #[derive(Debug, Clone)]
@@ -199,9 +226,16 @@ struct Index {
     /// Index counts by hash, and the version the loader began to need them with its rank (empty for most games).
     counts: HashMap<String, u32>,
     counts_since: (usize, String),
+    counts_tool: String,
+    cuts: Vec<Cut>,
     slots: Vec<SlotMove>,
     minor: Minor,
+    bad: known_bad::Game,
 }
+
+/// What GitHub said about a game after this version came out.
+#[derive(Default)]
+struct Newer { hashes: Option<remote::Game>, rules: Option<rules::Game>, bad: known_bad::Game }
 
 fn hex8(s: &str) -> Option<String> {
     let s = s.trim().trim_start_matches("0x").to_ascii_lowercase();
@@ -216,18 +250,45 @@ fn strings(v: Option<&Value>) -> Vec<String> {
     }
 }
 
+/// How a rule finds the mods that need its change: old hashes, old lines, or every old hash of a kind.
+fn goes_by(r: &Value) -> (Vec<String>, Option<(String, Vec<String>)>, String) {
+    let get = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    // `trigger_hash` says which mods need the change. `blend_hash` only says which buffer it rewrites, so it
+    // is the trigger only for a rule that names nothing else (Belle's 1.1 remap names her position hash as
+    // the buffer, and that hash stayed live until 3.0)
+    let mut triggers: Vec<String> = strings(r.get("trigger_hash")).iter().filter_map(|h| hex8(h)).collect();
+    if triggers.is_empty() {
+        triggers = strings(r.get("blend_hash")).iter().filter_map(|h| hex8(h)).collect();
+        if let Some(Value::Object(m)) = r.get("position_to_blend") { triggers.extend(m.keys().filter_map(|h| hex8(h))); }
+    }
+    // WW line value changes: only the index ranges with large old values, which can't be anything else
+    let mut lines = None;
+    let prefix = get("line_prefix");
+    if matches!(prefix.as_str(), "match_first_index" | "match_index_count") {
+        let olds: Vec<String> = r.get("replacements").and_then(Value::as_array).into_iter().flatten()
+            .flat_map(|x| strings(x.get("old"))).collect();
+        if !olds.is_empty() && olds.iter().all(|o| o.parse::<u64>().is_ok_and(|n| n >= 1000)) { lines = Some((prefix, olds)); }
+    }
+    (triggers, lines, get("trigger_kind"))
+}
+
 impl Index {
-    /// `newer`: what changed since this data was made (remote.rs).
-    fn build(text: &str, newer: Option<remote::Game>) -> Index {
+    fn build(text: &str, newer: Newer) -> Index {
         let mut raw: RawFile = serde_json::from_str(text).unwrap_or_default();
-        if let Some(g) = newer { remote::merge(&mut raw, g); }
+        // the hashes after the rest: what they say is wrong or off counts for the pairs of the rules too
+        if let Some(g) = newer.rules { rules::merge(&mut raw, g); }
+        if let Some(g) = newer.hashes { remote::merge(&mut raw, g); }
+        let bad = newer.bad;
         let checked: HashSet<String> = raw.sources.iter().filter(|s| !s.reviewed.trim().is_empty()).map(|s| s.id.clone()).collect();
+        let named: HashMap<String, usize> = raw.sources.iter().enumerate().filter(|(_, s)| s.credit).map(|(n, s)| (s.id.clone(), n)).collect();
+        // two sources can have the same pair
+        let mut told: HashSet<(String, String)> = HashSet::new();
         let mut ranks: Vec<String> = Vec::new();
         let mut idx = Index {
             current_version: raw.current_version, sources: raw.sources, steps: HashMap::new(),
             current: HashSet::new(), wrong: HashMap::new(), wrong_ends: HashSet::new(), rules: Vec::new(), splits: Vec::new(), pairs: 0,
             counts: raw.counts.iter().filter_map(|(h, n)| Some((hex8(h)?, *n))).collect(), counts_since: (0, raw.counts_since.clone()),
-            slots: raw.slots, minor: raw.minor,
+            counts_tool: raw.counts_tool, cuts: raw.cuts, slots: raw.slots, minor: raw.minor, bad: Default::default(),
         };
         for b in &raw.versions {
             if !ranks.contains(&b.version) { ranks.push(b.version.clone()); }
@@ -236,43 +297,29 @@ impl Index {
         for b in raw.versions {
             let rank = ranks.iter().position(|v| *v == b.version).unwrap_or(0);
             let reviewed = checked.contains(&b.source);
+            let credit = named.get(&b.source).copied();
             for p in b.hashes {
                 let (Some(old), Some(new)) = (hex8(&p.old), hex8(&p.new)) else { continue };
                 if old == new { continue; }
                 if p.current { idx.current.insert(new.clone()); }
                 if p.wrong { idx.wrong.entry(old).or_default().push(new); continue; }
                 if p.unconfirmed { continue; }
-                idx.pairs += 1;
+                idx.pairs += u32::from(told.insert((old.clone(), new.clone())));
                 idx.steps.entry(old).or_default().push(Step {
                     new, rank, version: if p.after.is_empty() { b.version.clone() } else { p.after }, character: p.character, also: p.also, part: p.part, kind: p.kind,
-                    reviewed: reviewed && matches!(p.bones.as_str(), "" | "same"), sure: reviewed, held: p.bones == "no",
+                    reviewed: reviewed && matches!(p.bones.as_str(), "" | "same"), sure: reviewed, held: p.bones == "no", credit, off: false,
                 });
             }
             for r in b.rules {
                 let get = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
                 if let Some(mut s) = r.get("split").and_then(Split::read) {
                     (s.character, s.version, s.rank, s.reviewed) = (get("character"), b.version.clone(), rank, (reviewed && r.get("unseen").is_none()) || !get("reviewed").is_empty());
+                    (s.tool, s.credit) = (get("tool"), credit);
                     idx.splits.push(s);
                     continue;
                 }
-                // `trigger_hash` says which mods need the change. `blend_hash` only says which buffer it rewrites, so it
-                // is the trigger only for a rule that names nothing else (Belle's 1.1 remap names her position hash as
-                // the buffer, and that hash stayed live until 3.0)
-                let mut triggers: Vec<String> = strings(r.get("trigger_hash")).iter().filter_map(|h| hex8(h)).collect();
-                if triggers.is_empty() {
-                    triggers = strings(r.get("blend_hash")).iter().filter_map(|h| hex8(h)).collect();
-                    if let Some(Value::Object(m)) = r.get("position_to_blend") { triggers.extend(m.keys().filter_map(|h| hex8(h))); }
-                }
+                let (triggers, lines, of_kind) = goes_by(&r);
                 let model = get("kind") == "model_change";
-                // WW line value changes: only the index ranges with large old values, which can't be anything else
-                let mut lines = None;
-                let prefix = get("line_prefix");
-                if matches!(prefix.as_str(), "match_first_index" | "match_index_count") {
-                    let olds: Vec<String> = r.get("replacements").and_then(Value::as_array).into_iter().flatten()
-                        .flat_map(|x| strings(x.get("old"))).collect();
-                    if !olds.is_empty() && olds.iter().all(|o| o.parse::<u64>().is_ok_and(|n| n >= 1000)) { lines = Some((prefix, olds)); }
-                }
-                let of_kind = get("trigger_kind");
                 if triggers.is_empty() && lines.is_none() && of_kind.is_empty() { continue; }
                 idx.rules.push(Rule { character: get("character"), triggers, lines, version: b.version.clone(), tool: get("tool"), model, of_kind, rank });
             }
@@ -290,17 +337,30 @@ impl Index {
         // (a model change lists hashes the game dropped, which have no new hash to be the old one of)
         for r in idx.rules.iter_mut().filter(|r| !r.model) { r.triggers.retain(|h| olds.contains(h)); }
         idx.rules.retain(|r| !r.triggers.is_empty() || r.lines.is_some());
+        if !bad.is_empty() {
+            for s in idx.steps.values_mut().flatten() { s.off = bad.stops(&s.version, &s.character); }
+            idx.slots.retain(|m| !bad.stops(&m.version, ""));
+            idx.bad = bad;
+        }
         idx
     }
 
-    fn get(game: &str) -> Option<&'static Index> {
-        if let Some(i) = INDEXES.read().ok()?.get(game) { return Some(i); }
-        let (id, text) = DATA.iter().find(|(g, _)| *g == game)?;
-        let made = serde_json::from_str::<RawFile>(text).map(|r| r.generated).unwrap_or_default();
-        // kept for as long as the app runs: a few hundred KB, and again only when the file from GitHub says something new
-        let idx: &'static Index = Box::leak(Box::new(Index::build(text, remote::newer(game, &made))));
-        INDEXES.write().ok()?.insert(id, idx);
-        Some(idx)
+    /// None: gachamod knows of no hash an update of this game changed.
+    fn get(game: &str) -> Option<&'static Index> { DATA.iter().any(|(g, _)| *g == game).then(|| Index::of(game)) }
+
+    /// A game without data has nothing in it but the mods that are known to do harm.
+    fn of(game: &str) -> &'static Index {
+        INDEXES.get(game, || {
+            let Some((_, text)) = DATA.iter().find(|(g, _)| *g == game) else { return Index::build("{}", Newer { bad: known_bad::of(game), ..Default::default() }) };
+            let made = serde_json::from_str::<RawFile>(text).map(|r| r.generated).unwrap_or_default();
+            Index::build(text, Newer { hashes: remote::newer(game, &made), rules: rules::newer(game), bad: known_bad::of(game) })
+        })
+    }
+
+    /// The fixer behind a link does more harm than good since a game update (known_bad.rs).
+    fn harms(&self, url: &str) -> bool {
+        let same = |s: &Source| !s.url.is_empty() && url.trim_end_matches('/').eq_ignore_ascii_case(s.url.trim_end_matches('/'));
+        !self.bad.fixers.is_empty() && self.sources.iter().any(|s| same(s) && self.bad.fixers.iter().any(|f| f.fixer == s.id))
     }
 
     /// A fixer's name from its link: a known source's name, else the repository's ("ZZZ Mod Fixer"). The data may say
@@ -308,12 +368,17 @@ impl Index {
     fn tool_link(&self, text: &str) -> ToolLink {
         let url = text.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://")).unwrap_or(text.trim());
         if let Some(s) = self.sources.iter().find(|s| !s.url.is_empty() && url.trim_end_matches('/').eq_ignore_ascii_case(s.url.trim_end_matches('/'))) {
-            return ToolLink { name: s.name.clone(), url: url.into() };
+            // without what the data adds in brackets ("(gui-version branch)")
+            let plain = |s: &str| s.split(" (").next().unwrap_or_default().to_string();
+            return ToolLink { name: plain(&s.name), url: url.into(), by: plain(&s.author), support: s.support.clone() };
         }
         let last = url.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
         let name = if url.contains("github.com/") && !last.is_empty() { last.replace(['-', '_'], " ") } else { "the fixer".into() };
-        ToolLink { name, url: url.into() }
+        ToolLink { name, url: url.into(), ..Default::default() }
     }
+
+    /// The sources to name beside a fix.
+    fn named(&self, credits: &BTreeSet<usize>) -> Vec<ToolLink> { credits.iter().filter_map(|n| self.sources.get(*n)).map(|s| self.tool_link(&s.url)).collect() }
 
     /// A run of the fixer at `url` was checked on a real broken mod (its source has a `tested` note).
     fn tested(&self, url: &str) -> bool {
@@ -321,15 +386,36 @@ impl Index {
     }
 }
 
-static INDEXES: RwLock<BTreeMap<&'static str, &'static Index>> = RwLock::new(BTreeMap::new());
+static INDEXES: crate::patches::Tables<Index> = crate::patches::Tables::new();
 
-/// Build each index again the next time it's asked for.
-fn forget_indexes() { if let Ok(mut i) = INDEXES.write() { i.clear(); } }
+/// Build each index again the next time it's asked for, and what is made of them.
+fn forget_indexes() {
+    INDEXES.forget();
+    crate::remote_characters::forget_tables();
+}
+
+/// As if nothing had ever come from GitHub.
+#[cfg(test)]
+pub(crate) fn forget_all() { remote::forget(); rules::forget(); known_bad::forget(); crate::remote_characters::forget(); forget_indexes(); }
+#[cfg(test)]
+pub(crate) fn forget_tables() { forget_indexes(); }
+
+/// Whether gachamod may run this fixer: `Err` says why not (known_bad.rs). `tool_id`: its number on GameBanana, `source`: its link elsewhere.
+pub(crate) fn may_run(game: &str, tool: &str, tool_id: u64, source: &str) -> Result<()> {
+    let harms = |url: &str| Index::get(game).is_some_and(|i| i.harms(url));
+    if harms(source) || tool_id > 0 && harms(&format!("https://gamebanana.com/tools/{tool_id}")) { return Err(Error::Invalid(harm(tool))); }
+    Ok(())
+}
+fn harm(tool: &str) -> String { format!("{tool} breaks mods right now, so gachamod doesn't run it") }
 
 /// Every hash an update of the game replaced, with the one it became (live/who.rs: a character keeps their hashes).
 pub(crate) fn became(game: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     Index::get(game).into_iter().flat_map(|i| i.steps.iter().flat_map(|(old, s)| s.iter().map(|s| (old.as_str(), s.new.as_str()))))
 }
+
+/// How many indices the game draws a part with, by its hash, in a game whose loader looks at no section without that number
+/// (Endfield: `match_index_count`).
+pub(crate) fn drawn_with(game: &str, hash: &str) -> Option<u32> { Index::get(game)?.counts.get(hash).copied() }
 
 // ── matching a mod ──
 
@@ -350,9 +436,9 @@ impl<'a> Who<'a> {
 }
 
 /// The first step of a chain a mod's hash is on, and where the chain ends. `reviewed`: every step on the way comes from
-/// reviewed data.
-#[derive(Debug, Clone)]
-struct Hop { new: String, version: String, rank: usize, character: String, part: String, kind: String, reviewed: bool, sure: bool }
+/// reviewed data. `credits`: the sources to name beside a swap by it. `last`: the update the chain ends with, by rank and version.
+#[derive(Debug, Clone, Default)]
+struct Hop { new: String, version: String, last: (usize, String), rank: usize, character: String, part: String, kind: String, reviewed: bool, sure: bool, credits: BTreeSet<usize> }
 
 /// Where `h` ends up after every update the data knows, for a mod of `character` (None: unknown). None when it isn't
 /// an outdated hash for this mod, or when the data can't say which way it went.
@@ -370,6 +456,8 @@ fn resolve(idx: &Index, h: &str, character: Option<&str>, who: &mut Who) -> Opti
     let mut rank: Option<usize> = None;
     let mut first: Option<Hop> = None;
     let mut reviewed = true; let mut sure = true;
+    let mut credits = BTreeSet::new();
+    let mut last = (0, String::new());
     for _ in 0..64 {
         // the next update after the current one, from any hash on the chain so far (a newer source may map an earlier
         // hash straight to a later target: prefer that over stopping)
@@ -389,27 +477,32 @@ fn resolve(idx: &Index, h: &str, character: Option<&str>, who: &mut Who) -> Opti
             targets = here;
         }
         let next = targets.into_iter().next()?.to_string();
-        let step = cands.iter().map(|(_, s)| *s).find(|s| s.new == next)?;
-        first.get_or_insert_with(|| Hop { new: String::new(), version: step.version.clone(), rank: step.rank, character: step.character.clone(), part: step.part.clone(), kind: step.kind.clone(), reviewed: true, sure: true });
-        reviewed &= step.reviewed;
-        sure &= step.sure;
+        // several sources can say so: one that was checked is enough, and none may leave the bones open
+        let says: Vec<&Step> = cands.iter().map(|(_, s)| *s).filter(|s| s.new == next).collect();
+        let step = *says.first()?;
+        first.get_or_insert_with(|| Hop { new: String::new(), version: step.version.clone(), rank: step.rank, character: step.character.clone(), part: step.part.clone(), kind: step.kind.clone(), reviewed: true, sure: true, ..Default::default() });
+        reviewed &= says.iter().any(|s| s.reviewed) && !says.iter().any(|s| s.sure && !s.reviewed);
+        sure &= says.iter().any(|s| s.sure);
+        credits.extend(says.iter().filter_map(|s| s.credit));
         rank = Some(low);
+        last = (low, step.version.clone());
         if !seen.contains(&next) { seen.push(next.clone()); }
         cur = next;
     }
     let mut hop = first?;
     if cur == h { return None; }
     hop.new = cur;
-    (hop.reviewed, hop.sure) = (reviewed, sure);
+    (hop.reviewed, hop.sure, hop.credits, hop.last) = (reviewed, sure, credits, last);
     Some(hop)
 }
 
-/// The update that gave a part bones nobody has listed, on the way from an old hash to today's.
-fn held<'a>(idx: &'a Index, h: &str) -> Option<&'a Step> {
+/// The first update like that on the way from an old hash to today's: one that gave a part bones nobody has listed (`held`), or one
+/// whose fix is off (`off`).
+fn on_the_way<'a>(idx: &'a Index, h: &str, like: impl Fn(&Step) -> bool) -> Option<&'a Step> {
     let (mut todo, mut seen) = (vec![h], HashSet::new());
     while let Some(h) = todo.pop() {
         for s in idx.steps.get(h).into_iter().flatten() {
-            if s.held { return Some(s); }
+            if like(s) { return Some(s); }
             if seen.insert(s.new.as_str()) { todo.push(&s.new); }
         }
     }
@@ -430,6 +523,8 @@ struct Check {
     /// Parts that get the index count the loader needs, and since which version it does.
     counts: usize,
     counts_since: String,
+    /// Parts an update cut in two of which gachamod gave the mod only the one half (`lone_halves`).
+    halves: usize,
     /// Parts nobody has seen the new hash of, out of how many.
     unknown: (usize, usize),
     /// No part names its index count: the mod is from before the loader asked for them.
@@ -441,6 +536,12 @@ struct Check {
     /// How many hashes the mod has, when so few are old that it mostly shows right (`Minor`), or how many parts, when few of
     /// them lack their index count.
     minor: Option<usize>,
+    /// The sources to name beside the fix, by their place in the data's list.
+    credits: BTreeSet<usize>,
+    /// The mod itself is known to do harm (known_bad.rs), in the player's words.
+    harmful: Option<String>,
+    /// The updates a change of the bones came with, and whose, for the fix's name (`name_of`).
+    bones: Vec<(usize, String, String)>,
 }
 
 /// `moved`: gachamod changed the mod's hashes before without the rest. `copies`: old copies of its inis that load too.
@@ -450,7 +551,7 @@ struct Over { why: Vec<String>, moved: bool, copies: bool, reviewed: bool, guess
 
 impl Check {
     /// Nothing known is wrong.
-    fn clean(&self) -> bool { self.swaps.is_empty() && self.wrong == 0 && self.needs.is_empty() && self.counts == 0 && self.slots.is_none() && self.split.is_none() }
+    fn clean(&self) -> bool { self.swaps.is_empty() && self.wrong == 0 && self.needs.is_empty() && self.counts == 0 && self.halves == 0 && self.slots.is_none() && self.split.is_none() }
 }
 
 /// Everything known about a mod of the library. When its file was uploaded says which texture slots it was made for.
@@ -458,6 +559,14 @@ fn check_mod(idx: &Index, m: &ModEntry, who: &mut Who) -> Check {
     let dir = Path::new(&m.path);
     let mut c = check_dir(idx, dir, m.character.as_deref(), who);
     if !idx.slots.is_empty() && c.needs.is_empty() { c.slots = slots_of(idx, dir, m.source.as_ref().and_then(|s| s.remote_updated), &c); }
+    match idx.bad.about(m.source.as_ref()) {
+        // what a wrong pair did to it is still taken back
+        Some(known_bad::About::Leave) => c = Check { wrong: c.wrong, wrong_texture: c.wrong_texture, ..Default::default() },
+        Some(known_bad::About::Harmful(why)) => {
+            c = Check { wrong: c.wrong, wrong_texture: c.wrong_texture, needs: vec![(why.clone(), ToolLink::default())], needs_author: true, harmful: Some(why), ..Default::default() };
+        }
+        None => {}
+    }
     c
 }
 
@@ -482,9 +591,9 @@ fn docs_of(idx: &Index, dir: &Path) -> (Vec<(String, PathBuf, Vec<u8>, crate::ke
     (docs, wrong)
 }
 
-/// The updates that gave this mod's parts other bones, if its hashes say so.
-fn splits_of<'a>(idx: &'a Index, has: &HashSet<&str>, character: Option<&str>, who: &mut Who) -> Vec<&'a Split> {
-    idx.splits.iter().filter(|s| s.touches(has) && character.is_none_or(|ch| who.is(&s.character, ch))).collect()
+/// The updates that gave this mod's parts other bones, if its hashes say so. `fixed`: gachamod changed hashes in it before.
+fn splits_of<'a>(idx: &'a Index, has: &HashSet<&str>, fixed: bool, character: Option<&str>, who: &mut Who) -> Vec<&'a Split> {
+    idx.splits.iter().filter(|s| s.touches(has, fixed) && character.is_none_or(|ch| who.is(&s.character, ch))).collect()
 }
 
 /// A mod's inis after one or more of those updates, with what each needed.
@@ -522,12 +631,17 @@ fn check_dir(idx: &Index, dir: &Path, character: Option<&str>, who: &mut Who) ->
     c.swaps.retain(|(_, hop)| hop.rank == newest[&hop.new]);
     let mut texts: Option<Vec<String>> = None;
     for r in &idx.rules {
+        let mut half = false;
         let hit = if r.model {
             // a hash of the old model, in a mod of that character (or of nobody known)
             r.triggers.iter().any(|t| has.contains(t.as_str())) && character.is_none_or(|ch| who.is(&r.character, ch))
         } else if !r.triggers.is_empty() {
             // the trigger is an old hash of this mod's character, and the mod doesn't have its new hash yet
-            c.swaps.iter().any(|(h, _)| r.triggers.contains(h))
+            let swap = c.swaps.iter().any(|(h, _)| r.triggers.contains(h));
+            // or gachamod swapped that hash before this rule was known, and the mod lacks the rest of the change
+            half = !swap && facts.fixed && r.of_kind.is_empty() && character.is_some_and(|ch| who.is(&r.character, ch))
+                && texts.get_or_insert_with(|| ini_texts(dir)).iter().any(|t| swap_notes(t).any(|h| r.triggers.contains(&h)));
+            swap || half
         } else if let (Some((prefix, olds)), Some(ch)) = (&r.lines, character) {
             who.is(&r.character, ch) && texts.get_or_insert_with(|| ini_texts(dir)).iter().any(|t| has_line(t, prefix, olds))
         } else { false };
@@ -538,57 +652,80 @@ fn check_dir(idx: &Index, dir: &Path, character: Option<&str>, who: &mut Who) ->
             c.needs_author = true;
             format!("The {} update changed {}model, so this mod needs an update from the author", r.version, if who_s.is_empty() { "the ".into() } else { who_s })
         } else {
-            format!("Needs {} for {who_s}{} change", tool.name, r.version)
+            may_repair(&tool.name, who_s.trim_end_matches("'s "), &r.version)
         };
         if c.needs.iter().any(|(w, _)| *w == why) { continue; }
         // the model change goes first: it is why nothing else will fix the mod
         if r.model { c.needs.insert(0, (why, tool)); } else { c.needs.push((why, tool)); }
+        if half { c.needs.push((HALF.into(), ToolLink::default())); }
     }
     if !idx.counts.is_empty() { check_counts(idx, dir, &mut c); }
     // another fixer's change goes first
-    let splits = if c.needs.is_empty() { splits_of(idx, &has, character, who) } else { Vec::new() };
+    let splits = if c.needs.is_empty() { splits_of(idx, &has, facts.fixed, character, who) } else { Vec::new() };
     if !splits.is_empty() {
         let b = bring_over(idx, &splits, dir);
         let mut over = Over { why: Vec::new(), moved: false, copies: !b.copies.is_empty(), reviewed: true, guess: false };
-        let mut stuck = false;
+        let mut stuck: Vec<&Split> = Vec::new();
+        let is_off = |s: &Split| idx.bad.stops(&s.version, &s.character);
         for (s, out) in splits.iter().zip(&b.outcomes).filter(|(_, o)| **o != Outcome::Fine) {
             // the hashes change with the bones they stand for, never alone
             c.swaps.retain(|(h, _)| !s.is_old(h));
             if c.since_rank.as_ref().is_none_or(|(r, _)| s.rank < *r) { c.since_rank = Some((s.rank, s.version.clone())); }
             over.why.push(format!("Made for {} before game version {}. {}", s.character, s.version, s.what));
             over.reviewed &= s.reviewed;
-            match out { Outcome::Done(m) => { over.moved |= m.moved; over.guess |= m.guess; } _ => stuck = true }
+            match out { Outcome::Done(m) if !is_off(s) => { over.moved |= m.moved; over.guess |= m.guess; } _ => stuck.push(s) }
+            c.credits.extend(s.credit);
+            c.bones.push((s.rank, s.version.clone(), s.character.clone()));
         }
-        if stuck {
+        if stuck.iter().any(|s| is_off(s)) {
+            c.needs.extend(over.why.into_iter().map(|w| (w, ToolLink::default())));
+            c.needs.extend(stuck.iter().filter(|s| is_off(s)).map(|s| (switched_off(&s.version), ToolLink::default())));
+        } else if !stuck.is_empty() && stuck.iter().all(|s| s.only_numbers() && s.tool.starts_with("http")) {
+            // the fixer the numbers come from gives them to every blend beside the ini, whatever the mod does with it
+            c.needs.extend(stuck.iter().map(|s| { let tool = idx.tool_link(&s.tool); (may_repair(&tool.name, &s.character, &s.version), tool) }));
+            if facts.fixed && ini_texts(dir).iter().any(|t| swap_notes(t).any(|h| stuck.iter().any(|s| s.is_old(&h)))) { c.needs.push((HALF.into(), ToolLink::default())); }
+        } else if !stuck.is_empty() {
             c.needs_author = true;
             over.why.push("gachamod can't bring this mod to the new model, so it needs an update from the author".into());
             c.needs.extend(over.why.into_iter().map(|w| (w, ToolLink::default())));
         } else if !over.why.is_empty() { c.split = Some(over); }
     }
     if c.needs.is_empty() {
-        let part = |s: &Step| s.part.split_whitespace().filter(|w| !matches!(*w, "Blend" | "VB")).collect::<Vec<_>>().join(" ").to_lowercase();
-        let why: BTreeSet<String> = c.swaps.iter().filter_map(|(h, _)| held(idx, h)).map(|s| format!("{}'s {} hangs on other bones since {}, and gachamod doesn't know them yet", s.character, part(s), s.version)).collect();
+        let part = |s: &Step| {
+            let p = s.part.split_whitespace().filter(|w| !matches!(*w, "Blend" | "VB" | "blend_vb" | "component0")).collect::<Vec<_>>().join(" ").to_lowercase();
+            if p.is_empty() { "model".to_string() } else { p }
+        };
+        let why: BTreeSet<String> = c.swaps.iter().filter_map(|(h, _)| on_the_way(idx, h, |s| s.held)).map(|s| format!("{}'s {} hangs on other bones since {}, so the mod looks bent in game, and gachamod doesn't know the new bones yet", s.character, part(s), s.version)).collect();
         if !why.is_empty() {
             (c.split, c.needs_author) = (None, true);
             c.needs.extend(why.into_iter().map(|w| (w, ToolLink::default())));
         }
     }
+    if c.needs.is_empty() {
+        let off: BTreeSet<String> = c.swaps.iter().filter_map(|(h, _)| on_the_way(idx, h, |s| s.off)).map(|s| switched_off(&s.version)).collect();
+        if !off.is_empty() {
+            c.split = None;
+            c.needs.extend(off.into_iter().map(|w| (w, ToolLink::default())));
+        }
+    }
+    c.credits.extend(c.swaps.iter().flat_map(|(_, h)| &h.credits));
     for (_, hop) in &c.swaps {
         if c.since_rank.as_ref().is_none_or(|(r, _)| hop.rank < *r) { c.since_rank = Some((hop.rank, hop.version.clone())); }
     }
-    if c.since_rank.is_none() && c.counts > 0 { c.since_rank = Some(idx.counts_since.clone()); }
+    if c.since_rank.is_none() && c.counts + c.halves > 0 { c.since_rank = Some(idx.counts_since.clone()); }
     let few = !c.swaps.is_empty() && c.wrong == 0 && c.swaps.len() * 100 <= idx.minor.percent * hashes.len();
-    if few && c.needs.is_empty() && c.counts == 0 && c.split.is_none() && (!idx.minor.textures || c.swaps.iter().all(|(_, h)| h.kind == "texture")) { c.minor = Some(hashes.len()); }
+    if few && c.needs.is_empty() && c.counts + c.halves == 0 && c.split.is_none() && (!idx.minor.textures || c.swaps.iter().all(|(_, h)| h.kind == "texture")) { c.minor = Some(hashes.len()); }
     c
 }
 
 /// The index counts a mod's parts lack. A mod where no part has one is from before the loader asked for them: nothing of
-/// it loads. When fewer than half of its parts can be told by their hash, only its author can bring it back.
+/// it loads. When fewer than half of its parts can be told by their hash, the fixer for that update has to do it.
 fn check_counts(idx: &Index, dir: &Path, c: &mut Check) {
     let plan = plan_of(&c.swaps);
     let (mut parts, mut named, mut known, mut lacking) = (0, 0, 0, 0);
-    for (.., doc) in docs_of(idx, dir).0 {
-        for p in part_sections(&doc).iter().filter(|p| p.mesh) {
+    let docs: Vec<crate::keys::Doc> = docs_of(idx, dir).0.into_iter().map(|(.., doc)| doc).collect();
+    for doc in &docs {
+        for p in part_sections(doc).iter().filter(|p| p.mesh) {
             parts += 1;
             named += usize::from(p.count.is_some());
             let has = idx.counts.contains_key(plan.get(p.hash.as_str()).map_or(p.hash.as_str(), |h| h.new.as_str()));
@@ -597,16 +734,18 @@ fn check_counts(idx: &Index, dir: &Path, c: &mut Check) {
         }
     }
     c.counts_since = idx.counts_since.1.clone();
+    c.halves = lone_halves(&docs, idx).iter().map(|(n, line, _)| (n, line)).collect::<HashSet<_>>().len();
     c.uncounted = named == 0 && parts > 0;
     if named == 0 && known * 2 < parts {
-        c.needs_author = true;
-        c.needs.insert(0, (format!("The {} update changed the model, so this mod needs an update from the author", c.counts_since), ToolLink::default()));
+        let tool = idx.tool_link(&idx.counts_tool);
+        c.needs.insert(0, (may_repair(&tool.name, "", &c.counts_since), tool));
+        c.since_rank = Some(idx.counts_since.clone());
         return;
     }
     c.counts = lacking;
     if named == 0 { c.unknown = (parts - known, parts); }
     // one forgotten part among many: the rest of the mod shows
-    if c.swaps.is_empty() && lacking > 0 && lacking * 4 < parts { c.minor = Some(parts); }
+    if c.swaps.is_empty() && c.halves == 0 && lacking > 0 && lacking * 4 < parts { c.minor = Some(parts); }
 }
 
 /// A `[TextureOverride]` section's lines that say what it matches.
@@ -665,6 +804,40 @@ fn ini_texts(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// What is known against a mod of a game that has no list of fixes (.pak mods, Honkai Impact 3rd), for the problems of its files.
+pub(crate) fn known_harm(game: &str, source: Option<&crate::model::ModSource>) -> Option<String> {
+    if DATA.iter().any(|(g, _)| *g == game) { return None; }
+    match Index::of(game).bad.about(source)? { known_bad::About::Harmful(why) => Some(why), known_bad::About::Leave => None }
+}
+
+/// What a mod needs that only a fixer from the community does.
+fn may_repair(tool: &str, character: &str, version: &str) -> String {
+    if character.is_empty() { format!("A free program, {tool}, may repair it for the {version} change") } else { format!("A free program, {tool}, may repair it for {character}'s {version} change") }
+}
+
+/// The mod waits for the next data: nothing it needs is known to be right.
+fn switched_off(version: &str) -> String { format!("gachamod's fix for {version} broke mods, so it's off for now") }
+
+const HALF: &str = "An earlier gachamod fix changed only the hashes, so parts of this mod hang in the wrong place or are missing";
+
+/// The old hashes in the comments gachamod left where it swapped only them.
+fn swap_notes(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines().filter(|l| l.contains(MARK) && !l.contains(split::BONES)).filter_map(|l| hex8(l.trim().trim_start_matches([';', ' ']).strip_prefix("hash = ")?.get(..8)?))
+}
+
+/// Whose tables a fix went by, from the old hashes it left in the comments of these inis.
+fn went_by(idx: &Index, texts: &[String], character: Option<&str>, who: &mut Who) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    if !idx.sources.iter().any(|s| s.credit) { return out; }
+    let olds: BTreeSet<(String, bool)> = texts.iter().flat_map(|t| t.lines()).filter(|l| l.contains(MARK))
+        .filter_map(|l| Some((takeback::was(l)?, l.contains(split::BONES)))).collect();
+    for (old, bones) in olds {
+        if bones { out.extend(idx.splits.iter().filter(|s| s.is_old(&old)).filter_map(|s| s.credit)); }
+        else if let Some(hop) = resolve(idx, &old, character, who) { out.extend(hop.credits); }
+    }
+    out
+}
+
 /// A live `<prefix>... = <one of olds>` line.
 fn has_line(text: &str, prefix: &str, olds: &[String]) -> bool {
     text.lines().any(|l| {
@@ -678,7 +851,7 @@ fn has_line(text: &str, prefix: &str, olds: &[String]) -> bool {
 fn reasons(c: &Check) -> Vec<String> {
     if let (Some(all), Some((_, since))) = (c.minor, &c.since_rank) {
         let n = c.swaps.len();
-        if n == 0 { return vec![format!("{} of the mod's {all} parts {} no index count, which the loader needs since {since}", c.counts, if c.counts == 1 { "has" } else { "have" })]; }
+        if n == 0 { return vec![if c.counts == 1 { format!("1 of the mod's {all} parts doesn't show, because the loader needs an index count for it since {since}") } else { format!("{} of the mod's {all} parts don't show, because the loader needs an index count for them since {since}", c.counts) }]; }
         return vec![format!("{n} of the mod's {all} hashes {} from before {since}, so a small part might not show", if n == 1 { "is" } else { "are" })];
     }
     // what the player sees of it. A moved texture lands on one that other characters use too
@@ -690,28 +863,29 @@ fn reasons(c: &Check) -> Vec<String> {
     out.extend(c.needs.iter().map(|(w, _)| w.clone()));
     if let Some(s) = &c.split {
         out.extend(s.why.iter().cloned());
-        if s.moved { out.push("An earlier gachamod fix changed only the hashes, so parts of this mod hang in the wrong place or are missing".into()); }
+        if s.moved { out.push(HALF.into()); }
         if s.copies { out.push("Old copies of the mod's .ini load too, so parts get drawn twice. The fix turns them off".into()); }
         if s.guess { out.push("Some small parts may still be off after the fix".into()); }
     }
-    let mut seen = HashSet::new();
-    // many hashes of one update in one line: an update can change every part of a character
-    let mut same: Vec<(&str, &str, usize)> = Vec::new();
+    // the old hashes of one update in one line: an update can change every part of a character
+    let mut same: Vec<(&str, &str, usize, Vec<&str>)> = Vec::new();
     for (_, hop) in &c.swaps {
-        match same.iter_mut().find(|(ch, v, _)| *ch == hop.character && *v == hop.version) {
-            Some(s) => s.2 += 1,
-            None => same.push((&hop.character, &hop.version, 1)),
-        }
+        let at = same.iter().position(|(ch, v, ..)| *ch == hop.character && *v == hop.version).unwrap_or_else(|| { same.push((&hop.character, &hop.version, 0, Vec::new())); same.len() - 1 });
+        same[at].2 += 1;
+        if !hop.part.is_empty() && !same[at].3.contains(&hop.part.as_str()) { same[at].3.push(&hop.part); }
     }
-    for (_, hop) in &c.swaps {
-        let n = same.iter().find(|(ch, v, _)| *ch == hop.character && *v == hop.version).map_or(1, |s| s.2);
-        let part = if hop.part.is_empty() { String::new() } else { format!("{} ", hop.part) };
-        let line = if hop.character.is_empty() { if n == 1 { format!("Uses a hash from before {}", hop.version) } else { format!("Uses {n} hashes from before {}", hop.version) } }
-            else if n > 4 { format!("Uses {n} of {}'s hashes from before {}", hop.character, hop.version) }
-            else { format!("Uses {}'s {part}hash from before {}", hop.character, hop.version) };
-        if seen.insert(line.clone()) { out.push(line); }
+    for (who, version, n, parts) in same {
+        out.push(match (who.is_empty(), n, parts.as_slice()) {
+            (true, 1, _) => format!("The mod still points to a part from before {version}, so that part doesn't show (hash)"),
+            (true, ..) => format!("The mod still points to {n} parts from before {version}, so those parts don't show (hashes)"),
+            (false, 1..=4, [part]) => format!("The mod still points to {who}'s old {part} from before {version}, so that part doesn't show (hash)"),
+            (false, 1..=4, [_, _, ..]) => format!("The mod still points to {who}'s old {} from before {version}, so those parts don't show (hashes)", crate::ini::oxford(&parts, 4)),
+            (false, 1, _) => format!("The mod still points to an old part of {who} from before {version}, so that part doesn't show (hash)"),
+            (false, ..) => format!("The mod still points to {n} old parts of {who} from before {version}, so those parts don't show (hashes)"),
+        });
     }
-    if c.swaps.is_empty() && c.counts > 0 { out.push(format!("Has no index counts, which the loader needs since {}", c.counts_since)); }
+    if c.swaps.is_empty() && c.counts > 0 { out.push(format!("Nothing of the mod shows, because the loader needs index counts since {}", c.counts_since)); }
+    if c.halves > 0 { out.push(if c.halves == 1 { format!("The game draws one part of the mod in two pieces since {}, and gachamod's earlier fix only brought over one of them, so the original shows through", c.counts_since) } else { format!("The game draws {} parts of the mod in two pieces each since {}, and gachamod's earlier fix only brought over one of them, so the original shows through", c.halves, c.counts_since) }); }
     if c.unknown.0 > 0 && !out.is_empty() {
         out.push(format!("{} of the {} parts can't be brought up to date, so those stay as the game draws them", c.unknown.0, c.unknown.1));
     }
@@ -723,12 +897,15 @@ fn health_of(idx: &Index, m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<
     let since = c.since_rank.as_ref().map(|(_, v)| v.clone()).or_else(|| c.slots.as_ref().map(|m| m.version.clone()));
     let base = ModHealth {
         mod_id: m.id.clone(), name: m.name.clone(), enabled: m.enabled, reasons: reasons(c), since, swaps: if c.split.is_some() { 0 } else { c.swaps.len() as u32 }, wrong: c.wrong as u32,
-        needs_author: c.needs_author, tried: tried.get(&m.id).cloned(),
+        needs_author: c.needs_author, tried: tried.get(&m.id).cloned(), credits: idx.named(&c.credits),
         ..Default::default()
     };
     // the fixer to try: the first one a rule links to
     if !c.needs.is_empty() && c.wrong == 0 {
-        let tool = c.needs.iter().map(|(_, t)| t).find(|t| t.url.starts_with("http")).cloned();
+        let (tool, harmful): (Vec<&ToolLink>, Vec<&ToolLink>) = c.needs.iter().map(|(_, t)| t).filter(|t| t.url.starts_with("http")).partition(|t| !idx.harms(&t.url));
+        let tool = tool.first().map(|t| (*t).clone());
+        let mut base = base;
+        if let Some(t) = harmful.first().filter(|_| tool.is_none()) { base.reasons.push(harm(&t.name)); }
         let reviewed = tool.as_ref().is_some_and(|t| idx.tested(&t.url));
         return Some(ModHealth { status: "unfixable".into(), tool, reviewed, ..base });
     }
@@ -740,6 +917,40 @@ fn health_of(idx: &Index, m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<
         });
     }
     fixed.then(|| ModHealth { status: "fixed".into(), reasons: vec!["gachamod swapped the outdated hashes".into()], tried: None, ..base })
+}
+
+/// A fix's name for what players say about it (votes.rs): the fixer without its file, or the updates gachamod's own brings the mod over
+/// and whose parts they changed.
+fn name_of(game: &str, idx: &Index, c: &Check) -> Option<String> {
+    if !c.needs.is_empty() && c.wrong == 0 {
+        let link = c.needs.iter().map(|(_, t)| t).find(|t| t.url.starts_with("http") && !idx.harms(&t.url))?;
+        return fixer_name(game, &link.url, 0);
+    }
+    let one = |rank: usize, v: &str, who: &str| ((rank, v.to_string()), (rank, v.to_string()), who.to_string());
+    let mut spans: Vec<_> = c.swaps.iter().map(|(_, h)| ((h.rank, h.version.clone()), h.last.clone(), h.character.clone())).chain(c.bones.iter().map(|(r, v, who)| one(*r, v, who))).collect();
+    if c.counts + c.halves > 0 { spans.push(one(idx.counts_since.0, &idx.counts_since.1, "")); }
+    if spans.is_empty() { spans.extend(c.slots.iter().map(|m| one(0, &m.version, ""))); }
+    if spans.is_empty() { return (c.wrong > 0).then(|| format!("{game}/taken-back")); }
+    let (from, to) = (spans.iter().map(|s| &s.0).min()?, spans.iter().map(|s| &s.1).max()?);
+    let who = spans.iter().filter(|s| !s.2.is_empty()).min().map(|s| crate::aliases::norm(&s.2)).unwrap_or_else(|| "all".into());
+    Some(if from.1 == to.1 { format!("{game}/{}/{who}", from.1) } else { format!("{game}/{}-{}/{who}", from.1, to.1) })
+}
+
+/// A fixer's name there, from its link or its number on GameBanana: by the source the fix data has it under.
+pub(crate) fn fixer_name(game: &str, link: &str, tool_id: u64) -> Option<String> {
+    let page = if link.is_empty() && tool_id > 0 { format!("https://gamebanana.com/tools/{tool_id}") } else { link.to_string() };
+    let source = Index::get(game)?.sources.iter().find(|s| !s.url.is_empty() && page.trim_end_matches('/').eq_ignore_ascii_case(s.url.trim_end_matches('/')))?;
+    Some(format!("{game}/fixer/{}", source.id))
+}
+
+/// `health_of` with what players say about the fix. One that didn't work for most of them is only a possible fix, whoever checked it.
+fn judged(game: &str, idx: &Index, m: &ModEntry, c: &Check, fixed: bool, tried: &HashMap<String, Tried>) -> Option<ModHealth> {
+    let mut h = health_of(idx, m, c, fixed, tried)?;
+    if h.status == "fixed" { return Some(h); }
+    let page = crate::votes::page_of(m.source.as_ref());
+    h.votes = name_of(game, idx, c).and_then(|n| if h.tool.is_some() { crate::votes::about_fixer(&n, page) } else { crate::votes::about(&n, page) });
+    if h.votes.is_some_and(|v| v.fails) { (h.reviewed, h.auto) = (false, false); }
+    Some(h)
 }
 
 fn matcher(game: &str, mods: &[ModEntry]) -> Matcher {
@@ -774,7 +985,7 @@ fn mods_of(db: &Db, game: &str) -> Result<Vec<ModEntry>> {
 /// The fixers and data the app has for a game.
 pub fn info(game: &str) -> FixInfo {
     let Some(idx) = Index::get(game) else { return FixInfo { game: game.into(), ..Default::default() } };
-    FixInfo { game: game.into(), current_version: idx.current_version.clone(), pairs: idx.pairs, sources: idx.sources.clone() }
+    FixInfo { game: game.into(), current_version: idx.current_version.clone(), pairs: idx.pairs, sources: idx.sources.clone(), fixer: idx.sources.iter().find(|s| s.main && !idx.harms(&s.url)).map(|s| idx.tool_link(&s.url)), credits: idx.named(&(0..idx.sources.len()).filter(|&n| idx.sources[n].credit).collect()) }
 }
 
 /// Mods of a game (on or off) that a game update broke, or that gachamod fixed.
@@ -793,27 +1004,35 @@ pub fn health(shared: &crate::db::Shared, game: &str) -> Result<Vec<ModHealth>> 
     for m in crate::progress::each(&mods) {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
-        let c = check_mod(idx, m, &mut who);
+        let mut c = check_mod(idx, m, &mut who);
         // "fixed" lasts while the swapped lines are there: an update from the author or an Undo takes them away
-        let fixed = c.clean() && fixed.contains(&m.id) && ini_texts(dir).iter().any(|t| t.contains(MARK));
-        if let Some(h) = health_of(idx, m, &c, fixed, &tried) { out.push(h); }
+        let mut fixed = c.clean() && fixed.contains(&m.id);
+        if fixed {
+            let texts = ini_texts(dir);
+            fixed = texts.iter().any(|t| t.contains(MARK));
+            c.credits = went_by(idx, &texts, m.character.as_deref(), &mut who);
+        }
+        if let Some(h) = judged(game, idx, m, &c, fixed, &tried) { out.push(h); }
     }
     Ok(out)
 }
 
 /// Bring one mod folder up to date. Returns the backup, or None when there was nothing to change.
 fn fix_dir(db: &Db, game: &str, m: &ModEntry, c: &Check, idx: &Index) -> Result<Option<Backup>> {
-    if c.swaps.is_empty() && c.wrong == 0 && c.counts == 0 && c.slots.is_none() && c.split.is_none() { return Ok(None); }
+    if c.swaps.is_empty() && c.wrong == 0 && c.counts + c.halves == 0 && c.slots.is_none() && c.split.is_none() { return Ok(None); }
     let dir = PathBuf::from(&m.path);
     let plan = plan_of(&c.swaps);
     let (at, mut lines): (Vec<_>, Vec<_>) = docs_of(idx, &dir).0.into_iter().map(|(rel, abs, raw, doc)| ((rel, abs, raw), doc)).unzip();
     let mut given = HashSet::new();
     let (mut made, mut off) = (Vec::new(), Vec::new());
+    let mut quiet = false;
     if c.split.is_some() {
-        let hashes = crate::ini::quick_facts(&dir).hashes;
-        let has: HashSet<&str> = hashes.iter().map(String::as_str).collect();
+        let facts = crate::ini::quick_facts(&dir);
+        let has: HashSet<&str> = facts.hashes.iter().map(String::as_str).collect();
         let mt = matcher(game, std::slice::from_ref(m));
-        let b = bring_over(idx, &splits_of(idx, &has, m.character.as_deref(), &mut Who::new(&mt)), &dir);
+        let splits = splits_of(idx, &has, facts.fixed, m.character.as_deref(), &mut Who::new(&mt));
+        quiet = splits.iter().any(|s| s.only_numbers());
+        let b = bring_over(idx, &splits, &dir);
         for out in b.outcomes {
             match out { Outcome::Fine => {} Outcome::Done(m) => made.extend(m.files), Outcome::Stuck => return Err(Error::Invalid(format!("{} changed since the last check. Check again", m.name))) }
         }
@@ -827,7 +1046,13 @@ fn fix_dir(db: &Db, game: &str, m: &ModEntry, c: &Check, idx: &Index) -> Result<
             if off.iter().any(|(.., old, _)| old == rel) { continue; }
             swap_doc(doc, &plan, &idx.counts, &mut given);
         }
+        cut_parts(&mut lines, idx);
         if let Some(mv) = &c.slots { slots::shift(&mut lines, mv); }
+    }
+    // the fixer for such a model looks for the old hashes anywhere in the text, comments too, and would give the bones new numbers a
+    // second time. In two halves it doesn't find them
+    if quiet {
+        for l in lines.iter_mut().flat_map(|d| &mut d.lines) { if let Some(h) = takeback::was(l) { *l = l.replacen(&h, &format!("{} {}", &h[..4], &h[4..]), 1); } }
     }
     let mut docs: Vec<(String, PathBuf, Vec<u8>, Vec<u8>)> = Vec::new();
     for ((rel, abs, raw), doc) in at.into_iter().zip(lines) {
@@ -854,7 +1079,7 @@ fn fix_dir(db: &Db, game: &str, m: &ModEntry, c: &Check, idx: &Index) -> Result<
         if c.split.is_some() { backups::take_back(db, b, &dir); } else { crate::keys::settle(db, b, &dir); }
         return Err(e);
     }
-    Ok(Some(b))
+    Ok(Some(backups::known_as(db, b, name_of(game, idx, c))))
 }
 
 /// Replace live `hash = old` lines of TextureOverride sections, keeping each old line above as a comment, and give each
@@ -916,15 +1141,64 @@ fn swap_doc(doc: &mut crate::keys::Doc, plan: &HashMap<&str, &Hop>, counts: &Has
     edits.len()
 }
 
+/// Sections of parts the game draws in two now (`Cut`) where the mod has only the one half, by document and `hash` line: it was made
+/// when the part was one, and gachamod gave it the one half's hash, just now or before it knew of the other.
+fn lone_halves<'a>(docs: &[crate::keys::Doc], idx: &'a Index) -> Vec<(usize, usize, &'a Cut)> {
+    if idx.cuts.is_empty() { return Vec::new(); }
+    let parts: Vec<Vec<PartSection>> = docs.iter().map(part_sections).collect();
+    let live: HashSet<&str> = parts.iter().flatten().map(|p| p.hash.as_str()).collect();
+    let cuts: Vec<&Cut> = idx.cuts.iter().filter(|c| !live.contains(c.rest.as_str()) && idx.counts.contains_key(&c.rest)).collect();
+    // the note stands above the hash, or below it where switching in game put its own lines between them
+    let ours = |doc: &crate::keys::Doc, p: &PartSection| {
+        let inside = |l: &&String| crate::keys::header_name(l).is_none();
+        doc.lines[..p.hash_line].iter().rev().take_while(inside).chain(doc.lines[p.hash_line..].iter().take_while(inside)).any(|l| takeback::was(l).is_some())
+    };
+    parts.iter().enumerate().flat_map(|(n, l)| l.iter().filter(|p| p.mesh && p.whole).map(move |p| (n, p)))
+        .flat_map(|(n, p)| cuts.iter().filter(move |c| c.part == p.hash).map(move |c| (n, p, *c)))
+        .filter(|(n, p, _)| ours(&docs[*n], p)).map(|(n, p, c)| (n, p.hash_line, c)).collect()
+}
+
+/// Gives each of those its other half: the section again below, or the game's own half would show through the mod. Mods made
+/// since then have the two the same way.
+fn cut_parts(docs: &mut [crate::keys::Doc], idx: &Index) {
+    // from the last line up, so the places of the others stay
+    for (n, hash_line, cut) in lone_halves(docs, idx).into_iter().rev() {
+        let doc = &mut docs[n];
+        let is_header = |n: usize| crate::keys::header_name(&doc.lines[n]);
+        let Some(header) = (0..hash_line).rev().find(|&n| is_header(n).is_some()) else { continue };
+        let end = (hash_line + 1..doc.lines.len()).find(|&n| is_header(n).is_some()).unwrap_or(doc.lines.len());
+        let last = (header..end).rev().find(|&n| own_line(&doc.lines[n])).unwrap_or(hash_line);
+        let mut second = vec![String::new(), format!("; the other half of the same part, which the game draws by itself now ({MARK})"), format!("[{}_{}]", is_header(header).unwrap_or_default(), cut.rest)];
+        for line in &doc.lines[header + 1..=last] {
+            match crate::keys::kv(line) {
+                Some((k, _)) if k == "hash" => {
+                    second.push(crate::keys::with_value(line, &cut.rest));
+                    let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                    second.push(format!("{indent}match_index_count = {}", idx.counts[&cut.rest]));
+                }
+                // where the half starts is the game's business
+                Some((k, _)) if matches!(k.as_str(), "match_index_count" | "match_first_index") => {}
+                // the note of the hash it had says what the first one was
+                _ if line.contains(MARK) => {}
+                _ => second.push(line.clone()),
+            }
+        }
+        for (n, l) in second.into_iter().enumerate() { doc.insert(last + 1 + n, l); }
+    }
+}
+
 /// What a mod that was installed just now needs for the game as it is: what goes in by itself (`ModHealth::auto`) does, before
 /// the mod is ever on, and `notes` gets the line for the install's one message, also when gachamod can't bring it over.
 pub(crate) fn at_install(shared: &crate::db::Shared, game: &str, installed: &[ModEntry], notes: &mut Vec<String>) {
-    let Some(idx) = Index::get(game) else { return };
+    let Some(idx) = Index::get(game) else { return notes.extend(installed.iter().filter_map(|m| known_harm(game, m.source.as_ref()))) };
     let mt = matcher(game, installed);
     let mut who = Who::new(&mt);
-    let of = |c: &Check, m: &ModEntry| health_of(idx, m, c, false, &HashMap::new());
-    let found: Vec<(&ModEntry, ModHealth)> = installed.iter().filter(|m| !m.no_auto_fix)
-        .filter_map(|m| { let c = check_mod(idx, m, &mut who); Some((m, of(&c, m)?)) }).collect();
+    let of = |c: &Check, m: &ModEntry| judged(game, idx, m, c, false, &HashMap::new());
+    let found: Vec<(&ModEntry, ModHealth)> = installed.iter().filter(|m| !m.no_auto_fix).filter_map(|m| {
+        let c = check_mod(idx, m, &mut who);
+        if let Some(why) = c.harmful { notes.push(why); return None; }
+        Some((m, of(&c, m)?))
+    }).collect();
     let ready: Vec<String> = found.iter().filter(|(_, h)| h.auto).map(|(m, _)| m.id.clone()).collect();
     let done: HashSet<String> = if ready.is_empty() { HashSet::new() } else {
         fix(shared, game, &ready).map(|f| f.changed.into_iter().map(|c| c.mod_id).collect()).unwrap_or_default()
@@ -1087,12 +1361,25 @@ mod tests {
         }
         let belle = |ini: &str| { let (c, dir) = belle(ini); let _ = std::fs::remove_dir_all(dir); c };
         let c = belle("[TextureOverrideFaceBlend]\nhash = 36138f65\nvb2 = ResourceBlend\n");
-        assert_eq!((c.needs_author, c.needs[0].0.as_str()), (true, "Belle's face hangs on other bones since 3.0, and gachamod doesn't know them yet"));
+        assert_eq!((c.needs_author, c.needs[0].0.as_str()), (true, "Belle's face hangs on other bones since 3.0, so the mod looks bent in game, and gachamod doesn't know the new bones yet"));
         // her legs kept their numbers
         let c = belle("[TextureOverrideLegBlend]\nhash = f53b2eba\nvb2 = ResourceBlend\n");
         assert!(c.needs.is_empty() && c.swaps.len() == 1 && c.swaps[0].1.reviewed);
         let mt = Matcher::new("zzz", &["Piper".to_string()]);
         assert!(resolve(idx(), "764276de", Some("Piper"), &mut Who::new(&mt)).is_some_and(|h| !h.reviewed), "nobody looked at these bones");
+    }
+
+    /// The name players' answers go by (votes.rs): the same for every mod the same updates broke, and for a fixer by its link or its number.
+    #[test]
+    fn a_fix_has_one_name_whatever_mod_it_is_made_on() {
+        let name = |ini: &str| { let (c, dir) = belle(ini); let _ = std::fs::remove_dir_all(dir); name_of("zzz", idx(), &c) };
+        let leg = name("[TextureOverrideLegBlend]\nhash = f53b2eba\nvb2 = ResourceBlend\n");
+        assert_eq!(leg.as_deref(), Some("zzz/3.0/belledelicatesunlight"));
+        // from an older mod, over every update since
+        assert_eq!(name("[TextureOverrideBodyBlend]\nhash = d7ca821f\nvb2 = ResourceBlend\n").as_deref(), Some("zzz/1.1-3.0/belle"));
+        assert_eq!(name("[TextureOverrideX]\nhash = 12345678\n"), None);
+        assert_eq!((fixer_name("gi", "https://gamebanana.com/tools/16433/", 0), fixer_name("zzz", "https://github.com/x/y", 0)), (fixer_name("gi", "", 16433), None));
+        assert!(fixer_name("gi", "", 16433).unwrap().starts_with("gi/fixer/"));
     }
 
     /// Nearly every ZZZ character got the same flat normal map at some point. A mod that puts its own there puts it on everybody.
@@ -1156,7 +1443,7 @@ mod tests {
 
     #[test]
     fn swaps_keep_the_old_line_and_the_rest_of_the_file() {
-        let hop = Hop { new: "c92a17d8".into(), version: "1.1".into(), rank: 0, character: "Belle".into(), part: "Body Blend".into(), kind: "blend".into(), reviewed: true, sure: true };
+        let hop = Hop { new: "c92a17d8".into(), version: "1.1".into(), rank: 0, character: "Belle".into(), part: "Body Blend".into(), kind: "blend".into(), reviewed: true, sure: true, ..Default::default() };
         let plan: HashMap<&str, &Hop> = [("d7ca821f", &hop)].into_iter().collect();
         let text = "[TextureOverrideBelleBlend]\r\nhash = d7ca821f\r\nvb2 = ResourceBlend\r\n\r\n[ResourceBlend]\r\nhash = d7ca821f\r\n;hash = d7ca821f\r\n";
         let mut doc = crate::keys::Doc::from_bytes(text.as_bytes());
@@ -1170,7 +1457,7 @@ mod tests {
     /// The game can keep both hashes of a texture alive, one per size, so a fix never takes the old one out.
     #[test]
     fn an_old_texture_keeps_its_section_and_gets_a_second_one() {
-        let hop = Hop { new: "f2903153".into(), version: "3.5".into(), rank: 0, character: "Camellya".into(), part: "Diffuse".into(), kind: "texture".into(), reviewed: true, sure: true };
+        let hop = Hop { new: "f2903153".into(), version: "3.5".into(), rank: 0, character: "Camellya".into(), part: "Diffuse".into(), kind: "texture".into(), reviewed: true, sure: true, ..Default::default() };
         let plan: HashMap<&str, &Hop> = [("e299e4ca", &hop)].into_iter().collect();
         let old = "[TextureOverrideTexture5]\r\nhash = e299e4ca\r\nmatch_priority = 0\r\nthis = ResourceTexture5\r\n";
         let rest = "\r\n; the files\r\n[ResourceTexture5]\r\nfilename = 5.dds\r\n";
@@ -1189,7 +1476,7 @@ mod tests {
         for character in [None, Some("Yanfei")] {
             let hop = resolve(gi, "0843477b", character, &mut who).expect("Lost Prayer to the Sacred Winds");
             assert_eq!((hop.new.as_str(), hop.version.as_str(), hop.character.as_str()), ("30972da4", "4.3", ""));
-            assert_eq!(reasons(&Check { swaps: vec![("0843477b".into(), hop)], ..Default::default() }), ["Uses a hash from before 4.3"]);
+            assert_eq!(reasons(&Check { swaps: vec![("0843477b".into(), hop)], ..Default::default() }), ["The mod still points to a part from before 4.3, so that part doesn't show (hash)"]);
         }
         // most swords and spears kept theirs, and new mods still go by them
         for h in ["0e69854d", "914f8315", "1cfef8f9"] { assert!(resolve(gi, h, None, &mut who).is_none(), "{h}"); }
@@ -1201,7 +1488,7 @@ mod tests {
     fn of_several_old_hashes_of_one_part_the_newest_changes() {
         let pair = |v: &str, old: &str, new: &str| format!(r#"{{"version":"{v}","source":"a","hashes":[{{"old":"{old}","new":"{new}","character":"Nicole Demara","part":"Body","kind":"texcoord"}}],"rules":[]}}"#);
         let (older, newer, now) = ("aaaaaaaa", "bbbbbbbb", "cccccccc");
-        let idx = Index::build(&format!(r#"{{"versions":[{},{}]}}"#, pair("2.2", older, newer), pair("3.0", newer, now)), None);
+        let idx = Index::build(&format!(r#"{{"versions":[{},{}]}}"#, pair("2.2", older, newer), pair("3.0", newer, now)), Newer::default());
         let dir = std::env::temp_dir().join(format!("gachamod-fixes-{}", crate::library::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mt = Matcher::new("zzz", &["Nicole Demara".to_string()]);
@@ -1217,7 +1504,7 @@ mod tests {
 
     #[test]
     fn two_old_sizes_of_a_texture_get_one_new_section() {
-        let hop = Hop { new: "f2903153".into(), version: "3.5".into(), rank: 0, character: "Camellya".into(), part: "Diffuse".into(), kind: "texture".into(), reviewed: true, sure: true };
+        let hop = Hop { new: "f2903153".into(), version: "3.5".into(), rank: 0, character: "Camellya".into(), part: "Diffuse".into(), kind: "texture".into(), reviewed: true, sure: true, ..Default::default() };
         let plan: HashMap<&str, &Hop> = [("e299e4ca", &hop), ("e299e4cb", &hop)].into_iter().collect();
         let mut given = HashSet::new();
         let ini = |a: &str| crate::keys::Doc::from_bytes(format!("[TextureOverrideA]\nhash = {a}\nthis = ResourceA\n").as_bytes());
@@ -1468,10 +1755,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mod.ini"), ini).unwrap();
         let ef = Index::get("ef").unwrap();
-        let mt = Matcher::new("ef", &["Laevatain".to_string(), "Antal".to_string()]);
-        let c = check_dir(ef, &dir, Some(if ini.contains("fc0211d2") { "Antal" } else { "Laevatain" }), &mut Who::new(&mt));
+        let who = [("fc0211d2", "Antal"), ("957fa732", "Alesh"), ("aa4613a2", "Akekuri")].into_iter().find(|(h, _)| ini.contains(h)).map_or("Laevatain", |(_, w)| w);
+        let mt = Matcher::new("ef", &["Laevatain".to_string(), who.to_string()]);
+        let c = check_dir(ef, &dir, Some(who), &mut Who::new(&mt));
         let mut doc = crate::keys::Doc::from_bytes(ini.as_bytes());
         swap_doc(&mut doc, &plan_of(&c.swaps), &ef.counts, &mut HashSet::new());
+        cut_parts(std::slice::from_mut(&mut doc), ef);
         let _ = std::fs::remove_dir_all(&dir);
         (c, doc)
     }
@@ -1504,7 +1793,7 @@ mod tests {
         let others: String = (0..5).map(|i| format!("[TextureOverride_Component{i}]\nhash = 1000000{i}\nmatch_index_count = 60\nhandling = skip\n")).collect();
         let (c, doc) = ef_mod(&format!("{others}[TextureOverride_Component9]\nhash = aed09102\nhandling = skip\n"));
         let h = health_of(Index::get("ef").unwrap(), &ModEntry { id: "x".into(), ..Default::default() }, &c, false, &HashMap::new()).unwrap();
-        assert_eq!((h.status.as_str(), h.reasons), ("partly", vec!["1 of the mod's 6 parts has no index count, which the loader needs since 1.1".to_string()]));
+        assert_eq!((h.status.as_str(), h.reasons), ("partly", vec!["1 of the mod's 6 parts doesn't show, because the loader needs an index count for it since 1.1".to_string()]));
         assert!(String::from_utf8(doc.to_bytes()).unwrap().contains("match_index_count = 102882"));
     }
 
@@ -1522,21 +1811,134 @@ mod tests {
         // hashes of today without a count: only the counts go in
         let (c, doc) = ef_mod("[TextureOverride_Component1]\nhash = db438d56\nhandling = skip\n");
         assert_eq!((c.swaps.len(), c.counts), (0, 1));
-        assert_eq!(reasons(&c), ["Has no index counts, which the loader needs since 1.1"]);
+        assert_eq!(reasons(&c), ["Nothing of the mod shows, because the loader needs index counts since 1.1"]);
         assert!(String::from_utf8(doc.to_bytes()).unwrap().contains("match_index_count = 43044"));
     }
 
+    /// No mod since 1.1 is for Alesh, Antal or Lifeng, so their hashes come from the 1.1 fixer's table. gachamod does the fix itself
+    /// and names whose table it is.
     #[test]
-    fn an_endfield_mod_nobody_can_place_needs_its_author() {
-        // no mod for him since 1.1, so his new hashes aren't known, but the loader skips every one of these parts
-        let ini = "[TextureOverride_Component0]\nhash = fc0211d2\nhandling = skip\n[TextureOverride_Component1]\nhash = 3a512b0d\nhandling = skip\n";
+    fn a_mod_for_antal_is_fixed_here_and_names_whose_hashes_they_are() {
+        let (c, doc) = ef_mod("[TextureOverride_Component0]\nhash = fc0211d2\nhandling = skip\n[TextureOverride_Component0_LOD]\nhash = 1bef755f\nhandling = skip\n[TextureOverride_Component1]\nhash = 3a512b0d\nhandling = skip\n");
+        assert!(c.needs.is_empty(), "{:?}", c.needs);
+        let text = String::from_utf8(doc.to_bytes()).unwrap();
+        for (hash, count) in [("bc07b597", 9948), ("58b42909", 9330), ("8e5c67f6", 936)] {
+            assert!(text.contains(&format!("\nhash = {hash}\n; how many indices the game draws this part with (changed by gachamod)\nmatch_index_count = {count}\n")), "{text}");
+        }
+        let h = health_of(Index::get("ef").unwrap(), &ModEntry { id: "x".into(), ..Default::default() }, &c, false, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.reviewed, h.tool.is_none()), ("broken", true, true));
+        assert_eq!(h.credits.iter().map(|t| (t.by.as_str(), t.support.as_str())).collect::<Vec<_>>(), [("Gustav0_", "https://ko-fi.com/gustav0_")]);
+        // one by our own survey names nobody
+        let (c, _) = ef_mod("[TextureOverride_Component0]\nhash = 642e1067\nhandling = skip\n");
+        assert!(c.credits.is_empty() && !c.swaps.is_empty());
+    }
+
+    /// 1.1 cut some parts in two. With the first half alone the game's own other half shows through the mod.
+    #[test]
+    fn a_part_the_update_cut_in_two_gets_its_other_half() {
+        let old = "[TextureOverride_Component0]\r\nhash = aa4613a2\r\n$object_detected = 1\r\nif $mod_enabled && DRAW_TYPE == 4\r\n    handling = skip\r\n    run = CommandList_Draw_Component0\r\nendif\r\n\r\n; the skirt\r\n[TextureOverride_Component1]\r\nhash = 8e5fcfc7\r\nhandling = skip\r\n";
+        let (c, doc) = ef_mod(old);
+        assert!(c.needs.is_empty(), "{:?}", c.needs);
+        let text = String::from_utf8(doc.to_bytes()).unwrap();
+        let half = "endif\r\n\r\n; the other half of the same part, which the game draws by itself now (changed by gachamod)\r\n[TextureOverride_Component0_3852bca5]\r\nhash = 3852bca5\r\nmatch_index_count = 54378\r\n$object_detected = 1\r\n\
+            if $mod_enabled && DRAW_TYPE == 4\r\n    handling = skip\r\n    run = CommandList_Draw_Component0\r\nendif\r\n\r\n; the skirt\r\n[TextureOverride_Component1]\r\n";
+        assert!(text.contains(half) && text.contains("\r\nhash = a536a1d4\r\n") && text.contains("match_index_count = 2862\r\n"), "{text}");
+        // one that gachamod fixed before it knew of the other half gets it now, by itself
+        let half = &text[..text.find("\r\n; the other half").unwrap()];
+        let (c, doc) = ef_mod(&format!("{half}\r\n[TextureOverride_Component1]\r\nhash = 3623994e\r\nmatch_index_count = 60\r\nhandling = skip\r\n"));
+        assert_eq!((c.halves, c.swaps.len(), c.clean()), (1, 0, false));
+        assert_eq!(reasons(&c), ["The game draws one part of the mod in two pieces since 1.1, and gachamod's earlier fix only brought over one of them, so the original shows through"]);
+        let h = health_of(Index::get("ef").unwrap(), &ModEntry { id: "x".into(), ..Default::default() }, &c, true, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.auto, h.since.as_deref()), ("broken", true, Some("1.1")));
+        assert_eq!(String::from_utf8(doc.to_bytes()).unwrap().matches("\r\nhash = 3852bca5\r\nmatch_index_count = 54378\r\n").count(), 1);
+        // also where switching in game put its lines between the hash and the note, and however the key is written
+        let (c, doc) = ef_mod("[TextureOverride_Component0]\nHash = a536a1d4\nmatch_index_count = 2862\nif $x == 1 ; gachamod\n  ; hash = aa4613a2 (before 1.1, changed by gachamod)\n  handling = skip\nendif\n");
+        assert_eq!(c.halves, 1);
+        assert!(String::from_utf8(doc.to_bytes()).unwrap().contains("\nHash = 3852bca5\nmatch_index_count = 54378\nif $x == 1 ; gachamod\n  handling = skip\nendif"), "{:?}", doc.lines);
+        // a mod that only has the one half by its author's choice is left alone
+        let (c, _) = ef_mod("[TextureOverride_Component0]\nhash = a536a1d4\nmatch_index_count = 2862\nhandling = skip\n");
+        assert!(c.clean(), "{c:?}");
+        // done: nothing more to fix, and no third half
+        let (again, same) = ef_mod(&text);
+        assert!(again.clean() && String::from_utf8(same.to_bytes()).unwrap().matches("3852bca5").count() == 2, "{again:?}");
+        // the mod's author has both already
+        let (_, doc) = ef_mod(&format!("{old}[TextureOverride_Component0_Patched]\r\nhash = 3852bca5\r\nmatch_index_count = 54378\r\nhandling = skip\r\n"));
+        assert_eq!(String::from_utf8(doc.to_bytes()).unwrap().matches("3852bca5").count(), 1);
+        // Alesh's far-away model is a piece of its own too, and where a half starts isn't said
+        let (_, doc) = ef_mod("[TextureOverride_Component9]\nhash = 957fa732\nmatch_first_index = 0\nhandling = skip\nrun = CommandList_Draw_Component9");
+        let text = String::from_utf8(doc.to_bytes()).unwrap();
+        for (hash, count) in [("6985f42b", 1080), ("6fb8a949", 20520), ("8d591a7a", 7560)] { assert!(text.contains(&format!("\nhash = {hash}\n")) && text.contains(&format!("\nmatch_index_count = {count}\n")), "{text}"); }
+        assert_eq!((text.matches("run = CommandList_Draw_Component9").count(), text.matches("match_first_index").count()), (3, 1));
+    }
+
+    /// Every cut part is one a fix can end at, and both halves have their count.
+    #[test]
+    fn both_halves_of_a_cut_part_are_known() {
+        let ef = Index::get("ef").unwrap();
+        assert!(ef.cuts.len() >= 8);
+        for c in &ef.cuts {
+            assert!(ef.counts.contains_key(&c.part) && ef.counts.contains_key(&c.rest), "{c:?}");
+            assert!(ef.steps.values().flatten().any(|s| s.new == c.part && s.character == c.character), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn an_endfield_mod_nobody_can_place_goes_to_the_1_1_fixer() {
+        // hashes our data doesn't know, but the loader skips every one of these parts
+        let ini = "[TextureOverride_Component0]\nhash = 0badc0de\nhandling = skip\n[TextureOverride_Component1]\nhash = 0badc0df\nhandling = skip\n";
         let (c, doc) = ef_mod(ini);
-        assert!(c.needs_author && c.counts == 0);
-        assert_eq!(reasons(&c)[0], "The 1.1 update changed the model, so this mod needs an update from the author");
+        assert!(!c.needs_author && c.counts == 0);
+        assert_eq!(reasons(&c), ["A free program, EFMI - Version 1.1 Fix, may repair it for the 1.1 change"]);
+        let h = health_of(Index::get("ef").unwrap(), &ModEntry::default(), &c, false, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.since.as_deref(), h.reviewed), ("unfixable", Some("1.1"), false));
+        let tool = h.tool.unwrap();
+        assert_eq!((tool.url.as_str(), tool.by.as_str(), tool.support.as_str()), ("https://gamebanana.com/tools/22185", "Gustav0_", "https://ko-fi.com/gustav0_"));
         assert_eq!(doc.to_bytes(), ini.as_bytes());
         // a mod that only swaps textures needs no index counts
         let (c, _) = ef_mod("[TextureOverride_Texture0]\nhash = 0d1f8d95\nthis = Resource_Texture0\n");
         assert!(c.clean(), "{c:?}");
+    }
+
+    /// Genshin 4.4 gave these models other bone numbers. New hashes alone bend such a mod while it reads as fixed, so it goes to
+    /// the fixer that changes the numbers too, also when gachamod swapped the hashes before it knew that.
+    #[test]
+    fn a_genshin_mod_with_other_bones_goes_to_silentnightsounds_fixer() {
+        let check = |ini: &str, who: &str| {
+            let dir = std::env::temp_dir().join(format!("gachamod-fixes-{}", crate::library::new_id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("mod.ini"), ini).unwrap();
+            let mt = Matcher::new("gi", &[who.to_string()]);
+            let c = check_dir(Index::get("gi").unwrap(), &dir, Some(who), &mut Who::new(&mt));
+            let _ = std::fs::remove_dir_all(&dir);
+            c
+        };
+        let old = "[TextureOverrideXiaoPosition]\nhash = 7f5ef8cc\nvb0 = ResourceXiaoPosition\n[TextureOverrideXiaoBlend]\nhash = 65a5e725\nhandling = skip\nvb1 = ResourceXiaoBlend\ndraw = 24118,0\n";
+        let c = check(old, "Xiao");
+        assert_eq!(reasons(&c)[0], "A free program, Fix All Character Mods, may repair it for Xiao's 4.4 change");
+        let h = health_of(Index::get("gi").unwrap(), &ModEntry::default(), &c, false, &HashMap::new()).unwrap();
+        assert_eq!((h.status.as_str(), h.auto, h.reviewed, h.needs_author), ("unfixable", false, false, false));
+        let tool = h.tool.unwrap();
+        assert_eq!((tool.url.as_str(), tool.by.as_str(), tool.support.as_str()), ("https://gamebanana.com/tools/16433", "SilentNightSound, Gustav0_", "https://ko-fi.com/silentnightsound"));
+
+        let half = old.replace("hash = 65a5e725", "; hash = 65a5e725 (before 4.4, changed by gachamod)\nhash = 258ab074").replace("hash = 7f5ef8cc", "; hash = 7f5ef8cc (before 4.4, changed by gachamod)\nhash = 9464bf2d");
+        let c = check(&half, "Xiao");
+        assert_eq!(reasons(&c), ["A free program, Fix All Character Mods, may repair it for Xiao's 4.4 change", HALF]);
+        // the fixer changes the note along with the bones, so the mod is done then
+        assert!(check(&half.replace("hash = 65a5e725", "hash = 258ab074"), "Xiao").clean());
+        // hashes alone are enough for everybody else, and for a mod made since
+        assert!(check("[TextureOverrideLisaBlend]\nhash = de1311ae\nvb1 = ResourceLisaBlend\n", "Lisa").needs.is_empty());
+        assert!(check("[TextureOverrideXiaoBlend]\nhash = 258ab074\nvb1 = ResourceXiaoBlend\n", "Xiao").clean());
+    }
+
+    /// Each game's own fixer can be run on any mod, so there is one with a page gachamod can get it from.
+    #[test]
+    fn every_game_has_one_fixer_of_its_own() {
+        for (g, _) in DATA {
+            let main: Vec<Source> = info(g).sources.into_iter().filter(|s| s.main).collect();
+            assert!(matches!(main.as_slice(), [s] if s.url.starts_with("https://gamebanana.com/tools/") || s.url.starts_with("https://github.com/")), "{g}: {main:?}");
+            let fixer = info(g).fixer.unwrap();
+            assert!(fixer.url == main[0].url && !fixer.by.is_empty() && !fixer.name.contains('('), "{g}: {fixer:?}");
+        }
     }
 
     /// Star Rail 3.2 stopped reading a part's position buffer the way older mods hook it. New hashes alone leave such a mod
@@ -1554,7 +1956,7 @@ mod tests {
         };
         let c = check("[TextureOverrideAcheronPosition]\nhash = 45f5804b\nhandling = skip\nvb0 = ResourceAcheronPosition\nvb2 = ResourceAcheronBlend\ndraw = 59166,0\n");
         assert_eq!(c.needs.len(), 1, "{:?}", c.needs);
-        assert!(c.needs[0].0.contains("for 3.2 change") && c.needs[0].1.url == "https://gamebanana.com/tools/19559", "{:?}", c.needs);
+        assert!(c.needs[0].0.contains("for the 3.2 change") && c.needs[0].1.url == "https://gamebanana.com/tools/19559", "{:?}", c.needs);
         // one written for it hooks the blend buffer and no position at all
         let c = check("[TextureOverrideAcheronBodyBlend]\nhash = 9de39691\nhandling = skip\nvb2 = ResourceAcheronBodyBlend\n[TextureOverrideAcheronBodyTexcoord]\nhash = da5b680e\nvb1 = ResourceAcheronBodyTexcoord\n");
         assert!(c.clean(), "{c:?}");
@@ -1596,11 +1998,12 @@ mod tests {
 
     #[test]
     fn many_hashes_of_one_update_are_one_reason() {
-        let hop = |part: &str| Hop { new: "00000001".into(), version: "1.1".into(), rank: 0, character: "Laevatain".into(), part: part.into(), kind: "ib".into(), reviewed: true, sure: true };
+        let hop = |part: &str| Hop { new: "00000001".into(), version: "1.1".into(), rank: 0, character: "Laevatain".into(), part: part.into(), kind: "ib".into(), reviewed: true, sure: true, ..Default::default() };
         let of = |n: usize| Check { swaps: (0..n).map(|i| (format!("{i:08x}"), hop(&format!("component {i}")))).collect(), unknown: (1, 6), ..Default::default() };
-        assert_eq!(reasons(&of(2)), ["Uses Laevatain's component 0 hash from before 1.1", "Uses Laevatain's component 1 hash from before 1.1",
+        assert_eq!(reasons(&of(2)), ["The mod still points to Laevatain's old component 0 and component 1 from before 1.1, so those parts don't show (hashes)",
             "1 of the 6 parts can't be brought up to date, so those stay as the game draws them"]);
-        assert_eq!(reasons(&of(5))[0], "Uses 5 of Laevatain's hashes from before 1.1");
+        assert_eq!(reasons(&of(1))[0], "The mod still points to Laevatain's old component 0 from before 1.1, so that part doesn't show (hash)");
+        assert_eq!(reasons(&of(5))[0], "The mod still points to 5 old parts of Laevatain from before 1.1, so those parts don't show (hashes)");
     }
 
     #[test]
@@ -1614,7 +2017,30 @@ mod tests {
 }
 
 #[cfg(test)]
+mod table_tests;
+
+#[cfg(test)]
 mod real {
+    /// What the checks say about a folder of mod folders (the survey's inis written out): `GACHAMOD_SURVEY=<game>=<folder>`.
+    #[test]
+    #[ignore]
+    fn survey() {
+        let Some((g, dir)) = std::env::var("GACHAMOD_SURVEY").ok().and_then(|v| v.split_once('=').map(|(g, d)| (g.to_string(), d.to_string()))) else { return };
+        let idx = super::Index::get(&g).unwrap();
+        let mt = super::Matcher::new(&g, &[]);
+        let (mut mods, mut fixed, mut cut) = (0, 0, 0);
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            mods += 1;
+            let c = super::check_dir(idx, &e.path(), None, &mut super::Who::new(&mt));
+            if let Some((_, tool)) = c.needs.iter().find(|(_, t)| !t.url.is_empty()) { println!("tool {} {}", e.file_name().to_string_lossy(), tool.name); continue; }
+            if c.needs_author { println!("author {}", e.file_name().to_string_lossy()); continue; }
+            if c.swaps.is_empty() && c.counts == 0 { continue; }
+            fixed += 1;
+            cut += usize::from(c.swaps.iter().any(|(_, h)| idx.cuts.iter().any(|x| x.part == h.new)));
+        }
+        println!("{mods} mods, {fixed} gachamod fixes itself, {cut} of them with a part that was cut in two");
+    }
+
     /// `GACHAMOD_REAL_DB=<path to a copy of gachamod.sqlite> cargo test -p gacha-core real_library -- --ignored --nocapture`
     #[test]
     #[ignore]

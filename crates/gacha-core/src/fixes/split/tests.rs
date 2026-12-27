@@ -1,4 +1,4 @@
-//! split.rs: Jane's hair and arms, Belle's outfits. Owner: FIXES area.
+//! split.rs: Jane's hair and arms, Belle's outfits, Dialyn's body. Owner: FIXES area.
 
 use super::super::{check_mod, fix_dir, health_of, Check, Index, Who, DATA};
 use super::*;
@@ -226,12 +226,13 @@ fn files(name: &str, tag: u8, bones: &[[u32; 2]], index: &[u32]) -> Vec<(String,
     let each = |size: usize| (0..bones.len()).flat_map(|v| vec![tag + v as u8; size]).collect::<Vec<u8>>();
     vec![(format!("{name}Position.buf"), each(POSITION)), (format!("{name}Texcoord.buf"), each(20)), (format!("{name}Blend.buf"), blend(bones)), (format!("{name}.ib"), ib(index))]
 }
-fn belle(ini: String, more: Vec<(String, Vec<u8>)>) -> Mod {
+fn of(who: &str, ini: String, more: Vec<(String, Vec<u8>)>) -> Mod {
     let all: Vec<(&str, &[u8])> = std::iter::once(("mod.ini", ini.as_bytes())).chain(more.iter().map(|(n, b)| (n.as_str(), b.as_slice()))).collect();
     let mut j = Mod::new(&all);
-    (j.m.character, j.mt) = (Some("Belle".into()), Matcher::new("zzz", &["Belle".to_string()]));
+    (j.m.character, j.mt) = (Some(who.into()), Matcher::new("zzz", &[who.to_string()]));
     j
 }
+fn belle(ini: String, more: Vec<(String, Vec<u8>)>) -> Mod { of("Belle", ini, more) }
 fn fixed(j: &Mod) -> String {
     let db = Db::open(&j.root.join("gachamod.db")).unwrap();
     let was = j.all();
@@ -330,4 +331,65 @@ fn the_games_own_hair_is_left_to_the_game() {
     assert_eq!((j.all().len(), j.says()), (files, None));
     // hair of the mod's own, and a key that takes it off
     for j in [own("drawindexed = 13377, 0, 0\n", 3306), own("if $hair == 0\ndrawindexed = 13377, 0, 0\nendif\n", 3305)] { assert_eq!(j.says().unwrap().0, "unfixable"); }
+}
+
+// ── Dialyn's body (2.5): the same bones in another order, and only the blend's hash says so ──
+
+const DIALYN: [&str; 5] = ["af39a873", "6ff0e4ad", "ff36809b", "3f2079bc", "2e77bd1d"];
+const ORDER: &str = "Made for Dialyn before game version 2.5. The body's bones have other numbers since then, so a leg and the fingers bend the wrong way";
+fn dialyn(ini: String, bones: &[[u32; 2]]) -> Mod {
+    let index: Vec<u32> = (0..bones.len() as u32).collect();
+    of("Dialyn", ini, files("Body", 10, bones, &index))
+}
+
+#[test]
+fn another_order_of_the_bones_changes_the_blend_and_nothing_else() {
+    // three bones with a new number, one that kept its own
+    let bones = [[54, 98], [98, 0], [113, 114]];
+    let ini = part("Body", DIALYN, 3, "if $coat == 0\n\tdrawindexed = 3, 0, 0\nendif\n");
+    let j = dialyn(ini.clone(), &bones);
+    assert_eq!(j.says(), Some(("broken".into(), false, vec![ORDER.into()])));
+    let h = health_of(Index::get("zzz").unwrap(), &j.m, &j.check(), false, &HashMap::new()).unwrap();
+    assert!(!h.reviewed && !h.auto, "nobody has seen it in the game");
+    let now = fixed(&j);
+    let was = "; hash = 6ff0e4ad (before 2.5 with its bones, changed by gachamod)\nhash = 3d7e53cf\n";
+    let copy = "[ResourceBodyBlend_Body]\nstride = 32\nfilename = BodyBlend_Body.buf\n";
+    assert_eq!(now.replace(copy, "").replace("\n\n", "\n"), ini.replace("hash = 6ff0e4ad\n", was).replace("vb2 = ResourceBodyBlend\n", "vb2 = ResourceBodyBlend_Body\n"));
+    assert!(now.contains(copy), "{now}");
+    assert_eq!(j.read("BodyBlend_Body.buf"), blend(&[[62, 97], [97, 0], [114, 113]]));
+    assert!(j.all().keys().eq(["Body.ib", "BodyBlend.buf", "BodyBlend_Body.buf", "BodyPosition.buf", "BodyTexcoord.buf", "mod.ini"]));
+    assert_eq!(j.says(), None);
+
+    // what gachamod did until now: the new hash alone
+    let moved = ini.replace("hash = 6ff0e4ad\n", "; hash = 6ff0e4ad (before 2.5, changed by gachamod)\nhash = 3d7e53cf\n");
+    let j = dialyn(moved, &bones);
+    assert_eq!(j.says().unwrap().2, [ORDER, "An earlier gachamod fix changed only the hashes, so parts of this mod hang in the wrong place or are missing"]);
+    fixed(&j);
+    assert_eq!((j.read("BodyBlend_Body.buf"), j.says()), (blend(&[[62, 97], [97, 0], [114, 113]]), None));
+
+    // the updated mods don't agree about these, the game's own body settled them
+    let j = dialyn(ini, &[[18, 129], [132, 188], [189, 0]]);
+    assert_eq!(j.says().unwrap().2, [ORDER]);
+    fixed(&j);
+    assert_eq!(j.read("BodyBlend_Body.buf"), blend(&[[20, 128], [131, 189], [188, 0]]));
+}
+
+/// Every number is there before and after, so nothing in the buffers tells an updated mod from an old one. Only the old hash does.
+#[test]
+fn a_dialyn_mod_made_after_the_update_is_left_alone() {
+    let s = Index::get("zzz").unwrap().splits.iter().find(|s| s.character == "Dialyn").unwrap();
+    let mut table = s.from[0].to[0].table("*").to_vec();
+    assert!(table.iter().map(|b| b.0).eq(0..199) && table.iter().filter(|b| b.0 != b.1).count() == 33);
+    table.sort_by_key(|b| b.1);
+    assert!(table.iter().map(|b| b.1).eq(0..199));
+    let every: Vec<[u32; 2]> = (0..201).map(|b| [b, 200 - b]).collect();
+    let now = part("Body", [DIALYN[0], "3d7e53cf", DIALYN[2], DIALYN[3], DIALYN[4]], every.len(), "drawindexed = auto\n");
+    // with the blend's hash, or with the position's alone, which never changed
+    for ini in [now.clone(), now.replace("[TextureOverrideBodyBlend]\nhash = 3d7e53cf\n", "")] {
+        let j = dialyn(ini, &every);
+        let was = j.all();
+        assert_eq!(j.says(), None);
+        let db = Db::open(&j.root.join("gachamod.db")).unwrap();
+        assert!(fix_dir(&db, "zzz", &j.m, &j.check(), Index::get("zzz").unwrap()).unwrap().is_none() && j.all() == was);
+    }
 }

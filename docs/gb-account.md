@@ -49,6 +49,20 @@ Caveats, in order of weight:
    data folder. The server session stays valid until it expires (the site's logout call was not found, so don't invent
    one).
 
+### More than one account
+
+Added 24 Dec 2026 (the owner: "i dont like how it signs you out when you hit switch accounts"). Everyone who signs in stays signed in:
+each session is a sealed file of its own (`gb-accounts/<member id>.bin`), and who they are is in the setting `account.gbAccounts`.
+`gb-session.bin` is a copy of the one in use, so nothing else had to change.
+
+- `gb_switch` changes at once and asks GameBanana after. A session it no longer takes shows as ended, the member stays in the list, and a
+  click on them opens the sign-in page.
+- "Add account" opens the sign-in window with browser data of its own (`fresh_login_dir`): in the usual one the member who signed in there last
+  would be taken again without a question. The account in use stays until the new one is in.
+- "Sign out" takes the member's own session away and leaves the others.
+- Likes and thanks that gachamod remembers belong to the member (`gb.likesOf`, lib/account.ts). Follows and Remote Install stay as they are.
+- Settings files, reports and crash reports leave every one of them out.
+
 ### Sign-in through the browser
 
 Added Dec 2026. A click on Sign in tries these in order (`gb_sign_in`, `gacha_core::gb_browser`):
@@ -57,7 +71,7 @@ Added Dec 2026. A click on Sign in tries these in order (`gb_sign_in`, `gacha_co
    Floorp; the default browser first, each browser's install default before its other profiles) are read for
    `gamebanana.com` and `.gamebanana.com` cookies, one cookie set per container. The first set `whoami` accepts is
    kept like a window sign-in, with `account.gbVia` set to the browser's name. The toast and Settings say which
-   browser, and offer "Switch account" (sign out, then the window).
+   browser, and offer "Add account".
 2. **GameBanana's page in the default browser**, when that's Firefox-like. The app watches the profile folders and
    their `sessionstore-backups` (notify, no timer), and after each burst of changes to the cookie files checks any
    cookie set it hasn't tried. Ten minutes without one ends the wait with `gb-login-closed`. "Sign in here instead"

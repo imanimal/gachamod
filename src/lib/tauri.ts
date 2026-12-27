@@ -27,8 +27,9 @@ export function watchCalls(w: NonNullable<typeof watcher>) { watcher = w; }
 /** A finished call, for the console (src/dev/console): how long it took and what came back or went wrong. */
 export interface CallDone { cmd: string; args: Record<string, unknown>; ms: number; ok: boolean; result?: unknown; error?: unknown }
 const callDone = new Set<(c: CallDone) => void>();
-/** An argument they never see: a pasted API key would go out with the next report (lib/feedback.ts). */
-const SECRET_ARG: Record<string, string> = { ai_key_set: "key" };
+/** An argument they never see, since it would go out with the next report (lib/feedback.ts): a pasted API key, and
+ *  GameBanana's pairing link, whose key opens the player's Remote Install queue. */
+const SECRET_ARG: Record<string, string> = { ai_key_set: "key", gb_remote_pair: "url" };
 export function onCallDone(f: (c: CallDone) => void): () => void { callDone.add(f); return () => { callDone.delete(f); }; }
 
 /** Run a backend command. Each one is noted in lib/activity.ts while it runs, so a slow one shows what it is. */

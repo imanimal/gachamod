@@ -18,6 +18,7 @@
 // Neither does what a page or window that a press opened loads for itself (`opened`): that shows its own wait.
 // Owner: SHELL area.
 import { drawRing, flashPress, pulseRing, ringSaysBusy, type Ring } from "../ui/ring";
+import { english } from "./i18n";
 import { progressOf, stepsOf } from "./progress";
 
 /** Work shorter than this shows nothing. */
@@ -46,6 +47,9 @@ export interface Work {
 interface Running extends Work { since: number }
 /** Work that turns something on or off, or takes it away: what's on screen shows it, and a tick would say "added". */
 const NO_TICK = /set_enabled|set_part|set_var|remove|delete|trash|discard|clear|cancel|stop|undo|dismiss|hide|block|unfollow|forget|purge|reset|disable/;
+
+/** Starting and closing a game. */
+const PLAYS = /^game_(launch|cancel|close|stop)$/;
 
 /** One press and the work it started. */
 export interface Job {
@@ -192,7 +196,8 @@ function finish(job: Job) {
   job.ring = null;
   const pill = job.pill;
   if (pill) {
-    if (job.ok !== true) drop(job);
+    // words that only say what it waited for are over with it: a tick beside "Waiting" says two things
+    if (job.ok !== true || /^Waiting\b/.test(english(pill.what))) drop(job);
     else {
       pill.state = "done";
       pill.progress = pill.progress === null ? null : 1;
@@ -277,7 +282,7 @@ export function hidePill(id: number) {
 const there = (el: HTMLElement | null): el is HTMLElement => !!el && el.isConnected && el.getClientRects().length > 0 && !el.closest(".gone");
 
 /** A mod's card or its picture. A click there opens the details in the same moment, so it never shows a ring or a tick, and
- *  another click is never taken for the same one. */
+ *  another click is never taken for the same one. What its menu started gets the pill (`soon`). */
 const THUMBS = ".mod-card, .mod-card-hit, .gb-card, .gb-banner-slide";
 const isThumb = (el: Element | null) => !!el && el.matches(THUMBS);
 
@@ -285,7 +290,7 @@ function show(job: Job) {
   if (job.over || job.shown || !job.works.length) return;
   job.shown = true;
   showing.add(job);
-  if (isThumb(job.on)) { if (job.x !== null) job.told = true; }
+  if (isThumb(job.on)) { if (job.x !== null && !job.soon) job.told = true; }
   else if (job.on ? there(job.on) : job.x !== null && !job.keys) job.ring = drawRing(job.on, job.x, job.y);
   look(job);
   if (showing.size === 1) later(tick, LOOK_MS);
@@ -305,6 +310,8 @@ function look(job: Job) {
   // it says something else now (Stop): still working, and a press on it is a new one
   job.ring?.free(job.on === job.el && changed(job));
   if (!work) return;
+  // the Play button says it all by itself: no message while a game starts or closes (owner, 2026-12-25)
+  if (job.works.some((w) => w.cmd && PLAYS.test(w.cmd))) { job.told = true; if (job.pill) drop(job); return; }
   // words of its own came up on the page it's on (a Waiting, a bar): the pill would only say it again
   const ownWords = !!job.ring && job.waits >= 0 && waitsNow() > job.waits;
   if (!job.pill && !job.told && (!job.ring || job.soon || (performance.now() - job.at >= WORDS_MS && !ownWords))) {

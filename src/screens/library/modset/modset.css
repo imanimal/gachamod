@@ -1,0 +1,11 @@
+.modset-note { display: flex; align-items: flex-start; gap: var(--s-2); margin: 0; }
+.modset-note .i { flex: none; margin-top: .15em; }
+.modset-row { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.modset-row.is-pick { flex-wrap: wrap; }
+.modset-row.is-pick .seg { flex: 1 1 16rem; }
+.modset-row.is-off { opacity: .55; }
+.modset-l { display: flex; flex-direction: column; flex: 1 1 10rem; min-width: 0; }
+.modset-l .hint { margin: 0; }
+.modset-row.is-slider .cpick-range { flex: 1 1 8rem; min-width: 5rem; }
+.modset-n { flex: none; width: 3.2rem; text-align: right; font-variant-numeric: tabular-nums; }
+.modset-colour { width: 2.4rem; height: 1.8rem; }

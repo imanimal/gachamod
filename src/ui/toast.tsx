@@ -6,12 +6,15 @@
 // A toast can end its text with a place (lib/where.ts) as a link, "Settings › GameBanana › Browse", that opens it:
 // an Undo toast says where to change the thing back once the Undo is gone. The link is a button like the others for
 // Tab, F6 and the controller, and it counts toward the three lines.
+// While gachamod isn't in front (behind the game, minimized, in the tray), no toast's time runs and none is pushed out: they
+// wait until the player is back, the oldest first when there are more than fit.
 // While a mod's details are open in Mods, toasts sit above the bar at their bottom, which holds the mod's switch
 // (useToastFloor), and come back down when they close.
 // Under them, a pill says what a press is still working on (lib/clickWait.ts), with the same ring its control carries: once
 // it takes over a second, or at once when there is no control to carry it. The toast that says how it went takes its place.
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { Icon } from "./Icon";
+import { PadHint } from "./Pad";
 import { TICK } from "./ring";
 import { english, t, tb } from "../lib/i18n";
 import { onCallDone } from "../lib/tauri";
@@ -20,16 +23,22 @@ import { hidePill, onPills, onUntold, pillsNow, told, type Pill } from "../lib/c
 import { errorText, type ApiError } from "../lib/api/types";
 import type { Place } from "../lib/where";
 
-export interface ToastAction { label: string; run: () => void | Promise<void> }
-/** `keep`: newer toasts never push it out (a one-time offer); it still times out. `onEnd` runs once when it leaves
- *  for any reason: used, dismissed, timed out or pushed out. `detail`: text kept behind the toast's expand, under the
- *  message (a path, an error code, what can cause it). `place`: where the thing it talks about lives, shown as a link
- *  at the end of the text. */
-export interface ToastOpts { keep?: boolean; onEnd?: () => void; detail?: string; place?: Place }
+/** Pressed, a button is spent and its toast leaves (what it opened mustn't lie under it), unless the press gave the toast new
+ *  words (Undo turns it into Redo) or `run` says false: nothing came of it, so it can be pressed again. */
+export interface ToastAction { label: string; run: () => void | false | Promise<void | false> }
+/** A setting that stands on the message as a tickbox, beside its buttons ("Always load"). */
+export interface ToastTick { label: string; title: string; pref: { use: () => boolean }; change: (on: boolean) => void }
+/** `keep`: newer toasts never push it out (a one-time offer); it still times out, unless `stays` leaves it there until
+ *  it is closed. `onEnd` runs once when it leaves for any reason: used, dismissed, timed out or pushed out. `detail`:
+ *  text kept behind the toast's expand, under the message (a path, an error code, what can cause it). `place`: where
+ *  the thing it talks about lives, shown as a link at the end of the text. */
+export interface ToastOpts { keep?: boolean; stays?: boolean; onEnd?: () => void; detail?: string; place?: Place; tick?: ToastTick }
 /** A toast's tone: true for a failure, "info" for news that isn't a confirmation (a new version, Starting). */
 export type ToastTone = boolean | "info";
 /** `run` counts restarts of the time bar (a retoast). */
-type Toast = { id: number; text: string; detail?: string; place?: Place; bad?: boolean; info?: boolean; action?: ToastAction; more?: ToastAction; ms: number; run: number; keep?: boolean; leaving?: boolean;
+type Toast = { id: number; text: string; detail?: string; place?: Place; bad?: boolean; info?: boolean; action?: ToastAction; more?: ToastAction; tick?: ToastTick; ms: number; run: number; keep?: boolean; leaving?: boolean;
+  /** Came while nobody looked: no newer one takes its place. */
+  unseen?: boolean;
   /** It takes the place of the pill that said it was being worked on. */
   settles?: boolean };
 let next = 1;
@@ -38,12 +47,15 @@ const subs = new Set<(t: Toast) => void>();
 const updates = new Set<(id: number, patch: Partial<Toast>) => void>();
 const removers = new Set<(id: number) => void>();
 const live = new Set<number>();
+/** How often a toast got new words. */
+const turned = new Map<number, number>();
 /** The text of each toast on screen, so the same message twice refreshes the one showing instead of stacking. */
 const texts = new Map<number, string>();
 const ends = new Map<number, () => void>();
 /** A toast is gone: forget it and run its onEnd. Safe to call twice. */
 function ended(id: number) {
   live.delete(id);
+  turned.delete(id);
   texts.delete(id);
   const f = ends.get(id);
   ends.delete(id);
@@ -96,27 +108,28 @@ export function toast(text: string, tone: ToastTone = false, action?: ToastActio
   // the same message while it still shows (a retry, a key held down): restart that one, with this toast's buttons
   if (!opts?.keep && !opts?.onEnd) {
     for (const [id, t] of texts) {
-      if (t === w.text && live.has(id)) { change(id, w.text, w.detail, action, bad, more ?? null, place); return id; }
+      if (t === w.text && live.has(id)) { change(id, w.text, w.detail, action, bad, more ?? null, place, opts?.tick); return id; }
     }
   }
-  const t: Toast = { id: next++, text: w.text, detail: w.detail, place, bad, info, action, more, ms: lifetime(action, bad), run: 0, keep: opts?.keep, settles };
+  const t: Toast = { id: next++, text: w.text, detail: w.detail, place, bad, info, action, more, tick: opts?.tick, ms: opts?.stays ? Infinity : lifetime(action, bad), run: 0, keep: opts?.keep, settles };
   texts.set(t.id, w.text);
   if (opts?.onEnd) ends.set(t.id, opts.onEnd);
   subs.forEach((s) => s(t));
   return t.id;
 }
-function change(id: number, text: string, detail: string | undefined, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place) {
+function change(id: number, text: string, detail: string | undefined, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place, tick?: ToastTick) {
   told();
   texts.set(id, text);
-  updates.forEach((u) => u(id, { text, detail, place, action, bad, ms: lifetime(action, bad), ...(more !== undefined ? { more: more ?? undefined } : {}) }));
+  turned.set(id, (turned.get(id) ?? 0) + 1);
+  updates.forEach((u) => u(id, { text, detail, place, action, tick, bad, ms: lifetime(action, bad), ...(more !== undefined ? { more: more ?? undefined } : {}) }));
 }
 /** Change a toast in place (an Undo that became a Redo, a count going up) and restart its timer. `more` replaces
  *  the second button when given, null takes it away, and leaving it out keeps it. `place` is the link at the end of
- *  the new text: left out, the toast has none. False when it has gone. */
-export function retoast(id: number, text: string, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place): boolean {
+ *  the new text: left out, the toast has none, and so with `tick`. False when it has gone. */
+export function retoast(id: number, text: string, action?: ToastAction, bad = false, more?: ToastAction | null, place?: Place, tick?: ToastTick): boolean {
   if (!live.has(id)) return false;
   const w = words(text);
-  change(id, w.text, w.detail, action, bad, more, place);
+  change(id, w.text, w.detail, action, bad, more, place, tick);
   return true;
 }
 /** Take a toast away now (its button did what it offered). */
@@ -128,7 +141,15 @@ export function dismissToast(id: number) {
 // ── the floor: how far above the window's bottom edge the toasts sit, 0 for where they always are ──
 let floor = 0;
 const floorSubs = new Set<() => void>();
-const setFloor = (px: number) => { if (px === floor) return; floor = px; floorSubs.forEach((f) => f()); };
+/** One for each drawer that is open, the last one on top (a mod's details over a problem's). */
+const floors = new Map<object, number>();
+const setFloor = (of: object, px: number | null) => {
+  if (px === null) floors.delete(of); else floors.set(of, px);
+  const top = [...floors.values()].at(-1) ?? 0;
+  if (top === floor) return;
+  floor = top;
+  floorSubs.forEach((f) => f());
+};
 const onFloor = (f: () => void) => { floorSubs.add(f); return () => { floorSubs.delete(f); }; };
 
 /** Keeps the toasts above the bar `ref` is in (a drawer's footer) while it's mounted, so a toast never covers what
@@ -137,13 +158,25 @@ export function useToastFloor(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const el = ref.current?.closest<HTMLElement>(".drawer-f") ?? ref.current;
     if (!el) return;
-    const measure = () => setFloor(Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top)));
+    const measure = () => setFloor(ref, Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top)));
     // its first answer comes with the bar's own layout, before anything is painted
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     window.addEventListener("resize", measure);
-    return () => { watch.disconnect(); window.removeEventListener("resize", measure); setFloor(0); };
+    return () => { watch.disconnect(); window.removeEventListener("resize", measure); setFloor(ref, null); };
   }, [ref]);
+}
+
+// ── whether the player looks at the window ──
+const isAway = () => document.visibilityState === "hidden" || !document.hasFocus();
+const onAway = (f: () => void) => {
+  window.addEventListener("focus", f); window.addEventListener("blur", f); document.addEventListener("visibilitychange", f);
+  return () => { window.removeEventListener("focus", f); window.removeEventListener("blur", f); document.removeEventListener("visibilitychange", f); };
+};
+/** The toasts on screen: all that came while the player looked, and as many of the others as fit, the oldest first. */
+export function inView<T extends { unseen?: boolean; leaving?: boolean }>(list: T[], max = MAX): T[] {
+  let room = Math.max(1, max - list.filter((x) => !x.unseen && !x.leaving).length);
+  return list.filter((x) => x.leaving || !x.unseen || room-- > 0);
 }
 
 /** Whether what's going on with a toast keeps it up. Focus a click left behind doesn't count, only keyboard or
@@ -179,14 +212,14 @@ export const Toasts = memo(function Toasts() {
       setList((l) => {
         const shown = l.filter((x) => !x.leaving);
         // the newest ones stay, and kept ones (or one being read, opened) never go: drop the oldest of the rest
-        const keeps = (x: Toast) => !!x.keep || !!holds.current.get(x.id)?.has("open");
+        const keeps = (x: Toast) => !!x.keep || !!x.unseen || !!holds.current.get(x.id)?.has("open");
         const kept = shown.filter(keeps);
         const rest = shown.filter((x) => !keeps(x));
         const room = Math.max(0, MAX - 1 - kept.length);
         const stay = new Set([...kept, ...rest.slice(rest.length - room)]);
         const out = shown.filter((x) => stay.has(x));
         for (const x of shown) if (!stay.has(x)) { ended(x.id); holds.current.delete(x.id); }
-        return [...out, t];
+        return [...out, isAway() ? { ...t, unseen: true } : t];
       });
     };
     // a new text or button starts the time bar again (`run`), even when the text and time are the same as before
@@ -222,12 +255,17 @@ export const Toasts = memo(function Toasts() {
   const close = (id: number) => { ended(id); unhold(id); setList((l) => l.filter((x) => x.id !== id)); };
   const lift = useSyncExternalStore(onFloor, () => floor);
   const working = useSyncExternalStore(onPills, pillsNow);
+  const away = useSyncExternalStore(onAway, isAway);
 
   return (
     <div className="toasts" role="status" aria-live="polite" style={lift ? { bottom: `calc(${lift}px + var(--s-3))` } : undefined}>
-      {list.map((item) => (
-        <ToastView key={item.id} item={item} held={held.has(item.id)} hold={(why, on) => hold(item.id, why, on)}
-          close={() => close(item.id)} done={() => leaveRef.current(item.id)} />
+      {inView(list).map((item, i, all) => (
+        <Fragment key={item.id}>
+          {/* a controller's View and Y go to the newest one's button (lib/keys.ts focusToast) */}
+          {item.action && i === all.length - 1 && !working.length && <span className="toast-pad"><PadHint keys={[["view", "y"]]} /></span>}
+          <ToastView item={item} held={away || held.has(item.id)} hold={(why, on) => hold(item.id, why, on)}
+            close={() => close(item.id)} done={() => leaveRef.current(item.id)} />
+        </Fragment>
       ))}
       {together(working).map(([pill, n]) => <PillView key={`w${pill.id}`} pill={pill} n={n} />)}
     </div>
@@ -274,11 +312,11 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
   const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
   const [copied, setCopied] = useState(false);
-  const acts = !!(item.action || item.more);
+  const acts = !!(item.action || item.more || item.tick);
   const where = item.place?.text ?? "";
   // what the layout was worked out for: new words or buttons start it again
   const laid = useRef("");
-  const shape = `${item.text}\n${where}\n${item.action?.label ?? ""}\n${item.more?.label ?? ""}`;
+  const shape = `${item.text}\n${where}\n${item.action?.label ?? ""}\n${item.more?.label ?? ""}\n${item.tick?.label ?? ""}`;
 
   // new words close it again
   const words = useRef(item.text);
@@ -328,13 +366,16 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
   };
   // while its action works (putting back a whole library) the toast stays, and its button carries the ring
   const act = () => {
+    const words = turned.get(item.id) ?? 0;
+    const over = (r: void | false) => { if (r !== false && (turned.get(item.id) ?? 0) === words) done(); };
     const work = item.action!.run();
-    if (!work) return;
+    if (!work) { over(work); return; }
     hold("busy", true);
-    void work.finally(() => hold("busy", false));
+    void work.then(over).finally(() => hold("busy", false));
   };
   const icon = item.bad ? "warn" : english(item.action?.label ?? "") === "Redo" ? "redo" : item.info ? "info" : "check";
-  const folds = cut || !!item.detail;
+  // what went wrong stands there whole: only news folds its second half away
+  const folds = cut || (!!item.detail && !item.bad);
 
   return (
     <div ref={ref} className={`toast${item.bad ? " bad" : item.info ? " info" : ""}${item.action ? " act" : ""}${item.leaving ? " gone" : ""}${item.settles ? " settles" : ""}`}
@@ -345,11 +386,12 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
       {/* open, the text scrolls inside its box, so it takes focus for the arrow keys */}
       <span ref={tt} className="tt" key={item.text} tabIndex={open ? 0 : undefined}>
         {item.text}
-        {item.place && <>{" "}<button type="button" className="toast-link" title={item.place.tip} onClick={item.place.open}>{where}</button></>}
+        {item.place && <>{" "}<button type="button" className="toast-link" title={item.place.tip} onClick={() => { item.place!.open(); done(); }}>{where}</button></>}
         {item.detail && <span className="tt-detail">{item.detail}</span>}
       </span>
       {acts && (
         <span className="toast-acts">
+          {item.tick && <Tick tick={item.tick} done={done} />}
           {item.action && <button type="button" className="toast-act" onClick={act}>{item.action.label}</button>}
           {item.more && <button type="button" className="toast-act toast-more" onClick={() => { void item.more!.run(); close(); }}>{item.more.label}</button>}
         </span>
@@ -366,8 +408,20 @@ function ToastView({ item, held, hold, close, done }: { item: Toast; held: boole
         </button>
       )}
       <button type="button" className="toast-x" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={close}><Icon name="x" size={12} /></button>
-      <Life key={item.run} ms={item.ms} paused={!!item.leaving || held} onDone={done} />
+      {item.ms < Infinity && <Life key={item.run} ms={item.ms} paused={!!item.leaving || held} onDone={done} />}
     </div>
+  );
+}
+
+/** Ticked, it does what the message offers, so the message goes once the tick was seen. */
+function Tick({ tick, done }: { tick: ToastTick; done: () => void }) {
+  const on = tick.pref.use();
+  return (
+    <label className={`check toast-tick${on ? " on" : ""}`} title={tick.title}>
+      <input type="checkbox" checked={on} onChange={(e) => { const v = e.target.checked; tick.change(v); if (v) window.setTimeout(done, 900); }} />
+      <span className="check-box" aria-hidden="true"><Icon name="check" /></span>
+      <span className="check-t">{tick.label}</span>
+    </label>
   );
 }
 

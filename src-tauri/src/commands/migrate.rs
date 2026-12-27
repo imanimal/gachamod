@@ -17,7 +17,7 @@ pub struct Queued { pub queued: u32, pub notes: Vec<String> }
 pub async fn migrate_download(app: tauri::AppHandle, st: State<'_, AppState>, downloads: Vec<QueueRequest>) -> Result<Queued> {
     let mut reqs = downloads;
     let notes = gacha_core::pack::resolve(&st.http, &mut reqs).await;
-    let items: Vec<_> = { let mut q = lk(&st.queue); reqs.into_iter().map(|req| q.add(req)).collect() };
+    let items: Vec<_> = { let mut q = lk(&st.queue); reqs.into_iter().filter(|r| !gacha_core::blocked::is(r)).map(|req| q.add(req)).collect() };
     for i in &items { persist(&st.db, i); }
     if !items.is_empty() {
         st.pump.notify_one();

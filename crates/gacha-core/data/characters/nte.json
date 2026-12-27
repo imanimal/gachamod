@@ -1,0 +1,39 @@
+{
+  "about": "Other names for Neverness to Everness characters. name: GameBanana's category name. aka: full names, other spellings, pinyin as mod files use it (Xun, Xiaozhi), and the Chinese and Japanese names. Names that only differ in spaces, case or punctuation match without being listed. See docs/spec.md, Characters.",
+  "groups": [
+    { "name": "Zero", "members": ["Zero (F)", "Zero (M)"], "aka": ["MC", "Main Character", "Protagonist", "Esper Zero", "Appraiser", "异能者·零", "異能者·零", "異能者・零"] }
+  ],
+  "skip": ["NPCs and Entities"],
+  "characters": [
+    { "name": "Adler", "ids": ["033"], "aka": ["Alois V. Adler", "Adele", "阿德勒"] },
+    { "name": "Akane", "ids": ["057"], "aka": ["Akane Rin", "Mingyin", "明音凛", "明音凜", "明音"] },
+    { "name": "Aurelia", "ids": ["070"], "aka": ["Haiyue", "海月"] },
+    { "name": "Baicang", "ids": ["023"], "aka": ["白藏", "白蔵"] },
+    { "name": "Blackbird", "ids": ["042"], "aka": ["Heiyu", "黑羽", "クロバネ"] },
+    { "name": "Chaos", "ids": ["071"], "aka": ["Conrak", "Kaesi", "卡厄斯"] },
+    { "name": "Chiz", "ids": ["073"], "aka": ["Xiaozhi", "小吱", "ちぃちゃん"] },
+    { "name": "Daffodill", "ids": ["054"], "aka": ["Daffodil", "Dafudier", "达芙蒂尔", "達芙蒂爾", "ダフォディール"] },
+    { "name": "Edgar", "ids": ["021"], "aka": ["Aidejia", "埃德嘉", "エドガー"] },
+    { "name": "Ellie", "aka": ["Ellie Cordelein", "エリ"] },
+    { "name": "Elyms", "ids": ["090"], "aka": ["Yeermu", "曳尔沐", "曳爾沐", "イェルム"] },
+    { "name": "Exe", "ids": ["074"], "aka": [] },
+    { "name": "Fadia", "ids": ["039"], "aka": ["Fadia Lirnia", "Fadiya", "法帝娅", "法帝婭", "ファルディーヤ"] },
+    { "name": "Haniel", "ids": ["020"], "aka": ["Haniel Cresswell", "Haniya", "哈尼娅", "哈尼婭", "ハニア"] },
+    { "name": "Hathor", "ids": ["025"], "aka": ["Hasuoer", "哈索尔", "哈索爾", "ハソール"] },
+    { "name": "Hotori", "ids": ["052"], "aka": ["Hotori Tsukinoki", "Xun", "浔", "潯"] },
+    { "name": "Iroi", "ids": ["075"], "aka": ["Oneiroi", "Yiluoyi", "伊洛伊", "イロヒ"] },
+    { "name": "Jiuyuan", "ids": ["055"], "aka": ["九原"] },
+    { "name": "Lacrimosa", "ids": ["004", "056", "091"], "aka": ["Anhunqu", "安魂曲", "レクイエム"] },
+    { "name": "Linko", "ids": ["072"], "aka": ["Lingke", "Xiaozhen", "灵可", "靈可", "リンコ"] },
+    { "name": "Mint", "ids": ["019"], "aka": ["Bohe", "薄荷", "ミント"] },
+    { "name": "Nanally", "ids": ["010"], "aka": ["Nanally Colucci", "Nanali", "娜娜莉", "ナナリ"] },
+    { "name": "Nitsa", "ids": ["078"], "aka": ["ニーシャ"] },
+    { "name": "Sakiri", "ids": ["003"], "aka": ["Zaowu", "早雾", "早霧"] },
+    { "name": "Shinku", "ids": ["076"], "aka": ["Zhenhong", "真红", "真紅"] },
+    { "name": "Sinclair", "aka": [] },
+    { "name": "Skia", "ids": ["008"], "aka": ["翳"] },
+    { "name": "Zankou", "ids": ["036"], "aka": ["Bella", "Canhong", "残虹", "殘虹"] },
+    { "name": "Zero (F)", "ids": ["051"], "aka": ["Female Zero", "Zero Female", "FZero", "F Zero", "Female MC", "MC Female", "FMC", "MC Girl", "Female Protagonist"] },
+    { "name": "Zero (M)", "ids": ["046"], "aka": ["Male Zero", "Zero Male", "MZero", "M Zero", "Male MC", "MC Male", "MMC", "MC Boy", "Male Protagonist"] }
+  ]
+}

@@ -53,11 +53,51 @@ function savePosts(): Plugin {
   };
 }
 
+// Dev server only: a file that is deleted and written again (git apply, a merge) isn't a change to Vite, and the window kept
+// getting the old one from its memory. So a refresh compares each file the server has read with the disk first.
+function freshOnRefresh(): Plugin {
+  type Stat = { stat(path: string): Promise<{ mtimeMs: number }> };
+  const read = new Map<string, number>();
+  const written = async (file: string) => { const { stat }: Stat = await import(/* @vite-ignore */ FS); return stat(file).then((s) => s.mtimeMs, () => 0); };
+  return {
+    name: "fresh-on-refresh",
+    apply: "serve",
+    async transform(_, id) {
+      const file = id.split("?")[0]!;
+      if (!file.includes("node_modules") && !file.startsWith("\0")) read.set(file, await written(file));
+      return null;
+    },
+    configureServer(server) {
+      server.middlewares.use((incoming, _res, next) => {
+        if (!(incoming as unknown as Request).headers.accept?.includes("text/html")) return next();
+        void Promise.all([...read].map(async ([file, at]) => {
+          if (await written(file) !== at) for (const m of server.moduleGraph.getModulesByFile(file) ?? []) server.moduleGraph.invalidateModule(m);
+        })).then(() => next(), next);
+      });
+    },
+  };
+}
+
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
+
+// A released build only: src/lib/testing.ts' CAN_TEST is written into the code as `false`. The bundler keeps what stands behind a constant
+// of another module, and everything that imports, so without this the testing tools would be in every release (scripts/no-testing.mjs).
+function withoutTesting(): Plugin {
+  return {
+    name: "without-testing",
+    apply: (_, { command }) => command === "build" && !!env?.TAURI_ENV_PLATFORM,
+    enforce: "pre",
+    transform(code, id) {
+      if (!/\/src\/.+\.tsx?$/.test(id.replace(/\\/g, "/")) || !/import \{[^}]*\bCAN_TEST\b[^}]*\} from/.test(code)) return null;
+      const free = code.replace(/(import \{[^}]*?)\bCAN_TEST\b,?\s*([^}]*\} from)/, "$1$2");
+      return { code: free.replace(/\bCAN_TEST\b/g, "false"), map: null };
+    },
+  };
+}
 
 // Tauri expects a fixed port and does not want the screen cleared.
 export default defineConfig({
-  plugins: [react(), savePosts()],
+  plugins: [withoutTesting(), react(), savePosts(), freshOnRefresh()],
   clearScreen: false,
   // GACHAMOD_DEV_STILL (scripts/dev-admin.ps1): a change waits for the next refresh instead of reloading a window in use
   server: { port: 1420, strictPort: true, hmr: env?.GACHAMOD_DEV_STILL ? false : undefined, watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**", "**/work/**", "**/site/**"] } },

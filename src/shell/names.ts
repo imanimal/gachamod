@@ -10,6 +10,7 @@ import { t } from "../lib/i18n";
 import { creatorOf } from "../lib/prefs";
 import type { Route, View } from "../lib/store";
 import type { IconName } from "../ui/Icon";
+import { CAN_TEST } from "../lib/testing";
 
 export const VIEW_INFO: Record<View, { label: string; icon: IconName }> = {
   home: { label: t("Home"), icon: "home" },
@@ -23,6 +24,12 @@ export const VIEW_INFO: Record<View, { label: string; icon: IconName }> = {
 
 /** Ctrl+1 … Ctrl+6, in this order. The sidebar lists the same views but Profiles, which has its own list there. */
 export const KEY_VIEWS: View[] = ["home", "browse", "library", "downloads", "profiles", "settings"];
+
+/** The view a controller's LB (-1) and RB (1) go to from this one. */
+export function besideView(view: View, d: 1 | -1): View {
+  const at = KEY_VIEWS.indexOf(view);
+  return KEY_VIEWS[at < 0 ? (d > 0 ? 0 : KEY_VIEWS.length - 1) : (at + d + KEY_VIEWS.length) % KEY_VIEWS.length]!;
+}
 
 /** A view's label ("Mods"). */
 export function viewLabel(view: View, _game?: GameId | null): string {
@@ -42,11 +49,11 @@ const SECTIONS: Record<string, string> = {
   fun: t("Fun"), account: t("GameBanana account"), integrations: t("1-click installs and .gmod files"), ai: t("AI helper"),
   feedback: t("Feedback and privacy"), privacy: t("Usage counts and crash reports"), logs: t("Log files"),
   about: t("About and updates"), updates: t("gachamod updates"), transfer: t("Back up or move your settings"), repair: t("Repair, reset, or uninstall"),
-  launch: t("Launch"), problems: t("Problems"), fixes: t("Fixes"), conflicts: t("Conflicts"), "key-clashes": t("Key clashes"),
+  launch: t("Launch"), problems: t("Problems"), fixes: t("Broken by a game update"), fixers: t("Fixers"), ignored: t("Ignored"), "no-fix": t("No fix"), conflicts: t("Conflicts"), "key-clashes": t("Key clashes"),
   ingame: t("In game"), keylist: t("Key list in game"), reload: t("Reloading mods in game"), packs: t(".gmod files"),
   others: t("Mods from other managers"), makers: t("For mod makers"), hash: t("Find a hash"),
   disk: t("Storage"), "disk-big": t("Biggest mods"), "disk-dupes": t("Mods installed twice"), "disk-clean": t("Mods cleanup"), "disk-cache": t("Picture and window caches"),
-  "disk-backups": t("Backups"), "keylist-key": t("Key list key"), tester: t("Testing the in-game menu"), sharing: t("Sharing"),
+  "disk-backups": t("Backups"), "keylist-key": t("Key list key"), ...(CAN_TEST ? { tester: t("Testing the in-game menu") } : {}), sharing: t("Sharing"),
   history: t("History"), dev: t("Files and logs"), extensions: t("Extensions"),
 };
 /** "set-trash-days" (one setting in Settings) reads "Trash days". */

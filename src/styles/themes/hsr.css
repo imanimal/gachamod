@@ -72,7 +72,7 @@
 [data-theme="hsr"][data-theme] :is(.gb-card, .profile-card, .theme-card) { --text-3: #c3c7d4; --gold-t: #dcc4a4; }
 
 /* ── plate: dialogs, menus and list rows. Ink text, darker status colours ── */
-[data-theme="hsr"] :is(.dialog, .popover, .palette, .apptip, .ai-intro, .list-row, .set-row, .set-game, .tools-dev-row, .dl-item, .gb-file, .gb-post, .trash-item, .tp-conflict, .tp-problem, .mi-opt, .mi-key-row, .pack-mod, .set-importer, .set-pergame-r, .keys-list, .kv, .note.t-warn, .tools-blocked) {
+[data-theme="hsr"] :is(.dialog, .popover, .palette, .apptip, .ai-intro, .list-row, .set-row, .set-game, .tools-dev-row, .dl-item, .gb-file, .gb-post, .trash-item, .mi-opt, .mi-key-row, .pack-mod, .set-importer, .set-pergame-r, .keys-list, .kv, .note.t-warn, .tools-blocked) {
   color-scheme: light;
   --bg: #dadcde; --bg-2: #edefef; --surface: #dadcde; --surface-2: #cbccd0; --surface-3: #bfc0c5; --raised: #26262a;
   --line: rgb(0 0 0 / .13); --line-2: rgb(0 0 0 / .26);
@@ -198,6 +198,7 @@
   .search:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
   .search:focus-within { box-shadow: inset 0 0 0 1.5px var(--text); color: var(--text); }
   .search-k, kbd, .kbd { border-radius: 4px; background: var(--ctl-on-bg); color: var(--ctl-on-fg); font-weight: 700; box-shadow: 0 1px 0 rgb(0 0 0 / .45); }
+  .padb { --padb-fill: var(--ctl-on-bg); --padb-line: #8f9096; --padb-ink: var(--ctl-on-fg); --padb-lit-line: var(--ctl-on-bg); }
   .search-x { border-radius: 50%; }
   .field-l { font-weight: 600; color: var(--text-2); font-size: .9em; }
   .field input, .field textarea, .select select { background: var(--well); border-radius: 999px; box-shadow: inset 0 0 0 1px var(--well-line); font-weight: 500; padding: .5rem .95rem; }
@@ -287,6 +288,9 @@
   .dialog-f .btn, .drawer-f .btn { min-width: 9.5rem; }
   .dialog-f .btn-sm, .drawer-f .btn-sm { min-width: 0; }
   .dialog-f .btn-ghost, .drawer-f .btn-ghost { color: #fff; }
+  /* only the main button is filled: a second one is an outline like the quiet ones */
+  .dialog-f .btn.btn-secondary { color: #fff; background: none; box-shadow: inset 0 0 0 1px var(--ctl-line); }
+  .dialog-f .btn.btn-secondary:hover:not(:disabled) { background: var(--hover); box-shadow: inset 0 0 0 1px var(--text-2); }
 
   /* ── drawer: a dark side panel ── */
   .overlay-side { padding: 0; }

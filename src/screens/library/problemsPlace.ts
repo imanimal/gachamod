@@ -1,20 +1,29 @@
-// The way to Mods' Problems tab (Problems.tsx) and to a panel or folded list on it, for links and for the place at the
-// end of an Undo toast (lib/where.ts). Kept apart from the tab so the panels can link to their own lists without
-// importing the tab that draws them. Owner: LIBRARY area.
+// The way to Mods' Problems tab (Problems.tsx) and to a view, a kind of problem or the fixers on it, for links and for the
+// place at the end of an Undo toast (lib/where.ts). Kept apart from the tab so its parts can link there without importing
+// it. Owner: LIBRARY area.
 import { go, type Route } from "../../lib/store";
 import { place, type Place } from "../../lib/where";
 import { t } from "../../lib/i18n";
 
-/** A panel on the tab, or a folded list in one, by its element id. */
-export type ProblemsSection = "problems" | "fixes" | "fixes-muted" | "fixes-dismissed" | "conflicts" | "key-clashes";
+/** What on the tab. "problems": To fix; "fixes": the mods a game update broke; "conflicts" and "key-clashes": those kinds;
+ *  "no-fix", "ignored" and "history": the other views; "fixers": the drawer with the fixers. "fixes-muted" (Ignored now)
+ *  and "fixes-dismissed" (in that drawer) are from when the tab had a panel for each. */
+export type ProblemsSection = "problems" | "fixes" | "conflicts" | "key-clashes" | "no-fix" | "ignored" | "history" | "fixers" | "fixes-muted" | "fixes-dismissed";
+/** Every one of them, for routes from outside the app's code (lib/store.ts movedRoute) and the dev console. */
+export const PROBLEM_SECTIONS: ProblemsSection[] = ["problems", "fixes", "conflicts", "key-clashes", "no-fix", "ignored", "history", "fixers", "fixes-muted", "fixes-dismissed"];
 
-/** The Problems tab, scrolled to `section` when one is given. */
+/** The Problems tab, at `section` when one is given. */
 export const problemsRoute = (section?: ProblemsSection): Route => ({ view: "library", tab: "problems", section });
 
 /** Open the Problems tab, at `section` when one is given. */
 export const openProblems = (section?: ProblemsSection) => go(problemsRoute(section));
 
-/** Where a list on the tab is, for an Undo toast's link: problemsPlace("fixes-muted", t("Muted")) reads
- *  "Mods › Problems › Muted" and opens that list. */
+/** Open the details of what is wrong with a mod there. */
+export const openProblemOf = (modId: string) => go({ view: "library", tab: "problems", section: MOD_CARD + modId });
+/** What the section of such a route starts with. */
+export const MOD_CARD = "mod:";
+
+/** Where something on the tab is, for an Undo toast's link: problemsPlace("ignored", t("Ignored")) reads
+ *  "Mods › Problems › Ignored" and opens that view. */
 export const problemsPlace = (section: ProblemsSection, name: string): Place =>
   place(t("Mods › Problems › {list}", { list: name }), () => openProblems(section), t("Open this list"));

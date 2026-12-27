@@ -8,7 +8,7 @@
 
 /** What a gate needs on <html>, by its place here from 1, which is its query's px: every theme with a file in
  *  styles/themes, then the animation switches turned off (Interface, Backgrounds, Smooth scrolling). */
-export const GATES = ["default", "zzz", "gi", "hsr", "ww", "ef", "pp", "hi3", "dot", "clay", "motion-off", "bg-off", "scroll-off"];
+export const GATES = ["default", "zzz", "gi", "hsr", "ww", "ef", "pp", "hi3", "sp", "nte", "dot", "clay", "motion-off", "bg-off", "scroll-off"];
 const SWITCHES: Array<[gate: string, root: RegExp]> = [
   ["motion-off", /^html:is\(\[data-motion=["']?reduced["']?\],\s*\[data-motion=["']?0["']?\]\)[\s>]/],
   ["bg-off", /^html\[data-motion-bg=["']?off["']?\][\s>]/],

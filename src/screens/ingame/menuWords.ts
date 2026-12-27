@@ -5,7 +5,7 @@ import { lang, t } from "../../lib/i18n";
 
 /** Named as in `Words`. The backend fills `{n}`, always 2 or more. */
 export const menuWords = () => ({
-  none: t("None"),
+  none: t("No skin"),
   gone: t("A mod that's gone"),
   characters: t("Characters"),
   profiles: t("Profiles"),

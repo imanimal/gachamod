@@ -42,6 +42,7 @@ pub(super) fn moddeck(env: &Env) -> Vec<Source> {
         let mut s = Source::new("moddeck", "ModDeck", &["ModDeck.exe", "moddeck.exe"], &dir);
         let mods = library::mod_dirs(&env.mods);
         s.inside = mods.len() as u32;
+        settings::moddeck(&mut s, &dir, &settings, &gid);
         let here = dir.join("presets").join(&gid);
         let schemes: Vec<Value> = match read_json(&here.join("roster-presets.json")) {
             Some(v) => get(&v, "presets").and_then(Value::as_array).or_else(|| v.as_array()).cloned().unwrap_or_default(),
@@ -67,7 +68,7 @@ pub(super) fn moddeck(env: &Env) -> Vec<Source> {
                 if off_rel(rel) || library::only_off_inis(d) || named.contains(&library::display_folder(top).to_lowercase()) { continue; }
                 entries.push(Entry { refs: vec![Ref::Path(d.clone())], ..Default::default() });
             }
-            s.presets.push(Preset { name, entries });
+            s.presets.push(Preset { name, entries, ..Default::default() });
         }
         return vec![s];
     }
@@ -128,6 +129,7 @@ pub(super) fn butler(env: &Env) -> Vec<Source> {
     let Some((key, g)) = games.into_iter().find(|(_, g)| text(g, &["mods_dir"]).is_some_and(|m| same_dir(Path::new(&m), &env.mods))) else { return Vec::new() };
     let mut s = Source::new("butler", "Mod 管家", &["Mod-Manager.exe"], &dir.join("config.json"));
     s.inside = library::mod_dirs(&env.mods).len() as u32;
+    settings::butler(&mut s, &cfg, &g);
     let root = text(&g, &["xxmi_root"]).map(PathBuf::from);
     let mut libs: Vec<PathBuf> = strings(get(&g, "libs_abs")).into_iter().map(PathBuf::from).collect();
     if let Some(r) = &root { libs.extend(strings(get(&g, "libraries")).into_iter().map(|l| r.join(l))); }
@@ -145,7 +147,7 @@ pub(super) fn butler(env: &Env) -> Vec<Source> {
     let all: HashMap<String, InOrder> = read_as(&dir.join("presets.json")).unwrap_or_default();
     if let Some((_, InOrder(list))) = all.iter().find(|(k, _)| k.to_lowercase() == key) {
         for (name, p) in list {
-            s.presets.push(Preset { name: name.clone(), entries: strings(get(p, "enabled")).into_iter().map(|id| Entry { refs: vec![Ref::Rel(id)], ..Default::default() }).collect() });
+            s.presets.push(Preset { name: name.clone(), entries: strings(get(p, "enabled")).into_iter().map(|id| Entry { refs: vec![Ref::Rel(id)], ..Default::default() }).collect(), ..Default::default() });
         }
     }
     vec![s]
@@ -179,6 +181,12 @@ pub(super) fn nahida(env: &Env) -> Vec<Source> {
         // its own folder first: Mods can have another at the same path
         add_rows(&mut s.presets, rows.into_iter().flatten().flatten().map(|(p, rel)| (p, vec![Ref::Path(folder.join(&rel)), Ref::Rel(rel)])));
     }
+    if let Ok(mut st) = c.prepare("SELECT name, description FROM mod_presets WHERE game_id = ?1 OR game_id = ?2") {
+        for (name, about) in st.query_map(params![id, game], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).into_iter().flatten().flatten() {
+            if let Some(p) = s.presets.iter_mut().find(|p| p.name == name) { p.about = clean(about); }
+        }
+    }
+    settings::nahida(&mut s, &c);
     vec![s]
 }
 
@@ -304,4 +312,122 @@ pub(super) fn off_folders(env: &Env) -> Vec<Source> {
         out.push(s);
     }
     out
+}
+
+// ── managers of .pak mods (Silver Palace, Neverness to Everness) ──
+
+/// The game's project folder ("Silver Palace\SilverPalace"), which has its Content.
+fn project(env: &Env) -> Option<PathBuf> {
+    let g = crate::games::def(&env.game)?;
+    env.search.iter().filter_map(|d| g.project_in(d)).find(|p| p.join("Content").is_dir())
+}
+
+fn lying(l: crate::paks::Lying) -> Outside { Outside { dir: l.at, rel: l.rel, on: l.on, ..Default::default() } }
+
+/// What Aurora Launcher puts in front of the name of a group's folder.
+const AURORA_GROUP: &str = "AU GRP - ";
+
+/// Aurora Launcher: its mods sit in the game's `Content\Paks\AuroraMods`, in any folders. A mod that is off has
+/// ".disabled" behind its .pak. A group is a folder there, "AU GRP - <name>": the mod comes into a folder of the name, and
+/// the name is whose it is when it's a character's, else a tag. A mod's picture is its `icon.png`. Its modules are `.asi` files, off the same way,
+/// in `%APPDATA%\Aurora\UserData\ThirdParty\<game>\Modules`, copied into the game's `Everlight\Modules` for a start.
+pub(super) fn aurora(env: &Env) -> Vec<Source> {
+    let Some(p) = project(env) else { return Vec::new() };
+    let dir = p.join("Content").join("Paks").join(crate::paks::AURORA);
+    let config = settings::aurora_config(env.roaming.as_deref(), &env.game);
+    let own = env.roaming.as_ref().map(|r| r.join("Aurora").join("UserData").join("ThirdParty"));
+    let modules: Vec<PathBuf> = own.iter().flat_map(|t| [t.join(&env.game).join("Modules"), t.join("Modules")]).chain([p.join("Binaries").join("Win64").join("Everlight").join("Modules")]).filter(|d| d.is_dir()).collect();
+    // its Lua scripts lie beside its own program
+    let scripts = crate::games::uninstall_folders("Aurora Launcher", "aurora").into_iter().find_map(|d| Some(d.join("Bin").join(&env.game).join("Lua").join("ue4ss").join("Mods")).filter(|d| d.is_dir()));
+    let mut programs = crate::paks::code::lying_in(&modules);
+    programs.extend(scripts.iter().flat_map(|d| crate::paks::code::scripts_in(d)));
+    if !dir.is_dir() && config.is_none() && programs.is_empty() { return Vec::new(); }
+    let mut s = Source::new("aurora", "Aurora Launcher", &["Aurora.exe"], if dir.is_dir() { &dir } else { config.as_ref().map(|c| &c.0).or(modules.first()).or(scripts.as_ref()).unwrap_or(&dir) });
+    // gachamod's own are there too when Aurora is what loads them
+    s.outside = crate::paks::by_hand_in(&env.library, &p, crate::paks::AURORA).into_iter().map(lying).collect();
+    let m = crate::aliases::Matcher::new(&env.game, &[]);
+    for o in &mut s.outside {
+        // (with its own file in there, managers.rs finds the picture)
+        o.preview = Some(o.dir.join("icon.png")).filter(|p| p.is_file() && !o.dir.join(".aurora-source.json").is_file());
+        let Some(group) = o.rel.strip_prefix(AURORA_GROUP).and_then(|r| r.split_once('/')).map(|(g, _)| g.trim().to_string()).filter(|g| !g.is_empty()) else { continue };
+        o.rel = o.rel[AURORA_GROUP.len()..].to_string();
+        let whose = m.exact(&group);
+        s.meta.push((vec![Ref::Path(o.dir.clone())], Meta { tags: whose.is_none().then(|| group.clone()).into_iter().collect(), character: whose, ..Default::default() }));
+    }
+    s.outside.extend(programs.into_iter().map(lying));
+    settings::aurora(&mut s, env, &dir);
+    s.library = Some(dir).filter(|d| d.is_dir());
+    vec![s]
+}
+
+/// Silverium: `%APPDATA%\Silverium\config.json` `managedLibraryPath` (else its `Library`) with a folder per mod, each with
+/// `.silverium-gb.json` {gbModId, gbVersion} for one from GameBanana. A mod that is on has a copy in the game's
+/// `Binaries\Win64\SilveriumMods`.
+pub(super) fn silverium(env: &Env) -> Vec<Source> {
+    let Some(home) = env.roaming.as_ref().map(|r| r.join("Silverium")).filter(|d| d.is_dir()) else { return Vec::new() };
+    let lib = read_json(&home.join("config.json")).and_then(|c| text(&c, &["managedLibraryPath"])).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| home.join("Library"));
+    let game = project(env).map(|p| p.join("Binaries").join("Win64").join("SilveriumMods"));
+    let mut s = Source::new("silverium", "Silverium", &["Silverium.exe"], &home);
+    for d in real_subdirs(&lib) {
+        if !crate::paks::holds_set(&d) { continue; }
+        let on = game.as_ref().is_some_and(|g| g.join(name_of(&d)).is_dir());
+        if let Some(gb) = read_json(&d.join(".silverium-gb.json")).and_then(|v| text(&v, &["gbModId"])).and_then(|n| n.parse().ok()) {
+            s.meta.push((vec![Ref::Path(d.clone())], Meta { gb_id: Some(gb), ..Default::default() }));
+        }
+        s.outside.push(Outside { rel: name_of(&d), dir: d, on, ..Default::default() });
+    }
+    s.library = Some(lib);
+    settings::silverium(&mut s, &home);
+    vec![s]
+}
+
+/// Silver Palace Mod Manager: portable, a `data` folder beside its exe with `mods.json` ({key: {name, modId, charName,
+/// active}}) and the mods in `library\<key>`.
+pub(super) fn spmm(env: &Env) -> Vec<Source> {
+    let mut out = Vec::new();
+    for home in portable_homes(env, &|p| p.join("data").join("mods.json").is_file() && p.join("data").join("library").is_dir()) {
+        let data = home.join("data");
+        let Some(Value::Object(mods)) = read_json(&data.join("mods.json")) else { continue };
+        let mut s = Source::new("spmm", "Silver Palace Mod Manager", &["SilverPalaceModManager.exe"], &home);
+        for (key, v) in &mods {
+            // the key is a folder's name, never a way out of the library
+            if key.contains(['/', '\\', ':']) || key.contains("..") { continue; }
+            let dir = data.join("library").join(key);
+            if !dir.is_dir() || !(crate::paks::holds_set(&dir) || crate::paks::code::may_be(&dir)) { continue; }
+            let name = text(v, &["name"]).unwrap_or_else(|| key.clone());
+            s.meta.push((vec![Ref::Path(dir.clone())], Meta {
+                name: Some(name.clone()), gb_id: text(v, &["modId"]).and_then(|n| n.parse().ok()), author: text(v, &["author"]),
+                character: text(v, &["charName"]), nsfw: get(v, "nsfw").and_then(Value::as_bool).unwrap_or(false), ..Default::default()
+            }));
+            s.outside.push(Outside { rel: crate::install::sanitize_name(&name), dir, on: get(v, "active").and_then(Value::as_bool).unwrap_or(false), ..Default::default() });
+        }
+        s.library = Some(data.join("library"));
+        settings::spmm(&mut s, &data, &env.game);
+        out.push(s);
+    }
+    out
+}
+
+/// Mods put into the game's folder by hand, or by a manager that keeps no list of its own: for Silver Palace the plugin
+/// folder the game reads, and `~mods`, which it read until an update; for the others `~mods`, which their loaders read.
+pub(super) fn by_hand(env: &Env) -> Vec<Source> {
+    let Some(p) = project(env) else { return Vec::new() };
+    // programs and scripts beside the exe
+    let programs: Vec<Outside> = crate::paks::code::by_hand(&p).into_iter().map(lying).collect();
+    if env.game != "sp" {
+        let dir = p.join("Content").join("Paks").join("~mods");
+        if !dir.is_dir() && programs.is_empty() { return Vec::new(); }
+        let mut s = Source::new("byhand", "the game's folder", &[], if dir.is_dir() { &dir } else { &p });
+        s.outside = crate::paks::by_hand_in(&env.library, &p, "~mods").into_iter().map(lying).chain(programs).collect();
+        s.library = Some(dir).filter(|d| d.is_dir());
+        return vec![s];
+    }
+    let old = p.join("Content").join("Paks").join("~mods");
+    let mut s = Source::new("byhand", "the game's folder", &[], &p);
+    s.outside = crate::paks::by_hand(&env.library, &p).into_iter().map(lying).collect();
+    // the game doesn't load these any more
+    s.outside.extend(crate::paks::lying_in(&old).into_iter().map(|l| Outside { on: false, ..lying(l) }));
+    for o in &programs { if let Some(k) = crate::paks::code::settings::known_at(&o.dir) { s.meta.push((vec![Ref::Path(o.dir.clone())], Meta { gb_id: Some(k.page), author: Some(k.author.into()), ..Default::default() })); } }
+    s.outside.extend(programs);
+    vec![s]
 }

@@ -40,7 +40,7 @@ describe("settings search lists", () => {
     expect(pages.length).toBeGreaterThanOrEqual(15);
     expect(panels.length).toBeGreaterThan(30);
     expect(rows.length).toBeGreaterThan(50);
-    expect(lists.map((l) => l.id)).toEqual(["problems", "fixes", "conflicts", "key-clashes"]);
+    expect(lists.map((l) => l.id)).toEqual(["problems", "fixes", "conflicts", "key-clashes", "history", "fixers"]);
     expect(pages.map((p) => p.id)).toEqual(expect.arrayContaining(["mods", "ingame", "makers"]));
   });
 
@@ -100,7 +100,8 @@ describe("settings search matching", () => {
     expect(drawn("conflicts")).toContain("problems:conflicts");
     expect(drawn("key clash")).toContain("problems:key-clashes");
     expect(drawn("broken mods")).toEqual(expect.arrayContaining(["problems:problems", "problems:fixes"]));
-    expect(drawn("fixer")).toContain("problems:fixes");
+    expect(drawn("fixer")).toContain("problems:fixers");
+    expect(drawn("undo a fix")).toContain("problems:history");
     expect(drawn("game update broke")).toContain("problems:fixes");
   });
 

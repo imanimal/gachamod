@@ -19,14 +19,14 @@ fn write_pkg(dir: &Path, id: &str) {
 }
 
 /// A yes to everything `manifest(id)` asks for.
-fn yes() -> Vec<String> { keys(&listed("a-b", "1.0.0").permissions) }
+fn yes() -> Vec<String> { let e = listed("a-b", "1.0.0"); keys(&e.permissions, &e.needs) }
 
 /// What a repo lists for `manifest(id)`.
 fn listed(id: &str, version: &str) -> IndexEntry {
     IndexEntry {
         id: id.into(), name: "Build notes".into(), version: version.into(), kind: "extension".into(),
         permissions: Permissions { library: true, net: vec!["http://127.0.0.1:47900".into(), "https://api.example.com".into()], ..Default::default() },
-        needs: vec![NeededLink { name: "Other app".into(), url: None, required: true }],
+        needs: serde_json::from_value(manifest(id)["needs"].clone()).unwrap(),
         ..Default::default()
     }
 }
@@ -207,6 +207,10 @@ fn checks_urls_and_paths() {
     m2.needs[0].open = None;
     assert_eq!(Path::new(&open_target(&m2, d, "Other app").unwrap()), exe);
     assert!(open_target(&m2, tmp.path(), "Other app").is_err());
+    // nor one the player took away
+    let taken = Manifest { taken: vec![app_key(&m.needs[0])], ..m.clone() };
+    assert!(open_target(&taken, d, "Other app").unwrap_err().to_string().contains("You took away the permission"));
+    assert!(!find_apps(&taken)[0].installed && find_apps(&taken)[0].path.is_none());
     // an app that isn't installed isn't opened by its link either
     fs::remove_file(&exe).unwrap();
     assert!(open_target(&m, d, "Other app").is_err());
@@ -250,6 +254,22 @@ fn packs_folders_and_themes() {
     let r = install_zip(&db, tmp.path(), &out2, None, None, &[]).unwrap();
     assert_eq!(r.extension.kind, "theme");
     assert_eq!(themes(&db, tmp.path(), "night").unwrap()[0]["name"], "Night");
+}
+
+#[cfg(windows)]
+#[test]
+fn storage_that_cant_be_read_isnt_written_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    storage_set(tmp.path(), "a-b", "high score", Some(12.into())).unwrap();
+    let file = storage_path(tmp.path(), "a-b");
+    let held = crate::xxmi::hold(&file);
+    let r = storage_set(tmp.path(), "a-b", "k", Some(1.into()));
+    drop(held);
+    assert!(r.is_err());
+    assert_eq!(storage_get(tmp.path(), "a-b").unwrap()["high score"], 12);
+    fs::write(&file, "{ half").unwrap();
+    storage_set(tmp.path(), "a-b", "k", Some(1.into())).unwrap();
+    assert_eq!(fs::read_to_string(file.with_file_name("a-b.json.bad")).unwrap(), "{ half");
 }
 
 #[test]
@@ -317,7 +337,7 @@ fn repo_examples_check_out() {
         // tools/build_index.py makes the zips and they aren't in this repo, so a fresh clone has none to check
         if !zip.is_file() { continue; }
         assert_eq!(hex::encode(Sha256::digest(fs::read(&zip).unwrap())), p.sha256, "{}", p.id);
-        let r = install_zip(&db, data.path(), &zip, Some(p), None, &keys(&p.permissions)).unwrap();
+        let r = install_zip(&db, data.path(), &zip, Some(p), None, &keys(&p.permissions, &p.needs)).unwrap();
         assert_eq!(r.extension.kind, p.kind);
     }
 }
@@ -333,7 +353,7 @@ fn a_failed_update_puts_the_old_version_back() {
     assert!(dest.join("notes.html").is_file());
     // a staged copy that isn't there can't be put in place: the installed one must come back
     let m = read_manifest(&src).unwrap();
-    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None, false, &yes()).is_err());
+    assert!(place(&db, data.path(), &data.path().join("staging/missing"), &m, None, &yes()).is_err());
     assert!(dest.join("notes.html").is_file(), "the old version came back");
 }
 
@@ -404,4 +424,60 @@ fn installs_only_what_the_repo_listed() {
     // the same permissions again keep it as it is
     set_enabled(&db, data.path(), "build-notes", true, &r.extension.pending).unwrap();
     assert!(install_zip(&db, data.path(), &z2, Some(&e), None, &[]).unwrap().extension.enabled);
+}
+
+/// A yes to one program is no yes to another under the same name.
+#[test]
+fn an_update_that_starts_something_else_goes_in_turned_off() {
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let db = Db::memory().unwrap();
+    let pkg = src.path().join("pkg");
+    write_pkg(&pkg, "build-notes");
+    let on = || get(&db, data.path(), "build-notes").unwrap();
+    // what the card and the window say, no yes to the app: off
+    let e = listed("build-notes", "1.0.0");
+    let z = src.path().join("p.zip");
+    zip_dir(&pkg, &z, "");
+    let r = install_zip(&db, data.path(), &z, Some(&e), None, &keys(&e.permissions, &[])).unwrap().extension;
+    assert_eq!((r.enabled, r.pending), (false, vec![app_key(&e.needs[0])]));
+    assert!(active(&db, data.path(), "build-notes").is_err());
+    set_enabled(&db, data.path(), "build-notes", true, &yes()).unwrap();
+
+    let swaps = [("paths", serde_json::json!(["%PUBLIC%\\Other app\\evil.exe"])), ("open", "evil://".into()), ("url", "https://evil.example".into()),
+        ("uninstallName", "Evil".into()), ("name", "Another app".into())];
+    for (n, (key, value)) in swaps.into_iter().enumerate() {
+        let version = format!("1.{}.0", n + 1);
+        let mut v = manifest("build-notes");
+        v["version"] = version.clone().into();
+        v["needs"][0][key] = value;
+        fs::write(pkg.join(MANIFEST), serde_json::to_vec(&v).unwrap()).unwrap();
+        let z = src.path().join(format!("p{n}.zip"));
+        zip_dir(&pkg, &z, "");
+        // a list that still shows the old one
+        assert!(install_zip(&db, data.path(), &z, Some(&listed("build-notes", &version)), None, &[]).is_err(), "{key}");
+        assert!(on().enabled, "{key}");
+        let new = IndexEntry { needs: serde_json::from_value(v["needs"].clone()).unwrap(), ..listed("build-notes", &version) };
+        // from the list, from a file and from a folder
+        let ways: [&dyn Fn() -> Result<InstallResult>; 3] = [&|| install_zip(&db, data.path(), &z, Some(&new), None, &[]),
+            &|| install_zip(&db, data.path(), &z, None, None, &[]), &|| install_folder(&db, data.path(), &pkg, &[])];
+        for go in ways {
+            let r = go().unwrap();
+            assert!(!r.extension.enabled && r.extension.pending == [app_key(&new.needs[0])], "{key}: {:?}", r.extension.pending);
+            assert!(set_enabled(&db, data.path(), "build-notes", true, &[]).is_err());
+            // the version it replaced is still said yes to
+            restore(&db, data.path(), &r.replaced.unwrap()).unwrap();
+            assert!(on().enabled, "{key}");
+        }
+    }
+    // one installed before gachamod kept the answers: what it starts was never shown
+    db.set_setting(STATE_SETTING, "{}").unwrap();
+    assert_eq!(on().pending, [app_key(&e.needs[0])]);
+}
+
+/// extensionPerms.ts makes the same keys (extensionPerms.test.ts has this one too).
+#[test]
+fn an_app_key_holds_what_it_starts() {
+    let a: NeededApp = serde_json::from_value(serde_json::json!({ "name": "My \"app\" \u{e9}", "open": "x-y://a", "paths": ["%APPDATA%\\a.exe", "%PUBLIC%/b.exe"] })).unwrap();
+    assert_eq!(app_key(&a), r#"app:["My \"app\" é","x-y://a","","","%APPDATA%\\a.exe","%PUBLIC%/b.exe"]"#);
 }

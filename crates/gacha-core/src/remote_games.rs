@@ -1,4 +1,4 @@
-//! Remote game data: `curated/games.json`, read from GitHub at most once a day while Settings, Online lookups, "Game
+//! Remote game data: `curated/games.json`, read from GitHub with the other files (patches.rs) while Settings, Online lookups, "Game
 //! data" is on. It fills in a game's GameBanana page and mod loader without a new release, so a game that comes out
 //! before its modding tools (Petit Planet) can get them the day they exist. Owner: SYSTEM area.
 //!
@@ -17,13 +17,15 @@ use std::sync::RwLock;
 
 /// On main, like the hand-picked mods (src/screens/browse/bannerPicks.ts). Copies up to 1.0.0-alpha.3 read the branch
 /// animal/game-themes, so that branch has to stay while anyone runs one.
-pub const URL: &str = "https://raw.githubusercontent.com/imanimal/gachamod/main/curated/games.json";
 const BUNDLED: &str = include_str!("../../../curated/games.json");
 const SETTING: &str = "games.remote";
 /// Games the remote data may change.
 pub const REMOTE: &[&str] = &["pp"];
+/// Who a loader's package can come from: what is in it runs in the game, so only the people whose packages gachamod installs anyway
+/// (`xxmi_setup::package_repo`). Anybody else's needs a release.
+const OWNERS: &[&str] = &["SilentNightSound", "SpectrumQT", "leotorrez"];
 /// A game data file is a few hundred bytes; anything this big isn't one.
-const MAX_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_BYTES: usize = 64 * 1024;
 
 /// What the remote data says about one game. Missing fields keep the built-in value.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -69,7 +71,7 @@ fn clean(d: GameData) -> GameData {
         gamebanana_id: d.gamebanana_id.filter(|&id| id > 0),
         gb_character_category: d.gb_character_category.filter(|&id| id > 0),
         xxmi: d.xxmi.map(|x| x && !community),
-        package_repo: d.package_repo.map(|r| r.trim().to_string()).filter(|r| github_repo(r)),
+        package_repo: d.package_repo.map(|r| r.trim().to_string()).filter(|r| github_repo(r) && OWNERS.iter().any(|o| r.split('/').next().is_some_and(|w| w.eq_ignore_ascii_case(o)))),
         loader_url: d.loader_url.map(|u| u.trim().to_string()).filter(|u| loader_link(u)),
         importer,
     }
@@ -99,22 +101,7 @@ pub fn load(db: &Db) -> bool {
     apply(match saved { Some(s) if s.updated >= bundled.updated => s, _ => bundled })
 }
 
-/// Read the file from GitHub. Checks it parses before handing it back.
-pub async fn fetch(http: &reqwest::Client) -> Result<String> {
-    // the file is a few KB: nothing past this is read, and a stalled answer doesn't hang the check
-    const MAX: usize = 1 << 20;
-    let mut resp = http.get(URL).timeout(std::time::Duration::from_secs(20)).send().await?.error_for_status()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > MAX { return Err(Error::Decode("the game list is too big".into())); }
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    parse(&text)?;
-    Ok(text)
-}
-
-/// Keep a copy read by `fetch` and use it if it's the newest. True when the games changed.
+/// Keep a copy from GitHub and use it if it's the newest. True when the games changed.
 pub fn save(db: &Db, text: &str) -> Result<bool> {
     parse(text)?;
     db.set_setting(SETTING, text)?;
@@ -195,6 +182,9 @@ mod tests {
         let bad = parse(r#"{"games":{"pp":{"gamebananaId":0,"importer":"ppmi; rm","packageRepo":"../x/y",
             "loaderUrl":"https://evil.example/loader.exe"}}}"#).unwrap();
         assert_eq!(bad.games["pp"], GameData::default());
+
+        let stranger = parse(r#"{"games":{"pp":{"packageRepo":"somebody/PPMI-Package"}}}"#).unwrap();
+        assert_eq!(stranger.games["pp"].package_repo, None);
 
         let community = parse(r#"{"games":{"pp":{"importer":"3DMigoto","xxmi":true}}}"#).unwrap();
         assert_eq!(community.games["pp"].xxmi, Some(false));

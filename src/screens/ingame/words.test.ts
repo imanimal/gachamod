@@ -34,10 +34,10 @@ describe("in English", () => {
   it("says which key clashes and what it does", () => {
     expect(keys.clashText(clash({}))).toBe("Medal takes a screenshot on F7.");
     expect(keys.clashText(clash({ byDefault: true }))).toBe("Medal takes a screenshot on F7 by default.");
-    expect(keys.clashAsk(clash({ menuGames: ["zzz", "gi"] }))).toBe("Medal takes a screenshot on F7, the key that opens the skin menu.");
-    expect(keys.clashAsk(clash({ menuGames: [], keyListGames: ["zzz", "gi"] }))).toBe("Medal takes a screenshot on F7, the key that shows the key list.");
-    expect(keys.clashAsk(clash({ keyListGames: ["gi"] }))).toBe("Medal takes a screenshot on F7, the key that opens the skin menu and shows the key list.");
-    expect(keys.clashAsk(clash({ menuGames: [], profile: true }))).toBe("Medal takes a screenshot on F7, a key that switches a profile.");
+    expect(keys.clashAsk(clash({ menuGames: ["zzz", "gi"] }))).toBe("Medal takes a screenshot on F7. gachamod's skin menu in the game opens with the same key.");
+    expect(keys.clashAsk(clash({ menuGames: [], keyListGames: ["zzz", "gi"] }))).toBe("Medal takes a screenshot on F7. gachamod's key list in the game opens with the same key.");
+    expect(keys.clashAsk(clash({ keyListGames: ["gi"] }))).toBe("Medal takes a screenshot on F7. gachamod's skin menu and key list in the game open with the same key.");
+    expect(keys.clashAsk(clash({ menuGames: [], profile: true }))).toBe("Medal takes a screenshot on F7. The same key switches a profile in gachamod.");
   });
 });
 
@@ -46,6 +46,6 @@ describe("in Japanese", () => {
 
   it("leaves no English in either", () => {
     const said = [...Object.values(words.menuWords()), keys.clashText(clash({})), ...[{}, { menuGames: [], keyListGames: ["zzz", "gi"] }, { keyListGames: ["gi"] }, { menuGames: [] }].map((o) => keys.clashAsk(clash({ ...o, byDefault: true } as Partial<AppKeyClash>)))];
-    for (const s of said) expect(s.replace(/Medal|F7|MOD|\{n\}/g, "")).not.toMatch(/[a-z]/i);
+    for (const s of said) expect(s.replace(/Medal|gachamod|F7|MOD|\{n\}/g, "")).not.toMatch(/[a-z]/i);
   });
 });

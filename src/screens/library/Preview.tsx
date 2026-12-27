@@ -44,6 +44,7 @@ export function Preview({ src, thumb: listed, className, blur, icon = "image", a
   const v = src && !useThumb ? versions.get(src) : undefined;
   const url = base && v && !/^(data|blob):/.test(base) ? `${base}${base.includes("?") ? "&" : "?"}v=${v}` : base;
   const [broken, setBroken] = useState(false);
+  const [noFace, setNoFace] = useState<string | null>(null);
   useEffect(() => { setBroken(false); }, [url]);
   return (
     <span className={`mod-img${blur ? " is-blurred" : ""}${className ? ` ${className}` : ""}`}>
@@ -52,7 +53,7 @@ export function Preview({ src, thumb: listed, className, blur, icon = "image", a
         : portrait || label
           ? <span className="mod-img-none mod-img-stand" aria-hidden="true">
               {label && <span className="mod-img-ghost">{label}</span>}
-              {portrait ? <LazyImg className="mod-img-portrait" src={portrait} alt="" decoding="async" draggable={false} /> : <Icon name={icon} />}
+              {portrait && noFace !== portrait ? <LazyImg className="mod-img-portrait" src={portrait} alt="" decoding="async" draggable={false} onError={() => setNoFace(portrait)} /> : <Icon name={icon} />}
             </span>
           : <span className="mod-img-none" aria-hidden="true"><Icon name={icon} /></span>}
     </span>

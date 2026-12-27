@@ -41,7 +41,7 @@ the code of the version named (for SkinSelectImpact, in its program file); "our 
 | Integrated Mod Manager (uyujkk) | GI, HSR, ZZZ, WW, EF | Its own folder; on mods are links in Mods | Its own database | page 2026-12-17 | github.com/uyujkk/Integrated_Mod_Manager | linked | Our notes; only the linked folder is read, not its database |
 | No Reload Mod Manager | GI, HSR, ZZZ, EF | `Mods\_MANAGED_\group_<n>\<mod>`, inis rewritten with slot gates (one mod per group shows) | `%APPDATA%\com.aglg\No Reload Mod Manager\shared_preferences.json`, slots in d3dx_user.ini | 3.3.2 | github.com/Aglglg/No-Reload-Mod-Manager | nrmm | Its code, 3.3.2: folders and files. Real rewritten inis vary |
 | FlairX Mod Manager | GI, HSR, ZZZ, WW, HI3 | In Mods, DISABLED_; `mod.json` | Its own XXMI copy (not brought over) | page 2026-12-17 | github.com/Dyendless | flairx | Our notes |
-| Hestia | EF, ZZZ, WW | In Mods; off = files moved into `<mod>\DISABLED_BY_HESTIA`; `⬢HESTIA\metadata.json` | Profiles are full copies of Mods (not brought over) | 1.10.1 | github.com/HenryNugraha/Hestia | hestia | Our notes |
+| Hestia | EF, ZZZ, WW | In Mods; off = files moved into `<mod>\DISABLED_BY_HESTIA`; `⬢HESTIA\metadata.json` | `%APPDATA%\Hestia\hestia.toml` (settings). Profiles are full copies of Mods (not brought over) | 1.10.1 | github.com/HenryNugraha/Hestia | hestia | Our notes |
 | d3dxSkinManage-Plus | GI, HSR, ZZZ, WW | Deployed copies in Mods with `.d3dxmeta\info.json`; its library keeps every mod packed in containers | Beside the app or `%LOCALAPPDATA%\d3dxSkinManage-Plus` (`data\mod_index.db`, `data\presets.json`) | V1.1.2 | github.com/CHN-HelloWorld/d3dxSkinManage-Plus | d3dxplus | Our notes; only deployed mods come in, packed ones and presets need its SQLite index |
 | d3dxSkinManage | GI, HSR, ZZZ | Its own 3DMigoto per user `home\<user>\work\Mods\<SHA>` (`disabled-<SHA>`), and mods put there by hand as `_<name>`; every mod packed in `resources\mods\<SHA>` | Portable: `home\<user>\modsIndex\*.json`, `configuration`, `resources\preview` | 1.6.4 | github.com/numlinka/d3dxSkinManage | d3dxsm | Its code, 1.6.4. Real archives are 7z |
 | ModDeck | ZZZ, HSR, WW, EF (and custom) | In Mods `<Character>\<mod>`, DISABLED_ | `%APPDATA%\ModDeck` (portable `ModDeck-data`): `settings.json`, roster schemes, per-mod variant presets (option values) | 3.2.0 | github.com/yuzhoujun/ModDeck | moddeck | Our notes |
@@ -51,6 +51,42 @@ the code of the version named (for SkinSelectImpact, in its program file); "our 
 | Simple ModSwapper | GI, HSR | On in Mods, off moved to `disabledMods` beside it | Profiles (format unknown, not brought over) | 3.0 | closed (GameBanana 17221) | modswapper | Our notes; its profiles aren't read |
 | EFMI Mod Manager | EF | On in Mods, off moved to `Disabled_Mods` beside it | None | 2.0 | closed (GameBanana 22938) | efmimm | Our notes |
 | Modmanager (Regalomalo) | GI | On in Mods, off in `Mods Disabled` beside it | None | 2024-10 | closed (GameBanana 18141) | modmanager | Our notes |
+| Aurora Launcher | SP, NTE | In the game: `Content\Paks\AuroraMods\<any folders>` of its project folder (`SilverPalace`, `Client\WindowsNoEditor\HT`); off = `X.pak.disabled`. Its modules (`.asi`): `%APPDATA%\Aurora\UserData\ThirdParty\<sp or nte>\Modules`, off = `X.asi.disabled`; its Lua scripts: `ue4ss\Mods` in its program folder; each comes in as a mod of its own; a group is a folder `AU GRP - <name>`; `.aurora-source.json` (GameBanana id, name, author), `icon.png` | `%APPDATA%\Aurora\UserData\config.json` (notes, names, settings) | 2.4.1 | github.com/Daturaxoxo/Aurora | aurora | Its code, 2.4.1; its settings, groups, and notes from the code of 2026-12-24 |
+| Silverium | SP | `%APPDATA%\Silverium\Library\<mod>` (or `managedLibraryPath`), `.silverium-gb.json`; on = a copy in the game's `Binaries\Win64\SilveriumMods` | `%APPDATA%\Silverium\config.json`, `library-db.json` (names, characters, notes, tags, favourites, presets) | 2.1.0 | github.com/Three2001/Silverium---open-source | silverium | Its code, 2.1.0 |
+| Silver Palace Mod Manager | SP | Portable: `data\library\<key>` | `data\mods.json`, `data\config.json` beside its exe | 1.3.0 | github.com/azuretilt7/Silver-Palace-Mod-Manager | spmm | Its code, 1.3.0 |
+| Put in the game's folder by hand, or by a manager without a list of its own | SP, NTE | NTE: `HT\Content\Paks\~mods`. SP: `SilverPalace\Mods\SpLocalContent\Content\Paks\WindowsClient`, and `Content\Paks\~mods`, which the game stopped reading. Both: `.asi` files in `Binaries\Win64` and its `plugins`, scripts in `Binaries\Win64\ue4ss\Mods` (on with enabled.txt or in mods.txt) | None | | | byhand | Mod pages |
+| None: a loader unpacked by hand (GIMI, SRMI, ZZMI, WWMI, HIMI, EFMI, another 3DMigoto) | XXMI games, and community games that are set up | In its own Mods, DISABLED | `d3dx.ini` (`target`: which game), `d3dx_user.ini` (option values) | GIMI, SRMI, ZZMI, WWMI as XXMI has them, 2026-12 | | loader | Their d3dx.ini |
+| None: a Mods folder called after its game ("ZZZ Mods", `Genshin Impact\Mods`), no loader beside it | XXMI games, and community games that are set up | In it, DISABLED; without one that is off all come in off | None | | | | |
+| ARG Mod Manager | XXMI games, NTE, SP | For SP it manages Aurora's folder; for XXMI games Mods, DISABLED_ | Its presets (not brought over) | 0.6.2 | closed (GameBanana 25438) | aurora | Its page |
+
+## Settings, notes and groups
+
+What else a manager knows comes over in the same click where gachamod has a place for it (`migrate/settings.rs`; tests with
+files in each manager's own shape: `migrate/settings_tests.rs`). The page names it before the click, and Undo puts every
+value back. Only what the player changed in the manager counts, and nothing they have set in gachamod is written over.
+Read in each manager's code on 2026-12-24.
+
+| Manager | Comes over | Stays there |
+| --- | --- | --- |
+| Aurora Launcher | Notes and names the player typed, groups (the character, else a tag), GameBanana link, author, `icon.png`; language, window zoom, ReShade presets, OptiScaler's settings; on Linux the Epic launcher picked | Launch arguments (its own words, which it writes into `Engine.ini`, where they stay), start method, screenshots marked as favourites, its look, how its lists are sorted |
+| Silverium | Names, characters, favourites, tags, notes, authors, pictures, presets with their description; language, adult mods hidden, the player's own ReShade presets, launch arguments (ticked) | Whether ReShade or OptiScaler was on, changes to the game's settings, characters the player added, the key of its menu |
+| Silver Palace Mod Manager | Adult mods hidden, new mods stay off, several mods at once | - |
+| JASM, JASM+ | Language, light or dark, hidden and turned-off characters | Pinned characters, characters the player added, commands (they start programs) |
+| Integrated Mod Manager | Keys of presets, language, adult mods hidden, automatic reload off | Categories of the player's own, how many downloads run at once |
+| XX Mod Manager | Light look | Its plugins' settings |
+| WZMM | Language, adult mods hidden, favourite authors (by their GameBanana number) | Its list of useful mods, its colours |
+| ModDeck | Hidden characters, language, launch arguments (ticked) | The order of characters and mods, notes on characters |
+| Mod 管家 | Pictures the player gave mods, light look | Pinned characters, photo settings, tools |
+| Nahida Desktop | Descriptions of presets, language, light or dark, window zoom | Backups, downloads, its tools. Its table also holds passwords and tokens: only the three keys are asked for |
+| Hestia | Language, window zoom, new mods stay off | Profiles (full copies of Mods), tools |
+| Fairy's Secret Folder | From its backup file: language, window zoom | Its look, the photo tool |
+| XXMI Launcher | Nothing to bring: gachamod reads and writes its settings as they are (`launch.rs`) | - |
+| GMM, GB Mod Manager, Eous Modify, GIMM | Nothing: beyond the mods and presets they keep only folders and programs to start | - |
+| No Reload Mod Manager, d3dxSkinManage, HoyoModManagerGo, SkinSelectImpact, EMMM, WuWa Mod Manager, Peaky, ZZZ ModManager | Nothing: No Reload Mod Manager and d3dxSkinManage keep only the keys and look of their own window; WuWa Mod Manager keeps none | Peaky's language and HoyoModManagerGo's light look sit in stores gachamod doesn't read. SkinSelectImpact and EMMM are closed: their settings weren't looked into |
+
+Never taken: accounts, keys and tokens, telemetry, a switch that shows adult mods, and programs or commands to start.
+A ReShade or OptiScaler switch stays off, since each needs the player's yes to its warning; paths and plugin switches in
+OptiScaler's file are set to `auto`, since they load other files.
 
 ## In Mods, DISABLED: nothing more to read
 

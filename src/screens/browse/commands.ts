@@ -1,4 +1,4 @@
-// What Browse adds to the global search: "Search GameBanana for <text>", the creators you follow, and
+// What Browse adds to the global search: "Search GameBanana for <text>", or "Open this mod" for a link, the creators you follow, and
 // "<character> mods online" for every character of the current game. Owner: BROWSE area.
 import type { GameState } from "../../lib/api";
 import { charNoun } from "../../lib/games";
@@ -8,6 +8,7 @@ import { registerCommands, type Command } from "../../lib/search";
 import { go } from "../../lib/store";
 import { menuFor } from "../../ui/ContextMenu";
 import { openCreator } from "./actions";
+import { linkInSearch } from "./links";
 import { gameShort } from "../../lib/games";
 import { t } from "../../lib/i18n";
 
@@ -16,6 +17,8 @@ export function registerBrowseCommands(game: GameState | null): () => void {
     registerCommands("browse-search", (query) => {
       const q = query.trim();
       if (!q || !game) return [];
+      const link = linkInSearch(q);
+      if (link) return [{ id: "browse-link", title: link.title, section: "Online", icon: link.icon, keywords: q, hint: link.hint, run: link.run }];
       return [{
         id: "browse-search", title: t("Search GameBanana for \"{q}\"", { q }), section: "Online", icon: "browse",
         keywords: `${q} gamebanana online browse find download mods skins`, hint: gameShort(game), fallback: true,

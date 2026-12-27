@@ -80,6 +80,9 @@ export function record(op: Omit<Op, "at">, quiet = false): Entry {
   return e;
 }
 
+/** An undo or redo as a toast's button runs it: one that didn't work leaves the button there. */
+export const worked = (step: Promise<boolean>): Promise<void | false> => step.then((ok) => (ok ? undefined : false));
+
 // each entry's toast, so undoing from the keyboard or the title bar turns that same toast into Redo
 const toastOf = new Map<number, number>();
 /** Tie a quietly recorded entry to the toast that offers its Undo (one with other buttons too, like a fix run's View
@@ -87,13 +90,13 @@ const toastOf = new Map<number, number>();
 export function linkToast(e: Entry, id: number) { toastOf.set(e.id, id); }
 /** Offer Undo for a quietly recorded entry in a toast with words of its own. Undone from anywhere, it turns into Redo. */
 export function toastUndo(e: Entry, text: string, more?: ToastAction): number {
-  const id: number = toast(text, false, { label: t("Undo"), run: () => undo(e, id).then(() => {}) }, more);
+  const id: number = toast(text, false, { label: t("Undo"), run: () => worked(undo(e, id)) }, more);
   linkToast(e, id);
   return id;
 }
 function show(e: Entry, text: string, label: "Undo" | "Redo", toastId?: number) {
   let id = toastId ?? toastOf.get(e.id) ?? 0;
-  const action = { label: label === "Undo" ? t("Undo") : t("Redo"), run: () => (label === "Undo" ? undo(e, id) : redo(e, id)).then(() => {}) };
+  const action = { label: label === "Undo" ? t("Undo") : t("Redo"), run: () => worked(label === "Undo" ? undo(e, id) : redo(e, id)) };
   // where to change it back later goes with Undo; once undone, the change is gone and so is the link
   const place = label === "Undo" ? e.place : undefined;
   // the toast's other buttons (View mod, a second Undo) belong to what it said before, so they go

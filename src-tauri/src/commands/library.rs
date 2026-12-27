@@ -14,7 +14,10 @@ fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
 #[tauri::command]
 pub async fn library_scan(st: State<'_, AppState>, game: String) -> Result<Vec<ModEntry>> {
     let db = st.db.clone();
-    blocking_job("library_scan", move || library::scan(&db, &game)).await
+    blocking_job("library_scan", move || {
+        gacha_core::live::on_by_default(&*lock(&db)?, &game);
+        library::scan(&db, &game)
+    }).await
 }
 
 #[tauri::command]
@@ -34,6 +37,20 @@ pub async fn mod_get(st: State<'_, AppState>, game: String, id: String) -> Resul
 pub async fn mods_overlapping(st: State<'_, AppState>, game: String, ids: Vec<String>, others: Vec<String>) -> Result<Vec<String>> {
     let db = st.db.clone();
     blocking_job("mods_overlapping", move || { let r = lock(&db)?.reader()?; library::overlapping(&r, &game, &ids, &others) }).await
+}
+
+/// The mods of `ids` that can be on together, the first named winning over the ones after it ("Turn all on" in Downloads).
+#[tauri::command]
+pub async fn mods_together(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<Vec<String>> {
+    let db = st.db.clone();
+    blocking_job("mods_together", move || { let r = lock(&db)?.reader()?; Ok(library::together(&r, &game, &ids)?.0) }).await
+}
+
+/// For each of `ids` that is off while another skin of its character is on: that one's id.
+#[tauri::command]
+pub async fn mods_off_for(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<std::collections::HashMap<String, String>> {
+    let db = st.db.clone();
+    blocking(move || { let r = lock(&db)?.reader()?; library::off_for(&r, &game, &ids) }).await
 }
 
 #[tauri::command]
@@ -125,11 +142,11 @@ pub async fn mods_remove(st: State<'_, AppState>, game: String, ids: Vec<String>
     let db = st.db.clone();
     let data = st.data_dir.clone();
     let later = db.clone();
-    let change = blocking_job("mods_remove", move || library::remove(&*lock(&db)?, &data, &game, &ids, "removed")).await?;
-    // what waits for Undo goes to the Recycle Bin once that time has passed, also when nothing lists the trash then
+    let change = blocking_job("mods_remove", move || library::remove_shared(&db, &data, &game, &ids)).await?;
+    // what waits for Undo goes once that time has passed, also when nothing lists the trash then
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(library::UNDO_SECS as u64 + 5)).await;
-        let _ = blocking(move || library::purge_expired(&*lock(&later)?)).await;
+        let _ = blocking(move || library::purge_expired_shared(&later)).await;
     });
     Ok(change)
 }
@@ -149,7 +166,7 @@ pub async fn trash_restore(st: State<'_, AppState>, id: i64) -> Result<ModChange
 #[tauri::command]
 pub async fn trash_purge(st: State<'_, AppState>, id: Option<i64>) -> Result<u64> {
     let db = st.db.clone();
-    blocking_job("trash_purge", move || library::trash_purge(&*lock(&db)?, id)).await
+    blocking_job("trash_purge", move || if id.is_some() { library::trash_purge(&*lock(&db)?, id) } else { library::purge_expired_shared(&db) }).await
 }
 
 #[tauri::command]
@@ -168,6 +185,13 @@ pub async fn characters_sync(st: State<'_, AppState>, game: String, list: Vec<Ch
 pub async fn mods_mark_updates(st: State<'_, AppState>, game: String, ids: Vec<String>) -> Result<()> {
     let db = st.db.clone();
     blocking(move || library::mark_updates(&*lock(&db)?, &game, &ids)).await
+}
+
+/// Set or take away the GameBanana pages of mods (library/pages.rs).
+#[tauri::command]
+pub async fn mods_set_pages(st: State<'_, AppState>, game: String, links: Vec<library::PageLink>, itself: bool) -> Result<Vec<ModEntry>> {
+    let db = st.db.clone();
+    blocking(move || library::set_pages(&*lock(&db)?, &game, &links, itself)).await
 }
 
 /// Copy an image file into the mod's folder as its preview.
@@ -237,7 +261,10 @@ pub async fn mod_fetch_preview(st: State<'_, AppState>, game: String, id: String
 #[tauri::command]
 pub async fn archive_list(st: State<'_, AppState>, game: Option<String>) -> Result<Vec<library::ArchiveEntry>> {
     let db = st.db.clone();
-    blocking_job("archive_list", move || library::archive_list(&*lock(&db)?, game.as_deref())).await
+    blocking_job("archive_list", move || {
+        let _ = gacha_core::progress::aside(0.0, 0.9, || library::purge_expired_shared(&db));
+        library::archive_list(&*lock(&db)?, game.as_deref())
+    }).await
 }
 
 /// Forget removed mods for good ("t<trash id>" / "a<archive id>" keys). With `recycle`, files of mods with no

@@ -4,14 +4,17 @@
 // before this page is there (src-tauri firstscreen.rs); where it has none (Linux, a browser, a page loaded again) the page
 // shows it itself. Owner: SHELL area.
 import { ICONS } from "../ui/icons";
-import { fade, blank, pixels, plate, stillOf, TAU, type G } from "./draw";
-import { loadIntro, lookNow, startSeed } from "./splash";
+import { atOnce, fade, blank, layAt, pixels, plate, stillOf, TAU, type G, type Steps } from "./draw";
+import { living, type Living } from "./living";
+import { firstUp, loadIntro, lookNow, startSeed } from "./splash";
 import { readTint } from "./tint";
 import { pickTip, startTip, type Tip } from "./tips";
-import type { First, Font, View } from "./types";
+import type { First, Font, Layer, View } from "./types";
 
 /** The part of the ring that is lit, and how strong the rest is (kit.css .spin). */
-const LIT = 0.32, REST = 0.26;
+const LIT = 0.32, REST = 0.26, TURN = 0.7;
+/** How much of a turn a running light (First.ring `lit`) takes to come up (firstscreen.rs FRONT). */
+const FRONT = 0.02;
 /** The most room a line of the tip takes, and the words' part of the window either side of its middle (in `u`, like everything about them). */
 const ROOM = 544, HALF = 312;
 
@@ -128,13 +131,57 @@ export interface Drawn {
   k: number;
   /** The window as the opening finds it, what is under each thing that moves, and the part with the words, whose left top corner is at `at`. */
   all: HTMLCanvasElement; under: HTMLCanvasElement[]; words: HTMLCanvasElement; at: [number, number];
+  /** What lies over them all: the pictures that turn and breathe, and what the running light shows. None with animations off. */
+  layers: Array<Over & { of: Layer }>; lit?: Over;
+  /** The painting in its parts, and the marks that go over it (`enliven`). Where there are to be any the words are on nothing. */
+  cloths: Over[]; streams: HTMLCanvasElement[];
+}
+/** A picture with holes and its box in the window, in the screen's pixels. */
+export interface Over { pic: HTMLCanvasElement; box: [x: number, y: number, w: number, h: number] }
+
+/** One step after the other, each a task of its own, with what it painted on its canvas before the next begins. */
+async function paced<T>(steps: Steps<T>): Promise<T> {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+    if (s.value) (await createImageBitmap(s.value, 0, 0, 1, 1)).close();
+    await new Promise((r) => { setTimeout(r); });
+  }
 }
 
-/** Draw the first screen before opening `id` (null: none) for a window of W x H. */
-export async function drawFirst(id: string | null, W: number, H: number, k: number, seed: number, tip: Tip): Promise<Drawn> {
-  const v: View = { W, H, ...lookNow(id), seed }, { u } = v, f = (id ? (await loadIntro(id)).first : undefined)?.(v) ?? plain(v);
+/** A cloth's picture has no more pixels than one of the whole window with this many: in a very sharp window it's drawn larger than it is. */
+const MOST = 3.8e6;
+
+/** What a part of it paints in its box, on a picture of its own. `q`: pixels to a CSS pixel on that, if it isn't the window's. */
+function* over(b: Pick<Layer, "x" | "y" | "w" | "h" | "draw">, k: number, q = k): Steps<Over> {
+  const box = pixels(b, k), [pic, p] = blank(Math.ceil(box[2] * q / k), Math.ceil(box[3] * q / k), true);
+  p.setTransform(q, 0, 0, q, -box[0] * q / k, -box[1] * q / k);
+  for (const _ of b.draw(p) ?? []) yield pic;
+  yield pic;
+  return { pic, box };
+}
+
+/** Does its painting live, once it's there in parts? */
+const lives = (f: First) => moving() && !!f.cloths?.length;
+/** Does something move under the words? Then they are a picture with holes. */
+export const underWords = (f: First) => lives(f) || (moving() && !!f.layers?.some((l) => l.stands));
+
+/** The painting in its parts, for one that lives. It takes long, so the picture is up before. */
+export async function enliven(d: Drawn, calm = false): Promise<void> {
+  const { first: { cloths = [], streams = [], layers = [] }, k } = d, work = calm ? paced : atOnce, q = Math.min(k, Math.sqrt(MOST / (d.W * d.H)));
+  if (!lives(d.first)) return;
+  const parts: Over[] = [];
+  for (const c of cloths) parts.push(await work(over(c, k, c.solid ? k : q)));
+  for (const l of layers) if (l.on !== undefined) d.layers.push({ ...await work(over(l, k)), of: l });
+  d.streams = streams.map((s) => { const [pic, p] = blank(Math.ceil(s.w * k) * s.kinds, Math.ceil(s.h * k), true); p.setTransform(k, 0, 0, k, 0, 0); s.draw(p); return pic; });
+  d.cloths = parts;
+}
+
+/** Draw the first screen before opening `id` (null: none) for a window of W x H. `calm`: the page is in use and goes on meanwhile. */
+export async function drawFirst(id: string | null, W: number, H: number, k: number, seed: number, tip: Tip, calm = false): Promise<Drawn> {
+  const v: View = { W, H, ...lookNow(id), seed }, { u } = v, f = (id ? (await loadIntro(id, seed)).first : undefined)?.(v) ?? plain(v);
   await Promise.all([[f.name.font, "gachamod"], [f.tip.font, tip.text], [f.key.font, tip.text]].map(([font, text]) => document.fonts.load(css(font as Font), text as string))).catch(() => {});
-  const { all, under } = stillOf(f, W, H, k);
+  const work = calm ? paced : atOnce, { all, under } = await work(stillOf(f, W, H, k, !moving()));
   // in the page while the words are set, whose language picks the fonts for Chinese, Japanese and Korean
   const desk = document.createElement("div"), [ruled, ruler] = blank(1, 1, true);
   desk.hidden = true;
@@ -144,7 +191,7 @@ export async function drawFirst(id: string | null, W: number, H: number, k: numb
   const half = Math.min(HALF * u, W / 2), top = Math.max(0, H / 2 + (f.name.y - 34) * u), bottom = Math.min(H, H / 2 + (f.tip.y + (tipLines.length - 1) * f.tip.lead + 50) * u);
   const [x, y, w, h] = pixels({ x: W / 2 - half, y: top, w: 2 * half, h: bottom - top }, k), [words, g] = blank(w, h, true);
   desk.append(words);
-  g.drawImage(all, -x, -y);
+  if (!underWords(f)) g.drawImage(all, -x, -y);
   // what moves lies over the words, and is there as it starts
   const parts = (f.moves ?? []).map((m, i) => ({ m, below: under[i]!, box: pixels(m, k) }));
   for (const { below, box: [left, top] } of parts) g.drawImage(below, left - x, top - y);
@@ -153,7 +200,12 @@ export async function drawFirst(id: string | null, W: number, H: number, k: numb
   desk.remove();
   for (const { below, box: [left, top] } of parts) below.getContext("2d")!.drawImage(words, x - left, y - top);
   for (const { m, below } of parts) paint(g, m, below, k, moving() ? 0 : null, -x, -y);
-  return { first: f, W, H, u, k, all, under, words, at: [x, y] };
+  const d: Drawn = { first: f, W, H, u, k, all, under, words, at: [x, y], layers: [], cloths: [], streams: [] };
+  if (!moving()) return d;
+  const { layers = [], ring: { lit } } = f;
+  for (const l of layers) if (l.on === undefined) d.layers.push({ ...await work(over(l, k)), of: l });
+  if (lit) d.lit = await work(over({ x: W / 2 - lit.reach, y: H / 2 - lit.reach, w: 2 * lit.reach, h: 2 * lit.reach, draw(p) { p.translate(W / 2, H / 2); return lit.draw(p); } }, k));
+  return d;
 }
 
 /** With animations off nothing moves in it. */
@@ -183,7 +235,9 @@ export async function showFirst(id: string | null, gone: AbortSignal): Promise<(
   box.setAttribute("role", "status");
   box.setAttribute("aria-label", `gachamod. ${tip.text.replace(/[[\]]/g, "")}`);
   box.append(screen, spin);
-  let d: Drawn | undefined;
+  let d: Drawn | undefined, alive: Alive | null = null, leaving = 0;
+  const t0 = performance.now();
+  firstUp();
   const draw = async () => {
     const k = devicePixelRatio || 1, next = await drawFirst(id, innerWidth, innerHeight, k, startSeed, tip);
     screen.width = next.all.width; screen.height = next.all.height;
@@ -191,30 +245,85 @@ export async function showFirst(id: string | null, gone: AbortSignal): Promise<(
     g.drawImage(next.all, 0, 0);
     g.drawImage(next.words, ...next.at);
     spin.className = ring.r && !ring.sides ? "spin" : "";
-    spin.style.cssText = `width: ${wide}px; height: ${wide}px; --hole: calc(100% - ${ring.w * next.u}px); animation-duration: ${ring.turn ?? 0.7}s; background: conic-gradient(${ring.color} ${LIT}turn, color-mix(in srgb, ${ring.color} ${(ring.rest ?? REST) * 100}%, transparent) 0)`;
+    spin.style.cssText = `width: ${wide}px; height: ${wide}px; --hole: calc(100% - ${ring.w * next.u}px); animation-duration: ${ring.turn ?? TURN}s; background: conic-gradient(${ring.color} ${LIT}turn, color-mix(in srgb, ${ring.color} ${(ring.rest ?? REST) * 100}%, transparent) 0)`;
     d = next;
+    alive?.it.drop(); alive = null;
   };
+  /** Its painting comes to life as soon as it's there in parts. */
+  const wake = async () => { const of = d!; await enliven(of, true); const it = of === d && !gone.aborted ? living(of) : null; if (it) alive = { it, since: performance.now() - t0 }; };
   await draw();
   if (gone.aborted) return async () => {};
   document.body.append(box);
-  window.addEventListener("resize", () => { void draw().catch(() => {}); }, { signal: gone });
-  const t0 = performance.now();
+  void wake().catch(() => {});
+  window.addEventListener("resize", () => { void draw().then(wake).catch(() => {}); }, { signal: gone });
   const step = () => {
     if (!box.isConnected) return;
-    if (d && moving()) turn(screen.getContext("2d")!, d, performance.now() - t0);
+    const now = performance.now();
+    if (d && moving()) turn(screen.getContext("2d")!, d, now - t0, alive, leaving && (now - leaving) / FADE);
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
   return async () => {
-    await box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: "forwards" }).finished.catch(() => {});
-    box.remove();
+    leaving = performance.now();
+    await box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: "forwards" }).finished.catch(() => {});
+    box.remove(); alive?.it.drop();
   };
 }
 
-/** What moves on the page's own first screen besides the round ring, which is a .spin. */
-function turn(g: G, d: Drawn, t: number) {
-  const { first: f, k } = d, { color, sides, rest = REST, turn: seconds = 0.7 } = f.ring, r = f.ring.r * d.u, w = f.ring.w * d.u;
+/** How long it takes to go, and how long its painting takes from rest to moving (firstscreen.rs FADE, WAKING). */
+const FADE = 110, WAKING = 700;
+/** A painting that lives, and since when. */
+interface Alive { it: Living; since: number }
+
+let veil: HTMLCanvasElement | undefined;
+/** The running light and the pictures that turn and breathe, as they are after `t` ms. `stands`: those under the words instead. */
+function above(g: G, { first: { ring }, layers, lit, k }: Drawn, t: number, alive: Alive | null, ease: number, stands = false) {
+  const s = t / 1000, since = alive ? s - alive.since / 1000 : 0;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (lit && !stands) {
+    const { pic, box: [x, y, w, h] } = lit, tail = ring.lit!.tail, turned = s / (ring.turn ?? TURN);
+    veil ??= document.createElement("canvas");
+    veil.width = w; veil.height = h;
+    const v = veil.getContext("2d")!, light = v.createConicGradient((turned % 1 - 0.25) * TAU, w / 2, h / 2);
+    for (let i = 0; i <= 24; i++) { const p = i / 24; light.addColorStop(1 - p * tail, `rgba(0, 0, 0, ${(1 - p) ** 2})`); light.addColorStop(p * FRONT, `rgba(0, 0, 0, ${1 - p * p * (3 - 2 * p)})`); }
+    v.fillStyle = light; v.fillRect(0, 0, w, h);
+    v.globalCompositeOperation = "source-in"; v.drawImage(pic, 0, 0);
+    g.drawImage(veil, x, y);
+  }
+  for (const { pic, box: [x, y, w, h], of } of layers) {
+    const { turn: seconds, mid, breath, drift, on } = of;
+    if (!!of.stands !== stands) continue;
+    // those of the painting begin at rest with it
+    if (on !== undefined && !alive) continue;
+    const time = on === undefined ? s : since, [mx, my] = mid ? [mid[0] * k, mid[1] * k] : [x + w / 2, y + h / 2], [ox, oy] = on === undefined ? [0, 0] : alive!.it.off(on, mx, my), now = layAt(of, time);
+    g.save();
+    if (breath) g.globalAlpha = now.a * (on === undefined ? 1 : ease);
+    g.translate(mx + ox + now.x * k, my + oy + now.y * k);
+    if (seconds || drift) { g.rotate(now.angle); g.beginPath(); g.arc(x + w / 2 - mx, y + h / 2 - my, Math.min(w, h) / 2, 0, TAU); g.clip(); }
+    g.drawImage(pic, x - mx, y - my);
+    g.restore();
+  }
+  g.restore();
+}
+
+/** The page's own first screen after `t` ms, all but the plain round ring, which is a .spin. `left`: how far it has gone. */
+export function turn(g: G, d: Drawn, t: number, alive: Alive | null = null, left = 0) {
+  const { first: f, k } = d, { color, sides, rest = REST, turn: seconds = TURN } = f.ring, r = f.ring.r * d.u, w = f.ring.w * d.u;
+  const smooth = (p: number) => { const x = Math.max(0, Math.min(1, p)); return x * x * (3 - 2 * x); }, ease = alive ? smooth((t - alive.since) / WAKING) * smooth(1 - 1.25 * left) : 0;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (alive) { alive.it.draw((t - alive.since) / 1000, ease); g.drawImage(alive.it.canvas, 0, 0); }
+  else {
+    g.beginPath();
+    for (const { box } of d.lit ? [...d.layers, d.lit] : d.layers) g.rect(...box);
+    g.clip();
+    g.drawImage(d.all, 0, 0); above(g, d, t, null, 0, true); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(d.words, ...d.at);
+  }
+  g.restore();
   f.moves?.forEach((m, i) => { const ms = t < m.from * m.ms ? t : m.from * m.ms + ((t - m.from * m.ms) % ((m.n - m.from) * m.ms)); paint(g, m, d.under[i]!, k, ms); });
+  above(g, d, t, alive, ease);
+  if (alive) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(d.words, ...d.at); g.restore(); }
   if (!sides) return;
   // a light that runs along a polygon
   g.save();

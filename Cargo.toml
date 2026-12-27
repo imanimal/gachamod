@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gacha-core", "src-tauri", "src-setup"]
+members = ["crates/gacha-core", "crates/gacha-paint", "crates/gacha-trust", "crates/gachamod-cli", "src-tauri", "src-setup"]
 
 [workspace.package]
 version = "1.0.0-alpha.4"
@@ -37,3 +37,14 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.base64]
 opt-level = 3
+# Every start checks OptiScaler's 208 MB several times: 37 seconds unoptimised, 1.3 like this.
+[profile.dev.package.sha2]
+opt-level = 3
+# The first screen is drawn in software, all of it thirty times a second.
+[profile.dev.package.gacha-paint]
+opt-level = 3
+# Our two big parts keep file and line numbers for error reports, not what a debugger needs: 20 % off each build.
+[profile.dev.package.gacha-core]
+debug = "line-tables-only"
+[profile.dev.package.gachamod]
+debug = "line-tables-only"

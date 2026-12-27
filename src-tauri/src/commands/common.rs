@@ -23,7 +23,7 @@ pub async fn settings_set(st: State<'_, AppState>, key: String, value: String) -
         let d = db.lock().unwrap();
         d.set_setting(&key, &value)?;
         // a shorter trash time applies now
-        if key == "trash.days" { let _ = gacha_core::library::purge_expired(&d); }
+        if key == "trash.days" { drop(d); let _ = gacha_core::library::purge_expired_shared(&db); }
         // the rendering log stops or starts at once (WebView2's own log follows from the next start)
         if key == "render.log" { gacha_core::render_log::set_on(value != "0"); }
         // Linux: the command that starts Windows programs
@@ -48,6 +48,8 @@ pub fn open_path(st: State<'_, AppState>, path: String) -> Result<()> {
 pub fn reveal_path(path: String) -> Result<()> {
     #[cfg(windows)]
     {
+        // no file's name has a quote, and one would end the path here: what follows would be Explorer's to open
+        if path.contains('"') { return Err(gacha_core::Error::Invalid("That file or folder isn't there anymore".into())); }
         use std::os::windows::process::CommandExt;
         std::process::Command::new("explorer").raw_arg(format!("/select,\"{path}\"")).spawn()?;
         Ok(())
@@ -75,4 +77,12 @@ pub fn open_url(url: String) -> Result<()> {
 
 pub fn open_with_shell(target: &str) -> Result<()> {
     gacha_core::launch::shell_open(target)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn a_path_with_a_quote_never_reaches_explorer() {
+        assert!(super::reveal_path("C:\\x\",\"C:\\Windows\\System32\\calc.exe".into()).is_err());
+    }
 }

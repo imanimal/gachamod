@@ -36,12 +36,13 @@ pub async fn profile_update(st: State<'_, AppState>, id: i64, patch: ProfilePatc
     blocking(move || profiles::update(&*lock(&db)?, id, &patch)).await
 }
 
-/// Deleting the profile in use switches to the next one first; the report says what changed then.
+/// Deleting the profile in use switches to the next one first; the report says what changed then. `keep`: it can be
+/// restored for a while (`profiles_deleted`).
 #[tauri::command]
-pub async fn profile_delete(st: State<'_, AppState>, id: i64) -> Result<Option<SwitchReport>> {
+pub async fn profile_delete(st: State<'_, AppState>, id: i64, keep: Option<bool>) -> Result<Option<SwitchReport>> {
     let db = st.db.clone();
     blocking_job("profile_delete", move || {
-        let mut r = profiles::delete(&*lock(&db)?, id)?;
+        let mut r = if keep == Some(true) { profiles::delete_kept(&*lock(&db)?, id)? } else { profiles::delete(&*lock(&db)?, id)? };
         if let Some(r) = r.as_mut() { r.change.notes.extend(gacha_core::devtools::after_change(&db)); }
         Ok(r)
     }).await
@@ -88,6 +89,19 @@ pub async fn profile_snapshot(st: State<'_, AppState>, id: i64) -> Result<profil
 pub async fn profile_restore(st: State<'_, AppState>, snapshot: profiles::ProfileSnapshot) -> Result<Profile> {
     let db = st.db.clone();
     blocking_job("profile_restore", move || profiles::restore(&*lock(&db)?, &snapshot)).await
+}
+
+/// A game's deleted profiles that can still be restored, the last one deleted first.
+#[tauri::command]
+pub async fn profiles_deleted(st: State<'_, AppState>, game: String) -> Result<Vec<profiles::DeletedProfile>> {
+    let db = st.db.clone();
+    blocking(move || profiles::deleted(&*lock(&db)?, &game)).await
+}
+
+#[tauri::command]
+pub async fn profile_restore_deleted(st: State<'_, AppState>, id: i64) -> Result<Profile> {
+    let db = st.db.clone();
+    blocking_job("profile_restore_deleted", move || profiles::restore_deleted(&*lock(&db)?, id)).await
 }
 
 /// Turn mods on or off in a profile without switching to it.

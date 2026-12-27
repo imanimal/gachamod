@@ -5,20 +5,26 @@ import { LOOKS, DEFAULT_LOOK } from "./games.js";
 /** The words of each kind of card: the title in one row or, where the panel is on the right, two, and the line. */
 const WORDS = {
   en: {
-    install: ["Install in one click", "Browse GameBanana right in the app. Press Install and the mod's on."],
-    swap: ["Swap skins\nmid-game", "Press F7 while you play, pick a skin, and your character's wearing it."],
-    toggles: ["Your\ntoggles\nstay put", "Set a mod up once,\nand everything's still\nlike that next time\nyou play."],
-    fix: ["Fix mods\nafter\npatches", "See which mods a patch broke, and fix the ones that can be fixed."],
-    move: ["Bring your mods over", "From JASM, XXMM, IMM and 25 more, in one click."],
-    profiles: ["Swap your whole setup", "Save what you've got on as a profile, and switch with a hotkey."],
-    keys: ["Every key\nin one list", "Press F8 for every key of every mod you've got on. You can change them there, too."],
+    install: ["Installing mods", "GameBanana is in the app. Press Install and the mod's on."],
+    swap: ["Changing\nskins", "F7 opens a menu over the game. Pick a skin and your character's wearing it."],
+    toggles: ["Toggles", "Set a mod up once,\nand everything's still\nlike that next time\nyou play."],
+    fix: ["After\na patch", "Patches break mods. gachamod shows you which ones, and fixes the ones that can be fixed."],
+    move: ["Switching managers", "From JASM, XXMM, IMM and 28 more, in one click."],
+    profiles: ["Profiles", "Save what you've got on, and switch between setups with a hotkey."],
+    keys: ["Keys", "F8 lists every key of every mod you've got on. You can change them there, too."],
     // each game's own count (docs/managers.md); XXMM doesn't do Endfield, and two managers do HI3
-    "gi-move": ["Bring your mods over", "From JASM, XXMM, IMM and 15 more, in one click."],
-    "hsr-move": ["Bring your mods over", "From JASM, XXMM, IMM and 13 more, in one click."],
-    "zzz-move": ["Bring your mods over", "From JASM, XXMM, IMM and 19 more, in one click."],
-    "ww-move": ["Bring your mods over", "From JASM, XXMM, IMM and 12 more, in one click."],
-    "ef-move": ["Bring your mods over", "From JASM, IMM, Hestia and 6 more, in one click."],
-    "hi3-move": ["Bring your mods over", "From FlairX and Nahida Desktop, in one click."],
+    "gi-move": ["Switching managers", "From JASM, XXMM, IMM and 15 more, in one click."],
+    "hsr-move": ["Switching managers", "From JASM, XXMM, IMM and 13 more, in one click."],
+    "zzz-move": ["Switching managers", "From JASM, XXMM, IMM and 19 more, in one click."],
+    "ww-move": ["Switching managers", "From JASM, XXMM, IMM and 12 more, in one click."],
+    "ef-move": ["Switching managers", "From JASM, IMM, Hestia and 6 more, in one click."],
+    "hi3-move": ["Switching managers", "From FlairX and Nahida Desktop, in one click."],
+    "sp-move": ["Switching managers", "From Aurora, Silverium and Silver Palace Mod Manager, in one click."],
+    "nte-move": ["Switching managers", "From Aurora, in one click."],
+    // the menu is off there until it's turned on
+    "sp-swap": ["Changing\nskins", "F7 opens a menu over the game. Pick a skin and your character's wearing it. Turn it on in Settings first."],
+    "sp-themes": ["Themes", "The app looks like Silver Palace's own menus, in dark or light."],
+    "nte-themes": ["Themes", "The app looks like NTE's own menus, in dark or light."],
   },
   "zh-CN": {
     install: ["Mod 一键安装", "在软件里直接逛 GameBanana，点一下“安装”，Mod 就启用了。"],
@@ -48,6 +54,8 @@ const NAMES = {
   gf2: { en: "Girls'\nFrontline 2" },
   idv: { en: "Identity V" },
   ss: { en: "Stella\nSora" },
+  sp: { en: "Silver\nPalace" },
+  nte: { en: "Neverness\nto Everness" },
 };
 
 /** The community games have no look on the website: a dark ground, the app's colour for the game and a quiet third. */
@@ -61,7 +69,9 @@ const COMMUNITY = {
 export const lookOf = (game) => LOOKS.find((l) => l.id === game) ?? COMMUNITY[game] ?? DEFAULT_LOOK;
 
 /** The cards of each game, in the gallery's order. Fixes: only the games whose fix data is current. The skin menu and
- *  the key list need switching in game, which is on by default in Genshin and ZZZ only. */
+ *  the key list need switching in game, which is on by default in every XXMI game. In Silver Palace the menu is a
+ *  setting, and its card says so. Silver Palace and NTE read .pak mods: no toggles, no keys, no fixes. The covers people see
+ *  are covers.mjs's. */
 export const KINDS = {
   gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
   zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
@@ -71,13 +81,14 @@ export const KINDS = {
   hi3: ["cover", "install", "toggles", "move", "profiles"],
   pgr: ["cover", "install", "profiles"], p5x: ["cover", "install", "profiles"], gf2: ["cover", "install", "profiles"],
   idv: ["cover", "install", "profiles"], ss: ["cover", "install", "profiles"],
+  sp: ["cover", "install", "swap", "move", "profiles", "themes"], nte: ["cover", "install", "move", "profiles", "themes"],
 };
 const IN = { en: Object.keys(KINDS), "zh-CN": ["gi", "zzz", "ww", "ef"] };
 
 /** The piece of the app on each kind of card. Two layouts: the panel on the right, or `wide`, along the bottom under a
  *  title in one row. `at`: a part of the capture (its `boxes` in captures/index.json) and how far left and above it the
  *  piece starts, in page pixels. `scale`: how much it's enlarged; without one the part fills the box's width. `box`:
- *  [left, top, width, height] on the card; past an edge it runs off it. */
+ *  [left, top, width, height] on the card; past an edge it runs off it. `pieces`: several, back to front. */
 const PIECE = {
   cover: { shot: "card-cover", at: ["page", 0, 0], scale: 1.85, box: [876, 84, 1406, 1200] },
   install: { wide: true, shot: "card-install", at: ["grid", 12, 12], box: [88, 376, 1424, 700] },
@@ -87,6 +98,10 @@ const PIECE = {
   move: { wide: true, shot: "card-move", at: ["rows", 14, 6], box: [88, 376, 1424, 700] },
   profiles: { wide: true, shot: "card-profiles", at: ["grid", 9, 9], box: [88, 376, 1424, 700] },
   keys: { shot: "card-keys", at: ["who", 14, 14], scale: 2.25, box: [740, 72, 1000, 1000] },
+  themes: { pieces: [
+    { shot: "card-look-light", at: ["page", 0, 0], scale: 1.5, box: [860, 72, 1000, 700] },
+    { shot: "card-look", at: ["page", 0, 0], scale: 1.5, box: [680, 316, 1000, 1000] },
+  ] },
 };
 /** Where one card's piece differs from its kind's: by game, or by game and language. */
 const OWN = {
@@ -94,6 +109,11 @@ const OWN = {
   "hi3-move": { box: [88, 424, 1424, 356] },
   // its rows sit lower
   "zzz-toggles": { scale: 2.085, box: [588, 72, 970, 1000] },
+  // the list beside the skins comes along: a character has two at most
+  "sp-swap": { shot: "card-menu", at: ["page", 0, -47], scale: 1.9, box: [656, 72, 1000, 1000] },
+  // one manager and the game's folder: a panel that ends under them
+  "nte-move": { box: [88, 424, 1424, 262] },
+  "sp-move": { box: [88, 376, 1424, 440] },
   // GameBanana has two mods for it
   "ss-install": { scale: 2.3, box: [88, 376, 950, 700] },
 };
@@ -104,7 +124,7 @@ export function card(id, lang = "en") {
   const [title, line] = kind === "cover" ? [NAMES[game][lang] ?? NAMES[game].en, null] : all[`${game}-${kind}`] ?? all[kind];
   const p = { ...PIECE[kind], ...OWN[`${game}-${kind}`], ...OWN[`${game}-${kind}-${lang}`] };
   return { id, game, kind, title, line, wide: p.wide, colors: look.shader, lid: look.lid, seed: 3.7 + n * 1.31 + Object.keys(KINDS).indexOf(game) * .57,
-    size: [1600, 900], pieces: [{ ...p, shot: `${game}-${p.shot}` }] };
+    size: [1600, 900], pieces: (p.pieces ?? [p]).map((x) => ({ ...x, shot: `${game}-${x.shot}` })) };
 }
 
 export const cards = (lang = "en") => IN[lang].flatMap((game) => KINDS[game].map((kind, i) => card(`${game}-${i + 1}-${kind}`, lang)));

@@ -294,9 +294,16 @@ pub(super) fn is_waiting(db: &crate::db::Shared, game: &str, staging: &Path, met
     lock(db).and_then(|d| crate::library::list(&d, game)).is_ok_and(|mods| home(&mods, meta, &l, &said).is_none() && waits(&mods, meta, &l).is_some())
 }
 
+/// `is_waiting`, for the main file of the download's own page rather than for a mod that its page names.
+pub(super) fn waits_for_main(mods: &[ModEntry], staging: &Path, meta: &InstallMeta) -> bool {
+    let Some(l) = lacking(staging) else { return false };
+    home(mods, meta, &l, &said(staging, meta)).is_none() && matches!(waits(mods, meta, &l), Some(Waits::Main))
+}
+
 /// The question's answer that the download is a mod of its own. The others are `HOME` and a mod's id.
 pub(super) const HOME: &str = "home:";
 pub(super) const ALONE: &str = "home:own";
+pub(super) const HOME_GONE: &str = "The mod these files go into isn't there anymore. Press Retry and pick another one";
 
 /// "Which mod is this for?": the mods it can go into, the likeliest first, and a mod of its own last.
 fn ask(mods: &[&ModEntry]) -> InstallOutcome {
@@ -356,9 +363,9 @@ pub(super) fn place(db: &crate::db::Shared, game: &str, staging: &Path, meta: &I
             }
         };
         let line = match missing {
-            Some(n) if !n.name.is_empty() => format!("This only works together with {}, a mod you don't have. Install that one first, then this one again", n.name),
-            Some(_) => "This only works together with another mod, which you don't have. Install that one first, then this one again".into(),
-            None => "This is an update or add-on without the mod's own files. Install the mod's main file first, then this one again".to_string(),
+            Some(n) if !n.name.is_empty() => format!("This only works together with {}, a mod you don't have. Once that one is in, this follows by itself", n.name),
+            Some(_) => "This only works together with another mod, which you don't have. Once that one is in, this follows by itself".into(),
+            None => "This is an update or add-on without the mod's own files. Once the mod's main file is in, this follows by itself".to_string(),
         };
         let next = missing.map(|n| NextStep::GetMod { id: n.id, name: n.name.clone() }).or(own.map(|id| NextStep::GetMod { id, name: name.into() }));
         return Ok(Some(InstallOutcome { notes: vec![line.clone()], elsewhere: Some(line), next, ..Default::default() }));
@@ -407,7 +414,7 @@ fn same_names(m: &ModEntry, staging: &Path) -> Option<HashMap<String, String>> {
 /// the look the player picked of a download with several.
 pub(super) fn put_answer(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta, name: &str, key: &str) -> Result<InstallOutcome> {
     let (id, look) = key[HOME.len()..].split_once('|').map_or((&key[HOME.len()..], None), |(i, l)| (i, Some(l)));
-    let gone = || Error::Invalid("The mod these files go into isn't there anymore".into());
+    let gone = || Error::Invalid(HOME_GONE.into());
     if !kind::has_mod(staging) {
         let looks: Vec<String> = look.map(String::from).into_iter().collect();
         let o = mod_files::place(db, game, staging, meta, name, &looks, Some(id))?.ok_or_else(gone)?;
@@ -485,6 +492,7 @@ fn put(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta, n
     let backup = crate::backups::take_from(&d, game, &m.id, &dir, &rels, &format!("Put {what} from {name} into the mod"), (!own).then_some(name))?;
     let undo = backup.id.clone();
     drop(d);
+    let players = crate::library::Own::of(&dir, m)?;
     // the old inis first: one that is open in another program can't go off, and both on would draw over each other
     if let Err(e) = crate::ini::rename_all(&gone.iter().map(|(a, b)| (dir.join(a), dir.join(b))).collect::<Vec<_>>()) {
         crate::backups::take_back(&*lock(db)?, backup, &dir);
@@ -496,6 +504,11 @@ fn put(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta, n
         else { format!("{name} went into {}. Undo it in the mod's details", m.name) }];
     if let [(a, _)] = gone.as_slice() { notes.push(format!("Turned off {}, which the new one replaces", a.rsplit('/').next().unwrap_or(a))); }
     else if !gone.is_empty() { notes.push(format!("Turned off {} inis, which the new one replaces", gone.len())); }
+    // the new ini has the author's keys again. The backup of the one it replaces is Undo for this too
+    if !inis.is_empty() {
+        let d = lock(db)?;
+        if let Some(b) = players.put_keys(&d, game, &entry, &mut notes) { let _ = crate::backups::keep_only(&d, b, &[], &[]); }
+    }
     crate::keys::after_install(db, game, std::slice::from_ref(&entry), &mut notes);
     // a live skin's new ini comes without the gate that lets it switch in game. One that can't have it takes the skin out
     let out = {
@@ -576,9 +589,9 @@ pub fn move_in(db: &crate::db::Shared, data_dir: &Path, game: &str, id: &str, in
 pub(super) fn read_again(db: &crate::db::Shared, game: &str, m: &ModEntry, meta: &InstallMeta) -> Result<ModEntry> {
     let d = lock(db)?;
     let dir = Path::new(&m.path);
-    let mut sc = crate::library::read_sidecar(dir);
-    if let (Some(s), Some(new)) = (sc.as_mut().and_then(|s| s.source.as_mut()), meta.source.as_ref()) {
+    let mut sc = crate::library::sidecar_of_entry(dir, m)?;
+    if let (Some(s), Some(new)) = (sc.source.as_mut(), meta.source.as_ref()) {
         if s.mod_id == new.mod_id && new.remote_updated > s.remote_updated { s.remote_updated = new.remote_updated; }
     }
-    crate::library::add_folder(&d, game, dir, sc)
+    crate::library::add_folder(&d, game, dir, Some(sc))
 }

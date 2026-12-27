@@ -4,12 +4,13 @@
 // localStorage so a reload doesn't bring the badge back. Owner: BROWSE area.
 import { useSyncExternalStore } from "react";
 import type { QueueItem } from "../../lib/api";
+import { isKept } from "../../lib/needs";
 
 const KEY = "gm.downloads.seen";
 const MAX = 300;
 
-/** A row that drives the badge until it is seen. */
-export const isNotice = (i: QueueItem) => i.state === "failed" || i.state === "needsChoice";
+/** A row that drives the badge until it is seen. A download kept for a game that isn't set up yet is no failure. */
+export const isNotice = (i: QueueItem) => (i.state === "failed" && !isKept(i)) || i.state === "needsChoice";
 export const seenKey = (i: QueueItem) => `${i.id}:${i.state}:${i.finishedAt ?? ""}`;
 
 function read(): Set<string> {

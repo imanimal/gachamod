@@ -32,13 +32,14 @@ export function Browse() {
   }
   return (
     <div className="page gb-browse">
-      <PageHeader title={t("Browse")} icon="browse" sub={t("Mods for {game} on GameBanana", { game: gameName(game) })}
-        actions={<>
-          <Button icon="sparkle" iconRight="chevron" title={t("Mods picked for you, from what you have and who you follow")} onClick={openForYou}>{t("For you")}</Button>
-          <IconButton icon="external" label={t("Open GameBanana in the browser")}
-            onClick={() => shell.openUrl(`https://gamebanana.com/games/${game.gamebananaId}`).catch((e) => toast(errorText(e), true))} />
-        </>} />
-      <GbBrowser game={game.id} />
+      <GbBrowser game={game.id} header={(controls) => (
+        <PageHeader title={t("Browse")} icon="browse" sub={t("Mods for {game} on GameBanana", { game: gameName(game) })}
+          actions={<>
+            <Button icon="sparkle" iconRight="chevron" title={t("Mods picked for you, from what you have and who you follow")} onClick={openForYou}>{t("For you")}</Button>
+            <IconButton icon="external" label={t("Open GameBanana in the browser")}
+              onClick={() => shell.openUrl(`https://gamebanana.com/games/${game.gamebananaId}`).catch((e) => toast(errorText(e), true))} />
+          </>}>{controls}</PageHeader>
+      )} />
     </div>
   );
 }

@@ -29,14 +29,14 @@ import { toast } from "../../ui/toast";
 import { getUpdate, modsName, openDetails, setOn, setParent, trashMods } from "../library/actions";
 import { anchorFor, askOverlap, overlappingAll } from "../library/overlap";
 import { liveCharacterOf } from "../ingame/data";
-import { publish, stillHere, useMods } from "../library/data";
+import { useMods } from "../library/data";
 import { moveInGrid } from "../library/gridNav";
 import { useModsDrag } from "../library/drops";
 import { ModCard } from "../library/ModCard";
 import { ModDrawerHost } from "../library/ModDrawer";
 import { BATCH, useBatched } from "../library/useBatched";
 import { useTrashDays } from "../settings/automatic";
-import { exportProfile, patchProfile, renameProfile, restoreVersion, takeVersionsRequest, useVersionsRequest, type EditFocus } from "./actions";
+import { exportProfile, patchProfile, renameProfile, restoreVersion, setMembers, takeVersionsRequest, useVersionsRequest, type EditFocus } from "./actions";
 import { profilesChanged, type useCharacters } from "./data";
 import { IconPicker } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
@@ -59,21 +59,6 @@ const SORTS: Record<Sort, (a: ModEntry, b: ModEntry) => number> = {
   newest: (a, b) => b.installedAt - a.installedAt || a.name.localeCompare(b.name),
 };
 const sortLabel = (s: Sort) => (s === "name" ? t("Name") : s === "newest" ? t("Newest first") : t("Character"));
-
-/** Put mods in another profile (not the one in use) and take others out, as one step. Only its list changes, unless
- *  an Undo or Redo comes once that profile is in use (its hotkey): the mods turn on or off then, and the screens show it. */
-async function setMembers(game: GameId, id: number, ins: ModEntry[], outs: ModEntry[]) {
-  const here = new Set((await stillHere(game, [...outs, ...ins])).map((m) => m.id));
-  const put = async (mods: ModEntry[], want: boolean) => {
-    const ids = mods.filter((m) => here.has(m.id)).map((m) => m.id);
-    if (!ids.length) return;
-    const { change } = await profiles.setMods(id, ids, want);
-    if (change.changed.length) publish(game, change);
-  };
-  await put(outs, false);
-  await put(ins, true);
-  profilesChanged(game);
-}
 
 export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, onRenaming }: {
   game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean;

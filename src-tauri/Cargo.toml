@@ -4,10 +4,13 @@ description = "gachamod, a mod manager for 3DMigoto model importer games"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# the app, not its command line (src/bin/gachamod-cli.rs)
+default-run = "gachamod"
 
 [lib]
 name = "gachamod_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# only what gachamod.exe is made of: the template's other two are for phones, 2.4 GB and a minute in every build
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -15,10 +18,12 @@ serde_json = "1"
 
 [dependencies]
 gacha-core = { path = "../crates/gacha-core" }
+gacha-paint = { path = "../crates/gacha-paint" }
+gachamod-cli = { path = "../crates/gachamod-cli" }
 tauri = { version = "2", features = ["image-png", "protocol-asset", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "net", "io-util", "macros"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
@@ -28,6 +33,7 @@ reqwest = { version = "0.12", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+gacha-trust = { path = "../crates/gacha-trust" }
 base64 = "0.22"
 webview2-com = "0.39"
 # dnd adds Ole, SystemServices, Shell, KeyboardAndMouse and WindowsAndMessaging for dragging mods out of the window (drag.rs),

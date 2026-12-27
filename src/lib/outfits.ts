@@ -4,8 +4,9 @@
 // has only a GameBanana name, so `outfitFromName` reads that with the same rules as outfits.rs `by_name`.
 import data from "../../crates/gacha-core/data/characters/outfits.json";
 import type { GameId, ModEntry } from "./api";
+import { newCharacters, newCharactersTurn } from "./newCharacters";
 
-export interface Outfit { id: string; name: string; since?: string; aka?: string[] }
+export interface Outfit { id: string; name: string; since?: string | null; aka?: string[] }
 interface Wardrobe { character: string; outfits: Outfit[] }
 
 /** What a mod's sidecar keeps when the user says it is for the character's usual look. */
@@ -17,11 +18,13 @@ const GAMES = (data as unknown as { games: Record<string, Wardrobe[]> }).games;
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 const byGame = new Map<string, Map<string, Wardrobe>>();
+let made = 0;
 function wardrobes(game: GameId): Map<string, Wardrobe> {
+  if (made !== newCharactersTurn()) { byGame.clear(); made = newCharactersTurn(); }
   let m = byGame.get(game);
   if (!m) {
     m = new Map();
-    for (const w of GAMES[game] ?? []) m.set(norm(w.character), w);
+    for (const w of [...(GAMES[game] ?? []), ...(newCharacters(game)?.outfits ?? [])]) m.set(norm(w.character), w);
     byGame.set(game, m);
   }
   return m;
@@ -38,7 +41,7 @@ export function findOutfit(game: GameId, character: string | null | undefined, i
   if (!id || id === USUAL_LOOK) return null;
   const own = outfitsOf(game, character).find((o) => o.id === id);
   if (own) return own;
-  for (const w of GAMES[game] ?? []) { const o = w.outfits.find((x) => x.id === id); if (o) return o; }
+  for (const w of wardrobes(game).values()) { const o = w.outfits.find((x) => x.id === id); if (o) return o; }
   return null;
 }
 

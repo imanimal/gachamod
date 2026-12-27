@@ -1,7 +1,6 @@
 // Settings > In game > Switch skins in game: pick a character's skin while playing and it changes at once, without a reload
-// (gacha-core live.rs, docs/ingame.md). One switch turns it on or off for every character; on by default in Zenless
-// Zone Zero and Genshin Impact. Every game has it with the menu over the game; the menu the game draws is a tester
-// option outside those two, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
+// (gacha-core live.rs, docs/ingame.md). One switch turns it on or off for every character; on by default. Every game has it with the menu over the game; the menu the game draws is a tester
+// option outside Zenless Zone Zero, Genshin Impact, Star Rail and Honkai Impact 3rd (live.rs drawn_menu_open). Owner: INGAME area.
 import { useState } from "react";
 import { type GameId, type LiveGroup, type LiveMod, type MenuSettings } from "../../lib/api";
 import { Badge, Button, Fill, IconButton, Panel, Segmented, Skeleton, Toggle } from "../../ui/kit";
@@ -22,6 +21,7 @@ import { menuHandler } from "../../ui/ContextMenu";
 import { gameName } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import type { NsfwMode } from "../../lib/prefs";
+import { CAN_TEST, useTesting } from "../../lib/testing";
 
 
 export function InGamePanel({ game }: { game: GameId }) {
@@ -122,6 +122,7 @@ function MenuOptions({ game, name, menu, drawn, checked }:
   { game: GameId; name: string; menu: MenuSettings; drawn: boolean; checked: boolean }) {
   // each change starts from the one before it, so quick changes don't put each other back
   const set = (patch: Partial<MenuSettings>) => void patchMenu(game, menu, patch);
+  const testing = useTesting();
   return (
     <div className="live-menu">
       {drawn && (
@@ -129,16 +130,17 @@ function MenuOptions({ game, name, menu, drawn, checked }:
           <span className="live-menu-l">{t("Menu while you play")}</span>
           <Segmented label={t("Menu while you play")} size="sm" value={menu.style} onChange={(style) => set({ style })} options={[
             { value: "window", label: t("Over the game"), title: t("Has pictures and search. Needs borderless or windowed mode") },
-            { value: "game", label: t("Inside the game"), title: checked ? t("A plainer menu the game draws itself. Works in exclusive fullscreen")
+            { value: "game", label: t("Inside the game"), title: checked || !CAN_TEST ? t("A plainer menu the game draws itself. Works in exclusive fullscreen")
               : t("A plainer menu the game draws itself. Works in exclusive fullscreen. A tester option in {game}", { game: name }) },
           ]} />
-          {!checked && <Badge tone="info" onClick={openGameCheck}
+          {CAN_TEST && !checked && <Badge tone="info" onClick={openGameCheck}
             title={t("In {game} the menu the game draws is a tester option. Click to test it and send me what worked", { game: name })}>{t("Tester option")}</Badge>}
         </div>
       )}
       <MenuKeyFields game={game} menu={menu} />
 
-      {!drawn && (
+      {!drawn && !(CAN_TEST && testing) && <p className="hint">{t("The menu over the game needs borderless or windowed mode.")}</p>}
+      {CAN_TEST && testing && !drawn && (
         <p className="hint row"><span>{t("The menu over the game needs borderless or windowed mode. For exclusive fullscreen, turn on tester options.")}</span>
           <Button size="sm" variant="ghost" icon="settings" onClick={() => void setTester(true)}
             title={t("Turns on tester options. It asks first and says what they risk")}>{t("Tester options")}</Button></p>
@@ -166,9 +168,9 @@ function LiveRow({ game, g, blocked, busy, run, viewOf }: { game: GameId; g: Liv
       <div className="live-chips" role="radiogroup" aria-label={t("{name}'s skin", { name: g.character })}>
         <button type="button" role="radio" aria-checked={g.active === 0} className={`live-chip${g.active === 0 ? " on" : ""}`}
           disabled={busy === `pick-${g.group}`} onClick={() => pick(0)}
-          title={t("None of these: vanilla {name} (or a mod that isn't live)", { name: g.character })}>
+          title={t("{name} without any of these skins", { name: g.character })}>
           <span className="live-thumb"><Icon name="block" /></span>
-          <span className="live-chip-t">{t("None")}</span>
+          <span className="live-chip-t">{t("No skin")}</span>
         </button>
         {g.mods.map((m) => <Chip key={m.modId} m={m} on={g.active === m.slot} busy={busy === `pick-${g.group}`} view={viewOf(m.modId, m.name)} onPick={() => pick(m.slot)}
           title={m.needsReload && m.enabled ? notLoadedTip(m.name, reloadKeyOf(game), auto) : t("Show {name}", { name: m.name })}

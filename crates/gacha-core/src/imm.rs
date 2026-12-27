@@ -328,7 +328,7 @@ fn gb_mod_id(url: &str) -> Option<u64> {
 
 /// IMM's preset hotkey ("alt+control+digit1", "Ctrl+Alt+1") in gachamod's profile form ("Ctrl+Alt+1"), when
 /// gachamod accepts it.
-fn imm_hotkey(raw: &str) -> Option<String> {
+pub(crate) fn imm_hotkey(raw: &str) -> Option<String> {
     let parts: Vec<String> = raw.split('+').map(|p| {
         let p = p.trim().to_ascii_lowercase();
         let p = p.strip_prefix("arrow").map(str::to_string).unwrap_or(p);

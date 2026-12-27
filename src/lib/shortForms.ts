@@ -12,7 +12,8 @@ const IN_GAME: Record<string, Record<string, string>> = {
     therta: "the herta", m7: "march 7th", ff: "firefly", cas: "castorice", aven: "aventurine" },
   zzz: { s11: "soldier 11", s0: "soldier 0", sanby: "soldier 0 anby", ysg: "ye shunguang", zy: "zhu yuan", jd: "jane doe", yx: "yixuan" },
   ww: { sk: "shorekeeper", cart: "cartethyia", xly: "xiangli yao", cam: "camellya", phro: "phrolova", fleur: "fleurdelys", mc: "rover" },
-  ef: { endmin: "endministrator", admin: "endministrator", laeva: "laevatain" },
+  ef: { endmin: "endministrator", admin: "endministrator", mc: "endministrator", laeva: "laevatain" },
+  nte: { mc: "zero" },
 };
 const WORD = /(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,9}(?![\p{L}\p{N}])/gu;
 const own = (table: Record<string, string> | undefined, word: string) => (table && Object.hasOwn(table, word) ? table[word] : undefined);

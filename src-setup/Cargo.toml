@@ -18,6 +18,7 @@ tauri-build = { version = "2", features = [] }
 serde_json = "1"
 
 [dependencies]
+gachamod-cli = { path = "../crates/gachamod-cli" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -26,7 +27,14 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 tokio = { version = "1", features = ["time"] }
 minisign-verify = "0.3"
 base64 = "0.22"
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+gacha-trust = { path = "../crates/gacha-trust" }
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# the tests uninstall and install again around the library's real code. The program itself doesn't link it (several MB)
+gacha-core = { path = "../crates/gacha-core" }
+tempfile = "3"

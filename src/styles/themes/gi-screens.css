@@ -18,6 +18,9 @@
   .mod-card:not(.is-off):not(.sel) { box-shadow: 0 -3px 0 var(--lime), inset 0 -3px 0 var(--lime), 0 2px 6px rgb(8 12 22 / .3); }
   .mod-card:not(.is-off) .mod-card-img { background: var(--r5); }
   .mod-card:not(.is-off):not(.is-row)::after { content: ""; position: absolute; top: 0; right: 0; width: 1.45rem; height: 1.35rem; border-radius: 0 3px 0 .6rem; background: var(--tick) 55% 50% / .95rem no-repeat, var(--lime); pointer-events: none; }
+  /* the lime mark says a mod is on: not on the cards of what's wrong with it (screens/fixes) */
+  .mod-card.fix-card:not(.is-off):not(.is-row)::after { content: none; }
+  .mod-card.fix-card:not(.is-off):not(.sel):not(:hover) { box-shadow: 0 2px 6px rgb(8 12 22 / .3); }
   .mod-card.is-off { background: #e3ded4; }
   .mod-card.is-off .mod-card-img { opacity: 1; filter: none; background: var(--r1); }
   .mod-card.is-off .mod-card-img img { filter: grayscale(.75) brightness(.72); }
@@ -165,8 +168,6 @@
   .tools-dev-row { border-bottom: 1px solid var(--line); }
   .tools-blocked { border-radius: 3px; background: rgb(243 144 0 / .14); box-shadow: inset 3px 0 0 var(--orange); }
   .tools-log-text { border: 0; border-radius: 4px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); }
-  .tp-conflict, .tp-problem { border: 0; border-radius: 3px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--tan); }
-  .drawer :is(.tp-conflict, .tp-problem) { background: var(--row); }
   .mi-readme-t { background: rgb(10 14 24 / .35); }
   .mi-key-row { border-bottom: 1px solid var(--line); }
   .pack-mod-img { border-radius: 3px 3px .8rem 3px; background: var(--r4); }
@@ -175,3 +176,5 @@
   .pg .pg-page > .pg-body > :is(.panel, .pg-more) { background-color: color-mix(in srgb, var(--bg) 55%, transparent); }
   .pg .pg-page > .pg-body > .pg-more:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 }
+/* "Broken" on a mod in the menu over the game (ingame/overlay.css): dark words on the pale red */
+[data-theme="gi"]:not([data-scheme="light"]) .ov-new.is-bad { color: #0f131c; }

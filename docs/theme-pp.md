@@ -20,7 +20,7 @@ Cream paper with soft round corners, brown ink, and warm charcoal for controls. 
 more than a dashboard: everything is a pill, a disc or a rounded card, nothing has a sharp corner or a hard
 outline. Honey yellow is the one loud colour and it means picked. Dotted lines and small rounded stars decorate.
 
-Light is the native scheme. The dark scheme keeps the same shapes under the night sky from the official site: the
+Light is the native scheme, shown only on a light Windows or when it is picked. The dark scheme keeps the same shapes under the night sky from the official site: the
 paper turns deep blue, the ink turns cream and the controls swap to cream pills with dark text.
 
 ## Rules

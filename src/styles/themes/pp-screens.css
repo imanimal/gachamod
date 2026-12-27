@@ -17,6 +17,8 @@
   /* on: a honey tick disc in the picture's corner (the wardrobe's picked mark) */
   .mod-card:not(.is-off):not(.is-row)::after { content: ""; position: absolute; top: 10px; right: 10px; width: 1.35rem; height: 1.35rem; border-radius: 50%; pointer-events: none;
     background: var(--tick) center / .9rem no-repeat, var(--acc); box-shadow: 0 0 0 2px var(--paper-hi), 0 1px 3px rgb(60 44 24 / .3); }
+  /* the check says a mod is on: not on the cards of what's wrong with it (screens/fixes) */
+  .mod-card.fix-card:not(.is-off):not(.is-row)::after { content: none; }
   .mod-card.is-off { background: var(--paper-lo); }
   .mod-card.is-off .mod-card-img { opacity: 1; filter: none; }
   .mod-card.is-off .mod-card-img img { filter: grayscale(.8) brightness(.9); opacity: .8; }
@@ -191,12 +193,7 @@
   .settings .sub-h { display: flex; align-items: center; gap: .45rem; font-weight: 700; }
   .settings .sub-h::before { content: ""; flex: none; width: .9rem; height: .9rem; background: var(--star) center / contain no-repeat; }
 
-  /* ── mod maker files, launch warnings and problem rows: paper cards (modtools.css draws hairline rows for themes
-     that don't box them, so the gap and padding come back here) ── */
-  :is(.tp-list, .tp-ignored .tp-list):is(.tp-problem-list, .tp-conflict-list) { gap: var(--s-2); }
-  :is(.tp-conflict, .tp-problem) { padding: var(--s-2) var(--s-3); border: 0; border-radius: 14px; background: var(--paper-hi); box-shadow: 0 0 0 1px var(--line); }
-  :is(.tp-conflict-mods, .tp-problem-items) { padding-left: 0; }
-  .drawer :is(.tp-conflict, .tp-problem) { background: var(--surface-2); box-shadow: none; }
+  /* ── mod maker files and launch warnings: paper cards ── */
   .tools-dev-row, .mi-key-row { border-bottom: 1px solid var(--line); }
   .tools-blocked { border-radius: 14px; background: color-mix(in srgb, var(--orange) 16%, var(--paper-hi)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--orange) 60%, transparent); }
   .tools-log-text, .mi-readme-t { border: 0; border-radius: 14px; background: var(--cocoa); color: var(--cream); }

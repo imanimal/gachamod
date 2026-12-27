@@ -155,7 +155,7 @@ async function demoCandidates(days: number, game: string | null, onlyUnused = fa
     pair(zzz[8], zzz[11], "copy", "download");
     pair(zzz[3], zzz[14], "older", null);
     const broken = mods.find((m) => m.game === "gi" && !m.enabled);
-    if (broken) add(broken, { kind: "broken", detail: "mod.ini needs Body.dds, which isn't in the mod folder" });
+    if (broken) add(broken, { kind: "broken", detail: "mod.ini needs Body.dds, which isn't in the mod folder, so that part can look wrong in game" });
   }
   return [...found.values()].sort((a, b) => b.bytes - a.bytes);
 }

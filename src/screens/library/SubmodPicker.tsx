@@ -2,18 +2,17 @@
 // drawer's sub-mod line through askLib), and the quiet "Looks like an add-on for X" line gachamod shows on a mod it
 // thinks goes with another (library/nesting.rs). Saying Dismiss there stores the pair, so it is never asked again in
 // any place, and the picker lists the suggestions first. Owner: LIBRARY area.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { errorText, library, type GameId, type ModEntry, type ParentSuggestion } from "../../lib/api";
-import { useAdult } from "../../lib/adult";
 import { held } from "../../lib/tauri";
 import { t, tx } from "../../lib/i18n";
 import { stillBusy } from "../../lib/clickWait";
-import { Badge, Button, Dialog, SearchField } from "../../ui/kit";
+import { Badge, Button, Dialog } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { openDetails, setParent } from "./actions";
 import { onPublish } from "./data";
-import { Preview, pictureOf } from "./Preview";
+import { ModPickList } from "./ModPickList";
 import "./submod.css";
 
 // ── suggestions, kept per game until the library changes ──
@@ -85,18 +84,12 @@ export function ParentSuggestionLine({ game, mod, mods }: { game: GameId; mod: M
 
 // ── the picker ──
 
-const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-
 /** Pick the mod `mod` is an add-on for: the same character's mods first (gachamod's suggestion on top, marked), then
- *  other suggestions, then the rest. The search box has the focus; Down goes into the list, Enter picks the first
- *  match. `onClose` closes it, picked or not. */
+ *  other suggestions, then the rest. `onClose` closes it, picked or not. */
 export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEntry; onClose: () => void }) {
   const [mods, setMods] = useState<ModEntry[] | null>(null);
-  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
   const suggestions = useParentSuggestions(game);
-  const adult = useAdult();
   useEffect(() => {
     let alive = true;
     library.list(game).then((l) => { if (alive) setMods(l); }, (e) => { if (alive) { setMods([]); toast(errorText(e), true); } });
@@ -107,21 +100,13 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
   const hasKids = !!mods?.some((m) => m.parent === me.id);
   const suggested = useMemo(() => new Map((suggestions ?? []).filter((s) => s.modId === me.id).map((s) => [s.parentId, s])), [suggestions, me.id]);
   const ordered = useMemo(() => {
-    if (!mods) return [];
+    if (!mods) return null;
     const ch = me.character?.toLowerCase();
     const same = (m: ModEntry) => !!ch && m.character?.toLowerCase() === ch;
     return mods.filter((m) => m.id !== me.id && !m.parent)
       .sort((a, b) => Number(same(b)) - Number(same(a)) || Number(suggested.has(b.id)) - Number(suggested.has(a.id))
         || Number(b.id === me.parent) - Number(a.id === me.parent) || Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   }, [mods, me, suggested]);
-  const shown = useMemo(() => {
-    const words = norm(query).split(/\s+/).filter(Boolean);
-    if (!words.length) return ordered;
-    return ordered.filter((m) => {
-      const hay = norm(`${m.name} ${m.character ?? ""} ${m.tags.join(" ")} ${m.source?.submitter ?? ""} ${m.folder}`);
-      return words.every((w) => hay.includes(w));
-    });
-  }, [ordered, query]);
 
   const pick = async (parent: string) => {
     if (busy) { stillBusy(); return; }
@@ -129,17 +114,6 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
     const ok = await setParent(game, me, parent, mods ?? undefined);
     setBusy(false);
     if (ok) { stale(); onClose(); }
-  };
-  const rows = () => [...(listRef.current?.querySelectorAll<HTMLElement>(".submod-row:not(:disabled)") ?? [])];
-  const onListKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const all = rows();
-    const i = all.indexOf(document.activeElement as HTMLElement);
-    if (i < 0) return;
-    const go = (n: number) => { e.preventDefault(); all[n]?.focus(); };
-    if (e.key === "ArrowDown") go(Math.min(all.length - 1, i + 1));
-    else if (e.key === "ArrowUp") { if (i === 0) { e.preventDefault(); listRef.current?.closest(".dialog")?.querySelector<HTMLInputElement>("input[type=search]")?.focus(); } else go(i - 1); }
-    else if (e.key === "Home") go(0);
-    else if (e.key === "End") go(all.length - 1);
   };
 
   const parentName = me.parent ? mods?.find((m) => m.id === me.parent)?.name : undefined;
@@ -153,31 +127,14 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
       <p className="hint submod-intro">{t("Pick the mod it goes with, like the outfit a hair recolour is for. It turns on and off with that mod")}</p>
       {hasKids ? (
         <p className="note">{t("{mod} already has sub-mods, so it can't be a sub-mod", { mod: me.name })}</p>
-      ) : <>
-        <SearchField value={query} onChange={setQuery} autoFocus placeholder={t("Search mods")}
-          onEnter={() => { const first = shown[0]; if (first && query.trim() && first.id !== me.parent) void pick(first.id); }} onDown={() => rows()[0]?.focus()} />
-        <div ref={listRef} className="submod-list" role="listbox" aria-label={t("Mods")} onKeyDown={onListKey}>
-          {!mods ? <p className="hint">{t("Loading mods")}</p>
-            : !shown.length ? <p className="hint">{query ? t("No mod matches \"{query}\"", { query }) : t("No other mods to pick")}</p>
-            : shown.map((m, n) => {
-              const s = suggested.get(m.id);
-              const first = n === 0 && !!query.trim();
-              return (
-                <button key={m.id} type="button" role="option" aria-selected={first} className={`submod-row${first ? " is-first" : ""}${m.id === me.parent ? " is-current" : ""}`}
-                  disabled={busy || m.id === me.parent} title={s ? reasonTip(s, m.name) : m.name} onClick={() => void pick(m.id)}>
-                  <Preview className="submod-img" {...pictureOf(m, adult)} icon="mods" />
-                  <span className="submod-t">
-                    <span className="submod-name">{m.name}</span>
-                    <span className="submod-sub hint">{m.character ?? t("No character")}{" · "}{m.enabled ? t("On") : t("Off")}</span>
-                  </span>
-                  {s && <Badge tone="accent" icon="sparkle">{t("Suggested")}</Badge>}
-                  {m.id === me.parent && <Badge tone="muted" icon="check">{t("Now")}</Badge>}
-                  {first && <kbd className="submod-k">{t("Enter")}</kbd>}
-                </button>
-              );
-            })}
-        </div>
-      </>}
+      ) : (
+        <ModPickList mods={ordered} none={t("No other mods to pick")} busy={busy} current={me.parent} onPick={(m) => void pick(m.id)}
+          tip={(m) => { const s = suggested.get(m.id); return s && reasonTip(s, m.name); }}
+          badge={(m) => <>
+            {suggested.has(m.id) && <Badge tone="accent" icon="sparkle">{t("Suggested")}</Badge>}
+            {m.id === me.parent && <Badge tone="muted" icon="check">{t("Now")}</Badge>}
+          </>} />
+      )}
     </Dialog>
   );
 }

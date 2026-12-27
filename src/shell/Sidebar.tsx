@@ -1,4 +1,4 @@
-// The sidebar: the GameBanana account, the current game (with a row of the other games when two or more are shown), big
+// The sidebar: the GameBanana account, the current game with a row of the others under it (GamesPanel.tsx has the list of all), big
 // view buttons, the game's profiles one click away, and Play at the bottom. Browse and Downloads carry the soft
 // first-time rings (hints.ts). Folds to an icon rail with Ctrl+B or its
 // button (remembered). When the window is short the profile list scrolls and the rest stays. The views and the
@@ -7,19 +7,20 @@
 // mods dropped on a profile go in it (a Browse mod installs first).
 // Layout attributes on <html> (set by lib/theme.ts): data-density, data-sidebar, data-nav.
 // Owner: SHELL area.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { errorText, queue, type GameState, type Profile } from "../lib/api";
 import { gameName, gameShort } from "../lib/games";
 import { stops, t, tn } from "../lib/i18n";
 import { extensionPages, useExtensions } from "../lib/extensions";
-import { allGames, currentGame, currentRoute, go, setGame, useBadges, useDailyGames, useGame, useGames, useRoute, useShownGames, type View } from "../lib/store";
-import { showsPage } from "../lib/here";
+import { allGames, currentGame, currentRoute, go, setGame, useBadges, useDailyGames, useGame, useRoute, type View } from "../lib/store";
 import { jsonPref } from "../lib/prefs";
 import { Icon } from "../ui/Icon";
 import { Fill } from "../ui/kit";
+import { PadHint } from "../ui/Pad";
+import { useBumpersTaken } from "../lib/pad";
 import { useProgress } from "../lib/progress";
-import { GameBadge, gameIconNow } from "../ui/GameBadge";
+import { GameBadge } from "../ui/GameBadge";
 import { menuFor, openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { moveMenu, useDragSort } from "../ui/dragSort";
 import { withoutKeys } from "../lib/menuHints";
@@ -30,21 +31,23 @@ import { libIndexNow } from "../screens/browse/state";
 import { useProfileDrop } from "../screens/library/drops";
 import { PlayButton } from "../screens/home/PlayButton";
 import { extIcon } from "../screens/extensions/Extensions";
-import { quickNewProfile, renameProfile, requestEdit, switchTo } from "../screens/profiles/actions";
-import { useProfileOrder, useProfiles, useSwitching } from "../screens/profiles/data";
+import { pickProfile, profileTip, quickNewProfile, renameProfile, requestEdit } from "../screens/profiles/actions";
+import { shownProfiles, useProfileOrder, useProfiles, useSwitching } from "../screens/profiles/data";
 import { newProfileMenu } from "../screens/profiles/menus";
 import { ProfileThumb } from "../screens/profiles/ProfileThumb";
 import { NameField, useRenameClick } from "../ui/Rename";
 import type { DragSort } from "../ui/dragSort";
 import { downloadsTipText, useDownloadsCounts } from "../screens/browse/downloadsTip";
+import { useDownloadShare } from "../screens/downloads/share";
+import { ShareBar } from "../screens/downloads/ShareBar";
 import { AccountCard, MiniAccount } from "./AccountCard";
-import { useHint } from "./hints";
-import { KEY_VIEWS, VIEW_INFO } from "./names";
+import { besideView, KEY_VIEWS, VIEW_INFO } from "./names";
 import { toggleSide, useSideCollapsed } from "./state";
-import { checkModUpdates, openModsFolder, rescan } from "./commands";
+import { checkModUpdates, openModsFolder, orderGames, rescan } from "./commands";
+import { gameSays, GamesPanel } from "./GamesPanel";
 import { checkingUpdates, scanningMods } from "../screens/library/data";
 import { updateAll } from "../screens/library/menus";
-import { useProblemsCount } from "../screens/modtools/toolsBadge";
+import { useToFix } from "../screens/fixes/found";
 
 // Profiles has its own list under the views
 const NAV: View[] = KEY_VIEWS.filter((v) => v !== "profiles");
@@ -61,12 +64,8 @@ function orderNav(saved: View[]): View[] {
   return out;
 }
 
-const below = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.bottom + 4 }; };
-const beside = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.right + 6, y: r.top }; };
-
 export function Sidebar() {
   const game = useGame();
-  const ready = useGames().some((g) => g.modsDir);
   const collapsed = useSideCollapsed();
   return (
     <aside className="side" aria-label={t("Sidebar")} data-collapsed={collapsed ? "" : undefined}>
@@ -78,32 +77,22 @@ export function Sidebar() {
         </button>
       </div>
       <GameHeader />
-      <Nav disabled={!game || !ready} />
+      <Nav disabled={!game} />
       {game?.modsDir && <ProfileList game={game} />}
       <SideDeco game={game} />
-      <div className="side-foot">{game?.modsDir && <PlayButton />}</div>
+      <div className="side-foot">{game && <PlayButton />}</div>
     </aside>
   );
 }
 
 // ── the current game, and switching ──
 
-/** The game menu's switching part: the everyday games, then (in one-game mode) the rest in a submenu. */
-export function switchEntries(cur: GameState | null, daily: GameState[], shown: GameState[]): MenuEntry[] {
-  const rest = shown.filter((g) => !daily.some((d) => d.id === g.id));
-  if (daily.length < 2 && !rest.length) return [];
-  return [
-    { header: t("Switch game") },
-    ...(daily.length > 1 ? daily : []).map((g) => ({ label: gameName(g), img: gameIconNow(g.id), checked: g.id === cur?.id, onClick: () => setGame(g.id) })),
-    rest.length > 0 && { label: t("Other games"), icon: "swap", title: cur ? t("One-game mode keeps these out of the way. Untick \"Only show {game}\" below to bring them back", { game: gameShort(cur) }) : t("One-game mode keeps these out of the way"), items: rest.map((g) => ({ label: gameName(g), img: gameIconNow(g.id), onClick: () => setGame(g.id) })) },
-  ];
-}
-
 function GameHeader() {
   const game = useGame();
   const daily = useDailyGames();
-  const shown = useShownGames();
   const collapsed = useSideCollapsed();
+  const [open, setOpen] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setOpen(null), []);
   if (!game) {
     return (
       <div className="side-game">
@@ -113,35 +102,32 @@ function GameHeader() {
       </div>
     );
   }
-  const many = daily.length > 1;
-  const sw = switchEntries(game, daily, shown);
-  // on Settings' Games page already (where games are added), the next game page is Launch
-  const menu = (): MenuEntry[] => [...sw, sw.length > 0 && "-", ...menuFor("game", { id: game.id }), "-", showsPage("settings", "games")
-    ? { label: t("Launch options"), icon: "sliders", onClick: () => go({ view: "settings", section: "launch" }) }
-    : { label: t("Add or show a game"), icon: "plus", onClick: () => go({ view: "settings", section: "games" }) }];
   const others = daily.filter((g) => g.id !== game.id);
-
+  const next = daily[(daily.findIndex((g) => g.id === game.id) + 1) % daily.length]?.id;
   return (
-    <div className={`side-game${sw.length ? " has-switch" : ""}`} style={{ "--g-accent": game.accent } as CSSProperties}>
-      <button type="button" className="side-game-cur" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, menu()); }}
-        title={many ? t("{game}. Click to switch games (Ctrl+Tab) and more", { game: gameName(game) }) : t("{game}. Click for more", { game: gameName(game) })}
-        onClick={(e) => openMenu(collapsed ? beside(e.currentTarget) : below(e.currentTarget), menu())}>
+    <div className="side-game" style={{ "--g-accent": game.accent } as CSSProperties}>
+      <button type="button" className="side-game-cur" aria-haspopup="dialog" aria-expanded={!!open} onContextMenu={gameCtx(game)}
+        title={others.length ? t("{game}. Click for all your games (Ctrl+Tab switches), right-click for more", { game: gameName(game) }) : t("{game}. Click to add a game, right-click for more", { game: gameName(game) })}
+        onClick={(e) => { const el = e.currentTarget; setOpen((o) => (o ? null : el)); }}>
         <GameBadge game={game} size={collapsed ? 40 : 34} />
         <span className="side-game-text">
           <span className="side-game-t">{gameName(game)}</span>
-          <span className="side-game-s">{game.running ? t("Running") : game.modCount ? tn(game.modCount, "{on} of {n} mod on", "{on} of {n} mods on", { on: game.enabledCount }) : game.importer}</span>
+          <span className="side-game-s">{gameSays(game)}</span>
         </span>
         <Icon name="down" className="side-game-dd" />
       </button>
-      {many && !collapsed && <GameStrip others={others} next={daily[(daily.findIndex((g) => g.id === game.id) + 1) % daily.length]?.id} more={(el) => openMenu(below(el), sw)} />}
+      {others.length > 0 && !collapsed && <GameStrip others={others} next={next} more={setOpen} />}
+      {open && <GamesPanel anchor={open} onClose={close} />}
     </div>
   );
 }
+const gameCtx = (g: GameState) => (e: ReactMouseEvent) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, menuFor("game", { id: g.id })); };
 
-/** The other games as one row of icons. When they don't all fit, the last place opens a menu with the rest. */
-/** `next`: the game Ctrl+Tab goes to, the only icon whose tip names the key. */
-function GameStrip({ others, next, more }: { others: GameState[]; next?: string; more: (el: Element) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
+/** The other games as one row of icons, in the player's order: a click switches, dragging sorts. When they don't all fit, the last
+ *  place opens the list of all (GamesPanel). `next`: the game Ctrl+Tab goes to, the only icon whose tip names the key. */
+function GameStrip({ others, next, more }: { others: GameState[]; next?: string; more: (el: HTMLElement) => void }) {
+  const sort = useDragSort<string, HTMLDivElement>(others.map((g) => g.id), orderGames, others.length < 2);
+  const ref = sort.ref;
   const [fit, setFit] = useState(others.length);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -149,8 +135,7 @@ function GameStrip({ others, next, more }: { others: GameState[]; next?: string;
     const measure = () => {
       const cs = getComputedStyle(el);
       const gap = parseFloat(cs.columnGap) || 0;
-      const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-        - ((el.querySelector(".side-games-h") as HTMLElement | null)?.offsetWidth ?? 0) - gap;
+      const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const slot = (el.querySelector(".side-g") as HTMLElement | null)?.offsetWidth || 30;
       setFit(Math.max(1, Math.floor((room + gap) / (slot + gap))));
     };
@@ -161,13 +146,11 @@ function GameStrip({ others, next, more }: { others: GameState[]; next?: string;
   const over = others.length > fit;
   const list = over ? others.slice(0, fit - 1) : others;
   const rest = others.length - list.length;
-  const ctx = (g: GameState) => (e: ReactMouseEvent) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, menuFor("game", { id: g.id })); };
   return (
     <div className="side-games" role="group" aria-label={t("Other games")} ref={ref}>
-      <span className="side-games-h" aria-hidden="true"><Icon name="swap" />{t("Switch")}</span>
       {list.map((g) => (
-        <button key={g.id} type="button" className={`side-g${g.running ? " running" : ""}`} title={g.id === next ? t("Switch to {game} (Ctrl+Tab)", { game: gameName(g) }) : t("Switch to {game}", { game: gameName(g) })} aria-label={t("Switch to {game}", { game: gameName(g) })}
-          onClick={() => setGame(g.id)} onContextMenu={ctx(g)} style={{ "--g-accent": g.accent } as CSSProperties}>
+        <button key={g.id} type="button" className={`side-g${g.running ? " running" : ""}`} data-pad-tip={g.id === next ? "view+rb" : undefined} title={g.id === next ? t("Switch to {game} (Ctrl+Tab)", { game: gameName(g) }) : t("Switch to {game}", { game: gameName(g) })} aria-label={t("Switch to {game}", { game: gameName(g) })}
+          onClick={() => setGame(g.id)} onContextMenu={gameCtx(g)} {...sort.item(g.id)} style={{ "--g-accent": g.accent } as CSSProperties}>
           <GameBadge game={g} size={26} />
         </button>
       ))}
@@ -241,15 +224,21 @@ function useModsDrop(game: string | null, off: boolean) {
   });
 }
 
+/** LB on the page a controller's LB opens, RB on RB's, unless the page itself takes them (a character's outfit tabs). */
+function BumperHint({ view }: { view: View }) {
+  const now = useRoute().view, taken = useBumpersTaken();
+  if (taken || view === now) return null;
+  return view === besideView(now, -1) ? <PadHint keys={[["lb"]]} /> : view === besideView(now, 1) ? <PadHint keys={[["rb"]]} /> : null;
+}
+
 function Nav({ disabled }: { disabled: boolean }) {
   const route = useRoute();
   const badges = useBadges();
-  const problems = useProblemsCount();
+  const toFix = useToFix(useGame()?.id);
   const dl = useDownloadsCounts();
+  const share = useDownloadShare();
   const game = useGame();
   const pages = extensionPages(useExtensions(), game?.id);
-  const ringBrowse = useHint("browse") && !disabled && route.view !== "browse";
-  const ringDownloads = useHint("downloads") && !!badges.downloads?.count && route.view !== "downloads";
   const order = orderNav(navOrder.use());
   const custom = order.some((v, i) => v !== NAV[i]);
   const labelOf = (v: View) => VIEW_INFO[v].label;
@@ -258,52 +247,36 @@ function Nav({ disabled }: { disabled: boolean }) {
   const move = (v: View) => (): MenuEntry[] => [...moveMenu(sort, v),
     custom && { label: t("Reset order"), icon: "undo",
       onClick: () => void navOrder.set([], t("Reset the sidebar order")) }];
-  // a hinted view looks like the selected one, faded: take the theme's own selection colour from the selected button,
-  // or from its fill when the theme draws one (.nv-fill)
-  const navRef = sort.ref;
-  useEffect(() => {
-    if (!(ringBrowse || ringDownloads)) return;
-    // in the next frame: the sidebar draws with every page change, and reading a colour then would style the new page
-    const raf = requestAnimationFrame(() => {
-      const nav = navRef.current;
-      const on = nav?.querySelector<HTMLElement>(".nv.on");
-      if (!nav || !on) return;
-      const fill = on.querySelector(".nv-fill");
-      const bg = [getComputedStyle(on).backgroundColor, fill ? getComputedStyle(fill, "::before").backgroundColor : ""]
-        .find((c) => c && c !== "transparent" && !/,\s*0\)$/.test(c));
-      if (bg && nav.style.getPropertyValue("--nv-on-bg") !== bg) nav.style.setProperty("--nv-on-bg", bg);
-    });
-    return () => cancelAnimationFrame(raf);
-  });
   return (
-    <nav className="side-nav" aria-label={t("Views")} ref={navRef}>
+    <nav className="side-nav" aria-label={t("Views")} ref={sort.ref}>
       {order.map((v) => {
-        // on Mods the red count of new problems wins over the update count
-        const fresh = v === "library" ? problems : 0;
-        const b = fresh ? { count: fresh, tone: "bad" as const } : badges[v];
+        // Mods has one number: what is under To fix, in red while some of it is new. Updates have theirs on their own tab
+        const { left, fresh } = v === "library" ? toFix : { left: 0, fresh: 0 };
+        const b = v !== "library" ? badges[v] : left ? { count: left, tone: fresh ? "bad" : "muted" } : undefined;
         const label = labelOf(v);
         const key = KEY_VIEWS.indexOf(v) + 1;
-        const ring = (v === "browse" && ringBrowse) || (v === "downloads" && ringDownloads);
         // without a game Home is the first-start page, which finds one
         const off = disabled && v !== "settings" && v !== "home";
-        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : fresh ? tn(fresh, "{n} new problem. Click the number to see it", "{n} new problems. Click the number to see them")
-          : b?.count ? (v === "library" ? t("{n} with updates. Click the number to see them", { n: b.count }) : t("{n} to look at", { n: b.count })) : "";
-        // the number on Mods opens the Problems or Updates tab it counts; the rest of the button opens Mods as usual
+        const count = v === "downloads" ? (b?.count ? downloadsTipText(dl) : "") : fresh ? stops([t("{n} to fix, {fresh} new", { n: left, fresh }), t("Click the number to see them")])
+          : left ? tn(left, "{n} problem to fix. Click the number to see it", "{n} problems to fix. Click the number to see them")
+          : b?.count ? t("{n} to look at", { n: b.count }) : "";
+        // the number on Mods opens the Problems tab; the rest of the button opens Mods as usual
         const updates = v === "library" ? badges.library?.count ?? 0 : 0;
         // each part is a whole sentence of its own
-        const tip = stops([t("{page} (Ctrl+{key})", { page: label, key }), count,
-          ring && v === "browse" ? t("Find mods on GameBanana and install them in one click") : ""]
+        const tip = stops([t("{page} (Ctrl+{key})", { page: label, key }), count, updates ? tn(updates, "{n} mod has an update", "{n} mods have an update") : ""]
           .filter(Boolean));
         // Extensions opens from Settings, so Settings stays marked there
         const on = route.view === v || (v === "settings" && route.view === "extensions" && !route.ext);
         return (
-          <button key={v} type="button" className={`nv${on ? " on" : ""}${ring ? " is-hint" : ""}${v === "library" && modsDrop.over ? " dnd-over" : ""}`} aria-current={on ? "page" : undefined}
+          <button key={v} type="button" className={`nv${on ? " on" : ""}${v === "library" && modsDrop.over ? " dnd-over" : ""}`} aria-current={on ? "page" : undefined}
             ref={v === "library" ? modsDrop.ref : undefined}
-            onClick={(e) => (!(e.target as Element).closest(".nv-b") ? go(v) : fresh ? go({ view: "library", tab: "problems" }) : updates ? go({ view: "library", tab: "updates" }) : go(v))}
-            title={tip} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates, fresh)} {...sort.item(v)}>
+            onClick={(e) => (!(e.target as Element).closest(".nv-b") ? go(v) : v === "library" ? go({ view: "library", tab: "problems" }) : go(v))}
+            title={tip} aria-label={v === "downloads" && share ? t("Downloads, {pct}%", { pct: share.pct }) : undefined} disabled={off} data-view={v} onContextMenu={off ? undefined : navMenu(v, move(v), updates, left)} {...sort.item(v)}>
             <Icon name={VIEW_INFO[v].icon} /><span className="nv-t" title={label}>{label}</span>
             {b && <span className={`nv-b t-${b.tone ?? "accent"}`}>{b.count ? <span>{b.count}</span> : null}</span>}
+            {v === "downloads" && share && <ShareBar key={share.batch} share={share} />}
             <span className="nv-fill" aria-hidden="true" />
+            {!off && <BumperHint view={v} />}
           </button>
         );
       })}
@@ -325,21 +298,16 @@ function Nav({ disabled }: { disabled: boolean }) {
 // ── profiles ──
 
 function ProfileList({ game }: { game: GameState }) {
-  const { list, move } = useProfileOrder(game.id, useProfiles(game.id).list);
+  const { list: all, move } = useProfileOrder(game.id, useProfiles(game.id).list);
+  const list = shownProfiles(all);
   const [renaming, setRenaming] = useState<number | null>(null);
   const sort = useDragSort<number>((list ?? []).map((p) => p.id), move, list === null || renaming !== null);
   const collapsed = useSideCollapsed();
   const route = useRoute();
   // a switch started anywhere (this list, Home, a menu, search) shows here
-  const sw = useSwitching();
-  const busy = sw?.game === game.id ? sw.id : null;
+  const busy = useSwitching(game.id)?.id ?? null;
   // how far the switch is: its button fills as the mods are renamed
   const filled = useProgress(busy !== null && "profile_activate");
-
-  const pick = (p: Profile) => {
-    if (p.active) { go({ view: "profiles", profile: p.id }); return; }
-    if (!sw) void switchTo(game.id, p, list);
-  };
 
   const create = () => void quickNewProfile(game.id);
   const createMenu = (e: ReactMouseEvent) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, newProfileMenu(game.id)); };
@@ -349,7 +317,7 @@ function ProfileList({ game }: { game: GameState }) {
   const ctx = (p: Profile) => (e: ReactMouseEvent) => {
     const items = withoutKeys(menuFor("profile", { game: game.id, id: p.id }), ["F2"]);
     const fallback: MenuEntry[] = [
-      { label: p.active ? t("Active") : t("Switch to {name}", { name: p.name }), icon: "swap", disabled: p.active, onClick: () => void pick(p) },
+      { label: p.active ? t("Active") : t("Switch to {name}", { name: p.name }), icon: "swap", disabled: p.active, onClick: () => pickProfile(game.id, p, list) },
       currentRoute().view === "profiles" && currentRoute().profile === undefined
         ? { label: t("View mods"), icon: "mods", title: t("See the mods in this profile, and add or take out mods"), onClick: () => go({ view: "profiles", profile: p.id }) }
         : { label: t("Manage profiles"), icon: "profiles", onClick: () => go("profiles") },
@@ -365,8 +333,8 @@ function ProfileList({ game }: { game: GameState }) {
     <section className="side-prof" aria-label={t("Profiles")}>
       <div className="side-prof-h">
         {/* the heading opens the profiles page too; the button beside it is the keyboard and controller way there */}
-        <button type="button" className="side-h" tabIndex={-1} onClick={() => go("profiles")} title={t("Manage profiles (Ctrl+5)")}>{t("Profiles")}</button>
-        <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+5)")}><Icon name="sliders" /></button>
+        <button type="button" className="side-h" tabIndex={-1} onClick={() => go("profiles")} title={stops([profileTip(), t("Manage profiles (Ctrl+5)")])}>{t("Profiles")}</button>
+        <button type="button" className="side-hk" onClick={() => go("profiles")} aria-label={t("Manage profiles")} title={t("Manage profiles (Ctrl+5)")}><Icon name="sliders" /><BumperHint view="profiles" /></button>
       </div>
       <div className="side-prof-list bar-quiet" role="list" ref={sort.ref}>
         {list === null && <span className="side-prof-wait" aria-hidden="true" />}
@@ -375,8 +343,8 @@ function ProfileList({ game }: { game: GameState }) {
           <div key={p.id} role="listitem" style={{ display: "contents" }}>
             <SideProfile game={game} p={p} busy={busy === p.id} filled={busy === p.id ? filled : null} collapsed={collapsed} sort={sort}
               // Windows: a slow second click on the name of the one that's on, with its page open, renames it
-              selected={p.active && route.view === "profiles" && route.profile === p.id}
-              renaming={renaming === p.id && !collapsed} onPick={() => pick(p)} onMenu={ctx(p)} onRename={() => rename(p)}
+              selected={p.active && busy === null && route.view === "profiles" && route.profile === p.id}
+              renaming={renaming === p.id && !collapsed} onPick={() => pickProfile(game.id, p, list)} onMenu={ctx(p)} onRename={() => rename(p)}
               onRenamed={(name) => { setRenaming(null); if (name) void renameProfile(game.id, p, name); }} />
           </div>
         ))}

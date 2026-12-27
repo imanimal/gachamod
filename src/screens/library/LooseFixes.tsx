@@ -5,7 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { backups, errorText, installs, library, settings, type GameId, type LooseFix, type ModStates } from "../../lib/api";
 import { record } from "../../lib/history";
 import { t, tn } from "../../lib/i18n";
-import { notesText } from "../../lib/notes";
+import { notesText, oxford } from "../../lib/notes";
 import { emitApp } from "../../lib/store";
 import { Icon } from "../../ui/Icon";
 import { Button, Checkbox, Dialog, IconButton } from "../../ui/kit";
@@ -94,7 +94,7 @@ export function LooseFixNote({ game, ready }: { game: GameId; ready: boolean }) 
   return (
     <div className="char-note">
       <Icon name="layers" />
-      <span>{tn(list.length, "{n} fix is installed as a separate mod.", "{n} fixes are installed as separate mods.")}</span>
+      <span>{t("Fixes installed as separate mods: {mods}.", { mods: oxford(list.map((f) => f.name), 4) })}</span>
       <Button size="sm" onClick={() => setOpen(true)} title={t("Shows first what goes where")}>{list.length === 1 ? t("Put it where it belongs") : t("Put them where they belong")}</Button>
       <IconButton icon="x" size="sm" label={t("Leave them as they are")} onClick={() => void leave(game, list)} />
       {open && <LooseDialog game={game} list={list} onClose={() => setOpen(false)} />}

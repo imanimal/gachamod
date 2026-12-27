@@ -88,33 +88,29 @@ describe("what a link does", () => {
   const m = mod([old, newest, blend]);
 
   it("opens the page for a link without a file", () => {
-    expect(planLink({ modId: 527935 }, m, ZZZ, [])).toEqual({ kind: "page" });
+    expect(planLink({ modId: 527935 }, m, [])).toEqual({ kind: "page" });
   });
   it("downloads the linked file, even a Blender file the user picked", () => {
-    expect(planLink({ modId: 527935, fileId: 101 }, m, ZZZ, [])).toEqual({ kind: "download", file: newest });
-    expect(planLink({ modId: 527935, fileId: 102 }, m, ZZZ, [])).toEqual({ kind: "download", file: blend });
+    expect(planLink({ modId: 527935, fileId: 101 }, m, [])).toEqual({ kind: "download", file: newest });
+    expect(planLink({ modId: 527935, fileId: 102 }, m, [])).toEqual({ kind: "download", file: blend });
   });
   it("says so when the file is gone", () => {
-    expect(planLink({ modId: 527935, fileId: 999 }, m, ZZZ, [])).toEqual({ kind: "gone" });
-  });
-  it("asks for the game's Mods folder before downloading", () => {
-    expect(planLink({ modId: 527935, fileId: 101 }, m, game("zzz", 19567, null), [])).toEqual({ kind: "setup" });
-    expect(planLink({ modId: 527935, fileId: 101 }, m, { ...ZZZ, modsMissing: true }, [])).toEqual({ kind: "setup" });
+    expect(planLink({ modId: 527935, fileId: 999 }, m, [])).toEqual({ kind: "gone" });
   });
   it("doesn't install the same file twice", () => {
     const have = entry("a", 101);
-    expect(planLink({ modId: 527935, fileId: 101 }, m, ZZZ, [entry("b", 100), have])).toEqual({ kind: "installed", mod: have });
+    expect(planLink({ modId: 527935, fileId: 101 }, m, [entry("b", 100), have])).toEqual({ kind: "installed", mod: have });
   });
   it("updates the copy in Mods when the link is its newest file", () => {
     const v1 = entry("a", 100, true);
-    expect(planLink({ modId: 527935, fileId: 101 }, m, ZZZ, [v1])).toEqual({ kind: "download", file: newest, replaces: v1 });
+    expect(planLink({ modId: 527935, fileId: 101 }, m, [v1])).toEqual({ kind: "download", file: newest, replaces: v1 });
   });
   it("installs another file of a mod beside the one in Mods", () => {
-    expect(planLink({ modId: 527935, fileId: 100 }, m, ZZZ, [entry("a", 101)])).toEqual({ kind: "download", file: old });
-    expect(planLink({ modId: 527935, fileId: 101 }, m, ZZZ, [entry("a", 100)])).toEqual({ kind: "download", file: newest });
+    expect(planLink({ modId: 527935, fileId: 100 }, m, [entry("a", 101)])).toEqual({ kind: "download", file: old });
+    expect(planLink({ modId: 527935, fileId: 101 }, m, [entry("a", 100)])).toEqual({ kind: "download", file: newest });
   });
   it("ignores mods from other sites with the same number", () => {
     const other = { ...entry("x", 101), source: { site: "other", modId: 527935, fileId: 101 } } as unknown as ModEntry;
-    expect(planLink({ modId: 527935, fileId: 101 }, m, ZZZ, [other])).toEqual({ kind: "download", file: newest });
+    expect(planLink({ modId: 527935, fileId: 101 }, m, [other])).toEqual({ kind: "download", file: newest });
   });
 });

@@ -1,99 +1,110 @@
 # GameBanana pages
 
-Drafts of gachamod's GameBanana pages. Open `posts.html` in a browser (or `npm run dev`, then
-http://localhost:1420/docs/gamebanana/posts.html), pick a game, read it, and use the copy buttons.
+One page per game, in the order to post them: Silver Palace, Genshin, ZZZ, NTE, Star Rail, WuWa, Endfield, HI3, then the
+community games (PGR, P5X, GF2, Identity V, Stella Sora, Action Taimanin).
 
-The titles and lines come from `docs/brand/brand.md`, the same words the cards, the site and Caimogu use. Change a line
-there first, then here.
+| File | What it is |
+| --- | --- |
+| `posts.html` | the English text (`EN`), what's true per game (`GAMES`), and the page to read, edit and copy them. Open it in a browser |
+| `lang/<code>.js` | the same texts in seven languages. `lang/README.md` has the rules and the English of every text |
+| `build.mjs` | checks everything and writes the finished pages to `out/`: `<game>.html`, `<game>.title.txt`, `<game>.summary.txt` |
+| `pictures/` | the cards, made by `docs/brand/render.mjs` |
 
-## How the pages fit together
+```
+node docs/gamebanana/build.mjs            after every change
+node docs/gamebanana/build.mjs --post     right before pasting: pictures, credits and links have to be up too
+node docs/gamebanana/build.mjs --draft    writes to out/draft although something is wrong, to look at
+```
 
-- A GameBanana tool belongs to one game, so each game gets its own page in its Tools section: Genshin, Star Rail,
-  ZZZ, WuWa, Endfield and HI3. The community games (PGR, P5X, GF2, Identity V, Stella Sora, Action Taimanin) share
-  one template; only post those once Play and the loader setup work there. The other pages list a community game once
-  its address is in `LINKS`.
-- Every page has the installer. People download from the game they play, and "get it from the Genshin page" loses
-  them. JASM, FlairX and Mod Manager Pro do the same.
-- Every page has the same shape: what it is, a line for people new to mods, a line for people with a manager, then a
-  heading, a line or two and a card for each thing it does, one short list for the rest, three steps to start, what to
-  know before downloading, links, whose mods are in the pictures, and the other languages. The English part stays under
-  340 words, not counting that list. A new feature goes in
-  the short list unless it gets a card, and something weaker comes out.
-- `docs/brand/brand.md`, "Pitch", says who the pages speak to. Never name another manager as worse, never write "best".
-- What's true for a game is in `GAMES` at the top of the text: whether swapping mid-game is on by default (`live`), the
-  newest patch in its fix data (`fixTo`), and how many managers it brings mods over from (`from`, `more`, `moves`).
-  A section without its fact isn't shown.
-- To edit on the page, click any text in the summary or body, type, and press Save or Ctrl+S. The change goes into
-  the string it came from in `posts.html`, so shared text changes on every page. Under `npm run dev` Save writes the
-  file through the dev server; opened as a file, it asks for `posts.html` once (Chrome and Edge) or downloads a copy.
-- "Mods in the pictures" is `MODS` at the top of `posts.html`: only the mods in that page's own pictures.
-  `node docs/brand/credits.mjs` writes it after the pictures were taken again. Never by hand.
-- Each page ends with links to the others. Post all of them, put their addresses in `LINKS` at the top of
-  `posts.html`, then paste every body again so each page links to the rest.
+`out/` is emptied first, so what's in there passed. The build fails when a text is missing or too long, a link is broken, a
+tag is used that GameBanana drops, a page has over 270 words outside the folds, or `GAMES` says something else than the
+code: F7 on by default (live.rs), the newest patch in the fix data, the count of managers (docs/managers.md), themes, names.
+
+## How a page is put together
+
+- GameBanana shows the first 600 px of a description and folds the rest behind "Show More". The text is 502 px wide at every
+  window size, so that's about 26 lines. The headline, the website, the feature list, the languages and all six points have
+  to end above that line; `posts.html` draws it. Pictures, fixes, steps, warnings and links come after.
+- The points are the owner's list (`docs/brand/brand.md`, "GameBanana's lines"). Orange: the headline and the import, the two
+  big ones. Blue: the other points. Green is what links look like there, so only things to click are green.
+- The feature list is folded: a few words each, only what the game really has, "More to come soon" at the end. A new feature
+  goes there (`features`, a key in `EN`, and in every language). A point only gets in when another one goes out.
+- Every page has the installer. "Get it from the Genshin page" loses people. JASM, FlairX and Mod Manager Pro do the same.
+- Never name another manager as worse, never write "best" or "safe". Not a word about bans.
+- "Mods in the pictures" is `MODS`, written by `node docs/brand/credits.mjs` after the pictures were taken again. `SHOTS` is
+  written by `build.mjs` from the folder. Neither by hand.
+- To edit on the page, click any English text, type, and press Save or Ctrl+S. Shared text changes on every page. Under
+  `npm run dev` Save writes the file; opened as a file, the page asks for `posts.html` once (Chrome and Edge) or downloads a copy.
+- Each page lists the others in a fold. Once all are up, put their addresses in `LINKS`, build and paste every body again.
 - GameBanana's rule R.11 bans submitting the same thing to several games. Managers do it anyway and their pages stay
   up. If a moderator objects, keep the Genshin page whole and cut the others down to the opening plus a link to it
   (what IMM does).
 
+## What the editor keeps
+
+Read on 2026-12-24 from the descriptions of 78 popular tools and mods (Silver Palace, NTE, ZZZ, Genshin; `_sText` in
+apiv11's ProfilePage), and the look measured on the site itself. `build.mjs` lets through only what's in the first two rows.
+
+| | |
+| --- | --- |
+| Tags | h1 h2 h3, b, u, i, ul ol li, code, hr, br, details and summary, a, span, img |
+| Attributes | href; class on span; src, alt and width ("100%") on img |
+| Colors, as a class on span | OrangeColor #ff7238, BlueColor #6cb1e1, GreenColor #6ee16c (the same as links and code), RedColor #ff4e4e |
+| In the text but no color | YellowColor. PurpleColor comes out pink |
+| Seen, not used | font color="#..." (6 pages, two of them from 2026), strong, em, del, mark, pre, iframe (YouTube, Streamable) |
+| Gone | inline styles (none on 78 pages, though much is pasted from elsewhere with other attributes intact), tables (none seen) |
+| Pictures load from | images.gamebanana.com, raw.githubusercontent.com, i.postimg.cc |
+
+- Headings are small there: h1 18 px, h2 and h3 16 px bold. A color does more than a bigger heading.
+- Nobody on those pages has a fold inside a fold. Ours do (the languages after Chinese, and each language's feature list).
+  Look at the first page after pasting: if the folds came apart, set `NEST` in `posts.html` to false and build again.
+- The longest description seen has 26 KB. Ours have 30 to 40 KB, and the limit isn't known. If GameBanana refuses one, take
+  languages out of `ORDER` from the end.
+
+## Languages
+
+GameBanana has one description per page, so every page carries all of them. In the comments of 18 Silver Palace pages
+(2026-12-24) 60 of 232 were Chinese and none in Japanese, Korean or Russian; on nine NTE pages 37 of 134 were Chinese. (Counted
+by script and common words, so a short Spanish or Portuguese one can hide among the English.) Nine in ten of the Chinese ones
+were Simplified. So 简体中文 has a row of its own on every page and the rest share the next one. Title and summary stay in
+English.
+
 ## Filling in each page
 
-- Title: gachamod. Summary: the line `posts.html` shows (under 110 characters).
+- Title and summary: from `out/`. Body: `out/<game>.html` in the editor's source view.
+- Homepage (a field of its own, shown as a button): https://imanimal.github.io/gachamod/
 - File: the installer (`gachamod-setup.exe` from the GitHub release). GameBanana marks exes "contains exe", which is
-  normal for tools. Add https://github.com/imanimal/gachamod/releases/latest as an alternate source.
-- Screenshots: the gallery below. At least one is required.
-- Body pictures: host them (the editor's image upload, imgur or postimg), add each address to `IMAGES` by its file name,
-  then copy. The copied body says `[picture: ...]` wherever an address is missing. The editor keeps headings, lists,
-  links, `<details>` and `<kbd>`, but drops tables and inline styles.
-- Other languages: GameBanana has one description per page, so each body names the other languages near the top and ends
-  with a collapsed block for each one (zh-CN, zh-TW, ja, ko, es, pt-BR, ru): the same page, shorter. They name buttons
-  and pages by the app's own translated labels (`src/lib/i18n/<lang>.json`). Edit them in `LANGS` in `posts.html`. Title
-  and summary stay in English.
-- Credits: in GameBanana's credits module, not the text (rule R.23). List below. The mods in the pictures are listed in
-  the text, because the text is what shows them.
-- Embedded media: a YouTube video if you make one.
-- Tags: Windows, development state, Rust and TypeScript.
-- Content rating: none needed. Every mod in the cards is fully dressed.
+  normal for tools. Alternate source: https://github.com/imanimal/gachamod/releases/latest.
+- Requirements: Windows 10 or 11.
+- Screenshots: the cards in number order. The first one is the thumbnail in the lists. At least one is required.
+- Credits: in GameBanana's credits module, not the text (rule R.23). List below. The mods in the pictures are in the text.
+- Tags: Windows, development state, Rust and TypeScript. Content rating: none, every mod in the cards is fully dressed.
 - Releases: post a GameBanana Update on every page with the changelog. GameBanana only accepts one when the page's
   file is the new version. Ticking "significant" bumps the page in the game's lists.
 
 ## Pictures
 
-Every picture is a card: the game's colours, one title, one line and a piece of the app big enough to read
-(`docs/brand/brand.md`, "Cards"). `node docs/brand/render.mjs` captures the app and makes them all; its top comment
-says how to redo only some. They come out as `pictures/<game>-<number>-<card>.jpg`, 1600x900, numbered in gallery
-order. Upload them in that order: the cover is the thumbnail in GameBanana's lists. `pictures/` is ignored by git.
+Every picture is a card: the game's colors, one title, one line and a piece of the app big enough to read
+(`docs/brand/brand.md`, "Cards"). They come out as `pictures/<game>-<number>-<card>.jpg`, 1600x900, in gallery order.
 
-- Genshin: cover, install, swap, toggles, move, profiles, keys
-- ZZZ: cover, install, swap, toggles, fix, move, profiles, keys
-- WuWa: cover, install, toggles, fix, move, profiles
-- Star Rail, Endfield and HI3: cover, install, toggles, move, profiles
-- PGR, P5X, GF2, Identity V, Stella Sora: cover, install, profiles
-- Action Taimanin: none yet
-
-The body shows install, swap, toggles, fix, move and profiles where the game has the card. A game without one has no picture
-there, never another game's. The list is `KINDS` in `docs/brand/cards.mjs`; when it changes, change `SHOTS` at the top
-of `posts.html` and `CARDS` in `docs/caimogu/posts.html` to match.
-
-Moving pictures sell it better than another still. Worth making: a GIF from Install in Browse to the mod showing up in
-Mods (under 10 seconds), a clip of a skin changing in the game from the F7 menu with no F10, and a mod dragged from
-Browse onto a character.
+The ones in the text load from GitHub (`PICTURES` in `posts.html`), so nobody uploads them. For that `pictures/` has to be in
+git, on `main`, and pushed before the pages are pasted. The text shows swap, install, move, toggles, profiles and fix where
+the game has the card. One that isn't there is left out, on the page and in the copied text.
 
 ## Check before posting
 
-- `fixTo` in `GAMES` is the newest patch with hash pairs in `crates/gacha-core/data/fixes/<game>.json`. Genshin's data
-  stops at 5.4 (the game is at 7.2) and Star Rail's at 3.4, and the pages say so. Raise it when the data grows. Try a
-  fix after a real update in each game (`docs/fixers.md`). Endfield has no data and HI3 has no fixer, so neither page has a fix section.
-- `more` is the managers in "Imported" of `docs/managers.md` whose Games column has the game, minus the ones in `from`.
-  Recount when that table changes. IMM's and No Reload Mod Manager's mods move instead of being copied, so Undo can't
-  bring those back (`src/lib/bringIn.ts`).
-- Swapping mid-game is on by default in Genshin and ZZZ (`CHECKED` in `crates/gacha-core/src/live.rs`). Once another game
-  checks out, set `live: true` for it in `GAMES`, here and in `docs/caimogu/posts.html`.
-- Toggles: gachamod keeps a mod's saved toggle values when it's turned off and writes them back when it's turned on
-  (`crates/gacha-core/src/library.rs`, "Saved options"). While the game runs they wait until it
-  closes (`library::game_closed`), so a mod turned on mid-game and loaded with F10 shows its defaults until the next start.
-  That's why the pages say "next time you play", not "next time you turn it on". Only values the mod's author made the game save (`persist`) can be kept.
-- "Shuffle your skins" is a setting, off by default (Settings, Mods, Shuffle outfits).
-- Setting up XXMI from the app has only run against the demo (`docs/testing.md`, "Still to check: installing XXMI from
-  the app"), and every page says it does that. Try it on a PC without XXMI first.
+- The website has to be up: its address is the first link on every page. On 2026-12-24 it still answered 404 (GitHub Pages
+  off, `docs/release.md`).
+- The command line (`crates/gachamod-cli`) has to be in the installer people get, with Claude Code, Codex and Gemini CLI tried.
+- Genshin: the page promises that gachamod gets SilentNightSound's fixer and runs it after a yes. On 2026-12-24 the rule for
+  it in `data/fixes/gi.json` had no `trigger_hash`, so `fixes.rs` skipped it and no mod was ever offered that fixer. Take the
+  sentence out (`fixer` in `GAMES.gi`) if that isn't in the released app.
+- Silver Palace: that mods show up in the game without a loader, and that F7 works through Silverium, has only been checked
+  without the game (`claude-docs/silver-palace.md`). NTE: the same for gachamod's mod loader (`claude-docs/neverness.md`).
+- Endfield: nobody has seen a fix from the data work in the game, and the page says so. Change `fixNew` once somebody has.
+- After a game update: raise `fix` in `GAMES` when the data grew. `build.mjs` says when the two differ.
+- F7 is on by default in every XXMI game (live.rs `on_start`). In Silver Palace gachamod asks the first time, and in Neverness a change shows at the next start.
+- Toggles of a mod turned on mid-game come back at the next start, so never write "next time you turn it on".
 - After the first release, ask GameBanana staff for 1-click install and Remote Install (their wiki page 1999). The app
   already handles both; `docs/research.md` section 2.6 has the formats. Tell them: scheme `gachamod`, link
   `gachamod:<archive URL>,Mod,<modId>` (or `gachamod://gb/Mod/<modId>/<archive URL>`), Remote Install alias
@@ -131,6 +142,9 @@ only in the dev-only three.js type package, genshin-db isn't used), so they're n
 - Sanddino: Face Fix Updated (Genshin)
 - solomoncyj: RabbitFX slot converter (Star Rail rule description)
 
+- SilentNightSound and Gustav0_: Fix All Character Mods (Genshin), which gachamod downloads from GameBanana and runs after a
+  yes (gamebanana.com/tools/16433)
+
 ### Fixers gachamod links to
 
 - Gustav0_: Genshin and Endfield fixes, HSR pipeline convert fix
@@ -142,8 +156,17 @@ only in the dev-only three.js type package, genshin-db isn't used), so they're n
 - CaveRabbit, ZumwaltDDG1000 and ZesilinaVT: kept from the first credits list (not traced to a file in the data)
 - the AGMG community
 
+### Programs gachamod sets up when the player asks (added 2026-12-24)
+
+- Three2001: Silverium, switches Silver Palace skins while the game runs (github.com/Three2001/Silverium---open-source)
+- ThirteenAG: Ultimate ASI Loader, starts Silverium and NTE's mod loader (github.com/ThirteenAG/Ultimate-ASI-Loader)
+- rm-NoobInCoding: UniversalSigBypasser, NTE's mod loader (github.com/rm-NoobInCoding/UniversalSigBypasser)
+- crosire: ReShade (reshade.me)
+- The OptiScaler team: OptiScaler (github.com/optiscaler/OptiScaler)
+
 ### Libraries
 
+- Mozilla: Bergamot, translates mod pages on the player's PC (MPL-2.0)
 - Tauri contributors: the app framework (tauri.app, MIT / Apache-2.0)
 - Meta and React contributors: React, the interface (MIT)
 - three.js authors (mrdoob and contributors): the 3D view (MIT)
@@ -156,7 +179,7 @@ only in the dev-only three.js type package, genshin-db isn't used), so they're n
 - Phosphor Icons (Helena Zhang and Tobias Fried): every icon (MIT)
 - Fonts, all SIL Open Font License 1.1: Rubik, Manrope, Geist (Vercel), JetBrains Mono (JetBrains), Space Grotesk
   (Florian Karsten), Space Mono, Anton, Doto (Oliver Lalan), Figtree (Erik Kennedy), Laila (Indian Type Foundry),
-  Lato (Lukasz Dziedzic) and Sofia Sans (Lettersoup)
+  Lato (Lukasz Dziedzic), Sofia Sans (Lettersoup), Source Serif 4 and Source Sans 3 (Adobe)
 
 ### Pictures and lists
 

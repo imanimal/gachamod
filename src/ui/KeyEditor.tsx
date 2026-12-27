@@ -12,7 +12,9 @@ import { detectKeybinds, type DescKey } from "../lib/keybinds";
 import { MOUSE_TOKEN, PAD_TOKEN, bindingLabel, heldOf, modifierOf, sameKeys, tokenOf, type Modifier } from "../screens/modtools/keyNames";
 import { Icon } from "./Icon";
 import { Button, Panel, Skeleton, Toggle } from "./kit";
+import { KeyCap } from "./Pad";
 import { toast } from "./toast";
+import { Tr } from "./Tr";
 import "./key-editor.css";
 import { t, tn } from "../lib/i18n";
 
@@ -223,15 +225,15 @@ export function KeyChip({ line, onBinding, disabled, title }:
     });
   };
   const tip = live !== null
-    ? t("Press the new key, combination, or controller buttons. Esc or B cancels")
+    ? t("Press the new key, combination, or controller buttons. Esc cancels")
     : title ?? (line.original
       ? t("You changed this key. The mod's original key is {key}. Click to change it again", { key: line.originalLabel ?? line.original })
       : t("Change this key: click, then press the new key, combination, or controller buttons"));
   return (
     <button type="button" className={`ke-chip${live !== null ? " capturing" : ""}${line.original ? " changed" : ""}${line.off ? " off" : ""}`}
-      onClick={start} disabled={disabled} title={tip} aria-label={live !== null ? t("Waiting for keys") : line.field === "back" ? t("Back key {key}. Change", { key: line.label }) : t("Key {key}. Change", { key: line.label })}>
-      {live !== null ? <span className="ke-chip-live" aria-live="polite">{live || t("Press keys")}</span>
-        : <><span className="kbd">{line.label || "?"}</span><Icon name="edit" className="ke-chip-i" /></>}
+      onClick={start} disabled={disabled} title={tip} data-pad-tip={live !== null ? "b" : undefined} aria-label={live !== null ? t("Waiting for keys") : line.field === "back" ? t("Back key {key}. Change", { key: line.label }) : t("Key {key}. Change", { key: line.label })}>
+      {live !== null ? <span className="ke-chip-live" aria-live="polite">{live ? <KeyCap label={live} className="" /> : t("Press keys")}</span>
+        : <><KeyCap label={line.label || "?"} /><Icon name="edit" className="ke-chip-i" /></>}
     </button>
   );
 }
@@ -460,7 +462,7 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
           return (
             <li key={at} className={`ke-row${e.off ? " off" : ""}`}>
               <span className="ke-what" title={said ? t("{where}. The description says: {said}", { where, said }) : where}>
-                <span className="ke-name">{said ?? e.name}</span>
+                <span className="ke-name"><Tr text={said ?? e.name} /></span>
                 {!compact && <span className="ke-kind hint">{said ? t("{name}, {kind}", { name: e.name, kind: what(e).toLowerCase() }) : what(e)}</span>}
               </span>
               <span className="ke-keys">

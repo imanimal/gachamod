@@ -1,12 +1,12 @@
 {
   "about": "Other names for Genshin Impact characters. name: GameBanana's category name. ids: in-game avatar ids. aka: nicknames, in-game file names, other spellings and other languages. Names that only differ in spaces, case or punctuation (HuTao, hu_tao, Hu-Tao) match without being listed. See docs/spec.md, Characters.",
   "groups": [
-    { "name": "Traveler", "members": ["Aether", "Lumine"], "aka": ["Traveller", "TravelerAnemo", "TravelerGeo", "TravelerElectro", "TravelerDendro", "TravelerHydro", "TravelerPyro", "TravelerCryo", "旅行者", "旅人", "여행자"] }
+    { "name": "Traveler", "members": ["Aether", "Lumine"], "aka": ["MC", "Main Character", "Protagonist", "Traveller", "TravelerAnemo", "TravelerGeo", "TravelerElectro", "TravelerDendro", "TravelerHydro", "TravelerPyro", "TravelerCryo", "旅行者", "旅人", "여행자"] }
   ],
   "skip": [],
   "characters": [
-    { "name": "Aether", "ids": ["10000005"], "aka": ["PlayerBoy", "Traveler (Male)", "Traveler Male", "Male Traveler", "TravelerBoy", "Traveler Boy", "空", "ソラ"] },
-    { "name": "Lumine", "ids": ["10000007"], "aka": ["PlayerGirl", "Traveler (Female)", "Traveler Female", "Female Traveler", "TravelerGirl", "Traveler Girl", "荧", "蛍"] },
+    { "name": "Aether", "ids": ["10000005"], "aka": ["PlayerBoy", "Male MC", "MC Male", "MMC", "Traveler (Male)", "Traveler Male", "Male Traveler", "TravelerBoy", "Traveler Boy", "空", "ソラ"] },
+    { "name": "Lumine", "ids": ["10000007"], "aka": ["PlayerGirl", "Female MC", "MC Female", "FMC", "Traveler (Female)", "Traveler Female", "Female Traveler", "TravelerGirl", "Traveler Girl", "荧", "蛍"] },
     { "name": "Aino", "ids": ["10000121"], "aka": ["爱诺", "アイノ", "아이노"] },
     { "name": "Albedo", "ids": ["10000038"], "aka": ["阿贝多", "アルベド", "알베도"] },
     { "name": "Alhaitham", "ids": ["10000078"], "aka": ["Alhatham", "Al Haitham", "Haitham", "艾尔海森", "アルハイゼン", "알하이탐"] },

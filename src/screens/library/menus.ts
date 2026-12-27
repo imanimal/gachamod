@@ -3,8 +3,8 @@
 // Owner: LIBRARY area.
 import { errorText, library, settings, type GameId, type ModEntry } from "../../lib/api";
 import { removeWords } from "../settings/automatic";
-import { fixingNow, onlyWrong, type ModHealth } from "../../lib/fixes";
-import { charNoun } from "../../lib/games";
+import { fixerName, fixingNow, gameFixer, onlyWrong, votesLine, type ModHealth } from "../../lib/fixes";
+import { charNoun, loadsItself } from "../../lib/games";
 import { holdMods, holdOn, holdsNow, releaseMods } from "../../lib/holds";
 import { unmute } from "../tools/deadEnds";
 import { portraitNow } from "../../lib/portraits";
@@ -16,11 +16,12 @@ import { menuFor, rare, registerMenu, type MenuEntry } from "../../ui/ContextMen
 import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
-  cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, getUpdates, keysOnlyOnScreen, openDetails,
+  cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, runGameFixer, getUpdates, keysOnlyOnScreen, openDetails,
   noAutoFixTip, openFolder, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
+import { unlinkPage } from "../browse/findPage";
 import { copyModName } from "../browse/links";
 import { askLib } from "./LibDialogs";
 import { startRename } from "./renaming";
@@ -141,17 +142,19 @@ registerMenu("mod", ({ game, mod, selection }) => {
   const reasons = [...new Set(broken.flatMap((m) => healthOf(game, m.id)?.reasons ?? []))];
   // a possible fix (fixes.ts reviewed: false) says so, so the player knows nobody has checked it on a mod like theirs
   const possibleFix = broken.length > 0 && broken.every((m) => healthOf(game, m.id)?.reviewed === false);
+  const failing = broken.length === 1 ? [healthOf(game, broken[0]!.id)?.votes].find((v) => v?.fails) : undefined;
   const fixWhy = stops(reasons.slice(0, 3)) || t("A game update broke it. Updates the mod for the new version, or runs the fixer it needs");
   // problems the user can set aside, and mods whose problems were set aside already (lib/holds)
   const holds = holdsNow(game);
   const heldList = list.filter((m) => holdOn(holds, m));
   const hurt = (m: ModEntry) => ["broken", "unfixable"].includes(healthOf(game, m.id)?.status ?? "");
-  const loud = list.filter((m) => holdOn(holds, m)?.kind !== "ignore" && (m.conflicts > 0 || m.iniCount === 0 || hurt(m)));
+  const loud = list.filter((m) => holdOn(holds, m)?.kind !== "ignore" && (m.conflicts > 0 || (m.iniCount === 0 && !m.goes) || hurt(m)));
   const canWait = list.filter((m) => !holdOn(holds, m) && hurt(m));
   // turning on next to the character's other mods that are on (live skins switch instead, one at a time)
   const going = list.filter((m) => !m.enabled && !liveCharacterOf(game, m.id));
   const beside = !allOn && going.length ? overlappingAll(going, lastMods.get(game) ?? []).filter((o) => !liveCharacterOf(game, o.id)) : [];
   const shownInstead = liveShownInstead(game, mod.id);
+  const ownFixer = gameFixer(game);
   return [
     many && { header: tn(list.length, "{n} mod selected", "{n} mods selected") },
     { label: allOn ? t("Turn off") : t("Turn on"), icon: "power", keys: "Space", onClick: () => void setOn(game, list, !allOn) },
@@ -174,14 +177,13 @@ registerMenu("mod", ({ game, mod, selection }) => {
       onClick: () => showInMods(game, mod) },
     // mods being fixed already are left to that run
     broken.length > 0 && (broken.some((m) => !fixingNow(m.id))
-      ? { label: broken.every((m) => onlyWrong(healthOf(game, m.id))) ? t("Take back the wrong fix") : possibleFix ? t("Possible fix for the game update") : t("Attempt fix for the game update"), icon: "wand", title: possibleFix ? stops([fixWhy, t("Nobody has checked this fix on a mod like this one yet. Undo puts the files back")]) : fixWhy, onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
+      ? { label: broken.every((m) => onlyWrong(healthOf(game, m.id))) ? t("Take back the wrong fix") : possibleFix ? t("Try a fix for the game update") : t("Fix for the game update"), icon: "wand", title: possibleFix ? stops([fixWhy, failing ? t("{text}. Undo puts the files back", { text: votesLine(failing)! }) : t("Nobody has checked this fix on a mod like this one yet. Undo puts the files back")]) : fixWhy, onClick: () => void fixForUpdate(game, broken.filter((m) => !fixingNow(m.id))) }
       : { label: t("Fixing for the game update"), icon: "wand", disabled: true }),
     due.length > 0 && { label: due.length === 1 ? t("Update") : t("Update ({n})", { n: due.length }), icon: "update",
       title: many && due.length === 1 ? t("Only {mod} has one", { mod: due[0]!.name }) : undefined, onClick: () => void getUpdates(game, due) },
     !many && mod.hasKeys && { label: t("Toggles"), icon: "key", title: t("Change the mod's toggle keys or turn them off"), onClick: () => openDetails(mod, "keys") },
     "-",
     !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => startRename(game, mod) },
-    !many && copyModName(mod.name),
     !many && subModItem(game, mod),
     many && { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
     ...modMenuItems(game, list),
@@ -190,7 +192,10 @@ registerMenu("mod", ({ game, mod, selection }) => {
       !many && (mod.parts ?? 0) > 0 && { label: t("Parts"), icon: "layers", title: t("Folders inside the mod that turn on and off separately"), onClick: () => openDetails(mod, "parts") },
       !many && mod.conflicts > 0 && { label: t("Conflicts"), icon: "conflict", title: t("Mods that change the same parts as this one, to pick which one wins"), onClick: () => openDetails(mod, "conflicts") },
       !many && outfitModsItem(game, mod),
-      !many && mod.iniCount > 0 && { label: t("View in 3D"), icon: "model", title: t("Shows the model with the toggles as they are now"), onClick: () => openDetails(mod, "model") },
+      !many && mod.iniCount > 0 && !loadsItself(game) && { label: t("View in 3D"), icon: "model", title: t("Shows the model with the toggles as they are now"), onClick: () => openDetails(mod, "model") },
+      !many && !!ownFixer && !broken.length && mod.iniCount > 0 && { label: t("Run {tool}", { tool: fixerName(ownFixer.name) }), icon: "wand", disabled: fixingNow(mod.id),
+        title: t("For a mod that looks broken though gachamod found nothing. Asks before the fixer runs for the first time. A backup is kept and Undo puts it back"),
+        onClick: () => void runGameFixer(game, mod, ownFixer) },
       canWait.length > 0 && { label: t("Wait for an update"), icon: "bell-off",
         title: t("Hide the game update warning until you install a newer version"),
         onClick: () => void holdMods(game, canWait, "update") },
@@ -206,8 +211,10 @@ registerMenu("mod", ({ game, mod, selection }) => {
       list.some((m) => m.hasKeys) && { label: t("Toggles only while on screen"), icon: "keyboard", title: t("The mod's toggles only work while the character is on screen, so they stop taking keys meant for other mods"), onClick: () => void keysOnlyOnScreen(game, list.filter((m) => m.hasKeys)) },
       "-",
       { label: t("Profiles"), icon: "profiles", items: profileItems(game, list) },
+      !many && copyModName(mod.name),
       !many && { label: t("Open folder"), icon: "folder", onClick: () => openFolder(mod) },
       !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
+      !many && mod.source && { label: t("Remove the GameBanana link"), icon: "x", title: t("For a mod linked to the wrong page. It gets no updates from there any more"), onClick: () => void unlinkPage(game, mod) },
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
       fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
       many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
@@ -220,7 +227,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       { label: t("Tags"), icon: "tag", onClick: () => askLib({ kind: "tags", game, mods: list }) },
       { label: t("Set character"), icon: "characters", title: t("gachamod finds it by itself. Change it only when it guessed wrong"), onClick: () => askLib({ kind: "character", game, mods: list }) },
       outfitItem(game, list),
-      { label: t("Exclude from automatic fixes"), icon: "lock", checked: allKept, title: noAutoFixTip(many), onClick: () => void setNoAutoFix(game, list, !allKept) },
+      !loadsItself(game) && list.some((m) => !m.goes) && { label: t("Exclude from automatic fixes"), icon: "lock", checked: allKept, title: noAutoFixTip(many), onClick: () => void setNoAutoFix(game, list, !allKept) },
     ),
     "-",
     { ...removeWords(list), icon: "trash", danger: true, keys: "Del", onClick: () => void trashMods(game, list) },
@@ -267,7 +274,7 @@ export function characterMenu(game: GameId, name: string, roster = false): MenuE
     { label: t("Wear"), icon: "layers", disabled: known && !outfits.length, title: known && !outfits.length ? t("No mods for {name} yet", { name }) : t("Pick the mod {name} wears. The others turn off", { name }),
       items: outfits.slice(0, 40).map((m) => ({ label: m.name, checked: m.enabled, onClick: () => void wear(m.id) })) },
     togetherOk.get(game) && { label: t("Turn on all mods"), icon: "power", disabled: known && (!mods.length || mods.every((m) => m.enabled)), onClick: () => void forAll(true) },
-    { label: t("Default outfit"), icon: "undo", disabled: known && !mods.some((m) => m.enabled), title: t("Turns off every mod for {name}", { name }), onClick: () => void forAll(false) },
+    { label: t("Turn all off"), icon: "power", disabled: known && !mods.some((m) => m.enabled), title: t("Turns off every mod for {name}", { name }), onClick: () => void forAll(false) },
     "-",
     { label: t("Owned"), keys: "O", checked: isOwned(game, name), title: t("Owned ones show under Owned in Mods"), onClick: () => void toggleOwned(game, name, roster && !!rosterViewPref.get().owned && isOwned(game, name)) },
     ...characterMenuItems(game, name, mods),

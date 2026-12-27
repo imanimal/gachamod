@@ -33,6 +33,7 @@ interface Drawn {
   ownBusy: HTMLElement | null;
   shape: string;
   over: boolean;
+  watch?: MutationObserver;
 }
 const drawn = new WeakMap<Element, Drawn>();
 
@@ -122,11 +123,14 @@ function inkFor(el: Element, host: HTMLElement): string {
   return words > .18 ? WHITE : BLACK;
 }
 /** How much of its ink a greyed label keeps (kit.css). */
-const LABEL = .58;
-/** A label in an accent colour (a hovered button's) can be too dim to read once it's grey: it takes the strong ink too. */
+const LABEL = .7;
+/** A label in an accent colour (a hovered button's) can be too dim to read once it's grey: it takes the strong ink too.
+ *  [data-still] ends the control's fades (kit.css): one that turns from gold to black as the ring comes counts as black. */
 function labelInk(el: HTMLElement) {
   el.style.removeProperty("--wait-ink");
+  el.setAttribute("data-still", "");
   const words = rgba(getComputedStyle(el).color), { fill, own } = behind(el, el);
+  el.removeAttribute("data-still");
   if (!fill || !own) return;
   const grey = new Uint8ClampedArray([0, 1, 2].map((i) => words[i]! * LABEL + fill[i]! * (1 - LABEL)));
   if (contrast(light(grey), light(fill)) < 4) el.style.setProperty("--wait-ink", inkOn(light(fill)));
@@ -239,6 +243,16 @@ function slideWords(el: HTMLElement, by: number): boolean {
   return false;
 }
 
+/** The ring stands on what the control paints itself. */
+const onControl = (node: HTMLElement) => ["icon", "words", "bare"].includes(node.dataset.at ?? "");
+
+/** The control was switched off or on under its ring, and a theme may paint that another way: black words picked for a gold
+ *  button can't be read on the dark one it turns into. */
+function inkAgain(d: Drawn, el: HTMLElement) {
+  labelInk(el);
+  if (onControl(d.node)) d.node.style.color = inkFor(d.icon ?? el, el);
+}
+
 function put(d: Drawn, el: HTMLElement, px: number | null, py: number | null) {
   // measured as the control is without the ring
   slideWords(el, 0);
@@ -257,7 +271,7 @@ function put(d: Drawn, el: HTMLElement, px: number | null, py: number | null) {
   if (getComputedStyle(s.into).position === "static") s.into.setAttribute("data-wait-in", "");
   if (s.at === "knob") knobColours(s.into, node);
   else if (s.at === "picture" || s.at === "point") plateColours(node);
-  else node.style.color = s.at === "icon" || s.at === "words" || s.at === "bare" ? inkFor(s.icon ?? el, el) : "";
+  else node.style.color = onControl(node) ? inkFor(s.icon ?? el, el) : "";
   node.style.setProperty("--ring-size", `${s.size}px`);
   if (s.x === null) { node.style.left = node.style.top = ""; return; }
   // in the box's own pixels: something around it may be scaled
@@ -280,6 +294,9 @@ export function drawRing(el: HTMLElement | null, px: number | null, py: number |
       put(d, el, px, py);
       d.shape = shapeOf(el);
       el.setAttribute("data-wait", "");
+      const now = d;
+      d.watch = new MutationObserver(() => inkAgain(now, el));
+      d.watch.observe(el, { attributeFilter: ["disabled", "class"] });
       const busy = el.matches("label") ? el.querySelector("input") ?? el : el;
       if (busy.getAttribute("aria-busy") !== "true") { busy.setAttribute("aria-busy", "true"); d.ownBusy = busy; }
     } else {
@@ -331,6 +348,7 @@ function unbusy(d: Drawn) { d.ownBusy?.removeAttribute("aria-busy"); d.ownBusy =
 
 function clear(d: Drawn, el: HTMLElement | null) {
   d.over = true;
+  d.watch?.disconnect();
   unbusy(d);
   d.node.parentElement?.removeAttribute("data-wait-in");
   d.node.remove();

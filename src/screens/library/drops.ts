@@ -49,7 +49,7 @@ export async function dropOnOutfit(game: GameId, ids: string[], character: strin
   if (!changing.length) { toast(note ?? (list.length === 1 ? t("It's under that outfit already") : t("They're under that outfit already"))); return; }
   const n = changing.length;
   await patchMods(game, list, (m) => outfitPatch(m, character, outfit),
-    name ? t("Moved {mods} to {outfit}", { mods: modsName(changing), outfit: name }) : t("Moved {mods} to {name}'s default outfit", { mods: modsName(changing), name: character }),
+    name ? t("Moved {mods} to {outfit}", { mods: modsName(changing), outfit: name }) : t("Moved {mods} to {name}'s usual outfit", { mods: modsName(changing), name: character }),
     n === 1 ? t("Moved the mod to another outfit") : tn(n, "Moved {n} mod to another outfit", "Moved {n} mods to another outfit"), note ?? undefined);
 }
 
@@ -137,7 +137,7 @@ export function useOutfitDrop(game: GameId, character: string, outfit: string, n
   return useDropTarget({
     accepts: (p) => wouldChange(p, game, (m) => !!outfitPatch(m, character, outfit)),
     onDrop: async (p, ids) => dropOnOutfit(game, ids, character, outfit, name, await installNote(p, ids)),
-    label: name ? t("Move to {outfit}", { outfit: name }) : t("Move to the default outfit"),
+    label: name ? t("Move to {outfit}", { outfit: name }) : t("Move to the usual outfit"),
   });
 }
 

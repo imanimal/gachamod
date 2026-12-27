@@ -31,16 +31,27 @@ fn hkcu() -> RegKey { RegKey::predef(HKEY_CURRENT_USER) }
 pub fn installed() -> Option<Installed> {
     let un = hkcu().open_subkey_with_flags(UNINSTALL_KEY, KEY_READ).ok();
     let from_entry = un.as_ref().and_then(|k| k.get_value::<String, _>("InstallLocation").ok()).map(|s| s.trim_matches('"').to_string());
-    let dir = from_entry.filter(|s| !s.is_empty())
-        .or_else(|| hkcu().open_subkey_with_flags(DIR_KEY, KEY_READ).ok()?.get_value::<String, _>("").ok().filter(|s| !s.is_empty()))?;
+    let dir = still_there(from_entry.filter(|s| !s.is_empty()).map(PathBuf::from), last_dir())?;
     let version = un.and_then(|k| k.get_value::<String, _>("DisplayVersion").ok()).filter(|v| !v.is_empty());
-    Some(Installed { dir: PathBuf::from(dir), version })
+    Some(Installed { dir, version })
 }
+
+/// `entry`: the folder in the uninstall entry. `last`: the one NSIS remembers, also once gachamod is uninstalled, so it only
+/// counts while gachamod is in it.
+fn still_there(entry: Option<PathBuf>, last: Option<PathBuf>) -> Option<PathBuf> { entry.or_else(|| last.filter(|d| d.join(APP_EXE).is_file())) }
+
+/// The folder gachamod was last installed in.
+fn last_dir() -> Option<PathBuf> { hkcu().open_subkey_with_flags(DIR_KEY, KEY_READ).ok()?.get_value::<String, _>("").ok().filter(|s| !s.is_empty()).map(PathBuf::from) }
 
 pub fn local_appdata() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir) }
 pub fn roaming_appdata() -> PathBuf { std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir) }
 /// Where NSIS installs for one Windows account.
 pub fn default_dir() -> PathBuf { local_appdata().join("gachamod") }
+/// Where a fresh install goes when nobody picks a folder: where gachamod was before, by the rules for a picked folder
+/// (`files::install_dir`), else NSIS's own.
+pub fn usual_dir() -> PathBuf {
+    last_dir().filter(|d| d.is_absolute() && d.ancestors().last().is_some_and(|drive| drive.is_dir())).map_or_else(default_dir, |d| crate::files::install_dir(&d))
+}
 /// gachamod's own data (database, downloads, trash, backups, logs) and its web view's (saved looks, cache).
 pub fn data_dirs() -> [PathBuf; 2] { [roaming_appdata().join(IDENTIFIER), local_appdata().join(IDENTIFIER)] }
 
@@ -115,6 +126,24 @@ pub fn running_in(dir: &Path) -> bool {
     }
 }
 
+/// Close the gachamod.exe in `dir`, the way NSIS does: ask it to close, then end it. For what runs without the rights to
+/// (`jobs::run_uninstaller`).
+pub fn close_app(dir: &Path) {
+    use windows_sys::Win32::System::RestartManager::{RmEndSession, RmForceShutdown, RmGetList, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY};
+    let file = wide(dir.join(APP_EXE).as_os_str());
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    let (mut session, mut needed, mut got, mut why) = (0u32, 0u32, 0u32, 0u32);
+    // SAFETY: the session is ended once; the string is NUL-ended and outlives the calls; the out pointers are live locals.
+    unsafe {
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 { return; }
+        if RmRegisterResources(session, 1, &file.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0 {
+            RmGetList(session, &mut needed, &mut got, std::ptr::null_mut(), &mut why);
+            if needed > 0 { RmShutdown(session, RmForceShutdown as u32, None); }
+        }
+        RmEndSession(session);
+    }
+}
+
 fn image_path(pid: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -133,7 +162,8 @@ fn image_path(pid: u32) -> Option<String> {
 /// through Windows' administrator prompt when gachamod is set to run as administrator.
 pub fn launch(exe: &Path) -> Result<(), String> {
     if !exe.exists() { return Err(format!("{} isn't there", exe.display())); }
-    Command::new("explorer.exe").arg(exe).spawn().map(|_| ()).map_err(|e| format!("Couldn't start gachamod: {e}"))
+    // by its full path: started by its name, an explorer.exe beside this setup would come first
+    Command::new(gacha_trust::windows_dir().join("explorer.exe")).arg(exe).spawn().map(|_| ()).map_err(|e| format!("Couldn't start gachamod: {e}"))
 }
 
 /// gachamod starts with no window, only its tray icon (src-tauri background.rs BACKGROUND_ARG).
@@ -152,80 +182,14 @@ pub const BACKGROUND_ARG: &str = "--background";
 pub fn launch_background(exe: &Path) -> Result<(), String> {
     if !exe.exists() { return Err(format!("{} isn't there", exe.display())); }
     let as_admin = pref("admin").as_deref() == Some("1");
-    let started = if !elevated() || as_admin {
+    let started = if !gacha_trust::elevated() || as_admin {
         let dir = exe.parent().unwrap_or(exe);
         // its folder as the working folder, so setup's folder in %TEMP% can be deleted while gachamod runs
         Command::new(exe).arg(BACKGROUND_ARG).current_dir(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
     } else {
-        start_as_user(exe, BACKGROUND_ARG)
+        gacha_trust::start_as_user(exe, BACKGROUND_ARG).map(|_| ())
     };
     started.or_else(|_| launch(exe))
-}
-
-/// Setup runs as administrator (it was started by a gachamod that did).
-fn elevated() -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    // SAFETY: the token is checked before use and closed; the current-process handle is a constant that needs no
-    // close; the out pointers are live locals of the size passed.
-    unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 { return false; }
-        let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
-        let mut n = 0u32;
-        let got = GetTokenInformation(token, TokenElevation, &mut e as *mut TOKEN_ELEVATION as *mut _, std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut n) != 0;
-        CloseHandle(token);
-        got && e.TokenIsElevated != 0
-    }
-}
-
-/// From a setup running as administrator, start `exe` with `args` as the signed-in user, not as administrator: with a
-/// copy of the desktop shell's (Explorer's) rights. This is how gachamod's NSIS installer starts gachamod after an
-/// update (Tauri's nsis_tauri_utils RunAsUser).
-fn start_as_user(exe: &Path, args: &str) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::Security::{DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY};
-    use windows_sys::Win32::System::Threading::{CreateProcessWithTokenW, OpenProcess, OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_INFORMATION, STARTUPINFOW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
-    let dir = exe.parent().ok_or("gachamod has no folder")?;
-    let app = wide(exe.as_os_str());
-    let cwd = wide(dir.as_os_str());
-    // the command line has to be writable
-    let mut line = wide(OsStr::new(&format!("\"{}\" {args}", exe.display())));
-    let fail = |what: &str| format!("Couldn't {what}: {}", std::io::Error::last_os_error());
-    // SAFETY: every handle is checked before use and closed once; the strings are NUL-ended and outlive the calls; the
-    // structs are zeroed C structs of the size Windows expects.
-    unsafe {
-        let shell = GetShellWindow();
-        if shell.is_null() { return Err("There's no desktop to start gachamod from.".into()); }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(shell, &mut pid);
-        if pid == 0 { return Err(fail("find the desktop")); }
-        let proc = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
-        if proc.is_null() { return Err(fail("open the desktop")); }
-        let mut token: HANDLE = std::ptr::null_mut();
-        let opened = OpenProcessToken(proc, TOKEN_DUPLICATE, &mut token) != 0;
-        let err = fail("read the desktop's rights");
-        CloseHandle(proc);
-        if !opened { return Err(err); }
-        let mut user: HANDLE = std::ptr::null_mut();
-        let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
-        let copied = DuplicateTokenEx(token, access, std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut user) != 0;
-        let err = fail("copy the desktop's rights");
-        CloseHandle(token);
-        if !copied { return Err(err); }
-        let mut si: STARTUPINFOW = std::mem::zeroed();
-        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-        let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
-        let ok = CreateProcessWithTokenW(user, 0, app.as_ptr(), line.as_mut_ptr(), 0, std::ptr::null(), cwd.as_ptr(), &si, &mut pi) != 0;
-        let err = fail("start gachamod");
-        CloseHandle(user);
-        if !ok { return Err(err); }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        Ok(())
-    }
 }
 
 /// Open a web page in the default browser.
@@ -271,12 +235,17 @@ pub fn command_line() -> String {
 /// `trees` go with everything in them, `files` alone, and `dirs` only when they're empty by then.
 pub fn clean_after_exit(trees: &[PathBuf], files: &[PathBuf], dirs: &[PathBuf]) {
     if trees.is_empty() && files.is_empty() && dirs.is_empty() { return; }
-    let q = |p: &PathBuf| format!("\"{}\"", p.display());
-    let mut line = String::from("/d /c ping -n 6 127.0.0.1 >nul");
-    for f in files { line += &format!(" & del /f /q {}", q(f)); }
-    for t in trees { line += &format!(" & rmdir /s /q {}", q(t)); }
-    for d in dirs { line += &format!(" & rmdir {}", q(d)); }
-    let _ = Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(NO_WINDOW).spawn();
+    // programs by their full path and Windows' own folder to work in: cmd would start a ping.exe that lies in the working
+    // folder first. The paths go in as variables, so a % or & in a folder's name stays part of it
+    let system = gacha_trust::windows_dir().join("System32");
+    let mut line = format!("/d /v:off /c {} -n 6 127.0.0.1 >nul", system.join("ping.exe").display());
+    let mut cmd = Command::new(system.join("cmd.exe"));
+    let all = [("del /f /q", files), ("rmdir /s /q", trees), ("rmdir", dirs)];
+    for (i, (verb, path)) in all.iter().flat_map(|(verb, list)| list.iter().map(move |p| (verb, p))).enumerate() {
+        line += &format!(" & {verb} \"%GM_CLEAN_{i}%\"");
+        cmd.env(format!("GM_CLEAN_{i}"), path);
+    }
+    let _ = cmd.raw_arg(line).current_dir(system).creation_flags(NO_WINDOW).spawn();
 }
 
 /// Total size of the files under `dir` (links aren't followed).
@@ -339,8 +308,66 @@ pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::asks_for_key_menu;
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::{RwLock, RwLockReadGuard};
+
+    /// While Windows closes a program for this one (`close_app`), a program this one starts just then is closed too. So the
+    /// tests that start programs hold this, and the one that closes some waits for them.
+    static CLOSING: RwLock<()> = RwLock::new(());
+    pub(crate) fn starts() -> RwLockReadGuard<'static, ()> { CLOSING.read().unwrap_or_else(|e| e.into_inner()) }
+
+    /// This test program as the harmless gachamod.exe: it waits to be closed. On its own it does nothing.
+    #[test]
+    fn stand_in() { if std::env::var_os("GM_WAIT").is_some() { std::thread::sleep(std::time::Duration::from_secs(60)); } }
+
+    #[test]
+    fn only_the_gachamod_in_that_folder_is_closed() {
+        let _alone = CLOSING.write().unwrap_or_else(|e| e.into_inner());
+        let d = tempfile::tempdir().unwrap();
+        let mut started: Vec<_> = ["one with a space", "два 二"].iter().map(|n| {
+            let dir = d.path().join(n);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::copy(std::env::current_exe().unwrap(), dir.join(APP_EXE)).unwrap();
+            let child = Command::new(dir.join(APP_EXE)).args(["--exact", "sys::tests::stand_in"]).env("GM_WAIT", "1").creation_flags(NO_WINDOW).spawn().unwrap();
+            (dir, child)
+        }).collect();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(running_in(&started[0].0) && running_in(&started[1].0));
+        close_app(&started[1].0);
+        assert!(started[1].1.wait().is_ok() && !running_in(&started[1].0));
+        assert!(started[0].1.try_wait().unwrap().is_none(), "the other one runs on");
+        started[0].1.kill().unwrap();
+        started[0].1.wait().unwrap();
+        close_app(&d.path().join("nothing here"));
+    }
+
+    #[test]
+    fn a_folder_gachamod_was_uninstalled_from_isnt_an_install() {
+        let d = tempfile::tempdir().unwrap();
+        let (game, own) = (d.path().join("A Game"), d.path().join("own"));
+        for p in [&game, &own] { std::fs::create_dir(p).unwrap(); }
+        std::fs::write(own.join(APP_EXE), b"MZ").unwrap();
+        assert_eq!(still_there(None, Some(game.clone())), None, "only NSIS's memory of it");
+        assert_eq!(still_there(None, Some(own.clone())), Some(own.clone()));
+        assert_eq!(still_there(Some(game.clone()), Some(own)), Some(game), "with its exe gone it's for Repair");
+        assert_eq!(still_there(None, None), None);
+    }
+
+    #[test]
+    fn cleaning_up_takes_folder_names_as_they_are() {
+        let d = tempfile::tempdir().unwrap();
+        let trees: Vec<PathBuf> = ["with a space", "%PATH% & more", "Имя 名前 ^!"].iter().map(|n| d.path().join(n)).collect();
+        for t in &trees { std::fs::create_dir_all(t.join("sub")).unwrap(); std::fs::write(t.join("sub").join("a.txt"), b"a").unwrap(); }
+        let (file, full, empty) = (d.path().join("100%.exe"), d.path().join("full"), d.path().join("empty"));
+        std::fs::write(&file, b"a").unwrap();
+        for p in [&full, &empty] { std::fs::create_dir(p).unwrap(); }
+        std::fs::write(full.join("keep.txt"), b"keep").unwrap();
+        clean_after_exit(&trees, &[file.clone()], &[full.clone(), empty.clone()]);
+        for _ in 0..60 { if !empty.exists() { break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
+        assert!(trees.iter().all(|t| !t.exists()) && !file.exists() && !empty.exists());
+        assert!(full.join("keep.txt").exists(), "a folder that isn't empty stays");
+    }
 
     #[test]
     fn f10_and_alt_dont_stop_the_window() {

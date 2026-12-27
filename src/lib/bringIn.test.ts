@@ -1,10 +1,10 @@
 // Tests for the one-click bring-in's texts and its Undo entry.
 import { describe, expect, it, vi } from "vitest";
-import { migrate } from "./api";
-import { bringInAll, foundText, onBringInChanged, recordBringIn, resultText, type BroughtIn, type Found } from "./bringIn";
+import { imm, migrate, type GameState, type OtherManager } from "./api";
+import { bringInAll, findAll, foundText, onBringInChanged, recordBringIn, resultText, type BroughtIn, type Found } from "./bringIn";
 
 const found = (name: string, kind: Found["kind"], mods: number, presets: number, bytes: number): Found =>
-  ({ game: "gi", kind, id: name.toLowerCase(), name, mods, presets, details: 0, bytes, running: false });
+  ({ game: "gi", kind, id: name.toLowerCase(), name, mods, presets, inside: 0, details: 0, bytes, running: false });
 
 describe("bring in everything", () => {
   it("says only managers whose mods are copied keep working", () => {
@@ -14,6 +14,16 @@ describe("bring in everything", () => {
     expect(text).not.toMatch(/JASM[^:]*keep/);
     expect(text).toContain("Mods from Integrated Mod Manager move into Mods.");
     expect(text).toContain("Presets become profiles.");
+  });
+
+  it("asks about a game that has no loader yet only when it gets one first", async () => {
+    const gimi: OtherManager = { id: "loader-1", name: "Desktop\\GIMI", place: "C:\\Users\\you\\Desktop\\GIMI", library: null, inside: 0, outside: 3, outsideBytes: 9, presets: 0, details: 0, folder: true, running: false, notes: ["n"] };
+    const ask = vi.spyOn(migrate, "detect").mockResolvedValue([gimi]);
+    const games = [{ id: "gi", xxmi: true, installed: true }, { id: "zzz", xxmi: true, modsDir: "C:\\XXMI\\ZZMI\\Mods" }, { id: "hsr", xxmi: true }] as unknown as GameState[];
+    expect((await findAll(games)).map((f) => f.game)).toEqual(["zzz"]);
+    const all = await findAll(games, true);
+    expect(all.map((f) => [f.game, f.name, f.mods, f.folder, f.notes])).toEqual([["gi", gimi.name, 3, gimi.place, ["n"]], ["zzz", gimi.name, 3, gimi.place, ["n"]]]);
+    ask.mockRestore();
   });
 
   it("counts what came in", () => {
@@ -34,7 +44,7 @@ describe("bring in everything", () => {
   });
 
   it("has no Undo when nothing came in that Undo can take back", () => {
-    const r: BroughtIn = { mods: 5, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [], games: ["gi"] };
+    const r: BroughtIn = { mods: 5, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [], moved: [], back: false, games: ["gi"] };
     expect(recordBringIn(r, [])).toBeNull();
   });
 
@@ -53,10 +63,32 @@ describe("bring in everything", () => {
     vi.stubGlobal("window", new EventTarget());
     const back = (game: string) => ({ game }) as unknown as BroughtIn["undo"][number];
     const undo = vi.spyOn(migrate, "undo").mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("Close the game first")).mockResolvedValue([]);
-    const e = recordBringIn({ mods: 3, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [back("gi"), back("hsr")], games: ["gi", "hsr"] }, [])!;
+    const e = recordBringIn({ mods: 3, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [back("gi"), back("hsr")], moved: [], back: true, games: ["gi", "hsr"] }, [])!;
     await expect(e.undo()).rejects.toThrow("Close the game first");
     await e.undo();
     expect(undo.mock.calls.map(([u]) => u.game)).toEqual(["gi", "hsr", "hsr"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("knows what moved and stays, and calls an Undo of settings alone that", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const zoom = { what: "zoom", key: null } as never;
+    const moves = { ...found("Integrated Mod Manager", "imm", 24, 0, 0), settings: [zoom] };
+    const take = vi.spyOn(imm, "takeover").mockResolvedValue({ added: ["a", "b"], profiles: ["Daily"], notes: [] } as never);
+    const run = vi.spyOn(migrate, "import").mockResolvedValue({ manager: "", added: [], profiles: [], notes: [], downloads: [], settings: [zoom], undo: { game: "gi", sidecars: [], turnedOff: [] } } as never);
+    const r = await bringInAll([moves]);
+    expect([r.mods, r.moved, r.back, r.undo.length]).toEqual([2, ["Integrated Mod Manager"], false, 1]);
+    const e = recordBringIn(r, [moves])!;
+    expect(e.label).toBe("Brought in the settings from Integrated Mod Manager");
+    // Redo brings the settings in again, and never moves the mods a second time
+    vi.spyOn(migrate, "undo").mockResolvedValue([]);
+    await e.undo();
+    await e.redo();
+    expect([take.mock.calls.length, run.mock.calls.length]).toEqual([1, 2]);
+    // with another manager's copies beside it, Undo has mods to take back
+    run.mockResolvedValue({ manager: "", added: ["c"], profiles: [], notes: [], downloads: [], undo: { game: "gi", sidecars: [], turnedOff: [] } } as never);
+    expect((await bringInAll([{ ...moves, settings: [] }, found("JASM", "other", 1, 0, 9)])).back).toBe(true);
+    run.mockRestore(); take.mockRestore();
     vi.unstubAllGlobals();
   });
 
@@ -65,7 +97,7 @@ describe("bring in everything", () => {
     vi.spyOn(migrate, "undo").mockResolvedValue([]);
     const look = vi.fn();
     const off = onBringInChanged(look);
-    const e = recordBringIn({ mods: 3, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [{ game: "gi" } as unknown as BroughtIn["undo"][number]], games: ["gi"] }, [])!;
+    const e = recordBringIn({ mods: 3, profiles: 0, details: 0, problems: [], open: [], downloads: [], undo: [{ game: "gi" } as unknown as BroughtIn["undo"][number]], moved: [], back: true, games: ["gi"] }, [])!;
     await e.undo();
     expect(look).toHaveBeenCalledTimes(1);
     await e.redo();

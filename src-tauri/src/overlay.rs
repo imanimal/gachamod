@@ -73,7 +73,8 @@ fn window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
         .title(live::hands::TITLE).inner_size(960.0, 640.0).decorations(false).resizable(false).always_on_top(true)
         // the game shows through: the page sets how much (the menu's Background setting)
         .transparent(true)
-        .skip_taskbar(true).visible(false).focused(false).build().ok()?;
+        .skip_taskbar(true).visible(false).focused(false).build()
+        .inspect_err(|e| gacha_core::logs::warn(format!("The menu over the game couldn't be made: {e}"))).ok()?;
     crate::render::watch_window(&w);
     crate::render::hook_webview(&w);
     crate::keymenu::off(&w);
@@ -84,7 +85,7 @@ fn window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     if let Ok(h) = w.hwnd() { live::hands::set_menu(h.0 as isize); }
     let handle = app.clone();
     w.on_window_event(move |e| {
-        if let WindowEvent::Destroyed = e { live::hands::set_menu(0); presses().gone(Instant::now()); }
+        if let WindowEvent::Destroyed = e { LISTENS.store(false, Ordering::Relaxed); live::hands::set_menu(0); presses().gone(Instant::now()); }
         if let WindowEvent::Focused(false) = e {
             if PICKING.load(Ordering::Relaxed) > 0 { return; }
             if devtools::brought_forward_within(STAY_MS) { take_back(&handle); } else { hide(&handle); }
@@ -119,6 +120,12 @@ fn keep_asking<R: Runtime>(app: &AppHandle<R>, game: &str) {
         // the window takes the keyboard a moment after it was asked to
         std::thread::sleep(Duration::from_millis(60));
         let mut told = false;
+        // Neverness and Silver Palace say it through their switcher, which answers at once
+        while gacha_core::paks::tells_who(&game) && shows() {
+            let db = app.state::<AppState>().db.clone();
+            if gacha_core::paks::ask_who_plays(&db, &game) { let _ = app.emit_to(LABEL, HERE, serde_json::json!({ "game": game })); }
+            std::thread::sleep(Duration::from_secs(1));
+        }
         while shows() {
             // the first answer goes to the page from here: the watcher may not have looked at the game's file yet
             if live::ask_who_is_on(&game) && !told { told = true; let _ = app.emit_to(LABEL, HERE, serde_json::json!({ "game": game })); }
@@ -186,11 +193,17 @@ fn refocus<R: Runtime>(app: &AppHandle<R>, cursor: Option<(i32, i32)>) {
 
 /// The menu's key, the key list's (`tab` "keys") or the controller shortcut went down at `at` while `game` runs. Called on the
 /// window's thread too, so the work goes to another one.
-pub fn pressed<R: Runtime>(app: &AppHandle<R>, game: &str, tab: Option<&'static str>, at: Instant) {
+pub fn pressed<R: Runtime>(app: &AppHandle<R>, games: Vec<String>, tab: Option<&'static str>, at: Instant) {
     let does = presses().press(at, Instant::now());
     if does == Press::Nothing { return; }
-    let (app, game) = (app.clone(), game.to_string());
+    let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let shows = app.try_state::<Showing>().and_then(|s| s.0.lock().ok().and_then(|g| g.clone()));
+        let game = match (does == Press::Close, shows) { (true, Some(g)) => g, (_, shows) => match devtools::meant(&games, shows.as_deref()) {
+            Some(g) => g,
+            // over a game this key does nothing in: the next press starts anew
+            None => return presses().gone(Instant::now()),
+        } };
         if does == Press::Close {
             hide(&app);
             let _ = devtools::show_game(&game);
@@ -207,7 +220,13 @@ pub fn pressed<R: Runtime>(app: &AppHandle<R>, game: &str, tab: Option<&'static 
 
 /// The page has drawn the menu after `overlay-open`: from now on a press closes it.
 #[tauri::command(async)]
-pub fn overlay_seen() { presses().seen(Instant::now()); }
+pub fn overlay_seen() { LISTENS.store(true, Ordering::Relaxed); presses().seen(Instant::now()); }
+
+/// The menu's page is up and hears events.
+static LISTENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn listens<R: Runtime>(app: &AppHandle<R>) -> bool { LISTENS.load(Ordering::Relaxed) && app.get_webview_window(LABEL).is_some() }
+/// The menu is open.
+pub fn shows<R: Runtime>(app: &AppHandle<R>) -> bool { app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) }
 
 /// Windows says a game holds the screen in exclusive fullscreen, which it also says of some borderless ones. Only a
 /// game that really does goes away as the menu opens: then `text` says what to change.
@@ -321,9 +340,10 @@ pub fn watch_pad<R: Runtime>(app: AppHandle<R>) {
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            let held = games.iter().find(|(_, sets)| sets.iter().any(|s| devtools::pad_held(&pads, s))).map(|(g, _)| g.clone());
-            if let Some(g) = &held { if !was_down { pressed(&app, g, None, Instant::now()); } }
-            was_down = held.is_some();
+            let held: Vec<String> = games.iter().filter(|(_, sets)| sets.iter().any(|s| devtools::pad_held(&pads, s))).map(|(g, _)| g.clone()).collect();
+            let down = !held.is_empty();
+            if down && !was_down { pressed(&app, held, None, Instant::now()); }
+            was_down = down;
             std::thread::sleep(Duration::from_millis(40));
         }
     });

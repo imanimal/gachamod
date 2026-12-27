@@ -1,12 +1,12 @@
 {
   "about": "Other names for Honkai: Star Rail characters. name: GameBanana's category name. ids: in-game avatar ids (exports like the HSR scanners and Fribbels' optimizer use them). aka: nicknames, optimizer keys, other spellings and other languages. Names that only differ in spaces, case or punctuation match without being listed. See docs/spec.md, Characters.",
   "groups": [
-    { "name": "Trailblazer", "members": ["Caelus", "Stelle"], "aka": ["TrailblazerDestruction", "TrailblazerPreservation", "TrailblazerHarmony", "TrailblazerRemembrance", "TrailblazerElation", "TrailblazerPhysical", "TrailblazerFire", "TrailblazerImaginary", "TrailblazerIce", "开拓者", "開拓者", "개척자"] }
+    { "name": "Trailblazer", "members": ["Caelus", "Stelle"], "aka": ["MC", "Main Character", "Protagonist", "TrailblazerDestruction", "TrailblazerPreservation", "TrailblazerHarmony", "TrailblazerRemembrance", "TrailblazerElation", "TrailblazerPhysical", "TrailblazerFire", "TrailblazerImaginary", "TrailblazerIce", "开拓者", "開拓者", "개척자"] }
   ],
   "skip": [],
   "characters": [
-    { "name": "Caelus", "ids": ["8001", "8003", "8005", "8007", "8009"], "aka": ["Trailblazer Male", "Male Trailblazer", "Trailblazer (Male)", "TrailblazerBoy", "PlayerBoy", "穹", "카일루스"] },
-    { "name": "Stelle", "ids": ["8002", "8004", "8006", "8008", "8010"], "aka": ["Trailblazer Female", "Female Trailblazer", "Trailblazer (Female)", "TrailblazerGirl", "PlayerGirl", "星", "스텔레"] },
+    { "name": "Caelus", "ids": ["8001", "8003", "8005", "8007", "8009"], "aka": ["Male MC", "MC Male", "MMC", "Trailblazer Male", "Male Trailblazer", "Trailblazer (Male)", "TrailblazerBoy", "PlayerBoy", "穹", "카일루스"] },
+    { "name": "Stelle", "ids": ["8002", "8004", "8006", "8008", "8010"], "aka": ["Female MC", "MC Female", "FMC", "Trailblazer Female", "Female Trailblazer", "Trailblazer (Female)", "TrailblazerGirl", "PlayerGirl", "星", "스텔레"] },
     { "name": "Acheron", "ids": ["1308"], "aka": ["黄泉", "아케론"] },
     { "name": "Aglaea", "ids": ["1402"], "aka": ["阿格莱雅", "アグライア", "아글라이아"] },
     { "name": "Aha", "ids": ["1511"], "aka": ["Aeon Aha", "Aeon ★ Aha", "星神★阿哈", "星神★アッハ"] },

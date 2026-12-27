@@ -7,8 +7,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId } from "../../lib/api";
 import { filterHq, isAbort, listByCreators, listMods, modCards, useCharacterListOrNull, type GbCard, type GbSort } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, useNsfw } from "../../lib/prefs";
-import { useAdult } from "../../lib/adult";
-import { recommend } from "../../lib/recommend";
+import { clearFirst, useAdult } from "../../lib/adult";
+import { allowedPicks, dislikesNow, gatherPicks, rankPicks } from "../../lib/recommend";
 import { isNew, useModSubs } from "../../lib/subscriptions";
 import { go, useGames } from "../../lib/store";
 import { Button, Waiting } from "../../ui/kit";
@@ -92,7 +92,10 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       if (query.subscribed) {
         out = (await modCards(mine.map((s) => s.id), signal)).filter((m) => !m.game || m.game.id === gs.gamebananaId);
       } else if (sort === "foryou") {
-        out = await recommend(game, { limit: want, signal });
+        const all = await gatherPicks(game, signal), pool = all && allowedPicks(all), no = dislikesNow(gs.gamebananaId);
+        out = pool ? rankPicks(pool, no, { limit: want }) : [];
+        // the rest behind them: with mods for adults blurred, the ones that show come up from there (clearFirst)
+        if (pool) out.push(...rankPicks(pool, no, { limit: pool.cards.length }).filter((m) => !out.includes(m)));
         if (query.character) out = out.filter((m) => m.character?.toLowerCase() === query.character!.toLowerCase());
         if (query.followed) out = out.filter((m) => m.submitter && subIds.includes(m.submitter.id));
         if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
@@ -124,9 +127,12 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gs?.gamebananaId, sort, charId, query.character, query.followed, query.hq, query.subscribed, subKey, modKey, waitChars, attempt, want]);
 
+  // pictures somebody can choose from go before the blurred ones. Ratings read while it's on screen move no card
+  const order = useMemo(() => (query.subscribed ? items : clearFirst(items ?? [], view)), [items, nsfw]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // what the settings leave out, counted by reason
   const out = { blocked: 0, hid: 0, adults: 0 };
-  const kept = (items ?? []).filter((m) => {
+  const kept = (order ?? []).filter((m) => {
     const r = reason(m);
     if (r && r !== "have") out[r]++;
     return !r;

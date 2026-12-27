@@ -6,9 +6,11 @@ import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitFromName, outfitsOf, type Outfit } from "../../lib/outfits";
+
 import { usePortrait } from "../../lib/portraits";
 import { useTheme } from "../../lib/theme";
 import { Badge, Select } from "../../ui/kit";
+import { PadHint } from "../../ui/Pad";
 import { Portrait } from "../../ui/Portrait";
 import { SideRow } from "../../ui/SideRow";
 import { reveal, useSideScroll } from "../browse/sideScroll";
@@ -96,15 +98,18 @@ export function SkinTabs({ game, character, icon, tabs, value, counts, onPick }:
     onPick(ids[to]!);
     e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
   };
+  // a controller's LB and RB, which step through them, at the two ends of the row
+  const lb = <PadHint keys={[["lb"]]} />, rb = <PadHint keys={[["rb"]]} className="skin-next" />;
   const list = (
-    <div ref={row} className={bar ? "zskin-l" : "tabs skin-tabs"} role="tablist" aria-label={t("{name}'s outfits", { name: character })} onKeyDown={keys}>
+    <div ref={row} className={bar ? "zskin-l" : "tabs"} role="tablist" aria-label={t("{name}'s outfits", { name: character })} onKeyDown={keys}>
       {ids.map((id) => (
         <SkinTab key={id} game={game} character={character} icon={icon} face={face} outfit={tabs.find((x) => x.id === id)} id={id}
           n={counts.get(id) ?? 0} on={id === value} bar={bar} onPick={onPick} />
       ))}
+      {!bar && rb}
     </div>
   );
-  return bar ? <div className="skin-tabs"><div className="seg zskin"><SideRow scroll={scroll}>{list}</SideRow></div></div> : list;
+  return <div className="skin-tabs">{bar ? <div className="seg zskin"><SideRow scroll={scroll}>{list}</SideRow>{lb}{rb}</div> : <>{list}{lb}</>}</div>;
 }
 
 function SkinTab({ game, character, icon, face, outfit, id, n, on, bar, onPick }: {
@@ -112,9 +117,9 @@ function SkinTab({ game, character, icon, face, outfit, id, n, on, bar, onPick }
   n: number; on: boolean; bar: boolean; onPick: (id: string) => void;
 }) {
   const drop = useOutfitDrop(game, character, id, outfit?.name ?? null);
-  const name = outfit ? outfit.name : t("Default");
+  const name = outfit ? outfit.name : t("Usual outfit");
   const title = outfit ? t("Mods that only show while {name} wears {outfit} in game (Q and E switch)", { name: character, outfit: outfit.name })
-    : t("Mods for {name}'s default outfit, the one every player has, and mods that work on more than one (Q and E switch)", { name: character });
+    : t("Mods for {name}'s usual outfit, the one every player has, and mods that work on more than one (Q and E switch)", { name: character });
   const size = bar ? "1.5rem" : "1.9rem";
   return (
     <button ref={drop.ref} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => onPick(id)} title={title}

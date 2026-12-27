@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const game = vi.hoisted(() => ({ at: {} as Record<string, number>, start: {} as Record<string, number>, options: {} as Record<string, number>, refuses: "" }));
 vi.mock("../../lib/api", () => ({
   errorText: String,
+  errorEnglish: String,
+  report: { log: async () => {} },
   keyList: { starts: async () => ({ m: { ...game.start } }), values: async () => ({ m: { ...game.at } }) },
   skinMenu: {
     toggle: async (_g: string, _id: string, r: { ini: string; section: string }, back: boolean, times: number) => {
@@ -18,7 +20,7 @@ vi.stubGlobal("window", { dispatchEvent: () => true });
 vi.stubGlobal("CustomEvent", class { constructor(public type: string) {} });
 const { moveToggles, offStart } = await import("./toggles");
 
-const row = (section: string, options: number, can = true) => ({ ini: "a.ini", section, options, can, canBack: false, kind: "cycle" });
+const row = (section: string, options: number, can = true) => ({ ini: "a.ini", section, what: section, keys: ["K"], options, can, canBack: false, kind: "cycle" });
 const mod = { modId: "m", rows: [row("Jacket", 2), row("Colour", 5), row("Hat", 2), row("Held", 2, false)] } as never;
 
 describe("Reset toggles", () => {

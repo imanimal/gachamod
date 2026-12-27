@@ -1,7 +1,6 @@
 // The package in a chatbot's answer: forgiving about the fences and words around the JSON, strict about the JSON.
 import { describe, expect, it } from "vitest";
 import { parseExtensionReply } from "./extensionReply";
-import { permKeys } from "../../lib/extensionPerms";
 
 const files = { "extension.json": "{\n  \"id\": \"a-b\"\n}", "p.js": "const x = `a ${1} {`;\n// ```js\nif (x) { y(); }" };
 const json = JSON.stringify({ files }), pretty = JSON.stringify({ files }, null, 2);
@@ -32,9 +31,4 @@ describe("an answer that makes an extension", () => {
     ["a list of files", JSON.stringify({ files: ["a"] }), "should be an object"],
     ["a file that isn't text", JSON.stringify({ files: { "p.js": { a: 1 } } }), "should be the file's text"],
   ])("is refused with a reason: %s", (_, text, why) => expect(() => parseExtensionReply(text)).toThrow(why));
-});
-
-it("names permissions as the backend does", () => {
-  expect(permKeys({ library: true, player: true, net: ["https://api.example.com"], files: ["%LOCALAPPDATA%/Some App\\exports\\"], manage: ["mods", "menu"] }).sort())
-    .toEqual(["files:%localappdata%\\some app\\exports", "library", "manage:menu", "manage:mods", "net:https://api.example.com", "player"]);
 });

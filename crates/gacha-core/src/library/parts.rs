@@ -33,18 +33,26 @@ pub fn parts_in(dir: &Path) -> Vec<ModPart> {
     out
 }
 
+/// How many of the meshes `of` are among `by`. One named without a first index is the whole mesh, whatever pieces the other
+/// side names.
+fn met(of: &[(String, String)], by: &[(String, String)]) -> usize {
+    let whole: HashSet<&str> = by.iter().filter(|(_, i)| i.is_empty()).map(|(h, _)| h.as_str()).collect();
+    let any: HashSet<&str> = by.iter().map(|(h, _)| h.as_str()).collect();
+    let exact: HashSet<&(String, String)> = by.iter().collect();
+    of.iter().filter(|m| exact.contains(m) || whole.contains(m.0.as_str()) || (m.1.is_empty() && any.contains(m.0.as_str()))).count()
+}
+
+/// `part` has nothing to show beside `other`, which draws half of its meshes or more, or is another look of the same textures.
+pub(crate) fn drawn_by(part: &ini::QuickFacts, other: &ini::QuickFacts) -> bool {
+    if part.draws.is_empty() { same_look(part, other) } else { met(&part.draws, &other.draws) * 2 >= part.draws.len() }
+}
+
 /// Two folders are looks of one thing, so only one of them can show: each draws at least half of the meshes the other
 /// draws, or, with no mesh on either side, most of the textures they swap are the same. A weapon beside an outfit, the
 /// normal and the ultimate model, or a sword and its sheath share some hashes and belong on together. Checked by hand on
-/// the inis of 600 archives from GameBanana with several folders.
+/// the inis of 600 archives from GameBanana with several folders. Two with `.pak` sets are when they are for the same things.
 pub(crate) fn same_look(a: &ini::QuickFacts, b: &ini::QuickFacts) -> bool {
-    // a mesh named without a first index is the whole mesh, whatever pieces the other side names
-    fn met(of: &[(String, String)], by: &[(String, String)]) -> usize {
-        let whole: HashSet<&str> = by.iter().filter(|(_, i)| i.is_empty()).map(|(h, _)| h.as_str()).collect();
-        let any: HashSet<&str> = by.iter().map(|(h, _)| h.as_str()).collect();
-        let exact: HashSet<&(String, String)> = by.iter().collect();
-        of.iter().filter(|m| exact.contains(m) || whole.contains(m.0.as_str()) || (m.1.is_empty() && any.contains(m.0.as_str()))).count()
-    }
+    if a.paks && b.paks { return a.swaps.iter().any(|p| b.swaps.contains(p)) || !a.main.is_empty() && a.main == b.main && !crate::paks::checks::leans(&a.needs, &b.active) && !crate::paks::checks::leans(&b.needs, &a.active); }
     match (a.draws.is_empty(), b.draws.is_empty()) {
         (false, false) => met(&a.draws, &b.draws) * 2 >= a.draws.len() && met(&b.draws, &a.draws) * 2 >= b.draws.len(),
         (true, true) => a.swaps.iter().filter(|h| b.swaps.contains(h)).count() * 2 > a.swaps.len().max(b.swaps.len()),
@@ -126,7 +134,7 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
     let names: Vec<String> = mods.iter().map(|m| m.name.clone()).collect();
     let (base, part_names) = split_names(&names).unwrap_or_else(|| (mods[0].name.clone(), names.clone()));
     let lead_dir = PathBuf::from(&mods[0].path);
-    let lead_sc = read_sidecar(&lead_dir).unwrap_or_default();
+    let lead_sc = sidecar_of_entry(&lead_dir, &mods[0])?;
     let parent = lead_dir.parent().map(Path::to_path_buf).unwrap_or_else(|| cx.root.clone());
     let top = unique_child(&parent, &crate::install::sanitize_name(&base));
     fs::create_dir(&top)?;
@@ -157,9 +165,17 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
 
     let mut vars: Vec<VarValue> = Vec::new();
     let mut parts_off = Vec::new();
+    let mut folders = Vec::new();
     for (i, (_, target, on, own)) in placed.into_iter().enumerate() {
+        // where it came from, for updates of the whole: they bring the lead again, and what came in the same download
+        let was = if i == 0 { lead_sc.clone() } else { sidecar_of_entry(&target, &mods[i]).unwrap_or_else(|_| from_row(&mods[i])) };
+        match if i == 0 { Some(true) } else { same_download(lead_sc.source.as_ref(), was.source.as_ref()) } {
+            Some(own) => PartMark { own, variant: was.variant, source: was.source }.put(&target),
+            None => { let _ = fs::remove_file(target.join(PART_FILE)); }
+        }
         let _ = fs::remove_file(target.join(SIDECAR_FILE));
         let folder = name_of(&target);
+        folders.push((mods[i].id.clone(), display_folder(&folder).to_string()));
         if on {
             vars.extend(own.into_iter().map(|v| VarValue { ini: format!("{folder}/{}", v.ini), ..v }));
         } else {
@@ -176,6 +192,7 @@ pub fn merge(db: &Db, game: &str, ids: &[String]) -> Result<ModChange> {
         }
     }
 
+    crate::profiles::combined(db, game, &folders)?;
     let sc = Sidecar { name: base.clone(), variant: None, preview_backups: Vec::new(), ..lead_sc };
     for m in &mods[1..] {
         db.conn.execute("DELETE FROM mods WHERE game = ?1 AND id = ?2", params![game, m.id])?;

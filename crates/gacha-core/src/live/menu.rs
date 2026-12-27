@@ -27,8 +27,10 @@ use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, PI};
 use std::path::Path;
 
+mod pad;
+
 /// Bump when the pictures or the ini change shape, so files made by an older version are made again.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 const NL: &str = "\r\n";
 /// The number the app sends with no group to hear who is on screen: for the next `TELL_SECS` the game saves it as it
@@ -86,7 +88,7 @@ pub(crate) struct Words {
 impl Default for Words {
     fn default() -> Self {
         Words {
-            none: "None".into(), gone: "A mod that's gone".into(), characters: "Characters".into(), profiles: "Profiles".into(),
+            none: "No skin".into(), gone: "A mod that's gone".into(), characters: "Characters".into(), profiles: "Profiles".into(),
             choose: "choose".into(), show: "show".into(), open: "open".into(), switch: "switch".into(), back: "characters".into(),
             close: "close".into(), hide_keys: "hide keys".into(), hide_this: "hide this".into(), hold: "Hold".into(),
             options: "{n} options".into(), more_keys: "{n} more keys".into(), no_keys: "No mod keys for the characters on screen".into(),
@@ -107,6 +109,8 @@ pub(crate) struct Layout {
     pub gen_h: u32,
     pub look: Look,
     pub words: Words,
+    /// A controller's buttons are PlayStation's (`menu.pad`, src/lib/pad.ts).
+    pub ps: bool,
     pub w: u32,
     pub head: u32,
     pub row: u32,
@@ -175,7 +179,7 @@ impl Layout {
         let w = s(w);
         let bar_w = s(bar_w).max(2);
         Layout {
-            gen_h, look, words: Words::default(), w, head: s(head), row: s(row), thumb: s(thumb), pad: s(pad), foot: s(foot), arw: s(52), arh: s(18), chk: s(chk),
+            gen_h, look, words: Words::default(), ps: false, w, head: s(head), row: s(row), thumb: s(thumb), pad: s(pad), foot: s(foot), arw: s(52), arh: s(18), chk: s(chk),
             chk_x: w - s(chk_r) - s(chk), x0: s(40), vis: 8, gut: s(gut), round: s(round),
             bar_x: w - s(bar_r) - bar_w, bar_w, bar_in: s(bar_in), bar_round, room: s(room),
         }
@@ -206,7 +210,7 @@ impl Layout {
     fn arrow_x(&self) -> u32 { (self.w - self.arw) / 2 }
 }
 
-/// One character's page: its group number and the slot of each row after "None".
+/// One character's page: its group number and the slot of each row after "No skin".
 pub(crate) struct IniPage { pub n: u32, pub slots: Vec<u32> }
 
 /// One profile on the Profiles page, in the order the app lists them: its id, whether it is the one in use as live.ini
@@ -398,7 +402,7 @@ impl Out {
     }
 }
 
-const VARS: &[&str] = &["char", "here", "fv", "sel", "top", "rows", "vis", "act", "zone", "hover", "lx", "ly", "mx", "my", "ww", "wh",
+const VARS: &[&str] = &["pad", "char", "here", "fv", "sel", "top", "rows", "vis", "act", "zone", "hover", "lx", "ly", "mx", "my", "ww", "wh",
     "k", "y0", "cx", "th", "ty", "qx", "qy", "qw", "qh", "qu", "qv", "qflat", "qa", "qr", "qg", "qb", "seen", "at", "who", "hx", "hw"];
 /// The IniParams the shader reads. Other mods may use them too, so the menu puts back what was there.
 const SLOTS: [u32; 4] = [86, 87, 88, 89];
@@ -473,12 +477,12 @@ pub(crate) fn constants(pages: &[IniPage], on: bool, key_list: bool, profiles: &
 
 /// A character whose model gachamod watches for itself (live/who.rs): with a page in the menu, their group; the others by
 /// their number.
-pub(crate) struct Watch<'a> { pub page: Option<u32>, pub n: u32, pub name: &'a str, pub hashes: &'a [String] }
+pub(crate) struct Watch<'a> { pub page: Option<u32>, pub n: u32, pub name: &'a str, pub hashes: &'a [String], pub counts: &'a HashMap<String, u32> }
 
-/// How many characters without a page the game can name at once: a team and one more.
-pub(crate) const OTHERS: usize = 4;
+/// How many characters without a page the game can name at once. A team is three or four, a story scene can have more.
+pub(crate) const OTHERS: usize = 8;
 
-/// The variables of `watch_sections`. `$t<n>`: when character n was last drawn. `$w1` to `$w4`: the numbers of the ones
+/// The variables of `watch_sections`. `$t<n>`: when character n was last drawn. `$w1` to `$w8`: the numbers of the ones
 /// on screen, which the app reads.
 pub(crate) fn watch_constants(watch: &[Watch]) -> String {
     let mut o = Out::default();
@@ -503,6 +507,7 @@ pub(crate) fn watch_sections(watch: &[Watch]) -> String {
         for (i, h) in w.hashes.iter().enumerate() {
             o.section(&format!("TextureOverrideWho{}x{i}", w.n));
             o.l(format!("hash = {h}"));
+            if let Some(n) = w.counts.get(h) { o.l(format!("match_index_count = {n}")); }
             o.l("match_priority = 0");
             o.l(match w.page { Some(p) => format!("run = CommandListSeen{p}"), None => format!("$t{} = time", w.n) });
         }
@@ -653,8 +658,12 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     let right = x0 + w;
     // the footers by where each starts in menu.dds ($fv), with their controls
     let parts = footer_parts(&keys.hints, many, &l.words);
-    let footers: Vec<(u32, Vec<Zone>)> = [(0, true), (2 * foot, many), (prof_foot_v(l), prof)].into_iter().zip(&parts)
-        .filter(|((_, there), _)| *there).map(|((fv, _), p)| (fv, zones(l, p))).collect();
+    let feet = |at: [u32; 3], parts: &[Vec<Part>; 3]| -> Vec<(u32, Vec<Zone>)> {
+        at.into_iter().zip([true, many, prof]).zip(parts).filter(|((_, there), _)| *there).map(|((fv, _), p)| (fv, zones(l, p))).collect()
+    };
+    let mut footers = feet([0, 2 * foot, prof_foot_v(l)], &parts);
+    // and the same with a controller's buttons
+    if let Some(k) = &keys.hints.pad { footers.extend(feet(pad_feet_v(l), &footer_parts(k, many, &l.words))); }
 
     o.l("");
     o.l("; ── the menu the game draws ──");
@@ -718,6 +727,19 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
             o.l("  endif");
         }
         o.l(format!("  $fv = {}", prof_foot_v(l)));
+        o.l("endif");
+    }
+    if keys.hints.pad.is_some() {
+        let [skins, chars, profs] = pad_feet_v(l);
+        o.l("; a controller works the menu: the footer with its buttons");
+        o.l("if $pad == 1");
+        o.l("  if $fv == 0");
+        o.l(format!("    $fv = {skins}"));
+        o.l(format!("  else if $fv == {}", 2 * foot));
+        o.l(format!("    $fv = {chars}"));
+        o.l("  else");
+        o.l(format!("    $fv = {profs}"));
+        o.l("  endif");
         o.l("endif");
     }
     o.l("$vis = $rows");
@@ -823,6 +845,7 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     o.l("if cursor_x != $lx || cursor_y != $ly");
     o.l("  $lx = cursor_x");
     o.l("  $ly = cursor_y");
+    if keys.hints.pad.is_some() { o.l("  $pad = 0"); }
     o.l("  if $zone == 1");
     o.l("    $sel = $hover");
     o.l("  endif");
@@ -1249,6 +1272,22 @@ pub(crate) fn sections(pages: &[IniPage], l: &Layout, keys: Option<&Keys>, key_l
     key("KeyMenuShow", &keys.show, "$open == 1", "CommandListMenuShow");
     key("KeyMenuClick", &["VK_LBUTTON".to_string()], "$open == 1 && $zone > 0", "CommandListMenuClick");
     key("KeyMenuClose", &keys.close, "$open == 1", "CommandListMenuToggle");
+    if keys.hints.pad.is_some() {
+        // what the menu was worked with last says whose buttons its footer shows. In sections of their own beside the ones above
+        let all = |pads: bool| -> Vec<String> { [&keys.up, &keys.down, &keys.show, &keys.close].into_iter().chain(many.then_some(&keys.back)).flatten().filter(|b| is_pad(b) == pads).cloned().collect() };
+        let open = |pads: bool| -> Vec<String> { keys.open.iter().filter(|b| is_pad(b) == pads).cloned().collect() };
+        for (pads, name, run) in [(true, "KeyMenuPad", "CommandListMenuPad"), (false, "KeyMenuBoard", "CommandListMenuBoard")] {
+            key(name, &all(pads), "$open == 1", run);
+            key(&format!("{name}Open"), &open(pads), "", run);
+        }
+        o.section("CommandListMenuPad");
+        o.l("$pad = 1");
+        o.l("; the mouse counts again once it moves from here");
+        o.l("$lx = cursor_x");
+        o.l("$ly = cursor_y");
+        o.section("CommandListMenuBoard");
+        o.l("$pad = 0");
+    }
     if let Some(kl) = key_list { key_list_sections(&mut o, kl, l); }
     o.0
 }
@@ -1337,19 +1376,25 @@ fn key_list_sections(o: &mut Out, kl: &KeyListIni, l: &Layout) {
     }
 }
 
+fn is_pad(binding: &str) -> bool { binding.split_whitespace().any(|t| t.starts_with("XB_")) }
+
 /// Key hints as a footer draws them: the keys of each hint on key caps, then the word for what they do.
 pub(crate) type Hint = Vec<(Vec<String>, String)>;
 
 /// The keys the hints name, each as the player reads it ("F7", "W", "Pad A", an arrow key as its arrow). An empty
 /// one has no key, and its hint is left out.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HintKeys { pub up: String, pub down: String, pub show: String, pub back: String, pub close: String }
+pub(crate) struct HintKeys {
+    pub up: String, pub down: String, pub show: String, pub back: String, pub close: String,
+    /// The same for a controller, each its binding ("XB_A"). None when none works the menu.
+    pub pad: Option<Box<HintKeys>>,
+}
 
 impl HintKeys {
     /// The keys a menu starts with, closed by `close` ("F7").
     #[cfg(test)]
     pub fn standard(close: &str) -> Self {
-        HintKeys { up: "\u{2191}".into(), down: "\u{2193}".into(), show: "\u{2192}".into(), back: "\u{2190}".into(), close: close.into() }
+        HintKeys { up: "\u{2191}".into(), down: "\u{2193}".into(), show: "\u{2192}".into(), back: "\u{2190}".into(), close: close.into(), pad: None }
     }
 }
 
@@ -1647,7 +1692,7 @@ impl Look {
     }
     /// Headers in capitals.
     fn caps(self) -> bool { matches!(self, Look::Zzz) }
-    /// Text on a row, dim text ("None", notes), text on the picked row, the header's text and the hints' words.
+    /// Text on a row, dim text ("No skin", notes), text on the picked row, the header's text and the hints' words.
     fn text(self) -> Rgb {
         match self {
             Look::Plain => plain::TEXT, Look::Zzz => zzz::TEXT, Look::Genshin => gi::CREAM, Look::StarRail => WHITE,
@@ -2365,7 +2410,7 @@ struct Item { label: String, img: Option<image::RgbaImage>, none: bool, badge: O
 /// the app shows for profiles.
 enum Badge { Initials(String, Option<Rgb>), Layers }
 
-/// A row's picture in a shape: the mod's preview, or for "None" an empty box with a line through it. `ring`: a line
+/// A row's picture in a shape: the mod's preview, or for "No skin" an empty box with a line through it. `ring`: a line
 /// round its edge (colour, thickness, cover). `slash` also draws a badge.
 #[allow(clippy::too_many_arguments)]
 fn thumb(c: &mut Canvas, it: &Item, x: f32, y: f32, d: f32, s: Shape, hole: Rgb, ring: Option<(Rgb, f32, f32)>, slash: Rgb) {
@@ -2530,6 +2575,7 @@ fn arrow_of(label: &str) -> Option<Dir> {
 
 /// The width of a key cap `h` high, at most `max_w`.
 fn cap_w(l: &Layout, h: f32, label: &str, max_w: f32) -> f32 {
+    if let Some(w) = pad::width(h, label) { return w; }
     if arrow_of(label).is_some() { return h; }
     (text_w(label, l.look.cap_font((h * 0.62).round() as u32)) as f32 + h * 0.7).max(h).min(max_w).round()
 }
@@ -2537,6 +2583,7 @@ fn cap_w(l: &Layout, h: f32, label: &str, max_w: f32) -> f32 {
 /// A key cap `h` high at (x, y): the key's name, or an arrow for an arrow key. Returns its width.
 #[allow(clippy::too_many_arguments)]
 fn cap(c: &mut Canvas, l: &Layout, x: f32, y: f32, h: f32, label: &str, max_w: f32) -> f32 {
+    if let Some(w) = pad::draw(c, l, x, y, h, label) { return w; }
     let f = |v: f32| l.f(v);
     let w = cap_w(l, h, label, max_w);
     let s = match l.look {
@@ -2701,17 +2748,21 @@ const LIT: f32 = 0.22;
 
 /// Where the footer under the profiles starts in `menu.dds`: after the list's footer and its round corners.
 fn prof_foot_v(l: &Layout) -> u32 { 3 * l.foot + 2 * l.round }
+/// Where the footers with a controller's buttons start, below all the others: under the skins, the characters and the profiles.
+fn pad_feet_v(l: &Layout) -> [u32; 3] { [4, 5, 6].map(|n| n * l.foot + 2 * l.round) }
 
 /// Four strips, twice as wide as the menu: on the right each footer again with every control lit, for the one under the
 /// mouse. The footer under a character's skins; then the up and down arrows, the same under the mouse, the
 /// check, the check on the picked row and the scroll bar's round ends (`Layout::arrow_u`, `chk_u`, `cap_u`); then the
-/// footer under the list of characters; then (after the list's round corners) the footer under the profiles.
-pub(crate) fn render_chrome(l: &Layout, hint: &Hint, list_hint: &Hint, prof_hint: &Hint) -> Canvas {
+/// footer under the list of characters; then (after the list's round corners) the footer under the profiles. `pad`: three more, the footers
+/// with a controller's buttons.
+pub(crate) fn render_chrome(l: &Layout, hint: &Hint, list_hint: &Hint, prof_hint: &Hint, pad: Option<&[Hint; 3]>) -> Canvas {
     let (w, ft) = (l.w as f32, l.foot as f32);
-    let mut c = Canvas::new(2 * l.w, l.foot * 4 + l.round * 2, [0, 0, 0, 0]);
+    let mut c = Canvas::new(2 * l.w, l.foot * if pad.is_some() { 7 } else { 4 } + l.round * 2, [0, 0, 0, 0]);
     let room = w - 2.0 * l.pad as f32;
     let gut = l.gut as f32;
-    for (y, h) in [(0.0, hint), (2.0 * ft, list_hint), (prof_foot_v(l) as f32, prof_hint)] {
+    let pads = pad.into_iter().flat_map(|p| pad_feet_v(l).map(|v| v as f32).into_iter().zip(p));
+    for (y, h) in [(0.0, hint), (2.0 * ft, list_hint), (prof_foot_v(l) as f32, prof_hint)].into_iter().chain(pads) {
         // the list's background goes on `gut` under the last row, then the footer itself
         if l.gut > 0 { body_bg(&mut c, l, y, w, gut); }
         foot_bg(&mut c, l, y + gut, w, ft - gut);
@@ -2985,7 +3036,7 @@ fn file_mark(path: &str) -> String {
 /// The menu's own files in the live folder, and the temporary files a write cut short there left behind.
 fn is_ours(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n == "menu.hlsl" || n == "menu.json" || n == "menukeys.json" || (n.starts_with("menu") && n.ends_with(".dds")) || (n.starts_with("menu") && n.ends_with(".bin"))
+    super::options::is_file(&n) || n == "menu.hlsl" || n == "menu.json" || n == "menukeys.json" || (n.starts_with("menu") && n.ends_with(".dds")) || (n.starts_with("menu") && n.ends_with(".bin"))
         || (n.starts_with("menu") && n.ends_with(".gachamod-tmp"))
 }
 
@@ -3016,11 +3067,12 @@ pub(crate) fn write_assets(dir: &Path, pages: &[Page], profiles: &[ProfileRow], 
     let base = base_mark(l);
     let (hint, list_hint) = hints(keys, many, &l.words);
     let prof_hint = profile_hint(keys, &l.words);
+    let pad = keys.pad.as_deref().map(|k| footer_parts(k, many, &l.words).map(|p| plain(&p)));
 
-    let mark = stamp(&[base.clone(), format!("{hint:?}"), format!("{list_hint:?}"), format!("{prof_hint:?}")]);
+    let mark = stamp(&[base.clone(), format!("{hint:?}"), format!("{list_hint:?}"), format!("{prof_hint:?}"), format!("{pad:?}{}", l.ps)]);
     let file = dir.join("menu.dds");
     if old.get("chrome") != Some(&mark) || !file.is_file() {
-        crate::xxmi::write_atomic(&file, &dds(&render_chrome(l, &hint, &list_hint, &prof_hint)))?;
+        crate::xxmi::write_atomic(&file, &dds(&render_chrome(l, &hint, &list_hint, &prof_hint, pad.as_ref())))?;
         changed = true;
     }
     new.insert("chrome".into(), mark);
@@ -3420,7 +3472,7 @@ mod tests {
                 let l = Layout::with_look(h, look);
                 // the middle strip of menu.dds holds four arrows, two checks and four round ends
                 assert!(l.cap_u(true, true) + l.bar_w <= l.w && l.arh <= l.foot && l.cap_h() <= l.foot, "{look:?} {h}");
-                let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()));
+                let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()), None);
                 assert_eq!((chrome.w, chrome.h), (2 * l.w, 4 * l.foot + 2 * l.round));
                 for n in [3usize, 12] {
                     let rows: Vec<Row> = (0..n).map(|i| Row { name: format!("Skin {i}"), preview: None }).collect();
@@ -3489,7 +3541,7 @@ mod tests {
             let bx = l.w + l.pad + back_size(&l) as u32 + l.s(4);
             assert!((bx..2 * l.w).all(|x| p.px[((l.head / 2 * p.w + x) * 4 + 3) as usize] == 0), "{look:?}");
             let (hint, list_hint) = hints(&HintKeys::standard("F7"), true, &Words::default());
-            let c = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()));
+            let c = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &Words::default()), None);
             assert_eq!((c.w, c.h), (2 * l.w, 4 * l.foot + 2 * l.round));
             // round corners fit between the header's bar and the first pill, and only where there is a margin
             assert!(l.round == 0 || (l.gut > 0 && l.round >= l.gut && l.round < l.row), "{look:?}");
@@ -3587,6 +3639,90 @@ mod tests {
         // one character has no way back, so no button for it
         let one = vec![IniPage { n: 1, slots: vec![1] }];
         assert!(!sections(&one, &Layout::new(1080), Some(&keys(false, false)), None, &[]).contains("$zone = 11"));
+    }
+
+    /// The hints a menu starts with, a controller's too.
+    fn pad_hints() -> HintKeys {
+        HintKeys { pad: Some(Box::new(HintKeys { up: "XB_DPAD_UP".into(), down: "XB_DPAD_DOWN".into(), show: "XB_A".into(), back: "XB_DPAD_LEFT".into(), close: "XB_B".into(), pad: None })), ..HintKeys::standard("F7") }
+    }
+
+    #[test]
+    fn the_footer_shows_the_buttons_of_what_works_the_menu() {
+        for look in LOOKS {
+            let l = Layout::with_look(1080, look);
+            let k = Keys { hints: pad_hints(), ..keys(true, true) };
+            let profiles = vec![IniProfile { id: 5, active: true, picks: vec![] }, IniProfile { id: 6, active: false, picks: vec![] }];
+            let t = sections(&pages(), &l, Some(&k), None, &profiles);
+            balanced(&t, &constants(&pages(), true, false, &profiles));
+            assert!(t.contains("[KeyMenuPad]\r\ncondition = $open == 1\r\nkey = XB_DPAD_UP\r\nkey = XB_DPAD_DOWN\r\nrun = CommandListMenuPad\r\n"));
+            assert!(t.contains("[KeyMenuPadOpen]\r\nkey = XB_LEFT_THUMB XB_RIGHT_THUMB\r\nrun = CommandListMenuPad\r\n") && t.contains("[KeyMenuBoardOpen]\r\nkey = no_modifiers VK_F7\r\n"));
+            for (page, plain_v, n) in [(0.0, 0, 0), (2.0, 2 * l.foot, 1), (3.0, prof_foot_v(&l), 2)] {
+                let mut sim = Sim::new(&t);
+                for (v, x) in [("open", 1.0), ("char", page), ("prof", 5.0), ("cursor_x", 0.9), ("cursor_y", 0.5)] { sim.set(v, x); }
+                let foot = |s: &mut Sim| { s.quads.clear(); s.run("CommandListMenuFrame"); s.quads.iter().find(|q| q.u == 0.0 && q.h == l.foot as f64 && q.w == l.w as f64 && q.v == s.get("fv")).expect("a footer").v };
+                assert_eq!(foot(&mut sim), plain_v as f64, "{look:?} page {page}: keys until a button is pressed");
+                sim.run("CommandListMenuPad");
+                for _ in 0..3 { assert_eq!(foot(&mut sim), pad_feet_v(&l)[n] as f64, "{look:?} page {page}: a mouse that lies still changes nothing"); }
+                sim.set("cursor_x", 0.91);
+                sim.run("CommandListMenuFrame");
+                assert_eq!(foot(&mut sim), plain_v as f64, "the mouse moved");
+                sim.run("CommandListMenuPad");
+                sim.run("CommandListMenuBoard");
+                assert_eq!(foot(&mut sim), plain_v as f64, "a key");
+            }
+        }
+        // no controller works the menu: none of it is there
+        let t = sections(&pages(), &Layout::new(1080), Some(&keys(true, false)), None, &[]);
+        assert!(!t.contains("CommandListMenuPad\r\n") && !t.contains("$pad"));
+    }
+
+    #[test]
+    fn a_controllers_buttons_are_drawn_in_every_look() {
+        for look in LOOKS {
+            let mut l = Layout::with_look(1080, look);
+            let feet = |l: &Layout| {
+                let (hint, list_hint) = hints(&pad_hints(), true, &l.words);
+                let pad = footer_parts(pad_hints().pad.as_ref().unwrap(), true, &l.words).map(|p| plain(&p));
+                let c = render_chrome(l, &hint, &list_hint, &profile_hint(&pad_hints(), &l.words), Some(&pad));
+                assert_eq!(c.h, 7 * l.foot + 2 * l.round);
+                let strip = |v: u32| c.px[(v * c.w * 4) as usize..((v + l.foot) * c.w * 4) as usize].to_vec();
+                pad_feet_v(l).map(strip)
+            };
+            let xbox = feet(&l);
+            l.ps = true;
+            let ps = feet(&l);
+            for (a, b) in xbox.iter().zip(&ps) { assert!(a != b && a.iter().any(|p| *p > 0), "{look:?}: PlayStation's are others"); }
+            // every button fits its box and has something on it
+            let h = l.f(22.0);
+            for b in ["XB_A", "XB_B", "XB_X", "XB_Y", "XB_DPAD_UP", "XB_DPAD_LEFT", "XB_LEFT_SHOULDER", "XB_RIGHT_TRIGGER", "XB_LEFT_THUMB", "XB_START", "XB_BACK", "XB_LEFT_SHOULDER XB_A"] {
+                let w = cap_w(&l, h, b, 1e4);
+                let mut c = Canvas::new(w.ceil() as u32 + 8, h.ceil() as u32 + 8, [0, 0, 0, 0]);
+                assert_eq!(cap(&mut c, &l, 4.0, 4.0, h, b, 1e4), w, "{look:?} {b}");
+                let edge = |x: u32, y: u32| x < 3 || y < 3 || x + 3 >= c.w || y + 3 >= c.h;
+                let mut colours = std::collections::HashSet::new();
+                for (i, p) in c.px.chunks(4).enumerate() { let (x, y) = (i as u32 % c.w, i as u32 / c.w); assert!(p[3] == 0 || !edge(x, y), "{look:?} {b} leaves its box"); if p[3] == 255 { colours.insert([p[0], p[1], p[2]]); } }
+                assert!(colours.len() > 1, "{look:?} {b} is blank");
+            }
+        }
+    }
+
+    /// The footers as pictures to look at (GM_LOOK: a folder), each look with Xbox's and PlayStation's buttons.
+    #[test]
+    #[ignore]
+    fn footers_to_look_at() {
+        let Some(dir) = std::env::var_os("GM_LOOK").map(std::path::PathBuf::from) else { return };
+        for look in LOOKS { for ps in [false, true] {
+            let l = Layout { ps, ..Layout::with_look(1440, look) };
+            let (hint, list_hint) = hints(&pad_hints(), true, &l.words);
+            let pad = footer_parts(pad_hints().pad.as_ref().unwrap(), true, &l.words).map(|p| plain(&p));
+            let mut c = render_chrome(&l, &hint, &list_hint, &profile_hint(&pad_hints(), &l.words), Some(&pad));
+            // and every button there is, under them
+            let (mut all, h) = (Canvas::new(c.w, 80, [90, 90, 100, 255]), 44.0);
+            let mut x = 8.0;
+            for b in ["XB_A", "XB_B", "XB_X", "XB_Y", "XB_DPAD_UP", "XB_DPAD_RIGHT", "XB_LEFT_SHOULDER", "XB_RIGHT_SHOULDER", "XB_LEFT_TRIGGER", "XB_RIGHT_TRIGGER", "XB_LEFT_THUMB", "XB_BACK", "XB_START"] { x += cap(&mut all, &l, x, 18.0, h, b, 1e4) + 8.0; }
+            c.px.extend_from_slice(&all.px);
+            image::save_buffer(dir.join(format!("foot-{look:?}-{}.png", if ps { "ps" } else { "xbox" })), &c.px, c.w, c.h + 80, image::ColorType::Rgba8).unwrap();
+        } }
     }
 
     #[test]
@@ -3963,7 +4099,8 @@ mod tests {
     fn a_character_without_a_mod_is_seen_and_a_lone_unknown_hash_is_not() {
         let l = Layout::new(1080);
         let hashes: Vec<String> = ["aaaaaaaa", "bbbbbbbb"].map(String::from).to_vec();
-        let watch: Vec<Watch> = [(Some(2), 1, "Paged"), (None, 5, "Ellen"), (None, 9, "Jane"), (None, 11, "Belle")].map(|(page, n, name)| Watch { page, n, name, hashes: &hashes }).into();
+        let none = HashMap::new();
+        let watch: Vec<Watch> = [(Some(2), 1, "Paged"), (None, 5, "Ellen"), (None, 9, "Jane"), (None, 11, "Belle")].map(|(page, n, name)| Watch { page, n, name, hashes: &hashes, counts: &none }).into();
         let ini = super::sections(&pages(), &l, None, None, &[]) + &watch_sections(&watch);
         balanced(&ini, &(super::constants(&pages(), false, false, &[]) + &watch_constants(&watch)));
         let mut sim = Sim::new(&ini);
@@ -3998,6 +4135,30 @@ mod tests {
         assert_eq!(sim.get("v7"), 0.0);
         near(&mut sim, &[1.0, 2.0], 1.0);
         assert_eq!(sim.get("v7"), 1.0);
+    }
+
+    #[test]
+    fn a_story_scene_names_more_than_a_team() {
+        let hashes = vec!["aaaaaaaa".to_string()];
+        let none = HashMap::new();
+        let watch: Vec<Watch> = (1..=9).map(|n| Watch { page: None, n, name: "Someone", hashes: &hashes, counts: &none }).collect();
+        let ini = super::sections(&pages(), &Layout::new(1080), None, None, &[]) + &watch_sections(&watch);
+        let mut sim = Sim::new(&ini);
+        for n in 1..=9 { sim.set(&format!("t{n}"), -10.0); }
+        let mut scene = |drawn: std::ops::RangeInclusive<u32>, from: f64| {
+            for f in 0..60 {
+                let now = from + f as f64 / 60.0;
+                sim.set("time", now);
+                sim.set("till", now + 1.0);
+                for n in drawn.clone() { sim.run(&format!("TextureOverrideWho{n}x0")); }
+                sim.frame();
+            }
+            (1..=OTHERS).map(|i| sim.get(&format!("w{i}")) as u32).filter(|n| *n > 0).collect::<Vec<_>>()
+        };
+        assert_eq!(scene(2..=8, 1.0), (2..=8).collect::<Vec<u32>>());
+        // more than there is room for: the first ones, and nothing breaks
+        assert_eq!(scene(1..=9, 5.0), (1..=8).collect::<Vec<u32>>());
+        assert_eq!(scene(4..=4, 9.0), [4]);
     }
 
     #[test]
@@ -4348,7 +4509,7 @@ mod tests {
             let rows: Vec<Row> = names.iter().map(|n| Row { name: n.to_string(), preview: pic.clone() }).collect();
             let n = rows.len() as u32 + 1;
             let (hint, list_hint) = hints(&HintKeys::standard("F7"), true, &l.words);
-            let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &l.words));
+            let chrome = render_chrome(&l, &hint, &list_hint, &profile_hint(&HintKeys::standard("F7"), &l.words), None);
             let page = render_page(&Page { n: 1, character: "Ellen Joe".into(), rows }, &l, true);
             // a character's skins scrolled down one, the keys on row 3 and the mouse on the up button; the check on
             // row 2. Then the list of characters with the keys on the one with the check.

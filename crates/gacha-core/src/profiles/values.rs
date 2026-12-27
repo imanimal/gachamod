@@ -9,6 +9,7 @@
 //!   either's, and goes to none.
 //! - What changes after that save is set in the profile in use, and wins over its value that waits.
 //! - Once the game is closed there is nothing left to tell apart (`closed`).
+//! - Options the game itself keeps for each profile (live/options.rs) are none of this: the file says whose each value is.
 
 use super::*;
 use std::collections::{BTreeMap, HashSet};
@@ -59,7 +60,7 @@ fn in_file(db: &Db, game: &str) -> Option<(Values, u64)> {
     Some((values, at))
 }
 
-fn same_var(a: &VarValue, b: &VarValue) -> bool { a.ini.eq_ignore_ascii_case(&b.ini) && a.var.eq_ignore_ascii_case(&b.var) }
+pub(super) fn same_var(a: &VarValue, b: &VarValue) -> bool { a.ini.eq_ignore_ascii_case(&b.ini) && a.var.eq_ignore_ascii_case(&b.var) }
 
 /// The values that are other than they were.
 fn changed(was: Option<&Vec<VarValue>>, now: &[VarValue]) -> Vec<VarValue> {
@@ -124,9 +125,12 @@ pub(super) fn closed(db: &Db, game: &str) { look(db, game); done(db, game); }
 
 /// The game may have saved: the first save after a switch says what was toggled before it.
 pub(crate) fn look(db: &Db, game: &str) {
+    crate::live::options::read(db, game);
     let Some(mut s) = read(db, game).filter(|s| !s.settled) else { return };
     let last = s.used.last().map_or(0, |u| u.1);
-    let Some((now, _)) = in_file(db, game).filter(|(_, at)| *at > last) else { return };
+    let Some((mut now, _)) = in_file(db, game).filter(|(_, at)| *at > last) else { return };
+    let by_game = crate::live::options::kept_in_game(db, game);
+    for all in [&mut now, &mut s.base] { for (id, l) in all.iter_mut() { l.retain(|v| !by_game.contains(&(id.clone(), v.ini.to_lowercase(), v.var.to_lowercase()))); } }
     let since = s.used[0].1;
     for p in pressed_since(game, since) { s.pressed.retain(|(m, _)| *m != p.0); s.pressed.push(p); }
     // what each of them has on. One that is gone, or a time nobody knows, could have had anything on
@@ -149,7 +153,7 @@ pub(crate) fn look(db: &Db, game: &str) {
     let _ = db.set_setting_json(&key(game), &Switch { used: to, settled: true, base: now, ..Default::default() });
 }
 
-fn put(db: &Db, profile: i64, mod_id: &str, vals: &[VarValue]) -> Result<()> {
+pub(super) fn put(db: &Db, profile: i64, mod_id: &str, vals: &[VarValue]) -> Result<()> {
     let tx = db.conn.unchecked_transaction()?;
     for v in vals {
         // the same value, however the game wrote its name

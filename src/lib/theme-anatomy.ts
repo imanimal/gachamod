@@ -54,7 +54,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
       { sel: ".tb-k; :disabled", what: "small keys; .tb-r has undo, redo, help" },
       { sel: ".crumb > .crumb-b.crumb-game, .crumb-sep, .crumb-part (.crumb-b, .crumb-sep-b); .crumb-view", what: "breadcrumb: game, page, open item (.crumb-view)" },
       { sel: ".tb-search > .i, .tb-search-t, .kbd", what: "search box that opens the command palette" },
-      { sel: ".tb-act; .is-long", what: "what the app waits on; .is-long past ten seconds" },
+      { sel: ".tb-act; .is-long", what: "changes the game loads; .is-long: gachamod is stuck" },
       { sel: ".winkeys > .wk, .wk-x", what: "minimise, maximise, close" },
     ],
   },
@@ -73,7 +73,7 @@ export const THEME_ANATOMY: ThemeArea[] = [
   },
   {
     id: "header", name: "Page header", parts: [
-      { sel: ".page-h > .page-h-row (.page-h-t, h1, .page-h-sub, .page-h-a), .page-h-more", what: "top of each screen: icon and title, line under it, actions, filters" },
+      { sel: ".page-h > .page-h-row (.page-h-t, h1, .page-h-sub, .page-h-end, .page-h-a), .page-h-more", what: "screen top: title, line under it, actions, filters" },
       { sel: ".page-h.is-stuck", what: "while scrolled, if a theme makes .page-h sticky; it keeps only the controls" },
     ],
   },

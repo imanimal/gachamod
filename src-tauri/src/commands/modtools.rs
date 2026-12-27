@@ -1,5 +1,6 @@
 //! Mod internals, .gmod, IMM and No Reload Mod Manager commands. Owner: MODTOOLS area.
 use crate::runner::{emit_snapshot, lk, persist};
+use crate::pace::Teller;
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::imm::{self, ImmInfo};
 use gacha_core::merged::{self, SplitResult};
@@ -9,10 +10,12 @@ use gacha_core::keys::{self, DrawRef, IniOutline, KeyClash, KeyEdit, KeyTarget, 
 use gacha_core::backups::Backup;
 use gacha_core::fixers::{self, FixerFile, FixerRequest};
 use gacha_core::fixes::{self, FixAll, FixInfo, ModHealth};
+use gacha_core::fixlog::{self, Made};
 use gacha_core::ini::{self, ConflictGroup, HashHit, ModInspect, ModProblems, ProblemFix, VarValue};
+use gacha_core::votes;
 use gacha_core::pack::{self, ExportPlan, ExportRequest, ExportResult, GoesOff, ImportOptions, ImportResult, PackPreview, PackUndo};
 use gacha_core::Result;
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 
 #[tauri::command]
 pub async fn mod_inspect(st: State<'_, AppState>, game: String, id: String) -> Result<ModInspect> {
@@ -89,14 +92,6 @@ pub async fn fixes_info(game: String) -> Result<FixInfo> {
     blocking(move || Ok(fixes::info(&game))).await
 }
 
-/// Read the hashes that changed after this version came out (curated/fixes.json on GitHub). True when they are news.
-#[tauri::command]
-pub async fn fixes_remote_refresh(st: State<'_, AppState>) -> Result<bool> {
-    let text = fixes::remote::fetch(&st.http).await?;
-    let db = st.db.clone();
-    blocking(move || fixes::remote::save(&db.lock().unwrap(), &text)).await
-}
-
 /// Mods a game update broke (or that gachamod fixed).
 #[tauri::command]
 pub async fn fixes_health(st: State<'_, AppState>, game: String) -> Result<Vec<ModHealth>> {
@@ -111,7 +106,42 @@ pub async fn fixes_apply(st: State<'_, AppState>, game: String, ids: Vec<String>
     blocking_job("fixes_apply", move || fixes::fix(&db, &game, &ids)).await
 }
 
-/// Fixers downloaded for a game (Mods > Problems > Fixes).
+/// Every fix made or tried on a game's mods, newest first (Mods > Problems, History).
+#[tauri::command]
+pub async fn fixes_history(st: State<'_, AppState>, game: String) -> Result<Vec<Made>> {
+    let db = st.db.clone();
+    blocking_job("fixes_history", move || fixlog::history(&db, &game)).await
+}
+
+/// Whether a fix in the history works, as the player saw it in the game (null takes the answer back). It goes out with the next send.
+#[tauri::command]
+pub async fn fixes_vote(st: State<'_, AppState>, game: String, id: i64, works: Option<bool>) -> Result<()> {
+    let db = st.db.clone();
+    blocking(move || votes::vote(&db.lock().unwrap(), &game, id, works)).await
+}
+
+/// The fix to ask about in a mod's details, once the game ran and closed since it was made.
+#[tauri::command]
+pub async fn fixes_question(st: State<'_, AppState>, game: String, id: String) -> Result<Option<Made>> {
+    let db = st.db.clone();
+    blocking(move || votes::question(&db, &game, &id)).await
+}
+
+/// The question about this fix was put away.
+#[tauri::command]
+pub async fn fixes_question_close(st: State<'_, AppState>, game: String, id: i64) -> Result<()> {
+    let db = st.db.clone();
+    blocking(move || votes::close_question(&db.lock().unwrap(), &game, id)).await
+}
+
+/// What a report about a fix that doesn't work would say, to show before it is sent (feedback_send with `fix`).
+#[tauri::command]
+pub async fn fixes_facts(st: State<'_, AppState>, game: String, id: i64) -> Result<serde_json::Value> {
+    let db = st.db.clone();
+    blocking(move || fixlog::facts(&db.lock().unwrap(), &game, id)).await
+}
+
+/// Fixers downloaded for a game (Mods > Problems, Tools).
 #[tauri::command]
 pub async fn fixers_list(st: State<'_, AppState>, game: String) -> Result<Vec<FixerFile>> {
     let data = st.data_dir.clone();
@@ -187,7 +217,8 @@ pub async fn pack_plan(st: State<'_, AppState>, req: ExportRequest) -> Result<Ex
 #[tauri::command]
 pub async fn pack_export(app: tauri::AppHandle, st: State<'_, AppState>, req: ExportRequest) -> Result<ExportResult> {
     let db = st.db.clone();
-    blocking_job("pack_export", move || pack::export(&db, &req, &|done, total| { let _ = app.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); })).await
+    let to = Teller::new(&app, "pack-progress");
+    blocking_job("pack_export", move || pack::export(&db, &req, &|done, total| to.tell("", done == total, serde_json::json!({ "done": done, "total": total })))).await
 }
 
 #[tauri::command]
@@ -212,10 +243,10 @@ pub async fn pack_copy(app: tauri::AppHandle, path: String) -> Result<()> {
 #[tauri::command]
 pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: String, opts: ImportOptions) -> Result<ImportResult> {
     let db = st.db.clone();
-    let a = app.clone();
+    let to = Teller::new(&app, "pack-progress");
     let mut r = blocking_job("pack_import", move || {
         // the rest of the bar is for looking up the downloads it lists, below
-        let mut r = gacha_core::progress::part(0.0, 0.95, || pack::import(&db, std::path::Path::new(&path), &opts, &|done, total| { let _ = a.emit("pack-progress", serde_json::json!({ "done": done, "total": total })); }))?;
+        let mut r = gacha_core::progress::part(0.0, 0.95, || pack::import(&db, std::path::Path::new(&path), &opts, &|done, total| to.tell("", done == total, serde_json::json!({ "done": done, "total": total }))))?;
         // a profile it switched to may have picked live skins
         r.notes.extend(gacha_core::devtools::after_change(&db));
         Ok(r)
@@ -223,7 +254,7 @@ pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: S
     let mut reqs = std::mem::take(&mut r.downloads);
     if !reqs.is_empty() {
         r.notes.extend(pack::resolve(&st.http, &mut reqs).await);
-        let items: Vec<_> = { let mut q = lk(&st.queue); reqs.into_iter().map(|req| q.add(req)).collect() };
+        let items: Vec<_> = { let mut q = lk(&st.queue); reqs.into_iter().filter(|r| !gacha_core::blocked::is(r)).map(|req| q.add(req)).collect() };
         for i in &items { persist(&st.db, i); }
         r.queued = items.len() as u32;
         st.pump.notify_one();

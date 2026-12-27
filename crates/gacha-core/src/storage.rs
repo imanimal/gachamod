@@ -273,15 +273,20 @@ fn backup_game(dir: &Path) -> Option<String> {
     known_game(v.get("game")?.as_str()?)
 }
 
-/// Sort the data folder into items: each game's trash, downloads, backups, original copies and fix tools, and
-/// gachamod's other files.
-fn data_items(data: &Path, stop: Stop) -> DataUse {
+/// Sort the data folder into items: each game's trash, downloads, backups, original copies, fix tools and what loads its
+/// mods, and gachamod's other files. A Mods folder in here (Neverness, Silver Palace) isn't walked: the library has it.
+fn data_items(data: &Path, dirs: &[GameDirs], stop: Stop) -> DataUse {
     let mut out = DataUse::default();
     let Ok(rd) = std::fs::read_dir(data) else { return out };
     for e in rd.flatten() {
         if stop.hit() { break; }
         let name = e.file_name().to_string_lossy().to_lowercase();
         let p = e.path();
+        let is_mods = |x: &Path| dirs.iter().any(|g| g.mods_dir.as_deref().is_some_and(|m| same_path(x, m)));
+        if let Some(g) = dirs.iter().find(|g| g.mods_dir.as_deref().is_some_and(|m| inside(m, &p))) {
+            push(out.games.entry(g.id.clone()).or_default(), item("loader", walk(&p, &is_mods, stop), Some(&p)));
+            continue;
+        }
         match name.as_str() {
             "gachamod.sqlite" | "gachamod.sqlite-wal" | "gachamod.sqlite-shm" => push(&mut out.app, item("database", walk(&p, &no_skip, stop), Some(&p))),
             "cache" => {
@@ -290,12 +295,18 @@ fn data_items(data: &Path, stop: Stop) -> DataUse {
                 push(&mut out.app, item("cache", walk(&p, &|x| same_path(x, &thumbs), stop), Some(&p)));
             }
             "logs" | "staging" | "extensions" | "archive" | "extension-data" | "media" | "icons" | "ai" => push(&mut out.app, item(&name, walk(&p, &no_skip, stop), Some(&p))),
-            // the GameBanana sign-in: the sign-in window's profile folder and the sealed session cookie
-            "gb-login" | "gb-session.bin" => {
+            // the GameBanana sign-ins: the sign-in window's profile folder and the sealed sessions
+            "gb-login" | "gb-session.bin" | "gb-accounts" => {
                 let dir = data.join("gb-login");
                 let at: &Path = if dir.exists() { &dir } else { &p };
                 push(&mut out.app, item("login", walk(&p, &no_skip, stop), Some(at)));
             }
+            // Neverness' mods lie there as links to the library's files, which are counted where they are
+            "anomaly" => { let links = crate::paks::linked(data); push(out.games.entry("nte".into()).or_default(), item("loader", walk(&p, &|x| links.as_deref().is_some_and(|l| same_path(x, l)), stop), Some(&p))); }
+            "nte-loader" => push(out.games.entry("nte".into()).or_default(), item("loader", walk(&p, &no_skip, stop), Some(&p))),
+            // UE4SS, which both games' scripts run on
+            "programs" => push(&mut out.app, item("setup", walk(&p, &no_skip, stop), Some(&p))),
+            "silverium" => push(out.games.entry("sp".into()).or_default(), item("loader", walk(&p, &no_skip, stop), Some(&p))),
             // what XXMI Launcher's install downloads while it runs
             "xxmi-setup" => push(&mut out.app, item("setup", walk(&p, &no_skip, stop), Some(&p))),
             // the note that the window's cache is cleared at the next start (`queue_webview_clear`)
@@ -602,14 +613,10 @@ fn lock(db: &Shared) -> Result<crate::db::Guard<'_>> {
     db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))
 }
 
-/// Bytes of trash files past "trash.days" (and copies an update replaced, past their 10 minutes).
+/// Bytes of trash files past "trash.days", and past the 10 minutes they all wait.
 fn trash_overdue(db: &Db) -> u64 {
-    let t = now();
-    let cutoff = t - library::trash_days(db) * 86400;
-    db.conn.query_row(
-        "SELECT COALESCE(SUM(size), 0) FROM trash WHERE kept_path <> '' AND ((reason <> 'replaced' AND removed_at <= ?1) OR (reason = 'replaced' AND removed_at <= ?2))",
-        rusqlite::params![cutoff, cutoff.min(t - 600)], |r| r.get::<_, i64>(0),
-    ).map(|n| n.max(0) as u64).unwrap_or(0)
+    let cutoff = now() - (library::trash_days(db) * 86400).max(library::UNDO_SECS);
+    db.conn.query_row("SELECT COALESCE(SUM(size), 0) FROM trash WHERE kept_path <> '' AND removed_at <= ?1", [cutoff], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u64).unwrap_or(0)
 }
 
 struct GameDirs { id: String, importer: Option<PathBuf>, mods_dir: Option<PathBuf>, game_dir: Option<PathBuf>, mods: Vec<ModEntry> }
@@ -660,7 +667,7 @@ pub fn measure(db: &Shared, data_dir: &Path, opts: &Options, progress: &dyn Fn(&
         total.set((2 + loaders + copies + outside) as u32);
         'full: {
             say("data", None);
-            let data = data_items(data_dir, stop);
+            let data = data_items(data_dir, &dirs, stop);
             for it in data.app { push(&mut app, it); }
             if let Some(w) = webview_dir(data_dir) {
                 // the cache (what the limit and Clear cover) apart from what the profile keeps for good
@@ -941,10 +948,10 @@ fn changed_within(p: &Path, secs: u64) -> bool {
         .any(|e| e.metadata().ok().and_then(|m| m.modified().ok()).is_some_and(|t| t > recent))
 }
 
-/// Profile pictures under `<data>/media` that no profile uses.
+/// Profile pictures under `<data>/media` that no profile uses, a deleted one that can be restored included.
 fn unused_media(db: &Db, data_dir: &Path) -> Result<u64> {
-    let mut st = db.conn.prepare("SELECT banner FROM profiles WHERE banner IS NOT NULL")?;
-    let used: HashSet<String> = st.query_map([], |r| r.get::<_, String>(0))?.flatten().map(|b| path_key(Path::new(&b))).collect();
+    let mut st = db.conn.prepare("SELECT banner FROM profiles UNION SELECT json_extract(data, '$.profile.banner') FROM profile_trash")?;
+    let used: HashSet<String> = st.query_map([], |r| r.get::<_, Option<String>>(0))?.flatten().flatten().map(|b| path_key(Path::new(&b))).collect();
     Ok(empty(&data_dir.join("media").join("banners"), &|p| used.contains(&path_key(p))))
 }
 

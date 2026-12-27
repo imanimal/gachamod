@@ -8,7 +8,6 @@
 
 use super::*;
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
 
 const DATA: &str = include_str!("../../data/characters/body-hashes.json");
 
@@ -18,34 +17,39 @@ const USUAL: &str = "";
 #[derive(Default, Deserialize)]
 struct File { games: HashMap<String, HashMap<String, HashMap<String, String>>> }
 
-/// By game and character (`norm`): hash -> form.
-type Table = HashMap<String, HashMap<String, HashMap<String, String>>>;
+/// By character (`norm`): hash -> form.
+type Table = HashMap<String, HashMap<String, String>>;
+static TABLES: crate::patches::Tables<Table> = crate::patches::Tables::new();
 
-fn table() -> &'static Table {
-    static ALL: OnceLock<Table> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let f: File = serde_json::from_str(DATA).unwrap_or_default();
-        f.games.into_iter().map(|(game, chars)| {
-            let steps: Vec<(&str, &str)> = crate::fixes::became(&game).collect();
-            let chars = chars.into_iter().map(|(who, forms)| {
-                let mut of: HashMap<String, String> = forms.into_iter().flat_map(|(form, l)| l.split_whitespace().map(|h| (h.to_string(), form.clone())).collect::<Vec<_>>()).collect();
-                // a hash an update replaced is the same body, also when the update came after the table
-                for _ in 0..8 {
-                    let more: Vec<(String, String)> = steps.iter().filter(|(_, new)| !of.contains_key(*new)).filter_map(|(old, new)| Some((new.to_string(), of.get(*old)?.clone()))).collect();
-                    if more.is_empty() { break; }
-                    of.extend(more);
-                }
-                (crate::aliases::norm(&who), of)
-            }).collect();
-            (game, chars)
+fn table(game: &str) -> &'static Table {
+    TABLES.get(game, || {
+        let mut f: File = serde_json::from_str(DATA).unwrap_or_default();
+        let steps: Vec<(&str, &str)> = crate::fixes::became(game).collect();
+        // the ones that came after this version last, in the place of what was known of them
+        let newer = crate::remote_characters::newer(game).map(|g| g.bodies).unwrap_or_default().into_iter().map(|(who, forms)| (who, forms.into_iter().collect()));
+        f.games.remove(game).unwrap_or_default().into_iter().chain(newer).map(|(who, forms): (String, HashMap<String, String>)| {
+            let mut of: HashMap<String, String> = forms.into_iter().flat_map(|(form, l)| l.split_whitespace().map(|h| (h.to_string(), form.clone())).collect::<Vec<_>>()).collect();
+            // a hash an update replaced is the same body, also when the update came after the table
+            for _ in 0..8 {
+                let more: Vec<(String, String)> = steps.iter().filter(|(_, new)| !of.contains_key(*new)).filter_map(|(old, new)| Some((new.to_string(), of.get(*old)?.clone()))).collect();
+                if more.is_empty() { break; }
+                of.extend(more);
+            }
+            (crate::aliases::norm(&who), of)
         }).collect()
     })
+}
+
+/// Make the tables again, and what was said of each mod by them.
+pub(crate) fn forget() {
+    TABLES.forget();
+    if let Ok(mut l) = SEEN.lock() { *l = None; }
 }
 
 /// The bodies a mod of `character` draws, by form, and whether that is only a guess. None when nobody's mods say what
 /// this character's body is.
 fn dressed(game: &str, character: &str, facts: &QuickFacts) -> Option<(BTreeSet<&'static str>, bool)> {
-    let bodies = table().get(game)?.get(&crate::aliases::norm(character))?;
+    let bodies = table(game).get(&crate::aliases::norm(character))?;
     // one index buffer has the whole character in Genshin: its first piece is the hair
     let whole = matches!(game, "gi" | "hi3");
     let mut out = BTreeSet::new();
@@ -141,8 +145,8 @@ mod tests {
     #[test]
     fn every_form_is_somebodys() {
         for (game, who, form) in [("zzz", "Sunbringer", "lindv"), ("zzz", "Sunbringer", "drac"), ("hsr", "Firefly", "sam"), ("ww", "Cartethyia", "2f1d7ffd"), ("gi", "Hu Tao", "ghost")] {
-            assert!(table()[game][&crate::aliases::norm(who)].values().any(|f| f == form), "{who} {form}");
+            assert!(table(game)[&crate::aliases::norm(who)].values().any(|f| f == form), "{who} {form}");
         }
-        for (g, chars) in table() { assert!(chars.len() > 30 && chars.values().filter(|c| c.values().any(|f| f.is_empty())).count() * 10 > chars.len() * 9, "{g}"); }
+        for g in serde_json::from_str::<File>(DATA).unwrap().games.into_keys() { let chars = table(&g); assert!(chars.len() > 30 && chars.values().filter(|c| c.values().any(|f| f.is_empty())).count() * 10 > chars.len() * 9, "{g}"); }
     }
 }

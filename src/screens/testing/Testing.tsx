@@ -1,13 +1,13 @@
 // The Testing page (Help > Testing, the command palette, the console's `testing`): start a sandbox copy of gachamod
 // as a new player, as someone moving from another manager, or with a copy of a real folder (gacha-core sandbox.rs);
 // the release checklist (checks.ts) with Pass, Fail, Skip and a note each, kept between starts;
-// and Copy report for Claude. Also the bar a sandbox copy shows across the top of the window. Barebones on purpose:
+// and Copy report for Claude. Also the bar a sandbox copy shows along the bottom of the window. Barebones on purpose:
 // it's for the owner's last round of hand tests. Owner: SYSTEM area (testing).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Confirm, Dialog, Panel, Segmented, Select, TextField } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { dialogs, errorText, reports, sandbox, shell, type FixtureManager, type ReportItem, type SandboxInfo, type SandboxKind, type SandboxMade } from "../../lib/api";
+import { dialogs, errorText, reports, sandbox, shell, type FixtureManager, type ReportItem, type SandboxHas, type SandboxInfo, type SandboxKind, type SandboxMade } from "../../lib/api";
 import { useGames } from "../../lib/store";
 import { registerCommands } from "../../lib/search";
 import { reportContext } from "../../lib/feedback";
@@ -33,16 +33,16 @@ export function TestingHost() {
   </>;
 }
 
-/** Across the top of a sandbox copy: which folder it runs in, and Close sandbox. */
+/** Along the bottom of a sandbox copy: which folder it runs in, and Close sandbox. */
 function SandboxBar({ info }: { info: SandboxInfo }) {
   useEffect(() => {
     document.documentElement.dataset.sandbox = "";
     return () => { delete document.documentElement.dataset.sandbox; };
   }, []);
   return createPortal(
-    <div className="sandbox-bar" data-tauri-drag-region role="status">
-      <strong data-tauri-drag-region>{t("Sandbox copy for testing")}</strong>
-      <span className="sandbox-bar-t" data-tauri-drag-region title={info.root}>{t("Your real gachamod, games and Mods folders aren't touched. Folder: {folder}", { folder: info.root })}</span>
+    <div className="sandbox-bar" role="status">
+      <strong>{t("Sandbox copy for testing")}</strong>
+      <span className="sandbox-bar-t" title={info.root}>{t("Your real gachamod, games and Mods folders aren't touched. Folder: {folder}", { folder: info.root })}</span>
       <button type="button" onClick={() => shell.openPath(info.root).catch((e) => toast(errorText(e), true))} title={t("Opens the sandbox's folder")}>{t("Open folder")}</button>
       <button type="button" onClick={openTesting} title={t("Opens the Testing page")}>{t("Testing")}</button>
       <button type="button" onClick={() => sandbox.close().catch((e) => toast(errorText(e), true))} title={t("Quits this sandbox copy. The sandbox folder stays, so Testing can open it again")}>{t("Close sandbox")}</button>
@@ -134,7 +134,9 @@ function TestingDialog({ sandboxed, onClose }: { sandboxed: SandboxInfo | null; 
 
 function Sandboxes({ managers }: { managers: FixtureManager[] }) {
   const games = useGames();
-  const xxmi = games.filter((g) => g.xxmi);
+  // the games gachamod finds by itself: XXMI's, and the ones that load .pak mods
+  const fresh = games.filter((g) => g.xxmi || g.importer === "Unreal");
+  const [has, setHas] = useState<SandboxHas>("xxmi");
   const [freshGame, setFreshGame] = useState("all");
   const [manager, setManager] = useState("");
   const [fromGame, setFromGame] = useState("");
@@ -147,17 +149,17 @@ function Sandboxes({ managers }: { managers: FixtureManager[] }) {
   const m = managers.find((x) => x.key === manager);
   useEffect(() => { if (m && !m.games.includes(fromGame)) setFromGame(m.games[0] ?? ""); }, [m, fromGame]);
   const name = (id: string) => gameShort(games.find((g) => g.id === id)) || id;
-  const start = async (kind: SandboxKind, gs: string[], mgr?: string, from?: string) => {
+  const start = async (kind: SandboxKind, gs: string[], opts?: { has?: SandboxHas; manager?: string; from?: string }) => {
     setBusy(kind);
     try {
-      const made = await sandbox.start(kind, gs, mgr, from);
+      const made = await sandbox.start(kind, gs, opts);
       toast(tn(made.mods, "Opened a sandbox copy with {n} mod", "Opened a sandbox copy with {n} mods"));
       void reload();
     } catch (e) { toast(errorText(e), true); } finally { setBusy(null); }
   };
   const copyFolder = async () => {
     const dir = await dialogs.pickFolder(t("Pick a Mods folder to copy into a sandbox (it's only read)"));
-    if (dir) await start("copy", [copyGame], undefined, dir);
+    if (dir) await start("copy", [copyGame], { from: dir });
   };
   const gameOptions = (ids: string[]) => ids.map((id) => ({ value: id, label: name(id) }));
   return (
@@ -165,17 +167,22 @@ function Sandboxes({ managers }: { managers: FixtureManager[] }) {
       <p className="hint">{t("Each opens another gachamod that keeps data in a separate folder and sees only fake games, XXMI and Mods folders there. Your real setup isn't touched, and Play doesn't start games in it.")}</p>
       <div className="testing-rows">
         <div className="testing-row">
-          <div><strong>{t("Start fresh")}</strong><span className="hint">{t("A brand-new player: XXMI with empty Mods folders, no gachamod data yet")}</span></div>
-          <Select label={t("Games")} value={freshGame} onChange={setFreshGame} options={[{ value: "all", label: t("Every XXMI game") }, ...gameOptions(xxmi.map((g) => g.id))]} />
-          <Button icon="play" busy={busy === "fresh"} disabled={!!busy} onClick={() => void start("fresh", freshGame === "all" ? [] : [freshGame])} data-t="sandbox-fresh">{t("Start fresh")}</Button>
+          <div><strong>{t("Start fresh")}</strong><span className="hint">{t("A brand-new player with no gachamod data yet. Games come with their launchers")}</span></div>
+          <span className="testing-pair">
+            <Select label={t("The PC has")} value={has} onChange={setHas} options={[
+              { value: "nothing", label: t("Nothing at all") }, { value: "games", label: t("Games only") }, { value: "xxmi", label: t("Games and XXMI") },
+            ]} />
+            <Select label={t("Games")} value={freshGame} disabled={has === "nothing"} onChange={setFreshGame} options={[{ value: "all", label: t("Every game") }, ...gameOptions(fresh.map((g) => g.id))]} />
+          </span>
+          <Button icon="play" busy={busy === "fresh"} disabled={!!busy} onClick={() => void start("fresh", freshGame === "all" ? [] : [freshGame], { has })} data-t="sandbox-fresh">{t("Start fresh")}</Button>
         </div>
         <div className="testing-row">
-          <div><strong>{t("Start as if moving from")}</strong><span className="hint">{managers.length ? t("That manager's fake library: 20 to 60 mods, some off, some with links and pictures") : t("No fake libraries are built yet")}</span></div>
+          <div><strong>{t("Start as if moving from")}</strong><span className="hint">{managers.length ? t("That manager's fake library: 6 to 60 mods, some off, some with links and pictures") : t("No fake libraries are built yet")}</span></div>
           <span className="testing-pair">
             <Select label={t("Manager")} value={manager} disabled={!managers.length} onChange={setManager} options={managers.map((x) => ({ value: x.key, label: x.name }))} />
             <Select label={t("Game")} value={fromGame} disabled={!m} onChange={setFromGame} options={gameOptions(m?.games ?? [])} />
           </span>
-          <Button icon="import" busy={busy === "from"} disabled={!!busy || !m || !fromGame} onClick={() => void start("from", [fromGame], manager)} data-t="sandbox-from">{t("Start")}</Button>
+          <Button icon="import" busy={busy === "from"} disabled={!!busy || !m || !fromGame} onClick={() => void start("from", [fromGame], { manager })} data-t="sandbox-from">{t("Start")}</Button>
         </div>
         <div className="testing-row">
           <div><strong>{t("Test with a copy of my real folder")}</strong><span className="hint">{t("Pick another manager's Mods folder. It's copied into a sandbox and only read")}</span></div>
@@ -190,7 +197,7 @@ function Sandboxes({ managers }: { managers: FixtureManager[] }) {
             {recent.slice(0, 12).map((s) => (
               <li key={s.root}>
                 <span className="mono" title={s.root}>{new Date(s.made).toLocaleString()}</span>
-                <span>{s.kind === "from" ? `${managers.find((x) => x.key === s.manager)?.name ?? s.manager ?? ""}, ${s.games.map(name).join(", ")}` : s.kind === "copy" ? t("Copy for {game}", { game: s.games.map(name).join(", ") }) : t("Fresh: {games}", { games: s.games.map(name).join(", ") })}</span>
+                <span>{s.kind === "from" ? `${managers.find((x) => x.key === s.manager)?.name ?? s.manager ?? ""}, ${s.games.map(name).join(", ")}` : s.kind === "copy" ? t("Copy for {game}", { game: s.games.map(name).join(", ") }) : s.has === "nothing" ? t("Fresh: no games, no XXMI") : s.has === "games" ? t("Fresh, no XXMI: {games}", { games: s.games.map(name).join(", ") }) : t("Fresh: {games}", { games: s.games.map(name).join(", ") })}</span>
                 <span className="hint">{tn(s.mods, "{n} mod", "{n} mods")}</span>
                 <Button size="sm" variant="ghost" onClick={() => sandbox.open(s.root).catch((e) => toast(errorText(e), true))} title={t("Opens gachamod in this sandbox again, with what was done in it")}>{t("Open")}</Button>
                 <Button size="sm" variant="ghost" icon="folder" onClick={() => shell.openPath(s.root).catch((e) => toast(errorText(e), true))} title={s.root}>{t("Folder")}</Button>

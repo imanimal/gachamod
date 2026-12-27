@@ -10,11 +10,14 @@ export interface GameMeta {
   /** A MediaWiki with character pages. `icons` are file titles to try, with {name} for the character name; when none
    *  exists the page's lead image is used (cropped to the face). */
   wiki?: { host: string; icons?: string[]; api?: string };
-  /** Where to get the community 3DMigoto loader, for games outside XXMI. */
+  /** Where to get the community mod loader, for games outside XXMI. */
   loader?: { url: string; label: string };
   /** The game's App Store id. Its 512 px icon (itunes.apple.com/lookup?id=..., CORS open) is the sharp game icon when
    *  the game's exe icon isn't available (the browser demo, a game not installed yet). */
   appStore?: number;
+  /** The game reads its mods when it starts (.pak files, gacha-core paks.rs): no 3DMigoto, no reload key, no toggles, and
+   *  nothing changes while it runs. With a `loader` the game turns mods away unless the player has one. */
+  loadsItself?: true;
 }
 
 const META: Record<string, GameMeta> = {
@@ -24,6 +27,9 @@ const META: Record<string, GameMeta> = {
   ww: { noun: [t("Resonator"), t("Resonators")], appStore: 6475033368, wiki: { host: "wutheringwaves.fandom.com", icons: ["Resonator {name}.png"] } },
   hi3: { noun: [t("Valkyrie"), t("Valkyries")], appStore: 1336342304, wiki: { host: "honkaiimpact3.fandom.com" } },
   ef: { noun: [t("Operator"), t("Operators")], appStore: 6752642477, wiki: { host: "endfield.wiki.gg", icons: ["{name} icon.png"] } },
+  sp: { noun: [t("Character"), t("Characters")], loadsItself: true, appStore: 6758292278, wiki: { host: "silverpalace.fandom.com", icons: ["{name} (Character Avatar).png", "\"{name}\" (Character Avatar).png"] } },
+  nte: { noun: [t("Character"), t("Characters")], loadsItself: true, appStore: 6754593077, wiki: { host: "neverness-to-everness.fandom.com", icons: ["{name} Icon.png"] },
+    loader: { url: "https://gamebanana.com/tools/22803", label: t("Aurora Launcher on GameBanana") } },
   // no loader link until one exists: the remote game data (GameState.loaderUrl) brings it
   pp: { noun: [t("Character"), t("Characters")] },
   pgr: { noun: [t("Construct"), t("Constructs")], appStore: 1571685286, wiki: { host: "punishing-gray-raven.fandom.com" },
@@ -43,6 +49,10 @@ const META: Record<string, GameMeta> = {
 const FALLBACK: GameMeta = { noun: [t("Character"), t("Characters")] };
 
 export const gameMeta = (id: GameId | null | undefined): GameMeta => (id ? META[id] : undefined) ?? FALLBACK;
+/** `GameMeta.loadsItself` of a game. */
+export const loadsItself = (g: GameId | { id: GameId } | null | undefined) => !!gameMeta(typeof g === "string" ? g : g?.id).loadsItself;
+/** It reads .pak mods, but only with a mod loader the player gets (GameState.loaderSeen says whether one is there). */
+export const needsPakLoader = (g: GameId | { id: GameId } | null | undefined) => loadsItself(g) && !!gameMeta(typeof g === "string" ? g : g?.id).loader;
 /** "Agents", "Characters" ... for a game. `one` gives the singular. */
 export const charNoun = (id: GameId | null | undefined, one = false) => gameMeta(id).noun[one ? 0 : 1];
 /** A count of a game's characters in its own word: "3 agents", "1 resonator". One key per word, so languages that

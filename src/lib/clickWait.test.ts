@@ -37,7 +37,7 @@ const win = {
 };
 for (const [k, v] of Object.entries({ window: win, document: { getElementsByClassName: () => [], querySelectorAll: () => [] }, Element: FakeElement, HTMLElement: FakeElement, HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, HTMLImageElement: class {} })) vi.stubGlobal(k, v);
 
-const { RING_MS, WORDS_MS, background, clickWork, installClickWait, onUntold, opened, pillsNow, pressed, stillBusy, told, whenOver } = await import("./clickWait");
+const { RING_MS, WORDS_MS, actsFor, background, clickWork, installClickWait, onUntold, opened, pillsNow, pressed, stillBusy, told, whenOver } = await import("./clickWait");
 const { joins } = await import("./activity");
 const { callEnded, callStarted, noteProgress } = await import("./progress");
 installClickWait();
@@ -115,6 +115,16 @@ describe("what a click starts", () => {
     expect(rings).toHaveLength(1);
   });
 
+  it("has no tick when it only said what it waited for", async () => {
+    const b = new FakeElement();
+    b.isConnected = false;
+    click(b, () => call(500, { what: "Waiting on GameBanana" }));
+    await wait(300);
+    expect(pillsNow().map((p) => [p.what, p.state])).toEqual([["Waiting on GameBanana", "works"]]);
+    await wait(300);
+    expect(pillsNow()).toEqual([]);
+  });
+
   it("goes to the messages when the control goes away", async () => {
     const b = new FakeElement();
     click(b, () => call(2000, { what: "Reading the Mods folder" }));
@@ -142,6 +152,16 @@ describe("what a click starts", () => {
     await wait(2000);
     callEnded("migrate_import");
     expect(pillsNow()).toEqual([]);
+  });
+
+  it("never puts a message up while a game starts or closes: the Play button says it, wherever the start came from", async () => {
+    for (const cmd of ["game_launch", "game_cancel", "game_close", "game_stop"]) {
+      click(new FakeElement(), async () => { await call(20000, { what: "Starting the game", cmd }); });
+      pressed("Ctrl+Enter", async () => { await call(20000, { what: "Starting the game", cmd }); });
+      for (const ms of [300, 1000, 15000]) { await wait(ms); expect(pillsNow(), `${cmd} after ${ms}`).toEqual([]); }
+      await wait(6000);
+      expect(pillsNow()).toEqual([]);
+    }
   });
 
   it("never starts twice, and a second press is answered", async () => {
@@ -285,6 +305,17 @@ describe("what isn't a click's", () => {
     click(new FakeElement("Belle", ".mod-card"), () => call(500));
     await wait(3000);
     expect(rings.filter((r) => r.on === null || r.on === card)).toEqual([]);
+  });
+
+  it("says what a card's menu started, which nothing else would show", async () => {
+    class FakeCard extends FakeElement { matches(sel: string) { return sel.includes(".gb-card") || super.matches(sel); } }
+    const card = new FakeCard("Belle");
+    click(new FakeElement("Install latest"), () => { actsFor(card as unknown as Element, true); return call(3000, { what: "Asking GameBanana" }); });
+    await wait(RING_MS + 1);
+    expect(rings).toEqual([]);
+    expect(pillsNow().map((x) => [x.what, x.state])).toEqual([["Asking GameBanana", "works"]]);
+    await wait(3000);
+    expect(pillsNow().map((x) => x.state)).toEqual(["done"]);
   });
 
   it("marks nothing for a part of the page that appears a moment after the page did", async () => {

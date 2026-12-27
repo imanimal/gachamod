@@ -1,4 +1,4 @@
-// React keys for the key clash list (ToolsPanels.tsx KeyClashesPanel): one per mod key line, unique within a clash
+// React keys for the keys of a clash (fixes/FixDetails.tsx): one per mod key line, unique within a clash
 // and the same on every render. A mod with several inis can have the same section in each ([KeySwap3] in every
 // outfit's ini), and an ini can repeat a section, so the ini is part of the key and a repeat gets a count. Owner:
 // MODTOOLS area.

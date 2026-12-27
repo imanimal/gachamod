@@ -1,17 +1,18 @@
 // App-wide MODTOOLS layers: the .gmod import window (app event open-pack), the share window (app events
-// export-mods, export-profile, export-pack), and the red count of new problems on Mods (toolsBadge.ts). Owner:
+// export-mods, export-profile, export-pack), and what is wrong with the game's mods (fixes/ProblemsNow.tsx). Owner:
 // MODTOOLS area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { held, inTauri } from "../../lib/tauri";
-import { emitApp, onApp, useGameId, useGames, useRoute } from "../../lib/store";
+import { allGames, emitApp, onApp, useGameId, useGames } from "../../lib/store";
 import {
-  dialogs, errorKind, errorText, fileUrl, library, modtools, PACK_EXT, packs, shell,
+  dialogs, errorEnglish, errorKind, errorText, fileUrl, library, PACK_EXT, packs, shell,
   type ExportPlan, type GameId, type GoesOff, type ImportOptions, type PackFiles, type PackInto, type PackOnly, type PackPreview, type PackPreviewMod, type PackScope, type PlanMod, type Profile,
 } from "../../lib/api";
 import { modThumbs } from "../../lib/gamebanana";
 import { useAdult } from "../../lib/adult";
 import { onWindows } from "../../lib/platform";
 import { gameName, gameShort } from "../../lib/games";
+import { ask } from "../../lib/needs";
 import { sentenceGap, t, tb, tn } from "../../lib/i18n";
 import { Badge, Button, Dialog, Progress, Segmented, Skeleton, TextField, Toggle, formatBytes, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -21,11 +22,10 @@ import { background } from "../../lib/clickWait";
 import { showDownloads } from "../../lib/toastGo";
 import { placeFor } from "../../lib/places";
 import { notesText, oxford } from "../../lib/notes";
-import { conflictKey, fileName, fixSeenKey, markModSeen, markProblemsSeen, setProblemsCount } from "./toolsBadge";
-import { useBrokenOn } from "../../lib/fixes";
+import { fileName } from "./toolsBadge";
 import "../tools/wrongFixes";
 import "../tools/autoFix";
-import { badgeKeys, loadLint, useIgnored, useLint } from "./problems";
+import { ProblemsNow } from "../fixes/ProblemsNow";
 import { setOn } from "../library/actions";
 import { switchTo } from "../profiles/actions";
 import { loadProfiles, profilesChanged } from "../profiles/data";
@@ -39,7 +39,6 @@ export function ModtoolsOverlays() {
   const [importPath, setImportPath] = useState<string | null>(null);
   const [exportJob, setExportJob] = useState<ExportJob | null>(null);
   const game = useGameId();
-  const route = useRoute();
 
   useEffect(() => onApp((e) => {
     if (e.type === "open-pack") setImportPath(e.path);
@@ -48,41 +47,9 @@ export function ModtoolsOverlays() {
     else if (e.type === "export-pack") setExportJob({ game: e.game, scope: e.scope, modIds: [], profileId: null });
   }), []);
 
-  // the red count on Mods: conflicts plus broken parts of mods that are on (not warnings, not ignored), once per game
-  // and after library changes
-  const lint = useLint(game);
-  const ignored = useIgnored();
-  useEffect(() => { if (game && lint) setProblemsCount(game, "problems", badgeKeys(lint, ignored, game)); }, [game, lint, ignored]);
-  // and mods a game update broke that only a fixer or the author can repair (not the warnings gachamod fixes itself),
-  // that are on and not set aside, while the warnings aren't muted
-  const broken = useBrokenOn(game);
-  useEffect(() => { if (game && broken) setProblemsCount(game, "fixes", broken.map(fixSeenKey)); }, [game, broken]);
-  // looking at Mods' Problems tab or a mod clears what it shows from the count
-  const seenView = route.view === "library" && route.tab === "problems" ? "tab:problems"
-    : "modId" in route && typeof route.modId === "string" ? route.modId : null;
-  useEffect(() => {
-    if (!game || !seenView) return;
-    if (seenView === "tab:problems") markProblemsSeen(game);
-    else markModSeen(game, seenView);
-  }, [game, seenView]);
-  useEffect(() => {
-    if (!game) return;
-    let live = true;
-    let timer = 0;
-    const count = () => {
-      modtools.conflicts(game).then((g) => { if (live) setProblemsCount(game, "conflicts", g.filter((x) => !x.ignored).map(conflictKey)); }).catch(() => {});
-      void loadLint(game);
-    };
-    count();
-    const offApp = onApp((e) => {
-      if (e.type === "library-refresh" && e.game === game) { clearTimeout(timer); timer = window.setTimeout(count, 1500); }
-    });
-    const offLib = held(library.onChanged((p) => { if (p.game === game) { clearTimeout(timer); timer = window.setTimeout(count, 1500); } }));
-    return () => { live = false; clearTimeout(timer); offApp(); offLib(); };
-  }, [game]);
-
   return (
     <>
+      {game && <ProblemsNow key={game} game={game} />}
       {importPath && <PackImport key={importPath} path={importPath} onClose={() => setImportPath(null)} />}
       {exportJob && <PackExport key={`${exportJob.game}-${exportJob.scope}-${exportJob.profileId}-${exportJob.modIds.join(",")}`} job={exportJob} onClose={() => setExportJob(null)} />}
     </>
@@ -327,6 +294,8 @@ const IMPORT_FILTERS: PackFilter[] = [
   { id: "unlinked", label: t("No link"), has: (m) => m.gbModId === null },
 ];
 
+const openOnceReady = (game: GameId, path: string) => ask({ game, place: "open", then: () => emitApp({ type: "open-pack", path }) });
+
 function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
   const games = useGames();
   const adult = useAdult();
@@ -356,7 +325,12 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
       const theirs = p.profiles.filter((x) => ready.has(x.game));
       setInto({ kind: theirs.length ? "file" : "new", id: null, name: (theirs.find((x) => x.active) ?? theirs[0])?.name ?? (p.title || t("Import mods")) });
       Promise.all([...ready].map((g) => loadProfiles(g))).then((l) => { if (live.current) setMine(l.flat()); }).catch((e) => { toast(errorText(e), true); });
-    }).catch((e) => { toast(errorText(e), true); if (live.current) close.current(); });
+    }).catch((e) => {
+      if (live.current) close.current();
+      // a file for a game that isn't set up: the sheet sets it up, then the file opens again
+      const g = errorKind(e) === "not_set_up" && allGames().find((x) => errorEnglish(e).includes(` for ${x.name}, which`));
+      if (g) openOnceReady(g.id, path); else toast(errorText(e), true);
+    });
   }, [path, live]);
 
   // pictures for mods that only came as a link
@@ -505,8 +479,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
           <p className="pack-what">{summary}</p>
           {pack.games.filter((g) => !g.ready).map((g) => {
             const why = g.note ? tb(g.note) : t("{game} isn't set up here.", { game: gameName(g) });
-            // the setting it names ("Game folders"), which closes this; the file opens again once the game is set up
-            const place = placeFor(why);
+            const place = g.note?.includes("isn't set up yet") ? { label: t("Set up {game}", { game: gameName(g) }), run: () => openOnceReady(g.game, path) } : placeFor(why);
             return (
               <p key={g.game} className="hint pack-skip"><Icon name="warn" /> <span className="grow">{why} {tn(g.mods, "{n} mod stays out.", "{n} mods stay out.")}</span>
                 {place && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { onClose(); void place.run(); }}>{place.label}</Button>}</p>

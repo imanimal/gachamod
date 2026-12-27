@@ -104,8 +104,8 @@ def check(pkg, folder):
         if not ENV_PATH.match(p) or ".." in p:
             fail(pkg, f"{p} must start with a known folder like %LOCALAPPDATA%")
     for app in m.get("needs", []):
-        if not app.get("name"):
-            fail(pkg, "every app in needs has a name")
+        if not app.get("name") or len(app["name"].strip()) > 60:
+            fail(pkg, "every app in needs has a name of up to 60 characters")
         if app.get("url") and not app["url"].startswith("https://"):
             fail(pkg, f"the link to {app['name']} must be https")
         if app.get("running") and origin(app["running"]) not in net:
@@ -176,7 +176,9 @@ def main():
             "app": m.get("app"),
             "permissions": {"library": bool(perms.get("library")), "player": bool(perms.get("player")),
                             "net": perms.get("net", []), "files": perms.get("files", []), "manage": perms.get("manage", [])},
-            "needs": [{"name": a["name"], "url": a.get("url"), "required": a.get("required", True)} for a in m.get("needs", [])],
+            # what each app starts shows before the install, and gachamod refuses a package that starts something else
+            "needs": [{"name": a["name"], "url": a.get("url"), "required": a.get("required", True), "open": a.get("open"),
+                       "paths": a.get("paths", []), "uninstallName": a.get("uninstallName")} for a in m.get("needs", [])],
         })
         print(f"built {name}")
     if only_check:

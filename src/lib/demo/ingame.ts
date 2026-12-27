@@ -1,8 +1,10 @@
 // Demo handlers for live switching (lib/api/ingame.ts): groups kept in memory, picks just remembered.
 // Owner: INGAME area.
-import { MENU_BINDS, type LiveChange, type LiveGroup, type LiveInfo, type LiveMod, type MenuSettings, type ModChange, type ModEntry } from "../api";
+import { MENU_BINDS, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type LiveMod, type MenuSettings, type ModChange, type ModEntry, type Picked } from "../api";
 import { call, registerDemo } from "../tauri";
+import { loadsItself } from "../games";
 import { demoDb, demoWait } from "./db";
+import { firstGame, firstNamed } from "./scenario";
 import { liveHooks, noted, setEnabled, setFolders } from "./library";
 
 interface Group { n: number; character: string; active: number; next: number; slots: Array<{ slot: number; modId: string }> }
@@ -140,7 +142,9 @@ function info(game: string): LiveInfo {
     .map((l) => ({ character: l[0]!.character!, mods: l.filter((m) => !live.has(m.id)).map((m) => liveMod(m, m.id, 0)) }))
     .sort((a, b) => a.character.localeCompare(b.character));
   const running = !!demoDb.games.find((g) => g.id === game)?.running;
-  return { groups: out, ready, running, menu: menuOf(game), blocked: false, all: alls.get(game) ?? false, allowed: allowed(game), checked: drawnMenuOpen(game), onScreen, onScreenSure: running };
+  // with nobody in the groups, somebody without a mod is on screen
+  const bare = running && !groups.length ? demoDb.characters.get(game)?.[0]?.name : undefined;
+  return { groups: out, ready, running, others: bare ? [bare] : [], menu: menuOf(game), blocked: false, all: alls.get(game) ?? false, allowed: allowed(game), checked: drawnMenuOpen(game), onScreen, onScreenSure: running };
 }
 
 /** live.rs CHECKED: the games where switching in game is on by default. */
@@ -150,7 +154,7 @@ const SIMILAR = ["hsr", "hi3"];
 /** live.rs drawn_menu_open: the games where the menu the game draws isn't a tester option. */
 const drawnMenuOpen = (game: string) => CHECKED.includes(game) || SIMILAR.includes(game);
 /** live.rs allowed: the menu the game draws, in a game it is open in or any game with tester options on. */
-const allowed = (game: string) => drawnMenuOpen(game) || demoDb.settings.get("ui.testerOk") === "1";
+const allowed = (game: string) => drawnMenuOpen(game) || (demoDb.settings.get("ui.testerOk") === "1" && demoDb.settings.get("ui.testing") !== "0");
 function drawnMenuAllowed(game: string) {
   if (allowed(game)) return;
   const name = demoDb.games.find((g) => g.id === game)?.name ?? "this game";
@@ -162,8 +166,8 @@ export function registerIngameDemo() {
     live_info: async ({ game }) => {
       await demoWait(120);
       const g = String(game);
-      // on by default in the checked games, Zenless Zone Zero and Genshin Impact (live.rs on_start)
-      if (CHECKED.includes(g) && !alls.has(g)) await call("live_set_all", { game: g, on: true });
+      // on by default where mods can change in the running game (live.rs on_start)
+      if (!loadsItself(g as GameId) && !alls.has(g)) await call("live_set_all", { game: g, on: true });
       return info(g);
     },
     live_add: async ({ game, ids }) => {
@@ -224,8 +228,9 @@ export function registerIngameDemo() {
     },
     // the menu window: the demo shows it for the first game, with a character made live so there is something to see
     overlay_game: async () => {
-      const g = demoDb.games[0]?.id;
-      if (!g) return null;
+      // `?game=nte#overlay`: over that game
+      const g = (firstNamed ? firstGame as GameId : null) ?? demoDb.games[0]?.id;
+      if (!g || loadsItself(g)) return g ?? null;
       const groups = groupsOf(g);
       const first = info(g).ready[0];
       if (!groups.length && first) {
@@ -242,15 +247,8 @@ export function registerIngameDemo() {
     // the demo has one window, so there is no other one to bring forward
     overlay_open_app: async () => { fail("That page is in the main gachamod window, which the demo doesn't have"); },
     app_restart_admin: async () => { fail("The demo can't restart as administrator"); },
-    overlay_pick: async ({ game, group, slot }) => {
-      await demoWait(150);
-      const g = String(game);
-      const grp = groupsOf(g).find((x) => x.n === Number(group));
-      if (!grp) fail("That character doesn't switch in game any more");
-      grp!.active = Number(slot);
-      syncRows(g, [grp!]);
-      return { reload: false, send: true };
-    },
+    // the menu is open, so the game runs
+    overlay_pick: async ({ game, group, slot }) => ({ ...await call<Picked>("live_pick", { game, group, slot }), send: true }),
     live_pick: async ({ game, group, slot }) => {
       await demoWait(150);
       const g = String(game);

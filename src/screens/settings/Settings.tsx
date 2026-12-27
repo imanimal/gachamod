@@ -11,20 +11,23 @@
 // one of them only.
 // Owner: SETTINGS/AI area.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { Badge, Button, Confirm, PageHeader, Panel, Select, Toggle, Waiting } from "../../ui/kit";
+import { Badge, Button, Checkbox, Confirm, PageHeader, Panel, Select, Toggle, Waiting } from "../../ui/kit";
 import { GameBadge } from "../../ui/GameBadge";
 import { toast } from "../../ui/toast";
-import { about, app, dialogs, errorText, games, integrations, settings, shell, xxmi, type GameId, type GameState, type Integration, type XxmiStatus } from "../../lib/api";
-import { gameMeta, gameName, gameShort } from "../../lib/games";
+import { about, app, dialogs, errorText, fixes, games, integrations, pakLoader, settings, shell, xxmi, type GameId, type GameState, type Integration, type ToolLink, type XxmiStatus } from "../../lib/api";
+import { gameMeta, gameName, gameShort, loadsItself, needsPakLoader } from "../../lib/games";
 import { t, tb, tn } from "../../lib/i18n";
 import { oxford } from "../../lib/notes";
-import { go, refreshGames, setGames, useGames, useOnlyGame } from "../../lib/store";
+import { runsHere } from "../../lib/platform";
+import { allGames, go, refreshGames, setGames, useGames, useOnlyGame } from "../../lib/store";
 import { focusGame } from "../../shell/commands";
 import { openKofi } from "../../lib/support";
 import { useSupporters } from "../../lib/supporters";
 import { More, Paged } from "./Paged";
 import "./settings.css";
 import { AccountSection } from "./AccountSection";
+import { askPakLoader } from "./PakLoader";
+import { ProgramLoader } from "./ProgramLoader";
 import { HotkeysSection, KeyListKeySection, MenuKeysSection, ShortcutsSection } from "./HotkeysSection";
 import { TransferSection, UpdateRow } from "./SettingsTransfer";
 import { AppearanceSection, CustomThemesSection, GeneralSection, GraphicsSection, LayoutSection } from "./Appearance";
@@ -37,19 +40,26 @@ import { ADVANCED, PAGES, morePanels, sectionOf } from "./settingsSearch";
 import { panelFor, registerPanels, underMore } from "./menuSearch";
 import { SetRow, openXxmi, useSetting } from "./parts";
 import { onLinux, onWindows } from "../../lib/platform";
+import { CAN_TEST, useTesting } from "../../lib/testing";
 import { previewThemes } from "../../lib/themeSheets";
 import { FunSection } from "./FunSection";
 import { BackgroundSection, DesktopShortcutsSection } from "./DesktopShortcuts";
-import { AdminRow, FeedbackSection, LogsSection, PrivacySection, TesterSection } from "./Feedback";
+import { AdminRow, FeedbackSection, LogsSection, PrivacySection } from "./Feedback";
+import { TesterSection } from "./TesterSection";
 import { OnlineLookupsSection } from "./OnlineLookups";
-import { Installing, SetupError } from "./Onboarding";
+import { Installing, SetupError } from "./LoaderInstall";
+import { LicencesRow } from "./Licences";
+import { openFirst } from "../first/state";
 import { MovePanel } from "../modtools/MovePanel";
 import { HashLookupPanel, PacksPanel } from "../modtools/ToolsPanels";
+import { FixCredits } from "../tools/FixCredits";
+import { OptiScalerSection, ReShadeSection } from "./ReShade";
 import { InGameSection, KeyListSection, ReloadSection } from "./InGame";
 import { FilesAndLogsSection, MakerSwitchesSection } from "./ModMakers";
 import { BackupsPanel, BiggestModsPanel, CachesPanel, DuplicatesPanel, StoragePanel, storageShown } from "./Storage";
 import { CleanupPanel } from "./Cleanup";
 import { canInstallLoader, getReady, installLoaders, lookAgain, lookedText, pickGameFolder, pickModsFolder, recheck, useSetup } from "../../lib/setup";
+import { forgetNo } from "../../lib/needs";
 
 export { SetRow, openXxmi, useSetting };
 
@@ -63,7 +73,8 @@ registerPanels({
   others: MovePanel, packs: PacksPanel, mods: ModsSection, adult: AdultSection, "adult-ratings": AdultRatingsSection, "mod-folders": ModFoldersSection, installing: InstallingSection,
   "new-mods": NewModsSection, automatic: AutomaticSection, "mods-reload": ModsReloadSection,
   storage: StorageSection,
-  ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, tester: TesterSection,
+  reshade: ReShadeSection, optiscaler: OptiScalerSection,
+  ingame: InGameSection, keylist: KeyListSection, reload: ReloadSection, ...(CAN_TEST ? { tester: TesterSection } : {}),
   disk: StoragePanel, "disk-big": BiggestModsPanel, "disk-dupes": DuplicatesPanel, "disk-clean": CleanupPanel, "disk-cache": CachesPanel, "disk-backups": BackupsPanel,
   dev: FilesAndLogsSection, migoto: MakerSwitchesSection, hash: HashLookupPanel,
   creators: CreatorsSection, hotkeys: HotkeysSection, "menu-keys": MenuKeysSection, "keylist-key": KeyListKeySection, shortcuts: ShortcutsSection,
@@ -97,6 +108,7 @@ function pageShown(id: string | null) {
 }
 
 export function Settings() {
+  const testing = useTesting();
   return (
     <div className="page settings pg-screen">
       <PageHeader title={t("Settings")} icon="settings" />
@@ -108,14 +120,15 @@ export function Settings() {
           fun: <FunSection />,
           games: <><GamesSection />{more("games")}<XxmiSection /></>,
           mods: <><MovePanel /><PacksPanel copy /><ModsSection /><ModFoldersSection /><AutomaticSection /><StorageSection />{more("mods")}<ModsReloadSection /></>,
-          ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection /><TesterSection copy /></>,
+          filters: <><ReShadeSection /><OptiScalerSection /></>,
+          ingame: <><InGameSection />{more("ingame", "tester")}<KeyListSection /><ReloadSection />{CAN_TEST && testing && <TesterSection copy />}</>,
           downloads: <><InstallingSection />{more("downloads")}<NewModsSection /></>,
           disk: <><StoragePanel onPage /><BiggestModsPanel onPage /><DuplicatesPanel onPage /><CleanupPanel />{more("disk")}<CachesPanel /><BackupsPanel onPage /></>,
           gamebanana: <><AccountSection /><AdultSection /><BrowseSection />{more("gamebanana")}<AdultRatingsSection /><IntegrationsSection /><CreatorsSection /></>,
           sharing: <><PacksPanel />{more("sharing", "integrations")}<IntegrationsSection copy /></>,
           ai: <AiSection />,
           extensions: <ExtensionsSection />,
-          feedback: <><FeedbackSection /><PrivacySection />{more("feedback")}<TesterSection /><OnlineLookupsSection /><LogsSection /></>,
+          feedback: <><FeedbackSection /><PrivacySection />{more("feedback")}{CAN_TEST && testing && <TesterSection />}<OnlineLookupsSection /><LogsSection /></>,
           about: <><AboutSection /><UpdatesSection />{more("about")}<TransferSection /><RepairSection /></>,
           launch: <><LaunchSections />{win(<GameStartSection />)}{linux(<RunnerSection />)}</>,
           makers: <><FilesAndLogsSection /><MakerSwitchesSection /><HashLookupPanel /></>,
@@ -150,8 +163,10 @@ function GamesSection() {
   // a quiet look when the page opens, so a game installed since shows up without pressing anything
   useEffect(() => { void recheck(); }, []);
   const can = list.filter(canInstallLoader);
-  const xxmiGames = list.filter((g) => g.xxmi);
-  const community = list.filter((g) => !g.xxmi);
+  // the rest need a loader the player gets
+  const ready = (g: GameState) => g.xxmi || loadsItself(g);
+  const mainGames = list.filter(ready);
+  const community = list.filter((g) => !ready(g));
   return (
     <Panel title={t("Games and their folders")} icon="controller" id="games" actions={<Button icon="search" busy={busy} onClick={() => void detect()} title={t("Look for XXMI Launcher and game folders again")}>{t("Detect again")}</Button>}>
       {!setup.running && setup.error && can.length > 0 && (
@@ -161,7 +176,7 @@ function GamesSection() {
             title={t("Installs XXMI Launcher and each game's mod loader from their GitHub pages")}>{t("Try again")}</Button>
         </div>
       )}
-      {setup.running ? <Installing compact /> : !setup.error && can.length > 1 && (
+      {setup.running ? <Installing /> : !setup.error && can.length > 1 && (
         <div className="set-note row">
           <span>{t("{games} have no mod loader yet.", { games: oxford(can.map((g) => gameShort(g)), 12) })}</span>
           <Button size="sm" variant="primary" icon="install" onClick={() => void installLoaders(can.map((g) => g.id))}
@@ -169,7 +184,7 @@ function GamesSection() {
         </div>
       )}
       <OnlyGameRow list={list} />
-      <div className="set-games">{xxmiGames.map((g) => <GameRow key={g.id} game={g} />)}</div>
+      <div className="set-games">{mainGames.map((g) => <GameRow key={g.id} game={g} />)}</div>
       {community.length > 0 && <>
         <h3 className="sub-h" id="set-community">{t("Community games")}</h3>
         <p className="hint set-note" title={t("3DMigoto is the program that loads mods into the game. XXMI Launcher bundles one per game for the games above")}>
@@ -221,6 +236,26 @@ function GameRow({ game }: { game: GameState }) {
   const meta = gameMeta(game.id);
   const setup = useSetup();
   const [removing, setRemoving] = useState(false);
+  const testing = useTesting();
+  // Silver Palace and Neverness: gachamod's part in the game goes out, and comes back with Connect
+  const disconnect = async () => {
+    setRemoving(true);
+    try {
+      setGames(await games.disconnect(game.id));
+      forgetNo(game.id);
+      toast(t("Disconnected {game}. Your mods stay in gachamod.", { game: gameShort(game) }), false, { label: t("Connect"), run: () => connect() });
+    } catch (e) { toast(errorText(e), true); }
+    finally { setRemoving(false); }
+  };
+  const connect = async () => {
+    setRemoving(true);
+    try {
+      await settings.set(`${game.id}.disconnected`, "0");
+      setGames(await games.detect());
+      if (!allGames().find((g) => g.id === game.id)?.gameDir) toast(t("{game} wasn't found on this PC.", { game: gameShort(game) }), true, { label: t("Pick folder"), run: () => void pickGameFolder(game.id) });
+    } catch (e) { toast(errorText(e), true); }
+    finally { setRemoving(false); }
+  };
   const change = async (field: "gameDir" | "importerDir" | "modsDir") => {
     if (field === "gameDir") { await pickGameFolder(game.id); return; }
     try {
@@ -251,7 +286,16 @@ function GameRow({ game }: { game: GameState }) {
   const notes: string[] = [];
   // a loader link from the remote game data (curated/games.json) wins over the built-in one
   const loader = game.loaderUrl ? { url: game.loaderUrl, label: meta.loader?.label ?? t("{game} mod loader", { game: gameShort(game) }) } : meta.loader;
-  if (!game.xxmi && !game.importerDir && !loader) notes.push(t("No mod loader for {game} is out yet. A link to it shows here once there is one.", { game: gameShort(game) }));
+  const own = loadsItself(game);
+  const needsPak = needsPakLoader(game);
+  if (needsPak && game.gameDir) notes.push(t("{game} reads mods when it starts. gachamod puts the ones that are on in the game's folder, and takes them out again when you turn them off.", { game: gameShort(game) }),
+    !game.loaderSeen ? (runsHere("set-pak-loader") ? t("{game} only loads mods with a mod loader. gachamod can set one up, or you can use Aurora Launcher.", { game: gameShort(game) })
+        : t("{game} only loads mods with a mod loader, and gachamod doesn't see one in the game's folder. Most players use Aurora Launcher.", { game: gameShort(game) }))
+      : game.loaderOwn ? t("gachamod set up the mod loader. The two files are in the game's folder while a mod is on.")
+      : game.loaderSeen === "Aurora Launcher" ? t("Aurora Launcher loads the mods, so the game has to be started there. Play opens it for you.")
+      : t("Mod loader in the game's folder: {name}", { name: game.loaderSeen }));
+  else if (own && game.gameDir) notes.push(t("{game} loads mods by itself when it starts. gachamod puts the ones that are on in the game's folder, and takes them out again when you turn them off.", { game: gameShort(game) }));
+  if (!own && !game.xxmi && !game.importerDir && !loader) notes.push(t("No mod loader for {game} is out yet. A link to it shows here once there is one.", { game: gameShort(game) }));
   if (!game.gamebananaId) notes.push(t("GameBanana has no {game} page yet, so Browse has nothing to show.", { game: gameShort(game) }));
   else if (!game.gbCharacterCategory) notes.push(t("GameBanana has no character categories for {game}, so the mods aren't sorted by character. Set a mod's character yourself in the mod's details.", { game: gameShort(game) }));
   return (
@@ -266,10 +310,10 @@ function GameRow({ game }: { game: GameState }) {
           {game.modCount > 0 && <span className="hint">{t("{on}/{total} mods on", { on: game.enabledCount, total: game.modCount })}</span>}
         </div>
         {folder(t("Game"), game.gameDir, "gameDir", t("Where the game's exe is"), t("Pick the game folder"))}
-        {folder(t("Mod loader"), game.importerDir, "importerDir", t("The folder with d3dx.ini and Mods"), t("Pick the mod loader folder"))}
+        {!own && folder(t("Mod loader"), game.importerDir, "importerDir", t("The folder with d3dx.ini and Mods"), t("Pick the mod loader folder"))}
         {game.modsDir && folder(t("Mods"), game.modsDir, "modsDir", t("Where mods are"), t("Pick the mods folder"))}
         {notes.map((n) => <span key={n} className="hint set-game-note">{n}</span>)}
-        {!game.modsDir && game.xxmi && (
+        {!game.modsDir && (game.xxmi || own) && (
           <span className="row set-game-fix">
             {canInstallLoader(game)
               ? <Button size="sm" variant="primary" icon="install" busy={setup.running} onClick={() => void installLoaders([game.id])}
@@ -286,8 +330,29 @@ function GameRow({ game }: { game: GameState }) {
               title={game.running ? t("Close {game} first. It has the mod loader's files open", { game: gameShort(game) }) : t("Moves {game}'s mod loader to the Recycle Bin. The Mods folder and saved mod settings stay, and Install again brings it back", { game: gameShort(game) })}>{t("Uninstall mod loader")}</Button>
           </span>
         )}
-        {!game.xxmi && !game.importerDir && loader && (
-          <span className="row"><Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(loader.url).catch((e) => toast(errorText(e), true))}>{loader.label}</Button></span>
+        {CAN_TEST && testing && own && game.modsDir && !game.gameDir && (
+          <span className="row">
+            <Button size="sm" variant="primary" icon="link" busy={removing} onClick={() => void connect()} title={t("Looks for {game} on this PC", { game: gameShort(game) })}>{t("Connect")}</Button>
+          </span>
+        )}
+        {game.loaderOwn && (
+          <span className="row">
+            <Button size="sm" variant="ghost" icon="trash" busy={removing} disabled={game.running} title={game.running ? t("Close the game first") : t("Takes both files out of the game's folder. Your mods stay in gachamod")}
+              onClick={() => { setRemoving(true); void pakLoader.set(game.id, false).then(setGames, (e) => toast(errorText(e), true)).finally(() => setRemoving(false)); }}>{t("Remove mod loader")}</Button>
+          </span>
+        )}
+        {!game.xxmi && !game.importerDir && loader && !game.loaderSeen && (
+          <span className="row">
+            {needsPak && game.gameDir && runsHere("set-pak-loader") && <Button size="sm" variant="primary" icon="install" disabled={game.running} title={game.running ? t("Close the game first") : undefined} onClick={() => void askPakLoader(game, false)}>{t("Set up mod loader")}</Button>}
+            <Button size="sm" variant="ghost" icon="external" onClick={() => shell.openUrl(loader.url).catch((e) => toast(errorText(e), true))}>{loader.label}</Button>
+          </span>
+        )}
+        {own && game.gameDir && <ProgramLoader game={game} />}
+        {CAN_TEST && testing && own && game.gameDir && (
+          <span className="row">
+            <Button size="sm" variant="ghost" icon="x" busy={removing} disabled={game.running} onClick={() => void disconnect()}
+              title={game.running ? t("Close the game first") : t("Takes everything gachamod put into {game} out again: mods, mod loader, ReShade. Your mods stay in gachamod", { game: gameShort(game) })}>{t("Disconnect")}</Button>
+          </span>
         )}
       </div>
       <Toggle checked={game.shown} onChange={(v) => void show(v)} label={t("Show in sidebar")} />
@@ -477,9 +542,11 @@ function IntegrationsSection({ copy }: { copy?: boolean }) {
 
 // ── about ──
 
-/** Start over: the old data moves to a backup at the next start, then gachamod opens fresh. */
-async function resetApp() {
+/** Start over: the old data moves to a backup at the next start, then gachamod opens fresh. `loaders`: XXMI Launcher and every mod
+ *  loader go to the Recycle Bin first, and the Mods folders stay. */
+async function resetApp(loaders: boolean) {
   try {
+    if (loaders) await xxmi.uninstall();
     await about.reset();
     try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage may be off */ }
     await about.relaunch();
@@ -505,6 +572,10 @@ function AboutSection() {
         <span>{dir ? <button type="button" className="set-folder-p mono" onClick={() => shell.openPath(dir).catch((e) => toast(errorText(e), true))} title={t("Open it")}>{dir}</button> : "…"}</span>
       </div>
       <div className="set-rows set-update">
+        <div className="set-row" id="set-first">
+          <span><b>{t("First start")}</b><span className="hint">{t("The page that finds your games and sets them up")}</span></span>
+          <span className="row"><Button size="sm" icon="sparkle" onClick={() => openFirst({ again: true })}>{t("Open the first start")}</Button></span>
+        </div>
         <div className="set-row">
           <span><b>{t("Tip jar")}</b><span className="hint">{t("Help I'm poor")}</span></span>
           <span className="row">
@@ -512,10 +583,10 @@ function AboutSection() {
           </span>
         </div>
         <SupportersRow />
+        <HashCredits />
+        <LicencesRow />
       </div>
-      <p className="hint set-note">{t("Mods and previews come from GameBanana. XXMI Launcher and the model importers are separate projects by other authors.")}{" "}
-        {t("Fonts: {fonts}, under the SIL Open Font License.", { fonts: oxford(["Manrope", "Rubik", "Anton", "JetBrains Mono"]) })}{" "}
-        {t("Icons: {name}, under the MIT License.", { name: "Phosphor Icons" })}</p>
+      <p className="hint set-note">{t("Mods and previews come from GameBanana. XXMI Launcher and the model importers are separate projects by other authors.")}</p>
     </Panel>
   );
 }
@@ -536,6 +607,21 @@ function SupportersRow() {
   );
 }
 
+/** Who let gachamod use their hash tables, for every game that has one. */
+function HashCredits() {
+  const [credits, setCredits] = useState<{ title: string; of: ToolLink[] }[]>([]);
+  useEffect(() => {
+    void Promise.all(([["gi", t("Genshin mod fixes")], ["ef", t("Endfield mod fixes")]] as const).map(async ([g, title]) => ({ title, of: (await fixes.info(g).catch(() => null))?.credits ?? [] })))
+      .then((l) => setCredits(l.filter((x) => x.of.length)));
+  }, []);
+  if (!credits.length) return null;
+  return (
+    <div className="set-row" id="set-hash-credits">
+      <span>{credits.map((c) => <span key={c.title} className="set-hash-credit"><b>{c.title}</b><FixCredits credits={c.of} /></span>)}</span>
+    </div>
+  );
+}
+
 /** gachamod's own updates: the Update gachamod automatically switch, Check now, and the new version when there is one. */
 function UpdatesSection() {
   return <Panel title={t("gachamod updates")} icon="update" id="updates"><UpdateRow /></Panel>;
@@ -545,6 +631,7 @@ function UpdatesSection() {
 function RepairSection() {
   const [asking, setAsking] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [loaders, setLoaders] = useState(false);
   const dir = useDataDir();
   useEffect(() => { about.setupAvailable().then(setSetup).catch(() => {}); }, []);
   return (
@@ -562,9 +649,10 @@ function RepairSection() {
         </div>
       </div>
       {asking && (
-        <Confirm title={t("Reset gachamod?")} yes={t("Reset and restart")} danger onClose={() => setAsking(false)} onYes={resetApp}>
+        <Confirm title={t("Reset gachamod?")} yes={t("Reset and restart")} danger onClose={() => setAsking(false)} onYes={() => resetApp(loaders)}>
           <p>{t("gachamod restarts with nothing set up: no settings, profiles, tags, favourites, or GameBanana sign-in.")}</p>
-          <p className="hint">{t("Your mods, games, and XXMI Launcher aren't touched. The old data moves to a backup folder, and downloads and caches are deleted. Logs and earlier backups stay until you delete them.")}</p>
+          <p className="hint">{t("Your Mods folders stay. The old data moves to a backup folder, and downloads and caches are deleted. Logs and earlier backups stay until you delete them.")}</p>
+          <Checkbox checked={loaders} onChange={setLoaders} label={t("Uninstall XXMI Launcher and the mod loaders too")} title={t("They go to the Recycle Bin. Mods folders stay")} />
           <div className="row">
             {dir && <Button size="sm" variant="ghost" icon="folder" onClick={() => shell.openPath(dir).catch((e) => toast(errorText(e), true))} title={t("Open {path}", { path: dir })}>{t("Show data folder")}</Button>}
             <Button size="sm" variant="ghost" icon="history" onClick={() => { setAsking(false); go({ view: "settings", section: "disk-backups" }); }} title={t("Shows each backup: what it is, when it was made, and the size")}>{t("View backups")}</Button>

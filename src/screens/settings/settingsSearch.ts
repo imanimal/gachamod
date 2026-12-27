@@ -15,10 +15,12 @@ import { openXxmi } from "./parts";
 import { RATINGS } from "../../lib/adult";
 import { openFeedback, openGameCheck } from "../../lib/feedback";
 import { english, t } from "../../lib/i18n";
-import { gameShort } from "../../lib/games";
+import { gameShort, loadsItself } from "../../lib/games";
 import { nameSettingRows } from "../../lib/where";
 import { menuTestShown } from "../ingame/data";
 import { runsHere } from "../../lib/platform";
+import { CAN_TEST, testingOn } from "../../lib/testing";
+
 
 /** Search words for "Mods from other managers": the names people know their old manager by. */
 export const MOVE_KEYWORDS = "other mod manager move switch from import migrate take over imm integrated mod manager no reload nrmm jasm ssi skinselectimpact xxmm xx mod manager zzz mod manager peaky gimm gmm wzmm emmm fairy's secret folder flairx wuwa mod manager hestia presets";
@@ -53,8 +55,10 @@ export const PAGES: PageInfo[] = [
   { id: "games", label: shown(t("Games")), icon: "controller", group: t("Games and mods"), tip: t("Game folders, one-game mode, and XXMI Launcher"),
     keywords: "games and mod loaders game list paths locations" },
   { id: "mods", label: shown(t("Mods")), icon: "mods", group: t("Games and mods"), tip: t("Mods from other managers, sharing, Mods folders, update checks, and the trash") },
-  { id: "ingame", label: shown(t("In game")), icon: "gamepad", group: t("Games and mods"), tip: t("The skin menu over the game, the key list, reloading mods while you play, and testing the menu"),
+  { id: "ingame", label: shown(t("In game")), icon: "gamepad", group: t("Games and mods"), tip: t("The skin menu over the game, the key list, and reloading mods while you play"),
     keywords: "in-game menu overlay switch skins while you play skin key list reload tools utilities" },
+  { id: "filters", label: shown(t("ReShade")), icon: "palette", group: t("Games and mods"), tip: t("Filters over the picture and sharper upscaling, for each game"),
+    keywords: "reshade optiscaler filters shaders graphics look colours upscaling dlss fsr xess" },
   { id: "downloads", label: shown(t("Downloads")), icon: "downloads", group: t("Games and mods"), tip: t("Archives, slow downloads, and which parts of an archive install"),
     keywords: "downloads and installing installs installer installation" },
   { id: "disk", label: shown(t("Storage")), icon: "box", group: t("Games and mods"), tip: t("Disk space, the biggest mods, mods installed twice, caches, and backups"),
@@ -67,7 +71,7 @@ export const PAGES: PageInfo[] = [
     keywords: "ai chatbot assistant helper bot" },
   { id: "extensions", label: shown(t("Extensions")), icon: "puzzle", group: t("Online"), tip: t("Themes and extensions other people made, extension lists, and making your own"),
     keywords: "extensions plugins addons add-ons" },
-  { id: "feedback", label: shown(t("Feedback and privacy")), icon: "help", group: t("App"), tip: t("Send feedback, crash reports, testing the in-game menu, online lookups, and log files"),
+  { id: "feedback", label: shown(t("Feedback and privacy")), icon: "help", group: t("App"), tip: t("Send feedback, crash reports, online lookups, and log files"),
     keywords: "feedback privacy and logs report reports bug telemetry crash online lookups offline network internet requests" },
   { id: "about", label: shown(t("About and updates")), icon: "info", group: t("App"), tip: t("Version, updates, backing up settings, repair, and reset"),
     keywords: "about and updates version info information" },
@@ -94,7 +98,7 @@ export const SECTIONS: SectionInfo[] = [
   { id: "fun", page: "fun", label: shown(t("Fun extras")), icon: "sparkle", keywords: "fun extras chill lower case lowercase pull wish warp gacha random seasonal winter snow valentine halloween lunar new year stats wrapped mod of the day easter eggs" },
   { id: "games", page: "games", label: shown(t("Games and their folders")), icon: "controller", keywords: "game folders paths add show hide detect one mode path install location directory exe mod loader" },
   { id: "xxmi", page: "games", label: shown(t("XXMI Launcher")), icon: "package", keywords: "xxmi launcher importer gimi srmi zzmi wwmi himi efmi version folder mod loader 3dmigoto update install", more: true },
-  { id: "others", page: "mods", label: shown(t("Mods from other managers")), icon: "swap", keywords: `${MOVE_KEYWORDS} another bring in transfer` },
+  { id: "others", page: "mods", label: shown(t("Mods from other managers")), icon: "swap", keywords: `${MOVE_KEYWORDS} another bring in transfer 3dmigoto loader by hand` },
   { id: "mods", page: "mods", label: shown(t("Turning mods on")), icon: "mods", keywords: "new mods enable one skin shuffle turning on activate auto rules per character keep another skin already on outfits" },
   { id: "mod-folders", page: "mods", label: shown(t("Mods folders")), icon: "folder", keywords: "mods folder path location directory where live detect find change pick set mod move relocate" },
   { id: "automatic", page: "mods", label: shown(t("Mod update checks")), icon: "update", keywords: "auto automatic background checks turn off disable mod updates outdated new versions update checker" },
@@ -103,6 +107,8 @@ export const SECTIONS: SectionInfo[] = [
   { id: "ingame", page: "ingame", label: shown(t("Switch skins in game")), icon: "swap", keywords: "in game overlay switch mods skins without reload f10 toggle menu key keys f7 rebind shortcut live skin while you play over the drawn by exclusive fullscreen controller gamepad close after picking picked right away auto save medal obs steam recorder keep ask again characters" },
   { id: "keylist", page: "ingame", label: shown(t("Key list in game")), icon: "keyboard", keywords: "mod keys toggles hotkeys help f8 in game overlay cheat sheet key list where it shows menu mods position corner", more: true },
   { id: "reload", page: "ingame", label: shown(t("Reloading mods in game")), icon: "refresh", keywords: "reload f10 refresh key shortcut hotkey after each every change when you go back switch back alt tab auto automatically load changes apply front focus", more: true },
+  { id: "reshade", page: "filters", label: shown(t("ReShade")), icon: "palette", keywords: "reshade filters shaders effects preset look colours vibrance sharpen hdr bloom picture graphics home key sweetfx" },
+  { id: "optiscaler", page: "filters", label: shown(t("OptiScaler")), icon: "expand", keywords: "optiscaler upscaling upscaler dlss fsr xess frame generation fps performance sharper insert key" },
   { id: "installing", page: "downloads", label: shown(t("Downloads and installing")), icon: "downloads", keywords: "download archive zip 7z rar keep delete slow server install parts variants new mods installs installer extract unzip unpack" },
   { id: "new-mods", page: "downloads", label: shown(t("New mods' keys")), icon: "key", keywords: "new mods installs toggles keys on screen share keys", more: true },
   { id: "disk", page: "disk", label: shown(t("Disk space")), icon: "box", keywords: "disk space storage size cleanup clean free up drive full trash downloads archives backups shader cache by game by character category thumbnails pictures cache originals original files extension data icons profile pictures in-game menu pictures clear" },
@@ -122,14 +128,16 @@ export const SECTIONS: SectionInfo[] = [
   { id: "extensions", page: "extensions", label: shown(t("Extensions")), icon: "puzzle", keywords: "extensions plugins addons add-ons themes repo marketplace store community download share" },
   { id: "feedback", page: "feedback", label: shown(t("Feedback")), icon: "help", keywords: "feedback bug report problem suggestion idea contact developer message suggest feature request" },
   { id: "privacy", page: "feedback", label: shown(t("Usage counts and crash reports")), icon: "eye", keywords: "telemetry usage analytics counts crash reports privacy anonymous data tracking opt out collection stats statistics what gets sent my mods files never sent" },
+  ...(CAN_TEST ? [
   { id: "tester", page: "feedback", label: shown(t("Testing the in-game menu")), icon: "check", keywords: "tester testing test experimental beta menu the game draws inside exclusive fullscreen check game report send results what worked wuthering waves endfield", more: true },
+  ] satisfies SectionInfo[] : []),
   { id: "lookups", page: "feedback", label: shown(t("Online lookups")), icon: "web", keywords: "online lookups offline network internet requests contact sites apple app store itunes wiki fandom portraits pictures icons images character list github extension lists mod of the day supporters privacy turn off disable block", more: true },
-  { id: "logs", page: "feedback", label: shown(t("Log files")), icon: "file", keywords: "logs log file gachamod.log rendering errors debug folder developer console location", more: true },
+  { id: "logs", page: "feedback", label: shown(t("Log files")), icon: "file", keywords: "logs log file gachamod.log rendering errors debug folder location", more: true },
   { id: "about", page: "about", label: shown(t("About gachamod")), icon: "info", keywords: "version data folder licences licenses credits ko-fi kofi tip donate support supporters members monthly info information author" },
   { id: "updates", page: "about", label: shown(t("gachamod updates")), icon: "update", keywords: "update check now new version upgrade automatic release notes what's changelog patch auto autoupdate updater" },
   { id: "transfer", page: "about", label: shown(t("Back up or move your settings")), icon: "export", keywords: "export import backup restore settings file new pc migrate save copy sync another computer", more: true },
   { id: "repair", page: "about", label: shown(t("Repair, reset, or uninstall")), icon: "tool", keywords: "repair uninstall setup reinstall reset start over factory defaults fix broken app", more: true },
-  { id: "launch", page: "launch", label: shown(t("Launch options")), icon: "play", keywords: "launch start arguments args window mode borderless fullscreen priority commands before after exe xxmi fps limit hdr graphics reshade close when the game starts unlocker unlock 120 steam restart restarting closes steam launch options localconfig keep fps cap limit warn warning kick frame rate framerate refresh lod bias fov mesh wounded effect dynamic character resolution quality client resource textures ray tracing illegal tool detected d3d11 dll cpu windowed full screen command line path force raise high precision ultra camera distance gachamod" },
+  { id: "launch", page: "launch", label: shown(t("Launch options")), icon: "play", keywords: "launch start epic heroic store arguments args window mode borderless fullscreen priority commands before after exe xxmi fps limit hdr graphics reshade close when the game starts unlocker unlock 120 steam restart restarting closes steam launch options localconfig keep fps cap limit warn warning kick frame rate framerate refresh lod bias fov mesh wounded effect dynamic character resolution quality client resource textures ray tracing illegal tool detected d3d11 dll cpu windowed full screen command line path force raise high precision ultra camera distance gachamod" },
   { id: "runner", page: "launch", label: shown(t("Wine and Proton")), icon: "play", keywords: "wine proton umu runner prefix start command linux steam deck compatibility launch" },
   { id: "game-start", page: "launch", label: shown(t("Run as administrator")), icon: "shield", keywords: "admin administrator elevated uac keys run as elevation privileges permissions rights" },
   { id: "dev", page: "makers", label: shown(t("Files and logs")), icon: "bug", keywords: "shader cache clear frame dumps frameanalysis log d3dx ini d3dx_user wipe reload loader folder shaderfixes 3dmigoto saved options" },
@@ -137,11 +145,17 @@ export const SECTIONS: SectionInfo[] = [
   { id: "hash", page: "makers", label: shown(t("Find a hash")), icon: "search", keywords: "hash lookup search which mod uses texture buffer ib vb" },
 ];
 
+/** The panel and rows of the testing tools, gone while those are hidden (lib/testing.ts). */
+const TESTING = CAN_TEST ? ["tester", "set-tester", "set-gamecheck", "set-console"] : [];
+/** A panel or row that isn't there now: a game that loads its mods itself has no key list and nothing to reload. */
+export const emptyNow = (id: string | undefined): boolean =>
+  ((id === "keylist" || id === "reload") && loadsItself(currentGame())) || (CAN_TEST && !!id && TESTING.includes(id) && !testingOn());
+
 /** The names of the panels under a page's "Advanced settings", and of the copies of other pages' panels drawn there
  *  too (`also`), for the row's tip. */
 export const morePanels = (page: string, ...also: string[]): string[] => [
-  ...SECTIONS.filter((s) => s.page === page && s.more && runsHere(s.id)).map((s) => s.label),
-  ...also.flatMap((id) => SECTIONS.filter((s) => s.id === id && runsHere(id)).map((s) => s.label)),
+  ...SECTIONS.filter((s) => s.page === page && s.more && runsHere(s.id) && !emptyNow(s.id)).map((s) => s.label),
+  ...also.flatMap((id) => SECTIONS.filter((s) => s.id === id && runsHere(id) && !emptyNow(id)).map((s) => s.label)),
 ];
 
 /** Single settings: [row id (a route section), the section it sits in, title, keywords, icon]. */
@@ -176,9 +190,11 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-nsfw", "adult", shown(t("Mods marked for adults")), "hide blur show nsfw 18+ adult lewd censor explicit mature r18 spicy content filter safe mode sfw", "eye"],
   ["set-gb-adult", "adult", shown(t("Match my GameBanana settings")), "nsfw adult gamebanana account content ratings sync match same as site follow website", "eye"],
   ...RATINGS.map((r): [string, string, string, string, IconName] => [`set-rating-${r.key}`, "adult-ratings", shown(r.label), `content rating ${r.about.toLowerCase()} hide blur show`, "eye"]),
+  ["set-translate", "browse", shown(t("Translate mod pages")), "translate translation foreign chinese japanese korean russian description comments original", "web"],
   ["set-browse-banner", "browse", shown(t("Banner at the top of Browse")), "banner carousel slides mod of the day motd trending top featured picks hide show turn off header hero", "browse"],
   ["set-pergame", "mods", shown(t("Another skin already on")), "one skin per character single outfit only at a time auto turn off others keep both swap replace conflict same two skins outfits", "characters"],
   ["set-pergame-reload", "mods-reload", shown(t("Reload automatically")), "automatically f10 reload refresh in game auto press hot mods switch back return alt tab", "refresh"],
+  ["set-load-installs", "reload", shown(t("Load installed mods right away")), "always load install download while the game runs f10 reload automatic refresh new mod show in game", "refresh"],
   ["set-reload-after", "mods-reload", shown(t("Reload mods after each change")), "reload the game f10 refresh focus front bring game forward steal focus jumps alt tab after every each change toggle instant at once automatic", "refresh"],
   ["set-app-updates", "updates", shown(t("Update gachamod automatically")), "app update check new version upgrade auto install automatic tell notify only off autoupdate updater silent background download on close updates updating", "update"],
   ["set-app-check", "updates", shown(t("Check for updates")), "gachamod app update check now new version upgrade latest", "update"],
@@ -195,11 +211,12 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-ext-sources", "extensions", shown(t("Extension lists")), "repo repository index source marketplace url add another list", "puzzle"],
   ["set-ext-make", "extensions", shown(t("Make your own")), "make an extension develop create build plugin addon package link folder share submit upload", "code"],
   ["set-trash-days", "storage", shown(t("Keep removed mods' files")), "trash recycle bin deleted removed days storage disk space archive purge how long keep auto delete empty retention put back restore after while", "trash"],
-  ["set-trash-unsourced", "storage", shown(t("Deleting a mod that isn't on GameBanana")), "recycle bin delete for good permanently local own ask remember choice trash empty", "trash"],
+  ["set-trash-unsourced", "storage", shown(t("Emptying Trash: mods that aren't on GameBanana")), "recycle bin delete for good permanently local own ask remember choice trash empty", "trash"],
   ["set-cache-trim", "disk-cache", shown(t("Delete old pictures at start")), "thumbnails thumbs cache pictures previews old delete clean up automatic trim prune disk space gachamod files", "trash"],
   ["set-unused", "disk-clean", shown(t("Clear unused mods after")), "unused mods clear after days automatic cleanup auto delete old mods not used never turned on trash 30 60 90 180 disk space", "trash"],
   ["set-window-cache", "disk-cache", shown(t("Window cache limit")), "webview webview2 browser cache size limit cap max disk space storage saving save space smaller pictures images code cache ebwebview mb", "box"],
   ["set-gb-signin", "account", shown(t("Sign in to GameBanana")), "login log in account follow like subscribe session signin sign out logout connect link", "user"],
+  ["set-gb-card", "account", shown(t("Sign-in in the sidebar")), "hide show sign in login card sidebar account gamebanana optional", "user"],
   ["set-gb-remote", "account", shown(t("Install mods sent from GameBanana")), "remote install pair enroll phone send queue 1-click one click download gamebanana another device", "downloads"],
   ["set-creator-styles", "creators", shown(t("Name styles from GameBanana")), "creator name colour color font glow upic hovatar hover avatar cubeatar cooltip signature sig subject shaper style profile look", "palette"],
   ["set-uberstyles", "creators", shown(t("Uberstyles on creator pages")), "uberstyle uber ubers creator page profile theme css background colours colors style look", "palette"],
@@ -210,17 +227,22 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-creators-blocked", "creators", shown(t("Blocked creators")), "block blacklist mute hide authors ban banned ignore", "block"],
   ["set-creators-unfollowed", "creators", shown(t("Creators you stopped following")), "unfollow unfollowed unsubscribe stopped following follow again past former authors list recent", "feed"],
   ["set-feedback", "feedback", shown(t("Send feedback")), "feedback bug report problem suggestion idea contact developer message send a suggest feature request", "help"],
+  ...(CAN_TEST ? [
   ["set-tester", "tester", shown(t("Tester options")), "tester testing experimental beta menu the game draws inside exclusive fullscreen switch skins live wuthering waves endfield", "check"],
   ["set-gamecheck", "tester", shown(t("Test the in-game menu")), "test testing tester check this game report send results what worked works switching skins menu wuthering waves endfield", "check"],
+  ["set-console", "logs", shown(t("Developer console")), "console developer dev debug backquote tilde ~ ` key commands log output terminal command line devtools tools", "code"],
+  ] satisfies Array<[string, string, string, string, IconName]> : []),
   ["set-usage", "privacy", shown(t("Usage counts")), "telemetry analytics usage statistics tracking privacy anonymous opt out data collection stats", "eye"],
   ["set-install-id", "privacy", shown(t("Install id")), "install id identifier random anonymous reset new regenerate linked tracking privacy distinct", "eye"],
   ["set-crashes", "privacy", shown(t("Crash reports")), "crash report error bug automatic send privacy logs reports", "bug"],
   ["set-logs", "logs", shown(t("Logs")), "log logs file gachamod.log errors debug folder open location", "file"],
-  ["set-console", "logs", shown(t("Developer console")), "console developer dev debug backquote tilde ~ ` key commands log output terminal command line devtools tools", "code"],
   ["set-render-log", "logs", shown(t("Rendering log")), "rendering log black screen window blank flicker gpu graphics card driver nvidia frames debug", "file"],
   ["set-ai-show", "ai", shown(t("Show AI buttons")), "turn ai on or off hide disable chatbot buttons show everything features remove no", "ai"],
   ["set-xxmi-uninstall", "xxmi", shown(t("Uninstall XXMI Launcher")), "uninstall remove delete xxmi launcher mod loader importer gimi srmi zzmi wwmi himi efmi recycle bin", "trash"],
+  ["set-first", "about", shown(t("First start")), "onboarding welcome setup set up new wizard begin again first page games", "sparkle"],
   ["set-supporters", "about", shown(t("Supporters")), "supporters members monthly ko-fi kofi join tier subscribe thanks names credits", "support"],
+  ["set-licences", "about", shown(t("Licences")), "licences licenses license licence open source third party notices copyright mit gpl apache mpl fonts icons libraries packages crates credits legal made with", "file"],
+  ["set-hash-credits", "about", shown(t("Genshin mod fixes")), "credits hashes silentnightsound gustav fix all character mods ko-fi kofi genshin gi endfield ef permission", "wand"],
   ["set-reset", "repair", shown(t("Reset gachamod")), "reset start over factory defaults clear wipe fresh delete settings data restore default", "undo"],
   ["set-ai-chatbot", "ai", shown(t("Your chatbot")), "chatgpt claude gemini copilot grok chatbot pick change which provider model", "ai"],
   ["set-ai-usecli", "ai", shown(t("Ask the chatbot on this PC")), "cli claude code codex antigravity gemini terminal answer here in app website instead risk terms anthropic plan", "ai"],
@@ -228,28 +250,40 @@ export const SETTINGS: Array<[string, string, string, string, IconName]> = [
   ["set-ai-key", "ai", shown(t("API keys")), "gemini claude anthropic openai chatgpt api key google ai studio console free billing credit answer here in app paste remove", "ai"],
   ["set-ai-adult", "ai", shown(t("Hide adult mods from the chatbot")), "nsfw adult explicit names prompt refuse refused chatbot hide", "ai"],
   ["set-ai-jobs", "ai", shown(t("Ask it now")), "ai chatbot make a theme tidy mod names set characters mod ideas jobs", "ai"],
+  ["set-ai-commands", "ai", shown(t("Let your chatbot manage your mods")), "cli command line claude code codex agent instructions prompt copy automate control gachamod install mods for me by itself", "ai"],
+  ["set-cli-path", "ai", shown(t("gachamod-cli in every terminal")), "cli command line console cmd powershell terminal path environment variable script headless without window", "code"],
+  ["set-cli-terminal", "ai", shown(t("Open a terminal as administrator")), "admin administrator elevated terminal console cmd chatbot claude code codex cli command line access denied", "code"],
   ["set-extensions", "extensions", shown(t("Extensions and themes")), "extensions plugins addons themes browse manage installed", "puzzle"],
   ["set-hotkeys-on", "hotkeys", shown(t("Switch profiles with hotkeys")), "profile hotkeys keys in game switch on off switching", "keyboard"],
   ["set-hotkeys-profiles", "hotkeys", shown(t("Profile keys")), "profile hotkey own key each profile manage profiles editor", "profiles"],
   ["set-hotkeys-menu", "menu-keys", shown(t("Skin menu keys")), "menu key keys f7 open skin rebind change shortcut in game overlay move up down show back close controller buttons binding keybind", "keyboard"],
   ["set-hotkeys-keylist", "keylist-key", shown(t("Key list key")), "key list f8 toggle keys mods showing in game overlay hotkey mod", "keyboard"],
+  ["set-reshade", "reshade", shown(t("Filters over the picture")), "reshade filters shaders effects colours picture graphics on off", "palette"],
+  ["set-reshade-preset", "reshade", shown(t("Preset")), "reshade preset look ini add import file", "palette"],
+  ["set-reshade-effects", "reshade", shown(t("Effects")), "reshade effects shaders sweetfx prod80 qUINT packs download", "palette"],
+  ["set-optiscaler", "optiscaler", shown(t("Use another upscaler")), "optiscaler dlss fsr xess upscaling frame generation fps", "expand"],
+  ["set-switcher", "ingame", shown(t("Switch skins while the game runs")), "silverium silver palace anomaly neverness nte live switch mods running game without restart runtime asi", "swap"],
   ["set-reload-key", "shortcuts", shown(t("Reload mods in game")), "reload f10 shortcut key bind rebind hotkey refresh game front focus load changes apply", "refresh"],
 ];
 
-/** A list on Mods' Problems tab: its id (the route's section there), name, a line saying what it lists, and words. */
+/** A part of Mods' Problems tab: its id (the route's section there), name, a line saying what's in it, and words. */
 export interface ProblemList { id: ProblemsSection; label: string; icon: IconName; tip: string; keywords: string }
 
-/** The lists on Mods' Problems tab, which the search at the top of Settings finds too. A hit there opens the list in
+/** The parts of Mods' Problems tab, which the search at the top of Settings finds too. A hit there opens the part in
  *  Mods (library/problemsPlace.ts) rather than drawing it in Settings. */
 export const PROBLEM_LISTS: ProblemList[] = [
   { id: "problems", label: shown(t("Problems")), icon: "warn", tip: t("What stops a mod from showing right in game"),
     keywords: "problems issues broken mods mod not showing wrong missing files no ini errors health check ignored" },
-  { id: "fixes", label: shown(t("Fixes")), icon: "wand", tip: t("Fixers for mods a game update broke"),
-    keywords: "fix fixer fixes broken mods hash game update patch repair outdated need their author muted mute warn warning badge turn off cant can't check for new fixers after new version" },
+  { id: "fixes", label: shown(t("Broken by a game update")), icon: "wand", tip: t("The mods a game update broke, and the fixes for them"),
+    keywords: "fix fixes fix all try all broken mods hash game update patch repair outdated need their author cant can't after new version" },
   { id: "conflicts", label: shown(t("Conflicts")), icon: "conflict", tip: t("Mods that are on and change the same parts of a model"),
     keywords: "conflict conflicts conflicting overlap same parts model clash two mods" },
   { id: "key-clashes", label: shown(t("Key clashes")), icon: "keyboard", tip: t("Mods that are on and use the same keys"),
     keywords: "key clash clashes conflict conflicting same key toggles hotkeys keybinds" },
+  { id: "history", label: shown(t("History of fixes")), icon: "history", tip: t("Every fix that was made or tried, with Undo"),
+    keywords: "history fixes made tried attempted undo redo fix doesn't work wrong report put files back earlier" },
+  { id: "fixers", label: shown(t("Fixers")), icon: "tools", tip: t("The fixers, where the fixes come from, and what happens after a game update"),
+    keywords: "fixer fixers run by hand silentnightsound gustav petrascyll moonholder new fixers downloaded muted mute warn warning badge turn off mods need their author limit toggles on screen" },
 ];
 
 async function importPack() {
@@ -280,8 +314,8 @@ nameSettingRows((row) => settingsWhere(SETTINGS.find((s) => s[0] === row)?.[1] ?
 registerCommands("settings", () => {
   const g = currentGame();
   // the menu test is offered only to testers, and only in a game whose in-game menu isn't confirmed
-  const menuTest = menuTestShown(g?.id);
-  const list: Command[] = SECTIONS.filter((s) => runsHere(s.id)).map((s) => {
+  const menuTest = CAN_TEST && menuTestShown(g?.id);
+  const list: Command[] = SECTIONS.filter((s) => runsHere(s.id) && !emptyNow(s.id)).map((s) => {
     const page = PAGES.find((p) => p.id === s.page);
     return {
       id: `settings:${s.id}`, title: s.label, section: "Settings", icon: s.icon, keywords: `settings ${s.keywords}`,
@@ -291,8 +325,9 @@ registerCommands("settings", () => {
   });
   for (const [section, panel, title, keywords, icon] of SETTINGS) {
     if (section.startsWith("set-ai-") && section !== "set-ai-show" && !aiShown("useful")) continue;
-    if (section === "set-gamecheck" && !menuTest) continue;
-    if (!runsHere(section) || !runsHere(panel)) continue;
+    if (CAN_TEST && section === "set-gamecheck" && !menuTest) continue;
+    if (section === "set-switcher" && !loadsItself(g)) continue;
+    if (!runsHere(section) || !runsHere(panel) || emptyNow(panel) || emptyNow(section)) continue;
     // the id stays English: recent picks are remembered by it
     list.push({ id: `settings:${section}:${en(title)}`, title, section: "Settings", icon, keywords: `setting ${keywords}`, where: settingsWhere(panel),
       run: () => go({ view: "settings", section }) });
@@ -306,14 +341,14 @@ registerCommands("settings", () => {
       run: () => askAi({ kind: "extension" }) },
   );
   list.push({ id: "act:feedback", title: shown(t("Send feedback")), section: "Actions", icon: "help", where: t("Settings › {page}", { page: PAGES.find((p) => p.id === "feedback")!.label }), keywords: "feedback bug report problem suggestion idea contact developer", run: () => openFeedback() });
-  if (menuTest) {
+  if (CAN_TEST && menuTest) {
     list.push({ id: "act:gamecheck", title: shown(t("Test the in-game menu")), section: "Actions", icon: "check", where: settingsWhere("tester"),
       keywords: "test testing tester check this game report send results what worked switching skins menu", run: openGameCheck });
   }
   list.push({ id: "act:xxmi", title: shown(t("Open XXMI Launcher")), section: "Actions", icon: "external", keywords: "xxmi launcher open start run", run: openXxmi });
 
   if (g) {
-    // the Problems tab itself is one of the shell's pages; these are the lists on it
+    // the Problems tab itself is one of the shell's pages; these are the parts of it
     for (const p of PROBLEM_LISTS) {
       if (p.id === "problems") continue;
       list.push({ id: `problems:${p.id}`, title: p.label, section: "Pages", icon: p.icon, keywords: p.keywords, where: t("Mods › Problems"), run: () => openProblems(p.id) });

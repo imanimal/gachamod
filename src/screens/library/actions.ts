@@ -1,10 +1,10 @@
 // What can be done to installed mods, for every place that shows them (the grid, the bulk bar, the right-click menu,
 // the details drawer): each change goes to the backend, reaches every screen through publish(), and records an Undo
 // step. Owner: LIBRARY area.
-import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModChange, type ModEntry, type Profile } from "../../lib/api";
+import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModChange, type ModEntry, type Profile, type ToolLink } from "../../lib/api";
 import { keysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import type { MetaPatch } from "../../lib/api/library";
-import { modPage, queueLatest, updatable } from "../../lib/gamebanana";
+import { isAbort, modPage, queueLatest, updatable } from "../../lib/gamebanana";
 import { fixMods } from "../../lib/fixes";
 import { record } from "../../lib/history";
 import { fineModsPref } from "../../lib/prefs";
@@ -20,7 +20,7 @@ import { changeStates, checkingUpdates, findUpdates, partlyChecked, publish, put
 import { livePlaceOf } from "../ingame/data";
 import { previewChanged } from "./Preview";
 import { askOverlap } from "./overlap";
-import { notesText } from "../../lib/notes";
+import { notesText, oxford } from "../../lib/notes";
 import { english, stops, t, tn } from "../../lib/i18n";
 import type { IconName } from "../../ui/Icon";
 import { asksMod, openVariantPicker, queuedNow, type QueueStep } from "../browse/cardQueue";
@@ -59,7 +59,7 @@ export async function setOn(game: GameId, list: ModEntry[], on: boolean, prior?:
       const going = ids.map((id) => all.find((m) => m.id === id) ?? list.find((m) => m.id === id)!);
       turnOffOthers = (await askOverlap(game, going, all))?.turnOffOthers;
     }
-    const change = await toggleMods(game, ids, on, all, turnOffOthers, false);
+    const change = await toggleMods(game, ids, on, all, turnOffOthers, ids.length > 1);
     noteSwap(game, ids, on, all, change, turnOffOthers);
     return true;
   } catch (e) { failToggle(e, list); return false; }
@@ -446,7 +446,7 @@ export async function getUpdate(game: GameId, m: ModEntry) {
     const item = await queueLatest(game, m.source.modId, m.id);
     if (item) toast(t("Downloading the update"), false, showDownloads());
     else toast(t("Couldn't find a newer file for {mod} on GameBanana", { mod: m.name }), true);
-  } catch (e) { fail(e); }
+  } catch (e) { if (!isAbort(e)) fail(e); }
   finally { setUpdating(m.id, false); }
 }
 
@@ -459,20 +459,21 @@ export async function getUpdates(game: GameId, list: ModEntry[], onStep?: (done:
   // a mod whose page has no newer file is named; a download that couldn't start (offline, no Mods folder, a full
   // drive) is counted apart, with the first reason
   const missed: string[] = [];
-  let failed = 0, firstError: unknown = null;
+  const failed: string[] = [];
+  let firstError: unknown = null;
   for (const [n, m] of due.entries()) {
     onStep?.(n, due.length);
     try { if (!(await queueLatest(game, m.source!.modId, m.id))) missed.push(m.name); }
-    catch (e) { if (!failed++) firstError = e; }
+    catch (e) { if (!failed.length) firstError = e; failed.push(m.name); }
   }
-  const got = due.length - missed.length - failed;
+  const got = due.length - missed.length - failed.length;
   const first = missed.slice(0, 3).join(", ");
   const names = missed.length > 3 ? t("{names}, and {n} more", { names: first, n: missed.length - 3 }) : first;
   const downloading = tn(got, "Downloading {n} update", "Downloading {n} updates");
   const found = !missed.length ? (got ? downloading : null)
     : got ? t("{text}. Couldn't find a newer file for {names}", { text: downloading, names })
     : t("Couldn't find a newer file for {names}", { names });
-  const broke = failed ? tn(failed, "Couldn't download {n} update: {error}", "Couldn't download {n} updates: {error}", { error: errorText(firstError) }) : null;
+  const broke = failed.length ? t("Couldn't download {mods}: {error}", { mods: oxford(failed, 4), error: errorText(firstError) }) : null;
   toast(stops([found, broke].filter((x): x is string => !!x)), !got, got ? showDownloads() : undefined);
 }
 
@@ -483,34 +484,40 @@ export async function fixForUpdate(game: GameId, list: ModEntry[]) {
   try { await fixMods(game, list.map((m) => m.id)); } catch (e) { fail(e); }
 }
 
+/** Run the game's own fixer on a mod the check found nothing wrong with. */
+export async function runGameFixer(game: GameId, mod: ModEntry, tool: ToolLink) {
+  try { await fixMods(game, [mod.id], true, undefined, tool); } catch (e) { fail(e); }
+}
+
 /** Make the toggles of these mods work only while their character is on screen. Each ini is written with a backup,
- *  and one Undo puts every one back. Mods that can't take the check stay as they were, and the toast says so. */
-export async function keysOnlyOnScreen(game: GameId, list: ModEntry[]) {
+ *  and one Undo puts every one back. Mods that can't take the check stay as they were, and the toast names them. `cant`:
+ *  the names of others that are known not to. */
+export async function keysOnlyOnScreen(game: GameId, list: ModEntry[], cant: string[] = []) {
   if (!list.length) return;
   const said = t("Made the mod's toggles work only while on screen");
-  if (list.length === 1) {
+  if (list.length === 1 && !cant.length) {
     const id = list[0]!.id;
     try { recordEdit(game, id, await modKeys.onScreen(game, id, true), t("The toggles already work only while on screen"), said); } catch (e) { fail(e); }
     return;
   }
   const taken: Array<{ game: string; modId: string; backup: Backup }> = [];
-  let stayed = 0;
+  const stayed = [...cant];
   let failed: unknown = null;
   for (const m of list) {
     try {
       const r = await modKeys.onScreen(game, m.id, true);
       keysChanged(game, m.id);
-      if (r.backup) taken.push({ game, modId: m.id, backup: r.backup }); else stayed++;
-    } catch (e) { failed ??= e; stayed++; }
+      if (r.backup) taken.push({ game, modId: m.id, backup: r.backup }); else stayed.push(m.name);
+    } catch (e) { failed ??= e; stayed.push(m.name); }
   }
-  const left = stayed ? tn(stayed, "{n} mod stayed as it was", "{n} mods stayed as they were") : "";
+  const left = stayed.length ? t("Couldn't do it in {mods}", { mods: oxford(stayed, 4) }) : "";
   if (!taken.length) {
     if (failed) fail(failed); else toast(left || t("The toggles already work only while on screen"));
     return;
   }
   const n = taken.length;
   const label = tn(n, "Toggles of {n} mod work only while on screen", "Toggles of {n} mods work only while on screen");
-  recordBackups(label, taken, { brief: left ? `${label}. ${left}` : label });
+  recordBackups(label, taken, { brief: left ? stops([label, left]) : label });
 }
 
 // ── profiles ──

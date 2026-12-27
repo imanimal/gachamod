@@ -39,7 +39,7 @@ mkdirSync(join(out, "frames"), { recursive: true });
 const chrome = spawn(browser, [
   "--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(out, "profile")}`, `--window-size=${W},${H}`,
   // the GPU draws blur and canvas as the app would; without it frames drop and the clip stutters
-  "--use-angle=d3d11", "--ignore-gpu-blocklist", "--enable-gpu-rasterization",
+  ...(process.env.GM_GPU === "1" ? ["--use-angle=d3d11", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] : ["--disable-gpu", "--enable-unsafe-swiftshader"]),
   "--hide-scrollbars", "--force-device-scale-factor=1", "--no-first-run", "--no-default-browser-check", "--mute-audio", "about:blank",
 ], { stdio: "ignore" });
 

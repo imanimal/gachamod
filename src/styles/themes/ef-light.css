@@ -76,6 +76,7 @@
   .side-p-k { background: #e6e6e6; color: #3a3a3a; }
   .play-btn.btn-primary:hover:not(:disabled) { outline-color: #1c1c1c; }
   .play .ibtn.play-more { background: #1c1c1c; color: #fff; }
+  .play .ibtn.play-more.btn-secondary:not(:hover, .on) { background: #fff; color: #1c1c1c; box-shadow: 0 0 0 1px rgb(0 0 0 / .32); }
   .play.running .ibtn.play-more:not(:hover, .on) { background: #e6e6e6; color: #3a3a3a; }
 
   /* ── page bar ── */
@@ -84,6 +85,7 @@
   .page-h h1 > span::before { color: #8a8a8a; }
   .page-h-sub, .page-h .hint { color: #666666; }
   .page-h .field-l { color: #4a4a4a; }
+  .run-line.is-warn > span { color: var(--warn-ink); }
   .page-h-ghost { -webkit-text-stroke: 1px rgb(0 0 0 / .07); }
   /* white chips on the pale bar need their hairline back */
   .page-h .chip:not(.on) { box-shadow: 0 0 0 1px rgb(0 0 0 / .32); }

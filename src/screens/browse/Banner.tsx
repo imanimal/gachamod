@@ -1,13 +1,15 @@
 // The banner at the top of Browse's main listing (GbBrowser, not while searching or filtering): mods trending on
-// GameBanana, then the mod of the day, one wide slide at a time (bannerPicks.ts has the sources). It never moves by
-// itself, and the wheel scrolls the page over it like anywhere else. The big arrows on its sides and the arrow keys
+// GameBanana, then the mod of the day, one wide slide at a time (bannerPicks.ts has the sources). It goes on to the next
+// slide by itself, and the thumbnail of the one showing fills up until then. That stops while the player looks closer (the
+// pointer or the focus is in it, a drag), while the banner is off screen, behind a window or out of sight, and with less motion
+// set. The wheel scrolls the page over it like anywhere else. The big arrows on its sides and the arrow keys
 // go round from the last slide to the first and back, a thumbnail under it goes straight to its slide, and a mouse
 // drag or a touch swipe turns one slide and comes to rest on it. Enter or a click opens a slide's mod page, I (X on a
 // controller) runs its main button, right-click gives the mod menu with Hide banner before Not interested. Not interested turns
 // the banner off, with Undo and a link to the switch that brings it back (Settings, GameBanana, Browse; Browse's
 // Filters has it too). When GameBanana doesn't send the trending mods and nothing kept can show, a line says so with
 // Try again. Owner: BROWSE area.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import type { GameId } from "../../lib/api";
 import { imageAt, type GbCard } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, type NsfwMode } from "../../lib/prefs";
@@ -22,12 +24,14 @@ import { menuFor, menuHandler, type MenuEntry } from "../../ui/ContextMenu";
 import { bannerPref, useBannerSlides, type BannerContext, type BannerSlide } from "./bannerPicks";
 import { useQueueItem } from "./cardQueue";
 import { quickAction } from "./quickAction";
+import { useSteady } from "./steady";
 import { openGbMod, useLibIndex, type LibIndex } from "./state";
 import { t, tn } from "../../lib/i18n";
 import { stillBusy } from "../../lib/clickWait";
 import "./banner.css";
 
-export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
+/** `onRetry`: Try again was pressed, for the list below, which most likely failed with it. */
+export function Banner({ game, gbId, onRetry }: { game: GameId; gbId: number; onRetry?: () => void }) {
   const on = bannerPref.use();
   const view = useAdult();
   const creators = useCreators();
@@ -48,7 +52,7 @@ export function Banner({ game, gbId }: { game: GameId; gbId: number }) {
       <div className="gb-banner-fail" role="status">
         <Icon name="warn" />
         <span className="gb-banner-fail-t"><strong>{t("Couldn't get the trending mods")}</strong><span className="hint">{error}</span></span>
-        <Button size="sm" icon="refresh" onClick={retry}>{t("Try again")}</Button>
+        <Button size="sm" icon="refresh" onClick={() => { retry(); onRetry?.(); }}>{t("Try again")}</Button>
         <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
       </div>
     );
@@ -178,6 +182,10 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
     };
   }, []);
 
+  // on to the next slide when the thumbnail's bar is full. The bar is the clock, so the two can't drift apart
+  const box = useRef<HTMLElement>(null);
+  const holds = useTurnHolds(box, n > 1);
+
   const items = () => [...(track.current?.querySelectorAll<HTMLElement>(".gb-banner-slide") ?? [])];
   // Left and Right from a slide or anything in it go to the slide next to it, round past either end; Home and End
   // go to the first and last
@@ -200,7 +208,7 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
   };
 
   return (
-    <section className="gb-banner" aria-label={t("Trending mods and the mod of the day")}>
+    <section ref={box} className="gb-banner" data-held={holds || undefined} aria-label={t("Trending mods and the mod of the day")}>
       <div className={`gb-banner-stage${n > 1 ? " has-arrows" : ""}`}>
         <div ref={track} className="gb-banner-track" onKeyDown={onKey} onFocus={onFocus} onDragStart={(e) => e.preventDefault()}>
           {slides.map((s, i) => (
@@ -218,7 +226,7 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
       <div className="gb-banner-nav">
         {n > 1 && (
           <div className="gb-banner-thumbs" role="group" aria-label={t("Slides")} style={{ "--n": n } as CSSProperties}>
-            {slides.map((s, i) => <Thumb key={s.card.id} slide={s} blurred={view(s.card) !== "show"} current={i === cur} onPick={() => show(i)} />)}
+            {slides.map((s, i) => <Thumb key={s.card.id} slide={s} blurred={view(s.card) !== "show"} current={i === cur} onPick={() => show(i)} onFull={holds === null ? undefined : () => step(1)} />)}
           </div>
         )}
         <Button size="sm" variant="ghost" icon="hide" title={hideTip()} onClick={hideBanner}>{t("Not interested")}</Button>
@@ -227,8 +235,41 @@ function Slides({ game, slides, lib, view }: { game: GameId; slides: BannerSlide
   );
 }
 
-/** A small picture of one slide under the banner: a click goes to it. */
-function Thumb({ slide, blurred, current, onPick }: { slide: BannerSlide; blurred: boolean; current: boolean; onPick: () => void }) {
+/** Whether the slides wait now: true while they do, null when they never turn by themselves (one slide, less motion). */
+function useTurnHolds(box: RefObject<HTMLElement | null>, turns: boolean): boolean | null {
+  const [held, setHeld] = useState<boolean | null>(turns ? true : null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !turns) { setHeld(null); return; }
+    const root = document.documentElement;
+    let seen = false;
+    const look = () => {
+      const m = root.dataset.motion;
+      if (m === "reduced" || m === "0" || root.dataset.motionScroll === "off") { setHeld(null); return; }
+      const keys = root.classList.contains("kbd") || root.classList.contains("pad");
+      setHeld(!seen || document.hidden || !document.hasFocus() || behindLayer(el) || !!el.querySelector(".is-dragging") || el.matches(":hover") || (keys && el.contains(document.activeElement)));
+    };
+    // most of it has to be in view
+    const eye = new IntersectionObserver((e) => { seen = e[e.length - 1]!.intersectionRatio >= .6; look(); }, { threshold: [0, .6] });
+    eye.observe(el);
+    // windows over the page and a change of motion have no event of their own
+    const every = window.setInterval(look, 500);
+    const own = ["pointerenter", "pointerleave", "focusin", "focusout", "pointerup"] as const;
+    for (const e of own) el.addEventListener(e, look);
+    window.addEventListener("focus", look); window.addEventListener("blur", look); document.addEventListener("visibilitychange", look);
+    return () => {
+      eye.disconnect();
+      window.clearInterval(every);
+      for (const e of own) el.removeEventListener(e, look);
+      window.removeEventListener("focus", look); window.removeEventListener("blur", look); document.removeEventListener("visibilitychange", look);
+    };
+  }, [box, turns]);
+  return held;
+}
+
+/** A small picture of one slide under the banner: a click goes to it. `onFull`: its bar ran full, so the next one is due (none: the
+ *  slides don't turn by themselves, and there's no bar). */
+function Thumb({ slide, blurred, current, onPick, onFull }: { slide: BannerSlide; blurred: boolean; current: boolean; onPick: () => void; onFull?: () => void }) {
   const { card } = slide;
   const [broken, setBroken] = useState(false);
   const src = imageAt(card.image, 220);
@@ -239,6 +280,7 @@ function Thumb({ slide, blurred, current, onPick }: { slide: BannerSlide; blurre
       {src && !broken
         ? <LazyImg src={src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
         : <Icon name="image" />}
+      {current && onFull && <i className="gb-banner-turn" aria-hidden="true" onAnimationEnd={onFull} />}
     </button>
   );
 }
@@ -247,6 +289,7 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
   const { card } = slide;
   const q = useQueueItem(game, card.id);
   const quick = quickAction(game, card.id, lib, q);
+  const steady = useSteady(quick.text);
   const [busy, setBusy] = useState(false);
   const [broken, setBroken] = useState(false);
   const blurred = view !== "show";
@@ -256,6 +299,7 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
   const open = () => openGbMod(card.id);
   const run = async () => {
     if (busy) { stillBusy(); return; }
+    if (!steady.counts()) return;
     setBusy(true);
     try { await quick.run(); } finally { setBusy(false); }
   };
@@ -284,7 +328,7 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
         <span className="gb-banner-tag" title={slide.why}><Icon name={slide.icon} />{slide.tag}</span>
         <span className="gb-banner-t">{card.name}</span>
         {card.character
-          ? <CharLink game={game} name={card.character} className="gb-banner-c" tabIndex={-1} />
+          ? <CharLink browse game={game} name={card.character} className="gb-banner-c" tabIndex={-1} />
           : card.category && <CategoryLink game={game} category={card.category} className="gb-banner-c is-cat" tabIndex={-1} />}
         <span className="gb-banner-meta">
           {card.submitter && <CreatorLink id={card.submitter.id} name={card.submitter.name} avatar={card.submitter.avatar} modId={card.id} className="gb-banner-by"
@@ -292,8 +336,9 @@ function Slide({ game, slide, lib, view, current, label }: { game: GameId; slide
           <span className="gb-stat" title={tn(card.likes, "{n} like", "{n} likes")}><Icon name="heart" />{formatCount(card.likes)}</span>
           {card.views > 0 && <span className="gb-stat" title={tn(card.views, "{n} view", "{n} views")}><Icon name="eye" />{formatCount(card.views)}</span>}
         </span>
-        <span className="gb-banner-a">
-          <Button variant="primary" icon={quick.icon} busy={busy} title={quick.label} tabIndex={tab} data-pad-x-target
+        {/* a press while the button works is no press on the slide */}
+        <span className="gb-banner-a" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) e.stopPropagation(); }}>
+          <Button variant="primary" icon={quick.icon} busy={busy} title={quick.label} tabIndex={tab} data-pad-x-target pad="x" {...steady.over}
             onClick={(e) => { e.stopPropagation(); void run(); }}>{quick.text}</Button>
           <Button variant="secondary" icon="info" title={t("Open the mod's page (Enter)")} tabIndex={tab}
             onClick={(e) => { e.stopPropagation(); open(); }}>{t("View details")}</Button>

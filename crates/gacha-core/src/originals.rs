@@ -78,7 +78,7 @@ fn keep_in(root: &Path, game: &str, mod_id: &str, writes: &[Write]) -> Result<()
     if writes.is_empty() { return Ok(()); }
     let dir = mod_dir(root, game, mod_id)?;
     std::fs::create_dir_all(&dir)?;
-    let mut m = read(&dir);
+    let mut m: Manifest = crate::xxmi::read_own(&dir.join("manifest.json"))?;
     for w in writes {
         let rel = w.rel.replace('\\', "/");
         if usable(&m, &dir, &rel, w.before).is_none() {
@@ -132,7 +132,7 @@ pub fn adopt(db: &Db, game: &str, mod_id: &str, rel: &str, copy: &[u8], current:
 fn adopt_in(root: &Path, game: &str, mod_id: &str, rel: &str, copy: &[u8], current: &[u8]) -> Result<bool> {
     let dir = mod_dir(root, game, mod_id)?;
     let rel = rel.replace('\\', "/");
-    let mut m = read(&dir);
+    let mut m: Manifest = crate::xxmi::read_own(&dir.join("manifest.json"))?;
     if usable(&m, &dir, &rel, current).is_some() { return Ok(false); }
     let path = crate::backups::inside(&dir.join("files"), &rel)?;
     if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
@@ -195,6 +195,19 @@ fn clear_in(root: &Path, game: Option<&str>, exists: Option<&dyn Fn(&str) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_list_that_cant_be_read_costs_no_author_copy() {
+        let root = temp("held");
+        keep_in(&root, "gi", "one", &[w(b"author", b"edit")]).unwrap();
+        let held = crate::xxmi::hold(&root.join("gi/one/manifest.json"));
+        let r = keep_in(&root, "gi", "one", &[Write { rel: "sub/a.ini", before: b"edit", clean: b"edit", after: b"second edit" }]);
+        drop(held);
+        assert!(r.is_err());
+        assert_eq!(original_in(&root, "gi", "one", "sub/a.ini", b"edit").as_deref(), Some(&b"author"[..]));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn clearing_keeps_what_still_exists() {

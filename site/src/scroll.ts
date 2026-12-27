@@ -3,11 +3,13 @@ import { sketchUnless, streak } from "./streaks";
 
 // The page's scroll and the floaty feel of what's on it, as one piece of physics in one frame loop.
 //
-// On windows big enough to show a whole screen, the page moves itself. A wheel moves it as on any page: at once, by about as much
-// as it's turned, through as many screens as it's turned for. When it rests, the page settles: on the next screen if it was moved
-// far enough, else back where it was. Fingers on a touchpad move it the same way, a swipe by one screen at most, and a key goes to
-// the next screen. Below the screens, on the ordinary page at the end, all of them move it freely. However hard somebody spins,
-// only so many screens pass in a second: more of them, bright and dark, would flicker, which can set off a seizure.
+// On windows big enough to show a whole screen, the page moves itself, and always onto one. One notch of a wheel goes to the next
+// screen. While the wheel keeps turning, the page keeps going at one even speed, without a stop, and lands on the next screen once it
+// doesn't (the owner's rule: "1 tick of my mouse should move on to the next element, and scrolling continuously should move
+// continuously"). A key does the same. Fingers on a touchpad move it as they go, a swipe by one screen at most, and when they rest it
+// settles: on the next screen if it was moved far enough, else back where it was. Below the screens, on the ordinary page at the end,
+// all of them move it freely. However hard somebody spins, only so many screens pass in a second: more of them, bright and dark, would
+// flicker, which can set off a seizure.
 //
 // On its own ways it moves like a motor with a brake: it speeds up towards a top speed but never goes faster than it can stop from
 // in time, so it brakes steadily into place and the brake catches it on the line. A link to a far part of the page races there,
@@ -23,15 +25,16 @@ import { sketchUnless, streak } from "./streaks";
 
 // px/s, px/s², and how quickly the page answers a change in the speed it wants (seconds)
 const PAGE = { top: 3200, brake: 11000, response: 0.04 };
-// The wheel. notch, tall: how far one moves the page, in px, or as a share of the window where that's more. follow, pad: how quickly the
-// page is where the wheel or the fingers want it (1/s). rest: ms without them until it settles. enough: the share of a window it has
-// to have been moved for the next screen. again: ms in which a notch still adds to one that wasn't enough. on, back: how much
+// The wheel. next: a notch adds another screen once the page has at most this share of a window left to go, so a flick of several in
+// a moment is one or two screens and not ten, and a wheel that keeps turning never lets the page brake. soft: how much gentler than
+// a key's way it brakes. free: how far a notch moves the ordinary page at the end, as a share of the window. follow, pad: how quickly
+// the page is where the wheel or the fingers want it (1/s). rest: ms without them until it settles. enough: the share of a window a
+// swipe has to have moved it for the next screen. again: ms in which one still adds to one that wasn't enough. on, back: how much
 // gentler than a key's way settling is, on the next screen and back.
-const WHEEL = { notch: 100, tall: 0.1, follow: 22, pad: 40, rest: 200, enough: 0.25, again: 1200, on: 0.65, back: 0.45 };
-// Windows a second, however it's moved. Every screen that passes makes a place on the page brighter and darker again, some twice, and
-// three such flashes a second are the limit (WCAG 2.3.1; measured: 3 windows a second make four). Only a single press of a key may go
-// faster: it's one screen.
-const MOST = 1.9;
+const WHEEL = { next: 0.88, soft: 0.92, free: 0.25, follow: 22, pad: 40, rest: 200, enough: 0.25, again: 1200, on: 0.75, back: 0.5 };
+// Windows a second. Every screen that passes makes a place on the page brighter and darker again, some twice, and three such flashes
+// a second are the limit (WCAG 2.3.1; measured: 3 windows a second make four). ONE: for a move of a single screen, which passes none.
+const MOST = 2.4, ONE = 3;
 // A link's race. time: about how long the page takes over what's left at its top speed (seconds). least: its top speed, as a share of
 // PAGE.top, at least. share: how much of the way is for braking. brake: the last bit, which looks like a single screen's landing.
 // pull: how slowly it sets off (as PAGE.response), so you see the page being pulled into streaks.
@@ -75,10 +78,6 @@ const x = LAYERS.map(() => 0), xv = LAYERS.map(() => 0);
 /** Whether the page is being moved right now. It says "landed" to the window when it has arrived. */
 export const moving = () => goal !== null || aim !== null;
 
-/** How long (ms) what happens on an arriving screen should hold back before it asks again: until it's clear that the page stays there.
- *  0: it can begin, while the screen is still on its way. */
-export const holdBack = (screen: Element | null) => (steer && (aim !== null || race || (screen && Math.abs(topOf(screen) - (goal ?? scrollY)) > 2)) ? 60 : 0);
-
 function wake() {
   if (frame) return;
   lastT = performance.now() - 16;
@@ -97,7 +96,6 @@ function moveTo(to: number, link = false, ease = 1, top = Infinity) {
   const far = Math.abs(to - y);
   if (link && far > h * 1.5) {
     // the screen that was just passed keeps what it had: what comes in by itself comes in where the race ends
-    if (!race && going) dispatchEvent(new Event("passing"));
     race = true;
     most = Math.max(PAGE.top * pace * RACE.least, far / RACE.time);
     hard = Math.max(RACE.hard * pace, (most * most) / (2 * RACE.share * far));
@@ -115,14 +113,17 @@ function allowed(left: number) {
   const soft = RACE.brake * pace, last = (top * top) / (2 * soft);
   return Math.min(most, left <= last ? Math.sqrt(2 * soft * left) : Math.sqrt(top * top + 2 * hard * (left - last)));
 }
+/** Where a move that way goes on from: from where it's going, if that's the same way; turned round, from where it is. */
+function start(dir: number) {
+  const at = moving() ? y : scrollY, on = aim ?? goal ?? at;
+  return (on - at) * dir > 0 ? on : at;
+}
 /** The wheel or the fingers move the page by `by`, no further than `lo` to `hi`. */
 function follow(by: number, lo = 0, hi = maxY()) {
   const dir = Math.sign(by), now = performance.now();
   if (!moving()) { y = scrollY; v = into = 0; }
   if (dir !== heading || now - movedAt > WHEEL.again) owed = 0;
-  // on from where it's going, if that's the same way; turned round, from where it is
-  const on = aim ?? goal ?? y;
-  aim = Math.max(lo, Math.min(hi, ((on - y) * dir > 0 ? on : y) + by));
+  aim = Math.max(lo, Math.min(hi, start(dir) + by));
   heading = dir; movedAt = now;
   goal = null; race = false;
   root.classList.remove("gliding");
@@ -131,13 +132,25 @@ function follow(by: number, lo = 0, hi = maxY()) {
   if (calm()) { jump(aim); y = scrollY; }
   wake();
 }
-/** They've stopped moving it: it settles on a screen. On the ordinary page it stays where it is. */
+/** The next screen that way from `at`. */
+const after = (s: number[], at: number, dir: number) => (dir > 0 ? s.find((p) => p > at + 2) : [...s].reverse().find((p) => p < at - 2));
+/** A notch of a wheel. */
+function turn(dir: number) {
+  const s = stops(), last = s.at(-1) ?? 0, from = start(dir), at = moving() ? y : scrollY;
+  if (!inScreens(from, dir)) { stiff = WHEEL.follow; follow(dir * WHEEL.free * innerHeight, last); return; }
+  if (goal !== null && !race && (goal - at) * dir > innerHeight * WHEEL.next) return;
+  const to = after(s, from, dir) ?? (dir > 0 ? last : 0);
+  // what is only passed is all there, instead of coming in part by part
+  if (moving()) for (const el of document.querySelectorAll(SCREENS)) { const top = topOf(el); if ((top - at) * dir > 2 && (to - top) * dir > 2) el.classList.add("at-once", "in"); }
+  moveTo(to, false, WHEEL.soft, ONE * innerHeight);
+}
+/** The fingers rest: it settles on a screen. On the ordinary page it stays where it is. */
 function rest() {
   const s = stops(), at = aim!, i = Math.max(0, s.findIndex((_, n) => at < (s[n + 1] ?? Infinity)));
   if (i === s.length - 1 && at > s[i] + 2) { if (Math.abs(at - y) < 0.5) { goal = at; aim = null; land(); } return; }
   const [back, on] = heading > 0 ? [s[i], s[i + 1] ?? s[i]] : [s[i + 1] ?? s[i], s[i]], moved = Math.abs(at - back), goes = moved < 2 ? false : moved + owed >= Math.abs(on - back) * WHEEL.enough;
   owed = goes ? 0 : owed + moved;
-  moveTo(goes ? on : back, false, goes ? WHEEL.on : WHEEL.back, MOST * innerHeight);
+  moveTo(goes ? on : back, false, goes ? WHEEL.on : WHEEL.back, ONE * innerHeight);
 }
 const ramp = (x: number, a: number, b: number) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
 /** In a race the screens step aside for the streaks. (Those come in over a screen before it goes: both half there would be darker than
@@ -168,7 +181,7 @@ function inScreens(from: number, dir: number) {
 /** One screen on, for a key. */
 function step(dir: number) {
   const from = goal ?? aim ?? scrollY, s = stops();
-  const to = (dir > 0 ? s.find((p) => p > from + 2) : [...s].reverse().find((p) => p < from - 2)) ?? (dir > 0 ? maxY() : 0);
+  const to = after(s, from, dir) ?? (dir > 0 ? maxY() : 0);
   if (Math.abs(to - from) < 1) return;
   const now = performance.now(), soon = now - stepped < 1000 / MOST;
   stepped = now;
@@ -186,22 +199,22 @@ function scrollsInside(el: Element | null, dy: number) {
 
 const read = gestures();
 let turned = -1e9, notch = 0; // when the last notch of a mouse wheel came, and how far one goes
-/** How many notches of a mouse wheel this event is: 0 for a touchpad, whose swipes start small and change all the time, while a
- *  wheel sends the same again and again. A busy browser can send several as one. */
-function notches(e: WheelEvent, size: number) {
+/** Whether this event is a mouse wheel's. A touchpad's swipes start small and change all the time, while a wheel sends the same again and
+ *  again. A busy browser can send several as one. */
+function isNotch(e: WheelEvent, size: number): boolean {
   const ticks = Math.abs((e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0) / 120, whole = ticks >= 1 && Number.isInteger(ticks);
   const goes = e.timeStamp - turned < 200, times = whole ? ticks : goes ? size / notch : 1;
-  if (size < 40 || (goes && Math.abs(times - Math.round(times)) > 0.03) || e.timeStamp - swiped < 200) { swiped = e.timeStamp; return 0; }
+  if (size < 40 || (goes && Math.abs(times - Math.round(times)) > 0.03) || e.timeStamp - swiped < 200) { swiped = e.timeStamp; return false; }
   if (!goes) notch = size / (whole ? ticks : 1);
   turned = e.timeStamp;
-  return Math.max(1, Math.round(times));
+  return true;
 }
 let swiped = -1e9; // when the last touchpad event came
 // A swipe on a touchpad: the screen it left, the one it can bring in, whether it has counted and whether it has done that, and how fast it was at most and is (px/ms).
 let swipe: { from: number; to: number; dir: number; counted: boolean; done: boolean; peak: number; speed: number; at: number } | null = null;
 function newSwipe(dir: number, at: number) {
   const s = stops(), now = goal !== null && (goal - y) * dir > 0 ? goal : scrollY;
-  const from = (dir > 0 ? [...s].reverse().find((p) => p <= now + 2) : s.find((p) => p >= now - 2)) ?? now, to = (dir > 0 ? s.find((p) => p > now + 2) : [...s].reverse().find((p) => p < now - 2)) ?? from;
+  const from = (dir > 0 ? [...s].reverse().find((p) => p <= now + 2) : s.find((p) => p >= now - 2)) ?? now, to = after(s, now, dir) ?? from;
   return { from, to, dir, counted: false, done: from === to, peak: 0, speed: 0, at };
 }
 function onPad(at: number, dy: number, dir: number) {
@@ -218,7 +231,7 @@ function onPad(at: number, dy: number, dir: number) {
   if (swipe.done) return; // (it only runs out)
   follow(dy, Math.min(swipe.from, swipe.to), Math.max(swipe.from, swipe.to));
   const moved = Math.abs(aim! - swipe.from) / Math.abs(swipe.to - swipe.from);
-  if (moved >= 1 || (moved >= WHEEL.enough && swipe.speed < swipe.peak * 0.4)) { swipe.done = true; moveTo(swipe.to, false, WHEEL.on, MOST * innerHeight); }
+  if (moved >= 1 || (moved >= WHEEL.enough && swipe.speed < swipe.peak * 0.4)) { swipe.done = true; moveTo(swipe.to, false, WHEEL.on, ONE * innerHeight); }
 }
 function onWheel(e: WheelEvent) {
   if (!steer || e.ctrlKey || e.shiftKey || e.defaultPrevented || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
@@ -226,11 +239,9 @@ function onWheel(e: WheelEvent) {
   e.preventDefault();
   const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? innerHeight : 1), dir = Math.sign(dy);
   if (!dir) return;
-  const n = notches(e, Math.abs(dy));
-  if (!n) { onPad(e.timeStamp, dy, dir); return; }
+  if (!isNotch(e, Math.abs(dy))) { onPad(e.timeStamp, dy, dir); return; }
   swipe = null;
-  stiff = WHEEL.follow;
-  follow(dir * n * Math.max(WHEEL.notch, innerHeight * WHEEL.tall));
+  turn(dir);
 }
 
 function onKey(e: KeyboardEvent) {
@@ -366,8 +377,8 @@ function tick(now: number) {
     });
     if (busy) float(true);
   }
+  if (!busy) { seenV = prevV = 0; still(); }
   if (busy) frame ||= requestAnimationFrame(tick);
-  else { seenV = prevV = 0; still(); }
 }
 function still() { x.fill(0); xv.fill(0); if (moved.length) float(false); }
 
@@ -479,15 +490,21 @@ export function startFloating(): () => void {
   return () => { floating = false; still(); layers = []; removeEventListener("touchstart", touch); removeEventListener("wheel", wheel); };
 }
 
-/** The top bar slides away on the way down the page and comes back on the way up and at the top (html.bar-away). */
+/** The top bar. Where every screen fits the window it's always there, and between the first screen and the ordinary page below the last one
+ *  it has no plate (html.bar-clear). Elsewhere it slides away on the way down the page and comes back on the way up and at the top (html.bar-away). */
 export function hideBar(): () => void {
   let last = scrollY, run = 0; // how far the page has gone in one direction
+  const whole = matchMedia(WHOLE), below = document.querySelector(".rest");
   const onMove = () => {
     const now = Math.max(0, Math.min(scrollY, maxY())), by = now - last;
     last = now;
+    root.classList.toggle("bar-clear", whole.matches && now > innerHeight * 0.5 && (below?.getBoundingClientRect().top ?? 1e9) > innerHeight * 0.5);
+    if (whole.matches) { root.classList.remove("bar-away"); return; }
     run = by * run > 0 ? run + by : by || run;
     if (now < 8 || run < -12) root.classList.remove("bar-away"); else if (run > 12) root.classList.add("bar-away");
   };
+  onMove();
   addEventListener("scroll", onMove, { passive: true });
-  return () => { removeEventListener("scroll", onMove); root.classList.remove("bar-away"); };
+  whole.addEventListener("change", onMove);
+  return () => { removeEventListener("scroll", onMove); whole.removeEventListener("change", onMove); root.classList.remove("bar-away", "bar-clear"); };
 }

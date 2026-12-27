@@ -10,11 +10,13 @@
 // Look at every one before publishing it: a mod in a picture has to be fully dressed (docs/brand/mods.json).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { APP, GAMES, SITE, js, launch, openApp, settle, sleep } from "./demo.mjs";
+import { APP, GAMES, SITE, STILL, js, launch, onlyProblems, openApp, settle, sleep } from "./demo.mjs";
 import { keep, look } from "../../docs/brand/shown.mjs";
 
 const OUT = join(SITE, "src/shots");
 const ALL = GAMES.map((g) => g.id);
+/** The games with the menu over the game, and mods with keys and options. */
+const LIVE = ALL.filter((id) => !STILL.includes(id));
 const words = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
 
@@ -61,28 +63,37 @@ async function options(page, game) {
     return true; })()`);
 }
 
-/** `size`: the window. `go`, `after`: how to get there. `crop`: page code giving the crop's left and top. `box`: its
+/** `size`: the window, `wider` in a look whose panels are narrower. `set`: page code to run first. `go`, `after`: how to get there. `crop`: page code giving the crop's left and top. `box`: its
  *  size in page pixels, a little larger than the card shows. */
 export const CROPS = [
   { name: "install", games: ALL, size: [1000, 760], go: { view: "browse" }, crop: `{ const r = document.querySelector(".gb-grid").getBoundingClientRect(); return [r.x - 10, r.y - 10]; }`, box: [690, 390] },
-  { name: "swap", games: ALL, size: [900, 640], overlay: true, after: (p) => p.until('[...document.querySelectorAll(".ov-who")][0]?.querySelector("img")?.complete', 15000),
-    crop: `{ const r = [...document.querySelectorAll(".ov-tile")].map((e) => e.getBoundingClientRect()).find((r) => r.width); return [r.x - 16, 50]; }`, box: [470, 276] },
-  { name: "fix", games: ["zzz", "ww"], size: [500, 800], go: { view: "library", tab: "problems", section: "fixes" },
-    after: async (p) => { await p.js(js.press(["Check again"])); await sleep(1500); await p.js(js.top("Fixes")); },
-    crop: `{ const h = [...document.querySelectorAll(".panel-t")].find((e) => e.textContent.startsWith("Fixes")); const r = (h.closest("section, .panel") ?? h).getBoundingClientRect(); return [r.x, r.y]; }`, box: [418, 400] },
-  // only these two have a list worth showing in the demo; it starts under the panel's long first paragraph
-  { name: "move", games: ["gi", "zzz"], size: [1060, 900], go: { view: "settings", section: "others" }, after: (p) => p.js(js.top("Mods from other managers")),
-    crop: `{ const b = [...document.querySelectorAll("button")].find((e) => e.textContent.trim() === "Bring in everything"); const h = [...document.querySelectorAll(".panel-t")].find((e) => e.textContent.startsWith("Mods from other")); const row = [...document.querySelectorAll("button")].find((e) => /^(Move mods|Bring in)$/.test(e.textContent.trim())).getBoundingClientRect(); const r = (h.closest("section, .panel") ?? h).getBoundingClientRect(); return [r.x, row.y - 12]; }`, box: [555, 262] },
-  { name: "profiles", games: ALL, size: [760, 700], go: { view: "profiles" }, crop: `{ const r = [...document.querySelectorAll("main.view *")].find((e) => e.childElementCount && /^Default/.test(e.textContent.trim()) && e.getBoundingClientRect().height > 180 && e.getBoundingClientRect().height < 330)?.getBoundingClientRect(); return [r.x - 12, r.y - 12]; }`, box: [430, 280] },
-  { name: "keys", games: ALL, size: [900, 640], overlay: true, after: (p) => p.js(js.press(["Keys"], ".ov-top")), crop: `{ return [0, 96]; }`, box: [340, 250] },
-  // not HI3: what its few mods leave in this crop isn't for a front page
-  { name: "drag", games: ALL.filter((id) => id !== "hi3"), size: [900, 700], go: { view: "library", tab: "all" }, after: dragToProfile, held: true,
+  { name: "swap", games: LIVE, size: [900, 640], overlay: true, after: async (p) => {
+    await p.until('[...document.querySelectorAll(".ov-who")][0]?.querySelector("img")?.complete', 15000);
+    await p.until('[...document.querySelectorAll(".ov-tile")].some((e) => e.getBoundingClientRect().width)', 15000); await sleep(900); },
+    crop: `{ return [0, 0]; }`, box: [620, 480] },
+  // from the views down, three cards wide
+  { name: "fix", games: ALL, size: [1000, 900], set: onlyProblems, go: { view: "library", tab: "problems" },
+    // (until a mod's own picture is there its card shows the character's, which settle takes for finished)
+    after: async (p) => { if (!await p.until('[...document.querySelectorAll(".fix-card")].every((c) => { const all = [...c.querySelectorAll("img")]; return all.length && all.every((i) => i.complete && i.src.includes("/img/ss/")); })', 30000)) throw new Error("a mod's picture never came"); },
+    crop: `{ const r = document.querySelector(".fix-tools").getBoundingClientRect(); return [r.x - 8, r.y - 4]; }`, box: [756, 684] },
+  // only these have a list worth showing in the demo; it starts under the panel's long first paragraph
+  { name: "move", games: ["gi", "zzz", "sp", "nte"], size: [1060, 900], wider: { default: 20 }, go: { view: "settings", section: "others" }, after: (p) => p.js(js.top("Mods from other managers")),
+    // from the first manager down that brings no zoom along (clips.mjs), inside the panel, whose border would be two lines down the picture
+    crop: `{ const r = [...document.querySelectorAll(".tp-imm-game")].find((e) => !e.textContent.includes("a zoom of") && [...e.querySelectorAll("button")].some((b) => /^(Move mods|Bring in)$/.test(b.textContent.trim()))).getBoundingClientRect(); return [r.x + r.width / 2 - 270, r.y - 8]; }`, box: [540, 262] },
+  { name: "profiles", games: ALL, size: [760, 700], go: { view: "profiles" },
+    after: async (p) => { if (!await p.until('[...document.querySelectorAll(".profile-card-banner")].some((e) => (e.localName === "img" ? e : e.querySelector("img"))?.naturalWidth)', 20000)) throw new Error("its banner never came"); },
+    crop: `{ const r = [...document.querySelectorAll("main.view *")].find((e) => e.childElementCount && /^Default/.test(e.textContent.trim()) && e.getBoundingClientRect().height > 180 && e.getBoundingClientRect().height < 330)?.getBoundingClientRect(); return [r.x - 12, r.y - 12]; }`, box: [430, 280] },
+  { name: "keys", games: LIVE, size: [640, 560], overlay: true, after: (p) => p.js(js.press(["Keys"], ".ov-top")), crop: `{ return [0, 48]; }`, box: [440, 290] },
+  { name: "drag", games: ALL, size: [900, 700], go: { view: "library", tab: "all" }, after: dragToProfile, held: true,
     crop: `{ const r = document.querySelectorAll(".side-p")[0].getBoundingClientRect(); return [0, r.y - 60]; }`, box: [570, 262] },
-  { name: "toggles", games: ALL, size: [620, 900], go: { view: "library", tab: "problems" }, after: options,
+  { name: "toggles", games: LIVE, size: [620, 900], go: { view: "library", tab: "problems" }, after: options,
     crop: `{ const h = ${HEAD}.getBoundingClientRect(), o = [...document.querySelectorAll(".mod-drawer .panel-t")].find((e) => e.textContent.startsWith("Options")).closest("section, .panel").getBoundingClientRect(); return [o.x - 12, h.y]; }`, box: [556, 240] },
 ];
 
-/** The windows: every game's Home in its theme, and gachamod's own look on ZZZ. */
+/** The window a crop is taken in, for a look. */
+export const sizeOf = (crop, look) => [crop.size[0] + (crop.wider?.[look] ?? 0), crop.size[1]];
+
+/** The windows: every game's Home in its theme, and gachamod's own look on ZZZ, which also stands for the other games. */
 const WINDOWS = [...ALL.map((id) => ({ id, game: id })), { id: "default", game: "zzz", theme: "default" }];
 
 const wanted = (name, game) => {
@@ -104,7 +115,7 @@ if (process.argv[1].endsWith("pictures.mjs")) {
   const run = async (name, work) => { try { await work(); } catch (e) { failed.push(`${name}: ${e.message.split("\n")[0]}`); console.log(failed.at(-1)); } };
   try {
     for (const w of WINDOWS) {
-      const win = wanted("win", w.id), crops = w.theme ? [] : CROPS.filter((c) => c.games.includes(w.id) && wanted(c.name, w.id));
+      const win = wanted("win", w.id), crops = CROPS.filter((c) => c.games.includes(w.game) && wanted(c.name, w.id));
       // the app is opened once for a game's window and all its crops, and the menu over the game once more
       if (win || crops.some((c) => !c.overlay)) await run(`win-${w.id}`, async () => {
         await openApp(page, w.game, { size: [1280, 800], scale: 1, theme: w.theme });
@@ -115,10 +126,11 @@ if (process.argv[1].endsWith("pictures.mjs")) {
       });
       let over = false;
       for (const c of [...crops].sort((a, b) => Number(!!a.overlay) - Number(!!b.overlay))) await run(`${c.name}-${w.id}`, async () => {
-        if (c.overlay && !over) { await openApp(page, w.id, { size: c.size, scale: 2, overlay: true }); over = true; }
-        else await page.size(c.size[0], c.size[1], 2);
+        if (c.overlay && !over) { await openApp(page, w.game, { size: sizeOf(c, w.id), scale: 2, overlay: true, theme: w.theme }); over = true; }
+        else await page.size(...sizeOf(c, w.id), 2);
+        if (c.set) await page.js(c.set(w.game));
         if (c.go) { await page.js(js.go(c.go)); await settle(page); }
-        if (c.after) { await c.after(page, w.id); if (!c.held) await settle(page); }
+        if (c.after) { await c.after(page, w.game); if (!c.held) await settle(page); }
         const [x, y] = await page.js(`(() => ${c.crop})()`);
         await save(`${c.name}-${w.id}`, { x, y, width: c.box[0], height: c.box[1], scale: 1 }, 82);
         if (c.held) await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 4, y: 4, button: "left", buttons: 0, clickCount: 1 });

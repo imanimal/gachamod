@@ -1,0 +1,173 @@
+/* themes/nte-shell.css: Hethereau, part 2: the window (App.tsx). Near-black with the game's name pressed into it and the
+   crimson tape across the upper corner, as behind the character page. Bars are plain black. */
+
+[data-theme="nte"] {
+  --words: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice'%3E%3Cg transform='rotate(-14 800 450)' font-family='Impact,Haettenschweiler,sans-serif' font-size='104' font-style='italic' letter-spacing='6' fill='%23fff' fill-opacity='.034'%3E%3Ctext x='-760' y='118'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='268'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-760' y='418'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='568'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-760' y='718'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='868'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3C/g%3E%3C/svg%3E");
+  --ribbon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1100 420'%3E%3Cg transform='rotate(-14 90 360)'%3E%3Ccircle cx='40' cy='350' r='46' fill='%23641a3b'/%3E%3Cpath d='M24 334 40 350 24 366M42 334 58 350 42 366' fill='none' stroke='%2345112a' stroke-width='9'/%3E%3Crect x='104' y='304' width='1300' height='92' rx='46' fill='%23641a3b'/%3E%3Ccircle cx='150' cy='350' r='30' fill='%2345112a'/%3E%3Ccircle cx='150' cy='350' r='13' fill='%23641a3b'/%3E%3Ctext x='214' y='378' font-family='Impact,Haettenschweiler,sans-serif' font-size='76' font-style='italic' letter-spacing='7' fill='%2345112a'%3ENEVERNESS TO EVERNESS%3C/text%3E%3C/g%3E%3C/svg%3E");
+  .app { background: radial-gradient(60rem 40rem at 60% 30%, #1d1d1f, transparent 70%), #121213; }
+  .titlebar, .side, .view { position: relative; z-index: 1; }
+  .backdrop { display: block; position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; contain: strict; }
+  .backdrop-wall { display: none; }
+  .backdrop::before { content: ""; position: absolute; inset: 0; background: var(--words) center / cover no-repeat; }
+  .backdrop::after { content: ""; position: absolute; left: 13rem; top: -1.5rem; width: 62rem; aspect-ratio: 1100 / 420; background: var(--ribbon) left bottom / 100% 100% no-repeat; }
+
+  /* ── title bar ── */
+  .titlebar { background: #0a0a0b; box-shadow: inset 0 -1px 0 #2c2d30; }
+  .tb-l { padding-left: 1rem; }
+  .tb-side { gap: .6rem; }
+  .brand { font-weight: 800; font-style: italic; font-size: 1.04rem; color: #f2f2f4; }
+  .crumb { margin-left: 1rem; padding-left: 1rem; color: var(--text-3); font-weight: 600; box-shadow: inset 1px 0 0 var(--line-2); }
+  .crumb-view { color: var(--text); }
+  .titlebar > .ibtn { color: var(--text-3); }
+  .tb-k, .crumb-b, .crumb-sep-b { border-radius: 999px; }
+  .tb-search { border-radius: 999px; background: var(--dots), #131314; box-shadow: inset 0 0 0 1.5px #3c3d40; }
+  .tb-search:hover { color: var(--text); box-shadow: inset 0 0 0 1.5px var(--edge); }
+  .wk { width: 44px; color: var(--text-2); }
+  .wk:hover { background: rgb(255 255 255 / .1); color: #fff; }
+  .wk-x:hover { background: #c22334; color: #fff; }
+  .gbadge { border-radius: 50%; box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 2.5px #7e7f84; font-weight: 700; }
+
+  /* ── sidebar: the character page's list. Bold words straight on the page; the open one has its sign on a pink tile ── */
+  .side { padding: .75rem .7rem .8rem .8rem; gap: .7rem; background: linear-gradient(90deg, rgb(10 10 11 / .86), rgb(10 10 11 / .62)); scrollbar-width: none; }
+  /* the phone's strip with the hunter's level */
+  .player-card { border: 0; border-radius: 12px; padding: 1.25rem .6rem .55rem; background: #161617; box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 2.5px #4a4b4f; overflow: hidden; }
+  .player-card:hover { background: #1f1f21; box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 2.5px #a9a9af; }
+  .player-banner { height: 2.3rem; background: linear-gradient(115deg, #cfe01c 0 2.9rem, #0f0f10 2.95rem); }
+  .player-card .player-av { outline: 0; box-shadow: 0 0 0 2px #161617, 0 0 0 3.5px #d9d9dc; background: var(--plate); }
+  .player-text { padding-top: 1.15rem; }
+  .player-name { font-weight: 700; color: #f2f2f4; }
+  .player-title { color: var(--text-3); }
+  .player-uid { border: 0; border-radius: 999px; background: #0a0a0b; color: var(--text-3); }
+  .side-h { color: var(--text-3); font-weight: 700; letter-spacing: 0; text-transform: none; }
+  .side-fold, .side-hk { border-radius: 999px; }
+  .side-game-cur { border-radius: 999px; background: var(--dots), #0f0f10; box-shadow: inset 0 0 0 1.5px #3c3d40; }
+  .side-game-cur:hover { background: var(--dots), #1b1b1d; box-shadow: inset 0 0 0 1.5px var(--edge-hi); }
+  .side-game-t { font-weight: 700; }
+  .side-game-add { border-radius: 50%; color: var(--text-2); box-shadow: inset 0 0 0 1.5px var(--edge); }
+  .side-g { border-radius: 50%; }
+  .side-p { border-radius: 999px; font-weight: 600; }
+  .side-p.on { background: var(--sheet-2); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--p-color, var(--edge)); }
+  .side-p-on { color: var(--pink-ink); }
+  .side-me { box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 3px #d9d9dc; }
+  .side-nav { gap: 3px; position: relative; }
+  .side[data-collapsed] { padding-inline: .45rem; }
+  .nv { position: relative; z-index: 0; padding: 0 .75rem; gap: .85rem; border-radius: 999px; color: var(--text-2); font-weight: 700; }
+  .nv .i { color: #b9b9be; }
+  .nv:hover:not(:disabled) { background: rgb(255 255 255 / .08); color: #fff; }
+  .nv:hover:not(:disabled) .i { color: #fff; }
+  .nv.on, .nv.on:hover:not(:disabled) { background: none; color: #fff; box-shadow: none; }
+  .nv.on .i, .nv.on:hover:not(:disabled) .i { color: #1a070f; }
+  /* two turned tiles, the pink one a little further round than the pale one on it */
+  .nv.on::before, .nv.on::after { content: ""; position: absolute; z-index: -1; width: 1.55rem; height: 1.55rem; left: calc(.75rem + .575em); top: 50%; margin: -.775rem 0 0 -.775rem; border-radius: 5px; animation: nteTurn var(--dur-slow) var(--ease-out); }
+  .nv.on::before { background: linear-gradient(135deg, var(--pink), #c46bff); transform: rotate(58deg) scale(1.12); }
+  .nv.on::after { background: #f4f4f6; transform: rotate(45deg); }
+  .side[data-collapsed] .nv.on::before, .side[data-collapsed] .nv.on::after { left: 50%; }
+  /* the download line keeps clear of the diamond: beside it, folded under its tip */
+  .nv { --dl-from: 2.75rem; }
+  .side[data-collapsed] .nv > .dl-share { bottom: 0; }
+  .nv-b { border-radius: 999px; background: #2c2d30; color: #ececef; font-weight: 700; }
+  .nv-b.t-bad { background: #e0202b; color: #fff; }
+  .nv-b.t-warn { background: var(--warn); color: var(--on-warn); }
+  .nv-b.t-ok { background: var(--ok); color: var(--on-ok); }
+  .nv-b.t-run { background: var(--pink); color: #1a070f; }
+  .nv-b.t-run::after { border-color: var(--pink-hi); }
+  .side-deco { display: none; }
+
+  /* ── Play: the long light pill ── */
+  .play { gap: 10px; align-items: center; padding: 4px; }
+  .play-btn.btn { height: 2.75rem; font-size: 1.14em; font-weight: 800; }
+  .play .play-more { width: 2.5rem; height: 2.5rem; border-radius: 50%; color: var(--text-2); background: #0c0c0d; box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 4px #1c1c1e; }
+  .play .play-more:hover:not(:disabled), .play .play-more.on { color: #fff; background: #1f1f21; box-shadow: inset 0 0 0 1.5px var(--edge-hi); }
+  .play.running .play-btn.is-on { opacity: 1; color: var(--bad); background: var(--dots), #0c0c0d; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bad) 60%, transparent); }
+  .play.running .play-more { color: var(--bad); }
+  .play.starting .play-btn { opacity: 1; background: #bdbdc1; }
+
+  /* ── pages: a black bar with a capsule for the name, its sign in a ringed disc ── */
+  .view { background: none; animation: nteView var(--dur-slow) var(--ease-out); scroll-padding-top: 8rem; }
+  .page { padding: 1rem 1rem 1.4rem .9rem; }
+  .page:has(> .page-h) { padding-top: 0; }
+  .page-h { position: sticky; top: 0; z-index: 6; margin: 0 -1rem 0 -.9rem; padding: .7rem 1rem .75rem 1.1rem; gap: .6rem; background: linear-gradient(180deg, rgb(10 10 11 / .97), rgb(10 10 11 / .93)); box-shadow: 0 12px 22px -12px rgb(0 0 0 / .7); }
+  .page-h-row { align-items: center; gap: .8rem; }
+  .page-h-t { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
+  .page-h h1 { position: relative; font-size: 1.24rem; font-weight: 800; font-style: italic; gap: .8rem; line-height: 1.1; height: 2.35rem; padding: 0 1.5rem 0 0; border-radius: 999px; color: #fff; align-self: center; align-items: center; background: linear-gradient(90deg, #1d1d1f, #161617); box-shadow: inset 0 0 0 1px #2c2d30; }
+  .page-h h1 .i { width: 2.35rem; height: 2.35rem; padding: .56rem; border-radius: 50%; background: #0c0c0d; box-shadow: inset 0 0 0 1.5px #4a4b4f, inset 0 0 0 4px #1c1c1e; color: #b9b9be; }
+  .page-h-sub { margin: 0; color: var(--text-3); font-size: .92em; }
+  .page-h-a { gap: .7rem; }
+  .page-h-ghost { display: none; }
+  .page-h-more { gap: .5rem; }
+  .nogame h1 { font-weight: 800; font-style: italic; color: #fff; }
+
+  /* ── command palette ── */
+  .palette { border-radius: 16px; background: rgb(18 18 19 / .98); box-shadow: 0 0 0 1.5px #56575b, var(--shadow-lg); animation: nteRise 140ms var(--ease-out); }
+  .palette-in { box-shadow: inset 0 -1px 0 var(--line-2); }
+  .palette-in input { font-weight: 600; }
+  .palette-h { color: var(--text-3); letter-spacing: 0; text-transform: none; font-weight: 700; }
+  .palette-i { border-radius: 999px; font-weight: 600; }
+  .palette-i.on { background: var(--pill); color: var(--ink); }
+  .palette-i.on > .i { color: var(--ink); }
+  .palette-i.on .palette-hint { color: #4a4b4f; }
+  .palette-img { border-radius: 6px; }
+  .palette-foot { box-shadow: inset 0 1px 0 var(--line); }
+
+  /* ── gachamod setup (src/setup): its card is one of the game's boards ── */
+  .setup-card { position: relative; }
+  .setup-card > .panel-b { border-radius: 16px; background: rgb(24 24 26 / .95); box-shadow: 0 0 0 2px #0a0a0b, 0 0 0 3.5px #56575b, 0 24px 70px rgb(0 0 0 / .6); }
+  .setup-h { font-weight: 800; font-style: italic; color: #fff; }
+  .setup-gm.card { outline-offset: -1px; }
+  .setup-app .backdrop::after { left: -3rem; top: auto; bottom: -1rem; width: 74rem; }
+
+  /* ── drop zone ── */
+  .dropzone { background: var(--scrim); backdrop-filter: blur(12px); }
+  .dropzone-card { border: 0; border-radius: 14px; background: #d9d8d4; color: #1b1b1d; --text: #1b1b1d; --text-2: #3f4044; box-shadow: 0 0 0 4px #0a0a0b, 0 0 0 6px var(--pink), var(--shadow-lg); }
+  .dropzone-card .i { color: #a30f48; }
+  .dropzone-card strong { font-weight: 800; }
+
+  &.kbd .menu-i:focus { background: var(--pill); color: var(--ink); }
+}
+
+/* ── light: the white city map ── */
+[data-theme="nte"][data-scheme="light"] {
+  --words: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice'%3E%3Cg transform='rotate(-14 800 450)' font-family='Impact,Haettenschweiler,sans-serif' font-size='104' font-style='italic' letter-spacing='6' fill='%23000' fill-opacity='.04'%3E%3Ctext x='-760' y='118'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='268'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-760' y='418'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='568'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-760' y='718'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3Ctext x='-430' y='868'%3ENEVERNESS TO EVERNESS /// NEVERNESS TO EVERNESS ///%3C/text%3E%3C/g%3E%3C/svg%3E"); --ribbon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1100 420'%3E%3Cg transform='rotate(-14 90 360)'%3E%3Ccircle cx='40' cy='350' r='46' fill='%23f8c3d6'/%3E%3Cpath d='M24 334 40 350 24 366M42 334 58 350 42 366' fill='none' stroke='%23efa9c4' stroke-width='9'/%3E%3Crect x='104' y='304' width='1300' height='92' rx='46' fill='%23f8c3d6'/%3E%3Ccircle cx='150' cy='350' r='30' fill='%23efa9c4'/%3E%3Ccircle cx='150' cy='350' r='13' fill='%23f8c3d6'/%3E%3Ctext x='214' y='378' font-family='Impact,Haettenschweiler,sans-serif' font-size='76' font-style='italic' letter-spacing='7' fill='%23efa9c4'%3ENEVERNESS TO EVERNESS%3C/text%3E%3C/g%3E%3C/svg%3E");
+  .app { background: radial-gradient(60rem 40rem at 60% 30%, #f4f4f2, transparent 70%), #e6e6e3; }
+  .titlebar { background: #f6f6f4; box-shadow: inset 0 -1px 0 #c3c3bf; }
+  .brand, .player-name { color: var(--text); }
+  .tb-search { background: var(--dots), #fff; box-shadow: inset 0 0 0 1.5px #a5a6ab; }
+  .wk:hover { background: rgb(0 0 0 / .09); color: #000; }
+  .wk-x:hover { background: #c22334; color: #fff; }
+  .side { background: linear-gradient(90deg, rgb(246 246 244 / .88), rgb(246 246 244 / .66)); }
+  .player-card { background: #fbfbfa; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #a5a6ab; }
+  .player-card:hover { background: #fff; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #1b1b1d; }
+  .player-card .player-av { box-shadow: 0 0 0 2px #fbfbfa, 0 0 0 3.5px #1b1b1d; }
+  .player-uid { background: #e6e6e3; }
+  .player-banner { background: linear-gradient(115deg, #cfe01c 0 2.9rem, #fbfbfa 2.95rem); }
+  .side-game-cur { background: var(--dots), #fbfbfa; box-shadow: inset 0 0 0 1.5px #a5a6ab; }
+  .side-game-cur:hover { background: #fff; }
+  .side-me { box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #1b1b1d; }
+  .nv .i { color: #4a4b4f; }
+  .nv:hover:not(:disabled) { background: rgb(0 0 0 / .07); color: #000; }
+  .nv:hover:not(:disabled) .i { color: #000; }
+  .nv.on, .nv.on:hover:not(:disabled) { color: #000; }
+  .nv.on::after { background: #1b1b1d; }
+  .nv.on .i, .nv.on:hover:not(:disabled) .i { color: #fff; }
+  .nv-b { background: #dcdcd8; color: #1b1b1d; }
+  .nv-b.t-bad { background: #c81d28; color: #fff; }
+  .nv-b.t-warn { background: var(--warn); color: #fff; }
+  .nv-b.t-ok { background: var(--ok); color: #fff; }
+  .nv-b.t-run { background: #c4185a; color: #fff; }
+  .play .play-more { color: #3f4044; background: #fbfbfa; box-shadow: inset 0 0 0 1.5px #8a8b90, inset 0 0 0 4px #efefed; }
+  .play .play-more:hover:not(:disabled), .play .play-more.on { color: #000; background: #fff; box-shadow: inset 0 0 0 1.5px #1b1b1d; }
+  .play.running .play-btn.is-on { background: var(--dots), #fbfbfa; }
+  .play.starting .play-btn { background: #4a4b4f; }
+  .page-h { background: linear-gradient(180deg, rgb(246 246 244 / .97), rgb(240 240 238 / .94)); box-shadow: 0 10px 20px -14px rgb(0 0 0 / .35); }
+  .page-h h1 { color: #fff; }
+  .nogame h1 { color: var(--text); }
+  .palette { background: rgb(250 250 249 / .98); box-shadow: 0 0 0 1.5px #8a8b90, var(--shadow-lg); }
+  .palette-i.on, .palette-i.on > .i { color: #fff; }
+  .palette-i.on .palette-hint { color: #cfcfd3; }
+  .setup-card > .panel-b { background: rgb(246 246 244 / .96); box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #8a8b90, 0 24px 60px rgb(0 0 0 / .3); }
+  .setup-h { color: var(--text); }
+  &.kbd .menu-i:focus { color: #fff; }
+}
+
+/* short windows: the icon is alone in the middle, so the download line runs over the diamond's tip */
+@container app (max-height: 40rem) { [data-theme="nte"] .side .nv.on > .dl-share { color: var(--pink); } }

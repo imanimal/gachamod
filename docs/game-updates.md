@@ -1,7 +1,7 @@
 # When a game gets a new version
 
 What to do when someone says "gachamod needs updating for ZZZ 3.4" (or any game and version). The goal is a release
-where mods the update broke show up as broken in Tools > Fixes and as many as possible get fixed in one click.
+where mods the update broke show up as broken in Mods › Problems and as many as possible get fixed in one click.
 
 `docs/fixers.md` has the details on every fixer, the JSON format and the upstream feeds. This file is the order to do
 things in. Work on a new `animal/` branch.
@@ -37,13 +37,14 @@ nothing changed, skip this.
 ## 3. Add the hash data
 
 Data lives in `crates/gacha-core/data/fixes/<game>.json` and is compiled into the app. Players who don't have the new
-release yet get the same changes from `curated/fixes.json` on GitHub (see "Without a release" below).
+release yet get the same changes from files on GitHub (see "Without a release" below).
 
 - Add a `versions[]` block for the new version and source: `{version, source, hashes[], rules[]}`.
 - Each hash: `old`, `new` (8 lowercase hex), `character`, `part`, `kind`, `from` (the version the old hash belonged
   to). Mark `current: true` when the new hash is in the source's live table.
 - Set `current_version` to the new version and `generated` to today.
-- Add the source to `sources[]` if it's new, with `license`, `checked` and `used`.
+- Add the source to `sources[]` if it's new, with `license`, `checked` and `used`, and to `scripts/notices/list.mjs`
+  (then `node scripts/notices.mjs`).
 - A model rebuilt so that no swap can repair it (parts split or merged, mesh redone) gets a `model_change` rule with
   `trigger_hash` (old hashes that only the old model has) and `tool` (the fixer that comes closest). Those mods show
   "Needs its author".
@@ -51,7 +52,12 @@ release yet get the same changes from `curated/fixes.json` on GitHub (see "Witho
   runs that fixer.
 - Licences: hashes and rule parameters are facts, so they can come from MIT or GPL tools (credit them in `sources[]`).
   Don't copy GPL files or code: gachamod is CC BY-ND, and GPL material can't go into it. CC BY-NC-ND fixers can't be
-  copied either: only link them in `tool`, and gachamod downloads and runs the author's own file.
+  copied either without their author's yes: only link them in `tool`, and gachamod downloads and runs the author's own file.
+- Genshin: SilentNightSound lets us use the table of Fix All Character Mods (GameBanana 16433) with credit. Download the source zip
+  of the new version, read it, then `py -3 -I -X utf8 scripts/gi-fix-table.py <the .py>` says what is in it and how it compares with
+  our own pairs, and `write=1` puts it in place of the last version. The script is never run. The tool stops when the program part
+  changed, a comment names somebody it doesn't know, or there is a new bone table: read what that does first. `out=1` takes
+  everything of it out again, should the author ask.
 - Run into the same old hash going to two different new hashes? Add it to `conflicts[]` with what was chosen.
 - Check every pair from an asset dump before adding it. Compare it with the fixer scripts for that version when
   there are any. Leave it out if the new hash belonged to another character's folder before the commit, if the old
@@ -69,18 +75,60 @@ of every mod on GameBanana and finds the pairs that changed (docs/fixers.md, "Th
 
 ### Without a release
 
-`curated/fixes.json` holds what changed since an older release: new pairs with their counts, pairs that are wrong (`wrong`) or have
-too little behind them (`off`), Endfield's index counts. The app reads the file at start, at most every 6 hours, together with the game data (`fixes/remote.rs`, the same switch
-in Settings). It only adds to what the app knows, a game whose built-in data is newer ignores it, and no mod changes until
-the player clicks a fix. One entry that doesn't fit drops the whole file.
+Players' copies read six files from `curated/` on GitHub's `main`: when gachamod starts, every 2 hours while no game runs, at once
+when a game's own files changed, and when the player presses the button under Fixes (`crates/gacha-core/src/patches.rs`, the switch
+"Game data" in Settings). GitHub's copy lags up to 5 minutes.
 
-1. Read what is new: `node work/build/mod-corpus/crawl.mjs`, then in `work/build/tools/after-install/` `crawl_inis.py`,
-   `crawl_api.py talk`, a line for the update in `succession.py` (PATCHES), `facts.py` and `talk.py mods`.
-2. `py -3 -I -X utf8 work/build/tools/after-install/update.py since=<oldest release tag players still run>` says what would go
-   in. A pair that would break mods that work now stops the script, with the reason.
-3. The same with `write=1` updates the built-in data and writes `curated/fixes.json`. Then
-   `cargo test -p gacha-core --lib -- fixes::` (the app's own word on the file).
-4. The file is live once it is on main, so commit and push it only after the owner's yes.
+| File | Says | Made |
+|---|---|---|
+| `fixes.json` | hashes that changed, pairs that are wrong (`wrong`) or have too little behind them (`off`), index counts | by the script |
+| `rules.json` | new models, changes for a fixer, bones, moved texture slots, and pairs a swap alone isn't enough for | by the script |
+| `characters.json` | new characters and outfits: names, model, body and outfit hashes | by the script |
+| `known-bad.json` | fixes, fixers and mods to stay away from (below) | by hand |
+| `games.json` | a game that came out (docs/petit-planet.md) | by hand |
+| `votes.json` | for how many players each fix worked: `{ "<fix>": { "yes": 41, "no": 4 } }`, the names at the top of `crates/gacha-core/src/votes.rs` | once a day by `.github/workflows/votes.yml` |
+
+They hold data only: no program, link, path or command. A fixer is named by its `sources[]` id, and one the player's version
+doesn't know needs a release. One entry that doesn't fit drops its file, and the copy read before stays. What GitHub says counts
+only when it is newer than the built-in data (`votes.json` has no date: the copy read last counts). New hashes and rules are treated like built-in ones: checked fixes go in by
+themselves, with a backup and Undo, the rest is offered.
+
+1. Bring this tree's data up to date (above). For pairs from mods: `node work/build/mod-corpus/crawl.mjs`, then in
+   `work/build/tools/after-install/` `crawl_inis.py`, `crawl_api.py talk`, a line for the update in `succession.py` (PATCHES),
+   `facts.py`, `talk.py mods`, and `update.py since=<last release tag> write=1`, which stops at a pair that would break mods that work.
+2. `node scripts/patches.mjs` makes the first three files from what changed since the last release (`--since <tag>` for another one,
+   `--dry-run` to only look). It says in words what players get and what waits for the release, checks every file with the app's own
+   reader, and stops when a released copy with the files would do anything else than this tree's build.
+3. Show the owner that text and `git diff curated`. After their yes, and only `curated/`, on `main`:
+   `git fetch origin main`, `git worktree add ../gachamod-main origin/main`, copy the changed files into its `curated/`, commit there,
+   `git push origin HEAD:main`, `git worktree remove ../gachamod-main`. Commit the same files on the working branch, so the next
+   release has them built in.
+4. Look at `https://raw.githubusercontent.com/imanimal/gachamod/main/curated/<file>` after 5 minutes. To take something back, publish
+   the file again without it and with a later `updated`. Deleting a file changes nothing: the last copy read stays.
+
+**A file's form never changes once a release reads it.** Every version refuses a file with a field it doesn't know, so one new field
+takes the whole file away from everybody who hasn't updated. A new field or kind of data gets a new file (and a line in `FEEDS`), and
+the old file goes on beside it. New games, sources and fixers in a file are fine, except in `fixes.json`: 1.0.0-alpha.4 refuses it for any game
+other than gi, hsr, zzz, ww and ef. That version reads only `fixes.json`.
+
+### When a fix fails for most players
+
+`votes.json` lists only fixes with 10 answers or more, and one mod by itself (`<fix>#<GameBanana id>`) once it has 10 of its own. gachamod says
+the numbers beside the fix. When it failed for more than half, it's only a possible fix: never made by itself, never by Fix all or Try all.
+Look at those: `curated/known-bad.json` below switches a fix off for good.
+
+### When a fix does harm
+
+`curated/known-bad.json` switches it off for everybody within about 2 hours. By game id:
+
+- `fixes`: `{"version":"3.5","character":"Belle"}`: gachamod's own fix for what 3.5 changed on Belle isn't made any more. Without `character`:
+  on nobody. The names are the ones in `data/fixes`. A mod that already got it keeps it: `wrong` in `fixes.json` offers those their old hash back.
+- `fixers`: `{"fixer":"<source id>"}`: neither offered nor run.
+- `mods`: `{"id":<GameBanana id>,"why":"crash","since":"3.5","before":"2026-12-30"}`: the mod says so under Fixes. `why` is `crash`, `broken` (only its
+  author can repair it) or `fix` (gachamod's fix breaks it, so it's left alone, without a word). `before`: only copies uploaded before that day.
+
+`note` on any entry is for whoever reads it next. Change `updated` (`2026-12-25T18:00Z`), run `node scripts/patches.mjs`, which finds names
+the data doesn't have, then steps 3 and 4.
 
 New characters in the update go in `crates/gacha-core/data/characters/<game>.json` (name as GameBanana spells it,
 plus `aka`).
@@ -96,7 +144,7 @@ name an outfit feed it too. `cargo test -p gacha-core` checks the ids. docs/rese
   rule (the existing tests show the shape).
 - `cargo check`, `npx tsc --noEmit`, `npm run build`.
 - If a real mod broken by the update is around (or one can be downloaded from GameBanana), put it in the Mods folder
-  and look at Tools > Fixes in `npm run app`: it should be listed with the right reason, and Fix should either swap
+  and look at Mods › Problems in `npm run app`: it should be listed with the right reason, and Fix should either swap
   the hashes or run the named fixer. Note in `docs/testing.md` what was and wasn't tried.
 
 ## 5. Update the docs

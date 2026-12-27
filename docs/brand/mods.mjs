@@ -16,7 +16,7 @@ import { launch, sleep } from "./chrome.mjs";
 const FILE = join(dirname(fileURLToPath(import.meta.url)), "mods.json");
 const API = "https://gamebanana.com/apiv11";
 /** GameBanana's game id and, where characters have their own category, that category's address part. */
-const GAMES = { gi: 8552, hsr: 18366, zzz: 19567, ww: 20357, ef: 21842, hi3: 10349, pgr: 19942, p5x: 20149, gf2: 19494, idv: 19670, ss: 23629 };
+const GAMES = { gi: 8552, hsr: 18366, zzz: 19567, ww: 20357, ef: 21842, hi3: 10349, pgr: 19942, p5x: 20149, gf2: 19494, idv: 19670, ss: 23629, sp: 24145, nte: 23012 };
 
 const [what, game, ...rest] = process.argv.slice(2);
 if (!["sheet", "keep", "add", "kept"].includes(what) || !GAMES[game]) {

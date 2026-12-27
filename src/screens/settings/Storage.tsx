@@ -686,7 +686,7 @@ function ItemActions({ game, item }: { game: GameId | null; item: StorageItem })
         t("No old logs to clear. The logs in use stay"), t("Clear old"))}
       <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "logs" })} title={t("Opens Settings, Feedback and privacy: Log files")}>{t("Log settings")}</Button>
     </>;
-    case "fixers": return <Button size="sm" variant="ghost" onClick={() => openProblems("fixes")} title={t("Opens Mods › Problems › Fixes")}>{t("Open Fixes")}</Button>;
+    case "fixers": return <Button size="sm" variant="ghost" onClick={() => openProblems("fixers")} title={t("Opens the fixers in Mods › Problems")}>{t("Open fixers")}</Button>;
     case "ai": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "set-ai-key" })} title={t("Opens Settings, AI helper: API keys")}>{t("AI helper settings")}</Button>;
     case "login": return <Button size="sm" variant="ghost" onClick={() => go({ view: "settings", section: "account" })} title={t("Opens Settings, GameBanana: signing out deletes the sign-in")}>{t("GameBanana settings")}</Button>;
     case "setup": return clear("setup", null, false, t("Deletes files left by an XXMI Launcher install that stopped part way"), t("Deleting the files the XXMI Launcher install left"),

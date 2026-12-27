@@ -1,13 +1,13 @@
 /* The Testing page, the sandbox bar and the feedback form's picture and "also sends" line. Layout only; colours are
    theme tokens, but for the sandbox bar, which looks the same in every theme. */
 
-/* a sandbox copy: a bar across the top, the window under it */
+/* a sandbox copy: a bar along the bottom, the window over it. Not on top, where it covers the window's own buttons */
 :root[data-sandbox] { --sandbox-h: 1.75rem; }
-:root[data-sandbox] .app { height: calc(100vh - var(--sandbox-h)); margin-top: var(--sandbox-h); }
-:root[data-sandbox] .overlay { top: calc(var(--title-h, 42px) + var(--sandbox-h)); }
+:root[data-sandbox] .app { height: calc(100vh - var(--sandbox-h)); }
+:root[data-sandbox] :is(.overlay, .first) { bottom: var(--sandbox-h); }
 .sandbox-bar {
   --bar: #f7a928; --bar-ink: #1a1200;
-  position: fixed; inset: 0 0 auto; z-index: 60; height: var(--sandbox-h); display: flex; align-items: center; gap: var(--s-3);
+  position: fixed; inset: auto 0 0; z-index: 60; height: var(--sandbox-h); display: flex; align-items: center; gap: var(--s-3);
   padding: 0 var(--s-3); background: var(--bar); color: var(--bar-ink); font-size: var(--t-small); white-space: nowrap;
 }
 .sandbox-bar-t { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
@@ -21,7 +21,7 @@
 .testing .dialog-b { display: flex; flex-direction: column; gap: var(--s-4); }
 .testing-here { margin: 0; color: var(--text-2); }
 .testing-rows { display: flex; flex-direction: column; gap: var(--s-3); margin-top: var(--s-3); }
-.testing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem) auto; align-items: end; gap: var(--s-3); }
+.testing-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 26rem) auto; align-items: end; gap: var(--s-3); }
 .testing-row > div:first-child { display: flex; flex-direction: column; gap: var(--s-1); }
 .testing-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
 .testing-recent { margin-top: var(--s-3); }

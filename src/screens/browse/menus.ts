@@ -10,6 +10,7 @@ import { showInMods } from "../library/reveal";
 import { onCharacterPage } from "../../lib/here";
 import { rare, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { flagCreator, installLatest, openCreator, openExternal, wantFiles, withCreator } from "./actions";
+import { choiceButton, choiceKind, choiceTip } from "./choiceWords";
 import { copyLink, copyModLink, copyModName, gbMemberUrl, gbModUrl } from "./links";
 import { gbOutfitItem, setOn } from "../library/actions";
 import { libIndexNow, openBrowse, openGbMod } from "./state";
@@ -96,12 +97,12 @@ export function gbModItems(game: Parameters<typeof libIndexNow>[0], card: GbCard
       ? { label: t("Turn off"), icon: "power", onClick: () => void setOn(game, inst.filter((m) => m.enabled), false) }
       : { label: t("Turn on"), icon: "power", onClick: () => void setOn(game, [inst[0]!], true) },
     foreign ? null
-      : q?.state === "needsChoice" ? { label: q.home ? t("Pick the mod") : t("Pick parts"), icon: "layers", title: q.home ? t("This goes into one of your mods. Pick which one") : t("The file holds several mods. Pick which to install"), onClick: () => openVariantPicker(q.id) }
+      : q?.state === "needsChoice" ? { label: choiceButton(choiceKind(q)), icon: "layers", title: choiceTip(choiceKind(q)), onClick: () => openVariantPicker(q.id) }
       : q ? { label: t("Show in Downloads"), icon: "downloads", title: q.state === "installing" ? t("Installing it now") : q.state === "waiting" ? t("Waiting for the downloads before it") : t("Downloading it now"), onClick: () => go("downloads") }
       : upd ? { label: t("Update"), icon: "update", title: t("Download the newest file. Options, tags, and on/off state stay"), onClick: () => latest(upd.id) }
       : inst?.[0] ? null
       : arch ? { label: t("Reinstall"), icon: "install", title: t("Download it again. Your settings for it come back"), onClick: () => latest(undefined, true) }
-      : { label: t("Install latest"), icon: "install", title: t("Download and install the newest file"), onClick: () => latest() },
+      : { label: t("Install"), icon: "install", title: t("Install the file most players take"), onClick: () => latest() },
     foreign || !inst?.[0] ? null : { label: t("Show in Mods"), icon: "mods", onClick: () => showInMods(game, inst[0]!) },
     // the mod page has its own heart
     foreign || inDrawer || !inst?.[0] || own ? null : { label: t("Like on GameBanana"), icon: "heart", checked: isLiked(card.id), keys: "L",

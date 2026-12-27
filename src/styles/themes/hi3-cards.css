@@ -38,6 +38,7 @@
   .portraits > .portrait::before { content: attr(data-on); position: absolute; z-index: 1; left: -.5rem; bottom: -.28rem; width: 2.35rem; height: 2.25rem; padding-top: .58rem; transform: skewX(var(--lean)); background: var(--star-b) center / contain no-repeat;
     color: #4a2a00; font: 400 .92rem / 1 var(--font-num); text-align: center; pointer-events: none; }
   .portraits > .portrait[data-on]::before { background-image: var(--star); }
+  .roster-broken { background: var(--alert); color: #fff; }
   .roster-owned { z-index: 1; top: -.3rem; left: .5rem; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: #1f9a63; color: #fff; box-shadow: 0 0 0 2px #fff; transform: skewX(var(--lean)); }
 
   /* without mods: greyed, a padlock half over the frame, a puzzle piece in the strip */

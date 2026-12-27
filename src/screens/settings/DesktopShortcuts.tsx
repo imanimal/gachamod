@@ -85,7 +85,7 @@ export function DesktopShortcutsSection() {
   );
 }
 
-/** Closing the window: keep gachamod in the tray, or quit. The first close asks (shell/CloseAsk.tsx). */
+/** Closing the window: keep gachamod in the tray, or quit. */
 export function BackgroundSection() {
   const keep = backgroundPref.use();
   return (

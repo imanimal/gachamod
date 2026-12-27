@@ -65,11 +65,11 @@ function Stage({ season, gone }: { season: Season | null; gone: () => void }) {
     const accent = () => { probe.style.color = "var(--sig, var(--accent))"; el.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; };
     let sized = "", themed = "", aired = "";
     const size = () => {
-      const b = el.getBoundingClientRect(), w = el.clientWidth, h = el.clientHeight, q = b.width ? w / b.width : 1;
-      const bar = document.querySelector(".app > .titlebar")?.getBoundingClientRect(), page = document.querySelector(".app > .view")?.getBoundingClientRect();
+      // by the layout, not by what is on the screen: during the opening the app is a small tilted picture somewhere in the scene
+      const at = (s: string) => { const part = document.querySelector<HTMLElement>(s); if (!part) return null; let x = 0, y = 0; for (let n: HTMLElement | null = part; n; n = n.offsetParent as HTMLElement | null) { x += n.offsetLeft; y += n.offsetTop; } return { x, y, w: part.offsetWidth, h: part.offsetHeight }; };
+      const w = el.clientWidth, h = el.clientHeight, bar = at(".app > .titlebar");
       if (!w || !h) return;
-      const m: StageMessage = { is: "size", w, h, dpr: devicePixelRatio, ledge: Math.round(((bar?.bottom ?? 42) - b.top) * q),
-        pane: page ? { x: (page.left - b.left) * q, y: (page.top - b.top) * q, w: page.width * q, h: page.height * q } : { x: 0, y: 0, w, h } };
+      const m: StageMessage = { is: "size", w, h, dpr: devicePixelRatio, ledge: bar ? bar.y + bar.h : 42, pane: at(".app > .view") ?? { x: 0, y: 0, w, h } };
       if (sized !== (sized = JSON.stringify(m))) tell(m);
     };
     const scene = () => {

@@ -10,6 +10,7 @@ import { showsPage } from "./here";
 import { currentGame, currentRoute, go, type Route } from "./store";
 import { toast, toastHelper, type ToastAction } from "../ui/toast";
 import { english, t } from "./i18n";
+import { CAN_TEST } from "./testing";
 import { sectionOf } from "../screens/settings/settingsSearch";
 
 /** The page each button opens, to leave the button off while that page shows. */
@@ -36,7 +37,7 @@ function buttonFor(en: string): ToastAction | undefined {
 const PLACES: Array<[RegExp, ToastAction]> = [
   [/signed out of GameBanana|Sign in again in Settings/i, { label: t("GameBanana settings"), run: settings("account") }],
   [/IMM manages this mod|No Reload Mod Manager (manages|picks)/i, { label: t("Move mods"), run: settings("others") }],
-  [/XXMI Launcher isn't installed|XXMI Launcher's exe is missing|prefix to put XXMI Launcher in/i, { label: t("XXMI Launcher settings"), run: settings("xxmi") }],
+  [/XXMI Launcher isn't installed|prefix to put XXMI Launcher in/i, { label: t("XXMI Launcher settings"), run: settings("xxmi") }],
   // Linux: nothing to run a Windows program with (gacha-core wine.rs)
   [/no Wine or Proton to start/i, { label: t("Wine and Proton"), run: settings("runner") }],
   [/Open XXMI Launcher (once|and)|Set it in XXMI Launcher|launch in XXMI Launcher|Only XXMI Launcher can/i,
@@ -49,7 +50,7 @@ const PLACES: Array<[RegExp, ToastAction]> = [
   [/hardware acceleration/i, { label: t("Hardware acceleration"), run: settings("set-gpu") }],
   // an update that didn't download or install (commands/app.rs)
   [/releases page on GitHub/i, { label: t("Open releases"), run: () => { shell.openUrl(RELEASES).catch((e) => { toast(errorText(e), true); }); } }],
-  [/game folder (isn't set|is gone)|game folder again in Settings|loader folder in Settings|yet\. Settings, Games|isn't set up|Set up a game first/i,
+  [/game folder (isn't set|is gone)|game folder again in Settings|loader folder in Settings|Settings, Games|isn't set up|Set up a game first/i,
     { label: t("Game folders"), run: settings("games") }],
   [/Hide adult mods from the chatbot/i, { label: t("AI helper settings"), run: settings("set-ai-adult") }],
   [/Key list in game/i, { label: t("Key list settings"), run: settings("keylist") }],
@@ -57,10 +58,14 @@ const PLACES: Array<[RegExp, ToastAction]> = [
   [/can't open the skin menu\. Pick another key/i, { label: t("Switch skins in game"), run: settings("ingame") }],
   [/can't show the key list\. Pick another key/i, { label: t("Key list settings"), run: settings("keylist") }],
   [/can't switch profiles\. Pick another key/i, { label: t("Hotkey settings"), run: settings("hotkeys") }],
-  [/Tester options in Settings/i, { label: t("Tester options"), run: settings("set-tester") }],
+  ...(CAN_TEST ? [[/Tester options in Settings/i, { label: t("Tester options"), run: settings("set-tester") }] satisfies [RegExp, ToastAction]] : []),
   [/exclusive fullscreen.*window mode/i, { label: t("Launch options"), run: settings("launch") }],
-  [/Different exe in Launch options/i, { label: t("Launch options"), run: settings("launch") }],
+  [/(Different exe|pre-launch command) in Launch options/i, { label: t("Launch options"), run: settings("launch") }],
   [/Restart Steam when Play needs it|Steam restarted first|through Steam, since the Steam copy|FPS limit was .+, now /i, { label: t("Launch options"), run: settings("launch") }],
+  // a ReShade preset that came as a download (gacha-core install.rs)
+  [/Settings, ReShade/i, { label: t("ReShade"), run: settings("filters") }],
+  [/Settings, In game/i, { label: t("Switch skins in game"), run: settings("ingame") }],
+
   [/Settings, Appearance/i, { label: t("Appearance"), run: settings("appearance") }],
   [/Settings, Custom themes/i, { label: t("Custom themes"), run: settings("themes") }],
   // a mod that moved or went away outside gachamod ("Jane's folder is gone. Rescan to refresh the list"), or a list that

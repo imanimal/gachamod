@@ -152,20 +152,22 @@ fn start_copy(root: &Path, tests: &Path) -> Result<()> {
     }
 }
 
-/// Make a sandbox and start a copy of gachamod in it. `kind`: "fresh" (`games`, every XXMI game when empty), "from"
-/// (`manager`'s fake library for `games[0]`), or "copy" (a copy of the real folder `from` as `games[0]`'s Mods).
+/// Make a sandbox and start a copy of gachamod in it. `kind`: "fresh" (`games`, every one when empty, on a PC that `has`
+/// this much), "from" (`manager`'s fake library for `games[0]`), or "copy" (a copy of the real folder `from` as
+/// `games[0]`'s Mods).
 #[tauri::command]
-pub async fn sandbox_start(st: State<'_, AppState>, kind: String, games: Vec<String>, manager: Option<String>, from: Option<String>) -> Result<Made> {
+pub async fn sandbox_start(st: State<'_, AppState>, kind: String, games: Vec<String>, has: Option<sandbox::Has>, manager: Option<String>, from: Option<String>) -> Result<Made> {
     let tests = tests_home(&st.data_dir);
+    let has = has.unwrap_or_default();
     blocking_job("sandbox_start", move || {
         let tag = match kind.as_str() {
-            "fresh" => format!("fresh-{}", if games.len() == 1 { games[0].as_str() } else { "all" }),
+            "fresh" => sandbox::fresh_tag(&games, has),
             "from" => format!("{}-{}", manager.as_deref().unwrap_or("none"), games.first().map(String::as_str).unwrap_or("")),
             _ => format!("copy-{}", games.first().map(String::as_str).unwrap_or("")),
         };
         let root = sandbox::new_root(&sandbox::base(), &tag)?;
         let made = match kind.as_str() {
-            "fresh" => sandbox::make_fresh(&root, &games),
+            "fresh" => sandbox::make_fresh(&root, &games, has),
             "from" => sandbox::make_from(&root, manager.as_deref().unwrap_or_default(), games.first().map(String::as_str)),
             "copy" => match (games.first(), from) {
                 (Some(g), Some(f)) => sandbox::make_copy(&root, g, Path::new(&f)),
@@ -327,6 +329,38 @@ pub async fn shortcuts_follow(st: State<'_, AppState>, game: String) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This test program started again as a sandbox copy, which is one from its first moment to its last.
+    #[test]
+    fn a_sandbox_copy_refuses_what_reaches_the_pc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "commands::report::tests::in_a_sandbox_copy"])
+            .env(sandbox::ENV, tmp.path()).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "a_sandbox_copy_refuses_what_reaches_the_pc starts it"]
+    fn in_a_sandbox_copy() {
+        use tauri::async_runtime::block_on;
+        // before anything that would touch the PC
+        assert!(sandbox::on());
+        let no = |r: Option<gacha_core::Error>| r.map(|e| e.to_string());
+        assert_eq!(no(block_on(shortcuts_remove(shortcuts::Kind::App)).err()).as_deref(), Some(sandbox::NO_SHORTCUTS));
+        assert_eq!(no(block_on(shortcuts_remove_game("zzz".into())).err()).as_deref(), Some(sandbox::NO_SHORTCUTS));
+        assert_eq!(no(block_on(admin_set_always(true)).err()).as_deref(), Some(sandbox::NO_ADMIN));
+        assert_eq!(no(crate::commands::system::setup_open().err()).as_deref(), Some(sandbox::NO_SETUP));
+        assert!(no(block_on(crate::cli::cli_set_path(true)).err()).is_some_and(|e| e.contains("PATH")));
+        assert!(no(block_on(crate::cli::cli_terminal()).err()).is_some_and(|e| e.contains("terminal")));
+        #[cfg(windows)]
+        assert!(crate::own_setup::find().is_none() && crate::own_setup::install("1.2.3", b"MZ", false).is_err());
+        // these need the whole program around them, so the refusal is looked for in their first lines
+        for (file, name) in [(include_str!("app.rs"), "app_update_install"), (include_str!("report.rs"), "shortcuts_create"), (include_str!("report.rs"), "shortcuts_create_game")] {
+            let body = file.split_once(&format!("pub async fn {name}(")).unwrap().1;
+            assert!(body.lines().take(4).any(|l| l.contains("sandbox::refuse(")), "{name}");
+        }
+    }
 
     /// A checklist that can't be read is set aside before the page starts an empty one, and never over an earlier one.
     #[test]

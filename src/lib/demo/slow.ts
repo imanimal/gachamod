@@ -7,6 +7,7 @@ import { drawRing } from "../../ui/ring";
 import { pressNow, pressesNow } from "../clickWait";
 import { currentGame, currentRoute, go, setGame } from "../store";
 import { demoDb } from "./db";
+import { firstScenario } from "./scenario";
 import { onCallDone, paceDemo } from "../tauri";
 
 let ms = 0;
@@ -45,7 +46,8 @@ export function installSlow() {
   if (typeof window === "undefined") return;
   paceDemo((cmd) => { running++; return ms ? held(cmd) : null; });
   onCallDone(() => { running--; });
-  const real = window.fetch.bind(window);
+  // the "nothing" PC has no connection either (scenario.ts)
+  const real = firstScenario === "nothing" ? () => Promise.reject(new TypeError("Failed to fetch")) : window.fetch.bind(window);
   window.fetch = (r, init) => {
     running++;
     const answer = ms ? held(urlOf(r)).catch(() => { throw new TypeError("Failed to fetch"); }).then(() => real(r, init)) : real(r, init);

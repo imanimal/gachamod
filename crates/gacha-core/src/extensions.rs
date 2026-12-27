@@ -9,8 +9,8 @@
 //! app's own code (extensions/manage.rs).
 //!
 //! What the player said yes to and what they took away again is kept beside each package (`State::agreed`,
-//! `State::taken`), one key per permission (`keys`). A package that asks for something they haven't said yes to is off
-//! until they do, whether it came from a list, a file, a linked folder or the AI helper.
+//! `State::taken`), one key per permission and per needed app (`keys`). A package that asks for something they haven't said
+//! yes to is off until they do, whether it came from a list, a file, a linked folder or the AI helper.
 //!
 //! Installed packages live in `<data>/extensions/<id>/`. A folder linked for development (`link_folder`) is served
 //! from where it is. Ones made with the AI helper are linked too, from `<data>/extensions-made/<id>/`
@@ -75,15 +75,25 @@ impl Permissions {
 /// and other extensions aren't here on purpose: no extension gets those.
 pub const ABILITIES: [&str; 5] = ["mods", "options", "profiles", "install", "menu"];
 
-/// Each permission by itself: "library", "player", "net:https://api.example.com", "files:%appdata%\\x", "manage:mods".
-pub fn keys(p: &Permissions) -> Vec<String> {
+/// Each permission by itself: "library", "player", "net:https://api.example.com", "files:%appdata%\\x", "manage:mods", and
+/// each app a package works with (`app_key`).
+pub fn keys(p: &Permissions, needs: &[NeededApp]) -> Vec<String> {
     let mut out = Vec::new();
     if p.library { out.push("library".to_string()); }
     if p.player { out.push("player".to_string()); }
     out.extend(p.net.iter().map(|o| format!("net:{o}")));
     out.extend(p.files.iter().map(|f| format!("files:{}", folder_key(f))));
     out.extend(p.manage.iter().map(|a| format!("manage:{a}")));
+    out.extend(needs.iter().map(app_key));
     out
+}
+
+/// A needed app with everything that decides what starts and where people are sent to get it, so a yes to one program or
+/// link is no yes to another under the same name. extensionPerms.ts `appKey` makes the same one.
+fn app_key(a: &NeededApp) -> String {
+    let mut parts = vec![a.name.as_str(), a.open.as_deref().unwrap_or(""), a.uninstall_name.as_deref().unwrap_or(""), a.url.as_deref().unwrap_or("")];
+    parts.extend(a.paths.iter().map(String::as_str));
+    format!("app:{}", serde_json::json!(parts))
 }
 
 /// `p` without the ones in `taken`.
@@ -225,10 +235,11 @@ pub fn expand_env(raw: &str) -> Option<PathBuf> {
     let (var, tail) = rest.split_once('%')?;
     let var = var.to_ascii_uppercase();
     if !ENV_ROOTS.contains(&var.as_str()) { return None; }
-    let base = std::env::var_os(&var)?;
+    // a sandbox copy has its own apps, none
+    let base = crate::sandbox::env_dir(&var)?;
     let tail = tail.trim_start_matches('\\');
     let rel = if tail.is_empty() { PathBuf::new() } else { safe_relative(tail)? };
-    Some(PathBuf::from(base).join(rel))
+    Some(base.join(rel))
 }
 
 fn env_path_ok(raw: &str) -> bool {
@@ -333,7 +344,7 @@ pub fn check(mut m: Manifest, root: Option<&Path>) -> Result<Manifest> {
     }
     for a in &mut m.needs {
         a.name = a.name.trim().to_string();
-        if a.name.is_empty() { return Err(bad("Each app in \"needs\" needs a name")); }
+        if a.name.is_empty() || a.name.chars().count() > 60 { return Err(bad("Each app in \"needs\" needs a name of up to 60 characters")); }
         if let Some(u) = &a.url { if !https(u) { return Err(bad(format!("The link to {} must be https", a.name))); } }
         if let Some(p) = a.paths.iter().find(|p| !env_path_ok(p)) { return Err(bad(format!("\"{p}\" must start with %LOCALAPPDATA%, %PROGRAMFILES%, or another known folder"))); }
         if let Some(r) = &a.running {
@@ -376,18 +387,18 @@ struct State {
 }
 
 /// The permissions the player said yes to. For a package installed before gachamod kept them that is all of its own but
-/// the ones to change things, which the card never showed then.
+/// the ones to change things and what starts other apps, which the card never showed then.
 fn agreed_to(st: Option<&State>, m: Option<&Manifest>) -> Vec<String> {
     match st.and_then(|s| s.agreed.clone()) {
         Some(a) => a,
-        None => m.map(|m| keys(&m.permissions)).unwrap_or_default().into_iter().filter(|k| !k.starts_with("manage:")).collect(),
+        None => m.map(|m| keys(&m.permissions, &[])).unwrap_or_default().into_iter().filter(|k| !k.starts_with("manage:")).collect(),
     }
 }
 
 /// What a package asks for that the player hasn't said yes to.
 fn pending(m: &Manifest, st: Option<&State>) -> Vec<String> {
     let agreed = agreed_to(st, Some(m));
-    keys(&m.permissions).into_iter().filter(|k| !agreed.contains(k)).collect()
+    keys(&m.permissions, &m.needs).into_iter().filter(|k| !agreed.contains(k)).collect()
 }
 
 fn states(db: &Db) -> BTreeMap<String, State> { db.setting_json(STATE_SETTING).ok().flatten().unwrap_or_default() }
@@ -523,7 +534,7 @@ fn and_yes(mut agreed: Vec<String>, yes: &[String]) -> Vec<String> {
 pub fn allow(db: &Db, data_dir: &Path, id: &str, key: &str, on: bool) -> Result<()> {
     let e = get(db, data_dir, id)?;
     let m = e.manifest.ok_or_else(|| bad(e.problem.unwrap_or_default()))?;
-    if !keys(&m.permissions).iter().any(|k| k == key) { return Err(bad(format!("{} doesn't ask for that", m.name))); }
+    if !keys(&m.permissions, &m.needs).iter().any(|k| k == key) { return Err(bad(format!("{} doesn't ask for that", m.name))); }
     let mut st = states(db);
     let s = st.entry(id.to_string()).or_insert_with(|| State { on: true, at: db::now(), ..Default::default() });
     s.taken.retain(|k| k != key);
@@ -569,9 +580,9 @@ fn purge_trash(data_dir: &Path) {
     }
 }
 
-/// Put a staged package (a checked folder in staging) in place, replacing an installed one. `off` puts it in turned off.
-/// `yes`: the permissions the player said yes to for it, on top of the ones they had for the version it replaces.
-fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>, off: bool, yes: &[String]) -> Result<InstallResult> {
+/// Put a staged package (a checked folder in staging) in place, replacing an installed one. `yes`: the permissions the
+/// player said yes to for it, on top of the ones they had for the version it replaces.
+fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<String>, yes: &[String]) -> Result<InstallResult> {
     let mut st = states(db);
     if st.get(&m.id).is_some_and(|s| s.path.is_some()) {
         return Err(Error::Conflict(format!("{} is linked to a folder for development. Unlink it first", m.name)));
@@ -598,7 +609,7 @@ fn place(db: &Db, data_dir: &Path, staged: &Path, m: &Manifest, from: Option<Str
         if let Some(key) = &replaced { let _ = crate::platform::rename_new(&trash_root(data_dir).join(key), &dest); }
         return Err(e);
     }
-    let on = !off && st.get(&m.id).is_none_or(|s| s.on);
+    let on = st.get(&m.id).is_none_or(|s| s.on);
     st.insert(m.id.clone(), State { on, from, at: db::now(), path: None, agreed: Some(agreed), taken });
     save_states(db, &st)?;
     Ok(InstallResult { extension: entry(data_dir, &m.id, st.get(&m.id)), replaced })
@@ -661,42 +672,23 @@ pub fn unpack(zip_path: &Path, dest: &Path) -> Result<PathBuf> {
 /// A `permissions.files` entry, compared without case, slash style or a trailing slash.
 fn folder_key(f: &str) -> String { f.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase() }
 
-/// Whether `wide` reaches something `narrow` doesn't: a permission or another app.
-fn asks_more(wide: &Permissions, wide_needs: &[&str], narrow: &Permissions, narrow_needs: &[&str]) -> bool {
-    let files: Vec<String> = narrow.files.iter().map(|f| folder_key(f)).collect();
-    (wide.library && !narrow.library) || (wide.player && !narrow.player)
-        || wide.manage.iter().any(|a| !narrow.manage.contains(a))
-        || wide.net.iter().any(|o| !narrow.net.contains(o))
-        || wide.files.iter().any(|f| !files.contains(&folder_key(f)))
-        || wide_needs.iter().any(|n| !narrow_needs.contains(n))
-}
-
-/// Install a package zip. `expect` is what a repo listed for it: a package whose id, version, kind or permissions
-/// say otherwise is refused, so the card people read before installing is what they get. `yes`: the permissions they
-/// said yes to (`keys`). An update that asks for more than that and the installed version did, or for another app, goes
-/// in turned off, and the result says so (`enabled` is false).
+/// Install a package zip. `expect` is what a repo listed for it: a package whose id, version, kind, permissions or needed
+/// apps say otherwise is refused, so the card people read before installing is what they get. `yes`: the permissions they
+/// said yes to (`keys`). An update that asks for more than that and the installed version did, or for another app, program
+/// or link, goes in turned off, and the result says so (`enabled` is false).
 pub fn install_zip(db: &Db, data_dir: &Path, zip_path: &Path, expect: Option<&IndexEntry>, from: Option<String>, yes: &[String]) -> Result<InstallResult> {
     let stage = new_staging(data_dir, "zip")?;
     let result = (|| {
         let dir = unpack(zip_path, &stage)?;
         let m = read_manifest(&dir)?;
-        let needs: Vec<&str> = m.needs.iter().map(|a| a.name.as_str()).collect();
-        let mut off = false;
         if let Some(e) = expect {
             if m.id != e.id || m.version != e.version { return Err(bad(format!("The download is {} {} but the repo listed {} {}", m.id, m.version, e.id, e.version))); }
-            let listed: Vec<&str> = e.needs.iter().map(|n| n.name.trim()).collect();
-            if m.kind() != e.kind || asks_more(&m.permissions, &needs, &e.permissions, &listed) {
+            let listed = keys(&e.permissions, &e.needs);
+            if m.kind() != e.kind || keys(&m.permissions, &m.needs).iter().any(|k| !listed.contains(k)) {
                 return Err(bad(format!("The download of {} asks for more than the repo listed, so it wasn't installed", m.name)));
             }
-            let st = states(db);
-            if st.get(&m.id).is_some_and(|s| s.on && s.path.is_none()) {
-                if let Ok(old) = read_manifest(&root(data_dir).join(&m.id)) {
-                    let had: Vec<&str> = old.needs.iter().map(|a| a.name.as_str()).collect();
-                    off = needs.iter().any(|n| !had.contains(n));
-                }
-            }
         }
-        place(db, data_dir, &dir, &m, from, off, yes)
+        place(db, data_dir, &dir, &m, from, yes)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
@@ -736,7 +728,7 @@ pub fn install_folder(db: &Db, data_dir: &Path, folder: &Path, yes: &[String]) -
             if count > MAX_FILES || total > MAX_UNPACKED { return Err(bad("That folder is too big for a package (2000 files, 64 MB)")); }
             fs::copy(e.path(), &t)?;
         }
-        place(db, data_dir, &dest, &m, None, false, yes)
+        place(db, data_dir, &dest, &m, None, yes)
     })();
     let _ = fs::remove_dir_all(&stage);
     result
@@ -782,7 +774,7 @@ pub fn restore(db: &Db, data_dir: &Path, key: &str) -> Result<InstallResult> {
     let prev = st.get(id).and_then(|s| s.from.clone());
     // it comes back with what the player had said yes to for it, and without what they took away
     let (agreed, taken) = (agreed_to(st.get(id), Some(&m)), st.get(id).map(|s| s.taken.clone()).unwrap_or_default());
-    let r = place(db, data_dir, &from, &m, prev, false, &agreed)?;
+    let r = place(db, data_dir, &from, &m, prev, &agreed)?;
     if taken.is_empty() { return Ok(r); }
     let mut st = states(db);
     if let Some(s) = st.get_mut(id) { s.taken = taken; }
@@ -847,10 +839,7 @@ fn storage_path(data_dir: &Path, id: &str) -> PathBuf { data_dir.join("extension
 
 pub fn storage_get(data_dir: &Path, id: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
     if !valid_id(id) { return Err(bad("No such extension")); }
-    match fs::read_to_string(storage_path(data_dir, id)) {
-        Ok(t) => Ok(serde_json::from_str(&t).unwrap_or_default()),
-        Err(_) => Ok(Default::default()),
-    }
+    crate::xxmi::read_own(&storage_path(data_dir, id))
 }
 
 /// Saved data files as (id, path, bytes).
@@ -1071,9 +1060,11 @@ pub struct AppStatus {
     pub can_open: bool,
 }
 
-/// Find each app a package needs (files, then Windows' installed apps). `running` is filled by `check_running`.
+/// Find each app a package needs (files, then Windows' installed apps). `running` is filled by `check_running`. One the
+/// player took away isn't looked for.
 pub fn find_apps(m: &Manifest) -> Vec<AppStatus> {
     m.needs.iter().map(|a| {
+        if m.taken.contains(&app_key(a)) { return AppStatus { name: a.name.clone(), url: a.url.clone(), required: a.required, installed: false, path: None, running: None, can_open: false }; }
         let mut path = a.paths.iter().filter_map(|p| expand_env(p)).find(|p| p.exists()).map(|p| p.to_string_lossy().into_owned());
         let mut installed = path.is_some();
         if !installed {
@@ -1086,10 +1077,10 @@ pub fn find_apps(m: &Manifest) -> Vec<AppStatus> {
     }).collect()
 }
 
-/// Ask each app's `running` URL (half a second each).
+/// Ask each app's `running` URL (half a second each), unless the player took away the app or the site it's on.
 pub async fn check_running(m: &Manifest, apps: &mut [AppStatus]) {
     for (a, s) in m.needs.iter().zip(apps.iter_mut()) {
-        let Some(url) = &a.running else { continue };
+        let Some(url) = a.running.as_ref().filter(|u| !m.taken.contains(&app_key(a)) && allowed_url(m, u).is_ok()) else { continue };
         let ok = match ext_client(true) {
             Ok(c) => c.get(url).timeout(std::time::Duration::from_millis(600)).send().await.is_ok(),
             Err(_) => false,
@@ -1099,9 +1090,11 @@ pub async fn check_running(m: &Manifest, apps: &mut [AppStatus]) {
 }
 
 /// What to start to open an app a package needs: its own link, or the exe that was found. Only an app that is
-/// installed, and never a program inside gachamod's data folder, where packages (and their files) are unpacked.
+/// installed and that the player didn't take away, and never a program inside gachamod's data folder, where packages (and
+/// their files) are unpacked.
 pub fn open_target(m: &Manifest, data_dir: &Path, name: &str) -> Result<String> {
     let a = m.needs.iter().find(|a| a.name == name).ok_or_else(|| bad(format!("{} doesn't list {name}", m.name)))?;
+    if m.taken.contains(&app_key(a)) { return Err(taken_away(m)); }
     let s = find_apps(&Manifest { needs: vec![a.clone()], ..m.clone() }).remove(0);
     if !s.installed { return Err(bad(format!("{name} isn't installed"))); }
     if let Some(o) = &a.open { return Ok(o.clone()); }
@@ -1116,33 +1109,29 @@ pub fn open_target(m: &Manifest, data_dir: &Path, name: &str) -> Result<String> 
     }
 }
 
-#[cfg(windows)]
 fn uninstall_lookup(name: &str) -> Option<String> {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
+    use crate::registry::{open, Hive};
     let want = name.trim().to_lowercase();
     if want.is_empty() { return None; }
     let keys = [
-        (HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (Hive::User, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (Hive::Machine, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (Hive::Machine, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
     ];
     for (hive, path) in keys {
-        let Ok(list) = RegKey::predef(hive).open_subkey(path) else { continue };
-        for sub in list.enum_keys().flatten() {
-            let Ok(k) = list.open_subkey(&sub) else { continue };
-            let Ok(dn) = k.get_value::<String, _>("DisplayName") else { continue };
+        let Some(list) = open(hive, path) else { continue };
+        for sub in list.subs() {
+            let Some(k) = list.sub(&sub) else { continue };
+            let Some(dn) = k.text("DisplayName") else { continue };
             let dn = dn.to_lowercase();
             if dn != want && !dn.starts_with(&format!("{want} ")) { continue; }
-            let loc = k.get_value::<String, _>("InstallLocation").ok().filter(|s| !s.trim().is_empty())
-                .or_else(|| k.get_value::<String, _>("DisplayIcon").ok().map(|s| s.split(',').next().unwrap_or("").trim().trim_matches('"').to_string()));
+            let loc = k.text("InstallLocation").filter(|s| !s.trim().is_empty())
+                .or_else(|| k.text("DisplayIcon").map(|s| s.split(',').next().unwrap_or("").trim().trim_matches('"').to_string()));
             return Some(loc.unwrap_or_default());
         }
     }
     None
 }
-#[cfg(not(windows))]
-fn uninstall_lookup(_name: &str) -> Option<String> { None }
 
 // ── repos ──
 
@@ -1168,13 +1157,9 @@ pub struct IndexEntry {
     pub updated: i64,
     pub app: Option<String>,
     pub permissions: Permissions,
-    /// Names and links of the apps it works with.
-    pub needs: Vec<NeededLink>,
+    /// The apps it works with, as in the manifest, so what they start shows before the install.
+    pub needs: Vec<NeededApp>,
 }
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct NeededLink { pub name: String, pub url: Option<String>, #[serde(default = "yes")] pub required: bool }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1207,6 +1192,7 @@ pub fn parse_index(text: &str) -> Result<Index> {
     if ix.submit.as_deref().is_some_and(|s| !https(s)) { ix.submit = None; }
     ix.packages.retain_mut(|p| {
         p.permissions.net = p.permissions.net.iter().filter_map(|o| origin_of(o)).collect();
+        for a in &mut p.needs { a.name = a.name.trim().to_string(); }
         if p.icon.as_deref().is_some_and(|i| !https(i)) { p.icon = None; }
         if p.preview.as_deref().is_some_and(|i| !https(i)) { p.preview = None; }
         if p.homepage.as_deref().is_some_and(|i| !https(i)) { p.homepage = None; }

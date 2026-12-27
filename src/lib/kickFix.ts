@@ -1,7 +1,7 @@
-// Genshin Impact's "Illegal tool detected" kick: its anti-cheat flags the d3d11.dll XXMI loads mods with. gachamod
-// links a community guide the player follows by hand, and warns before a start with mods until the player says they
-// did it or GIMI's d3d11.dll isn't XXMI's own. It only reads the DLLs and never changes them (docs/spec.md,
-// "Launching"). Shared by the Play button's warning and the Launch page, so both agree. Owner: SYSTEM area.
+// Genshin Impact's "Illegal tool detected" kick: it can close over the d3d11.dll XXMI loads mods with. Settings, Launch options has a
+// community guide the player follows by hand, and the first time the game closes by itself a message offers it (gacha-core
+// launch/loaded.rs; owner, 2026-12-24: no warnings before a start). gachamod only reads the DLLs and never changes them (docs/spec.md,
+// "Launching"). Owner: SYSTEM area.
 import { useEffect, useSyncExternalStore } from "react";
 import { errorText, games, shell, type KickCheck } from "./api";
 import { toast } from "../ui/toast";
@@ -9,8 +9,6 @@ import { toast } from "../ui/toast";
 export const GI_KICK_GUIDE = "https://gamebanana.com/tuts/19132";
 /** The guide's first step: GIMI's last release, with 3dmigoto-GIMI-for-playing-mods.zip. Only opened in the browser. */
 export const GIMI_DOWNLOAD = "https://github.com/SilentNightSound/GI-Model-Importer/releases/tag/v7.0";
-/** Setting: "0" once the player turned the warning before a Genshin Impact start with mods off. */
-export const KICK_WARN = "gi.kickWarn";
 export const openKickGuide = () => void shell.openUrl(GI_KICK_GUIDE).catch((e) => toast(errorText(e), true));
 
 let check: KickCheck | null = null;
@@ -35,10 +33,4 @@ export function useKick(): KickCheck | null {
     return () => window.removeEventListener("focus", back);
   }, []);
   return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => check);
-}
-
-/** The player did the fix by hand (gachamod notes GIMI's d3d11.dll as it is now), or takes that back. */
-export async function setKickFixDone(done: boolean) {
-  try { await games.kickFixDone(done); } catch (e) { toast(errorText(e), true); }
-  await refreshKick();
 }

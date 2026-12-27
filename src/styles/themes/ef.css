@@ -157,6 +157,7 @@
   .seg-o.on { background: var(--pill); color: var(--pill-ink); box-shadow: 0 1px 0 rgb(0 0 0 / .3); }
   .seg-o.on .i { color: var(--pill-ink); }
   .seg-sm .seg-o { height: 1.5rem; padding: 0 .7rem; }
+  .ov-top .seg { --dl-fill: var(--acc); --dl-ink: #fff; } /* the bar is charcoal in both schemes */
 
   /* ── tabs: blocks on a dark strip; the open one is a yellow block with a bar under it ── */
   .tabs { gap: 0; padding: 0 .3rem; background: var(--stage); border-bottom: 0; border-radius: 3px; align-items: stretch; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .08); }
@@ -177,6 +178,7 @@
   .search:hover { box-shadow: 0 0 0 1px var(--ink); }
   .search:focus-within { box-shadow: 0 0 0 1.5px var(--ink), 0 0 0 4px var(--acc); color: var(--pill-ink); }
   .search-k, kbd, .kbd { border-radius: 2px; background: #2b2b2b; color: #e8e8e8; box-shadow: inset 0 0 0 1px #555; font-weight: 700; }
+  .padb { --padb-fill: #2b2b2b; --padb-line: #909090; --padb-ink: #f0f0f0; --padb-cut: inline; --padb-round: none; --padb-cap: butt; --padb-join: miter; --padb-lit-line: #2b2b2b; }
   .search-x { border-radius: 50%; color: #6a6a6a; }
   .search-x:hover { background: var(--pill-ink); color: #fff; }
   .field-l { font-weight: 600; color: var(--text-2); font-size: .86em; }
@@ -259,6 +261,10 @@
   .dialog-h > .ibtn:last-child:hover:not(:disabled), .drawer-h > .ibtn:last-child:hover:not(:disabled) { background: var(--acc); color: var(--on-accent); }
   .dialog-b { padding: 1rem calc(1.3rem - var(--scroll-room)) 1.2rem 1.3rem; }
   .dialog-f, .drawer-f { padding: .6rem 1rem; background: var(--foot); border-top: 1px solid rgb(0 0 0 / .1); border-radius: 0; }
+  /* only the main button is filled: a second one is an outline */
+  .dialog-f .btn-secondary { color: var(--text); background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent); }
+  .dialog-f .btn-secondary:hover:not(:disabled) { color: var(--text); background: var(--hover); box-shadow: inset 0 0 0 1px var(--text); }
+  .dialog-f .btn-ghost:disabled { background: none; }
   .overlay-side { padding: 0; }
   .drawer { border-radius: 0; box-shadow: -1px 0 0 rgb(0 0 0 / .6), inset 3px 0 0 var(--acc), var(--shadow-lg); animation: efSlide var(--dur-slow) var(--ease-out); }
   .drawer-h { padding-left: 1.4rem; }
@@ -419,7 +425,7 @@
   --scrim: rgb(0 0 0 / .72); --img-bg: #2a2a2a;
 
   /* hard-coded light parts of the light scheme */
-  .card, .tile, .stat, .panel, .portraits > .portrait, .note, .trash-item, .gb-file, .gb-post, .dl-item, .tp-conflict, .tp-problem, .home-stat, .home-profile, .char-tile, .pe-tile:not(.pe-portrait) {
+  .card, .tile, .stat, .panel, .portraits > .portrait, .note, .trash-item, .gb-file, .gb-post, .dl-item, .home-stat, .home-profile, .char-tile, .pe-tile:not(.pe-portrait) {
     box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 1px 2px rgb(0 0 0 / .4); }
   .panel-b .panel, .dialog-b .panel, .drawer-b .panel { box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
   .ctx .menu-i.on { background: rgb(255 255 255 / .08); }

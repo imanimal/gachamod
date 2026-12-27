@@ -32,6 +32,8 @@ const KOFI: Tip = { id: "kofi", icon: "coffee", weight: 0, text: t("Help I'm poo
 
 const LAST = "gm.tip";
 
+const FIRST: Tip = { id: "first", icon: "search", weight: 0, text: t("Looking for your games and mods") };
+
 /** The next tip: the Konami one 5% of the time, Ko-fi's a quarter of the rest (one in five, since it never shows
  *  twice running), else a weighted pick. Never the last one shown. */
 export function pickTip(): Tip {
@@ -48,9 +50,15 @@ export function pickTip(): Tip {
   return tip;
 }
 
+/** Nobody who starts gachamod for the first time knows what a shortcut is for: the line says what is going on. */
+function firstEver(): Tip | null {
+  try { if (localStorage.getItem(LAST) !== null) return null; localStorage.setItem(LAST, FIRST.id); } catch { return null; }
+  return FIRST;
+}
+
 let first: Tip | null = null;
 /** The tip for this start: the same one before the app is there and in its own first wait. */
-export const startTip = () => (first ??= pickTip());
+export const startTip = () => (first ??= firstEver() ?? pickTip());
 
 /** The tip as DOM: an icon and a line of text, [keys] as <kbd> (a translation keeps the brackets), {link} as a button. */
 export function tipNodes(tip: Tip): Node[] {

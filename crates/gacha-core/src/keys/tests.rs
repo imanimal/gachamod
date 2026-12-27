@@ -174,7 +174,7 @@ fn lists_keys_with_readable_names() {
 #[test]
 fn on_screen_for_a_plain_mod() {
     let out = rt("a.ini", PLAIN, |d| {
-        assert!(on_screen_docs(d, None, &[]).is_empty());
+        assert!(on_screen_docs(d, None, &Signs::default()).is_empty());
     });
     let want = "; Ayaka swimsuit\r\n; Down cycles the outfit, H takes the hat off\r\n\r\n[Constants]\r\n\
 ; gachamod added the next line (keys only while on screen)\r\nglobal $gachamod_onscreen = 0\r\nglobal persist $swapvar = 0\r\nglobal persist $hat = 1\r\n\r\n\
@@ -190,7 +190,7 @@ fn on_screen_for_a_plain_mod() {
     assert!(k.keys.iter().all(|e| e.on_screen && e.condition.is_none()));
     // a second time changes nothing
     let mut again = vec![idoc("a.ini", &out)];
-    on_screen_docs(&mut again, None, &[]);
+    on_screen_docs(&mut again, None, &Signs::default());
     assert!(!again[0].changed());
 }
 
@@ -201,7 +201,7 @@ fn leaves_mods_that_do_it_themselves() {
     assert_eq!(k.on_screen, "own");
     assert!(k.keys[0].on_screen, "the menu key checks $active");
     assert!(k.keys[1].on_screen, "the menu's keys need $menu, which only the gated menu key opens");
-    on_screen_docs(&mut d, None, &[]);
+    on_screen_docs(&mut d, None, &Signs::default());
     assert!(!d[0].changed());
     // when something else can open the menu too, its keys work any time
     let open = format!("{OWN}\n[KeyMenuAnywhere]\nkey = F6\n$menu = 1\n");
@@ -216,7 +216,7 @@ fn leaves_mods_that_do_it_themselves() {
 
 #[test]
 fn on_screen_wwmi_keeps_the_authors_condition() {
-    let out = rt("mod.ini", WWMI, |d| { assert!(on_screen_docs(d, None, &[]).is_empty()); });
+    let out = rt("mod.ini", WWMI, |d| { assert!(on_screen_docs(d, None, &Signs::default()).is_empty()); });
     assert!(out.starts_with("[KeyMenu]\n; gachamod changed the next line (keys only while on screen). It was: condition = $mod_enabled == 1\n\
 condition = ($mod_enabled == 1) && $gachamod_onscreen == 1\nkey = no_modifiers VK_OEM_2\n"), "{out}");
     // the flag goes where the mod sets its own "drawn" variable: both components, not the texture
@@ -236,7 +236,7 @@ fn multi_ini_mods_share_the_flag_by_namespace() {
     let keys = "[KeyHair]\r\nkey = ctrl 1\r\n$\\AyakaMain\\swapvar = 0,1\r\n";
     let mut d = vec![idoc("Ayaka.ini", main), idoc("Toggles/hair.ini", keys)];
     assert_eq!(read_keys("m", &d).on_screen, "off");
-    assert!(on_screen_docs(&mut d, None, &[]).is_empty());
+    assert!(on_screen_docs(&mut d, None, &Signs::default()).is_empty());
     assert_eq!(text(&d[1]), "[KeyHair]\r\n; gachamod added the next line (keys only while on screen)\r\ncondition = $\\AyakaMain\\gachamod_onscreen == 1\r\nkey = ctrl 1\r\n$\\AyakaMain\\swapvar = 0,1\r\n");
     let m = text(&d[0]);
     assert!(m.contains("[Present]\r\n; gachamod added the next line (keys only while on screen)\r\npost $gachamod_onscreen = 0\r\n"), "{m}");
@@ -249,7 +249,7 @@ fn multi_ini_mods_share_the_flag_by_namespace() {
     let plain_main = main.replacen("namespace = AyakaMain\r\n", "", 1);
     let mut d = vec![idoc("Ayaka.ini", &plain_main), idoc("Toggles/hair.ini", keys)];
     assert_eq!(read_keys("m", &d).on_screen, "cant");
-    assert_eq!(on_screen_docs(&mut d, None, &[]), vec!["Toggles/hair.ini".to_string()]);
+    assert_eq!(on_screen_docs(&mut d, None, &Signs::default()), vec!["Toggles/hair.ini".to_string()]);
     assert!(!d[0].changed() && !d[1].changed());
 }
 
@@ -288,7 +288,7 @@ fn merged_mods_flag_every_skin() {
     // the same without $active: several characters' position overrides all set the flag
     let bare = "[KeySwap]\r\nkey = VK_DOWN\r\ntype = cycle\r\n$swapvar = 0,1\r\n\r\n[TextureOverrideKiraraPosition]\r\nhash = 11112222\r\nvb0 = ResourceA\r\n\r\n\
 [TextureOverrideQiqiPosition]\r\nhash = 33334444\r\nvb0 = ResourceB\r\n\r\n[TextureOverrideQiqiIB]\r\nhash = 55556666\r\nhandling = skip\r\n";
-    let out = rt("merged.ini", bare, |d| { on_screen_docs(d, None, &[]); });
+    let out = rt("merged.ini", bare, |d| { on_screen_docs(d, None, &Signs::default()); });
     assert_eq!(out.matches("$gachamod_onscreen = 1").count(), 2, "{out}");
     assert!(out.starts_with("; gachamod added this section (keys only while on screen)\r\n[Constants]\r\nglobal $gachamod_onscreen = 0\r\n\r\n[KeySwap]\r\n"), "{out}");
 }
@@ -308,23 +308,23 @@ fn other_per_frame_flags_are_not_the_character() {
 [TextureOverrideSwimIcon]\nhash = 45cbdd97\n$submerged_start = 1\n";
     let mut d = vec![idoc("Water.ini", swim)];
     assert_eq!(read_keys("m", &d).on_screen, "cant");
-    on_screen_docs(&mut d, None, &[]);
+    on_screen_docs(&mut d, None, &Signs::default());
     assert!(!d[0].changed());
     // a weapon check (`$detectskyward`, held by whoever holds the weapon) doesn't outrank the body
     let weapon = "[KeySwap]\nkey = VK_DOWN\n$swapvar = 0,1\n\n[Present]\npost $detectskyward = 0\n\n\
 [TextureOverrideSkyward]\nhash = 0a0b0c0d\n$detectskyward = 1\n\n[TextureOverrideHuTaoPosition]\nhash = 11112222\nvb0 = ResourceA\n";
-    let out = rt("HuTao.ini", weapon, |d| { assert!(on_screen_docs(d, None, &[]).is_empty()); });
+    let out = rt("HuTao.ini", weapon, |d| { assert!(on_screen_docs(d, None, &Signs::default()).is_empty()); });
     assert_eq!(flagged(&out), ["TextureOverrideHuTaoPosition"]);
     // part checks named after buffers (`$position`, `$blend`) on a back accessory: the body's Blend wins
     let parts = "[KeySwapTop]\nkey = alt 1\n$top = 0,1\n\n[Present]\npost $position = 0\npost $blend = 0\n\n\
 [TextureOverrideMiyabiBodyBlend]\nhash = 9a4227c8\nvb2 = ResourceBlend\nif DRAW_TYPE == 1\n\tvb0 = ResourceBodyPosition\n\tdraw = 12713, 0\nendif\n\n\
 [TextureOverrideMiyabiBackAccBlend]\nhash = a69b6bc7\n$blend = 1\n\n[TextureOverrideMiyabiBackAccPosition]\nhash = 7927e483\n$position = 1\n";
-    let out = rt("Miyabi.ini", parts, |d| { on_screen_docs(d, None, &[]); });
+    let out = rt("Miyabi.ini", parts, |d| { on_screen_docs(d, None, &Signs::default()); });
     assert_eq!(flagged(&out), ["TextureOverrideMiyabiBodyBlend"]);
     // gachamod's own flag from an earlier pick doesn't vouch for that pick
     let ours = "[Present]\npost $gachamod_onscreen = 0\n\n[TextureOverrideSwimIcon]\nhash = 45cbdd97\n$gachamod_onscreen = 1\n";
     let d = doc(ours);
-    assert!(draw_sections(&d, &sections(&d), &[]).is_empty());
+    assert!(draw_sections(&d, &sections(&d), &Signs::default()).is_empty());
 }
 
 #[test]
@@ -334,14 +334,35 @@ fn weapons_in_a_character_file_are_left_out() {
     let both = "[KeySwap]\nkey = VK_DOWN\n$swapvar = 0,1\n\n\
 [TextureOverrideEngulfingLightningPosition]\nhash = 0a0b0c0d\nvb0 = ResourceWeapon\n\n\
 [TextureOverrideRaidenShogunHead]\nhash = 11112222\nmatch_first_index = 0\nib = ResourceHeadIB\n";
-    let words = character_words("gi");
-    let out = rt("RaidenShogun.ini", both, |d| { assert!(on_screen_docs(d, None, &words).is_empty()); });
+    let signs = Signs::of("gi");
+    let out = rt("RaidenShogun.ini", both, |d| { assert!(on_screen_docs(d, None, &signs).is_empty()); });
     assert_eq!(flagged(&out), ["TextureOverrideRaidenShogunHead"]);
     // with no section named after a character, every candidate stays as before
-    let out = rt("RaidenShogun.ini", both, |d| { on_screen_docs(d, None, &[]); });
+    let out = rt("RaidenShogun.ini", both, |d| { on_screen_docs(d, None, &Signs::default()); });
     assert_eq!(flagged(&out), ["TextureOverrideEngulfingLightningPosition"]);
     // short names don't match inside other words ("Ei" in "Weight")
-    assert!(!words.iter().any(|w| w.chars().count() < 4));
+    assert!(!signs.words.iter().any(|w| w.chars().count() < 4));
+}
+
+#[test]
+fn toggles_work_with_every_model_of_the_character() {
+    // the model far away has sections of another kind than the one close up, a pet and a health bar are there without her
+    let mod_of = |named: &str| format!("[KeySwap]\nkey = VK_DOWN\n$swapvar = 0,1\n\n\
+[TextureOverride{named}HairPosition]\nhash = 0a0b0c0d\nvb0 = ResourceHair\n\n\
+[TextureOverrideFar]\nhash = 01c57af2\nmatch_first_index = 0\nib = ResourceFarIB\n\n\
+[TextureOverrideFarTexture]\nhash = 11112222\nps-t0 = ResourceFar\n");
+    let zzz = Signs::of("zzz");
+    let out = rt("Piper.ini", &mod_of("Piper"), |d| { assert!(on_screen_docs(d, None, &zzz).is_empty()); });
+    assert_eq!(flagged(&out), ["TextureOverridePiperHairPosition", "TextureOverrideFar"]);
+    // where nothing is known about hashes it stays with the best kind
+    let out = rt("Piper.ini", &mod_of("Piper"), |d| { on_screen_docs(d, None, &Signs::default()); });
+    assert_eq!(flagged(&out), ["TextureOverridePiperHairPosition"]);
+    // Xiangling's bear stays when she is switched out: beside her body it doesn't count, by itself it is all there is
+    let bear = "[KeySwap]\nkey = VK_DOWN\n$swapvar = 0,1\n\n[TextureOverrideBear]\nhash = f05857b1\nmatch_first_index = 0\nib = ResourceBear\n";
+    let both = format!("{bear}\n[TextureOverrideBody]\nhash = BODY\nmatch_first_index = 0\nib = ResourceBody\n").replace("BODY", "6bb79582");
+    let gi = Signs::of("gi");
+    assert_eq!(flagged(&rt("Xiangling.ini", &both, |d| { on_screen_docs(d, None, &gi); })), ["TextureOverrideBody"]);
+    assert_eq!(flagged(&rt("Xiangling.ini", bear, |d| { on_screen_docs(d, None, &gi); })), ["TextureOverrideBear"]);
 }
 
 #[test]
@@ -351,7 +372,7 @@ fn draws_in_command_lists_count() {
 [TextureOverrideAyakaPosition]\nhash = 11112222\nrun = CommandListAyakaPosition\n\n\
 [CommandListAyakaPosition]\nif $swapvar == 0\n\tvb0 = ResourceAyakaPosition.0\nelse\n\tvb0 = ResourceAyakaPosition.1\nendif\n\n\
 [TextureOverrideAyakaHead]\nhash = 33334444\nmatch_first_index = 0\nrun = CommandListAyakaHead\n";
-    let out = rt("merged.ini", merged, |d| { on_screen_docs(d, None, &[]); });
+    let out = rt("merged.ini", merged, |d| { on_screen_docs(d, None, &Signs::default()); });
     assert_eq!(flagged(&out), ["TextureOverrideAyakaPosition"]);
 }
 
@@ -360,7 +381,7 @@ fn draws_in_command_lists_count() {
 const STACK: &str = "[KeySwapTop]\ncondition = $active == 0\nkey = alt 1\n$top = 1,2\n\n[KeySwapShadow]\nkey = alt 7\n$shadow = 0,1\n\n\
 [TextureOverrideMiyabiBodyBlend]\nhash = 9a4227c8\nvb2 = ResourceBlend\nif DRAW_TYPE == 1\n\tvb0 = ResourceBodyPosition\n\tdraw = 12713, 0\nendif\n";
 
-fn keys_on(t: &str) -> String { let mut d = vec![idoc("Miyabi.ini", t)]; on_screen_docs(&mut d, None, &[]); text(&d[0]) }
+fn keys_on(t: &str) -> String { let mut d = vec![idoc("Miyabi.ini", t)]; on_screen_docs(&mut d, None, &Signs::default()); text(&d[0]) }
 fn keys_off(t: &str) -> String { let mut d = doc(t); strip_on_screen(&mut d); String::from_utf8(d.to_bytes()).unwrap() }
 fn menu(t: &str, group: u32, slot: u32) -> String { crate::live::wrap(t, group, slot).unwrap().unwrap() }
 
@@ -425,11 +446,11 @@ fn ui_and_texture_mods() {
     let tex = "[KeyColor]\nkey = ctrl c\ntype = cycle\n$color = 0,1,2\n\n[TextureOverrideHairDiffuse]\nhash = 0a0b0c0d\nthis = ResourceHair\n";
     let mut d = vec![idoc("hair.ini", tex)];
     assert_eq!(read_keys("m", &d).on_screen, "cant");
-    assert!(!on_screen_docs(&mut d, None, &[]).is_empty());
+    assert!(!on_screen_docs(&mut d, None, &Signs::default()).is_empty());
     // the AI helper (or the user) names the section, and it works
     let pick = [DrawRef { ini: "hair.ini".into(), section: "TextureOverrideHairDiffuse".into() }];
     let mut d = vec![idoc("hair.ini", tex)];
-    assert!(on_screen_docs(&mut d, Some(&pick), &[]).is_empty());
+    assert!(on_screen_docs(&mut d, Some(&pick), &Signs::default()).is_empty());
     let out = text(&d[0]);
     assert!(out.contains("[TextureOverrideHairDiffuse]\nhash = 0a0b0c0d\n; gachamod added the next line (keys only while on screen)\n$gachamod_onscreen = 1\n"), "{out}");
     assert_eq!(read_keys("m", &[idoc("hair.ini", &out)]).on_screen, "on");
@@ -442,7 +463,7 @@ fn ui_and_texture_mods() {
 fn rebinds_and_on_screen_undo_separately() {
     let t = KeyTarget { ini: "a.ini".into(), section: "KeySwap".into(), field: "key".into(), index: 0 };
     let mut d = vec![idoc("a.ini", PLAIN)];
-    on_screen_docs(&mut d, None, &[]);
+    on_screen_docs(&mut d, None, &Signs::default());
     rebind_doc(&mut d[0].doc, "a.ini", &t, "VK_F6").unwrap();
     set_off_doc(&mut d[0].doc, "a.ini", "KeyHat", true).unwrap();
     // keys back: the on-screen part stays
@@ -467,7 +488,7 @@ fn utf16_inis_are_edited_in_utf16() {
     let src = "[KeySwap]\r\nkey = VK_DOWN\r\n\r\n[TextureOverrideBodyPosition]\r\nhash = 1a2b3c4d\r\nvb0 = ResourceBody\r\n";
     let bytes: Vec<u8> = [0xFF, 0xFE].into_iter().chain(src.encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
     let mut d = vec![IniDoc { rel: "a.ini".into(), abs: PathBuf::from("a.ini"), raw: bytes.clone(), doc: Doc::from_bytes(&bytes) }];
-    on_screen_docs(&mut d, None, &[]);
+    on_screen_docs(&mut d, None, &Signs::default());
     let out = d[0].doc.to_bytes();
     assert_eq!(&out[..2], &[0xFF, 0xFE]);
     let back = Doc::from_bytes(&out);
@@ -518,8 +539,13 @@ fn finds_real_clashes_only() {
     let found = find_clashes(&mods);
     assert_eq!(found.len(), 1, "{found:?}");
     let ids: Vec<&str> = found[0].keys.iter().map(|k| k.mod_id.as_str()).collect();
-    assert_eq!(ids, vec!["a", "b", "c", "d", "e"]);
+    // a and e work any time, c and d are for one character. b waits until it's on screen, so it isn't at fault
+    assert_eq!(ids, vec!["a", "c", "d", "e"]);
+    assert_eq!(found[0].others, [ClashMod { mod_id: "b".into(), name: "Mod b".into() }]);
     assert!(found[0].keys[0].fixable && !found[0].keys[1].fixable);
+    // one that always listens beside many that wait: only that one is named
+    let found = find_clashes(&[mod_at(&b, "b", Some("Miyabi")), mod_at(&a, "a", Some("Burnice")), mod_at(&c, "c", Some("Ellen"))]);
+    assert_eq!((found.len(), found[0].keys.len(), found[0].keys[0].mod_id.as_str(), found[0].others.len()), (1, 1, "a", 2));
     // only gated mods for different characters: nothing
     let found = find_clashes(&[mod_at(&b, "b", Some("Miyabi")), mod_at(&c, "c", Some("Ellen"))]);
     assert!(found.is_empty());
@@ -527,6 +553,33 @@ fn finds_real_clashes_only() {
     let mut off = mod_at(&a, "a", None);
     off.enabled = false;
     assert!(find_clashes(&[off, mod_at(&e, "e", None)]).is_empty());
+    let _ = fs::remove_dir_all(base);
+}
+
+/// Seen in two mods of the owner: the author limits every key but the one of an extra file, whose own check is set when the part is
+/// drawn and never cleared. One press covers what was forgotten, the rest stays as the author wrote it, and Undo's strip takes it out.
+#[test]
+fn the_keys_an_author_forgot_can_wait_too() {
+    let main = "[Constants]\nglobal $active\n[Present]\npost $active = 0\n[KeyTop]\ncondition = $active == 1\nkey = alt VK_UP\ntype = cycle\n$top = 0,1\n\n[TextureOverrideDanPosition]\nhash = 1a2b3c4d\nvb0 = ResourceX\n$active = 1\n";
+    let extra = "[Constants]\nglobal $rhrw = 0\nglobal persist $wing = 0\n\n[KeySwapWing]\ncondition = $rhrw == 1\nkey = alt VK_UP\ntype = cycle\n$wing = 0,1\n\n[TextureOverrideDanWingsPosition]\nhash = 9004a39a\nvb0 = ResourceY\n$rhrw = 1\n";
+    let base = temp("forgot");
+    let write = |name: &str, files: &[(&str, &str)]| { let d = base.join(name); fs::create_dir_all(&d).unwrap(); for (f, t) in files { fs::write(d.join(f), t).unwrap(); } d };
+    let dan = write("dan", &[("Main.ini", main), ("Extra.ini", extra)]);
+    let other = write("other", &[("m.ini", main)]);
+    let k = keys_in("dan", &dan);
+    assert_eq!((k.on_screen.as_str(), k.left), ("own", true));
+    let mods = [mod_at(&dan, "dan", Some("Remielle Dan")), mod_at(&other, "other", Some("Ellen"))];
+    let found = find_clashes(&mods);
+    assert_eq!((found.len(), found[0].keys.len(), found[0].keys[0].section.as_str(), found[0].keys[0].fixable), (1, 1, "KeySwapWing", true));
+    let mut docs = load(&dan);
+    assert!(on_screen_docs(&mut docs, None, &Signs::default()).is_empty());
+    for d in docs.iter().filter(|d| d.changed()) { fs::write(&d.abs, d.doc.to_bytes()).unwrap(); }
+    assert_eq!(fs::read_to_string(dan.join("Main.ini")).unwrap(), main, "the author's own checks stay");
+    assert!(find_clashes(&mods).is_empty());
+    let mut docs = load(&dan);
+    for d in docs.iter_mut() { strip_on_screen(&mut d.doc); }
+    assert!(docs.iter().any(|d| d.rel == "Extra.ini" && d.doc.to_bytes() == extra.as_bytes()), "and it comes out again");
+    assert!(!keys_in("other", &other).left);
     let _ = fs::remove_dir_all(base);
 }
 
@@ -847,7 +900,7 @@ fn real_mods() {
             }
             // on screen, then a rebind of the first key, then everything back
             let mut docs = load(&work);
-            let missing = on_screen_docs(&mut docs, None, &[]);
+            let missing = on_screen_docs(&mut docs, None, &Signs::default());
             if let Some(first) = k.keys.iter().find(|e| e.lines.iter().any(|l| !l.off)) {
                 let l = first.lines.iter().find(|l| !l.off).unwrap();
                 let t = KeyTarget { ini: first.ini.clone(), section: first.section.clone(), field: l.field.clone(), index: l.index };
@@ -894,7 +947,7 @@ fn shared_key_settings_make_the_same_file() {
     let t = KeyTarget { ini: "a.ini".into(), section: "KeySwap".into(), field: "key".into(), index: 0 };
     rebind_doc(&mut d[0].doc, "a.ini", &t, "ctrl VK_F6").unwrap();
     set_off_doc(&mut d[0].doc, "a.ini", "KeyHat", true).unwrap();
-    on_screen_docs(&mut d, None, &[]);
+    on_screen_docs(&mut d, None, &Signs::default());
     fs::write(a.join("a.ini"), d[0].doc.to_bytes()).unwrap();
     let (changes, on_screen) = shared_changes(&a);
     assert!(on_screen);
@@ -906,12 +959,12 @@ fn shared_key_settings_make_the_same_file() {
     let back: Vec<KeyChange> = serde_json::from_str(&json).unwrap();
     // a fresh copy gets the same file
     let mut fresh = vec![idoc("a.ini", PLAIN)];
-    assert_eq!(apply_shared_docs(&mut fresh, &back, true, &[]), 0);
+    assert_eq!(apply_shared_docs(&mut fresh, &back, true, &Signs::default()), 0);
     assert_eq!(text(&fresh[0]), String::from_utf8(d[0].doc.to_bytes()).unwrap());
     // a section the copy doesn't have is counted, the rest still happens
     let mut other = vec![idoc("a.ini", PLAIN)];
     let missing = [KeyChange::Off { ini: "a.ini".into(), section: "KeyNope".into() }, KeyChange::Off { ini: "b.ini".into(), section: "KeySwap".into() }, back[1].clone()];
-    assert_eq!(apply_shared_docs(&mut other, &missing, false, &[]), 2);
+    assert_eq!(apply_shared_docs(&mut other, &missing, false, &Signs::default()), 2);
     assert!(other[0].changed());
     let _ = fs::remove_dir_all(&a);
 }
@@ -976,4 +1029,16 @@ fn a_file_that_cant_be_written_changes_nothing() {
     rebind(&db, "gi", &m.id, &t, "VK_F7").unwrap();
     assert_eq!(backups::list(&db, Some("gi"), Some(&m.id)).unwrap().len(), 1);
     let _ = fs::remove_dir_all(root);
+}
+
+/// The shared keys of a real library: GACHAMOD_DB is a copy of the database, GACHAMOD_GAME the game. The mods are only read.
+/// `cargo test -p gacha-core real_clashes -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_clashes() {
+    let (Some(db), Ok(game)) = (std::env::var_os("GACHAMOD_DB"), std::env::var("GACHAMOD_GAME")) else { return };
+    for c in clashes(&crate::db::Db::open(Path::new(&db)).unwrap(), &game).unwrap() {
+        println!("{}: {} lines at fault, {} mods wait until they're on screen", c.label, c.keys.len(), c.others.len());
+        for k in &c.keys { println!("    {} [{}] {} {} [{}] on_screen={} fixable={}", k.name, k.character.as_deref().unwrap_or("-"), k.what, k.ini, k.section, k.on_screen, k.fixable); }
+    }
 }

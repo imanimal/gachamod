@@ -2,8 +2,11 @@
 // and a button that scrolls the description to where they list them. Owner: KEYBINDS area.
 import { useState } from "react";
 import type { DescKeys as Found } from "../lib/keybinds";
+import { padOfLabel } from "../lib/pad";
 import { Icon } from "./Icon";
 import { Kbd } from "./kit";
+import { PadKeys } from "./Pad";
+import { Tr } from "./Tr";
 import { t } from "../lib/i18n";
 import "./desc-keys.css";
 
@@ -27,12 +30,12 @@ function KeyCombo({ keys }: { keys: string }) {
   return (
     <span className="dkeys-k">
       {alts.map((alt, i) => {
-        const pad = alt.startsWith("Pad ");
-        const parts = comboParts(pad ? alt.slice(4) : alt);
+        const pad = alt.startsWith("Pad "), buttons = padOfLabel(alt);
+        const parts = buttons ? [] : comboParts(pad ? alt.slice(4) : alt);
         return (
           <span key={i} className="dkeys-alt">
             {i > 0 && <span className="dkeys-or">{t("or")}</span>}
-            {pad && <span className="dkeys-pad" title={t("Controller")}><Icon name="gamepad" /></span>}
+            {buttons ? <PadKeys keys={[buttons]} /> : pad && <span className="dkeys-pad" title={t("Controller")}><Icon name="gamepad" /></span>}
             {parts.map((p, n) => (
               <span key={n} className="dkeys-part">{n > 0 && <span className="dkeys-plus">+</span>}<Kbd>{p}</Kbd></span>
             ))}
@@ -74,7 +77,7 @@ export function DescKeys({ found, onJump }: { found: Found; onJump?: () => void 
         {list.map((k, i) => (
           <li key={i}>
             <KeyCombo keys={k.keys} />
-            {k.action && <span className="dkeys-a">{k.action}</span>}
+            {k.action && <span className="dkeys-a"><Tr text={k.action} /></span>}
           </li>
         ))}
       </ul>

@@ -1,0 +1,894 @@
+--- a/native/SilveriumRuntime/SilveriumRuntime.cpp
++++ b/native/SilveriumRuntime/SilveriumRuntime.cpp
+@@ -786,6 +786,8 @@
+ struct ProbeRegionCache {
+   ProbeRegionSlot last{};
+   ProbeRegionSlot slots[512]{};
++  // gachamod: see SafeCopyBytes
++  bool direct = false;
+ };
+ 
+ static bool IsReadableProtect(DWORD protect) {
+@@ -887,6 +889,12 @@
+ }
+ 
+ static bool SafeCopyBytes(void* dst, uintptr_t addr, size_t len, ProbeRegionCache* cache) {
++  // gachamod: for many small reads all over the memory. VirtualQuery looks through the whole area an address is in, 0.7 ms for one of 128 MB,
++  // and this takes 0.001 ms. What isn't there gives false here too.
++  if (cache && cache->direct) {
++    SIZE_T got = 0;
++    return addr >= 0x10000 && len != 0 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(addr), dst, len, &got) && got == len;
++  }
+   if (!IsRangeReadable(addr, len, cache)) return false;
+   std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
+   return true;
+@@ -1695,6 +1703,11 @@
+     uintptr_t chunksPtr = 0;
+     int32_t numElements = 0;
+ 
++    // gachamod: first where the game's version 1.0.1 has it, as in EnsureLiveRefreshEngineReady: the search goes over all of its code
++    if (ValidateChunkedObjectArray(moduleBase + 0x0C60B460, fnamePoolAddr, &stride, &chunksPtr, &numElements, &cache)) {
++      objObjectsAddr = moduleBase + 0x0C60B460;
++    }
++
+     static const uint8_t kObjAob[] = {
+         0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00,
+         0x48, 0x8B, 0x0C, 0xC8,
+@@ -1762,6 +1775,11 @@
+     stats->guObjectArrayRva = guObjectArrayAddr - moduleBase;
+     stats->itemStride = stride;
+     stats->objectCount = static_cast<uint32_t>(numElements);
++    // gachamod: `who` only wants to know where the two are
++    if (!lineBuf) {
++      stats->ok = true;
++      return;
++    }
+ 
+     // 3. Walk all objects read-only and collect matching UFunction + PakMount entries
+     int32_t numChunks = (numElements + 65535) / 65536;
+@@ -1948,6 +1966,833 @@
+ }
+ 
+ // ============================================================================
++// gachamod: WHO THE PLAYER MOVES (Runs ONLY on explicit `who` pipe cmd)
++// Reads only, on the thread of the pipe's client: no hook, no call into the game, no wait for its thread, nothing written there. Every
++// read goes through SafeCopyBytes and all of them through one __try, like the probe above. The way is the engine's own: LocalPlayer,
++// PlayerController, Pawn, and from the pawn's RootComponent over AttachChildren to the packages of the meshes it wears, which name the
++// character ("/Game/ArtRes/CharRes/Hero/Firtho/..."). Where the fields are is asked from the engine's own classes by the fields' names.
++// ============================================================================
++constexpr size_t kUe54SuperStruct = 0x40;
++constexpr size_t kUe54PropertyLink = 0x70;
++constexpr size_t kUe54PropertyName = 0x20;
++constexpr size_t kUe54PropertyOffset = 0x44;
++constexpr size_t kUe54PropertyLinkNext = 0x48;
++constexpr uint32_t kUeClassDefaultObject = 0x10;
++
++struct WhoClass {
++  const char* name;
++  const char* field;
++  uintptr_t cls;
++  uint32_t offset;
++};
++
++struct WhoPlaces {
++  uintptr_t names;
++  uintptr_t objects;
++  uint32_t stride;
++  bool ready;
++  WhoClass player;
++  WhoClass controller;
++  WhoClass pawn;
++  WhoClass scene;
++  WhoClass mesh;
++  uintptr_t localPlayer;
++};
++
++struct WhoAnswer {
++  bool ok;
++  char cls[256];
++  char object[256];
++  int meshCount;
++  char meshes[24][256];
++  char error[128];
++};
++
++static bool WhoName(const WhoPlaces& at, uintptr_t obj, char* out, size_t cap, ProbeRegionCache* cache) {
++  uint32_t id = 0;
++  return SafeCopyBytes(&id, obj + 0x18, sizeof(id), cache) && ResolveFNameFromPool(at.names, id, out, cap, cache);
++}
++
++static uintptr_t WhoPointer(uintptr_t addr, ProbeRegionCache* cache) {
++  uintptr_t p = 0;
++  return SafeCopyBytes(&p, addr, sizeof(p), cache) ? p : 0;
++}
++
++static bool WhoIsA(uintptr_t obj, uintptr_t wanted, ProbeRegionCache* cache) {
++  uintptr_t cls = WhoPointer(obj + 0x10, cache);
++  for (int hop = 0; hop < 32 && cls >= 0x10000; ++hop) {
++    if (cls == wanted) return true;
++    cls = WhoPointer(cls + kUe54SuperStruct, cache);
++  }
++  return false;
++}
++
++// Every object there is, until `cb` returns true.
++template <typename Fn>
++static void WhoEachObject(const WhoPlaces& at, ProbeRegionCache* cache, Fn&& cb) {
++  int32_t num = 0;
++  uintptr_t chunks = WhoPointer(at.objects, cache);
++  if (chunks < 0x10000 || !SafeCopyBytes(&num, at.objects + 0x14, sizeof(num), cache)) return;
++  num = std::min<int32_t>(num, 10000000);
++  for (int32_t i = 0; i < num; i += 65536) {
++    uintptr_t chunk = WhoPointer(chunks + static_cast<size_t>(i / 65536) * sizeof(uintptr_t), cache);
++    if (chunk < 0x10000) continue;
++    for (int32_t k = 0; k < 65536 && i + k < num; ++k) {
++      uintptr_t obj = WhoPointer(chunk + static_cast<size_t>(k) * at.stride, cache);
++      if (obj >= 0x10000 && cb(obj)) return;
++    }
++  }
++}
++
++// Where the engine's classes keep the five fields, by the fields' names. Names have no case of their own in Unreal.
++static bool WhoFindClasses(WhoPlaces* at, WhoAnswer* out, ProbeRegionCache* cache) {
++  WhoClass* wanted[] = {&at->player, &at->controller, &at->pawn, &at->scene, &at->mesh};
++  uintptr_t metaClass = 0, engine = 0;
++  int left = 5;
++  char name[256];
++  WhoEachObject(*at, cache, [&](uintptr_t obj) {
++    uintptr_t cls = WhoPointer(obj + 0x10, cache);
++    if (cls < 0x10000 || (metaClass != 0 && cls != metaClass)) return false;
++    if (metaClass == 0) {
++      if (!WhoName(*at, cls, name, sizeof(name), cache) || _stricmp(name, "Class") != 0) return false;
++      metaClass = cls;
++    }
++    uintptr_t outer = WhoPointer(obj + 0x20, cache);
++    if (outer < 0x10000 || (engine != 0 && outer != engine)) return false;
++    if (engine == 0) {
++      if (!WhoName(*at, outer, name, sizeof(name), cache) || _stricmp(name, "/Script/Engine") != 0) return false;
++      engine = outer;
++    }
++    if (!WhoName(*at, obj, name, sizeof(name), cache)) return false;
++    for (WhoClass* w : wanted) {
++      if (w->cls == 0 && _stricmp(name, w->name) == 0) {
++        w->cls = obj;
++        --left;
++      }
++    }
++    return left == 0;
++  });
++  for (WhoClass* w : wanted) {
++    uintptr_t prop = w->cls ? WhoPointer(w->cls + kUe54PropertyLink, cache) : 0;
++    for (int hop = 0; hop < 512 && prop >= 0x10000 && w->offset == 0; ++hop) {
++      uint32_t id = 0;
++      if (SafeCopyBytes(&id, prop + kUe54PropertyName, sizeof(id), cache) &&
++          ResolveFNameFromPool(at->names, id, name, sizeof(name), cache) && _stricmp(name, w->field) == 0) {
++        SafeCopyBytes(&w->offset, prop + kUe54PropertyOffset, sizeof(w->offset), cache);
++        break;
++      }
++      prop = WhoPointer(prop + kUe54PropertyLinkNext, cache);
++    }
++    if (w->offset < 0x28 || w->offset > 0x4000 || (w->offset & 7) != 0) {
++      std::snprintf(out->error, sizeof(out->error), "%s.%s not found", w->name, w->field);
++      return false;
++    }
++  }
++  return true;
++}
++
++// One of the player's: alive, and not the one its class was made from.
++static bool WhoIsLocalPlayer(const WhoPlaces& at, uintptr_t obj, ProbeRegionCache* cache) {
++  uint32_t flags = 0;
++  return SafeCopyBytes(&flags, obj + 0x08, sizeof(flags), cache) && (flags & kUeClassDefaultObject) == 0 &&
++         WhoIsA(obj, at.player.cls, cache);
++}
++
++// The object is still in its place in the list of all objects, so its memory is still its own.
++static bool WhoIsAlive(const WhoPlaces& at, uintptr_t obj, ProbeRegionCache* cache) {
++  int32_t index = -1;
++  if (!SafeCopyBytes(&index, obj + 0x0C, sizeof(index), cache) || index < 0) return false;
++  uintptr_t chunk = WhoPointer(WhoPointer(at.objects, cache) + static_cast<size_t>(index / 65536) * sizeof(uintptr_t), cache);
++  return WhoPointer(chunk + static_cast<size_t>(index % 65536) * at.stride, cache) == obj;
++}
++
++static bool WhoMeshPackage(const WhoPlaces& at, uintptr_t mesh, char* out, size_t cap, ProbeRegionCache* cache) {
++  uintptr_t package = WhoPointer(mesh + at.mesh.offset, cache);
++  for (int hop = 0; hop < 16 && package >= 0x10000; ++hop) {
++    uintptr_t outer = WhoPointer(package + 0x20, cache);
++    if (outer < 0x10000) break;
++    package = outer;
++  }
++  return package >= 0x10000 && WhoName(at, package, out, cap, cache);
++}
++
++__declspec(noinline) static void WhoSeh(WhoPlaces* at, bool mayLook, WhoAnswer* out) {
++  __try {
++    ProbeRegionCache cache{};
++    if (!at->ready) {
++      if (!WhoFindClasses(at, out, &cache)) return;
++      at->ready = true;
++    }
++    if (at->localPlayer != 0 && !(WhoIsAlive(*at, at->localPlayer, &cache) && WhoIsLocalPlayer(*at, at->localPlayer, &cache))) {
++      at->localPlayer = 0;
++    }
++    if (at->localPlayer == 0 && mayLook) {
++      WhoEachObject(*at, &cache, [&](uintptr_t obj) {
++        if (!WhoIsLocalPlayer(*at, obj, &cache)) return false;
++        at->localPlayer = obj;
++        return true;
++      });
++    }
++    // Nobody yet: the game is starting, loads, or shows a film.
++    uintptr_t controller = at->localPlayer ? WhoPointer(at->localPlayer + at->player.offset, &cache) : 0;
++    const bool controls = controller != 0 && WhoIsA(controller, at->controller.cls, &cache);
++    uintptr_t pawn = controls ? WhoPointer(controller + at->controller.offset, &cache) : 0;
++    if (controller == 0 || (controls && pawn == 0)) {
++      out->ok = true;
++      return;
++    }
++    if (!controls || !WhoIsA(pawn, at->pawn.cls, &cache) ||
++        !WhoName(*at, WhoPointer(pawn + 0x10, &cache), out->cls, sizeof(out->cls), &cache) ||
++        !WhoName(*at, pawn, out->object, sizeof(out->object), &cache)) {
++      std::snprintf(out->error, sizeof(out->error), "the player changed while it was read");
++      return;
++    }
++    uintptr_t parts[256];
++    int known = 0;
++    parts[known++] = WhoPointer(pawn + at->pawn.offset, &cache);
++    for (int i = 0; i < known; ++i) {
++      if (!WhoIsA(parts[i], at->scene.cls, &cache)) continue;
++      if (out->meshCount < 24 && WhoIsA(parts[i], at->mesh.cls, &cache) &&
++          WhoMeshPackage(*at, parts[i], out->meshes[out->meshCount], sizeof(out->meshes[0]), &cache)) {
++        ++out->meshCount;
++      }
++      struct { uintptr_t data; int32_t num; int32_t max; } children{};
++      if (!SafeCopyBytes(&children, parts[i] + at->scene.offset, sizeof(children), &cache) || children.num < 0 || children.num > children.max || children.max > 4096) continue;
++      for (int32_t c = 0; c < children.num && known < 256; ++c) {
++        uintptr_t child = WhoPointer(children.data + static_cast<size_t>(c) * sizeof(uintptr_t), &cache);
++        if (child >= 0x10000) parts[known++] = child;
++      }
++    }
++    out->ok = true;
++  } __except (EXCEPTION_EXECUTE_HANDLER) {
++    out->ok = false;
++    std::snprintf(out->error, sizeof(out->error), "the player changed while it was read");
++  }
++}
++
++// ============================================================================
++// gachamod: WHOSE MODELS ARE DRAWN (`drawn` in the answer of `who`)
++// The renderer writes the world's time into each component it draws, into two floats side by side in UPrimitiveComponent: LastRenderTime
++// whenever it drew it, also for a shadow only, and LastRenderTimeOnScreen when it was on screen. None of the engine's lists says where they are,
++// so their place is looked for, and it has to prove itself before anything is said: in two looks over half a second apart both go along with
++// the clock of the mesh's own world, three times, always at the same place, and no other mesh has something else there. The clock is in UWorld,
++// four doubles in a row that say by how they go which they are: the world's time, the same without its pauses, the real time, the same
++// without the pauses. Reads only, on the pipe's thread, like all of `who`.
++// ============================================================================
++constexpr size_t kUe54PropertiesSize = 0x58;
++constexpr uint32_t kUe54ObjectSize = 0x28;
++constexpr size_t kDrawnWorldBytes = 0x2000;
++constexpr size_t kDrawnMeshBytes = 0x800;
++constexpr int kDrawnMeshes = 16384;
++constexpr int kDrawnLookMeshes = 256;
++constexpr int kDrawnLookWorlds = 4;
++constexpr double kDrawnLately = 0.35;
++
++struct DrawnClock {
++  double world;
++  double unpaused;
++  double real;
++  double audio;
++  float realFrame;
++  float frame;
++};
++
++struct DrawnWorld {
++  uintptr_t world;
++  ULONGLONG asked;
++  bool there;
++  DrawnClock now;
++  // the clock at an earlier question, to see what goes and what stands still
++  ULONGLONG baseAt;
++  double baseWorld;
++  double baseReal;
++  int state;
++  double since;
++  // the last question at which it was kept up
++  ULONGLONG went;
++};
++// The world goes on, it is paused, or it isn't kept up at all (its game thread is busy, or nobody uses it anymore).
++constexpr int kDrawnGoes = 0;
++constexpr int kDrawnPaused = 1;
++constexpr int kDrawnStill = 2;
++
++// What was in the memory of some worlds and meshes at one moment.
++struct DrawnLook {
++  ULONGLONG at;
++  int worldCount;
++  int meshCount;
++  uintptr_t worlds[kDrawnLookWorlds];
++  uintptr_t meshes[kDrawnLookMeshes];
++  int meshWorlds[kDrawnLookMeshes];
++  uint8_t worldBytes[kDrawnLookWorlds][kDrawnWorldBytes];
++  uint8_t meshBytes[kDrawnLookMeshes][kDrawnMeshBytes];
++};
++
++struct WhoDrawn {
++  // the classes' sizes: a component's own fields end at `componentEnd`, those of UPrimitiveComponent are from `from` to `to`
++  uint32_t componentEnd;
++  uint32_t from;
++  uint32_t to;
++  uint32_t worldSize;
++  uintptr_t worldCls;
++  // the places, 0 until they are known
++  uint32_t worldIn;
++  uint32_t clockIn;
++  uint32_t stampIn;
++  uint32_t witnessed;
++  int witnesses;
++  char why[128];
++  // for each place in the list of all objects the object that was there, with the lowest bit set when it is a mesh with bones
++  uintptr_t* known[512];
++  uintptr_t classes[16384];
++  uint32_t turn;
++  // the last question got through the whole list
++  bool whole;
++  int32_t objectCount;
++  int meshCount;
++  uintptr_t meshes[kDrawnMeshes];
++  uint8_t items[1024 * 24];
++  DrawnWorld worlds[8];
++};
++
++struct WhoDrawnHero {
++  char name[64];
++  char mesh[256];
++  int parts;
++  int state;
++  ULONGLONG went;
++};
++
++struct WhoDrawnAnswer {
++  bool known;
++  int count;
++  WhoDrawnHero heroes[16];
++};
++
++static uint32_t DrawnSize(uintptr_t cls, ProbeRegionCache* cache) {
++  int32_t size = 0;
++  return SafeCopyBytes(&size, cls + kUe54PropertiesSize, sizeof(size), cache) && size > 0 ? static_cast<uint32_t>(size) : 0;
++}
++
++// Which part of a mesh belongs to which of its classes. The first of all classes, Object, has a size that is known: that proves the place.
++static bool DrawnFindSizes(const WhoPlaces& at, WhoDrawn* d, ProbeRegionCache* cache) {
++  char name[256];
++  uint32_t below = 0x10000;
++  uintptr_t cls = at.mesh.cls;
++  for (int hop = 0; hop < 16 && cls >= 0x10000; ++hop) {
++    const uint32_t size = DrawnSize(cls, cache);
++    const uintptr_t super = WhoPointer(cls + kUe54SuperStruct, cache);
++    if (size < kUe54ObjectSize || size > below || !WhoName(at, cls, name, sizeof(name), cache)) return false;
++    if (_stricmp(name, "PrimitiveComponent") == 0) {
++      d->from = DrawnSize(super, cache) & ~3u;
++      d->to = size;
++    }
++    if (_stricmp(name, "ActorComponent") == 0) d->componentEnd = size;
++    if (super == 0) {
++      return size == kUe54ObjectSize && d->componentEnd > kUe54ObjectSize && d->from >= (d->componentEnd & ~3u) && d->to >= d->from + 8 &&
++             d->to - d->from <= kDrawnMeshBytes;
++    }
++    below = size;
++    cls = super;
++  }
++  return false;
++}
++
++static bool DrawnIsMesh(const WhoPlaces& at, WhoDrawn* d, uintptr_t obj, ProbeRegionCache* cache) {
++  const uintptr_t cls = WhoPointer(obj + 0x10, cache);
++  if (cls < 0x10000 || (cls & 7) != 0) return false;
++  const size_t first = static_cast<size_t>((static_cast<uint64_t>(cls >> 4) * 11400714819323198485ULL) >> 50);
++  uintptr_t* free = nullptr;
++  for (size_t p = 0; p < 8 && !free; ++p) {
++    uintptr_t& slot = d->classes[(first + p) & 16383u];
++    if ((slot & ~static_cast<uintptr_t>(1)) == cls) return (slot & 1) != 0;
++    if (slot == 0) free = &slot;
++  }
++  bool mesh = false;
++  uintptr_t cur = cls;
++  for (int hop = 0; hop < 32 && cur >= 0x10000 && !mesh; ++hop) {
++    mesh = cur == at.mesh.cls;
++    cur = WhoPointer(cur + kUe54SuperStruct, cache);
++  }
++  if (free) *free = cls | (mesh ? 1 : 0);
++  return mesh;
++}
++
++// All meshes with bones there are, into `meshes`. The list of all objects is gone through at each question, but only an object that is new
++// at its place is looked at, and one in 32 of the others, in turn: a new one can be where an old one was. False when that took too long,
++// the next question goes on from there, and looks at none twice before it is through.
++static bool DrawnFindMeshes(const WhoPlaces& at, WhoDrawn* d, ProbeRegionCache* cache) {
++  const ULONGLONG begun = GetTickCount64();
++  int32_t num = 0;
++  const uintptr_t chunks = WhoPointer(at.objects, cache);
++  d->meshCount = 0;
++  if (chunks < 0x10000 || at.stride > 24 || !SafeCopyBytes(&num, at.objects + 0x14, sizeof(num), cache)) return false;
++  num = std::min<int32_t>(num, 512 * 65536);
++  if (++d->turn >= 32) {
++    d->turn = 0;
++    std::memset(d->classes, 0, sizeof(d->classes));
++  }
++  bool all = true;
++  for (int32_t i = 0; i < num; i += 1024) {
++    uintptr_t*& known = d->known[i / 65536];
++    if (!known) known = static_cast<uintptr_t*>(VirtualAlloc(nullptr, 65536 * sizeof(uintptr_t), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
++    if (!known) return false;
++    const int32_t count = std::min<int32_t>(1024, num - i);
++    const uintptr_t chunk = WhoPointer(chunks + static_cast<size_t>(i / 65536) * sizeof(uintptr_t), cache);
++    const bool there = chunk >= 0x10000 &&
++                       SafeCopyBytes(d->items, chunk + static_cast<size_t>(i % 65536) * at.stride, static_cast<size_t>(count) * at.stride, cache);
++    const bool late = GetTickCount64() - begun > 200;
++    for (int32_t k = 0; k < count; ++k) {
++      uintptr_t& was = known[i % 65536 + k];
++      uintptr_t obj = 0;
++      if (there) std::memcpy(&obj, d->items + static_cast<size_t>(k) * at.stride, sizeof(obj));
++      if (obj < 0x10000 || (obj & 7) != 0) {
++        was = 0;
++        continue;
++      }
++      const bool same = (was & ~static_cast<uintptr_t>(1)) == obj;
++      if (!same && late) {
++        was = 0;
++        all = false;
++        continue;
++      }
++      if (!same || (d->whole && !late && static_cast<uint32_t>(k & 31) == d->turn)) was = obj | (DrawnIsMesh(at, d, obj, cache) ? 1 : 0);
++      if ((was & 1) != 0 && d->meshCount < kDrawnMeshes) d->meshes[d->meshCount++] = obj;
++    }
++  }
++  d->objectCount = num;
++  d->whole = all;
++  return all;
++}
++
++// Where a component keeps the world it is in: the one field of UActorComponent that leads to an object of the engine's class World.
++static bool DrawnFindWorld(const WhoPlaces& at, WhoDrawn* d, ProbeRegionCache* cache) {
++  char name[256];
++  for (int m = 0; m < d->meshCount && m < 1024; ++m) {
++    for (uint32_t off = kUe54ObjectSize; off + sizeof(uintptr_t) <= d->componentEnd; off += sizeof(uintptr_t)) {
++      const uintptr_t to = WhoPointer(d->meshes[m] + off, cache);
++      if (to < 0x10000 || (to & 7) != 0 || !WhoIsAlive(at, to, cache)) continue;
++      uintptr_t cls = WhoPointer(to + 0x10, cache);
++      for (int hop = 0; hop < 4 && cls >= 0x10000; ++hop) {
++        if (WhoName(at, cls, name, sizeof(name), cache) && _stricmp(name, "World") == 0 &&
++            WhoName(at, WhoPointer(cls + 0x20, cache), name, sizeof(name), cache) && _stricmp(name, "/Script/Engine") == 0) {
++          const uint32_t size = DrawnSize(cls, cache);
++          if (size < 0x100 || size > kDrawnWorldBytes) return false;
++          d->worldSize = size;
++          d->worldCls = cls;
++          d->worldIn = off;
++          return true;
++        }
++        cls = WhoPointer(cls + kUe54SuperStruct, cache);
++      }
++    }
++  }
++  return false;
++}
++
++// The package of the model a mesh wears: "/Game/ArtRes/CharRes/Hero/Firtho/Default/Role/Meshes/Combat/SK_FirthoDefault_C_Body01".
++static bool DrawnIsHero(const WhoPlaces& at, uintptr_t mesh, char* package, size_t cap, const char** name, size_t* length, ProbeRegionCache* cache) {
++  static const char kHeroes[] = "/CharRes/Hero/";
++  if (!WhoMeshPackage(at, mesh, package, cap, cache)) return false;
++  for (const char* p = package; *p; ++p) {
++    if (_strnicmp(p, kHeroes, sizeof(kHeroes) - 1) != 0) continue;
++    *name = p + sizeof(kHeroes) - 1;
++    *length = std::strcspn(*name, "/");
++    return *length > 0 && *length < sizeof(WhoDrawnHero::name);
++  }
++  return false;
++}
++
++// Heroes' meshes first: in a film there may be nobody else, and in a crowd they are the ones on screen for sure.
++static void DrawnTakeLook(const WhoPlaces& at, WhoDrawn* d, DrawnLook* look, ProbeRegionCache* cache) {
++  char package[256];
++  const char* name = nullptr;
++  size_t length = 0;
++  look->at = GetTickCount64();
++  look->worldCount = look->meshCount = 0;
++  for (int round = 0; round < 2; ++round) {
++    for (int m = 0; m < d->meshCount && look->meshCount < kDrawnLookMeshes; ++m) {
++      const uintptr_t mesh = d->meshes[m];
++      const uintptr_t world = WhoPointer(mesh + d->worldIn, cache);
++      if (world < 0x10000 || DrawnIsHero(at, mesh, package, sizeof(package), &name, &length, cache) != (round == 0)) continue;
++      int w = 0;
++      while (w < look->worldCount && look->worlds[w] != world) ++w;
++      if (w == look->worldCount) {
++        if (w == kDrawnLookWorlds || !WhoIsA(world, d->worldCls, cache) || !SafeCopyBytes(look->worldBytes[w], world, d->worldSize, cache)) continue;
++        look->worlds[w] = world;
++        ++look->worldCount;
++      }
++      if (!SafeCopyBytes(look->meshBytes[look->meshCount], mesh + d->from, d->to - d->from, cache)) continue;
++      look->meshes[look->meshCount] = mesh;
++      look->meshWorlds[look->meshCount] = w;
++      ++look->meshCount;
++    }
++  }
++}
++
++static bool DrawnIsClock(const DrawnClock& a, const DrawnClock& b, double wall) {
++  const double all[] = {a.world, a.unpaused, a.real, a.audio, b.world, b.unpaused, b.real, b.audio};
++  for (double v : all) {
++    if (!(v >= 0.0 && v < 1e7)) return false;
++  }
++  if (!(b.realFrame > 0.0f && b.realFrame < 5.0f && b.frame > 0.0f && b.frame < 5.0f)) return false;
++  const double world = b.world - a.world;
++  const double real = b.real - a.real;
++  return world >= 0.1 && std::fabs(b.unpaused - a.unpaused - world) < 0.05 && std::fabs(b.audio - a.audio - real) < 0.05 &&
++         std::fabs(real - wall) < 0.15 + wall * 0.1 + b.realFrame && a.world <= a.unpaused + 0.05 && a.audio <= a.real + 0.05;
++}
++
++// How far a stamp may be behind the clock: the renderer is a frame or two behind the game.
++static double DrawnLag(const DrawnClock& clock) {
++  return kDrawnLately + (clock.frame > 0.0f && clock.frame < 1.0f ? 3.0 * clock.frame : 0.0);
++}
++
++static bool DrawnGoesAlong(float before, float after, const DrawnClock& a, const DrawnClock& b) {
++  const double lag = DrawnLag(b);
++  return std::fabs(a.world - before) <= lag && std::fabs(b.world - after) <= lag &&
++         std::fabs((static_cast<double>(after) - before) - (b.world - a.world)) <= 0.1 + 2.0 * b.frame;
++}
++
++// Two looks: does a clock go in a world, and what in its meshes goes along with it.
++static bool DrawnProve(WhoDrawn* d, const DrawnLook& then, const DrawnLook& now) {
++  DrawnClock a[kDrawnLookWorlds]{};
++  DrawnClock b[kDrawnLookWorlds]{};
++  int before[kDrawnLookWorlds];
++  bool goes[kDrawnLookWorlds]{};
++  const double wall = static_cast<double>(now.at - then.at) / 1000.0;
++  uint32_t clockIn = 0;
++  for (int w = 0; w < now.worldCount; ++w) {
++    before[w] = 0;
++    while (before[w] < then.worldCount && then.worlds[before[w]] != now.worlds[w]) ++before[w];
++    if (before[w] == then.worldCount) continue;
++    for (uint32_t off = kUe54ObjectSize; off + sizeof(DrawnClock) <= d->worldSize; off += sizeof(double)) {
++      DrawnClock x, y;
++      std::memcpy(&x, then.worldBytes[before[w]] + off, sizeof(x));
++      std::memcpy(&y, now.worldBytes[w] + off, sizeof(y));
++      if (!DrawnIsClock(x, y, wall)) continue;
++      if (clockIn != 0 && off != clockIn) {
++        std::snprintf(d->why, sizeof(d->why), "two clocks in the world, +0x%x and +0x%x", clockIn, off);
++        return false;
++      }
++      clockIn = off;
++      a[w] = x;
++      b[w] = y;
++      goes[w] = true;
++    }
++  }
++  if (clockIn == 0) {
++    std::snprintf(d->why, sizeof(d->why), "no clock goes in a world");
++    return false;
++  }
++  if (clockIn != d->clockIn) d->witnesses = 0;
++  d->clockIn = clockIn;
++
++  const uint32_t window = d->to - d->from;
++  for (int m = 0; m < now.meshCount; ++m) {
++    const int w = now.meshWorlds[m];
++    // a world that hardly goes would let through what stands still
++    if (!goes[w] || b[w].world - a[w].world < 0.3 + 5.0 * b[w].frame) continue;
++    int old = 0;
++    while (old < then.meshCount && then.meshes[old] != now.meshes[m]) ++old;
++    if (old == then.meshCount || then.meshWorlds[old] != before[w]) continue;
++    int fits = 0;
++    uint32_t place = 0;
++    for (uint32_t off = 0; off + 2 * sizeof(float) <= window; off += sizeof(float)) {
++      float x[2], y[2];
++      std::memcpy(x, then.meshBytes[old] + off, sizeof(x));
++      std::memcpy(y, now.meshBytes[m] + off, sizeof(y));
++      if (!DrawnGoesAlong(x[0], y[0], a[w], b[w]) || !DrawnGoesAlong(x[1], y[1], a[w], b[w])) continue;
++      ++fits;
++      place = d->from + off;
++    }
++    // three in a row are those two and LastSubmitTime, of a mesh that was made anew a moment ago: it can't say which are which
++    if (fits != 1) continue;
++    if (d->witnesses > 0 && place != d->witnessed) {
++      std::snprintf(d->why, sizeof(d->why), "two places go along with the clock, +0x%x and +0x%x", d->witnessed, place);
++      d->witnesses = 0;
++      return false;
++    }
++    d->witnessed = place;
++    ++d->witnesses;
++  }
++  if (d->witnesses < 3) {
++    std::snprintf(d->why, sizeof(d->why), "no mesh goes along with the clock at +0x%x (%d did)", d->clockIn, d->witnesses);
++    return false;
++  }
++  // -1000 is a mesh that was never drawn
++  for (int m = 0; m < now.meshCount; ++m) {
++    float both[2];
++    std::memcpy(both, now.meshBytes[m] + (d->witnessed - d->from), sizeof(both));
++    for (float v : both) {
++      if (v >= -1000.0f && v < 1e7f) continue;
++      std::snprintf(d->why, sizeof(d->why), "another mesh has no time at +0x%x", d->witnessed);
++      d->witnesses = 0;
++      return false;
++    }
++  }
++  d->stampIn = d->witnessed;
++  return true;
++}
++
++// The world of a mesh, its clock read once for each question, and from which time on something counts as drawn in it.
++static DrawnWorld* DrawnWorldOf(const WhoDrawn& d, DrawnWorld* worlds, int count, uintptr_t world, ULONGLONG asked, ProbeRegionCache* cache) {
++  DrawnWorld* w = nullptr;
++  DrawnWorld* oldest = &worlds[0];
++  for (int i = 0; i < count && !w; ++i) {
++    if (worlds[i].world == world) w = &worlds[i];
++    if (worlds[i].asked < oldest->asked) oldest = &worlds[i];
++  }
++  if (w && w->asked == asked) return w->there ? w : nullptr;
++  if (!w) {
++    if (oldest->asked == asked) return nullptr;
++    w = oldest;
++    *w = DrawnWorld{};
++    w->world = world;
++  }
++  w->asked = asked;
++  w->there = WhoIsA(world, d.worldCls, cache) && SafeCopyBytes(&w->now, world + d.clockIn, sizeof(w->now), cache) &&
++             w->now.world >= 0.0 && w->now.world < 1e7 && w->now.real >= 0.0 && w->now.real < 1e7;
++  if (!w->there) {
++    w->baseAt = 0;
++    return nullptr;
++  }
++  // another world at the same address begins from nothing
++  if (w->baseAt != 0 && (w->now.real < w->baseReal || w->now.world < w->baseWorld)) w->baseAt = 0;
++  // what a float can't tell apart
++  const double grain = 1e-4 + w->now.world * 2.4e-7;
++  const double lately = w->now.world - DrawnLag(w->now) - grain;
++  if (w->baseAt == 0) {
++    w->state = kDrawnGoes;
++    w->since = lately;
++    w->went = asked;
++  } else if (asked - w->baseAt < 500) {
++    if (w->state != kDrawnPaused) w->since = lately;
++    if (w->state != kDrawnStill) w->went = asked;
++    return w;
++  } else {
++    const double real = w->now.real - w->baseReal;
++    const double went = w->now.world - w->baseWorld;
++    w->state = real < 0.001 ? kDrawnStill : went < real * 0.02 ? kDrawnPaused : kDrawnGoes;
++    // drawn anew since the last question, with the same time each frame
++    w->since = w->state == kDrawnPaused ? std::max(lately, w->baseWorld - grain) : lately;
++    if (w->state != kDrawnStill) w->went = asked;
++  }
++  w->baseAt = asked;
++  w->baseWorld = w->now.world;
++  w->baseReal = w->now.real;
++  return w;
++}
++
++static void DrawnSay(const WhoPlaces& at, WhoDrawn* d, WhoDrawnAnswer* out, ProbeRegionCache* cache) {
++  const ULONGLONG asked = GetTickCount64();
++  char package[256];
++  ULONGLONG newest = 0;
++  for (int m = 0; m < d->meshCount; ++m) {
++    const uintptr_t mesh = d->meshes[m];
++    const uintptr_t world = WhoPointer(mesh + d->worldIn, cache);
++    // in no world: a class's own example, or one that was taken out
++    if (world < 0x10000) continue;
++    const DrawnWorld* w = DrawnWorldOf(*d, d->worlds, 8, world, asked, cache);
++    if (!w) continue;
++    newest = std::max(newest, w->went);
++    float both[2];
++    if (!SafeCopyBytes(both, mesh + d->stampIn, sizeof(both), cache)) continue;
++    // the one for the screen is never the newer one
++    const double seen = std::min(both[0], both[1]);
++    if (!(seen >= w->since && seen <= w->now.world + 1.0) || !WhoIsA(mesh, at.mesh.cls, cache)) continue;
++    const char* name = nullptr;
++    size_t length = 0;
++    if (!DrawnIsHero(at, mesh, package, sizeof(package), &name, &length, cache)) continue;
++    int h = 0;
++    while (h < out->count && !(_strnicmp(out->heroes[h].name, name, length) == 0 && out->heroes[h].name[length] == '\0')) ++h;
++    if (h == 16) continue;
++    WhoDrawnHero& hero = out->heroes[h];
++    if (h == out->count) {
++      ++out->count;
++      hero.state = kDrawnStill + 1;
++    }
++    if (w->state > hero.state) continue;
++    if (w->state < hero.state) {
++      hero = WhoDrawnHero{};
++      hero.state = w->state;
++      std::memcpy(hero.name, name, length);
++      std::memcpy(hero.mesh, package, sizeof(package));
++    }
++    hero.went = std::max(hero.went, w->went);
++    ++hero.parts;
++  }
++  // A world nobody keeps up shows nothing, unless the whole game stands still: then the last picture stays. And a paused one is behind the
++  // menu that has a world of its own.
++  int best = kDrawnStill;
++  for (int h = 0; h < out->count; ++h) best = std::min(best, out->heroes[h].state);
++  int left = 0;
++  for (int h = 0; h < out->count; ++h) {
++    if (out->heroes[h].state == best && (best != kDrawnStill || out->heroes[h].went == newest)) out->heroes[left++] = out->heroes[h];
++  }
++  out->count = left;
++  out->known = true;
++}
++
++// False when something went away while it was read.
++__declspec(noinline) static bool DrawnSeh(const WhoPlaces* at, WhoDrawn* d, DrawnLook** then, DrawnLook** now, WhoDrawnAnswer* out) {
++  __try {
++    ProbeRegionCache cache{};
++    cache.direct = true;
++    if (d->to == 0 && !DrawnFindSizes(*at, d, &cache)) {
++      d->to = 0;
++      std::snprintf(d->why, sizeof(d->why), "the classes aren't built as in Unreal 5.4");
++      return true;
++    }
++    if (!DrawnFindMeshes(*at, d, &cache)) {
++      std::snprintf(d->why, sizeof(d->why), "still going through all objects");
++      return true;
++    }
++    if (d->worldIn == 0 && !DrawnFindWorld(*at, d, &cache)) {
++      std::snprintf(d->why, sizeof(d->why), "no mesh is in a world");
++      return true;
++    }
++    if (d->stampIn == 0 && *then && *now) {
++      DrawnTakeLook(*at, d, *now, &cache);
++      const ULONGLONG apart = (*now)->at - (*then)->at;
++      const bool proven = (*then)->at != 0 && apart >= 600 && apart < 60000 && DrawnProve(d, **then, **now);
++      if ((*then)->at == 0 || apart >= 1500) std::swap(*then, *now);
++      if (!proven) return true;
++    }
++    if (d->stampIn != 0) DrawnSay(*at, d, out, &cache);
++    return true;
++  } __except (EXCEPTION_EXECUTE_HANDLER) {
++    out->known = false;
++    out->count = 0;
++    return false;
++  }
++}
++
++struct DrawnState {
++  WhoDrawn* places;
++  DrawnLook* then;
++  DrawnLook* now;
++  ULONGLONG begun;
++  std::string why;
++  int whyAsked;
++  std::set<std::string> said;
++  int timed;
++  double all;
++  double most;
++};
++static DrawnState g_drawn{};
++
++// Puts `drawn` into the answer when it is known, one mesh for each hero, the one with the most parts on screen first.
++static void DrawnAdd(const WhoPlaces& at, json* said) {
++  DrawnState& s = g_drawn;
++  if (!s.places) {
++    s.places = new (std::nothrow) WhoDrawn{};
++    s.then = new (std::nothrow) DrawnLook{};
++    s.now = new (std::nothrow) DrawnLook{};
++    s.begun = GetTickCount64();
++  }
++  if (!s.places) return;
++  const bool unknown = s.places->stampIn == 0;
++  LARGE_INTEGER frequency, begun, ended;
++  QueryPerformanceFrequency(&frequency);
++  QueryPerformanceCounter(&begun);
++  auto answer = std::make_unique<WhoDrawnAnswer>();
++  if (!DrawnSeh(&at, s.places, &s.then, &s.now, answer.get())) DrawnSeh(&at, s.places, &s.then, &s.now, answer.get());
++  QueryPerformanceCounter(&ended);
++  const WhoDrawn& d = *s.places;
++  if (d.stampIn == 0) {
++    // most of them pass within a few questions
++    s.whyAsked = s.why == d.why ? s.whyAsked + 1 : 1;
++    s.why = d.why;
++    if (s.whyAsked == 5 && s.said.insert(s.why).second) LogLine("[Who] Drawn not known: " + s.why);
++    return;
++  }
++  if (unknown) {
++    std::ostringstream log;
++    log << "[Who] Drawn known in " << (GetTickCount64() - s.begun) << " ms: +0x" << std::hex << d.stampIn << ", the world +0x" << d.worldIn << ", its clock +0x" << d.clockIn
++        << std::dec << ", " << d.witnesses << " times";
++    LogLine(log.str());
++    delete s.then;
++    delete s.now;
++    s.then = s.now = nullptr;
++  } else if (s.timed < 20) {
++    const double ms = static_cast<double>(ended.QuadPart - begun.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
++    s.all += ms;
++    s.most = std::max(s.most, ms);
++    if (++s.timed == 20) {
++      std::ostringstream log;
++      log << std::fixed << std::setprecision(1) << "[Who] Drawn takes " << s.all / s.timed << " ms a question, " << s.most << " at most (" << d.objectCount << " objects, "
++          << d.meshCount << " meshes)";
++      LogLine(log.str());
++    }
++  }
++  if (!answer->known) return;
++  std::stable_sort(answer->heroes, answer->heroes + answer->count, [](const WhoDrawnHero& a, const WhoDrawnHero& b) { return a.parts > b.parts; });
++  json drawn = json::array();
++  for (int i = 0; i < answer->count; ++i) drawn.push_back(answer->heroes[i].mesh);
++  (*said)["drawn"] = drawn;
++}
++
++json RunWho() {
++  static std::mutex one;
++  static WhoPlaces at{};
++  static std::string problem;
++  static ULONGLONG lookAgain = 0;
++  std::unique_lock<std::mutex> mine(one, std::try_to_lock);
++  if (!mine.owns_lock()) return json{{"ok", false}, {"error", "busy"}};
++
++  // Looking through all objects takes a moment, so not at every question.
++  const ULONGLONG begun = GetTickCount64();
++  const bool mayLook = begun >= lookAgain;
++  const bool first = !at.ready;
++  if (first && !mayLook) return json{{"ok", false}, {"error", problem}};
++
++  auto answer = std::make_unique<WhoAnswer>();
++  if (first) {
++    HMODULE hExe = GetModuleHandleW(nullptr);
++    const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(hExe);
++    std::vector<ProbeSection> textSecs;
++    std::vector<ProbeSection> dataSecs;
++    for (const auto& s : GetAllSections(hExe)) {
++      if ((s.characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) {
++        textSecs.push_back({s.base, s.size, s.characteristics});
++      } else if ((s.characteristics & IMAGE_SCN_MEM_WRITE) != 0 && (s.characteristics & IMAGE_SCN_MEM_READ) != 0) {
++        dataSecs.push_back({s.base, s.size, s.characteristics});
++      }
++    }
++    ProbeStats stats{};
++    RunReflectionProbeSeh(baseAddr, textSecs.data(), textSecs.size(), dataSecs.data(), dataSecs.size(), &stats, nullptr, 0, nullptr);
++    if (stats.ok) {
++      at = WhoPlaces{baseAddr + stats.fnamePoolRva, baseAddr + stats.guObjectArrayRva + 0x10, stats.itemStride, false,
++                     {"LocalPlayer", "PlayerController"}, {"Controller", "Pawn"}, {"Pawn", "RootComponent"},
++                     {"SceneComponent", "AttachChildren"}, {"SkinnedMeshComponent", "SkinnedAsset"}, 0};
++    } else {
++      std::snprintf(answer->error, sizeof(answer->error), "%s", stats.error);
++    }
++  }
++  if (at.names != 0) WhoSeh(&at, mayLook, answer.get());
++
++  const ULONGLONG ended = GetTickCount64();
++  if (mayLook && (!at.ready || at.localPlayer == 0)) lookAgain = ended + (at.ready ? 3000 : 30000);
++  if (first && at.ready) {
++    std::ostringstream log;
++    log << "[Who] Ready in " << (ended - begun) << " ms:" << std::hex;
++    for (const WhoClass* w : {&at.player, &at.controller, &at.pawn, &at.scene, &at.mesh}) log << " " << w->name << "." << w->field << "=0x" << w->offset;
++    LogLine(log.str());
++  }
++  if (!answer->ok) {
++    if (problem != answer->error) LogLine(std::string("[Who] No answer: ") + answer->error);
++    problem = answer->error;
++    return json{{"ok", false}, {"error", problem}};
++  }
++  json meshes = json::array();
++  for (int i = 0; i < answer->meshCount; ++i) meshes.push_back(answer->meshes[i]);
++  json said{{"ok", true}, {"pid", static_cast<uint32_t>(GetCurrentProcessId())}, {"class", answer->cls}, {"object", answer->object}, {"meshes", meshes}};
++  // the first answer took long enough
++  if (!first) DrawnAdd(at, &said);
++  return said;
++}
++
++// ============================================================================
+ // AUTOMATIC IN-PLACE UE5.4 PACKAGE RELOAD & COMPONENT SWAP (NO UNSTUCK)
+ // ============================================================================
+ struct UeConstInt32ArrayView {
+@@ -3795,6 +4640,11 @@
+       return RunReflectionProbe().dump();
+     }
+ 
++    // gachamod: who the player moves, see RunWho
++    if (cmd == "who") {
++      return RunWho().dump();
++    }
++
+     if (cmd == "send_key") {
+       uint32_t vk = cmdObj.value("vk", 0u);
+       uint32_t scan = cmdObj.value("scan", 0u);

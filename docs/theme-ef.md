@@ -18,7 +18,7 @@ bars, the sidebar. Content sits on light grey sheets, in white cards that end in
 control is a pill or a disc. Signal yellow is the only loud colour and it means chosen, done or go. Around all of
 it runs fine line work: hairlines, crosshairs, tick rulers and tiny captions with codes.
 
-Light is the native scheme. In the dark scheme the sheets and cards turn charcoal (`#191919`, cards `#262626`)
+Light is the native scheme, shown only on a light Windows or when it is picked. In the dark scheme the sheets and cards turn charcoal (`#191919`, cards `#262626`)
 with light text; the stage gets a step darker and controls keep their light pills.
 
 ## Rules

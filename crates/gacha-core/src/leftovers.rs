@@ -14,8 +14,8 @@
 //!   and swaps (`.downloading-*` after a week, `.placing-*` and `.replaced-*` after a day).
 //! - Files written beside a path the user picked (a .gmod export, an extension package): `track` notes each one
 //!   in `<data>/temp-files.txt` while it's written and `untrack` drops it, so a crash leaves a line to sweep.
-//! - The system temp folder: fixer logs (`gachamod-fixer-*.log`) and update installers (`gachamod-setup-update-*`)
-//!   from earlier runs.
+//! - The system temp folder: fixer logs (`gachamod-fixer-*.log`) and update installers and setup's own folders
+//!   (`gachamod-setup-*`) from earlier runs.
 //!
 //! Left alone on purpose: staging, download `.part` files, `.gachamod-moving-*` and the AI helper's run folders have
 //! their own cleanups (install.rs `clean_staging`, runner.rs `clean_parts`, library/removed.rs `sweep_moves`,
@@ -139,7 +139,7 @@ pub fn sweep(roots: &[PathBuf], data_dir: &Path) -> Swept {
     for root in roots { sweep_tree(root, &|_| false, &|_, n| is_temp_file(n), &mut out); }
     sweep_data(data_dir, &mut out);
     sweep_tracked(&mut out);
-    sweep_system_temp(&std::env::temp_dir(), &mut out);
+    if let Some(tmp) = system_temp() { sweep_system_temp(&tmp, &mut out); }
     if out.items > 0 {
         crate::logs::info(format!("removed {} leftover temporary files or folders ({} KB) from runs that didn't finish", out.items, out.bytes / 1024));
     }
@@ -194,11 +194,14 @@ fn sweep_tracked(out: &mut Swept) {
     edit_tracked(|l| *l = left);
 }
 
+/// The PC's own temporary folder, which a sandbox copy (sandbox.rs) leaves to the real one.
+fn system_temp() -> Option<PathBuf> { (!crate::sandbox::on()).then(std::env::temp_dir) }
+
 fn sweep_system_temp(tmp: &Path, out: &mut Swept) {
     let me = std::process::id();
     for e in fs::read_dir(tmp).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let ours = (name.starts_with("gachamod-fixer-") && name.ends_with(".log")) || name.starts_with("gachamod-setup-update-");
+        let ours = (name.starts_with("gachamod-fixer-") && name.ends_with(".log")) || name.starts_with("gachamod-setup-");
         if !ours || name.contains(&format!("-{me}-")) || name.ends_with(&format!("-{me}")) { continue; }
         let Ok(m) = fs::symlink_metadata(e.path()) else { continue };
         if !m.file_type().is_symlink() && age(&m) >= DAY { remove(&e.path(), &m, out); }
@@ -257,6 +260,27 @@ mod tests {
         for (p, _, gone) in &files { assert_eq!(!p.exists(), *gone, "{}", p.display()); }
         // a sign-in copy is a folder; it is new here, so it stays until it's old
         assert!(data.join("gb-read/read-1").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_sandbox_leaves_the_pcs_temporary_files_alone() {
+        assert_eq!(system_temp(), Some(std::env::temp_dir()));
+        assert_eq!(crate::sandbox::with_root(&std::env::temp_dir().join("sb"), system_temp), None);
+    }
+
+    #[test]
+    fn what_setup_left_in_the_system_temp_goes_after_a_day() {
+        let root = std::env::temp_dir().join(format!("gachamod-leftovers-{}", crate::library::new_id()));
+        fs::create_dir_all(&root).unwrap();
+        // the names setup gives its folders now (crates/gacha-trust) and in alpha 3 and 4, a new one, and somebody else's
+        let all = [("gachamod-setup-0a1b2c3d", 2, true), ("gachamod-setup-update-4", 2, true), ("gachamod-setup-ff", 0, false), ("gachamod.txt", 2, false)];
+        for (n, days, _) in all {
+            let f = fs::File::create(root.join(n)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - DAY * days).unwrap();
+        }
+        sweep_system_temp(&root, &mut Swept::default());
+        for (n, _, gone) in all { assert_eq!(!root.join(n).exists(), gone, "{n}"); }
         fs::remove_dir_all(&root).unwrap();
     }
 

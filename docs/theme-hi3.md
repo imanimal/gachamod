@@ -57,7 +57,8 @@ brackets at both sides and two flat keys, sky blue to go back and yellow to go o
    ends of both sides, corners of 10 px, a cyan bracket (`#01c3ff`, 4 px) 6 px outside at the left and right, a blue
    glow. A darker title band 66 px high with the title in cyan in the middle and "- DIALOG -" under it, a faint
    exclamation mark in a ring at the left, the cross in a box at the top right. Rows of small dots 16 px apart and a
-   small square in each corner. Two keys share the foot: `#01c3ff` and `#ffe14b`, dark words, corners of 4 px.
+   small square in each corner. Two keys share the foot, corners of 4 px: the main one `#ffe14b` with dark words, the way back an
+   outline. (The game fills that one with `#01c3ff`; here a window has one filled key, spec.md.)
 9. **Bridge column**: the buttons on the left are upright hexagons 58 x 66 px with a hatched face that turns cyan
    toward the bottom, a broken outline and a bright lower edge, white icon, label beside it in capitals. Every second
    one stands 40 px further in. The sidebar is that column.

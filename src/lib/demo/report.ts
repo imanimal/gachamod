@@ -21,21 +21,22 @@ export function registerReportDemo() {
     },
     report_reset_id: () => { demoDb.settings.delete("telemetry.id"); return state(); },
     telemetry_events: () => undefined,
-    log_write: () => undefined,
+    log_write: ({ lines }) => { for (const l of lines as Array<{ level: string; text: string }>) written.push(`${new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ")} ${l.level.padEnd(5)} ${l.text}`); },
     log_tail: () => [
       "2026-11-17 18:02:11 info  gachamod 0.1.1-demo started",
       "2026-11-17 18:02:11 info  Found Genshin Impact, Zenless Zone Zero, Wuthering Waves, Arknights: Endfield",
       "2026-11-17 18:02:12 info  Watching 4 Mods folders for changes",
       "2026-11-17 18:02:14 warn  GameBanana took 6.2 s to answer; trying again",
       "2026-11-17 18:03:40 error Couldn't read ZZMI/Mods/Ellen Maid/mod.ini: The file is in use by another process",
+      ...written,
     ].join("\r\n"),
     report_ui_error: () => undefined,
     render_events: () => undefined,
     render_state: () => ({ on: on("render.log"), dir: "%APPDATA%\app.gachamod.desktop\logs\rendering", incidents: 0 }),
     feedback_send: async ({ feedback }) => {
       await demoWait(700);
-      const f = feedback as { text?: string; screenshot?: string };
-      if (!String(f.text ?? "").trim() && !f.screenshot) throw new Error("Write something first");
+      const f = feedback as { text?: string; screenshot?: string; fix?: number; facts?: unknown };
+      if (!String(f.text ?? "").trim() && !f.screenshot && !f.fix && !f.facts) throw new Error("Write something first");
       return demoReport("feedback", String(f.text ?? "").split("\n")[0]);
     },
     // TESTING: reports, sandbox copies and the checklist (lib/api/report.ts `reports`, `sandbox`)
@@ -52,10 +53,10 @@ export function registerReportDemo() {
       { key: "imm", name: "Inazuma Mod Manager", games: ["gi"] },
     ],
     sandbox_list: () => [...sandboxes],
-    sandbox_start: async ({ kind, games, manager, from }) => {
+    sandbox_start: async ({ kind, games, has, manager, from }) => {
       await demoWait(900);
-      const gs = (games as string[]).length ? (games as string[]) : ["gi", "hsr", "zzz", "ww", "hi3", "ef"];
-      const made = { root: `%TEMP%\\gachamod-sandboxes\\20261221-12${String(sandboxes.length).padStart(2, "0")}00-${String(kind)}-${gs[0]}`, kind, games: gs, manager: manager ?? null, from: from ?? null, mods: kind === "fresh" ? 0 : 42, made: Date.now() };
+      const gs = has === "nothing" ? [] : (games as string[]).length ? (games as string[]) : ["gi", "hsr", "zzz", "ww", "hi3", "ef", "sp", "nte"];
+      const made = { root: `%TEMP%\\gachamod-sandboxes\\20261221-12${String(sandboxes.length).padStart(2, "0")}00-${String(kind)}-${gs[0] ?? "nothing"}`, kind, has: has ?? "xxmi", games: gs, manager: manager ?? null, from: from ?? null, mods: kind === "fresh" ? 0 : 42, made: Date.now() };
       sandboxes.unshift(made);
       return made;
     },
@@ -106,6 +107,8 @@ export function registerReportDemo() {
 }
 
 const asked = new Map<string, number>();
+/** What the window wrote to the log. */
+const written: string[] = [];
 
 // TESTING: what the demo's reports folder, sandboxes and checklist hold
 let checks: unknown = null;

@@ -3,11 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GameBanana drafts</title>
+<title>GameBanana pages</title>
 <style>
   :root {
     --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --accent: #5b4fd6;
-    --gb-bg: #1c1e24; --gb-text: #d9d9de; --gb-link: #6fb3ff; --gb-head: #ffffff;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { --bg: #141416; --panel: #1d1d20; --text: #e9e9ec; --muted: #9a9aa2; --line: #333338; --accent: #a89dff; }
@@ -21,23 +20,30 @@
   nav button, .actions button, select { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   .field { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
-  .field h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
-  .field h2 .copy { font: inherit; font-weight: 400; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 1px 10px; cursor: pointer; }
+  .field > h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  .field > h2 .copy { font: inherit; font-weight: 400; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 1px 10px; cursor: pointer; }
   .field small { color: var(--muted); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
   .note { color: var(--muted); font-size: 13px; }
-  /* A rough stand-in for a GameBanana description */
-  .gb { background: var(--gb-bg); color: var(--gb-text); border-radius: 6px; padding: 20px 22px; line-height: 1.55; overflow-wrap: anywhere; }
-  .gb h3 { color: var(--gb-head); font-size: 19px; margin: 22px 0 6px; }
-  .gb a { color: var(--gb-link); }
+  /* GameBanana's own look, read off the site on 2026-12-24: text 502 px wide at every window size, folded after 600 px,
+     and what each tag and class looks like there. The ground changes with the season. */
+  .gb-page { position: relative; background: #1c272e; border-radius: 6px; padding: 24px; }
+  .gb { width: 502px; max-width: 100%; margin: 0 auto; color: #e2e2e2; font: 16px/normal "Open Sans", "Segoe UI", sans-serif; line-height: 22px; overflow-wrap: anywhere; }
+  .gb h1 { font-size: 18px; font-weight: 700; margin: 0 0 13.5px; padding: 0 0 4.5px; }
+  .gb h2, .gb h3 { font-size: 16px; font-weight: 700; padding: 0 0 4px; margin: 0 0 8px; }
+  .gb h3 { margin-bottom: 4px; }
+  .gb a, .gb code { color: #6ee16c; }
+  .gb a { text-decoration: none; }
+  .gb code { font-family: "IBM Plex Mono", Consolas, monospace; }
+  .gb ul, .gb ol { margin: 0; padding: 0; }
+  .gb > ul, .gb > ol { padding: 8px 8px 8px 16px; }
+  .gb li { margin: 0 0 8px; list-style-position: inside; }
+  .gb > ul > li { list-style-type: square; }
+  .gb hr { height: 1px; border: 0; background: rgba(255, 255, 255, .15); margin: 8px 10% 8px 0; }
+  .gb .RedColor { color: #ff4e4e; } .gb .GreenColor { color: #6ee16c; } .gb .BlueColor { color: #6cb1e1; } .gb .OrangeColor { color: #ff7238; }
   .gb .nolink { border-bottom: 1px dashed #888; }
-  .gb img { max-width: 100%; height: auto; display: block; border-radius: 4px; }
-  .gb ul { padding-left: 22px; margin: 8px 0; }
-  .gb li { margin: 4px 0; }
-  .gb details { margin: 18px 0 4px; }
-  .gb summary { cursor: pointer; color: var(--gb-head); font-weight: 600; }
-  .gb kbd { background: #2c2f37; border: 1px solid #444; border-radius: 3px; padding: 0 4px; font-size: 13px; }
   .gb .missing { display: block; border: 1px dashed #666; border-radius: 4px; padding: 28px; text-align: center; color: #999; }
+  .foldline { position: absolute; left: 0; right: 0; top: 624px; border-top: 1px dashed #ffd84d; color: #ffd84d; font-size: 12px; text-align: right; padding: 2px 8px; pointer-events: none; }
   textarea.hidden { position: fixed; left: -9999px; top: 0; }
   /* Editing in place (the second script) */
   .editbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 0; margin-bottom: 4px; background: var(--bg); }
@@ -52,7 +58,7 @@
 <body>
 <div class="wrap">
   <h1>GameBanana pages</h1>
-  <p class="lead">One page per game. Pick a game, then copy each field into GameBanana's form. "Copy formatted" pastes into the editor as it looks here, other languages included. "Copy HTML" is for the editor's source view.</p>
+  <p class="lead">One page per game, in the order to post them. Pick a game, then copy each field into GameBanana's form. "Copy HTML" goes into the editor's source view, "Copy formatted" into the editor itself.</p>
   <nav id="tabs" aria-label="Game"></nav>
   <div class="field" id="pickRow" hidden>
     <label>Community game <select id="pick"></select></label>
@@ -62,458 +68,417 @@
   <section class="field">
     <h2>Body</h2>
     <div class="actions">
-      <button id="copyRich" type="button">Copy formatted</button>
       <button id="copyHtml" type="button">Copy HTML</button>
+      <button id="copyRich" type="button">Copy formatted</button>
       <span class="note" id="note"></span>
     </div>
-    <article class="gb" id="body"></article>
+    <div class="gb-page"><article class="gb" id="body"></article><div class="foldline">GameBanana folds the text here</div></div>
   </section>
 </div>
 
+<script src="lang/zh-CN.js"></script>
+<script src="lang/zh-TW.js"></script>
+<script src="lang/ja.js"></script>
+<script src="lang/ko.js"></script>
+<script src="lang/es.js"></script>
+<script src="lang/pt-BR.js"></script>
+<script src="lang/ru.js"></script>
 <script id="posts">
 // ── Fill these in as pages go up ──
 // Each page's address once it's posted. Empty ones show as plain text in the copied body.
-const LINKS = { gi: "", hsr: "", zzz: "", ww: "", ef: "", hi3: "", pgr: "", p5x: "", gf2: "", idv: "", ss: "", at: "" };
-// Hosted copies of the pictures (GameBanana's own image upload, imgur, postimg...), keyed by file name without .jpg,
-// for example "zzz-2-install": "https://i.imgur.com/abc123.jpg". Until a picture has one, the copied body says
-// [picture: ...] in its place.
-const IMAGES = {};
-// The cards in pictures/, made by docs/brand/render.mjs: <game>-<number>-<card>.jpg, numbered in gallery order. Keep
-// this the same as KINDS in docs/brand/cards.mjs. The cover is GameBanana's thumbnail. The body shows a card only
-// where the game has one.
+const LINKS = { sp: "", gi: "", zzz: "", nte: "", hsr: "", ww: "", ef: "", hi3: "", pgr: "", p5x: "", gf2: "", idv: "", ss: "", at: "" };
+const SITE = "https://imanimal.github.io/gachamod/";
+const REPO = "https://github.com/imanimal/gachamod";
+const RELEASES = `${REPO}/releases/latest`;
+const ISSUES = `${REPO}/issues`;
+const KOFI = "https://ko-fi.com/aanimal";
+const CREDITS = `${REPO}/blob/main/docs/brand/credits.md`;
+// Where the pictures in the text load from: this folder on GitHub, so nobody uploads them. pictures/ has to be in git.
+const PICTURES = "https://raw.githubusercontent.com/imanimal/gachamod/main/docs/gamebanana/pictures/";
+// Folds inside a fold, for the languages after the first. No page seen has them. If GameBanana takes them apart, set this
+// to false: every language then gets a row of its own.
+const NEST = true;
+// The cards in pictures/, in gallery order: <game>-<number>-<card>.jpg. build.mjs writes this from the folder. Never by hand.
 const SHOTS = {
-  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
-  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
-  hsr: ["cover", "install", "toggles", "move", "profiles"],
-  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
   ef: ["cover", "install", "toggles", "move", "profiles"],
-  hi3: ["cover", "install", "toggles", "move", "profiles"],
-  pgr: ["cover", "install", "profiles"],
-  p5x: ["cover", "install", "profiles"],
   gf2: ["cover", "install", "profiles"],
+  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
+  hi3: ["cover", "install", "toggles", "move", "profiles"],
+  hsr: ["cover", "install", "toggles", "move", "profiles"],
   idv: ["cover", "install", "profiles"],
+  nte: ["cover", "install", "move", "profiles", "themes"],
+  p5x: ["cover", "install", "profiles"],
+  pgr: ["cover", "install", "profiles"],
+  sp: ["cover", "install", "swap", "move", "profiles", "themes"],
   ss: ["cover", "install", "profiles"],
-  at: [],
+  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
+  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
 };
 // Whose mods each page's pictures show: [mod, its name, who made it]. docs/brand/credits.mjs writes this after the
 // pictures were taken again; everyone who worked on them is in the full list.
 const MODS = {
+  gi: [
+    [484680,"Nahida Frog",["arakayaya"]],
+  ],
+  hsr: [
+    [605291,"Comfy Castorice",["scopeophilia"]],
+  ],
+  zzz: [
+    [612616,"✦ Soldier 11 – Phantom",["Blenderboo"]],
+  ],
+  ww: [
+    [597973,"Changli - Cloak",["Quzmick","caverabbit"]],
+  ],
+  ef: [
+    [656548,"Poploong delivery (Transport belt packages)",["jinyangxinji"]],
+  ],
+  hi3: [
+    [638839,"Dreamy Cutie - Chenxue",["eliecho"]],
+  ],
+  pgr: [
+    [722210,"DMC 1 Dante Recolor",["Miruto"]],
+  ],
+  p5x: [
+    [694220,"Exalted One Cherish",["SweetMage"]],
+  ],
+  gf2: [
+    [566400,"Blue Warden",["EpicGamer2"]],
+  ],
+  ss: [
+    [736093,"Chitose Hair and Sword Recolor",["Z3NK@I11"]],
+  ],
+  sp: [
+    [761882,"Blue Rex",["rhenoa24_","gammersnl1"]],
+    [758581,"Cinderella in Ashley's Assistant outfit",["balticag","Dokaporo"]],
+    [760919,"Detective Vertin - Munin skin",["Imax1337","Imax"]],
+    [761490,"Firtho - No Red Canister",["psz25","Silver Studio / Elementa"]],
+    [760760,"Gothic style starter mount",["gammersnl1"]],
+    [759277,"Munin Café Knit",["DesirexX"]],
+    [761715,"Zephyr Mount - Royal Damask",["Kinyco"]],
+    [758463,"漂泊者替换海基 | Male Rover over Hugin",["Malric Vale"]],
+  ],
+  nte: [
+    [685300,"Aria As Haniel",["MizukiForFun"]],
+    [750272,"Bocchi The Rock",["Nemix3D"]],
+    [756873,"Lacrimosa_Christmas",["yexu.","也许"]],
+    [675051,"Nanally Cute Clothes (Bear Edition)",["Leonaura"]],
+    [674492,"Qiqi Sakiri",["mephy-kuns"]],
+    [685158,"Satoru Gojo as Baicang",["Nemix3D"]],
+    [674771,"Tartaglia (Childe) As Baicang",["Leonaura"]],
+    [681278,"Witch Klee Outfit For Sakiri",["mephy-kuns","Abbalovesyou"]],
+  ],
 };
-const CREDITS = "https://github.com/imanimal/gachamod/blob/main/docs/brand/credits.md";
 
-// Every release, for people who'd rather not take an exe from GameBanana.
-const RELEASES = "https://github.com/imanimal/gachamod/releases/latest";
-const KOFI = "https://ko-fi.com/aanimal";
-
-const XXMI = ["gi", "hsr", "zzz", "ww", "ef", "hi3"];
-// What's true for each game decides what its page says:
-// live: swapping mid-game is on by default (CHECKED in crates/gacha-core/src/live.rs). Elsewhere the page says it's a
-//   setting that hasn't been tested there.
-// fixTo: the newest patch in the game's fix data (crates/gacha-core/data/fixes/<game>.json). None: no fix section.
-// chars: GameBanana lists the game's characters, so the app has pages for them.
+// ── What's true for each game ──
+// build.mjs checks these against the code and the docs, and fails when they moved on.
+// live: F7 works out of the box, in every XXMI game (live.rs on_start). f7: "silverium" (gachamod asks the first time, since it puts a
+//   program into the game). None: F7 only changes what the next start shows.
+// fix: every patch up to this one is in crates/gacha-core/data/fixes/<game>.json. fixSome: so far for a few characters.
 // from, more: managers it brings mods over from in that game, and how many others (docs/managers.md, Imported, Games
 //   column). moves: the ones whose mods move, so Undo can't bring them back.
+// pak: the game reads .pak mods when it starts (no toggles, no reload, nothing changes while it runs).
 const GAMES = {
-  gi: { name: "Genshin Impact", short: "Genshin", chars: true, live: true, fixTo: "5.4", from: ["JASM", "XXMM", "IMM"], more: 15,
-    moves: ["IMM", "No Reload Mod Manager"],
-    laterFix: { name: "Fix All Character Mods", url: "https://gamebanana.com/tools/16433" } },
-  hsr: { name: "Honkai: Star Rail", short: "Star Rail", chars: true, fixTo: "3.4", from: ["JASM", "XXMM", "IMM"], more: 13,
-    moves: ["IMM", "No Reload Mod Manager"] },
-  zzz: { name: "Zenless Zone Zero", short: "ZZZ", chars: true, live: true, fixTo: "3.3", from: ["JASM", "XXMM", "IMM"], more: 19,
-    moves: ["IMM", "No Reload Mod Manager"] },
-  ww: { name: "Wuthering Waves", short: "WuWa", chars: true, fixTo: "3.7", from: ["JASM", "XXMM", "IMM"], more: 12,
-    moves: ["IMM"] },
-  ef: { name: "Arknights: Endfield", short: "Endfield", chars: true, newFixers: true, from: ["JASM", "IMM", "Hestia"], more: 6,
-    moves: ["IMM", "No Reload Mod Manager"] },
-  hi3: { name: "Honkai Impact 3rd", short: "HI3", chars: true, from: ["FlairX", "Nahida Desktop"], more: 0, moves: [] },
+  sp: { name: "Silver Palace", short: "Silver Palace", chars: true, pak: true, f7: "silverium", look: true,
+    from: ["Aurora", "Silverium", "Silver Palace Mod Manager"], more: 0, moves: [] },
+  gi: { name: "Genshin Impact", short: "Genshin", chars: true, live: true, look: true, fix: "7.2",
+    from: ["JASM", "XXMM", "IMM"], more: 15, moves: ["IMM", "No Reload Mod Manager"],
+    fixer: { name: "Fix All Character Mods", by: "SilentNightSound", url: "https://gamebanana.com/tools/16433" } },
+  zzz: { name: "Zenless Zone Zero", short: "ZZZ", chars: true, live: true, look: true, fix: "3.4",
+    from: ["JASM", "XXMM", "IMM"], more: 19, moves: ["IMM", "No Reload Mod Manager"] },
+  nte: { name: "Neverness to Everness", short: "NTE", chars: true, pak: true, look: true,
+    from: ["Aurora"], more: 0, moves: [] },
+  hsr: { name: "Honkai: Star Rail", short: "Star Rail", chars: true, live: true, look: true, fix: "3.4", fixSome: "4.6",
+    from: ["JASM", "XXMM", "IMM"], more: 13, moves: ["IMM", "No Reload Mod Manager"] },
+  ww: { name: "Wuthering Waves", short: "WuWa", chars: true, live: true, look: true, fix: "3.8",
+    from: ["JASM", "XXMM", "IMM"], more: 12, moves: ["IMM"] },
+  ef: { name: "Arknights: Endfield", short: "Endfield", chars: true, live: true, look: true, fix: "1.6", untried: true,
+    from: ["JASM", "IMM", "Hestia"], more: 6, moves: ["IMM", "No Reload Mod Manager"] },
+  hi3: { name: "Honkai Impact 3rd", short: "HI3", chars: true, live: true, look: true,
+    from: ["FlairX", "Nahida Desktop"], more: 0, moves: [] },
 };
-// Chinese names, from docs/i18n/glossary.md: [full, short].
-const ZH = { gi: ["原神", "原神"], hsr: ["崩坏：星穹铁道", "星铁"], zzz: ["绝区零", "绝区零"], ww: ["鸣潮", "鸣潮"],
-  ef: ["明日方舟：终末地", "终末地"], hi3: ["崩坏3", "崩坏3"], pgr: ["战双帕弥什", "战双"], p5x: ["女神异闻录：夜幕魅影", "P5X"],
-  gf2: ["少女前线2：追放", "少前2"], idv: ["第五人格", "第五人格"], ss: ["星塔旅人", "星塔旅人"], at: ["对魔忍 RPG", "对魔忍"] };
-// Japanese, Korean and Traditional Chinese names, each game's official ones there: [full, short]. The glossary gets
-// these columns in the i18n phase; if it picks other words, change them here to match.
-const JA = { gi: ["原神", "原神"], hsr: ["崩壊：スターレイル", "スタレ"], zzz: ["ゼンレスゾーンゼロ", "ゼンゼロ"], ww: ["鳴潮", "鳴潮"],
-  ef: ["アークナイツ：エンドフィールド", "エンドフィールド"], hi3: ["崩壊3rd", "崩壊3rd"], pgr: ["パニシング：グレイレイヴン", "パニグレ"],
-  p5x: ["ペルソナ5：ザ・ファントム X", "P5X"], gf2: ["ドールズフロントライン2：エクシリウム", "ドルフロ2"], idv: ["Identity V 第五人格", "第五人格"],
-  ss: ["ステラソラ", "ステラソラ"], at: ["アクション対魔忍", "アクション対魔忍"] };
-const KO = { gi: ["원신", "원신"], hsr: ["붕괴: 스타레일", "스타레일"], zzz: ["젠레스 존 제로", "젠레스"], ww: ["명조: 워더링 웨이브", "명조"],
-  ef: ["명일방주: 엔드필드", "엔드필드"], hi3: ["붕괴3rd", "붕괴3rd"], pgr: ["퍼니싱: 그레이 레이븐", "퍼니싱"], p5x: ["페르소나5: 더 팬텀 X", "P5X"],
-  gf2: ["소녀전선2: 망명", "소전2"], idv: ["제5인격", "제5인격"], ss: ["스텔라 소라", "스텔라 소라"], at: ["Action Taimanin", "Taimanin"] };
-const TW = { gi: ["原神", "原神"], hsr: ["崩壞：星穹鐵道", "星鐵"], zzz: ["絕區零", "絕區零"], ww: ["鳴潮", "鳴潮"],
-  ef: ["明日方舟：終末地", "終末地"], hi3: ["崩壞3rd", "崩壞3rd"], pgr: ["戰雙帕彌什", "戰雙"], p5x: ["女神異聞錄：夜幕魅影", "P5X"],
-  gf2: ["少女前線2：追放", "少前2"], idv: ["第五人格", "第五人格"], ss: ["星塔旅人", "星塔旅人"], at: ["Action Taimanin", "Taimanin"] };
 // Games XXMI doesn't support, which load mods through a community 3DMigoto loader.
 const COMMUNITY = {
-  pgr: { name: "Punishing: Gray Raven", short: "PGR", who: "construct", example: "Lucia", chars: true,
+  pgr: { name: "Punishing: Gray Raven", short: "PGR", chars: true,
     loader: { name: "3dmigoto for PGR", url: "https://gamebanana.com/tools/21867" } },
-  p5x: { name: "Persona 5: The Phantom X", short: "P5X", who: "character", chars: false,
+  p5x: { name: "Persona 5: The Phantom X", short: "P5X",
     loader: { name: "Phantom X 3dmigoto", url: "https://gamebanana.com/tools/21129" } },
-  gf2: { name: "Girls' Frontline 2: Exilium", short: "GF2", who: "character", chars: false, loader: null },
-  idv: { name: "Identity V", short: "Identity V", who: "character", chars: false,
+  gf2: { name: "Girls' Frontline 2: Exilium", short: "GF2" },
+  idv: { name: "Identity V", short: "Identity V",
     loader: { name: "Identity V 3DMigoto", url: "https://gamebanana.com/tools/18906" } },
-  ss: { name: "Stella Sora", short: "Stella Sora", who: "character", chars: false, loader: null },
-  at: { name: "Action Taimanin", short: "Taimanin", who: "character", example: "Asagi", chars: true,
+  ss: { name: "Stella Sora", short: "Stella Sora" },
+  at: { name: "Action Taimanin", short: "Taimanin", chars: true,
     loader: { name: "Action Taimanin unofficial mod loader", url: "https://gamebanana.com/tools/24815" } },
 };
+// Every manager it knows, over all games (MANAGERS in site/src/words.tsx).
+const ALL_MANAGERS = 31;
 
 // ── The text ──
-// Titles and first lines come from docs/brand/brand.md, the same words the cards carry. Change them there first.
+// The same keys are in lang/<code>.js, one file per language. lang/README.md says what each one is for. {words} in curly
+// brackets are filled in per game (`words` below).
+const EN = {
+  comma: ", ",
+  gap: " ",
+  and: " and ",
+  headline: "Name a feature, we have it",
+  what: "Everything for {game} mods in one app. Free.",
+  site: "Website, with clips: {site}",
 
+  moveTitle: "One click import. The last mod manager you'll ever need",
+  moveMany: "Your mods, presets and what you had on, from {from} and {more} more.",
+  moveFew: "Your mods and what you had on, from {from}.",
+  movePak: "Your mods and what you had on, from {from} or straight out of the game's folder.",
+  lastTitle: "The last mod manager you'll ever need",
+  lastText: "Pick your Mods folder, and everything in there shows up. Same app for all your other gacha games.",
+  f7Title: "F7 menu in the game",
+  f7Text: "Install mods, change toggles, switch skins and profiles mid-game. Profiles get their own keys.",
+  f7Silverium: "Install mods, switch skins and profiles mid-game. Off until you turn it on, since that puts Silverium into the game.",
+  keyTitle: "Switch all your mods with one key",
+  keyText: "Save what you've got on as a profile, give it a key, and switch.",
+  easyTitle: "Pick your game, press Install, press Play",
+  easyXxmi: "gachamod sets up XXMI and the rest.",
+  easyNte: "gachamod sets up the mod loader too, once you say yes.",
+  easySp: "No mod loader, no folders to find.",
+  easyLoader: "You need {loader} first. The steps are below.",
+  loaderAny: "a 3DMigoto loader for {short}",
+  lookTitle: "Looks just like your game",
+  lookText: "The app looks like {short}'s own menus.",
+  cliTitle: "You don't even have to touch your mods",
+  cliText: "There's a command line, so Claude Code, Codex or Gemini CLI can do it all for you.",
+  newTitle: "Constant updates",
+  newText: "From what you write on GitHub and in the comments here.",
+
+  listTitle: "The whole feature list",
+  listMore: "More to come soon.",
+  inInstall: "Installing",
+  hasBrowse: "GameBanana inside the app",
+  hasInstall: "One press to install, update or remove",
+  hasDrop: "Drag in folders, zip, rar, 7z, or paste a link",
+  hasUpdates: "Tells you which mods have updates",
+  hasAccount: "Like, follow and subscribe from the app",
+  hasTranslate: "Translates mod pages for you",
+  hasAdult: "Blurs or hides adult mods",
+  hasChars: "New characters show up by themselves",
+  inGame: "In the game",
+  hasF7: "F7: skins, toggles, profiles, GameBanana, downloads",
+  hasF7Pak: "F7: skins, profiles, GameBanana, downloads",
+  hasNoF10: "Skins change without F10",
+  hasF8: "F8: every key of every mod, and you can change them",
+  hasPad: "Works with a controller",
+  inMods: "Your mods",
+  hasSort: "Sorted by character and outfit",
+  hasProfiles: "Profiles, each with a key",
+  hasToggles: "Toggles stay how you left them",
+  hasKeys: "Shows a mod's keys, and you can change them",
+  hasMany: "More than one mod on a character",
+  hasShuffle: "Random skins each time you press Play",
+  has3d: "3D preview",
+  hasUndo: "Ctrl+Z takes back almost anything",
+  hasSpace: "Finds duplicates and mods you never use",
+  hasShare: "Your library in one file, for a friend",
+  inBroken: "When a mod breaks",
+  hasFind: "Shows which mods a patch broke",
+  hasFix: "Fixes what can be fixed, and keeps a backup",
+  hasFixers: "Runs other people's fixers once you say yes",
+  hasClash: "Finds mods that clash",
+  inOld: "Coming from another manager",
+  hasImport: "Knows {all} managers, over all games",
+  hasKept: "Keeps names, links, pictures and what was on",
+  inLook: "Looks",
+  hasTheme: "Looks like {short}'s menus, dark or light",
+  hasDark: "Dark or light, in the colors you pick",
+  hasOwn: "Make your own theme",
+  hasSeason: "Snow at Christmas, bats on Halloween",
+  hasLangs: "8 languages",
+  inMore: "And",
+  hasReshade: "ReShade setup",
+  hasOpti: "OptiScaler setup",
+  hasExt: "Extensions, and a chatbot can write you one",
+  hasAi: "AI helper that names, sorts and tags your mods",
+  hasCli: "Command line, for you or your chatbot",
+  hasSelf: "Updates itself",
+
+  fixTitle: "After a patch",
+  fixText: "See which mods a patch broke, and fix what can be fixed.",
+  fixAll: "Covers {short} up to {fix}.",
+  fixSome: "Covers {short} up to {fix}, and some characters up to {fixSome}.",
+  fixNew: "Covers {short} up to {fix}, but nobody's tried that in the game yet. Tell me how it goes.",
+  fixTool: "Covers {short} up to {fix}, with the data from {fixer} by {fixerBy}.",
+  fixNone: "No fixes for {short} mods yet. When a patch breaks one, that's up to the author.",
+
+  startTitle: "How to start",
+  start1: "Run the installer (Windows 10 or 11).",
+  start2Xxmi: "Pick {short}. gachamod gets XXMI if you don't have it.",
+  start2Sp: "Pick {short}.",
+  start2Nte: "Pick {short}. Your first Play asks about the mod loader, then sets it up.",
+  start2Loader: "Get {loader}, then pick the folder with d3dx.ini in gachamod.",
+  start3: "Press Install on a mod, then Play.",
+
+  knowTitle: "Before you download",
+  unsigned: "The installer isn't signed yet, so Windows warns you. Click More info, then Run anyway.",
+  antiXxmi: "Antivirus may flag d3d11.dll, the file XXMI loads mods with.",
+  antiLoader: "Antivirus may flag d3d11.dll, the file the loader loads mods with.",
+  antiSp: "Antivirus may block the two files the F7 menu needs.",
+  antiNte: "Antivirus may flag version.dll, the file the mod loader starts from.",
+  smallTitle: "Small print",
+  later: "{short} reads mods when it starts, so a new skin shows the next time you play.",
+  laterSp: "With the F7 menu off, a new skin shows the next time you play.",
+  noUndo: "You can undo an import, except from {moves}. Those mods move instead of being copied.",
+  sends: "gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings.",
+
+  helpTitle: "Something broken?",
+  helpText: "I'll see what you sent, and fix it when I can. Comment here or {issues}.",
+  issues: "open an issue on GitHub",
+};
+
+const title = () => "gachamod";
 function summary(g) {
-  return g.community
-    ? `Grab ${g.short} mods off GameBanana in one click and swap your whole setup with a hotkey. Free.`
-    : `Grab ${g.short} skins off GameBanana and swap them mid-game. gachamod does all the setup. Free.`;
+  if (g.community) return `Grab ${g.short} mods off GameBanana in one click, and switch your whole setup with a key. Free.`;
+  if (g.pak) return `One click import, and it looks just like ${g.name}. The last mod manager you'll ever need.`;
+  return `One click import, and an F7 menu in ${g.short}. The last mod manager you'll ever need.`;
 }
 
+// The order of the other languages. The first gets a row of its own, the rest share one. In the comments on 18 Silver Palace
+// pages (2026-12-24) 60 of 232 were Chinese and next to none in another of these languages.
+const ORDER = ["zh-CN", "zh-TW", "ja", "ko", "es", "pt-BR", "ru"];
+const langs = () => ORDER.map((code) => globalThis.GM_LANG?.[code]).filter(Boolean);
+
+/** One game's page: pieces of HTML and pictures ({ img, alt }) in order. */
 function blocks(g, L) {
-  const out = [];
-  const p = (s) => out.push({ p: s });
-  const h = (s) => out.push({ h: s });
-  const pic = (name, alt) => out.push({ img: name, alt });
-  const items = (tag, list) => out.push({ html: `<${tag}>${list.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</${tag}>` });
+  const out = [], T = EN, p = (html) => out.push({ html });
+  const t = say(T, g, L), h = (key) => p(`<h2>${t(key)}</h2>`);
 
-  // Someone skimming stops after the first line. The second is for people new to mods, the third for people with a manager.
-  if (g.community) {
-    p(`gachamod is a free mod manager for ${g.name}. Grab mods off GameBanana, turn them on, and swap your whole setup with a hotkey.`);
-    p(`Never modded before? Get the loader first. The steps are below.<br>Already have mods? They show up once you pick the folder.`);
-  } else {
-    p(`gachamod is a free mod manager for ${g.name}. Grab skins off GameBanana and swap them mid-game.`);
-    p(`Never modded before? gachamod does all the setup, so you don't need to know anything about modding.<br>Already use a mod manager? Your mods come with you.`);
-  }
-  p(`中文, 日本語, 한국어, Español, Português, Русский: below.`);
+  // GameBanana folds the text after 600 px, about 26 lines. Everything up to the first picture has to fit above that.
+  p(`<h1>${orange(t("headline"))}</h1>${t("what")}<br><b>${t("site")}</b>`);
+  p(features(T, g, L));
+  p(translations(g, L));
+  p(`${points(T, g, L)}<br>`);
+  for (const [card, alt] of [["swap", "Changing skins in the F7 menu"], ["install", "Installing a mod from GameBanana"], ["move", "Bringing mods over from other managers"],
+    ["toggles", "A mod's toggles"], ["profiles", "Profiles with a key each"]]) out.push({ img: card, alt });
 
-  h("Install in one click");
-  p(`Browse GameBanana right in the app. Press Install and the mod's on.`);
-  pic("install", "Install in one click");
+  h("fixTitle");
+  p(`${fixes(T, g, L)}<br><br>`);
+  out.push({ img: "fix", alt: "Mods a patch broke, one of them just fixed" });
+  h("startTitle");
+  p(`${steps(T, g, L)}<br>`);
+  h("knowTitle");
+  p(`${know(T, g, L)}<br>`);
+  h("helpTitle");
+  p(`${t("helpText")}<br><br>`);
 
-  if (!g.community) {
-    h("Swap skins mid-game");
-    p(g.live
-      ? `Press <kbd>F7</kbd> while you play, pick a skin, and your character's wearing it. No F10.`
-      : `Press <kbd>F7</kbd> while you play, pick a skin, and your character's wearing it. No F10. Turn this on in Settings, In game (only tested in Genshin and ZZZ).`);
-    pic("swap", "Swap skins mid-game");
-  }
-
-  h("Your toggles stay put");
-  p(`Set a mod up once, and everything's still like that next time you play.`);
-  pic("toggles", "Your toggles stay put");
-
-  if (g.fixTo) {
-    h("Fix mods after patches");
-    p(`See which mods a patch broke, and fix the ones that can be fixed. Covers ${g.short} up to ${g.fixTo}.${g.laterFix ? ` For newer patches, use ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`);
-    pic("fix", "Fix mods after patches");
-  }
-
-  if (!g.community) {
-    h("Bring your mods over");
-    p(`From ${g.more ? `${g.from.join(", ")} and ${g.more} more ${g.short} managers` : list(g.from)}, in one click. You can undo it${g.moves.length ? `, except from ${list(g.moves)}` : ""}.`);
-    pic("move", "Bring your mods over");
-  }
-
-  h("Swap your whole setup");
-  p(`Save what you've got on as a profile, and switch with a hotkey.`);
-  pic("profiles", "Swap your whole setup");
-
-  h("Everything else");
-  items("ul", [
-    g.chars && `New characters show up by themselves.`,
-    g.chars && `Mods that don't clash can stay on together.`,
-    g.chars && `Random skins every time you press Play.`,
-    g.community ? `See every key a mod uses, and change any of them.`
-      : `Press <kbd>F8</kbd> for every key of every mod you've got on${g.live ? "" : " (same setting as F7)"}.`,
-    `Ctrl+Z takes back almost anything.`,
-    g.newFixers && `No fixes for broken ${g.short} mods yet. New fixers show up in Mods, Problems.`,
-  ]);
-
-  h("Get started");
-  items("ol", [
-    `Run the installer from this page (Windows 10 or 11).`,
-    g.community
-      ? `Get ${g.loader ? L.url(g.loader.url, g.loader.name) : `a 3DMigoto loader for ${g.short}`}, then pick the folder with d3dx.ini in gachamod.`
-      : `Pick your game. No XXMI yet? gachamod installs that too.`,
-    `Press Install on a mod, then Play.`,
-  ]);
-
-  h("Before you download");
-  items("ul", [
-    `Mods are against ${g.short}'s rules. We don't know of a ban wave over skins, but hide your UID when you post pictures.`,
-    g.id === "gi" && `Genshin sometimes kicks people over XXMI's d3d11.dll. You get a warning before you start.`,
-    `The installer isn't signed yet. When Windows warns you: More info, then Run anyway.`,
-    `Antivirus may flag d3d11.dll, the file ${g.community ? "the loader" : "XXMI"} loads mods with.`,
-    `gachamod sends crash reports and which features get used, never your mods. Settings turns both off.`,
-  ]);
-
-  h("Links");
-  const xxmi = XXMI.filter((id) => id !== g.id).map((id) => L.page(id, GAMES[id].short));
   // a community game is listed once its page is up
-  const others = Object.keys(COMMUNITY).filter((id) => id !== g.id && LINKS[id]).map((id) => L.page(id, COMMUNITY[id].short));
-  items("ul", [
-    L.url(RELEASES, "GitHub releases"),
-    `Same app for ${list([...xxmi, ...others])}`,
-    `Help I'm poor: ${L.url(KOFI, "Ko-fi")}`,
-  ]);
-
+  const others = [...Object.keys(GAMES), ...Object.keys(COMMUNITY).filter((id) => LINKS[id])].filter((id) => id !== g.id)
+    .map((id) => L.page(id, (GAMES[id] ?? COMMUNITY[id]).short));
+  p(fold("Same app, other games", `${list(others, T)}. All releases are on ${L.url(RELEASES, "GitHub")} too.<br><br>`));
   if (MODS[g.id]) {
-    h("Mods in the pictures");
-    items("ul", MODS[g.id].map(([id, name, by]) => `${L.url(`https://gamebanana.com/mods/${id}`, esc(name))} by ${esc(list(by))}`));
-    p(`${L.url(CREDITS, "Everyone who worked on them")}. If one is yours and you want it out of the pictures, leave a comment here.`);
+    p(fold("Mods in the pictures, and who made them", ul(MODS[g.id].map(([id, name, by]) => `${L.url(`https://gamebanana.com/mods/${id}`, esc(name))} by ${esc(list(by, T))}`))
+      + `${L.url(CREDITS, "Everyone who worked on them")}. If one is yours and you want it out, leave a comment here.<br><br>`));
   }
-
-  out.push({ html: LANGS.map((l) => `<details><summary>${l.label}</summary>${l.body(g, L)}</details>`).join("") });
+  p(`Help I'm poor: ${L.url(KOFI, "Ko-fi")}`);
   return out;
 }
 
-// ── Other languages ──
-// The same page, shorter, in each language the app ships in. Buttons and pages are named by the app's own labels
-// (src/lib/i18n), so people find what the text names. Words come from docs/i18n/glossary.md. Traditional Chinese,
-// Japanese and Korean name a button by its English label with the meaning in brackets until the app has those
-// languages; then use the app's own.
+/** The page in one of the other languages: the same parts without the pictures, links and credits. */
+function translated(T, g, L) {
+  const t = say(T, g, L), h = (key) => `<b>${t(key)}</b><br>`;
+  return `<br><b>${orange(t("headline"))}</b><br>${t("what")}<br><b>${t("site")}</b>${features(T, g, L)}${points(T, g, L)}<br>`
+    + `${h("fixTitle")}${fixes(T, g, L)}<br><br>${h("startTitle")}${steps(T, g, L)}<br>${h("knowTitle")}${know(T, g, L)}<br>${h("helpTitle")}${t("helpText")}<br><br>`;
+}
 
-const loaderName = (g, L, fallback) => g.loader ? L.url(g.loader.url, g.loader.name) : fallback;
-// Chinese and Japanese labels end in a full-width colon, which takes no space after it.
-const bullets = (items, gap = " ") => `<ul>${items.filter(Boolean).map(([b, t]) => `<li><b>${b}</b>${gap}${t}</li>`).join("")}</ul>`;
-const steps = (items) => `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>`;
-const lines = (items) => `<ul>${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</ul>`;
+function translations(g, L) {
+  const each = (T) => fold(T.name, translated(T, g, L)), all = langs();
+  if (!NEST) return all.map(each).join("");
+  const [first, ...rest] = all;
+  return (first ? each(first) : "") + (rest.length ? fold(rest.map((T) => T.name).join(" / "), rest.map(each).join("")) : "");
+}
 
-const LANGS = [
-  { label: "简体中文", body: (g, L) => {
-    const [n, s] = ZH[g.id];
-    const intro = g.community
-      ? `从 GameBanana 一键装 Mod，还能用一个快捷键换掉整套 Mod。<br>没玩过 Mod？先装加载器，步骤在下面。<br>已经有 Mod？选好文件夹就会显示出来。`
-      : `帮你配好 Mod 环境，从 GameBanana 装皮肤，边玩边换。<br>没玩过 Mod？装上就能用，环境它帮你配。<br>在用别的管理器？原来的 Mod 一键搬过来。`;
-    return `gachamod 是免费的${n} Mod 管理器。${intro}`
-      + bullets([
-        ["Mod 一键安装：", "软件里就能逛 GameBanana，点“安装”，Mod 装完直接启用。"],
-        !g.community && ["游戏里直接换皮肤：", g.live ? "按 F7 选皮肤，当场就换，不用按 F10。"
-          : `按 F7 选皮肤，当场就换，不用按 F10。目前只在原神和绝区零里测过，${s}要先在“设置 > 游戏内 > 游戏内切换皮肤”里打开。`],
-        ["切换项不用重设：", `设置一次就行，下次玩还是你调好的样子。`],
-        g.fixTo && ["修好失效的 Mod：", `找出被更新弄坏的 Mod，能修的直接修好。支持到${s} ${g.fixTo} 版本。${g.laterFix ? `更新的版本请用 ${L.url(g.laterFix.url, g.laterFix.name)}。` : ""}`],
-        !g.community && ["旧 Mod 一键搬过来：", `支持 ${g.from.join("、")}${g.more ? ` 和另外 ${g.more} 个管理器` : ""}，点一下就行，可以撤销。${g.moves.length ? `只有 ${g.moves.join(" 和 ")} 不能撤销，因为它们的 Mod 是移动过来的，不是复制。` : ""}`],
-        ["整套 Mod 一键切换：", "把现在的 Mod 存成配置，按一个快捷键全部换掉。"],
-        ["还有：", `${g.chars ? `新角色会自动出现，不冲突的 Mod 可以同时穿在一个角色身上，可以设成每次点“开始游戏”就随机换装，` : ""}${g.community ? "查看和修改 Mod 的按键" : `按 F8 看所有已启用 Mod 的按键${g.live ? "" : "（同一个开关）"}，也能改键`}，支持手柄。`],
-      ], "")
-      + steps(["下载本页的安装程序并运行。",
-        g.community ? `先装${loaderName(g, L, "这个游戏的 3DMigoto 加载器")}，再在 gachamod 里选它的文件夹（里面有 d3dx.ini）。` : "选游戏。没装 XXMI 的话，gachamod 会帮你装好。",
-        "挑个 Mod 点“安装”，再点“开始游戏”。"])
-      + lines([
-        `用 Mod 违反${s}的用户协议。目前没听说过因为换皮 Mod 大规模封号，不过发截图时记得遮住 UID。`,
-        g.id === "gi" && "原神的反作弊会检测 XXMI 的 d3d11.dll，可能不让进游戏。开始游戏前 gachamod 会提醒你。",
-        "安装程序没有签名，Windows 会弹提示：点“更多信息”，再点“仍要运行”。之后的更新都有签名。",
-        `d3d11.dll 可能会被杀毒软件报毒，那是${g.community ? "加载器" : " XXMI "}用来加载 Mod 的文件。`,
-        "gachamod 会发送使用统计和崩溃报告，不会上传你的 Mod。两样都能在“设置 > 反馈和隐私”里关掉。",
-        "需要 Windows 10 或 11。支持简体中文。有问题在本页留言，写中文就行。",
-        MODS[g.id] && "图片里的 Mod 和作者都列在上面的“Mods in the pictures”里。不想让自己的 Mod 出现在图里，在本页留言就行。",
-      ]);
-  } },
-  { label: "繁體中文", body: (g, L) => {
-    const [n, s] = TW[g.id];
-    const intro = g.community
-      ? `從 GameBanana 一鍵裝模組，還能用一個快速鍵換掉整套模組。<br>沒玩過模組？先裝載入器，步驟在下面。<br>已經有模組？選好資料夾就會顯示出來。`
-      : `幫你設定好模組環境，從 GameBanana 裝造型，邊玩邊換。<br>沒玩過模組？裝好就能用，環境它幫你設定。<br>在用別的管理器？原本的模組一鍵搬過來。`;
-    return `gachamod 是免費的${n}模組管理器。${intro}`
-      + bullets([
-        ["一鍵安裝：", "在應用程式裡就能逛 GameBanana，按「安裝」，模組裝好就直接啟用。"],
-        !g.community && ["遊戲裡換造型：", g.live ? "按 F7 選造型，當場就換，不用按 F10。"
-          : `按 F7 選造型，當場就換，不用按 F10。目前只在原神和絕區零測過，${s}要先在「設定 > 遊戲內 > 遊戲內切換造型」裡打開。`],
-        ["切換設定不會跑掉：", `設定一次就好，下次玩還是你調好的樣子。`],
-        g.fixTo && ["更新後修模組：", `找出被更新弄壞的模組，能修的直接修好。支援到${s} ${g.fixTo} 版本。${g.laterFix ? `更新的版本請用 ${L.url(g.laterFix.url, g.laterFix.name)}。` : ""}`],
-        !g.community && ["把模組搬過來：", `支援 ${g.from.join("、")}${g.more ? ` 和另外 ${g.more} 個管理器` : ""}，按一下就好，可以復原。${g.moves.length ? `只有 ${g.moves.join(" 和 ")} 不能復原，因為它們的模組是搬過來的，不是複製。` : ""}`],
-        ["一鍵換整套：", "把現在的模組存成設定檔，按一個快速鍵全部換掉。"],
-        ["還有：", `${g.chars ? `新角色會自動出現，不衝突的模組可以同時穿在一個角色身上，可以設成每次按「開始遊戲」就隨機換裝，` : ""}${g.community ? "查看和修改模組的按鍵" : `按 F8 看所有已啟用模組的按鍵${g.live ? "" : "（同一個開關）"}，也能改鍵`}，支援手把。`],
-      ], "")
-      + steps(["下載本頁的安裝程式並執行。",
-        g.community ? `先裝${loaderName(g, L, "這個遊戲的 3DMigoto 載入器")}，再在 gachamod 裡選它的資料夾（裡面有 d3dx.ini）。` : "選遊戲。沒裝 XXMI 的話，gachamod 會幫你裝好。",
-        "挑個模組按「安裝」，再按「開始遊戲」。"])
-      + lines([
-        `用模組違反${s}的使用條款，可能被停權，用哪個管理器都一樣。`,
-        g.id === "gi" && "原神的反作弊會偵測 XXMI 的 d3d11.dll，可能不讓你進遊戲。開始遊戲前 gachamod 會提醒你。",
-        "安裝程式沒有簽章，Windows 會跳出提示：按「其他資訊」，再按「仍要執行」。之後的更新都有簽章。",
-        `防毒軟體可能會擋 d3d11.dll，那是${g.community ? "載入器" : " XXMI "}用來載入模組的檔案。`,
-        "gachamod 會傳送使用統計和當機報告，不會上傳你的模組。兩樣都能在「設定 > 意見回饋與隱私權」關掉。",
-        "需要 Windows 10 或 11。有問題在本頁留言，寫中文就可以。",
-        MODS[g.id] && "圖片裡的模組和作者都列在上面的「Mods in the pictures」裡。不想讓自己的模組出現在圖裡，在本頁留言就可以。",
-      ]);
-  } },
-  { label: "日本語", body: (g, L) => {
-    const [n, s] = JA[g.id];
-    const intro = g.community
-      ? `GameBanana の MOD をワンクリックで入れて、ホットキー一つで MOD をまるごと入れ替えます。<br>MOD は初めて？先にローダーを入れます。手順は下にあります。<br>もう MOD がある？フォルダーを選べばそのまま並びます。`
-      : `MOD 環境を用意して、GameBanana からスキンを入れて、プレイ中に着せ替えます。<br>MOD は初めて？ここから始めれば、準備は gachamod がやります。<br>もうマネージャーを使っている？今の MOD も一緒に移せます。`;
-    return `gachamod は${n}用の無料 MOD マネージャーです。${intro}`
-      + bullets([
-        ["ワンクリックで導入：", "アプリの中で GameBanana を見て「インストール」を押すと、MOD が入ってオンになります。"],
-        !g.community && ["プレイ中に着せ替え：", g.live ? "F7 を押してスキンを選ぶと、その場で変わります。F10 はいりません。"
-          : `F7 を押してスキンを選ぶと、その場で変わります。F10 はいりません。試したのは原神とゼンゼロだけなので、${s}では「設定 > ゲーム内 > ゲーム中のスキン切り替え」でオンにしてください。`],
-        ["トグルはそのまま：", `一度設定すれば、次に遊ぶときも前のままです。`],
-        g.fixTo && ["アップデート後の修正：", `アップデートで壊れた MOD を見つけて、直せるものは直します。${s}のバージョン ${g.fixTo} まで対応。${g.laterFix ? `それより新しいバージョンは ${L.url(g.laterFix.url, g.laterFix.name)} を使ってください。` : ""}`],
-        !g.community && ["今までの MOD を移す：", `${g.from.join("、")}${g.more ? ` など ${g.more + g.from.length} 種類のマネージャー` : ""}からワンクリックで移せて、元に戻せます。${g.moves.length ? `${g.moves.join(" と ")} だけは、コピーではなく移動するので戻せません。` : ""}`],
-        ["まるごと入れ替え：", "今の MOD をプロファイルに保存して、ホットキー一つで全部切り替えます。"],
-        ["ほかにも：", `${g.chars ? `新キャラは自動で追加、ぶつからない MOD は 1 キャラにいくつでも、「プレイ」を押すたびにスキンをシャッフル、` : ""}${g.community ? "MOD のキーの確認と変更" : `F8${g.live ? "" : "（同じ設定）"}でオンの MOD のキー一覧とキー変更`}、コントローラー対応。`],
-      ], "")
-      + steps(["このページのインストーラーをダウンロードして実行します。",
-        g.community ? `${loaderName(g, L, "このゲーム用の 3DMigoto ローダー")}を入れて、そのフォルダー（d3dx.ini がある所）を gachamod で選びます。` : "ゲームを選びます。XXMI がなければ gachamod が入れます。",
-        "MOD の「インストール」を押して、「プレイ」を押します。"])
-      + lines([
-        `MOD は${s}の利用規約違反です。見た目の MOD で一斉 BAN があったという話は聞いていませんが、スクショを載せるときは UID を隠してください。`,
-        g.id === "gi" && "原神のアンチチートは XXMI の d3d11.dll を検知して、ゲームを止めることがあります。gachamod は起動前に警告します。",
-        "インストーラーには署名がないので、Windows の警告が出ます。「詳細情報」、「実行」の順に押してください。その後の更新は署名付きです。",
-        `ウイルス対策ソフトが d3d11.dll に反応することがあります。${g.community ? "ローダー" : "XXMI"} が MOD を読み込むためのファイルです。`,
-        "使用状況の集計とクラッシュレポートを送ります。MOD は送りません。どちらも「設定 > フィードバックとプライバシー」でオフにできます。",
-        "Windows 10 か 11 が必要です。質問や不具合はこのページにコメントしてください。日本語で大丈夫です。",
-        MODS[g.id] && "画像に出てくる MOD と作者は、上の「Mods in the pictures」に載せています。自分の MOD を画像から外してほしいときは、このページにコメントしてください。",
-      ]);
-  } },
-  { label: "한국어", body: (g, L) => {
-    const [n, s] = KO[g.id];
-    const intro = g.community
-      ? `GameBanana 모드를 클릭 한 번으로 설치하고, 단축키 하나로 모드 전체를 바꿉니다.<br>모드가 처음인가요? 로더부터 설치하세요. 순서는 아래에 있습니다.<br>이미 모드가 있나요? 폴더를 고르면 바로 나타납니다.`
-      : `모드 환경을 준비해 주고, GameBanana에서 스킨을 받아 게임 중에 바꿉니다.<br>모드가 처음인가요? 여기서 시작하세요. 준비는 gachamod가 합니다.<br>이미 매니저를 쓰고 있나요? 쓰던 모드도 같이 옮겨집니다.`;
-    return `gachamod는 ${n}용 무료 모드 매니저입니다. ${intro}`
-      + bullets([
-        ["클릭 한 번에 설치:", `앱 안에서 GameBanana를 보고 "설치"를 누르면 모드가 설치되고 바로 켜집니다.`],
-        !g.community && ["게임 중에 스킨 바꾸기:", g.live ? "F7을 누르고 스킨을 고르면 그 자리에서 바뀝니다. F10은 필요 없습니다."
-          : `F7을 누르고 스킨을 고르면 그 자리에서 바뀝니다. F10은 필요 없습니다. 아직 원신과 젠레스에서만 확인해서, ${s}에서는 "설정 > 게임 내 > 게임 중 스킨 전환"에서 먼저 켜야 합니다.`],
-        ["토글은 그대로:", `한 번만 설정하면 다음에 플레이할 때도 그대로입니다.`],
-        g.fixTo && ["패치 후 모드 수정:", `패치로 깨진 모드를 찾아서 고칠 수 있는 건 고칩니다. ${s} ${g.fixTo} 버전까지 지원합니다.${g.laterFix ? ` 그 이후 버전은 ${L.url(g.laterFix.url, g.laterFix.name)}를 쓰세요.` : ""}`],
-        !g.community && ["쓰던 모드 옮기기:", `${g.from.join(", ")}${g.more ? ` 등 매니저 ${g.more + g.from.length}종` : ""}에서 클릭 한 번으로 옮기고, 되돌릴 수도 있습니다.${g.moves.length ? ` ${g.moves.join(", ")}만은 복사가 아니라 이동이라 되돌릴 수 없습니다.` : ""}`],
-        ["한 번에 전부 바꾸기:", "지금 모드를 프로필로 저장하고 단축키 하나로 전부 바꿉니다."],
-        ["그 밖에:", `${g.chars ? `새 캐릭터는 저절로 추가, 겹치지 않는 모드는 한 캐릭터에 여러 개, "플레이"를 누를 때마다 스킨 섞기, ` : ""}${g.community ? "모드 키 확인과 변경" : `F8${g.live ? "" : "(같은 설정)"}로 켜진 모드의 키 목록 보기와 키 변경`}, 컨트롤러 지원.`],
-      ])
-      + steps(["이 페이지의 설치 프로그램을 받아 실행합니다.",
-        g.community ? `${loaderName(g, L, "이 게임용 3DMigoto 로더")}를 설치하고, gachamod에서 그 폴더(d3dx.ini가 있는 곳)를 고릅니다.` : "게임을 고릅니다. XXMI가 없으면 gachamod가 설치해 줍니다.",
-        `모드의 "설치"를 누르고 "플레이"를 누릅니다.`])
-      + lines([
-        `모드는 ${s} 이용약관 위반이라 계정이 정지될 수 있습니다. 어떤 매니저를 써도 마찬가지입니다.`,
-        g.id === "gi" && "원신의 안티치트는 XXMI의 d3d11.dll을 감지해서 게임을 막을 수 있습니다. gachamod가 게임을 시작하기 전에 알려 줍니다.",
-        `설치 프로그램에 서명이 없어서 Windows 경고가 뜹니다. "추가 정보"를 누르고 "실행"을 누르세요. 그다음 업데이트는 서명되어 있습니다.`,
-        `백신이 d3d11.dll을 잡을 수 있습니다. ${g.community ? "로더가" : "XXMI가"} 모드를 불러올 때 쓰는 파일입니다.`,
-        `사용 통계와 충돌 보고서를 보내고, 모드는 보내지 않습니다. 둘 다 "설정 > 피드백 및 개인정보"에서 끌 수 있습니다.`,
-        "Windows 10 또는 11이 필요합니다. 문제가 있으면 이 페이지에 댓글을 남겨 주세요. 한국어로 써도 됩니다.",
-        MODS[g.id] && `그림에 나오는 모드와 제작자는 위의 "Mods in the pictures"에 있습니다. 내 모드를 그림에서 빼고 싶으면 이 페이지에 댓글을 남겨 주세요.`,
-      ]);
-  } },
-  { label: "Español", body: (g, L) => {
-    const intro = g.community
-      ? `Instala mods de GameBanana con un clic y cambia todo lo que llevas con un atajo.<br>¿Nunca has usado mods? Instala primero el cargador. Los pasos están abajo.<br>¿Ya tienes mods? Aparecen en cuanto eliges la carpeta.`
-      : `Prepara los mods por ti, instala skins de GameBanana y las cambia mientras juegas.<br>¿Nunca has usado mods? Empieza aquí. gachamod hace la preparación.<br>¿Ya usas un gestor de mods? Tus mods vienen contigo.`;
-    return `gachamod es un gestor de mods gratis para ${g.name}. ${intro}`
-      + bullets([
-        ["Instala con un clic:", "explora GameBanana en la app y pulsa Instalar. El mod queda activado."],
-        !g.community && ["Cambia skins en plena partida:", g.live ? "pulsa F7 y elige una skin. Cambia al momento, sin F10."
-          : `pulsa F7 y elige una skin. Cambia al momento, sin F10. Solo se ha probado en Genshin y ZZZ, así que en ${g.short} tienes que activarlo en Configuración > En el juego > Cambiar skins en el juego.`],
-        ["Tus opciones no se pierden:", `configura un mod una vez. La próxima vez que juegues, estará como lo dejaste.`],
-        g.fixTo && ["Arregla mods tras un parche:", `encuentra los mods que rompió un parche y arregla los que puede. Llega hasta la versión ${g.fixTo} de ${g.short}.${g.laterFix ? ` Para las siguientes, usa ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
-        !g.community && ["Trae tus mods:", `desde ${g.more ? `${g.from.join(", ")} y ${g.more} gestores más` : g.from.join(" y ")}. Es un clic y se puede deshacer.${g.moves.length ? ` Lo único que no se deshace es ${g.moves.join(" y ")}: esos mods se mueven en vez de copiarse.` : ""}`],
-        ["Cambia todo de una vez:", "guarda tus mods como perfil y cámbialos todos con un atajo."],
-        ["Y además:", `${g.chars ? `los personajes nuevos aparecen solos, varios mods en un personaje si no chocan, skins al azar cada vez que pulsas Jugar, ` : ""}${g.community ? "ver y cambiar las teclas de cada mod" : `F8${g.live ? "" : " (con el mismo ajuste)"} muestra las teclas de los mods activados y puedes cambiarlas`}, y compatible con control.`],
-      ])
-      + steps(["Descarga el instalador de esta página y ejecútalo.",
-        g.community ? `Instala ${loaderName(g, L, "un cargador 3DMigoto para el juego")} y elige su carpeta en gachamod (la que tiene d3dx.ini).` : "Elige tu juego. Si no tienes XXMI, gachamod lo instala.",
-        "Pulsa Instalar en un mod y luego Jugar."])
-      + lines([
-        `Los mods van contra los términos de ${g.short}, así que te pueden banear. Pasa con cualquier gestor.`,
-        g.id === "gi" && "El antitrampas de Genshin detecta el d3d11.dll de XXMI y puede cerrar el juego. gachamod te avisa antes de jugar.",
-        "El instalador no está firmado y Windows te avisa: pulsa Más información y luego Ejecutar de todas formas. Las actualizaciones sí están firmadas.",
-        `El antivirus puede marcar d3d11.dll. Es el archivo con el que ${g.community ? "el cargador" : "XXMI"} carga los mods.`,
-        "gachamod envía estadísticas de uso e informes de errores, nunca tus mods. Puedes desactivar las dos cosas en Configuración > Comentarios y privacidad.",
-        "Necesitas Windows 10 u 11. La app está en español. Si algo falla, comenta aquí en español.",
-        MODS[g.id] && `Los mods de las imágenes y sus autores están arriba, en "Mods in the pictures". Si uno es tuyo y quieres que lo quite, deja un comentario aquí.`,
-      ]);
-  } },
-  { label: "Português (Brasil)", body: (g, L) => {
-    const intro = g.community
-      ? `Instale mods do GameBanana com um clique e troque tudo de uma vez com um atalho.<br>Nunca usou mods? Instale o carregador primeiro. Os passos estão abaixo.<br>Já tem mods? Eles aparecem assim que você escolhe a pasta.`
-      : `Ele prepara os mods para você, instala skins do GameBanana e troca enquanto você joga.<br>Nunca usou mods? Comece aqui. O gachamod faz a preparação.<br>Já usa um gerenciador de mods? Seus mods vêm junto.`;
-    return `O gachamod é um gerenciador de mods gratuito para ${g.name}. ${intro}`
-      + bullets([
-        ["Instale com um clique:", "explore o GameBanana no app e clique em Instalar. O mod já fica ativado."],
-        !g.community && ["Troque skins no meio do jogo:", g.live ? "aperte F7 e escolha uma skin. Ela muda na hora, sem F10."
-          : `aperte F7 e escolha uma skin. Ela muda na hora, sem F10. Só foi testado no Genshin e no ZZZ, então no ${g.short} você precisa ligar em Configurações > No jogo > Trocar skins no jogo.`],
-        ["Suas opções ficam como estão:", `configure um mod uma vez. Na próxima vez que jogar, ele estará como você deixou.`],
-        g.fixTo && ["Conserte mods depois de um patch:", `encontra os mods que um patch quebrou e conserta os que dá. Vai até a versão ${g.fixTo} do ${g.short}.${g.laterFix ? ` Para as mais novas, use o ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
-        !g.community && ["Traga seus mods:", `do ${g.more ? `${g.from.join(", ")} e mais ${g.more} gerenciadores` : g.from.join(" e do ")}. É um clique, e dá para desfazer.${g.moves.length ? ` Só não dá para desfazer com ${g.moves.join(" e ")}: esses mods são movidos em vez de copiados.` : ""}`],
-        ["Troque tudo de uma vez:", "salve seus mods como perfil e troque todos com um atalho."],
-        ["E mais:", `${g.chars ? `personagens novos aparecem sozinhos, vários mods no mesmo personagem quando não há conflito, skins aleatórias cada vez que você clica em Jogar, ` : ""}${g.community ? "ver e trocar as teclas de cada mod" : `F8${g.live ? "" : " (com a mesma opção)"} mostra as teclas dos mods ativados e você pode trocar`}, e funciona com controle.`],
-      ])
-      + steps(["Baixe o instalador desta página e execute.",
-        g.community ? `Instale ${loaderName(g, L, "um carregador 3DMigoto para o jogo")} e escolha a pasta dele no gachamod (a que tem o d3dx.ini).` : "Escolha seu jogo. Se você não tem o XXMI, o gachamod instala.",
-        "Clique em Instalar em um mod e depois em Jogar."])
-      + lines([
-        `Mods vão contra os termos do ${g.short}, então você pode ser banido. Isso vale para qualquer gerenciador.`,
-        g.id === "gi" && "O anti-cheat do Genshin detecta o d3d11.dll do XXMI e pode fechar o jogo. O gachamod avisa antes de você jogar.",
-        "O instalador não é assinado e o Windows avisa: clique em Mais informações e em Executar assim mesmo. As atualizações são assinadas.",
-        `O antivírus pode acusar o d3d11.dll. É o arquivo que ${g.community ? "o carregador" : "o XXMI"} usa para carregar os mods.`,
-        "O gachamod envia contagens de uso e relatórios de falha, nunca seus mods. Dá para desligar os dois em Configurações > Feedback e privacidade.",
-        "Precisa do Windows 10 ou 11. O app está em português. Se algo der errado, comente aqui em português.",
-        MODS[g.id] && `Os mods das imagens e seus autores estão acima, em "Mods in the pictures". Se um deles é seu e você quer que eu tire, deixe um comentário aqui.`,
-      ]);
-  } },
-  { label: "Русский", body: (g, L) => {
-    const intro = g.community
-      ? `Ставьте моды с GameBanana в один клик и меняйте весь набор одной клавишей.<br>Никогда не ставили моды? Сначала поставьте загрузчик, шаги ниже.<br>Моды уже есть? Они появятся, как только вы укажете папку.`
-      : `Он сам готовит всё для модов, ставит скины с GameBanana и меняет их прямо в игре.<br>Никогда не ставили моды? Начните здесь: настройку gachamod берёт на себя.<br>Уже есть менеджер модов? Ваши моды переедут вместе с вами.`;
-    return `gachamod: бесплатный менеджер модов для ${g.name}. ${intro}`
-      + bullets([
-        ["Установка в один клик:", "листайте GameBanana в приложении и нажмите «Установить». Мод сразу включён."],
-        !g.community && ["Смена скинов в игре:", g.live ? "нажмите F7 и выберите скин. Он меняется сразу, без F10."
-          : `нажмите F7 и выберите скин. Он меняется сразу, без F10. Проверено только в Genshin и ZZZ, поэтому для ${g.short} это нужно включить: «Настройки > В игре > Смена скинов в игре».`],
-        ["Переключатели не сбиваются:", `настройте мод один раз. При следующем запуске игры всё будет как было.`],
-        g.fixTo && ["Починка после патча:", `находит моды, которые сломал патч, и чинит те, что может. Знает патчи ${g.short} до ${g.fixTo}.${g.laterFix ? ` Для более новых возьмите ${L.url(g.laterFix.url, g.laterFix.name)}.` : ""}`],
-        !g.community && ["Перенос модов:", `из ${g.more ? `${g.from.join(", ")} и ещё ${g.more} менеджеров` : g.from.join(" и ")}. Один клик, и это можно отменить.${g.moves.length ? ` Нельзя отменить только перенос из ${g.moves.join(" и ")}: эти моды перемещаются, а не копируются.` : ""}`],
-        ["Весь набор сразу:", "сохраните моды как профиль и меняйте их все одной горячей клавишей."],
-        ["Ещё:", `${g.chars ? `новые персонажи появляются сами, несколько модов на одном персонаже, если они не конфликтуют, случайные скины при каждом нажатии «Играть», ` : ""}${g.community ? "клавиши каждого мода можно посмотреть и поменять" : `F8${g.live ? "" : " (та же настройка)"} показывает клавиши включённых модов, их можно поменять`}, поддержка геймпада.`],
-      ])
-      + steps(["Скачайте установщик с этой страницы и запустите.",
-        g.community ? `Поставьте ${loaderName(g, L, "загрузчик 3DMigoto для этой игры")} и укажите в gachamod его папку (ту, где d3dx.ini).` : "Выберите игру. Если XXMI нет, gachamod его установит.",
-        "Нажмите «Установить» у мода, потом «Играть»."])
-      + lines([
-        `Моды нарушают правила ${g.short}, за них могут забанить. Это касается любого менеджера.`,
-        g.id === "gi" && "Античит Genshin замечает d3d11.dll от XXMI и может закрыть игру. gachamod предупредит перед запуском.",
-        "Установщик не подписан, и Windows предупредит: нажмите «Подробнее», потом «Выполнить в любом случае». Обновления подписаны.",
-        `Антивирус может ругаться на d3d11.dll. Через этот файл ${g.community ? "загрузчик" : "XXMI"} загружает моды.`,
-        "gachamod отправляет статистику использования и отчёты о сбоях, но не ваши моды. И то и другое отключается в «Настройки > Отзывы и конфиденциальность».",
-        "Нужна Windows 10 или 11. Приложение есть на русском. Если что-то не работает, напишите здесь, можно на русском.",
-        MODS[g.id] && "Моды с картинок и их авторы перечислены выше, в «Mods in the pictures». Если среди них есть ваш мод и вы хотите его убрать, напишите здесь.",
-      ]);
-  } },
-];
+/** The big points: a colored line and one or two short sentences each. Orange is for the owner's two big lines: the
+ *  headline and this first point. */
+function points(T, g, L) {
+  const t = say(T, g, L);
+  return ul([
+    g.community ? ["lastTitle", "lastText"] : ["moveTitle", g.pak ? "movePak" : g.more ? "moveMany" : "moveFew"],
+    g.f7 === "silverium" ? ["f7Title", "f7Silverium"] : g.live ? ["f7Title", "f7Text"] : ["keyTitle", "keyText"],
+    ["easyTitle", g.community ? "easyLoader" : g.id === "sp" ? "easySp" : g.id === "nte" ? "easyNte" : "easyXxmi"],
+    g.look && ["lookTitle", "lookText"],
+    ["cliTitle", "cliText"],
+    ["newTitle", "newText"],
+  ].filter(Boolean).map(([head, ...text], i) => `<b>${(i ? blue : orange)(t(head))}</b><br>${text.map(t).join(T.gap ?? " ")}`));
+}
+
+/** Every feature this game has, in a few words each, folded up. */
+function features(T, g, L) {
+  const t = say(T, g, L), xxmi = !g.community && !g.pak, menu = g.live || g.f7;
+  return fold(`<b>${green(t("listTitle"))}</b>`, [
+    ["inInstall", "hasBrowse", "hasInstall", "hasDrop", "hasUpdates", "hasAccount", "hasTranslate", "hasAdult", g.chars && "hasChars"],
+    menu && ["inGame", g.pak ? "hasF7Pak" : "hasF7", xxmi && "hasNoF10", xxmi && "hasF8"],
+    ["inMods", g.chars && "hasSort", "hasProfiles", !g.pak && "hasToggles", !xxmi && !g.pak && "hasKeys", g.chars && !g.pak && "hasMany", g.chars && "hasShuffle", !g.pak && "has3d",
+      "hasUndo", "hasSpace", "hasShare"],
+    ["inBroken", g.fix && "hasFind", g.fix && "hasFix", g.fix && "hasFixers", "hasClash"],
+    ["inOld", "hasImport", "hasKept"],
+    ["inLook", g.look ? "hasTheme" : "hasDark", "hasOwn", "hasSeason", "hasLangs"],
+    ["inMore", !g.community && "hasReshade", g.pak && "hasOpti", "hasExt", "hasAi", "hasCli", "hasPad", "hasSelf"],
+  ].filter(Boolean).map(([head, ...has]) => `<b>${t(head)}</b>${ul(has.filter(Boolean).map(t))}<br>`).join("") + `<b>${blue(t("listMore"))}</b><br><br>`);
+}
+
+function fixes(T, g, L) {
+  const t = say(T, g, L);
+  return !g.fix ? t("fixNone") : [t("fixText"), t(g.fixer ? "fixTool" : g.untried ? "fixNew" : g.fixSome ? "fixSome" : "fixAll")].join(T.gap ?? " ");
+}
+function steps(T, g, L) {
+  return ol(["start1", g.community ? "start2Loader" : g.id === "sp" ? "start2Sp" : g.id === "nte" ? "start2Nte" : "start2Xxmi", "start3"].map(say(T, g, L)));
+}
+function know(T, g, L) {
+  const t = say(T, g, L), keys = (...k) => ul(k.filter(Boolean).map(t));
+  return keys("unsigned", g.community ? "antiLoader" : g.id === "sp" ? "antiSp" : g.id === "nte" ? "antiNte" : "antiXxmi")
+    + fold(t("smallTitle"), keys(g.pak && (g.f7 ? "laterSp" : "later"), g.moves?.length && "noUndo", "sends"));
+}
+
+/** Gives a text of T by key, with the {words} filled in for the game. */
+function say(T, g, L) {
+  const [game, short] = T.games?.[g.id] ?? [g.name, g.short];
+  const put = (text, words) => esc(text).replace(/\{(\w+)\}/g, (m, k) => words[k] ?? m);
+  const words = { game: esc(game), short: esc(short), site: L.url(SITE, "imanimal.github.io/gachamod"), all: ALL_MANAGERS, more: g.more, fix: g.fix, fixSome: g.fixSome,
+    from: g.from && esc(g.more ? g.from.join(T.comma) : list(g.from, T)), moves: g.moves && esc(list(g.moves, T)), issues: L.url(ISSUES, esc(T.issues ?? EN.issues)),
+    fixer: g.fixer && L.url(g.fixer.url, esc(g.fixer.name)), fixerBy: g.fixer && esc(g.fixer.by) };
+  words.loader = g.loader ? L.url(g.loader.url, esc(g.loader.name)) : put(T.loaderAny || EN.loaderAny, words);
+  return (key) => put(T[key] || L.missing(T, key), words);
+}
 
 // ── Rendering ──
 
-const list = (a) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`;
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const list = (a, T) => a.length < 2 ? a.join("") : a.slice(0, -1).join(T.comma) + T.and + a[a.length - 1];
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const orange = (html) => `<span class="OrangeColor">${html}</span>`;
+const green = (html) => `<span class="GreenColor">${html}</span>`;
+const blue = (html) => `<span class="BlueColor">${html}</span>`;
+const ul = (items) => `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
+const ol = (items) => `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>`;
+const fold = (name, html) => `<details><summary>${name}</summary>${html}</details>`;
 
-function render(g, mode) {
-  const missing = [];
+/** The body as HTML. mode "preview": pictures from this folder, and what's missing is marked. "copy": what goes to GameBanana.
+ *  `without`: pictures that aren't there. missing: texts a language doesn't have yet. */
+function render(g, mode, without = new Set()) {
+  const missing = [], shown = [];
   const L = {
     url: (href, text) => `<a href="${esc(href)}">${text}</a>`,
     page: (id, text) => LINKS[id] ? `<a href="${esc(LINKS[id])}">${text}</a>` : (mode === "preview" ? `<span class="nolink" title="No address yet: add it to LINKS">${text}</span>` : text),
+    missing: (T, key) => { missing.push(`${T.code ?? "en"}: ${key}`); return EN[key] ?? `{${key}}`; },
   };
   const image = (card, alt) => {
-    const n = (SHOTS[g.id] ?? []).indexOf(card) + 1;
-    if (!n) return null;
-    const name = `${g.id}-${n}-${card}`;
-    if (IMAGES[name]) return `<img src="${esc(IMAGES[name])}" alt="${esc(alt)}" width="100%">`;
-    missing.push(name);
-    return mode === "copy" ? `<b>[picture: ${alt}]</b>` : `<img src="pictures/${name}.jpg" alt="${esc(alt)}" title="${name}.jpg">`;
+    const n = (SHOTS[g.id] ?? []).indexOf(card) + 1, name = `${g.id}-${n}-${card}`;
+    if (!n || without.has(name)) return "";
+    shown.push(name);
+    return `<img src="${mode === "preview" ? "pictures/" : PICTURES}${name}.jpg" alt="${esc(alt)}" width="100%"><br><br>`;
   };
-  let html = "", inline = false;
-  for (const b of blocks(g, L)) {
-    if (b.h) { html += `<h3>${b.h}</h3>`; inline = false; }
-    else if (b.html) { html += b.html; inline = false; }
-    else {
-      const part = b.p ?? image(b.img, b.alt);
-      if (part) { html += (inline ? "<br><br>" : "") + part; inline = true; }
-    }
-  }
-  return { html, missing };
+  const html = blocks(g, L).map((b) => b.html ?? image(b.img, b.alt)).join("");
+  return { html, missing: [...new Set(missing)], shown };
 }
 
 // ── Page ──
 
-const tabs = [...XXMI.map((id) => [id, GAMES[id].short]), ["community", "Community games"]];
-let current = "zzz", pick = "pgr";
+const tabs = [...Object.keys(GAMES).map((id) => [id, GAMES[id].short]), ["community", "Community games"]];
+let current = "sp", pick = "pgr";
+const absent = new Set();
 const $ = (id) => document.getElementById(id);
 
 function game() {
@@ -525,18 +490,21 @@ function show() {
   const g = game();
   $("tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === current)));
   $("pickRow").hidden = current !== "community";
-  $("title").textContent = "gachamod";
+  $("title").textContent = title(g);
   const s = summary(g);
   $("summary").textContent = s;
   $("count").textContent = `${s.length} characters`;
   const r = render(g, "preview");
   $("body").innerHTML = r.html;
   $("body").querySelectorAll("img").forEach((img) => {
-    img.onerror = () => { const box = document.createElement("span"); box.className = "missing"; box.textContent = `[picture: ${img.title || img.alt}]`; img.replaceWith(box); };
+    img.onerror = () => {
+      absent.add(img.getAttribute("src").replace(/^pictures\/|\.jpg$/g, ""));
+      const box = document.createElement("span"); box.className = "missing"; box.textContent = `No picture yet: ${img.alt}. The copied text leaves it out.`; img.replaceWith(box);
+    };
   });
-  $("note").textContent = r.missing.length
-    ? `${r.missing.length} pictures have no hosted copy yet (${r.missing.join(", ")}). Copies say [picture: ...] there.`
-    : "";
+  const open = new Map();
+  for (const m of r.missing) { const [code, key] = m.split(": "); open.set(code, (open.get(code) ?? 0) + 1); }
+  $("note").textContent = open.size ? `Still in English: ${[...open].map(([code, n]) => `${code} (${n})`).join(", ")}` : "";
 }
 
 // Puts exactly this HTML and text on the clipboard. Copying a selection instead would drop what's inside closed
@@ -564,7 +532,7 @@ function plain(html) {
 }
 
 function copy(kind) {
-  const { html } = render(game(), "copy");
+  const { html } = render(game(), "copy", absent);
   if (kind === "rich") put(html, plain(html));
   else put(null, html);
   $("note").textContent = kind === "rich" ? "Copied. Paste it into GameBanana's editor." : "HTML copied. Paste it into the editor's source view.";
@@ -593,10 +561,10 @@ show();
 
 <script>
 // ── Editing in place ──
-// Click any text in the summary or body to change it. An edit goes into the string in the script above that the text
-// came from, so shared text changes on every page and text from GAMES, COMMUNITY or LANGS only where that entry is
-// used. To know which string drew which text, the script above runs a second time with marker characters around its
-// strings, from GAMES to the Rendering comment. Words that are worked out in code (like "agent") can't be edited.
+// Click any English text in the summary or body to change it. An edit goes into the string in the script above that the
+// text came from, so shared text changes on every page and text from GAMES or COMMUNITY only where that entry is used.
+// The other languages are in lang/<code>.js and are changed there. To know which string drew which text, the script above runs a second time with marker characters around its
+// strings, from GAMES to the Rendering comment. Words that are filled in ({game}) can't be edited.
 // Save (Ctrl+S) writes only that script back into posts.html: through the dev server (vite.config.ts) under
 // `npm run dev`, otherwise into the posts.html picked the first time, otherwise as a download.
 (() => {
@@ -667,7 +635,7 @@ show();
     return out;
   }
 
-  // The pieces of text in those strings, between HTML tags: { start, end, q }. Strings that act as keys or values the
+  // The pieces of text in those strings, between HTML tags and {words}: { start, end, q }. Strings that act as keys or values the
   // code compares ("data", "agent", "home"), web addresses and regex replacements are left alone.
   function textRuns(src) {
     const from = src.indexOf("const GAMES"), to = src.indexOf("// ── Rendering ──");
@@ -679,7 +647,7 @@ show();
       if (/(==|!=)$/.test(src.slice(start - 6, start - 1).trimEnd()) || /^\s*(==|!=)/.test(src.slice(end + 1, end + 6))) continue;
       const add = (s, e) => {
         const text = decode(src.slice(s, e), false).text;
-        if ((text.match(/\p{L}/gu) || []).length < 2 || /^[a-z0-9-]+$/.test(text) || /^https?:/.test(text) || /\$[\d&`']/.test(text)) return;
+        if ((text.match(/\p{L}/gu) || []).length < 2 || /^[a-z][A-Za-z0-9-]*$/.test(text) || /^https?:/.test(text) || /\$[\d&`']/.test(text)) return;
         out.push({ start: s, end: e, q: lit.q });
       };
       let tag = false;
@@ -688,6 +656,10 @@ show();
         for (let k = s; k < e; k++) {
           if (!tag && src[k] === "<" && /[a-z/!]/i.test(src[k + 1] ?? "")) { if (k > run) add(run, k); tag = true; }
           else if (tag && src[k] === ">") { tag = false; run = k + 1; }
+          else if (!tag && src[k] === "{") {
+            const word = /^\{\w+\}/.exec(src.slice(k, e));
+            if (word) { if (k > run) add(run, k); run = k + word[0].length; k = run - 1; }
+          }
         }
         if (!tag && e > run) add(run, e);
       }
@@ -952,7 +924,7 @@ return {
     const dirty = source !== saved;
     $("save").disabled = !dirty;
     if (timer) return;
-    $("editState").textContent = dirty ? "Unsaved changes" : "Click any text in the summary or body to change it.";
+    $("editState").textContent = dirty ? "Unsaved changes" : "Click any English text in the summary or body to change it.";
     $("editState").classList.toggle("dirty", dirty);
   }
   function say(text, ms) {

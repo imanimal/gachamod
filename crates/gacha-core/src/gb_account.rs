@@ -33,6 +33,9 @@ pub struct AccountState {
     /// The default browser, when signing in can happen there (a Firefox-like one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<String>,
+    /// Everyone who is signed in here, the one in use among them.
+    #[serde(default)]
+    pub accounts: Vec<Kept>,
 }
 
 pub fn is_signed_out(e: &Error) -> bool { matches!(e, Error::Invalid(m) if m == SIGNED_OUT) }
@@ -65,6 +68,65 @@ pub fn load_cookie(data_dir: &Path) -> Option<String> {
 pub fn forget(data_dir: &Path) {
     let _ = std::fs::remove_file(session_file(data_dir));
     let _ = std::fs::remove_dir_all(login_data_dir(data_dir));
+}
+
+// ── several accounts ──
+
+/// A member who signed in here. Their session stays, sealed like the one in use, so changing to them needs no sign-in. The window gets
+/// the name, the picture and `ended`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    #[serde(flatten)]
+    pub user: GbUser,
+    /// GameBanana doesn't take the session any more: they have to sign in again.
+    #[serde(default)]
+    pub ended: bool,
+    /// The browser it came from, and the browser name its requests carry (`set_user_agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub browser: String,
+}
+/// Who they are; the sessions are files.
+pub const KEPT_KEY: &str = "account.gbAccounts";
+pub const KEPT_DIR: &str = "gb-accounts";
+fn kept_file(data_dir: &Path, id: u64) -> PathBuf { data_dir.join(KEPT_DIR).join(format!("{id}.bin")) }
+
+pub fn kept(db: &crate::db::Db) -> Vec<Kept> { db.setting_json(KEPT_KEY).ok().flatten().unwrap_or_default() }
+
+/// Keep this member's session beside the others, in place of an older one of theirs.
+pub fn keep(db: &crate::db::Db, data_dir: &Path, who: Kept, header: &str) -> Result<()> {
+    std::fs::create_dir_all(data_dir.join(KEPT_DIR))?;
+    crate::dpapi::write_private(&kept_file(data_dir, who.user.id), &dpapi::protect(header.as_bytes())?)?;
+    let mut all = kept(db);
+    match all.iter_mut().find(|k| k.user.id == who.user.id) { Some(k) => *k = who, None => all.push(who) }
+    db.set_setting_json(KEPT_KEY, &all)
+}
+/// Their session, to use again. None when it ended or can't be read by this Windows user.
+pub fn kept_cookie(data_dir: &Path, id: u64) -> Option<String> {
+    String::from_utf8(dpapi::unprotect(&std::fs::read(kept_file(data_dir, id)).ok()?).ok()?).ok().filter(|s| !s.is_empty())
+}
+/// GameBanana turned the session away: it goes, and they stay in the list to sign in again.
+pub fn end_kept(db: &crate::db::Db, data_dir: &Path, id: u64) {
+    let _ = std::fs::remove_file(kept_file(data_dir, id));
+    let mut all = kept(db);
+    if let Some(k) = all.iter_mut().find(|k| k.user.id == id) { k.ended = true; let _ = db.set_setting_json(KEPT_KEY, &all); }
+}
+/// Signed out: nothing of them stays.
+pub fn drop_kept(db: &crate::db::Db, data_dir: &Path, id: u64) {
+    let _ = std::fs::remove_file(kept_file(data_dir, id));
+    let mut all = kept(db);
+    all.retain(|k| k.user.id != id);
+    let _ = if all.is_empty() { db.clear_setting(KEPT_KEY) } else { db.set_setting_json(KEPT_KEY, &all) };
+}
+
+/// A folder for the sign-in window where nobody is signed in yet, for one more account. The ones of earlier windows go; one that is
+/// still held goes the next time.
+pub fn fresh_login_dir(data_dir: &Path) -> PathBuf {
+    let home = login_data_dir(data_dir);
+    for e in std::fs::read_dir(&home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("another-")) { let _ = std::fs::remove_dir_all(e.path()); }
+    home.join(format!("another-{}", crate::db::now()))
 }
 
 /// A Cookie header from the login window's cookies for gamebanana.com: every one of them, since which ones matter
@@ -462,6 +524,31 @@ mod dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_members_stay_signed_in() {
+        let (t, db) = (tempfile::tempdir().unwrap(), crate::db::Db::memory().unwrap());
+        let who = |id: u64, name: &str| Kept { user: GbUser { id, name: name.into(), avatar: None }, browser: "Firefox/1".into(), ..Default::default() };
+        keep(&db, t.path(), who(1, "Ann"), "sess=ann").unwrap();
+        keep(&db, t.path(), who(2, "Ben"), "sess=ben").unwrap();
+        // the same one again: a newer session in the same place
+        keep(&db, t.path(), who(1, "Anna"), "sess=ann2").unwrap();
+        assert_eq!(kept(&db).iter().map(|k| k.user.name.as_str()).collect::<Vec<_>>(), ["Anna", "Ben"]);
+        assert_eq!((kept_cookie(t.path(), 1).as_deref(), kept_cookie(t.path(), 2).as_deref()), (Some("sess=ann2"), Some("sess=ben")));
+        // no session lies there readable, nor in the settings
+        let raw = std::fs::read(t.path().join("gb-accounts/2.bin")).unwrap();
+        assert!(!cfg!(windows) || !String::from_utf8_lossy(&raw).contains("ben"));
+        assert!(!db.setting(KEPT_KEY).unwrap().unwrap().contains("sess="));
+        // one that GameBanana turned away stays in the list without a session, until they sign in again
+        end_kept(&db, t.path(), 2);
+        assert!(kept(&db)[1].ended && kept_cookie(t.path(), 2).is_none());
+        keep(&db, t.path(), who(2, "Ben"), "sess=ben2").unwrap();
+        assert!(!kept(&db)[1].ended);
+        drop_kept(&db, t.path(), 1);
+        drop_kept(&db, t.path(), 2);
+        assert!(kept(&db).is_empty() && db.setting(KEPT_KEY).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(t.path().join("gb-accounts")).unwrap().count(), 0);
+    }
 
     #[test]
     fn pairing_links_give_the_member_and_key() {

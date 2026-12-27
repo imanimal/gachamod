@@ -8,7 +8,7 @@
 // downloads/out); `useArchiveFetch` gives its progress to the mod's card and the drag's ghost. Owner: dnd.
 import { useSyncExternalStore } from "react";
 import { drag, errorText, installs, library, queue, type GameId, type QueueItem, type QueueSnapshot } from "./api";
-import { bestFile, modPage, queueLatest } from "./gamebanana";
+import { bestFile, isAbort, modPage, queueLatest } from "./gamebanana";
 import { t, tn } from "./i18n";
 import { notesText } from "./notes";
 import { held } from "./tauri";
@@ -54,7 +54,8 @@ export async function installNewest(game: GameId, gbModId: number, ownToast = fa
   const update = have.find((m) => m.updateAvailable);
   if (have.length && !update) { const ids = have.map((m) => m.id); if (!ownToast) noInstallNote(ids); return ids; }
   const running = snap.items.find((i) => i.req.game === game && i.req.gbModId === gbModId && !finished(i));
-  const item = running ?? await queueLatest(game, gbModId, update?.id);
+  let item = running;
+  try { item ??= await queueLatest(game, gbModId, update?.id) ?? undefined; } catch (e) { if (isAbort(e)) return []; throw e; }
   if (!item) { toast(t("The mod has no file to download"), true); return []; }
   if (!ownToast && !update) quietInstall(gbModId);
   const said = (part: number | null) => (part == null ? t("Installing the mod") : t("Downloading the mod: {pct}%", { pct: Math.floor(part * 100) }));

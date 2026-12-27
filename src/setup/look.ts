@@ -6,6 +6,8 @@ export interface LookGame { id: string; name: string; short: string; importer: s
 export interface Look {
   theme: string;
   scheme?: Scheme | null;
+  /** What was picked in the app: with "system" Windows is asked again, `scheme` can be from before it changed. */
+  choice?: string | null;
   /** The accent picked for a theme that offers several (an id from THEMES[].accents). */
   accent?: string | null;
   /** Every theme shown all dark or all light (the app's "all themes" choice). */
@@ -28,10 +30,10 @@ function systemScheme(): Scheme {
   try { return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; } catch { return "dark"; }
 }
 
-/** The scheme a look shows: its own, else the system's for the Default theme with nothing saved, else the theme's. */
+/** The scheme a look shows: its own, else as Windows is set. A theme never brings light by itself. */
 export function schemeOf(look: Look, themeId = look.theme): Scheme {
   const info = THEMES.find((t) => t.id === themeId) ?? THEMES[0]!;
-  const want = look.scheme ?? (look.source === "default" ? systemScheme() : info.native);
+  const want = look.scheme && look.choice !== "system" ? look.scheme : systemScheme();
   return info.schemes.includes(want) ? want : info.native;
 }
 

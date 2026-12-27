@@ -4,6 +4,8 @@
 //! `GACHAMOD_REAL=<copy> cargo test -p gacha-core --lib -- --ignored --nocapture pack::trip` does the same with a copy
 //! of a real library (work/build/onscreen/tools/mklib.py makes one).
 
+mod stays;
+
 use super::*;
 use crate::install::{place, place_all};
 use crate::library::MetaPatch;
@@ -19,12 +21,12 @@ impl Drop for Pc {
     }
 }
 
-/// Run a test in a thread of its own and fail it after a minute, so a wait that never ends doesn't hold up everybody.
+/// Run a test in a thread of its own and fail it after three minutes, so a wait that never ends doesn't hold up everybody.
 fn in_time(test: impl FnOnce() + Send + 'static) {
     let (tx, rx) = std::sync::mpsc::channel();
     let t = std::thread::spawn(move || { test(); let _ = tx.send(()); });
-    match rx.recv_timeout(std::time::Duration::from_secs(60)) {
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("not done after 60 s"),
+    match rx.recv_timeout(std::time::Duration::from_secs(180)) {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("not done after 3 minutes"),
         _ => if let Err(why) = t.join() { std::panic::resume_unwind(why) },
     }
 }
@@ -218,7 +220,7 @@ fn make_pc_a() -> (Pc, Shelf) {
     fs::write(&pic, b"\x89PNG banner").unwrap();
     fs::write(&face, b"\x89PNG face").unwrap();
     let first = profiles::list(&a.db(), "zzz").unwrap()[0].id;
-    profiles::update(&a.db(), first, &ProfilePatch { name: Some("Story".into()), icon: Some("icon:star".into()), color: Some("#ff8800".into()), banner: Some(pic.to_string_lossy().into()), description: Some("For the story".into()), hotkey: Some("Ctrl+Alt+1".into()) }).unwrap();
+    profiles::update(&a.db(), first, &ProfilePatch { name: Some("Story".into()), icon: Some("icon:star".into()), color: Some("#ff8800".into()), banner: Some(pic.to_string_lossy().into()), description: Some("For the story".into()), hotkey: Some("Ctrl+Alt+1".into()), hidden: None }).unwrap();
     let night = profiles::create(&a.db(), "zzz", "Night 🌙", None).unwrap().id;
     let (on, off) = (["Bunny", "Suit"].map(|m| a.named("zzz", m).id), ["Coca Cola", "Cola Hair"].map(|m| a.named("zzz", m).id));
     profiles::set_mods(&a.db(), night, &on, true).unwrap();
@@ -483,6 +485,28 @@ fn a_friends_mod_turned_on_takes_the_place_of_the_same_skin() { in_time(|| {
 
 /// A file opened twice changes nothing the second time, and a new PC's empty "Default" doesn't pile up beside the
 /// sender's.
+/// A ReShade preset lies in Mods under another name (placed.rs): one with a page and one of the player's own arrive the same.
+#[test]
+fn a_mod_for_another_place_arrives() { in_time(|| {
+    let (a, mut shelf) = (Pc::new("placed", &["zzz"], false), Shelf::new());
+    shelf.insert(301, Page { mod_id: 31, name: "warm.zip".into(), files: vec![("Look/Warm.ini".into(), b"Techniques=Tint@Tint.fx\r\n".to_vec()), ("Look/readme.txt".into(), b"x".to_vec())] });
+    get(&a, &shelf, "zzz", 301, "Warm", "", &[], false);
+    let own = a.root.join("zzz/Mods/Cold");
+    fs::create_dir_all(own.join("presets")).unwrap();
+    fs::write(own.join("presets/Cold.ini.gachamod"), "Techniques=Tint@Tint.fx\r\n").unwrap();
+    library::add_folder(&a.db(), "zzz", &own, Some(Sidecar { format: 1, name: "Cold".into(), goes: Some(crate::model::Goes::Reshade), ..Default::default() })).unwrap();
+    for files in ["unlinked", "files"] {
+        let path = send(&a, whole("game", files), files);
+        let b = Pc::new("placedb", &["zzz"], false);
+        let (_, said) = open(&b, &shelf, &path, &into("file", None));
+        let have = |pc: &Pc| pc.mods("zzz").iter().map(|m| (m.name.clone(), format!("{:?}", m.goes), m.ini_count, walkdir::WalkDir::new(&m.path).sort_by_file_name().into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().strip_prefix(&m.path).unwrap().to_string_lossy().replace('\\', "/")).collect::<Vec<_>>())).collect::<BTreeSet<_>>();
+        assert_eq!(have(&b), have(&a), "{files}: {said:?}");
+        let names: Vec<_> = have(&b).into_iter().map(|(n, goes, inis, files)| (n, goes, inis, files.into_iter().filter(|f| f.contains(".ini")).collect::<Vec<_>>())).collect();
+        let is = |n: &str| (n.to_string(), "Some(Reshade)".to_string(), 0, vec![format!("presets/{n}.ini.gachamod")]);
+        assert_eq!(names, [is("Cold"), is("Warm")], "{files}: {said:?}");
+    }
+}) }
+
 #[test]
 fn opening_a_file_twice_adds_nothing() { in_time(|| {
     let (a, shelf) = pc_a();

@@ -8,7 +8,8 @@
 // Owner: LIBRARY area (docs/spec.md, "Library").
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { library, settings, type GameId, type GameState } from "../../lib/api";
-import { canInstallLoader, getReady, pickModsFolder, useSetup } from "../../lib/setup";
+import { askToInstall } from "../../lib/needs";
+import { pickModsFolder } from "../../lib/setup";
 import { modsStartPref } from "../../lib/prefs";
 import { useProgress } from "../../lib/progress";
 import { currentRoute, fillRoute, patchRoute, recountMods, useGame, useRoute, type Route } from "../../lib/store";
@@ -17,7 +18,7 @@ import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
 import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
 import { Archive } from "./Archive";
 import { Problems, problemsTip } from "./Problems";
-import { useProblemsCount } from "../modtools/toolsBadge";
+import { useToFix } from "../fixes/found";
 import { findUpdates, updateCheck, useMods, type ModsError } from "./data";
 import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModDrawerHost } from "./ModDrawer";
@@ -28,7 +29,7 @@ import { forgetFilters } from "./modFilters";
 import { noteLibrary } from "./menus";
 import { useModsFormat } from "../../lib/theme";
 import "./library.css";
-import { t, tn } from "../../lib/i18n";
+import { stops, t, tn } from "../../lib/i18n";
 import { charNoun, gameName, gameShort } from "../../lib/games";
 
 const UPDATE_EVERY = 30 * 60 * 1000;
@@ -42,6 +43,7 @@ let startRead = false;
 /** The page a Mods route shows. A search, filter or type to show needs All mods; otherwise the one picked last. */
 function libTab(r: Route): LibTab {
   if (LIB_TABS.includes(r.tab as LibTab)) return r.tab as LibTab;
+  if (r.flag === "updates" && !r.kind) return "updates";
   return r.kind || r.flag || r.search ? "all" : modsStartPref.get();
 }
 
@@ -71,7 +73,11 @@ export function Library() {
   // the Mods folder came back (found by the setup watch, picked in Settings): read it again by itself
   const found = !!game.modsDir && !game.modsMissing;
   const notSetUp = error?.kind === "not_set_up";
-  useEffect(() => { if (found && notSetUp) void rescan(true); }, [found, notSetUp, game.modsDir, rescan]);
+  const hadFolder = useRef(found);
+  useEffect(() => {
+    if (found && (notSetUp || !hadFolder.current)) void rescan(true);
+    hadFolder.current = found;
+  }, [found, notSetUp, game.modsDir, rescan]);
   // the folder is missing, or nothing could be read and there is no list to fall back on. The game's own state counts
   // too, so a folder that went missing hides the old cards before any scan runs
   const failure = notSetUp || !game.modsDir || game.modsMissing || (error && !mods.length)
@@ -118,10 +124,12 @@ export function Library() {
   const format = useModsFormat();
   const side = !!group && (format === "chars" || format === "panes");
   const docked = format === "panes" && (group ? !(route.tab === "online" || (character && route.tab)) : all);
+  // Problems has a pane of its own there, for a card's details; a mod's own details come over it
+  const fixPane = format === "panes" && !group && tab === "problems";
   const updates = useMemo(() => withUpdates(mods).length, [mods]);
   const tabs = <LibTabs tab={tab} game={gid} updates={updates} />;
   return (
-    <div ref={ref} className={`page library${characters ? " characters" : ""}${side ? " has-side" : ""}${docked ? " has-pane" : ""}${drop.over ? " is-drop" : ""}`} {...drop.props}>
+    <div ref={ref} className={`page library${characters ? " characters" : ""}${side ? " has-side" : ""}${docked || fixPane ? " has-pane" : ""}${drop.over ? " is-drop" : ""}`} {...drop.props}>
       {group
         ? <ModsScreen game={game} group={group} roster={roster} order={order} mods={mods} setMods={setMods} loaded={loaded} failure={failure} scanning={scanning} rescan={rescan} />
         : all
@@ -132,7 +140,7 @@ export function Library() {
             ? <Roster game={gid} roster={roster} mods={mods} loading={!loaded && !mods.length} ready={loaded && !!game.modsDir} notice={failure}
                 unread={!!error && error.kind !== "not_set_up" && !mods.length} tabs={tabs} />
             : tab === "problems"
-              ? <Problems game={gid} tabs={tabs} />
+              ? <Problems key={gid} game={gid} mods={mods} tabs={tabs} docked={fixPane} />
               : <Archive game={gid} tabs={tabs} />}
       <ModDrawerHost game={gid} mods={mods} loaded={loaded} docked={docked} />
       {drop.over && <OwnedDropNote game={gid} />}
@@ -142,23 +150,23 @@ export function Library() {
 
 /** The roster, All mods, Updates, Problems or Trash: a switch, always first in the header's action row (library.css
  *  gives that row its own line), so it stays in the same place on every page. Updates shows while any mod has one
- *  (`updates`), with the count, and stays while it is open. Problems and Trash are icons only, to keep the roster's
- *  header small. Picking the roster or All mods makes it the one Mods opens on. Problems shows the red count Mods has
- *  in the sidebar (modtools/toolsBadge.ts): new broken things only, never warnings, gone once the tab has been seen. */
+ *  (`updates`), with the count, and stays while it is open. Trash is an icon only. Picking the roster or All mods makes it
+ *  the one Mods opens on. Problems shows the number Mods has in the sidebar: what is under To fix, red while some of
+ *  it is new. */
 function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: number }) {
-  const fresh = useProblemsCount();
+  const { left, fresh } = useToFix(game);
   const noun = charNoun(game);
   return (
     <Segmented size="sm" label={t("Show")} value={tab}
       onChange={(v) => { if (v === "roster" || v === "all") void modsStartPref.set(v); patchRoute({ tab: v, modId: undefined, character: undefined, kind: undefined, only: undefined }); }}
       options={[
-        { value: "roster", label: noun, icon: "characters", title: t("Every {noun} with their mods and the skin each one wears", { noun: noun.toLowerCase() }) },
+        { value: "roster", label: noun, icon: "characters", title: t("All {noun} with their mods and the skin each one wears", { noun: noun.toLowerCase() }) },
         { value: "all", label: t("All mods"), icon: "mods", title: t("Every mod in one list") },
         ...(updates > 0 || tab === "updates" ? [{ value: "updates" as const, icon: "update" as const,
           label: <>{t("Updates")}{updates > 0 && <Badge tone="accent" className="lib-tab-n">{updates}</Badge>}</>,
           title: updates ? tn(updates, "{n} mod has a newer version on GameBanana", "{n} mods have a newer version on GameBanana") : t("Mods with a newer version on GameBanana") }] : []),
-        { value: "problems", icon: "warn", label: fresh > 0 ? <Badge tone="bad" className="lib-tab-n">{fresh}</Badge> : "",
-          title: fresh ? t("Problems: {tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh }) : t("Problems: {tip}", { tip: problemsTip() }) },
+        { value: "problems", icon: "warn", label: <>{t("Problems")}{left > 0 && <Badge tone={fresh ? "bad" : "muted"} className="lib-tab-n">{left}</Badge>}</>,
+          title: fresh ? stops([problemsTip(), t("{n} to fix, {fresh} new", { n: left, fresh })]) : left ? t("{tip}. {n} to fix", { tip: problemsTip(), n: left }) : problemsTip() },
         { value: "archive", label: "", icon: "trash", title: t("Trash: mods you removed") },
       ]} />
   );
@@ -166,25 +174,17 @@ function LibTabs({ tab, game, updates }: { tab: LibTab; game: GameId; updates: n
 
 /** Why Mods can't list the game's mods, with what fixes it. */
 function Failure({ game, error, scanning, rescan }: { game: GameState; error: ModsError | null; scanning: boolean; rescan: (quiet?: boolean) => Promise<void> }) {
-  const setup = useSetup();
   const scanFill = useProgress(scanning && "library_scan");
-  // the install's current download, when its size is known
-  const setupFill = setup.step?.overall ?? null;
   const gid = game.id, name = gameName(game), short = gameShort(game);
   const gameSaysMissing = !game.modsDir || !!game.modsMissing;
   const notSetUp = error?.kind === "not_set_up" || gameSaysMissing;
   const missingText = error?.kind === "not_set_up" ? error.text : game.modsDir
     ? t("{game} has no Mods folder there right now. If it's on a drive that isn't plugged in, plug it in. Otherwise pick it again, or install the mod loader again", { game: name })
-    : t("{game} has no Mods folder yet. Install the mod loader or pick the folder", { game: name });
-  const loader = canInstallLoader(game);
+    : t("Mods you download meanwhile are kept.");
   return notSetUp ? (
-    <Empty icon="folder" title={game.modsDir ? t("Mods folder not found") : t("No Mods folder yet")}
+    <Empty icon="folder" title={game.modsDir ? t("Mods folder not found") : t("Not set up for mods yet")}
       actions={<>
-        <Button variant="primary" icon={loader ? "install" : "search"} busy={setup.running} progress={setupFill}
-          title={loader ? t("Installs XXMI Launcher and {game}'s mod loader, which makes the Mods folder", { game: short }) : t("Looks for {game}'s Mods folder again", { game: short })}
-          onClick={() => void getReady(gid).then((ok) => { if (ok) void rescan(true); })}>
-          {loader ? t("Install mod loader") : t("Find Mods folder")}
-        </Button>
+        <Button variant="primary" icon="zap" onClick={() => askToInstall(gid)}>{t("Set up {game}", { game: short })}</Button>
         <Button icon="folder" title={t("Pick {game}'s Mods folder yourself", { game: short })}
           onClick={() => void pickModsFolder(gid).then((ok) => { if (ok) void rescan(true); })}>{t("Pick folder")}</Button>
       </>}>

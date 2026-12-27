@@ -18,6 +18,12 @@ const WINDOWS_ONLY = new Set([
   "graphics", "set-gpu", "set-render-log", "set-window-cache",
   // Windows' administrator prompt
   "game-start", "set-admin",
+  // a pipe into the running game
+  "set-switcher",
+  // the user's PATH in the registry
+  "set-cli-path",
+  // Proton only takes the loader's file with a setting of its own
+  "set-pak-loader",
 ]);
 
 /** Settings panels that only Linux has. */

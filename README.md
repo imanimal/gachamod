@@ -27,8 +27,8 @@ Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you.
 ## What it does
 
 - **Install in one click.** Browse GameBanana right in the app. Press Install and the mod's on.
-- **Swap skins mid-game.** Press F7 while you play, pick a skin, and your character's wearing it. On by default in
-  Genshin and ZZZ, a setting in the other XXMI games.
+- **Swap skins mid-game.** Press F7 while you play, pick a skin, and your character's wearing it. I've only
+  tested it in Genshin and ZZZ, but it's on in every XXMI game.
 - **Your toggles stay put.** Set a mod up once, and everything's still like that next time you play.
 - **Fix mods after patches.** See which mods a patch broke, and fix the ones that can be fixed.
 - **Bring your mods over.** From JASM, XXMM, IMM and 25 more, in one click.
@@ -40,8 +40,10 @@ Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you.
 - **Shuffled skins.** Random skins every time you press Play, or once a day.
 - **Drag mods where you want them.** Onto a character, an outfit or a profile.
 - **Get your space back.** Find duplicates and mods you never use.
-- **Looks like your game.** Genshin, Star Rail, ZZZ, WuWa and Endfield all have a theme that looks like the game's own
-  menus.
+- **Looks like your game.** Genshin, Star Rail, ZZZ, WuWa, Endfield, NTE and Silver Palace all have a theme that looks like the
+  game's own menus.
+- **Let a chatbot do it.** Claude Code, Codex, and other chatbots that run on your PC can manage your mods for you. So can
+  you, from a terminal. [How that works.](docs/cli.md)
 
 Works with a mouse, a keyboard or a controller, in English, 简体中文, 繁體中文, 日本語, 한국어, Español, Português and
 Русский.
@@ -50,16 +52,18 @@ Works with a mouse, a keyboard or a controller, in English, 简体中文, 繁體
 
 | Game | Loader | Swap mid-game | Fixes patches up to |
 | --- | --- | --- | --- |
-| Genshin Impact | XXMI | On | 5.4 |
+| Genshin Impact | XXMI | On | 7.2 |
 | Honkai: Star Rail | XXMI | Turn it on in Settings | 3.4 |
 | Zenless Zone Zero | XXMI | On | 3.3 |
 | Wuthering Waves | XXMI | Turn it on in Settings | 3.7 |
 | Arknights: Endfield | XXMI | Turn it on in Settings | No fixes yet |
 | Honkai Impact 3rd | XXMI | Turn it on in Settings | No fixes |
+| Neverness to Everness | One of its own, which gachamod sets up | No | No fixes |
+| Silver Palace | None needed | No | No fixes |
 | Punishing: Gray Raven, Persona 5: The Phantom X, Girls' Frontline 2, Identity V, Stella Sora, Action Taimanin | Their own 3DMigoto loader | No | No fixes |
 
-Swapping mid-game has only been tested in Genshin and ZZZ, so it's off in the others until you turn it on in Settings,
-In game.
+Swapping mid-game is on in every XXMI game, but has only been tested in Genshin and ZZZ. You can turn it off in Settings,
+In game. In Silver Palace gachamod asks the first time you press Play, and in Neverness a change shows at the next start.
 
 ## Get started
 
@@ -79,10 +83,6 @@ other managers. The managers gachamod knows are in [docs/managers.md](docs/manag
 
 ## Is it safe?
 
-- **Bans.** Mods are against the rules in all of these games. Players have used skins for years, though, and we don't know
-  of a ban wave over them. Hide your UID when you post pictures.
-- **Genshin.** The game sometimes kicks people out over XXMI's d3d11.dll. That's a kick, not a ban, and you get a warning before you
-  start.
 - **The Windows warning.** The installer isn't signed yet. Click More info, then Run anyway. Updates after that are signed.
 - **Antivirus.** Yours may flag d3d11.dll, the file XXMI loads mods with. Some malware gets into a game's graphics the same
   way.
@@ -91,6 +91,8 @@ other managers. The managers gachamod knows are in [docs/managers.md](docs/manag
 - **Your files.** Removing a mod deletes the files, but gachamod remembers the name, your settings and the link, so you can
   download the mod again. Mods that aren't on GameBanana go to the Recycle Bin. If you'd rather keep removed mods, there's
   a setting for that, for as long as you like. Uninstalling gachamod leaves your mods where they are.
+- **The rules.** Mods are against these games' rules, whichever manager you use. Players have used skins for years, and we
+  don't know of a ban wave over them.
 
 Something broke? Press ? at the top of the app, then Send feedback, or
 [open an issue](https://github.com/imanimal/gachamod/issues).

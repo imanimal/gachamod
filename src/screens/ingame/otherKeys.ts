@@ -4,12 +4,12 @@
 // (stop asking). Owner: INGAME area.
 import { useMemo, useSyncExternalStore } from "react";
 import { errorText, games, otherKeys, shell, type AppKeyClash, type GameId, type KeptKey, type MedalCopy } from "../../lib/api";
-import { gameName } from "../../lib/games";
 import { record, toastUndo } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
-import { allGames, go } from "../../lib/store";
+import { go } from "../../lib/store";
 import { held, isMenuWindow } from "../../lib/tauri";
 import { toast, type ToastAction } from "../../ui/toast";
+import { firstPage } from "../first/state";
 import { liveReady, reloadLive } from "./data";
 
 let list: AppKeyClash[] = [];
@@ -118,18 +118,14 @@ const said = (c: Pick<KeptKey, "app" | "does" | "key" | "byDefault">): string =>
 /** "Medal takes a screenshot on F7." */
 export const clashText = (c: Pick<KeptKey, "app" | "does" | "key" | "byDefault">): string => stops([said(c)], true);
 
-/** The same with what the key does in gachamod, and the game when it's only one: "Medal takes a screenshot on F7, the
- *  key that opens the skin menu in Zenless Zone Zero." */
+/** The same with what the key does in gachamod: "Medal takes a screenshot on F7. gachamod's skin menu in the game opens
+ *  with the same key." */
 export function clashAsk(c: AppKeyClash): string {
-  const what = said(c);
-  const menu = c.menuGames.length > 0;
-  const list = c.keyListGames.length > 0;
-  if (menu && list) return t("{what}, the key that opens the skin menu and shows the key list.", { what });
-  if (!menu && !list) return t("{what}, a key that switches a profile.", { what });
-  const ids = menu ? c.menuGames : c.keyListGames;
-  const game = ids.length === 1 ? gameName(allGames().find((g) => g.id === ids[0])) : "";
-  if (menu) return game ? t("{what}, the key that opens the skin menu in {game}.", { what, game }) : t("{what}, the key that opens the skin menu.", { what });
-  return game ? t("{what}, the key that shows the key list in {game}.", { what, game }) : t("{what}, the key that shows the key list.", { what });
+  const menu = c.menuGames.length > 0, list = c.keyListGames.length > 0;
+  return stops([said(c), menu && list ? t("gachamod's skin menu and key list in the game open with the same key")
+    : menu ? t("gachamod's skin menu in the game opens with the same key")
+    : list ? t("gachamod's key list in the game opens with the same key")
+    : t("The same key switches a profile in gachamod")], true);
 }
 
 /** A profile hotkey is the player's pick, so that clash gets the way to its setting. */
@@ -137,19 +133,36 @@ const answer = (c: AppKeyClash): ToastAction => c.suggestion
   ? { label: t("Use {key}", { key: c.suggestion }), run: () => moveKey(c) }
   : { label: t("Hotkey settings"), run: () => go({ view: "settings", section: "hotkeys" }) };
 
+/** Nothing is said or asked just now: no message on screen and no window open. Otherwise the question waits for the next start. */
+const isQuiet = () => !document.querySelector(".toasts .toast, .overlay");
+
 /** One toast per clash, with the button that moves gachamod's key and one that keeps it as it is (and stops asking).
- *  The backend stops after three per clash. */
-export async function askKeyClashes() {
+ *  The backend stops after three per clash. `game`: only when one is about the skin menu in that game, which runs. */
+async function askKeyClashes(game?: GameId) {
+  // the first start asks one thing. This comes with the first Play
+  if (firstPage() || !isQuiet()) return;
+  if (game) {
+    await reloadKeyClashes();
+    if (!list.some((c) => c.menuGames.includes(game))) return;
+  }
   let ask: AppKeyClash[];
   try { ask = await otherKeys.ask(); } catch { return; }
-  for (const c of ask) toast(clashAsk(c), false, answer(c), { label: t("Keep {key}", { key: c.key }), run: () => keepKey(c) });
+  for (const c of ask) toast(clashAsk(c), "info", answer(c), { label: t("Keep {key}", { key: c.key }), run: () => keepKey(c) });
 }
 
-/** Ask a moment after the window shows (the opening screen is over by then) and each time a game starts. Returns
- *  what stops it. */
+/** By then the core knows whether a game that came up has its mods, which it says itself when it hasn't (gacha-core launch/loaded.rs). */
+const SURE_MS = 60_000;
+
+/** Ask a moment after the window shows (the opening screen is over by then), and once in each run of a game whose skin
+ *  menu opens with the key, never while it runs without mods. Returns what stops it. */
 export function watchKeyClashes(): () => void {
   if (isMenuWindow()) return () => {};
-  const timer = window.setTimeout(() => void askKeyClashes(), 2500);
-  const off = held(games.onState((p) => { if (p.running) void askKeyClashes(); }));
-  return () => { window.clearTimeout(timer); off(); };
+  const timer = window.setTimeout(() => void askKeyClashes(), 2500), runs = new Map<GameId, number>();
+  const over = (game: GameId) => { window.clearTimeout(runs.get(game)); runs.delete(game); };
+  const off = held(games.onNow(({ game, now }) => {
+    if (!now?.menu) over(game);
+    else if (!runs.has(game)) runs.set(game, window.setTimeout(() => void askKeyClashes(game), SURE_MS));
+  }));
+  const offState = held(games.onState((p) => over(p.game)));
+  return () => { window.clearTimeout(timer); [...runs.keys()].forEach(over); off(); offState(); };
 }

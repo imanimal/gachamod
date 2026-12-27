@@ -10,6 +10,7 @@ import { held } from "../../lib/tauri";
 import { onKeysChanged } from "../../ui/KeyEditor";
 import { onPublish } from "../library/data";
 import { setExtensionEnabled, usePageReloads } from "../../lib/extensions";
+import { appKey } from "../../lib/extensionPerms";
 import { moveFocusFrom, setFrameNav } from "../../lib/gamepad";
 import { go, movedRoute, onApp, VIEWS, type Route, type View } from "../../lib/store";
 import { subscribeTheme, THEME_TOKENS } from "../../lib/theme";
@@ -225,7 +226,9 @@ export async function answer({ ext, game: on, onDone }: Now, method: string, par
     case "readFile": return api.readFile(ext.id, String(p.path ?? ""));
     case "listDir": return api.listDir(ext.id, String(p.path ?? ""));
     case "apps": return api.needs(ext.id);
-    case "openApp": return api.openApp(ext.id, String(p.name ?? ""));
+    case "openApp":
+      if (!how.pressed) throw new Error("An app opens only when someone clicks or presses a key in the page");
+      return api.openApp(ext.id, String(p.name ?? ""));
     case "openUrl": {
       const url = String(p.url ?? "");
       if (!/^https:\/\//i.test(url)) throw new Error("Only https links open in the browser");
@@ -234,6 +237,8 @@ export async function answer({ ext, game: on, onDone }: Now, method: string, par
       return shell.openUrl(url);
     }
     case "go": {
+      // by itself a page can't take the player somewhere, or search GameBanana for what it read
+      if (!how.pressed) throw new Error("A page of gachamod opens only when someone clicks or presses a key in the page");
       // a page that moved (Tools is in Settings now) opens where it lives
       const moved = movedRoute(String(p.view));
       if (moved) { go(moved); return null; }
@@ -264,7 +269,8 @@ export function NeedsNote({ ext }: { ext: InstalledExt }) {
     api.needs(ext.id).then((a) => { if (live) setApps(a); }).catch(() => { if (live) setApps([]); });
     return () => { live = false; };
   }, [ext.id, ext.manifest?.needs.length]);
-  const missing = (apps ?? []).filter((a) => a.required && !a.installed);
+  // one the player took away isn't looked for
+  const missing = (apps ?? []).filter((a, i) => a.required && !a.installed && !ext.taken.includes(appKey(ext.manifest!.needs[i]!)));
   if (!missing.length) return null;
   return (
     <div className="ext-needs" role="note">

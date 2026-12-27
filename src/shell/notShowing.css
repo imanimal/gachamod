@@ -1,0 +1,9 @@
+/* "A mod doesn't show in the game" (NotShowing.tsx). Its rows are the sub-mod picker's. */
+.not-showing .submod-row.is-first { margin-bottom: var(--s-2); }
+.not-showing .note { margin-bottom: var(--s-2); }
+.not-showing .note .grow { min-width: 0; overflow-wrap: anywhere; }
+.not-showing .note .btn { flex: none; align-self: center; }
+.not-showing .note > .i:first-child { align-self: flex-start; }
+.not-showing .sub-h { margin: 0 0 var(--s-2); }
+/* the window scrolls, so its list doesn't by itself */
+.not-showing .submod-list { max-height: none; overflow: visible; scrollbar-gutter: auto; }

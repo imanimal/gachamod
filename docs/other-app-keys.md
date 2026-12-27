@@ -195,7 +195,8 @@ All from OBS source.
   uses. Order: F9, F11, F8, then Ctrl+F9, Ctrl+F8, Ctrl+F7, then the same with Ctrl+Alt. F1 to F5 are left out
   because the games use them.
 - "Keep F7" is saved in the setting `otherKeys.kept`. A toast asks about a clash three times at most
-  (`otherKeys.asked`).
+  (`otherKeys.asked`): a moment after gachamod starts, and once in a run of a game whose skin menu opens with the key, a minute in, when
+  it's sure that the mods are in the game. Never while another message shows or a window is open; then it waits for the next start.
 
 ## To check
 

@@ -28,6 +28,8 @@
 //!   `<Character> - <Skin>` folder above, `category.json` (character_id like "jane_doe").
 //! - No Reload Mod Manager: `modname` (a text file with the name), `modlink` (the mod's page), `icon.png`, `fav`, and
 //!   the group folder's `groupname`. Its layout and on/off state are nrmm.rs.
+//! - Aurora Launcher: `.aurora-source.json` (mod_id on GameBanana, name, author) for a mod from there, `icon.png`, and a
+//!   `mod.json` of the mod's author.
 //! - WZMM: `modmeta.json` (character, author, previewUrl). GIMM: `GIMM.json(c)` (character, name, author, version).
 //!
 //! IMM is imm.rs. uyujkk's Integrated Mod Manager and HoyoModManagerGo keep their details in their own databases,
@@ -212,7 +214,7 @@ pub(crate) fn is_managers_file(name: &str, dir: bool) -> bool {
     if dir { return matches!(l.as_str(), "\u{2b22}hestia" | ".d3dxmeta" | "disabled_imm_ini_backup" | ".git"); }
     l == crate::model::SIDECAR_FILE || l.starts_with(".gachamod") || l.starts_with(".jasm_") || l.ends_with("_managed_backup")
         || matches!(l.as_str(), "ssi.txt" | "skinselectimpact.txt" | "mod.json" | "modinfo.json" | "info.json" | ".zmm-meta.json" | "modmeta.json"
-            | "gimm.json" | "gimm.jsonc" | "modname" | "modlink" | "icon.png" | "fav" | ".d3dxmod" | "desktop.ini" | "thumbs.db")
+            | ".aurora-source.json" | "gimm.json" | "gimm.jsonc" | "modname" | "modlink" | "icon.png" | "fav" | ".d3dxmod" | "desktop.ini" | "thumbs.db")
 }
 
 fn find_file(names: &[String], want: &str) -> Option<String> { names.iter().find(|n| n.eq_ignore_ascii_case(want)).cloned() }
@@ -327,6 +329,13 @@ pub(crate) fn own(dir: &Path, names: &[String]) -> Foreign {
         set(&mut f.character, field(&v, &["character"]));
         set(&mut f.author, field(&v, &["author"]));
         set(&mut f.preview, field(&v, &["previewUrl"]).filter(|p| p.starts_with("https://")));
+    }
+    if let Some(v) = find_file(names, ".aurora-source.json").and_then(|n| read_json(&dir.join(n))) {
+        f.managers.push("Aurora Launcher");
+        set(&mut f.gb_mod_id, field(&v, &["mod_id"]).and_then(|s| s.parse().ok()).filter(|&n: &u64| n > 0));
+        set(&mut f.name, field(&v, &["name"]));
+        set(&mut f.author, field(&v, &["author"]));
+        set(&mut f.preview, find_file(names, "icon.png"));
     }
     if let Some(v) = find_file(names, "GIMM.json").or_else(|| find_file(names, "GIMM.jsonc")).and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("GIMM");

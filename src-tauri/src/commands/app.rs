@@ -1,4 +1,5 @@
 //! Settings export and import, and gachamod's own updates. Owner: SYSTEM area.
+use crate::pace::Teller;
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::app_update::{self, AutoMode, Kind, Meta, Release, UpdateCheck};
 use gacha_core::settings_file::{self, ImportSummary};
@@ -116,7 +117,8 @@ fn app_version(app: &AppHandle) -> String { app.package_info().version.to_string
 
 fn auto_mode(app: &AppHandle) -> AutoMode {
     let st = app.state::<AppState>();
-    let Ok(d) = st.db.lock() else { return AutoMode::Off };
+    // also asked while gachamod quits, which a stuck database must not hold up
+    let Some(d) = gacha_core::db::within(&st.db, std::time::Duration::from_secs(3)) else { return AutoMode::Off };
     AutoMode::from_setting(d.setting(app_update::SETTING).ok().flatten().as_deref())
 }
 
@@ -197,15 +199,11 @@ async fn download(app: &AppHandle, mut u: Update) -> Result<()> {
     }
     // the check's 30 seconds would cut a slow download short
     u.timeout = Some(Duration::from_secs(30 * 60));
-    let emitter = app.clone();
-    let (mut done, mut last) = (0u64, 0u64);
+    let to = Teller::new(app, UPDATE_PROGRESS);
+    let mut done = 0u64;
     let res = u.download(move |chunk, total| {
         done += chunk as u64;
-        // about every 256 KB, so the UI isn't flooded
-        if done - last >= 256 * 1024 || total == Some(done) {
-            last = done;
-            let _ = emitter.emit(UPDATE_PROGRESS, serde_json::json!({ "done": done, "total": total }));
-        }
+        to.tell("", total == Some(done), serde_json::json!({ "done": done, "total": total }));
     }, || {}).await;
     up.downloading.store(false, Ordering::SeqCst);
     let bytes = res.map_err(update_download_error)?;
@@ -243,6 +241,7 @@ pub fn app_update_status(app: AppHandle) -> UpdateCheck { status(&app, true) }
 /// new version.
 #[tauri::command]
 pub async fn app_update_install(app: AppHandle) -> Result<()> {
+    gacha_core::sandbox::refuse(gacha_core::sandbox::NO_UPDATE)?;
     let up = app.state::<Updates>();
     let found = up.found.lock().unwrap().clone();
     let have = up.ready.lock().unwrap().as_ref().map(|(u, _)| u.version.clone());
@@ -262,11 +261,12 @@ pub async fn app_update_install(app: AppHandle) -> Result<()> {
         return Ok(());
     }
     gacha_core::logs::quitting();
-    // on Windows this starts the installer and ends the process
-    if let Err(e) = u.install(&bytes) {
+    if let Err(e) = install_without_setup(&u, &bytes, true) {
         *up.ready.lock().unwrap() = Some((u, bytes));
         return Err(Error::detailed(Error::Invalid("The installer didn't start".into()), e));
     }
+    // the installer opens the new version on Windows
+    if cfg!(windows) { app.exit(0); return Ok(()); }
     app.restart()
 }
 
@@ -320,7 +320,7 @@ fn note_forced(app: &AppHandle, u: &Update) {
 pub struct Done { pub version: String, pub kind: Kind }
 
 /// A forced update installed this version without asking: what to tell the player, once.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_update_done(app: AppHandle, st: State<'_, AppState>) -> Result<Option<Done>> {
     let d = lock(&st.db)?;
     let Some(done) = d.setting(FORCED)? else { return Ok(None) };
@@ -339,7 +339,7 @@ pub fn install_on_quit(app: &AppHandle) {
     drop(ready);
     note_forced(app, &u);
     if hand_to_setup(&u, &bytes, Then::Closed) { return; }
-    if let Err(e) = u.restart_after_install(false).install(&bytes) {
+    if let Err(e) = install_without_setup(&u, &bytes, false) {
         gacha_core::logs::warn(format!("Update install at quit: {e}"));
     }
 }
@@ -377,7 +377,7 @@ pub fn install_in_background(app: &AppHandle) -> bool {
 
 /// What gachamod setup does once it has installed an update gachamod handed over.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Then {
+pub(crate) enum Then {
     /// gachamod was quitting anyway, so it stays closed.
     Closed,
     /// Restart now: open the new version (`--open`).
@@ -390,44 +390,23 @@ enum Then {
 /// Start gachamod setup to install a downloaded update: `setup.exe --apply <installer> --sig <file>`, plus what to do
 /// after (`Then`). Setup checks the signature again, waits for gachamod to close and runs the installer quietly with
 /// its own progress window, or none (`Then::Background`). False when there's no setup.exe that can (a plain `tauri
-/// build`, a dev build, or an older setup.exe the installer couldn't replace), so nothing was started.
+/// build`, a dev build, an older setup.exe the installer couldn't replace) or none this gachamod would give its
+/// administrator rights to (own_setup.rs), so nothing was started.
 fn hand_to_setup(u: &Update, bytes: &[u8], then: Then) -> bool {
-    let Some(setup) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("setup.exe"))) else { return false };
-    // an older setup.exe ignores --apply and would open its usual window instead (src-setup cli.rs APPLY_MARK), and
-    // one without --quiet and --open-background would show its window and leave gachamod closed (APPLY_QUIET_MARK)
-    const KNOWS_APPLY: &[u8] = b"gachamod-setup:apply-v1";
-    const KNOWS_QUIET: &[u8] = b"gachamod-setup:apply-quiet-v1";
-    let Ok(prog) = std::fs::read(&setup) else { return false };
-    let knows = |mark: &[u8]| prog.windows(mark.len()).any(|w| w == mark);
-    if !knows(KNOWS_APPLY) || (then == Then::Background && !knows(KNOWS_QUIET)) { return false; }
-    drop(prog);
     // a zipped update (older release files) is left to the updater, which unpacks it
     if bytes.starts_with(b"PK") { return false; }
-    // setup clears out folders by this name in %TEMP% a day later if the update never ran
-    let dir = std::env::temp_dir().join(format!("gachamod-setup-update-{}", std::process::id()));
-    let exe = dir.join(format!("gachamod_{}_x64-setup.exe", u.version));
-    let sig = dir.join("update.sig");
-    let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&exe, bytes)).and_then(|_| std::fs::write(&sig, &u.signature));
-    if let Err(e) = written {
-        gacha_core::logs::warn(format!("Update: couldn't save the installer for setup: {e}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        return false;
-    }
-    let mut cmd = std::process::Command::new(&setup);
-    cmd.arg("--apply").arg(&exe).arg("--sig").arg(&sig).arg("--apply-version").arg(&u.version);
-    match then {
-        Then::Closed => {}
-        Then::Open => { cmd.arg("--open"); }
-        Then::Background => { cmd.arg("--quiet").arg("--open-background"); }
-    }
-    match cmd.spawn() {
-        Ok(_) => true,
-        Err(e) => {
-            gacha_core::logs::warn(format!("Update: setup didn't start: {e}"));
-            let _ = std::fs::remove_dir_all(&dir);
-            false
-        }
-    }
+    #[cfg(windows)]
+    return crate::own_setup::apply(&u.version, bytes, &u.signature, then);
+    #[cfg(not(windows))]
+    { let _ = (u, then); false }
+}
+
+/// Install a downloaded update without setup: Tauri's updater starts the installer and ends this process (as
+/// administrator `own_setup::install` starts it, and the caller quits).
+fn install_without_setup(u: &Update, bytes: &[u8], reopen: bool) -> std::result::Result<(), String> {
+    #[cfg(windows)]
+    if gacha_trust::elevated() { return crate::own_setup::install(&u.version, bytes, reopen).map_err(|e| e.to_string()); }
+    u.clone().restart_after_install(reopen).install(bytes).map_err(|e| e.to_string())
 }
 
 /// gachamod is closing to start again (as administrator): the new copy installs the update itself, so this one

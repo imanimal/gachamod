@@ -186,7 +186,7 @@ pub fn unwipe_user_config_in(importer: &Path, game: &str) -> Result<()> {
     let path = importer.join("d3dx_user.ini");
     let bak = importer.join(WIPED_BAK);
     let saved = std::fs::read(&bak).at(&bak)?;
-    let current = std::fs::read(&path).ok();
+    let current = crate::xxmi::read_there(&path).at(&path)?;
     if current.as_deref() == Some(saved.as_slice()) { return Ok(()); }
     crate::xxmi::write_atomic(&path, &saved)?;
     let Some(current) = current else { return Ok(()) };
@@ -263,12 +263,28 @@ fn took_key(game: &str) -> String { format!("{game}.reloadTook") }
 /// The watcher (`watch`), asleep between two looks.
 static WATCHER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 fn wake() { if let Some(t) = WATCHER.get() { t.unpark(); } }
+/// Look at once which games run (one was just stopped).
+pub fn look_now() { LOOK.store(true, std::sync::atomic::Ordering::Relaxed); wake(); }
+static LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The menu over a game opened or closed: closing it with changes waiting reloads at once.
-pub fn menu_shows(game: &str, open: bool) { reloads::menu_shows(game, open); wake(); }
+pub fn menu_shows(game: &str, open: bool) { if open { crate::launch::loaded::menu_used(); } reloads::menu_shows(game, open); wake(); }
 
+/// Mods whose files go somewhere else than Mods changed (placed.rs): the game sees that at its next start.
+pub(crate) fn mark_placed(game: &str) {
+    crate::placed::later(game);
+    if crate::launch::running(game) { waits_for_start(game, true); }
+}
 
 fn mark(game: &str) {
+    // a game that reads its mods only when it starts: its folder follows, and the change waits for the next start
+    if crate::games::def(game).is_some_and(|g| g.paks()) {
+        crate::paks::later(game);
+        crate::placed::later(game);
+        // one that switches mods while it runs says so when it couldn't (paks.rs)
+        if !crate::paks::switches_live(game) { waits_for_start(game, true); }
+        return;
+    }
     with_pending(|p| { p.insert(game.to_string()); });
     if let Ok(mut m) = MARKED.lock() {
         m.retain(|(g, _)| g != game);
@@ -279,13 +295,14 @@ fn mark(game: &str) {
     if let Ok(mut t) = TRIED.lock() { t.retain(|g| g != game); }
     tell_waiting(game);
     crate::shaders::later(game);
+    crate::placed::later(game);
     wake();
 }
 
-/// Games whose waiting changes gachamod loads itself, once, the next time the game is in front, whatever "Reload when
-/// you go back" says: a profile switch that left something for a reload. The player asked for the whole profile, and
-/// half of it in the game is worse than one reload.
-static OWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// Games whose waiting changes gachamod loads itself, once, the next time the game is in front, whatever "Reload when
+// you go back" says: a profile switch that left something for a reload. The player asked for the whole profile, and
+// half of it in the game is worse than one reload.
+crate::live::shared_list!(owed, String);
 
 /// Changes of this game wait for a reload. (Tests: ones this thread made, since the list is every thread's.)
 pub fn changes_wait(game: &str) -> bool {
@@ -295,17 +312,25 @@ pub fn changes_wait(game: &str) -> bool {
     { with_pending(|p| p.contains(game)).unwrap_or(false) }
 }
 
-/// gachamod reloads this game once for the changes that wait now (`OWED`).
+/// gachamod reloads this game once for the changes that wait now (`owed`).
 pub fn owe_reload(game: &str) {
-    if let Ok(mut l) = OWED.lock() { if !l.iter().any(|g| g == game) { l.push(game.to_string()); } }
+    owed(|l| if !l.iter().any(|g| g == game) { l.push(game.to_string()); });
 }
 
 /// One reload of this game is still owed.
-pub fn reload_owed(game: &str) -> bool { OWED.lock().is_ok_and(|l| l.iter().any(|g| g == game)) }
+pub fn reload_owed(game: &str) -> bool { owed(|l| l.iter().any(|g| g == game)) }
 
 /// The changed files of a game were loaded, or the game closed.
+/// Changes of a game that reads its mods when it starts wait for the next start, or they are in the running game after all.
+pub(crate) fn waits_for_start(game: &str, wait: bool) {
+    if !wait { clear_changed(game); return; }
+    with_pending(|p| { p.insert(game.to_string()); });
+    tell_waiting(game);
+    wake();
+}
+
 fn clear_changed(game: &str) {
-    if let Ok(mut l) = OWED.lock() { l.retain(|g| g != game); }
+    owed(|l| l.retain(|g| g != game));
     reloads::with(game, |m| (m.content, m.asked, m.closed) = (false, false, None));
     with_pending(|p| { p.remove(game); });
     if let Ok(mut l) = LOADS_AT.lock() { l.retain(|(g, ..)| g != game); }
@@ -411,10 +436,10 @@ fn loads_of(db: &Shared, game: &str) -> Option<u32> { db.lock().ok().and_then(|d
 /// Start the background watcher (called once from the app's setup): changes waiting for a running game go in once it
 /// is in front (held live picks by keys, changed files by its reload key), `on_note` says what can't, `on_state(game, running)`
 /// whenever a game starts or stops, and `on_saved(game)` when a running game with live characters saves its values
-/// (picks made in its own menu are in them).
+/// (picks made in its own menu are in them). `on_menu()`: a game that runs already got the first thing its menu shows.
 pub fn watch(
     db: Shared, on_state: impl Fn(&str, bool) + Send + 'static, on_note: impl Fn(&str, String) + Send + 'static,
-    on_saved: impl Fn(&str) + Send + 'static,
+    on_saved: impl Fn(&str) + Send + 'static, on_hung: impl Fn(&str, bool) + Send + 'static, on_menu: impl Fn() + Send + 'static,
 ) {
     let spawned = std::thread::Builder::new().name("gachamod-watch".into()).spawn(move || {
         let mut last_state = Instant::now() - Duration::from_secs(10);
@@ -423,6 +448,8 @@ pub fn watch(
         let _ = WATCHER.set(std::thread::current());
         // running games with live characters, and where each saves its values
         let mut watched: Vec<(&'static str, PathBuf)> = Vec::new();
+        let mut quiet = crate::launch::stop::Quiet::default();
+        let mut menus: Vec<&'static str> = Vec::new();
         loop {
             // a look every 700 ms, and closer ones while the menu is open with something to do
             std::thread::park_timeout(Duration::from_millis(if reloads::hurry() { 150 } else { 700 }));
@@ -440,18 +467,28 @@ pub fn watch(
             }
             let mut pending: Vec<String> = with_pending(|p| p.iter().cloned().collect()).unwrap_or_default();
             for g in crate::live::held_games() { if !pending.contains(&g) { pending.push(g); } }
-            let state_due = last_state.elapsed() >= Duration::from_secs(3);
+            // a game that answers again is no longer called hung at once
+            let every = Duration::from_millis(if crate::launch::stop::any_hung() { 600 } else { 3000 });
+            let state_due = LOOK.swap(false, std::sync::atomic::Ordering::Relaxed) || last_state.elapsed() >= every;
             if pending.is_empty() && !state_due { continue; }
             let procs = crate::launch::processes();
             if state_due {
                 last_state = Instant::now();
                 let now = crate::launch::running_in(&procs);
+                // (asked before the start is told, so what comes in between is news at the next look)
+                let menus_now: Vec<&'static str> = db.lock().map(|d| now.iter().copied().filter(|g| crate::live::has_menu(&d, g)).collect()).unwrap_or_default();
                 for g in now.iter().filter(|g| !was_running.contains(g)) {
                     let took = db.lock().ok().and_then(|d| d.setting(&took_key(g)).ok().flatten()).and_then(|v| v.parse().ok()).unwrap_or(0);
                     reloads::with(g, |m| if m.took == 0 { m.took = took; });
                     on_state(g, true);
                 }
                 for g in was_running.iter().filter(|g| !now.contains(g)) { on_state(g, false); }
+                if gained(&was_running, &menus, &menus_now) { on_menu(); }
+                menus = menus_now;
+                for (g, hangs) in quiet.look(&procs, &now) {
+                    if hangs { crate::logs::warn(format!("{g} doesn't respond: {}", if crate::launch::stop::left_behind(g) { "no window and nothing done for a while" } else { "its window doesn't answer" })); }
+                    on_hung(g, hangs);
+                }
                 was_running = now;
                 watched = was_running.iter().filter_map(|g| {
                     let imp = db.lock().ok().and_then(|d| crate::live::has_groups(&d, g).then(|| crate::games::importer_dir(&d, g).ok()).flatten());
@@ -469,6 +506,8 @@ pub fn watch(
                     reloads::say(&game, reloads::Phase::Nothing, Vec::new());
                     continue;
                 }
+                // no key makes it read its mods again
+                if crate::games::def(&game).is_some_and(|g| g.paks()) { continue; }
                 let (auto, after) = db.lock().map(|d| (auto_reload_on(&d, &game), after_change_on(&d))).unwrap_or((false, false));
                 let auto = (auto && reloads::with(&game, |m| m.asked)) || reload_owed(&game);
                 let files = with_pending(|p| p.contains(&game)).unwrap_or(false);
@@ -553,6 +592,10 @@ pub fn watch(
     });
     if spawned.is_err() { /* no watcher: reloads stay manual, nothing else depends on it */ }
 }
+
+/// A game that was running at the last look has a menu now and had none then. Its key and window are otherwise only looked at when it
+/// starts, and the first mod may come after that. One that goes away keeps them until the game closes.
+fn gained(ran: &[&str], had: &[&str], has: &[&str]) -> bool { has.iter().any(|g| ran.contains(g) && !had.contains(g)) }
 
 /// The game reloaded mods (its reload key was pressed, or its load count moved): nothing waits any more, and what is
 /// on now is what it has loaded (`live::note_loaded`).
@@ -668,7 +711,7 @@ static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// "Press F10 in game" line says it (src/shell/ReloadWaiting.tsx), not a message per change.
 pub fn f10_note(db: &crate::db::Db, game: &str) -> Option<String> {
     let blocked = keys_blocked(game);
-    if !blocked { return None; }
+    if !blocked || crate::games::def(game).is_some_and(|g| g.paks()) || crate::launch::loaded::runs_bare(game) { return None; }
     let mut told = TOLD.lock().ok()?;
     if told.iter().any(|g| g == game) { return None; }
     told.push(game.to_string());
@@ -771,6 +814,30 @@ pub fn exclusive_fullscreen(game: &str) -> bool {
     !pids.is_empty() && win::foreground_of(&pids).is_some_and(win::covers_monitor) && win::exclusive_fullscreen()
 }
 
+/// Which of these running games a key is meant for: the one in front, else the one the menu was over last, else one with a window. None
+/// when another game is in front, or only games that hang are left (Silver Palace's dead process took F7 from Neverness, 2026-12-24).
+pub fn meant(games: &[String], last: Option<&str>) -> Option<String> {
+    let procs = crate::launch::processes();
+    let front = crate::launch::running_in(&procs).into_iter().find(|g| win::foreground_in(&crate::launch::game_pids(&procs, g)));
+    let with_window: Vec<&str> = games.iter().map(String::as_str).filter(|g| win::any_window(&crate::launch::game_pids(&procs, g))).collect();
+    pick_meant(games, front, last, &with_window)
+}
+fn pick_meant(games: &[String], front: Option<&str>, last: Option<&str>, with_window: &[&str]) -> Option<String> {
+    if let Some(f) = front { return games.iter().find(|g| *g == f).cloned(); }
+    with_window.iter().find(|g| Some(**g) == last).or(with_window.first()).map(|g| g.to_string())
+}
+
+/// One of these processes shows a window, minimized or not.
+pub fn has_window(pids: &[u32]) -> bool { win::any_window(pids) }
+/// Windows says the game's main window doesn't answer. `last` is its window at the look before: over one that hangs Windows can put a stand-in
+/// of its own, and then the game seems to have none.
+pub fn deaf(pids: &[u32], last: &mut isize) -> bool {
+    if let Some(w) = win::main_window(pids) { *last = w as isize; }
+    *last != 0 && win::belongs(*last, pids) && crate::render_log::ui_hung(*last)
+}
+/// Ask the game's main window to close, as its X does. None without a window, false when Windows doesn't let gachamod.
+pub fn ask_to_close(pids: &[u32]) -> Option<bool> { win::ask_to_close(pids) }
+
 /// The running game's window is minimized.
 pub fn minimized(game: &str) -> bool {
     let pids = crate::launch::game_pids(&crate::launch::processes(), game);
@@ -826,6 +893,9 @@ static RELOADING: Mutex<()> = Mutex::new(());
 /// held back for it, and press its reload key (`reload_key`) so changed mods load without a restart. With only held
 /// picks waiting the keys are enough, and the game doesn't reload.
 pub fn reload_in_game(db: &Shared, game: &str) -> Result<()> {
+    if let Some(g) = crate::games::def(game).filter(|g| g.paks()) {
+        return Err(Error::Invalid(if crate::paks::switches_live(game) { format!("{} shows changes by itself, so there is nothing to reload", g.name) } else { format!("{} only reads mods when it starts. Start it again to see the change", g.name) }));
+    }
     if keys_blocked(game) { return Err(Error::Invalid(blocked_text(game))); }
     let _one = RELOADING.lock().unwrap_or_else(|e| e.into_inner());
     // it is reading them right now
@@ -849,6 +919,10 @@ pub fn reload_in_game(db: &Shared, game: &str) -> Result<()> {
     Ok(())
 }
 
+/// Windows' own setting for apps, light or dark.
+#[cfg(windows)]
+pub fn windows_is_light() -> bool { win::windows_is_light() }
+
 #[cfg(windows)]
 pub(crate) mod win {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
@@ -858,7 +932,7 @@ pub(crate) mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        SetForegroundWindow, ShowWindow, SW_RESTORE,
+        PostMessageW, SetForegroundWindow, ShowWindow, SW_RESTORE, WM_CLOSE,
     };
 
     pub type Win = HWND;
@@ -894,6 +968,28 @@ pub(crate) mod win {
         // SAFETY: the callback only runs during this call, while `s` lives.
         unsafe { EnumWindows(Some(each), &mut s as *mut Search as LPARAM) };
         (!s.found.is_null()).then_some(s.found)
+    }
+
+    unsafe extern "system" fn any(w: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: `l` is the address of the Search that any_window keeps alive during EnumWindows; plain queries on a handle Windows passed in.
+        let s = unsafe { &mut *(l as *mut Search) };
+        if unsafe { IsWindowVisible(w) } != 0 && s.pids.contains(&pid_of(w)) { s.found = w; return 0; }
+        1
+    }
+    /// A visible top-level window of one of these processes, titled or not.
+    pub fn any_window(pids: &[u32]) -> bool {
+        let mut s = Search { pids: pids.to_vec(), found: std::ptr::null_mut() };
+        // SAFETY: the callback only runs during this call, while `s` lives.
+        unsafe { EnumWindows(Some(any), &mut s as *mut Search as LPARAM) };
+        !s.found.is_null()
+    }
+
+    /// This window is one of these processes'. A handle can go to another program once its window is gone.
+    pub fn belongs(w: isize, pids: &[u32]) -> bool { pids.contains(&pid_of(w as HWND)) }
+
+    pub fn ask_to_close(pids: &[u32]) -> Option<bool> {
+        // SAFETY: a message without pointers to a handle from EnumWindows.
+        main_window(pids).map(|w| unsafe { PostMessageW(w, WM_CLOSE, 0, 0) } != 0)
     }
 
     /// The window in front, when it belongs to one of these processes.
@@ -1080,8 +1176,20 @@ pub(crate) mod win {
         Some(String::from_utf16_lossy(&buf[..len]).trim_end_matches('\0').to_string())
     }
 
-    /// Set (or with None, delete) a text value under HKEY_CURRENT_USER\`key`. True when it worked.
+    /// Windows' own setting for apps, light or dark. Dark when it doesn't say.
+    pub fn windows_is_light() -> bool {
+        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let (k, n) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), wide("AppsUseLightTheme"));
+        let (mut v, mut bytes) = (0u32, 4u32);
+        // SAFETY: zero-terminated strings and a number of the size that is passed along.
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, k.as_ptr(), n.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut v).cast(), &mut bytes) };
+        r == 0 && v == 1
+    }
+
+    /// Set (or with None, delete) a text value under HKEY_CURRENT_USER\`key`. True when it worked. Never from a sandbox
+    /// copy (sandbox.rs).
     pub fn set_reg_value(key: &str, name: &str, value: Option<&str>) -> bool {
+        if crate::sandbox::on() { return false; }
         use windows_sys::Win32::System::Registry::{
             RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
         };
@@ -1157,6 +1265,11 @@ pub(crate) mod win {
     pub fn allow_copy_data(_class: &str, _title: &str) {}
     pub fn foreground_in(_pids: &[u32]) -> bool { false }
     pub fn main_window(_pids: &[u32]) -> Option<Win> { None }
+    pub fn any_window(_pids: &[u32]) -> bool { true }
+    pub fn belongs(_w: isize, _pids: &[u32]) -> bool { false }
+    pub fn ask_to_close(pids: &[u32]) -> Option<bool> {
+        Some(pids.iter().all(|p| std::process::Command::new("kill").arg(p.to_string()).status().is_ok_and(|s| s.success())))
+    }
     pub fn foreground_of(_pids: &[u32]) -> Option<Win> { None }
     pub fn covers_monitor(_w: Win) -> bool { false }
     pub fn elevated(_pid: Option<u32>) -> bool { false }
@@ -1175,6 +1288,27 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first mod came while the game ran, and F7 did nothing until its next start.
+    #[test]
+    fn a_game_that_runs_already_can_get_its_menu() {
+        assert!(gained(&["zzz"], &[], &["zzz"]));
+        // it started just now (the start does it), had it before, or lost it
+        assert!(!gained(&[], &[], &["zzz"]) && !gained(&["zzz"], &["zzz"], &["zzz"]) && !gained(&["zzz"], &["zzz"], &[]));
+        assert!(gained(&["zzz", "gi"], &["zzz"], &["zzz", "gi"]));
+    }
+
+    #[test]
+    fn a_key_goes_to_the_game_in_front() {
+        let both = ["sp".to_string(), "nte".to_string()];
+        assert_eq!(pick_meant(&both, Some("nte"), None, &["sp", "nte"]).as_deref(), Some("nte"));
+        // a game without a menu in front, and a dead one behind it
+        assert_eq!(pick_meant(&both[..1], Some("nte"), None, &[]), None);
+        assert_eq!(pick_meant(&both[..1], None, None, &[]), None);
+        // the menu itself is in front
+        assert_eq!(pick_meant(&both, None, Some("nte"), &["sp", "nte"]).as_deref(), Some("nte"));
+        assert_eq!(pick_meant(&both, None, None, &["nte"]).as_deref(), Some("nte"));
+    }
 
     #[test]
     fn pad_held_needs_every_button_on_one_pad() {
@@ -1246,6 +1380,15 @@ mod tests {
         unwipe_user_config_in(&dir, "gi").unwrap();
         assert!(std::fs::read_to_string(&ini).unwrap().contains("v = 9"));
         assert!(std::fs::read_to_string(&bak).unwrap().contains("v = 1"));
+        // the file in place can't be read: it isn't taken for a missing one
+        #[cfg(windows)]
+        {
+            let held = crate::xxmi::hold(&ini);
+            let r = unwipe_user_config_in(&dir, "gi");
+            drop(held);
+            assert!(r.is_err());
+            assert!(std::fs::read_to_string(&ini).unwrap().contains("v = 9"));
+        }
         // no file in place: the copy is just put back
         std::fs::remove_file(&ini).unwrap();
         unwipe_user_config_in(&dir, "gi").unwrap();

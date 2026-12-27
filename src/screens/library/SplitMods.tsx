@@ -74,7 +74,7 @@ export function SplitNote({ game, ready, character }: { game: GameId; ready: boo
   return (
     <div className="char-note">
       <Icon name="layers" />
-      <span>{tn(list.length, "{n} mod is split into parts.", "{n} mods are split into parts.")}</span>
+      <span>{t("Split into parts: {mods}.", { mods: oxford(list.map((x) => x.name), 4) })}</span>
       <Button size="sm" onClick={() => setOpen(true)} title={t("Shows the list first")}>{t("Put them together")}</Button>
       <IconButton icon="x" size="sm" label={t("Leave them as they are")} onClick={() => void leave(game, list)} />
       {open && <SplitDialog game={game} list={list} onClose={() => setOpen(false)} />}

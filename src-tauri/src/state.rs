@@ -9,6 +9,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub db: Shared,
     pub http: reqwest::Client,
+    /// For links to other sites than GameBanana: https only, never into this PC's network (gacha-core direct.rs).
+    pub direct: reqwest::Client,
     /// The download queue (ONLINE area, runner.rs).
     pub queue: Arc<Mutex<Queue>>,
     /// Wakes the queue runner.
@@ -18,24 +20,25 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(data_dir: PathBuf) -> gacha_core::Result<Self> {
-        let db = Db::open(&data_dir.join("gachamod.sqlite"))?;
-        // SYSTEM: the game table with the last remote game data read (curated/games.json), before anything lists games
-        gacha_core::remote_games::load(&db);
-        gacha_core::fixes::remote::load(&db);
+    /// Also what to tell the player when the database was damaged, and where that one is kept (`Db::start`).
+    pub fn new(data_dir: PathBuf) -> gacha_core::Result<(Self, Option<(String, PathBuf)>)> {
+        let (db, damaged) = Db::start(&data_dir.join("gachamod.sqlite"))?;
+        // SYSTEM: what GitHub said last (the game table, what game updates changed), before anything lists games
+        gacha_core::patches::load(&db);
         // SYSTEM: a game that is open already counts as running, also under a Different exe
         gacha_core::launch::note_other_exes(&db);
         let _ = db.cache_prune(gacha_core::db::now() - 7 * 86400);
         // SYSTEM: the window's cache clear asked for in Storage (before the window opens)
         gacha_core::storage::on_start(&data_dir);
-        Ok(AppState {
+        Ok((AppState {
             data_dir,
             db: db.shared(),
             http: gacha_core::http_client()?,
+            direct: gacha_core::direct::client()?,
             queue: Default::default(),
             pump: Arc::new(Notify::new()),
             cancel: Default::default(),
-        })
+        }, damaged))
     }
 }
 

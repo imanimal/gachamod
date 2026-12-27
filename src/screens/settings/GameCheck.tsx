@@ -5,13 +5,15 @@
 // nothing to test. gacha-core gamecheck.rs, docs/testing.md. Owner: SETTINGS/AI area.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, Dialog, Select, TextField, Waiting } from "../../ui/kit";
+import { PadKeys } from "../../ui/Pad";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
-import { errorText, gameCheck, live, type CheckSetup, type CheckSteps, type GameState, type LiveGroup, type LiveInfo } from "../../lib/api";
+import { errorText, gameCheck, live, type CheckSetup, type CheckSteps, type GameId, type GameState, type LiveGroup, type LiveInfo } from "../../lib/api";
 import { closeGameCheck, useGameCheckOpen } from "../../lib/feedback";
 import { restartAsAdmin } from "../../lib/elevation";
 import { emitApp, go, useGame } from "../../lib/store";
 import { reloadLive, setAll, setTester, useLive } from "../ingame/data";
+import { padOfBinding } from "../../lib/pad";
 import { useProgress } from "../../lib/progress";
 import { play } from "../home/PlayButton";
 import "../ingame/ingame.css";
@@ -352,14 +354,15 @@ function PadStep({ setup, answer }: { setup: CheckSetup; answer: Answer }) {
   const [since] = useState(Date.now);
   const [heard, setHeard] = useState(false);
   const on = setup.menuPad && setup.menuStyle !== "off";
+  const open = (useLive(setup.game as GameId)?.menu.binds.open ?? []).map(padOfBinding).filter((c) => c !== null);
   useEvery(1000, () => { gameCheck.menu(setup.game, since).then((h) => { if (h) setHeard(true); }, () => {}); }, on && !heard);
   if (!on) return <>
     <p>{t("Opening the menu with a controller is off for {game}. Turn on \"Use a controller in the menu\" in Settings › In game, or skip this step.", { game: gameName(setup) })}</p>
     <OpenInGame />
   </>;
   return <>
-    <p>{t("With a controller, press both sticks in while you play.")}</p>
-    {heard && <Seen ok>{t("gachamod saw both sticks pressed and opened the menu.")}</Seen>}
+    <p>{tx("While you play, press {buttons}.", { buttons: <PadKeys keys={open.length ? open : [["l3", "r3"]]} /> })}</p>
+    {heard && <Seen ok>{t("gachamod heard the controller and opened the menu.")}</Seen>}
     <Ask question={t("Did the menu open?")} onAnswer={(v) => answer("pad_opened", v, { pad_heard: heard })} answers={[...YES_NO, ["no controller", t("No controller here")]]} />
   </>;
 }
@@ -372,7 +375,7 @@ const SUMMARY: Array<[string, string]> = [
   ["menu_opened", t("The menu key opened")],
   ["menu_pick_changed", t("A pick from the menu changed the skin")],
   ["reload_kept", t("Skins stayed after a reload")],
-  ["pad_opened", t("Both sticks opened the menu")],
+  ["pad_opened", t("A controller opened the menu")],
 ];
 
 function SendStep({ steps, setup, notes, setNotes, contact, setContact, logs, setLogs }:

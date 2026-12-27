@@ -10,7 +10,8 @@ use crate::error::{Error, Result};
 use crate::install::{Candidate, InstallMeta};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS queue_items (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -27,7 +28,8 @@ CREATE TABLE IF NOT EXISTS downloads (
 ";
 pub fn migrate(_db: &Db) -> Result<()> { Ok(()) }
 
-/// What the UI sends to queue a GameBanana file, or a file or folder from disk (`local_path`, no download step).
+/// What the UI sends to queue a GameBanana file, a file on another site by its link (`url` with no `file_id`, direct.rs), or a file or
+/// folder from disk (`local_path`, no download step).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QueueRequest {
@@ -50,6 +52,11 @@ pub struct QueueRequest {
     /// Files of the same mod that go over this one once it is in, in this order (a new .ini for the game's last update).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<AltFile>,
+    /// For a file the user picked: the mod's main one, installed first when this one turns out to go over it and the mod isn't here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<AltFile>,
+    /// The player put this file in the place of the one the mod in `meta.replaces` has. Else it is an update of it.
+    pub swap: bool,
 }
 
 /// Another file of the same GameBanana mod (`QueueRequest::alternates`).
@@ -116,15 +123,40 @@ pub struct QueueItem {
     /// Files passed over because they had no mod in them, by name ("enhanced_xingqiu_blend.7z").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
+    /// It waits for this site, which doesn't answer (`Queue::down`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline: Option<String>,
+    /// The player stopped it for now, with this much of it here. It counts as Waiting, and nothing starts it but Resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<PausedAt>,
+    /// Its finished file vanished once already (an antivirus), so it isn't downloaded again by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vanished: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PausedAt { pub received: u64, pub total: Option<u64> }
+
+/// A site that doesn't answer. Its downloads wait, and one quiet question finds out when it's back (runner.rs).
+#[derive(Debug)]
+pub struct Down { pub ask_at: Instant, pub asking: bool, pub url: String }
+
 impl QueueItem {
+    /// Where it is downloaded from.
+    pub fn link(&self) -> String {
+        if self.req.file_id > 0 { format!("https://gamebanana.com/dl/{}", self.req.file_id) } else { self.req.url.clone() }
+    }
+    /// The GameBanana pages this one's files can go into a mod of: its own and the ones it needs.
+    pub fn pages(&self) -> impl Iterator<Item = u64> + '_ { std::iter::once(self.req.gb_mod_id).chain(self.req.meta.needs.iter().map(|n| n.id)).filter(|p| *p > 0) }
+    /// It waits and has to be downloaded first.
+    pub fn to_download(&self) -> bool { self.state == ItemState::Waiting && self.staging.is_none() && !self.ready_to_install() }
     /// The request for the first file that goes over this one, once this one is in.
     pub fn follow_up(&self) -> Option<QueueRequest> {
         let (f, rest) = self.req.then.split_first()?;
         let mut req = QueueRequest {
             file_id: f.file_id, url: f.url.clone(), file_name: f.file_name.clone(), size: f.size, md5: f.md5.clone(),
-            alternates: Vec::new(), then: rest.to_vec(), ..self.req.clone()
+            alternates: Vec::new(), then: rest.to_vec(), main: None, ..self.req.clone()
         };
         req.meta.replaces = None;
         req.meta.setups.clear();
@@ -168,6 +200,21 @@ impl QueueItem {
         true
     }
 
+    /// It waits for a mod that is here now: one from the page it is for, or from its own.
+    pub fn waited_for(&self, pages: &[u64]) -> bool {
+        let next = match &self.next { Some(crate::install::NextStep::GetMod { id, .. }) => Some(*id), _ => None };
+        matches!(self.state, ItemState::Done { .. }) && self.elsewhere.is_some() && self.ready_to_install()
+            && next.or((self.req.gb_mod_id > 0 && self.next.is_none() && self.req.meta.others).then_some(self.req.gb_mod_id)).is_some_and(|p| pages.contains(&p))
+    }
+    /// Try it again.
+    pub fn again(&mut self) {
+        self.state = ItemState::Waiting;
+        self.finished_at = None;
+        self.elsewhere = None;
+        self.next = None;
+        self.paused = None;
+    }
+
     /// The name shown in toasts.
     pub fn name(&self) -> String {
         self.req.meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
@@ -178,7 +225,7 @@ impl QueueItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct QueueSummary { pub running: u32, pub waiting: u32, pub needs_choice: u32, pub done: u32, pub failed: u32 }
+pub struct QueueSummary { pub running: u32, pub waiting: u32, pub paused: u32, pub needs_choice: u32, pub done: u32, pub failed: u32 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,7 +247,12 @@ pub struct QueueProgress {
 
 /// The queue in memory (saved to `queue_items` so it survives a restart).
 #[derive(Debug, Default)]
-pub struct Queue { pub items: Vec<QueueItem>, pub next_id: u64 }
+pub struct Queue {
+    pub items: Vec<QueueItem>,
+    pub next_id: u64,
+    /// The sites that don't answer now, by name (`download::site_of`).
+    pub down: HashMap<String, Down>,
+}
 
 /// Finished installs kept in the list across restarts.
 pub const KEEP_DONE: usize = 300;
@@ -220,6 +272,7 @@ impl Queue {
         for i in &self.items {
             match i.state {
                 ItemState::Downloading { .. } | ItemState::Installing => s.running += 1,
+                ItemState::Waiting if i.paused.is_some() => s.paused += 1,
                 ItemState::Waiting => s.waiting += 1,
                 ItemState::NeedsChoice { .. } => s.needs_choice += 1,
                 ItemState::Done { .. } => s.done += 1,
@@ -251,6 +304,7 @@ impl Queue {
                 }
                 _ => {}
             }
+            item.offline = None;
             q.next_id = q.next_id.max(item.id + 1);
             q.items.push(item);
         }
@@ -270,10 +324,23 @@ impl Queue {
         gone.into_iter().collect()
     }
 
-    /// Add a request as a Waiting item. The same GameBanana file already waiting or running is not added twice.
+    /// A site answers again: what waited for it goes on.
+    pub fn came_back(&mut self, site: &str) {
+        self.down.remove(site);
+        for i in self.items.iter_mut().filter(|i| i.offline.as_deref() == Some(site)) { i.offline = None; }
+    }
+
+    /// Ask the sites that don't answer again now: the player pressed something.
+    pub fn ask_now(&mut self) { for d in self.down.values_mut() { d.ask_at = Instant::now(); } }
+
+    /// Add a request as a Waiting item. The same GameBanana file already waiting or running is not added twice; a paused one
+    /// goes on.
     pub fn add(&mut self, req: QueueRequest) -> QueueItem {
-        if req.file_id > 0 && req.local_path.is_none() {
-            if let Some(i) = self.items.iter_mut().find(|i| i.req.game == req.game && i.req.file_id == req.file_id && !i.state.finished()) {
+        if (req.file_id > 0 || !req.url.is_empty()) && req.local_path.is_none() {
+            // a file on another site goes by its link
+            let same = |i: &QueueItem| i.req.file_id == req.file_id && (req.file_id > 0 || i.req.url == req.url);
+            if let Some(i) = self.items.iter_mut().find(|i| i.req.game == req.game && same(i) && !i.state.finished()) {
+                i.paused = None;
                 // one the player clicked in Browse, and now a .gmod file says how it is set up
                 // (or the same file opened again: what was picked last counts)
                 if i.state != ItemState::Installing {
@@ -289,6 +356,7 @@ impl Queue {
         let item = QueueItem {
             id: self.next_id, req, state: ItemState::Waiting, added_at: crate::db::now(), finished_at: None,
             archive: None, staging: None, choose: Vec::new(), progress: None, elsewhere: None, next: None, skipped: Vec::new(),
+            offline: None, paused: None, vanished: false,
         };
         self.next_id += 1;
         self.items.push(item.clone());
@@ -391,6 +459,10 @@ mod tests {
         let b = q.add(req(2));
         let c = q.add(req(3));
         assert_eq!(q.add(req(1)).id, a.id, "the same file is not queued twice");
+        let mut other = Queue::default();
+        let elsewhere = |url: &str| QueueRequest { url: url.into(), ..req(0) };
+        let ids: Vec<u64> = ["https://github.com/a/b/x.zip", "https://github.com/a/c/x.zip", "https://github.com/a/b/x.zip"].map(|u| other.add(elsewhere(u)).id).to_vec();
+        assert_eq!((ids[0] != ids[1], ids[0] == ids[2]), (true, true), "files of other sites go by their link");
         q.set_state(a.id, ItemState::Downloading { received: 3, total: Some(10) });
         q.set_state(b.id, ItemState::NeedsChoice { candidates: vec![Candidate { key: "x".into(), label: "X".into(), ..Default::default() }], looks: false, home: false });
         q.get_mut(b.id).unwrap().staging = Some("Z:/nowhere/staging".into());
@@ -415,6 +487,23 @@ mod tests {
         delete_item(&db, c.id).unwrap();
         assert_eq!(Queue::load(&db).unwrap().items.len(), 2);
         assert_eq!(back.snapshot().summary.waiting, 2);
+    }
+
+    #[test]
+    fn a_paused_download_stays_paused_until_it_is_wanted() {
+        let db = Db::memory().unwrap();
+        let mut q = Queue::default();
+        let id = q.add(req(1)).id;
+        let i = q.get_mut(id).unwrap();
+        i.paused = Some(PausedAt { received: 3, total: Some(10) });
+        i.offline = Some("GameBanana".into());
+        save_items(&db, &q.items).unwrap();
+        let mut back = Queue::load(&db).unwrap();
+        assert_eq!((back.items[0].paused, back.items[0].offline.as_deref()), (Some(PausedAt { received: 3, total: Some(10) }), None));
+        assert_eq!((back.snapshot().summary.waiting, back.snapshot().summary.paused), (0, 1));
+        assert_eq!(serde_json::to_value(&back.items[0]).unwrap()["paused"], serde_json::json!({ "received": 3, "total": 10 }));
+        // Install on the same file again
+        assert_eq!((back.add(req(1)).id, back.items[0].paused), (id, None));
     }
 
     #[test]

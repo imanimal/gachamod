@@ -1,35 +1,18 @@
-/* Zenless Zone Zero's opening (splash/intros/zzz.ts): a black CRT with Fairy's eye on it, then the set turning on.
-   --zz-acc is the set's glow and --zz-eye the eye's blue, both set on the stage. In another theme's colours zzz.ts sets
+/* Zenless Zone Zero's opening (splash/intros/zzz.ts): a black CRT, then the set turning on.
+   --zz-acc is the set's glow, set on the stage. In another theme's colours zzz.ts sets
    these properties from them, and on a light ground (data-tint="light") the cores are dark and the glows fainter.
    Owner: SHELL area. */
 
-/* the ground, white light, the glow, the eye, lines over the picture and the sheen */
-.splash[data-intro="zzz"] { --zz-bg: #000; --zz-ink: #fff; --zz-acc: #3cc8ff; --zz-eye: #2c48dc; --zz-shade: #000; --zz-sheen: #fff; }
+/* the ground, white light, the glow, lines over the picture and the sheen */
+.splash[data-intro="zzz"] { --zz-bg: #000; --zz-ink: #fff; --zz-acc: #3cc8ff; --zz-shade: #000; --zz-sheen: #fff; }
 /* while it plays the stage is see-through and the two black bars hide everything but the picture */
 .splash[data-intro="zzz"][data-on] { background: transparent; }
 
-/* ── behind the eye: faint scanlines and a soft sheen on the glass ── */
+/* ── the glass before it turns on: faint scanlines and a soft sheen on the glass ── */
 .splash[data-intro="zzz"] .zz-hold { position: absolute; inset: 0; z-index: 6; pointer-events: none;
   background:
     radial-gradient(ellipse 62% 56% at 50% 47%, color-mix(in srgb, var(--zz-sheen) 3.4%, transparent), transparent 72%),
     repeating-linear-gradient(to bottom, color-mix(in srgb, var(--zz-ink) 2.2%, transparent) 0 1px, transparent 1px 3px); }
-
-/* ── Fairy's eye, with a halo cut into scanlines. The box is wider than the eye: it's the line the eye collapses to ── */
-.splash[data-intro="zzz"] .zz-eye { position: relative; z-index: 7; display: grid; place-items: center; width: 17rem; height: 4.4rem; }
-.splash[data-intro="zzz"] .zz-eye > svg { position: relative; display: block; width: 4.4rem; height: 4.4rem; overflow: visible;
-  filter: drop-shadow(0 0 .45rem color-mix(in srgb, var(--zz-acc) 55%, transparent)); }
-.splash[data-intro="zzz"] .zz-eye-halo { position: absolute; top: 50%; left: 50%; width: 10.56rem; height: 10.56rem; translate: -50% -50%; border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--zz-eye) 70%, var(--zz-acc)) 34%,
-    color-mix(in srgb, var(--zz-eye) 34%, transparent) 55%, transparent);
-  -webkit-mask: repeating-linear-gradient(to bottom, #000 0 2px, rgb(0 0 0 / .35) 2px 3px);
-  mask: repeating-linear-gradient(to bottom, #000 0 2px, rgb(0 0 0 / .35) 2px 3px); }
-.splash[data-intro="zzz"] .zz-e1 { fill: var(--zz-eye); stroke: var(--zz-sheen); stroke-width: 1.1; }
-.splash[data-intro="zzz"] .zz-e2 { fill: color-mix(in oklab, var(--zz-eye) 58%, var(--zz-shade)); }
-.splash[data-intro="zzz"] .zz-e3 { fill: color-mix(in oklab, var(--zz-sheen) 90%, var(--zz-eye)); }
-.splash[data-intro="zzz"] .zz-e4 { fill: color-mix(in oklab, var(--zz-eye) 48%, var(--zz-sheen)); }
-.splash[data-intro="zzz"] .zz-e5 { fill: color-mix(in oklab, var(--zz-eye) 66%, var(--zz-acc)); }
-.splash[data-intro="zzz"] .zz-e6 { fill: color-mix(in oklab, var(--zz-eye) 72%, var(--zz-shade)); }
-.splash[data-intro="zzz"] .zz-e7 { fill: color-mix(in srgb, var(--zz-sheen) 88%, transparent); }
 
 /* ── the set, while it plays (bottom to top) ── */
 .splash[data-intro="zzz"] :is(.zz-noise, .zz-flash, .zz-scan, .zz-glass) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

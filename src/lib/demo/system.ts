@@ -1,8 +1,11 @@
 // Demo handlers for the SYSTEM area's commands (lib/api/system.ts). Owner: SYSTEM area.
 import { demoEmit, registerDemo } from "../tauri";
+import type { CliInfo } from "../api/cli";
 import type { DevStatus, GamePaths, ImportSummary, Integration, LaunchConfig, UpdateCheck, XxmiStatus } from "../api/system";
-import type { GameState } from "../api/types";
-import { demoDb, demoWait } from "./db";
+import type { GameNow, GameState } from "../api/types";
+import { demoBroughtIn, demoDb, demoWait, gameHooks } from "./db";
+import { demoPlayed } from "./fixlog";
+import { firstGame, firstNamed, firstPicked, firstScenario, scenario } from "./scenario";
 
 const ROOT = "C:\\Users\\Player\\AppData\\Roaming\\XXMI Launcher";
 
@@ -10,11 +13,56 @@ const ROOT = "C:\\Users\\Player\\AppData\\Roaming\\XXMI Launcher";
 function gamesNow(): GameState[] {
   return demoDb.games.map((g) => {
     const mods = demoDb.mods.get(g.id) ?? [];
-    return { ...g, modCount: mods.length, enabledCount: mods.filter((m) => m.enabled).length, running: running.has(g.id) };
+    return { ...g, modCount: mods.length, enabledCount: mods.filter((m) => m.enabled).length, running: running.has(g.id), now: nows.get(g.id) ?? null, importerUpdates: g.viaXxmi };
   });
 }
+/** What the running games have of their mods (GameState.now). */
+const nows = new Map<string, GameNow>();
+function tellNow(game: string, patch: Partial<GameNow> = {}) {
+  const switches = game === "sp" || game === "nte" ? demoDb.settings.get(switcherKey(game)) === "1" : true;
+  nows.set(game, { without: null, modsIn: !patch.without, menu: switches ? "F7" : null, menuKnown: demoDb.settings.get("menu.opened") === "1", menuBlocked: false, admin: false, ...nows.get(game), ...patch });
+  demoEmit("game-now", { game, now: nows.get(game) });
+}
+const demoNamed = (game: string) => demoDb.games.find((g) => g.id === game)?.name ?? "The game";
+/** What the next start answers: a note, or an error with its raw part. */
+let nextNote: string | null = null, nextError: { message: string; detail?: string } | null = null;
 
 const running = new Set<string>();
+/** Starts under way, which game_cancel ends. */
+const comingUp = new Map<string, number>();
+let startSeconds = 2;
+/** Games that take no notice of being asked to close (gmDemoStays). */
+const deafTo = new Set<string>();
+const demoClosed = (game: string) => { comingUp.delete(game); nows.delete(game); if (running.has(game)) demoPlayed(game); if (running.delete(game)) demoEmit("game-state", { game, running: false }); };
+const demoUp = (game: string, now: Partial<GameNow> = {}) => { running.add(game); demoEmit("game-state", { game, running: true }); tellNow(game, now); };
+const demoPacks = [["crosire~reshade-shaders", "Standard effects", "A small set of utility effects (DisplayDepth, UIMask, ...)", 5, true], ["ceejaydk~sweetfx", "SweetFX by CeeJay.dk", "The original SweetFX shader collection (LumaSharpen, SMAA, ...)", 27, true], ["prod80~prod80-reshade-repository", "Color effects by prod80", "Color grading and film effects", 29, false], ["fransbouma~otisfx", "OtisFX by Otis_Inf", "A set of effects for virtual photographers (Cinematic DOF, ...)", 11, false]]
+  .map(([id, name, about, effects, standard]) => ({ id: String(id), name: String(name), about: String(about), page: "https://github.com/crosire/reshade-shaders", effects: Number(effects), standard: !!standard, have: !!standard }));
+const graphicsNow = (game: string) => {
+  const on = (k: string) => demoDb.settings.get(`${game}.${k}`) === "1", g = demoDb.games.find((x) => x.id === game), folder = game === "sp" || game === "nte", now = String(demoDb.settings.get(`${game}.preset`) ?? "My look");
+  return { way: folder ? "folder" : g?.xxmi ? "xxmi" : null, reshade: on("reshade"), optiscaler: folder && on("optiscaler"), scales: folder, running: running.has(game), reshadeVersion: "6.9.1", optiscalerVersion: "0.9.5",
+    file: !folder && g?.xxmi ? `C:\\Users\\You\\AppData\\Roaming\\app.gachamod.desktop\\graphics\\${game}\\d3d11_reshade.dll` : null, listed: on("listed"), loaded: running.has(game) && on("reshade") ? !on("noshade") : null, home: "C:\\graphics",
+    presets: [...new Set(["My look", "Warm nights", now])].map((name) => ({ name, on: name === now })) };
+};
+const switcherKey = (game: string) => `${game}.${game === "nte" ? "anomaly" : "silverium"}`;
+/** Changes on their way into a running game that loads its mods itself, and when they are there (gmDemoSwitch sets what one takes). */
+const loadingUntil = new Map<string, number>();
+let switchMs = 3500;
+gameHooks.changed = (game) => {
+  if (!running.has(game) || demoDb.settings.get(switcherKey(game)) !== "1") return;
+  const until = Date.now() + 400 + switchMs;
+  loadingUntil.set(game, until);
+  setTimeout(() => demoEmit("game-switching", { game, on: true, ms: game === "nte" ? switchMs : null }), 400);
+  setTimeout(() => { if (loadingUntil.get(game) === until) { loadingUntil.delete(game); demoEmit("game-switching", { game, on: false, ms: null }); } }, 400 + switchMs);
+};
+const switchShown = async (game: string) => {
+  for (;;) {
+    const left = (loadingUntil.get(game) ?? 0) - Date.now();
+    if (left <= 0) return null;
+    if (game === "nte" && left <= switchMs) demoEmit("work-progress", { key: "switcher_shown", value: Math.min(.99, 1 - left / switchMs) });
+    await demoWait(Math.min(100, left));
+  }
+};
+const switcherNow = (game: string) => { const on = demoDb.settings.get(switcherKey(game)) === "1"; return { on, unfit: false, running: running.has(game), live: on && running.has(game) ? "2.0.0" : null, other: null, out: [], coming: [], drawsAll: true, tellsWho: true }; };
 
 // Running games with changes they haven't loaded: the title bar's steady "Press F10" line shows until a reload.
 const waiting = new Set<string>();
@@ -26,29 +74,68 @@ export function demoChanged(game: string) {
 }
 const demoLoaded = (game: string) => { if (waiting.delete(game)) demoEmit("reload-waiting", { game, waiting: false }); };
 
-/** `?fresh` in the address: a PC with games but no XXMI Launcher or mod loader yet, to try the first start and the
- *  one-click setup. The loaders' folders come back when "Install mod loaders" runs. */
-const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
-let xxmiFound = !fresh;
+// ── a new player's PC (scenario.ts `?first=`) ──
+
+let xxmiFound = !["noxxmi", "loader", "fail", "nothing"].includes(firstScenario ?? "");
+/** The install breaks off once, for the "fail" scenario. */
+let breaks = firstScenario === "fail";
+/** Games that aren't found yet, with the folders they get when they are. */
+const away = new Map<string, Pick<GameState, "installed" | "gameDir" | "modsDir">>();
 const loaders = new Map<string, Pick<GameState, "importerDir" | "modsDir" | "viaXxmi" | "importerVersion" | "importerLatest">>();
-if (fresh) {
+if (firstScenario) {
+  const several = ["gi", "hsr", "zzz", "ww"];
+  const here = firstScenario === "several" ? several : ["managers", "loader"].includes(firstScenario) && !firstNamed ? ["gi", "zzz"] : ["none", "nothing"].includes(firstScenario) ? [] : [firstGame];
+  const loaded = firstScenario === "several" ? ["gi", "ww"] : firstScenario === "managers" || firstScenario === "ready" ? here : [];
   for (const g of demoDb.games) {
     if (!g.modsDir) continue;
-    loaders.set(g.id, { importerDir: g.importerDir, modsDir: g.modsDir, viaXxmi: g.viaXxmi, importerVersion: g.importerVersion, importerLatest: g.importerLatest });
-    Object.assign(g, { importerDir: null, modsDir: null, viaXxmi: false, importerVersion: null, importerLatest: null, shown: false });
+    if (g.xxmi && !loaded.includes(g.id)) {
+      loaders.set(g.id, { importerDir: g.importerDir, modsDir: g.modsDir, viaXxmi: g.viaXxmi, importerVersion: g.importerVersion, importerLatest: g.importerLatest });
+      Object.assign(g, { importerDir: null, modsDir: null, viaXxmi: false, importerVersion: null, importerLatest: null, shown: false });
+    }
+    if (here.includes(g.id)) continue;
+    away.set(g.id, { installed: true, gameDir: g.gameDir, modsDir: g.modsDir });
+    Object.assign(g, { installed: false, gameDir: null, modsDir: null, shown: false });
   }
+  if (firstPicked.length > 1) for (const g of demoDb.games) g.shown = firstPicked.includes(g.id);
 }
+/** A game that wasn't known is found: its shortcut was dropped, or it runs. */
+function appear(id: string) {
+  const g = demoDb.games.find((x) => x.id === id), was = away.get(id);
+  if (!g || !was) return;
+  away.delete(id);
+  Object.assign(g, was, g.xxmi ? {} : { shown: true });
+}
+if (typeof window !== "undefined") Object.assign(window, { gmDemoPlay: (id: string) => { appear(id); demoUp(id); }, gmDemoDrop: appear,
+  // a game started elsewhere, which has no mods (gmDemoOutside), any other GameState.now (gmDemoNow), one that breaks off (gmDemoCrash; "kick":
+  // Genshin Impact's), and what the next Play answers (gmDemoNote, gmDemoFail)
+  gmDemoOutside: (id: string) => { demoUp(id, { without: "outside", menu: null }); demoEmit("toast", { text: `${demoNamed(id)} runs without your mods, because it wasn't started here`, bad: true, news: { game: id, about: "without" } }); },
+  gmDemoNow: (id: string, now: Partial<GameNow>) => tellNow(id, now),
+  gmDemoCrash: (id: string, about = "closed") => { demoClosed(id); demoEmit("toast", { text: about === "kick" ? `${demoNamed(id)} closed by itself. If it said "Illegal tool detected", there is a guide for that` : `${demoNamed(id)} closed right after it started. A mod may be the cause`, bad: true, news: { game: id, about } }); },
+  gmDemoNote: (text: string) => { nextNote = text; },
+  gmDemoFail: (message: string, detail?: string) => { nextError = { message, detail }; },
+  // every state of the Play button: gmDemoHang (End task; `false`: answers again), gmDemoStays (Stop doesn't close it, so End task), and
+  // gmDemoSlow (a start that takes this many seconds: Cancel, with the time from 10 s on), gmDemoUpdate (its launcher loads an update first)
+  gmDemoHang: (id: string, hung = true) => demoEmit("game-hung", { game: id, hung }),
+  gmDemoStays: (id: string) => { deafTo.add(id); },
+  gmDemoSlow: (seconds: number) => { startSeconds = seconds; },
+  gmDemoSwitch: (seconds: number) => { switchMs = seconds * 1000; },
+  gmDemoUpdate: (id: string, percent: number | null) => { demoEmit("game-launcher", { game: id, step: "opened", percent: null }); demoEmit("game-launcher", { game: id, step: "updating", percent }); },
+  // a game XXMI has no loader for
+  gmDemoPgr: () => { Object.assign(demoDb.games.find((g) => g.id === "pgr")!, { installed: true, gameDir: "D:\\Games\\PGR" }); demoUp("pgr", { menu: null }); } });
 
 /** The demo's one-click setup: a few steps with a download, then each game's loader folders. */
 async function demoInstall(games: string[] | null): Promise<GameState[]> {
-  const steps: Array<[string, number]> = [["Asking GitHub for XXMI Launcher", 0], ["Downloading XXMI Launcher", 61_000_000], ["Unpacking XXMI Launcher", 0], ["Downloading the 3DMigoto libraries", 3_500_000]];
+  const steps: Array<[string, number]> = xxmiFound ? [] : [["Asking GitHub for XXMI Launcher", 0], ["Downloading XXMI Launcher", 61_000_000], ["Unpacking XXMI Launcher", 0], ["Downloading the part that puts mods into the game", 3_800_000]];
   const want = demoDb.games.filter((g) => g.xxmi && (games?.length ? games.includes(g.id) : g.installed) && !g.modsDir);
   for (const g of want) steps.push([`Downloading ${g.importer} for ${g.name}`, 900_000]);
   steps.push(["Writing XXMI Launcher's settings", 0]);
+  // the bar goes by the megabytes, as in the core
+  const mb = (l: typeof steps) => l.reduce((n, [, size]) => n + size + 5e5, 0);
   for (const [n, [step, total]] of steps.entries()) {
-    const overall = (f: number) => (n + f) / steps.length;
+    const overall = (f: number) => (mb(steps.slice(0, n)) + total * f) / mb(steps);
     if (!total) { demoEmit("xxmi-setup", { step, done: 0, total: null, overall: overall(0) }); await demoWait(500); continue; }
-    for (let i = 0; i <= 10; i++) { demoEmit("xxmi-setup", { step, done: Math.round((total * i) / 10), total, overall: overall(i / 10) }); await demoWait(120); }
+    if (breaks && n) { breaks = false; throw { kind: "io", message: "gachamod couldn't reach GitHub. Check your connection, then try again" }; }
+    for (let i = 0; i <= 10; i++) { demoEmit("xxmi-setup", { step, done: Math.round((total * i) / 10), total, overall: overall(i / 10) }); await demoWait(firstScenario && total > 9e6 ? 450 : 120); }
   }
   xxmiFound = true;
   for (const g of want) {
@@ -137,8 +224,13 @@ export function registerSystemDemo() {
     games_list: () => gamesNow(),
     // the demo has no exe to read: the UI falls back to its own badge
     game_icon: () => null,
-    games_detect: async () => { await demoWait(900); return gamesNow(); },
-    games_remote_refresh: () => gamesNow(),
+    // the first look reads the Mods folders, where JASM keeps its mods
+    games_detect: async () => { await demoWait(900); if (firstScenario && scenario().others) for (const g of demoDb.games) if (g.modsDir) demoBroughtIn(g.id, "jasm"); return gamesNow(); },
+    patches_refresh: async ({ force }) => {
+      if (force) await demoWait(700);
+      return { asked: !!force, fixes: false, characters: false, games: false, votes: false, offline: false, refused: [], at: Math.floor(Date.now() / 1000), list: null };
+    },
+    patches_characters: () => ({}),
     game_set_paths: ({ game, paths }) => {
       const p = paths as GamePaths;
       demoDb.games = demoDb.games.map((g) => g.id !== game ? g : {
@@ -147,22 +239,59 @@ export function registerSystemDemo() {
       });
       return gamesNow();
     },
+    games_adopt: async ({ path }) => {
+      await demoWait(300);
+      const id = [...away.keys()].find((x) => String(path).toLowerCase().includes(x));
+      if (!id) throw { kind: "invalid", message: "That isn't a game gachamod knows, or a shortcut to one" };
+      appear(id);
+      return { found: [id], games: gamesNow() };
+    },
     game_set_shown: ({ game, shown }) => { demoDb.games = demoDb.games.map((g) => (g.id === game ? { ...g, shown: !!shown } : g)); return gamesNow(); },
     // the demo's GIMI has XXMI's own d3d11.dll
-    game_kick_check: ({ game, vanilla }) => {
-      const said = game === "gi" && !!demoDb.settings.get("gi.kickFixDll");
-      return { warn: game === "gi" && !vanilla && !said, undone: false, fixed: false, said };
+    game_kick_check: ({ game, vanilla }) => ({ warn: game === "gi" && !vanilla, fixed: false }),
+    graphics_status: ({ game }) => graphicsNow(String(game)),
+    graphics_set: async ({ game, what, on }) => {
+      if (on) for (let i = 1; i <= 8; i++) { await demoWait(150); demoEmit("graphics-progress", { part: i / 8 }); }
+      demoDb.settings.set(`${game}.${what}`, on ? "1" : "0");
+      return graphicsNow(String(game));
     },
-    game_kick_fix_done: ({ done }) => { demoDb.settings.set("gi.kickFixDll", done ? "demo" : ""); },
-    game_launch: async ({ game }) => {
+    graphics_packs: () => demoPacks,
+    graphics_pack: async ({ id, on }) => { await demoWait(900); for (const p of demoPacks) if (p.id === id) p.have = !!on; },
+    graphics_preset: ({ game, name, file }) => { const n = String(name ?? String(file).split(/[\\/]/).pop()!.replace(/\.ini$/i, "")); demoDb.settings.set(`${game}.preset`, n); return n; },
+    switcher_status: ({ game }) => switcherNow(String(game)),
+    switcher_shown: ({ game }) => switchShown(String(game)),
+    switcher_set: async ({ game, on }) => {
+      if (running.has(String(game))) throw { kind: "invalid", message: "Close the game first, then turn this on or off" };
+      if (on) for (let i = 1; i <= 8; i++) { await demoWait(180); demoEmit("switcher-progress", { part: i / 8 }); }
+      demoDb.settings.set(switcherKey(String(game)), on ? "1" : "0");
+      if (game === "nte") demoDb.games = demoDb.games.map((g) => (g.id === game ? { ...g, loaderSeen: on ? "Anomaly" : g.loaderOwn ? "UniversalSigBypasser" : null } : g));
+      return switcherNow(String(game));
+    },
+    pak_loader_set: async ({ game, on }) => {
+      if (running.has(String(game))) throw { kind: "invalid", message: "Close the game first, then turn this on or off" };
+      if (on) for (let i = 1; i <= 8; i++) { await demoWait(180); demoEmit("pak-loader-progress", { part: i / 8 }); }
+      demoDb.games = demoDb.games.map((g) => (g.id === game ? { ...g, loaderSeen: on ? "UniversalSigBypasser" : null, loaderOwn: !!on } : g));
+      return gamesNow();
+    },
+    game_launch: async ({ game, vanilla }) => {
       const id = String(game);
       const g = demoDb.games.find((x) => x.id === id);
       if (!g?.gameDir && !g?.viaXxmi) throw { kind: "not_set_up", message: `${g?.name ?? "This game"}'s game folder isn't set. Pick it in Settings` };
-      if (running.has(id)) throw { kind: "conflict", message: `${g.name} is already running` };
+      if (running.has(id)) throw { kind: "conflict", message: `${g.name} is already running. Close it, then press Play` };
+      const mine = Math.random();
+      comingUp.set(id, mine);
       await demoWait(400);
-      setTimeout(() => { running.add(id); demoEmit("game-state", { game: id, running: true }); }, 2000);
-      setTimeout(() => { running.delete(id); demoLoaded(id); demoEmit("game-state", { game: id, running: false }); }, 95_000);
+      const bad = nextError, note = nextNote;
+      nextError = nextNote = null;
+      if (bad) { comingUp.delete(id); throw { kind: "not_set_up", brief: bad.message, ...bad, message: bad.detail ? `${bad.message} (${bad.detail})` : bad.message }; }
+      setTimeout(() => { if (comingUp.get(id) !== mine) return; comingUp.delete(id); demoUp(id, vanilla ? { menu: null } : {}); }, startSeconds * 1000);
+      setTimeout(() => { demoLoaded(id); demoClosed(id); }, 95_000 + startSeconds * 1000);
+      return note;
     },
+    game_disconnect: async ({ game }) => { await demoWait(700); demoDb.games = demoDb.games.map((g) => (g.id === game ? { ...g, gameDir: null, installed: false, loaderSeen: null, loaderOwn: false } : g)); return gamesNow(); },
+    game_stop: async ({ game }) => { await demoWait(900); demoClosed(String(game)); },
+    game_close: async ({ game }) => { if (deafTo.has(String(game))) { await demoWait(8000); return false; } await demoWait(1200); demoClosed(String(game)); return true; },
+    game_cancel: async ({ game }) => { comingUp.delete(String(game)); await demoWait(500); demoClosed(String(game)); },
     xxmi_status: () => xxmiStatus(),
     xxmi_install: ({ games }) => demoInstall((games as string[] | null) ?? null),
     xxmi_uninstall: async ({ games }) => {
@@ -224,7 +353,22 @@ export function registerSystemDemo() {
     setup_open: () => undefined,
     app_reset: () => undefined,
     app_relaunch: () => { location.reload(); },
-    setup_games: () => [],
+    setup_games: () => firstPicked.splice(0),
+    // the command line: in the browser there's nothing to run, only what Settings shows about it
+    cli_info: (): CliInfo => ({ run: CLI, missing: false, guide: `# Managing my mods with gachamod-cli\n\nRun it like this:\n\n    ${CLI} status\n`, onPath: cliOnPath, admin: false }),
+    cli_terminal: () => demoWait(300),
+    cli_set_path: async ({ on }) => { await demoWait(300); cliOnPath = !!on; return cliOnPath; },
+    cli_commands: () => [
+      { name: "library_list", about: "The mods of a game. From the database.", args: [{ name: "game", type: "text" }] },
+      { name: "mod_get", about: "", args: [{ name: "game", type: "text" }, { name: "id", type: "text" }] },
+      { name: "mods_remove", about: "", args: [{ name: "game", type: "text" }, { name: "ids", type: "list of text" }] },
+      { name: "settings_set", about: "", args: [{ name: "key", type: "text" }, { name: "value", type: "text" }] },
+      { name: "game_launch", about: "", args: [{ name: "game", type: "text" }, { name: "vanilla", type: "true or false" }] },
+      { name: "install_local", about: "", args: [{ name: "game", type: "text" }, { name: "paths", type: "list of text" }, { name: "choose", type: "list of text" }] },
+      { name: "queue_add", about: "", args: [{ name: "req", type: "QueueRequest" }] },
+      { name: "imm_takeover", about: "", args: [{ name: "game", type: "text" }] },
+      { name: "cli_say", about: "", args: [] },
+    ],
     integrations_get: () => integrationsState.map((i) => ({ ...i })),
     integration_set: ({ id, on }) => {
       const i = integrationsState.find((x) => x.id === id);
@@ -247,6 +391,9 @@ export function registerSystemDemo() {
     },
   });
 }
+
+const CLI = "\"C:\\Users\\Player\\AppData\\Local\\gachamod\\gachamod-cli.exe\"";
+let cliOnPath = false;
 
 function demoUpdate(): UpdateCheck {
   return {

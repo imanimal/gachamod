@@ -1,10 +1,10 @@
 //! The command line. People start setup with no arguments; Windows' Uninstall button adds `--uninstall`, and gachamod
-//! adds `--apply` when it installs an update it downloaded (src-tauri commands/app.rs), with `--quiet
+//! adds `--apply` when it installs an update it downloaded (src-tauri own_setup.rs), with `--quiet
 //! --open-background` when it ran in the background. Scripts and other installers pass NSIS switches (/S, /P,
 //! /UPDATE, /D=, _?=), which go straight to the NSIS installer or uninstaller with no window.
 use std::path::PathBuf;
 
-/// gachamod looks for these bytes in setup.exe before handing it an update (src-tauri commands/app.rs), since an
+/// gachamod looks for these bytes in setup.exe before handing it an update (src-tauri own_setup.rs), since an
 /// older setup.exe would ignore `--apply` and open its usual window. Change both together.
 pub const APPLY_MARK: &str = "gachamod-setup:apply-v1";
 /// The same for `--quiet` and `--open-background`: an older setup.exe would show its window during an update
@@ -17,7 +17,7 @@ pub struct Cli {
     pub repair: bool,
     /// A theme or game to show (`--theme zzz`), over anything the download link says.
     pub theme: Option<String>,
-    /// The install folder, when this is a copy in %TEMP% started for the setup.exe in that folder.
+    /// The install folder, when this is a copy started from a folder of its own for the setup.exe in that folder.
     pub from: Option<PathBuf>,
     /// An NSIS switch was given: no window, hand the call to NSIS.
     pub nsis: bool,

@@ -42,6 +42,8 @@ pub struct XxmiStatus {
     pub version: Option<String>,
     pub latest: Option<String>,
     pub running: bool,
+    /// It installs newer versions of itself and the loaders when it starts.
+    pub auto_update: bool,
     pub importers: Vec<ImporterInfo>,
 }
 
@@ -98,6 +100,10 @@ fn require_root(custom: Option<&str>) -> Result<PathBuf> {
 // The parsed config, cached by file time: `games::list` asks for versions often.
 static CACHE: Mutex<Option<(PathBuf, std::time::SystemTime, Value)>> = Mutex::new(None);
 
+fn broken(e: impl std::fmt::Display) -> Error {
+    Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read. Open XXMI Launcher once to repair it".into()), e)
+}
+
 fn read_config(path: &Path) -> Result<Value> {
     let mtime = std::fs::metadata(path)?.modified()?;
     if let Ok(c) = CACHE.lock() {
@@ -105,7 +111,7 @@ fn read_config(path: &Path) -> Result<Value> {
     }
     let text = std::fs::read_to_string(path)?;
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read. Open XXMI Launcher once to repair it".into()), e))?;
+        .map_err(broken)?;
     if let Ok(mut c) = CACHE.lock() { *c = Some((path.to_path_buf(), mtime, v.clone())); }
     Ok(v)
 }
@@ -142,6 +148,7 @@ pub fn status_from(root: &Path, cfg: &Value) -> XxmiStatus {
         version: text_opt(&pk["Launcher"]["deployed_version"]),
         latest: text_opt(&pk["Launcher"]["latest_version"]),
         running: false,
+        auto_update: cfg["Launcher"]["auto_update"].as_bool().unwrap_or(true),
         importers,
     }
 }
@@ -167,6 +174,12 @@ pub fn status_cached(custom_root: Option<&str>) -> Option<XxmiStatus> {
     read_config(&root.join(CONFIG_FILE)).ok().map(|cfg| status_from(&root, &cfg))
 }
 
+/// The version of the loader's own files (XXMI's "XXMI" package), which all importers share.
+pub fn loader_version(custom_root: Option<&str>) -> Option<[u32; 3]> {
+    let cfg = read_config(&find_root(custom_root)?.join(CONFIG_FILE)).ok()?;
+    version_parts(cfg["Packages"]["packages"]["XXMI"]["deployed_version"].as_str()?)
+}
+
 /// One value of an importer's own settings (`Importers.<CODE>.Importer.<key>`, e.g. "window_mode"), as text.
 pub fn importer_setting(custom_root: Option<&str>, code: &str, key: &str) -> Option<String> {
     let root = find_root(custom_root)?;
@@ -184,7 +197,7 @@ pub fn launch(custom_root: Option<&str>, importer: &str) -> Result<()> {
     crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let root = require_root(custom_root)?;
     let exe = exe_path(&root);
-    if !exe.is_file() { return Err(Error::NotSetUp("XXMI Launcher's exe is missing. Reinstall XXMI Launcher, or pick the folder in Settings".into())); }
+    if !exe.is_file() { return Err(Error::detailed(Error::NotSetUp(format!("{EXE_NAME} isn't there anymore. An antivirus may have taken it")), exe.display())); }
     let bin = root.join("Resources").join("Bin");
     // XXMI outside a prefix runs in the one Steam made for the game
     #[cfg(not(windows))]
@@ -311,7 +324,7 @@ pub fn importer_config(custom_root: Option<&str>, code: &str) -> Result<Value> {
     let root = require_root(custom_root)?;
     let cfg = read_config(&root.join(CONFIG_FILE))?;
     match &cfg["Importers"][code] {
-        Value::Null => Err(Error::NotSetUp(format!("XXMI Launcher has no {code} settings yet. Open XXMI Launcher and install {code} first"))),
+        Value::Null => Err(Error::NotSetUp(format!("{}'s mod loader isn't installed", game_for_code(code).and_then(crate::games::def).map_or(code, |g| g.name)))),
         v => Ok(v.clone()),
     }
 }
@@ -342,7 +355,7 @@ pub fn write_patch(path: &Path, code: &str, patch: &Value) -> Result<()> {
 fn still_json(old: &str, new: &str) -> Result<()> {
     let reads = |t: &str| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}'));
     match (reads(old), reads(new)) {
-        (Ok(_), Err(e)) => Err(Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e)),
+        (Ok(_), Err(e)) => Err(Error::detailed(Error::Invalid("gachamod couldn't change XXMI Launcher's settings, so they stay as they were".into()), e)),
         _ => Ok(()),
     }
 }
@@ -351,7 +364,7 @@ fn still_json(old: &str, new: &str) -> Result<()> {
 pub fn set_paths_text(text: &str, sets: &[(Vec<&str>, Value)]) -> Result<String> {
     let bom = text.starts_with('\u{feff}');
     let body = text.trim_start_matches('\u{feff}');
-    let mut doc = ojson::parse(body).map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e))?;
+    let mut doc = ojson::parse(body).map_err(broken)?;
     let style = ojson::Style::detect(body);
     for (path, v) in sets { doc.set(path, v, style.ascii); }
     let mut out = String::with_capacity(text.len() + 64);
@@ -376,7 +389,7 @@ pub fn write_paths(path: &Path, sets: &[(Vec<&str>, Value)]) -> Result<()> {
 pub fn patch_text(text: &str, code: &str, patch: &Value) -> Result<String> {
     let bom = text.starts_with('\u{feff}');
     let body = text.trim_start_matches('\u{feff}');
-    let mut doc = ojson::parse(body).map_err(|e| Error::detailed(Error::Invalid("XXMI Launcher's settings file couldn't be read".into()), e))?;
+    let mut doc = ojson::parse(body).map_err(broken)?;
     let style = ojson::Style::detect(body);
     let Some(obj) = patch.as_object() else { return Err(Error::Invalid("Nothing to change".into())) };
     for (block, fields) in obj {
@@ -405,6 +418,47 @@ pub(crate) fn keep_copy(path: &Path, bak: &Path) -> Result<()> {
     if bak.exists() || !path.is_file() { return Ok(()); }
     let bytes = std::fs::read(path).at(path)?;
     write_atomic(bak, &bytes)
+}
+
+/// A file that is written again after it was read. None: it isn't there, the only case in which starting an empty one
+/// loses nothing. A file that is there and can't be read is an error: another program holds it (tried for half a second),
+/// or it is online only and OneDrive isn't running.
+pub(crate) fn read_there(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || path.is_dir() => return Ok(None),
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) && tries < 3 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Nobody else can open the file until this is dropped, as when an antivirus holds it.
+#[cfg(all(test, windows))]
+pub(crate) fn hold(file: &Path) -> std::fs::File { std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(file).unwrap() }
+
+/// Give a damaged file another name beside it (`name.bad`), so what is written in its place never takes it away.
+pub(crate) fn set_aside(path: &Path) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let to = (1..).map(|n| path.with_file_name(if n == 1 { format!("{name}.bad") } else { format!("{name}.bad{n}") }))
+        .find(|p| std::fs::symlink_metadata(p).is_err()).unwrap_or_default();
+    crate::logs::warn(format!("{} is damaged, so gachamod keeps it as {}", path.display(), to.display()));
+    std::fs::rename(path, to)
+}
+
+/// A JSON file of gachamod's that a caller changes and writes again. Empty when it isn't there; one with damaged text is
+/// set aside first. An error when it can't be read now, so nobody writes over what is in it.
+pub(crate) fn read_own<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let Some(bytes) = read_there(path).at(path)?.filter(|b| !b.is_empty()) else { return Ok(T::default()) };
+    match serde_json::from_slice(&bytes) {
+        Ok(v) => Ok(v),
+        Err(_) => { set_aside(path).at(path)?; Ok(T::default()) }
+    }
 }
 
 /// One write at a time, so two writers to the same file never share its temporary file.
@@ -760,6 +814,7 @@ mod tests {
         let cfg: Value = serde_json::from_str(FIXTURE).unwrap();
         let st = status_from(&root, &cfg);
         assert_eq!(st.version.as_deref(), Some("2.4.1"));
+        assert!(st.auto_update && !status_from(&root, &json!({ "Launcher": { "auto_update": false } })).auto_update);
         let zz = st.importers.iter().find(|i| i.code == "ZZMI").unwrap();
         assert_eq!(zz.game.as_deref(), Some("zzz"));
         assert!(zz.enabled);

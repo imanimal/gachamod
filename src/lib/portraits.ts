@@ -10,6 +10,7 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import type { GameId } from "./api";
 import { gameMeta } from "./games";
+import { artOf } from "./portraitArt";
 import { onlinePicturesPref, portraitKey, portraitPref } from "./prefs";
 
 export interface PortraitHit {
@@ -22,7 +23,7 @@ export interface PortraitHit {
 /** v: the lookup's version. An answer from an older lookup is asked again (its picture stays up meanwhile), since a
  *  newer lookup may find a better one. */
 type Cached = { at: number; hit: PortraitHit | null; v?: number };
-const LOOKUP_VERSION = 6;
+const LOOKUP_VERSION = 7;
 
 const DAY = 86_400_000;
 const KEEP_HIT = 30 * DAY, KEEP_MISS = 3 * DAY;
@@ -60,7 +61,8 @@ export function cachedPortrait(game: GameId, name: string): PortraitHit | null |
 /** Ask for portraits; they arrive through usePortrait / subscribe. */
 export function requestPortraits(game: GameId, names: string[]) {
   const meta = gameMeta(game);
-  if (!meta.wiki || !onlinePicturesPref.get()) return;
+  // Endfield's addresses need no lookup (portraitArt.ts)
+  if (!meta.wiki || game === "ef" || !onlinePicturesPref.get()) return;
   const t = table(game);
   let set = pending.get(game);
   for (const n of names) {
@@ -152,7 +154,7 @@ async function pictures(api: string, icons: string[] | undefined, asked: Map<str
   const moved = new Map<string, string>();
   for (let i = 0; i < rest.length; i += 50) {
     const part = rest.slice(i, i + 50);
-    const a = await wiki(api, { titles: part.map((n) => asked.get(n)!).join("|"), prop: "pageimages", piprop: "thumbnail", pithumbsize: "320", redirects: "1" });
+    const a = await wiki(api, { titles: part.map((n) => asked.get(n)!).join("|"), prop: "pageimages", piprop: "thumbnail", pithumbsize: "640", redirects: "1" });
     const byTitle = pagesByTitle(a);
     for (const n of part) {
       const page = byTitle.get(asked.get(n)!);
@@ -214,7 +216,7 @@ async function emptyTop(src: string): Promise<number> {
  *  wiki's name for each one's own icon. */
 const ICON_AS: Partial<Record<GameId, Record<string, string>>> = {
   hsr: { caelus: "Caelus (Destruction)", stelle: "Stelle (Destruction)" },
-  ef: { "endministrator (f)": "Endministrator (Female)", "endministrator (m)": "Endministrator (Male)" },
+  nte: { akane: "Akane Rin", "zero (f)": "Esper Zero", "zero (m)": "Esper Zero" },
 };
 
 async function lookup(game: GameId, names: string[]) {
@@ -285,9 +287,12 @@ export const toneOf = (name: string): number => {
   return sum % 3;
 };
 
+export interface PortraitPicture { src: string | null; style?: CSSProperties; sharp: boolean; next?: PortraitPicture }
+
 /** The best picture for a character: the user's pick, a sharp wiki portrait, else `fallback` (GameBanana's icon).
- *  `style` goes on the <img> when `src` is shown. */
-export function usePortrait(game: GameId | null | undefined, name: string | null | undefined, fallback?: string | null): { src: string | null; style?: CSSProperties; sharp: boolean } {
+ *  `style` goes on the <img> when `src` is shown. `big`: it is drawn larger than an icon is (about 72 px and up), so the large art comes
+ *  first where a game has it. `next`: the one to show when `src` doesn't load. */
+export function usePortrait(game: GameId | null | undefined, name: string | null | undefined, fallback?: string | null, big = false): PortraitPicture {
   // only this character's own answer draws it again, not every other one's
   const hit = useSyncExternalStore(subscribe, () => (game && name ? cachedPortrait(game, name) : undefined));
   const custom = portraitPref.use();
@@ -296,9 +301,12 @@ export function usePortrait(game: GameId | null | undefined, name: string | null
   if (!game || !name) return { src: fallback ?? null, sharp: false };
   const mine = custom[portraitKey(game, name)];
   if (mine) return { src: mine, sharp: true };
-  if (hit) return { src: hit.src, style: framing(hit, name), sharp: true };
-  return { src: fallback ?? null, sharp: false };
+  const art = online ? artOf(game, name) : null, last: PortraitPicture = { src: fallback ?? null, sharp: false };
+  const icon: PortraitPicture = hit ? { src: hit.src, style: framing(hit, name), sharp: true, next: last } : art?.small ? { src: art.small, sharp: true, next: last } : last;
+  return big && art ? { src: art.big, style: BIG, sharp: true, next: icon } : icon;
 }
+/** In a round or a flat frame the large art shows its upper part. */
+const BIG: CSSProperties = { objectPosition: "50% 8%" };
 
 /** Look up many at once (a roster), so one request covers the screen. */
 export function usePortraitBatch(game: GameId | null | undefined, names: string[]) {
@@ -309,8 +317,9 @@ export function usePortraitBatch(game: GameId | null | undefined, names: string[
 }
 
 /** The picture for a character outside React (menus, prompts). */
-export function portraitNow(game: GameId, name: string, fallback?: string | null): string | null {
+export function portraitNow(game: GameId, name: string, fallback?: string | null, big = false): string | null {
   const mine = portraitPref.get()[portraitKey(game, name)];
   if (mine) return mine;
-  return cachedPortrait(game, name)?.src ?? fallback ?? null;
+  const art = onlinePicturesPref.get() ? artOf(game, name) : null;
+  return (big ? art?.big : null) ?? cachedPortrait(game, name)?.src ?? art?.small ?? fallback ?? null;
 }

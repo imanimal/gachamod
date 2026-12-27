@@ -30,6 +30,10 @@ export const LOOKS: Look[] = [
     shader: ["#0d1216", "#2b9f93", "#b9b39a"], lid: "#46c2b2" },
   { id: "ef", name: "Arknights: Endfield", accent: "#f2e14b", onAccent: "#1a1800",
     shader: ["#111111", "#b8a920", "#7a7118"], lid: "#f2e14b" },
+  { id: "nte", name: "Neverness to Everness", accent: "#ff5c9c", onAccent: "#1f0712",
+    shader: ["#131214", "#c93a86", "#5b2b57"], lid: "#fe478f" },
+  { id: "sp", name: "Silver Palace", accent: "#ecd27f", onAccent: "#1a1610",
+    shader: ["#0f1a1b", "#b08d4c", "#35606b"], lid: "#dcb866" },
 ];
 
 /** What you can pick, in the hero and on the theme screen. */
@@ -37,7 +41,7 @@ export const PICKS = [...LOOKS, DEFAULT_LOOK];
 
 export const lookOf = (id: string | null): Look => LOOKS.find((l) => l.id === id) ?? DEFAULT_LOOK;
 /** The pick a link asks for (?game=zzz), if it names a game. */
-export const linkedLook = (id: string | null): Look | null => LOOKS.find((l) => l.id === id) ?? (["hi3", "pgr", "idv"].includes(id ?? "") ? DEFAULT_LOOK : null);
+export const linkedLook = (id: string | null): Look | null => LOOKS.find((l) => l.id === id) ?? (["pgr", "idv"].includes(id ?? "") ? DEFAULT_LOOK : null);
 
 /** The look's colours for a stage (styles.css): its dark ground, the light on it, and a second, dimmer light. */
 export function stageVars(l: Look): Record<string, string> {

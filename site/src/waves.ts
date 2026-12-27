@@ -54,9 +54,17 @@ void main() {
 const WAVE_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 in vec3 pos;
-uniform vec3 c1, c2, c3;
+uniform vec3 c[9];     // three looks of three colours, each over the one before
+uniform vec4 front[2]; // how far the second and the third have come (dot.ts): where from, how far, how wide the edge is; the last is 1 while it's on its way
+uniform vec2 px;       // the window's pixels for one of these
 out vec4 color;
-void main() { color = vec4(mix(mix(c1, c2, smoothstep(-3.0, 3.0, pos.x)), c3, pos.z) * 0.88, 1.0); }`;
+vec3 look(int i) { return mix(mix(c[i], c[i + 1], smoothstep(-3.0, 3.0, pos.x)), c[i + 2], pos.z); }
+// it comes along the lower edge and then up, as the metal's wave does, on the swell of the sheet
+float over(vec4 f) {
+  float d = abs(gl_FragCoord.x * px.x - f.x) + gl_FragCoord.y * px.y + pos.z * 0.2 * f.z * smoothstep(0.0, f.z, f.y);
+  return f.w > 0.5 ? 1.0 - smoothstep(f.y - f.z, f.y, d) : 1.0;
+}
+void main() { color = vec4(mix(mix(look(0), look(3), over(front[0])), look(6), over(front[1])) * 0.88, 1.0); }`;
 
 // The grain: every channel is broken into dots two pixels apart on a turned and jittered grid, the brighter the larger
 // (three.js's HalftoneShader with a radius of 2).
@@ -123,7 +131,8 @@ function viewOf(aspect: number): Float32Array {
   }));
 }
 
-export interface Waves { size: (width: number, height: number) => void; draw: (time: number, colours: number[]) => void }
+/** `colours`: the 27 numbers of three looks, `front`: eight for the edges between them, `across`: the window's width and height. */
+export interface Waves { size: (width: number, height: number) => void; draw: (time: number, colours: number[], front: number[], across: [number, number]) => void }
 
 /** Gets the shaders ready on `gl`, without stopping the page. */
 export async function makeWaves(gl: WebGL2RenderingContext): Promise<Waves> {
@@ -131,7 +140,7 @@ export async function makeWaves(gl: WebGL2RenderingContext): Promise<Waves> {
   await compiled(gl);
   for (const p of [wave, grain]) if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "The background's shaders don't work here");
   const at = (p: WebGLProgram, name: string) => gl.getUniformLocation(p, name);
-  const u = { view: at(wave, "view"), time: at(wave, "time"), c: ["c1", "c2", "c3"].map((n) => at(wave, n)), picture: at(grain, "picture"), size: at(grain, "size") };
+  const u = { view: at(wave, "view"), time: at(wave, "time"), c: at(wave, "c"), front: at(wave, "front"), px: at(wave, "px"), picture: at(grain, "picture"), size: at(grain, "size") };
 
   const points = new Float32Array((SIDE + 1) ** 2 * 2), corners = new Uint16Array(SIDE * SIDE * 6);
   for (let y = 0, i = 0; y <= SIDE; y++) for (let x = 0; x <= SIDE; x++) { points[i++] = x / SIDE * 10 - 5; points[i++] = 5 - y / SIDE * 10; }
@@ -169,7 +178,7 @@ export async function makeWaves(gl: WebGL2RenderingContext): Promise<Waves> {
       gl.useProgram(wave);
       gl.uniformMatrix4fv(u.view, false, viewOf(w / h));
     },
-    draw(time, colours) {
+    draw(time, colours, front, across) {
       gl.viewport(0, 0, w, h);
       gl.bindFramebuffer(gl.FRAMEBUFFER, target);
       gl.enable(gl.DEPTH_TEST);
@@ -177,7 +186,9 @@ export async function makeWaves(gl: WebGL2RenderingContext): Promise<Waves> {
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(wave);
       gl.uniform1f(u.time, time * 0.12);
-      u.c.forEach((c, i) => gl.uniform3f(c, colours[i * 3], colours[i * 3 + 1], colours[i * 3 + 2]));
+      gl.uniform3fv(u.c, colours);
+      gl.uniform4fv(u.front, front);
+      gl.uniform2f(u.px, across[0] / w, across[1] / h);
       gl.bindVertexArray(sheet);
       gl.drawElements(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

@@ -314,7 +314,8 @@ fn make_thumb(cache: &Path, preview: &str) -> Option<PathBuf> {
         if !wrote || std::fs::rename(&tmp, &out).is_err() { let _ = std::fs::remove_file(&tmp); return None; }
         Some(out)
     })();
-    if made.is_none() { let _ = std::fs::write(cache.join(format!("{key}.none")), b""); }
+    // one that can't be read now (online only, held by another program) is tried again another time
+    if made.is_none() && std::fs::File::open(preview).and_then(|mut f| std::io::Read::read(&mut f, &mut [0])).is_ok() { let _ = std::fs::write(cache.join(format!("{key}.none")), b""); }
     made
 }
 

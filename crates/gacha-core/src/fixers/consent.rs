@@ -64,7 +64,7 @@ fn saved(data_dir: &Path) -> Vec<Yes> {
 fn edit(data_dir: &Path, change: impl FnOnce(&mut Vec<Yes>)) -> Result<()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let before = saved(data_dir);
+    let before: Vec<Yes> = crate::xxmi::read_own(&saved_path(data_dir))?;
     let mut all = before.clone();
     change(&mut all);
     if all == before { return Ok(()); }
@@ -148,6 +148,8 @@ pub struct Question {
     pub changed: bool,
     /// gachamod runs as administrator, so the fixer would too.
     pub admin: bool,
+    /// How this file of it went for other players, when enough of them said so (votes.rs).
+    pub votes: Option<crate::votes::Votes>,
 }
 
 /// What to ask before a downloaded fixer runs. None when the player already said yes to it as it is now.
@@ -156,7 +158,7 @@ pub fn question(data_dir: &Path, game: &str, file_id: u64) -> Result<Option<Ques
     let now = Folder::read(&fixer)?.contents;
     let saved = saved(data_dir);
     if saved.iter().any(|y| y.contents.covers(&now)) { return Ok(None); }
-    Ok(Some(Question { print: now.print(), changed: saved.iter().any(|y| y.is_for(&fixer)), admin: crate::devtools::self_elevated() }))
+    Ok(Some(Question { print: now.print(), changed: saved.iter().any(|y| y.is_for(&fixer)), admin: crate::devtools::self_elevated(), votes: name_of(game, &fixer).and_then(|n| crate::votes::about(&n, None)) }))
 }
 
 /// Save the player's yes to a fixer. `print` is the one `question` gave: files that changed while the question was open
@@ -473,10 +475,10 @@ mod tests {
         let ellen = d.path().join("Ellen");
         std::fs::create_dir_all(&ellen).unwrap();
         let mut held = clear(d.path(), &f).unwrap();
-        let ran = launch(&mut held, &ellen, "Fix").unwrap();
+        let ran = launch(&mut held, &ellen, &[], "Fix").unwrap();
         assert!(!ran.window && !ran.stopped);
         assert!(ran.output.eq_ignore_ascii_case(&std::env::var("COMPUTERNAME").unwrap()), "{}", ran.output);
-        let ran = launch(&mut held.copy_into(&ellen).unwrap(), &ellen, "Fix").unwrap();
+        let ran = launch(&mut held.copy_into(&ellen).unwrap(), &ellen, &[], "Fix").unwrap();
         assert!(ran.output.eq_ignore_ascii_case(&std::env::var("COMPUTERNAME").unwrap()), "{}", ran.output);
     }
 

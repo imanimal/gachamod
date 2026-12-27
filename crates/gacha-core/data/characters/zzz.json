@@ -1,12 +1,12 @@
 {
   "about": "Other names for Zenless Zone Zero agents. name: GameBanana's category name. ids: in-game agent ids. aka: short names, in-game file names (Anbi), optimizer keys, other spellings and other languages. Names that only differ in spaces, case or punctuation match without being listed. See docs/spec.md, Characters.",
   "groups": [
-    { "name": "Proxy", "members": ["Wise", "Belle"], "aka": ["Proxies", "Phaethon"] }
+    { "name": "Proxy", "members": ["Wise", "Belle"], "aka": ["MC", "Main Character", "Protagonist", "Proxies", "Phaethon"] }
   ],
   "skip": [],
   "characters": [
-    { "name": "Wise", "aka": ["哲"] },
-    { "name": "Belle", "aka": ["铃", "リン"] },
+    { "name": "Wise", "aka": ["Male MC", "MC Male", "MMC", "Male Proxy", "哲"] },
+    { "name": "Belle", "aka": ["Female MC", "MC Female", "FMC", "Female Proxy", "铃", "リン"] },
     { "name": "Alexandrina Sebastiane", "ids": ["1211"], "aka": ["Rina", "丽娜", "リナ", "리나"] },
     { "name": "Alice Thymefield", "ids": ["1401"], "aka": ["Alice", "爱丽丝", "アリス", "앨리스"] },
     { "name": "Anby Demara", "ids": ["1011"], "aka": ["Anby", "Anbi", "安比", "アンビー", "엔비"] },

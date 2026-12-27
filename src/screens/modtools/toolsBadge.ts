@@ -1,9 +1,8 @@
-// The red count of new problems on Mods in the sidebar and on Mods' Problems tab: broken parts of mods that are on,
-// conflicts between mods that are on, and mods a game update broke that need a fixer or their author, for the current
-// game, that haven't been looked at yet. Warnings never count. ModtoolsOverlays.tsx and the panels each report the
+// Which problems are new: broken parts of mods that are on, conflicts between mods that are on, and mods a game update broke
+// that need a fixer or their author, for the current game, that haven't been looked at yet. While To fix has one of them, the
+// number on Mods is red (fixes/found.ts). Warnings are never new. fixes/ProblemsNow.tsx and the panels each report the
 // part they loaded, as one key per problem, conflict or broken mod. Opening the Problems tab marks all of it as seen,
-// and a mod's details mark what is about that mod, so the count is only about what is new and a problem that can't be
-// fixed doesn't sit there forever. Also the actions the problem lists share. Owner: MODTOOLS area.
+// and a mod's details mark what is about that mod. Also the actions the problem lists share. Owner: MODTOOLS area.
 import { useSyncExternalStore } from "react";
 import { backups, library, modtools, type ConflictGroup, type GameId } from "../../lib/api";
 import { oxford } from "../../lib/notes";
@@ -11,12 +10,16 @@ import { jsonPref } from "../../lib/prefs";
 import { currentGame, currentRoute, emitApp } from "../../lib/store";
 import { record } from "../../lib/history";
 import { t, tb, tn } from "../../lib/i18n";
+import type { Card } from "../fixes/cards";
 import { flips } from "../library/data";
 
 type Part = "conflicts" | "problems" | "fixes";
 const parts: Record<Part, string[]> = { conflicts: [], problems: [], fixes: [] };
 const allKeys = () => [...parts.conflicts, ...parts.problems, ...parts.fixes];
 let forGame: GameId | null = null;
+/** The parts that were reported for this game. Of the others nobody knows yet what is gone. */
+const told = new Set<Part>();
+const partOf = (key: string): Part => (key.startsWith("c|") ? "conflicts" : key.startsWith("p|") ? "problems" : "fixes");
 /** Keys already looked at, per game. The name is from when the count was on Tools. */
 const seenPref = jsonPref<Record<string, string[]>>("tools.seen", {});
 
@@ -27,17 +30,22 @@ export const problemSeenKey = (modId: string, id: string) => `p|${modId}|${id}`;
 /** A mod a game update broke. */
 export const fixSeenKey = (modId: string) => `f|${modId}`;
 
-let fresh = 0;
+let fresh: readonly string[] = [];
 const subs = new Set<() => void>();
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-/** How many new broken things the current game has: the red count on Mods and on its Problems tab. */
-export const useProblemsCount = () => useSyncExternalStore(subscribe, () => fresh);
+/** The keys of the current game's new broken things. */
+export const useNewProblems = () => useSyncExternalStore(subscribe, () => fresh);
+/** Is a key about this mod? */
+const isAbout = (key: string, modId: string) => (key.startsWith("c|") ? key.slice(2).split("+").includes(modId) : key.split("|")[1] === modId);
+/** Does a card of Mods › Problems have one of the new things? */
+export const hasNew = (c: Card, keys: readonly string[]): boolean =>
+  c.type === "conflict" ? keys.includes(conflictKey(c.group)) : c.type === "mod" && keys.some((k) => !k.startsWith("c|") && isAbout(k, c.modId));
 
 function show() {
   if (!forGame) return;
   const seen = new Set(seenPref.get()[forGame] ?? []);
-  const n = allKeys().filter((k) => !seen.has(k)).length;
-  if (n !== fresh) { fresh = n; subs.forEach((f) => f()); }
+  const now = allKeys().filter((k) => !seen.has(k));
+  if (now.join("\n") !== fresh.join("\n")) { fresh = now; subs.forEach((f) => f()); }
 }
 
 /** Save what has been looked at. Keys of things that are gone are dropped, so one that comes back counts again. */
@@ -45,22 +53,23 @@ function markSeen(game: GameId, pick: (key: string) => boolean) {
   if (forGame !== game) return;
   const now = allKeys();
   const before = seenPref.get()[game] ?? [];
-  const next = now.filter((k) => before.includes(k) || pick(k));
+  const next = [...before.filter((k) => !told.has(partOf(k))), ...now.filter((k) => before.includes(k) || pick(k))];
   if (next.length === before.length && next.every((k) => before.includes(k))) return;
   void seenPref.set({ ...seenPref.get(), [game]: next }).then(show);
 }
 
-/** Mods' Problems tab is showing. It lists everything the count has, so all of it has been seen. */
+/** Mods' Problems tab is showing. It lists everything there is, so all of it has been seen. */
 export const markProblemsSeen = (game: GameId) => markSeen(game, () => true);
 /** A mod's details are open: its problems, conflicts and game update breakage have been seen. */
 export const markModSeen = (game: GameId, modId: string) =>
-  markSeen(game, (k) => (k.startsWith("c|") ? k.slice(2).split("+").includes(modId) : k.split("|")[1] === modId));
+  markSeen(game, (k) => isAbout(k, modId));
 
-/** Report one part of the count. Results for a game that is no longer current are ignored. */
+/** Report one part of what is wrong. Results for a game that is no longer current are ignored. */
 export function setProblemsCount(game: GameId, part: Part, keys: string[]) {
   if (currentGame()?.id !== game) return;
-  if (forGame !== game) { parts.conflicts = []; parts.problems = []; parts.fixes = []; forGame = game; }
+  if (forGame !== game) { parts.conflicts = []; parts.problems = []; parts.fixes = []; told.clear(); forGame = game; }
   parts[part] = keys;
+  told.add(part);
   void seenPref.ready.then(() => {
     if (forGame !== game) return;
     const r = currentRoute();

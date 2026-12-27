@@ -10,13 +10,16 @@
 //   both sticks pressed in (L3+R3)   back to the last theme, the way out of one that breaks the app
 // Owner: SHELL area.
 // It reads the pad only while this window has focus, so a pad used in the game never moves the app, and it polls
-// only while a pad is connected and the window has focus.
-import { focusSearch, focusToast, topLayer } from "./keys";
+// only while a pad is connected and the window has focus. lib/pad.ts knows whose pad it is and whether it's in use,
+// and ui/Pad.tsx draws its buttons.
+import { focusSearch, focusToast } from "./keys";
+import { topLayer } from "./layers";
 import { konamiPress } from "./fun";
 import { glide } from "./smoothScroll";
 import { reloadInGame } from "./reload";
 import { pressed } from "./clickWait";
 import { t } from "./i18n";
+import { padUsed, watchPad } from "./pad";
 import { nope } from "../ui/motion";
 import { toast } from "../ui/toast";
 
@@ -45,6 +48,28 @@ function candidates(): HTMLElement[] {
   });
 }
 
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+/** Which of `boxes` lies nearest to `a` in a direction, or -1. Beside the way counts more than along it, and a box as wide
+ *  as the page isn't beside a small one it lies under, wherever its middle is. */
+export function nearestBox(a: Box, boxes: Box[], dx: number, dy: number): number {
+  const mid = (from: number, to: number) => (from + to) / 2;
+  let best = -1, score = Infinity;
+  boxes.forEach((b, i) => {
+    const h = mid(b.left, b.right) - mid(a.left, a.right), v = mid(b.top, b.bottom) - mid(a.top, a.bottom);
+    const along = dx ? h * dx : v * dy;
+    if (along <= 4) return;
+    const gap = dx ? Math.max(b.top - a.bottom, a.top - b.bottom, 0) : Math.max(b.left - a.right, a.left - b.right, 0);
+    // next to it, the other way: the list beside a tall card isn't below it because its middle is a little lower
+    const past = dx > 0 ? b.left - a.right : dx < 0 ? a.left - b.right : dy > 0 ? b.top - a.bottom : a.top - b.bottom;
+    if (gap > 0 && past < -4) return;
+    // how far its span is from the middle of `a`; between two that both reach there, the one whose middle is closer
+    const at = dx ? mid(a.top, a.bottom) : mid(a.left, a.right), off = dx ? Math.max(b.top - at, at - b.bottom, 0) : Math.max(b.left - at, at - b.right, 0);
+    const s = along + gap * 2.2 + off * .3 + Math.abs(dx ? v : h) * .02;
+    if (s < score) { score = s; best = i; }
+  });
+  return best;
+}
+
 /** Move focus to the nearest focusable thing in a direction. */
 export function moveFocus(dx: number, dy: number) {
   const frame = extFrame(document.activeElement);
@@ -56,17 +81,8 @@ export function moveFocus(dx: number, dy: number) {
 export function moveFocusFrom(cur: HTMLElement | null, dx: number, dy: number) {
   const list = candidates();
   if (!cur || cur === document.body || !list.includes(cur)) { (list.find((e) => e.closest(".app .view")) ?? list[0])?.focus(); return; }
-  const a = shown(cur).getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
-  let best: HTMLElement | null = null, score = Infinity;
-  for (const el of list) {
-    if (el === cur) continue;
-    const b = shown(el).getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
-    const along = dx ? (bx - ax) * dx : (by - ay) * dy;
-    if (along <= 4) continue;
-    const across = dx ? Math.abs(by - ay) : Math.abs(bx - ax);
-    const s = along + across * 2.2;
-    if (s < score) { score = s; best = el; }
-  }
+  const others = list.filter((el) => el !== cur);
+  const best = others[nearestBox(shown(cur).getBoundingClientRect(), others.map((el) => shown(el).getBoundingClientRect()), dx, dy)];
   if (best) {
     best.focus({ preventScroll: true });
     shown(best).scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -113,7 +129,7 @@ export function installGamepad(opts: {
     const b = (i: number) => !!pad.buttons[i]?.pressed;
     const ax = (i: number) => pad.axes[i] ?? 0;
     const used = pad.buttons.some((x) => x.pressed) || pad.axes.some((v) => Math.abs(v) > 0.5);
-    if (used) document.documentElement.classList.add("kbd", "pad");
+    if (used) { document.documentElement.classList.add("kbd", "pad"); padUsed(pad.id); }
     press("up", now, b(12) || ax(1) < -0.6, () => moveFocus(0, -1), true);
     press("down", now, b(13) || ax(1) > 0.6, () => moveFocus(0, 1), true);
     press("left", now, b(14) || ax(0) < -0.6, () => moveFocus(-1, 0), true);
@@ -159,9 +175,11 @@ export function installGamepad(opts: {
   window.addEventListener("gamepaddisconnected", stop);
   window.addEventListener("focus", start);
   document.addEventListener("focusin", start);
+  const offPad = watchPad();
   start();
   return () => {
     halt();
+    offPad();
     window.removeEventListener("gamepadconnected", run);
     window.removeEventListener("gamepaddisconnected", stop);
     window.removeEventListener("focus", start);

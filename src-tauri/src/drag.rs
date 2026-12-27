@@ -9,11 +9,12 @@
 //! copy the queue kept is linked instead). Anything in `out` older than a day goes at the next drag out or fetch.
 //! Before the drag starts the window hears "drag-out" with the paths, so a drop back on gachamod itself is known as
 //! its own (DropZone) and not installed again. Linux has no drag out yet. Owner: dnd.
+use crate::pace::Teller;
 use crate::state::{blocking, AppState};
 use gacha_core::{download, install, library, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 /// Heard before the drag starts: the paths handed to Windows.
@@ -94,12 +95,9 @@ pub async fn drag_fetch(app: AppHandle, st: State<'_, AppState>, req: FetchReq) 
     if !(url.starts_with("https://") || url.starts_with("http://")) { return Err(Error::Invalid("The mod's file has no download link".into())); }
     let switch = Some(&download::GAMEBANANA);
     let file_id = req.file_id;
-    let mut last = Instant::now() - Duration::from_secs(1);
+    let to = Teller::new(&app, EVENT_FETCH);
     let got = download::download_noting(&st.http, &url, &dir, &name, switch, md5.as_deref(), |received, total| {
-        if last.elapsed() >= Duration::from_millis(125) || total == Some(received) {
-            last = Instant::now();
-            let _ = app.emit(EVENT_FETCH, Fetching { file_id, received, total: total.or((size > 0).then_some(size)) });
-        }
+        to.tell("", total == Some(received), Fetching { file_id, received, total: total.or((size > 0).then_some(size)) });
         true
     }, |_| {}).await?;
     Ok(got.path.to_string_lossy().into_owned())
@@ -132,7 +130,7 @@ fn linked_copy(out: &Path, id: &str, folder: &Path) -> Option<PathBuf> {
         for e in std::fs::read_dir(from)? {
             let e = e?;
             let kind = e.file_type()?;
-            if (top && e.file_name() == gacha_core::model::SIDECAR_FILE) || gacha_core::shaders::is_copy(&e.path()) { continue; }
+            if (top && e.file_name().to_string_lossy().starts_with(gacha_core::model::SIDECAR_FILE)) || gacha_core::shaders::is_copy(&e.path()) { continue; }
             if kind.is_dir() { link_tree(&e.path(), &to.join(e.file_name()), false)?; }
             else if kind.is_file() { std::fs::hard_link(e.path(), to.join(e.file_name()))?; }
         }

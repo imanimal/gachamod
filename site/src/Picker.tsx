@@ -17,13 +17,13 @@ export default function Picker({ picked, from, onPick }: { picked: Look | null; 
         {PICKS.map((l, i) => (
           <span key={l.id} data-drop style={beat(from + i * 0.7)}>
             <button type="button" className={l === picked ? "pick on" : "pick"} aria-pressed={l === picked} aria-label={l.name}
-              data-metal="icon" onClick={() => onPick(l === picked ? null : l)} onPointerEnter={() => setPointed(l)} onPointerLeave={() => setPointed(null)}>
+              data-metal="icon" data-plain={l === DEFAULT_LOOK ? "" : undefined} onClick={() => onPick(l === picked ? null : l)} onPointerEnter={() => setPointed(l)} onPointerLeave={() => setPointed(null)}>
               {l === DEFAULT_LOOK ? <span className="pick-own" style={{ "--lid": l.lid } as CSSProperties}><Capsule /></span> : <img src={icons[l.id]} alt="" width={48} height={48} decoding="async" draggable={false} />}
             </button>
           </span>
         ))}
       </div>
-      <p className="pick-name" data-rise style={beat(from + PICKS.length * 0.7)}>{named?.name ?? "Pick your game"}</p>
+      <p className="pick-name" data-rise style={beat(from + PICKS.length * 0.7)}>{named?.name ?? "\u00a0"}</p>
     </div>
   );
 }

@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https: asset: http://asset.localhost; media-src 'self' https: asset: http://asset.localhost; frame-src http://gmext.localhost gmext:; style-src 'self' 'unsafe-inline'; font-src 'self' data: https:; connect-src ipc: http://ipc.localhost https://raw.githubusercontent.com https://fonts.googleapis.com https://gamebanana.com https://*.gamebanana.com https://api.github.com https://*.fandom.com https://*.wiki.gg https://iopwiki.com https://itunes.apple.com; base-uri 'self'; form-action 'self'; object-src 'none'",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob: https: asset: http://asset.localhost; media-src 'self' https: asset: http://asset.localhost; frame-src http://gmext.localhost gmext:; style-src 'self' 'unsafe-inline'; font-src 'self' data: https:; connect-src 'self' ipc: http://ipc.localhost https://raw.githubusercontent.com https://fonts.googleapis.com https://gamebanana.com https://*.gamebanana.com https://api.github.com https://*.fandom.com https://*.wiki.gg https://iopwiki.com https://itunes.apple.com; base-uri 'self'; form-action 'self'; object-src 'none'",
       "assetProtocol": { "enable": true, "scope": ["**"] }
     }
   },
@@ -55,7 +55,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE4NUFFRTkyRERGQkE2QzcKUldUSHB2dmRrdTVhR08raXVTRFNDODZjZW9UNnNCbDNBeE10ZURTejlKZFFVb0piejRmTWdZQVMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4RThDNjRENkEyQzlCMTAKUldRUW15eHFUY2JvU0tXMnRpTnkzMWtUcWlmV0dGZllRbGZtZlQybzFJV3BFdU91dllvNWxPbnUK",
       "endpoints": ["https://github.com/imanimal/gachamod/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

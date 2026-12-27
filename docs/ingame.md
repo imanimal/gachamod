@@ -39,7 +39,7 @@ real game before we depend on them (list in section 9).
 - Small sidecar files in group and mod folders: `groupname`, `modname`, `selectedindex`, `fav`, icon images, and flag files
   (`modforced`, `modsyntaxerrorremoved`, `modunoptimized`, `modnamespaced`).
 - Removed mods move to `Mods\DISABLED_MANAGED_REMOVED`. A mod folder starting with `disabled` is skipped by 3DMigoto and by NRMM.
-- Slot 0 of every group is "None": nothing from that group is active.
+- Slot 0 of every group is "No skin": nothing from that group is active.
 
 ### 2.2 What it changes in a mod's .ini
 
@@ -489,7 +489,9 @@ Reloading by itself (2026-12-23, `devtools/reloads.rs`; on unless `<game>.autoRe
 the player expects it. That is a change made in the menu over the game (`mark_changed` or `mark_toggled` while it is open),
 "Show in game" (`live_pick`, `reloads::ask`), and a profile switch that can't show without one (`owe_reload`; not for a
 change that waited before the switch). A fix, an install, an option or a key changed in gachamod's window, a download that
-finishes and a repair at a scan (`mark_behind`) wait for the player's own reload key, and the title bar says which.
+finishes and a repair at a scan (`mark_behind`) wait for the player's own reload key, and the title bar says which. The message after an
+install has "Load it now" and the tickbox "Always load" (owner, 2026-12-26; `reload.installs`, also in Settings, In game): then installs load by
+themselves, once for all of them when no download of that game is under way any more (`loadOnceDone`). Ticked, this one loads and its message goes.
 - Made in the menu over the game: 1.2 s after the last one, so three mods in a row are one reload. The menu stays open and
   the cursor free (`takes_keys_from_menu`; with an older loader it waits for the menu to close). Closing the menu before
   that reloads at once.
@@ -520,16 +522,14 @@ what the character wears instead (`not_showing`).
 
 Zenless Zone Zero and Genshin Impact are the games the drawn menu was checked in (`live::CHECKED`). The user confirmed
 Genshin Impact on 2026-11-16, and it joined `CHECKED` that day. Switching in game itself (groups, Every character, the
-window over the game on F7) works in every game and Tools shows the page in all of them; it stays off by default
-outside those two.
+window over the game on F7) works in every game, is on by default, and Tools shows the page in all of them.
 
 Honkai: Star Rail and Honkai Impact 3rd have the drawn menu too since 2026-11-16 (`live::SIMILAR`,
 `live::drawn_menu_open`), without anyone having tried it there: Genshin Impact worked at the first try, and these two
-draw the same way (miHoYo's Unity engine, an XXMI importer of GIMI's line, hook injection). Switching in game stays
-off by default in them. Wuthering Waves (Unreal) and Endfield load by direct injection through WWMI's line, so they
+draw the same way (miHoYo's Unity engine, an XXMI importer of GIMI's line, hook injection). Wuthering Waves (Unreal) and Endfield load by direct injection through WWMI's line, so they
 wait for a report from Test the in-game menu.
 
-In the remaining games only the drawn menu is a tester option (setting `ui.testerOk`, `live::TESTER`, Settings >
+In the remaining games only the drawn menu is a tester option, which a release doesn't have (`src/lib/testing.ts`; setting `ui.testerOk`, `live::TESTER`, Settings >
 Feedback, privacy and logs; `live::allowed`). Turning tester options on asks first (`ingame/TesterConfirm.tsx`): the
 drawn menu's pictures load with the mods, so mods load slower and use more memory. The older `ui.tester` was set
 without that question and isn't read since 2026-11-16. Without tester options live.ini gets no drawn menu, the panel
@@ -544,10 +544,131 @@ every mod that has a character, has an ini and isn't a sub-mod goes live, and ne
 character comes out and keeps the skin it shows, and the menu settings are hidden, since the key does nothing then. A
 mod taken out by hand is kept in the store's `out` list and stays out until the switch is turned on again.
 
-It is on by default in the checked games. `live::on_start` turns it on once per game (`<game>.liveAllSet` marks that it
-did), also where it was off: 0.1.1-beta.3 took live characters apart and turned it off without asking, and that left F7
-with nothing to open. After that only the player turns it off. Genshin Impact gets that one turn-on at the first start
-after it joined `CHECKED`.
+It is on by default in every game that can (the owner, 2026-12-24: "f7 is vital"). `live::on_start` turns it on once per game that is
+set up (`<game>.liveAllSet` marks that it did), and `live::on_by_default` does before the first scan of a game set up later. In the
+checked games also where it was off: 0.1.1-beta.3 took live characters apart and turned it off without asking, and that left F7
+with nothing to open. In the others an "off" from before is the player's own and stays. After that only the player turns it off.
+Silver Palace and Neverness read their mods only when they start. A program in the game switches them there (paks.rs, `switches`):
+Silverium and Anomaly. `settings/SkinKey.tsx` offers it once per game, at the first Play with a mod on, and Settings, In game has the
+switch. Without it F7 still opens as soon as the game has a mod, and says that a change shows at the next start.
+
+### Who is played and who is drawn in Silver Palace (paks/silverium.rs)
+
+Silverium has no question for it, so gachamod's own build of its runtime goes in under the same name (`silverium::OWN`, source and changes in
+`third-party/silverium`, CC0). It is loaded from `main` on GitHub at Play, checked by its sha. Until it is there, or without internet,
+Silverium's own goes in: mods switch the same, and nobody is marked in F7.
+
+- The pipe answers `{"cmd":"who"}`: the class of what the player moves (LocalPlayer, PlayerController, Pawn) and the packages of the models
+  attached to it. The class needn't tell them apart (the game's own list of classes only has `SPCharacter`), the models do: they are in
+  `/Game/ArtRes/CharRes/Hero/<name>/`, and the folder with the most parts is who is played (`who_in`, `heroes_in`).
+- The names differ from the ones players know: Lisa is Captain Kaboom, Guna Gucia, Rosy Red Rose, Faessy Feys, Ashley Cinderella, Cynthia
+  Cynthia II (`aka` in `data/characters/sp.json`). Checked against the installed game 1.0.1: its `.utoc` files hide the names, but the
+  number of each package is the hash of its name, and the one of each character's body is among them.
+- The runtime reads on the pipe's thread with its own guards, without a hook and without waiting for the game's thread, and each question has a
+  line of its own: a mod switch never waits for it. An answer that isn't one (`"ok":false`) leaves the last one standing for four seconds.
+- gachamod.log: `sp: on screen: <who>. The player moves <class (models)>, drawn: <models>` whenever it changes, `[...]` with the first models
+  when none is a hero's, and `sp: no word on who is played: <reason>` once for each reason. `SilveriumRuntime.log` beside the game's exe:
+  `[Who] Ready ...`.
+- Tested without the game (2026-12-25): the runtime's code against a made-up Unreal world in one program (`work/build/tools/silverium-who-test.cpp`:
+  no engine, no player, characters, a car, wrong memory, and 60,000 questions while the player was torn down: 94 said so, none was wrong, 0.04 ms
+  each), gachamod's side with a stand-in pipe. Seen in the game the same day, for Munin.
+
+Who is on screen (`drawn`, since the build `gachamod2`) comes from the renderer's own marks, so it is the same everywhere: the world, a fight, a
+film rendered live, a character's page.
+
+- Unreal's renderer writes the world's time into each component it draws: `LastRenderTime`, and `LastRenderTimeOnScreen` only when it was on
+  screen (both float, in `FPrimitiveSceneInfoData`, says Epic's API page for 5.4, and not where in the component that is). They aren't in the
+  engine's own lists, so no name leads to them.
+- How the place is found: the sizes of the classes (`UStruct::PropertiesSize` at 0x58, proven by Object's 0x28) say which bytes are
+  UPrimitiveComponent's own. A component's world is the one pointer of UActorComponent to an object of the engine's class World. In the world
+  four doubles in a row are TimeSeconds, UnpausedTimeSeconds, RealTimeSeconds and AudioTimeSeconds (UE4SS's table for 5.4 has them at 0x6C0),
+  told by how they go between two questions. Then two floats side by side that both go along with TimeSeconds, found three times or more and
+  always at the same place, and with a time or -1000 (never drawn) there on every other mesh looked at. Anything else: `drawn` is left out,
+  and the log says why. The older of the two floats counts, so it doesn't matter which is which.
+- Any mesh with bones can prove it, not only the player's: a film or a menu can be the first thing that is asked about.
+- Drawn is a stamp not more than 0.35 s and three frames behind its world's clock. A paused world's clock stands still: then it has to be the time
+  since the last question. A world whose real time stands still too isn't kept up: it counts only while the whole game stands still (the
+  last picture stays). Someone drawn in a world that goes on hides those of a paused one, which is behind that menu.
+- The list of all objects is gone through at each question, but only what is new at its place is looked at, and one in 32 of the rest. The first
+  time takes longer and stops after 0.2 s, the next question goes on from there and looks at none twice before it is through. `drawn` reads
+  with ReadProcessMemory on its own process: VirtualQuery before each read, as in the rest of the runtime, takes 0.7 ms for an address in an area
+  of 128 MB, and with half a million objects it never got through (2026-12-25).
+- Known gaps: whoever was in the last picture before a pause counts until it ends, also when a menu hides them then. An NPC with a hero's model counts
+  as that hero. With hardware ray tracing on Unreal also stamps meshes near the camera that aren't in the picture
+  (`r.RayTracing.DynamicGeometryLastRenderTimeUpdateDistance`).
+- Tested without the game (2026-12-26, the same test program): films, menus, pause, loading, slow motion, an engine built another way, 3,000
+  questions while the world was torn down (0 wrong), and half a million objects: known after two questions, then 16 ms each on the pipe's thread.
+- NOT SEEN IN THE GAME: all of `drawn`. `SilveriumRuntime.log` says `[Who] Drawn known in <n> ms: +0x<place> ...` or
+  `[Who] Drawn not known: <why>`, and after 20 questions `[Who] Drawn takes <n> ms a question`. Whether a page that draws its character into a
+  picture of its own (a scene capture) sets the stamp for the screen shows only there.
+
+### Anomaly (Neverness, paks/anomaly.rs)
+
+What only its source says (3.2.1, read 2026-12-24):
+
+- The redraw is in the plugin "Mod Manager", not in the core: it looks once a second for mods that went on or off. The core alone
+  mounts and unmounts, and nothing on screen changes. So that plugin comes along, the other 48 don't.
+- Without any plugin the core hooks the game's damage functions when its profile has the feature `nte.combat`, and it looks up every
+  symbol in there whether a feature uses it or not. So gachamod writes a profile of its own into `profiles-local` with the nine features mods
+  need (`FEATURES`) and only their symbols, and the bundled one never goes into the game: with it there, one that doesn't parse would be
+  passed over for it.
+- Three ways in: dwmapi.dll beside the exe (Windows loads it), attaching at the start and attaching later. The last two map the core
+  by hand past the anti-cheat: not used, and AnomalyLauncher.exe isn't brought.
+- Left out of the package, each with a way without it in the source: CONTACT, the themes and their pictures, assets/mod-groups, the
+  English texts (built in), and for anyone not in Chinese the 16 MB font. The notes have to be there: without them the question stays
+  up and can't be answered with anything to read.
+- Usage counts are on by default (`[Telemetry]`), and a plugin list loads from GitHub. Both are off in the settings gachamod writes.
+- Its first-run notes are a question to the player ("I have read and accept these notes"). gachamod doesn't answer it. The answer is in
+  `config/platform-settings.json`, which `take_out` keeps in gachamod's folder and `place` puts back, so it's asked once.
+- One mod that changes the layout of the game's own Blueprint classes (`worldReloadPending`) keeps every new mod out, also at the start.
+  `show` then lets them in one by one. (Their main branch does that itself since 2026-12-24, so the release after 3.2.1 will.) Such a
+  mod needs "Reload world" in Anomaly's window, and after that nothing switches without another one (`fullFidelity`) until the game
+  closes, so gachamod sends the player to a start without Anomaly instead.
+- It silently leaves out anything named like a tank ("tank", "panzer", Vehicle_045), a "tank top" too. So a set that changes no vehicle goes in
+  under a name without those letters in a row (`no_tank`). A real tank counts as not in the game.
+- The pipe `\\.\pipe\LOCAL\Anomaly-<pid>` also takes commands that write to the game's memory, from any program of this Windows user.
+- That pipe has one end, closed and made anew after every answer. For a moment there is none, and a question right then finds no pipe: `tool::ask`
+  tries again for 150 ms (`GAP`), and no answer leaves the last one standing (`ask_who_plays`).
+- Who is drawn (`Seen.drawn`) comes from gachamod's build of the plugin (gachamod2 on), not from the pipe: a plugin can't add a question to
+  that (3.2.1's `Analyzer::Execute` is a fixed list; `anomaly.ipc` is between plugins, web and MCP need their servers on). Both see a page of
+  1 KB memory, `Local\gachamod-nte-screen-<pid>` (`anomaly::Board`, `on_screen.hpp`): gachamod writes when it asks, the plugin the names. No page is
+  an older plugin: nobody is said to be drawn, and the played one counts as before.
+- How it knows, per model whose mesh lies in `/Player/<number>_<name>/` (an outfit has its own folder there: `051_female_fashion2`):
+  `PrimitiveComponent:WasRecentlyRendered` (the world's clock, which stands while a menu pauses the game: `EPausedGameType::PG_OpenUI`; shadows
+  count) and `Actor:WasRecentlyRenderedOnScreen(Frames)`, which Epic doesn't document: the game's own, it seems. A character's page has an `HTPreviewActor`
+  with a camera of its own (`CaptureComponent`), so there the first answer counts until the second has said yes for a menu once, and a menu's
+  characters stand alone. Without the second answer: what lies in front of the camera. The rules are in `on_screen_rules.hpp`, with their checks.
+  Names and parameters of those functions are the installed game's own (its `global.utoc` and the tables in HTGame.exe, 2026-12-25).
+- A question looks at the models found before, and searches for them again after 0.9 s at the earliest, later where that is slow. About 0.1 ms
+  of a frame, the search in one. The first failure inside the game ends it for the run (`onscreen=off ...`), and gachamod shows the played one.
+- Not seen in the game yet. `logs/anomaly-runtime.jsonl` gets a line for each change while F7 is open: `onscreen=051_female,036_zankou models=7
+  of-menus=0 timed=2 timed-menus=0 framed=2 framed-menus=0 frames-known=world camera=yes searched=1843 search-us=.. all-us=.. longest-frame-us=..`.
+  On a character's page `of-menus` must be over 0 and `timed-menus` too: if only that is 0, the menu's camera doesn't count as drawing.
+- The mods are in `<data>/anomaly/mods`, not in `~mods`: the game would look at them itself when it starts, with its check on.
+- All mods lie there, the ones that are off too (as links, `Job::lay`; not from another drive, where they would be copies), and
+  `config/pak-mods.json` says which are off. A click changes that file only. The plugin draws one mod again when that one goes on or
+  off, but every mod that is on when a file comes or goes, and one it can't draw stops them all: the skin on screen stays as it was.
+- gachamod's own build of that plugin goes in instead (`anomaly::OWN`, source and changes in `third-party/anomaly`): it draws Zero (F) out of
+  her own look and back, tries each character alone only when all together didn't work, and writes `refresh=<result>` for every redraw.
+  Those lines are in `logs/anomaly-runtime.jsonl` only, not in the `.log`; gachamod.log gets them ("Anomaly drew again: ..."). Seen to
+  work by the owner on 2026-12-25 (first build; the one look for all characters is newer).
+- It is loaded from `main` on GitHub at Play, checked by its sha. Until it is there, or without internet, the build before stays (`anomaly::OWN`
+  knows both; it draws the same, and can't say who is drawn), or Anomaly's own goes in. With
+  that one `Game::show` sends each character's sets by themselves, 1.5 s apart, six looks at most (`steps`), since one it can't draw keeps
+  all the others from it, and Zero (F) only changes from one mod to another: the player hears that at such a switch
+  (`checks::zero_stays`) and in Settings, In game (`SwitcherStatus.draws_all`).
+- Time (owner's PC, 2026-12-25): the game reads each new set whole once in a run, 8 to 9 ms for each MB, and draws again within a second.
+  `anomaly::takes` says that ahead and follows how long the last ones took. `switcher_shown` waits until the game has drawn, with that as its
+  progress: the ring in F7, the bottom line with the seconds left, the title bar in the app. A click is done, and the menu closes, only then.
+- A switcher that is busy with the last change is asked again for 20 s, and a change that still got no answer goes round until the game has it (`tool::greet`, `Synced::missed`). Nothing counts as done before the game says so. Nothing else may ask it slow questions: a look at all its objects takes a second each and once kept a change out.
+
+Its issue 149 has a player's run of 3.1.3 in the game of 2026-12-04, loaded four seconds after the start: every feature gachamod keeps
+worked, and so did the ones for fights.
+
+First run in the real game on 2026-12-25: the game started with dwmapi.dll there and ran on, "local-override" was taken, ten sets were in
+at the start, and one went out at a click in F7. The skin on screen didn't change, though (then still with files that came and went). Only
+the real game can show: that F7 changes a skin on screen within about two seconds; the same with two skins of one character; a mod for the menus; Play without mods leaves no `Anomaly` folder in Win64; ReShade
+beside it.
 
 Buffer sizes: a mod with more vertices than the game's model has `[TextureOverride...VertexLimitRaise]` sections with
 `override_vertex_count` and `override_byte_stride`. The loader reads those when it first meets the buffer, not when a
@@ -605,9 +726,18 @@ game forward, and the window hides when it loses focus. Esc, the menu key and B 
 the app: the menu window is made again whenever its key is pressed, and would otherwise keep the app running with no
 window to close.
 
-The menu has three tabs (Tab, Shift+Tab or the bumpers switch):
+The menu has six tabs (Tab, Shift+Tab or the bumpers switch), Keys (below) among them:
 
 - My mods: the characters and their skins, as above.
+- Profiles: a click switches. The pencil opens one: its name, and its mods as the same tiles as on My mods, by character,
+  with a tick on the ones in it. Each press is saved. On the profile in use it is the press on My mods, on another one only
+  the list changes. A mod that goes in takes the place of the ones it would turn off; Shift keeps them. New ones are made
+  from the mods on now or with none. Esc and B end the name first, then the open profile, then the menu.
+- Problems: the app's own page (`library/Problems.tsx` with `menu`), with the number of what can be fixed on the tab. What only gachamod's
+  window can do isn't offered here: the fixers' drawer, other games, renaming, sharing and deleting. What is wrong also stands on the mods
+  themselves (`fixes/marks.ts`): "Broken" or "Conflict" on the picture and the sentence under the name, on My mods and in a profile, a
+  sign beside the character for what is on, and the sentence with its buttons in a mod's details. Both windows get it from
+  `fixes/ProblemsNow.tsx`. The menu reads nothing from the disk for it before it was open once, nor while it's closed.
 - Browse: the app's own GameBanana browser (`browse/GbBrowser.tsx`), not a copy of it. Every sort, Trending, the
   Filters button (type, category, creators you follow, mods you have, mods for adults, saved filters), the character
   row, and more mods as the list scrolls. A card opens the mod's page (`browse/ModDrawer.tsx`: pictures, files with
@@ -618,11 +748,13 @@ The menu has three tabs (Tab, Shift+Tab or the bumpers switch):
 How the app's parts run in this window: it has a page history of its own (`lib/store.ts`; `isMenuWindow` keeps it
 from changing the game and page the app opens on). A tab is a view (`library`, `browse`, `downloads`), a mod's page
 is a numeric `modId`, a creator's page is `user`. `go({ view: "library", modId })` (a card's Installed tag, a toast's
-Open) shows that mod's details in My mods. A character's name shows their skins in My mods, or their mods in Browse
+Open) shows that mod's details in My mods. A character's name on a card in Browse shows their mods there. Elsewhere it shows their skins in My mods, or their mods in Browse
 when they have none. Any other page (Settings, Tools) and the AI helper open in gachamod's own window
 (`overlay_open_app`, event `app-go`), which comes to the front, so the menu closes. The button next to Close does the
-same for the page showing. The menu also shows the backend's messages ("Installed X") with Open; turning a new mod on
-stays with the app's own window (`library/afterInstall.ts`), so it isn't done twice.
+same for the page showing. An install is one window's: it turns the mod on, says so and
+loads it (`library/installSays.ts`, the same code in both). The menu does what was downloaded in it, also once it's closed, and
+everything while gachamod's own window is closed (`ToastEvent.menu`, background.rs `say`). The rest is the app's window's, and the menu
+only shows the message. "Always load" is one setting for both. In the open menu an install loads by itself with "Reload automatically" on.
 
 The bottom row holds the menu's own settings, kept as app settings:
 
@@ -689,10 +821,11 @@ that, and then a message says to set its window mode to borderless, with a butto
 - `menu0.dds`: the list of characters, one row each, when there are two or more. Two halves the same way.
 - `menu.dds`: the two footers with the key hints, then a strip with the up and down arrows, the same arrows lit, the
   check mark, the check mark for the picked row and the scroll bar's round ends (`Layout::arrow_u`, `chk_u`, `cap_u`).
-  In Zenless Zone Zero two more strips follow: the list's top corners and its bottom corners.
+  In Zenless Zone Zero two more strips follow: the list's top corners and its bottom corners. Last, while a controller may work
+  the menu, the same three footers with its buttons (`pad_feet_v`, drawn by live/menu/pad.rs in the shapes of `ui/padGlyphs.ts`).
 - `menu.json`: a hash per picture, so only pictures whose names or previews changed are made again.
 
-The menu's own words ("None", "Characters", the key hints, the key list's notes) are in the app's language: the window
+The menu's own words ("No skin", "Characters", the key hints, the key list's notes) are in the app's language: the window
 saves them in the setting `menu.words` (`screens/ingame/menuWords.ts`), and without it they are English. After the
 language changes, a game's pictures follow at its next scan, every game's at the next start.
 
@@ -780,11 +913,17 @@ each with up to four 3DMigoto bindings, keyboard or controller (`MenuSettings::b
 (`keys::clean_binding`) and refuses a key that already does something else in the menu, the menu key included, and
 F10. A thing may have no key. live.ini gets two keys to a `[Key...]` section, the way a keyboard key and a
 controller's button always shared one, and further keys a section of their own (`KeyMenuShow2`). The hints in the
-footer name each thing's first keyboard key. With "Use a controller in the menu" off, the controller's bindings
-are left out. The controller's buttons that open the menu also open the window over the game
+footer name each thing's first keyboard key, or the controller's button (one on its face before the D-pad) while the menu was last
+worked with a controller: `$pad` in live.ini, 1 after any of its buttons, 0 again after a key or a move of the mouse. PlayStation's
+buttons when the window saw such a controller last (setting `menu.pad`, `screens/ingame/menuPad.ts`), else Xbox's; pictures follow at the
+next scan. 3DMigoto reads controllers through XInput only, so a PlayStation controller works this menu only through Steam Input,
+DS4Windows or the like. With "Use a controller in the menu" off, the controller's bindings are left out. The controller's buttons that open the menu also open the window over the game
 (`overlay::watch_pad`, `devtools::pad_down`). In that window a keyboard key bound to up, down, show, back or close
 does the same there (`ingame/data.ts` `boundAction`); arrow keys and Enter always keep what they do in a window,
-and a controller moves in it as in the rest of the app (`lib/gamepad.ts`), whatever the bindings say.
+and a controller moves in it as in the rest of the app (`lib/gamepad.ts`), whatever the bindings say. Under "Use a
+controller in the menu" a picture of a controller shows what opens, moves, picks and closes, by the player's own Menu keys
+(`MenuKeyFields.tsx` `padUses`, `ui/PadMap.tsx`). While a controller is in use the window shows its buttons on the tabs, the
+search and Close, and along the bottom in the keys' place; what has no button (Details, With others) is left out there.
 
 How gachamod knows who is on screen, for players:
 
@@ -792,14 +931,19 @@ How gachamod knows who is on screen, for players:
 - gachamod knows those numbers for the characters of each game, from the mods on GameBanana, and asks the loader to note
   when one of them is drawn. That changes nothing in the picture.
 - So a character counts as on screen when their own model was drawn a moment ago, with a mod or without one.
+- Many characters have more than one model: one for menus and story scenes, one for a transformation, simpler ones for far
+  away. Since 26 December 2026 gachamod asks for every part of every model it knows; before, for three parts of each outfit,
+  which were often all of the same model.
 - Until 22 December 2026 only characters with a mod could be seen, because only the mod's own files did the noting.
 - A mod can also touch things that aren't its character's: a plain square the game uses for posters and screens, a health
-  bar, a shadow several characters share. Those don't count any more.
+  bar, a shadow several characters share. Those don't count any more, nor do a character's weapons, pets and what their
+  skills leave behind: a bear or a turret stays there after another character is switched in.
 - Someone brand new, whose model gachamod doesn't know yet, is seen through their mod: two parts nobody else has must show
   at the same time.
 - Someone counts after about a fifth of a second and stops counting half a second after they leave.
 - Characters in the team who aren't in the picture don't count: the game doesn't draw them.
 - gachamod asks while its menu is open, and gets the answer in about a second.
+- Silver Palace and Neverness are asked in another way: the program that switches their mods says whom the player plays.
 
 The first scan after an update of gachamod takes the lines that no longer count out of the live mods' inis, with a copy in
 gachamod's own backups folder. With the game open it waits (`regate`, `same_but_tells`).
@@ -810,7 +954,43 @@ that is theirs alone (`Count::Sure`); unknown ones go through `[CommandListNear<
 in a frame; a plain shape's index list (computed, `plain`), shared hashes and another character's never mark. Before,
 8 % of the corpus's Zenless mods and 36 % of the Genshin ones also marked from a hash that isn't only theirs.
 `menu::watch_sections` watches each character's index buffers itself: with a page they run `Seen<group>`, without one they
-note the time, and the numbers of up to four of them are saved in `$w1` to `$w4` while the app asks (`LiveInfo.others`).
+note the time, and the numbers of up to eight of them are saved in `$w1` to `$w8` while the app asks (`LiveInfo.others`).
+
+What `modelhashes.py` puts into the file: `own`, every hash only one character has; `look`, the parts of their bodies, which are
+watched; `apart`, theirs but drawn without them too (weapons, pets, skills), which never mark (`Table::says_nothing`) and still
+count as theirs for everything else (`Table::owns`). What a part is comes from what mods call it and the folder it is in, and from
+the model importers' lists. Parts that only one or two mods have (most models for far away) are taken when the mod puts the same
+mesh there as on a part that is surely the character's, or calls it by their name. A mod for everybody (a damage meter, a colour
+changer) that lists a model says nothing about whose it is: until 2026-12-26 that made the bodies of 22 characters in Wuthering
+Waves "shared". Ten of them were watched only by the loader's step for moving faces, nine by a weapon or another loose piece, and
+Danjin, Mortefi and Taoqi by nothing that ever matched. `--models` and `--check` print what is covered.
+
+What the loaders look at while the game draws, in every pass and for every target (a menu's portrait as well as the world):
+index buffers and the first three vertex buffers in Zenless, Genshin, Star Rail and Honkai Impact 3rd; only the first vertex buffer
+in Wuthering Waves, so an index buffer's or a texture's hash there never matches; only index buffers in Endfield.
+Endfield keeps many meshes in one buffer and its loader (XXMI 0.8.5 and newer, `track_region_hashes`) looks for a part by the
+number of indices first, so a section without `match_index_count` is never looked at: the watching sections carry it
+(`Look::counts`, from `counts` in data/fixes/ef.json). Our sections have no `match_first_index`: a mod's own section for a piece,
+one that skips the draw, and ours for the whole buffer all run. Turning mods off in the loader (F6) turns this off too.
+
+Where it works, by what mods and their pages say about each game's models (the corpus, 2026-12-26):
+
+| | the world, fights | menus, character and team pages | story scenes the game draws live | far away |
+|---|---|---|---|---|
+| Zenless Zone Zero | yes | yes, the same models | yes for the usual model and Ellen's as a student; pages say Belle and Nangong Yu have others that no mod has | since 2026-12-26 for the 34 characters whose far models are known, of 67 |
+| Genshin Impact | yes, also in transformations | yes, the same models | yes; Ineffa, Anastasya and Danica have models of their own in the story that no mod has | the same model, one other known |
+| Honkai: Star Rail | yes, also as SAM and Khaslana | yes | yes, the same models as far as mods show | two others known |
+| Wuthering Waves | yes; before 2026-12-26 not by the body for 22 of 60 | yes; six have a model in one piece for it, all watched | yes, those same models | the importer keeps the near model |
+| Endfield | since 2026-12-26 without a mod of theirs | yes | yes, as far as mods show | since 2026-12-26 |
+| Honkai Impact 3rd, Punishing: Gray Raven | only the 19 and 5 characters mods exist for | the same | the same | not known |
+
+A scene that is a video has no models in it. A character whose model nobody knows is seen through their mod, if they have one.
+The real loaders were run with a live.ini and buffers that have these hashes, drawn in software, without a game: every kind of
+target, a mod that takes the draw over, seven characters without a mod at once, near and far. What only a game can show is which
+model it draws in a given scene.
+
+`live.onScreenLog` (`onscreen on` in the console) notes who the game says is there each time it changes, also those without a
+mod that switches: play through a scene with it and compare.
 
 Which character is on screen: a gated TextureOverride that draws the character's model starts with
 `run = CommandList\gachamod\live\Seen<group>`, which sets the frame's flag `$s<group>`; `[Present]` reads it and
@@ -1068,7 +1248,7 @@ helper, the app's logic driven from a small program on the real library):
 3. A mod toggle bound to an arrow key doesn't fire while the drawn menu is open (the mods here bind arrows only with
    Ctrl, Alt or Shift).
 4. The other loaders. Their `check_foreground_window` may differ, and a game that doesn't run as administrator needs
-   no administrator rights for gachamod. Players with those games turn on Tester options and run Help, Test the in-game menu (docs/testing.md).
+   no administrator rights for gachamod. Help, Test the in-game menu checks it (docs/testing.md).
 5. An F10 pressed before the game saved a request it took (no key pressed since): the request runs again at that load.
    It sets the same skin the app picked, so it only matters if the player picked another one in the game and pressed
    F10 within a few seconds.

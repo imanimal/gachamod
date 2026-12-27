@@ -106,8 +106,8 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
   useEffect(() => { if (route.search) { setSearch(route.search); consumeRoute(["search"]); } }, [route.search]);
   useEffect(() => {
     const f = route.flag;
-    if (f === "updates" || f === "favourites") { setFlag(f); consumeRoute(["flag"]); }
-  }, [route.flag]);
+    if (f === "updates" || f === "favourites") { if (f === "favourites" || !pickable) setFlag(f); consumeRoute(["flag"]); }
+  }, [route.flag, pickable]);
 
   // one list of mods and nothing else (the ones just brought in): it opens without the filters that were on
   const only = pickable ? onlyList(route.only) : null;
@@ -118,8 +118,8 @@ export function useModsView(gid: GameId, base: ModEntry[], kinds: Map<string, Li
     return pickable && picks.length ? of.filter((m) => inPicks(m, picks, kinds)) : of;
   }, [base, only, pickable, picks, kinds]);
   // Updates and Favourites show while any mod of the group has one, not only the picked ones, so ticking characters in
-  // All mods doesn't make them come and go and move the row
-  const has = useMemo(() => ({ updates: base.some((m) => m.updateAvailable), favourites: base.some((m) => m.favorite) }), [base]);
+  // All mods doesn't make Favourites come and go and move the row. All mods has the Updates tab beside it instead
+  const has = useMemo(() => ({ updates: !pickable && base.some((m) => m.updateAvailable), favourites: base.some((m) => m.favorite) }), [base, pickable]);
   const counts = useMemo(() => ({
     on: own.filter((m) => m.enabled).length, off: own.filter((m) => !m.enabled).length,
     updates: own.filter((m) => m.updateAvailable).length, favourites: own.filter((m) => m.favorite).length,

@@ -13,7 +13,18 @@ html.ov-window .toasts { bottom: 3.4rem; }
   border: 1px solid var(--line-2); animation: ov-open .18s ease-out both; }
 .ov-top { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
 .ov-top .search { flex: 1; min-width: 0; }
+/* the tabs between a controller's LB and RB, which lie on the row's two ends */
+.ov-tabs { position: relative; display: flex; min-width: 0; }
+.ov-tabs > .padh { top: -.4rem; left: -.6rem; }
+.ov-tabs > .padh.ov-next { left: auto; right: -.95rem; }
 .ov-top .grow { flex: 1; }
+/* how far the downloads are together (downloads/ShareBar.tsx). Not a word of the tab, so none of its word spacing (kit.css) */
+.ov-top .seg-o > .dl-share { margin: 0; padding: 0; }
+.ov-top .seg-o > .dl-share > .wait-fill-bar { background: color-mix(in srgb, var(--dl-fill, var(--accent-ink)) 28%, transparent); }
+.ov-top .seg-o.on > .dl-share > .wait-fill-bar { background: var(--dl-fill-on, color-mix(in srgb, currentColor 16%, transparent)); }
+.ov-top .seg-o > .dl-share[data-failed]::after { width: 3px; }
+/* the words of a tab that isn't open are too faint for a fill behind them */
+.ov-top .seg-o.has-fill:not(.on):has(> .dl-share) { color: var(--dl-ink, var(--text)); }
 .ov-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .ov-wait { flex: 1; display: grid; place-items: center; padding: var(--s-8); }
 .ov-empty { flex: 1; margin: var(--s-8) var(--s-5); }
@@ -21,7 +32,7 @@ html.ov-window .toasts { bottom: 3.4rem; }
 
 /* the characters, with a search above them and the toggles below. All that stays covered while a toggle changes, so narrow */
 .ov-side { flex: none; width: 15rem; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.ov-side > .search { flex: none; margin: var(--s-2) var(--s-2) 0; }
+.ov-side > .search { flex: none; min-width: 0; margin: var(--s-2) var(--s-2) 0; }
 .ov-none { margin: var(--s-3); }
 .ov-page { scrollbar-gutter: stable; }
 .ov-rail { flex: none; width: 15.5rem; overflow-y: auto; padding: var(--s-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
@@ -40,6 +51,8 @@ html.ov-window .toasts { bottom: 3.4rem; }
 /* the mark first and whole, then as much of the skin's name as fits */
 .ov-who-s { display: flex; align-items: center; gap: var(--s-1); color: var(--text-3); font-size: var(--t-meta); min-width: 0; }
 .ov-who-s > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a mod that is on and that a game update broke */
+.ov-who-bad { flex: none; display: grid; place-items: center; color: var(--warn); }
 .ov-who-c { flex: none; color: var(--text-3); font-size: var(--t-meta); font-variant-numeric: tabular-nums; }
 
 /* what the mod showing has to toggle, under the characters: a line each, at most the lower half of the column, or all of it */
@@ -61,8 +74,8 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-pane { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--s-3) var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3);
   animation: ov-slide .2s ease-out both; }
 .ov-bar { flex: none; display: flex; align-items: center; gap: var(--s-3); min-height: 2.2rem; }
-.ov-bar h1 { margin: 0; font-family: var(--font-display); font-size: 1.25em; font-weight: 800; line-height: 1.15; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-bar > .muted { flex: none; font-size: var(--t-small); }
+.ov-bar :is(h1, h2) { margin: 0; font-family: var(--font-display); font-size: 1.25em; font-weight: 800; line-height: 1.15; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-bar > .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
 .ov-bar > .ov-off { margin-left: auto; }
 .ov-bar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .ov-bar-t > .muted { font-size: var(--t-small); }
@@ -92,7 +105,8 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-t { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .ov-outfit { opacity: .75; }
 .ov-check { flex: none; display: grid; place-items: center; animation: ov-pop .16s ease-out both; }
-.ov-new { position: absolute; top: .35rem; left: .35rem; padding: 0 .35rem; border-radius: 999px; background: var(--bg); color: var(--text); font-size: var(--t-meta); font-weight: 600;
+.ov-marks { position: absolute; top: .35rem; left: .35rem; right: 2.1rem; display: flex; flex-wrap: wrap; gap: .2rem; pointer-events: none; }
+.ov-new { display: inline-flex; align-items: center; gap: .2rem; min-height: 1.2rem; padding: 0 .35rem; border-radius: 999px; background: var(--bg); color: var(--text); font-size: var(--t-meta); font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--line-2); }
 .ov-more { position: absolute; top: .35rem; right: .35rem; opacity: 0; background: var(--bg); transition: opacity .12s; }
 .ov-cell:hover .ov-more, html:is(.kbd, .pad) .ov-cell:focus-within .ov-more { opacity: 1; }
@@ -193,17 +207,43 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-prof-k:hover { border-color: var(--text-2); color: var(--text); }
 .ov-prof-k:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ov-prof-use { flex: none; display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-2); font-size: var(--t-meta); font-weight: 600; }
-.ov-prof-more { margin: var(--s-3) 0 0; }
+.ov-prof-list > li > .ibtn { flex: none; align-self: center; }
+.ov-prof-more { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 0; }
+.ov-prof-what { margin: 0 0 var(--s-3); }
+/* one of them open: its name and what can be done with it, then the characters and their mods as on My mods */
+.ov-pedit { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; animation: ov-slide .2s ease-out both; }
+.ov-pedit > .ov-bar { padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.ov-pedit > .ov-bar .ov-bar-t { align-items: flex-start; }
+.ov-pedit > .ov-bar .rename-title { max-width: 100%; }
+.ov-pedit > .ov-bar .rename-title.is-editing { width: min(100%, 22rem); }
+.ov-pedit > .ov-bar .muted { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.ov-new.is-bad { background: var(--bad); color: #fff; }
-/* a mod a game update broke: what is wrong, and its fix right there */
+.ov-new > .i { width: .85rem; height: .85rem; flex: none; }
+.ov-new.is-bad { background: var(--bad); color: var(--on-bad); }
+.ov-new.is-warn { background: var(--bg); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+/* what is wrong stands on the mod itself, under its name */
+.ov-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: .1rem; font-size: var(--t-meta); font-weight: 500; line-height: 1.25; }
+.ov-tile:has(.ov-why) .ov-t { -webkit-line-clamp: 4; }
+.ov-who-bad.is-bad { color: var(--bad); }
+/* Problems: the app's own page (library/Problems.tsx), scrolling inside the menu */
+.ov .ov-page > .page:has(> .fix-page) { padding: var(--s-4) var(--inset-page) var(--s-6); }
+.ov .fix-tools { border-top: 0; padding-top: 0; }
+/* what is wrong with a mod, and its fix right there */
 .ov-old { display: flex; align-items: center; gap: var(--s-3); }
 .ov-old > .i { flex: none; color: var(--warn); }
+.ov-old.is-bad > .i { color: var(--bad); }
 .ov-old > span { min-width: 0; }
 .ov-old > .btn { flex: none; }
 .ov-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .ov-notes { white-space: pre-wrap; color: var(--text-2); }
 .ov-detail-a { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
+
+/* "Doesn't work": the short form, and what it sends */
+.ov-report { display: flex; flex-direction: column; gap: var(--s-3); }
+.ov-report .seg { align-self: flex-start; }
+.ov-report summary { cursor: pointer; color: var(--text-2); font-size: var(--t-small); }
+.ov-report .hint { margin: var(--s-1) 0 0; }
+.ov-report pre { max-height: 12rem; overflow: auto; margin: var(--s-2) 0 0; padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); background: var(--bg-2); font-size: var(--t-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* along the bottom: what just happened (or the keys), and the menu's own settings */
 .ov-foot { display: flex; align-items: center; gap: var(--s-2) var(--s-3); flex-wrap: wrap; padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); font-size: var(--t-meta); }
@@ -213,6 +253,7 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-say > * { grid-area: 1 / 1; min-width: 0; }
 .ov-say:has(> .ov-say-t) > .ov-kh-all { visibility: hidden; }
 .ov-say:not(.bad) > .ov-say-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-block: -.5lh; }
+.ov-say-t > .spin { margin-inline-end: .55em; vertical-align: -.12em; }
 .ov-say.said { color: var(--text); }
 .ov-say.bad { color: var(--bad); }
 .ov-quick { flex: none; display: flex; align-items: center; gap: var(--s-2); margin-left: auto; }
@@ -232,3 +273,7 @@ html.ov-window .toasts { bottom: 3.4rem; }
 .ov-kh { display: inline-flex; align-items: center; gap: var(--s-1); margin: -.3rem -.35rem; padding: .3rem .35rem; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
 .ov-kh:hover { background: var(--surface-2); color: var(--text); }
 .ov-kh:active { background: var(--surface); }
+/* a controller's buttons in the keys' place, as high as they are */
+.ov-kh-all { animation: fadeIn .16s ease-out; }
+.ov-kh-all.is-room { visibility: hidden; }
+.ov-kh .padk { --padb-h: 1.55em; margin-block: -.2em; }

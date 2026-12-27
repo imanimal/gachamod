@@ -102,7 +102,7 @@ function inPage(kept) {
     for (let n; (n = text.nextNode());) {
       const t = word(n.data), e = n.parentElement;
       // a character can have the same name as a mod, and #others lists other mod managers, which aren't mods
-      if (t.length < 2 || e.closest("script, style, .qlink-char, .qlink-cat, .ov-who, .ov-hero h1, .roster-tile, #others")) continue;
+      if (t.length < 2 || e.closest("script, style, .qlink-char, .qlink-cat, .ov-who-n, .ov-hero h1, .roster-tile, #others")) continue;
       const said = (name, ids) => {
         // only the name's own letters have to be in view, not the sentence it's in
         const range = document.createRange(), from = n.data.toLowerCase().indexOf(name);

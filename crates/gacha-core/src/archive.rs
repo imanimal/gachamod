@@ -24,7 +24,7 @@ pub fn detect(path: &Path) -> Result<Format> {
         Some("zip") => Ok(Format::Zip),
         Some("7z") => Ok(Format::SevenZ),
         Some("rar") => Ok(Format::Rar),
-        _ => Err(Error::Archive("Not a .zip, .7z, or .rar archive".into())),
+        _ => Err(Error::Archive("This isn't a .zip, .7z or .rar archive, so gachamod can't open it. Unpack it yourself, then drop the folder on gachamod".into())),
     }
 }
 
@@ -74,8 +74,8 @@ const RAR_FILE_MAX: u64 = 512 << 20;
 const RATIO_FREE: u64 = 1 << 30;
 const MAX_RATIO: u64 = 200;
 
-pub const TOO_BIG: &str = "This archive unpacks to more than 200,000 files or 128 GB, too much for one mod";
-const TOO_DENSE: &str = "This archive says it unpacks to more than 200 times its size, which no mod does";
+pub const TOO_BIG: &str = "This archive unpacks to more than 200,000 files or 128 GB, too much for one mod. Unpack it with 7-Zip, then drop one mod's folder on gachamod";
+const TOO_DENSE: &str = "This archive says it unpacks to more than 200 times the file's size, which no mod does, so gachamod doesn't open it. Pick another file on the mod's page";
 const RAR_TOO_BIG: &str = "This .rar holds a file over 512 MB, which gachamod can't unpack. Unpack it with 7-Zip, then drop the folder on gachamod";
 
 /// What an archive says it holds, checked against the limits and the free space under `dest`. `written` is what
@@ -142,7 +142,7 @@ fn same_name(path: &Path) -> Option<PathBuf> {
 pub const DAMAGED: &str = "The archive is damaged or incomplete";
 
 /// What a reader's error means for the player: the file is broken or cut short (a download that stopped early).
-fn damaged(e: impl std::fmt::Display) -> Error { Error::Archive(format!("{DAMAGED} ({e}). Download it again")) }
+fn damaged(e: impl std::fmt::Display) -> Error { Error::detailed(Error::Archive(format!("{DAMAGED}. Download it again")), e) }
 
 /// An archive with a password, or packed in a way these readers don't know. Downloading it again won't help, so
 /// these don't start with DAMAGED.
@@ -161,6 +161,7 @@ fn zip_error(e: zip::result::ZipError) -> Error {
         // AES, as newer WinRAR locks a zip, is one this reader can't open even with the password
         Z::UnsupportedArchive(m) if m == Z::PASSWORD_REQUIRED || m.contains("AES") => Error::Archive(LOCKED.into()),
         Z::UnsupportedArchive(_) => Error::Archive(UNSUPPORTED.into()),
+        Z::Io(e) if writing(&e) => e.into(),
         e => damaged(e),
     }
 }
@@ -170,6 +171,7 @@ fn sevenz_error(e: sevenz_rust2::Error) -> Error {
     match e {
         S::PasswordRequired | S::MaybeBadPassword(_) => Error::Archive(LOCKED.into()),
         S::UnsupportedCompressionMethod(_) | S::ExternalUnsupported | S::Unsupported(_) | S::UnsupportedVersion { .. } => Error::Archive(UNSUPPORTED.into()),
+        S::Io(e, _) | S::FileOpen(e, _) if writing(&e) => e.into(),
         e => damaged(e),
     }
 }
@@ -182,10 +184,10 @@ fn rar_error(e: unrar::error::UnrarError) -> Error {
     }
 }
 
-/// An error from writing the extracted files (not from reading the archive).
+/// An error from Windows about a file (a full drive, a protected folder, an antivirus), so the archive isn't what is broken.
 fn writing(e: &io::Error) -> bool {
     use io::ErrorKind as K;
-    matches!(e.kind(), K::StorageFull | K::QuotaExceeded | K::PermissionDenied | K::InvalidFilename) || matches!(e.raw_os_error(), Some(32 | 33))
+    matches!(e.kind(), K::StorageFull | K::QuotaExceeded | K::PermissionDenied | K::InvalidFilename) || matches!(e.raw_os_error(), Some(32 | 33 | crate::error::VIRUS | crate::error::VIRUS_DELETED))
 }
 
 fn rel_string(p: &Path) -> String { p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/") }
@@ -439,6 +441,19 @@ mod tests {
         assert_eq!(fs::read(&small).unwrap(), b"abc");
         let err = copy_entry(&b"abcd"[..], File::create(d.path().join("over.bin")).unwrap(), 3).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// Windows' codes for a file an antivirus stopped, wherever they come up: the archive isn't called damaged.
+    #[test]
+    #[cfg(windows)]
+    fn an_antivirus_is_named_in_every_kind_of_archive() {
+        for code in [225, 226] {
+            let e = || io::Error::from_raw_os_error(code);
+            assert!(writing(&e()));
+            for said in [Error::from(e()), zip_error(zip::result::ZipError::Io(e())), sevenz_error(e().into()), sevenz_error(sevenz_rust2::Error::FileOpen(e(), "a.7z".into()))] {
+                assert!(said.to_string().starts_with("An antivirus blocked a file. Allow it there"), "{said}");
+            }
+        }
     }
 
     #[test]

@@ -39,7 +39,7 @@
   .side-game-cur:hover { background: var(--band); }
   .side-deco::before { opacity: .45; }
   .side-deco::after { opacity: .75; }
-  .side .play.running .play-btn:disabled { color: var(--lime); }
+  .side .play.running .play-btn.is-on { color: var(--bad); }
   /* the open view is a cream pill, the profile that's on a cream row */
   .nv.on, .nv.on:hover:not(:disabled) { color: #3b4255; }
   .nv.on .i, .nv.on:hover:not(:disabled) .i { color: #3b4255; }
@@ -68,6 +68,8 @@
   .mod-card.is-off { background: #232d3c; }
   .mod-card.is-off .mod-card-name, .portrait.dim .portrait-n { color: #9aa1b0; }
   .mod-card.is-row .mod-card-more { color: var(--cream); }
+  /* the boxes in the details of a problem (screens/fixes): darker than the drawer, so the quiet text reads */
+  :is(.fix-item, .fix-side) { background: rgb(10 14 24 / .25); }
   .gb-card-by, .profile-card-desc { color: var(--text-2); }
   .profile-card-head .profile-icon, .profile-editor-top .profile-icon { box-shadow: 0 0 0 2.5px var(--paper), 0 0 0 4px var(--gold); }
 

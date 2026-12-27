@@ -7,7 +7,11 @@ import { stops, t } from "./i18n";
 import { reloadShortcutPref } from "./prefs";
 import { isReloadKey, reloadInGame } from "./reload";
 import { stillBusy, waitsOn } from "./clickWait";
+import { searchField } from "./layers";
+import { padNow, type PadButton, type PadKeys } from "./pad";
 import { nope } from "../ui/motion";
+import { padDom } from "../ui/padGlyphs";
+import { CAN_TEST, testingOn } from "./testing";
 
 // The Ctrl+1 ... 6 line lists the pages in sidebar order. It's read each time the list draws.
 const viewKeys = ["Ctrl+1 … Ctrl+6", ""] as [string, string];
@@ -20,7 +24,7 @@ Object.defineProperty(viewKeys, 1, {
 const reloadKeys = ["", t("Reload mods in the running game")] as [string, string];
 Object.defineProperty(reloadKeys, 0, { enumerable: true, get: () => reloadShortcutPref.get() || t("No key") });
 
-export const SHORTCUTS: Array<[string, string]> = [
+const SHORTCUTS: Array<[string, string]> = [
   [t("Ctrl+K, or start typing"), t("Search everything: pages, mods, characters, settings, actions")],
   ["/", t("Find: the search field of the screen or the open window")],
   ["Ctrl+F", t("Find, too")],
@@ -37,8 +41,9 @@ export const SHORTCUTS: Array<[string, string]> = [
   ["Ctrl+Y, Ctrl+Shift+Z", t("Redo")],
   ["Ctrl+=, Ctrl+-, Ctrl+0", t("Zoom in, zoom out, reset the zoom")],
   ["F1, ?", t("The list of shortcuts")],
-  ["Shift+` (~)", t("Developer console, when it's turned on in Settings, Feedback and privacy")],
 ];
+/** The same with the testing tools' own key, while those show (testing.ts). */
+export const shortcutsNow = (): Array<[string, string]> => (CAN_TEST && testingOn() ? [...SHORTCUTS, ["Shift+` (~)", t("Developer console, when it's turned on in Settings, Feedback and privacy")]] : SHORTCUTS);
 
 /** Keys on a mod card or row, for the shortcuts list. */
 export const MOD_SHORTCUTS: Array<[string, string]> = [
@@ -56,21 +61,24 @@ export const MOD_SHORTCUTS: Array<[string, string]> = [
   ["O", t("Mark as owned, on a character's page")],
 ];
 
-/** The controller's buttons (Xbox names; PlayStation's are in the same places), for the shortcuts list. */
-export const PAD_SHORTCUTS: Array<[string, string]> = [
-  [t("D-pad, left stick"), t("Move between buttons")],
-  ["A", t("Press")],
-  ["B", t("Close, or back")],
-  ["X", t("The focused mod's main action")],
-  ["Y", t("Find, or search everything")],
-  ["LB, RB", t("Previous, next view")],
-  ["View + LB, View + RB", t("Previous, next game")],
-  ["View + Y", t("The newest message's button")],
-  ["View + X", t("Reload mods in the running game")],
-  [t("LT, RT, right stick"), t("Scroll")],
-  [t("View (tap)"), t("Back")],
-  [t("Right stick press"), t("The focused thing's menu")],
-  [t("Menu"), t("Play")],
+/** What does something: a key in words, or a controller's buttons, which the lists draw (ui/Pad.tsx). */
+export type Keys = string | PadKeys;
+
+/** The controller's buttons, for the shortcuts list. */
+export const PAD_SHORTCUTS: Array<[PadKeys, string]> = [
+  [[["dpad"], ["ls"]], t("Move between buttons")],
+  [[["a"]], t("Press")],
+  [[["b"]], t("Close, or back")],
+  [[["x"]], t("The focused mod's main action")],
+  [[["y"]], t("Find, or search everything")],
+  [[["lb"], ["rb"]], t("Previous, next view")],
+  [[["view", "lb"], ["view", "rb"]], t("Previous, next game")],
+  [[["view", "y"]], t("The newest message's button")],
+  [[["view", "x"]], t("Reload mods in the running game")],
+  [[["lt"], ["rt"], ["rs"]], t("Scroll")],
+  [[["view"]], t("Back")],
+  [[["r3"]], t("The focused thing's menu")],
+  [[["menu"]], t("Play")],
 ];
 
 /** The game's reload key, which XXMI sets. */
@@ -78,15 +86,15 @@ export const reloadShortcut = (key: string): [string, string] => [key, t("Reload
 
 /** Keys while a game runs, with the keys this game uses: the player picks the first two (Settings > Hotkeys, Settings >
  *  In game) and XXMI sets the reload key. A key left out is off in that game. */
-export const gameShortcuts = (k: { menu?: string; list?: string; reload: string }): Array<[string, string]> => [
+export const gameShortcuts = (k: { menu?: string; list?: string; reload?: string }): Array<[string, string]> => [
   ...(k.menu ? [[k.menu, t("Open or close the skin menu")] as [string, string]] : []),
   ...(k.list ? [[k.list, t("Show the key list: the toggle keys of the mods showing now")] as [string, string]] : []),
-  reloadShortcut(k.reload),
+  ...(k.reload ? [reloadShortcut(k.reload)] : []),
 ];
 
 /** Keys in gachamod's menu over the game that can't be changed (screens/ingame/Overlay.tsx). The menu's other keys
  *  are the player's to pick (screens/ingame/MenuKeys.tsx). */
-export const OVERLAY_SHORTCUTS: Array<[string, string]> = [
+export const OVERLAY_SHORTCUTS: Array<[Keys, string]> = [
   [t("Arrow keys"), t("Move between characters, skins, and mods")],
   ["Enter", t("Pick the skin, or press what has focus")],
   ["Shift+Enter", t("Turn a mod on next to the others")],
@@ -96,9 +104,9 @@ export const OVERLAY_SHORTCUTS: Array<[string, string]> = [
   [t("Shift+F10, Menu key"), t("The focused tile's right-click menu")],
   [t("Alt+Left, mouse back button"), t("Back")],
   ["Escape", t("Back, or close the menu")],
-  ["LB, RB", t("Previous or next tab, on a controller")],
-  ["Y", t("Search, on a controller")],
-  [t("Menu, right stick press"), t("The focused tile's right-click menu, on a controller")],
+  [[["lb"], ["rb"]], t("Next or previous tab: My mods, Keys, Browse, Downloads")],
+  [[["y"]], t("Search")],
+  [[["menu"], ["r3"]], t("The focused tile's right-click menu")],
 ];
 
 const typing = (target: EventTarget | null) => {
@@ -106,16 +114,10 @@ const typing = (target: EventTarget | null) => {
   return !!el && (el.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !["checkbox", "radio", "button"].includes((el as HTMLInputElement).type)));
 };
 
-/** The layer on top: an open window, menu or viewer, else the screen. */
-export function topLayer(): ParentNode {
-  const layers = [...document.querySelectorAll<HTMLElement>(".lightbox, .overlay, .popover")];
-  return layers[layers.length - 1] ?? document.querySelector(".app .view") ?? document;
-}
-
-/** Focus the search field of the layer on top (the screen's when nothing is open). */
+/** Focus the search field of the layer on top. False when there is none. */
 export function focusSearch(): boolean {
-  const field = topLayer().querySelector<HTMLInputElement>('input[type="search"], .fbox input');
-  if (!field || field.offsetParent === null) return false;
+  const field = searchField();
+  if (!field) return false;
   field.focus();
   field.select();
   return true;
@@ -238,6 +240,8 @@ export function installKeys(opts: KeyActions): () => void {
 // A word with a hint (kit.tsx Hint: underlined, with the question mark cursor) also opens it with a press: a click, a
 // tap, Enter, Space or the controller's A. It stays open and follows the word until a second press, a press or the focus
 // anywhere else, Escape, or the word scrolling out of sight.
+// data-pad-tip names the controller's buttons that do the same ("x", "view+x", "lb rb"): while one is connected the tip
+// ends with their pictures.
 /** A button whose name the "Icons only" layout hides (the same rule as kit.css). */
 const ICONS_ONLY = "html[data-buttons=icons] .btn:has(> .i):has(> .btn-t):not(.dialog .btn, .popover .btn, .menu .btn, .toast .btn)";
 const TIPPED = `[title], [data-tip], .ibtn[aria-label], .wk[aria-label], ${ICONS_ONLY}`;
@@ -305,14 +309,21 @@ export function installTips(): () => void {
   };
   const tipped = (target: EventTarget | null) => (target as Element | null)?.closest?.(TIPPED) as HTMLElement | null;
   const hintOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-hint]") : null);
-  const draw = (text: string, kind: string) => {
+  const fill = (box: HTMLElement, text: string, el: HTMLElement) => {
+    box.textContent = text;
+    const { connected, kind } = padNow();
+    if (connected && el.dataset.padTip) box.append(" ", padDom(el.dataset.padTip.split(" ").map((c) => c.split("+") as PadButton[]), kind));
+  };
+  const draw = (text: string, kind: string, el: HTMLElement) => {
     const box = document.createElement("div");
     box.className = `apptip${kind}`;
     box.setAttribute("role", "tooltip");
-    box.textContent = text;
+    fill(box, text, el);
     (document.querySelector(".app") ?? document.body).appendChild(box);
     return box;
   };
+  /** An open menu has the pointer: what lies around or under it says nothing, or its tip would cover the entries. */
+  const underMenu = (el: HTMLElement) => !el.closest(".ctx") && !!document.querySelector(".ctx");
   const place = (box: HTMLElement, el: HTMLElement) => {
     const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 8;
     let top = r.bottom + 6;
@@ -341,7 +352,7 @@ export function installTips(): () => void {
     if (!text) return;
     hide();
     restore(held); held = []; clicked = null;
-    const box = draw(text, " is-open");
+    const box = draw(text, " is-open", el);
     box.id = "open-hint";
     el.setAttribute("aria-describedby", box.id);
     place(box, el);
@@ -373,7 +384,7 @@ export function installTips(): () => void {
     if (said) text = said;
     else if (busy) text = stops([busy, t("Wait for it to finish")]);
     else if (why) text ||= el.parentElement?.title || el.closest(".set-row")?.querySelector(".hint")?.textContent || t("This can't be used right now");
-    if (!text || open?.el === el) return;
+    if (!text || open?.el === el || underMenu(el)) return;
     hide();
     cur = el;
     shown = stash(el);
@@ -387,12 +398,12 @@ export function installTips(): () => void {
       at = around;
     }
     if (!why && at === el) {
-      news = (title) => { text = named(el, title); if (tip) { tip.textContent = text ?? title; place(tip, at); } };
+      news = (title) => { text = named(el, title); if (tip) { fill(tip, text ?? title, at); place(tip, at); } };
       live.observe(el, { attributes: true, attributeFilter: ["title"] });
     }
     timer = window.setTimeout(() => {
-      if (cur !== el || !el.isConnected) return;
-      tip = draw(text!, why ? " is-why" : "");
+      if (cur !== el || !el.isConnected || underMenu(el)) return;
+      tip = draw(text!, why ? " is-why" : "", at);
       place(tip, at);
     }, why ? 0 : 380);
   };
@@ -452,6 +463,8 @@ export function installTips(): () => void {
   document.addEventListener("focusin", focus);
   document.addEventListener("focusout", hide);
   document.addEventListener("mousedown", down, true);
+  // a menu opened by a key or the controller, too
+  document.addEventListener("contextmenu", hide, true);
   document.addEventListener("pointerdown", refused, true);
   document.addEventListener("click", refused, true);
   document.addEventListener("input", typed, true);
@@ -468,7 +481,7 @@ export function installTips(): () => void {
   document.addEventListener("visibilitychange", hide);
   return () => {
     document.removeEventListener("mouseover", over); document.removeEventListener("mouseout", out); document.removeEventListener("focusin", focus);
-    document.removeEventListener("focusout", hide); document.removeEventListener("mousedown", down, true); document.removeEventListener("pointerdown", refused, true); document.removeEventListener("click", refused, true); document.removeEventListener("input", typed, true);
+    document.removeEventListener("focusout", hide); document.removeEventListener("mousedown", down, true); document.removeEventListener("contextmenu", hide, true); document.removeEventListener("pointerdown", refused, true); document.removeEventListener("click", refused, true); document.removeEventListener("input", typed, true);
     document.removeEventListener("keydown", kbd, true);
     document.removeEventListener("click", hintPress); document.removeEventListener("focusin", away); window.removeEventListener("keydown", escape, true);
     window.removeEventListener("scroll", follow, true); window.removeEventListener("resize", follow); shut();

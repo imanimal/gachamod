@@ -123,6 +123,8 @@ pub fn target(db: &Db, combo: &str, game: &str) -> Result<Option<i64>> {
     let step = if setting_combo(db, NEXT).as_deref() == Some(combo.as_str()) { 1 }
         else if setting_combo(db, PREV).as_deref() == Some(combo.as_str()) { -1 }
         else { return Ok(None) };
+    // hidden ones are stepped over
+    let list: Vec<_> = list.into_iter().filter(|p| !p.hidden || p.active).collect();
     if list.len() < 2 { return Ok(None); }
     let at = list.iter().position(|p| p.active).unwrap_or(0) as i64;
     let n = list.len() as i64;
@@ -200,6 +202,13 @@ mod tests {
         assert_eq!(target(&db, "Ctrl+Alt+Right", game).unwrap(), Some(b));
         assert_eq!(target(&db, "Ctrl+Alt+Left", game).unwrap(), Some(b));
         assert_eq!(combos(&db).unwrap().len(), 3);
+        // a hidden profile is stepped over; its own key still works
+        let hide = |id: i64| crate::profiles::update(&db, id, &crate::model::ProfilePatch { hidden: Some(true), ..Default::default() }).unwrap();
+        hide(b);
+        assert_eq!(target(&db, "Ctrl+Alt+Right", game).unwrap(), None);
+        assert_eq!(target(&db, "Ctrl+Alt+1", game).unwrap(), Some(b));
+        let c = crate::profiles::create(&db, game, "Third", None).unwrap().id;
+        assert_eq!(target(&db, "Ctrl+Alt+Right", game).unwrap(), Some(c));
         // the master switch empties the list, clearing removes the combo
         db.set_setting(ENABLED, "0").unwrap();
         assert!(combos(&db).unwrap().is_empty());

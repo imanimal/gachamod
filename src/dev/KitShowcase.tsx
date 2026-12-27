@@ -122,13 +122,12 @@ export function KitShowcase() {
 }
 
 // the same markup as screens/home/PlayButton.tsx, with its states
-function PlayDemo({ state = "play", big }: { state?: "play" | "starting" | "running" | "setup" | "menu"; big?: boolean }) {
+function PlayDemo({ state = "play", big }: { state?: "play" | "starting" | "running" | "menu"; big?: boolean }) {
   const cls = `play${big ? " play-big" : ""}${state === "running" ? " running" : ""}${state === "starting" ? " starting" : ""}`;
-  if (state === "setup") return <div className={cls}><Button className="play-btn play-setup" variant="secondary" size="lg" icon="settings">Set up</Button></div>;
   return (
     <div className={cls}>
-      <Button className="play-btn" variant="primary" size="lg" icon={state === "running" ? "zap" : "play"} busy={state === "starting"} disabled={state === "running"}
-        title="Play (Ctrl+Enter)">{state === "running" ? "Running 12:04" : state === "starting" ? "Starting" : "Play"}</Button>
+      <Button className={`play-btn${state === "running" ? " is-on" : ""}`} variant="primary" size="lg" icon={state === "running" ? "stop" : state === "starting" ? "x" : "play"} works={state === "starting"}
+        title="Play (Ctrl+Enter)">{state === "running" || state === "starting" ? <span className="play-run"><b>{state === "running" ? "Stop" : "Cancel"}</b><span>{state === "running" ? "12:04" : "Starting"}</span></span> : "Play"}</Button>
       <span className="play-more-w"><IconButton className="play-more" icon="down" variant="primary" size="lg" label="More ways to start" on={state === "menu"} /></span>
     </div>
   );
@@ -207,7 +206,7 @@ function Showcase({ motion, setMotion }: { motion: boolean; setMotion: (v: boole
         <span className="hint">Tab here to see focus rings</span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, 212px)", gap: "1rem", alignItems: "center" }}>
-        <PlayDemo /><PlayDemo state="menu" /><PlayDemo state="starting" /><PlayDemo state="running" /><PlayDemo state="setup" />
+        <PlayDemo /><PlayDemo state="menu" /><PlayDemo state="starting" /><PlayDemo state="running" />
       </div>
       <div style={wrap}><PlayDemo big /></div>
     </Section>

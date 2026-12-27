@@ -27,7 +27,10 @@ const QUALITY = 92;
 
 /** A game's setup in the demo. `library`: the mods installed, by GameBanana id (negative: off), in the order the demo
  *  keeps them. The first two clash in Conflicts and the sixth to ninth are the broken ones in Fixes. `who`: the
- *  character with the most skins, for its page and the menu over the game. `second`: the other profile. */
+ *  character with the most skins, for its page and the menu over the game. `second`: the other profile. `banners`: the profiles'
+ *  pictures, [id, which of its pictures] where the first one loses its head in that shape. `pak`: the game
+ *  reads .pak mods when it starts, so nothing in it has keys or toggles. `scenario`: what the demo has to show the game
+ *  (src/lib/demo/scenario.ts). */
 const GAMES = [
   { id: "gi", gb: 8552, who: "Furina", library: [482033, 449850, 420426, 469700, 489409, 633206, 509492, 493086, 554446, -480654, -499833, -506263, -484828],
     second: { name: "Fontaine nights", description: "Furina and Neuvillette for the Fontaine quests", icon: "icon:waves", color: "#4f7cff" }, banners: [482033, 480654] },
@@ -51,6 +54,10 @@ const GAMES = [
     second: { name: "Hunters", description: "Joker and Mary", icon: "icon:flame", color: "#b9a77a" }, banners: [618870, 576458] },
   { id: "ss", gb: 23629, community: true, dir: "D:\\Games\\Stella Sora", library: [741898],
     second: { name: "Swords", description: "Chitose only", icon: "icon:sword", color: "#7fb7ff" }, banners: [741898, 736093] },
+  { id: "sp", gb: 24145, who: "Munin", pak: true, scenario: { sp: true }, library: [760919, -759277, 758581, 761490, 758463, 761882, 761715],
+    second: { name: "Night shift", description: "Officers and detectives", icon: "icon:moon", color: "#6ea3d0" }, banners: [[761715, 4], [761882, 2]], behind: [760919, 2] },
+  { id: "nte", gb: 23012, who: "Sakiri", pak: true, scenario: { nte: true }, library: [681278, 685158, 685300, 756873, 750272, -674771, -674492],
+    second: { name: "Night drive", description: "Gojo and the city", icon: "icon:moon", color: "#fe478f" }, banners: [685300, 685158] },
 ];
 
 /** The second profile in Chinese, for Caimogu's games. */
@@ -61,7 +68,7 @@ const ZH_SECOND = {
   ef: { name: "休假中", description: "基地里穿的便装" },
 };
 
-const XXMI = GAMES.filter((g) => !g.community).map((g) => g.id);
+const XXMI = GAMES.filter((g) => !g.community && !g.pak).map((g) => g.id), PAK = GAMES.filter((g) => g.pak).map((g) => g.id);
 
 // ── code that runs in the page ──
 
@@ -116,6 +123,8 @@ const dress = (game) => `(async () => {
   await (await load("/src/screens/browse/bannerPicks.ts")).bannerPref.set(false);
   demoDb.settings.set("onboarded", "1");
   demoDb.settings.set("ai.intro", "done");
+  // no snow or bats in a picture that stays up all year
+  await (await load("/src/lib/fun.ts")).seasonPref.set("off");
   await P.jsonPref("hints.done", []).set(["browse", "install", "downloads"]);
   const row = demoDb.games.find((g) => g.id === game.id);
   row.importerVersion = row.importerLatest;
@@ -126,7 +135,7 @@ const dress = (game) => `(async () => {
     await T.call("game_set_paths", { game: game.id, paths: { gameDir: game.dir, importerDir } });
     await T.call("game_set_shown", { game: game.id, shown: true });
   }
-  const picture = (m) => { const i = m._aPreviewMedia._aImages[0]; return i._sBaseUrl + "/" + (i._sFile800 ?? i._sFile); };
+  const picture = (m, n = 0) => { const i = m._aPreviewMedia._aImages[n]; return i._sBaseUrl + "/" + (i._sFile800 ?? i._sFile); };
   const clean = (s) => s.replace(/^[^\\p{L}\\p{N}"'(\\[]+/u, "").replace(/\\s*[\\[({][^\\])}]*[\\])}]\\s*$/, "").trim();
   // the skins that switch in game are kept by mod, so they go before the swap and come back after it
   await T.call("live_set_all", { game: game.id, on: false });
@@ -142,15 +151,15 @@ const dress = (game) => `(async () => {
     return { id: ids[i] ?? m._idRow.toString(16).padStart(32, "0"), game: game.id, name, folder, relPath: group + "/" + folder, path: dir + "\\\\" + group + "\\\\" + folder,
       enabled: on, character, group, source: { site: "gamebanana", modId: m._idRow, fileId: null, url: m._sProfileUrl, submitter: m._aSubmitter?._sName ?? null, fileName: null, remoteUpdated: m._tsDateUpdated ?? m._tsDateAdded },
       version: m._sVersion || null, installedAt: now - (i + 1) * 86400 * 2, sizeBytes: (24 + (m._idRow * 7) % 90) * 1048576, fileCount: 9 + m._idRow % 31, iniCount: 1,
-      preview: picture(m), tags: [], notes: null, favorite: i === 0, nsfw: false, hasKeys: i % 2 === 0 || i === 1, conflicts: 0, updateAvailable: false, outfit: null, outfitSet: false };
+      preview: picture(m), tags: [], notes: null, favorite: i === 0, nsfw: false, hasKeys: !game.pak && (i % 2 === 0 || i === 1), conflicts: 0, updateAvailable: false, outfit: null, outfitSet: false };
   });
   demoDb.mods.set(game.id, [...list, ...loose]);
   __shown.library([...demoDb.mods.values()].flat());
-  await T.call("live_set_all", { game: game.id, on: true });
+  if (!game.pak) await T.call("live_set_all", { game: game.id, on: true });
   // Home's For you comes from the creators the player follows: the ones of the mods not installed
   await P.creatorsPref.set(Object.fromEntries(kept.filter((m) => !list.some((x) => x.source.modId === m._idRow)).slice(0, 20)
     .map((m) => [m._aSubmitter._idRow, { id: m._aSubmitter._idRow, name: m._aSubmitter._sName, avatar: m._aSubmitter._sAvatarUrl ?? null, sub: true, at: Date.now(), seen: now }])));
-  const pic = (id) => picture(kept.find((m) => m._idRow === id));
+  const pic = (pick) => { const [id, n] = [pick].flat(); return picture(kept.find((m) => m._idRow === id), n); };
   let profiles = await T.call("profiles_list", { game: game.id });
   if (profiles.length < 2) { await T.call("profile_create", { game: game.id, name: game.second.name, copyFrom: null }); profiles = await T.call("profiles_list", { game: game.id }); }
   const [a, b] = profiles;
@@ -239,11 +248,16 @@ const MANAGERS = {
   ef: [["JASM", 18, 2], ["ModDeck", 14, 3], ["Hestia", 21, 0], ["Nahida Desktop", 9, 1]],
   hi3: [["FlairX Mod Manager", 23, 0], ["Nahida Desktop", 12, 2]],
 };
+/** The .pak games' managers keep their mods in folders of their own: [name, its mods, their MB]. */
+const PAK_MANAGERS = {
+  sp: [["Aurora Launcher", 14, 310], ["Silverium", 9, 180], ["Silver Palace Mod Manager", 6, 96], ["the game's folder", 3, 41]],
+  nte: [["Aurora Launcher", 17, 640], ["the game's folder", 4, 85]],
+};
 const managers = (game) => `(async () => { ${APP}
-  const list = ${JSON.stringify(MANAGERS[game.id])};
+  const list = ${JSON.stringify(MANAGERS[game.id] ?? PAK_MANAGERS[game.id])}, pak = ${!!game.pak};
   T.registerDemo({
-    migrate_detect: ({ game }) => game !== ${JSON.stringify(game.id)} ? [] : list.map(([name, inside, presets], i) => ({ id: "m" + i, name, place: "", library: null, inside, outside: 0, outsideBytes: 0, presets, running: false, notes: [] })),
-    imm_detect: () => ({ found: true, dir: "", games: ${game.id === "hi3" ? "[]" : `[{ game: ${JSON.stringify(game.id)}, config: "", mods: 23, enabled: 9, withSource: 18 }]`}, running: false }),
+    migrate_detect: ({ game }) => game !== ${JSON.stringify(game.id)} ? [] : list.map(([name, mods, more], i) => ({ id: name === "the game's folder" ? "byhand" : "m" + i, name, place: "", library: pak ? "D:\\\\Mods" : null, inside: pak ? 0 : mods, outside: pak ? mods : 0, outsideBytes: pak ? more * 1e6 : 0, presets: pak ? 0 : more, details: 0, running: false, notes: [] })),
+    imm_detect: () => ({ found: true, dir: "", games: ${game.id === "hi3" || game.pak ? "[]" : `[{ game: ${JSON.stringify(game.id)}, config: "", mods: 23, enabled: 9, withSource: 18 }]`}, running: false }),
     nrmm_detect: () => ({ found: false, settings: "", games: [], running: false }),
   });
   return true; })()`;
@@ -257,6 +271,9 @@ const toggles = (game) => `(async () => { ${APP}
   return true; })()`;
 
 const SMALL = { scale: 2.5, seed: { "gm.side.collapsed": "1" } };
+
+/** Browse with only mods to get in its first two rows, for the games with few picked mods. */
+const TO_GET = { sp: [758581, 758463, 761882, 760760, 761445, 757630], nte: [750647, 677121, 735448, 675288, 680590, 740826] };
 
 /** What each picture shows, the games it is taken in, its window (page pixels; saved at \`scale\` times that), how to get
  *  there and the parts of it worth cropping to, by selector, whose places go into index.json. */
@@ -278,10 +295,12 @@ const SHOTS = [
   // smallest is 760 wide; 570 is that with its zoom at 133%, 507 at 150%
   { name: "card-cover", shows: "Home, small window", ...SMALL, size: [760, 640], go: { view: "home" }, boxes: { card: ".gb-card", banner: ".home-quick-img" },
     after: (page) => page.until(`document.querySelector(".home-quick-img")`, 15000) },
-  { name: "card-install", shows: "Browse, small window: one mod installing", ...SMALL, size: [860, 720], go: { view: "browse" }, boxes: { grid: ".gb-grid", card: ".gb-card" },
+  { name: "card-install", shows: "Browse, small window: one mod installing", library: TO_GET, ...SMALL, size: [860, 720], go: { view: "browse" }, boxes: { grid: ".gb-grid", card: ".gb-card" },
     // one downloading, and the pointer on the next, which brings out its Install button
     after: (page, g) => page.js(installing(g)), point: [".gb-card", 1, ".gb-card-quick"] },
   { name: "card-swap", shows: "The menu over the game, small window", games: ["gi", "zzz"], hash: "#overlay", size: [760, 620], scale: 2.5, boxes: { second: ".ov-cell:nth-child(2) .ov-tile", first: ".ov-tile" } },
+  // Silver Palace has two skins of one character at most: the list beside them comes along
+  { name: "card-menu", shows: "The menu over the game, narrow window: the list and one character's skins under each other", games: ["sp"], hash: "#overlay", size: [690, 640], scale: 2.5, boxes: { list: ".ov-tile" } },
   { name: "card-toggles", shows: "A mod's details, small window: its toggles", games: XXMI, ...SMALL, size: [507, 515], ready: toggles, go: { view: "library", tab: "all" },
     boxes: { drawer: ".mod-drawer", panel: ".mi-opts-panel" },
     after: async (page, g) => {
@@ -304,9 +323,11 @@ const SHOTS = [
       }
       await page.js(js.top("Fixes"));
     } },
-  { name: "card-move", shows: "Mods from other managers, small window", games: XXMI, ...SMALL, size: (g) => (g.id === "hi3" ? [860, 600] : [1000, 900]), ready: managers, go: { view: "settings", section: "others" }, after: (page) => page.js(js.top("Mods from other managers")),
+  { name: "card-move", shows: "Mods from other managers, small window", games: [...XXMI, ...PAK], ...SMALL, size: (g) => (g.id === "hi3" ? [860, 600] : [1000, 900]), ready: managers, go: { view: "settings", section: "others" }, after: (page) => page.js(js.top("Mods from other managers")),
     boxes: { panel: "#others", rows: "#others .tp-imm-game:not(.tp-imm-all)" } },
   { name: "card-profiles", shows: "Profiles, small window", ...SMALL, size: [760, 600], go: { view: "profiles" }, boxes: { grid: ".profile-grid", card: ".profile-card" } },
+  { name: "card-look", shows: "Mods in the game's own look, with the sidebar", games: PAK, size: [900, 640], scale: 2.5, seed: { "gm.side.collapsed": "0" }, go: { view: "library", tab: "all" } },
+  { name: "card-look-light", shows: "The same in light", games: PAK, size: [900, 640], scale: 2.5, seed: (g) => ({ "gm.side.collapsed": "0", "gm.schemeMode": "light", [`gm.scheme.${g.id}`]: "light" }), go: { view: "library", tab: "all" } },
   { name: "card-keys", shows: "The key list over the game, tall window", games: ["gi", "zzz"], hash: "#overlay", size: [960, 900], scale: 2.5, boxes: { group: ".ov-tp", who: ".ov-tp .ov-kmod-h" },
     after: async (page) => { await page.js(js.press(["Keys"], ".ov-top")); await sleep(500); } },
 ];
@@ -328,7 +349,7 @@ const note = (row) => {
 /** Loads the demo on a game, past its first-start screens, and swaps its library. */
 async function start(page, game, shot) {
   const seed = { "gm.game": game.id, "gm.view": "downloads", "gm.intro": "0", "gm.tour": "done", "gm.lang": LANG, "gm.side.collapsed": "0", [`gm.lib.${game.id}`]: '{"sort":"character"}',
-    [`overlay.recent.${game.id}`]: JSON.stringify([game.who]), ...shot.seed };
+    [`overlay.recent.${game.id}`]: JSON.stringify([game.who]), ...(game.scenario ? { "gm.demo.scenario": JSON.stringify(game.scenario) } : {}), ...(typeof shot.seed === "function" ? shot.seed(game) : shot.seed) };
   if (page.script) await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: page.script });
   page.script = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: watching(KEPT[game.id] ?? []) + before(game, seed) })).identifier;
   await page.send("Page.navigate", { url: "about:blank" });
@@ -337,10 +358,11 @@ async function start(page, game, shot) {
   await sleep(600);
   await page.js(dress(game));
   if (shot.hash) {
-    // the demo has no game behind the menu, so the game's GameBanana banner stands in for it
+    // the demo has no game behind the menu, so a player's picture of it (`behind`) or the game's GameBanana banner stands in for it
+    const scene = game.behind && KEPT[game.id].find((m) => m._idRow === game.behind[0])._aPreviewMedia._aImages[game.behind[1]];
     await page.js(`(async () => { ${APP}
       const GB = await load("/src/lib/gamebanana.ts");
-      const banner = (await GB.gameInfo(${game.gb}).catch(() => null))?.banner;
+      const banner = ${JSON.stringify(scene ? `${scene._sBaseUrl}/${scene._sFile}` : null)} ?? (await GB.gameInfo(${game.gb}).catch(() => null))?.banner;
       if (banner) document.documentElement.style.setProperty("background", '#111 url("' + banner + '") center / cover no-repeat', "important");
       T.demoEmit("overlay-open", { game: ${JSON.stringify(game.id)} });
       return true; })()`);
@@ -368,6 +390,7 @@ async function point(page, selector, n, button) {
 }
 
 async function take(page, game, shot) {
+  if (shot.library?.[game.id]) game = { ...game, library: shot.library[game.id] };
   const [w, h] = (typeof shot.size === "function" ? shot.size(game) : shot.size) ?? [1280, 800], scale = shot.scale ?? 2;
   await page.size(w, h, scale);
   if (shot.hash || shot.seed || page.at !== game.id) await start(page, game, shot);

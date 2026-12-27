@@ -160,7 +160,8 @@
   .tab-n { background: rgb(0 0 0 / .22); color: inherit; font-weight: 700; }
   /* the tabs of Mods are the same: no frame round them. Every icon has the disc's room, so nothing moves when one opens */
   .library > .page-h .page-h-a > .seg:first-child { gap: .15rem; padding: 0; border-radius: 0; background: none; box-shadow: none; }
-  .library > .page-h .page-h-a > .seg:first-child > .seg-o { height: 2.35rem; padding: 0 .55rem 0 .35rem; gap: .3rem; border-radius: 0; }
+  .library > .page-h .library-search { padding-inline: .7rem .3rem; }
+  .library > .page-h .page-h-a > .seg:first-child > .seg-o { height: 2.35rem; padding: 0 .4rem 0 .15rem; gap: .25rem; border-radius: 0; }
   .library > .page-h .page-h-a > .seg:first-child > .seg-o > .i { box-sizing: content-box; padding: .36em; border-radius: 50%; }
   .library > .page-h .page-h-a > .seg:first-child > .seg-o.on { color: var(--title); background: linear-gradient(var(--gold) 0 0) 50% 100% / calc(100% - .5rem) 3px no-repeat; box-shadow: none; }
   .library > .page-h .page-h-a > .seg:first-child > .seg-o.on > .i { background: var(--b-fill); }
@@ -171,6 +172,7 @@
   .search:focus-within { box-shadow: inset 0 0 0 1.5px var(--text), 0 0 10px rgb(255 255 255 / .2); color: var(--text); }
   .search .i { --i-add: .7px; }
   .search-k, kbd, .kbd { border-radius: 5px; background: var(--b-fill); color: var(--b-ink); font-family: var(--font); font-weight: 700; box-shadow: none; }
+  .padb { --padb-fill: var(--b-fill); --padb-line: var(--gold); --padb-ink: var(--b-ink); --padb-lit-line: var(--b-fill); }
   .search-x { border-radius: 50%; }
   .field-l { font-weight: 700; color: var(--title); font-size: .92em; }
   .field input, .field textarea, .select select { background: var(--f-bg); box-shadow: inset 0 0 0 1.5px var(--f-ring); font-weight: 600; padding: .5rem .95rem; }
@@ -262,8 +264,9 @@
   .dialog-f { position: relative; justify-content: center; gap: .9rem; border-top: 0; background: none; padding: .9rem 1.5rem 1.15rem; }
   .dialog-f::before { content: ""; position: absolute; left: 1.4rem; right: 1.4rem; top: 0; height: 10px; background: var(--rule-ink); }
   .dialog-f .btn { min-width: 9.5rem; }
-  .dialog-f .btn-ghost { color: var(--b-ink); background: var(--b-fill); box-shadow: 0 1px 3px rgb(8 12 22 / .25); }
-  .dialog-f .btn-ghost:hover:not(:disabled) { background: var(--b-fill); color: var(--b-ink); box-shadow: 0 0 0 2px #fff, 0 0 10px rgb(80 90 110 / .35); }
+  /* only the main button is filled; the ones beside it are outlines */
+  .dialog-f .btn-ghost { color: var(--b-line-ink); box-shadow: inset 0 0 0 1.5px var(--b-line); }
+  .dialog-f .btn-ghost:hover:not(:disabled) { color: var(--b-line-ink); background: color-mix(in srgb, var(--b-fill) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--b-line-ink); }
   /* close: a cream disc with a dark ring and cross */
   .dialog-h > .ibtn:last-child, .drawer-h > .ibtn:last-child { width: 2.25rem; height: 2.25rem; color: var(--ink); background: #eee5d8; box-shadow: inset 0 0 0 2.5px #eee5d8, inset 0 0 0 4.5px var(--ink), 0 1px 4px rgb(0 0 0 / .3); }
   .dialog-h > .ibtn:last-child { position: absolute; right: .9rem; top: .9rem; }
@@ -442,8 +445,7 @@
   .chip:hover, .search:focus-within { box-shadow: inset 0 0 0 1.5px var(--ink); }
   .pchip.on .pchip-img { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--acc-ink); }
   .note { color: var(--text); }
-  /* the first-start Mods layout card is a cream sheet like the dialogs, a shade darker than the paper cards around it */
-  .fmt-intro { background: var(--weave), linear-gradient(180deg, #f2ece1, var(--parch) 6rem); }
+  .ov-top .seg { --dl-fill-on: rgb(0 0 0 / .24); } /* cream over the slate pill would take from its cream words */
 }
 [data-theme="gi"][data-scheme="light"] { --scroll: #8c826e; --scroll-on: #6a604e; --scroll-press: var(--acc-ink); --scroll-line: rgb(120 108 84 / .22); }
 [data-theme="gi"][data-scheme="light"] :is(.popover, .toast, .floatbar, .library-bulk) { --scroll: #d6d3c9; --scroll-on: #fff; --scroll-press: var(--gold); --scroll-line: rgb(170 176 188 / .3); }

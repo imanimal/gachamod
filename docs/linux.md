@@ -169,3 +169,9 @@ drive letter). Two of `wine.rs`'s path tests only run on Linux, where `d:` is a 
   other. Code that only reads its arguments is built on both, so its tests run on the Windows PC too.
 - Every Linux-only gap goes in this file, not in app text.
 - A flatpak build only if people ask.
+
+## Heroic
+
+An Epic copy of Silver Palace or Neverness to Everness that Heroic installed starts through Heroic (`xdg-open heroic://launch?appName=...&runner=legendary`).
+gachamod reads Heroic's list of installed games in `~/.config/heroic` or the Flatpak's config folder. Nobody has tried this on Linux yet.
+ReShade and OptiScaler in gachamod are for Windows only.

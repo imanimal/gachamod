@@ -1,8 +1,8 @@
 // Which filters Browse opens with, by how it was reached (state.ts, "Which filters stay"), and that For you, once a sort,
 // can't come back through a saved set.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const { back, closeRoute, go, replaceRoute, consumeRoute } = await import("../../lib/store");
-const { DEFAULTS, beginVisit, endAsked, endVisit, enterStep, getFilters, openBrowse, openForYou, setFilters, takeRouteFilters } = await import("./state");
+const { back, closeRoute, currentRoute, go, replaceRoute, consumeRoute, setGames } = await import("../../lib/store");
+const { DEFAULTS, beginVisit, browseFor, endAsked, endVisit, enterStep, getFilters, neededHere, openBrowse, openForYou, setFilters, takeRouteFilters } = await import("./state");
 const { readSaved } = await import("./saved");
 // the store reads how far the page is scrolled as it leaves it
 vi.stubGlobal("document", { querySelector: () => null });
@@ -64,6 +64,26 @@ describe("the filters Browse opens with", () => {
     expect(getFilters("zzz")).toEqual({ ...DEFAULTS, kind: "ui" });
   });
 
+  it("keep for a character's name on a card, all but the search, and come back with Back", () => {
+    setGames([{ id: "zzz", shown: true } as Parameters<typeof setGames>[0][number]]);
+    go("browse"); const a = open(); pick(a, { ...DEFAULTS, sort: "likes", hideInstalled: true }); pick(a, { search: "maid" });
+    expect(getFilters("zzz").sort).toBe("relevance");
+    expect(browseFor("zzz", { character: "Seed" })).toBe(true);
+    const b = enterStep("zzz", "browse", a.step, AT).step;
+    expect(getFilters("zzz")).toEqual({ ...DEFAULTS, sort: "likes", hideInstalled: true, character: "Seed" });
+    expect(browseFor("zzz", { character: "seed" }), "there already").toBe(false);
+    back(); const again = enterStep("zzz", "browse", b, AT).step;
+    expect(getFilters("zzz")).toMatchObject({ search: "maid", character: null, hideInstalled: true });
+    browseFor("zzz", { character: "Seed" }); enterStep("zzz", "browse", again, AT);
+    go({ view: "browse", modId: 7 });
+    expect(browseFor("zzz", { character: "Seed" }), "closes the mod's page").toBe(true);
+    expect(currentRoute()).toEqual({ view: "browse" });
+    go({ view: "browse", user: 5 });
+    expect(browseFor("zzz", { character: "Seed" })).toBe(true);
+    expect(getFilters("zzz"), "from a creator's page only the character").toEqual({ ...DEFAULTS, character: "Seed" });
+    endAsked("zzz");
+  });
+
   it("leaves the page before a mod as it was when the filters change after closing it", () => {
     go("browse"); const list = open(); pick(list, { kind: "ui" });
     go({ view: "browse", modId: 7 });
@@ -108,5 +128,17 @@ describe("saved filters from an earlier version", () => {
       set("c", "my picks", { kind: "ui" }),
       set("e", "Most liked", { sort: "likes" }),
     ]);
+  });
+});
+
+describe("a mod that another one needs", () => {
+  const lib = { byMod: new Map([[7, [{ id: "a", name: "Coat" }]]]), archived: new Map(), chars: new Map(), names: ["coat", "bottomheavyyelanv2"] } as unknown as Parameters<typeof neededHere>[0];
+  it("is here by its page, or by its name when it came without a link", () => {
+    expect(neededHere(lib, { id: 7, name: "" })).toMatchObject({ mods: [{ id: "a" }], known: true });
+    expect(neededHere(lib, { id: 8, name: "Bottom Heavy Yelan" })).toEqual({ mods: [], known: true });
+    expect(neededHere(lib, { id: 8, name: "Hat" }).known).toBe(false);
+    // a short name says too little
+    expect(neededHere(lib, { id: 8, name: "Coat" }).known).toBe(false);
+    expect(neededHere(lib, { id: 8, name: "" }).known).toBe(false);
   });
 });

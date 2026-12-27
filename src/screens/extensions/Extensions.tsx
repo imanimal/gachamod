@@ -3,10 +3,10 @@
 // apps it works with. `route.ext` shows an extension's own page. Reached from Settings, Custom themes and search.
 // Owner: EXTENSIONS area (docs/extensions.md).
 import { useEffect, useMemo, useState } from "react";
-import { fileUrl, shell, type ExtPermissions, type InstalledExt } from "../../lib/api";
+import { fileUrl, shell, type InstalledExt } from "../../lib/api";
 import { DEFAULT_EXT_SOURCE } from "../../lib/api/extensions";
 import { askAi } from "../../lib/ai";
-import { permsOf } from "../../lib/extensionPerms";
+import { permsOf, type Asks } from "../../lib/extensionPerms";
 import { allowPermission, extName, installFromDisk, installListed, linkFolder, listedPackages, loadRepos, reloadExtensions, reloadPages, removeExtension,
   setExtensionEnabled, sharePackage, updateFor, updatePackages, useExtJobs, useExtensions, useExtensionsError, useRepos, type ExtJobs, type Listed } from "../../lib/extensions";
 import { go, patchRoute, useGame, useGames, useRoute } from "../../lib/store";
@@ -153,8 +153,8 @@ function ListError({ error }: { error: string }) {
 
 /** What a package can reach and change, in plain words. The ones that change something stand out; `taken`: the ones the
  *  player took away. */
-function Perms({ p, kind, taken = [] }: { p: ExtPermissions; kind: string; taken?: string[] }) {
-  const list = permsOf(p);
+function Perms({ of, kind, taken = [] }: { of: Asks; kind: string; taken?: string[] }) {
+  const list = permsOf(of);
   if (!list.length) return kind === "theme" ? null : <p className="ext-perm-none">{t("Needs no permissions")}</p>;
   return (
     <ul className="ext-perms" aria-label={t("Permissions")}>
@@ -232,7 +232,7 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
         </div>
         <p className="ext-by">{t("By {author}", { author: p.author })}<FromList source={p.source} /><Games ids={p.games} />{p.updated ? <span title={new Date(p.updated * 1000).toLocaleString(lang)}>{t("Updated {when}", { when: timeAgo(p.updated) })}</span> : null}</p>
         {p.description && <p className="ext-desc">{p.description}</p>}
-        <Perms p={p.permissions} kind={p.kind} />
+        <Perms of={p} kind={p.kind} />
         {p.needs.map((n) => (
           <p key={n.name} className="ext-needs-line">
             <Icon name="link" size={14} />
@@ -247,7 +247,7 @@ function ListedCard({ p, have }: { p: Listed; have: InstalledExt | null }) {
 
 /** Each permission with a check mark: unchecking one takes it away from the extension by itself. */
 function permissionsItem(e: InstalledExt): MenuEntry {
-  const list = e.manifest ? permsOf(e.manifest.permissions).filter((p) => !e.pending.includes(p.key)) : [];
+  const list = e.manifest ? permsOf(e.manifest).filter((p) => !e.pending.includes(p.key)) : [];
   return list.length > 0 && {
     label: t("Permissions"), icon: "shield",
     items: list.map((p) => {
@@ -304,7 +304,7 @@ function InstalledCard({ e, update }: { e: InstalledExt; update: Listed | null }
             {m.themes.length > 0 && <Badge tone="muted" icon="palette" onClick={() => go({ view: "settings", section: "themes" })} title={t("Listed under Custom themes, where you pick one for a game")}>{tn(m.themes.length, "{n} theme", "{n} themes")}</Badge>}
           </div>
         )}
-        {m && <Perms p={m.permissions} kind={e.kind} taken={e.taken} />}
+        {m && <Perms of={m} kind={e.kind} taken={e.taken} />}
         {m && e.pending.length > 0 && (
           <p className="ext-pending"><Icon name="lock" size={14} /><span>{t("Off until you say yes to what it asks for.")}</span>
             <Button size="sm" onClick={() => void setExtensionEnabled(e, true)}>{t("See what")}</Button></p>

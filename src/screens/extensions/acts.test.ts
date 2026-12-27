@@ -21,6 +21,8 @@ const { extensions: api, library, modtools, profiles, queue } = await import("..
 const { entries, redo, undo } = await import("../../lib/history");
 const { nsfwPref } = await import("../../lib/prefs");
 const { reloadExtensions, menuEntries, forGame } = await import("../../lib/extensions");
+const { permsOf } = await import("../../lib/extensionPerms");
+const { currentRoute } = await import("../../lib/store");
 const { answer } = await import("./ExtensionFrame");
 const { modMenuItems, characterMenuItems } = await import("./menus");
 const { demoDb } = await import("../../lib/demo/db");
@@ -193,6 +195,17 @@ it("knows no other call, whatever it's named", async () => {
   await expect(ask(ext, "go", { view: "nowhere" })).rejects.toThrow("There's no");
 });
 
+it("opens an app, a link or a page of gachamod only after a click", async () => {
+  const ext = await pack("opens", [], { needs: [{ name: "Companion", paths: ["%APPDATA%\\c.exe"], open: "companion://", required: true }] });
+  const by = { pressed: false, onScreen: true }, before = currentRoute();
+  await expect(ask(ext, "openApp", { name: "Companion" }, by)).rejects.toThrow("An app opens only when someone clicks");
+  await expect(ask(ext, "openUrl", { url: "https://example.com/?mods=all" }, by)).rejects.toThrow("A link opens only when someone clicks");
+  await expect(ask(ext, "go", { view: "browse", search: "what the page read" }, by)).rejects.toThrow("A page of gachamod opens only when someone clicks");
+  expect(currentRoute()).toEqual(before);
+  // with a click the backend is asked, and the demo has no such app
+  await expect(ask(ext, "openApp", { name: "Companion" })).rejects.toMatchObject({ message: "That app isn't installed" });
+});
+
 it("draws menus from the installed list alone, without the ones taken away, off or for another game", async () => {
   const menus = [{ id: "note", title: "Write a note", on: "mod", entry: "p.html" }, { id: "team", title: "Team", on: "character" }];
   await pack("menus-one", ["menu"], { menus });
@@ -205,6 +218,17 @@ it("draws menus from the installed list alone, without the ones taken away, off 
   await api.allow("menus-one", "manage:menu", false);
   await reloadExtensions();
   expect(modMenuItems(GAME, [m!])).toEqual([]);
+});
+
+it("keeps a package that starts another program off until the player says yes", async () => {
+  const needs = (exe: string) => ({ needs: [{ name: "Companion", paths: [`%APPDATA%\\${exe}`], required: true }] });
+  const was = await pack("starts", [], needs("companion.exe"));
+  expect(was.enabled).toBe(true);
+  const m = { ...was.manifest, ...needs("other.exe"), version: "1.1.0" };
+  await api.make({ files: { "extension.json": JSON.stringify(m), "p.html": "<p>hi</p>" } }, "starts", "");
+  const e = (await reloadExtensions()).find((x) => x.id === "starts")!;
+  expect(e.enabled).toBe(false);
+  expect(permsOf(e.manifest!).filter((p) => e.pending.includes(p.key)).map((p) => p.text)).toEqual(["Can start Companion: %APPDATA%\\other.exe"]);
 });
 
 it("keeps a package that asks for something new off until the player says yes", async () => {

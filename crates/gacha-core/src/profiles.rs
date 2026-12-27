@@ -4,10 +4,11 @@
 //! The profile in use is the game's state. Turning a mod on or off anywhere writes its row (`on_change`), and changing
 //! its rows turns mods on or off. Another profile's rows change only that list: no files move until you switch to it.
 //! Switching saves the outgoing profile's states and variable values (ini::user_vars), renames folders to match the
-//! incoming one (library::apply_states, no one-skin rule) and writes its values back (ini::set_user_vars). Variable
-//! writes need the game closed; switching while it runs still renames folders and reports `vars_pending`, and the
-//! values are written when the game closes (library::game_closed) or by the next scan. Until then d3dx_user.ini has
-//! another profile's, so switching away again keeps the ones this profile had.
+//! incoming one (library::apply_states, no one-skin rule) and writes its values back (ini::set_user_vars). A running
+//! game writes its own over that file, so there it switches the values itself with the skins (live/options.rs); what
+//! it can't, comes with one reload. Should the game close before that, they are written then (`pending_key`,
+//! library::game_closed) or by the next scan. Until then d3dx_user.ini has another profile's, so switching away again
+//! keeps the ones this profile had.
 //!
 //! A mod with no row in a profile is off in it (it was installed while another profile was in use). Removed mods keep
 //! their rows, so a restore from the trash comes back on in the same profiles. Deleting the profile in use switches to
@@ -17,6 +18,10 @@
 //! `profile_versions`, the last 20 per profile. One or two mods turned on or off within ten minutes of the last such
 //! change join it, so a run of clicks is one version. `restore_version` puts one back, keeping what it replaces as
 //! another version; on the active profile that turns mods on and off and writes the values, like a switch.
+//!
+//! Deleted: a profile the user deletes (`delete_kept`) stays in `profile_trash` as a snapshot for `TRASH_DAYS`, its
+//! versions too, so it can be restored after a restart (`deleted`, `restore_deleted`). `delete` keeps nothing: it takes
+//! back what an import or an Undo made.
 
 use crate::db::{now, Db};
 use crate::error::{Error, Result};
@@ -68,14 +73,24 @@ CREATE TABLE IF NOT EXISTS profile_versions (
     vars TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS profile_versions_by_profile ON profile_versions (profile_id, id);
+CREATE TABLE IF NOT EXISTS profile_trash (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game TEXT NOT NULL,
+    profile_id INTEGER NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    data TEXT NOT NULL
+);
 ";
 pub fn migrate(db: &Db) -> Result<()> {
     // in-game hotkey per profile, like "Ctrl+Alt+1" (hotkeys.rs)
     if !db.has_column("profiles", "hotkey")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN hotkey TEXT", [])?; }
     // place in the game's list after the user reordered it; NULL keeps creation order, after the placed ones
     if !db.has_column("profiles", "sort")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN sort INTEGER", [])?; }
-    // a deleted profile keeps its versions for the session, so Undo of the delete gets them back; not past a restart
-    db.conn.execute("DELETE FROM profile_versions WHERE profile_id NOT IN (SELECT id FROM profiles)", [])?;
+    // left out of the sidebar, Home and the menu over the game while it isn't in use
+    if !db.has_column("profiles", "hidden")? { db.conn.execute("ALTER TABLE profiles ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0", [])?; }
+    clear_old(db)?;
+    // a deleted profile keeps its versions as long as it can be restored, and for the session, for Undo
+    db.conn.execute("DELETE FROM profile_versions WHERE profile_id NOT IN (SELECT id FROM profiles) AND profile_id NOT IN (SELECT profile_id FROM profile_trash)", [])?;
     Ok(())
 }
 
@@ -87,8 +102,6 @@ const ORDER: &str = "sort IS NULL, sort, created_at, id";
 pub struct SwitchReport {
     pub profile: Profile,
     pub change: ModChange,
-    /// Variable values were not written because the game is running; they are written when it closes.
-    pub vars_pending: bool,
     /// The running game loads its mods once for this switch, which takes about this many seconds.
     #[serde(default)]
     pub loads_secs: Option<u32>,
@@ -97,12 +110,13 @@ pub struct SwitchReport {
 /// The setting that remembers a profile whose values still need writing (the game was running at the switch).
 fn pending_key(game: &str) -> String { format!("{game}.profileVarsPending") }
 
-const COLS: &str = "id, game, name, icon, color, banner, description, active, created_at, updated_at, hotkey";
+const COLS: &str = "id, game, name, icon, color, banner, description, active, created_at, updated_at, hotkey, hidden";
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Profile> {
     Ok(Profile {
         id: r.get(0)?, game: r.get(1)?, name: r.get(2)?, icon: r.get(3)?, color: r.get(4)?, banner: r.get(5)?, description: r.get(6)?,
         active: r.get::<_, i64>(7)? != 0, mod_count: 0, created_at: r.get(8)?, updated_at: r.get(9)?, hotkey: r.get(10)?,
+        hidden: r.get::<_, i64>(11)? != 0,
     })
 }
 
@@ -165,17 +179,26 @@ fn store(db: &Db, id: i64, game: &str, states: bool) -> Result<()> {
     let importer = games::importer_dir(db, game).ok();
     let lines = importer.as_deref().and_then(|imp| ini::read_user_vars(imp).ok()).unwrap_or_default();
     let mut kept = kept_by_mod(db, game).unwrap_or_default();
+    // what the running game keeps for each profile is read from there (`live::options::read`): the file's plain values are those of
+    // whichever profile the game had when it saved
+    let by_game = crate::live::options::kept_in_game(db, game);
+    let before = profile_vars(db, id)?;
     let tx = db.conn.unchecked_transaction()?;
     for m in crate::progress::each(&mods) {
         let known = if states { "DO UPDATE SET enabled = excluded.enabled" } else { "DO NOTHING" };
         tx.execute(&format!("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3) ON CONFLICT(profile_id, mod_id) {known}"), params![id, m.id, m.enabled as i64])?;
         let left = kept.remove(&m.id).unwrap_or_default();
-        let vals = match own.remove(&m.id) {
+        let mut vals = match own.remove(&m.id) {
             // options set in gachamod since, which wait too
             Some(v) => values::with(v, left),
             None => saved_vars_of(m, importer.as_deref(), &lines, left),
         };
-        if vals.is_empty() { continue; }
+        for v in vals.iter_mut().filter(|v| by_game.contains(&(m.id.clone(), v.ini.to_lowercase(), v.var.to_lowercase()))) {
+            if let Some(b) = before.get(&m.id).and_then(|l| l.iter().find(|b| values::same_var(b, v))) { v.value = b.value.clone(); }
+        }
+        // (most of a library never changes between two switches)
+        let same = before.get(&m.id).is_some_and(|b| b.len() == vals.len() && vals.iter().all(|v| b.iter().any(|b| b.ini == v.ini && b.var == v.var && b.value == v.value)));
+        if vals.is_empty() || same { continue; }
         tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1 AND mod_id = ?2", params![id, m.id])?;
         for v in vals {
             tx.execute("INSERT OR REPLACE INTO profile_vars (profile_id, mod_id, ini, var, value) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -323,21 +346,34 @@ pub fn update(db: &Db, id: i64, patch: &ProfilePatch) -> Result<Profile> {
         name, text(&patch.icon, &p.icon), text(&patch.color, &p.color), text(&patch.banner, &p.banner), text(&patch.description, &p.description), id,
     ])?;
     if let Some(h) = &patch.hotkey { crate::hotkeys::set_for_profile(db, id, Some(h))?; }
+    if let Some(h) = patch.hidden { db.conn.execute("UPDATE profiles SET hidden = ?1 WHERE id = ?2", params![h as i64, id])?; }
     get(db, id)
 }
 
-/// Delete a profile. Deleting the one in use switches to the next one first (its mods turn on and off), and the
-/// report says what changed; another profile's delete moves no files. The last profile of a game can't be deleted.
-pub fn delete(db: &Db, id: i64) -> Result<Option<SwitchReport>> {
+/// Delete a profile for good. Deleting the one in use switches to the next one first (its mods turn on and off), and
+/// the report says what changed; another profile's delete moves no files. The last profile of a game can't be deleted.
+pub fn delete(db: &Db, id: i64) -> Result<Option<SwitchReport>> { remove(db, id, false) }
+
+/// `delete`, but the profile can be restored for `TRASH_DAYS`.
+pub fn delete_kept(db: &Db, id: i64) -> Result<Option<SwitchReport>> { remove(db, id, true) }
+
+fn remove(db: &Db, id: i64, keep: bool) -> Result<Option<SwitchReport>> {
     let p = get(db, id)?;
-    let ids = ordered_ids(db, &p.game)?;
-    if ids.len() <= 1 { return Err(Error::Conflict("This is the only profile. Make another one first, then delete this one".into())); }
+    let all = list(db, &p.game)?;
+    if all.len() <= 1 { return Err(Error::Conflict("This is the only profile. Make another one first, then delete this one".into())); }
     let switched = if p.active {
-        let at = ids.iter().position(|&x| x == id).unwrap_or(0);
-        let next = ids.get(at + 1).or_else(|| at.checked_sub(1).and_then(|i| ids.get(i))).copied();
-        match next { Some(n) => Some(activate(db, n)?), None => None }
+        let at = all.iter().position(|x| x.id == id).unwrap_or(0);
+        // the next one down, else the one above; a hidden one only when there's no other
+        let near: Vec<&Profile> = all[at + 1..].iter().chain(all[..at].iter().rev()).collect();
+        match near.iter().find(|x| !x.hidden).or(near.first()) { Some(n) => Some(activate(db, n.id)?), None => None }
     } else { None };
+    // read after the switch, which saved its values
+    let kept = if keep { Some(serde_json::to_string(&snapshot(db, id)?)?) } else { None };
     let tx = db.conn.unchecked_transaction()?;
+    if let Some(data) = kept {
+        tx.execute("DELETE FROM profile_trash WHERE profile_id = ?1", [id])?;
+        tx.execute("INSERT INTO profile_trash (game, profile_id, deleted_at, data) VALUES (?1, ?2, ?3, ?4)", params![p.game, id, now(), data])?;
+    }
     tx.execute("DELETE FROM profile_vars WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profile_mods WHERE profile_id = ?1", [id])?;
     tx.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
@@ -346,6 +382,12 @@ pub fn delete(db: &Db, id: i64) -> Result<Option<SwitchReport>> {
     if db.setting(&pending_key(&p.game))?.as_deref() == Some(id.to_string().as_str()) { db.clear_setting(&pending_key(&p.game))?; }
     Ok(switched)
 }
+
+/// A profile's option values by mod, for the running game (live/options.rs).
+pub(crate) fn options(db: &Db, id: i64) -> HashMap<String, Vec<VarValue>> { profile_vars(db, id).unwrap_or_default() }
+pub(crate) fn set_option(db: &Db, id: i64, mod_id: &str, v: &VarValue) { let _ = values::put(db, id, mod_id, std::slice::from_ref(v)); }
+/// The game loaded the values that waited for the profile in use.
+pub(crate) fn options_arrived(db: &Db, game: &str) { let _ = db.clear_setting(&pending_key(game)); }
 
 fn profile_vars(db: &Db, id: i64) -> Result<HashMap<String, Vec<VarValue>>> {
     let mut st = db.conn.prepare("SELECT mod_id, ini, var, value FROM profile_vars WHERE profile_id = ?1 ORDER BY mod_id, ini, var")?;
@@ -411,7 +453,7 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
             return Err(e);
         }
     };
-    let (change, vars_pending) = apply_vars(db, id, &game, running, change)?;
+    let change = apply_vars(db, id, &game, running, out, change)?;
     if running { values::switched(db, &game, was, id)?; } else { values::done(db, &game); }
     // INGAME: the menu the game draws marks the profile in use on its Profiles page
     crate::progress::aside(1.0, 1.0, || crate::live::profile_switched(db, &game));
@@ -424,7 +466,7 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
             if !crate::devtools::keys_blocked(&game) { change.notes.push(reload_reason(&late)); }
         }
     }
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending, loads_secs: None })
+    Ok(SwitchReport { profile: get(db, id)?, change, loads_secs: None })
 }
 
 /// Why the running game reloads after a switch that is live for everything else.
@@ -438,9 +480,9 @@ fn reload_reason(names: &[String]) -> String {
 
 /// Turn the game's mods on and off to match profile `id`'s rows and write its values (or leave them waiting while
 /// the game runs). A mod with no row is off.
-fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<(ModChange, bool)> {
+fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<ModChange> {
     let change = apply_mods(db, id, game)?;
-    apply_vars(db, id, game, running, change)
+    apply_vars(db, id, game, running, Some(id), change)
 }
 
 // ── libraries (RabbitFX, ORFix) in a profile ──
@@ -524,18 +566,27 @@ fn apply_mods(db: &Db, id: i64, game: &str) -> Result<ModChange> {
     if offs.is_empty() { Ok(ModChange::default()) } else { crate::progress::part(0.05, 0.9, || library::apply_states(db, game, &offs)) }
 }
 
-/// The values' part of `apply_rows`, after the mods switched (`change`).
-fn apply_vars(db: &Db, id: i64, game: &str, running: bool, mut change: ModChange) -> Result<(ModChange, bool)> {
+/// The values' part of `apply_rows`, after the mods switched (`change`). `from`: another profile that was in use, or this one when it got
+/// other values than it had (an older version put back).
+fn apply_vars(db: &Db, id: i64, game: &str, running: bool, from: Option<i64>, mut change: ModChange) -> Result<ModChange> {
     let has_vars = db.conn.query_row("SELECT 1 FROM profile_vars WHERE profile_id = ?1 LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
-    let vars_pending = has_vars && running;
     // options set in gachamod for the profile before are saved in it (`store`), and never reach this one
-    if vars_pending {
+    if has_vars && running {
         for (mod_id, vals) in profile_vars(db, id)? {
             if library::get(db, game, &mod_id).is_ok_and(|m| m.loaded()) { library::drop_kept(db, game, &mod_id)?; } else { let _ = library::stash_vars(db, game, &mod_id, &vals); }
         }
     }
+    // the running game switches them itself, or takes what it can't with one reload
+    let late = if has_vars && running { crate::live::options::missing(db, game, id, from) } else { Vec::new() };
+    let waits = has_vars && !(running && late.is_empty() && crate::live::options::all_by_the_game(db, game));
+    if !late.is_empty() {
+        if crate::live::options::renew(db, game, late) {
+            if !crate::devtools::changes_wait(game) { crate::devtools::mark_toggled(game); }
+            crate::devtools::owe_reload(game);
+        } else { change.notes.push("This profile's mod options come the next time the game starts, since switching in game is off".into()); }
+    }
     // they wait until they are written, so a write that fails is tried again (`flush_pending`)
-    if has_vars { db.set_setting(&pending_key(game), &id.to_string())?; } else { db.clear_setting(&pending_key(game))?; }
+    if waits { db.set_setting(&pending_key(game), &id.to_string())?; } else { db.clear_setting(&pending_key(game))?; }
     if has_vars && !running {
         // the mods already switched, so a failed write is a note on the switch, not an error
         match crate::progress::aside(0.9, 1.0, || write_vars(db, id, game)) {
@@ -543,7 +594,8 @@ fn apply_vars(db: &Db, id: i64, game: &str, running: bool, mut change: ModChange
             Err(e) => change.notes.push(format!("Couldn't write this profile's mod options: {e}")),
         }
     }
-    Ok((change, vars_pending))
+    if !running { crate::live::options::renew(db, game, Vec::new()); }
+    Ok(change)
 }
 
 /// Save what is on now and the current variable values into a profile.
@@ -577,10 +629,18 @@ pub fn on_change(db: &Db, game: &str, change: &ModChange) -> Result<()> {
 /// keep waiting when the write fails (another program has d3dx_user.ini open).
 pub fn flush_pending(db: &Db, game: &str) -> Result<()> {
     if launch::running(game) { return Ok(()); }
-    let Some(v) = db.setting(&pending_key(game))? else { values::closed(db, game); return Ok(()) };
+    let Some(v) = db.setting(&pending_key(game))? else {
+        values::closed(db, game);
+        if let Some(others) = crate::live::options::left_with_others(db, game) {
+            if let Some(id) = active_id(db, game)?.filter(|_| others) { write_vars(db, id, game)?; }
+            crate::live::options::renew(db, game, Vec::new());
+        }
+        return Ok(());
+    };
     if let Some(id) = v.parse::<i64>().ok().filter(|&id| get(db, id).is_ok_and(|p| p.active)) {
         values::settle(db, id, game)?;
         write_vars(db, id, game)?;
+        crate::live::options::renew(db, game, Vec::new());
     }
     db.clear_setting(&pending_key(game))?;
     values::done(db, game);
@@ -645,11 +705,11 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     let (created, updated) = (if s.created_at > 0 { s.created_at } else { t }, if s.updated_at > 0 { s.updated_at } else { t });
     let tx = db.conn.unchecked_transaction()?;
     if id_free {
-        tx.execute("INSERT INTO profiles (id, game, name, icon, color, banner, description, active, created_at, updated_at, sort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10)",
-            params![s.id, s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort])?;
+        tx.execute("INSERT INTO profiles (id, game, name, icon, color, banner, description, active, created_at, updated_at, sort, hidden) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11)",
+            params![s.id, s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort, s.hidden as i64])?;
     } else {
-        tx.execute("INSERT INTO profiles (game, name, icon, color, banner, description, active, created_at, updated_at, sort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
-            params![s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort])?;
+        tx.execute("INSERT INTO profiles (game, name, icon, color, banner, description, active, created_at, updated_at, sort, hidden) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10)",
+            params![s.game, name, s.icon, s.color, s.banner, s.description, created, updated, snap.sort, s.hidden as i64])?;
     }
     let id = tx.last_insert_rowid();
     // rows a deleted profile left behind under a reused id are not this one's
@@ -665,6 +725,60 @@ pub fn restore(db: &Db, snap: &ProfileSnapshot) -> Result<Profile> {
     tx.commit()?;
     if let Some(h) = s.hotkey.as_deref().filter(|h| !h.trim().is_empty()) { let _ = crate::hotkeys::set_for_profile(db, id, Some(h)); }
     get(db, id)
+}
+
+// ── deleted profiles ──
+
+/// How many days a deleted profile can be restored.
+pub const TRASH_DAYS: i64 = 30;
+
+/// A deleted profile that can still be restored. Mirrors `DeletedProfile` in src/lib/api/library.ts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedProfile {
+    /// For `restore_deleted`; not the profile's own id.
+    pub id: i64,
+    /// As it was. Its mod count is of the mods still installed.
+    pub profile: Profile,
+    pub deleted_at: i64,
+    /// Days until it's gone for good, the one under way included.
+    pub days_left: i64,
+}
+
+fn clear_old(db: &Db) -> Result<()> {
+    db.conn.execute("DELETE FROM profile_trash WHERE deleted_at <= ?1", [now() - TRASH_DAYS * 86400])?;
+    Ok(())
+}
+
+/// A game's deleted profiles, the last one deleted first. One that's back (Undo, or an import taken back) isn't in it.
+pub fn deleted(db: &Db, game: &str) -> Result<Vec<DeletedProfile>> {
+    clear_old(db)?;
+    let here = {
+        let mut st = db.conn.prepare("SELECT id FROM mods WHERE game = ?1")?;
+        let v = st.query_map([game], |r| r.get::<_, String>(0))?.collect::<std::result::Result<std::collections::HashSet<_>, _>>()?;
+        v
+    };
+    let mut st = db.conn.prepare("SELECT id, deleted_at, data FROM profile_trash
+        WHERE game = ?1 AND profile_id NOT IN (SELECT id FROM profiles) ORDER BY deleted_at DESC, id DESC")?;
+    let kept = st.query_map([game], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(kept.into_iter().filter_map(|(id, deleted_at, data)| {
+        let snap: ProfileSnapshot = serde_json::from_str(&data).ok()?;
+        let mod_count = snap.mods.iter().filter(|m| m.enabled && here.contains(&m.mod_id)).count() as u32;
+        let left = deleted_at + TRASH_DAYS * 86400 - now();
+        Some(DeletedProfile { id, profile: Profile { mod_count, ..snap.profile }, deleted_at, days_left: ((left + 86399) / 86400).clamp(1, TRASH_DAYS) })
+    }).collect())
+}
+
+/// Put a deleted profile back, not in use, with its mods, options and versions. A hotkey another profile got since
+/// stays with that one.
+pub fn restore_deleted(db: &Db, id: i64) -> Result<Profile> {
+    let data: String = db.conn.query_row("SELECT data FROM profile_trash WHERE id = ?1 AND profile_id NOT IN (SELECT id FROM profiles)", [id], |r| r.get(0)).optional()?
+        .ok_or_else(|| Error::Invalid("That profile isn't there anymore".into()))?;
+    let mut snap: ProfileSnapshot = serde_json::from_str(&data)?;
+    if snap.profile.hotkey.as_deref().is_some_and(|h| !hotkey_free(db, &snap.profile.game, h)) { snap.profile.hotkey = None; }
+    let back = restore(db, &snap)?;
+    db.conn.execute("DELETE FROM profile_trash WHERE id = ?1", [id])?;
+    Ok(back)
 }
 
 // ── profiles from a .gmod file (pack.rs) ──
@@ -826,6 +940,23 @@ pub(crate) fn rename_inis(db: &Db, game: &str, mod_id: &str, at: impl Fn(&str) -
     Ok(())
 }
 
+/// Mods became the parts of the first of them (library/parts.rs `merge`), `parts` with each one's id and its folder in there.
+/// A profile that had one of them on has the whole on, and what it saved of their options comes along.
+pub(crate) fn combined(db: &Db, game: &str, parts: &[(String, String)]) -> Result<()> {
+    let Some((lead, _)) = parts.first() else { return Ok(()) };
+    let tx = db.conn.unchecked_transaction()?;
+    for (id, folder) in parts {
+        tx.execute("UPDATE OR REPLACE profile_vars SET mod_id = ?1, ini = ?2 || '/' || ini WHERE mod_id = ?3 AND profile_id IN (SELECT id FROM profiles WHERE game = ?4)",
+            params![lead, folder, id, game])?;
+        if id == lead { continue; }
+        tx.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) SELECT profile_id, ?1, enabled FROM profile_mods WHERE mod_id = ?2 AND profile_id IN (SELECT id FROM profiles WHERE game = ?3)
+                    ON CONFLICT(profile_id, mod_id) DO UPDATE SET enabled = MAX(enabled, excluded.enabled)", params![lead, id, game])?;
+        tx.execute("DELETE FROM profile_mods WHERE mod_id = ?1 AND profile_id IN (SELECT id FROM profiles WHERE game = ?2)", params![id, game])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// No profile of the game has this hotkey.
 pub(crate) fn hotkey_free(db: &Db, game: &str, combo: &str) -> bool {
     db.conn.query_row("SELECT 1 FROM profiles WHERE game = ?1 AND hotkey = ?2 LIMIT 1", params![game, combo], |_| Ok(())).optional().is_ok_and(|x| x.is_none())
@@ -855,9 +986,10 @@ pub fn set_mods(db: &Db, id: i64, mod_ids: &[String], on: bool) -> Result<Switch
         tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
         tx.commit()?;
         keep_version(db, id, "edit", &before)?;
+        crate::live::options::refresh(db, &p.game);
     }
     note_choice(db, id, &ids, on)?;
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending: false, loads_secs: None })
+    Ok(SwitchReport { profile: get(db, id)?, change, loads_secs: None })
 }
 
 // ── versions ──
@@ -1001,16 +1133,17 @@ pub fn restore_version(db: &Db, version: i64) -> Result<SwitchReport> {
     tx.execute("UPDATE profiles SET updated_at = ?1 WHERE id = ?2", params![now(), id])?;
     tx.commit()?;
     keep_version(db, id, "restore", &before)?;
-    let (change, vars_pending) = if p.active {
+    let change = if p.active {
         // every mod has a row from above, so the mods the version doesn't name keep their state
         let running = launch::running(&p.game);
         let done = apply_rows(db, id, &p.game, running)?;
         if running { values::put_back(db, &p.game, id)?; } else { values::done(db, &p.game); }
         done
     } else {
-        (ModChange::default(), false)
+        crate::live::options::renew(db, &p.game, Vec::new());
+        ModChange::default()
     };
-    Ok(SwitchReport { profile: get(db, id)?, change, vars_pending, loads_secs: None })
+    Ok(SwitchReport { profile: get(db, id)?, change, loads_secs: None })
 }
 
 #[cfg(test)]
@@ -1048,6 +1181,84 @@ mod tests {
         assert_eq!(ids(&list(&db, game).unwrap()), vec![d, c, a]);
         assert_eq!(restore(&db, &snap).unwrap().id, b);
         assert_eq!(ids(&list(&db, game).unwrap()), vec![d, b, c, a]);
+    }
+
+    #[test]
+    fn a_deleted_profile_can_be_restored_after_a_restart_for_30_days() {
+        let dir = std::env::temp_dir().join(format!("gachamod-test-profile-trash-{}-{}", std::process::id(), library::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.sqlite");
+        let game = "zzz";
+        let mods = |db: &Db, id: i64| { let s = snapshot(db, id).unwrap(); (s.mods, s.vars, s.sort) };
+        let (b, c, had) = {
+            let db = Db::open(&file).unwrap();
+            list(&db, game).unwrap();
+            let b = create(&db, game, "B", None).unwrap().id;
+            let c = create(&db, game, "C", None).unwrap().id;
+            reorder(&db, game, &[b, c]).unwrap();
+            update(&db, b, &ProfilePatch { hotkey: Some("Ctrl+Alt+1".into()), color: Some("#ff8800".into()), hidden: Some(true), ..Default::default() }).unwrap();
+            db.conn.execute("INSERT INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, 'm1', 1), (?1, 'm2', 0)", [b]).unwrap();
+            db.conn.execute("INSERT INTO profile_vars (profile_id, mod_id, ini, var, value) VALUES (?1, 'm1', 'mod.ini', 'hat', '1')", [b]).unwrap();
+            db.conn.execute("INSERT INTO profile_versions (profile_id, at, why, mods, vars) VALUES (?1, 1, 'mods', '[]', '[]'), (?2, 1, 'mods', '[]', '[]')", params![b, c]).unwrap();
+            let had = mods(&db, b);
+            assert!(delete_kept(&db, b).unwrap().is_none());
+            // what an import or an Undo takes back isn't kept
+            delete(&db, c).unwrap();
+            assert_eq!(deleted(&db, game).unwrap().iter().map(|d| d.profile.id).collect::<Vec<_>>(), [b]);
+            assert!(deleted(&db, "gi").unwrap().is_empty());
+            (b, c, had)
+        };
+
+        let db = Db::open(&file).unwrap();
+        let d = deleted(&db, game).unwrap();
+        assert_eq!((d.len(), d[0].profile.name.as_str(), d[0].days_left), (1, "B", 30));
+        let kept = |id: i64| db.conn.query_row("SELECT COUNT(*) FROM profile_versions WHERE profile_id = ?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((kept(b), kept(c)), (1, 0));
+        // another profile took its key and its name meanwhile: both stay there
+        let other = create(&db, game, "B", None).unwrap().id;
+        update(&db, other, &ProfilePatch { hotkey: Some("Ctrl+Alt+1".into()), ..Default::default() }).unwrap();
+        let back = restore_deleted(&db, d[0].id).unwrap();
+        assert_eq!((back.id, back.name.as_str(), back.active, back.hidden, back.hotkey, back.color.as_deref()), (b, "B (2)", false, true, None, Some("#ff8800")));
+        assert_eq!(get(&db, other).unwrap().hotkey.as_deref(), Some("Ctrl+Alt+1"));
+        assert_eq!(mods(&db, b), had);
+        assert!(deleted(&db, game).unwrap().is_empty());
+        assert!(restore_deleted(&db, d[0].id).is_err(), "only once");
+
+        // Undo of the delete puts it back from its own snapshot: it's off the list, and can't come back twice
+        let snap = snapshot(&db, b).unwrap();
+        delete_kept(&db, b).unwrap();
+        let again = deleted(&db, game).unwrap()[0].id;
+        restore(&db, &snap).unwrap();
+        assert!(deleted(&db, game).unwrap().is_empty() && restore_deleted(&db, again).is_err());
+
+        // a day before the end it's there, at 30 days it's gone, at the next start too
+        delete_kept(&db, b).unwrap();
+        db.conn.execute("UPDATE profile_trash SET deleted_at = ?1", [now() - 29 * 86400 - 60]).unwrap();
+        assert_eq!(deleted(&db, game).unwrap()[0].days_left, 1);
+        db.conn.execute("UPDATE profile_trash SET deleted_at = ?1", [now() - 30 * 86400]).unwrap();
+        drop(db);
+        let db = Db::open(&file).unwrap();
+        let left = |t: &str| db.conn.query_row(&format!("SELECT COUNT(*) FROM {t} WHERE profile_id = ?1"), [b], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((left("profile_trash"), left("profile_versions")), (0, 0));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_the_one_in_use_goes_to_one_that_shows() {
+        let db = Db::memory().unwrap();
+        let game = "zzz";
+        let a = list(&db, game).unwrap()[0].id;
+        let b = create(&db, game, "B", None).unwrap().id;
+        let c = create(&db, game, "C", None).unwrap().id;
+        let hide = |id: i64, on: bool| update(&db, id, &ProfilePatch { hidden: Some(on), ..Default::default() }).unwrap().hidden;
+        assert!(hide(b, true));
+        // a change to something else leaves it hidden
+        assert!(update(&db, b, &ProfilePatch { name: Some("Bee".into()), ..Default::default() }).unwrap().hidden);
+        assert_eq!(delete_kept(&db, a).unwrap().unwrap().profile.id, c);
+        // the only other one is hidden
+        assert_eq!(delete_kept(&db, c).unwrap().unwrap().profile.id, b);
+        assert!(!hide(b, false));
     }
 
     /// A temporary Mods folder for "zzz" with one mod per name, scanned. Removed when dropped.
@@ -1195,7 +1406,7 @@ hash = 0011aabb
 
         // there and back and there again while the game runs: d3dx_user.ini keeps Home's value the whole time
         crate::launch::TEST_RUNNING.with(|r| r.set(true));
-        for id in [other, home, other] { assert!(activate(&d, id).unwrap().vars_pending); }
+        for id in [other, home, other] { activate(&d, id).unwrap(); }
         crate::launch::TEST_RUNNING.with(|r| r.set(false));
         // the file can't be written when the game closes: the values wait for the next try
         std::fs::remove_file(&user).unwrap();
@@ -1279,7 +1490,7 @@ hash = 0011aabb
             d.conn.execute("UPDATE profile_mods SET enabled = 0 WHERE profile_id = ?1", params![other]).unwrap();
             crate::launch::TEST_RUNNING.with(|r| r.set(true));
             note_press("zzz", &m[1]);
-            assert!(!activate(&d, other).unwrap().vars_pending);
+            activate(&d, other).unwrap();
             if late { hats(&t, &[("Alpha", 2), ("Beta", 2)]); }
             crate::launch::TEST_RUNNING.with(|r| r.set(false));
             library::game_closed(&d, "zzz");

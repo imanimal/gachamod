@@ -6,13 +6,14 @@
 import { useEffect, useState } from "react";
 import { errorText, hotkeys, settings, type GameId, type HotkeyTaken } from "../../lib/api";
 import { Button, Panel, Toggle, Waiting } from "../../ui/kit";
+import { PadKeys } from "../../ui/Pad";
 import { go, useGame } from "../../lib/store";
 import { useProfiles } from "../profiles/data";
 import { toast } from "../../ui/toast";
 import { HotkeyField } from "../profiles/HotkeyField";
 import { AdminRow } from "./Feedback";
 import { t, tb } from "../../lib/i18n";
-import { gameShort } from "../../lib/games";
+import { gameShort, loadsItself } from "../../lib/games";
 import { reloadLive, useLive, useLiveError } from "../ingame/data";
 import { KeyClashNote } from "../ingame/KeyClash";
 import { saveKeyList, useKeyList } from "../ingame/KeyListParts";
@@ -120,7 +121,7 @@ function MenuKeysPanel({ game, name }: { game: GameId; name: string }) {
 /** The key that shows the key list in the game picked in the sidebar. */
 export function KeyListKeySection() {
   const game = useGame();
-  if (!game) return null;
+  if (!game || loadsItself(game)) return null;
   return <KeyListKeyPanel key={game.id} game={game.id} />;
 }
 
@@ -148,14 +149,14 @@ function KeyListKeyPanel({ game }: { game: GameId }) {
 
 /** The app's keys, as the ? sheet lists them. Only Reload mods in game can be changed. */
 export function ShortcutsSection() {
-  const reload = reloadShortcutPref.use();
+  const reload = reloadShortcutPref.use(), game = useGame();
   return (
     <Panel title={t("App shortcuts")} icon="keyboard" id="shortcuts">
-      <div className="set-hotkeys" id="set-reload-key">
+      {!loadsItself(game) && <div className="set-hotkeys" id="set-reload-key">
         <HotkeyField label={t("Reload mods in game")} value={reload} bareF reloadKey="" reset="F10"
           onChange={(v) => void reloadShortcutPref.set(v, v ? t("Reload mods in game: {key}", { key: v }) : t("Reload mods in game has no key"))}
-          hint={t("Works in gachamod's window: brings the running game to the front and reloads the mods. View + X does it on a controller")} />
-      </div>
+          hint={<>{t("Works in gachamod's window: brings the running game to the front and reloads the mods.")} <PadKeys keys={[["view", "x"]]} /></>} />
+      </div>}
       <p className="hint">{t("These work in gachamod's window. Press F1 on any page to see them.")}</p>
       <ShortcutGroups />
     </Panel>

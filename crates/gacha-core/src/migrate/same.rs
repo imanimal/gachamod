@@ -101,9 +101,11 @@ pub(super) struct Here { by_key: HashMap<u64, Vec<(PathBuf, Files)>> }
 impl Here {
     pub fn new(dirs: &[PathBuf]) -> Here {
         let mut h = Here { by_key: HashMap::new() };
-        for (d, f) in crate::ini::spread(dirs, |d| (d.clone(), files_of(d))) { h.put(d, f); }
+        h.add(dirs);
         h
     }
+
+    pub fn add(&mut self, dirs: &[PathBuf]) { for (d, f) in crate::ini::spread(dirs, |d| (d.clone(), files_of(d))) { self.put(d, f); } }
 
     fn put(&mut self, dir: PathBuf, files: Files) { if !files.is_empty() { self.by_key.entry(key(&files)).or_default().push((dir, files)); } }
 

@@ -229,7 +229,7 @@ pub(super) fn lint(inis: &[ModIni], skip: &dyn Fn(usize) -> bool, ctx: &LintCtx,
         if !twice.is_empty() {
             let names: Vec<&str> = twice.iter().map(|(n, _)| *n).collect();
             let mut p = problem("second_section", "warn", Some(rel), format!(
-                "{} {} in {rel} more than once. The loader only reads the first, so the rest do nothing", code(&names, 3), if names.len() == 1 { "is" } else { "are" }));
+                "{} {} in {rel} more than once. The loader only reads the first, so a part or a toggle of the mod is missing", code(&names, 3), if names.len() == 1 { "is" } else { "are" }));
             p.fix = Some(fix("rename", rel));
             out.push(p);
         }
@@ -367,7 +367,7 @@ mod tests {
         let text = "[TextureOverrideBody]\nhash = 11223344\nhandling = skip\n[KeyHat]\nkey = 1\n$h = 0,1\n[TextureOverrideBody]\nhash = 55667788\nhandling = skip\n[keyhat]\nkey = 2\n$h = 0,1\n\
                     [TextureOverrideSame]\nhash = 99aabbcc\n[TextureOverrideSame]\nhash = 99aabbcc\n[ResourceA]\n[ResourceA]\n";
         let got = found(&[("mod.ini", text)], &[]);
-        assert_eq!(got, [("second_section".to_string(), "[TextureOverrideBody] and [keyhat] are in mod.ini more than once. The loader only reads the first, so the rest do nothing".to_string(), Some("rename".to_string()))]);
+        assert_eq!(got, [("second_section".to_string(), "[TextureOverrideBody] and [keyhat] are in mod.ini more than once. The loader only reads the first, so a part or a toggle of the mod is missing".to_string(), Some("rename".to_string()))]);
         let out = repaired("rename", text);
         assert!(out.contains("[TextureOverrideBody_2]\nhash = 55667788") && out.contains("[keyhat_2]\nkey = 2") && out.matches("[TextureOverrideSame]").count() == 2, "{out}");
     }

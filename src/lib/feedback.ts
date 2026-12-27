@@ -51,10 +51,12 @@ function error(source: string, message: string, stack?: string) {
   if (errors.length > 20) errors.splice(0, errors.length - 20);
 }
 
-/** A short JSON of a call's arguments: ids and numbers as they are, long text cut. */
-function brief(args: Record<string, unknown>): string {
+/** A short JSON of a call's arguments: ids and numbers as they are, long text cut, and links without what follows the
+ *  question mark, where a sign-in or a signed download keeps its token. */
+export function brief(args: Record<string, unknown>): string {
   try {
-    const s = JSON.stringify(args, (_k, v: unknown) => (typeof v === "string" && v.length > 80 ? `${v.slice(0, 80)}…` : Array.isArray(v) && v.length > 12 ? [...v.slice(0, 12), `+${v.length - 12}`] : v));
+    const bare = (v: string) => v.replace(/(https?:\/\/[^\s?"']*)\?[^\s"']+/gi, "$1?…");
+    const s = JSON.stringify(args, (_k, v: unknown) => (typeof v === "string" ? (bare(v).length > 80 ? `${bare(v).slice(0, 80)}…` : bare(v)) : Array.isArray(v) && v.length > 12 ? [...v.slice(0, 12), `+${v.length - 12}`] : v));
     return s === "{}" ? "" : ` ${s.slice(0, 200)}`;
   } catch { return ""; }
 }
@@ -65,7 +67,8 @@ function describe(el: Element): string {
   const name = (el.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   const t = el.getAttribute("data-t");
   const box = el.closest("[role='dialog'], .ctx, .popover, .titlebar, .side, .view");
-  const inBox = box ? ` in ${box.getAttribute("aria-label") ?? box.querySelector("h2, h1")?.textContent?.trim().slice(0, 40) ?? box.className.split(" ")[0]}` : "";
+  // the window that asks before pairing has the member id in its title
+  const inBox = box ? ` in ${(box.getAttribute("aria-label") ?? box.querySelector("h2, h1")?.textContent?.trim().slice(0, 40) ?? box.className.split(" ")[0]!).replace(/\d{5,}/g, "#")}` : "";
   return `${tag} "${name}"${t ? ` [${t}]` : ""}${inBox}`;
 }
 

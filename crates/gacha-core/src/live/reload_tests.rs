@@ -10,16 +10,16 @@ use std::time::Instant;
 
 const DRAWS: &str = "[TextureOverrideBody]\nhash = 0011aabb\nib = ResourceIB\ndrawindexed = auto\n";
 
-struct Tree { root: PathBuf, mods: PathBuf }
+pub(super) struct Tree { pub root: PathBuf, pub mods: PathBuf }
 
 impl Tree {
-    fn new(tag: &str) -> Self {
+    pub fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!("gachamod-test-reload-{tag}-{}-{}", std::process::id(), library::new_id()));
         let mods = root.join("ZZMI").join("Mods");
         std::fs::create_dir_all(&mods).unwrap();
         Tree { mods, root }
     }
-    fn db(&self) -> Shared {
+    pub fn db(&self) -> Shared {
         let db = Db::memory().unwrap();
         crate::games::save_paths(&db, "zzz", &crate::games::GamePaths {
             importer_dir: Some(self.root.join("ZZMI").to_string_lossy().into_owned()),
@@ -30,13 +30,13 @@ impl Tree {
         library::characters_sync(&db, "zzz", &chars).unwrap();
         Arc::new(Mutex::new(db))
     }
-    fn add(&self, rel: &str, ini: &str) {
+    pub fn add(&self, rel: &str, ini: &str) {
         let d = self.mods.join(rel);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("mod.ini"), ini).unwrap();
     }
     /// Scan, then make every mod live ("every character"), and return the mods by name.
-    fn live(&self, db: &Shared) -> HashMap<String, String> {
+    pub fn live(&self, db: &Shared) -> HashMap<String, String> {
         let list = library::scan(db, "zzz").unwrap();
         set_all(&db.lock().unwrap(), "zzz", true).unwrap();
         list.into_iter().map(|m| (m.name, m.id)).collect()
@@ -52,7 +52,7 @@ impl Drop for Tree {
 }
 
 /// The game runs from here on and has loaded what is on now; the keys reach it.
-fn game_starts(db: &Shared) {
+pub(super) fn game_starts(db: &Shared) {
     crate::launch::TEST_RUNNING.with(|r| r.set(true));
     TEST_TAPS.with(|t| t.set(true));
     note_loaded(&db.lock().unwrap(), "zzz");
@@ -1054,6 +1054,8 @@ fn evenings(seeds: std::ops::RangeInclusive<u64>) {
         let by = t.live(&db);
         let name: HashMap<String, String> = by.iter().map(|(n, i)| (i.clone(), n.clone())).collect();
         let home = crate::profiles::list(&db.lock().unwrap(), "zzz").unwrap()[0].id;
+        // (a game that keeps no options for each profile yet. `option_tests` has the other)
+        options::SWAPS.with(|s| s.set(false));
         library::set_enabled(&db.lock().unwrap(), "zzz", &by.values().cloned().collect::<Vec<_>>(), false).unwrap();
         // what the player put in each profile
         type Set = std::collections::BTreeSet<String>;

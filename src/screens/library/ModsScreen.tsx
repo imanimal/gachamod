@@ -14,7 +14,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch,
 import { errorText, type GameId, type GameState, type ModEntry } from "../../lib/api";
 import { characterTabs, useExtensions } from "../../lib/extensions";
 import { charNoun, gameName } from "../../lib/games";
-import { t, tn } from "../../lib/i18n";
+import { stops, t, tn } from "../../lib/i18n";
+import { takeBumpers } from "../../lib/pad";
 import { modsStartPref } from "../../lib/prefs";
 import { useProgress } from "../../lib/progress";
 import { back, go, patchRoute, previousRoute, replaceRoute, useRoute } from "../../lib/store";
@@ -34,14 +35,14 @@ import { toggleOwned } from "../characters/owned";
 import type { RosterChar } from "../characters/roster";
 import { rememberOpened } from "../characters/RosterView";
 import { ExtensionFrame, NeedsNote } from "../extensions/ExtensionFrame";
-import { useProblemsCount } from "../modtools/toolsBadge";
+import { useToFix } from "../fixes/found";
 import { changeStates } from "./data";
 import { moveInGrid } from "./gridNav";
 import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModGrid } from "./ModGrid";
 import { charPick, typePick, useModsView, useVisible } from "./modFilters";
 import { SplitNote } from "./SplitMods";
-import { ModTools, NoMatch } from "./ModTools";
+import { ModTools, ModToolsEnd, NoMatch } from "./ModTools";
 import { SkinTabs } from "./OutfitTag";
 import { USUAL_LOOK, findOutfit, pickedSkin, skinOf, skinTabsOf } from "../../lib/outfits";
 import { problemsTip } from "./Problems";
@@ -90,8 +91,8 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     [visible, kinds, group]);
   const v = useModsView(gid, base, kinds, group.kind === "type" ? typePick(group.type) : charPick(group.name));
   const own = v.own;
-  // a character with official outfits has a tab for each (OutfitTag.tsx SkinTabs), Default first; the route's outfit
-  // says which is picked, so Back comes back to it, and a mod for the default outfit and another is under Default
+  // a character with official outfits has a tab for each (OutfitTag.tsx SkinTabs), the usual one first; the route's outfit
+  // says which is picked, so Back comes back to it, and a mod for the usual outfit and another is under the usual one
   const skinTabs = useMemo(() => (char ? skinTabsOf(gid, display, own) : []), [gid, char, display, own]);
   const skin = pickedSkin(route.outfit, skinTabs);
   const skinned = skinTabs.length > 0 && own.length > 0;
@@ -145,6 +146,8 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
     const ids = [USUAL_LOOK, ...skinTabs.map((o) => o.id)];
     pickSkin(ids[(ids.indexOf(skin) + by + ids.length) % ids.length]!);
   } : null;
+  const steps = !!skinStep.current;
+  useEffect(() => (steps ? takeBumpers() : undefined), [steps]);
   // the roster gives this character's tile focus back
   useEffect(() => { if (char) rememberOpened(gid, display); }, [gid, char, display]);
 
@@ -245,8 +248,8 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   }, [cur, places.length, side, listed.length]);
 
   const on = own.filter((m) => m.enabled);
-  const defaultOutfit = async () => {
-    try { await changeStates(gid, t("{name} is back in the default outfit", { name: display }), [], on.map((m) => m.id), mods, tn(on.length, "Turned off {n} mod", "Turned off {n} mods")); }
+  const allOff = async () => {
+    try { await changeStates(gid, t("Turned off {name}'s mods", { name: display }), [], on.map((m) => m.id), mods, tn(on.length, "Turned off {n} mod", "Turned off {n} mods")); }
     catch (e) { toast(errorText(e), true); }
   };
   const owned = !!c?.owned;
@@ -255,7 +258,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
   const scanFill = useProgress(scanning && !own.length && "library_scan");
   // the mods couldn't be read: `failure` says so below, so no count or "No mods installed yet" here
   const sub = failure ? null : !loaded && !mods.length ? t("Reading the Mods folder")
-    : char ? (!own.length ? t("No mods installed yet") : on.length ? tn(own.length, "{n} mod, {on} on", "{n} mods, {on} on", { on: on.length }) : tn(own.length, "{n} mod, default outfit", "{n} mods, default outfit"))
+    : char ? (!own.length ? t("No mods installed yet") : on.length ? tn(own.length, "{n} mod, {on} on", "{n} mods, {on} on", { on: on.length }) : tn(own.length, "{n} mod, off", "{n} mods, all off"))
     : tn(own.length, "{n} mod, {on} on, {size}", "{n} mods, {on} on, {size}", { on: on.length, size: formatBytes(size) });
 
   const skinName = findOutfit(gid, display, skin)?.name;
@@ -274,7 +277,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
       {scanning && <WaitTip />}
     </>
   ) : skinned && !own.some((m) => skinOf(m, skinTabs) === skin) ? (
-    <Empty icon="shirt" title={skinName ? t("No mods for {outfit} yet", { outfit: skinName }) : t("No mods for {name}'s default outfit yet", { name: display })}
+    <Empty icon="shirt" title={skinName ? t("No mods for {outfit} yet", { outfit: skinName }) : t("No mods for {name}'s usual outfit yet", { name: display })}
       actions={<Button variant="primary" icon="browse" onClick={() => patchRoute({ tab: "online" })} title={t("Look for {name} mods on GameBanana", { name: display })}>{t("Find mods online")}</Button>}>
       {skinName ? t("A mod for {outfit} only shows while {name} wears it in game.", { outfit: skinName, name: display }) : undefined}
     </Empty>
@@ -309,7 +312,7 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
               <Tabs value={tab} onChange={(v) => patchRoute({ tab: v === "installed" ? (char ? undefined : "all") : v, modId: undefined })}
                 tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: failure ? undefined : own.length }, { value: "online", label: t("Online"), icon: "browse", title: char ? t("{name} mods on GameBanana", { name: display }) : t("{type} mods on GameBanana", { type: display }) },
                   ...(char ? extTabs : []).map((e) => ({ value: `ext:${e.id}`, label: e.manifest!.characterTab!.title, icon: "puzzle" as const, title: t("From the {name} extension", { name: e.manifest!.name }) }))]} />
-              {char && on.length > 0 && <Button size="sm" variant="ghost" icon="undo" onClick={() => void defaultOutfit()} title={t("Turns off every mod for {name}", { name: display })}>{t("Default outfit")}</Button>}
+              {char && on.length > 0 && <Button size="sm" variant="ghost" icon="power" onClick={() => void allOff()} title={t("Turns off every mod for {name}", { name: display })}>{t("Turn all off")}</Button>}
               {char && <Button size="sm" variant="ghost" icon={owned ? "check" : "plus"} className={owned ? "char-owned on" : "char-owned"} aria-pressed={owned}
                 onClick={() => void toggleOwned(gid, display)}
                 title={owned ? t("You own {name}. Click to mark as not owned (O)", { name: display }) : t("Mark {name} as owned, for the Owned filter on {page} (O)", { name: display, page: many })}>
@@ -324,11 +327,11 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
 
         {tab === "installed" && (
           <div className="mods-tools">
-            <ModTools v={v} placeholder={char ? t("Search {name}'s mods", { name: display }) : t("Search {type}", { type: display })} scanning={scanning} rescan={rescan}
-              end={<>
-                <ProblemsKey />
-                <TrashKey game={gid} />
-              </>} />
+            <ModTools v={v} placeholder={char ? t("Search {name}'s mods", { name: display }) : t("Search {type}", { type: display })} />
+            <ModToolsEnd v={v} scanning={scanning} rescan={rescan} end={<>
+              <ProblemsKey game={gid} />
+              <TrashKey game={gid} />
+            </>} />
           </div>
         )}
       </header>
@@ -400,13 +403,14 @@ function TrashKey({ game }: { game: GameId }) {
   );
 }
 
-/** Problems, with the red count of new broken things (never warnings) Mods has in the sidebar, gone once seen. */
-function ProblemsKey() {
-  const fresh = useProblemsCount();
+/** Problems, with the number Mods has in the sidebar. */
+function ProblemsKey({ game }: { game: GameId }) {
+  const { left, fresh } = useToFix(game);
   const open = () => openProblems();
-  return fresh > 0
-    ? <Button size="sm" variant="ghost" icon="warn" onClick={open} title={t("Problems: {tip}. {n} new since you last looked", { tip: problemsTip(), n: fresh })}>
-        <Badge tone="bad">{fresh}</Badge>
+  return left > 0
+    ? <Button size="sm" variant="ghost" icon="warn" onClick={open}
+        title={t("Problems: {tip}", { tip: fresh ? stops([problemsTip(), t("{n} to fix, {fresh} new", { n: left, fresh })]) : t("{tip}. {n} to fix", { tip: problemsTip(), n: left }) })}>
+        <Badge tone={fresh ? "bad" : "muted"}>{left}</Badge>
       </Button>
     : <IconButton icon="warn" label={t("Problems: {tip}", { tip: problemsTip() })} onClick={open} />;
 }

@@ -54,13 +54,12 @@ pub fn default_browser() -> Option<Browser> {
 
 #[cfg(windows)]
 fn default_prog_id() -> Option<String> {
-    use winreg::enums::HKEY_CURRENT_USER;
+    use crate::registry::{open, Hive};
     let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
-    let hkcu = winreg::RegKey::predef(HKEY_CURRENT_USER);
     // newer Windows 11 builds keep the choice under UserChoiceLatest
     [format!(r"{base}\UserChoiceLatest\ProgId"), format!(r"{base}\UserChoiceLatest"), format!(r"{base}\UserChoice")]
         .iter()
-        .find_map(|k| hkcu.open_subkey(k).ok()?.get_value::<String, _>("ProgId").ok().filter(|v| !v.is_empty()))
+        .find_map(|k| open(Hive::User, k)?.text("ProgId").filter(|v| !v.is_empty()))
 }
 
 /// Linux: the desktop entry that opens web links, as `xdg-settings` reports it.
@@ -73,7 +72,8 @@ fn default_prog_id() -> Option<String> {
 /// The folders that may hold a browser's profiles.ini: one under %APPDATA% on Windows, a few under the home folder
 /// on Linux.
 fn roots(b: Browser) -> Vec<PathBuf> {
-    if cfg!(windows) { return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(b.dir)).into_iter().collect(); }
+    // a sandbox copy (sandbox.rs) never reads the player's own browsers: it signs in through its own window
+    if cfg!(windows) { return crate::sandbox::env_dir("APPDATA").map(|a| a.join(b.dir)).into_iter().collect(); }
     crate::wine::home().map(|h| b.linux.iter().map(|rel| h.join(rel)).collect()).unwrap_or_default()
 }
 

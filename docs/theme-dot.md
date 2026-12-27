@@ -17,7 +17,7 @@ tones show as a small coloured dot beside white text. Big things are dot matrix 
 and timers), small things are mono caps, everything else is a clean grotesk. Shapes are soft and big like a phone:
 pill controls, 18 px cards, 28 px sheets. Progress draws as a light strip, a row of short segments that light up.
 
-Dark is the native scheme. Light is the same device in white: black pills, black dots, the same red.
+Dark is the native scheme (Windows' setting decides which one shows). Light is the same device in white: black pills, black dots, the same red.
 
 ## Rules
 

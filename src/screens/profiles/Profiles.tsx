@@ -2,23 +2,25 @@
 // profile's mods; clicking it opens the profile's page (its mods, to add or take out), and its Switch button switches.
 // Make one from the mods on now or empty, duplicate, rename (F2), edit, set a
 // hotkey, delete (Del) with Undo, drag a card (or Alt+Up and Alt+Down) to put it in another place. Ctrl+click,
-// Shift+click, Ctrl+Space and Ctrl+A select cards to delete several at once (Esc clears). Right-click shows the
+// Shift+click, Ctrl+Space and Ctrl+A select cards to hide or delete several at once (Esc clears). Right-click shows the
 // same menu as everywhere else, plus selecting and Move up and Move down. Mods (or files from Explorer, or a Browse mod)
-// dropped on a card go into that profile (library/drops.ts). Owner: HOME/PROFILES area.
+// dropped on a card go into that profile (library/drops.ts). Hidden profiles are listed here, dimmed and marked. Under
+// the cards, Recently deleted restores a profile for 30 days. Owner: HOME/PROFILES area.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
-import type { GameId, Profile } from "../../lib/api";
+import type { DeletedProfile, GameId, Profile } from "../../lib/api";
 import { go, useGame, useRoute } from "../../lib/store";
 import { useHistory } from "../../lib/history";
 import { english, t, tn } from "../../lib/i18n";
-import { Badge, Button, Empty, IconButton, PageHeader, Skeleton, timeAgo, Waiting } from "../../ui/kit";
+import { Badge, Button, Empty, IconButton, PageHeader, Panel, Skeleton, timeAgo, Waiting } from "../../ui/kit";
 import { useProgress } from "../../lib/progress";
+import { jumpToElement } from "../../lib/smoothScroll";
 import { menuFor, menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { moveMenu, useDragSort, type DragSort } from "../../ui/dragSort";
 import { moveInGrid } from "../library/gridNav";
 import { useProfileDrop } from "../library/drops";
 import { Preview } from "../library/Preview";
-import { deleteProfile, deleteProfiles, renameProfile, startNewProfile, switchTo, takeEditRequest, useEditRequest, type EditFocus } from "./actions";
-import { openHotkeySettings, useCharacters, useHotkeysOn, useProfileOrder, useProfiles, useSwitching } from "./data";
+import { deleteProfile, deleteProfiles, renameProfile, restoreDeleted, setHidden, startNewProfile, switchTo, takeDeletedRequest, takeEditRequest, useDeletedRequest, useEditRequest, profileTip, type EditFocus } from "./actions";
+import { openHotkeySettings, useCharacters, useDeletedProfiles, useHotkeysOn, useProfileOrder, useProfiles, useSwitching } from "./data";
 import { askHotkey } from "./HotkeyAsk";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
@@ -107,6 +109,8 @@ export function Profiles() {
     if (!keepsOne) { toast(t("One profile has to stay. Leave one out of the selection"), true); return; }
     void deleteProfiles(gid, chosen, list).then((gone) => { if (gone) setPicked(new Set()); });
   };
+  const canHide = chosen.filter((p) => !p.hidden && !p.active);
+  const hideChosen = () => void setHidden(gid, canHide, true).then(() => setPicked(new Set()));
   // Esc clears the selection from anywhere on the page (not while typing or with a window open)
   useEffect(() => {
     if (!picked.size) return;
@@ -128,11 +132,10 @@ export function Profiles() {
     setEditing({ p, focus: focus === "all" ? undefined : focus === "rename" ? "name" : focus });
   };
 
-  // a switch from anywhere (menu, search, sidebar) shows on its card, and holds the other Switch buttons
-  const sw = useSwitching();
-  const busy = sw?.game === gid ? sw.id : null;
+  // a switch from anywhere (menu, search, sidebar) shows on its card
+  const busy = useSwitching(gid)?.id ?? null;
   const filled = useProgress(busy !== null && "profile_activate");
-  const pick = (p: Profile) => { if (!p.active && !sw) void switchTo(gid, p, list); };
+  const pick = (p: Profile) => void switchTo(gid, p, list);
 
   const editor = editing && <ProfileEditor game={gid} profile={editing.p} chars={chars} focus={editing.focus} onClose={() => setEditing(null)} />;
 
@@ -175,7 +178,7 @@ export function Profiles() {
 
   return (
     <div className="page profiles">
-      <PageHeader title={t("Profiles")} icon="profiles"
+      <PageHeader title={t("Profiles")} icon="profiles" sub={profileTip()}
         actions={<>
           <Button icon="plus" onClick={() => startNewProfile(gid, "empty")} title={t("A profile with every mod off, for playing without mods")}>{t("Empty profile")}</Button>
           <Button variant="primary" icon="plus" onClick={() => startNewProfile(gid)} title={t("Saves the mods on now as a new profile")}>{t("New profile")}</Button>
@@ -196,12 +199,13 @@ export function Profiles() {
       ) : (
         <div ref={gridRef} className="profile-grid">
           {list.map((p) => (
-            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} filled={busy === p.id ? filled : null} held={!!sw} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
+            <ProfileCard key={p.id} game={gid} p={p} chars={chars} busy={busy === p.id} filled={busy === p.id ? filled : null} renaming={renaming === p.id} sort={list.length > 1 ? sort : null}
               selected={picked.has(p.id)}
               selecting={list.length > 1 ? [
                 { label: picked.has(p.id) ? t("Unselect") : t("Select"), icon: "select", keys: "Ctrl+Space", onClick: () => flipPick(p.id) },
                 picked.size < list.length && { label: t("Select all"), icon: "select", keys: "Ctrl+A", onClick: pickAll },
                 picked.size > 0 && { label: t("Clear the selection"), icon: "x", keys: "Esc", onClick: () => setPicked(new Set()) },
+                picked.has(p.id) && picked.size > 1 && canHide.length > 0 && { label: tn(canHide.length, "Hide {n} selected profile", "Hide {n} selected profiles"), icon: "hide", onClick: hideChosen },
                 picked.has(p.id) && picked.size > 1 && { label: tn(picked.size, "Delete {n} selected profile", "Delete {n} selected profiles"), icon: "trash", danger: true,
                   disabled: !keepsOne, title: keepsOne ? t("Your mods stay installed. Undo brings them back") : t("One profile has to stay"), onClick: deleteChosen },
               ] : []}
@@ -217,9 +221,15 @@ export function Profiles() {
         </div>
       )}
 
+      <RecentlyDeleted key={gid} game={gid} chars={chars} />
+
       {chosen.length > 0 && (
         <div className="floatbar" role="toolbar" aria-label={t("Selected profiles")}>
           <span className="floatbar-n">{t("{n} selected", { n: chosen.length })}</span>
+          <Button size="sm" icon="hide" disabled={!canHide.length} onClick={hideChosen}
+            title={canHide.length ? t("Takes them off the sidebar, Home, and the menu over the game. The Profiles page keeps them") : t("These are hidden already, or on now")}>
+            {t("Hide")}
+          </Button>
           <Button size="sm" variant="danger" icon="trash" disabled={!keepsOne} onClick={deleteChosen}
             title={keepsOne ? t("Deletes the selected profiles (Del). Your mods stay installed, and Undo brings them back") : t("One profile has to stay. Leave one out of the selection")}>
             {t("Delete")}
@@ -233,8 +243,45 @@ export function Profiles() {
   );
 }
 
-function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selected, selecting, onPick, onOpen, onKey, onRenamed, onEdit }: {
-  game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean; held: boolean; renaming: boolean;
+/** The profiles deleted in the last 30 days, each with Restore. Nothing at all without one. */
+function RecentlyDeleted({ game, chars }: { game: GameId; chars: ReturnType<typeof useCharacters> }) {
+  const list = useDeletedProfiles(game);
+  const [busy, setBusy] = useState<number | null>(null);
+  const asked = useDeletedRequest();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked || !list) return;
+    takeDeletedRequest();
+    if (box.current) jumpToElement(box.current, "center");
+  }, [asked, list]);
+  if (!list?.length) return null;
+  const restore = (d: DeletedProfile) => { setBusy(d.id); void restoreDeleted(game, d).finally(() => setBusy(null)); };
+  return (
+    <div ref={box} className="profiles-deleted">
+      <Panel title={t("Recently deleted")} icon="trash">
+        <ul className="pv-list">
+          {list.map((d) => (
+            <li key={d.id} className="pv-row">
+              <ProfileIcon profile={d.profile} chars={chars} size={32} />
+              <span className="pv-t">
+                <span className="pv-what">{d.profile.name}</span>
+                <span className="hint" title={new Date(d.deletedAt * 1000).toLocaleString()}>
+                  {tn(d.profile.modCount, "{n} mod, deleted {when}", "{n} mods, deleted {when}", { when: timeAgo(d.deletedAt) })}
+                </span>
+              </span>
+              <span className="hint">{tn(d.daysLeft, "{n} day left", "{n} days left")}</span>
+              <Button size="sm" icon="history" busy={busy === d.id} disabled={busy !== null && busy !== d.id} onClick={() => restore(d)}
+                title={t("Puts {name} back with the same mods and options", { name: d.profile.name })}>{t("Restore")}</Button>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </div>
+  );
+}
+
+function ProfileCard({ game, p, chars, busy, filled, renaming, sort, selected, selecting, onPick, onOpen, onKey, onRenamed, onEdit }: {
+  game: GameId; p: Profile; chars: ReturnType<typeof useCharacters>; busy: boolean; renaming: boolean;
   /** How far its switch is (0..1), drawn on its Switch button. */
   filled: number | null;
   /** The grid's dragging, when there are cards to move between. */
@@ -271,13 +318,14 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
             : tn(p.modCount, "{n} mod on", "{n} mods on")}</span>
         </span>
         {p.active && <Badge tone="accent" icon="check" title={t("The profile in use. Turning mods on or off saves here")}>{t("On now")}</Badge>}
+        {p.hidden && <Badge tone="muted" icon="hide" title={p.active ? t("Hidden again once you switch to another profile") : t("Not in the sidebar, on Home, or in the menu over the game. Right-click to unhide it")}>{t("Hidden")}</Badge>}
       </span>
       {p.description && <span className="profile-card-desc">{p.description}</span>}
     </>
   );
 
   return (
-    <article ref={drop.ref} className={`card profile-card${p.active ? " is-active sel" : ""}${selected ? " is-picked" : ""}${drop.over ? " dnd-over" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
+    <article ref={drop.ref} className={`card profile-card${p.active ? " is-active sel" : p.hidden ? " is-hidden" : ""}${selected ? " is-picked" : ""}${drop.over ? " dnd-over" : ""}`} style={p.color ? ({ "--p-color": p.color } as CSSProperties) : undefined}
       onContextMenu={menuHandler(menu)} {...sort?.item(p.id)}>
       {renaming
         ? <div className="profile-card-main">{body}</div>
@@ -292,7 +340,7 @@ function ProfileCard({ game, p, chars, busy, filled, held, renaming, sort, selec
           : p.hotkey ? <button type="button" className="link-btn" onClick={() => askHotkey(p.game, p)} title={t("{key} switches to {name} in game. Click to change it", { key: p.hotkey, name: p.name })}><kbd className="kbd">{p.hotkey}</kbd></button>
           : <button type="button" className="link-btn hint" onClick={() => askHotkey(p.game, p)} title={t("A key combo that switches to it in game, like Ctrl+Alt+1")}>{t("Set a hotkey")}</button>}
         <span className="grow" />
-        {!p.active && <Button size="sm" icon="swap" disabled={held} busy={busy} progress={filled} onClick={onPick} title={held && !busy ? t("Waiting for the other switch to finish") : t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch")}</Button>}
+        {!p.active && <Button size="sm" icon="swap" busy={busy} progress={filled} onClick={onPick} title={t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch")}</Button>}
         <IconButton icon="edit" size="sm" label={t("Edit")} title={t("Edit the name, icon, colour, banner, and hotkey")} onClick={() => onEdit()} />
         <IconButton icon="more" size="sm" label={t("More")} title={t("More (right-click the card works too)")} onClick={(e) => openMenu(e.currentTarget, menu())} />
       </span>

@@ -37,15 +37,30 @@ export interface GameState {
   viaXxmi: boolean;
   importerVersion: string | null;
   importerLatest: string | null;
+  /** Play installs `importerLatest` first. */
+  importerUpdates?: boolean;
   shown: boolean;
   running: boolean;
+  /** Its process is there, shows no window and does nothing. */
+  hung?: boolean;
+  /** While it runs: what it has of its mods and of the skin menu. lib/running.ts reads it. */
+  now?: GameNow | null;
   modCount: number;
   enabledCount: number;
-  /** The key that reloads mods in the game (d3dx.ini reload_config), like "F10". */
+  /** The key that reloads mods in the game (d3dx.ini reload_config), like "F10". Empty for a game that has none. */
   reloadKey: string;
   /** Where to get the community mod loader, from the remote game data (curated/games.json). */
   loaderUrl?: string | null;
+  /** The mod loader seen in the game's folder, for a game with .pak mods that needs one (gacha-core paks.rs). */
+  loaderSeen?: string | null;
+  /** gachamod set that loader up (gacha-core paks/sigcheck.rs). */
+  loaderOwn?: boolean;
 }
+
+/** gacha-core model.rs GameNow. `without`: it runs without its mod loader ("outside": it wasn't started here, "loader": it was, "old": the
+ *  loader doesn't know this version of the game). `menu`: the key that opens the skin menu in it, `menuKnown`: the player has used that menu
+ *  before, `menuBlocked`: the key can't open it. `admin`: it runs as administrator and gachamod doesn't. */
+export interface GameNow { without: "outside" | "loader" | "old" | null; modsIn: boolean; menu: string | null; menuKnown: boolean; menuBlocked: boolean; admin: boolean }
 
 export interface ModSource {
   site: "gamebanana" | string;
@@ -102,7 +117,19 @@ export interface ModEntry {
   /** Left out of fixes that run on many mods at once or by themselves (Fix all, game update fixes, fixer tools). A
    *  fix started on this one mod still runs. */
   noAutoFix?: boolean;
+  /** The player took its GameBanana page away: none is found for it by itself (lib/findPage.ts). */
+  noPage?: boolean;
+  /** It brings a program or script that runs in the game (gacha-core paks/code.rs). */
+  code?: boolean;
+  /** And no .pak set beside it. */
+  codeOnly?: boolean;
+  /** Its files go somewhere else than Mods while it is on (gacha-core placed.rs). */
+  goes?: Goes;
 }
+
+/** "files": over files in the game's folder. "sounds": into its sound packages. "settings": lines in its settings files. "eff":
+ *  Endfield Framework's folder for mods. "reshade": gachamod's ReShade presets. */
+export type Goes = "files" | "sounds" | "settings" | "eff" | "reshade";
 
 export interface ModChange {
   changed: ModEntry[];
@@ -182,6 +209,8 @@ export interface Profile {
   updatedAt: number;
   /** In-game hotkey that switches to this profile, like "Ctrl+Alt+1". */
   hotkey: string | null;
+  /** The user hid it: only the Profiles page lists it while it isn't in use (`shownProfiles`). */
+  hidden: boolean;
 }
 
 /** An earlier version of a profile: which mods it had on before a change. Rust: profiles::ProfileVersion. */
@@ -203,7 +232,7 @@ export interface ProfileVersion {
 }
 
 /** `hotkey: ""` clears it. */
-export interface ProfilePatch { name?: string; icon?: string; color?: string; banner?: string; description?: string; hotkey?: string }
+export interface ProfilePatch { name?: string; icon?: string; color?: string; banner?: string; description?: string; hotkey?: string; hidden?: boolean }
 
 /** Event names (model.rs, events). */
 export const EVENTS = {
@@ -213,6 +242,15 @@ export const EVENTS = {
   queueProgress: "queue-progress",
   variantsNeeded: "variants-needed",
   gameState: "game-state",
+  gameHung: "game-hung",
+  gameNow: "game-now",
+  gameLauncher: "game-launcher",
+  translateProgress: "translate-progress",
+  switcherProgress: "switcher-progress",
+  gameSwitching: "game-switching",
+  graphicsProgress: "graphics-progress",
+  pakLoaderProgress: "pak-loader-progress",
+  codeMods: "code-mods",
   reloadWaiting: "reload-waiting",
   modsReload: "mods-reload",
   thumbsMade: "thumbs-made",

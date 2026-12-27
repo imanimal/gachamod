@@ -1,4 +1,4 @@
-import { holdBack, moving } from "./scroll";
+import { moving } from "./scroll";
 
 /** Watches what comes into view, like an IntersectionObserver, but leaves out what a link inside the page flies past
  *  (html.gliding, scroll.ts): it looks again once the page has landed. With `landed` it leaves out every move of the
@@ -21,22 +21,6 @@ export function watch(els: Iterable<Element>, see: (e: IntersectionObserverEntry
 export function arrive(el: Element, after = 2400) {
   el.classList.add("in");
   setTimeout(() => el.dispatchEvent(new Event("arrived")), after);
-}
-
-/** Calls `go` once, when the screen `el` is on begins to come in: with its first pixel where the page moves itself, else when a
- *  good part of `el` can be seen. For somebody racing past it waits until the page rests there. */
-export function onArrival(el: HTMLElement, go: () => void): () => void {
-  const steered = document.documentElement.classList.contains("steered");
-  let here = false, id = 0;
-  const look = () => {
-    clearTimeout(id);
-    if (!here) return;
-    const wait = holdBack(el.closest(".screen"));
-    if (wait) id = window.setTimeout(look, wait); else { io.disconnect(); go(); }
-  };
-  const io = new IntersectionObserver((es) => { here = es.at(-1)!.isIntersecting; look(); }, steered ? { rootMargin: "-1px 0px" } : { threshold: 0.35 });
-  io.observe(steered ? el.closest(".screen") ?? el : el);
-  return () => { clearTimeout(id); io.disconnect(); };
 }
 
 /** Every [data-reveal] arrives the first time a good part of it is on screen, except what comes in as the page opens. */

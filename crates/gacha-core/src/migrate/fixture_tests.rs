@@ -52,7 +52,7 @@ fn fx_of(key: &str, game: &str, list: Vec<FakeMod>) -> Fx {
     let home = fixtures::home(&root);
     let env = Env {
         game: game.into(), mods: info.mods_dir.clone(), roaming: Some(fixtures::roaming(&root)), local: Some(fixtures::local(&root)), home: Some(home.clone()),
-        search: vec![home.join("Desktop"), home.join("Downloads"), home.join("Documents"), fixtures::local(&root)], picked: None,
+        search: vec![home.join("Desktop"), home.join("Downloads"), home.join("Documents"), fixtures::local(&root), fixtures::game_dir(&root, def)], picked: None, library: Default::default(), known: Default::default(),
     };
     Fx { root, db: Arc::new(Mutex::new(db)), env, list, files: info.manager_files }
 }
@@ -90,6 +90,7 @@ fn is_one(m: &FakeMod, key: &str) -> bool {
         // the ones that are on lie in Mods already, as copies with nothing of the manager's in them
         // off, so in the manager's own folder
         "hoyomm" | "modswapper" | "efmimm" | "modmanager" | "butler" | "linked" => !m.on,
+        k if k.starts_with(loaders::ID) => true,
         _ => false,
     }
 }
@@ -303,6 +304,19 @@ fn folders_of_off_mods() {
 }
 
 #[test]
+fn a_loader_without_a_manager() {
+    for game in ["gi", "ww"] {
+        let mut f = fx("loader", game);
+        let root = f.root.clone();
+        crate::sandbox::with_root(&root, || {
+            f.env.known = loaders::Known::of(&f.db.lock().unwrap(), None).unwrap();
+            let id = read_all(&f.env).into_iter().find(Source::folder).unwrap().id;
+            bring_in(&f, &id, NO_LINKS, &[]);
+        });
+    }
+}
+
+#[test]
 fn links_to_another_managers_folder() {
     let f = fx("linked", "zzz");
     bring_in(&f, "linked", NO_LINKS, &[]);
@@ -421,9 +435,12 @@ fn every_fixture_is_found() {
             "imm" => all.iter().any(|s| s.id == "imm") || !crate::imm::detect_in(&f.db.lock().unwrap(), Some(&fixtures::local(&f.root).join("Integrated Mod Manager (IMM)"))).games.is_empty(),
             "nrmm" => !crate::nrmm::detect(&f.db.lock().unwrap()).unwrap().games.is_empty(),
             "flairx" | "hestia" | "d3dxplus" => true,
+            "loader" => crate::sandbox::with_root(&f.root, || detect(&f.db, game, None).unwrap()).iter().any(|m| m.folder),
+            // its settings are searched for a path with a drive letter, which the fixture only has on Windows
+            "hoyomm" if !cfg!(windows) => true,
             k => all.iter().any(|s| s.id == k),
         };
-        assert!(found, "{} ({game}) not found: {:?}", m.key, all.iter().map(|s| s.id).collect::<Vec<_>>());
+        assert!(found, "{} ({game}) not found: {:?}", m.key, all.iter().map(|s| &s.id).collect::<Vec<_>>());
     }
 }
 

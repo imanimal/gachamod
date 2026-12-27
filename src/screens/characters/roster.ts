@@ -28,8 +28,10 @@ export interface RosterChar {
 }
 
 export type RosterSort = "mods" | "name" | "recent";
-/** `owned`: only the ones marked as owned (missing in views saved before it existed). */
-export interface RosterView { onlyWithMods: boolean; sort: RosterSort; owned?: boolean }
+/** `owned`: only the ones marked as owned. `size`: how big the tiles are, one of TILE_SIZES. Both are missing in views saved before
+ *  they existed. */
+export interface RosterView { onlyWithMods: boolean; sort: RosterSort; owned?: boolean; size?: number }
+export const TILE_SIZES = [.6, .72, .86, 1, 1.25];
 export const rosterViewPref = jsonPref<RosterView>("characters.view", { onlyWithMods: false, sort: "mods" });
 
 /** Characters hidden from the roster, per game (lowercased names). */

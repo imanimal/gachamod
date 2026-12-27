@@ -257,8 +257,9 @@ function carrying(p: Pattern, text: string): string | undefined {
   return undefined;
 }
 
-/** One sentence or a whole message, if a catalog line or pattern covers it. */
-function backendOne(text: string): string | undefined {
+/** One sentence or a whole message, if a catalog line or pattern covers it. `stopped`: a full stop at its end is no part of a name
+ *  there ("Updated Ellen Joe."). */
+function backendOne(text: string, stopped = false): string | undefined {
   const exact = lookup(text);
   if (exact) return exact;
   const { all, outer } = compiled();
@@ -269,7 +270,7 @@ function backendOne(text: string): string | undefined {
     if (said !== undefined) return said;
   }
   for (const p of all) {
-    const m = p.re.exec(text);
+    const m = stopped && p.key.endsWith("}") ? null : p.re.exec(text);
     if (m) return put(p, m.slice(1));
   }
   // what Windows said, or a path, in brackets after a message that stands without it (error.rs Detailed)
@@ -281,7 +282,7 @@ function backendOne(text: string): string | undefined {
 }
 /** The same for a message that may keep its full stop, which its pattern may not have. */
 function whole(text: string): string | undefined {
-  const hit = backendOne(text);
+  const hit = backendOne(text, text.endsWith("."));
   if (hit !== undefined || !text.endsWith(".")) return hit;
   const bare = backendOne(text.slice(0, -1));
   return bare === undefined ? undefined : /[.!?。！？]$/.test(bare) ? bare : bare + (fullStop ? "。" : ".");
@@ -290,7 +291,7 @@ function whole(text: string): string | undefined {
 /** A message from the backend (an error, a toast it sent) in the user's language. Unknown text stays English. */
 export function tb(text: string): string {
   if (lang === "en" || !text) return text;
-  let out = backendOne(text);
+  let out = whole(text);
   if (out === undefined) {
     // several sentences joined: translate the ones we know
     const sentences = text.split(/(?<=[.!?])\s+(?!\(os error )/);

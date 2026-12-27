@@ -115,7 +115,11 @@ pub struct ProblemFix {
     /// "declare": declare the variables `ini` asks about. "endif": close the `if`s it leaves open. "rename": give its
     /// second sections names of their own (refused.rs).
     /// "loader": open XXMI Launcher, which updates `to` (WWMI, EFMI) when it starts.
-    /// "on", "find", "page" and "loader" change no files, so the app makes them itself, not `apply_fix`.
+    /// "version": keep one of the sets `inis` on, versions of the same thing (`MetaPatch::pick`). `ini` is the one in the game now, `to` what they
+    /// are: "outfit", "weapon", "vehicle" or the name of their folder.
+    /// "allow": the question about the loaders programs need (paks/code.rs). "mine": the player knows this program. "first": this mod's goes into
+    /// the game, not another's of the same name.
+    /// "on", "find", "page", "loader", "version", "allow", "mine" and "first" aren't made by `apply_fix`: the app does them itself.
     pub kind: String,
     pub ini: Option<String>,
     pub from: Option<String>,
@@ -178,6 +182,9 @@ pub struct ModProblems {
     /// Where the mod came from, so it can be downloaded again.
     pub source: Option<crate::model::ModSource>,
     pub problems: Vec<Problem>,
+    /// How these fixes went for other players, by kind (`ProblemFix::kind`), where enough of them said so (votes.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub votes: BTreeMap<String, crate::votes::Votes>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -203,6 +210,15 @@ pub struct QuickFacts {
     /// A hash fix of gachamod's is in it (fixes.rs).
     #[serde(skip)]
     pub fixed: bool,
+    /// Its files are `.pak` sets (paks.rs): `active` holds what they replace, and any of it in common is a clash.
+    #[serde(skip)]
+    pub paks: bool,
+    /// What those sets are for (`paks::checks::purpose`): two folders for the same are versions of each other.
+    #[serde(skip)]
+    pub main: Vec<String>,
+    /// What they need from elsewhere (`paks::checks::leans`).
+    #[serde(skip)]
+    pub needs: Vec<String>,
 }
 
 // ── reading text ──
@@ -332,9 +348,11 @@ fn facts_of(ini: &Ini) -> IniFacts {
     f
 }
 
-/// The parts of a mod that change each hash: hash -> section names without "TextureOverride" ("ZhuYuan.Body.IB").
+/// The parts of a mod that change each hash: hash -> section names without "TextureOverride" ("ZhuYuan.Body.IB"). For `.pak` sets the files
+/// they replace.
 fn parts_by_hash(mod_dir: &Path) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, name) in crate::paks::checks::names_in(mod_dir) { out.entry(id).or_default().push(name); }
     for (path, _) in mod_inis(mod_dir) {
         let Some(f) = cached_facts(&path) else { continue };
         for (sec, h, live) in &f.hashes {
@@ -354,7 +372,8 @@ fn parts_by_hash(mod_dir: &Path) -> HashMap<String, Vec<String>> {
 fn part_names(parts: &HashMap<String, Vec<String>>, hashes: &[String]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for h in hashes {
-        let n = parts.get(h).and_then(|v| v.first()).map(|n| format!("{n} ({h})")).unwrap_or_else(|| h.clone());
+        // a hash is 8 letters, and the player looks for it. The id of a file in a .pak set says nothing to anybody
+        let n = parts.get(h).and_then(|v| v.first()).map(|n| if h.len() > 16 { n.clone() } else { format!("{n} ({h})") }).unwrap_or_else(|| h.clone());
         if !names.contains(&n) { names.push(n); }
     }
     names.sort_by_key(|n| n.to_lowercase());
@@ -406,11 +425,13 @@ pub(crate) fn mod_inis_off_too(dir: &Path) -> Vec<(PathBuf, String)> {
 
 fn ini_entries(dir: &Path) -> Vec<(walkdir::DirEntry, String)> { inis_where(dir, loads) }
 
-fn inis_where(dir: &Path, goes: impl Fn(&str, bool) -> bool) -> Vec<(walkdir::DirEntry, String)> {
+fn inis_where(dir: &Path, goes: impl Fn(&str, bool) -> bool) -> Vec<(walkdir::DirEntry, String)> { files_where(dir, goes, library::is_ini) }
+
+fn files_where(dir: &Path, goes: impl Fn(&str, bool) -> bool, want: impl Fn(&str) -> bool) -> Vec<(walkdir::DirEntry, String)> {
     let mut out: Vec<(walkdir::DirEntry, String)> = walkdir::WalkDir::new(dir).follow_links(false).max_depth(10).into_iter()
         .filter_entry(|e| e.depth() == 0 || goes(&e.file_name().to_string_lossy(), e.file_type().is_dir()))
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file() && library::is_ini(&e.file_name().to_string_lossy()))
+        .filter(|e| e.file_type().is_file() && want(&e.file_name().to_string_lossy()))
         .filter_map(|e| {
             let rel = e.path().strip_prefix(dir).ok()?;
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
@@ -428,14 +449,39 @@ fn loads(name: &str, dir: bool) -> bool {
 
 /// Read a mod folder's .ini files (skipping DISABLED*.ini and anything under a DISABLED folder) for the scan.
 pub fn quick_facts(mod_dir: &Path) -> QuickFacts {
-    add_up(ini_entries(mod_dir).iter().map(|(e, _)| facts_at(e.path(), &e.metadata().ok()?)))
+    let all = files_where(mod_dir, loads, |n| library::is_ini(n) || crate::paks::makes_mod(n) || crate::paks::code::guard::is_code(n));
+    let code: BTreeSet<String> = all.iter().filter_map(|(_, rel)| crate::paks::code::id_of(rel)).collect();
+    let (sets, inis): (Vec<_>, Vec<_>) = all.into_iter().filter(|(e, _)| !crate::paks::code::guard::is_code(&e.file_name().to_string_lossy()))
+        .partition(|(e, _)| crate::paks::makes_mod(&e.file_name().to_string_lossy()));
+    let facts = add_up(inis.iter().map(|(e, _)| facts_at(e.path(), &e.metadata().ok()?)));
+    with_sets(facts, code, sets.iter().filter_map(|(e, _)| { let m = e.metadata().ok()?; Some((e.path(), m.len(), m.modified().ok()?)) }))
+}
+
+/// The facts with what a mod's `.pak` sets replace. `code`: and the programs it brings (paks/code.rs), by their places.
+fn with_sets<'a>(mut f: QuickFacts, code: BTreeSet<String>, sets: impl Iterator<Item = (&'a Path, u64, std::time::SystemTime)>) -> QuickFacts {
+    let (mut main, mut needs) = (BTreeSet::new(), BTreeSet::new());
+    let mut count: std::collections::HashSet<PathBuf> = code.iter().map(PathBuf::from).collect();
+    // the same program twice is another version of it (library::parts::same_look)
+    let swaps: Vec<String> = code.iter().cloned().collect();
+    let mut ids = code;
+    for (p, len, time) in sets {
+        count.insert(p.with_extension(""));
+        let c = crate::paks::contents(p, len, time);
+        ids.extend(c.ids.iter().cloned());
+        main.extend(crate::paks::checks::purpose(p, &c));
+        needs.extend(c.inside.needs.iter().cloned());
+    }
+    needs.retain(|n: &String| !ids.iter().any(|i: &String| i.starts_with(n.as_str())));
+    // an ini beside them is the mod's own settings file, which the game never sees as one of its mods' inis
+    if !count.is_empty() { f = QuickFacts { ini_count: count.len() as u32, active: ids.into_iter().collect(), main: main.into_iter().collect(), needs: needs.into_iter().collect(), swaps, paks: true, ..Default::default() }; }
+    f
 }
 
 /// `quick_facts` of a folder that was read already.
 pub(crate) fn quick_facts_in(here: &Listing) -> QuickFacts {
-    let mut inis = Vec::new();
-    here.files(10, &|s| loads(&s.name, s.kind == Kind::Dir), &mut |_, _, s| if library::is_ini(&s.name) { inis.push(s); });
-    add_up(inis.into_iter().map(|s| facts_seen(&s.path, s.len, s.time)))
+    let (mut inis, mut sets, mut code) = (Vec::new(), Vec::new(), BTreeSet::new());
+    here.files(10, &|s| loads(&s.name, s.kind == Kind::Dir), &mut |rel, _, s| if library::is_ini(&s.name) { inis.push(s) } else if crate::paks::makes_mod(&s.name) { sets.push(s) } else { code.extend(crate::paks::code::id_of(&rel)) });
+    with_sets(add_up(inis.into_iter().map(|s| facts_seen(&s.path, s.len, s.time))), code, sets.into_iter().map(|s| (s.path.as_path(), s.len, s.time)))
 }
 
 /// The facts of each ini of a mod (None: too large or unreadable, which still counts as an ini) as the mod's.
@@ -455,7 +501,7 @@ fn add_up(inis: impl Iterator<Item = Option<Arc<IniFacts>>>) -> QuickFacts {
     }
     QuickFacts {
         ini_count, has_keys, hashes: hashes.into_iter().collect(), active: active.into_iter().collect(),
-        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), fixed,
+        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), fixed, ..Default::default()
     }
 }
 
@@ -692,6 +738,32 @@ fn mod_namespace(importer_dir: &Path, mod_rel: &str) -> String {
     format!("{mods}\\{}", rel.trim_matches('\\').to_lowercase())
 }
 
+/// What a mod's inis keep between games (`global persist`), with the value it starts with, and the namespace each has in d3dx_user.ini.
+/// Without the inis that name a namespace of their own: that name says nothing about the mod.
+pub(crate) fn kept_options(importer_dir: &Path, mod_rel: &str, mod_dir: &Path) -> Vec<(VarValue, String)> {
+    let ns = mod_namespace(importer_dir, mod_rel);
+    let plain = |s: &str| !s.contains(|c: char| c.is_control() || c == '=' || c == ';');
+    read_mod(mod_dir).into_iter().filter_map(|m| m.parsed.ok().filter(|i| namespace_of(i).is_none()).map(|i| (m.rel, i))).flat_map(|(rel, i)| {
+        let full = format!("{ns}\\{}", rel.replace('/', "\\").to_lowercase());
+        let fits = plain(&full);
+        declared_vars(&i).into_iter().filter(move |(var, keeps, _)| *keeps && fits && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .map(move |(var, _, start)| (VarValue { ini: rel.clone(), var, value: start.unwrap_or_else(|| "0".into()) }, full.clone())).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// The namespace d3dx_user.ini has for one ini of a mod.
+pub(crate) fn option_space(importer_dir: &Path, mod_rel: &str, ini: &str) -> String {
+    format!("{}\\{}", mod_namespace(importer_dir, mod_rel), ini.replace('/', "\\").trim_matches('\\').to_lowercase())
+}
+
+/// Another number whenever one of the mod's inis changed, came or went.
+pub(crate) fn inis_stamp(mod_dir: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (e, rel) in ini_entries(mod_dir) { rel.hash(&mut h); if let Ok(m) = e.metadata() { m.len().hash(&mut h); m.modified().ok().hash(&mut h); } }
+    h.finish()
+}
+
 /// How d3dx_user.ini's bytes became text, so they go back the same way and every line gachamod didn't change keeps
 /// its bytes: UTF-8 with or without a BOM, UTF-16 by its BOM, or other bytes (an ANSI code page) one char each.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -701,12 +773,7 @@ struct UserIni { enc: UserEnc, lines: Vec<String>, nl: &'static str, exact: bool
 
 impl UserIni {
     fn read(path: &Path) -> Result<Option<UserIni>> {
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        Ok(Some(UserIni::from_bytes(&bytes)))
+        Ok(crate::xxmi::read_there(path)?.map(|b| UserIni::from_bytes(&b)))
     }
 
     fn from_bytes(bytes: &[u8]) -> UserIni {
@@ -1254,9 +1321,35 @@ pub(crate) fn oxford<S: AsRef<str>>(names: &[S], max: usize) -> String {
 
 fn name_list(names: &[&str]) -> String { oxford(names, 3) }
 
+/// The files of `gone` (as the ini writes them) without which a part of the mod isn't drawn: its vertex buffers (Position, Blend, Texcoord) and
+/// its index buffer. An index buffer that is gone alone, where the ini leaves the drawing to the game (no `drawindexed`, or `auto`), is how
+/// authors hide a part they don't want: 46 of 19,000 mods on GameBanana ship like that.
+fn undrawn(ini: &Ini, gone: &[String]) -> HashSet<String> {
+    let resource = |v: &str| v.split_whitespace().last().unwrap_or("").to_lowercase();
+    let buffer = |f: &str| {
+        let name = f.rsplit(['/', '\\']).next().unwrap_or(f).to_lowercase();
+        name.ends_with(".buf") && !name.contains("remap") && ["position", "blend", "texcoord"].iter().any(|w| name.contains(w))
+    };
+    let vertex = gone.iter().any(|f| buffer(f));
+    let draws = |s: &Sec| s.get("drawindexed").any(|d| !d.trim().eq_ignore_ascii_case("auto"));
+    // WWMI binds the buffers in a command list its drawing sections run
+    let shared = ini.sections.iter().any(draws);
+    let drawn: HashSet<String> = ini.sections.iter().filter(|s| vertex || draws(s) || shared && s.lower.starts_with("commandlist") && s.get("drawindexed").next().is_none())
+        .flat_map(|s| s.get("ib")).map(resource).collect();
+    let index = |f: &str| ini.sections.iter().any(|s| drawn.contains(&s.lower) && s.get("filename").any(|n| n.trim().trim_matches('"').eq_ignore_ascii_case(f)));
+    gone.iter().filter(|f| buffer(f) || index(f)).cloned().collect()
+}
+
 /// Missing files of one kind from one ini, as one problem: "x.ini needs 3 files from ./Covered that aren't in the
 /// mod folder: a.dds, b.dds, and c.dds". The folder is said once when they all share it.
-fn missing_group(ini: &str, files: &[String], tail_one: &str, tail_many: &str) -> String {
+/// `genshin`: only there has a boss a player's character's model.
+fn missing_group(ini: &str, files: &[String], gone: Gone, genshin: bool) -> String {
+    let (tail_one, tail_many) = match gone {
+        Gone::Part => (", so that part is missing in the game", ". Those parts are missing in the game"),
+        Gone::Look => (", so that part can look wrong in game", ". Those parts can look wrong in game"),
+        Gone::Remap if !genshin => (". Only another look of this character uses it, and the usual look is fine", ". Only another look of this character uses them, and the usual look is fine"),
+        Gone::Remap => (". Only the remap for another model of the character (a skin, or the Raiden boss) uses it", ". Only the remap for another model of the character (a skin, or the Raiden boss) uses them"),
+    };
     if let [f] = files { return format!("{ini} needs {f}, which isn't in the mod folder{tail_one}"); }
     let dir_of = |f: &str| f.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
     let first = dir_of(&files[0]);
@@ -1265,6 +1358,11 @@ fn missing_group(ini: &str, files: &[String], tail_one: &str, tail_many: &str) -
     let from = if same_dir { format!(" from {first}") } else { String::new() };
     format!("{ini} needs {} files{from} that aren't in the mod folder: {}{tail_many}", files.len(), oxford(&names, 12))
 }
+
+/// What a missing file does to the mod: a part isn't drawn, a part may look wrong, or only another model's is touched.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Gone { Part, Look, Remap }
+impl Gone { fn severity(self) -> &'static str { if self == Gone::Part { "bad" } else { "warn" } } }
 
 /// Sections of the mod's turned-off inis ("DISABLED_Extra.ini"), by lowercase name, with the file each is in.
 fn off_ini_sections(dir: &Path) -> HashMap<String, String> {
@@ -1331,6 +1429,8 @@ pub(crate) struct LintCtx {
     mods: Option<PathBuf>,
     /// The game is Genshin, the only one with the ORFix call to check for.
     genshin: bool,
+    /// Which game it is. Empty where nobody asks.
+    game: String,
     /// Mods in the library that are off: (id, folder).
     off_mods: Vec<(String, PathBuf)>,
     libs: std::cell::OnceCell<Vec<LibIni>>,
@@ -1348,7 +1448,7 @@ struct OffLib { mod_id: String, name: String }
 
 impl LintCtx {
     pub(crate) fn new(importer: Option<PathBuf>, mods: Option<PathBuf>, genshin: bool) -> Self {
-        LintCtx { importer, mods, genshin, off_mods: Vec::new(), libs: Default::default(), known: Default::default(), off: Default::default(), loader_vars: Default::default() }
+        LintCtx { importer, mods, genshin, game: String::new(), off_mods: Vec::new(), libs: Default::default(), known: Default::default(), off: Default::default(), loader_vars: Default::default() }
     }
 
     /// Also look in these mods, which are off, for a library another mod needs: (id, folder).
@@ -1386,7 +1486,7 @@ impl LintCtx {
 
     /// The game's loader and Mods folder from the library's settings.
     fn of_game(db: &Db, game: &str) -> Self {
-        Self::new(crate::games::importer_dir(db, game).ok(), crate::games::mods_dir(db, game).ok(), game == "gi")
+        LintCtx { game: game.into(), ..Self::new(crate::games::importer_dir(db, game).ok(), crate::games::mods_dir(db, game).ok(), game == "gi") }
     }
 
     /// Libraries in `Core\<importer>\Libraries` (XXMI ships RabbitFX, ORFix, SlotFix and others there).
@@ -1552,7 +1652,7 @@ fn lint_libraries(dir: &Path, inis: &[ModIni], ctx: &LintCtx, out: &mut Vec<Prob
             let mut slots: Vec<String> = Vec::new();
             for s in triggers.iter().flat_map(|(_, s)| s) { if !slots.contains(s) { slots.push(s.clone()); } }
             out.push(problem("global_trigger", "warn", Some(&m.rel), format!(
-                "{} in {} runs CheckTextureOverride on {} for every matching shader in the game, which costs FPS everywhere, not only while this mod's model is on screen",
+                "The mod costs FPS everywhere in the game, not only while the model is on screen. {} in {} runs CheckTextureOverride on {} for every matching shader",
                 oxford(&sections, 4), m.rel, oxford(&slots, 4))));
         }
     }
@@ -1712,7 +1812,7 @@ fn lint_orfix(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool, out: 
     }
     let (verb, shown) = if rels.len() == 1 { ("sets", rels[0].clone()) } else { ("set", oxford(&rels, 3)) };
     let detail = format!(
-        "{shown} {verb} the textures of {} by slot, and nothing in the mod calls ORFix. Outlines and reflections can show the wrong colors in game. Adding the call fixes it",
+        "Outlines and reflections of the mod can show the wrong colors in game. {shown} {verb} the textures of {} by slot, and nothing in the mod calls ORFix. A fix adds the call",
         oxford(&parts, 3));
     let first = rels[0].clone();
     let mut p = problem("missing_orfix", "warn", Some(&first), detail);
@@ -1788,9 +1888,13 @@ pub(crate) fn lint_dir_for_test(dir: &Path) -> Vec<Problem> { lint_mod(dir, &rea
 /// `character`: the mod is for a character (not a weapon or an item), so a part with two texture slots is judged too.
 fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> Vec<Problem> {
     let mut out = Vec::new();
+    // the game loads these by itself: an ini beside them is the mod's own settings file
+    if crate::games::def(&ctx.game).is_some_and(|g| g.paks()) || crate::paks::holds_set(dir) { return crate::paks::checks::problems(dir, &ctx.game); }
     // no section the loader does anything with ([Mod] is another loader's)
     let idle = if inis.is_empty() { !any_ini_file(dir) } else { inis.iter().all(|m| m.parsed.as_ref().is_ok_and(|i| i.sections.iter().any(|s| s.lower == "mod") && i.sections.iter().all(|s| s.lower.is_empty() || s.lower == "mod"))) };
     if idle {
+        // it isn't for the loader, and gachamod puts it where it belongs (placed.rs)
+        if crate::library::read_sidecar(dir).is_some_and(|s| s.goes.is_some()) { return out; }
         if let Some(line) = crate::install::what_it_is(dir) {
             out.push(problem("no_ini", "warn", None, line));
             return out;
@@ -1876,13 +1980,14 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
             }
         }
         // one problem per kind of missing file, except ones with a fix of their own. A missing file is a warning:
-        // authors often leave lines for textures they didn't ship and the mod still shows fine. Missing model files
-        // are the exception, below
-        let mut groups: BTreeMap<bool, Vec<String>> = BTreeMap::new();
+        // authors often leave lines for textures they didn't ship and the mod still shows fine. What a part is drawn
+        // with is the exception
+        let mut groups: BTreeMap<Gone, Vec<String>> = BTreeMap::new();
+        let undrawn = undrawn(ini, &missing);
         for f in &missing {
             let shown_f = f.replace('\\', "/");
             let name = Path::new(&shown_f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let remap = name.to_lowercase().contains("remap");
+            let gone = if name.to_lowercase().contains("remap") { Gone::Remap } else if undrawn.contains(f) { Gone::Part } else { Gone::Look };
             let index = files.get_or_insert_with(|| files_by_name(dir));
             let mut found = index.get(&name.to_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
             // a texture shipped with another extension than the ini says (LightH.jpg in the ini, LightH.dds in the
@@ -1908,18 +2013,13 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
                 }
             }
             if let Some(to) = pick_copy(f, found).and_then(|c| path_from(base, &c, f)) {
-                let detail = if remap {
-                    format!("{} needs {shown_f}, which isn't in the mod folder. Only the remap for another model of the character (a skin, or the Raiden boss) uses it", m.rel)
-                } else {
-                    format!("{} needs {shown_f}, which isn't in the mod folder", m.rel)
-                };
-                let mut p = problem("missing_file", "warn", Some(&m.rel), detail);
+                let mut p = problem("missing_file", gone.severity(), Some(&m.rel), missing_group(&m.rel, &[shown_f], gone, ctx.genshin));
                 p.fix = Some(ProblemFix { kind: "point".into(), ini: Some(m.rel.clone()), from: Some(f.clone()), to: Some(to), inis: vec![], mod_id: None });
                 p.files = vec![name.clone()];
                 out.push(p);
                 continue;
             }
-            groups.entry(remap).or_default().push(shown_f);
+            groups.entry(gone).or_default().push(shown_f);
         }
         // none of the model files is here: nothing of the mod draws, which is broken, not a warning. Usually an
         // add-on's ini (new legs for another Belle mod) installed on its own; with `handling = skip` on the
@@ -1940,15 +2040,8 @@ fn lint_mod_ctx(dir: &Path, inis: &[ModIni], ctx: &LintCtx, character: bool) -> 
             p.fix = Some(ProblemFix { kind: "page".into(), ini: Some(m.rel.clone()), from: None, to: None, inis: vec![], mod_id: None });
             out.push(p);
         }
-        for (remap, list) in groups {
-            let detail = if remap {
-                missing_group(&m.rel, &list,
-                    ". Only the remap for another model of the character (a skin, or the Raiden boss) uses it",
-                    ". Only the remap for another model of the character (a skin, or the Raiden boss) uses them")
-            } else {
-                missing_group(&m.rel, &list, "", "")
-            };
-            let mut p = problem("missing_file", "warn", Some(&m.rel), detail);
+        for (gone, list) in groups {
+            let mut p = problem("missing_file", gone.severity(), Some(&m.rel), missing_group(&m.rel, &list, gone, ctx.genshin));
             p.files = list.iter().map(|f| f.rsplit('/').next().unwrap_or(f).to_string()).collect();
             out.push(p);
         }
@@ -2150,8 +2243,11 @@ pub fn apply_fix(db: &Db, game: &str, id: &str, fix: &ProblemFix) -> Result<crat
         _ => return Err(Error::Invalid("gachamod doesn't know that fix. Check again".into())),
     };
     if m.loaded() { crate::devtools::mark_changed(game); }
-    Ok(backup)
+    Ok(crate::backups::known_as(db, backup, Some(fix_name(game, &fix.kind))))
 }
+
+/// A repair's name in what players say about it (votes.rs).
+fn fix_name(game: &str, kind: &str) -> String { format!("{game}/file/{kind}") }
 
 /// What an ini's own [Constants] set its global variables to, by name in small letters.
 pub(crate) fn starting_values(text: &str) -> HashMap<String, String> {
@@ -2472,12 +2568,26 @@ pub fn lint(db: &Db, game: &str) -> Result<Vec<ModProblems>> {
     for m in crate::progress::each(&mods) {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
-        let problems = lint_mod_ctx(dir, &read_mod(dir), &ctx, m.character.is_some());
+        let mut problems = lint_mod_ctx(dir, &read_mod(dir), &ctx, m.character.is_some());
+        // (a game with a list of fixes says so there)
+        if let Some(why) = crate::fixes::known_harm(game, m.source.as_ref()) { problems.insert(0, problem("harmful", "bad", None, why)); }
+        let page = crate::votes::page_of(m.source.as_ref());
+        let votes = problems.iter().filter_map(|p| { let f = p.fix.as_ref()?; Some((f.kind.clone(), crate::votes::about(&fix_name(game, &f.kind), page)?)) }).collect();
         if !problems.is_empty() {
-            out.push(ModProblems { mod_id: m.id.clone(), name: m.name.clone(), enabled: m.enabled, source: m.source.clone(), problems });
+            out.push(ModProblems { mod_id: m.id.clone(), name: m.name.clone(), enabled: m.enabled, source: m.source.clone(), problems, votes });
         }
     }
     Ok(out)
+}
+
+/// The names of the files one mod's inis need that aren't in its folder, for what a new download brings back.
+pub fn missing_files(shared: &crate::db::Shared, game: &str, id: &str) -> Vec<String> {
+    let found = shared.lock().ok().and_then(|db| library::get(&db, game, id).ok().map(|m| (PathBuf::from(m.path), LintCtx::of_game(&db, game))));
+    let Some((dir, ctx)) = found else { return Vec::new() };
+    let mut names: Vec<String> = lint_mod_ctx(&dir, &read_mod(&dir), &ctx, false).into_iter().filter(|p| p.kind == "missing_file").flat_map(|p| p.files).collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Which mods (on or off) override a hash, any case, with or without 0x.
@@ -2767,19 +2877,46 @@ mod tests {
         assert_eq!(ps.iter().filter(|p| p.kind == "missing_file").map(|p| p.detail.as_str()).collect::<Vec<_>>(),
             ["legs.ini draws with Legs.ib, which isn't in the mod folder, so the mod doesn't show in game. If it's an add-on for another mod, the mod's page says which one"]);
 
-        // one of the model files is here: the mod draws, so the missing one is a warning as before
+        // one of the model files is here: other parts may draw, this one doesn't, and its texture is a warning as before
         fs::write(d.join("legs.ini"), legs).unwrap();
         fs::create_dir_all(d.join("Meshes")).unwrap();
         fs::write(d.join("Meshes/Legs.ib"), b"x").unwrap();
         let ps = lint_dir(&d);
-        let p: Vec<&Problem> = ps.iter().filter(|p| p.kind == "missing_file").collect();
-        assert_eq!(p.len(), 1, "{ps:?}");
-        assert_eq!(p[0].severity, "warn");
-        assert!(p[0].fix.is_none());
+        let p: Vec<(&str, &str)> = ps.iter().filter(|p| p.kind == "missing_file").map(|p| (p.severity.as_str(), p.detail.as_str())).collect();
+        assert_eq!(p, [("bad", "legs.ini needs Meshes/LegsPosition.buf, which isn't in the mod folder, so that part is missing in the game"),
+            ("warn", "legs.ini needs LegsDiffuse.dds, which isn't in the mod folder, so that part can look wrong in game")]);
+        assert!(ps.iter().all(|p| p.fix.is_none()));
         // textures alone missing are never the add-on case
         fs::write(d.join("Meshes/LegsPosition.buf"), b"x").unwrap();
         let ps = lint_dir(&d);
         assert!(ps.iter().all(|p| p.severity != "bad"), "{ps:?}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The mod of the first start whose body wasn't in its download: the hat was there, so nothing said the mod is broken.
+    #[test]
+    fn a_part_without_its_buffers_is_broken() {
+        let d = temp("body");
+        let part = |n: &str, draw: &str| format!("[TextureOverride{n}Position]\nhash = 0a1b2c3d\nvb0 = Resource{n}Position\n[TextureOverride{n}IB]\nhash = 1a1b2c3d\nhandling = skip\n\
+            [TextureOverride{n}A]\nhash = 1a1b2c3d\nmatch_first_index = 0\nib = Resource{n}AIB\nps-t3 = Resource{n}ADiffuse\n{draw}\n\
+            [Resource{n}Position]\ntype = Buffer\nfilename = {n}Position.buf\n[Resource{n}AIB]\ntype = Buffer\nfilename = {n}A.ib\n[Resource{n}ADiffuse]\nfilename = {n}ADiffuse.dds\n");
+        for f in ["HatPosition.buf", "HatA.ib", "HatADiffuse.dds"] { fs::write(d.join(f), b"x").unwrap(); }
+        let said = |body: &str| -> Vec<(String, Vec<String>)> {
+            fs::write(d.join("Tea.ini"), part("Hat", "drawindexed = 9, 0, 0") + &part("Body", body)).unwrap();
+            lint_dir(&d).into_iter().map(|p| (p.severity, p.files)).collect()
+        };
+        let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let whole = vec![("bad".to_string(), list(&["BodyPosition.buf", "BodyA.ib"])), ("warn".to_string(), list(&["BodyADiffuse.dds"]))];
+        assert_eq!(said("drawindexed = 100, 0, 0"), whole);
+        assert_eq!(said(""), whole, "without its vertices nothing draws it either way");
+        // the index buffer alone: gone from a part the ini draws itself, or left out by the author to hide the part
+        fs::write(d.join("BodyPosition.buf"), b"x").unwrap();
+        fs::write(d.join("BodyADiffuse.dds"), b"x").unwrap();
+        assert_eq!(said("drawindexed = 100, 0, 0"), [("bad".to_string(), list(&["BodyA.ib"]))]);
+        for hidden in ["", "drawindexed = auto"] { assert_eq!(said(hidden), [("warn".to_string(), list(&["BodyA.ib"]))], "{hidden}"); }
+        fs::write(d.join("Tea.ini"), "[TextureOverrideComponent0]\nhash = 0a1b2c3d\nrun = CommandListBuffers\ndrawindexed = 100, 0, 0\n[CommandListBuffers]\nib = ResourceIndex\nvb0 = ResourceBodyPosition\n\
+            [ResourceIndex]\nfilename = Index.buf\n[ResourceBodyPosition]\nfilename = BodyPosition.buf\n").unwrap();
+        assert_eq!(lint_dir(&d).iter().map(|p| (p.severity.as_str(), p.files.clone())).collect::<Vec<_>>(), [("bad", list(&["Index.buf"]))]);
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -2835,6 +2972,10 @@ mod tests {
         let remap = of("RemapBlend");
         assert_eq!(remap.severity, "warn");
         assert_eq!(remap.fix.as_ref().and_then(|f| f.to.as_deref()), Some(r".\RegularRaiden\RaidenShogunRemapBlend.buf"));
+        // the Raiden boss is Genshin's; any other game says that the usual look is fine
+        assert!(remap.detail.ends_with("(a skin, or the Raiden boss) uses it"), "{}", remap.detail);
+        let zzz = lint_mod_ctx(&d, &read_mod(&d), &LintCtx::new(None, None, false), false);
+        assert!(zzz.iter().any(|p| p.detail.ends_with("isn't in the mod folder. Only another look of this character uses it, and the usual look is fine")), "{zzz:?}");
 
         // a file one folder up is found from a variant folder
         let v = temp("up");
@@ -2893,7 +3034,7 @@ mod tests {
         let missing: Vec<&Problem> = ps.iter().filter(|p| p.kind == "missing_file").collect();
         assert_eq!(missing.len(), 1, "{ps:?}");
         assert_eq!(missing[0].detail, "mod.ini needs 4 files from ./Covered that aren't in the mod folder: HairDiffuse.dds, \
-            HairNormalMap.dds, HairLightMap.dds, and HairMaterialMap.dds");
+            HairNormalMap.dds, HairLightMap.dds, and HairMaterialMap.dds. Those parts can look wrong in game");
         let keys: Vec<&Problem> = ps.iter().filter(|p| p.kind == "no_key").collect();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].detail, "[KeyA] and [KeyB] in mod.ini have no key line, so they do nothing");
@@ -3320,7 +3461,7 @@ hash = 11111111"));
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].kind, "global_trigger");
         assert_eq!(p[0].severity, "warn");
-        assert_eq!(p[0].detail, "[ShaderRegexGlow] in glow.ini runs CheckTextureOverride on ps-t0 and ps-t1 for every matching shader in the game, which costs FPS everywhere, not only while this mod's model is on screen");
+        assert_eq!(p[0].detail, "The mod costs FPS everywhere in the game, not only while the model is on screen. [ShaderRegexGlow] in glow.ini runs CheckTextureOverride on ps-t0 and ps-t1 for every matching shader");
         assert!(p[0].fix.is_none());
         let _ = fs::remove_dir_all(&d);
     }
@@ -3417,7 +3558,7 @@ hash = 11111111"));
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].severity, "warn");
         assert_eq!(p[0].ini.as_deref(), Some("yelan.ini"));
-        assert_eq!(p[0].detail, "yelan.ini sets the textures of TextureOverrideYelanHead, TextureOverrideYelanBody, and 2 more by slot, and nothing in the mod calls ORFix. Outlines and reflections can show the wrong colors in game. Adding the call fixes it");
+        assert_eq!(p[0].detail, "Outlines and reflections of the mod can show the wrong colors in game. yelan.ini sets the textures of TextureOverrideYelanHead, TextureOverrideYelanBody, and 2 more by slot, and nothing in the mod calls ORFix. A fix adds the call");
         assert_eq!(p[0].fix, Some(ProblemFix { kind: "orfix".into(), ini: Some("yelan.ini".into()), from: None, to: None, inis: vec!["yelan.ini".into()], mod_id: None }));
 
         // two slots are normal for a weapon or an item, so a mod with no character isn't judged
@@ -3501,7 +3642,7 @@ hash = 11111111"));
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].severity, "warn");
         assert_eq!(p[0].ini.as_deref(), Some("varesa.ini"));
-        assert_eq!(p[0].detail, "varesa.ini sets the textures of TextureOverrideVaresaBody by slot, and nothing in the mod calls ORFix. Outlines and reflections can show the wrong colors in game. Adding the call fixes it");
+        assert_eq!(p[0].detail, "Outlines and reflections of the mod can show the wrong colors in game. varesa.ini sets the textures of TextureOverrideVaresaBody by slot, and nothing in the mod calls ORFix. A fix adds the call");
         assert_eq!(p[0].fix, Some(ProblemFix { kind: "orfix".into(), ini: Some("varesa.ini".into()), from: None, to: None, inis: vec!["varesa.ini".into()], mod_id: None }));
         assert!(!p[0].detail.split_whitespace().any(|w| w.eq_ignore_ascii_case("its")) && !p[0].detail.contains('\u{2014}'));
         assert_eq!(orfix_lint(&m, true).len(), 1);
@@ -3510,7 +3651,7 @@ hash = 11111111"));
         let m = case("two", &[("a.ini", THREE_SLOTS), ("b.ini", THREE_SLOTS)]);
         let p = orfix_problems(&m);
         assert_eq!(p.len(), 1, "{p:?}");
-        assert!(p[0].detail.starts_with("a.ini and b.ini set the textures of TextureOverrideVaresaBody by slot"), "{}", p[0].detail);
+        assert!(p[0].detail.contains("a.ini and b.ini set the textures of TextureOverrideVaresaBody by slot"), "{}", p[0].detail);
         assert_eq!(p[0].fix.as_ref().map(|f| f.inis.clone()), Some(vec!["a.ini".to_string(), "b.ini".to_string()]));
 
         // bindings inside gachamod's live wrapping, and `ref` in any case followed by a space, still count

@@ -65,6 +65,12 @@ describe("mergeSlides", () => {
     expect(mergeSlides([null, [slide(1, true)]]).map((s) => s.card.id)).toEqual([1]);
   });
 
+  it("shows what is for new players in place of the trending ones", () => {
+    const first = [{ ...slide(8), instead: true }, { ...slide(9), instead: true }];
+    expect(mergeSlides([first, [slide(3), slide(4)], [slide(1, true)]]).map((s) => s.card.id)).toEqual([8, 9, 1]);
+    expect(mergeSlides([[], [slide(3), slide(4)], null]).map((s) => s.card.id)).toEqual([3, 4]);
+  });
+
   it("keeps the mod of the day when there are more slides than fit", () => {
     const trending = [slide(3), slide(4), slide(5)];
     expect(mergeSlides([trending, [slide(1, true)]], 3).map((s) => s.card.id)).toEqual([3, 4, 1]);

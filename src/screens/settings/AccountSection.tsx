@@ -1,9 +1,11 @@
 // Settings > GameBanana account: the same sign-in as the card at the top of the sidebar. Signed in, following a
 // creator in the app follows them on GameBanana too and mods get a Like button. Owner: ACCOUNT area.
 import { useState } from "react";
-import { importFollowing, matchGbAdultPref, setMatchGbAdult, signIn, signInTip, signOut, switchAccount, useAccount, type AccountState } from "../../lib/account";
+import { addAccount, forgetAccount, importFollowing, matchGbAdultPref, setMatchGbAdult, signIn, signInTip, signOut, switchAccount, useAccount, type AccountState } from "../../lib/account";
 import { Button, Panel, Toggle } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { SetRow } from "./parts";
+import { signInCardPref } from "../../lib/prefs";
 import { pairRemote, unpairRemote, useRemoteInstall } from "../../lib/remoteInstall";
 import { t } from "../../lib/i18n";
 
@@ -54,6 +56,8 @@ export function AccountSection() {
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (key: string, job: () => Promise<unknown>) => { setBusy(key); try { await job(); } finally { setBusy(null); } };
   const u = acc.user;
+  const card = signInCardPref.use();
+  const others = (acc.accounts ?? []).filter((a) => a.id !== u?.id);
 
   return (
     <Panel title={t("GameBanana account")} icon="user" id="account">
@@ -69,20 +73,34 @@ export function AccountSection() {
             <span className="row">
               <Button size="sm" icon="feed" busy={busy === "import"} disabled={!!busy} onClick={() => void run("import", importFollowing)}
                 title={t("Copies your GameBanana follows into gachamod")}>{t("Import GameBanana follows")}</Button>
-              {acc.via && (
-                <Button size="sm" variant="ghost" icon="user" disabled={!!busy} onClick={() => void run("switch", switchAccount)}
-                  title={t("Signs out here and opens GameBanana's sign-in page in a gachamod window")}>{t("Switch account")}</Button>
-              )}
+              <Button size="sm" variant="ghost" icon="plus" busy={acc.signing} disabled={!!busy} onClick={() => void addAccount()}
+                title={t("Opens GameBanana's sign-in page in a gachamod window. You stay signed in here")}>{t("Add account")}</Button>
               <Button size="sm" variant="ghost" icon="power" disabled={!!busy} onClick={() => void run("out", signOut)}
                 title={t("Your follows in gachamod stay")}>{t("Sign out")}</Button>
             </span>
           </div>
         )}
+        {others.map((a) => (
+          <div className="set-row" key={a.id}>
+            <span className="row acct-user">
+              {a.avatar ? <img src={a.avatar} alt="" width={32} height={32} className="acct-av" referrerPolicy="no-referrer" /> : <span className="acct-av acct-ph"><Icon name="user" /></span>}
+              <span><b>{a.name}</b>{a.ended && <span className="hint">{t("GameBanana wants {name} to sign in again", { name: a.name })}</span>}</span>
+            </span>
+            <span className="row">
+              <Button size="sm" busy={busy === `use${a.id}`} disabled={!!busy} onClick={() => void run(`use${a.id}`, () => switchAccount(a.id))}>{a.ended ? t("Sign in") : t("Use")}</Button>
+              <Button size="sm" variant="ghost" icon="power" busy={busy === `out${a.id}`} disabled={!!busy} onClick={() => void run(`out${a.id}`, () => forgetAccount(a.id))}
+                title={t("Signs {name} out here", { name: a.name })}>{t("Sign out")}</Button>
+            </span>
+          </div>
+        ))}
         <RemoteInstallRow />
         {!u && (
           <SetRow id="set-gb-signin" label={t("Sign in to GameBanana")} tip={rowTip(acc)}>
             <Button size="sm" variant="primary" icon="user" busy={acc.signing} onClick={() => void signIn()} title={signInTip(acc)}>{t("Sign in")}</Button>
           </SetRow>
+        )}
+        {!u && (
+          <SetRow id="set-gb-card" label={t("Sign-in in the sidebar")}><Toggle checked={card} onChange={(v) => void signInCardPref.set(v)} /></SetRow>
         )}
       </div>
     </Panel>

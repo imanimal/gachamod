@@ -99,7 +99,7 @@ export interface IndexEntry {
   updated: number;
   app?: string | null;
   permissions: ExtPermissions;
-  needs: Array<{ name: string; url?: string | null; required: boolean }>;
+  needs: NeededApp[];
 }
 
 export interface ExtRepo {

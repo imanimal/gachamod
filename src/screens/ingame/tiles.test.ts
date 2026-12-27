@@ -28,6 +28,8 @@ describe("the word on a mod's picture", () => {
     expect(tileMark({ fresh: true })).toBe("New");
     expect(tileMark({ still: true })).toBe("Still in game");
     expect(tileMark({ broken: true, wait: true, fresh: true })).toBe("Broken");
+    expect(tileMark({ notIn: true, fresh: true })).toBe("Not in game");
+    expect(tileMark({ coming: true, fresh: true })).toBe("Loading");
     expect(tileMark({})).toBeNull();
   });
 });

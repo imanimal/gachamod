@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<()> {
     let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.exists()).collect();
     if paths.is_empty() { return Ok(()); }
+    if let Some(sandbox) = crate::sandbox::root() { return own_bin(&sandbox, &paths); }
     #[cfg(windows)]
     crate::progress::aside(0.0, 0.3, || -> Result<()> { for p in crate::progress::each(&paths) {
         let Some(room) = bin::room(p) else { continue };
@@ -21,6 +22,19 @@ pub fn to_recycle_bin(paths: &[PathBuf]) -> Result<()> {
         }
     } Ok(()) })?;
     crate::progress::part(0.3, 1.0, || imp(&paths))
+}
+
+/// A sandbox copy (sandbox.rs) has a bin of its own, `<sandbox>/Recycle Bin`: nothing it deletes ends up in the PC's.
+fn own_bin(sandbox: &Path, paths: &[&PathBuf]) -> Result<()> {
+    if paths.iter().any(|p| !crate::sandbox::allows(p)) { crate::sandbox::refuse(crate::sandbox::NO_OUTSIDE)?; }
+    let bin = sandbox.join("Recycle Bin").join(crate::library::new_id());
+    for (n, p) in paths.iter().enumerate() {
+        crate::progress::count(n, paths.len());
+        let to = bin.join(n.to_string());
+        std::fs::create_dir_all(&to)?;
+        std::fs::rename(p, to.join(p.file_name().unwrap_or_default()))?;
+    }
+    Ok(())
 }
 
 /// What the Recycle Bin on a path's drive can take.
@@ -126,6 +140,22 @@ fn name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_own
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_has_a_bin_of_its_own() {
+        let (d, real) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for at in [d.path().join("a").join("mod.ini"), d.path().join("b").join("mod.ini"), real.path().join("mod.ini")] {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "x").unwrap();
+        }
+        crate::sandbox::with_root(d.path(), || {
+            to_recycle_bin(&["a", "b"].map(|n| d.path().join(n).join("mod.ini"))).unwrap();
+            assert!(to_recycle_bin(&[real.path().join("mod.ini")]).is_err());
+        });
+        let bin: Vec<_> = walkdir::WalkDir::new(d.path().join("Recycle Bin")).into_iter().flatten().filter(|e| e.file_type().is_file()).collect();
+        assert_eq!(bin.len(), 2);
+        assert!(!d.path().join("a").join("mod.ini").exists() && real.path().join("mod.ini").is_file());
+    }
 
     /// As in one call to Windows, the one in use stops it and what comes after stays, also past the first few. It is
     /// the first one here, so nothing goes to the real Recycle Bin.

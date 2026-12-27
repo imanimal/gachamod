@@ -11,9 +11,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { library, type ArchiveEntry, type GameId, type ModChange, type ModEntry } from "../../lib/api";
 import { type GbCategoryRef, type GbKind, type GbSort } from "../../lib/gamebanana";
-import { closeRoute, currentRoute, go, goAgain, keepOnPage, keptOnPage, onApp } from "../../lib/store";
+import { closeRoute, currentGame, currentRoute, go, goAgain, goIn, keepOnPage, keptOnPage, onApp } from "../../lib/store";
 import { onPublish } from "../library/data";
 import { t } from "../../lib/i18n";
+import { isBlocked } from "../../lib/blockedMods";
+import { toast } from "../../ui/toast";
+import { comingIn } from "./useQueue";
 
 // ── filters ──
 
@@ -40,7 +43,7 @@ export interface BrowseFilters {
 
 export const SORTS: Array<{ value: BrowseSort; label: string; title: string }> = [
   { value: "relevance", label: t("Relevance"), title: t("Best match for the search first") },
-  { value: "ripe", label: t("Ripe"), title: t("New and just updated mods that people are looking at, like the Ripe tab on GameBanana") },
+  { value: "ripe", label: t("New and popular"), title: t("New and just updated mods that people are looking at, like the Ripe tab on GameBanana") },
   { value: "newest", label: t("New"), title: t("Newest first") },
   { value: "updated", label: t("Updated"), title: t("Recently updated mods") },
   { value: "week", label: t("Popular this week"), title: t("Most liked of the mods added in the last 7 days") },
@@ -50,6 +53,7 @@ export const SORTS: Array<{ value: BrowseSort; label: string; title: string }> =
   { value: "views", label: t("Most viewed"), title: t("Most viewed of all time") },
 ];
 export const sortLabel = (s: BrowseSort) => SORTS.find((x) => x.value === s)?.label ?? t("Most downloaded");
+export const sortTitle = (s: BrowseSort) => SORTS.find((x) => x.value === s)?.title;
 
 /** `en`: the English label, to match GameBanana's category names. */
 export const KINDS: Array<{ value: GbKind; en: string; label: string; title: string }> = [
@@ -141,6 +145,26 @@ export function openBrowse(game: GameId, patch: Partial<BrowseFilters>) {
   goAgain({ view: "browse" });
 }
 
+/** Browse for one character or category: a click on its name. From Browse itself the sort and the filters stay, since the mod that
+ *  was clicked fits them; only the search goes. False when Browse shows that already. */
+export function browseFor(game: GameId, one: { character: string } | { category: GbCategoryRef }): boolean {
+  const r = currentRoute(), k = keyOf(game, "browse");
+  if (currentGame()?.id !== game) {
+    openWithFilters(game, one);
+    goIn(game, { view: "browse" });
+    return true;
+  }
+  if (r.view !== "browse" || r.tab || r.user) { openBrowse(game, one); return true; }
+  const f = readFilters(k);
+  if (!f.search && ("character" in one ? f.character?.toLowerCase() === one.character.toLowerCase() : f.category?.id === one.category.id)) {
+    if (!r.modId && !r.toolId) return false;
+    closeRoute(["modId", "toolId"]);
+    return true;
+  }
+  openBrowse(game, { ...f, search: "", sort: f.sort === "relevance" ? sortBeforeSearch.get(k) ?? DEFAULTS.sort : f.sort, ...one });
+  return true;
+}
+
 /** The picks for you, a page of its own next to Browse (ForYou.tsx). */
 export const openForYou = () => go({ view: "browse", tab: "foryou" });
 
@@ -222,10 +246,23 @@ export interface LibIndex {
   byMod: Map<number, ModEntry[]>;
   /** Removed mods (trash or archive) by GameBanana mod id, only for mods not installed now. */
   archived: Map<number, ArchiveEntry>;
+  /** How many installed mods a character has, by lowercased name. */
+  chars: Map<string, number>;
+  /** Every installed mod's name, letters and digits only. */
+  names: string[];
+  /** Installed mods without a page that have a picture to know it by (findPage.ts). */
+  loose: ModEntry[];
 }
-const EMPTY: LibIndex = { byMod: new Map(), archived: new Map() };
+const EMPTY: LibIndex = { byMod: new Map(), archived: new Map(), chars: new Map(), names: [], loose: [] };
+const bareName = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** The installed copies of a mod another one needs, by its page. `known`: one is here by its name, without a link to that page (the core
+ *  goes by both too, install.rs `say_needed`). */
+export function neededHere(lib: LibIndex, need: { id: number; name: string }): { mods: ModEntry[]; known: boolean } {
+  const mods = lib.byMod.get(need.id) ?? [], name = bareName(need.name);
+  return { mods, known: mods.length > 0 || (name.length > 4 && lib.names.some((n) => n.includes(name))) };
+}
 const libs = new Map<GameId, LibIndex>();
-const libLoading = new Set<GameId>();
+const libLoading = new Map<GameId, Promise<void>>();
 const libSubs = new Set<() => void>();
 /** Games whose index changed while nothing showed it: read again on next use, not on every toggle in Mods. */
 const libStale = new Set<GameId>();
@@ -233,29 +270,40 @@ const libStale = new Set<GameId>();
 const libAgain = new Set<GameId>();
 let wired = false;
 
-async function loadLib(game: GameId) {
-  if (libLoading.has(game)) { libAgain.add(game); return; }
-  libLoading.add(game);
-  try {
-    const [lib, archive] = await Promise.all([
-      library.list(game).catch(() => [] as ModEntry[]),
-      // the archive command may not exist yet in every build: no archive then
-      library.archive(game).catch(() => [] as ArchiveEntry[]),
-    ]);
-    const byMod = new Map<number, ModEntry[]>();
-    for (const e of lib) if (e.source?.modId) byMod.set(e.source.modId, [...(byMod.get(e.source.modId) ?? []), e]);
-    const archived = new Map<number, ArchiveEntry>();
-    for (const a of Array.isArray(archive) ? archive : []) {
-      const id = a?.source?.modId;
-      if (id && !byMod.has(id) && !archived.has(id)) archived.set(id, a);
-    }
-    libs.set(game, { byMod, archived });
-    libSubs.forEach((f) => f());
-  } finally {
-    libLoading.delete(game);
-    if (libAgain.delete(game)) void loadLib(game);
-  }
+/** Over once it has read all that was there when it was called. */
+function loadLib(game: GameId): Promise<void> {
+  const now = libLoading.get(game);
+  if (now) { libAgain.add(game); return now; }
+  const read = (async () => {
+    try { do { libAgain.delete(game); await readLib(game); } while (libAgain.has(game)); } finally { libLoading.delete(game); }
+  })();
+  libLoading.set(game, read);
+  return read;
 }
+
+async function readLib(game: GameId) {
+  const [list, archive] = await Promise.all([
+    library.list(game).catch(() => [] as ModEntry[]),
+    // the archive command may not exist yet in every build: no archive then
+    library.archive(game).catch(() => [] as ArchiveEntry[]),
+  ]);
+  // a new one is in once its install is over, on or off as it stays (useQueue.ts)
+  const coming = comingIn(game), had = new Set([...libs.get(game)?.byMod.values() ?? []].flat().map((e) => e.id));
+  const lib = coming.size ? list.filter((e) => !coming.has(e.source?.modId ?? 0) || had.has(e.id)) : list;
+  const byMod = new Map<number, ModEntry[]>(), chars = new Map<string, number>();
+  for (const e of lib) if (e.character) chars.set(e.character.toLowerCase(), (chars.get(e.character.toLowerCase()) ?? 0) + 1);
+  for (const e of lib) if (e.source?.modId) byMod.set(e.source.modId, [...(byMod.get(e.source.modId) ?? []), e]);
+  const archived = new Map<number, ArchiveEntry>();
+  for (const a of Array.isArray(archive) ? archive : []) {
+    const id = a?.source?.modId;
+    if (id && !byMod.has(id) && !archived.has(id)) archived.set(id, a);
+  }
+  libs.set(game, { byMod, archived, chars, names: lib.map((e) => bareName(e.name)), loose: lib.filter((e) => !e.source && !!e.preview) });
+  libSubs.forEach((f) => f());
+}
+
+/** The index with what is in the library now, for a game something asked about. */
+export const libIndexRead = (game: GameId): Promise<void> => (libs.has(game) ? loadLib(game) : Promise.resolve());
 
 function wire() {
   if (wired) return;
@@ -280,10 +328,10 @@ function patchLib(game: GameId, change: ModChange): boolean {
   for (const e of change.changed) {
     const id = e.source?.modId;
     const list = id ? byMod.get(id) : undefined;
-    if (!list || !list.some((x) => x.id === e.id)) return false;
+    if (!list?.some((x) => x.id === e.id && x.character === e.character)) return false;
     byMod.set(id!, list.map((x) => (x.id === e.id ? e : x)));
   }
-  libs.set(game, { byMod, archived: cur.archived });
+  libs.set(game, { ...cur, byMod });
   libSubs.forEach((f) => f());
   return true;
 }
@@ -306,6 +354,7 @@ export function libIndexNow(game: GameId): LibIndex {
 
 /** Open a GameBanana mod's page over the current page (a step in the history, so Back closes it). */
 export function openGbMod(id: number) {
+  if (isBlocked(id)) { toast(t("gachamod doesn't have this mod."), true); return; }
   const { toolId: _, ...r } = currentRoute();
   go({ ...r, modId: id });
 }

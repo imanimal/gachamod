@@ -6,7 +6,8 @@
 //! are settled per game: the scan runs once the folder has been quiet for `QUIET`, or `MAX_WAIT` after the first
 //! change of a burst (an extraction writes thousands of files). A copy that keeps writing past that waits twice as
 //! long each round, up to `LONGEST_WAIT`, and the scan after it goes quiet always runs. The scan is `library::scan`,
-//! the one Rescan runs, and `library-changed` goes out only when the list it gives differs from the one before.
+//! the one Rescan runs, and `library-changed` goes out only when the list it gives differs from the one before or
+//! an ini was written (another hash in it is as long as the old one, and the problems are read again).
 //!
 //! Paths the scan never reads are ignored (`is_noise`: sidecars and other dot files, `gachamod live`, d3dx_user.ini,
 //! logs, shader caches, temp files). Installs, imports, toggles and scans `hold` their game, and a settled change
@@ -362,7 +363,7 @@ pub fn start(db: Shared, on_changed: impl Fn(&str) + Send + 'static) {
                     }
                 };
                 st.settler.scanned(&game, start, Instant::now(), fresh, changed);
-                if changed { on_changed(&game); }
+                if st.edited.remove(&game) || changed { on_changed(&game); }
             }
         }
     }).ok();
@@ -399,6 +400,8 @@ struct Worker {
     failed: HashSet<PathBuf>,
     failed_scan: HashSet<String>,
     logged: HashSet<String>,
+    /// Games with an ini written since their last scan.
+    edited: HashSet<String>,
 }
 
 impl Worker {
@@ -459,6 +462,7 @@ impl Worker {
                     }
                 }
             }
+            if rel.extension().is_some_and(|x| x.eq_ignore_ascii_case("ini")) { self.edited.insert(game.clone()); }
             self.settler.change(&game, at);
         }
     }
@@ -672,6 +676,20 @@ mod tests {
         s.scanned("zzz", t, t + ms(100), true, true);
         s.change("zzz", t + ms(50));
         assert_eq!(s.take_due(t + ms(50) + QUIET, |_| false), vec![("zzz".to_string(), false)]);
+    }
+
+    /// Another hash in an ini is as long as the old one, so the mods' list stays the same and the window has to hear of the ini itself.
+    #[test]
+    fn a_written_ini_is_told_though_the_list_is_the_same() {
+        let root = std::env::temp_dir().join("gachamod-watch-ini");
+        let mut st = Worker { roots: vec![("zzz".into(), root.clone())], ..Default::default() };
+        let (mut w, at) = (notify::NullWatcher, Instant::now());
+        let wrote = |p: &str| Event { kind: EventKind::Modify(ModifyKind::Any), paths: vec![root.join(p)], attrs: Default::default() };
+        st.on_event(at, &wrote("Tea/Body.dds"), &mut w);
+        st.on_event(at, &wrote("d3dx_user.ini"), &mut w);
+        assert!(st.edited.is_empty(), "a texture shows in the list, the loader's own values are noise");
+        st.on_event(at, &wrote("Tea/Tea.INI"), &mut w);
+        assert!(st.edited.contains("zzz") && st.settler.next_due().is_some());
     }
 
     #[test]

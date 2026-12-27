@@ -145,7 +145,6 @@
   .mi-opt { border-radius: 3px; }
   .mi-opt:nth-child(odd) { background: var(--stat); }
   .mi-key-row { border-bottom-color: var(--line); }
-  .tp-conflict, .tp-problem { border: 0; border-radius: 4px; background: #dadada; box-shadow: 0 2px 8px rgb(0 0 0 / .28); }
   .pack-mod-img { border-radius: 3px; background: var(--tile); }
   .onboard-game { flex-direction: row; }
 
@@ -172,3 +171,5 @@
   .gb-stat .i { color: var(--gold-ink); }
   .home-quick-bar { box-shadow: inset 0 1px 0 var(--line); }
 }
+/* "Broken" on a mod in the menu over the game (ingame/overlay.css): dark words on the pale red */
+[data-theme="ww"]:not([data-scheme="light"]) .ov-new.is-bad { color: #16181b; }

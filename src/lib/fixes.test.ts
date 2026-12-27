@@ -12,7 +12,15 @@ const fake = vi.hoisted(() => ({
   /** Fixers the player said yes to, by file id. The backend refuses the rest, as gacha-core's fixers/consent.rs does. */
   allowed: new Set<number>(),
   asked: [] as Array<{ fixers: Array<{ name: string }>; admin: boolean }>,
+  /** What a run of the fixer leaves on a mod: old hashes gachamod can swap itself. */
+  leaves: new Set<string>(),
+  /** Each step recorded for Undo. */
+  steps: [] as Array<{ label: string; undo: () => Promise<void>; redo: () => Promise<void> }>,
   answer: (): boolean | Promise<boolean> => true,
+  /** How much is still wrong in a mod's files (screens/fixes/left.ts). */
+  left: {} as Record<string, number>,
+  /** Fixes the player said don't work, by game (lib/failedFixes.ts). */
+  failed: {} as Record<string, Array<{ modId: string; fix: string; over?: boolean }>>,
 }));
 
 const REFUSED = "gachamod hasn't asked you about this fixer yet, so it didn't run. Try again";
@@ -23,8 +31,9 @@ vi.mock("./api", () => {
   return {
     errorText: (e: unknown) => (e as { message?: string }).message ?? String(e),
     library: { list: async () => [] },
-    backups: {},
+    backups: { restore: async (id: string) => { fake.log.push(`restore ${id}`); return { id: `${id}'` }; } },
     fixes: {
+      info: async () => ({ fixer: null }),
       health: async () => fake.rows.map((r) => ({ ...r, name: r.modId, enabled: true, reasons: [], since: null, swaps: r.wrong ? 0 : 1, needsAuthor: false, tried: null, reviewed: true })),
       apply: async (_: string, ids: string[]) => { fake.log.push(`swap ${ids}`); return { changed: ids.map(fixed), skipped: [] }; },
     },
@@ -37,7 +46,9 @@ vi.mock("./api", () => {
       run: async (_: string, fileId: number, modId: string) => {
         if (!fake.allowed.has(fileId)) throw { kind: "ask_first", message: REFUSED };
         fake.log.push(`run on ${modId}`);
-        return { ...fixed(modId), changed: 1, stopped: false, output: "" };
+        const run = { ...fixed(modId), changed: 1, stopped: false, output: "" };
+        if (fake.leaves.has(modId)) { fake.rows.push({ modId, status: "broken", tool: null }); return { ...run, backup: { id: `fixer-${modId}` } }; }
+        return run;
       },
     },
   };
@@ -45,20 +56,25 @@ vi.mock("./api", () => {
 vi.mock("./gamebanana", () => ({
   gbToolId: (url: string) => (url.includes("gamebanana.com") ? Number(url.split("/").pop()) : null),
   toolPage: async (id: number) => ({ name: "Fix All Character Mods!", submitter: { name: "SilentNightSound" }, files: [{ id }] }),
-  newestFile: (page: { files: Array<{ id: number }> }) => ({ ...page.files[0], analysis: "clean", name: "fix.exe", downloadUrl: "", md5: null }),
+  fixerFile: (page: { files: Array<{ id: number }> }) => ({ ...page.files[0], analysis: "clean", name: "fix.exe", downloadUrl: "", md5: null }),
 }));
-vi.mock("./history", () => ({ record: () => ({ state: "done" }), linkToast: () => {}, undo: () => {}, useHistory: () => [] }));
-vi.mock("./prefs", () => ({ pref: () => ({}), jsonPref: () => ({}) }));
+vi.mock("./history", () => ({ record: (s: (typeof fake.steps)[number]) => { fake.steps.push(s); return { state: "done" }; }, linkToast: () => {}, undo: () => {}, useHistory: () => [] }));
+vi.mock("./prefs", () => ({ pref: (_: string, first: unknown) => ({ get: () => first }), jsonPref: (key: string) => ({ ready: Promise.resolve(), get: () => (key === "fixes.failed" ? fake.failed : {}) }) }));
 vi.mock("./store", () => ({ currentRoute: () => ({ view: "library" }), emitApp: () => {}, go: () => {}, onApp: () => {} }));
 vi.mock("./toastGo", () => ({ viewMod: () => undefined }));
-vi.mock("./holds", () => ({ holdsPref: {}, useHolds: () => ({}) }));
+vi.mock("./holds", () => ({ holdsPref: {}, useHolds: () => ({}), holdsNow: () => ({}) }));
 vi.mock("../ui/kit", () => ({ timeAgo: () => "" }));
 vi.mock("../ui/toast", () => ({ toast: (text: string, bad = false, a?: { label: string }, more?: { label: string }) => { fake.toasts.push({ text, bad }); fake.buttons = [a?.label, more?.label]; return 1; } }));
 vi.mock("../screens/tools/FixerConfirm", () => ({
   askFixers: async (fixers: Array<{ name: string }>, admin: boolean) => { fake.log.push("ask"); fake.asked.push({ fixers, admin }); return fake.answer(); },
 }));
 
-import { fixMods } from "./fixes";
+vi.mock("../screens/library/problemsPlace", () => ({ openProblemOf: () => {} }));
+vi.mock("../screens/modtools/problems", () => ({
+  ignoredPref: { get: () => ({}) }, lintNow: () => Object.entries(fake.left).map(([modId, n]) => ({ modId, problems: Array(n).fill({}) })), shownProblems: (_: unknown, __: string, m: { problems: unknown[] }) => m.problems,
+}));
+
+import { fixMods, healthNow, madeFixesNow, possibleFixNote, reloadHealth, votesLine } from "./fixes";
 
 const ZZZ = { name: "ZZZ Mod Fixer (Community Update)", url: "https://github.com/Vonksdesu/ZZZ-Mod-Fixer" };
 const HSR = { name: "HSR Fix", url: "https://github.com/petrascyll/hsr-scripts/blob/main/hsr-fix/hsr_fix.py" };
@@ -136,6 +152,44 @@ describe("the question before a new fixer runs", () => {
   });
 });
 
+describe("a fixer and gachamod's own fixes on one mod", () => {
+  beforeEach(() => { n++; fake.log = []; fake.toasts = []; fake.steps = []; fake.leaves.clear(); fake.allowed = new Set([16433]); });
+
+  it("swaps the hashes that changed since the fixer was written, as one step that undoes backwards", async () => {
+    fake.leaves.add("Xiao");
+    fake.rows = [needs("Xiao", GI)];
+    await fixMods(game(), ["Xiao"]);
+    expect(fake.log).toEqual(["get Fix All Character Mods!", "run on Xiao", "swap Xiao"]);
+    expect(fake.toasts).toEqual([{ text: "Fixed the mod. Undo puts the files back", bad: false }]);
+    expect(fake.steps).toHaveLength(1);
+    fake.log = [];
+    await fake.steps[0]!.undo();
+    expect(fake.log).toEqual(["restore b-Xiao", "restore fixer-Xiao"]);
+    fake.log = [];
+    await fake.steps[0]!.redo();
+    expect(fake.log).toEqual(["restore fixer-Xiao'", "restore b-Xiao'"]);
+  });
+
+  it("runs the fixer the player picked on a mod nothing is known about, and never calls that fixed", async () => {
+    fake.rows = [];
+    await fixMods(game(), ["Tartaglia"], true, undefined, GI);
+    expect(fake.log).toEqual(["get Fix All Character Mods!", "run on Tartaglia"]);
+    expect(fake.toasts).toEqual([{ text: "The fixer changed 1 file. See how the mod looks in game. Undo puts the files back", bad: false }]);
+    expect(fake.steps[0]!.label).toBe("Ran Fix All Character Mods on Tartaglia");
+    expect(madeFixesNow(game(), "Tartaglia")).toMatchObject([{ possible: true, tool: { url: GI.url } }]);
+  });
+});
+
+describe("a fix the player said doesn't work", () => {
+  it("is offered as one to try again, until the mod is updated or another update breaks it", async () => {
+    n++;
+    fake.rows = [needs("Ben", null), needs("Anby", null), needs("Grace", null)];
+    fake.failed = { [game()]: [{ modId: "Ben", fix: "hashes:1" }, { modId: "Anby", fix: "hashes:1", over: true }, { modId: "Grace", fix: "hashes:4" }] };
+    await reloadHealth(game());
+    expect([...healthNow(game())].map(([id, h]) => [id, !!h.failed, h.reviewed])).toEqual([["Ben", true, false], ["Anby", false, true], ["Grace", false, true]]);
+  });
+});
+
 describe("taking back what an earlier fix got wrong", () => {
   beforeEach(() => { n++; fake.toasts = []; fake.log = []; });
 
@@ -150,5 +204,18 @@ describe("taking back what an earlier fix got wrong", () => {
     fake.rows = [{ ...needs("Ben", null), wrong: 2 }, needs("Anby", null)];
     await fixMods(game(), ["Ben", "Anby"], false);
     expect(fake.toasts).toEqual([{ text: "Fixed 2 mods. Undo puts the files back", bad: false }]);
+  });
+});
+
+describe("what is said about a fix after other players had it", () => {
+  const v = (yes: number, no: number, own = false) => ({ yes, no, own, fails: no > yes });
+  it("counts who it worked for, and nothing before enough of them said so", () => {
+    // (the backend gives none for 0 or 9 answers, gacha-core votes.rs)
+    expect([votesLine(null), votesLine(undefined)]).toEqual([null, null]);
+    expect([votesLine(v(10, 0)), votesLine(v(41, 4)), votesLine(v(41, 4, true))]).toEqual(["Worked for 10 of 10 players", "Worked for 41 of 45 players", "Worked on this mod for 41 of 45 players"]);
+  });
+  it("says it the other way round when it failed for most", () => {
+    expect([votesLine(v(4, 41)), votesLine(v(4, 41, true))]).toEqual(["Didn't work for 41 of 45 players", "Didn't work on this mod for 41 of 45 players"]);
+    expect([possibleFixNote(v(4, 41)), possibleFixNote(v(41, 4))]).toEqual(["Didn't work for 41 of 45 players. Undo puts the files back", "Not tested on this mod yet. If it goes wrong, Undo puts the files back"]);
   });
 });

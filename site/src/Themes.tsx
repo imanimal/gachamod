@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import Capsule from "./Capsule";
 import { LOOKS, PICKS, type Look } from "./games";
-import { onArrival } from "./arrive";
-import { runOver, standBy } from "./flow";
 import { icons, reducedMotion, shot } from "./pictures";
 import { sketchAgain } from "./streaks";
 import { tie } from "./tie";
@@ -15,7 +13,7 @@ const HOLD = 40000; // how long the one you picked stays before the show goes on
 /** The games with a theme of their own, and gachamod's own for the others last. */
 const step = (l: Look, by: number) => PICKS[(PICKS.indexOf(l) + by + PICKS.length) % PICKS.length];
 // the window's width on the page (styles.css, .win)
-const SIZES = "(min-width: 900px) and (min-height: 540px) min(73vw, calc((100vh - 118px) * 1.6)), (min-width: 760px) calc(100vw - 48px), 680px";
+const SIZES = "(min-width: 900px) and (min-height: 540px) min(73vw, calc((100vh - 106px) * 1.6)), (min-width: 760px) calc(100vw - 48px), 680px";
 
 /** The app's window in every game's theme. It starts with Genshin and goes through the games by itself; the button of the
  *  one that's showing fills up until the next one's turn. A pick (click, arrow keys, swipe) stays for a good while. The
@@ -41,8 +39,7 @@ export default function Themes({ picked, open, here, still, onPick, onShow }: {
   const win = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
-  const [coming, setComing] = useState<Look | null>(null); // picked in the hero: the metal brings it when this screen is reached
-  const poured = useRef<Look | null>(null); // the one it brought
+  const quiet = useRef<Look | null>(null); // picked in the hero: its window is simply there
   const [ringed, setRinged] = useState<Look | null>(null); // the last one that came on completely
   const changed = useRef(-CALM), turned = useRef(0); // when the window last changed, and when a held key last moved on
   const now = useRef(on);
@@ -53,45 +50,19 @@ export default function Themes({ picked, open, here, still, onPick, onShow }: {
   /** A held key goes on at the pace the windows change at. */
   const tooSoon = (repeats: boolean) => { const t = performance.now(); if (repeats && t - turned.current < CALM) return true; turned.current = t; return false; };
   // picked somewhere else (the icons in the hero)
-  useEffect(() => { setComing(picked && picked !== now.current ? picked : null); }, [picked]);
-  useEffect(() => {
-    if (!coming) return;
-    const l = coming, w = win.current!, screen = w.closest<HTMLElement>(".screen")!;
-    let gone = false;
-    screen.classList.add("poured-on"); // the window is in its place when it arrives (Pour.tsx)
-    standBy(screen);
-    const pour = () => {
-      const pic = picture(l);
-      if (gone || !pic) return;
-      Object.assign(pic.style, { opacity: "1", zIndex: "8" });
-      const run = reducedMotion() ? null : runOver(w, l.lid, (y) => { pic.style.clipPath = `inset(0 0 ${Math.max(0, w.clientHeight - y)}px 0)`; });
-      const before = now.current;
-      poured.current = l;
-      setOn(l); setHeld(true); setComing(null);
-      void (run ?? pic.animate({ opacity: [0, 1] }, { duration: 400 }).finished).then((all) => {
-        Object.assign(pic.style, { opacity: "", clipPath: "" });
-        if (all) { changed.current = performance.now(); alone(l); return; }
-        // called off, somebody only passed by: it comes when they really do
-        poured.current = null;
-        setShown((s) => s.filter((x) => x !== l)); setOn(before); setHeld(held); setComing(l);
-      });
-    };
-    const stop = onArrival(w, () => { void Promise.resolve(picture(l)?.decode()).then(pour, () => { if (!gone) { setOn(l); setHeld(true); setComing(null); } }); });
-    return () => { gone = true; stop(); };
-  }, [coming]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!picked || picked === now.current) return; quiet.current = picked; setOn(picked); setHeld(true); }, [picked]);
   /** It covers the window now: the ones under it can go. One that came over it meanwhile is still spreading, and needs it there. */
   const alone = (l: Look) => { setShown((s) => s.slice(Math.max(0, s.indexOf(l)))); setRinged(l); };
 
   const top = shown.at(-1), ready = top === on || state === "lost";
   useEffect(() => sketchAgain(win.current), [top]);
   // the page takes the look on together with the window
-  const worn = coming ?? (ready || !top ? on : top);
+  const worn = ready || !top ? on : top;
   useEffect(() => { if (here) onShow(worn); }, [here, worn, onShow]);
   const want = (l: Look) => setLoaded((s) => (s.includes(l) ? s : [...s, l]));
   const picture = (l: Look) => win.current?.querySelector<HTMLImageElement>(`img[data-game="${l.id}"]`);
   useEffect(() => setState(""), [on]);
   useEffect(() => { if (open || here) want(on); }, [on, open, here]);
-  useEffect(() => { if (coming) want(coming); }, [coming]);
   useEffect(() => {
     if (top === on || !loaded.includes(on)) return;
     let gone = false;
@@ -109,7 +80,7 @@ export default function Themes({ picked, open, here, still, onPick, onShow }: {
   // the new window spreads over the last one from its button
   useLayoutEffect(() => {
     const l = shown.at(-1);
-    if (l && l === poured.current) { poured.current = null; return; } // (the metal does that itself)
+    if (l && l === quiet.current) { quiet.current = null; alone(l); return; }
     if (shown.length < 2 || reducedMotion()) { setRinged(l ?? null); return; }
     const w = win.current!.getBoundingClientRect(), b = list.current!.querySelector(".on")!.getBoundingClientRect();
     const at = (x: number, most: number) => `${Math.round(Math.max(0, Math.min(most, x)))}px`;

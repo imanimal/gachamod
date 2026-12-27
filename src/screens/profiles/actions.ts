@@ -1,26 +1,35 @@
 // Everything you can do to a profile (an on/off list of the game's mods), each with Undo: make one (from the mods on
 // now, or every mod off, through the new-profile dialog any screen can open), duplicate, rename, change, copy the mods
-// on now into it, put an earlier version back, delete. Deleting keeps a snapshot, so Undo puts it back with its mods,
-// options and hotkey; deleting the one in use switches to the next, and Undo switches back. Also the
+// on now into it, put an earlier version back, hide, delete. Deleting keeps a snapshot, so Undo puts it back with its
+// mods, options and hotkey; deleting the one in use switches to the next, and Undo switches back. The backend keeps a
+// deleted one for 30 days too, for Recently deleted on the Profiles page. Also the
 // "open the editor" and "show the earlier versions" requests that menus anywhere use (the Profiles screen answers them).
 // Owner: HOME/PROFILES area.
 import { useSyncExternalStore } from "react";
-import { errorText, hotkeys, profiles, type GameId, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion, type SwitchReport } from "../../lib/api";
+import { errorText, hotkeys, profiles, skinMenu, type DeletedProfile, type GameId, type ModEntry, type Profile, type ProfilePatch, type ProfileSnapshot, type ProfileVersion, type SwitchReport } from "../../lib/api";
 import { record, toastUndo } from "../../lib/history";
-import { stops, t, tb } from "../../lib/i18n";
+import { stops, t, tb, tn } from "../../lib/i18n";
 import { currentRoute, emitApp, go } from "../../lib/store";
+import { isMenuWindow } from "../../lib/tauri";
+import { place } from "../../lib/where";
 import { toast } from "../../ui/toast";
-import { briefNotes, publish, summarize } from "../library/data";
+import { briefNotes, publish, stillHere, summarize } from "../library/data";
 import { sayF10 } from "../../lib/elevation";
-import { knownProfiles, loadProfiles, profilesChanged, switchingNow, switchProfile } from "./data";
+import { activateNow, knownProfiles, loadProfiles, profilesChanged, switchingNow, switchProfile } from "./data";
 import { note as noteUsage } from "../../lib/telemetry";
 
 const fail = (e: unknown) => toast(errorText(e), true);
 const syncKeys = () => void hotkeys.sync().catch(() => {});
 
+/** A click on a profile: the one in use opens its page, another is switched to. While a switch runs the last click counts,
+ *  so there the one still in use is switched back to. */
+export function pickProfile(game: GameId, p: Profile, list: Profile[] | null) {
+  if (p.active && !switchingNow(game)) go({ view: "profiles", profile: p.id }); else void switchTo(game, p, list);
+}
+
 /** Switch with errors as toasts. */
 export async function switchTo(game: GameId, to: Profile, list: Profile[] | null) {
-  if (to.active || switchingNow()) return;
+  if (to.active && !switchingNow(game)) return;
   try { await switchProfile(game, to, list?.find((p) => p.active) ?? null); } catch (e) { fail(e); }
 }
 
@@ -53,13 +62,13 @@ export async function makeProfile(game: GameId, start: NewStart, name: string, e
   const list = knownProfiles(game) ?? await loadProfiles(game).catch(() => [] as Profile[]);
   const was = list.find((x) => x.active) ?? null;
   const holder = await hotkeyHolder(game, extra.hotkey, null);
-  const activate = async (to: number) => { const r = await profiles.activate(to); publish(game, r.change); return r.profile; };
+  const activate = async (to: number) => { const r = await activateNow(game, to); publish(game, r.change); return r.profile; };
   let p: Profile;
   let switched = false;
   try {
     if (start === "empty") {
       const now = Math.floor(Date.now() / 1000);
-      const blank: Profile = { id: 0, game, name, icon: null, color: null, banner: null, description: null, active: false, modCount: 0, createdAt: now, updatedAt: now, hotkey: null };
+      const blank: Profile = { id: 0, game, name, icon: null, color: null, banner: null, description: null, active: false, modCount: 0, createdAt: now, updatedAt: now, hotkey: null, hidden: false };
       p = await profiles.restore({ profile: blank, mods: [], vars: [] });
     } else {
       p = await profiles.create(game, name, null);
@@ -116,14 +125,14 @@ export async function makeProfile(game: GameId, start: NewStart, name: string, e
   return p;
 }
 
-/** One click: make a profile from the mods on now ("New profile 2"), switch to it, and start renaming it. The
- *  toast's Undo takes it away. The dialog (startNewProfile) is there for the extras. */
-export async function quickNewProfile(game: GameId): Promise<Profile | null> {
+/** One click: make a profile from the mods on now ("New profile 2") and switch to it, or one with no mods, and start
+ *  renaming it. The toast's Undo takes it away. The dialog (startNewProfile) is there for the extras. */
+export async function quickNewProfile(game: GameId, start: NewStart = "now"): Promise<Profile | null> {
   const list = knownProfiles(game) ?? await loadProfiles(game).catch(() => [] as Profile[]);
   const taken = new Set(list.map((x) => x.name.toLowerCase()));
   let name = t("New profile");
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = t("New profile {n}", { n });
-  const p = await makeProfile(game, "now", name, {});
+  const p = await makeProfile(game, start, name, {});
   if (p) requestEdit(p.id, "rename");
   return p;
 }
@@ -142,9 +151,9 @@ export async function duplicateProfile(game: GameId, p: Profile): Promise<Profil
 
 /** Change a profile's fields, with Undo back to what they were. A hotkey taken from another profile goes back to it
  *  on Undo too. The card shows the change, so only taking another profile's hotkey toasts. */
-export async function patchProfile(game: GameId, p: Profile, patch: ProfilePatch, label: string): Promise<boolean> {
+export async function patchProfile(game: GameId, p: Profile, patch: Omit<ProfilePatch, "hidden">, label: string): Promise<boolean> {
   const before: ProfilePatch = {};
-  for (const k of Object.keys(patch) as Array<keyof ProfilePatch>) (before as Record<string, string>)[k] = p[k] ?? "";
+  for (const k of Object.keys(patch) as Array<keyof typeof patch>) (before as Record<string, string>)[k] = p[k] ?? "";
   const keysChanged = "hotkey" in patch && (patch.hotkey ?? "") !== (p.hotkey ?? "");
   const holder = keysChanged ? await hotkeyHolder(game, patch.hotkey, p.id) : undefined;
   const put = async (x: ProfilePatch, back = false) => {
@@ -168,6 +177,41 @@ export function renameProfile(game: GameId, p: Profile, name: string) {
   const n = name.trim();
   if (!n || n === p.name) return Promise.resolve(false);
   return patchProfile(game, p, { name: n }, t("Renamed {old} to {name}", { old: p.name, name: n }));
+}
+
+/** Hide profiles from the sidebar, Home and the menu over the game, or show them there again. The Profiles page always
+ *  lists them. The one in use can't be hidden: it shows everywhere. */
+export async function setHidden(game: GameId, list: Profile[], hidden: boolean): Promise<void> {
+  const turned = list.filter((p) => p.hidden !== hidden && !(hidden && p.active));
+  if (!turned.length) return;
+  const put = async (on: boolean) => {
+    try { for (const p of turned) await profiles.update(p.id, { hidden: on }); } finally { profilesChanged(game); }
+  };
+  try {
+    await put(hidden);
+    const n = turned.length, name = turned[0]!.name;
+    record({
+      label: n > 1 ? (hidden ? tn(n, "Hid {n} profile", "Hid {n} profiles") : tn(n, "Showing {n} profile again", "Showing {n} profiles again")) : hidden ? t("Hid {name}", { name }) : t("Showing {name} again", { name }),
+      brief: n > 1 ? undefined : hidden ? t("Hid the profile") : t("Showing the profile again"),
+      place: hidden ? place(t("Profiles"), () => go("profiles"), t("Hidden profiles stay on this page. Right-click one to unhide it")) : undefined,
+      undo: () => put(!hidden), redo: () => put(hidden),
+    });
+  } catch (e) { fail(e); }
+}
+
+/** Put mods in another profile (not the one in use) and take others out, as one step. Only its list changes, unless
+ *  an Undo or Redo comes once that profile is in use (its hotkey): the mods turn on or off then, and the screens show it. */
+export async function setMembers(game: GameId, id: number, ins: ModEntry[], outs: ModEntry[]) {
+  const here = new Set((await stillHere(game, [...outs, ...ins])).map((m) => m.id));
+  const put = async (mods: ModEntry[], want: boolean) => {
+    const ids = mods.filter((m) => here.has(m.id)).map((m) => m.id);
+    if (!ids.length) return;
+    const { change } = await profiles.setMods(id, ids, want);
+    if (change.changed.length) publish(game, change);
+  };
+  await put(outs, false);
+  await put(ins, true);
+  profilesChanged(game);
 }
 
 /** Replace a profile's mods with the ones on now. Undo puts its old list back. */
@@ -195,7 +239,6 @@ function switchedParts(r: SwitchReport, names: boolean): string[] {
   return [
     names ? t("Switched to {name}", { name: r.profile.name }) : t("Switched to the next profile"),
     ...(r.change.changed.length ? [summarize(r.change, names)] : []),
-    ...(r.varsPending ? [t("Mod options apply after you close the game")] : []),
     ...(names ? notes : briefNotes(notes)).map(tb),
   ];
 }
@@ -207,8 +250,13 @@ async function takeAway(game: GameId, ids: number[]) {
   let switched: SwitchReport | null = null;
   for (const id of ids) {
     snaps.push(await profiles.snapshot(id));
-    const r = await profiles.remove(id);
-    if (r) { publish(game, r.change); switched = r; }
+    const r = await profiles.remove(id, true);
+    if (r) {
+      publish(game, r.change);
+      switched = r;
+      // the menu over the game: the running game shows the next one now, not only when the menu closes
+      if (isMenuWindow()) await skinMenu.profile(game, r.profile.id).catch(() => {});
+    }
   }
   profilesChanged(game);
   if (snaps.some((s) => s.profile.hotkey)) syncKeys();
@@ -225,7 +273,7 @@ async function putBack(game: GameId, snaps: ProfileSnapshot[]): Promise<number[]
     ids.unshift(id);
     if (s.profile.active) was = id;
   }
-  if (was !== null) publish(game, (await profiles.activate(was)).change);
+  if (was !== null) publish(game, (await activateNow(game, was)).change);
   profilesChanged(game);
   if (snaps.some((s) => s.profile.hotkey)) syncKeys();
   return ids;
@@ -255,12 +303,41 @@ export async function deleteProfiles(game: GameId, gone: Profile[], list: Profil
     record({
       label: stops(sw ? [what, ...switchedParts(sw, true)] : [what]),
       brief: stops(sw ? [whatBrief, ...switchedParts(sw, false)] : [whatBrief]),
+      place: place(t("Profiles › Recently deleted"), showDeleted, t("Restore it from there for 30 days")),
       undo: async () => { ids = await putBack(game, snaps); },
       redo: async () => { snaps = (await takeAway(game, ids)).snaps; },
     });
     return true;
   } catch (e) { profilesChanged(game); fail(e); return false; }
 }
+
+/** Put a deleted profile back from Recently deleted. Undo deletes it again. */
+export async function restoreDeleted(game: GameId, d: DeletedProfile): Promise<void> {
+  try {
+    const back = await profiles.restoreDeleted(d.id);
+    profilesChanged(game);
+    if (back.hotkey) syncKeys();
+    let ids = [back.id];
+    let snaps: ProfileSnapshot[] = [];
+    record({
+      label: t("Restored {name}", { name: back.name }), brief: t("Restored the profile"),
+      undo: async () => { snaps = (await takeAway(game, ids)).snaps; },
+      redo: async () => { ids = await putBack(game, snaps); },
+    });
+  } catch (e) { profilesChanged(game); fail(e); }
+}
+
+// ── asking the Profiles page to show Recently deleted (from a toast or the search) ──
+
+let deletedAsked = false;
+const deletedSubs = new Set<() => void>();
+const askDeleted = (on: boolean) => { deletedAsked = on; deletedSubs.forEach((f) => f()); };
+export const showDeleted = () => { askDeleted(true); go("profiles"); };
+export const useDeletedRequest = () => useSyncExternalStore((f) => { deletedSubs.add(f); return () => { deletedSubs.delete(f); }; }, () => deletedAsked);
+export const takeDeletedRequest = () => askDeleted(false);
+
+/** What a profile is, under the page's title and on the sidebar's heading. */
+export const profileTip = () => t("A profile remembers which mods are on. Switch to change them all at once");
 
 export const exportProfile = (game: GameId, p: Profile) => emitApp({ type: "export-profile", game, profileId: p.id });
 
@@ -281,10 +358,9 @@ export async function restoreVersion(game: GameId, p: Profile, v: ProfileVersion
     const later = await profiles.versions(p.id).catch(() => null);
     const back = later?.find((x) => !known.has(x.id) && x.why === "restore");
     const notes = sayF10(r.change.notes);
-    const after = r.varsPending ? [t("Mod options apply after you close the game")] : [];
     const changed = (names: boolean) => (p.active ? [r.change.changed.length ? summarize(r.change, names) : t("No mods needed changing")] : []);
-    const label = stops([t("Restored an earlier version of {name}", { name: p.name }), ...changed(true), ...after, ...notes.map(tb)]);
-    const brief = stops([t("Restored an earlier version of the profile"), ...changed(false), ...after, ...briefNotes(notes).map(tb)]);
+    const label = stops([t("Restored an earlier version of {name}", { name: p.name }), ...changed(true), ...notes.map(tb)]);
+    const brief = stops([t("Restored an earlier version of the profile"), ...changed(false), ...briefNotes(notes).map(tb)]);
     if (back) {
       let redoId = v.id;
       let undoId = back.id;
@@ -344,11 +420,12 @@ let pending: { id: number; focus: EditFocus } | null = null;
 const editSubs = new Set<() => void>();
 
 /** Open a profile's editor ("rename" edits the name on its card, or in the editor on a profile's page). Goes to
- *  Profiles first when elsewhere. The request waits until the profile is in the list, so a new one can be named. */
+ *  Profiles first when elsewhere; the menu over the game answers on its own Profiles tab (ingame/OverlayProfiles.tsx).
+ *  The request waits until the profile is in the list, so a new one can be named. */
 export function requestEdit(id: number, focus: EditFocus = "all") {
   pending = { id, focus };
   editSubs.forEach((f) => f());
-  if (currentRoute().view !== "profiles") go("profiles");
+  if (currentRoute().view !== "profiles" && !isMenuWindow()) go("profiles");
 }
 export const useEditRequest = () => useSyncExternalStore((f) => { editSubs.add(f); return () => { editSubs.delete(f); }; }, () => pending);
 export function takeEditRequest() { const p = pending; pending = null; editSubs.forEach((f) => f()); return p; }

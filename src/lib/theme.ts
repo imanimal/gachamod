@@ -2,7 +2,7 @@
 // Each game has a default theme (GameState.theme: Zenless Zone Zero uses "zzz", the rest "default"); the user can
 // pick another per game in Settings (setting "theme.<game>": "auto" or a theme id). The default theme takes the
 // game's brand colour as its accent. Every theme has dark and light; the scheme choice (dark, light or system) is kept
-// per theme, and a theme nobody picked a scheme for uses its native one (THEMES[].native).
+// per theme. Until somebody picks, Windows' own setting decides, in every theme: no theme brings light by itself.
 // Custom themes (made by hand or by the AI helper) sit on top of a theme: a base id, a scheme, token values, layout
 // attributes and optional CSS, all validated before they reach the page (validateCustomTheme).
 // Any element can show another theme inside it with the attributes from themeAttrs() (Settings' previews).
@@ -140,14 +140,15 @@ function applyAccent(r: HTMLElement, themeId: string): Record<string, string> {
 
 const systemScheme = (): Scheme => (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
 
-/** Light or dark for every theme at once. "game" lets each theme use its own: what was picked for it, else the
-    scheme its game's menus use (Teyvat and Talos-II light, the rest dark). */
+/** Light or dark for every theme at once, as Windows is set until somebody picks. "game" lets each theme use its own: what
+    was picked for it, else the scheme its game's menus use (Teyvat and Talos-II light, the rest dark). Only the player's own
+    pick turns that on: a theme never makes the window light on a dark Windows. index.html's gmPaint has the same rule. */
 export type SchemeMode = "game" | SchemeChoice;
 export function schemeMode(): SchemeMode {
   const v = read(K.mode);
-  return v === "dark" || v === "light" || v === "system" ? v : "game";
+  return v === "dark" || v === "light" || v === "game" ? v : "system";
 }
-export function setSchemeMode(mode: SchemeMode, game: GameState | null) { write(K.mode, mode === "game" ? null : mode); paint(game); }
+export function setSchemeMode(mode: SchemeMode, game: GameState | null) { write(K.mode, mode === "system" ? null : mode); paint(game); }
 
 /** A theme's own scheme choice, ignoring the all-themes mode: the user's pick for it, else its native scheme. The old
     global pick still counts for the Default theme. */
@@ -247,7 +248,7 @@ function paint(game: GameState | null) {
   write(MENU ? K.menuPaint : K.paint, JSON.stringify(look));
   const layout = Object.fromEntries(Object.entries(layoutPick()).filter(([k, v]) => LAYOUT_DEFAULTS[k as keyof LayoutPrefs] !== v));
   if (!MENU) saveLook({
-    theme: info.id, scheme, accent: accentPick(info.id), full, motion: motion.ui ? "full" : "reduced",
+    theme: info.id, scheme, choice, accent: accentPick(info.id), full, motion: motion.ui ? "full" : "reduced",
     motionScroll: motion.scroll ? "on" : "off", motionBg: motion.bg ? "on" : "off", vars, layout,
     custom: on ? { id: on.id, css, layout: on.layout } : null,
     game: game ? { id: game.id, name: game.name, short: game.short, importer: game.importer, accent } : null,
@@ -472,33 +473,46 @@ function paintedCustom(gameId: string, id: string): PaintedCustom | null {
   return { id: c.id, base: c.base, scheme: isChoice(c.scheme) ? c.scheme : "dark", css: c.css, layout: c.layout && typeof c.layout === "object" ? c.layout : {} };
 }
 
-// never allowed in a token value or custom CSS: other files, scripts, old IE tricks, closing the style tag
-const BANNED: Array<[RegExp, string]> = [
-  [/@import/, "@import"], [/@charset|@namespace/, "@charset or @namespace"], [/expression\s*\(/, "expression()"],
-  [/behaviou?r\s*:/, "behavior"], [/-moz-binding/, "-moz-binding"], [/javascript:|vbscript:/, "a script link"],
-  [/<\/?\s*style|<!--|-->/, "HTML"], [/image-set\s*\(/, "image-set()"], [/(^|[^-\w])src\s*\(/, "src()"],
-];
+/** The only addresses a shared theme's url() may hold besides a part of the page (#id): an inline image or font. */
+const INLINE = /^data:(image\/(png|jpe?g|gif|webp|svg\+xml|avif)|font\/(woff2?|ttf|otf))[;,]/i;
+const CSS_STRING = String.raw`"((?:[^"\\\n]+|\\[\s\S])*)"?|'((?:[^'\\\n]+|\\[\s\S])*)'?`;
+/** A piece of CSS as a browser cuts it up (CSS Syntax 3): a comment, a string (a new line ends one too), a name with the @ or
+    # before it and the bracket after it, or one character. */
+const CSS_PIECE = new RegExp(String.raw`(\/\*[\s\S]*?(?:\*\/|$))|${CSS_STRING}|([@#]?)((?:[-\w\u0080-\uffff]|\\(?:[0-9a-f]{1,6}[ \n\t]?|[^\n0-9a-f]))+)(\(?)|[\s\S]`, "giy");
+/** What follows "url(": a string, or everything up to the bracket that closes it, quotes and comment marks included. */
+const CSS_ADDRESS = new RegExp(String.raw`[ \n\t]*(?:${CSS_STRING}|((?:[^)\\]+|\\[\s\S])*))`, "y");
 
-/** CSS with comments removed and escapes decoded, lower-cased: what the browser would read, for checking only. */
-function normalise(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h: string) => { const n = parseInt(h, 16); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ""; })
-    .replace(/\\(.)/g, "$1")
-    .toLowerCase();
-}
+/** CSS text with its escapes read. */
+const unescapeCss = (s: string) => s.replace(/\\(?:([0-9a-f]{1,6})[ \n\t]?|([\s\S]))/gi, (_, hex?: string, c?: string) => {
+  if (!hex) return c === "\n" ? "" : c!;
+  const n = parseInt(hex, 16);
+  return n > 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd";
+});
 
-/** Why a piece of CSS is not allowed, or null when it is fine. url() may only hold an inline image or font. */
+/** Why a piece of CSS is not allowed, or null when it is fine: it loads a file, or holds old browser tricks or HTML. Read
+    piece by piece in the browser's order, since a string can hold comment marks and a comment can hold quotes. A name that
+    only ends in "url" is refused with its bracket: some browsers read u+aurl( as a range and then url(. */
 function cssProblem(css: string): string | null {
-  const n = normalise(css);
-  for (const [re, what] of BANNED) if (re.test(n)) return t("uses {what}", { what });
-  for (const m of n.matchAll(/url\s*\(\s*(['"]?)([^'")]*)/g)) {
-    const target = (m[2] ?? "").trim();
-    if (!/^data:(image\/(png|jpe?g|gif|webp|svg\+xml|avif)|font\/(woff2?|ttf|otf))[;,]/.test(target) && !target.startsWith("#")) {
-      return target ? t("loads {file} (only inline data: images and fonts are allowed)", { file: target.slice(0, 40) }) : t("loads a file (only inline data: images and fonts are allowed)");
-    }
+  const s = css.replace(/\r\n?|\f/g, "\n").replace(/\0/g, "\ufffd");
+  let shown = "";
+  CSS_PIECE.lastIndex = 0;
+  for (let m = CSS_PIECE.exec(s); m; m = CSS_PIECE.exec(s)) {
+    if (m[1] !== undefined) continue;
+    shown += m[0];
+    if (m[5] === undefined) continue;
+    const at = CSS_PIECE.lastIndex, name = unescapeCss(m[5]).toLowerCase(), opens = !m[4] && !!m[6];
+    if (m[4] === "@" && /^(?:import|charset|namespace)$/.test(name)) return t("uses {what}", { what: `@${name}` });
+    if (!m[4] && /^(?:behaviou?r|-moz-binding)$/.test(name) && /^\s*:/.test(s.slice(at, at + 20))) return t("uses {what}", { what: name });
+    if (opens && name === "url") {
+      CSS_ADDRESS.lastIndex = at;
+      const a = CSS_ADDRESS.exec(s)!, file = unescapeCss(a[1] ?? a[2] ?? a[3] ?? "").trim();
+      if (!INLINE.test(file) && !file.startsWith("#")) {
+        return file ? t("loads {file} (only inline data: images and fonts are allowed)", { file: file.slice(0, 40) }) : t("loads a file (only inline data: images and fonts are allowed)");
+      }
+      CSS_PIECE.lastIndex = CSS_ADDRESS.lastIndex;
+    } else if (opens && /(?:url|image-set)$|^(?:src|image|expression)$/.test(name)) return t("uses {what}", { what: `${name}()` });
   }
-  return null;
+  return /<\/?\s*style|<!--|-->/i.test(shown) ? t("uses {what}", { what: "HTML" }) : null;
 }
 
 const NUM = String.raw`-?(?:\d+\.?\d*|\.\d+)(?:%|deg|turn|rad)?`;
@@ -566,7 +580,7 @@ export function validateCustomTheme(input: unknown): { theme: CustomTheme | null
   if (!baseInfo) return { theme: null, problems: [t("Unknown base theme \"{base}\". Use one of: {ids}", { base: String(o.base), ids: THEMES.map((th) => th.id).join(", ") })] };
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "theme";
   const id = typeof o.id === "string" && /^custom:[a-z0-9-]{1,40}$/.test(o.id) ? o.id : `custom:${slug}`;
-  const scheme: SchemeChoice = o.scheme === "light" || o.scheme === "dark" || o.scheme === "system" ? o.scheme : baseInfo.native;
+  const scheme: SchemeChoice = o.scheme === "light" || o.scheme === "dark" || o.scheme === "system" ? o.scheme : "system";
 
   const tokens: Record<string, string> = {};
   if (o.tokens && typeof o.tokens === "object") {
@@ -644,7 +658,9 @@ export function scopeCss(css: string): string {
     }
   };
   walk(sheet.cssRules);
-  const out = Array.from(sheet.cssRules, (r) => r.cssText).join("\n");
+  const read = Array.from(sheet.cssRules, (r) => r.cssText).join("\n");
+  // checked again as the browser read it, in case it reads something in another way than cssProblem
+  const out = cssProblem(read) ? "" : read;
   scoped = { from: css, to: out };
   return out;
 }

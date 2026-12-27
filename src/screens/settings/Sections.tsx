@@ -2,7 +2,7 @@
 // the game, watching the Mods folders, and mods a game update broke), Settings, Downloads, and the Creators and Mods
 // for adults panels of Settings, GameBanana. Owner: SETTINGS/AI area.
 import { useState } from "react";
-import { errorText, library, type GameState } from "../../lib/api";
+import { errorText, type GameState } from "../../lib/api";
 import { autoReloadPref } from "../../lib/reload";
 import { creatorStylesPref, uberstylesPref, supportLinksPref, pref, ratingChoicesPref, reloadAfterChangePref, forgetUnfollowed, setCreatorFlag, setNsfw, useCreators, useNsfw, type CreatorFlag, type CreatorFlags, type NsfwMode } from "../../lib/prefs";
 import { RATINGS, adultSetApart, ratingChoice, setRatingChoice, type Rating } from "../../lib/adult";
@@ -12,12 +12,12 @@ import { AdultSwitch } from "../browse/AdultSwitch";
 import { CreatorLink } from "../../ui/Links";
 import { GameBadge } from "../../ui/GameBadge";
 import { toast } from "../../ui/toast";
-import { enableNewPref, installAllPartsPref, keepArchivesPref, modUpdateCheckPref, trashDaysPref, unsourcedPref, useTrashDays, useUnsourced, type UnsourcedMode } from "./automatic";
+import { enableNewPref, installAllPartsPref, keepArchivesPref, modUpdateCheckPref, trashDaysPref, trashGoing, unsourcedPref, useTrashDays, useUnsourced, type UnsourcedMode } from "./automatic";
 import { SetRow, useSetting } from "./parts";
 import { MatchGbAdultRow } from "./AccountSection";
 import { shuffleOutfits, shuffleWhenPref, type ShuffleWhen } from "../library/shuffle";
 import { t, tn } from "../../lib/i18n";
-import { gameName, gameShort } from "../../lib/games";
+import { gameName, gameShort, loadsItself } from "../../lib/games";
 
 /** "Keys only while the character is on screen" for new installs (the install flow reads it). Same key as
  *  lib/keybinds.ts uses. */
@@ -89,7 +89,7 @@ export function ModsSection() {
 
 /** When the game loads a change: right after it, or per game when you go back to it. */
 export function ModsReloadSection() {
-  const shown = useGames().filter((g) => g.shown);
+  const shown = useGames().filter((g) => g.shown && !loadsItself(g));
   return (
     <Panel title={t("Reloading the game")} icon="refresh" id="mods-reload">
       <div className="set-rows">
@@ -257,13 +257,10 @@ export function StorageSection() {
   const opts = (DAY_OPTIONS.includes(days) || days === 0 ? DAY_OPTIONS : [...DAY_OPTIONS, days].sort((a, b) => a - b))
     .map((d) => ({ value: String(d), label: tn(d, "{n} day", "{n} days") }));
 
-  const save = (d: number) => void trashDaysPref.set(d, d ? tn(d, "Removed mods keep their files {n} day", "Removed mods keep their files {n} days") : t("Removed mods' files are deleted right away"));
+  const save = (d: number) => void trashDaysPref.set(d, d ? tn(d, "Removed mods keep their files {n} day", "Removed mods keep their files {n} days") : t("Removed mods' files are deleted after 10 minutes"));
   const choose = async (d: number) => {
-    if (d >= days) { save(d); return; }
-    // fewer days deletes files that are past the new limit, which can't be undone: say how many first
     try {
-      const now = Date.now() / 1000;
-      const count = (await library.archive(null)).filter((e) => e.trashId !== null && e.removedAt + d * 86400 < now).length;
+      const count = await trashGoing(d);
       if (count) setAsk({ days: d, count }); else save(d);
     } catch (e) { toast(errorText(e), true); }
   };
@@ -274,14 +271,14 @@ export function StorageSection() {
         <SetRow id="set-trash-days" label={t("Keep removed mods' files")}
           tip={days
             ? t("Removed mods stay on your PC for a while so Put back works without downloading. Mods, Trash keeps their GameBanana link either way")
-            : t("Off: removing a mod deletes the files. Mods, Trash keeps the GameBanana link and settings so you can download it again")}>
+            : t("Off: a removed mod's files are deleted after 10 minutes, and Undo works until then. Mods, Trash keeps the GameBanana link and settings so you can download it again")}>
           <span className="set-inline">
             <Button size="sm" variant="ghost" icon="trash" onClick={() => go({ view: "library", tab: "archive" })} title={t("Opens Mods > Trash")}>{t("Open Trash")}</Button>
             {days > 0 && <Select value={String(days)} onChange={(v) => void choose(Number(v))} options={opts} />}
             <Toggle checked={days > 0} onChange={(v) => void choose(v ? 14 : 0)} />
           </span>
         </SetRow>
-        <SetRow id="set-trash-unsourced" label={t("Deleting a mod that isn't on GameBanana")}
+        <SetRow id="set-trash-unsourced" label={t("Emptying Trash: mods that aren't on GameBanana")}
           tip={t("Used by Delete and Empty trash in Mods, Trash. Files that leave the trash by themselves go to the Recycle Bin unless this is Delete for good")}>
           <Select value={unsourced} onChange={(v) => void unsourcedPref.set(v)} options={UNSOURCED_OPTIONS} />
         </SetRow>

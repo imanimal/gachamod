@@ -2,8 +2,9 @@
 // Owner: BROWSE area (docs/spec.md, "Downloads and Browse"; API notes in docs/research.md, section 2).
 // Every function caches in memory (and sessionStorage/localStorage where noted) and never throws for a missing
 // optional field. The signatures below are the contract other areas compile against: keep them.
+import { isBlocked, isBlockedLink, isBlockedRecord, withoutBlocked } from "./blockedMods";
 import { useEffect, useState } from "react";
-import type { GameId, ModEntry } from "./api";
+import { directFiles, type DirectFiles, type GameId, type ModEntry } from "./api";
 import { saysAll, spellings } from "./shortForms";
 import { textureOnly } from "./textureOnly";
 import { library } from "./api/library";
@@ -12,6 +13,8 @@ import { currentGame } from "./store";
 import { HOLD, joins, tied, track } from "./activity";
 import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
+import { hasEditions, rightEdition, sameEdition } from "./editions";
+import { keptAlready, queuedFor } from "./needs";
 import { t } from "./i18n";
 import { isAdult, noteRatings } from "./adult";
 import { note as noteUsage } from "./telemetry";
@@ -86,16 +89,22 @@ export interface GbFile {
   downloadUrl: string;
   /** GameBanana's virus scan result: "clean", "suspicious", "pending" or similar; null when absent. */
   analysis: string | null;
+  /** That scan found something: such a file is never installed. */
+  flagged?: boolean;
   archived: boolean;
   /** What GameBanana's file check noticed, in words ("Has program files (3)"). */
   warnings?: string[];
 }
+
+/** Another place the author has the mod at ("Alternate File Sources" on its page). `label`: what they call it, else the site. */
+export interface GbSource { url: string; host: string; label: string }
 
 export interface GbMod extends GbCard {
   summary: string | null;
   descriptionHtml: string;
   images: GbImage[];
   files: GbFile[];
+  sources?: GbSource[];
   superCategory: GbCategoryRef | null;
   /** Its content ratings' keys ("sa", "nu"; lib/adult.ts RATINGS has the names). */
   ratings: string[];
@@ -110,6 +119,22 @@ export interface GbMod extends GbCard {
   thanks?: number;
   /** Mods it needs, then the ones its text links to (`neededMods`). */
   needs?: NonNullable<InstallMeta["needs"]>;
+  about?: GbAbout;
+}
+
+/** What a page says beyond the mod itself (screens/browse/About.tsx). The texts are the author's HTML: sanitizeHtml first. */
+export interface GbAbout {
+  credits: Array<{ group: string; people: Array<{ id: number | null; name: string; role: string | null }> }>;
+  /** Its name ("CC BY-NC-ND 4.0") or the author's own words, and the page it links to. */
+  licence: { text: string; url: string | null } | null;
+  /** What others may do with it, what they ask the author for first, and what not, in GameBanana's words. */
+  uses: { yes: string[]; ask: string[]; no: string[] };
+  /** Videos and other links beside the description. */
+  media: string;
+  /** The author says it came from another game. */
+  ported: boolean;
+  feedback: string;
+  devNotes: string;
 }
 
 export interface GbUpdate { id: number; name: string; version: string | null; added: number; changes: Array<{ cat: string; text: string }>; text: string }
@@ -173,7 +198,10 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 /** Whatever was pressed for it waits from the moment it asks, its turn among the four included (lib/clickWait.ts). */
 const getJson = (url: string, signal?: AbortSignal): Promise<unknown> => tied(askJson(url, signal), { what: t("Waiting on GameBanana"), hold: HOLD.gb });
 
+const notHere = () => Object.assign(new Error(t("gachamod doesn't have this mod.")), { notFound: true });
+
 async function askJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  if (isBlockedLink(url)) throw notHere();
   await acquire(signal);
   try {
     for (let attempt = 0; ; attempt++) {
@@ -197,9 +225,10 @@ async function askJson(url: string, signal?: AbortSignal): Promise<unknown> {
       let body: unknown;
       try { body = await r.json(); } catch { throw new Error(t("GameBanana sent something gachamod couldn't read. Try again in a minute.")); }
       if (body && typeof body === "object" && "_sErrorCode" in body) {
-        throw new Error(t("GameBanana didn't accept the request ({code}).", { code: String((body as Json)._sErrorCode) }));
+        throw new Error(t("GameBanana didn't accept the request ({code}). Try again in a minute.", { code: String((body as Json)._sErrorCode) }));
       }
-      return body;
+      if (isBlockedRecord(body)) throw notHere();
+      return withoutBlocked(body, url.startsWith(`${GB}/Mod/`));
     }
   } finally { release(); }
 }
@@ -224,7 +253,7 @@ function storeGet<T>(store: "local" | "session", key: string, ttl: number): T | 
     const raw = s.getItem(key);
     if (!raw) return null;
     const v = JSON.parse(raw) as { at: number; value: T };
-    return Date.now() - v.at < ttl ? v.value : null;
+    return Date.now() - v.at < ttl ? withoutBlocked(v.value) : null;
   } catch { return null; }
 }
 function storeSet(store: "local" | "session", key: string, value: unknown) {
@@ -325,6 +354,9 @@ export function kindOf(m: { id?: number; name: string; root: string | null; cate
   return m.id !== undefined && textureOnly(m.id) ? "texture" : "outfit";
 }
 
+/** How many of a list's records blockedMods.ts took out. */
+const hiddenIn = (meta: Json | null): number => num(meta?._nHidden) ?? 0;
+
 function parseCard(raw: unknown, chars: GbCategoryRef[]): GbCard | null {
   const o = obj(raw);
   const id = num(o?._idRow), name = str(o?._sName);
@@ -382,6 +414,7 @@ function parseFile(raw: unknown, archived: boolean): GbFile | null {
     md5: str(o._sMd5Checksum),
     downloadUrl: https(str(o._sDownloadUrl)) ?? `https://gamebanana.com/dl/${id}`,
     analysis: av ?? (state && state !== "done" ? "pending" : check === "ok" ? "clean" : check),
+    flagged: !!av && !["clean", "unknown", "pending"].includes(av),
     archived: archived || o._bIsArchived === true,
     warnings: warnings.length ? warnings : undefined,
   };
@@ -393,6 +426,7 @@ function parseFile(raw: unknown, archived: boolean): GbFile | null {
 const CHAR_CATS: Record<string, { gb: number; cat: number }> = {
   gi: { gb: 8552, cat: 18140 }, hsr: { gb: 18366, cat: 22832 }, zzz: { gb: 19567, cat: 30305 },
   ww: { gb: 20357, cat: 29524 }, hi3: { gb: 10349, cat: 23620 }, ef: { gb: 21842, cat: 42770 },
+  sp: { gb: 24145, cat: 52707 }, nte: { gb: 23012, cat: 37906 },
 };
 
 function charCatFor(game: GameId): number | null {
@@ -567,7 +601,7 @@ function feedPage(gbGameId: number, page: number, signal?: AbortSignal): Promise
       if (charCat && c.category && !c.character && catIdFromUrl(obj(obj(r)?._aRootCategory)?._sProfileUrl) === charCat) noteCharCategory(charCat, c.category);
     }
     const total = num(meta?._nRecordCount) ?? items.length;
-    return { items, total, complete: meta?._bIsComplete === true || records.length === 0 || page * FEED_PER >= total } satisfies ListResult;
+    return { items, total: total - hiddenIn(meta), complete: meta?._bIsComplete === true || (records.length === 0 && !hiddenIn(meta)) || page * FEED_PER >= total } satisfies ListResult;
   });
 }
 
@@ -625,8 +659,8 @@ async function onePage(q: ListQuery, sort: GbSort, page: number): Promise<ListRe
       if (charCat && c.category && !c.character && catIdFromUrl(obj(obj(r)?._aRootCategory)?._sProfileUrl) === charCat) noteCharCategory(charCat, c.category);
     }
     const total = num(meta?._nRecordCount) ?? items.length;
-    const complete = meta?._bIsComplete === true || records.length === 0 || page * perPage >= total;
-    return { items, total, complete } satisfies ListResult;
+    const complete = meta?._bIsComplete === true || (records.length === 0 && !hiddenIn(meta)) || page * perPage >= total;
+    return { items, total: total - hiddenIn(meta), complete } satisfies ListResult;
   });
   // search can't filter by category or member on GameBanana's side
   if (search && (q.categoryId || q.submitterId)) {
@@ -724,6 +758,22 @@ export function toolPage(id: number, signal?: AbortSignal): Promise<GbMod | null
   return itemPage("Tool", id, signal);
 }
 
+const SITES: Record<string, string> = { "github.com": "GitHub", "gitlab.com": "GitLab", "codeberg.org": "Codeberg", "huggingface.co": "Hugging Face", "sourceforge.net": "SourceForge", "patreon.com": "Patreon", "nexusmods.com": "Nexus Mods", "mega.nz": "MEGA", "drive.google.com": "Google Drive",
+  "mediafire.com": "MediaFire", "dropbox.com": "Dropbox", "ko-fi.com": "Ko-fi", "boosty.to": "Boosty", "youtube.com": "YouTube", "youtu.be": "YouTube", "gamebanana.com": "GameBanana", "discord.gg": "Discord" };
+/** The links under "Alternate File Sources", each once. A name that says another site than the link leads to is left out. */
+export function parseSources(raw: unknown): GbSource[] {
+  const out: GbSource[] = [];
+  for (const x of arr(raw)) {
+    const o = obj(x), url = safeUrl(str(o?.url));
+    if (!url || url === "https://gamebanana.com/" || out.some((s) => s.url === url)) continue;
+    const host = new URL(url).hostname.replace(/^www\./, ""), says = (str(o?.description) ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    out.push({ url, host, label: says && !/^https?:/i.test(says) && !namesOtherHost(says, url) ? says : SITES[host] ?? host });
+  }
+  return out;
+}
+/** What a site is called. */
+export const siteName = (host: string) => SITES[host] ?? host;
+
 async function itemPage(model: GbModel, id: number, signal?: AbortSignal): Promise<GbMod | null> {
   if (!Number.isFinite(id) || id <= 0) return null;
   return cached(`${model === "Mod" ? "mod" : "tool"}:${id}`, MIN5, async () => {
@@ -757,15 +807,37 @@ async function itemPage(model: GbModel, id: number, signal?: AbortSignal): Promi
       nsfw: card.nsfw || ratings.length > 0 || visibility !== "show", rated: visibility, unsure: false,
       summary: str(o._sDescription),
       descriptionHtml: str(o._sText) ?? "",
-      images, files: unique, superCategory, ratings, visibility,
+      images, files: unique, sources: parseSources(o._aAlternateFileSources), superCategory, ratings, visibility,
       updatesCount: num(o._nUpdatesCount) ?? 0,
       subscribers: num(o._nSubscriberCount) ?? 0,
       thanks: num(o._nThanksCount) ?? 0,
       needs: neededMods(id, o._aRequirements, str(o._sText) ?? ""),
+      about: parseAbout(o),
       game: game && gameId !== null ? { id: gameId, name: str(game._sName) ?? "" } : null,
       ...(model === "Tool" ? { tool: true, character: null, kind: "tool" as const, url: card.url.includes("/tools/") ? card.url : `https://gamebanana.com/tools/${id}` } : {}),
     } satisfies GbMod;
   });
+}
+
+const CC = /creativecommons\.org\/(?:licenses\/([a-z-]+)\/(\d\.\d)|publicdomain\/zero\/(\d\.\d))/i;
+/** The page's fields for `GbMod.about`. Left out on purpose: its tags (software used), the features it got, the
+ *  embed pictures and the ripe promotion. */
+export function parseAbout(o: Json): GbAbout {
+  const credits = arr(o._aCredits).map(obj).filter((g): g is Json => !!g).map((g) => ({
+    group: str(g._sGroupName)?.trim() ?? "",
+    people: arr(g._aAuthors).map(obj).map((a) => ({ id: num(a?._idRow), name: str(a?._sName)?.trim() ?? "", role: str(a?._sRole)?.trim() ?? null })).filter((a) => a.name),
+  })).filter((g) => g.people.length > 0);
+  const raw = str(o._sLicense) ?? "", cc = CC.exec(raw), list = obj(o._aLicenseChecklist);
+  const words = pageText(raw).replace(/\s+/g, " ").trim(), link = safeUrl(/href="([^"]+)"/i.exec(raw)?.[1] ?? null);
+  const uses = (k: string) => arr(list?.[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "");
+  const text = str(o._sText) ?? "";
+  const media = arr(o._aEmbeddedMedia).map((x) => safeUrl(str(x))).filter((u): u is string => !!u).filter((u) => { const id = youtubeId(u); return !id || !text.includes(id); })
+    .map((u) => { const src = u.replace(/"/g, "%22"); return youtubeId(u) ? `<iframe src="${src}"></iframe>` : `<p><a href="${src}">${new URL(u).hostname.replace(/^www\./, "")}</a></p>`; });
+  return {
+    credits, media: media.join(" "), ported: o._bIsPorted === true, feedback: str(o._sFeedbackInstructions) ?? "", devNotes: str(o._sDevNotes) ?? "",
+    licence: cc ? { text: cc[3] ? `CC0 ${cc[3]}` : `CC ${cc[1]!.toUpperCase()} ${cc[2]}`, url: `https://${cc[0].toLowerCase()}/` } : words ? { text: words.slice(0, 600), url: link } : null,
+    uses: { yes: uses("yes"), ask: uses("ask"), no: uses("no") },
+  };
 }
 
 /** Libraries that mods use (TexFx, RabbitFX, HealthBar). gachamod sees from a mod's own ini that one is missing. */
@@ -856,7 +928,7 @@ async function commentPage(url: string, signal?: AbortSignal): Promise<GbComment
     const o = obj(await getJson(url, signal));
     const meta = obj(o?._aMetadata);
     const items = arr(o?._aRecords).map(parseComment).filter((c): c is GbComment => !!c);
-    return { items, total: num(meta?._nRecordCount) ?? items.length, complete: meta?._bIsComplete === true };
+    return { items, total: (num(meta?._nRecordCount) ?? items.length) - hiddenIn(meta), complete: meta?._bIsComplete === true };
   });
 }
 
@@ -1291,7 +1363,7 @@ function parseTop(raw: unknown): GbTop | null {
 
 /** A game's top mods as last kept (up to a day old), to draw at once while topMods asks again. */
 export function keptTopMods(gbGameId: number): GbTop[] | null {
-  return storeGet<GbTop[]>("local", topKey(gbGameId), 86_400_000);
+  return storeGet<GbTop[]>("local", topKey(gbGameId), 86_400_000)?.filter((x) => x.card) ?? null;
 }
 
 /** A game's most liked mods added today, this week, this month and so on, three a span (Game/<id>/TopSubs), mods
@@ -1299,15 +1371,15 @@ export function keptTopMods(gbGameId: number): GbTop[] | null {
  *  when that fails, and the adult mark from either. Kept half an hour. */
 export function topMods(gbGameId: number, signal?: AbortSignal): Promise<GbTop[]> {
   const kept = storeGet<GbTop[]>("local", topKey(gbGameId), TOP_FRESH);
-  if (kept) return Promise.resolve(kept);
+  if (kept) return Promise.resolve(kept.filter((x) => x.card));
   return cached(`top:${gbGameId}`, TOP_FRESH, async () => {
-    const tops = arr(await getJson(`${GB}/Game/${gbGameId}/TopSubs`, signal)).map(parseTop).filter((x): x is GbTop => !!x);
+    const tops = arr(await getJson(`${GB}/Game/${gbGameId}/TopSubs`, signal)).map(parseTop).filter((x): x is GbTop => !!x && !isBlocked(x.card.id));
     let full = new Map<number, GbCard>();
     try { full = new Map((await modCards(tops.map((x) => x.card.id), signal)).map((c) => [c.id, c])); } catch (e) {
       if (isAbort(e)) throw e;
       console.warn("GameBanana top mods:", e);
     }
-    const out = tops.map((x): GbTop => {
+    const out = tops.filter((x) => !isBlocked(x.card.id)).map((x): GbTop => {
       const c = full.get(x.card.id);
       return c ? { period: x.period, card: { ...c, nsfw: c.nsfw || x.card.nsfw, rated: x.card.rated, unsure: false } } : x;
     });
@@ -1449,8 +1521,8 @@ const SCAN_PAGES = 8;
  *  haezeker" lists Burnice mods by a creator named close to "haezeker". Members named like a word are looked up first
  *  and their mods matched against the other words. When that finds nothing and GameBanana's search for the whole text
  *  has no mod with every word, up to 8 pages of a search for the other words are read for mods by a close name.
- *  Empty when the search names no creator. */
-export async function modsByNamedCreator(q: Omit<ListQuery, "page" | "submitterId"> & { search: string }): Promise<GbCard[]> {
+ *  Empty when the search names no creator. `known`: the pages of the whole text somebody reads already. */
+export async function modsByNamedCreator(q: Omit<ListQuery, "page" | "submitterId"> & { search: string }, known?: Promise<GbCard[]>): Promise<GbCard[]> {
   const words = q.search.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const { signal } = q;
@@ -1470,12 +1542,12 @@ export async function modsByNamedCreator(q: Omit<ListQuery, "page" | "submitterI
   let out = lists.flat();
 
   // GameBanana's search drops words it can't place ("burnice haezeker" lists every Burnice mod), so the scan runs
-  // when no mod on its first page has every word
+  // when no mod on its first pages has every word
   if (!out.length && multi) {
-    const plain = await quiet(listMods({ ...q, page: 1 }), null);
-    const byName = (plain?.items ?? []).filter((c) => cardHasWords(c, words) && c.submitter && words.some((w) => nameClose(w, c.submitter!.name)));
+    const plain = known ? await known : (await quiet(listMods({ ...q, page: 1 }), null))?.items;
+    const byName = (plain ?? []).filter((c) => cardHasWords(c, words) && c.submitter && words.some((w) => nameClose(w, c.submitter!.name)));
     if (byName.length) out = byName;
-    else if (plain && !plain.items.some((c) => cardHasWords(c, words))) {
+    else if (plain && !plain.some((c) => cardHasWords(c, words))) {
       // best match finds an older mod sooner than newest-first; the week and month lists keep their window
       const scan = { ...q, sort: q.sort && WINDOW_DAYS[q.sort] ? q.sort : "popular" as const };
       const found = await Promise.all(words.map(async (w, i) => {
@@ -1491,6 +1563,15 @@ export async function modsByNamedCreator(q: Omit<ListQuery, "page" | "submitterI
   }
   const seen = new Set<number>();
   return out.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+}
+
+/** The best matches of a search with the mods that have every typed word first: in their name, then with who it is and who made it counted
+ *  in. GameBanana's own order can put the mod named exactly that behind twenty that lack a word. */
+export function wordsFirst(list: GbCard[], search: string): GbCard[] {
+  const here = currentGame(), ways = spellings(search, here?.id ?? null);
+  const rank = (c: GbCard) => (saysAll(c.name, ways) ? 0 : saysAll(`${c.name} ${c.character ?? c.category?.name ?? ""} ${c.submitter?.name ?? ""}`, ways) ? 1 : 2);
+  const at = new Map(list.map((c) => [c, rank(c)]));
+  return [...list].sort((a, b) => at.get(a)! - at.get(b)!);
 }
 
 /** Whether a mod's name, character, category or creator has every word (lower case). */
@@ -1695,7 +1776,7 @@ export function hasNewerFile(mod: ModEntry, files: RemoteFiles["files"]): boolea
 function newerFiles<F extends RemoteFiles["files"][number]>(mod: Pick<ModEntry, "source" | "installedAt">, files: F[]): F[] {
   const base = mod.source?.remoteUpdated || mod.installedAt || 0;
   const still = files.some((f) => !f.archived && f.id === mod.source?.fileId);
-  return files.filter((f) => !f.archived && f.id !== mod.source?.fileId && f.added > base + (still ? BATCH : 60) && !isSourceFile({ name: f.name ?? "", description: f.description ?? "" }));
+  return files.filter((f) => !f.archived && f.id !== mod.source?.fileId && sameEdition(mod.source, f.name) && f.added > base + (still ? BATCH : 60) && !isSourceFile({ name: f.name ?? "", description: f.description ?? "" }));
 }
 
 /** The newest file the update check found for a mod (`added` in seconds), as GameBanana listed it when last asked
@@ -1766,15 +1847,17 @@ export async function lookForUpdates(mods: ModEntry[]): Promise<UpdateCheck> {
 // ── queueing ──
 
 /** The request queueModFile sends (exported for tests and the demo). `alternates`: the mod's other files, tried in
- *  turn when `file` has no mod in it. `then`: the ones that go over it once it is in. */
-export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: string, alternates: GbFile[] = [], then: GbFile[] = []): QueueRequest {
+ *  turn when `file` has no mod in it. `then`: the ones that go over it once it is in. `swap`: see `queueModFile`. */
+export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: string, alternates: GbFile[] = [], then: GbFile[] = [], swap = false): QueueRequest {
   const first = mod.images[0] ?? mod.image;
   const says = `${file.description}\n${pageText(mod.descriptionHtml ?? "")}`;
   const alt = (f: GbFile) => ({ fileId: f.id, url: f.downloadUrl, fileName: f.name, size: f.size, md5: f.md5, added: f.added || null });
   return {
     game, gbModId: mod.id, fileId: file.id, url: file.downloadUrl, fileName: file.name, size: file.size, md5: file.md5,
-    alternates: alternates.filter((f) => f.id !== file.id).slice(0, MAX_ALTERNATES).map(alt),
+    alternates: alternates.filter((f) => f.id !== file.id && !f.flagged).slice(0, MAX_ALTERNATES).map(alt),
     then: then.map(alt),
+    main: alternates.length || replaces ? null : overMain(mod, file, alt),
+    swap: swap && !!replaces,
     thumb: imageAt(first, 220) ?? null,
     meta: {
       name: mod.name,
@@ -1794,6 +1877,12 @@ export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: 
   };
 }
 
+/** The page's main file, for one the player picked beside it. */
+function overMain<T>(mod: GbMod, file: GbFile, alt: (f: GbFile) => T): T | null {
+  const main = installOrder(mod)[0];
+  return main && main.id !== file.id && !main.flagged && !isSourceFile(main) ? alt(main) : null;
+}
+
 /** An archive with only an ini or two stays under this, also with a picture beside them. On a page without a bigger file
  *  there is no main one to install first. */
 const INIS_MAX = 300_000;
@@ -1806,18 +1895,48 @@ function partRequest(game: GameId, mod: GbMod, file: GbFile, set: GbFile[]): Que
 
 /** Queue one file of a mod for download and install. `replaces`: library id of the mod it updates. `picked`: the
  *  file came from bestFile, so the mod's other files are tried when it has no mod in it. A file the user picked
- *  from the list is never swapped for another. */
-export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string, picked = false): Promise<QueueItem | null> {
+ *  from the list is never swapped for another. `was`: the file of the copy that was here, for a page with editions. `swap`: the player
+ *  put this file in the place of the one `replaces` has, which is no update: the message says so, with Undo. */
+export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string, picked = false, was?: string | null, swap = false): Promise<QueueItem | null> {
+  if (file.flagged) throw new SeePage(mod.files.some((f) => !f.archived && !f.flagged) ? t("GameBanana's virus scan found something in {file}, so gachamod doesn't install it. Pick another file on the mod's page", { file: file.name })
+    : t("GameBanana's virus scan found something in {file}, so gachamod doesn't install it", { file: file.name }));
+  const kept = await keptAlready(game, mod.id);
+  if (kept) return kept;
+  // from here on it is the file somebody picked: another edition never goes in instead
+  if (picked && hasEditions(mod.id)) {
+    file = await rightEdition(mod, file, replaces ? (await library.list(game)).find((m) => m.id === replaces)?.source?.fileName : was);
+    picked = false;
+  }
   const set = picked && !replaces ? fileSet(mod, file) : [file];
-  const item = await queue.add(set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : [], picked ? patchesFor(mod, file) : []));
+  const item = await queue.add(set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : [], picked ? patchesFor(mod, file) : [], swap));
   // a page that splits its mod over numbered files: one click takes them all. What several pages share is taken once
   if (set.length > 1) {
     const stem = (n: string) => says({ name: n, description: "" }).replace(/\bv?\d+\b/gi, "").trim().toLowerCase();
     const have = new Set((await library.list(game)).map((m) => stem(m.source?.fileName ?? "")));
-    for (const f of set) if (f !== file && !(PREREQUISITE.test(f.description) && have.has(stem(f.name)))) await queue.add(partRequest(game, mod, f, set));
+    for (const f of set) if (f !== file && !f.flagged && !(PREREQUISITE.test(f.description) && have.has(stem(f.name)))) await queue.add(partRequest(game, mod, f, set));
   }
+  if (picked && !replaces && set.length === 1 && filesToPick(mod) > 1) pickedOf.set(mod.id, filesToPick(mod)); else pickedOf.delete(mod.id);
   noteUsage("download queued", { game, kind: replaces ? "update" : "new" });
   doneHint("install");
+  queuedFor(game);
+  return item;
+}
+
+/** What the author's links to other sites lead to, asked once in a while: the sites count how often they are. Null when a site doesn't
+ *  give its files without a visit, or doesn't answer. */
+export function sourceFiles(url: string): Promise<DirectFiles | null> {
+  return cached(`direct:${url}`, 30 * 60_000, () => directFiles(url).then((d) => (d.files.length ? d : null), () => null));
+}
+
+/** Queue one of those files, as a file of the mod's GameBanana page. */
+export async function queueDirectFile(game: GameId, mod: GbMod, f: DirectFiles["files"][number], replaces?: string): Promise<QueueItem | null> {
+  const kept = await keptAlready(game, mod.id);
+  if (kept) return kept;
+  const r = buildRequest(game, mod, { id: 0, name: f.name, size: f.size ?? 0, description: "", added: f.added ?? 0, downloads: 0, md5: null, downloadUrl: f.url, analysis: null, archived: false }, replaces);
+  const item = await queue.add({ ...r, swap: !!replaces, meta: { ...r.meta, source: { ...r.meta.source!, fileId: null } } });
+  noteUsage("download queued", { game, kind: replaces ? "update" : "new" });
+  doneHint("install");
+  queuedFor(game);
   return item;
 }
 
@@ -1847,6 +1966,14 @@ const BESIDE = /\b(screenshots?|previews?|examples?|showcase|readme)\b/i;
 const LOADER = /3d[ _-]?migoto|d3dx/i;
 /** Goes over a mod or adds to it. */
 const EXTRA = /\b(inis?|fix(ed)?|hot ?fix|patch|update file|add-?on|optional|replace|only|textures?|icons?|shader ?fix(es)?|tool|script|toggle)\b/i;
+/** Its author says it goes over another file of the page, or needs one: "you MUST OVERWRITE the other versions with this one", "put this over
+ *  the main file", "requires base mod", "MAIN MOD REQUIRED". */
+const LEANS = new RegExp([
+  /(?<!(n't|not|without|no need to) )\bover ?writ(e|es|ing)\b/,
+  /\b(put|place|paste|install|extract|unzip|goes)\b[^.!?\n]{0,40}\b(over|on top of)\b[^.!?\n]{0,20}\b(mod|versions?|files?|main|original|base|others?|one)\b/,
+  /\b(requires?|needs?|must have)\b[^.!?\n]{0,20}\b(main|base|original|og|other|full)\b ?(mods?|files?|version)?\b/,
+  /\b(main|base|original|og|other) (mods?|files?)( is| are)? (required|needed)\b(?! for)/,
+].map((r) => r.source).join("|"), "i");
 /** Makes the mod work again after a game update. */
 const REPAIR = /\b(fix(ed)?|hot ?fix|patch|update)\b|\b\d+[ .]\d+\b/i;
 
@@ -1859,25 +1986,47 @@ function mainFile(files: GbFile[]): GbFile | null {
     return l.filter((f) => newest - f.added <= BATCH).sort((a, b) => b.downloads - a.downloads || b.added - a.added)[0] ?? null;
   };
   const kept = files.filter((f) => !BESIDE.test(says(f)) && !LOADER.test(f.name));
-  const list = kept.length ? kept : files;
+  const alone = kept.filter((f) => !LEANS.test(f.description));
+  const list = alone.length ? alone : kept.length ? kept : files;
   const best = list.length ? batch(list) : null;
   if (!best || /\bmain\b/i.test(says(best)) || !(best.size < 300_000 || EXTRA.test(says(best)))) return best;
   const big = list.filter((f) => f.size >= best.size * 20 && f.downloads >= best.downloads);
   return big.length ? batch(big) : best;
 }
 
+/** A file that only says the mod is somewhere else ("please use alternate file sources", "dl link"). By its name, and it holds next to
+ *  nothing: on the 1,000 pages with other sources that finds each of them and none of the 80 mods that small. */
+const POINTS_ELSEWHERE = /\balt(ernat(e|ive))? (file )?(link|source)s?\b|\b(use|go to|see|check)( the)?( \w+)? (links?|sources?)\b|\b(dl|down ?load|mod) ?links?\b|\b(don'?t|do not) ?down ?load\b|\blinks? below\b|\bdown ?load( it)? (from|on|at) \w/i;
+export const isStandIn = (mod: Pick<GbMod, "sources">, f: Pick<GbFile, "name" | "description" | "size">) => !!mod.sources?.length && f.size < 20_000 && POINTS_ELSEWHERE.test(says(f));
+
 /** The files to install, best first: the one most players want (`mainFile`), the other mod files, then Blender and other
- *  source files, each newest first. Archived files are left out. */
+ *  source files, each newest first, and last what the virus scan flagged. Archived files are left out. */
 export function installOrder(mod: GbMod): GbFile[] {
-  const current = mod.files.filter((f) => !f.archived).sort((a, b) => b.added - a.added);
-  const mods = current.filter((f) => !isSourceFile(f)), main = mainFile(mods);
-  return [...(main ? [main] : []), ...mods.filter((f) => f !== main), ...current.filter((f) => isSourceFile(f))];
+  const current = mod.files.filter((f) => !f.archived && !isStandIn(mod, f)).sort((a, b) => b.added - a.added);
+  const clean = current.filter((f) => !f.flagged), mods = clean.filter((f) => !isSourceFile(f)), main = mainFile(mods);
+  return [...(main ? [main] : []), ...mods.filter((f) => f !== main), ...clean.filter((f) => isSourceFile(f)), ...current.filter((f) => f.flagged)];
+}
+
+/** How many files a page has to choose from: no old ones, no Blender files, no notes that lead elsewhere. */
+export const filesToPick = (mod: GbMod): number => installOrder(mod).filter((f) => !isSourceFile(f)).length;
+/** The same for a page that was read lately, null for any other. */
+export function knownFilesToPick(modId: number): number | null {
+  const mod = memo.get(`mod:${modId}`)?.value as GbMod | null | undefined;
+  return mod ? filesToPick(mod) : null;
+}
+/** Out of how many files gachamod picked the ones it queued, by GameBanana mod, for the message once one is in. */
+const pickedOf = new Map<number, number>();
+/** Used up: only the install it was picked for says it. */
+export function takePickedOf(modId: number): number | null {
+  const n = pickedOf.get(modId) ?? null;
+  pickedOf.delete(modId);
+  return n;
 }
 
 /** The newest small file posted after a mod's main file that makes it work again after a game update ("patch_1-1_ini"). It
  *  goes over the main file. */
 function patchesFor(mod: GbMod, main: GbFile): GbFile[] {
-  const later = installOrder(mod).filter((f) => f !== main && f.added > main.added && !isSourceFile(f) && !BESIDE.test(says(f)) && f.size < 300_000 && f.size * 20 <= main.size && REPAIR.test(says(f)));
+  const later = installOrder(mod).filter((f) => f !== main && !f.flagged && f.added > main.added && !isSourceFile(f) && !BESIDE.test(says(f)) && f.size < 300_000 && f.size * 20 <= main.size && REPAIR.test(says(f)));
   return later.sort((a, b) => b.added - a.added).slice(0, 1);
 }
 
@@ -1899,6 +2048,33 @@ export function fileSet(mod: GbMod, file: GbFile): GbFile[] {
   return complete(l, l.length) ? l.map((x) => x.f) : [file];
 }
 
+/** A file name without its version numbers and extension, to tell a new version of a file from an alternate one. */
+export const fileStem = (name: string) => name.toLowerCase().replace(/\.(zip|rar|7z)$/, "").replace(/v?\d+([._-]\d+)*/g, "").replace(/[\s._-]+/g, "");
+
+const MODELS = /\.(ib|buf|vb|dds)$/, ARCHIVE = /\.(zip|rar|7z)$/;
+/** What a file adds to a mod, by its words: only one of the two files says it. */
+const ALONG = [/\badd ?-?ons?\b|\boptional\b/i, /\b(weapons?|swords?|blades?|katanas?|claymores?|polearms?|spears?|scythes?|bows?|guns?|shields?|umbrellas?)\b/i, /\b(icons?|splash(es| ?arts?)?)\b/i];
+/** Two files of a page go together (an outfit and its weapon, an add-on, an .ini that goes over it) instead of being versions of one thing.
+ *  By the model and texture files GameBanana lists in them (`archiveFiles`): versions share them, parts don't. Checked against what the
+ *  .inis of 4,188 real pairs change: of the versions 5 in 100 are called parts, and those are mostly an .ini for the other file. Two
+ *  parts out of three are found. Without a list by their words. */
+function goTogether(a: GbFile, inA: Set<string> | null, b: GbFile, inB: Set<string> | null): boolean {
+  if (fileStem(a.name) === fileStem(b.name)) return false;
+  const x = [...inA ?? []].filter((n) => MODELS.test(n)), y = [...inB ?? []].filter((n) => MODELS.test(n));
+  if (x.length && y.length) return y.filter((n) => inA!.has(n)).length < .2 * Math.min(x.length, y.length);
+  if (x.length && inB && [...inB].some((n) => n.endsWith(".ini")) && ![...inB].some((n) => ARCHIVE.test(n))) return true;
+  return ALONG.some((w) => w.test(says(a)) !== w.test(says(b)));
+}
+/** Which of the page's files that are in (`have`) each other one is a version of: null when it goes together with all of them. */
+export async function versionsOf(mod: GbMod, have: number[], signal?: AbortSignal): Promise<Map<number, number | null>> {
+  const mine = mod.files.filter((f) => have.includes(f.id)), others = mod.files.filter((f) => !have.includes(f.id) && !f.archived && !isSourceFile(f));
+  if (!mine.length || !others.length) return new Map();
+  const lists = new Map(await Promise.all([...mine, ...others.slice(0, MAX_LISTED)].map(async (f) => [f.id, await cached(`files:${f.id}`, 30 * MIN5, () => archiveFiles(f.id, signal).catch(() => null))] as const)));
+  return new Map(others.map((f) => [f.id, mine.find((m) => !goTogether(m, lists.get(m.id) ?? null, f, lists.get(f.id) ?? null))?.id ?? null]));
+}
+/** Pages with more files than this are rare, and each list is a question to GameBanana. */
+const MAX_LISTED = 12;
+
 /** The file that updates an installed one: of the newer files, the one named most like it, so "Coat Blue v2" follows
  *  "Coat Blue" and not "Coat Red v2". */
 export function updateFile(mod: GbMod, had: ModEntry["source"]): GbFile | null {
@@ -1916,19 +2092,36 @@ export function newestFile(tool: GbMod): GbFile | null {
   return tool.files.filter((f) => !f.archived).sort((a, b) => b.added - a.added)[0] ?? null;
 }
 
+/** A fixer's script on its own, which only runs where Python is installed. */
+const SCRIPT = /\b(source|src|python|py|script)\b/i;
+
+/** The file of a fixer's page to run: the newest, or the program posted with it. Authors post the program and the script it's
+ *  made from within minutes ("gifixversion72.exe", "gifixversion72.zip"), and most players have no Python for the script. */
+export function fixerFile(tool: GbMod): GbFile | null {
+  const newest = newestFile(tool);
+  const release = tool.files.filter((f) => !f.archived && newest && newest.added - f.added < BATCH).sort((a, b) => b.added - a.added);
+  return release.find((f) => /\.exe$/i.test(f.name)) ?? release.find((f) => !SCRIPT.test(says(f))) ?? newest;
+}
+
 /** The file to install by default (`mainFile`), passing over Blender and other source files while there is anything else. */
 export function bestFile(mod: GbMod): GbFile | null {
   return installOrder(mod)[0] ?? null;
 }
 
-/** Fetch a mod by id and queue its best file (used by Update badges in the library). */
-export async function queueLatest(game: GameId, modId: number, replaces?: string): Promise<QueueItem | null> {
+/** What the mod's page helps with: another file to pick there. */
+export class SeePage extends Error {}
+/** GameBanana has no file of the mod, only the author's links to it. */
+export class OnlyElsewhere extends Error {}
+/** Fetch a mod by id and queue its best file (used by Update badges in the library). `was`: the file of a removed copy that comes back. Rejects
+ *  with an AbortError (`isAbort`) when the player closes the question which edition they want. */
+export async function queueLatest(game: GameId, modId: number, replaces?: string, was?: string | null): Promise<QueueItem | null> {
   const mod = await modPage(modId);
   if (!mod) return null;
   // an update fetches the look that is installed
   const had = replaces ? (await library.list(game)).find((m) => m.id === replaces)?.source : null;
   const file = had?.modId === modId ? updateFile(mod, had) : bestFile(mod);
-  return file ? queueModFile(game, mod, file, replaces, true) : null;
+  if (!file && mod.sources?.length) throw new OnlyElsewhere(t("{name} isn't on GameBanana itself. The mod's page has the links", { name: mod.name }));
+  return file ? queueModFile(game, mod, file, replaces, true, was) : null;
 }
 
 // ── links ──

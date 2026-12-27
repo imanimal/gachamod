@@ -11,6 +11,7 @@ export const CACHE_KEY_PREFIXES = [
   "gm.gb.", // GameBanana lookups: members, records, characters, games, the quality bar (lib/gamebanana.ts)
   "gm.charsync.", // when each game's characters were last read (lib/warmup.ts)
   "gm.desckeys.", // key descriptions read from a mod's page (ui/KeyEditor.tsx)
+  "gm.tr.", // short texts already translated (lib/translate.ts)
   "gm.motd", // the hand-picked mods and today's pick for the banner's mod of the day (screens/browse/bannerPicks.ts)
   "gm.palette.recent", // the palette's recent picks (lib/search.ts)
 ] as const;

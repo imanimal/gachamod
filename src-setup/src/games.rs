@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 struct Pick { id: &'static str, exes: &'static [&'static str], folders: &'static [&'static str] }
 
-/// The XXMI games, in the app's order. Petit Planet joins once curated/games.json lists it.
+/// The main games, in the app's order. Petit Planet joins once curated/games.json lists it.
 const PICKS: &[Pick] = &[
     Pick { id: "gi", exes: &["GenshinImpact.exe", "YuanShen.exe"], folders: &["Genshin Impact Game"] },
     Pick { id: "hsr", exes: &["StarRail.exe"], folders: &["Star Rail Games"] },
@@ -17,6 +17,8 @@ const PICKS: &[Pick] = &[
     Pick { id: "ww", exes: &["Wuthering Waves.exe"], folders: &["Wuthering Waves Game"] },
     Pick { id: "hi3", exes: &["BH3.exe"], folders: &["Honkai Impact 3rd game"] },
     Pick { id: "ef", exes: &["Endfield.exe"], folders: &["EndField Game"] },
+    Pick { id: "nte", exes: &["NTEGlobalLauncher.exe", "NTELauncher.exe", "NTETWLauncher.exe"], folders: &["Neverness To Everness", "NTE", "異環"] },
+    Pick { id: "sp", exes: &["SilverPalaceClient.exe", r"SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe"], folders: &["Silver Palace", "Silver Palace Epic", "Silver Palace BiliBili", r"epic\Game\Silver Palace Epic"] },
 ];
 
 #[derive(Serialize)]
@@ -58,7 +60,10 @@ fn has_game(p: &Pick, dir: &Path) -> bool {
 fn places() -> Vec<PathBuf> {
     let appdata = crate::sys::roaming_appdata();
     let mut out: Vec<PathBuf> = [r"C:\Program Files\HoYoPlay\games", r"C:\Program Files\miHoYo Launcher\games", r"C:\Program Files\Wuthering Waves",
-        r"C:\Wuthering Waves", r"D:\Wuthering Waves", r"C:\Program Files\GRYPHLINK\games", r"D:\GRYPHLINK\games"].into_iter().map(PathBuf::from).collect();
+        r"C:\Wuthering Waves", r"D:\Wuthering Waves", r"C:\Program Files\GRYPHLINK\games", r"D:\GRYPHLINK\games",
+        r"C:\Program Files\SilverPalaceLauncherGlobal", r"C:\SilverPalaceLauncherGlobal", r"D:\SilverPalaceLauncherGlobal", r"D:\Games\SilverPalaceLauncherGlobal",
+        r"C:\Program Files\Epic Games\SilverPalaceLauncherEpic",
+        r"C:\Program Files", r"C:\Program Files (x86)", r"C:\Games", r"D:\", r"D:\Games", r"D:\Program Files", r"C:\Program Files\Epic Games", r"C:\Program Files (x86)\Steam\steamapps\common"].into_iter().map(PathBuf::from).collect();
     // XXMI Launcher's game folders
     if let Some(cfg) = std::fs::read_to_string(appdata.join("XXMI Launcher").join("XXMI Launcher Config.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         if let Some(map) = cfg["Importers"].as_object() {
@@ -111,13 +116,22 @@ fn hoyoplay_paths(data: &[u8]) -> Vec<PathBuf> {
 /// GRYPHLINK's install folders, and the folders of programs this Windows account ran (MuiCache and the taskbar's
 /// FeatureUsage keys name them by full path).
 fn registry_places() -> Vec<PathBuf> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
     use winreg::RegKey;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut out = Vec::new();
     if let Ok(k) = hkcu.open_subkey_with_flags(r"Software\GRYPHLINK\Launcher", KEY_READ) {
         for sub in k.enum_keys().flatten() {
             if let Ok(p) = k.open_subkey(&sub).and_then(|s| s.get_value::<String, _>("install_path")) { out.push(PathBuf::from(p).join("games")); }
+        }
+    }
+    // Silver Palace's launcher, as Windows lists it under Installed apps
+    for key in ["SilverPalaceLauncherGlobal", "SilverPalaceLauncherCN", "SilverPalaceLauncherBilibili"] {
+        for (root, at) in [(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")] {
+            if let Ok(p) = RegKey::predef(root).open_subkey_with_flags(format!(r"{at}\{key}"), KEY_READ).and_then(|k| k.get_value::<String, _>("InstallLocation")) {
+                out.push(PathBuf::from(p.trim().trim_matches('"')));
+            }
         }
     }
     let exes: Vec<String> = PICKS.iter().flat_map(|p| p.exes.iter().map(|e| format!("\\{}", e.to_ascii_lowercase()))).collect();

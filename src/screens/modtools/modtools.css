@@ -15,16 +15,16 @@
 .mi-opt-l { font-weight: 500; }
 .mi-opt .field { min-width: 9rem; }
 
-.mi-prob-list, .mi-conf-list, .pack-mods, .tp-list, .tp-conflict-mods, .tp-problem-items { list-style: none; margin: 0; padding: 0; }
+.mi-prob-list, .mi-conf-list, .pack-mods, .tp-list { list-style: none; margin: 0; padding: 0; }
 
 .mi-prob-list, .mi-conf-list { display: flex; flex-direction: column; gap: var(--s-2); }
 .mi-prob { display: flex; align-items: baseline; gap: var(--s-2); }
 .mi-prob-t { min-width: 0; overflow-wrap: anywhere; }
 .mi-conf { display: flex; flex-direction: column; gap: .1rem; }
 .mi-conf-row { display: flex; align-items: center; gap: var(--s-2); }
-.mi-parts > summary { cursor: pointer; width: fit-content; }
-.mi-parts > summary:hover { color: var(--text); }
-.mi-parts-l { list-style: none; margin: var(--s-1) 0; padding: var(--s-2); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--t-small); display: flex; flex-direction: column; gap: .15rem; max-height: 14rem; overflow: auto; }
+.mi-parts-l { list-style: none; margin: var(--s-1) 0 0; padding: 0; font-size: var(--t-small); display: flex; flex-wrap: wrap; gap: var(--s-1); max-height: 14rem; overflow: auto; }
+.mi-parts-l > li:not(.is-more) { padding: .15rem var(--s-2); border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); overflow-wrap: anywhere; }
+.mi-parts-l > .is-more { align-self: center; padding-inline: var(--s-1); color: var(--text-2); }
 .mi-conf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .mi-readmes .panel-b { gap: var(--s-2); }
@@ -84,34 +84,14 @@
 .tp-intro { margin: 0 0 var(--s-3); }
 .tp-none { margin: 0; }
 .tp-error { margin: 0 0 var(--s-3); color: var(--warn); }
-.tp-loading { display: flex; flex-direction: column; gap: var(--s-2); }
 .tp-list { display: flex; flex-direction: column; gap: var(--s-2); }
 .tp-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-link:hover, .tp-link:focus-visible { text-decoration: underline; }
-.tp-conflict, .tp-problem { padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.tp-copies { margin-bottom: var(--s-2); }
-/* Hairline rows like Settings, matching the key clash list: the mod or character is the heading and its items sit
-   indented under it. The themes that draw their own boxes for these (gi, ww, ef, hsr, hi3 in styles/themes) are left out.
-   The fold selector is listed so the reset beats `.tp-ignored .tp-list` below. */
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-list, .tp-ignored .tp-list):is(.tp-problem-list, .tp-conflict-list) { gap: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict, .tp-problem) { padding: var(--s-2) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict, .tp-problem):last-child { border-bottom: 0; }
-:where(:root:not([data-theme="gi"], [data-theme="ww"], [data-theme="ef"], [data-theme="hsr"], [data-theme="hi3"])) :is(.tp-conflict-mods, .tp-problem-items) { padding-left: var(--s-4); }
-.tp-conflict-h { display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-1); }
-.tp-conflict-char { font-weight: 600; }
-.tp-conflict-mods, .tp-problem-items { display: flex; flex-direction: column; gap: var(--s-1); }
-.tp-problem .tp-link { font-weight: 600; }
-.tp-problem-h { gap: var(--s-2); margin-bottom: var(--s-1); flex-wrap: wrap; }
-.tp-problem-item { align-items: baseline; flex-wrap: wrap; }
-.tp-problem-t { min-width: 12rem; overflow-wrap: anywhere; }
 .tp-fix { gap: var(--s-1); flex: none; align-self: center; }
 .tp-ignored { margin-top: var(--s-3); }
 .tp-ignored > summary { cursor: pointer; width: max-content; }
 .tp-ignored .tp-list { margin-top: var(--s-2); gap: var(--s-1); }
-/* folded warnings are the same cards as the list above, so the same gap apart (the hairline reset above still wins) */
-.tp-ignored .tp-problem-list { gap: var(--s-2); }
-.tp-ignored-mod { gap: var(--s-2); }
 .mi-prob { flex-wrap: wrap; }
 .mi-prob .tp-fix { margin-left: auto; }
 .tp-hash-form { align-items: flex-end; margin-bottom: var(--s-3); }
@@ -119,14 +99,12 @@
 .tp-packs-a { flex-wrap: wrap; }
 .tp-imm-game { flex-wrap: wrap; }
 .tp-imm-name { min-width: 12rem; }
+/* the settings that come along and what stays behind: a line under the counts */
+.tp-imm-more { display: block; }
 /* the folder picker sits the list's own gap below the last manager (or the note when none was found) */
 .tp-imm-pick { margin-top: var(--s-2); flex-wrap: wrap; }
 /* in a narrow window the hint takes a line of its own and the two buttons wrap under it, none cut off */
-.tp-imm-pick .hint { min-width: 12rem; }
+.tp-imm-pick .hint { min-width: 12rem; overflow-wrap: anywhere; }
 /* a possible fix: its button with the line that says nobody checked it, stacked (FixButton.tsx) */
 .tp-fix-possible { display: flex; flex-direction: column; align-items: flex-end; gap: .15rem; flex: none; align-self: center; max-width: 16rem; text-align: right; }
 .tp-fix-possible .fx-possible { font-size: var(--t-meta); }
-/* Mods > Problems: the search and filters above the panels, in the mod screens' row style (characters.css .mods-tools)
-   without its line on top, which here would sit under the page header's own */
-.lib-problems-tools { border-top: 0; padding-top: 0; }
-.lib-problems-tools .field { margin: 0; }

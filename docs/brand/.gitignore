@@ -1,2 +1,6 @@
 captures/
 out/
+# every edition of the covers but the chosen one
+covers/[a-f]/
+covers/old/
+covers/sheet.jpg

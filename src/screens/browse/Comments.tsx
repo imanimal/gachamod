@@ -1,10 +1,12 @@
 // A GameBanana mod's comments in the Browse drawer: loaded only once the section scrolls into view, 15 at a time,
 // replies on request, popular or newest first (remembered for every mod). Reading only; replying happens on GameBanana. Owner: BROWSE area.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Avatar, Badge, Button, Segmented, Waiting, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { CreatorLink } from "../../ui/Links";
 import { toast } from "../../ui/toast";
+import { TrHtml } from "../../ui/Tr";
+import { TranslateContext } from "../../lib/translate";
 import { errorText, shell } from "../../lib/api";
 import { commentReplies, isAbort, modComments, sanitizeHtml, type GbComment, type GbCommentPage, type GbModel } from "../../lib/gamebanana";
 import { t, tn } from "../../lib/i18n";
@@ -59,7 +61,9 @@ function usePages(load: (page: number, signal: AbortSignal) => Promise<GbComment
 }
 
 export function Comments({ modId, model = "Mod", url, onLink }: { modId: number; model?: GbModel; url: string; onLink: OnLink }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLElement>(null), of = useContext(TranslateContext);
+  // the page may be in Spanish, its comments in anything: only letters that say so for sure count here
+  const page = useMemo(() => ({ ...of, latin: null }), [of]);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const el = ref.current;
@@ -90,7 +94,9 @@ export function Comments({ modId, model = "Mod", url, onLink }: { modId: number;
       )}
       {data && data.items.length === 0 && !error && <p className="muted">{t("No comments yet.")}</p>}
       {data && data.items.length > 0 && (
-        <ol className="gb-comment-list">{data.items.map((c) => <Comment key={c.id} c={c} onLink={onLink} />)}</ol>
+        <TranslateContext value={page}>
+          <ol className="gb-comment-list">{data.items.map((c) => <Comment key={c.id} c={c} onLink={onLink} />)}</ol>
+        </TranslateContext>
       )}
       {error && (
         <div className="gb-comments-err">
@@ -122,7 +128,7 @@ function Comment({ c, onLink, reply }: { c: GbComment; onLink: OnLink; reply?: b
           {c.pinned && !reply && <Badge icon="pin">{t("Pinned")}</Badge>}
           <span className="muted" title={new Date(c.added * 1000).toLocaleString()}>{timeAgo(c.added)}</span>
         </div>
-        <div className="gb-desc gb-comment-text selectable" onClick={onLink} onKeyDown={onLink} dangerouslySetInnerHTML={{ __html: html }} />
+        <TrHtml html={html} className="gb-desc gb-comment-text selectable" onClick={onLink} onKeyDown={onLink} />
         {styles && c.author?.sig && (
           <img key={c.author.sig} className="gb-sig" src={c.author.sig} alt="" loading="lazy" decoding="async" title={t("{name}'s signature on GameBanana", { name })}
             onError={(e) => { e.currentTarget.hidden = true; }} />

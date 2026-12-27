@@ -2,14 +2,15 @@
 // all use it, each with filters of its own (./state.ts says which stay between visits). Expand on Home opens the full
 // browser with Home's filters. Everything that narrows the list is in one table (`narrowed`): the chips, Clear filters and
 // what an empty list says come from it, so none of them can leave a filter out. Owner: BROWSE area.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, type GameId, type GameState } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
+import { categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, wordsFirst, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
 import { oxford } from "../../lib/notes";
 import { ideasTask, surpriseMe } from "../../lib/recommend";
 import { ratingChoicesPref, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
 import { adultSetApart, useAdult } from "../../lib/adult";
+import { pressed } from "../../lib/clickWait";
 import { consumeRoute, go, useGames, useNav, useRoute } from "../../lib/store";
 import { Button, Chip, Empty, IconButton, Menu, SearchField, Toggle, Waiting } from "../../ui/kit";
 import { openMenu } from "../../ui/ContextMenu";
@@ -21,6 +22,7 @@ import { Banner } from "./Banner";
 import { BannerSwitch } from "./BrowseSettings";
 import { CharRow, charsOpenAtStart } from "./CharRow";
 import { HiddenMods } from "./HiddenMods";
+import { IsThis } from "./IsThis";
 import { usePull } from "./Pull";
 import { CardSkeleton, ModCard } from "./ModCard";
 import { moveInGrid } from "../library/gridNav";
@@ -29,7 +31,8 @@ import { inWindow, useRest } from "../../ui/firstFrame";
 import { WaitTip } from "../../ui/WaitTip";
 import { AdultSwitch } from "./AdultSwitch";
 import { applySaved, describe, isPlain, matching, removeSaved, renameSaved, saveFilters, useSavedFilters } from "./saved";
-import { KINDS, SORTS, DEFAULTS, beginVisit, endAsked, endVisit, enterStep, kindLabel, kindTitle, openForYou, openWithFilters, setFilters, sortLabel, takeRouteFilters, useFilters, useLibIndex, type BrowseFilters, type BrowseSort, type BrowseStep, type BrowseWhere } from "./state";
+import { isPaste, linkInSearch, type SearchLink } from "./links";
+import { KINDS, SORTS, DEFAULTS, beginVisit, endAsked, endVisit, enterStep, kindLabel, kindTitle, openForYou, openWithFilters, setFilters, sortLabel, sortTitle, takeRouteFilters, useFilters, useLibIndex, type BrowseFilters, type BrowseSort, type BrowseStep, type BrowseWhere } from "./state";
 import type { GbCategoryRef as Cat } from "../../lib/gamebanana";
 import "./browse.css";
 import "./gb-inline.css";
@@ -49,6 +52,8 @@ export interface GbBrowserProps {
   character?: string;
   /** Fixed to one type of mod (a type page in Mods): the type, character, and category filters are hidden. */
   kind?: GbKind;
+  /** Draws the page's header with the search, sort and filters in it, so they stay in reach where a scrolled header stays. */
+  header?: (controls: ReactNode) => ReactNode;
 }
 
 export function GbBrowser(props: GbBrowserProps) {
@@ -122,6 +127,16 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
     };
     try {
       const sort = q.sort;
+      const listing = (n: number) => { const lq = { gbGameId: q.gbId, page: n, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal }; return q.other ? listOther(q.other, lq) : listMods(lq); };
+      const take = async (list: GbCard[]) => {
+        let fresh = list.filter((i) => !seen.has(i.id));
+        fresh.forEach((i) => seen.add(i.id));
+        if (q.hq) { const before = fresh.length; fresh = await filterHq(fresh, q.gbId, prio, signal, q.kind); dropped += before - fresh.length; }
+        return fresh;
+      };
+      // a search's best matches show once all the pages it starts with are here, so the mods with every word stand first from the start
+      const first = reset && sort === "relevance" && q.search.trim() && !q.followed ? Array.from({ length: Math.min(4, Math.max(2, Math.ceil(wantRef.current / 15))) }, (_, i) => listing(i + 1)) : [];
+      first.forEach((p) => p.catch(() => {}));
       if (q.followed) {
         if (!q.followed.length) { complete = true; put(false); return; }
         const r = await listByCreators(q.followed, { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
@@ -140,31 +155,28 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
         } catch (e) { if (isAbort(e)) throw e; }
       }
       // GameBanana's mod search doesn't look at who made a mod: a search naming a creator lists their mods first
+      let late: Promise<GbCard[]> | null = null;
       if (reset && q.search.trim()) {
-        try {
-          const found = await modsByNamedCreator({ gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
-          if (found.length) {
-            let fresh = found.filter((i) => !seen.has(i.id));
-            fresh.forEach((i) => seen.add(i.id));
-            if (q.hq) { const before = fresh.length; fresh = await filterHq(fresh, q.gbId, prio, signal, q.kind); dropped += before - fresh.length; }
-            items = fresh;
-            put(true);
-          }
-        } catch (e) { if (isAbort(e)) throw e; }
+        const known = first.length ? Promise.allSettled(first).then((l) => l.flatMap((r) => (r.status === "fulfilled" ? r.value.items : []))) : undefined;
+        const named = modsByNamedCreator({ gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal }, known).catch((e) => { if (isAbort(e)) throw e; return [] as GbCard[]; });
+        named.catch(() => {});
+        // reading page after page for a creator takes ten seconds: the matches don't wait for that
+        const found = first.length ? await Promise.race([named, new Promise<null>((r) => window.setTimeout(() => r(null), 1500))]) : await named;
+        if (!found) late = named;
+        else if (found.length) { items = await take(found); if (!first.length) put(true); }
       }
       let tries = 0;
-      while (!complete && tries < (q.hq ? 6 : 4) && items.filter((i) => shownRef.current(i)).length < wantRef.current) {
-        const lq = { gbGameId: q.gbId, page: page + 1, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal };
-        const r = q.other ? await listOther(q.other, lq) : await listMods(lq);
+      while (!complete && tries < (q.hq ? 6 : 4) && (page < first.length || items.filter((i) => shownRef.current(i)).length < wantRef.current)) {
+        const r = await (first[page] ?? listing(page + 1));
         if (signal.aborted) return;
         page++; tries++;
         complete = r.complete;
-        let fresh = r.items.filter((i) => !seen.has(i.id));
-        fresh.forEach((i) => seen.add(i.id));
-        if (q.hq) { const before = fresh.length; fresh = await filterHq(fresh, q.gbId, prio, signal, q.kind); dropped += before - fresh.length; }
-        items = [...items, ...fresh];
-        put(true);
+        items = [...items, ...await take(r.items)];
+        if (page <= first.length) items = wordsFirst(items, q.search);
+        if (complete || page >= first.length) put(true);
       }
+      const found = await late;
+      if (found?.length) items = wordsFirst([...await take(found), ...items], q.search);
       put(false);
     } catch (e) {
       if (signal.aborted || isAbort(e)) return;
@@ -191,7 +203,7 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
   return { ...st, more, retry };
 }
 
-function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fixedKind, seen, seenNow }: GbBrowserProps & { gs: GameState; where: BrowseWhere }) {
+function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fixedKind, seen, seenNow, header }: GbBrowserProps & { gs: GameState; where: BrowseWhere }) {
   const game = gs.id;
   // the Fun pull button takes Surprise me's place while it's on
   const pull = usePull(gs);
@@ -408,6 +420,18 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
     if (want.scroll > 0) put(true);
   }, [waiting, items.length, pages.complete, pages.error, backs]);
 
+  // another search, sort or filter from the scrolled header: its list from the start, right under that header
+  const list = useRef<HTMLDivElement>(null);
+  const listed = useRef(key);
+  useLayoutEffect(() => {
+    const el = scroller(), head = el?.querySelector(".page-h.is-stuck");
+    const same = listed.current === key;
+    listed.current = key;
+    if (same || !full || resume.current || !el || !head || !list.current) return;
+    const past = head.getBoundingClientRect().bottom + 12 - list.current.getBoundingClientRect().top;
+    if (past > 0) el.scrollBy({ top: -past, behavior: "instant" });
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const toggleFollowed = () => {
     if (!f.followed && !subIds.length) { toast(t("You don't follow anyone yet. Right-click a creator's name and pick Follow")); return; }
     set({ followed: !f.followed });
@@ -429,6 +453,7 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   if (showHidden) chips.push({ key: "h", label: t("Mods you hid"), icon: "eye", clear: () => setShowHidden(false) });
   // filters inside the Filters button (Trending and the search show in the bar)
   // any set that isn't the plain view can be saved, Trending or a sort on its own too
+  const mine = !fixedChar && !fixedKind && f.character ? lib.chars.get(f.character.toLowerCase()) ?? 0 : 0;
   const canSave = !embedded && !savedNow && !isPlain(f);
   // a search for a character's exact name offers the character filter, which finds their mods far better
   const charHit = !fixedChar && !fixedKind && f.search && f.character?.toLowerCase() !== f.search.toLowerCase()
@@ -486,24 +511,30 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   // the search box's ArrowDown, and Enter once the results are for what's typed, go to the first result
   const firstCard = () => document.querySelector<HTMLElement>(".gbb .gb-grid .gb-card")?.focus();
 
+  const controls = (
+    <div ref={bar} className="gbb-bar">
+      <BrowseSearch search={f.search} set={set} clear={clearText} placeholder={t("Search {game} mods or creators", { game: gameShort(gs) })} firstCard={firstCard} />
+      <Button className="gbb-sort" variant="secondary" icon="sort" iconRight="down" title={sortTitle(f.sort)} onClick={(e) => setMenu(menu?.kind === "sort" ? null : { el: e.currentTarget, kind: "sort" })}>{sortLabel(f.sort)}</Button>
+      <Chip on={f.hq} icon="flame" onClick={() => set({ hq: !f.hq })} title={hqTip}>{t("Trending")}</Chip>
+      <Button className={`gbb-filters${hidden_n ? " is-on" : ""}`} variant="secondary" icon="filter" iconRight="down"
+        title={t("Type, category, creators you follow, mods you have, mods for adults, and saved filters")}
+        onClick={(e) => setMenu(menu?.kind === "filters" ? null : { el: e.currentTarget, kind: "filters" })}>
+        {savedNow ? savedNow.name : t("Filters")}{hidden_n > 0 && !savedNow && <span className="chip-n">{hidden_n}</span>}
+      </Button>
+      {pull.on
+        ? <Button className="gbb-surprise" variant="secondary" icon="gem" busy={pull.busy} title={t("{tip} (right-click for more)", { tip: pull.tip })}
+          onClick={pull.run} onContextMenu={surpriseMenu}>{pull.word}</Button>
+        : <IconButton className="gbb-surprise" icon="dice" label={t("Surprise me: open a mod you don't have that suits your library (right-click for more)")}
+          onClick={surprise} onContextMenu={surpriseMenu} />}
+      {embedded && <IconButton className="gbb-expand" icon="expand" label={t("Open the full browser (keeps these filters)")} onClick={expand} />}
+    </div>
+  );
+
   return (
+    <>
+    {header?.(controls)}
     <div className={`gbb${embedded ? " is-embedded" : ""}`}>
-      <div ref={bar} className="gbb-bar">
-        <BrowseSearch search={f.search} set={set} clear={clearText} placeholder={t("Search {game} mods or creators", { game: gameShort(gs) })} firstCard={firstCard} />
-        <Button className="gbb-sort" variant="secondary" icon="sort" iconRight="down" title={t("Sort")} onClick={(e) => setMenu(menu?.kind === "sort" ? null : { el: e.currentTarget, kind: "sort" })}>{sortLabel(f.sort)}</Button>
-        <Chip on={f.hq} icon="flame" onClick={() => set({ hq: !f.hq })} title={hqTip}>{t("Trending")}</Chip>
-        <Button className={`gbb-filters${hidden_n ? " is-on" : ""}`} variant="secondary" icon="filter" iconRight="down"
-          title={t("Type, category, creators you follow, mods you have, mods for adults, and saved filters")}
-          onClick={(e) => setMenu(menu?.kind === "filters" ? null : { el: e.currentTarget, kind: "filters" })}>
-          {savedNow ? savedNow.name : t("Filters")}{hidden_n > 0 && !savedNow && <span className="chip-n">{hidden_n}</span>}
-        </Button>
-        {pull.on
-          ? <Button className="gbb-surprise" variant="secondary" icon="gem" busy={pull.busy} title={t("{tip} (right-click for more)", { tip: pull.tip })}
-            onClick={pull.run} onContextMenu={surpriseMenu}>{pull.word}</Button>
-          : <IconButton className="gbb-surprise" icon="dice" label={t("Surprise me: open a mod you don't have that suits your library (right-click for more)")}
-            onClick={surprise} onContextMenu={surpriseMenu} />}
-        {embedded && <IconButton className="gbb-expand" icon="expand" label={t("Open the full browser (keeps these filters)")} onClick={expand} />}
-      </div>
+      {!header && controls}
 
       {!embedded && !fixedChar && !fixedKind && (
         <CharRow game={game} chars={chars} value={f.character} all={!f.character && !f.category} onChange={pickChar} expanded={charsOpen} onExpanded={setCharsOpen} here={seen} hereNow={seenNow} />
@@ -522,6 +553,8 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
               <button type="button" className="gbb-fchip-x" aria-label={t("Remove {name}", { name: c.label })} title={t("Remove this filter")} onClick={c.clear}><Icon name="x" /></button>
             </span>
           ))}
+          {mine > 0 && <Button size="sm" variant="ghost" icon="mods" className="gbb-clear" onClick={() => go({ view: "library", character: f.character! })}
+            title={t("Open {name}'s page", { name: f.character! })}>{tn(mine, "Your {n} {name} mod", "Your {n} {name} mods", { name: f.character! })}</Button>}
           {chips.length > 1 && <Button size="sm" variant="ghost" icon="x" className="gbb-clear" onClick={clearAll} title={t("Remove every filter")}>{t("Clear all")}</Button>}
           {canSave && (
             <Button size="sm" variant="ghost" icon="pin" className="gbb-clear" onClick={() => saveFilters(game, where, true)}
@@ -530,12 +563,14 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
         </div>
       )}
 
+      {full && <IsThis game={game} search={search} />}
+
       {/* the main listing only: a search or a filter hides it */}
       {full && !search && !character && !f.category && !f.kind && !f.followed && !f.hq && !f.hideInstalled && !showHidden && (
-        <Banner game={game} gbId={gs.gamebananaId} />
+        <Banner game={game} gbId={gs.gamebananaId} onRetry={() => { if (pages.error) pages.retry(); }} />
       )}
 
-      <div>
+      <div ref={list}>
         {pages.error && !items.length && !pinned.length ? (
           <Empty icon="warn" title={t("Couldn't load GameBanana")} actions={<Button icon="refresh" onClick={pages.retry}>{t("Try again")}</Button>}>{pages.error}</Empty>
         ) : isEmpty ? (
@@ -592,6 +627,7 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
         </Popover>
       )}
     </div>
+    </>
   );
 }
 
@@ -615,7 +651,7 @@ function leftOutText(why: LeftOut, n: number): string {
 
 /** The search box. What's typed stays in here, so typing doesn't redraw the grid: it reaches the filter once typing
  *  pauses (350 ms), or on Enter. It follows the filter when a search comes from elsewhere, and empties when `clear`
- *  changes. */
+ *  changes. A link opens instead, at once when it is pasted, and leaves the box empty. */
 function BrowseSearch({ search, set, clear, placeholder, firstCard }: {
   search: string; set: (p: Partial<BrowseFilters>) => void; clear: number; placeholder: string; firstCard: () => void;
 }) {
@@ -623,15 +659,23 @@ function BrowseSearch({ search, set, clear, placeholder, firstCard }: {
   useEffect(() => { setText(search); }, [search]);
   const cleared = useRef(clear);
   useEffect(() => { if (cleared.current !== clear) { cleared.current = clear; setText(""); } }, [clear]);
+  const follow = (link: SearchLink) => { setText(""); pressed("link", link.open); };
   useEffect(() => {
     if (text.trim() === search) return;
-    const timer = window.setTimeout(() => set({ search: text.trim() }), 350);
+    const link = linkInSearch(text);
+    // one typed by hand may still miss its end, and one that opens nothing here waits for Enter
+    const timer = window.setTimeout(() => { if (!link) set({ search: text.trim() }); else if (!link.hint) follow(link); }, link ? 1200 : 350);
     return () => window.clearTimeout(timer);
   }, [text, search, set]);
-  return (
-    <SearchField className="gbb-search" value={text} onChange={setText} placeholder={placeholder}
-      onEnter={() => { if (text.trim() === (search ?? "")) firstCard(); else set({ search: text.trim() }); }} onDown={firstCard} />
-  );
+  const change = (now: string) => {
+    const link = isPaste(text, now) ? linkInSearch(now) : null;
+    if (link) follow(link); else setText(now);
+  };
+  const enter = () => {
+    const link = linkInSearch(text);
+    if (link) follow(link); else if (text.trim() === (search ?? "")) firstCard(); else set({ search: text.trim() });
+  };
+  return <SearchField className="gbb-search" value={text} onChange={change} placeholder={placeholder} onEnter={enter} onDown={firstCard} />;
 }
 
 

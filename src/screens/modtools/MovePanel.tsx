@@ -12,13 +12,20 @@ import { record, toastUndo, type Entry } from "../../lib/history";
 import { gameShort } from "../../lib/games";
 import { notesText, oxford } from "../../lib/notes";
 import { bringInAll, bringInChanged, findAll, foundNames, foundText, offerDownloads, onBringInChanged, recordBringIn, resultText, type Found } from "../../lib/bringIn";
-import { t, tb, tn } from "../../lib/i18n";
+import { importFrom, leftText, openHere, settingsDone, settingsText, undoImport } from "../../lib/bringSettings";
+import { sentences, stops, t, tb, tn } from "../../lib/i18n";
 import { Button, Confirm, Panel, formatBytes } from "../../ui/kit";
 import { toast } from "../../ui/toast";
+import { ArgsTick } from "./ArgsTick";
 
 type Ask = { title: string; body: string; yes: string; run: () => Promise<void> };
 
 const quiet = (e: unknown) => errorKind(e) === "todo";
+
+/** What to call where mods come from: a manager's name, or the game's folder for ones put there by hand. */
+const nameOf = (m: OtherManager) => (m.id === "byhand" ? t("the game's folder") : m.name);
+/** Nobody's list says these are there, so they stay where they are: copies only. */
+const byHand = (m: OtherManager) => m.id === "byhand" || !!m.folder;
 
 export function MovePanel() {
   const g = useGame();
@@ -32,6 +39,9 @@ export function MovePanel() {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
+  // the managers whose launch arguments the player ticked, and "all" for the button that brings everything in
+  const [ticked, setTicked] = useState<string[]>([]);
+  const tick1 = (id: string) => (v: boolean) => setTicked((l) => (v ? [...l, id] : l.filter((x) => x !== id)));
   const [tick, setTick] = useState(0);
   // why a look failed, shown in the panel: a toast would come back every time the window gets focus
   const [failed, setFailed] = useState<string | null>(null);
@@ -71,12 +81,13 @@ export function MovePanel() {
   const again = () => { if (live.current) setTick((n) => n + 1); };
   /** `entry`: the step the message offers Undo for. `openMods`: it also has a button that opens the game's Mods folder,
    *  where moved mods went. */
-  const done = (notes: string[], fallback: string, entry?: Entry, openMods = false) => {
+  const done = (notes: string[], fallback: string, entry?: Entry, openMods = false, more = "") => {
     const bad = notes.filter((n) => /couldn't|can't/i.test(n));
     const good = notes.filter((n) => !bad.includes(n));
     const dir = g.modsDir;
     const open = openMods && dir ? { label: t("Open folder"), run: () => { void shell.openPath(dir).catch((e) => toast(errorText(e), true)); } } : undefined;
-    const text = good.length ? notesText(good) : fallback;
+    const said = good.length ? notesText(good) : fallback;
+    const text = more ? sentences([stops([tb(said)], true), more]) : said;
     if (entry) toastUndo(entry, text, open); else toast(text, false, open);
     if (bad.length) toast(notesText(bad), true);
     emitApp({ type: "library-refresh", game });
@@ -91,34 +102,48 @@ export function MovePanel() {
   const nrmmGame = nrmmInfo?.found ? nrmmInfo.games.find((x) => x.game === game && x.mods > 0) : undefined;
   // moving IMM's mods makes its profiles too; once its mods are out of its folders (or IMM put them back itself),
   // its presets come in through migrate like any other manager's
-  const list = (others ?? []).filter((m) => !(m.id === "imm" && immGame) && m.inside + m.outside + m.presets > 0);
+  const immSettings = openHere(others?.find((m) => m.id === "imm")?.settings);
+  const list = (others ?? []).filter((m) => !(m.id === "imm" && immGame) && m.inside + m.outside + m.presets + openHere(m.settings).length > 0);
   // what has to close before a move can start, in the order the backend checks
   const gameOpen = g.running ? t("Close the game first") : null;
   const immWait = immInfo?.running ? t("Close Integrated Mod Manager first") : gameOpen;
   const nrmmWait = nrmmInfo?.running ? t("Close No Reload Mod Manager first") : gameOpen;
 
   const bringIn = (m: OtherManager, mode: MigrateMode) => job(m.id, async () => {
-    let r = await migrate.import(game, m.id, { mode, picked });
+    const options = { mode, picked, args: ticked.includes(m.id) };
+    let r = await importFrom(game, m.id, options);
     const fallback = r.profiles.length
-      ? tn(r.profiles.length, "Brought in the mods from {name} and made {n} profile from the presets", "Brought in the mods from {name} and made {n} profiles from the presets", { name: m.name })
-      : t("Brought in the mods from {name}", { name: m.name });
+      ? tn(r.profiles.length, "Brought in the mods from {name} and made {n} profile from the presets", "Brought in the mods from {name} and made {n} profiles from the presets", { name: nameOf(m) })
+      : t("Brought in the mods from {name}", { name: nameOf(m) });
     // recorded for Ctrl+Z and the title bar's list too, so Undo is still there after the message closes
     const entry = record({
-      label: t("Brought in the mods from {name}", { name: m.name }),
+      label: t("Brought in the mods from {name}", { name: nameOf(m) }),
       undo: async () => {
-        const left = await migrate.undo(r.undo);
+        const left = await undoImport(r.undo);
         if (left.length) toast(notesText(left));
         emitApp({ type: "library-refresh", game });
         bringInChanged();
       },
       redo: async () => {
-        r = await migrate.import(game, m.id, { mode, picked });
+        r = await importFrom(game, m.id, options);
         emitApp({ type: "library-refresh", game });
         bringInChanged();
       },
     }, true);
-    done(r.notes, fallback, entry);
+    done(r.notes, fallback, entry, false, settingsDone(r.settings ?? []));
     offerDownloads(r.downloads);
+  });
+
+  /** IMM's mods move first, then what it is set to comes along, which Undo can take back. */
+  const moveImm = () => job("imm", async () => {
+    const r = await imm.takeover(game);
+    let s = immSettings.length ? await importFrom(game, "imm", { mode: "copy" }) : null;
+    const entry = s?.settings?.length ? record({
+      label: t("Brought in the settings from {name}", { name: t("Integrated Mod Manager") }),
+      undo: async () => { if (s) await undoImport(s.undo); bringInChanged(); },
+      redo: async () => { s = await importFrom(game, "imm", { mode: "copy" }); bringInChanged(); },
+    }, true) : undefined;
+    done(r.notes, t("Moved the mods from Integrated Mod Manager"), entry, true, settingsDone(s?.settings ?? []));
   });
 
   const choose = (file: boolean) => job("pick", async () => {
@@ -135,6 +160,8 @@ export function MovePanel() {
     if (m.presets) parts.push(tn(m.presets, "{n} preset", "{n} presets"));
     return parts.join(", ");
   };
+  /** What comes along besides, and what stays behind: a line of its own under the counts. */
+  const besides = (m: OtherManager) => sentences([settingsText(openHere(m.settings)), leftText(m.left)].filter(Boolean));
 
   const empty = !immGame && !nrmmGame && list.length === 0;
   // worth one button when there is more than one manager, or managers for another game too
@@ -144,9 +171,10 @@ export function MovePanel() {
   const bringAll = () => job("all", async () => {
     setAllStep(t("Bringing in mods"));
     try {
-      const r = await bringInAll(ready, (what) => { if (live.current) setAllStep(t("Bringing in {what}", { what })); });
+      const args = ticked.includes("all");
+      const r = await bringInAll(ready, (what) => { if (live.current) setAllStep(t("Bringing in {what}", { what })); }, args);
       for (const g of r.games) emitApp({ type: "library-refresh", game: g });
-      const entry = recordBringIn(r, ready);
+      const entry = recordBringIn(r, ready, args);
       const head = resultText(r) ?? (r.problems.length ? t("Nothing came in.") : t("Everything was already here."));
       if (entry) toastUndo(entry, head); else toast(head);
       if (r.problems.length) toast(notesText(r.problems), true);
@@ -172,6 +200,7 @@ export function MovePanel() {
             <span className="tp-imm-name grow">
               <strong>{t("Every manager and game at once")}</strong>
               <span className="hint"> {allStep ?? foundText(ready)}</span>
+              <ArgsTick found={ready} on={ticked.includes("all")} onChange={tick1("all")} disabled={!!busy} />
             </span>
             <Button icon="swap" variant="primary" busy={busy === "all"} disabled={!!busy || !!gameOpen} onClick={() => {
               const moving = foundNames(ready.filter((f) => f.kind !== "other"));
@@ -193,12 +222,13 @@ export function MovePanel() {
               <span className="hint"> {immGame.withSource
                 ? tn(immGame.mods, "{n} mod, {on} on, {linked} linked to GameBanana", "{n} mods, {on} on, {linked} linked to GameBanana", { on: immGame.enabled, linked: immGame.withSource })
                 : tn(immGame.mods, "{n} mod, {on} on", "{n} mods, {on} on", { on: immGame.enabled })}</span>
+              {immSettings.length > 0 && <span className="hint tp-imm-more">{settingsText(immSettings)}</span>}
             </span>
             <Button icon="swap" busy={busy === "imm"} progress={immMoved} disabled={!!immWait} onClick={() => setAsk({
               title: tn(immGame.mods, "Move {n} mod from IMM?", "Move {n} mods from IMM?"),
               body: t("The mods move out of IMM's folders into the Mods folder, so IMM won't list them any more. Nothing is deleted."),
               yes: t("Move them"),
-              run: () => job("imm", async () => { const r = await imm.takeover(game); done(r.notes, t("Moved the mods from Integrated Mod Manager"), undefined, true); }),
+              run: moveImm,
             })} title={immWait ?? t("Move them into the normal Mods folder, keeping their options and GameBanana links")}>{t("Move mods")}</Button>
           </li>
         )}
@@ -219,18 +249,20 @@ export function MovePanel() {
         {list.map((m) => (
           <li key={m.id} className="tp-imm-game row">
             <span className="tp-imm-name grow" title={m.place}>
-              <strong>{m.name}</strong>
+              <strong>{m.id === "byhand" ? nameOf(m).replace(/^./, (c) => c.toUpperCase()) : m.folder ? t("Mods in {folder}", { folder: m.name }) : m.name}</strong>
               <span className="hint"> {summary(m)}</span>
               {m.notes.length > 0 && <span className="hint tp-imm-note"> {tb(notesText(m.notes))}</span>}
+              {besides(m) && <span className="hint tp-imm-more">{besides(m)}</span>}
+              <ArgsTick found={[{ game, args: m.args }]} on={ticked.includes(m.id)} onChange={tick1(m.id)} disabled={!!busy || m.running} />
             </span>
             {m.running
-              ? <Button icon="refresh" onClick={again} title={t("{name} is open. Close it, then check again", { name: m.name })}>{t("Check again")}</Button>
+              ? <Button icon="refresh" onClick={again} title={t("{name} is open. Close it, then check again", { name: nameOf(m) })}>{t("Check again")}</Button>
               : <>
                 <Button icon="swap" busy={busy === m.id} progress={brought} disabled={!!gameOpen} onClick={() => void bringIn(m, "copy")}
-                  title={gameOpen ?? (m.outside ? t("Copies the mods into Mods, so {name} keeps working. Presets become profiles. Undo with Ctrl+Z", { name: m.name }) : t("Brings in each mod's on or off state, options, link, and picture. Presets become profiles. Undo with Ctrl+Z"))}>{t("Bring in")}</Button>
-                {m.outside > 0 && (
+                  title={gameOpen ?? (m.folder ? t("Copies the mods into Mods. The folder stays as it is. Undo with Ctrl+Z") : m.outside && m.id !== "byhand" ? t("Copies the mods into Mods, so {name} keeps working. Presets become profiles. Undo with Ctrl+Z", { name: nameOf(m) }) : t("Brings in each mod's on or off state, options, link, and picture. Presets become profiles. Undo with Ctrl+Z"))}>{t("Bring in")}</Button>
+                {m.outside > 0 && !byHand(m) && (
                   <Button variant="ghost" size="sm" disabled={busy === m.id || !!gameOpen} onClick={() => void bringIn(m, "move")}
-                    title={gameOpen ?? t("Moves the mods instead of copying them, which saves {size}. {name} won't list them any more. Undo with Ctrl+Z", { name: m.name, size: formatBytes(m.outsideBytes) })}>{t("Move instead")}</Button>
+                    title={gameOpen ?? t("Moves the mods instead of copying them, which saves {size}. {name} won't list them any more. Undo with Ctrl+Z", { name: nameOf(m), size: formatBytes(m.outsideBytes) })}>{t("Move instead")}</Button>
                 )}
               </>}
           </li>

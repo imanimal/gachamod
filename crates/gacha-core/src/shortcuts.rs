@@ -290,13 +290,23 @@ fn drawn(png: &[u8]) -> Result<Vec<u8>> {
 
 /// The signed-in user's desktop, wherever it is (OneDrive moves it).
 #[cfg(windows)]
-fn desktop() -> Option<PathBuf> {
+fn desktop() -> Option<PathBuf> { known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop) }
+
+/// Where the folders people unpack things in are: the desktop, everybody's desktop, Downloads and Documents.
+#[cfg(windows)]
+pub(crate) fn user_folders() -> Vec<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_PublicDesktop};
+    [FOLDERID_Desktop, FOLDERID_PublicDesktop, FOLDERID_Downloads, FOLDERID_Documents].iter().filter_map(known_folder).collect()
+}
+
+#[cfg(windows)]
+fn known_folder(which: &windows_sys::core::GUID) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Desktop};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
     // SAFETY: Windows hands back a zero-terminated string it allocated, which is read and then freed here.
     unsafe {
-        let r = SHGetKnownFolderPath(&FOLDERID_Desktop, 0, std::ptr::null_mut(), &mut p);
+        let r = SHGetKnownFolderPath(which, 0, std::ptr::null_mut(), &mut p);
         if r < 0 || p.is_null() { if !p.is_null() { CoTaskMemFree(p.cast()); } return None; }
         let mut n = 0;
         while *p.add(n) != 0 { n += 1; }
@@ -308,6 +318,9 @@ fn desktop() -> Option<PathBuf> {
 
 #[cfg(not(windows))]
 fn desktop() -> Option<PathBuf> { None }
+
+#[cfg(not(windows))]
+pub(crate) fn user_folders() -> Vec<PathBuf> { Vec::new() }
 
 /// Tell Explorer a shortcut changed, so the desktop draws its new icon now.
 #[cfg(windows)]
@@ -322,8 +335,38 @@ fn shell_updated(lnk: &Path) {
 #[cfg(not(windows))]
 fn shell_updated(_lnk: &Path) {}
 
+/// What a shortcut opens. None when Windows can't read it.
 #[cfg(windows)]
-fn write_link(lnk: &Path, exe: &Path, args: &str, dir: &Path, icon: &Path, about: &str) -> std::result::Result<(), String> {
+pub fn target(lnk: &Path) -> Option<PathBuf> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    let lnk = HSTRING::from(lnk.to_string_lossy().as_ref());
+    // a thread of its own, like write_link
+    std::thread::spawn(move || {
+        let mut buf = [0u16; 1024];
+        // SAFETY: COM calls on this thread only; every interface is dropped inside `run`, before CoUninitialize.
+        unsafe {
+            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let mut run = || -> windows::core::Result<()> {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                link.cast::<IPersistFile>()?.Load(&lnk, STGM_READ)?;
+                link.GetPath(&mut buf, std::ptr::null_mut(), 0)
+            };
+            let r = run();
+            if init.is_ok() { CoUninitialize(); }
+            r.ok()?;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (len > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    }).join().ok().flatten()
+}
+
+#[cfg(not(windows))]
+pub fn target(_lnk: &Path) -> Option<PathBuf> { None }
+
+#[cfg(windows)]
+pub(crate) fn write_link(lnk: &Path, exe: &Path, args: &str, dir: &Path, icon: &Path, about: &str) -> std::result::Result<(), String> {
     use windows::core::{Interface, HSTRING};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
@@ -366,6 +409,21 @@ mod tests {
         let gf2 = games::def("gf2").unwrap();
         assert_eq!(game_file_name(gf2), "Girls' Frontline 2 Exilium quickstart.lnk");
         assert_eq!(game_file_name(games::def("zzz").unwrap()), "Zenless Zone Zero quickstart.lnk");
+    }
+
+    /// A shortcut leads back to what it was made for.
+    #[cfg(windows)]
+    #[test]
+    fn a_shortcut_says_what_it_opens() {
+        let dir = std::env::temp_dir().join(format!("gachamod-lnk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, lnk) = (dir.join("GenshinImpact.exe"), dir.join("Genshin.lnk"));
+        std::fs::write(&exe, b"").unwrap();
+        write_link(&lnk, &exe, "", &dir, &exe, "").unwrap();
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(target(&lnk).map(|p| real(&p)), Some(real(&exe)));
+        assert_eq!(target(&dir.join("none.lnk")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

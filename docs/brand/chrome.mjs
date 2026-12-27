@@ -16,8 +16,8 @@ export async function launch() {
   if (!exe) throw new Error("Chrome isn't installed. Set CHROME to a Chromium browser");
   const profile = mkdtempSync(join(tmpdir(), "gm-brand-"));
   const child = spawn(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
-    // the GPU draws blur the way the app does
-    "--use-angle=d3d11", "--ignore-gpu-blocklist", "--enable-gpu-rasterization",
+    // the graphics card only with GM_GPU=1: runs side by side on it have crashed the PC
+    ...(process.env.GM_GPU === "1" ? ["--use-angle=d3d11", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] : ["--disable-gpu", "--enable-unsafe-swiftshader"]),
     // pages next to each other all keep drawing
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
     "--hide-scrollbars", "--force-color-profile=srgb", "--no-first-run", "--no-default-browser-check", "--mute-audio", "about:blank",

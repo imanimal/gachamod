@@ -1,5 +1,5 @@
 // The Mods layouts (lib/theme.ts ModsFormat) as small drawn previews, each picked with one click. Shown in Settings,
-// Appearance and at the first start (Onboarding.tsx). Owner: SETTINGS/AI area.
+// Appearance and at the first start (screens/first/LayoutLine.tsx). Owner: SETTINGS/AI area.
 import { useRef } from "react";
 import { setModsFormat, useModsFormat, type ModsFormat } from "../../lib/theme";
 import { moveInGrid } from "../library/gridNav";

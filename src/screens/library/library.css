@@ -2,11 +2,21 @@
 
 .library-search { min-width: 16rem; }
 /* the action row always has its own line under the title, so the Installed/Trash switch at its start sits in the same
-   place on both pages at any window width */
-.library > .page-h .page-h-a { flex-basis: 100%; }
+   place on both pages at any window width. What orders and draws the list stands beside the title, so that line is one */
+.library > .page-h:not(.is-stuck) .page-h-a { flex-basis: 100%; }
+/* both lines are as high as their highest control, also on a page without one, so the switch never moves up or down */
+.library > .page-h:not(.is-stuck) :is(.page-h-t, .page-h-a) { min-height: 2.6rem; align-content: center; }
 /* in a small window the search shrinks first, so the other controls stay on one line */
-.library > .page-h .library-search { flex: 1 1 14rem; min-width: 7rem; }
+.library > .page-h .library-search { flex: 1 1 8rem; min-width: 7rem; container: lib-search / inline-size; }
+/* a narrow search keeps its words and drops the key's sign */
+@container lib-search (max-width: 11rem) { .search > .search-k { display: none; } }
+/* the roster has two lines in a small window: the search keeps the first with the tabs, the rest the second */
+@container view (max-width: 60rem) { .library.characters > .page-h .library-search { flex-basis: 14rem; } }
 .library > .page-h .page-h-a > :not(.library-search) { flex: none; }
+/* scrolled: everything in one flow, what orders and draws the list last, so it takes as few lines as it can */
+.library > .page-h.is-stuck .page-h-row { gap: var(--s-1) var(--s-2); }
+.library > .page-h.is-stuck .page-h-a { display: contents; }
+.library > .page-h.is-stuck .page-h-end { flex: none; order: 1; margin-left: auto; }
 /* the line between the types and the characters in the mods screen's list */
 .library-chars-sep { flex: none; align-self: stretch; width: 1px; margin: var(--s-1); background: var(--line); }
 
@@ -117,11 +127,13 @@ html.pad .mod-card-more:focus { outline-offset: 1px; box-shadow: none; }
 .mod-card.is-row .mod-card-badges { position: relative; inset: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 50%; }
 .mod-card.is-row .mod-card-foot { position: relative; display: flex; align-items: center; gap: var(--s-2); flex: none; padding-right: var(--s-2); }
 .mod-card.is-row .mod-card-foot .toggle, .mod-card.is-row .mod-card-more { position: static; opacity: 1; }
+.mod-card.is-row .mod-card-more { position: relative; inset: auto; }
 
 /* preview images everywhere in this area */
 .mod-img { position: relative; display: block; overflow: hidden; background: var(--bg-2); }
 .mod-img img { width: 100%; height: 100%; object-fit: cover; }
-.mod-img.is-blurred img { filter: blur(1.2rem); transform: scale(1.1); }
+/* the game's own portrait stands in for a missing picture, so it stays sharp */
+.mod-img.is-blurred img:not(.mod-img-portrait) { filter: blur(1.2rem); transform: scale(1.1); }
 .mod-img-none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); font-size: 2rem; }
 /* no picture: the character's portrait over a big faint name */
 .mod-img-stand { overflow: hidden; background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
@@ -170,6 +182,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 
 /* drawer additions */
 .mod-drawer-who { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1); margin: -.4rem 0 var(--s-4); }
+.mod-drawer-ban { margin: calc(-1 * var(--s-3)) 0 var(--s-4); }
 /* likes, subscribers and thanks from its GameBanana page, under who made it */
 .mod-drawer-gb { display: flex; align-items: center; gap: var(--s-2); margin: calc(var(--s-2) - var(--s-4)) 0 var(--s-4); }
 .mod-drawer-family { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin: -.4rem 0 var(--s-4); color: var(--text-2); }
@@ -193,8 +206,6 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .mod-parts-list { display: flex; flex-direction: column; gap: var(--s-2); }
 .mod-drawer-sec { display: flex; flex-direction: column; gap: var(--stack-gap); margin-top: var(--s-5); scroll-margin-top: 1rem; }
 
-/* the Problems tab (Problems.tsx): the problem panels in one column */
-.lib-problems { display: flex; flex-direction: column; gap: var(--stack-gap, var(--s-4)); width: 100%; max-width: 60rem; }
 /* the count of new problems on the tab, beside its name */
 /* a count in a Mods tab sits in the middle of the label, not on its baseline (that pushed it down onto the tab's
    bottom edge), and is short enough to leave room above and below in the small tab */
@@ -348,7 +359,7 @@ html:is([data-motion="reduced"], [data-motion="0"]) .mod-card.is-found { animati
 .mod-grid.is-dense .mod-card-badges > .mb-fav { grid-column: fav; }
 .mod-grid.is-dense .mod-card-badges > .mb-upd { grid-column: upd; }
 .mod-grid.is-dense .mod-card-badges > .mb-cf { grid-column: cf; }
-.mod-grid.is-dense .mod-card-badges > .mb-ini { grid-column: ini; }
+.mod-grid.is-dense .mod-card-badges > :is(.mb-ini, .mb-goes) { grid-column: ini; }
 .mod-grid.is-dense .mod-card-badges > .mb-parts { grid-column: parts; }
 .mod-grid.is-dense .mod-card-badges > .mb-sub { grid-column: sub; }
 .mod-grid.is-dense .mod-card-badges > .mb-keep { grid-column: keep; }

@@ -7,6 +7,7 @@ import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { errorText, library, type ModEntry, type QueueItem } from "../../lib/api";
 import { held } from "../../lib/tauri";
+import { isKept } from "../../lib/needs";
 import { useProgress } from "../../lib/progress";
 import { onPublish, toggleMods } from "../library/data";
 import { showInMods } from "../library/reveal";
@@ -29,7 +30,7 @@ export function batches(done: QueueItem[]): QueueItem[][] {
   }
   // failures first in each batch, so one doesn't sit below thirty finished rows
   const rank = (i: QueueItem) => (i.state === "failed" || i.state === "needsChoice" ? 0 : 1);
-  return out.reverse().map((b) => b.items.sort((x, y) => rank(x) - rank(y) || end(y) - end(x)));
+  return out.reverse().map((b) => b.items.sort((x, y) => rank(x) - rank(y) || end(y) - end(x) || y.id - x.id));
 }
 
 /** "Today at 2:04 AM", "Yesterday at 9:15 PM", "Nov 3 at 6:40 PM". */
@@ -97,9 +98,49 @@ export async function setMods(mods: ModEntry[], on: boolean, all: Map<string, Mo
   catch (e) { toast(errorText(e), true); }
 }
 
+/** Turn on what can be on together of these, the newest first: a character wears one skin, and two sets that change the same
+ *  file crash the games with .pak mods. */
+export async function setNewest(mods: ModEntry[], all: Map<string, ModEntry>) {
+  const game = mods[0]?.game;
+  if (!game) return;
+  let go: string[];
+  try { go = await library.together(game, mods.map((m) => m.id)); }
+  catch (e) { toast(errorText(e), true); return; }
+  const ons = mods.filter((m) => go.includes(m.id));
+  if (ons.every((m) => m.enabled)) { toast(t("The newest mod for each character is on already"), "info"); return; }
+  await setMods(ons, true, all);
+}
+
 /** The mods a finished item installed that are still in the library. */
 export const modsOf = (i: QueueItem, all: Map<string, ModEntry>): ModEntry[] =>
   i.state === "done" ? (i.modIds ?? []).map((id) => all.get(id)).filter((m): m is ModEntry => !!m) : [];
+
+/** What a row says when others are about the same mod. `file`: its own, to tell them apart. `by`: the file the mod has now instead of it.
+ *  `again`: a later row installed the same file. `idle`: the mod's switch is on another row, or the row's file isn't in the mod. */
+export interface Twin { file: string | null; by: string | null; again: boolean; idle: boolean }
+
+export function twins(rows: QueueItem[], all: Map<string, ModEntry>): Map<number, Twin> {
+  const pages = new Map<string, number>(), page = (i: QueueItem) => `${i.req.game}/${i.req.gbModId > 0 ? i.req.gbModId : (i.req.meta.name ?? i.req.fileName).toLowerCase()}`;
+  for (const i of rows) pages.set(page(i), (pages.get(page(i)) ?? 0) + 1);
+  const mine = new Map<number, ModEntry>(), owner = new Map<string, QueueItem>();
+  for (const i of rows) { const m = modsOf(i, all); if (m.length === 1 && i.state === "done" && i.modIds.length === 1) mine.set(i.id, m[0]!); }
+  const at = (i: QueueItem) => i.finishedAt ?? 0;
+  const isIts = (i: QueueItem, m: ModEntry) => i.req.fileId > 0 && m.source?.fileId === i.req.fileId;
+  // the file it put in is another one now. One that went over the mod's own files (a patch) isn't the mod's file and stays in it
+  const by = (i: QueueItem, m: ModEntry) => (i.req.fileId > 0 && m.source?.fileId && m.source.modId === i.req.gbModId && !isIts(i, m) && (i.req.meta.replaces === m.id || m.installedAt > at(i)) ? m.source.fileName ?? "" : null);
+  const over = (a: QueueItem, b: QueueItem, m: ModEntry) => Number(isIts(a, m)) - Number(isIts(b, m)) || at(a) - at(b) || a.id - b.id;
+  for (const i of rows) {
+    const m = mine.get(i.id), had = m && owner.get(m.id);
+    if (m && by(i, m) === null && (!had || over(i, had, m) > 0)) owner.set(m.id, i);
+  }
+  return new Map(rows.map((i) => {
+    const m = mine.get(i.id), own = m && owner.get(m.id);
+    return [i.id, { file: pages.get(page(i))! > 1 ? i.req.fileName || null : null, by: m ? by(i, m) : null, again: !!m && !!own && own.id !== i.id && isIts(i, m) && isIts(own, m), idle: !!m && own?.id !== i.id }];
+  }));
+}
+
+/** The mods of these rows, each once. */
+const modsOnce = (items: QueueItem[], all: Map<string, ModEntry>): ModEntry[] => [...new Set(items.flatMap((i) => modsOf(i, all)))];
 
 const onCount = (mods: ModEntry[]) => mods.filter((m) => m.enabled).length;
 
@@ -108,11 +149,11 @@ export function AllSwitches({ mods, all, from }: { mods: ModEntry[]; all: Map<st
   const [busy, setBusy] = useState<"on" | "off" | null>(null);
   const filled = useProgress(busy !== null && "mods_set_enabled");
   const on = onCount(mods);
-  const run = (v: boolean) => { setBusy(v ? "on" : "off"); void setMods(mods, v, all).finally(() => setBusy(null)); };
+  const run = (v: boolean) => { setBusy(v ? "on" : "off"); void (v ? setNewest(mods, all) : setMods(mods, false, all)).finally(() => setBusy(null)); };
   return (
     <>
       <Button size="sm" icon="power" busy={busy === "on"} progress={filled} disabled={on === mods.length || !!busy} onClick={() => run(true)}
-        title={from === "batch" ? t("Turn on every mod from this batch. A character's other skins turn off as usual") : t("Turn on every mod from this download. A character's other skins turn off as usual")}>{t("Turn all on")}</Button>
+        title={t("Turns on the newest mod for each character")}>{t("Turn all on")}</Button>
       <Button size="sm" variant="ghost" busy={busy === "off"} progress={filled} disabled={on === 0 || !!busy} onClick={() => run(false)}
         title={from === "batch" ? t("Turn off every mod from this batch") : t("Turn off every mod from this download")}>{t("Turn all off")}</Button>
     </>
@@ -162,13 +203,15 @@ export const dropsFile = (i: QueueItem) => (i.state === "failed" || i.state === 
 
 /** A batch's heading: when it ran, what it holds, and switches for all of it. */
 export function BatchHead({ items, all, onClear, onRetry }: { items: QueueItem[]; all: Map<string, ModEntry>; onClear: () => void; onRetry?: () => void }) {
-  const mods = useMemo(() => items.flatMap((i) => modsOf(i, all)), [items, all]);
+  const mods = useMemo(() => modsOnce(items, all), [items, all]);
   const when = Math.max(...items.map((i) => i.finishedAt ?? i.addedAt));
-  const failed = items.filter((i) => i.state === "failed").length;
+  const failed = items.filter((i) => i.state === "failed" && !isKept(i)).length;
+  const waiting = items.filter((i) => isKept(i) || i.state === "waiting").length;
   const drops = items.some(dropsFile);
   const parts = [
     tn(items.length, "{n} download", "{n} downloads"),
     mods.length ? tn(mods.length, "{n} mod, {on} on", "{n} mods, {on} on", { on: onCount(mods) }) : "",
+    waiting ? t("{n} waiting", { n: waiting }) : "",
     failed ? t("{n} failed", { n: failed }) : "",
   ].filter(Boolean);
   return (

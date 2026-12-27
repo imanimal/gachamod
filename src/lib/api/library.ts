@@ -4,6 +4,8 @@ import { EVENTS, type Character, type ForeignImport, type ForeignInfo, type Game
 
 export interface MetaPatch {
   name?: string;
+  /** Of its .pak sets that are versions of the same thing, the one for the game: its path in the mod without an ending. */
+  pick?: string;
   character?: string;
   tags?: string[];
   notes?: string;
@@ -36,9 +38,9 @@ export interface TrashEntry {
 }
 
 /** `loadsSecs`: the switch reloads the game, which takes about this long. */
-export interface SwitchReport { profile: Profile; change: ModChange; varsPending: boolean; loadsSecs?: number | null }
+export interface SwitchReport { profile: Profile; change: ModChange; loadsSecs?: number | null }
 
-/** A removed mod. Its files stay in the trash for a while (setting "trash.days", default 0: deleted at once); after that only its
+/** A removed mod. Its files stay in the trash for a while (setting "trash.days", default 0: deleted after 10 minutes); after that only its
  *  details stay: name, character, tags, notes, saved options, profiles it was in and the GameBanana link, so
  *  installing it again from GameBanana brings all of that back. */
 export interface ArchiveEntry {
@@ -103,6 +105,10 @@ export const library = {
   putStates: (game: GameId, states: ModStates) => call<ModChange>("mods_set_enabled", { game, ids: [], on: false, turnOffOthers: null, states }),
   /** Of `others`, the mods that change the same parts as any of `ids` (a hash both override). */
   overlapping: (game: GameId, ids: string[], others: string[]) => call<string[]>("mods_overlapping", { game, ids, others }),
+  /** The mods of `ids` that can be on together: of the ones that change the same parts, the first named. */
+  together: (game: GameId, ids: string[]) => call<string[]>("mods_together", { game, ids }),
+  /** For each of `ids` that is off while another skin of its character is on, that one's id. */
+  offFor: (game: GameId, ids: string[]) => call<Record<string, string>>("mods_off_for", { game, ids }),
   /** Mods that look like an add-on for another installed mod (library/nesting.rs), best parent each, without the
    *  pairs the player dismissed. */
   suggestParents: (game: GameId) => call<ParentSuggestion[]>("mods_suggest_parents", { game }),
@@ -113,6 +119,9 @@ export const library = {
   trash: (game: GameId) => call<TrashEntry[]>("trash_list", { game }),
   trashRestore: (id: number) => call<ModChange>("trash_restore", { id }),
   trashPurge: (id: number | null) => call<number>("trash_purge", { id }),
+  /** Set or take away (null) the GameBanana pages of mods, and get the ones that changed. `itself`: nobody picked them, so a mod that
+   *  has a page or had one taken away stays as it is (lib/findPage.ts). */
+  setPages: (game: GameId, links: Array<{ id: string; source: ModSource | null }>, itself = false) => call<ModEntry[]>("mods_set_pages", { game, links, itself }),
   markUpdates: (game: GameId, ids: string[]) => call<void>("mods_mark_updates", { game, ids }),
   /** Copy an image file into the mod's folder as preview.<ext>. Older preview files are kept under another name. */
   setPreview: (game: GameId, id: string, path: string) => call<ModEntry>("mod_set_preview", { game, id, path }),
@@ -167,12 +176,27 @@ export const otherManagers = {
   undo: (game: GameId, items: SidecarBack[]) => call<void>("foreign_undo", { game, items }),
 };
 
+/** A deleted profile that can still be restored. Rust: profiles::DeletedProfile. */
+export interface DeletedProfile {
+  /** For `restoreDeleted`; not the profile's own id. */
+  id: number;
+  /** As it was. Its mod count is of the mods still installed. */
+  profile: Profile;
+  deletedAt: number;
+  daysLeft: number;
+}
+
 export const profiles = {
   list: (game: GameId) => call<Profile[]>("profiles_list", { game }),
   create: (game: GameId, name: string, copyFrom: number | null) => call<Profile>("profile_create", { game, name, copyFrom }),
   update: (id: number, patch: ProfilePatch) => call<Profile>("profile_update", { id, patch }),
-  /** Deleting the profile in use switches to the next one first: the report says what changed then, else null. */
-  remove: (id: number) => call<SwitchReport | null>("profile_delete", { id }),
+  /** Deleting the profile in use switches to the next one first: the report says what changed then, else null.
+   *  `keep`: it goes to `deleted`, for 30 days. */
+  remove: (id: number, keep = false) => call<SwitchReport | null>("profile_delete", { id, keep }),
+  /** Deleted profiles that can still be restored, the last one deleted first. */
+  deleted: (game: GameId) => call<DeletedProfile[]>("profiles_deleted", { game }),
+  /** Put a deleted one back, not in use. Its hotkey is gone when another profile has it by now. */
+  restoreDeleted: (id: number) => call<Profile>("profile_restore_deleted", { id }),
   /** Put a game's profiles in this order (ids left out follow in their old order). Returns the new list. */
   reorder: (game: GameId, ids: number[]) => call<Profile[]>("profiles_reorder", { game, ids }),
   activate: (id: number) => call<SwitchReport>("profile_activate", { id }),

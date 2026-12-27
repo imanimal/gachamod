@@ -18,6 +18,17 @@ describe("character list search", () => {
     expect(finds("zzz", "miyabi", "Ellen Joe")).toBe(false);
   });
 
+  it("finds every game's main characters by mc", () => {
+    const both: Array<[string, string, string]> = [["nte", "Zero (F)", "Zero (M)"], ["sp", "Munin", "Hugin"], ["gi", "Lumine", "Aether"], ["hsr", "Stelle", "Caelus"],
+      ["ww", "Rover Female", "Rover Male"], ["zzz", "Belle", "Wise"], ["ef", "Endministrator (F)", "Endministrator (M)"]];
+    for (const [game, her, him] of both) {
+      for (const q of ["mc", "MC", "main character"]) { expect(finds(game, q, her), `${game} ${q}`).toBe(true); expect(finds(game, q, him), `${game} ${q}`).toBe(true); }
+      expect(finds(game, "female mc", her), game).toBe(true);
+      expect(finds(game, "female mc", him), game).toBe(false);
+    }
+    expect(finds("nte", "mc", "Mint")).toBe(false);
+  });
+
   it("finds a character by another name from the game's name list", () => {
     expect(finds("zzz", "rina", "Alexandrina Sebastiane")).toBe(true);
     expect(finds("zzz", "anbi", "Anby Demara")).toBe(true);

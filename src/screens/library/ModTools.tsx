@@ -30,14 +30,10 @@ const shuffleMenu = (): MenuEntry[] => {
   ];
 };
 
-/** The controls for the mods, in one row: search, then `after` (All mods' filter), All/On/Off, Updates and Favourites
- *  while they have a count, Update all, sort, grid or list, and at the end Rescan, Shuffle and `end`. */
-export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
-  v: ModsView; placeholder: string; after?: ReactNode; end?: ReactNode;
-  scanning: boolean; rescan: (quiet?: boolean) => Promise<void>;
-}) {
-  const format = useModsFormat();
-  const { counts, has, flag, setFlag, prefs, setPrefs, due, going, updating } = v;
+/** What narrows the mods, in one row: search, then `after` (All mods' filter), All/On/Off, Updates and Favourites while
+ *  they have a count, and Update all. */
+export function ModTools({ v, placeholder, after }: { v: ModsView; placeholder: string; after?: ReactNode }) {
+  const { counts, has, flag, setFlag, due, going, updating } = v;
   // shown while the group has something to show, or while it is the filter that is on
   const flagChips = ([
     { id: "updates", label: t("Updates"), icon: "update", title: t("Mods with a newer version on GameBanana") },
@@ -66,6 +62,19 @@ export function ModTools({ v, placeholder, after, end, scanning, rescan }: {
             title={t("Download the newest version of every mod with an update")}>{t("Update all ({n})", { n: due.length })}</Button>
         : going > 0 && <Button size="sm" variant="ghost" icon="downloads" className="lib-update-all" onClick={() => go("downloads")}
             title={t("Getting the new versions. Click to see them in Downloads")}>{tn(going, "Downloading {n} update", "Downloading {n} updates")}</Button>)}
+    </>
+  );
+}
+
+/** What orders and draws them: sort, grid or list, then Rescan, Shuffle and `end`. Beside the title in All mods, at the
+ *  end of the row on a character's or a type's screen. */
+export function ModToolsEnd({ v, end, scanning, rescan }: {
+  v: ModsView; end?: ReactNode; scanning: boolean; rescan: (quiet?: boolean) => Promise<void>;
+}) {
+  const format = useModsFormat();
+  const { prefs, setPrefs } = v;
+  return (
+    <>
       <Select<Sort> value={prefs.sort} onChange={(s) => setPrefs({ sort: s })} title={t("Sort mods")}
         options={[{ value: "added", label: t("Recently added") }, { value: "name", label: t("Name") }, { value: "character", label: t("Character") }, { value: "size", label: t("Size") }]} />
       {format !== "rows" && <Segmented size="sm" label={t("Layout")} value={prefs.view} onChange={(view) => setPrefs({ view })}

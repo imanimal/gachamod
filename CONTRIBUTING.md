@@ -59,7 +59,7 @@ installer's window from source while `npm run dev` runs. The `.gmod` file format
    type in `crates/gacha-core/src/error.rs`.
 3. Read the log. It's `%APPDATA%\app.gachamod.desktop\logs\gachamod.log` (newest lines last, older ones in
    `gachamod.old.log`). A panic leaves `crash-<time>.json` in the same folder.
-4. For a UI error, turn on Developer console (Settings, Feedback and privacy) and press Shift+` in the app. It shows
+4. For a UI error, press Shift+` in a gachamod you run from source (a release doesn't have it). The developer console shows
    the window's console and the backend's log lines as they happen.
 
 ## Making the change

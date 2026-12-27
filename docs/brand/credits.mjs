@@ -14,12 +14,12 @@ import { ROOT, listed, markOf } from "./shown.mjs";
 
 const CHECK = process.argv.includes("--check");
 const at = (file) => join(ROOT, file), json = (file) => JSON.parse(readFileSync(at(file), "utf8"));
-const CREDITS = "docs/brand/credits.json", MORE = "docs/brand/credits-more.json", ISSUES = "https://github.com/imanimal/gachamod/issues";
+const CREDITS = "docs/brand/credits.json", SITE = "docs/brand/credits-site.json", MORE = "docs/brand/credits-more.json", ISSUES = "https://github.com/imanimal/gachamod/issues";
 const POSTS = { "docs/gamebanana/posts.html": "docs/gamebanana/pictures/", "docs/caimogu/posts.html": "docs/caimogu/pictures/" };
 /** Where the pictures are. */
 const PICTURES = [["docs/gamebanana/pictures", /\.jpg$/], ["docs/caimogu/pictures", /\.jpg$/], ["docs/brand", /\.png$/], ["docs/brand/out", /\.(png|jpg)$/], ["site/public", /^og\.png$/], ["site/src/shots", /\.webp$/], ["site/src/clips", /\.mp4$/]];
 const NAMES = { gi: "Genshin Impact", hsr: "Honkai: Star Rail", zzz: "Zenless Zone Zero", ww: "Wuthering Waves", ef: "Arknights: Endfield", hi3: "Honkai Impact 3rd", pgr: "Punishing: Gray Raven",
-  p5x: "Persona 5: The Phantom X", gf2: "Girls' Frontline 2: Exilium", idv: "Identity V", ss: "Stella Sora" }, GAMES = Object.keys(NAMES);
+  p5x: "Persona 5: The Phantom X", gf2: "Girls' Frontline 2: Exilium", idv: "Identity V", ss: "Stella Sora", sp: "Silver Palace", nte: "Neverness to Everness" }, GAMES = Object.keys(NAMES);
 const gameOf = new Map(Object.entries(json("docs/brand/mods.json")).map(([game, mods]) => [mods[0]._aGame._idRow, game]));
 
 const pictures = PICTURES.flatMap(([dir, kind]) => (existsSync(at(dir)) ? readdirSync(at(dir)).filter((f) => kind.test(f)).map((f) => `${dir}/${f}`) : []));
@@ -32,7 +32,7 @@ function written(credits) {
   const blocks = Object.entries(POSTS).map(([file, dir]) => {
     const page = (game) => credits.mods.filter((m) => m.pictures.some((p) => p.startsWith(`${dir}${game}-`))).map((m) => `    ${JSON.stringify([m.id, m.name, names(m)])},`);
     const rows = GAMES.map((game) => [game, page(game)]).filter(([, mods]) => mods.length).map(([game, mods]) => `  ${game}: [\n${mods.join("\n")}\n  ],`);
-    return [file, `const MODS = {\n${rows.join("\n")}\n};`.replaceAll("<", "\\u003c")];
+    return [file, `const MODS = {\n${rows.map((r) => `${r}\n`).join("")}};`.replaceAll("<", "\\u003c")];
   });
   const link = (text, url) => (url ? `[${text.replace(/([\\[\]*_`<>|])/g, "\\$1")}](${url.replace(/[()]/g, encodeURIComponent)})` : text.replace(/([\\[\]*_`<>|])/g, "\\$1"));
   const person = (p) => `${link(p.name, p.link)}${p.role ? ` (${p.role.replace(/([\\[\]*_`<>|])/g, "\\$1")})` : ""}`;
@@ -51,6 +51,12 @@ ${credits.creators.length ? `\n## Creators whose name or picture shows without a
   const onSite = (p) => p.startsWith("site/");
   const site = { games: GAMES.map((g) => ({ name: NAMES[g], mods: credits.mods.filter((m) => m.game === g && m.pictures.some(onSite)).map(({ name, link, people }) => ({ name, link, people })) })).filter((g) => g.mods.length),
     creators: credits.creators.filter((c) => c.pictures.some(onSite)).map(({ name, link }) => ({ name, link })) };
+  // a picture of the website that nobody noted the mods of: whoever had credit there before keeps it
+  if (pictures.some((p) => onSite(p) && !lists[p]) && existsSync(at(SITE))) {
+    const old = json(SITE), all = (a, b, key) => [...a, ...b.filter((x) => !a.some((y) => y[key] === x[key]))];
+    site.games = GAMES.map((g) => ({ name: NAMES[g], mods: all(site.games.find((x) => x.name === NAMES[g])?.mods ?? [], old.games.find((x) => x.name === NAMES[g])?.mods ?? [], "link") })).filter((g) => g.mods.length);
+    site.creators = all(site.creators, old.creators, "link");
+  }
   return { blocks, md, site: `${JSON.stringify(site, null, 1)}\n` };
 }
 
@@ -110,8 +116,8 @@ async function records(ids) {
 
 const plain = (s) => String(s ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const MEMBER = "https://gamebanana.com/members/", memberIn = (link) => (link?.startsWith(MEMBER) ? link.slice(MEMBER.length) : null);
-/** Jokes in a page's credits. */
-const NOBODY = new Set(["651105 hi", "573902 Elysia"]);
+/** Jokes in a page's credits, and a car. */
+const NOBODY = new Set(["651105 hi", "573902 Elysia", "740826 JESKO"]);
 
 /** Everyone with credit on a mod's page: who posted it, its credits in their order, and who its text names. Members go
  *  by the name they have now (`members`: GameBanana's records), with the one the page gives them if that's another. */
@@ -135,7 +141,8 @@ function peopleOf(m, more, members) {
     const what = /special thanks/i.test(group) ? "special thanks" : { "Original Authors": "original author", Contributors: "contributor" }[group]
       ?? (/request/i.test(group) ? "requested it" : /image|face|weight|textur|model|design|outfit|tool/i.test(group) ? group.toLowerCase() : "");
     const to = decodeURIComponent(/linkfilter\?url=([^&]+)/.exec(url)?.[1] ?? "") || url;
-    add(who, does && !/^https?:/.test(does) ? does : Number(id) === m._aSubmitter._idRow || same(who, poster) ? "" : what, Number(id) ? MEMBER + id : to ? (/^https?:/.test(to) ? to : `https://${to}`) : undefined);
+    // GameBanana loses emoji: "I ♥ U" comes as "I ? U"
+    add(who, does && !/^https?:| \? /.test(does) ? does : Number(id) === m._aSubmitter._idRow || same(who, poster) ? "" : what, Number(id) ? MEMBER + id : to ? (/^https?:/.test(to) ? to : `https://${to}`) : undefined);
   }
   for (const [name, role, link] of more) add(name, role, link);
   return list.map(({ name, roles, link }) => ({ name, ...(roles.length ? { role: roles.join(", ") } : {}), ...(link ? { link } : {}) }));
@@ -169,7 +176,7 @@ const text = written(credits);
 const save = (file, body) => writeFileSync(at(file), existsSync(at(file)) && readFileSync(at(file), "utf8").includes("\r\n") ? body.replaceAll("\n", "\r\n") : body);
 save(CREDITS, `{\n"mods": [\n${credits.mods.map((m) => JSON.stringify(m)).join(",\n")}\n],\n"creators": [${credits.creators.map((c) => `\n${JSON.stringify(c)}`).join(",")}]\n}\n`);
 save("docs/brand/credits.md", text.md);
-save("docs/brand/credits-site.json", text.site);
+save(SITE, text.site);
 for (const [file, block] of text.blocks) {
   const now = readFileSync(at(file), "utf8").replaceAll("\r\n", "\n"), next = now.replace(/^const MODS = \{\n[\s\S]*?^\};$/m, () => block);
   if (!next.includes(block)) throw new Error(`${file} has no MODS to fill`);

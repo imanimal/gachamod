@@ -69,6 +69,14 @@ export const useHelpOpen = () => useSyncExternalStore(help.sub, help.get);
 export const setHelpOpen = (on: boolean) => help.set(on);
 export const toggleHelp = () => help.set(!help.get());
 
+// ── "A mod doesn't show in the game" (NotShowing.tsx) ──
+
+const notShowing = store<{ mod: string | null } | null>(null);
+export const useNotShowing = () => useSyncExternalStore(notShowing.sub, notShowing.get);
+/** `mod`: the one it's about, by its id in the library. Left out, the window asks which. */
+export const openNotShowing = (mod?: string) => notShowing.set({ mod: mod ?? null });
+export const closeNotShowing = () => notShowing.set(null);
+
 // ── the command palette ──
 
 /** Open the command palette, optionally with text typed in it. `typed` adds the text when it is already open. */

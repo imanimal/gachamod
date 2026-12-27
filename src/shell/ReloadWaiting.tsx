@@ -1,4 +1,4 @@
-// The title bar's steady "Press F10 in game to load the change" line: shown while a running game hasn't loaded
+// The title bar's steady "Press F10 in the game" line: shown while a running game hasn't loaded
 // changes made in gachamod (lib/reload.ts). For one the player asked to see in the game it says that it loads by itself. Clicking it brings the game to the front and reloads; right-click for the
 // reload settings.
 // Owner: SYSTEM area.
@@ -8,13 +8,14 @@ import { reloadInGame, useReloadWaiting, waitingLine } from "../lib/reload";
 import { useModsReload } from "../screens/ingame/reloadLine";
 import { reloadShortcutPref } from "../lib/prefs";
 import { go, reloadKeyOf } from "../lib/store";
-import { gameName } from "../lib/games";
+import { gameName, loadsItself } from "../lib/games";
 import { t } from "../lib/i18n";
 import type { GameState } from "../lib/api";
 
 export function ReloadWaiting() {
   const games = useReloadWaiting();
   const g = games[0];
+  if (loadsItself(g)) return <span className="tb-act" aria-live="polite" title={t("{game} reads mods when it starts. Close it and press Play to see your changes", { game: gameName(g!) })}><Icon name="refresh" /><span className="tb-act-t">{t("Shows at the next start")}</span></span>;
   return g ? <Chip game={g} /> : null;
 }
 

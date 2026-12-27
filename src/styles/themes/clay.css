@@ -37,6 +37,7 @@
   /* white reads on the accent only when it's a shade deeper */
   .btn-primary { background: color-mix(in oklab, var(--accent) 84%, #000); box-shadow: none; }
   .btn-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 74%, #000); }
+  .padb { --padb-on: color-mix(in oklab, var(--accent) 84%, #000); }
   .link-btn { color: var(--accent-ink); }
   .nv-b.t-accent, .chip.on { background: color-mix(in oklab, var(--accent) 84%, #000); }
   .chip.on .chip-n, .chip.news:not(.on) .chip-n, .pchip.on .pchip-n, .portrait-c { background: color-mix(in srgb, var(--accent) 72%, #000); }

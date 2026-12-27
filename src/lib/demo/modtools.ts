@@ -1,13 +1,14 @@
 // Demo handlers for the MODTOOLS area's commands (lib/api/modtools.ts). Owner: MODTOOLS area.
 // Keys and options are made up from each mod's name, so every mod in the demo library has something to show.
 import { call, demoEmit, registerDemo } from "../tauri";
-import { demoCount, demoDb, demoId, demoNow, demoWait } from "./db";
-import { demoLog, onDemoReset, scenario } from "./scenario";
+import { demoBroughtIn, demoCount, demoDb, demoHas, demoId, demoNow, demoWait, versionPicks } from "./db";
+import { demoCrowd, demoHistory, demoNoteFix, demoPutAway, demoQuestion, demoRestored, demoRuns, demoVote, demoVotes, problemsAsked } from "./fixlog";
+import { demoLog, onDemoReset, firstScenario, scenario } from "./scenario";
 import { demoChanged } from "./system";
 import type {
   Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerQuestion, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
   KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
-  MergedInfo, ModMesh, NumpadMove, SplitResult, VarInfo, VarValue,
+  MergedInfo, ModMesh, NumpadMove, SplitResult, VarInfo, VarValue, ToolLink,
 } from "../api";
 import { queue } from "../api/online";
 import { bindingLabel } from "../../screens/modtools/keyNames";
@@ -16,7 +17,7 @@ const saved = new Map<string, string>();
 const savedKey = (game: string, id: string, ini: string, v: string) => `${game}|${id}|${ini}|${v}`;
 const fail = (kind: string, message: string) => { throw { kind, message }; };
 
-const modsOf = (game: string): ModEntry[] => demoDb.mods.get(game) ?? [];
+const modsOf = (game: string): ModEntry[] => demoCrowd(game);
 const findMod = (game: string, id: string) => modsOf(game).find((m) => m.id === id) ?? fail("invalid", "That's no longer there. It may have just been removed");
 const iniOf = (m: ModEntry) => `${m.name.replace(/[^\w ]+/g, "").trim().replace(/\s+/g, "") || "Mod"}.ini`;
 
@@ -62,7 +63,7 @@ function demoInspect(game: string, id: string): ModInspect {
       const shared = 6 + (seed(o.name) % 9);
       return { modId: o.id, name: o.name, shared, parts: DEMO_PARTS.slice(0, shared) };
     }) : [],
-    problems: n % 4 === 0 ? [{ kind: "missing_file", detail: `${ini} needs Textures/Face.dds, which isn't in the mod folder`, ini, severity: "warn", fix: null }] : [],
+    problems: demoLint(game).filter((x) => x.modId === m.id).flatMap((x) => x.problems),
     readmes: [["readme.txt", `${m.name}\n\nCtrl+Alt+J takes the jacket off and puts it back.\nCtrl+Alt+C changes the colour (4 colours).\n\nPress F10 in game after changing files.`]],
     merged,
   };
@@ -74,6 +75,7 @@ const DEMO_PARTS = ["Body.IB (2b8f6ab0)", "BodyA.Diffuse (4e5c1d9a)", "BodyA.Lig
   "Blend (a0b1c2d3)"];
 
 function demoConflicts(game: string): ConflictGroup[] {
+  if (problemsAsked !== null && problemsAsked < 2) return [];
   const on = modsOf(game).filter((m) => m.enabled);
   const pool = on.length >= 4 ? on : modsOf(game);
   if (pool.length < 2) return [];
@@ -103,12 +105,28 @@ const lintBackups = new Map<string, string>();
 function demoLint(game: string): ModProblems[] {
   const list = modsOf(game);
   const out: ModProblems[] = [];
+  if (problemsAsked !== null && problemsAsked < 2) return out;
   const add = (m: ModEntry | undefined, problems: ModProblems["problems"]) => {
     if (m && !lintFixed.has(`${game}|${m.id}`)) out.push({ modId: m.id, name: m.name, enabled: m.enabled, source: m.source, problems });
   };
+  // .pak mods have no inis: what is wrong with their sets, and versions of one thing (gacha-core paks/checks.rs)
+  if (game === "sp" || game === "nte") {
+    if (list[1]) {
+      const pick = (what: string, sets: string[]) => {
+        const now = versionPicks.get(`${game}|${list[1]!.id}`), all = now && sets.includes(now) ? [now, ...sets.filter((s) => s !== now)] : sets;
+        const own = all.map((s) => s.slice(s.lastIndexOf("/") + 1)), first = own[0]!, names = own.length === 2 ? own.join(" and ") : `${own.slice(0, -1).join(", ")}, and ${own.at(-1)}`;
+        return { kind: "versions", severity: all[0] === now ? "info" : "warn", ini: null,
+          detail: all[0] === now ? `This mod has ${all.length} versions of the same thing: ${names}. You picked ${first}` : `This mod has ${all.length} versions of the same thing, and only one can show: ${names}. The game gets ${first} until you pick one`,
+          fix: { kind: "version", ini: all[0]!, from: null, to: what, inis: all } };
+      };
+      add(list[1], [pick("outfit", ["0 - Main/Coat_P", "0 - Main/Coat_NoMask_P"]), pick("weapon", ["1 - Sword/Sword_Long_P", "1 - Sword/Sword_Big_P", "1 - Sword/Sword_Small_P"])]);
+    }
+    add(list[3], [{ kind: "cut_off", severity: "bad", ini: null, detail: "Coat_P.ucas is only partly there, so the game can't load this mod. Install it again", fix: null }]);
+    return out;
+  }
   add(list[1], [{
     kind: "missing_file", severity: "warn", ini: "merged.ini",
-    detail: "merged.ini needs ./Regular/BodyRemapBlend.buf, which isn't in the mod folder. Only the remap for another model of the character (a skin, or the Raiden boss) uses it",
+    detail: `merged.ini needs ./Regular/BodyRemapBlend.buf, which isn't in the mod folder. ${game === "gi" ? "Only the remap for another model of the character (a skin, or the Raiden boss) uses it" : "Only another look of this character uses it, and the usual look is fine"}`,
     fix: { kind: "point", ini: "merged.ini", from: ".\\Regular\\BodyRemapBlend.buf", to: ".\\RegularOutfit\\BodyRemapBlend.buf", inis: [] },
   }]);
   const v = ["1/Variant.ini", "2/Variant.ini", "3/Variant.ini"];
@@ -125,24 +143,37 @@ function demoLint(game: string): ModProblems[] {
         : `${old[0]} is an old copy of ${iniOf(m)}, and the game loads both, so the mod gets drawn twice or the keys clash`,
       fix: { kind: "copies", ini: old[0]!, from: null, to: null, inis: old } }]);
   }
-  if (list[3]) add(list[3], [{ kind: "missing_file", detail: `${iniOf(list[3])} needs Textures/Face.dds, which isn't in the mod folder`, ini: iniOf(list[3]), severity: "warn", fix: null }]);
+  if (list[3]) add(list[3], [{ kind: "missing_file", detail: `${iniOf(list[3])} needs Textures/Face.dds, which isn't in the mod folder, so that part can look wrong in game`, ini: iniOf(list[3]), severity: "warn", fix: null }]);
   if (scenario().newChecks) {
     if (list[5]) add(list[5], [{ kind: "duplicate_library", severity: "bad", ini: "ORFix.ini",
       detail: "ORFix.ini is a copy of ORFix, which the loader already loads from Core\\GIMI\\Libraries. Two copies of a library break the mods that use it. Turn this copy off",
       fix: { kind: "off", ini: "ORFix.ini", from: null, to: null, inis: [] } }]);
+    // XXMI brings Genshin's own, the other games' RabbitFX has a page on GameBanana (modtools/libraries.ts)
+    const lib = game === "gi" ? "TexFX" : "RabbitFX";
     if (list[8]) add(list[8], [{ kind: "missing_library", severity: "warn", ini: iniOf(list[8]),
-      detail: `${iniOf(list[8])} uses RabbitFX, which isn't installed, so the parts of the mod that use it don't work`,
-      fix: { kind: "find", ini: iniOf(list[8]), from: null, to: "RabbitFX", inis: [] } }]);
+      detail: `${iniOf(list[8])} uses ${lib}, which isn't installed, so the parts of the mod that use it don't work`,
+      fix: { kind: "find", ini: iniOf(list[8]), from: null, to: lib, inis: [] } }]);
     if (list[9]) add(list[9], [{ kind: "global_trigger", severity: "warn", ini: iniOf(list[9]),
-      detail: `[ShaderRegexBody] in ${iniOf(list[9])} runs CheckTextureOverride on ps-t0 for every matching shader in the game, which costs FPS everywhere, not only while this mod's model is on screen`, fix: null }]);
+      detail: `The mod costs FPS everywhere in the game, not only while the model is on screen. [ShaderRegexBody] in ${iniOf(list[9])} runs CheckTextureOverride on ps-t0 for every matching shader`, fix: null }]);
   }
+  // `?problems=300`: the copies of the demo's mods each have one of four things wrong
+  for (const [i, m] of list.entries()) {
+    if (!m.id.includes("x")) continue;
+    const ini = iniOf(m);
+    add(m, i % 4 === 0 ? [{ kind: "missing_file", severity: "warn", ini, detail: `${ini} needs Textures/Body.dds, which isn't in the mod folder, so that part can look wrong in game`, fix: { kind: "point", ini, from: "Body.dds", to: "Textures/Body.dds", inis: [] } }]
+      : i % 4 === 1 ? [{ kind: "open_if", severity: "warn", ini, detail: `[CommandListBody] in ${ini} has an if that never ends, so the loader ignores the condition and hidden parts show`, fix: { kind: "endif", ini, from: null, to: null, inis: [] } }]
+      : i % 4 === 2 ? [{ kind: "bad_ini", severity: "bad", ini, detail: `${ini} is empty, so the game loads nothing from this mod`, fix: null }]
+      : [{ kind: "global_trigger", severity: "warn", ini, detail: `The mod costs FPS everywhere in the game, not only while the model is on screen. [ShaderRegexBody] in ${ini} runs CheckTextureOverride on ps-t0 for every matching shader`, fix: null }]);
+  }
+  if (list[9]) add(list[9], [{ kind: "open_if", severity: "warn", ini: iniOf(list[9]), detail: `[CommandListBody] in ${iniOf(list[9])} has an if that never ends, so the loader ignores the condition and hidden parts show`,
+    fix: { kind: "endif", ini: iniOf(list[9]), from: null, to: null, inis: [] } }]);
   if (list[4]) {
     // a Genshin mod that sets textures by slot and never calls ORFix: one click adds the call (lint_fix drops it)
     const orfix = game === "gi" && scenario().newChecks;
     add(list[4], [
       { kind: "no_key", detail: `[KeySwap] in ${iniOf(list[4])} has no key line, so it does nothing`, ini: iniOf(list[4]), severity: "info", fix: null },
       ...(orfix ? [{ kind: "missing_orfix", severity: "warn", ini: iniOf(list[4]),
-        detail: `${iniOf(list[4])} sets the textures of TextureOverrideBody and TextureOverrideHead by slot, and nothing in the mod calls ORFix. Outlines and reflections can show the wrong colors in game. Adding the call fixes it`,
+        detail: `Outlines and reflections of the mod can show the wrong colors in game. ${iniOf(list[4])} sets the textures of TextureOverrideBody and TextureOverrideHead by slot, and nothing in the mod calls ORFix. A fix adds the call`,
         fix: { kind: "orfix", ini: iniOf(list[4]), from: null, to: null, inis: [iniOf(list[4])] } }] : []),
     ]);
   }
@@ -158,36 +189,53 @@ const fixBackups = new Map<string, string>();
 const fixerFiles = new Map<string, FixerFile[]>();
 /** Fixers the player said yes to in the demo: "<game>|<fileId>". */
 const fixerYes = new Set<string>();
-const FIXERS: Record<string, { version: string; tool: { name: string; url: string } }> = {
-  zzz: { version: "2.5", tool: { name: "ZZZ Mod Fixer", url: "https://github.com/Vonksdesu/ZZZ-Mod-Fixer" } },
-  ww: { version: "3.5", tool: { name: "Wuwa Mod Fixer", url: "https://github.com/Moonholder/Wuwa_Mod_Fixer" } },
-  hsr: { version: "2.3", tool: { name: "HSR Fix", url: "https://github.com/petrascyll/hsr-scripts" } },
-  gi: { version: "4.3", tool: { name: "Fix All Character Mods", url: "https://gamebanana.com/tools/16433" } },
+const FIXERS: Record<string, { version: string; tool: ToolLink }> = {
+  zzz: { version: "2.5", tool: { name: "ZZZ Mod Fixer", url: "https://github.com/Vonksdesu/ZZZ-Mod-Fixer", by: "Vonksdesu" } },
+  ww: { version: "3.5", tool: { name: "Wuwa Mod Fixer", url: "https://github.com/Moonholder/Wuwa_Mod_Fixer", by: "Moonholder", support: "https://ko-fi.com/moonholder" } },
+  hsr: { version: "2.3", tool: { name: "Another v3.3 HSR Fix", url: "https://gamebanana.com/tools/19559", by: "petrascyll" } },
+  gi: { version: "4.3", tool: { name: "Fix All Character Mods", url: "https://gamebanana.com/tools/16433", by: "SilentNightSound, Gustav0_", support: "https://ko-fi.com/silentnightsound" } },
 };
 
 function demoHealth(game: string): ModHealthRow[] {
   const f = FIXERS[game];
-  if (!f) return [];
+  if (!f || problemsAsked === 0) return [];
   const list = modsOf(game);
   const out: ModHealthRow[] = [];
   const broken = list[5], stuck = list[6], old = list[7], remade = list[8];
   const who = (m: ModEntry) => m.character ?? "the character";
+  const needs = (m: ModEntry) => `A free program, ${f.tool.name}, may repair it for ${who(m)}'s ${f.version} change`;
   // Star Rail's swaps come from the assets history nobody checked against a fixer, and no fixer run has been checked on
   // a real mod (fixes.rs `reviewed`), so those show as possible fixes
-  const more = { needsAuthor: false, tried: null, reviewed: game !== "hsr" };
+  const more = { needsAuthor: false, tried: null, reviewed: game !== "hsr", credits: game === "gi" ? [f.tool] : [] };
   const unchecked = { needsAuthor: false, tried: null, reviewed: false };
   if (broken) {
     out.push(fixDone.has(`${game}|${broken.id}`)
       ? { modId: broken.id, name: broken.name, enabled: broken.enabled, status: "fixed", reasons: ["gachamod swapped the outdated hashes"], since: null, tool: null, swaps: 0, ...more }
-      : { modId: broken.id, name: broken.name, enabled: broken.enabled, status: "broken", reasons: [`Uses ${who(broken)}'s Body hash from before ${f.version}`, `Uses ${who(broken)}'s Hair hash from before ${f.version}`], since: f.version, tool: null, swaps: 3, ...more });
+      : { modId: broken.id, name: broken.name, enabled: broken.enabled, status: "broken", reasons: [`The mod still points to ${who(broken)}'s old Body and Hair from before ${f.version}, so those parts don't show (hashes)`], since: f.version, tool: null, swaps: 3, ...more, votes: demoVotes(41, 4) });
   }
+  if (problemsAsked === 1) return out;
   if (stuck) {
     out.push(fixDone.has(`${game}|${stuck.id}`)
       ? { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "fixed", reasons: [`${f.tool.name} fixed it`], since: null, tool: null, swaps: 0, ...more }
-      : { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(stuck)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, ...unchecked });
+      : { modId: stuck.id, name: stuck.name, enabled: stuck.enabled, status: "unfixable", reasons: [needs(stuck)], since: f.version, tool: f.tool, swaps: 0, ...unchecked });
+  }
+  // a bigger game has one of everything: a checked fix, only a possible one, one the fixer left broken, one nobody has a
+  // fix for, and one whose model changed, each on a mod without an update
+  const row = (i: number, over: Partial<ModHealthRow>) => {
+    const m = list[i];
+    if (!m || problemsAsked === 1) return;
+    out.push(fixDone.has(`${game}|${m.id}`) ? { modId: m.id, name: m.name, enabled: m.enabled, status: "fixed", reasons: ["gachamod swapped the outdated hashes"], since: null, tool: null, swaps: 0, ...more }
+      : { modId: m.id, name: m.name, enabled: m.enabled, status: "broken", reasons: [`The mod still points to ${who(m)}'s old Body from before ${f.version}, so that part doesn't show (hash)`], since: f.version, tool: null, swaps: 0, ...more, ...over });
+  };
+  if (list.length > 21) {
+    row(17, { swaps: 5, reviewed: false, votes: demoVotes(12, 33) });
+    row(16, { status: "unfixable", tool: f.tool, reviewed: false, votes: demoVotes(27, 3), reasons: [needs(list[16]!)] });
+    row(18, { status: "unfixable", tool: f.tool, reviewed: false, tried: { tool: f.tool.name, at: demoNow() - 86_400, changed: 2 }, reasons: [needs(list[18]!)] });
+    row(11, { status: "unfixable", reviewed: false, reasons: ["The mod still points to a part from before 1.4, so that part doesn't show (hash)"], since: "1.4" });
+    row(21, { status: "unfixable", tool: f.tool, reviewed: false, needsAuthor: true, reasons: [`The ${f.version} update changed ${who(list[21]!)}'s model, so this mod needs an update from the author`] });
   }
   // one the fixer finds nothing in, and one whose model the game changed
-  if (old) out.push({ modId: old.id, name: old.name, enabled: old.enabled, status: "unfixable", reasons: [`Needs ${f.tool.name} for ${who(old)}'s ${f.version} change`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: false, tried: fixTried.get(`${game}|${old.id}`) ?? null, reviewed: false });
+  if (old) out.push({ modId: old.id, name: old.name, enabled: old.enabled, status: "unfixable", reasons: [needs(old)], since: f.version, tool: f.tool, swaps: 0, needsAuthor: false, tried: fixTried.get(`${game}|${old.id}`) ?? null, reviewed: false });
   if (remade) out.push({ modId: remade.id, name: remade.name, enabled: remade.enabled, status: "unfixable", reasons: [`The ${f.version} update changed ${who(remade)}'s model, so this mod needs an update from the author`], since: f.version, tool: f.tool, swaps: 0, needsAuthor: true, tried: fixTried.get(`${game}|${remade.id}`) ?? null, reviewed: false });
   return out;
 }
@@ -274,7 +322,7 @@ function demoPlan(r: PlanReq): ExportPlan {
 
 /** The sample file the demo opens when nothing was saved at that path: a link list a friend sent. */
 function samplePack(many = 0): DemoPack {
-  const lib = modsOf("zzz");
+  const lib = demoDb.stock.get("zzz") ?? modsOf("zzz");
   const base = lib.find(linkOf) ?? lib[0];
   // copies stand for mods the friend has and you don't: their own made-up GameBanana ids
   const copy = (m: ModEntry | undefined, patch: Partial<ModEntry>, gb: number) => (m ? [{
@@ -296,6 +344,9 @@ function samplePack(many = 0): DemoPack {
     }],
   };
 }
+
+/** What the core says about a file for a game without a Mods folder (pack.rs check_game). */
+const lacking = (name: string) => `This .gmod file is for ${name}, which isn't set up yet. Set it up in Settings, then open the file again`;
 
 function demoPackInspect(path: string): PackPreview {
   const pack = packs.get(path) ?? samplePack(Number(/(\d+) mods/.exec(path)?.[1] ?? 0));
@@ -320,8 +371,9 @@ function demoPackInspect(path: string): PackPreview {
     part.profiles.forEach((name, i) => profiles.push({
       game: part.game, name, icon: i === 0 ? "icon:moon" : null, color: i === 0 ? "#7a5cff" : null, description: null, active: i === 0, mods: part.mods.length,
     }));
-    games.push({ game: part.game, name: g?.name ?? part.game, ready: !!g?.modsDir, note: g?.modsDir ? null : `${g?.name ?? part.game} isn't set up here.`, mods: part.mods.length, profiles: part.profiles.length });
+    games.push({ game: part.game, name: g?.name ?? part.game, ready: !!g?.modsDir, note: g?.modsDir ? null : lacking(g?.name ?? part.game), mods: part.mods.length, profiles: part.profiles.length });
   }
+  if (!games.some((g) => g.ready)) throw { kind: "not_set_up", message: lacking(games[0]?.name ?? "") };
   const inside = mods.filter((m) => m.how === "inside");
   return {
     path, manifestOk: true, format: 2, game: pack.parts[0]?.game ?? "zzz", kind: pack.kind, title: pack.title, createdAt: demoNow() - 3600 * 5,
@@ -470,6 +522,7 @@ function demoEdit(game: string, id: string, label: string, change: (s: DemoKeys)
 const DEMO_COMBO = (v: string) => v.toLowerCase().split(/\s+/).filter((t) => t && !t.startsWith("no_")).sort().join(" ");
 
 function demoClashes(game: string): KeyClash[] {
+  if (problemsAsked !== null && problemsAsked < 2) return [];
   const lines: Array<{ combo: string; key: ClashKey }> = [];
   for (const m of modsOf(game).filter((x) => x.enabled)) {
     const k = demoModKeys(game, m.id);
@@ -488,7 +541,12 @@ function demoClashes(game: string): KeyClash[] {
     const real = others.some((o) => !(o.key.onScreen && l.key.onScreen) || (o.key.character !== null && o.key.character === l.key.character));
     if (real) groups.set(l.combo, [...(groups.get(l.combo) ?? []), l.key]);
   }
-  return [...groups.values()].map((keys) => ({ label: keys[0]!.label, keys })).sort((a, b) => b.keys.length - a.keys.length || a.label.localeCompare(b.label));
+  const fault = (k: ClashKey, all: ClashKey[]) => !k.onScreen || all.some((o) => o.onScreen && o.modId !== k.modId && o.character !== null && o.character === k.character);
+  return [...groups.values()].map((all) => {
+    const keys = all.filter((k) => fault(k, all)), named = new Set(keys.map((k) => k.modId));
+    const others = [...new Map(all.filter((k) => !named.has(k.modId)).map((k) => [k.modId, { modId: k.modId, name: k.name }])).values()];
+    return { label: all[0]!.label, keys, others };
+  }).sort((a, b) => b.keys.length - a.keys.length || a.label.localeCompare(b.label));
 }
 
 const NUMPAD_TO = [...["ctrl", "shift", "alt"].flatMap((m) => [8, 9, 11, 7].map((f) => `${m} VK_F${f}`)).filter((v) => v !== "alt VK_F9"), "VK_F8", "VK_F9", "VK_F11"];
@@ -523,16 +581,20 @@ async function demoFixerRun(game: unknown, fileId: unknown, modId: unknown): Pro
     if (m.id === list[7]?.id || m.id === list[8]?.id) {
       // the fixer finds nothing it knows in these two
       fixTried.set(key, { tool, at: demoNow(), changed: 0 });
+      demoNoteFix(g, m, `Ran ${tool} on ${m.name}`, null, [], tool);
       return { modId: m.id, name: m.name, changed: 0, stopped: false, output: "0 files updated", backup: null };
     }
     fixDone.add(key);
     const bid = `fix-${demoId()}`;
     fixBackups.set(bid, key);
+    demoNoteFix(g, m, `Ran ${tool} on ${m.name}`, bid, [iniOf(m), "Body.buf"], tool);
     return { modId: m.id, name: m.name, changed: 2, stopped: false, output: "Done",
       backup: { id: bid, game: g, modId: m.id, modDir: m.path, files: [iniOf(m)], created: [], label: `Ran ${tool} on ${m.name}`, at: demoNow() } };
 }
 
 export function registerModtoolsDemo() {
+  for (const game of demoDb.mods.keys()) demoCrowd(game);
+  if (!demoDb.settings.has("fixes.runs")) demoDb.settings.set("fixes.runs", demoRuns());
   registerDemo({
     keys_list: async ({ game, id }) => { await demoWait(120); return demoModKeys(String(game), String(id)); },
     keys_rebind: async ({ game, id, target, binding }) => {
@@ -644,6 +706,7 @@ export function registerModtoolsDemo() {
         if (fixDone.has(swapped)) fixDone.delete(swapped); else fixDone.add(swapped);
         const bid = `fix-${demoId()}`;
         fixBackups.set(bid, swapped);
+        demoRestored(String(id), bid);
         const [game, modId] = swapped.split("|") as [string, string];
         return { id: bid, game, modId, modDir: "", files: [], created: [], label: "", at: demoNow() };
       }
@@ -659,10 +722,14 @@ export function registerModtoolsDemo() {
         if (lintFixed.has(fixed)) lintFixed.delete(fixed); else lintFixed.add(fixed);
         const bid = `lint-${demoId()}`;
         lintBackups.set(bid, fixed);
+        demoRestored(String(id), bid);
         const [game, modId] = fixed.split("|") as [string, string];
         return { id: bid, game, modId, modDir: "", files: [], created: [], label: "", at: demoNow() };
       }
       const snap = snapshots.get(String(id));
+      // one from before this page load, in the history only
+      const bidOld = `old-back-${demoId()}`;
+      if (!snap && demoRestored(String(id), bidOld)) return { id: bidOld, game: "", modId: "", modDir: "", files: [], created: [], label: "", at: demoNow() };
       if (!snap) return { id: `${String(id)}-before`, game: "", modId: "", modDir: "", files: [], created: [], label: "", at: demoNow() };
       const [game, modId] = snap.at.split("|") as [string, string];
       const now = keyState.get(snap.at);
@@ -712,7 +779,7 @@ export function registerModtoolsDemo() {
       const n = (hashes as string[]).length;
       return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: ["mod.ini"], created: [], label: `Took ${n === 1 ? "1 shared part" : `${n} shared parts`} out of ${m.name}`, at: demoNow() };
     },
-    lint_scan: async ({ game }) => { await demoCount("lint_scan", (demoDb.mods.get(String(game)) ?? []).length, 300); return demoLint(String(game)); },
+    lint_scan: async ({ game }) => { await demoCount("lint_scan", (demoDb.mods.get(String(game)) ?? []).length, 300); return demoLint(String(game)).map((m) => ({ ...m, votes: { point: demoVotes(130, 9) } })); },
     lint_fix: async ({ game, id, fix }) => {
       await demoWait(220);
       const m = findMod(String(game), String(id));
@@ -723,7 +790,9 @@ export function registerModtoolsDemo() {
       const bid = `lint-${demoId()}`;
       lintBackups.set(bid, key);
       const label = f.kind === "keep" ? `Kept ${f.ini} on and turned off ${f.inis.length - 1} others` : f.kind === "orfix" ? `Added the ORFix call to ${f.ini}`
+        : f.kind === "declare" ? `Set up the missing variables in ${f.ini}` : f.kind === "endif" ? `Closed the open if in ${f.ini}` : f.kind === "rename" ? `Gave the second sections in ${f.ini} their own names`
         : f.kind === "copies" ? (f.inis.length === 1 ? `Turned off the old copy ${f.ini}` : `Turned off ${f.inis.length} old copies`) : `${f.ini} now uses ${(f.to ?? "").replace(/\\/g, "/")}`;
+      demoNoteFix(String(game), m, label, bid, f.kind === "copies" ? f.inis : [f.ini ?? ""]);
       // an ini edit needs the reload key, like the backend's: the steady line asks for it
       demoChanged(String(game));
       return { id: bid, game: String(game), modId: m.id, modDir: m.path, files: [f.ini ?? ""], created: f.kind === "copies" ? f.inis.map((i) => `DISABLED_${i}`) : [], label, at: demoNow() };
@@ -743,13 +812,14 @@ export function registerModtoolsDemo() {
         mods: merged!.variants.map((v) => v.name), on: m.enabled ? on.name : null, copiedFiles: merged!.copyFiles, copiedBytes: merged!.copyBytes, notes: [],
       };
     },
-    fixes_remote_refresh: () => false,
     fixes_info: async ({ game }): Promise<FixInfo> => {
       await demoWait(80);
       const f = FIXERS[String(game)];
       return {
         game: String(game), currentVersion: f ? "3.3" : "", pairs: f ? 778 : 0,
-        sources: f ? [{ id: "demo", name: f.tool.name, author: "The community", url: f.tool.url, license: "MIT", checked: "2026-11-13", used: "data and rules", reviewed: game === "hsr" ? "" : "The fixer's own data, taken as it is", tested: "" }] : [],
+        sources: f ? [{ id: "demo", name: f.tool.name, author: f.tool.by ?? "", support: f.tool.support, url: f.tool.url, license: "MIT", checked: "2026-11-13", used: "data and rules", reviewed: game === "hsr" ? "" : "The fixer's own data, taken as it is", tested: "" }] : [],
+        fixer: f?.tool ?? null,
+        credits: game === "ef" ? [{ name: "EFMI - Version 1.1 Fix", url: "https://gamebanana.com/tools/22185", by: "Gustav0_", support: "https://ko-fi.com/gustav0_" }] : f && game === "gi" ? [f.tool] : [],
       };
     },
     fixes_health: async ({ game }) => { await demoCount("fixes_health", (demoDb.mods.get(String(game)) ?? []).length, 240); return demoHealth(String(game)); },
@@ -762,15 +832,28 @@ export function registerModtoolsDemo() {
         if (m.noAutoFix && (ids as string[]).length > 1) { out.skipped.push({ modId: m.id, name: m.name, reason: "Excluded from automatic fixes" }); continue; }
         if (row.status === "unfixable") { out.skipped.push({ modId: m.id, name: m.name, reason: row.reasons[0] ?? "" }); continue; }
         if (row.status !== "broken") continue;
+        await demoWait(120);
         const key = `${g}|${m.id}`;
         fixDone.add(key);
         const bid = `fix-${demoId()}`;
         fixBackups.set(bid, key);
-        out.changed.push({ modId: m.id, name: m.name, backup: { id: bid, game: g, modId: m.id, modDir: m.path, files: [iniOf(m)], created: [], label: `Fixed ${m.name} for the game update (3 hashes)`, at: demoNow() } });
+        const label = `Fixed ${m.name} for the game update (${row.swaps} hashes)`;
+        demoNoteFix(g, m, label, bid, [iniOf(m)]);
+        out.changed.push({ modId: m.id, name: m.name, backup: { id: bid, game: g, modId: m.id, modDir: m.path, files: [iniOf(m)], created: [], label, at: demoNow() } });
       }
       // one reload for the whole batch, asked for by the steady line, never pressed
       if (out.changed.length) demoChanged(g);
       return out;
+    },
+    fixes_history: async ({ game }) => { await demoCount("fixes_history", 40, 200); return demoHistory(String(game)); },
+    fixes_vote: async ({ game, id, works }) => { await demoWait(60); demoVote(String(game), Number(id), works as boolean | null); },
+    fixes_question: async ({ game, id }) => { await demoWait(60); return demoQuestion(String(game), String(id)); },
+    fixes_question_close: ({ game, id }) => { demoPutAway(String(game), Number(id)); },
+    fixes_facts: async ({ game, id }) => {
+      await demoWait(300);
+      const m = demoHistory(String(game)).find((x) => x.id === id) ?? fail("invalid", "That fix isn't in the history any more");
+      const mod = modsOf(String(game)).find((x) => x.id === m.modId);
+      return { fix: m.what.replaceAll(m.name, "the mod"), tool: m.tool, at: m.at, files: m.files, gameVersion: "3.3", modPage: mod?.source?.modId ?? null, modFile: null, hashesBefore: ["7a8b9c0d", "1f2e3d4c"], hashesAfter: ["0c1d2e3f", "99aabbcc"], hashes: [] };
     },
     fixers_list: async ({ game }) => { await demoWait(60); return fixerFiles.get(String(game)) ?? []; },
     fixers_github: async ({ game, source, tool }) => {
@@ -784,7 +867,7 @@ export function registerModtoolsDemo() {
     fixers_remove: async ({ game, fileId }) => { fixerFiles.set(String(game), (fixerFiles.get(String(game)) ?? []).filter((x) => x.fileId !== fileId)); },
     fixers_question: async ({ game, fileId }): Promise<FixerQuestion | null> => {
       await demoWait(60);
-      return fixerYes.has(`${game}|${fileId}`) ? null : { print: `${game}|${fileId}`, changed: false, admin: false };
+      return fixerYes.has(`${game}|${fileId}`) ? null : { print: `${game}|${fileId}`, changed: false, admin: false, votes: demoVotes(27, 3) };
     },
     fixers_allow: async ({ print }) => { fixerYes.add(String(print)); },
     fixers_stop_waiting: async () => {},
@@ -830,32 +913,34 @@ export function registerModtoolsDemo() {
     imm_detect: async (): Promise<ImmInfo> => {
       await demoWait(150);
       return {
-        found: true, dir: "%LOCALAPPDATA%\\Integrated Mod Manager (IMM)",
+        found: scenario().imm || !firstScenario, dir: "%LOCALAPPDATA%\\Integrated Mod Manager (IMM)",
         games: [
           { game: "zzz", config: "configZZ.json", mods: 23, enabled: 9, withSource: 18 },
           { game: "gi", config: "configGI.json", mods: 7, enabled: 3, withSource: 7 },
-        ].filter((g) => scenario().imm && !immMoved.has(g.game)),
+        ].map((g) => (firstScenario ? { ...g, mods: demoHas(g.game, "imm").length } : g)).filter((g) => scenario().imm && !immMoved.has(g.game)),
         running: false,
       };
     },
     imm_takeover: async ({ game }): Promise<ImportResult> => {
       await demoWait(1400);
       immMoved.add(String(game));
+      const came = demoBroughtIn(String(game), "imm");
       demoLog(`IMM takeover (${String(game)}): moved the mods to Mods/<Character>/<mod>, 2 restore points left`);
-      const n = game === "gi" ? 7 : 23;
-      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from Integrated Mod Manager`] };
+      const n = firstScenario ? came.length : game === "gi" ? 7 : 23;
+      return { added: firstScenario ? came : Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from Integrated Mod Manager`] };
     },
     nrmm_detect: async (): Promise<NrmmInfo> => {
       await demoWait(150);
-      const games = [{ game: "zzz" as const, groups: 4, mods: 15, showing: 3 }].filter((g) => scenario().nrmm && !nrmmMoved.has(g.game));
+      const games = [{ game: "zzz" as const, groups: 4, mods: firstScenario ? demoHas("zzz", "nrmm").length : 15, showing: 3 }].filter((g) => scenario().nrmm && !nrmmMoved.has(g.game));
       return { found: true, settings: "%APPDATA%\\com.aglg\\No Reload Mod Manager\\shared_preferences.json", games, running: false };
     },
     nrmm_takeover: async ({ game }): Promise<ImportResult> => {
       await demoWait(1400);
       nrmmMoved.add(String(game));
+      const came = demoBroughtIn(String(game), "nrmm");
       demoLog(`NRMM takeover (${String(game)}): 4 groups, inis put back from .ini_managed_backup, _MANAGED_ sent to the trash`);
-      const n = 15;
-      return { added: Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from No Reload Mod Manager`] };
+      const n = firstScenario ? came.length : 15;
+      return { added: firstScenario ? came : Array.from({ length: n }, demoId), replaced: [], skipped: 0, profileId: null, profiles: [], queued: 0, missing: [], stopped: false, on: [], offer: null, turnedOff: [], undo: [], notes: [`Moved ${n} mods from No Reload Mod Manager`] };
     },
   });
 }

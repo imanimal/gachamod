@@ -10,8 +10,10 @@
 //   target/release/bundle/nsis/gachamod_<version>_x64-setup.exe   NSIS's installer, which updates run
 //   target/release/bundle/setup/gachamod-setup.exe                 what people download: gachamod setup (src-setup)
 //                                                                  with that installer inside (src-setup/src/payload.rs)
-// The NSIS installer also puts setup.exe next to gachamod for repair and uninstall (src-tauri/windows/hooks.nsh).
+// The NSIS installer also puts setup.exe next to gachamod for repair and uninstall (src-tauri/windows/hooks.nsh), and
+// gachamod-cli.exe, the command line (src-tauri/src/bin): the app's second program, which Tauri packs in by itself.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -62,18 +64,25 @@ const setupExe = at("target/setup/gachamod-setup.exe");
 const forNsis = at("target/gachamod-setup/setup.exe");
 mkdirSync(at("target/gachamod-setup"), { recursive: true });
 copyFileSync(setupExe, forNsis);
+// gachamod knows its own setup.exe by this and gives no other one administrator rights (src-tauri/src/own_setup.rs), so
+// nothing may change setup.exe from here on. Code signing would go before this line
+buildEnv.GACHAMOD_SETUP_SHA256 = createHash("sha256").update(readFileSync(forNsis)).digest("hex");
 
 // ── gachamod and its NSIS installer ──
 
 const status = run("npx", tauriArgs);
 rmSync(forNsis, { force: true });
 if (status !== 0) process.exit(status);
+// whoever gets this installer is a player, also without a release
+if (run("node", ["scripts/no-testing.mjs", "dist"]) !== 0) stop("Players would get the testing tools (above).");
+if (!readFileSync(at("target/release/gachamod.exe")).includes(buildEnv.GACHAMOD_SETUP_SHA256)) stop("gachamod.exe doesn't know the setup.exe it ships with (GACHAMOD_SETUP_SHA256).");
 
 // ── the download: setup with the installer inside ──
 
 const version = JSON.parse(readFileSync(at("src-tauri/tauri.conf.json"), "utf8")).version;
 const nsisFile = at(`target/release/bundle/nsis/gachamod_${version}_x64-setup.exe`);
 if (!existsSync(nsisFile)) stop(`tauri build didn't make ${nsisFile}.`);
+if (!readFileSync(at("target/release/nsis/x64/installer.nsi"), "utf8").includes("gachamod-cli.exe")) stop("The installer was made without gachamod-cli.exe, the command line.");
 const nsis = readFileSync(nsisFile);
 const meta = Buffer.from(JSON.stringify({ version, appSize: statSync(at("target/release/gachamod.exe")).size }));
 const trailer = Buffer.alloc(24);

@@ -11,6 +11,7 @@ import { installTelemetry } from "./lib/telemetry";
 import { installRenderWatch } from "./lib/renderWatch";
 import { installNextStart } from "./splash/nextStart";
 import { inTauri, isMenuWindow } from "./lib/tauri";
+import { CAN_TEST } from "./lib/testing";
 import { matchSheets, previewThemes } from "./lib/themeSheets";
 import { keptGame, onReplayWait, startSplash } from "./splash/splash";
 import { track } from "./lib/activity";
@@ -50,7 +51,7 @@ const loadApp = () => Promise.all([import("./App").catch((e: unknown) => ({ App:
 
 export async function boot() {
   // outside Tauri (npm run dev in a browser) the demo backend answers every call; a Tauri release build leaves it out
-  if (!(import.meta.env.PROD && import.meta.env.TAURI_ENV_PLATFORM) && !inTauri()) (await import("./lib/demo")).installDemo();
+  if (CAN_TEST && !inTauri()) (await import("./lib/demo")).installDemo();
   // loading it goes on while the rest of this waits for its answers
   const app = !keptGame() || isMenuWindow() || location.hash === "#kit" ? null : loadApp();
   app?.catch(() => {});
@@ -79,8 +80,11 @@ export async function boot() {
     createRoot(root()).render(<StrictMode><m.Overlay /></StrictMode>);
     return;
   }
-  // the developer console on Shift+` (src/dev/console), in every build; backend calls and gachamod.log lines are recorded only while it's turned on
-  void import("./dev/console/Console").then((c) => c.mountConsole()).catch(() => {});
+  if (CAN_TEST) {
+    void import("./dev/testingSwitch").then((s) => s.installTestingSwitch()).catch(() => {});
+    // the developer console on Shift+` (src/dev/console); backend calls and gachamod.log lines are recorded only while it's turned on
+    void import("./dev/console/Console").then((c) => c.mountConsole()).catch(() => {});
+  }
   await adoptSetupGames();
   // a first start's opening is its game's own (any other start's is playing since main.tsx)
   startSplash();

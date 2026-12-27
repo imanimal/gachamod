@@ -13,15 +13,27 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
+/// What gachamod may touch in a game's folder for mods with a program: the same file gachamod itself goes by.
+#[allow(dead_code)]
+#[path = "../../crates/gacha-core/src/paks/code/guard.rs"]
+mod code_guard;
+mod files;
 mod games;
 mod jobs;
+mod leave;
 mod look;
 mod payload;
+/// The same file as gachamod's own: what its mods put outside Mods comes out by one rule.
+#[path = "../../crates/gacha-core/src/placed/out.rs"]
+#[allow(dead_code)]
+mod placed;
 mod sys;
 
+use gacha_trust::Folder;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::os::windows::process::CommandExt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +45,7 @@ struct Setup {
     payload: Option<payload::Payload>,
     mode: &'static str,
     look: Value,
-    /// This run's scratch folder in %TEMP%: the unpacked installer, a download, the web view's files.
+    /// This run's folder in %TEMP% for the web view's files. No program starts from it.
     temp: PathBuf,
     /// The install folder that repair and uninstall work on.
     dir: Option<PathBuf>,
@@ -42,7 +54,6 @@ struct Setup {
     started: AtomicBool,
 }
 
-const TEMP_PREFIX: &str = "gachamod-setup-";
 /// A quiet update (`--quiet`) the page hasn't started this long after setup opened shows the window, so an update that
 /// can't get going doesn't sit there unseen.
 const QUIET_START: Duration = Duration::from_secs(20);
@@ -51,9 +62,10 @@ fn main() {
     // keeps the marks whole in the exe, where gachamod looks for them
     std::hint::black_box(cli::APPLY_MARK);
     std::hint::black_box(cli::APPLY_QUIET_MARK);
+    let own = payload::own_exe();
     let cli = cli::parse();
-    let payload = payload::find();
-    sweep_old_temp();
+    let payload = own.as_ref().and_then(payload::find);
+    gacha_trust::sweep();
 
     // scripts, other installers and NSIS's own reinstall page: NSIS switches go to NSIS, no window
     if cli.nsis {
@@ -63,12 +75,12 @@ fn main() {
     // the copy in the install folder can't replace or delete itself, so the window runs from a copy in %TEMP%
     if payload.is_none() && cli.from.is_none() {
         if let Some(here) = install_folder_of_self() {
-            if relaunch_from_temp(&here).is_ok() { return; }
+            if own.as_ref().is_some_and(|o| relaunch_from_temp(o, &here).is_ok()) { return; }
         }
     }
 
-    let temp = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&temp);
+    drop(own);
+    let temp = Folder::in_temp().map(Folder::keep).unwrap_or_else(|_| std::env::temp_dir().join(format!("gachamod-setup-{}", std::process::id())));
     let dir = cli.from.clone().or_else(|| sys::installed().map(|i| i.dir));
     let mode = if cli.apply.is_some() { "apply" } else if cli.uninstall { "uninstall" } else if cli.repair { "repair" } else if payload.is_some() { "install" } else { "maintain" };
 
@@ -78,7 +90,8 @@ fn main() {
             let _ = std::fs::remove_dir_all(&temp);
             std::process::exit(plain_update(&cli, exe, dir.as_deref()));
         }
-        std::process::exit(plain_windows(payload.as_ref(), dir.as_deref(), &temp, cli.uninstall));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::process::exit(plain_windows(payload.as_ref(), dir.as_deref(), cli.uninstall));
     }
 
     let look = if mode == "install" { look::for_install(cli.theme.as_deref()) } else { look::for_maintenance(cli.theme.as_deref()) };
@@ -92,42 +105,21 @@ fn install_folder_of_self() -> Option<PathBuf> {
     dir.join("uninstall.exe").exists().then(|| dir.to_path_buf())
 }
 
-fn relaunch_from_temp(here: &Path) -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let copy_dir = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}-run", std::process::id()));
-    std::fs::create_dir_all(&copy_dir)?;
-    let copy = copy_dir.join("gachamod-setup.exe");
-    std::fs::copy(&exe, &copy)?;
-    Command::new(&copy).args(std::env::args_os().skip(1)).arg("--from").arg(here).spawn()?;
+fn relaunch_from_temp(own: &File, here: &Path) -> std::io::Result<()> {
+    let mut bytes = Vec::new();
+    let mut own = own;
+    own.seek(SeekFrom::Start(0))?;
+    own.read_to_end(&mut bytes)?;
+    let folder = Folder::new()?;
+    let copy = folder.put("gachamod-setup.exe", &bytes)?;
+    Command::new(copy.path()).args(std::env::args_os().skip(1)).arg("--from").arg(here).spawn()?;
+    folder.keep();
     Ok(())
-}
-
-/// A folder this program made in %TEMP%.
-fn ours(dir: &Path) -> bool {
-    dir.parent().is_some_and(|p| p == std::env::temp_dir().as_path() || p == std::env::temp_dir().canonicalize().unwrap_or_default())
-        && dir.file_name().is_some_and(|n| n.to_string_lossy().starts_with(TEMP_PREFIX))
-}
-
-/// Remove scratch folders older than a day that an earlier run couldn't (a crash, a PC turned off).
-fn sweep_old_temp() {
-    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
-    let day = Duration::from_secs(24 * 3600);
-    for e in rd.flatten() {
-        if !e.file_name().to_string_lossy().starts_with(TEMP_PREFIX) { continue; }
-        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
-        if old { let _ = std::fs::remove_dir_all(e.path()); }
-    }
 }
 
 /// `gachamod-setup.exe /S` and friends: run the installer inside with the same switches and pass on its exit code.
 fn pass_to_installer(p: &payload::Payload) -> i32 {
-    let temp = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}", std::process::id()));
-    let exe = temp.join(format!("gachamod_{}_setup.exe", p.meta.version));
-    let code = std::fs::create_dir_all(&temp).and_then(|_| p.extract(&exe))
-        .and_then(|_| Command::new(&exe).raw_arg(cli::nsis_tail()).status())
-        .map(|s| s.code().unwrap_or(2)).unwrap_or(2);
-    let _ = std::fs::remove_dir_all(&temp);
-    code
+    jobs::Installer::inside(p).map_or(2, |i| i.run(&cli::nsis_tail()))
 }
 
 /// The installed setup.exe given NSIS switches: Windows' uninstall entry points here, so scripts that add /S and
@@ -135,15 +127,16 @@ fn pass_to_installer(p: &payload::Payload) -> i32 {
 /// wait for it, and the folder is tidied afterwards.
 fn pass_to_uninstaller(cli: &cli::Cli) -> i32 {
     let Some(dir) = cli.from.clone().or_else(install_folder_of_self) else { return 2 };
-    let un = dir.join("uninstall.exe");
-    if !un.exists() { return 2; }
+    if jobs::uninstaller(&dir).is_none() { return 2; }
     let mut tail = cli::nsis_tail();
     let in_place = tail.contains("_?=");
     if !in_place { tail = format!("{tail} _?={}", dir.display()).trim().to_string(); }
-    let code = Command::new(&un).raw_arg(&tail).status().map(|s| s.code().unwrap_or(2)).unwrap_or(2);
+    let code = jobs::run_uninstaller(&dir, &tail).ok().flatten().unwrap_or(2);
     if !in_place && code == 0 && !dir.join(sys::APP_EXE).exists() {
-        let _ = std::fs::remove_file(&un);
-        sys::clean_after_exit(&[], &[dir.join("setup.exe")], &[dir]);
+        files::clear(&dir, &["uninstall.exe"]);
+        // setup.exe can be this program, which can't be deleted while it runs
+        let own: Vec<_> = Some(dir.join("setup.exe")).filter(|f| files::ours(f)).into_iter().collect();
+        sys::clean_after_exit(&[], &own, &[dir]);
     }
     code
 }
@@ -154,8 +147,7 @@ fn pass_to_uninstaller(cli: &cli::Cli) -> i32 {
 fn plain_update(c: &cli::Cli, exe: &Path, dir: Option<&Path>) -> i32 {
     let mut args = String::from(if c.quiet { "/S /UPDATE" } else { "/P /UPDATE" });
     if c.open && !c.open_background { args.push_str(" /R"); }
-    let code = if jobs::verify_file(exe, c.sig.as_deref()).is_err() { 2 }
-        else { Command::new(exe).raw_arg(&args).status().map(|s| s.code().unwrap_or(2)).unwrap_or(2) };
+    let code = jobs::Installer::update(exe, c.sig.as_deref()).map_or(2, |i| i.run(&args));
     if let Some(app) = dir.map(|d| d.join(sys::APP_EXE)).filter(|_| c.open_background) {
         let _ = if code == 0 { sys::launch_background(&app) } else { sys::launch(&app) };
     }
@@ -164,16 +156,12 @@ fn plain_update(c: &cli::Cli, exe: &Path, dir: Option<&Path>) -> i32 {
 
 /// Without WebView2: NSIS's own installer or uninstaller windows. Anything else (Windows' Modify button, a repair)
 /// opens the latest release, whose setup has the newest installer inside, which also installs WebView2.
-fn plain_windows(payload: Option<&payload::Payload>, dir: Option<&Path>, temp: &Path, uninstall: bool) -> i32 {
+fn plain_windows(payload: Option<&payload::Payload>, dir: Option<&Path>, uninstall: bool) -> i32 {
     if let Some(p) = payload {
-        let exe = temp.join(format!("gachamod_{}_setup.exe", p.meta.version));
-        let code = p.extract(&exe).and_then(|_| Command::new(&exe).status()).map(|s| s.code().unwrap_or(2)).unwrap_or(2);
-        let _ = std::fs::remove_dir_all(temp);
-        return code;
+        return jobs::Installer::inside(p).map_or(2, |i| i.run(""));
     }
-    let _ = std::fs::remove_dir_all(temp);
-    if let Some(un) = dir.map(|d| d.join("uninstall.exe")).filter(|u| uninstall && u.exists()) {
-        return Command::new(un).status().map(|s| s.code().unwrap_or(2)).unwrap_or(2);
+    if let Some(dir) = dir.filter(|d| uninstall && jobs::uninstaller(d).is_some()) {
+        return jobs::run_uninstaller(dir, "").ok().flatten().unwrap_or(2);
     }
     sys::open_url(&format!("{}/releases/latest", jobs::HOMEPAGE));
     0
@@ -189,12 +177,14 @@ fn run(s: Setup) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(s)
-        .invoke_handler(tauri::generate_handler![info, data_size, found_games, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer, keep_lang])
+        .invoke_handler(tauri::generate_handler![info, data_size, install_dir, found_games, install, repair, update, apply, latest, uninstall, stop, open_app, open_page, open_folder, open_recycle_bin, plain_installer, keep_lang])
         .setup(move |app| {
             // the page opens in gachamod's language (src/lib/i18n reads it from here)
             let init = format!("window.__GM_SETUP__ = {};", json!({ "look": look, "lang": look::app_lang() }));
             let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("setup.html".into()))
                 .title(title)
+                // until the page draws: a webview is white by itself
+                .background_color(tauri::window::Color(0x0c, 0x0e, 0x13, 0xff))
                 .inner_size(800.0, 520.0)
                 .resizable(false)
                 .maximizable(false)
@@ -227,13 +217,19 @@ fn run(s: Setup) {
         });
 }
 
-/// This run's scratch folder, and the copy of setup itself when it ran from %TEMP%, once the process has ended.
+/// This run's own folder, and the copy of setup itself when it ran from one, once the process has ended.
 fn clean_up(s: &Setup) {
     let mut trees = vec![s.temp.clone()];
     if s.cli.from.is_some() {
         if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-            if ours(&d) { trees.push(d); }
+            if gacha_trust::ours(&d) { trees.push(d); }
         }
+    }
+    if gacha_trust::elevated() {
+        // cmd can be led through a junction somebody puts in the way, so as administrator it only gets the folders nobody
+        // else can write to. The web view may still have files open here: a later setup sweeps those
+        for t in trees.iter().filter(|t| !gacha_trust::guarded(t)) { let _ = std::fs::remove_dir_all(t); }
+        trees.retain(|t| gacha_trust::guarded(t));
     }
     sys::clean_after_exit(&trees, &[], &[]);
 }
@@ -259,6 +255,12 @@ struct Info {
     running: bool,
     default_dir: String,
     data_dirs: Vec<String>,
+    /// The Mods folders in there, which stay.
+    own_mods: Vec<leave::OwnMods>,
+    /// ReShade in there stays too: XXMI loads it.
+    reshade_stays: bool,
+    /// The games with mods in them that gachamod can take out again, by id.
+    in_games: Vec<&'static str>,
     admin: bool,
     desktop: bool,
     quickstart: bool,
@@ -270,9 +272,11 @@ struct Info {
     games: Vec<games::Choice>,
 }
 
-#[tauri::command]
+/// On a thread of its own: it looks through the player's mods.
+#[tauri::command(async)]
 fn info(s: State<'_, Setup>) -> Info {
     let reg = sys::installed();
+    let data = sys::data_dirs();
     let installed = s.dir.clone().map(|dir| InstalledInfo {
         ok: dir.join(sys::APP_EXE).exists(),
         version: reg.as_ref().filter(|r| r.dir == dir).and_then(|r| r.version.clone()),
@@ -284,8 +288,11 @@ fn info(s: State<'_, Setup>) -> Info {
         payload: s.payload.is_some(),
         installed,
         running: s.dir.as_deref().is_some_and(sys::running_in),
-        default_dir: sys::default_dir().display().to_string(),
-        data_dirs: sys::data_dirs().iter().map(|d| d.display().to_string()).collect(),
+        default_dir: sys::usual_dir().display().to_string(),
+        data_dirs: data.iter().map(|d| d.display().to_string()).collect(),
+        own_mods: leave::own_mods(&data),
+        reshade_stays: leave::reshade_for_xxmi(&data).is_some(),
+        in_games: leave::in_games(&data, &leave::goes(&data).unwrap_or_default()),
         // on unless the player turned it off: gachamod reaches more games as administrator
         admin: sys::pref("admin").as_deref() == Some("1") || sys::pref("adminAsked").as_deref() != Some("1"),
         desktop: sys::pref("desktopShortcut").as_deref() != Some("0"),
@@ -312,8 +319,13 @@ async fn found_games() -> Result<Vec<&'static str>, String> {
 /// How much "delete gachamod's data" would move to the Recycle Bin, in bytes.
 #[tauri::command]
 async fn data_size() -> Result<u64, String> {
-    tauri::async_runtime::spawn_blocking(|| sys::data_dirs().iter().map(|d| sys::dir_size(d)).sum()).await.map_err(|e| e.to_string())
+    let goes = tauri::async_runtime::spawn_blocking(|| leave::goes(&sys::data_dirs()).map(|all| all.iter().map(|p| if p.is_dir() { sys::dir_size(p) } else { p.metadata().map_or(0, |m| m.len()) }).sum()));
+    goes.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
+
+/// Where gachamod goes when this folder is picked, for the page to show before anybody presses Install.
+#[tauri::command]
+fn install_dir(picked: String) -> String { files::install_dir(Path::new(picked.trim())).display().to_string() }
 
 struct Busy<'a>(&'a AtomicBool);
 impl<'a> Busy<'a> {
@@ -328,10 +340,9 @@ impl Drop for Busy<'_> { fn drop(&mut self) { self.0.store(false, Ordering::SeqC
 async fn install(app: AppHandle, s: State<'_, Setup>, opts: jobs::InstallOpts) -> Result<String, String> {
     let _busy = Busy::start(&s.busy)?;
     let p = s.payload.clone().ok_or("This setup has no installer inside it.")?;
-    let temp = s.temp.clone();
     // a fresh install hands the games picked on the card to gachamod's first start
     let picked = if sys::installed().is_none() { games::in_order(&opts.games) } else { vec![] };
-    let dir = tauri::async_runtime::spawn_blocking(move || jobs::install(&app, &p, &temp, &opts)).await.map_err(|e| e.to_string())??;
+    let dir = tauri::async_runtime::spawn_blocking(move || jobs::install(&app, &p, &opts)).await.map_err(|e| e.to_string())??;
     if !picked.is_empty() { games::leave_note(&picked); }
     Ok(dir.display().to_string())
 }
@@ -340,7 +351,7 @@ async fn install(app: AppHandle, s: State<'_, Setup>, opts: jobs::InstallOpts) -
 async fn repair(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
     let _busy = Busy::start(&s.busy)?;
     let dir = s.dir.clone().unwrap_or_else(sys::default_dir);
-    let dir = jobs::repair(app, s.payload.clone(), s.temp.clone(), dir).await?;
+    let dir = jobs::repair(app, s.payload.clone(), dir).await?;
     Ok(dir.display().to_string())
 }
 
@@ -349,7 +360,7 @@ async fn repair(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
 async fn update(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
     let _busy = Busy::start(&s.busy)?;
     let dir = s.dir.clone().ok_or("gachamod isn't installed.")?;
-    let dir = jobs::update(app, s.temp.clone(), dir).await?;
+    let dir = jobs::update(app, dir).await?;
     Ok(dir.display().to_string())
 }
 
@@ -379,10 +390,10 @@ async fn apply(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
 async fn latest() -> Result<jobs::Latest, String> { jobs::latest_version().await }
 
 #[tauri::command]
-async fn uninstall(app: AppHandle, s: State<'_, Setup>, delete_data: bool) -> Result<(), String> {
+async fn uninstall(app: AppHandle, s: State<'_, Setup>, delete_data: bool, take_mods: bool) -> Result<(), String> {
     let _busy = Busy::start(&s.busy)?;
     let dir = s.dir.clone().ok_or("gachamod isn't installed.")?;
-    tauri::async_runtime::spawn_blocking(move || jobs::uninstall(&app, &dir, delete_data)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || jobs::uninstall(&app, &dir, delete_data, take_mods)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -404,11 +415,12 @@ fn open_page(url: String) -> Result<(), String> {
     if sys::open_url(&url) { Ok(()) } else { Err("Windows couldn't open the page.".into()) }
 }
 
-/// Show one of gachamod's data folders in Explorer (the uninstall page lists them before offering to delete them).
+/// Show one of gachamod's data folders in Explorer, or a Mods folder in them (the uninstall page names them).
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
     let path = PathBuf::from(path);
-    if !sys::data_dirs().iter().any(|d| *d == path) { return Err("Only gachamod's data folders open from here.".into()); }
+    let data = sys::data_dirs();
+    if !data.contains(&path) && !leave::own_mods(&data).iter().any(|m| m.path == path) { return Err("Only gachamod's data folders open from here.".into()); }
     if !path.is_dir() { return Err("That folder isn't there.".into()); }
     if sys::open_url(&path.to_string_lossy()) { Ok(()) } else { Err("Windows couldn't open the folder.".into()) }
 }
@@ -422,17 +434,12 @@ fn open_recycle_bin() -> Result<(), String> {
 /// NSIS's own installer window, for someone who'd rather use it (or when this one fails). Setup closes once it ends.
 #[tauri::command]
 fn plain_installer(app: AppHandle, s: State<'_, Setup>) -> Result<(), String> {
-    let exe = if let Some(update) = s.cli.apply.clone() {
-        jobs::verify_file(&update, s.cli.sig.as_deref())?;
-        update
-    } else {
-        let p = s.payload.clone().ok_or("This setup has no installer inside it.")?;
-        let exe = s.temp.join(format!("gachamod_{}_setup.exe", p.meta.version));
-        p.extract(&exe).map_err(|e| format!("Couldn't unpack the installer: {e}"))?;
-        exe
+    let installer = match &s.cli.apply {
+        Some(update) => jobs::Installer::update(update, s.cli.sig.as_deref())?,
+        None => jobs::Installer::inside(s.payload.as_ref().ok_or("This setup has no installer inside it.")?)?,
     };
-    let mut child = Command::new(&exe).creation_flags(0).spawn().map_err(|e| format!("Couldn't start the installer: {e}"))?;
+    let mut child = installer.start("").map_err(|e| format!("Couldn't start the installer: {e}"))?;
     if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
-    std::thread::spawn(move || { let _ = child.wait(); app.exit(0); });
+    std::thread::spawn(move || { let _ = child.wait(); drop(installer); app.exit(0); });
     Ok(())
 }

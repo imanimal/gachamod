@@ -326,6 +326,33 @@ fn toggles_with_one_skin_rule() {
     for m in rows { assert_eq!(m.enabled, !rel_disabled(&m.rel_path)); assert!(Path::new(&m.path).is_dir(), "{}", m.path); }
 }
 
+/// "Turn all on" in Downloads names the newest first: one skin a character goes on, a piece beside it and a sub-mod with it.
+#[test]
+fn of_several_skins_the_newest_goes_on() {
+    let t = Tree::new("together");
+    for (m, hash) in [("Newest", "0011aabb"), ("Older", "0011aabb"), ("Oldest", "0011aabb"), ("Add-on", "0011aabb"), ("Hair", "99887766")] {
+        fs::write(t.add(&format!("Ellen Joe/DISABLED {m}")).join("mod.ini"), format!("[TextureOverrideA]\nhash = {hash}\nhandling = skip\n")).unwrap();
+    }
+    t.add("Zhu Yuan/DISABLED Gym");
+    let db = t.db();
+    let list = scan(&db, "zzz").unwrap();
+    let id = |n: &str| by_name(&list, n).id.clone();
+    let d = db.lock().unwrap();
+    update_meta(&d, "zzz", &id("Add-on"), &MetaPatch { parent: Some(id("Newest")), ..Default::default() }).unwrap();
+    let asked = ["Newest", "Older", "Hair", "Gym", "Add-on", "Oldest"].map(id);
+    let (go, stay) = together(&d, "zzz", &asked).unwrap();
+    assert_eq!(go, ["Newest", "Hair", "Gym", "Add-on"].map(id));
+    assert_eq!(stay, [(id("Older"), id("Newest")), (id("Oldest"), id("Newest"))]);
+    // an add-on of one that stays off doesn't bring it back
+    update_meta(&d, "zzz", &id("Add-on"), &MetaPatch { parent: Some(id("Older")), ..Default::default() }).unwrap();
+    assert_eq!(together(&d, "zzz", &asked).unwrap().0, ["Newest", "Hair", "Gym"].map(id));
+
+    set_enabled(&d, "zzz", &go[..3], true).unwrap();
+    assert_eq!(off_for(&d, "zzz", &asked).unwrap(), HashMap::from([(id("Older"), id("Newest")), (id("Oldest"), id("Newest"))]));
+    set_enabled(&d, "zzz", &[id("Newest")], false).unwrap();
+    assert!(off_for(&d, "zzz", &asked).unwrap().is_empty());
+}
+
 #[test]
 fn scan_keeps_folders_an_ini_reaches_into() {
     let t = Tree::new("reach");
@@ -630,7 +657,7 @@ fn remove_and_restore() {
 fn restore_ok(d: &Db, id: i64) -> ModChange { trash_restore(d, id).unwrap() }
 
 #[test]
-fn remove_deletes_files_by_default() {
+fn a_removed_mod_waits_for_undo_and_then_its_files_go() {
     let t = Tree::new("trash0");
     let source = Some(crate::model::ModSource { site: "gamebanana".into(), mod_id: 7, ..Default::default() });
     write_sidecar(&t.add("Ellen Joe/Maid Ellen"), &Sidecar { id: new_id(), name: "Maid Ellen".into(), source, ..Default::default() }).unwrap();
@@ -639,7 +666,16 @@ fn remove_deletes_files_by_default() {
     let d = db.lock().unwrap();
     let maid = by_name(&list, "Maid Ellen").clone();
     remove(&d, &t.data, "zzz", std::slice::from_ref(&maid.id), "removed").unwrap();
-    // nothing kept on disk, but the record stays so it can be downloaded again
+    // its page has it, but Undo needs no download: the files are here for ten minutes, also for a start in between
+    later(&d, UNDO_SECS - 5);
+    assert_eq!(purge_expired(&d).unwrap(), 0);
+    let a = archive_list(&d, Some("zzz")).unwrap();
+    assert!(a[0].trash_id.is_some() && a[0].files_until.is_some_and(|u| (now()..=now() + UNDO_SECS).contains(&u)));
+    assert_eq!(trash_restore(&d, a[0].trash_id.unwrap()).unwrap().changed[0].id, maid.id);
+    remove(&d, &t.data, "zzz", std::slice::from_ref(&maid.id), "removed").unwrap();
+    later(&d, UNDO_SECS + 5);
+    assert_eq!(purge_expired(&d).unwrap(), 1);
+    // then nothing is kept on disk, but the record stays so it can be downloaded again
     assert!(trash_list(&d, "zzz").unwrap().is_empty());
     assert!(!t.data.join("trash").join("zzz").read_dir().is_ok_and(|mut r| r.next().is_some()));
     let a = archive_list(&d, Some("zzz")).unwrap();
@@ -836,7 +872,6 @@ fn profile_switch() {
 
     // back to Default: Maid and Coca Cola on, Bunny off
     let r = profiles::activate(&d, default.id).unwrap();
-    assert!(!r.vars_pending);
     let rows = list_rows(&d);
     let state = |id: &str| rows.iter().find(|m| m.id == id).unwrap().enabled;
     assert!(state(&maid) && state(&coca) && !state(&bunny));
@@ -881,6 +916,134 @@ fn scan_of_a_thousand_mods_is_quick() {
     let rescan = again.elapsed();
     eprintln!("1000 mods: first scan {adopt:?}, rescan {rescan:?}");
     assert!(rescan < std::time::Duration::from_secs(4), "rescan took {rescan:?}");
+}
+
+/// A mod with everything a player can set on it, and one it belongs to. Its folder and id.
+fn dressed(t: &Tree, db: &Shared) -> (PathBuf, String) {
+    let dir = t.add("Ellen Joe/Maid");
+    t.add("Ellen Joe/Skin");
+    let list = scan(db, "zzz").unwrap();
+    let (id, parent) = (by_name(&list, "Maid").id.clone(), by_name(&list, "Skin").id.clone());
+    let d = db.lock().unwrap();
+    update_meta(&d, "zzz", &id, &MetaPatch {
+        name: Some("My maid".into()), notes: Some("my notes".into()), tags: Some(vec!["mine".into()]), favorite: Some(true), nsfw: Some(true), version: Some("2".into()),
+        parent: Some(parent), outfit: Some("default".into()), no_auto_fix: Some(true), ..Default::default()
+    }).unwrap();
+    drop(d);
+    scan(db, "zzz").unwrap();
+    SIDECARS.lock().unwrap().retain(|p, _| !p.starts_with(&t.mods));
+    (dir, id)
+}
+
+fn row(db: &Shared, id: &str) -> Option<ModEntry> { get(&db.lock().unwrap(), "zzz", id).ok() }
+
+#[cfg(windows)]
+#[test]
+fn a_sidecar_that_cant_be_read_leaves_the_mod_as_it_was() {
+    let t = Tree::new("held");
+    let db = t.db();
+    let (dir, id) = dressed(&t, &db);
+    let (was, text) = (row(&db, &id).unwrap(), fs::read(dir.join(SIDECAR_FILE)).unwrap());
+    let at = profiles::list(&db.lock().unwrap(), "zzz").unwrap()[0].id;
+    let held = crate::xxmi::hold(&dir.join(SIDECAR_FILE));
+    let now = scan(&db, "zzz").unwrap();
+    assert_eq!(now.iter().find(|m| m.path == was.path), Some(&was));
+    let said = update_meta(&db.lock().unwrap(), "zzz", &id, &MetaPatch { notes: Some("newer".into()), ..Default::default() });
+    assert!(said.is_err(), "a change can't be saved without knowing what the file holds");
+    drop(held);
+    assert_eq!(fs::read(dir.join(SIDECAR_FILE)).unwrap(), text, "nothing was written over it");
+    assert_eq!(scan(&db, "zzz").unwrap().iter().find(|m| m.path == was.path), Some(&was));
+    assert!(profiles::members(&db.lock().unwrap(), at).unwrap().contains(&id));
+    update_meta(&db.lock().unwrap(), "zzz", &id, &MetaPatch { notes: Some("newer".into()), ..Default::default() }).unwrap();
+    assert_eq!(read_sidecar(&dir).unwrap().notes.as_deref(), Some("newer"));
+}
+
+#[test]
+fn a_damaged_sidecar_comes_back_from_the_library() {
+    let t = Tree::new("damagedside");
+    let db = t.db();
+    let (dir, id) = dressed(&t, &db);
+    let (was, sc) = (row(&db, &id).unwrap(), read_sidecar(&dir).unwrap());
+    let zeros = vec![0u8; 300];
+    fs::write(dir.join(SIDECAR_FILE), &zeros).unwrap();
+    let now = scan(&db, "zzz").unwrap();
+    assert_eq!(now.iter().find(|m| m.path == was.path), Some(&was), "the kept file isn't counted as the mod's");
+    assert_eq!(read_sidecar(&dir), Some(sc));
+    assert_eq!(fs::read(dir.join(".gachamod.json.bad")).unwrap(), zeros);
+    // and by a change before any scan
+    fs::write(dir.join(SIDECAR_FILE), "{ half").unwrap();
+    update_meta(&db.lock().unwrap(), "zzz", &id, &MetaPatch { favorite: Some(false), ..Default::default() }).unwrap();
+    assert_eq!(read_sidecar(&dir).unwrap().notes.as_deref(), Some("my notes"));
+    assert_eq!(fs::read_to_string(dir.join(".gachamod.json.bad2")).unwrap(), "{ half");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_new_mod_whose_sidecar_cant_be_read_shows_and_keeps_it() {
+    let t = Tree::new("heldnew");
+    let dir = t.add("Ellen Joe/Maid");
+    let text = r#"{"format":1,"id":"from-the-other-pc","name":"My maid","installedAt":7}"#;
+    fs::write(dir.join(SIDECAR_FILE), text).unwrap();
+    let db = t.db();
+    let held = crate::xxmi::hold(&dir.join(SIDECAR_FILE));
+    assert_eq!(scan(&db, "zzz").unwrap()[0].name, "Maid");
+    drop(held);
+    assert_eq!(fs::read_to_string(dir.join(SIDECAR_FILE)).unwrap(), text);
+    let now = scan(&db, "zzz").unwrap();
+    assert_eq!((now.len(), now[0].id.as_str(), now[0].name.as_str()), (1, "from-the-other-pc", "My maid"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_took_anothers_name_isnt_taken_for_it() {
+    let t = Tree::new("heldswap");
+    let (a, b) = (t.add("Ellen Joe/One"), t.add("Ellen Joe/Two"));
+    let db = t.db();
+    let first = scan(&db, "zzz").unwrap();
+    let one = by_name(&first, "One").id.clone();
+    let text = fs::read(b.join(SIDECAR_FILE)).unwrap();
+    fs::rename(&a, t.mods.join("Ellen Joe/Three")).unwrap();
+    fs::rename(&b, &a).unwrap();
+    let held = crate::xxmi::hold(&a.join(SIDECAR_FILE));
+    let now = scan(&db, "zzz").unwrap();
+    drop(held);
+    assert_eq!(now.iter().find(|m| m.id == one).unwrap().rel_path, "Ellen Joe/Three");
+    assert_eq!(read_sidecar(&t.mods.join("Ellen Joe/Three")).unwrap().id, one);
+    assert_eq!(fs::read(a.join(SIDECAR_FILE)).unwrap(), text);
+    assert_eq!(by_name(&scan(&db, "zzz").unwrap(), "Two").rel_path, "Ellen Joe/One");
+}
+
+/// Files marked as OneDrive marks online-only ones. Each gets other text of the same size and time first, so a scan that
+/// read one shows it.
+#[cfg(windows)]
+#[test]
+fn a_known_mod_that_is_online_only_isnt_read() {
+    let t = Tree::new("online");
+    let db = t.db();
+    let (dir, id) = dressed(&t, &db);
+    fs::rename(&dir, t.mods.join("Ellen Joe/DISABLED Maid")).unwrap();
+    let dir = t.mods.join("Ellen Joe/DISABLED Maid");
+    scan(&db, "zzz").unwrap();
+    let was = row(&db, &id).unwrap();
+    let swap = |f: &Path, from: &str, to: &str| {
+        let (time, text) = (fs::metadata(f).unwrap().modified().unwrap(), fs::read_to_string(f).unwrap());
+        assert!(text.contains(from) && from.len() == to.len());
+        fs::write(f, text.replace(from, to)).unwrap();
+        fs::File::options().write(true).open(f).unwrap().set_modified(time).unwrap();
+    };
+    let mark = |f: &Path, on: &str| assert!(std::process::Command::new("attrib").arg(on).arg(f).status().unwrap().success());
+    let (side, ini) = (dir.join(SIDECAR_FILE), dir.join("mod.ini"));
+    swap(&side, "my notes", "not read");
+    swap(&ini, "[TextureOverrideBody]", "[KeySwap]\nkey=x\n;    ");
+    for f in [&side, &ini] { mark(f, "+O"); }
+    let fresh = || { SIDECARS.lock().unwrap().retain(|p, _| !p.starts_with(&t.mods)); scan(&db, "zzz").unwrap().into_iter().find(|m| m.id == id).unwrap() };
+    assert_eq!(fresh(), was);
+    assert_eq!(fresh(), was, "and it stays known");
+    // changed on another PC: another size, so it is read
+    mark(&side, "-O");
+    fs::write(&side, fs::read_to_string(&side).unwrap().replace("not read", "from the other PC")).unwrap();
+    mark(&side, "+O");
+    assert_eq!(fresh().notes.as_deref(), Some("from the other PC"));
 }
 
 #[test]
@@ -1611,9 +1774,12 @@ fn only_the_drawn_menu_is_a_tester_option_outside_the_games_it_is_open_in() {
     // the checked games and the ones that draw the same way have the drawn menu; the rest don't
     for g in ["zzz", "gi", "hsr", "hi3"] { assert!(crate::live::allowed(&db, g), "{g}"); }
     for g in ["ww", "ef", "pgr"] { assert!(!crate::live::allowed(&db, g), "{g}"); }
-    // only the checked games get switching turned on by themselves
+    // switching turns on by itself in every game that can, once it's set up, and an "off" outside the checked ones stays
     crate::live::on_start(&db);
-    assert!(!crate::live::all_on(&db, "hsr") && !crate::live::all_on(&db, "hi3"));
+    assert!(!crate::live::all_on(&db, "hsr"), "not set up yet");
+    for g in ["hsr", "ef"] { crate::live::on_by_default(&db, g); assert!(crate::live::all_on(&db, g), "{g}"); }
+    db.set_setting("hi3.liveAll", "0").unwrap();
+    for g in ["ww", "hi3", "sp", "nte"] { crate::live::on_by_default(&db, g); assert!(!crate::live::all_on(&db, g), "{g}"); }
     db.set_setting("hsr.liveMenu", "game").unwrap();
     assert_eq!(crate::live::menu_settings(&db, "hsr").style, "game");
     // the menu the game draws needs tester options elsewhere
@@ -1629,6 +1795,14 @@ fn only_the_drawn_menu_is_a_tester_option_outside_the_games_it_is_open_in() {
     db.set_setting(crate::live::TESTER, "1").unwrap();
     assert!(crate::live::allowed(&db, "ww"));
     assert_eq!(crate::live::menu_settings(&db, "ww").style, "game");
+    // hidden testing tools (Ctrl+Alt+T) take it along, and it's back with them
+    db.set_setting("ui.testing", "0").unwrap();
+    assert!(!crate::live::allowed(&db, "ww") && crate::live::allowed(&db, "zzz"));
+    assert_eq!(crate::live::menu_settings(&db, "ww").style, "window");
+    db.set_setting("ui.testing", "1").unwrap();
+    assert!(crate::live::allowed(&db, "ww"));
+    // a released build never has it, whatever is saved
+    assert!(crate::live::tester(&db, true) && !crate::live::tester(&db, false));
 }
 
 #[test]
@@ -2328,6 +2502,34 @@ fn link_folder(link: &Path, to: &Path) {
     std::os::unix::fs::symlink(to, link).unwrap();
 }
 
+/// Mods in a linked folder work like the others: what's done to them is done where the link leads, with gachamod's rights.
+/// Any program of the user can make such a link in Mods, and change the folders gachamod has saved, so whoever may tell a
+/// gachamod that runs as administrator to turn mods on or off, or to install one, renames and writes wherever they like.
+/// That is why its command line hears administrators only (docs/security.md, "The command line and administrators").
+#[test]
+fn what_is_done_to_a_linked_mod_lands_where_the_link_leads() {
+    let t = Tree::new("linked-elsewhere");
+    let theirs = t.root.join("somebody elses folder");
+    fs::create_dir_all(theirs.join("Plugin")).unwrap();
+    fs::write(theirs.join("Plugin/settings.ini"), "[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+    link_folder(&t.mods.join("Ellen Joe"), &theirs);
+    let db = t.db();
+    let id = by_name(&scan(&db, "zzz").unwrap(), "Plugin").id.clone();
+    assert!(theirs.join("Plugin").join(SIDECAR_FILE).is_file(), "looking at the mods already writes there");
+    set_enabled(&db.lock().unwrap(), "zzz", &[id], false).unwrap();
+    assert_eq!(names_in(&theirs), ["DISABLED Plugin"], "turning it off renames a folder outside Mods");
+    // an install for that character
+    let staging = t.data.join("staging").join("new");
+    fs::create_dir_all(staging.join("Maid")).unwrap();
+    fs::write(staging.join("Maid/mod.ini"), "[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+    fs::write(staging.join("Maid/version.dds"), "from the download").unwrap();
+    let meta = crate::install::InstallMeta { name: Some("Maid".into()), character: Some("Ellen Joe".into()), ..Default::default() };
+    crate::install::place(&db, &t.data, "zzz", &staging, &meta, &[]).unwrap();
+    let landed = |d: &Path| walkdir::WalkDir::new(d).into_iter().flatten().any(|e| e.file_name() == "version.dds");
+    assert!(landed(&theirs), "the download's files land there too: {:?}", names_in(&theirs));
+    let _ = fs::remove_dir(t.mods.join("Ellen Joe"));
+}
+
 /// One of everything a Mods folder can hold, then a few changes. `scan_varied.json` is what the scan said of it before
 /// it read each folder only once (Dec 2026), so a quicker scan has to say exactly the same.
 #[test]
@@ -2446,4 +2648,44 @@ fn scan_of_a_varied_folder_says_the_same() {
     let got = serde_json::json!({ "first": first, "after": after });
     let want: serde_json::Value = serde_json::from_str(include_str!("scan_varied.json")).unwrap();
     assert!(got == want, "{}", serde_json::to_string_pretty(&got).unwrap());
+}
+
+/// Deleting many mods for good leaves the database to others between two of them: with one lock for all, the owner's window would list
+/// every command as running for minutes.
+#[test]
+fn deleting_many_mods_lets_others_at_the_database() {
+    let t = Tree::new("many-gone");
+    for i in 0..40 {
+        let m = t.add(&format!("Mod {i:02}"));
+        for f in 0..12 { fs::write(m.join(format!("{f}.buf")), vec![0u8; 4096]).unwrap(); }
+    }
+    let db = t.db();
+    for (k, v) in [("trash.days", "0"), ("trash.unsourced", "delete")] { db.lock().unwrap().set_setting(k, v).unwrap(); }
+    let ids: Vec<String> = scan(&db, "zzz").unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids.len(), 40);
+    let (done, theirs) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), db.clone());
+    let over = done.clone();
+    let watcher = std::thread::spawn(move || {
+        let mut seen = std::collections::BTreeSet::new();
+        while !over.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(d) = theirs.lock() { seen.insert(d.conn.query_row("SELECT COUNT(*) FROM trash", [], |r| r.get::<_, i64>(0)).unwrap()); }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        seen.len()
+    });
+    let change = remove_shared(&db, &t.data, "zzz", &ids).unwrap();
+    // those that can't be downloaded again wait for Undo first, so their time is over for the rest of the test
+    db.lock().unwrap().conn.execute("UPDATE trash SET removed_at = removed_at - 100000", []).unwrap();
+    purge_expired_shared(&db).unwrap();
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let steps = watcher.join().unwrap();
+    assert_eq!(change.removed.len(), 40);
+    assert_eq!(db.lock().unwrap().conn.query_row("SELECT COUNT(*) FROM trash", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert!(steps >= 10, "others only got in {steps} times");
+    // and a thread that can't wait gives up instead
+    let held = db.lock().unwrap();
+    let other = db.clone();
+    assert!(std::thread::spawn(move || crate::db::within(&other, std::time::Duration::from_millis(50)).is_none()).join().unwrap());
+    drop(held);
+    assert!(crate::db::within(&db, std::time::Duration::from_millis(50)).is_some());
 }

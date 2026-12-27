@@ -7,6 +7,7 @@ import { t } from "../../lib/i18n";
 import { Icon } from "../../ui/Icon";
 import { captureKeys } from "../../ui/KeyEditor";
 import { Button, IconButton } from "../../ui/kit";
+import { KeyCap } from "../../ui/Pad";
 import { bindingLabel } from "../modtools/keyNames";
 import "../../ui/key-editor.css";
 
@@ -28,8 +29,8 @@ const same = (a: string[], b: readonly string[]) => a.length === b.length && a.e
 /** The row whose keys are controller buttons only. */
 const PAD_ROW = "open";
 const padOnly = (binding: string) => binding.split(/\s+/).filter(Boolean).every((k) => k.startsWith("XB_"));
-/** What a chip asks for while it waits. */
-const waitTip = (pad: boolean) => (pad ? t("Press the controller buttons. Esc or B cancels") : t("Press the new key, combination, or controller buttons. Esc or B cancels"));
+/** What a chip asks for while it waits. B cancels too: the tip shows its picture (data-pad-tip). */
+const waitTip = (pad: boolean) => (pad ? t("Press the controller buttons. Esc cancels") : t("Press the new key, combination, or controller buttons. Esc cancels"));
 
 /** Wait for the next keys the player presses (keyboard, mouse or controller). The label says what is held so far, null
  *  while nothing is being recorded; calling `start` again stops it. `pad`: only controller buttons count, and a
@@ -63,9 +64,9 @@ function BindChip({ binding, what, pad, onBinding, onRemove }: { binding: string
       <button type="button" className={`ke-chip${live !== null ? " capturing" : ""}`} onClick={start}
         title={live !== null ? waitTip(pad) : pad ? t("Change {key}: click, then press the controller buttons", { key: label })
           : t("Change {key}: click, then press the new key, combination, or controller buttons", { key: label })}
-        aria-label={live !== null ? t("Waiting for keys") : t("{what}: {key}. Change", { what, key: label })}>
-        {live !== null ? <span className="ke-chip-live" aria-live="polite">{live || t("Press keys")}</span>
-          : <><span className="kbd">{label}</span><Icon name="edit" className="ke-chip-i" /></>}
+        data-pad-tip={live !== null ? "b" : undefined} aria-label={live !== null ? t("Waiting for keys") : t("{what}: {key}. Change", { what, key: label })}>
+        {live !== null ? <span className="ke-chip-live" aria-live="polite">{live ? <KeyCap label={live} className="" /> : t("Press keys")}</span>
+          : <><KeyCap label={label} /><Icon name="edit" className="ke-chip-i" /></>}
       </button>
       <IconButton size="sm" icon="x" label={t("Remove {key} from {what}", { key: label, what })} onClick={onRemove} />
       {note && <span className="hint" role="status">{note}</span>}
@@ -77,8 +78,8 @@ function AddKey({ what, pad, onBinding }: { what: string; pad: boolean; onBindin
   const [live, start, note] = useCapture(onBinding, pad);
   if (live !== null) {
     return (
-      <button type="button" className="ke-chip capturing" onClick={start} title={waitTip(pad)} aria-label={t("Waiting for keys")}>
-        <span className="ke-chip-live" aria-live="polite">{live || (pad ? t("Press buttons") : t("Press keys"))}</span>
+      <button type="button" className="ke-chip capturing" onClick={start} title={waitTip(pad)} data-pad-tip="b" aria-label={t("Waiting for keys")}>
+        <span className="ke-chip-live" aria-live="polite">{live ? <KeyCap label={live} className="" /> : pad ? t("Press buttons") : t("Press keys")}</span>
       </button>
     );
   }
@@ -123,7 +124,7 @@ export function MenuKeys({ menu, onChange, open }: { menu: MenuSettings; onChang
         })}
       </ul>
       {!menu.pad && <p className="hint">{t("Controller buttons are off. Turn on Use a controller in the menu.")}</p>}
-      {!usual && <Button size="sm" variant="ghost" icon="undo" title={t("Arrow keys, Enter, the D-pad, A, B, and both sticks, as the menu starts out")}
+      {!usual && <Button size="sm" variant="ghost" icon="undo" title={t("The keys and buttons the menu starts out with")}
         onClick={() => onChange(() => ({ ...MENU_BINDS }), t("Put back the usual menu keys"), true)}>{t("Use the usual keys")}</Button>}
     </details>
   );

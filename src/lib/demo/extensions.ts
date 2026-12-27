@@ -69,7 +69,7 @@ const entryOf = (p: Pkg, version = p.manifest.version, updated = daysAgo(30)): I
   id: p.manifest.id, name: p.manifest.name, version, kind: kindOf(p.manifest),
   author: p.manifest.author, description: p.manifest.description, games: p.manifest.games, homepage: null, icon: p.icon, preview: null,
   download: `https://example.invalid/${p.manifest.id}-${version}.zip`, sha256: "0".repeat(64), size: 2048 + Object.values(p.files).join("").length,
-  updated, app: null, permissions: p.manifest.permissions, needs: p.manifest.needs.map((n) => ({ name: n.name, url: n.url ?? null, required: n.required })),
+  updated, app: null, permissions: p.manifest.permissions, needs: p.manifest.needs,
 });
 const LISTED: IndexEntry[] = [
   entryOf(CATALOG["character-notes"]!, "1.1.0", daysAgo(2)),
@@ -86,7 +86,7 @@ const installed = new Map<string, Inst>([
 const trash = new Map<string, Inst>();
 const storage = new Map<string, Record<string, unknown>>();
 
-const waits = (i: Inst) => permKeys(i.manifest.permissions).filter((k) => !i.agreed.includes(k));
+const waits = (i: Inst) => permKeys(i.manifest).filter((k) => !i.agreed.includes(k));
 const view = (id: string, i: Inst): InstalledExt => ({
   id, manifest: i.manifest, kind: kindOf(i.manifest), enabled: i.enabled && !waits(i).length, pending: waits(i), taken: i.taken, made: !!i.files,
   dir: `C:\\Users\\Player\\AppData\\Roaming\\app.gachamod.desktop\\extensions\\${id}`, source: i.source, installedAt: i.at,

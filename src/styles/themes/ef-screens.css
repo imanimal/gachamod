@@ -217,7 +217,6 @@
   .settings .sub-h::before, .player-edit .sub-h::before { content: ""; width: 3px; height: 1em; background: var(--ink); }
   .tools-blocked { border-radius: 3px; background: color-mix(in srgb, var(--warn) 16%, var(--paper)); box-shadow: inset 3px 0 0 var(--warn); }
   .tools-log-text, .mi-readme-t { border-radius: 3px; background: var(--stage); color: #d8d8d8; border: 0; box-shadow: inset 3px 0 0 var(--acc); }
-  .tp-conflict, .tp-problem { border-radius: 3px; border: 0; background: var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .1), inset 3px 0 0 var(--red); }
   .mi-opt { border-radius: 3px; }
   .mi-opt:nth-child(odd) { background: rgb(0 0 0 / .035); }
   .mi-key-row { border-bottom: 1px dashed var(--line-2); }
@@ -225,3 +224,5 @@
   .tools-other summary { font-weight: 600; }
 }
 /* the settings search is a pale pill in both schemes: its light (settings/searchCall.tsx) is the plain accent, no white */
+/* "Broken" on a mod in the menu over the game (ingame/overlay.css): dark words on the pale red */
+[data-theme="ef"] .ov-new.is-bad { color: #0a0a0a; }

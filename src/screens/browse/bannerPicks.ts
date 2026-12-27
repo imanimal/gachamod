@@ -5,6 +5,9 @@
 // When trending leaves too few (with mods for adults hidden there may be none), the most liked mods of the last
 // month and three months that pass the filters fill in, so the banner is never empty for people who hide them.
 //
+// Somebody without a mod yet gets the mods the first start offers (first/picks.ts) when everything trending is for adults:
+// one large blurred picture is no first look at Browse.
+//
 // The mod of the day comes from the hand-picked list, curated/picks.json (docs/picks.md), read from GitHub at most once
 // a day so a push changes it without a release; until then, and offline, the copy built into the app counts. When a
 // game has no pick left (none listed, gone from GameBanana, or hidden by the user's filters), the app picks one only
@@ -22,7 +25,9 @@ import { errorText, type GameId } from "../../lib/api";
 import { filterHq, keptTopMods, modCards, modPage, topMods, type GbCard, type GbTop, type GbTopPeriod } from "../../lib/gamebanana";
 import { pref, type NsfwMode } from "../../lib/prefs";
 import { isAdult } from "../../lib/adult";
+import { allGames } from "../../lib/store";
 import type { IconName } from "../../ui/Icon";
+import { firstPicks, STARTERS } from "../first/picks";
 import bundledPicks from "../../../curated/picks.json";
 import { t } from "../../lib/i18n";
 
@@ -45,6 +50,8 @@ export interface BannerSlide {
   daily?: boolean;
   /** Popular rather than trending: shows only when trending leaves fewer than FILL_TO. */
   fill?: boolean;
+  /** In place of the trending ones. */
+  instead?: boolean;
 }
 
 export interface BannerContext {
@@ -279,15 +286,26 @@ const trending: BannerSource = {
   awaited: true,
 };
 
+const hasSome = (game: GameId) => !!allGames().find((g) => g.id === game)?.modCount;
+const forNew: BannerSource = {
+  kept: (game) => (hasSome(game) ? [] : null),
+  load: async (ctx) => {
+    if (hasSome(ctx.game) || topSlides(await tops(ctx.gbId).catch(() => [])).some((s) => ctx.view(s.card) === "show")) return [];
+    const list = await firstPicks(ctx.game, STARTERS, AbortSignal.timeout(BANNER_WAIT_MS)).catch(() => []);
+    return list.map((mod) => ({ card: mod, tag: t("Mods people like"), icon: "heart", why: t("A good one to start with"), instead: true }));
+  },
+  awaited: true,
+};
+
 /** In the order they show. */
-const SOURCES: BannerSource[] = [trending, daily];
+const SOURCES: BannerSource[] = [forNew, trending, daily];
 
 /** The slides in source order, each mod once, then one mod of the day (the first one not already shown), at most
  *  `max` with the mod of the day always among them. */
 export function mergeSlides(lists: ReadonlyArray<readonly BannerSlide[] | null | undefined>, max = 7): BannerSlide[] {
-  const all = lists.flatMap((l) => l ?? []);
+  const all = lists.flatMap((l) => l ?? []), instead = all.some((s) => s.instead);
   const seen = new Set<number>();
-  const rest = all.filter((s) => !s.daily && !seen.has(s.card.id) && (seen.add(s.card.id), true));
+  const rest = all.filter((s) => !s.daily && (s.instead || !instead) && !seen.has(s.card.id) && (seen.add(s.card.id), true));
   const daily = all.find((s) => s.daily && !seen.has(s.card.id));
   return daily ? [...rest.slice(0, max - 1), daily] : rest.slice(0, max);
 }

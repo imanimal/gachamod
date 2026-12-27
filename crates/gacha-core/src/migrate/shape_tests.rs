@@ -400,7 +400,7 @@ fn a_mod_with_variants_is_here_too() {
     assert_eq!(before.len(), 4, "{before:?}");
     let mut src = Source::new("peaky", "Peaky Mod Manager", &[], &lib);
     src.outside = vec![Outside { dir: lib.join("Office"), rel: "Office".into(), on: true, ..Default::default() }];
-    src.presets = vec![Preset { name: "Daily".into(), entries: vec![Entry { refs: vec![Ref::Path(lib.join("Office/Day"))], ..Default::default() }] }];
+    src.presets = vec![Preset { name: "Daily".into(), entries: vec![Entry { refs: vec![Ref::Path(lib.join("Office/Day"))], ..Default::default() }], ..Default::default() }];
     let res = run(&db, &env, src, Mode::Copy).unwrap();
     let list = library::list(&db.lock().unwrap(), "zzz").unwrap();
     assert_eq!(list.iter().map(|e| e.rel_path.clone()).collect::<Vec<_>>(), before, "{:?}", res.notes);

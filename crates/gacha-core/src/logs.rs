@@ -111,7 +111,8 @@ pub fn tail(max: usize) -> String {
     cut.find('\n').map_or(cut, |i| &cut[i + 1..]).to_string()
 }
 
-/// Take the user's own folder and account name out of text that leaves the computer.
+/// Take the user's own folder and account name, and the key of their Remote Install pairing, out of text that leaves the
+/// computer.
 pub fn scrub(text: &str) -> String {
     let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
     let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
@@ -124,7 +125,38 @@ fn scrub_with(text: &str, home: &str, user: &str) -> String {
         for h in [home.to_string(), home.replace('\\', "/"), home.replace('\\', "\\\\")] { out = replace_ci(&out, &h, "%USERPROFILE%"); }
     }
     if user.chars().count() >= 3 { out = replace_ci(&out, user, "<user>"); }
+    without_pairing(&out)
+}
+
+/// Blank the member id and key in a GameBanana pairing link (`gachamod://rdl/<member>/<key>`, gb_account.rs) and in the
+/// address its queue is read from (`RemoteInstall/<member>/<key>/...`), percent-encoded or cut short too.
+fn without_pairing(text: &str) -> String {
+    let low = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(word) = ["rdl", "remoteinstall"].iter().filter_map(|w| low[from..].find(w).map(|i| from + i + w.len())).min() {
+        from = word;
+        let Some(rest) = past_slash(&low[word..]).filter(|r| r.starts_with(|c: char| c.is_ascii_digit() || c == '%')) else { continue };
+        out.push_str(&text[done..word]);
+        out.push_str("/<hidden>");
+        done = low.len() - rest.len() + rest.find(|c: char| c.is_whitespace() || "\"'`<>()[]{},;".contains(c)).unwrap_or(rest.len());
+        from = done;
+    }
+    out.push_str(&text[done..]);
     out
+}
+
+/// `s` (in small letters) after the slashes it starts with: plain, escaped in JSON (`\/`) or percent-encoded any number of
+/// times. None when it starts with none.
+fn past_slash(s: &str) -> Option<&str> {
+    let mut rest = s;
+    loop {
+        let plain = rest.trim_start_matches(['/', '\\']);
+        let next = plain.strip_prefix('%').and_then(|p| p.trim_start_matches("25").strip_prefix("2f")).unwrap_or(plain);
+        if next.len() == rest.len() { break; }
+        rest = next;
+    }
+    (rest.len() < s.len()).then_some(rest)
 }
 
 /// Replace every match of `from`, ignoring ASCII case.
@@ -263,6 +295,21 @@ mod tests {
         assert!(s.starts_with("%USERPROFILE%\\AppData\\x.ini"));
         // a short name isn't taken out of every word
         assert_eq!(scrub_with("an ok text", "", "ok"), "an ok text");
+    }
+
+    #[test]
+    fn scrub_takes_out_the_pairing_key() {
+        for link in ["gachamod://rdl/1234567/s3cret_K-y", "GACHAMOD://RDL/1234567/s3cret_K-y/", "gachamod:rdl/1234567/s3cret_K-y?x=1", "gachamod:rdl%2F1234567%2Fs3cret_K-y",
+            "gachamod%3A%2F%2Frdl%2f1234567%2fs3cret_K-y", "gachamod%253A%252F%252Frdl%252F1234567%252Fs3cret_K-y", "gachamod:\\/\\/rdl\\/1234567\\/s3cret_K-y",
+            "gachamod://rdl//1234567//s3cret_K-y", "gachamod://rdl/%31234567/s3cret_K-y", "https://gamebanana.com/apiv11/RemoteInstall/1234567/s3cret_K-y/Gachamod"] {
+            for text in [format!("call x {{\"url\":\"{link}\"}} ok 3ms"), format!("couldn't open {link}"), format!("({link}) twice {link}, done")] {
+                let s = scrub_with(&text, "", "");
+                assert!(!s.contains("234567") && !s.contains("s3cret") && !s.contains("K-y"), "{s}");
+                assert_eq!(scrub_with(&s, "", ""), s, "scrubbed again");
+            }
+        }
+        assert_eq!(scrub_with("call x {\"url\":\"gachamod://rdl/1234567/s3c…\"} ok 3ms", "", ""), "call x {\"url\":\"gachamod://rdl/<hidden>\"} ok 3ms");
+        for plain in ["it hardly shows", "D:\\Mods\\Birdland\\1.ini", "RemoteInstall/Enroll/Gachamod", "rdl", "rdl/", "100% rdl/é"] { assert_eq!(scrub_with(plain, "", ""), plain); }
     }
 
     #[test]

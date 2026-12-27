@@ -5,12 +5,15 @@
 // area.
 import type { ComponentType } from "react";
 import type { PageInfo } from "./Paged";
-import { ADVANCED, PAGES, PROBLEM_LISTS, SECTIONS, SETTINGS, type ProblemList } from "./settingsSearch";
+import { ADVANCED, emptyNow, PAGES, PROBLEM_LISTS, SECTIONS, SETTINGS, type ProblemList } from "./settingsSearch";
 import { aiShown } from "../../lib/ai";
 import { t } from "../../lib/i18n";
+import { loadsItself } from "../../lib/games";
 import { currentGame } from "../../lib/store";
 import { menuTestShown } from "../ingame/data";
 import { runsHere } from "../../lib/platform";
+import { CAN_TEST } from "../../lib/testing";
+
 import { closestPages, foldsFor, matchMenus, type MatchMenu } from "./searchMatch";
 
 // ── the panels, by route id ──
@@ -35,9 +38,9 @@ const problemsMenu = (): MatchMenu => ({ id: "problems", where: t("Problems"), p
 /** Pages with matching panels, and the Problems lists that match, best first. The lists need a game. */
 export function searchSettings(query: string, withProblems: boolean): Found[] {
   const ai = aiShown("useful");
-  const menuTest = menuTestShown(currentGame()?.id);
+  const menuTest = CAN_TEST && menuTestShown(currentGame()?.id);
   const menus = withProblems ? [settingsMenu(), problemsMenu()] : [settingsMenu()];
-  const skip = (id: string) => (!ai && AI_ROWS.has(id)) || (!menuTest && id === "set-gamecheck") || !runsHere(id);
+  const skip = (id: string) => (!ai && AI_ROWS.has(id)) || (CAN_TEST && !menuTest && id === "set-gamecheck") || (id === "set-switcher" && !loadsItself(currentGame())) || emptyNow(id) || !runsHere(id);
   return matchMenus(query, menus, skip).flatMap((h): Found[] => {
     if (h.menu === "problems") return [{ kind: "problems", lists: PROBLEM_LISTS.filter((l) => h.panels.includes(l.id)) }];
     const page = PAGES.find((p) => p.id === h.page);

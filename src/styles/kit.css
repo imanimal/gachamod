@@ -205,7 +205,7 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .page-h h1 { display: flex; align-items: center; gap: var(--s-2); font-family: var(--font-display); font-size: var(--t-title); font-weight: 700; letter-spacing: -.01em; line-height: 1.15; }
 .page-h h1 .i { width: 1.45rem; height: 1.45rem; color: var(--text-3); }
 .page-h-sub { color: var(--text-3); margin-top: var(--s-1); max-width: 60rem; }
-.page-h-a, .page-h-more { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.page-h-a, .page-h-more, .page-h-end { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .page-h-ghost { display: none; }
 .panel { position: relative; background: var(--surface); border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
 .panel-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-height: 3.1rem; padding: var(--s-2) var(--inset-panel); border-bottom: 1px solid var(--line); }
@@ -264,6 +264,7 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .wait-fill { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .wait-fill-bar { position: absolute; inset: 0; transform-origin: left center; background: color-mix(in srgb, var(--fill-tone, var(--accent)) 22%, transparent); transition: transform 240ms var(--ease); }
 [dir="rtl"] .wait-fill-bar { transform-origin: right center; }
+.seg-o.has-fill { isolation: isolate; }
 .btn-primary > .wait-fill, .chip.on > .wait-fill { --fill-tone: var(--on-accent); }
 /* ── what works shows it ──
    .spin is the loading ring, the same everywhere: beside words (kit Spinner), in the messages and the title bar, and on
@@ -292,8 +293,9 @@ html.pad .tab:focus { outline-offset: -3px; box-shadow: none; }
 .wait-ring[data-far] > .spin, .spin[data-far] { animation: none; transition: --ring-p 240ms linear; }
 /* the grey of a control that works. It has to win over every theme's own states */
 [data-wait] { cursor: progress; }
+[data-still], [data-still] > .i { transition: none !important; }
 [data-wait]:is(:disabled, .off) { opacity: 1 !important; }
-[data-wait]:not([data-wait="free"]) { -webkit-text-fill-color: color-mix(in srgb, var(--wait-ink, currentColor) 58%, transparent); }
+[data-wait]:not([data-wait="free"]) { -webkit-text-fill-color: color-mix(in srgb, var(--wait-ink, currentColor) 70%, transparent); }
 /* the words slide over to make room for the ring before them, and go where there is room for it alone */
 [data-ring="words"] > :not(.wait-ring, .wait-fill) { translate: var(--wait-slide, 0) 0; transition: translate 140ms var(--ease-out); }
 [data-ring="bare"] { -webkit-text-fill-color: transparent !important; }
@@ -361,6 +363,8 @@ html:is([data-motion="reduced"], [data-motion="0"]) .wait-ring.pulse { outline: 
 .dialog-h h2 .i { color: var(--accent-ink); }
 /* the right inset holds the scrollbar's room, so nothing shifts as one appears */
 .dialog-b { padding: var(--s-2) calc(var(--inset-dialog) - var(--scroll-room)) var(--inset-dialog) var(--inset-dialog); overflow: auto; scrollbar-gutter: stable; }
+/* a folder's path has no spaces to break at */
+.dialog-b p { overflow-wrap: anywhere; }
 .dialog-f, .drawer-f { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--inset-dialog); border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg-2) 35%, transparent); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .drawer-f { border-radius: 0; }
@@ -389,7 +393,7 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 /* right-click menus (ui/ContextMenu.tsx): a compact .popover.ctx with headers, key hints, checks and submenus */
 /* the menu itself holds focus until an item is picked; the picked item shows the ring */
 .ctx:focus { outline: none; }
-.ctx { min-width: 13.5rem; max-width: 22rem; max-height: calc(100vh - 12px); padding: .3rem; animation-duration: 120ms; }
+.ctx { min-width: 13.5rem; max-width: 25rem; max-height: calc(100vh - 12px); padding: .3rem; animation-duration: 120ms; }
 /* a menu taller than the window scrolls its items, not the box, so a submenu (a child of the box) stays put */
 .ctx { display: flex; flex-direction: column; overflow: visible; }
 .ctx > .menu { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -432,9 +436,14 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 .toast-acts { display: contents; }
 .toast[data-stack] { flex-wrap: wrap; }
 .toast[data-stack] > .toast-acts { order: 1; display: flex; flex: 1 0 100%; justify-content: flex-end; gap: var(--s-2); }
+/* a setting on the message: on the left of its buttons */
+.toast[data-stack] .toast-tick { margin-right: auto; }
+.toast-tick { flex: none; font-size: var(--t-small); white-space: nowrap; }
 /* opened: the whole text in a box that scrolls past about ten lines, the raw detail under it. unfold() in
    ui/toast.tsx sets data-open and slides the height; the text grows upward and the icon and buttons on its row keep
    their distance from the row's bottom (--below), so the chevron under the pointer stays under it */
+.toast.bad .tt { -webkit-line-clamp: 8; line-clamp: 8; }
+.toast.bad .tt-detail { display: block; margin-top: var(--s-1); font-family: var(--font-mono); font-size: var(--t-meta); font-weight: 400; white-space: pre-wrap; opacity: .78; }
 .toast[data-open] .tt { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: min(14em, 45vh); overflow-y: auto; overscroll-behavior: contain; user-select: text; }
 .toast[data-open] .tt-detail { display: block; margin-top: var(--s-1); font-family: var(--font-mono); font-size: var(--t-meta); font-weight: 400; white-space: pre-wrap; opacity: .78; }
 .toast[data-open] > :is(.i, .toast-x), .toast[data-open]:not([data-stack]) > .toast-acts > * { align-self: flex-end; margin-bottom: var(--below, 0px); }
@@ -453,7 +462,9 @@ html.pad .menu-i:focus { outline-offset: -3px; box-shadow: none; }
 .toast.settles { animation: none; }
 .toast.settles > .i { animation: popIn var(--dur) var(--ease-out); }
 .pill-hold { display: block; margin-top: .15rem; color: var(--text-2); font-size: var(--t-small); }
-.toast-act.toast-more { font-weight: 500; color: inherit; opacity: .92; }
+/* (more classes than a theme's own .toast-act, light or dark, which fills the first one) */
+.toasts .toast .toast-act.toast-more { font-weight: 500; color: inherit; background: none; box-shadow: none; opacity: .92; }
+.toasts .toast .toast-act.toast-more:hover { color: inherit; background: color-mix(in srgb, currentColor 14%, transparent); }
 /* the place at the end of a toast's text ("Settings › GameBanana › Browse"), a link that opens it. Its focus ring is
    drawn inside it, since the text's box clips anything past its edges */
 .toast-link { display: inline; padding: 0 3px; border-radius: 3px; color: var(--accent-ink); font: inherit; font-weight: 600; text-align: inherit; cursor: pointer; }

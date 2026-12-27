@@ -1,0 +1,22 @@
+[package]
+name = "gachamod-cli"
+description = "gachamod's command line: reads what was typed and hands it to the running gachamod"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# a library only: the program itself is src-tauri/src/bin/gachamod-cli.rs, so every build and installer of the app has it
+[lib]
+name = "gachamod_cli"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+# the tests play gachamod's end of the pipe
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_IO"] }

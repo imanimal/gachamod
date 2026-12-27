@@ -74,6 +74,16 @@ export class Wishes {
     this.changed();
   }
 
+  /** `p`, or null as soon as something else is wanted: what a click waits for never holds up the next one. */
+  unless<T>(is: { last: () => boolean }, p: Promise<T>): Promise<T | null> {
+    return new Promise((done, failed) => {
+      const off = this.subscribe(() => { if (!is.last()) end(null); });
+      const end = (v: T | null) => { off(); done(v); };
+      if (!is.last()) end(null);
+      p.then(end, (e) => { off(); failed(e); });
+    });
+  }
+
   /** Send what waits for more clicks now: the menu closes. */
   hurry() { for (const lane of [...this.timers.keys()]) this.go(lane, true); }
 

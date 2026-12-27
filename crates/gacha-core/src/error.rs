@@ -127,6 +127,8 @@ impl<T> IoAt<T> for std::result::Result<T, std::io::Error> {
 
 /// ERROR_VIRUS_INFECTED: Windows' code for a file an antivirus stopped.
 pub(crate) const VIRUS: i32 = 225;
+/// ERROR_VIRUS_DELETED: and one it took away.
+pub(crate) const VIRUS_DELETED: i32 = 226;
 
 /// A file error in words a player can act on. Windows' own text is kept where it already says what happened.
 pub(crate) fn io_text(e: &std::io::Error) -> String {
@@ -134,25 +136,28 @@ pub(crate) fn io_text(e: &std::io::Error) -> String {
     match (e.raw_os_error(), e.kind()) {
         // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
         (Some(32 | 33), _) => "A file is in use by another program. Close the game or the tool using it, then try again".into(),
-        // and ERROR_VIRUS_DELETED
-        (Some(VIRUS | 226), _) => "An antivirus blocked a file. Allow it there (Windows Security lists it under Protection history), then try again".into(),
+        (Some(VIRUS | VIRUS_DELETED), _) => "An antivirus blocked a file. Allow it there (Windows Security lists it under Protection history), then try again".into(),
+        // ERROR_CLOUD_FILE_: the provider isn't running, no sign-in, no resources, no network, unsuccessful, cancelled, ended, too slow
+        (Some(362 | 386..=389 | 398 | 404 | 426), _) if cfg!(windows) => "A file is only online (in OneDrive) and didn't download. Start OneDrive and check your connection, then try again".into(),
         (_, K::StorageFull | K::QuotaExceeded) => "The drive is full. Free some space, then try again".into(),
         // sharing violations are above: what's left is mostly a read-only file or a protected folder
         (_, K::PermissionDenied) => "Windows didn't let gachamod change a file. If it's in a protected folder like Program Files, restart gachamod as administrator. Otherwise close any program using it and try again".into(),
         (_, K::InvalidFilename) => format!("A file name isn't allowed on Windows ({e})"),
         // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: Windows' text doesn't say which one
-        (Some(2 | 3), _) | (_, K::NotFound) => "A file or folder isn't there anymore. It may have been moved or deleted".into(),
-        _ => e.to_string(),
+        (Some(2 | 3), _) | (_, K::NotFound) => "A file or folder went missing while gachamod used it. An antivirus or another program may have moved it. Try again".into(),
+        _ => format!("{UNKNOWN} ({e}). Try again"),
     }
 }
 
-/// A file error as a sentence without Windows' own words, and those words. Windows' text that `io_text` keeps whole
-/// becomes a general sentence here, so the raw text only shows behind a toast's expand.
+/// How a file error starts that gachamod has no words of its own for.
+const UNKNOWN: &str = "Windows couldn't read or write a file";
+
+/// A file error as a sentence without Windows' own words, and those words, which only show behind a toast's expand.
 fn io_parts(e: &std::io::Error) -> (String, String) {
     let raw = e.to_string();
     let text = io_text(e);
     let brief = if e.kind() == std::io::ErrorKind::InvalidFilename { "A file name isn't allowed on Windows".into() }
-        else if text == raw { "Windows couldn't read or write a file".into() }
+        else if text.starts_with(UNKNOWN) { format!("{UNKNOWN}. Try again") }
         else { text };
     (brief, raw)
 }
@@ -235,7 +240,8 @@ mod tests {
 
         // Windows' own words that io_text keeps whole get a plain sentence
         let e = Error::Io(std::io::Error::other("The directory is not empty. (os error 145)"));
-        assert_eq!(e.parts().unwrap().0, "Windows couldn't read or write a file");
+        assert_eq!(e.parts().unwrap().0, "Windows couldn't read or write a file. Try again");
+        assert_eq!(e.to_string(), "Windows couldn't read or write a file (The directory is not empty. (os error 145)). Try again");
         assert!(serde_json::to_value(Error::Invalid("x".into())).unwrap().get("detail").is_none());
     }
 

@@ -10,6 +10,7 @@ import { Button, Chip, Panel, Segmented, TextField, Toggle } from "../../ui/kit"
 import { SetRow } from "./parts";
 import { toast } from "../../ui/toast";
 import { t } from "../../lib/i18n";
+import { CommandLine } from "./CommandLine";
 import { ApiKey } from "../ai/ApiKey";
 import { RunOptions } from "../ai/RunOptions";
 
@@ -157,6 +158,7 @@ export function AiSection() {
             </div>
           </div>
         )}
+        <CommandLine ai={show !== "off"} />
       </div>
     </Panel>
   );

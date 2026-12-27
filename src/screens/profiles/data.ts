@@ -2,18 +2,23 @@
 // last list per game (for menus and search, which are built at once), the game's character portraits for
 // "char:<Name>" icons, and switching with Undo. Owner: HOME/PROFILES area.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { characters, errorText, library, profiles, settings, type Character, type GameId, type Profile, type SwitchReport } from "../../lib/api";
+import { characters, errorEnglish, errorText, library, profiles, settings, skinMenu, type Character, type DeletedProfile, type GameId, type Profile, type SwitchReport } from "../../lib/api";
 import { record } from "../../lib/history";
 import { stops, t, tb } from "../../lib/i18n";
-import { held } from "../../lib/tauri";
+import { held, isMenuWindow } from "../../lib/tauri";
 import { go, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { briefNotes, publish, stillHere, summarize } from "../library/data";
 import { sayF10 } from "../../lib/elevation";
 import { note as noteUsage } from "../../lib/telemetry";
+import { describeCall } from "../../lib/activity";
+import { background, clickWork, stillBusy } from "../../lib/clickWait";
 
 const subs = new Set<(game: GameId) => void>();
 const lastLists = new Map<GameId, Profile[]>();
+const listSubs = new Set<(game: GameId, list: Profile[]) => void>();
+let reads = 0;
+const lastRead = new Map<GameId, number>();
 /** Tell every profile list for this game to reload. */
 export function profilesChanged(game: GameId) { lastLists.delete(game); subs.forEach((f) => f(game)); }
 /** Hears everything that changes a game's profiles: profilesChanged, a library-refresh (another manager's presets
@@ -33,8 +38,10 @@ export function knownProfiles(game: GameId): Profile[] | null {
   return l ?? null;
 }
 export async function loadProfiles(game: GameId): Promise<Profile[]> {
+  const n = ++reads;
   const [l] = await Promise.all([profiles.list(game), readHotkeysOn()]);
-  lastLists.set(game, l);
+  // an older answer that comes late says nothing any more
+  if (n > (lastRead.get(game) ?? 0)) { lastRead.set(game, n); lastLists.set(game, l); listSubs.forEach((f) => f(game, l)); }
   return l;
 }
 
@@ -67,19 +74,48 @@ export function useProfiles(game: GameId | undefined) {
   useEffect(() => {
     if (!game) { setList(null); setError(null); return; }
     let live = true;
-    loadProfiles(game).then((l) => { if (live) { setList(l); setError(null); } }).catch((e) => {
+    const heard = (g: GameId, l: Profile[]) => { if (g === game) { setList(l); setError(null); } };
+    listSubs.add(heard);
+    loadProfiles(game).catch((e) => {
       if (!live) return;
       const msg = errorText(e);
       setList((x) => x ?? []);
       setError(msg);
       toast(msg, true);
     });
-    return () => { live = false; };
+    return () => { live = false; listSubs.delete(heard); };
   }, [game, tick]);
   useEffect(() => (game ? onProfilesChanged(game, reload) : undefined), [game, reload]);
   // a new game's list replaces the old one only when it arrives (at once when it was loaded before)
   useEffect(() => { setList(game ? lastLists.get(game) ?? null : null); setError(null); }, [game]);
   return { list, reload, error };
+}
+
+/** The profiles the sidebar, Home and the menu over the game list: not the hidden ones, except the one in use. */
+export const shownProfiles = (list: Profile[] | null) => list?.filter((p) => !p.hidden || p.active) ?? null;
+
+/** Deleted profiles that can still be restored, the last one deleted first. Null until they're read. */
+export function useDeletedProfiles(game: GameId): DeletedProfile[] | null {
+  const [list, setList] = useState<DeletedProfile[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => void profiles.deleted(game).then((l) => { if (live) setList(l); }).catch((e) => {
+      // a window from source can be newer than its backend
+      if (live && !/command \S+ not found/i.test(errorEnglish(e))) toast(errorText(e), true);
+    });
+    setList(null);
+    read();
+    const off = onProfilesChanged(game, read);
+    return () => { live = false; off(); };
+  }, [game]);
+  return list;
+}
+
+/** `next`, the new order of the profiles a list shows, with the ones it leaves out (`all` has them) in their places. */
+export function fullOrder(all: number[], next: number[]): number[] {
+  const moved = next.filter((id) => all.includes(id));
+  let i = 0;
+  return all.map((id) => (moved.includes(id) ? moved[i++]! : id));
 }
 
 /** A loaded profile list in the order the user drags it into, and `move` that saves a new order (with Undo, no
@@ -98,8 +134,9 @@ export function useProfileOrder(game: GameId, loaded: Profile[] | null) {
     setOrder(ids);
     try { await profiles.reorder(game, ids); profilesChanged(game); } catch (e) { setOrder(null); toast(errorText(e), true); throw e; }
   };
-  const move = (next: number[], id: number) => {
+  const move = (shown: number[], id: number) => {
     const before = (list ?? []).map((p) => p.id);
+    const next = fullOrder(before, shown);
     const name = list?.find((p) => p.id === id)?.name ?? "";
     void save(next).then(() => record({ label: t("Moved {name}", { name }), brief: t("Moved a profile"), undo: () => save(before), redo: () => save(next) }, true)).catch(() => {});
   };
@@ -126,43 +163,89 @@ export function useCharacters(game: GameId | undefined): Character[] {
   return chars;
 }
 
-// the switch under way, shared so the card, Home, the sidebar and the menu all show it and a second can't start
-export type Switching = { game: GameId; id: number; name: string };
-let switching: Switching | null = null;
-const switchSubs = new Set<() => void>();
-const setSwitching = (s: Switching | null) => { switching = s; switchSubs.forEach((f) => f()); };
-/** The profile being switched to right now, if any. */
-export const switchingNow = () => switching;
-export const useSwitching = () => useSyncExternalStore((f) => { switchSubs.add(f); return () => { switchSubs.delete(f); }; }, () => switching);
+/** Switch to a profile. The menu over the game sends its skins to the running game at once (overlay.rs overlay_profile). */
+export const activateNow = (game: GameId, id: number): Promise<SwitchReport> => (isMenuWindow() ? skinMenu.profile(game, id) : profiles.activate(id));
 
 /** An extension that switches: its name for the messages, and its own call, which the backend checks. */
 export interface SwitchedBy { name: string; activate: (id: number) => Promise<SwitchReport> }
 
-/** Switch to a profile, show what changed, and offer Undo (switch back). Does nothing while another switch runs. */
-export async function switchProfile(game: GameId, to: Profile, from: Profile | null, by?: SwitchedBy): Promise<void> {
-  if (switching) return;
-  setSwitching({ game, id: to.id, name: to.name });
-  try { await switchNow(game, to, from, by); } finally { setSwitching(null); }
+// The profile each game is on its way to, shared so the card, Home, the sidebar and the menu all show it. The last click
+// counts: one during a switch has the ring at once, and the game goes on to that profile when the switch that runs is
+// through. One switch runs at a time, whichever game it's for.
+export interface Switching { game: GameId; id: number; name: string }
+interface Wish extends Switching { to: Profile; by?: SwitchedBy; end: (ok?: boolean, error?: unknown) => void }
+const wishes = new Map<GameId, Wish>();
+const under = new Map<GameId, Promise<void>>();
+let line: Promise<unknown> = Promise.resolve();
+const switchSubs = new Set<() => void>();
+const wish = (game: GameId, w: Wish | null) => { if (w) wishes.set(game, w); else wishes.delete(game); switchSubs.forEach((f) => f()); };
+/** The profile the game is being switched to right now, if any. Without a game: any game's. */
+export const switchingNow = (game?: GameId): Switching | null => (game ? wishes.get(game) : [...wishes.values()][0]) ?? null;
+export const useSwitching = (game: GameId | undefined) => useSyncExternalStore((f) => { switchSubs.add(f); return () => { switchSubs.delete(f); }; }, () => (game ? switchingNow(game) : null));
+
+/** Switch to a profile, show what changed, and offer Undo (switch back). During another switch of the game it takes that
+ *  one's place, and both are done when the game is there. */
+export function switchProfile(game: GameId, to: Profile, from: Profile | null, by?: SwitchedBy): Promise<void> {
+  const before = wishes.get(game);
+  if (before?.id === to.id) stillBusy();
+  else {
+    const [what, hold] = describeCall("profile_activate")!;
+    const end = clickWork({ what, hold, cmd: "profile_activate" });
+    wish(game, { game, id: to.id, name: to.name, to, by, end });
+    before?.end();
+  }
+  if (before) return under.get(game)!;
+  const run = line.then(() => reach(game, from));
+  line = run.catch(() => {});
+  under.set(game, run);
+  return run;
 }
 
-async function switchNow(game: GameId, to: Profile, from: Profile | null, by?: SwitchedBy): Promise<void> {
-  const go = async (p: Profile, activate = profiles.activate) => {
-    const r = await activate(p.id);
-    publish(game, r.change);
-    profilesChanged(game);
-    return r;
-  };
-  const r = await go(to, by?.activate);
+/** Bring the game to the profile asked for last. */
+async function reach(game: GameId, from: Profile | null) {
+  let at = from, last: SwitchReport | null = null;
+  for (;;) {
+    const w = wishes.get(game)!;
+    let failed: unknown = null;
+    if (w.id !== at?.id) {
+      try {
+        // the ring is the wish's own: this call is what an older click started, or nobody's
+        last = await background(() => (w.by ? w.by.activate(w.id) : activateNow(game, w.id)));
+        at = w.to;
+        publish(game, last.change);
+      } catch (e) { failed = e ?? new Error(); }
+      if (wishes.get(game) !== w) continue;
+      // the lists show it before the ring goes, so a click right after it finds the right one in use
+      profilesChanged(game);
+      await background(() => loadProfiles(game)).catch(() => {});
+      if (wishes.get(game) !== w) continue;
+    }
+    wish(game, null);
+    under.delete(game);
+    w.end(!failed, failed ?? undefined);
+    if (failed) throw failed;
+    if (last) saySwitched(game, w.to, from, last, w.by);
+    return;
+  }
+}
+
+function saySwitched(game: GameId, to: Profile, from: Profile | null, r: SwitchReport, by?: SwitchedBy) {
   noteUsage("profile switched", { game });
   // the undo list names the profile and the mods, the toast counts
   const notes = sayF10(r.change.notes);
-  const after = r.varsPending ? [t("Mod options apply after you close the game")] : [];
   const changed = (names: boolean) => (r.change.changed.length ? summarize(r.change, names) : t("No mods needed changing"));
-  const parts = [by ? t("{name} switched to {profile}", { name: by.name, profile: to.name }) : t("Switched to {name}", { name: to.name }), changed(true), ...after, ...notes.map(tb)];
-  const brief = [by ? t("{name} switched profiles", { name: by.name }) : t("Switched profiles"), changed(false), ...after, ...briefNotes(notes).map(tb)];
+  const parts = [by ? t("{name} switched to {profile}", { name: by.name, profile: to.name }) : t("Switched to {name}", { name: to.name }), changed(true), ...notes.map(tb)];
+  const brief = [by ? t("{name} switched profiles", { name: by.name }) : t("Switched profiles"), changed(false), ...briefNotes(notes).map(tb)];
   if (from && from.id !== to.id) {
-    const again = async (p: Profile) => { await go(p); await stillHere(game, r.change.changed); };
+    const again = async (p: Profile) => {
+      publish(game, (await activateNow(game, p.id)).change);
+      profilesChanged(game);
+      await stillHere(game, r.change.changed);
+    };
     record({ named: !!by, label: stops(parts), brief: stops(brief), undo: () => again(from), redo: () => again(to) });
+  } else if (from) {
+    // there and back in one go: what the last step changed isn't what came of it
+    toast(t("Switched to {name}", { name: to.name }));
   } else {
     toast(stops(brief, true));
   }

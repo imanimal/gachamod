@@ -49,6 +49,8 @@ function Copy-App {
   $at = [BitConverter]::ToInt32($bytes, 0x3c) + 92
   if ($bytes[$at] -eq 3) { $bytes[$at] = 2 }
   [IO.File]::WriteAllBytes($exe, $bytes)
+  # the command line looks for gachamod in its own folder. One that is in use stays as it is
+  Copy-Item (Join-Path $root 'target\debug\gachamod-cli.exe') $folder -Force -ErrorAction SilentlyContinue
 }
 
 function Save-Data {

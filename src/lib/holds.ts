@@ -2,9 +2,8 @@
 // warning about the mod (a game update broke it, conflicts, no .ini, problems in its files) until the user takes it back;
 // its conflicts are ignored on both sides, so the other mod stops showing Conflict too. "update" hides the game
 // update warnings until the mod's files change through an update, so a new version that is still broken warns again.
-// A wait from Turn off and mute (Fixes in Mods > Problems) remembers that it turned the mod off, for Unmute to turn it
-// on again. A held mod loses its red marks, moves to Ignored or Muted in the problem lists (Mods > Problems) and leaves
-// the red count on Mods. Owner: FIXES area.
+// A wait from Turn off and wait (Mods > Problems) remembers that it turned the mod off, for "Turn back on" to turn it on
+// again. A held mod loses its red marks, moves to Ignored in Mods > Problems and leaves the red count on Mods. Owner: FIXES area.
 import { library, modtools, type GameId, type ModEntry } from "./api";
 import { record } from "./history";
 import { jsonPref } from "./prefs";
@@ -20,7 +19,7 @@ export interface Hold {
   mark?: string;
   /** Mods it conflicted with that the hold ignored the conflict with, put back when it ends. */
   pairs?: string[];
-  /** The hold turned the mod off (Turn off and mute in the Fixes panel), so Unmute there turns it back on. */
+  /** The hold turned the mod off (Turn off and wait in Mods > Problems), so showing it again turns it back on. */
   off?: boolean;
 }
 type GameHolds = Record<string, Hold>;

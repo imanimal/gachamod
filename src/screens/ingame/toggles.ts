@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, keyList, skinMenu, type GameId, type KeyRow, type ModKeyList } from "../../lib/api";
 import { t, tb } from "../../lib/i18n";
+import { logSwitch, noted } from "./lastSwitch";
 
 /** What a row offers. "switch": on or off, and which it is. "steps": one of several looks, and which. "blind": the
  *  same, but the game doesn't save which one shows. "once": it does one thing. "none": it works only while its key is
@@ -33,6 +34,11 @@ const MOVED = "gm-toggles-moved";
 
 type Marks = Record<string, number>;
 
+/** Press a row's key in the game, and note how that went. */
+const pressRow = (game: GameId, m: ModKeyList, r: KeyRow, back: boolean, times: number) =>
+  noted({ game, kind: "toggle", modId: m.modId, row: rowKey(r) }, `${m.name}, ${r.what} (${r.keys[0] ?? "no key"}), ${times} ${back ? "back" : "on"}`,
+    () => skinMenu.toggle(game, m.modId, r, back, times), (out) => (out.took ? "taken" : `not taken${out.why ? `, ${out.why}` : ""}`));
+
 /** Every toggle of a mod that isn't on the look the mod starts with (its own [Constants]), and that look. The ones the game
  *  doesn't save start there at each reload anyway and are left. */
 export async function offStart(game: GameId, m: ModKeyList): Promise<Marks> {
@@ -55,7 +61,7 @@ export async function moveToggles(game: GameId, m: ModKeyList, to: Marks): Promi
     const want = to[rowKey(r)], at = now[rowKey(r)];
     if (!r.can || want === undefined || at === undefined || at === null || want === at) continue;
     const go = route(at, want, r.options, r.canBack);
-    const out = await skinMenu.toggle(game, id, r, go.back, go.times);
+    const out = await pressRow(game, m, r, go.back, go.times);
     if (!out.took) { why = out.why ? tb(out.why) : t("The game didn't take it. The character may not be on screen"); break; }
     was[rowKey(r)] = at;
   }
@@ -124,7 +130,9 @@ export function useToggles(game: GameId, m: ModKeyList | null, opened: number, t
       sent.current.clear();
       touched.current.clear();
       stopReading();
-      if (open.some(([k, v]) => at[k] === v.before)) now.current.tell("failed", t("The game didn't take it. The character may not be on screen"));
+      if (!open.some(([k, v]) => at[k] === v.before)) return;
+      logSwitch(game, "warn", `${m?.name}: the game still has the look from before`);
+      now.current.tell("failed", t("The game didn't take it. The character may not be on screen"));
     }), ms));
   };
 
@@ -141,7 +149,7 @@ export function useToggles(game: GameId, m: ModKeyList | null, opened: number, t
         const go = to !== null && from !== null ? route(from, to, r.options, r.canBack) : { back: net < 0, times: Math.abs(net) };
         touched.current.set(key, { before: touched.current.get(key)?.before ?? from, to });
         if (!go.times) continue;
-        const out = await skinMenu.toggle(game, r0.modId, r, go.back, go.times).catch((e) => ({ took: false, why: errorText(e) }));
+        const out = await pressRow(game, r0, r, go.back, go.times).catch((e) => ({ took: false, why: errorText(e) }));
         if (out.took) { if (to !== null) sent.current.set(key, to); now.current.tell("shown"); continue; }
         touched.current.delete(key);
         sent.current.delete(key);

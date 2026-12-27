@@ -15,7 +15,11 @@ export interface ReportState {
 }
 
 export type FeedbackKind = "problem" | "idea" | "other";
-export interface Feedback { kind: FeedbackKind; text: string; contact?: string; logs: boolean; screen?: string; game?: string; context?: ReportContext; screenshot?: string }
+export interface Feedback { kind: FeedbackKind; text: string; contact?: string; logs: boolean; screen?: string; game?: string; context?: ReportContext; screenshot?: string;
+  /** A fix that doesn't work, by its id in the history: the report holds only that fix and the words. */
+  fix?: number;
+  /** The same for something in the menu over the game (screens/ingame/OverlayReport.tsx): only these facts and the words. */
+  facts?: Record<string, unknown> }
 /** What sending feedback left behind: the report in `<data>/reports`, kept whether or not it went. */
 export interface FeedbackSent { report: string; summary: string }
 
@@ -37,8 +41,10 @@ export interface SandboxInfo { root: string; data: string }
 /** A manager the fixtures can fake, and its games. */
 export interface FixtureManager { key: string; name: string; games: string[] }
 export type SandboxKind = "fresh" | "from" | "copy";
+/** What the pretended PC of a fresh one has. */
+export type SandboxHas = "nothing" | "games" | "xxmi";
 /** A sandbox folder and what it was made from. */
-export interface SandboxMade { root: string; kind: SandboxKind; games: string[]; manager?: string | null; from?: string | null; mods: number; made: number }
+export interface SandboxMade { root: string; kind: SandboxKind; has: SandboxHas; games: string[]; manager?: string | null; from?: string | null; mods: number; made: number }
 
 let contextOf: (() => ReportContext) | null = null;
 /** What every report from the window carries (lib/feedback.ts sets it once). */
@@ -124,7 +130,7 @@ export const sandbox = {
   managers: () => call<FixtureManager[]>("sandbox_managers"),
   list: () => call<SandboxMade[]>("sandbox_list"),
   /** Make a sandbox and start a copy of gachamod in it. */
-  start: (kind: SandboxKind, games: string[], manager?: string, from?: string) => call<SandboxMade>("sandbox_start", { kind, games, manager, from }),
+  start: (kind: SandboxKind, games: string[], opts: { has?: SandboxHas; manager?: string; from?: string } = {}) => call<SandboxMade>("sandbox_start", { kind, games, ...opts }),
   /** Start a copy in a sandbox made before. */
   open: (root: string) => call<void>("sandbox_open", { root }),
   /** Quit this sandbox copy. */

@@ -46,6 +46,9 @@ pub struct Backup {
     /// The fix whose files this put into the mod, by name. An update of the mod takes them out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// The fix's name in what players say about it (votes.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The mod's files are as they were before this change, so it is undone. Only filled in by `list` for one mod,
     /// never saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -98,7 +101,7 @@ fn take_in(root: &Path, game: &str, mod_id: &str, mod_dir: &Path, files: &[Strin
     };
     let mut b = Backup {
         id, game: game.into(), mod_id: mod_id.into(), mod_dir: mod_dir.to_string_lossy().into_owned(),
-        files: vec![], created: vec![], made: vec![], label: label.into(), at: now(), open: false, fix: false, from: None, undone: false, moved: false,
+        files: vec![], created: vec![], made: vec![], label: label.into(), at: now(), open: false, fix: false, from: None, name: None, undone: false, moved: false,
     };
     let copied = (|| {
         for rel in files {
@@ -139,6 +142,13 @@ pub fn take_fix(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[Stri
     Ok(b)
 }
 
+/// Which fix a backup is of, once it was made. A name that can't be written down only means nobody can say how it went.
+pub(crate) fn known_as(db: &Db, mut b: Backup, name: Option<String>) -> Backup {
+    b.name = name;
+    if let Err(e) = write_manifest(&root(db).join(&b.id), &b) { crate::logs::warn(format!("couldn't note which fix a backup is of: {e}")); }
+    b
+}
+
 /// `take_fix` for the files of another download, `from`, that go into the mod.
 pub fn take_from(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[String], label: &str, from: Option<&str>) -> Result<Backup> {
     let mut b = take_fix(db, game, mod_id, mod_dir, files, label)?;
@@ -147,10 +157,11 @@ pub fn take_from(db: &Db, game: &str, mod_id: &str, mod_dir: &Path, files: &[Str
     Ok(b)
 }
 
-/// The fixes that went into a mod (`take_from`) and are still in it, by name.
-pub fn fixes_in(db: &Db, game: &str, mod_id: &str) -> Vec<String> {
+/// The fixes that went into a mod (`take_from`) and are still in it, by name, without those in the folders `but`.
+pub fn fixes_in(db: &Db, game: &str, mod_id: &str, but: &[String]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for b in list(db, Some(game), Some(mod_id)).unwrap_or_default().into_iter().filter(|b| !b.undone && !b.moved) {
+        if !but.is_empty() && b.files.iter().chain(&b.created).all(|f| but.iter().any(|p| f.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')))) { continue; }
         if let Some(f) = b.from.filter(|f| !v.contains(f)) { v.push(f); }
     }
     v
@@ -378,8 +389,7 @@ pub fn list(db: &Db, game: Option<&str>, mod_id: Option<&str>) -> Result<Vec<Bac
     if mod_id.is_some() {
         for b in &mut out {
             let dir = crate::library::mod_path(db, &b.game, &b.mod_id).ok().filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(&b.mod_dir));
-            b.moved = !fits(b, &dir);
-            b.undone = !b.moved && is_undone(&root.join(&b.id), &dir, b);
+            (b.moved, b.undone) = state_in(&root, b, &dir);
         }
     }
     Ok(out)
@@ -391,6 +401,12 @@ fn fix_label(l: &str) -> bool {
         || l.starts_with("Ran ") && l.contains(" on ")
 }
 
+/// Whether a backup no longer fits the mod's folder `dir`, and whether its change is undone there.
+pub(crate) fn state_in(root: &Path, b: &Backup, dir: &Path) -> (bool, bool) {
+    let moved = !fits(b, dir);
+    (moved, !moved && is_undone(&root.join(&b.id), dir, b))
+}
+
 /// The files in `mod_dir` match the backup's copies and the files the change made are gone.
 fn is_undone(copies: &Path, mod_dir: &Path, b: &Backup) -> bool {
     if b.files.is_empty() && b.created.is_empty() { return false; }
@@ -400,11 +416,9 @@ fn is_undone(copies: &Path, mod_dir: &Path, b: &Backup) -> bool {
 /// Remove backups older than `days`. Returns how many went.
 pub fn prune(db: &Db, days: i64) -> Result<usize> {
     let cut = now() - days * 86_400;
-    let mut n = 0;
-    for b in list(db, None, None)? {
-        if b.at < cut && std::fs::remove_dir_all(root(db).join(&b.id)).is_ok() { n += 1; }
-    }
-    Ok(n)
+    let old: Vec<Backup> = list(db, None, None)?.into_iter().filter(|b| b.at < cut).collect();
+    crate::fixlog::keep(db, &old);
+    Ok(old.iter().filter(|b| std::fs::remove_dir_all(root(db).join(&b.id)).is_ok()).count())
 }
 
 /// Something in the backups folder, for the list in Settings › Storage. Mirrors `BackupEntry` in
@@ -484,7 +498,9 @@ fn entries_in(root: &Path) -> Vec<Entry> {
 /// Move backups (ids from `entries`) to the Recycle Bin. Returns the bytes moved. One a change is still working on
 /// stays.
 pub fn recycle(db: &Db, ids: &[String]) -> Result<u64> {
-    recycle_in(&root(db), ids)
+    let root = root(db);
+    crate::fixlog::keep(db, &ids.iter().filter_map(|id| read_manifest(&root, id).ok()).map(|mut b| { b.fix |= fix_label(&b.label); b }).collect::<Vec<_>>());
+    recycle_in(&root, ids)
 }
 
 fn recycle_in(root: &Path, ids: &[String]) -> Result<u64> {

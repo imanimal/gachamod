@@ -1,6 +1,7 @@
 // Settings other areas read: everything the app does by itself (each can be turned off) and how long removed mods
 // keep their files. Live prefs (lib/prefs.ts): change one in Settings and every reader sees it at once.
 // Owner: SETTINGS/AI area.
+import { library } from "../../lib/api";
 import { t, tn } from "../../lib/i18n";
 import { pref } from "../../lib/prefs";
 
@@ -24,15 +25,24 @@ export const enableNewPref = flag("mods.enableNew", true);
 /** A download whose files gachamod couldn't place (no .ini, nothing that says where they go) goes in Mods as it came;
  *  this asks to look at them (App.tsx). Off, the Downloads row still says so. */
 /** Days removed mods keep their files in the app's trash (backend setting "trash.days", 0 to 3650, default 0).
- *  0 deletes the files right away; a short record with the GameBanana link always stays in Mods, Trash. */
+ *  0 deletes the files 10 minutes after the removal, so Undo has them; a short record with the GameBanana link always stays in Mods, Trash. */
 export const trashDaysPref = pref<number>("trash.days", 0,
   (r) => { const n = Number.parseInt(r, 10); return Number.isFinite(n) ? Math.max(0, Math.min(3650, n)) : undefined; }, (v) => String(v));
 export const useTrashDays = () => trashDaysPref.use();
+/** How many removed mods lose their files the moment the trash keeps them `days` days. Only fewer days than now lose any.
+ *  That can't be undone, so whoever sets it says so first. */
+export async function trashGoing(days: number): Promise<number> {
+  await trashDaysPref.ready;
+  if (days >= trashDaysPref.get()) return 0;
+  await unsourcedPref.ready;
+  // the ones Undo still brings back stay (gacha-core library/removed.rs)
+  const now = Date.now() / 1000, waits = (e: { source: unknown }) => (e.source || unsourcedPref.get() !== "delete" ? 600 : 0);
+  return (await library.archive(null)).filter((e) => e.trashId !== null && e.removedAt + Math.max(days * 86400, waits(e)) <= now).length;
+}
 
 /** Deleting the files of a removed mod with no GameBanana link (backend setting "trash.unsourced"): "ask" asks each
  *  time in Mods, Trash, "recycle" moves them to the Recycle Bin, "delete" deletes them for good. When files leave the
- *  trash by themselves (trash.days), only "delete" deletes them; "ask" and "recycle" use the Recycle Bin, 10 minutes
- *  after the removal at the earliest, so Undo can put them back. */
+ *  trash by themselves (trash.days), only "delete" deletes them, at once; "ask" and "recycle" use the Recycle Bin. */
 export type UnsourcedMode = "ask" | "recycle" | "delete";
 export const unsourcedPref = pref<UnsourcedMode>("trash.unsourced", "ask",
   (r) => (r === "ask" || r === "recycle" || r === "delete" ? r : undefined), (v) => v);
@@ -49,12 +59,12 @@ export function removeWords(list?: Array<{ source: unknown }>): { label: string;
   }
   const asks = unsourcedPref.get() === "delete";
   const title = list?.length && list.every((m) => m.source)
-    ? many ? t("The files are deleted right away. Undo or Mods, Trash can download them again from GameBanana")
-      : t("The files are deleted right away. Undo or Mods, Trash can download it again from GameBanana")
+    ? many ? t("Undo works for 10 minutes. After that, Mods, Trash can download them again from GameBanana")
+      : t("Undo works for 10 minutes. After that, Mods, Trash can download it again from GameBanana")
     : list?.length && !list.some((m) => m.source)
       ? asks ? t("The files are deleted for good. Without a GameBanana link, Undo can't bring them back, so you're asked first")
         : t("The files go to the Recycle Bin after 10 minutes. Until then, Undo puts them back")
-      : asks ? t("The files are deleted right away. Mods from GameBanana can be downloaded again from Undo or Mods, Trash; others are asked about first")
-        : t("The files are deleted right away. Mods from GameBanana can be downloaded again from Undo or Mods, Trash; files of others go to the Recycle Bin after 10 minutes, and Undo puts them back until then");
+      : asks ? t("Undo works for 10 minutes for mods from GameBanana, and Mods, Trash can download them again after that. You're asked about the others first")
+        : t("Undo works for 10 minutes. After that, Mods, Trash can download the ones from GameBanana again, and the files of the others go to the Recycle Bin");
   return { label: t("Delete"), title };
 }

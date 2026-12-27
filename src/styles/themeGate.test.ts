@@ -37,7 +37,7 @@ describe("gateOf", () => {
   it("reads the query back however the browser writes it", () => {
     expect(gateOf("(min-width: 1px)")).toBe("default");
     expect(gateOf("(width >= 3px)")).toBe("gi");
-    expect(gateOf("(min-width:11px)")).toBe("motion-off");
+    expect(gateOf("(min-width:13px)")).toBe("motion-off");
     expect(gateOf("(min-width: 900px)")).toBeNull();
     expect(gateOf("not all")).toBeNull();
   });

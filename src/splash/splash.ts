@@ -15,13 +15,13 @@
 // Work a start sets off by itself waits for `splashOver` (lib/warmup.ts, lib/scan.ts). Owner: SHELL area.
 import "./splash.css";
 import type { Intro, IntroCtx } from "./types";
-import { stillOf } from "./draw";
+import { atOnce, stillOf } from "./draw";
 import { introTintOn, readTint } from "./tint";
 import { intro as plain } from "./intros/plain";
 
 // each game's intro (script and CSS) loads only when it plays; the plain one is always here, and stands in when one
 // fails to load
-const INTROS: Record<string, () => Promise<Intro>> = {
+const INTROS: Record<string, (version: number) => Promise<Intro>> = {
   plain: () => Promise.resolve(plain),
   zzz: () => Promise.all([import("./intros/zzz"), import("./intros/zzz.css")]).then(([m]) => m.intro),
   gi: () => Promise.all([import("./intros/gi"), import("./intros/gi.css")]).then(([m]) => m.intro),
@@ -30,16 +30,22 @@ const INTROS: Record<string, () => Promise<Intro>> = {
   ef: () => Promise.all([import("./intros/ef"), import("./intros/ef.css")]).then(([m]) => m.intro),
   pp: () => Promise.all([import("./intros/pp"), import("./intros/pp.css")]).then(([m]) => m.intro),
   hi3: () => Promise.all([import("./intros/hi3"), import("./intros/hi3.css")]).then(([m]) => m.intro),
+  sp: (version) => Promise.all([version ? import("./intros/sp-fall") : import("./intros/sp"), import("./intros/sp.css")]).then(([m]) => m.intro),
+  nte: () => Promise.all([import("./intros/nte"), import("./intros/nte.css")]).then(([m]) => m.intro),
   dot: () => Promise.all([import("./intros/dot"), import("./intros/dot.css")]).then(([m]) => m.intro),
   default: () => Promise.all([import("./intros/default"), import("./intros/default.css")]).then(([m]) => m.intro),
 };
+/** Games with more than one opening. What the opening throws its dice with picks it, so the first screen before it is always its own. */
+const VERSIONS: Record<string, number> = { sp: 2 };
+export const versionOf = (id: string, seed: number) => seed % (VERSIONS[id] ?? 1);
 const loaded = new Map<string, Promise<Intro>>();
-/** The intro named `id`, loading it the first time. */
-export function loadIntro(id: string): Promise<Intro> {
-  let p = loaded.get(id);
+/** The intro named `id` that `seed` picks, loading it the first time. */
+export function loadIntro(id: string, seed: number): Promise<Intro> {
+  const version = versionOf(id, seed), key = `${id}${version}`;
+  let p = loaded.get(key);
   if (!p) {
-    p = (INTROS[id] ?? INTROS.plain!)().catch((e: unknown) => { loaded.delete(id); console.error("opening screen", e); return plain; });
-    loaded.set(id, p);
+    p = (INTROS[id] ?? INTROS.plain!)(version).catch((e: unknown) => { loaded.delete(key); console.error("opening screen", e); return plain; });
+    loaded.set(key, p);
   }
   return p;
 }
@@ -161,6 +167,10 @@ async function calm(max: number) {
   while (good < 3 && performance.now() < until) { const t = await frame(); good = t - last < 27 ? good + 1 : 0; last = t; }
 }
 
+/** Since when the first screen has been in the window, on this page's clock: what moves in it goes by that, and the opening goes on from there. */
+let firstSince = performance.now();
+export const firstUp = () => { firstSince = performance.now(); };
+
 /** The page's own first screen, where the program has none (Linux, a browser, a page loaded again). */
 function ownFirst(id: string | null): () => Promise<void> {
   const gone = new AbortController();
@@ -186,8 +196,9 @@ export function startSplash() {
 
 async function start(id: string | null) {
   // on its way while the app loads
-  if (id) void loadIntro(id);
+  if (id) void loadIntro(id, startSeed);
   const own = nativeFirst() ? null : ownFirst(id);
+  if (!own) void tell("first_screen_since").then((ms) => { if (typeof ms === "number") firstSince = ms - performance.timeOrigin; });
   const uncover = async () => { await tell("first_screen_off"); await own?.(); };
   await Promise.race([pageThere, drawn.then(() => sleep(NO_WORD))]);
   step("app drawn");
@@ -278,7 +289,7 @@ function land(el: Element) {
 interface Act { stage: HTMLElement; playing: Promise<void>; signal: AbortSignal; stop: () => void; speed: number; from: number; moving: () => Animation[]; at: (t: number) => void; go: () => void }
 
 /** Put `intro` on a stage in `host`, revealing `app`, and hold it where it starts. */
-function setStage(id: string, intro: Intro, look: ReturnType<typeof lookNow>, seed: number, host: HTMLElement, app: HTMLElement, there: Promise<void>): Act {
+function setStage(id: string, intro: Intro, look: ReturnType<typeof lookNow>, seed: number, host: HTMLElement, app: HTMLElement, there: Promise<void>, since: () => number): Act {
   const ac = new AbortController(), { signal } = ac, { tint } = look;
   const stage = document.createElement("div");
   stage.className = "splash";
@@ -298,12 +309,12 @@ function setStage(id: string, intro: Intro, look: ReturnType<typeof lookNow>, se
   const moving = () => [...stage.getAnimations({ subtree: true }), ...app.getAnimations()];
   // the clock of what an intro draws itself: an animation of nothing, so it starts, stops and speeds up with the others
   let clock: Animation | null = null;
-  const ctx: IntroCtx = { stage, app, ...look, seed, signal, now: () => Number(clock?.currentTime ?? from), drawn: there };
+  const ctx: IntroCtx = { stage, app, ...look, seed, signal, now: () => Number(clock?.currentTime ?? from), waited: () => Math.max(0, performance.now() - since()) / 1000, drawn: there };
   const act: Act = { stage, playing: Promise.resolve(), signal, stop: () => ac.abort(), speed, from, moving, at: () => {}, go: () => {} };
   // a plain fade starts as it is called. With animations off it's the first screen's picture that fades
   if (reduced() || id === "plain") {
     const still = intro.first?.({ W: innerWidth, H: innerHeight, ...look, seed });
-    if (still) stage.append(stillOf(still, innerWidth, innerHeight, devicePixelRatio || 1).all);
+    if (still) stage.append(atOnce(stillOf(still, innerWidth, innerHeight, devicePixelRatio || 1, true)).all);
     act.go = () => { act.playing = plain.play(ctx); };
     return act;
   }
@@ -324,7 +335,7 @@ const tried = new Set<string>();
 
 /** Draw an intro's moments once, unseen, so every shader, picture and font it needs is there when it plays. At the start
  *  that happens under the first screen, with the app itself; later nearly see-through, with a stand-in for the app. */
-async function rehearse(id: string, intro: Intro, look: ReturnType<typeof lookNow>, app: HTMLElement | null) {
+async function rehearse(id: string, intro: Intro, look: ReturnType<typeof lookNow>, seed: number, app: HTMLElement | null) {
   let host = document.body, on = app;
   if (!on) {
     host = document.createElement("div");
@@ -336,7 +347,7 @@ async function rehearse(id: string, intro: Intro, look: ReturnType<typeof lookNo
     host.append(on);
     document.body.append(host);
   }
-  const act = setStage(id, intro, look, startSeed, host, on, Promise.resolve());
+  const act = setStage(id, intro, look, seed, host, on, Promise.resolve(), () => performance.now());
   act.playing.catch(() => {});
   const until = performance.now() + MAX_READY, end = intro.length ?? 0;
   const shoot = async (t: number) => { act.at(t); await frame(); };
@@ -357,18 +368,18 @@ async function rehearse(id: string, intro: Intro, look: ReturnType<typeof lookNo
 }
 
 async function show(id: string, replay: boolean, app: HTMLElement, reveal: () => Promise<void>): Promise<Played | null> {
-  const r = document.documentElement;
+  const r = document.documentElement, seed = replay ? Math.floor(Math.random() * 2 ** 31) : startSeed, version = versionOf(id, seed);
   // index.html's colour covers the window while the intro loads
-  const intro = await loadIntro(id);
+  const intro = await loadIntro(id, seed);
   // a window nobody can see (minimized, or started in the background) skips the show
   if (document.visibilityState === "hidden") return null;
   const look = lookNow(id), { tint } = look;
-  const same = [id, look.scheme, tint ? `${tint.bg}${tint.ink}${tint.mark}` : "", innerWidth, innerHeight, devicePixelRatio].join("|");
-  if (!reduced() && id !== "plain" && !tried.has(same)) { await rehearse(id, intro, look, replay ? null : app); tried.add(same); }
+  const same = [id, version, look.scheme, tint ? `${tint.bg}${tint.ink}${tint.mark}` : "", innerWidth, innerHeight, devicePixelRatio].join("|");
+  if (!reduced() && id !== "plain" && !tried.has(same)) { await rehearse(id, intro, look, seed, replay ? null : app); tried.add(same); }
   // the words it writes are in their font
   await Promise.race([document.fonts?.ready, sleep(800)]);
 
-  const act = setStage(id, intro, look, replay ? Math.floor(Math.random() * 2 ** 31) : startSeed, document.body, app, Promise.resolve());
+  const began = performance.now(), act = setStage(id, intro, look, seed, document.body, app, Promise.resolve(), () => (replay ? began : firstSince));
   const { stage, signal, moving } = act;
   r.dataset.splash = "play";
   // its first frame is on screen before what covers it goes
@@ -435,7 +446,7 @@ async function show(id: string, replay: boolean, app: HTMLElement, reveal: () =>
   } finally { act.stop(); }
   const gaps = times.map((t, i): [number, number] => [t - (times[i - 1] ?? 0), times[i - 1] ?? 0]);
   const wall = performance.timeOrigin + t0;
-  return { id, from: wall, to: performance.timeOrigin + performance.now(), frames: times.length, longest: gaps.reduce((m, [g]) => Math.max(m, g), 0), slow: gaps.filter(([g]) => g > 34), hurried };
+  return { id: version ? `${id} ${version + 1}` : id, from: wall, to: performance.timeOrigin + performance.now(), frames: times.length, longest: gaps.reduce((m, [g]) => Math.max(m, g), 0), slow: gaps.filter(([g]) => g > 34), hurried };
 }
 
 if (import.meta.env.DEV && typeof window !== "undefined") (window as unknown as { gmSplash: (id?: string) => void }).gmSplash = (id) => { if (!showing) void run(id ? introFor(id) : introNow(), true, async () => {}); };

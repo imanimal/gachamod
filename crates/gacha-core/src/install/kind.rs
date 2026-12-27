@@ -37,7 +37,7 @@ impl Kind {
             Kind::SpecialK => "These textures are for Special K, not for the mod loader. They go in Special K's folder for this game, under SK_Res\\inject\\textures".into(),
             Kind::Pictures => "Only pictures inside, nothing the game loads".into(),
             Kind::Text => "Only a text file inside. The mod itself is somewhere else, and the text or the mod's page says where".into(),
-            Kind::GameFiles => "These files are for the game's own folder, not for Mods. The mod's page says where they go".into(),
+            Kind::GameFiles => "These files are for the game's own folder, and gachamod can't tell where in it. The mod's page says where they go".into(),
             Kind::ModFiles | Kind::GameSettings | Kind::LoaderFiles => return None,
         })
     }
@@ -65,11 +65,23 @@ fn ini_sort(f: &Path) -> IniSort {
     let ini = crate::ini::parse(&text);
     let named: Vec<&str> = ini.sections.iter().map(|s| s.lower.as_str()).filter(|s| !s.is_empty()).collect();
     if ini.sections.iter().any(|s| s.lower == "mod" && (s.first("format").is_some() || s.first("controls").is_some())) { return IniSort::Eff; }
+    // a preset whose effects are all as their author set them has only the list
+    if named.is_empty() && crate::reshade::is_preset(&text) { return IniSort::ReShade; }
     if named.is_empty() || named.iter().any(|s| MIGOTO.iter().any(|m| s.starts_with(m))) || ini.sections[0].first("namespace").is_some() { return IniSort::Mod; }
     let top = |k: &str| ini.sections.iter().any(|s| s.first(k).is_some());
     if named.iter().any(|s| s.ends_with(".fx")) || ["techniques", "techniquesorting", "preprocessordefinitions", "effectsearchpaths"].iter().any(|k| top(k)) { return IniSort::ReShade; }
     if named.iter().any(|s| s.starts_with("/script/") || *s == "systemsettings" || s.ends_with(" deviceprofile")) { return IniSort::Unreal; }
     IniSort::Other
+}
+
+/// The mods for Endfield Framework in the unpacked files: folders with an ini of its kind. Its `state.ini` keeps the player's choices.
+pub(super) fn eff_mods(staging: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = all_files(staging).into_iter().filter(|f| is_mod_ini(f) && !name_of(f).eq_ignore_ascii_case("state.ini") && ini_sort(f) == IniSort::Eff).filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
+    v.dedup();
+    // one in another's folder is a part of that one
+    let all = v.clone();
+    v.retain(|d| !all.iter().any(|o| o != d && d.starts_with(o)));
+    v
 }
 
 /// Leftovers of the packing PC or the author's project folder.

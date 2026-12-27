@@ -133,5 +133,11 @@ html.pad .profile-card-main:focus::after { outline-width: 3px; outline-offset: -
 .side[data-collapsed] .side-p-split > .side-p-add { flex: none; }
 .side[data-collapsed] .side-p-more { display: none; }
 
+/* a hidden profile's picture is dimmed; its words keep their contrast */
+.profile-card.is-hidden .profile-card-banner { opacity: .4; }
+.profiles-deleted { margin-top: var(--s-6, 2rem); }
+.profiles-deleted .pv-list { margin-top: 0; }
+.profiles-deleted .pv-row > .hint { flex: none; }
+
 /* a card picked to delete with others (Ctrl+click, Ctrl+A) */
 .profile-card.is-picked { outline: 2px solid var(--accent); outline-offset: 2px; }

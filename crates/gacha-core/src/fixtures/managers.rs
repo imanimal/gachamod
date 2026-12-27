@@ -3,7 +3,7 @@
 //! Owner: MODTOOLS area. A builder may change a mod in `Ctx::list` to what the manager can hold (No Reload Mod
 //! Manager shows one mod per group, ACGCAG only knows GameBanana mods), so tests compare against the list it leaves.
 
-use super::{home, local, roaming, FakeMod, TINY_PNG, VARIANTS};
+use super::{home, local, paks, roaming, FakeMod, TINY_PNG, VARIANTS};
 use crate::error::{Error, Result};
 use crate::games::GameDef;
 use rusqlite::{params, Connection};
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Ctx {
     pub root: PathBuf,
     pub game: &'static GameDef,
-    /// The importer's Mods folder.
+    /// The importer's Mods folder, or the game's own for `.pak` mods.
     pub mods: PathBuf,
     /// The folder with d3dx.ini and Mods.
     pub importer: PathBuf,
@@ -35,6 +35,7 @@ pub(crate) struct Builder {
 }
 
 const XXMI: &[&str] = &["gi", "hsr", "zzz", "ww", "ef"];
+const PAKS: &[&str] = &["sp", "nte"];
 
 pub(crate) const ALL: &[Builder] = &[
     Builder { key: "jasm", name: "JASM", games: XXMI, build: jasm },
@@ -65,6 +66,10 @@ pub(crate) const ALL: &[Builder] = &[
     Builder { key: "efmimm", name: "EFMI Mod Manager", games: &["ef"], build: efmimm },
     Builder { key: "modmanager", name: "Modmanager", games: &["gi"], build: modmanager },
     Builder { key: "linked", name: "Integrated Mod Manager (uyujkk)", games: XXMI, build: uyujkk },
+    Builder { key: "loader", name: "A loader without a manager", games: &["gi", "hsr", "zzz", "ww", "hi3", "ef"], build: loader },
+    Builder { key: "byhand", name: "The game's folder", games: PAKS, build: paks::by_hand },
+    Builder { key: "aurora", name: "Aurora Launcher", games: PAKS, build: paks::aurora },
+    Builder { key: "silverium", name: "Silverium", games: &["sp"], build: paks::silverium },
 ];
 
 // ── helpers ──
@@ -106,7 +111,7 @@ fn ini(m: &FakeMod) -> String {
     format!("; {} by {}\r\n[Constants]\r\nglobal persist $swapvar = 0\r\n\r\n[KeySwap]\r\nkey = VK_UP\r\ntype = cycle\r\n$swapvar = 0,1\r\n\r\n[TextureOverrideBody]\r\nhash = {}\r\n", m.name, m.author, m.hash)
 }
 
-fn write_json(p: &Path, v: &Value) -> Result<()> {
+pub(super) fn write_json(p: &Path, v: &Value) -> Result<()> {
     if let Some(d) = p.parent() { fs::create_dir_all(d)?; }
     fs::write(p, serde_json::to_string_pretty(v).map_err(|e| Error::Invalid(e.to_string()))?)?;
     Ok(())
@@ -153,7 +158,12 @@ fn jasm(c: &mut Ctx) -> Result<()> {
     let suffix = match c.game.id { "gi" => "Genshin", "hsr" => "Honkai", "ww" => "WuWa", "zzz" => "ZZZ", _ => "Endfield" };
     let app = c.local().join("JASM").join(format!("ApplicationData_{suffix}"));
     let opts = json!({ "ModsFolderPath": c.mods_str(), "UnloadedModsFolderPath": null }).to_string();
-    c.own_json(&app.join("LocalSettings.json"), &json!({ "ModManagerOptions": opts, "SelectedLanguage": "en-us" }))?;
+    // every value is JSON in a string; characters go by their names without spaces
+    let ids: Vec<String> = super::characters(c.game.id).iter().map(|n| n.replace(' ', "")).collect();
+    c.own_json(&app.join("LocalSettings.json"), &json!({
+        "ModManagerOptions": opts, "AppSettings": json!({ "Language": "en-us" }).to_string(), "AppBackgroundRequestedTheme": "\"Light\"",
+        "CharacterOverviewOptions_character": json!({ "PinedCharacters": [ids[0]], "HiddenCharacters": [ids[ids.len() - 1]], "ShowOnlyCharactersWithMods": false, "SortingMethod": "Alphabetical" }).to_string(),
+    }))?;
     let mut daily = Vec::new();
     let mut alt = Vec::new();
     for (i, m) in c.each() {
@@ -250,7 +260,9 @@ fn wzmm(c: &mut Ctx) -> Result<()> {
         if first.len() < 5 { first.push(m.name.clone()); }
     }
     let w = c.roaming().join("wzmm");
-    c.own_json(&w.join("settings.json"), &json!({ "xxmiPath": c.importer.to_string_lossy(), "theme": "dark" }))?;
+    c.own_json(&w.join("settings.json"), &json!({
+        "xxmiPath": c.importer.to_string_lossy(), "nsfwMode": "show", "language": "en", "theme": "purple", "favoriteAuthors": [{ "id": 1_234_567, "name": "Petra", "avatar": "icons/cat.jpg" }], "usefulMods": [],
+    }))?;
     c.own_json(&w.join("groups").join("group_1.json"), &json!({ "id": "group_1", "name": "Squad", "mods": first, "createdAt": 1, "updatedAt": 2 }))?;
     Ok(())
 }
@@ -376,7 +388,10 @@ fn hestia(c: &mut Ctx) -> Result<()> {
             "unsafe_content": m.adult, "created_at": 1_765_000_000 + i as i64,
         }))?;
     }
-    c.own_json(&c.roaming().join("Hestia").join("settings.json"), &json!({ "modsPath": c.mods_str() }))?;
+    let toml = c.roaming().join("Hestia").join("hestia.toml");
+    fs::create_dir_all(c.roaming().join("Hestia"))?;
+    fs::write(&toml, "version = 7\nlanguage = \"English\"\ninterface_zoom = 1.1\nmod_install_state = \"Auto\"\nunsafe_content_mode = \"HideShowCounter\"\n")?;
+    c.own(toml);
     Ok(())
 }
 
@@ -429,7 +444,9 @@ fn moddeck(c: &mut Ctx) -> Result<()> {
             alt.insert(m.character.to_string(), json!({ "mods": [{ "modName": m.name, "presetId": "v1" }] }));
         }
     }
-    c.own_json(&base.join("settings.json"), &json!({ "schemaVersion": 3, "activeGameId": gid, "games": { gid: { "modsPath": c.mods_str() } } }))?;
+    c.own_json(&base.join("settings.json"), &json!({ "schemaVersion": 3, "activeGameId": gid, "games": { gid: { "modsPath": c.mods_str(), "launchArgs": "-popupwindow" } }, "ui": { "language": "auto" } }))?;
+    let last = super::characters(c.game.id).last().copied().unwrap_or_default();
+    c.own_json(&base.join("characters.json"), &json!({ "schemaVersion": 1, "games": { gid: { last: { "hidden": true, "canonicalEnName": last } } } }))?;
     c.own_json(&presets.join("roster-presets.json"), &json!({ "schemaVersion": 1, "gameId": gid, "presets": [
         { "id": "r1", "name": "Daily", "gameId": gid, "updatedAt": 1, "assignments": daily },
         { "id": "r2", "name": "Alt looks", "gameId": gid, "updatedAt": 2, "assignments": alt },
@@ -495,6 +512,24 @@ fn parked(c: &mut Ctx, folder: &str) -> Result<()> {
 fn modswapper(c: &mut Ctx) -> Result<()> { parked(c, "disabledMods") }
 fn efmimm(c: &mut Ctx) -> Result<()> { parked(c, "Disabled_Mods") }
 fn modmanager(c: &mut Ctx) -> Result<()> { parked(c, "Mods Disabled") }
+
+/// No manager: the importer unpacked on the desktop with its mods in it (`DISABLED ` when off), the values the game saved for
+/// the ones that are on, and the shared files every old copy has.
+fn loader(c: &mut Ctx) -> Result<()> {
+    let at = c.home().join("Desktop").join(c.game.importer);
+    let mut saved = "[Constants]\r\n".to_string();
+    for (_, m) in c.each() {
+        c.mod_at(&at.join("Mods").join(named(&m.name, m.on, "DISABLED ")), &m, true)?;
+        if m.on { saved += &format!("$\\mods\\{}\\{} = 1\r\n", m.name.to_lowercase(), option_of(&m)); }
+    }
+    fs::create_dir_all(at.join("Mods").join("BufferValues"))?;
+    fs::write(at.join("Mods").join("BufferValues").join("HealthBar.ini"), "[Constants]\r\nglobal $x = 1\r\n")?;
+    fs::write(at.join("d3dx_user.ini"), saved)?;
+    fs::write(at.join("3DMigoto Loader.exe"), b"")?;
+    fs::write(at.join("d3dx.ini"), format!("[Loader]\r\ntarget = {}\r\n\r\n[Include]\r\ninclude_recursive = Mods\r\n", c.game.process_names.first().copied().unwrap_or_default()))?;
+    c.own(at);
+    Ok(())
+}
 
 /// uyujkk's Integrated Mod Manager: every mod in its own folder, the ones on linked into Mods.
 fn uyujkk(c: &mut Ctx) -> Result<()> {
@@ -597,8 +632,10 @@ fn imm(c: &mut Ctx) -> Result<()> {
     }
     let off: Vec<String> = c.list.iter().filter(|m| !m.on).take(4).map(|m| format!("{}\\{}", m.character, m.name)).collect();
     let dir = c.local().join("Integrated Mod Manager (IMM)");
-    c.own_json(&dir.join("config.json"), &json!({ "game": code, "XXMI": c.importer.parent().map(|p| p.to_string_lossy().into_owned()) }))?;
-    c.own_json(&dir.join(format!("config{code}.json")), &json!({ "data": data, "presets": [
+    c.own_json(&dir.join("config.json"), &json!({
+        "version": "4.0.0", "lang": "en", "game": code, "XXMI": c.importer.parent().map(|p| p.to_string_lossy().into_owned()), "online": { "filter": "Mod", "modView": 0, "nsfw": 0 },
+    }))?;
+    c.own_json(&dir.join(format!("config{code}.json")), &json!({ "settings": { "launch": 0, "hotReload": 1, "customCategories": {} }, "data": data, "presets": [
         { "name": "Daily", "data": on, "hotkey": "alt+control+digit1" },
         { "name": "Swap day", "data": off, "hotkey": "" },
     ] }))?;

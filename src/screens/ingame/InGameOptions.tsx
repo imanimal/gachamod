@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { GameId } from "../../lib/api";
 import { t } from "../../lib/i18n";
+import { loadsItself } from "../../lib/games";
 import { autoReloadPref } from "../../lib/reload";
 import { go, reloadKeyOf } from "../../lib/store";
 import { Button, Panel } from "../../ui/kit";
@@ -15,7 +16,7 @@ export function InGameOptions({ game, modId }: { game: GameId; modId: string }) 
   const auto = autoReloadPref(game).use();
   const [busy, setBusy] = useState(false);
   const run = async (job: () => Promise<unknown>) => { setBusy(true); try { await job(); } finally { setBusy(false); } };
-  if (!info) return null;
+  if (!info || loadsItself(game)) return null;
   const g = info.groups.find((x) => x.mods.some((m) => m.modId === modId));
   const me = g?.mods.find((m) => m.modId === modId);
   if (g && me) {

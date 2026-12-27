@@ -7,7 +7,7 @@ import { dialogs, errorEnglish, errorText, games as gamesApi, xxmi, type GameId,
 import { allGames, go, setGames } from "./store";
 import { held } from "./tauri";
 import { toast } from "../ui/toast";
-import { gameName } from "./games";
+import { gameName, loadsItself } from "./games";
 import { t, tn } from "./i18n";
 
 export interface SetupState {
@@ -22,6 +22,9 @@ export interface SetupState {
 let state: SetupState = { running: false, step: null, since: 0, error: null };
 const subs = new Set<() => void>();
 const put = (patch: Partial<SetupState>) => { state = { ...state, ...patch }; subs.forEach((f) => f()); };
+/** Why the last install failed, or null. */
+export const setupError = () => state.error;
+export const settingUp = () => state.running;
 export const useSetup = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state);
 
 let wired = false;
@@ -32,14 +35,15 @@ function wire() {
 }
 
 /** The game has a Mods folder that is on disk. A saved one that went missing (a drive not plugged in) counts as none. */
-const hasMods = (g: GameState | undefined) => !!g?.modsDir && !g.modsMissing;
+export const hasMods = (g: GameState | undefined) => !!g?.modsDir && !g.modsMissing;
 
 /** XXMI Launcher can give this game a mod loader: the game is on this PC and has no Mods folder yet. */
 export const canInstallLoader = (g: GameState) => g.xxmi && !hasMods(g) && (g.installed || !!g.gameDir);
 
 /** Install XXMI Launcher and the mod loaders of `ids` (every XXMI game found on this PC when left out). Resolves with
- *  the games after, or null when it failed (the error is toasted with Try again). */
-export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null> {
+ *  the games after, or null when it failed (the error is toasted with Try again). `quiet`: no toasts, for the places that
+ *  show how it goes themselves (the first start, the sheet of lib/needs.ts). */
+export async function installLoaders(ids?: GameId[], quiet = false): Promise<GameState[] | null> {
   if (state.running) return null;
   wire();
   const before = new Set(allGames().filter(hasMods).map((g) => g.id));
@@ -48,6 +52,7 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
     const list = await xxmi.install(ids);
     setGames(list);
     put({ running: false, step: null });
+    if (quiet) return list;
     // asked for by name (Install again after something removed the launcher): that game counts, ready before or not
     const ready = list.filter((g) => hasMods(g) && (ids?.length ? ids.includes(g.id) : !before.has(g.id)));
     toast(ready.length === 1 ? t("The game is ready for mods")
@@ -59,7 +64,7 @@ export async function installLoaders(ids?: GameId[]): Promise<GameState[] | null
   } catch (e) {
     const msg = errorText(e);
     put({ running: false, step: null, error: msg });
-    toast(t("Couldn't install the mod loaders: {error}", { error: msg }), true, { label: t("Try again"), run: () => void installLoaders(ids) });
+    if (!quiet) toast(t("Couldn't install the mod loaders: {error}", { error: msg }), true, { label: t("Try again"), run: () => void installLoaders(ids) });
     return null;
   }
 }
@@ -114,7 +119,8 @@ export const lookedText = (r: { error: string } | { installing: true }) => ("err
 const missing = () => { const l = allGames(); return !l.some(hasMods) || l.some((g) => g.shown && !hasMods(g)); };
 
 /** While something is missing, look again when the window comes back to the front (focused, or shown again from the
- *  tray or taskbar) and when a game closes (XXMI makes the Mods folder on a game's first start). A look skipped for
+ *  tray or taskbar), when a game closes (XXMI makes the Mods folder on a game's first start) and when one starts that
+ *  isn't known to be on this PC (the core finds it by the program that runs). A look skipped for
  *  coming too soon after the last one runs once when the 15 seconds are up. */
 export function watchSetup(): () => void {
   let later: ReturnType<typeof setTimeout> | undefined;
@@ -128,7 +134,8 @@ export function watchSetup(): () => void {
   const onShown = () => { if (document.visibilityState === "visible") onFocus(); };
   window.addEventListener("focus", onFocus);
   document.addEventListener("visibilitychange", onShown);
-  const offState = held(gamesApi.onState((p) => { if (!p.running && missing()) void recheck(true); }));
+  const unknown = (id: GameId) => !allGames().find((g) => g.id === id)?.gameDir;
+  const offState = held(gamesApi.onState((p) => { if (p.running ? unknown(p.game) : missing()) void recheck(true); }));
   return () => {
     clearTimeout(later);
     offState();
@@ -136,6 +143,18 @@ export function watchSetup(): () => void {
     document.removeEventListener("visibilitychange", onShown);
   };
 }
+
+/** Something dropped that may say where a game is: its shortcut, its exe or a folder. The games it led to, or none (the
+ *  reason is toasted). */
+export async function adopt(path: string): Promise<GameId[]> {
+  try {
+    const { found, games } = await gamesApi.adopt(path);
+    setGames(games);
+    return found;
+  } catch (e) { toast(errorText(e), true); return []; }
+}
+/** What `adopt` can read: a shortcut, a program or a folder, but no archive or mod file. */
+export const adoptable = (paths: string[]) => paths.length === 1 && /(\.(lnk|exe)|[\\/][^\\/.]+)$/i.test(paths[0]!);
 
 /** Give one game a Mods folder the easy way: install its mod loader when XXMI can, else look for it again. True when
  *  the game has a Mods folder after. */
@@ -148,6 +167,7 @@ export async function getReady(id: GameId): Promise<boolean> {
   const r = await lookAgain();
   if (!("games" in r)) { toast(lookedText(r), "error" in r); return false; }
   if (has(r.games)) return true;
+  if (loadsItself(id)) { toast(t("Not found yet"), false, { label: t("Pick folder"), run: () => void pickGameFolder(id) }); return false; }
   const pick = { label: t("Pick folder"), run: () => void pickModsFolder(id) };
   if (g.xxmi) {
     toast(t("Still no Mods folder for this game. Pick it, or open the game once with XXMI Launcher"), false, pick,

@@ -1,7 +1,7 @@
 // Known fixes for a game update go in by themselves, one Undo step and one toast for all of them, each time a check finds
 // some (a game update, new hashes, an update of gachamod's own data). A mod that is installed gets its fixes on the way in
-// instead (gacha-core fixes.rs `at_install`). Each fix is made once: after an Undo it stays undone, and its row under
-// Fixes still offers it. Left out: mods excluded from automatic fixes, mods set aside (lib/holds), and everything while the
+// instead (gacha-core fixes.rs `at_install`). Each fix is made once: after an Undo it stays undone, and its card in
+// Mods > Problems still offers it. Left out: mods excluded from automatic fixes, mods set aside (lib/holds), and everything while the
 // warnings are muted. Only in the app's own window, never in the menu over a game. Owner: FIXES area.
 import type { GameId, ModHealthRow } from "../../lib/api";
 import { fixMods, fixWarningsPref, onHealth } from "../../lib/fixes";
@@ -31,6 +31,6 @@ export async function fixKnown(game: GameId, rows: ModHealthRow[]) {
     // noted first: whatever comes of it, the same fix isn't made twice by itself
     await madePref.set({ ...madePref.get(), [game]: { ...made, ...Object.fromEntries(due.map((r) => [r.modId, what(r)])) } });
     await fixMods(game, due.map((r) => r.modId), false);
-  } catch { /* the rows under Fixes still offer it */ } finally { running.delete(game); }
+  } catch { /* the cards in Mods > Problems still offer it */ } finally { running.delete(game); }
 }
 onHealth((game, rows) => { void fixKnown(game, rows); });

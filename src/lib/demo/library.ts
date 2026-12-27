@@ -1,10 +1,12 @@
 // Demo handlers for the LIBRARY area's commands (lib/api/library.ts): mods, characters, trash and profiles, kept in
 // demoDb so other areas' demos see the same library. Mods, previews, submitters and character icons are real
 // GameBanana entries (fetched 2026-11-13), so "Open on GameBanana" leads somewhere. Owner: LIBRARY area.
+import { firstScenario, placedScene } from "./scenario";
 import { demoEmit, registerDemo } from "../tauri";
 import type { Character, ForeignImport, Split, SplitsDone, ForeignInfo, ModChange, ModEntry, ModState, ModStates, OwnedImport, Profile, ProfilePatch, ProfileVersion, StateChange } from "../api/types";
-import type { ArchiveEntry, CharacterRef, MetaPatch, ModPart, ProfileSnapshot, SwitchReport, TrashEntry } from "../api/library";
-import { demoCount, demoDb, demoId, demoNow, demoWait } from "./db";
+import type { ArchiveEntry, CharacterRef, DeletedProfile, MetaPatch, ModPart, ProfileSnapshot, SwitchReport, TrashEntry } from "../api/library";
+import { codeSeeds, codeSwitched } from "./code";
+import { demoCount, demoDb, demoId, demoNow, demoStock, demoWait, gameHooks, versionPicks } from "./db";
 import { USUAL_LOOK, outfitFromNames, outfitsOf } from "../outfits";
 
 const SS = "https://images.gamebanana.com/img/ss/mods/";
@@ -128,12 +130,56 @@ const HI3: Seed[] = [
 
 const HI3_CHARS: CharSeed[] = [["\"Lantern\"", 45469, "69fb8bfd910f5.png"], ["Ai Hyperion Λ", 28543, "69fb7b430a3fb.png"], ["Aponia", 28539, "69fb7ec26578e.png"], ["Asuka", 28534, "69fb78a579506.png"], ["Bronya Zaychik", 23624, "69fb74fed7633.png"], ["Carole Pepper", 28537, "69fb7b3289d5f.png"], ["Coralie 6626 Planck", 28447, "69fb7b2c76965.png"], ["Dreamseeker", 49788, "6ac00d44ac491.png"], ["Durandal", 23636, "69fb78af3e5e5.png"], ["Eden", 23635, "69fb7afba8b10.png"], ["Elysia", 23629, "69fb78b456e63.png"], ["Erdős Helia", 28448, "69fb7eafb5a83.png"], ["Fischl", 28449, "69fb78bb15a54.png"], ["Fu Hua", 23627, "69fb77adb8e60.png"], ["Griseo", 28540, "69fb7af16316b.png"], ["Kallen Kaslana", 28551, "69fb77b52cd1c.png"], ["Kiana Kaslana", 23622, "69fb70529f8d9.png"], ["Li Sushang", 28542, "69fb7ac8455b7.png"], ["Liliya Olenyeva", 28530, "69fb78cde7493.png"], ["Misteln Schariac", 28546, "69fb7ab6b3bab.png"], ["Mobius", 28536, "69fb7ab1f2398.png"], ["Murata Himeko", 23625, "69fb772dae7a3.png"], ["Natasha Cioara", 28535, "69fb7a9f3b0dc.png"], ["Pardofelis", 28538, "69fb7a99567e6.png"], ["PROMETHEUS", 28545, "69fb7a93f2aa4.png"], ["Raiden Mei", 23623, "69fb7506bec92.png"], ["Rita Rossweisse", 28450, "69fb77c3e7569.png"], ["Rozaliya Olenyeva", 28533, "69fb78c935ac0.png"], ["Seele Vollerei", 28451, "69fb77bedef24.png"], ["Senadina", 28446, "69fb7a5d442c4.png"], ["Shigure Kira", 28547, "69fb7a582ae4d.png"], ["Sirin", 28548, "69fb7a478d9b4.png"], ["Songque", 45470, "69fb8c0702781.png"], ["Sparkle", 38632, "69fb7a390a517.png"], ["Susannah Manatt", 28544, "69fb7a4d5b65c.png"], ["Thelema Nutriscu", 45468, "69fb7f552b1d5.png"], ["Theresa Apocalypse", 23626, "69fb76fe22ba1.png"], ["Vill-V", 28541, "69fb7a293c7d5.png"], ["Vita", 45471, "69fb8c15e8f53.png"], ["Yae Sakura", 28550, "69fb77286d07a.png"]];
 
+// Silver Palace (fetched 2026-12-23, mods without a content rating)
+const SP: Seed[] = [
+  [761932, "Ashley (New Assistant) - Cinematic Police Outfit", "Cinderella", "appulen", "530-90_6b2babcdbe83f.jpg", "1.1", 1798024321, 1798037322],
+  [760201, "Gothic Cinderella", "Cinderella", "gammersnl1", "530-90_6b27e581a34fe.jpg", "V1.21", 1797777314, 1797863868],
+  [761234, "Flower girl Feys", "Feys", "balticag", "530-90_6b2a1bba3ebe2.jpg", "", 1797922049, 1797924301],
+  [762048, "Officer Firtho", "Firtho", "balticag", "6b2becc60fe7b.jpg", "", 1798040847, 1798040847],
+  [759277, "Munin Café Knit", "Munin", "DesirexX", "530-90_6b2bcac897c5f.jpg", "0.4.5-rc19-s2", 1797633573, 1798032556],
+  [760919, "Detective Vertin - Munin skin", "Munin", "Imax1337", "530-90_6b2971d234feb.jpg", "", 1797878594, 1797878594],
+  [759927, "Santa Girl Munin", "Munin", "S1mple5578", "530-90_6b272c1f502b7.jpg", "", 1797729385, 1797729385],
+  [761882, "Blue Rex", "Rex", "rhenoa24_", "530-90_6b2b803c7e872.jpg", "", 1798014758, 1798023265],
+  [761889, "Secret Character?! Maid Tachi", "Susan", "balticag", "530-90_6b2b8c059b019.jpg", "v2", 1798016244, 1798076834],
+  [758921, "Casual Tinsley without coat", "Tinsley", "balticag", "530-90_6b24be2330e5b.jpg", "", 1797570146, 1797570146],
+  [761715, "Zephyr Mount - Royal Damask", "", "Kinyco", "530-90_6b2b274fa53a7.jpg", "1.0", 1797990680, 1797990680],
+  [761368, "ClarityFix", "", "RanMewo", "530-90_6b2a881b6e641.jpg", "1.0", 1797949511, 1798002564],
+  [757630, "Hide UID", "", "Daturas", "530-90_6b21878b0f345.jpg", "v1.0", 1797359585, 1797370865],
+  [758141, "HUD Control", "", "Daturas", "530-90_6b23066b22c70.jpg", "v1.0", 1797458401, 1797458401],
+];
+
+const SP_CHARS: CharSeed[] = [["Alf", 52708, "6b205c56c8bbd.png"], ["Argos", 52709, "6b205c7c69f43.png"], ["Bentham", 52710, "6b205c82a8b25.png"], ["Captain Kaboom", 52711, "6b205c8d17d71.png"], ["Cinderella", 52712, "6b205c9587a0a.png"], ["Cordelia", 52713, "6b205c9d49fae.png"], ["Cynthia II", 52714, "6b205ca4ca959.png"], ["Feys", 52715, "6b205cad3676d.png"], ["Firtho", 52716, "6b205cb385c27.png"], ["Gratia", 52717, "6b205cbcacf5f.png"], ["Grimm", 52718, "6b205cc3c24bc.png"], ["Gucia", 52719, "6b205cca45bf7.png"], ["Hugin", 52720, "6b205ccff10cd.png"], ["Lorin", 52721, "6b205cd8920c1.png"], ["Morgane", 52722, "6b205cdf221b6.png"], ["Munin", 52723, "6b205ce7a94cb.png"], ["Red Rose", 52724, "6b205ceddcc98.png"], ["Rex", 52725, "6b205cf4ddb93.png"], ["Skink", 52726, "6b205cfb0a843.png"], ["Susan", 52727, "6b205d00b8b20.png"], ["Tinsley", 52728, "6b205d07137d9.png"]];
+
+// Neverness to Everness (fetched 2026-12-24, mods without a content rating)
+const NTE: Seed[] = [
+  [739584, "Elyms: The Luxe Collection", "Elyms", "Mae & Zoe", "530-90_6af681d2c355e.jpg", "1.3", 1794495203, 1794617542],
+  [677849, "Rossi Over Nanally", "Nanally", "mephy-kuns", "530-90_6a8bd85cde23a.jpg", "1.4", 1778985967, 1794335661],
+  [692239, "Daffodill - Long Hair", "Daffodill", "hawatari", "530-90_6a4c64ccde30e.jpg", "1.02", 1783391712, 1783762289],
+  [681278, "Witch Klee Outfit For Sakiri", "Sakiri", "mephy-kuns", "530-90_6a19067860742.jpg", "1.1", 1780025230, 1782592430],
+  [676096, "Bailu Outfit For Sakiri", "Sakiri", "mephy-kuns", "530-90_69fffe0358316.jpg", "1.1", 1778385400, 1782592678],
+  [685158, "Satoru Gojo as Baicang", "Baicang", "Nemix3D", "530-90_6a2b19d8b7952.jpg", "", 1781209663, 1782021150],
+  [732164, "Hatsune Miku", "Akane", "Nemix3D", "530-90_6ade2b1bb77d1.jpg", "", 1792945044, 1792945044],
+  [685300, "Aria As Haniel", "Haniel", "MizukiForFun", "530-90_6a2bceace6d78.jpg", "1.0", 1781256707, 1781256789],
+  [755658, "Blackbird Claude", "Blackbird", "Echo4", "530-90_6b1d58b065442.jpg", "1.2", 1797086733, 1797960338],
+  [750647, "Lacrimosa Winter Coat", "Lacrimosa", "mgRi1", "530-90_6b127f1863ece.jpg", "", 1796374399, 1796573151],
+  [684102, "Dialyn as Lacrimosa", "Lacrimosa", "Sonicarrito", "530-90_6a25bdc8bba89.jpg", "", 1780858453, 1780858453],
+  [719321, "ZZZ LinKoFC!", "Linko", "KKT@banana", "530-90_6ab0955f8f6c6.jpg", "3.0", 1789958302, 1790481363],
+  [695368, "Porsche Outfit Mod", "Zero (M)", "Nemix3D", "530-90_6a5ba82f7e7cf.jpg", "1.1", 1784391840, 1793542636],
+  [682397, "Mint Police", "Mint", "Leonaura", "530-90_6a1de8a026a2b.jpg", "", 1780345152, 1780345152],
+  [735448, "PORSCHE 911 GT3RS MANTHEY", "", "horiktia77", "530-90_6ae848f7804a2.jpg", "version FIX", 1793608689, 1795010565],
+  [687435, "Cooldown Timers", "", "rzwei", "530-90_6a364ee513df6.jpg", "1.2.7", 1781944934, 1787140847],
+  [676111, "Debloated HUD", "", "RokkuDayo", "530-90_6a00167c39328.jpg", "", 1778391036, 1783791036],
+];
+
+const NTE_CHARS: CharSeed[] = [["Adler", 43034, "6a308713b7c34.png"], ["Akane", 49661, "6abdaf0e1317c.png"], ["Aurelia", 46387, "6a2735bbd8423.png"], ["Baicang", 43035, "6a308720b6ee0.png"], ["Blackbird", 49659, "6abdada975cf4.png"], ["Chaos", 46559, "6a30893ae35fc.png"], ["Chiz", 45472, "69fb8f011ef27.png"], ["Daffodill", 45474, "69fb8f16e41b3.png"], ["Edgar", 45475, "69fb8f1eebe18.png"], ["Ellie", 52819, "6b2426ccca476.png"], ["Elyms", 51360, "6af4dad8e75db.png"], ["Exe", 51362, "6af4dbbaa0fa0.png"], ["Fadia", 43036, "6a3087866ad5b.png"], ["Haniel", 45473, "69fb8f0e33464.png"], ["Hathor", 43037, "6a30878d38572.png"], ["Hotori", 43038, "6a3087959c784.png"], ["Iroi", 46560, "6a308943885f1.png"], ["Jiuyuan", 45476, "69fb8f28d5608.png"], ["Lacrimosa", 43039, "6a3087a84039d.png"], ["Linko", 48013, "6a7653612e238.png"], ["Mint", 43040, "6a3087ae81887.png"], ["Nanally", 43041, "6a3087c201ba3.png"], ["Nitsa", 52818, "6b242659f136a.png"], ["Sakiri", 43042, "6a308804cca2a.png"], ["Shinku", 46561, "6a30894ea853d.png"], ["Sinclair", 52817, "6b2425e2ccf9b.png"], ["Skia", 43043, "6a30880be0777.png"], ["Zankou", 48011, "6a7652f44138e.png"], ["Zero (F)", 43032, "6a308817e5c41.png"], ["Zero (M)", 43033, "6a30881ed1ad5.png"]];
+
 // per game: which seeds start off, which have an update waiting, which conflict, which are nsfw, which have keys
 const OFF: Record<string, number[]> = {
   zzz: [574394, 568002, 599335, 601544, 565171, 543851, 687961, 544174, 605681, 609502, 571459, 576030, 568855, 547826],
   gi: [478481, 491724, 499718, 509289, 449990, 476410],
   ww: [530696, 555933, 589147, 567381],
   hsr: [548670, 505181, 562299], ef: [691126, 659256, 653922, 653188], hi3: [576772, 502420],
+  sp: [760201, 759277, 759927], nte: [676096, 684102],
 };
 // these keep an older copy (installed before their last GameBanana update), so the real update check finds them
 const UPDATES = [558182, 583065, 534637, 420426, 573664];
@@ -181,7 +227,7 @@ function seedMods(game: string, seeds: Seed[]): ModEntry[] {
       sizeBytes: Math.round((14 + ((gbId * 7) % 90)) * 1024 * 1024 * (1 + (gbId % 3) / 4)),
       fileCount: 9 + (gbId % 31), iniCount: 1 + (gbId % 3 === 0 ? 1 : 0), preview: SS + file,
       tags: gbId % 4 === 0 ? ["outfit"] : [], notes: null, favorite: FAVOURITES.includes(gbId), nsfw: NSFW.includes(gbId),
-      hasKeys: gbId % 2 === 0, conflicts: CONFLICTS.includes(gbId) ? 1 : 0, updateAvailable: UPDATES.includes(gbId),
+      hasKeys: game !== "sp" && game !== "nte" && gbId % 2 === 0, conflicts: CONFLICTS.includes(gbId) ? 1 : 0, updateAvailable: UPDATES.includes(gbId),
     };
   });
 }
@@ -211,6 +257,13 @@ function pieceMods(game: string, list: Array<[string, string]>): ModEntry[] {
     return { ...m, id: hexId(910000 + i), character: list[i]![1], enabled: false, folder, relPath: `${m.group}/${folder}`, path: m.path.replace(/[^\\]+$/, folder) };
   });
 }
+
+// `?placed`: one of each kind that goes somewhere else than Mods (gacha-core placed.rs). [name, group, where]
+const PLACED: Array<[string, string, NonNullable<ModEntry["goes"]>]> = [
+  ["Quiet Battle Theme", "OtherMisc", "sounds"], ["Warm Evening", "OtherMisc", "reshade"], ["Far View", "OtherMisc", "settings"], ["Gold Cursor", "UI", "files"], ["Winter Coat", "OtherMisc", "eff"],
+];
+const placedMods = (game: string): ModEntry[] => (!placedScene || game === "sp" || game === "nte" ? [] : looseMods(game, PLACED.map(([name, group]) => [name, group]))
+  .map((m, i) => ({ ...m, id: hexId(920000 + i), goes: PLACED[i]![2], iniCount: 0, enabled: i !== 3 })));
 
 const chars = (list: CharSeed[]): Character[] =>
   list.map(([name, id, icon]) => ({ name, gbCategoryId: id, icon: ICO + icon, modCount: 0, enabledCount: 0 }));
@@ -243,6 +296,9 @@ const members = new Map<number, Map<string, boolean>>();
 /** A profile snapshot with its place in the game's list, like the backend's. */
 type Snapshot = ProfileSnapshot & { sort?: number | null };
 let nextProfile = 1;
+/** Deleted profiles that can be restored (backend: profiles.rs, "Deleted"). */
+const deletedProfiles: Array<{ id: number; at: number; snap: Snapshot }> = [];
+const DELETED_DAYS = 30;
 let nextTrash = 1;
 const trash: Array<TrashEntry & { mod: ModEntry }> = [];
 /** The preview a mod had before the user set their own (mod id to preview). */
@@ -289,7 +345,7 @@ function capture(p: Profile) {
 
 function newProfile(game: string, name: string, extra: Partial<Profile> = {}): Profile {
   const t = demoNow();
-  return { id: nextProfile++, game, name, icon: null, color: null, banner: null, description: null, active: false, modCount: 0, createdAt: t, updatedAt: t, hotkey: null, ...extra };
+  return { id: nextProfile++, game, name, icon: null, color: null, banner: null, description: null, active: false, modCount: 0, createdAt: t, updatedAt: t, hotkey: null, hidden: false, ...extra };
 }
 
 function freeName(game: string, name: string, except?: number) {
@@ -299,6 +355,14 @@ function freeName(game: string, name: string, except?: number) {
   for (let n = 2; taken(cand); n++) cand = `${base} (${n})`;
   return cand;
 }
+
+/** Profiles made from another manager's presets, and gone again with Undo. */
+export function demoPresets(game: string, names: string[]): number[] {
+  const made = names.map((n) => newProfile(game, freeName(game, n)));
+  profilesOf(game).push(...made);
+  return made.map((p) => p.id);
+}
+export const demoNoPresets = (game: string, ids: number[]) => { demoDb.profiles.set(game, profilesOf(game).filter((p) => !ids.includes(p.id))); };
 
 function profilesOf(game: string): Profile[] {
   let list = demoDb.profiles.get(game);
@@ -310,6 +374,27 @@ function profilesOf(game: string): Profile[] {
   }
   return list;
 }
+
+function snapshotOf(p: Profile): Snapshot {
+  return { profile: stamp(p), mods: [...(members.get(p.id) ?? [])].map(([modId, enabled]) => ({ modId, enabled })), vars: [], sort: profilesOf(p.game).indexOf(p) };
+}
+
+/** A profile back as one not in use; switching to it puts its mods back. */
+function restoreProfile(snap: Snapshot): Profile {
+  const s = snap.profile;
+  const list = profilesOf(s.game);
+  const taken = [...demoDb.profiles.values()].flat().some((x) => x.id === s.id);
+  const id = !taken && s.id > 0 ? s.id : nextProfile++;
+  nextProfile = Math.max(nextProfile, id + 1);
+  const p: Profile = { ...s, id, name: freeName(s.game, s.name), active: false, modCount: 0 };
+  members.set(id, new Map(snap.mods.map((m) => [m.modId, m.enabled])));
+  // back in its place in the list
+  list.splice(typeof snap.sort === "number" ? Math.min(snap.sort, list.length) : list.length, 0, p);
+  return stamp(p);
+}
+
+/** A game's deleted profiles, without the ones Undo brought back. */
+const goneOf = (game: string) => deletedProfiles.filter((d) => d.snap.profile.game === game && !profilesOf(game).some((p) => p.id === d.snap.profile.id) && d.at > demoNow() - DELETED_DAYS * 86400);
 
 function findProfile(id: number): Profile {
   for (const list of demoDb.profiles.values()) {
@@ -364,6 +449,7 @@ function toggle(game: string, m: ModEntry, on: boolean): boolean {
   m.enabled = on;
   m.standby = false;
   if (!on) m.conflicts = 0;
+  codeSwitched(game, m);
   return true;
 }
 
@@ -397,6 +483,7 @@ function statesNow(game: string): Map<string, ModState> {
 export async function noted<T extends { states?: StateChange }>(game: string, change: () => Promise<T> | T): Promise<T> {
   const before = statesNow(game), all = liveHooks.all?.(game);
   const out = await change();
+  gameHooks.changed?.(game);
   const after = statesNow(game), allNow = liveHooks.all?.(game);
   const was: ModStates = { mods: [] }, now: ModStates = { mods: [] };
   if (all !== allNow) { was.liveAll = all; now.liveAll = allNow; }
@@ -494,6 +581,7 @@ const PIECE = /\b(hair|bottom|top|shoes|socks|stockings|weapon|gloves|hat|glasse
 const pieceOf = (m: ModEntry) => m.name.match(PIECE)?.[1]?.toLowerCase().replace(/^recolou?r(ed)?$/, "recolour") ?? null;
 /** Two mods change the same parts: two outfits, or two mods for one piece. Never within one family. */
 const demoClash = (a: ModEntry, b: ModEntry) => rootOf(a) !== rootOf(b) && pieceOf(a) === pieceOf(b);
+const sameSkin = (a: ModEntry, b: ModEntry) => !!a.character && a.character.toLowerCase() === b.character?.toLowerCase() && demoClash(a, b);
 /** Of `others`, the ones that clash with any of `ids` (backend library::overlapping). A sub-mod clashes with nothing
  *  while its parent is on, else its parent counts. */
 function demoOverlapping(game: string, ids: string[], others: string[]): string[] {
@@ -571,21 +659,23 @@ async function activate(id: number): Promise<SwitchReport> {
   }
   const a = setEnabled(p.game, offs, false, false);
   const b = setEnabled(p.game, ons, true, false);
-  const running = demoDb.games.find((g) => g.id === p.game)?.running ?? false;
-  return { profile: stamp(p), change: { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] }, varsPending: running };
+  return { profile: stamp(p), change: { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] } };
 }
 
 export function registerLibraryDemo() {
   if (!demoDb.mods.has("zzz")) {
-    setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE), ...pieceMods("zzz", ZZZ_PIECES)]);
+    setMods("zzz", [...seedMods("zzz", ZZZ), ...looseMods("zzz", ZZZ_LOOSE), ...pieceMods("zzz", ZZZ_PIECES), ...placedMods("zzz")]);
     setMods("gi", seedMods("gi", GI));
     setMods("ww", seedMods("ww", WW));
     setMods("hsr", seedMods("hsr", HSR));
     setMods("ef", seedMods("ef", EF));
     setMods("hi3", seedMods("hi3", HI3));
-    const casts: Record<string, CharSeed[]> = { zzz: ZZZ_CHARS, gi: GI_CHARS, ww: WW_CHARS, hsr: HSR_CHARS, ef: EF_CHARS, hi3: HI3_CHARS };
+    for (const [game, seeds] of [["sp", SP], ["nte", NTE]] as const) { const all = seedMods(game, seeds), code = codeSeeds(game, all[0]); setMods(game, [...code, ...all.filter((m) => !code.some((c) => c.id === m.id))]); }
+    const casts: Record<string, CharSeed[]> = { zzz: ZZZ_CHARS, gi: GI_CHARS, ww: WW_CHARS, hsr: HSR_CHARS, ef: EF_CHARS, hi3: HI3_CHARS, sp: SP_CHARS, nte: NTE_CHARS };
     for (const [game, cast] of Object.entries(casts)) setMods(game, bigLibrary(mods(game), cast));
-    for (const game of ["zzz", "gi", "ww", "hsr", "ef", "hi3"]) for (const m of mods(game)) demoOutfit(game, m);
+    for (const game of ["zzz", "gi", "ww", "hsr", "ef", "hi3", "sp", "nte"]) for (const m of mods(game)) demoOutfit(game, m);
+    // a new player has none yet (scenario.ts `?first=`)
+    if (firstScenario) for (const game of Object.keys(casts)) demoStock(game, mods(game));
     for (const [game, list] of Object.entries(REMOVED)) {
       for (const [gbId, days, where] of list) {
         const m = mods(game).find((x) => x.source?.modId === gbId);
@@ -602,9 +692,14 @@ export function registerLibraryDemo() {
     demoDb.characters.set("hsr", chars(HSR_CHARS));
     demoDb.characters.set("ef", chars(EF_CHARS));
     demoDb.characters.set("hi3", chars(HI3_CHARS));
-    demoDb.owned.set("gi", new Set(["Raiden Shogun", "Nahida", "Furina", "Zhongli", "Venti"]));
-    demoDb.owned.set("zzz", new Set(["Ellen Joe", "Jane Doe", "Hoshimi Miyabi", "Belle", "Anby Demara", "Lighter"]));
-    demoDb.owned.set("ww", new Set(["Rover Female", "Jinhsi", "Changli", "Verina"]));
+    demoDb.characters.set("sp", chars(SP_CHARS));
+    demoDb.characters.set("nte", chars(NTE_CHARS));
+    // a new player has marked nobody and has no profiles of their own
+    if (!firstScenario) {
+      demoDb.owned.set("gi", new Set(["Raiden Shogun", "Nahida", "Furina", "Zhongli", "Venti"]));
+      demoDb.owned.set("zzz", new Set(["Ellen Joe", "Jane Doe", "Hoshimi Miyabi", "Belle", "Anby Demara", "Lighter"]));
+      demoDb.owned.set("ww", new Set(["Rover Female", "Jinhsi", "Changli", "Verina"]));
+    }
     // two profiles per game: what is on now, and a second one
     const second: Record<string, [string, string, string, string]> = {
       zzz: ["Victoria Housekeeping", "icon:fish", "#3aa7a3", "Ellen, Lycaon's crew, and the maid outfits"],
@@ -612,9 +707,11 @@ export function registerLibraryDemo() {
       ww: ["Beach day", "icon:umbrella", "#ffb547", "Summer outfits only"],
       hsr: ["Express nights", "icon:moon", "#a596f5", "Robin and Acheron for the long fights"],
       ef: ["Off duty", "icon:coffee", "#f2e33a", "Casual clothes for the base"],
+      sp: ["Undercover", "icon:star", "#d9b765", "Out of uniform"],
+      nte: ["Night drive", "icon:moon", "#fe478f", "Coats and cars for the city"],
       hi3: ["Horns", "icon:flame", "#59c3f5", "Mei and Kiana, the Astutes set"],
     };
-    for (const game of ["zzz", "gi", "ww", "hsr", "ef", "hi3"]) {
+    for (const game of firstScenario ? [] : ["zzz", "gi", "ww", "hsr", "ef", "hi3", "sp", "nte"]) {
       const list = profilesOf(game);
       const first = list[0]!;
       first.icon = "icon:star"; first.color = "#8b5cf6"; first.description = "What I play with most days";
@@ -630,6 +727,8 @@ export function registerLibraryDemo() {
         return [m.id, on];
       })));
       list.push(p);
+      const old = newProfile(game, "Old loadout", { icon: "icon:sun", color: "#22c55e", hidden: true });
+      deletedProfiles.push({ id: nextTrash++, at: demoNow() - 86400 * 12, snap: { profile: old, mods: mods(game).slice(0, 4).map((m) => ({ modId: m.id, enabled: true })), vars: [] } });
     }
   }
 
@@ -637,6 +736,8 @@ export function registerLibraryDemo() {
   registerDemo({
     library_list: ({ game }) => mods(String(game)).map(withParts),
     library_scan: async ({ game }) => {
+      const g = demoDb.games.find((x) => x.id === game);
+      if (g && !g.modsDir) throw { kind: "not_set_up", message: `${g.name} has no mod loader folder yet. Settings, Games installs the mod loader or finds the folder` };
       // the backend reads each mod found in turn, and Rescan's button fills as it goes
       const list = mods(String(game));
       await demoCount("library_scan", list.length, 450);
@@ -706,11 +807,30 @@ export function registerLibraryDemo() {
         return { ...change, recounted: [] };
       });
     },
+    mods_together: async ({ game, ids }) => {
+      await demoWait(60);
+      const on: ModEntry[] = [], out: string[] = [];
+      for (const id of (ids as string[]) ?? []) {
+        const own = mods(String(game)).find((m) => m.id === id), m = mods(String(game)).find((x) => x.id === own?.parent) ?? own;
+        if (!m || on.some((o) => sameSkin(o, m))) continue;
+        on.push(m);
+        out.push(id);
+      }
+      return out;
+    },
+    mods_off_for: ({ game, ids }) => {
+      const all = mods(String(game)), on = all.filter((m) => m.enabled && !m.parent).sort((a, b) => b.installedAt - a.installedAt);
+      return Object.fromEntries(((ids as string[]) ?? []).flatMap((id) => {
+        const m = all.find((x) => x.id === id), by = m && !m.enabled && !m.parent && on.find((o) => sameSkin(o, m));
+        return by ? [[id, by.id]] : [];
+      }));
+    },
     mods_overlapping: async ({ game, ids, others }) => { await demoWait(60); return demoOverlapping(String(game), (ids as string[]) ?? [], (others as string[]) ?? []); },
     mod_update_meta: ({ game, id, patch }) => {
       const m = findMod(String(game), String(id));
       const p = (patch ?? {}) as MetaPatch;
       const text = (s: string) => s.trim() || null;
+      if (p.pick !== undefined) versionPicks.set(`${String(game)}|${m.id}`, p.pick);
       if (p.name !== undefined) m.name = p.name.trim() || stripOff(m.folder);
       if (p.character !== undefined) m.character = text(p.character);
       if (p.tags !== undefined) m.tags = [...new Map(p.tags.map((t) => t.trim()).filter(Boolean).map((t) => [t.toLowerCase(), t])).values()];
@@ -785,7 +905,7 @@ export function registerLibraryDemo() {
           removed.push(m.id);
         }
         setMods(g, mods(g).filter((m) => !gone.has(m.id)));
-        if (trashDays() === 0) purgeExpired();
+        purgeExpired();
         return { changed: [], removed, notes: [], recounted: [] };
       });
     },
@@ -794,7 +914,9 @@ export function registerLibraryDemo() {
       const at = trash.findIndex((t) => t.id === Number(id));
       if (at < 0) throw err("That mod's files aren't in the trash anymore");
       const [t] = trash.splice(at, 1);
-      const m = { ...t!.mod };
+      const m = { ...t!.mod }, newer = t!.reason === "replaced" ? mods(t!.game).find((x) => x.id === m.id) : undefined;
+      // the copy another file took the place of: the two change places
+      if (newer) { demoReplaced(newer); setMods(t!.game, mods(t!.game).filter((x) => x !== newer)); m.enabled = newer.enabled; }
       if (mods(t!.game).some((x) => x.id === m.id)) m.id = demoId();
       setMods(t!.game, [m, ...mods(t!.game)]);
       const change: ModChange = { changed: [{ ...m }], removed: [], notes: [] };
@@ -812,9 +934,8 @@ export function registerLibraryDemo() {
     archive_list: ({ game }) => {
       purgeExpired();
       const g = game === null || game === undefined ? null : String(game);
-      const until = trashDays() * 86400;
       const fromTrash: ArchiveEntry[] = trash.filter((t) => g === null || t.game === g).map((t) => ({
-        ...archiveFields(t), key: `t${t.id}`, trashId: t.id, archiveId: null, filesUntil: t.removedAt + until,
+        ...archiveFields(t), key: `t${t.id}`, trashId: t.id, archiveId: null, filesUntil: t.removedAt + staysFor(t),
         path: `%APPDATA%\\gachamod\\trash\\${t.game}\\${t.id}\\${t.mod.folder}`,
       }));
       return [...fromTrash, ...archived.filter((a) => g === null || a.game === g)].sort((a, b) => b.removedAt - a.removedAt);
@@ -858,6 +979,13 @@ export function registerLibraryDemo() {
       for (const m of mods(String(game))) m.updateAvailable = want.has(m.id);
     },
 
+    mods_set_pages: ({ game, links, itself }) => (links as Array<{ id: string; source: ModEntry["source"] }>).flatMap((l) => {
+      const m = mods(String(game)).find((x) => x.id === l.id);
+      if (!m || (itself && (m.source || m.noPage))) return [];
+      Object.assign(m, { source: l.source, noPage: !l.source || undefined, updateAvailable: false });
+      return [{ ...m }];
+    }),
+
     profiles_list: ({ game }) => profilesOf(String(game)).map(stamp),
     profiles_reorder: ({ game, ids }) => {
       const list = profilesOf(String(game));
@@ -896,21 +1024,24 @@ export function registerLibraryDemo() {
         if (h) for (const o of profilesOf(p.game)) if (o.hotkey === h) o.hotkey = null;
         p.hotkey = h || null;
       }
+      if (q.hidden !== undefined) p.hidden = q.hidden;
       return stamp(p);
     },
-    profile_delete: async ({ id }): Promise<SwitchReport | null> => {
+    profile_delete: async ({ id, keep }): Promise<SwitchReport | null> => {
       const p = findProfile(Number(id));
       const list = profilesOf(p.game);
       if (list.length <= 1) throw err("This is the only profile. Make another one first, then delete this one", "conflict");
       const at = list.indexOf(p);
       // the profile in use: switch to the next one first, so the game matches the profile in use
-      const next = p.active ? list[at + 1] ?? list[at - 1] : undefined;
+      const near = [...list.slice(at + 1), ...list.slice(0, at).reverse()];
+      const next = p.active ? near.find((x) => !x.hidden) ?? near[0] : undefined;
       const r = next ? await activate(next.id) : null;
+      if (keep) deletedProfiles.unshift({ id: nextTrash++, at: demoNow(), snap: snapshotOf(p) });
       list.splice(list.indexOf(p), 1);
       members.delete(p.id);
       return r;
     },
-    profile_activate: ({ id }) => activate(Number(id)),
+    profile_activate: async ({ id }) => { const r = await activate(Number(id)); gameHooks.changed?.(r.profile.game); return r; },
     // pretend another app holds Ctrl+Alt+T, so the "taken" mark can be seen in the browser
     hotkeys_pause: () => [],
     hotkeys_sync: () => {
@@ -924,24 +1055,19 @@ export function registerLibraryDemo() {
       keepVersion(p, "capture", before);
       return stamp(p);
     },
-    profile_snapshot: ({ id }): Snapshot => {
-      const p = findProfile(Number(id));
-      const sort = profilesOf(p.game).indexOf(p);
-      return { profile: stamp(p), mods: [...(members.get(p.id) ?? [])].map(([modId, enabled]) => ({ modId, enabled })), vars: [], sort };
-    },
-    profile_restore: ({ snapshot }) => {
-      const snap = snapshot as Snapshot;
-      const s = snap.profile;
-      const list = profilesOf(s.game);
-      const taken = [...demoDb.profiles.values()].flat().some((x) => x.id === s.id);
-      const id = !taken && s.id > 0 ? s.id : nextProfile++;
-      nextProfile = Math.max(nextProfile, id + 1);
-      // back as a profile not in use; switching to it puts its mods back
-      const p: Profile = { ...s, id, name: freeName(s.game, s.name), active: false, modCount: 0 };
-      members.set(id, new Map(snap.mods.map((m) => [m.modId, m.enabled])));
-      // back in its place in the list
-      list.splice(typeof snap.sort === "number" ? Math.min(snap.sort, list.length) : list.length, 0, p);
-      return stamp(p);
+    profile_snapshot: ({ id }): Snapshot => snapshotOf(findProfile(Number(id))),
+    profile_restore: ({ snapshot }) => restoreProfile(snapshot as Snapshot),
+    profiles_deleted: ({ game }): DeletedProfile[] => goneOf(String(game)).map((d) => {
+      const ids = new Set(mods(d.snap.profile.game).map((m) => m.id));
+      return { id: d.id, profile: { ...d.snap.profile, modCount: d.snap.mods.filter((m) => m.enabled && ids.has(m.modId)).length }, deletedAt: d.at,
+        daysLeft: Math.max(1, Math.ceil((d.at + DELETED_DAYS * 86400 - demoNow()) / 86400)) };
+    }),
+    profile_restore_deleted: ({ id }) => {
+      const d = [...demoDb.profiles.keys()].flatMap(goneOf).find((x) => x.id === Number(id));
+      if (!d) throw err("That profile isn't there anymore");
+      deletedProfiles.splice(deletedProfiles.indexOf(d), 1);
+      const s = d.snap.profile;
+      return restoreProfile({ ...d.snap, profile: { ...s, hotkey: profilesOf(s.game).some((p) => p.hotkey === s.hotkey) ? null : s.hotkey } });
     },
     profile_set_mods: async ({ profileId, modIds, enabled }): Promise<SwitchReport> => {
       await demoWait(120);
@@ -960,7 +1086,7 @@ export function registerLibraryDemo() {
         p.updatedAt = demoNow();
         keepVersion(p, "edit", before);
       }
-      return { profile: stamp(p), change, varsPending: false };
+      return { profile: stamp(p), change };
     },
     profile_versions: ({ id }): ProfileVersion[] => {
       const p = findProfile(Number(id));
@@ -1001,7 +1127,7 @@ export function registerLibraryDemo() {
         const b = setEnabled(p.game, ons, true, false);
         change = { changed: [...a.changed, ...b.changed], removed: [], notes: [...a.notes, ...b.notes] };
       }
-      return { profile: stamp(p), change, varsPending: false };
+      return { profile: stamp(p), change };
     },
     profile_stays_on: () => [],
     profile_members: ({ id }) => {
@@ -1043,11 +1169,18 @@ function purgeOne(at: number) {
   archived.push(toArchive(t));
 }
 
+/** Undo has a removed mod's files for ten minutes, except one that was asked about (backend: library/removed.rs waits_for_undo). */
+const staysFor = (t: { mod: ModEntry }) => Math.max(trashDays() * 86400, t.mod.source || demoDb.settings.get("trash.unsourced") !== "delete" ? 600 : 0);
 function purgeExpired(): number {
-  const cutoff = demoNow() - trashDays() * 86400;
   let n = 0;
-  for (let i = trash.length - 1; i >= 0; i--) if (trash[i]!.removedAt <= cutoff) { purgeOne(i); n++; }
+  for (let i = trash.length - 1; i >= 0; i--) if (trash[i]!.removedAt + staysFor(trash[i]!) <= demoNow()) { purgeOne(i); n++; }
   return n;
+}
+
+/** For a demo install: the copy it takes the place of goes to the trash. Returns its number there. */
+export function demoReplaced(m: ModEntry): number {
+  trash.unshift({ id: nextTrash++, game: m.game, modId: m.id, name: m.name, originalRel: m.relPath, size: m.sizeBytes, reason: "replaced", removedAt: demoNow(), mod: { ...m } });
+  return trash[0]!.id;
 }
 
 /** For a demo install: a removed copy of the same GameBanana mod comes back with its id and details, as the
@@ -1179,7 +1312,8 @@ function registerOwnedDemo() {
       const out: OwnedImport = { game: g, format: "Enka.Network profile", added, already: show.length - added.length, unknown: [] };
       return out;
     },
-    foreign_detect: ({ game }) => (foreignDone.has(String(game)) ? { managers: [], fillable: 0 } : DEMO_FOREIGN[String(game)] ?? { managers: [], fillable: 0 }),
+    // reading a mods folder for the first time takes those details in (gacha-core library.rs scan)
+    foreign_detect: ({ game }) => (firstScenario || foreignDone.has(String(game)) ? { managers: [], fillable: 0 } : DEMO_FOREIGN[String(game)] ?? { managers: [], fillable: 0 }),
     foreign_import: async ({ game }) => {
       await demoWait(500);
       const g = String(game);

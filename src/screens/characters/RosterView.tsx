@@ -8,7 +8,7 @@
 // The page stays as bare as the roster always was: anything new goes to All mods, not here. Mods (or files from
 // Explorer, or a Browse mod) dropped on a tile become that character's (library/drops.ts).
 // Owner: LIBRARY area (docs/spec.md, "Library").
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { dialogs, errorText, fileUrl, PACK_EXTS, type GameId, type ModEntry } from "../../lib/api";
 import { charCount, charNoun, gameShort } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
@@ -19,7 +19,7 @@ import { inTauri } from "../../lib/tauri";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
 import { Icon } from "../../ui/Icon";
-import { Button, Chip, Empty, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
+import { Button, Chip, Empty, IconButton, PageHeader, SearchField, Select, Skeleton, TextField, Toggle, Waiting } from "../../ui/kit";
 import { LazyImg } from "../../ui/LazyImg";
 import { Popover } from "../../ui/Popover";
 import { inWindow, useRest } from "../../ui/firstFrame";
@@ -32,11 +32,12 @@ import { LIB_KINDS, libKind, type LibKind } from "../library/kinds";
 import { characterMenu } from "../library/menus";
 import { charPick, forgetSearch, typePick } from "../library/modFilters";
 import { useCharacterDrop } from "../library/drops";
+import { useNotWorking } from "../fixes/found";
 import { modAdult } from "../library/Preview";
 import { modsPlaceOf } from "../library/reveal";
 import { ModsNotices } from "../library/ModsNotices";
 import { byUid, forgetUid, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useOwned, type OwnedSource } from "./owned";
-import { rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
+import { TILE_SIZES, rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
 import "./characters.css";
 
 // the search box keeps its text when you come back from a character's page
@@ -73,6 +74,8 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   // typing again drops a pending Enter
   const setSearch = (s: string) => { searches.set(game, s); setSearchState(s); wantFirst.current = false; };
   const setView = (p: Partial<typeof view>) => void rosterViewPref.set({ ...view, ...p });
+  const size = TILE_SIZES.includes(view.size ?? 1) ? view.size ?? 1 : 1, step = TILE_SIZES.indexOf(size);
+  const tiles = { "--roster-size": size, "--roster-text": size < 1 ? size ** -.5 : 1 } as CSSProperties;
 
   const noun = charNoun(game), one = charNoun(game, true).toLowerCase();
   const hiddenCount = roster?.filter((c) => c.hidden).length ?? 0;
@@ -99,6 +102,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
       .filter((k) => k.mods.length && (!words.length || named(k.label) || k.mods.some((m) => modMatches(m, words))));
   }, [visible, view.owned, words]); // eslint-disable-line react-hooks/exhaustive-deps
   const hits = useMemo(() => (words.length ? visible.filter((m) => modMatches(m, words)).length : 0), [visible, words]);
+  const bad = useNotWorking(game), brokenIn = (list: ModEntry[]) => (bad.size ? list.filter((m) => m.enabled && bad.has(m.id)).length : 0);
   usePortraitBatch(game, shown.map((c) => c.name));
   // the first frame has a window's worth of tiles
   const rest = useRest();
@@ -112,9 +116,11 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   }, [game, shown, rest]);
 
   const chars = useCharacterListState(game);
+  // somebody new: the faces alone don't say what to do with them
+  const none = ready && !notice && !mods.length;
   // nobody to show yet while GameBanana's list loads, or when it couldn't be had: said, never "No agents yet"
   const noList = !!roster && !roster.length && chars.state !== "ready";
-  const sub = unread ? undefined : roster === null ? t("Loading the roster")
+  const sub = unread || none ? undefined : roster === null ? t("Loading the roster")
     : ownedCount ? t("{n} of {total} have mods installed, you own {owned}", { n: withMods, total: roster.length, owned: ownedCount })
     : t("{n} of {total} have mods installed", { n: withMods, total: roster.length });
   // the empty state names the search the tiles were drawn for
@@ -128,6 +134,10 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   return (
     <>
       <PageHeader title={t("Mods")} icon="mods" sub={sub}
+        end={<>
+          <RosterSizes step={step} onStep={(i) => setView({ size: TILE_SIZES[i] })} />
+          <RosterMore game={game} ownedOnly={!!view.owned} setOwnedOnly={(v) => setView({ owned: v })} />
+        </>}
         actions={<>
           {tabs}
           <SearchField value={search} onChange={setSearch} className="library-search" placeholder={t("Search {noun} or mods", { noun: noun.toLowerCase() })}
@@ -144,7 +154,6 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
             <Chip on={showHidden} icon="hide" count={hiddenCount} onClick={() => setShowHidden((v) => !v)}
               title={showHidden ? t("Leave out the ones you hid") : t("Show the ones you hid. To bring one back for good, right-click and pick Show in the roster")}>{t("Hidden")}</Chip>
           )}
-          <RosterMore game={game} ownedOnly={!!view.owned} setOwnedOnly={(v) => setView({ owned: v })} />
         </>} />
 
       {notice}
@@ -153,7 +162,7 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
       {unread ? null : roster === null || loading || (noList && chars.state === "loading") ? (
         <Waiting what={roster === null || noList ? t("Reading the character list") : t("Reading your mods")}>
           <WaitTip />
-          <div className="portraits roster">{Array.from({ length: 14 }, (_, i) => <Skeleton key={i} className="roster-skel" />)}</div>
+          <div className="portraits roster" style={tiles}>{Array.from({ length: Math.ceil(14 / size ** 2) }, (_, i) => <Skeleton key={i} className="roster-skel" />)}</div>
         </Waiting>
       ) : noList ? (
         <Empty icon="warn" title={t("Couldn't get the {noun} list from GameBanana", { noun: one })}
@@ -175,10 +184,17 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
           </Empty>
         )
       ) : (
-        <div ref={ref} className="portraits roster" role="group" aria-label={noun} onKeyDown={(e) => moveInGrid(e, ref.current, ".portrait")}>
-          {kinds.map((k) => <KindTile key={k.value} game={game} k={k} find={q && !named(k.label) ? q : undefined} />)}
-          {(rest ? shown : shown.slice(0, inWindow(130, 180, 40))).map((c) => <Tile key={c.name} game={game} c={c} find={q && !named(c.name) ? q : undefined} />)}
+        <>
+        {none && !q && (
+          <Empty icon="mods" title={t("No mods yet")} actions={<Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse mods")}</Button>}>
+            {t("Pick a character to find skins for them.")}
+          </Empty>
+        )}
+        <div ref={ref} className="portraits roster" style={tiles} role="group" aria-label={noun} onKeyDown={(e) => moveInGrid(e, ref.current, ".portrait")}>
+          {kinds.map((k) => <KindTile key={k.value} game={game} k={k} broken={brokenIn(k.mods)} find={q && !named(k.label) ? q : undefined} />)}
+          {(rest ? shown : shown.slice(0, inWindow(130 * size, 180 * size, 40))).map((c) => <Tile key={c.name} game={game} c={c} broken={brokenIn(c.mods)} find={q && !named(c.name) ? q : undefined} />)}
         </div>
+        </>
       )}
     </>
   );
@@ -192,12 +208,14 @@ function openTile(game: GameId, page: Route, mods: ModEntry[], find: string | un
   go(hit ? { ...page, outfit: modsPlaceOf(hit).outfit, search: find } : page);
 }
 
-const Tile = memo(function Tile({ game, c, find }: { game: GameId; c: RosterChar; find?: string }) {
+/** `broken`: how many mods that are on there don't work. */
+const Tile = memo(function Tile({ game, c, broken: bad, find }: { game: GameId; c: RosterChar; broken: number; find?: string }) {
   const adult = useAdult();
-  const p = usePortrait(game, c.name, c.icon);
+  const best = usePortrait(game, c.name, c.icon, true);
   const drop = useCharacterDrop(game, c.name);
-  const [broken, setBroken] = useState(false);
-  useEffect(() => { setBroken(false); }, [p.src]);
+  const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
+  let p = best;
+  while (p.src && broken.has(p.src) && p.next) p = p.next;
   const wearing = c.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
   const n = c.mods.length;
   const initials = c.name.split(/[\s:()]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
@@ -207,7 +225,7 @@ const Tile = memo(function Tile({ game, c, find }: { game: GameId; c: RosterChar
     // on a roster of owned ones only, the tile goes away: that toasts with Undo
     void toggleOwned(game, c.name, !!rosterViewPref.get().owned && c.owned);
   };
-  const mods = !n ? t("no mods yet") : c.on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on: c.on }) : tn(n, "{n} mod, default outfit", "{n} mods, default outfit");
+  const mods = !n ? t("no mods yet") : bad ? brokenTip(n, c.on, bad) : c.on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on: c.on }) : tn(n, "{n} mod, off", "{n} mods, all off");
   return (
     <button ref={drop.ref} type="button" className={`portrait roster-tile${n ? "" : " dim"}${c.hidden ? " is-hidden" : ""}${c.owned ? " is-owned" : ""}${drop.over ? " dnd-over" : ""}`}
       title={c.owned ? t("{name}: {mods}, owned", { name: c.name, mods }) : t("{name}: {mods}", { name: c.name, mods })}
@@ -215,10 +233,11 @@ const Tile = memo(function Tile({ game, c, find }: { game: GameId; c: RosterChar
       onContextMenu={menuHandler(() => characterMenu(game, c.name, true))}>
       {wearing && <span className="portrait-bg"><LazyImg src={fileUrl(wearing.thumb ?? wearing.preview)} alt="" decoding="async" /></span>}
       <span className={`portrait-img${p.sharp ? "" : " is-soft"}`}>
-        {p.src && !broken
-          ? <LazyImg src={p.src} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} style={p.style} />
+        {p.src && !broken.has(p.src)
+          ? <LazyImg src={p.src} alt="" decoding="async" draggable={false} onError={() => setBroken((b) => new Set(b).add(p.src!))} style={p.style} />
           : <span className="roster-tile-initials">{initials}</span>}
       </span>
+      {bad > 0 && <BrokenMark />}
       {c.owned && <span className="roster-owned" aria-label={t("Owned")}><Icon name="check" /></span>}
       {n > 0 && <span className="portrait-c"><span>{n}</span></span>}
       <span className="portrait-n">{c.name}</span>
@@ -226,18 +245,22 @@ const Tile = memo(function Tile({ game, c, find }: { game: GameId; c: RosterChar
   );
 });
 
+const brokenTip = (n: number, on: number, broken: number) => tn(n, "{n} mod, {on} on, {broken} broken", "{n} mods, {on} on, {broken} broken", { on, broken });
+const BrokenMark = () => <span className="roster-broken" aria-hidden="true"><Icon name="warn" /></span>;
+
 /** A type of mod without a character (UI, Weapons ...): its icon, and behind it a mod of that type that's on. */
-function KindTile({ game, k, find }: { game: GameId; k: KindTileData; find?: string }) {
+function KindTile({ game, k, broken, find }: { game: GameId; k: KindTileData; broken: number; find?: string }) {
   const adult = useAdult();
   const showing = k.mods.find((m) => m.enabled && m.preview && adult(modAdult(m)) === "show");
   const n = k.mods.length, on = k.mods.filter((m) => m.enabled).length;
-  const mods = on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on }) : tn(n, "{n} mod", "{n} mods");
+  const mods = broken ? brokenTip(n, on, broken) : on ? tn(n, "{n} mod, {on} on", "{n} mods, {on} on", { on }) : tn(n, "{n} mod", "{n} mods");
   return (
     <button type="button" className="portrait roster-tile roster-kind" data-kind={k.value} data-tone={toneOf(k.value)} data-on={on || undefined}
       title={t("{name}: {mods}. {what}", { name: k.label, mods, what: k.title })}
       onClick={() => openTile(game, { view: "library", tab: "all", kind: k.value }, k.mods, find)}>
       {showing && <span className="portrait-bg"><LazyImg src={fileUrl(showing.thumb ?? showing.preview)} alt="" decoding="async" /></span>}
       <span className="portrait-img is-soft"><span className="roster-tile-initials"><KindIcon kind={k.value} /></span></span>
+      {broken > 0 && <BrokenMark />}
       <span className="portrait-c"><span>{n}</span></span>
       <span className="portrait-n">{k.label}</span>
     </button>
@@ -278,6 +301,17 @@ export function OwnedDropNote({ game }: { game: GameId }) {
   );
 }
 
+/** Smaller tiles show more characters at once. */
+function RosterSizes({ step, onStep }: { step: number; onStep: (step: number) => void }) {
+  return (
+    <span className="roster-sizes" role="group" aria-label={t("Tile size")}>
+      <IconButton icon="minus" label={t("Smaller tiles")} disabled={step === 0} onClick={() => onStep(step - 1)} />
+      <Icon name="grid" />
+      <IconButton icon="plus" label={t("Bigger tiles")} disabled={step === TILE_SIZES.length - 1} onClick={() => onStep(step + 1)} />
+    </span>
+  );
+}
+
 /** The header's Share & import menu: sharing and importing .gmod files, and the owned list, which few people need, so it
  *  stays in here. */
 function RosterMore({ game, ownedOnly, setOwnedOnly }: { game: GameId; ownedOnly: boolean; setOwnedOnly: (v: boolean) => void }) {
@@ -314,8 +348,8 @@ function RosterMore({ game, ownedOnly, setOwnedOnly }: { game: GameId; ownedOnly
   ];
   return (
     <>
-      <Button icon="share" iconRight="down" title={t("Share your mods as a .gmod file, import one, or import the {noun} you own", { noun })} aria-haspopup="menu"
-        onClick={(e) => { if (anchor) { setAnchor(null); return; } openMenu(e.currentTarget, items(e.currentTarget)); }}>{t("Share & import")}</Button>
+      <IconButton icon="share" variant="secondary" label={t("Share your mods as a .gmod file, import one, or import the {noun} you own", { noun })} aria-haspopup="menu"
+        onClick={(e) => { if (anchor) { setAnchor(null); return; } openMenu(e.currentTarget, items(e.currentTarget)); }} />
       {anchor && <OwnedImport game={game} anchor={anchor} onClose={() => setAnchor(null)} />}
     </>
   );

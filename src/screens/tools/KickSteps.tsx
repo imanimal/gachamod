@@ -1,7 +1,7 @@
 // The steps of the community guide for Genshin Impact's "Illegal tool detected" kick (lib/kickFix.ts), each with the
 // place to do it in or the setting itself, and a check once gachamod can see it done. The player does the DLL steps by
-// hand: gachamod opens the download page and the folder, and never downloads, copies or changes a DLL. Shown in the
-// warning before a start (home/KickWarning.tsx) and on Settings › Launch options. Owner: SETTINGS/AI area.
+// hand: gachamod opens the download page and the folder, and never downloads, copies or changes a DLL. Shown on
+// Settings › Launch options. Owner: SETTINGS/AI area.
 import type { ReactNode } from "react";
 import { Button, Select, Toggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";

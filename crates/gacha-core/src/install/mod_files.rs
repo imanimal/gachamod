@@ -74,6 +74,12 @@ fn home<'a>(mods: &'a [ModEntry], meta: &InstallMeta, names: &HashSet<String>, s
     Err(all.into_iter().map(|(m, _)| m).collect())
 }
 
+/// One of these mods is the one these files are for, or may be.
+pub(super) fn has_home(mods: &[ModEntry], staging: &Path, meta: &InstallMeta) -> bool {
+    let names: HashSet<String> = all_files(staging).iter().filter(|f| PART_EXT.contains(&ext_of(f).as_str())).map(|f| name_of(f).to_lowercase()).collect();
+    match home(mods, meta, &names, &addon::said(staging, meta), None) { Ok(_) => true, Err(ask) => !ask.is_empty() }
+}
+
 /// Put textures and model files that came without an ini into the mod they belong to, over its own files, which are
 /// backed up first so the mod's details can undo it. Several looks of the same files are the player's to pick (`choose`
 /// holds the folders). None when no mod you have is the one. `into`: the mod the player picked.

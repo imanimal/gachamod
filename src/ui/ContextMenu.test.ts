@@ -28,6 +28,13 @@ describe("splitMore", () => {
     expect(labels(rest)).toEqual(["Tags", "-", "Favourite"]);
   });
 
+  it("always shows the red entry, at its place at the end", () => {
+    const list = rows([...["1", "2", "3", "4", "5", "6", "7", "8"].map(item), "-", ...rare(item("Tags")), "-", { ...item("Delete"), danger: true }]);
+    const { shown, rest } = splitMore(list);
+    expect(labels(shown)).toEqual(["1", "2", "3", "4", "5", "6", "-", "Delete"]);
+    expect(labels(rest)).toEqual(["7", "8", "-", "Tags"]);
+  });
+
   it("moves a header with the item under it and drops stray lines", () => {
     const list = rows([{ header: "2 mods selected" }, item("Turn on"), "-", { header: "Rare" }, ...rare(item("x"))]);
     const { shown, rest } = splitMore(list);

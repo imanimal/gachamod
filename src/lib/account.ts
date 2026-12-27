@@ -6,6 +6,7 @@
 // Owner: ACCOUNT area.
 import { useSyncExternalStore } from "react";
 import { errorText, settings } from "./api";
+import { background } from "./clickWait";
 import { forgetModPage } from "./gamebanana";
 import { record } from "./history";
 import { t, tb, tn } from "./i18n";
@@ -23,6 +24,8 @@ export interface AccountState {
   via?: string | null;
   /** The default browser, when signing in can happen there (Firefox and browsers built on it). */
   browser?: string | null;
+  /** Everyone signed in here, the one in use among them. `ended`: GameBanana wants them to sign in again. */
+  accounts?: Array<GbAccount & { ended?: boolean }>;
   /** GameBanana's sign-in page is open, in the app's window or the browser (UI only). */
   signing?: boolean;
   /** The browser the app waits on for the sign-in (UI only). */
@@ -46,18 +49,25 @@ const ON_KEY = "account.gbSignIn";
 let started = false;
 /** Sign out is running: the account card shows it, so the event it sends gets no toast. */
 let leaving = false;
+/** An account is being changed: the card shows who it is after. */
+let changing = false;
 function start() {
   if (started) return;
   started = true;
   call<AccountState>("gb_account").then((s) => {
     setAccountState({ ...s, signing: false });
+    if (s.user) void rememberLikes(s.user.id);
     if (s.available && s.user) void matchAdult("start");
   }).catch(() => {});
   void listen<AccountState>("gb-account", (s) => {
     const was = state.user;
     setAccountState({ ...s, signing: false, waitingIn: null });
+    if (s.user) void rememberLikes(s.user.id);
+    // another account than before: the card shows who it is
+    if (s.user && was && s.user.id !== was.id) { void matchAdult("signin"); return; }
+    if (s.user && !was && changing) { void matchAdult("signin"); return; }
     if (s.user && !was) {
-      if (s.via) toast(t("Signed in to GameBanana through {browser}", { browser: s.via }), false, { label: t("Switch account"), run: () => void switchAccount() });
+      if (s.via) toast(t("Signed in to GameBanana through {browser}", { browser: s.via }), false, { label: t("Add account"), run: () => void addAccount() });
       else toast(t("Signed in to GameBanana"));
       void matchAdult("signin");
       void sendPendingLike();
@@ -68,6 +78,8 @@ function start() {
     if (!state.signing) return;
     pendingLike = null;
     setAccountState({ ...state, signing: false, waitingIn: null });
+    // adding an account was given up: the one in use is still there
+    if (state.user && !why) return;
     toast(why ? t("Couldn't finish signing in to GameBanana. {why}", { why: tb(why) }) : t("You're not signed in to GameBanana"), !!why, { label: why ? t("Try again") : t("Sign in"), run: () => void signIn() });
   }).catch(() => {});
 }
@@ -95,10 +107,30 @@ export async function signIn(opts: { here?: boolean } = {}) {
   } catch (e) { pendingLike = null; setAccountState({ ...state, signing: false, waitingIn: null }); toast(errorText(e), true); }
 }
 
-/** Sign out, then sign in on GameBanana's page in gachamod's window, for an account other than the browser's. */
-export async function switchAccount() {
-  await signOut();
-  await signIn({ here: true });
+/** Sign one more account in, on GameBanana's page in gachamod's window. The one in use stays until that's done. */
+export async function addAccount() {
+  start();
+  try {
+    if (!state.available) await settings.set(ON_KEY, "1");
+    setAccountState({ ...state, available: true, signing: true, waitingIn: null });
+    await call<SignInRoute>("gb_sign_in", { another: true });
+  } catch (e) { setAccountState({ ...state, signing: false }); toast(errorText(e), true); }
+}
+
+/** Use another account that is signed in here. One whose session ended gets GameBanana's sign-in page. */
+export async function switchAccount(id: number) {
+  if (state.user?.id === id || changing) return;
+  if (state.accounts?.find((a) => a.id === id)?.ended) return addAccount();
+  changing = true;
+  try { setAccountState({ ...(await background(() => call<AccountState>("gb_switch", { id }))), signing: false }); }
+  catch (e) { toast(errorText(e), true); void call<AccountState>("gb_account").then((s) => setAccountState({ ...s, signing: false })).catch(() => {}); }
+  finally { changing = false; }
+}
+
+/** Sign one of the others out here. */
+export async function forgetAccount(id: number) {
+  if (state.user?.id === id) return signOut();
+  try { setAccountState({ ...(await call<AccountState>("gb_forget_account", { id })), signing: false }); } catch (e) { toast(errorText(e), true); }
 }
 
 /** What a Sign in button does, for its hover tip. */
@@ -154,7 +186,7 @@ async function matchAdult(when: "start" | "signin" | "asked") {
   try {
     await Promise.all([matchGbAdultPref.ready, gbAdultSeenPref.ready, nsfwPref.ready]);
     if (!matchGbAdultPref.get() || !state.user) return;
-    const r = await call<{ mode: string; untouched: boolean; ratings?: Record<string, string> } | null>("gb_content_settings");
+    const r = await background(() => call<{ mode: string; untouched: boolean; ratings?: Record<string, string> } | null>("gb_content_settings"));
     if (!r || !MODES.includes(r.mode)) return;
     const mode = r.mode as NsfwMode;
     const choices = choicesFrom(mode, r.ratings);
@@ -187,6 +219,22 @@ export const isLiked = (modId: number) => likedPref.get().includes(modId);
 /** Every mod the member liked, as the app knows it. */
 export const useLikedIds = () => likedPref.use();
 export const useThanked = (modId: number) => thankedPref.use().includes(modId);
+
+/** The lists of the accounts not in use, by member id, and whose the ones above are. */
+const otherLikesPref = jsonPref<Record<string, { liked: number[]; thanked: number[] }>>("gb.likesOf", {});
+const likesOwnerPref = pref<string>("gb.likesOwner", "", (r) => r, (v) => v);
+/** Another member signed in: the hearts are theirs from now on. */
+async function rememberLikes(id: number) {
+  await Promise.all([likedPref.ready, thankedPref.ready, otherLikesPref.ready, likesOwnerPref.ready]);
+  const owner = likesOwnerPref.get(), next = String(id);
+  if (owner === next) return;
+  await likesOwnerPref.set(next);
+  // the first account ever known here: the lists are its own
+  if (!owner) return;
+  const { [next]: theirs, ...rest } = otherLikesPref.get();
+  await otherLikesPref.set({ ...rest, [owner]: { liked: likedPref.get(), thanked: thankedPref.get() } });
+  await Promise.all([likedPref.set(theirs?.liked ?? []), thankedPref.set(theirs?.thanked ?? [])]);
+}
 
 async function mark(p: typeof likedPref, modId: number, on: boolean) {
   if (p.get().includes(modId) === on) return;

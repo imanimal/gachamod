@@ -8,10 +8,12 @@ import { allGames, emitApp, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { flips, onPublish, orGone } from "../library/data";
 import { sayF10Note } from "../../lib/elevation";
+import { runningNow } from "../../lib/running";
 import { held } from "../../lib/tauri";
 import { heldOf, modifierOf, tokenOf } from "../modtools/keyNames";
 import { askTesterRisks } from "./TesterConfirm";
 import { reloadAfterChangePref } from "../../lib/prefs";
+import { CAN_TEST, onTesting, testingOn, useTesting } from "../../lib/testing";
 
 const infos = new Map<GameId, LiveInfo | null>();
 /** Why the game's live info couldn't be read, for the panel's "Try again". */
@@ -85,9 +87,12 @@ function wire() {
   // the game saved its values (a pick it took at a reload clears "Next reload"), or it started or closed
   held(library.onChanged((p) => later(p.game)));
   held(games.onState((p) => later(p.game)));
+  held(games.onNow((p) => later(p.game)));
   // a pick the game didn't take waits for a reload
   held(dev.onReloadWaiting((p) => later(p.game)));
   onPublish((game) => later(game));
+  // hidden testing tools take the tester options with them
+  if (CAN_TEST) onTesting(() => { for (const g of infos.keys()) void reloadLive(g); });
 }
 
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
@@ -110,15 +115,15 @@ export function useLiveError(game: GameId): string | null {
 /** Whether "Test the in-game menu" is offered for the game: only with tester options on, and only while the game's
  *  in-game menu isn't confirmed (LiveInfo.checked, live.rs `drawn_menu_open`). Confirmed games never show it. */
 export function useMenuTestShown(game: GameId): boolean {
-  const on = useTester();
+  const on = useTester(), testing = useTesting();
   const info = useLive(game);
   const failed = useLiveError(game);
-  return on && !!info && !failed && !info.checked;
+  return on && testing && !!info && !failed && !info.checked;
 }
 
 /** The same outside React, for the global search: it starts reading what isn't known yet and says no until then. */
 export function menuTestShown(game: GameId | undefined): boolean {
-  if (!game) return false;
+  if (!game || !testingOn()) return false;
   askTester();
   load(game);
   const info = infos.get(game);
@@ -138,16 +143,18 @@ export function livePlaceOf(game: GameId, modId: string): [number, number] | nul
   return null;
 }
 
+/** A game that runs without its mods waits for no reload. */
+const isBare = (game: GameId) => !!runningNow(game)?.without;
 /** The mod is off here, but the running game still draws it until it reloads its mods (LiveInfo.stillOn). */
 export function useStillOn(game: GameId, modId: string): boolean {
   wire();
-  return useSyncExternalStore(subscribe, () => !!infos.get(game)?.stillOn?.includes(modId));
+  return useSyncExternalStore(subscribe, () => !isBare(game) && !!infos.get(game)?.stillOn?.includes(modId));
 }
 
 /** The live skin is the one its character shows next, but the running game gets it only at its next reload. */
 export function useLiveWaiting(game: GameId, modId: string): boolean {
   wire();
-  return useSyncExternalStore(subscribe, () => !!infos.get(game)?.groups.some((g) => g.waiting && g.mods.some((m) => m.modId === modId && m.slot === g.active)));
+  return useSyncExternalStore(subscribe, () => !isBare(game) && !!infos.get(game)?.groups.some((g) => g.waiting && g.mods.some((m) => m.modId === modId && m.slot === g.active)));
 }
 
 /** For a live skin that isn't showing: the name of the skin its character shows instead, or null. */

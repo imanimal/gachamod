@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { SITE, launch } from "./demo.mjs";
 
 // the App Store ids from src/lib/games.ts, for the games with a look (src/games.ts)
-const GAMES = { gi: 1517783697, hsr: 1599719154, zzz: 1606356401, ww: 6475033368, hi3: 1336342304, ef: 6752642477 };
+const GAMES = { gi: 1517783697, hsr: 1599719154, zzz: 1606356401, ww: 6475033368, ef: 6752642477, nte: 6754593077, sp: 6758292278 };
 
 const page = await launch();
 /** A picture (as a data address) drawn `size` px square on `ground`, `inset` px in from the edge, as base64. */

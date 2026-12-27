@@ -6,24 +6,26 @@
 // backup and Undo per mod. Owner: FIXES area.
 // Rust: crates/gacha-core/src/fixes.rs, fixers.rs, fixers/consent.rs.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { backups, errorText, fixers as fixersApi, fixes as fixesApi, library, type FixAll, type FixTried, type FixerFile, type FixerQuestion, type FixerRun, type GameId, type ModBackup, type ModHealthRow, type ToolLink } from "./api";
-import { gbToolId, newestFile, toolPage, type GbFile } from "./gamebanana";
+import { backups, errorText, fixers as fixersApi, fixes as fixesApi, library, type FixAll, type FixTried, type FixerFile, type FixerQuestion, type FixerRun, type FixVotes, type GameId, type ModBackup, type ModHealthRow, type ToolLink } from "./api";
+import { fixerFile, gbToolId, toolPage, type GbFile } from "./gamebanana";
 import { joins } from "./activity";
-import { linkToast, record, undo, useHistory, type Entry } from "./history";
+import { linkToast, record, undo, useHistory, worked, type Entry } from "./history";
 import { jsonPref, pref } from "./prefs";
 import { currentRoute, emitApp, go, onApp } from "./store";
 import { viewMod } from "./toastGo";
 import { timeAgo } from "../ui/kit";
 import { stops, t, tb, tn } from "./i18n";
+import { oxford } from "./notes";
 import { toast } from "../ui/toast";
+import { failedNow, failedPref, isFailed, updateKey } from "./failedFixes";
 import { holdsPref, useHolds } from "./holds";
-import type { NewFixer } from "../screens/tools/FixerConfirm";
+import type { FixerJob, NewFixer } from "../screens/tools/FixerConfirm";
 
 export interface ModHealth {
   /** "broken": uses hashes a game update changed and a fix is known; "unfixable": broken and gachamod can't fix it
    *  (`tool` can); "fixed": the app fixed it; "ok": nothing known wrong. Mods missing from the map are "ok". */
   status: "broken" | "partly" | "unfixable" | "fixed" | "ok";
-  /** One line each, plain words ("Uses Ellen's hair hash from before 2.0"). */
+  /** One line each, plain words ("The mod still points to Ellen's old hair from before 2.0, so that part doesn't show (hash)"). */
   reasons: string[];
   /** The game version the broken hashes come from, when known ("1.7"). */
   since?: string | null;
@@ -40,9 +42,15 @@ export interface ModHealth {
   reviewed?: boolean;
   /** Changes an earlier gachamod fix got wrong, which a fix takes back. */
   wrong?: number;
+  /** Whose hash tables the fix goes by, or went by: named beside it (screens/tools/FixCredits.tsx). */
+  credits?: ToolLink[];
+  /** The player said this fix doesn't work here (failedFixes.ts): it's one to try again. */
+  failed?: boolean;
+  /** How the fix went for other players. */
+  votes?: FixVotes | null;
 }
 
-type Tried = Pick<ModHealth, "tried" | "needsAuthor" | "reviewed" | "wrong" | "swaps">;
+type Tried = Pick<ModHealth, "tried" | "needsAuthor" | "reviewed" | "wrong" | "swaps" | "failed">;
 /** All there is to do is take back what an earlier fix got wrong. */
 export const onlyWrong = (h: Pick<ModHealth, "wrong" | "swaps"> | undefined) => !!h?.wrong && !h.swaps;
 /** A fixer's name without what the fix data adds in brackets ("ZZZ Mod Fixer"). */
@@ -54,20 +62,28 @@ const NEEDS = t("It likely needs an update from the author, or a fix posted for 
 /** The fix button's words. Nothing is promised, a fix nobody checked is only a possible one, and after a run that
  *  didn't help it is a retry. `busy`: the mod is being fixed now. */
 export const fixLabel = (h: Tried, busy?: boolean) =>
-  (busy ? t("Fixing") : h.tried ? t("Try again") : h.reviewed === false ? t("Possible fix") : onlyWrong(h) ? t("Take back") : t("Attempt fix"));
+  (busy ? t("Fixing") : h.tried || h.failed ? t("Try again") : h.reviewed === false ? t("Try a fix") : onlyWrong(h) ? t("Take back") : t("Fix"));
 
 /** What the "Take back" button does. */
 export const takeBackNote = () => t("Take back undoes only that fix. The rest of the mod stays as it is, and a backup is kept");
 
-/** The line beside a possible fix: nobody checked it, and Undo is there if it goes wrong. */
-export const possibleFixNote = () => t("Not tested on this mod yet. If it goes wrong, Undo puts the files back");
+/** For how many players a fix worked. Null while too few said so, and then nothing is said at all (gacha-core votes.rs). */
+export function votesLine(v: FixVotes | null | undefined): string | null {
+  if (!v) return null;
+  const n = v.yes + v.no;
+  if (v.fails) return v.own ? tn(n, "Didn't work on this mod for {no} of {n} player", "Didn't work on this mod for {no} of {n} players", { no: v.no }) : tn(n, "Didn't work for {no} of {n} player", "Didn't work for {no} of {n} players", { no: v.no });
+  return v.own ? tn(n, "Worked on this mod for {yes} of {n} player", "Worked on this mod for {yes} of {n} players", { yes: v.yes }) : tn(n, "Worked for {yes} of {n} player", "Worked for {yes} of {n} players", { yes: v.yes });
+}
+
+/** The line beside a possible fix: nobody checked it, or it didn't work for most players, and Undo is there if it goes wrong. */
+export const possibleFixNote = (v?: FixVotes | null) => (v?.fails ? t("{text}. Undo puts the files back", { text: votesLine(v)! }) : t("Not tested on this mod yet. If it goes wrong, Undo puts the files back"));
 
 // ── fixes just made, with their Undo where they were made ──
 
-/** A fix made this session, for the Undo beside where it was made. `key` tells fixes of one mod apart: "health" for
- *  a game update fix, "lint:..." for a problem in its files. `name`: the mod's, for the Problems tab's search. `of`:
- *  how many fixes Fix all made in this one step, which Undo puts back together. */
-export interface MadeFix { key: string; name: string; label: string; possible: boolean; entry: Entry; of?: number }
+/** A fix made this session, for the Undo in the mod's details. `key` tells fixes of one mod apart: "health" for
+ *  a game update fix, "lint:..." for a problem in its files. `of`: how many fixes one step made, which Undo puts back
+ *  together. `tool`: the fixer that made it. */
+export interface MadeFix { key: string; label: string; possible: boolean; entry: Entry; of?: number; tool?: ToolLink }
 const made = new Map<string, MadeFix[]>();
 let madeTick = 0;
 const madeKey = (game: GameId, modId: string) => `${game}:${modId}`;
@@ -82,18 +98,6 @@ export function noteFix(game: GameId, modId: string, fix: MadeFix) {
 /** The fixes made on a mod that can still be undone. */
 export const madeFixesNow = (game: GameId, modId: string): MadeFix[] =>
   (made.get(madeKey(game, modId)) ?? []).filter((x) => x.entry.state === "done");
-
-/** Every mod of a game with fixes made this session that can still be undone, for "Fixed" on the Problems tab. */
-export function madeFixesIn(game: GameId): Array<{ modId: string; fixes: MadeFix[] }> {
-  const out: Array<{ modId: string; fixes: MadeFix[] }> = [];
-  for (const k of made.keys()) {
-    if (!k.startsWith(`${game}:`)) continue;
-    const modId = k.slice(game.length + 1);
-    const fixes = madeFixesNow(game, modId);
-    if (fixes.length) out.push({ modId, fixes });
-  }
-  return out;
-}
 
 /** Re-renders when a fix is made, undone or redone; read madeFixesNow after. */
 export function useMadeFixes(): number {
@@ -121,6 +125,17 @@ const subs = new Set<() => void>();
 const notify = () => subs.forEach((f) => f());
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
+const fixerOf = new Map<GameId, ToolLink | null>();
+/** A game's own fixer, which can also run on a mod nothing is known about. Null until the game's mods were checked, and for a
+ *  game without one. */
+export const gameFixer = (game: GameId): ToolLink | null => fixerOf.get(game) ?? null;
+export const useGameFixer = (game: GameId): ToolLink | null => useSyncExternalStore(subscribe, () => gameFixer(game));
+function readGameFixer(game: GameId) {
+  if (fixerOf.has(game)) return;
+  fixerOf.set(game, null);
+  fixesApi.info(game).then((i) => { fixerOf.set(game, i.fixer ?? null); notify(); }).catch(() => { fixerOf.delete(game); });
+}
+
 const queued = new Map<GameId, Promise<void>>();
 const checkFailed = new Map<GameId, unknown>();
 
@@ -138,10 +153,13 @@ export function reloadHealth(game: GameId, fresh = false): Promise<void> {
     }
     return joins(next, { cmd: "fixes_health" });
   }
-  const p = fixesApi.health(game).then((rows) => {
+  readGameFixer(game);
+  const p = Promise.all([fixesApi.health(game), failedPref.ready]).then(([found]) => {
     checkFailed.delete(game);
+    const failed = failedNow(game);
+    const rows = found.map((r) => ((r.status === "broken" || r.status === "partly") && isFailed(failed, r.modId, updateKey(r.swaps)) ? { ...r, failed: true, reviewed: false, auto: false } : r));
     lists.set(game, rows);
-    maps.set(game, new Map(rows.map((r) => [r.modId, { status: r.status, reasons: r.reasons.map((x) => tb(x)), since: r.since, tool: r.tool, swaps: r.swaps, needsAuthor: r.needsAuthor, tried: r.tried, reviewed: r.reviewed, wrong: r.wrong }])));
+    maps.set(game, new Map(rows.map((r) => [r.modId, { status: r.status, reasons: r.reasons.map((x) => tb(x)), since: r.since, tool: r.tool, swaps: r.swaps, needsAuthor: r.needsAuthor, tried: r.tried, reviewed: r.reviewed, wrong: r.wrong, credits: r.credits, failed: r.failed, votes: r.votes }])));
     notify();
     healthListeners.forEach((f) => f(game, rows));
   }).catch((e) => { checkFailed.set(game, e); }).finally(() => { loading.delete(game); notify(); });
@@ -150,10 +168,10 @@ export function reloadHealth(game: GameId, fresh = false): Promise<void> {
   return p;
 }
 
-/** Check the games checked so far again: the app learned of newer hashes (lib/remoteGames.ts). */
+/** Check the games checked so far again: the app learned what a game update changed (lib/patches.ts). */
 export const recheckHealth = () => { for (const game of maps.keys()) void reloadHealth(game, true); };
 
-/** Whether a check of the game's mods is running or waiting to run (Check again under Fixes in Mods > Problems). */
+/** Whether a check of the game's mods is running or waiting to run (Check again in Mods > Problems). */
 export function useCheckingHealth(game: GameId): boolean {
   return useSyncExternalStore(subscribe, () => loading.has(game) || queued.has(game));
 }
@@ -173,8 +191,8 @@ onApp((e) => {
   timers.set(e.game, window.setTimeout(() => void reloadHealth(e.game, true), 700));
 });
 
-/** Off mutes the broken-mod warnings: mod cards and a mod's details stop showing them, and the Fixes panel (Mods >
- *  Problems) folds its list away. The Mute button there sets it. */
+/** Off mutes the broken-mod warnings: mod cards, a mod's details and Mods > Problems stop showing them. The switch is
+ *  under Tools there. */
 export const fixWarningsPref = pref<boolean>("fixes.warn", true, (r) => (r === "1" ? true : r === "0" ? false : undefined), (v) => (v ? "1" : "0"));
 
 // ── dead ends: broken mods no fix here will help ──
@@ -225,7 +243,7 @@ export function useModHealth(game: GameId | null | undefined): Map<string, ModHe
   }, [map, holds, game]);
 }
 
-/** The mods a game update broke (and the ones gachamod fixed), with their names, for the Fixes panel. null until the
+/** The mods a game update broke (and the ones gachamod fixed), with their names, for Mods > Problems. null until the
  *  first check is done. */
 export function useHealthRows(game: GameId): ModHealthRow[] | null {
   const rows = useSyncExternalStore(subscribe, () => (maps.has(game) ? lists.get(game) ?? NO_ROWS : null));
@@ -233,16 +251,14 @@ export function useHealthRows(game: GameId): ModHealthRow[] | null {
   return rows;
 }
 
-/** Why the last check of a game's mods failed, or null once one works. The Fixes panel says it in place of the list
- *  while no check has worked yet, so a failed first check doesn't wait forever. */
+/** Why the last check of a game's mods failed, or null once one works. */
 export function useHealthError(game: GameId): string | null {
   const e = useSyncExternalStore(subscribe, () => (checkFailed.has(game) ? checkFailed.get(game) ?? "" : null));
   return useMemo(() => (e === null ? null : errorText(e)), [e]);
 }
 
-/** Mods a game update broke that are on and not set aside (holds.ts), for the red count on Mods: only the ones the
- *  Fixes panel draws as broken (they need a fixer or the author). Old hashes gachamod can swap itself show as a
- *  warning there, and a warning never adds to a badge. Empty while the warnings are muted, null until the first check is done. */
+/** Mods a game update broke that are on and not set aside (holds.ts), for the red count on Mods: only the ones that need
+ *  a fixer or the author. Old hashes gachamod can swap itself are no more than a warning, which never adds to a badge. Empty while the warnings are muted, null until the first check is done. */
 export function useBrokenOn(game: GameId | null | undefined): string[] | null {
   const warn = fixWarningsPref.use();
   const holds = useHolds(game);
@@ -259,24 +275,28 @@ export function useBrokenOn(game: GameId | null | undefined): string[] | null {
 export const healthNow = (game: GameId) => maps.get(game) ?? EMPTY;
 
 /** Record fixes so Undo restores every changed mod (and Redo makes the fixes again). Quiet: the run's own toast
- *  carries the Undo button. */
-function recordFixes(game: GameId, label: string, brief: string | undefined, changed: ModBackup[]) {
+ *  carries the Undo button. `after` runs once the files are back (or changed again). */
+export function recordFixes(game: GameId, label: string, brief: string | undefined, changed: ModBackup[], after?: () => void) {
   let next = changed.slice();
   const flip = async () => {
     const out: ModBackup[] = [];
     let failed: unknown = null;
-    for (const c of next) {
+    // last one first: a mod can have two, the fixer's and then gachamod's
+    for (const c of next.slice().reverse()) {
       try { out.push({ ...c, backup: await backups.restore(c.backup.id) }); } catch (e) { failed ??= e; out.push(c); }
     }
     next = out;
     emitApp({ type: "library-refresh", game });
     void reloadHealth(game, true);
+    after?.();
     if (failed) throw failed;
   };
   return record({ label, brief, undo: flip, redo: flip }, true);
 }
 
-export const VIEW_FIXES = { label: t("View in Fixes"), run: () => go({ view: "library", tab: "problems", section: "fixes" }) };
+export const VIEW_FIXES = { label: t("View problems"), run: () => go({ view: "library", tab: "problems", section: "fixes" }) };
+/** Where every fix that was made is listed, with its Undo. */
+export const VIEW_MADE = { label: t("View history"), run: () => go({ view: "library", tab: "problems", section: "history" }) };
 
 /** Why a fix run left mods alone, each reason once ("The mod's folder isn't there any more"). Only a single mod's
  *  toast shows it, so it names no mods. */
@@ -288,52 +308,72 @@ function skippedNote(r: FixAll): string {
     : stops(parts);
 }
 
-/** Try to fix these mods: outdated hashes are swapped here, and a mod that needs more gets its fixer run on it.
- *  Resolves to how many were changed. The whole run is one Undo step and one toast. A fixer that leaves a mod broken
- *  is remembered (health's `tried`), and the mod can always be tried again. `byHand`: the player started this fix on
- *  the one mod, so it runs even when the mod is excluded from automatic fixes. Any other run leaves those mods out. */
-export async function fixMods(game: GameId, ids: string[], byHand = ids.length === 1): Promise<number> {
-  if (!ids.length) return 0;
-  // read first: the button loses focus as it goes busy
-  const pressed = globalThis.document?.activeElement ?? null;
+/** What a run of game update fixes did, before anything is said about it. */
+interface UpdateRun {
+  ids: string[];
+  /** What the check said about the mods before the run. */
+  before: Map<string, ModHealth>;
+  out: FixOutcome;
+  /** The check after the run failed, so nothing is known about the changed mods. */
+  checkError: string | null;
+  /** The mods that changed and nothing is wrong with now, and the ones still broken. */
+  fixed: string[]; still: string[];
+  /** Lines about what else happened: other mods the fixer changed, mods left out. */
+  extra: string[];
+  /** The same thing can go wrong on each mod (no Python): said once. */
+  errors: string[];
+  /** Every backup, in the order the files changed. */
+  undoable: ModBackup[];
+}
+interface RunOpts { byHand?: boolean; ask?: AskFixers; tool?: ToolLink; pressed?: Element | null }
+
+/** Swap outdated hashes in these mods, and run the fixer on the ones that need more. Says nothing and records nothing. A
+ *  text instead of a result: why nothing ran. `byHand`, `ask` and `tool` are fixMods'. */
+export async function runUpdates(game: GameId, ids: string[], { byHand = ids.length === 1, ask, tool, pressed = null }: RunOpts = {}): Promise<UpdateRun | string> {
   if (!maps.has(game)) await reloadHealth(game);
   const health = healthNow(game);
   // read now, not from a list on screen: a mod excluded a moment ago is never changed
-  let excluded: ReadonlySet<string>;
-  try { excluded = new Set((await library.list(game)).filter((m) => m.noAutoFix).map((m) => m.id)); } catch (e) { toast(errorText(e), true); return 0; }
+  const all = await library.list(game), excluded: ReadonlySet<string> = new Set(all.filter((m) => m.noAutoFix).map((m) => m.id));
   const hand = byHand && ids.length === 1 ? ids[0] : undefined;
   const left = hand ? 0 : ids.filter((id) => excluded.has(id)).length;
   const leftLine = left ? tn(left, "Left out {n} mod excluded from automatic fixes", "Left out {n} mods excluded from automatic fixes") : null;
   if (left) ids = ids.filter((id) => !excluded.has(id));
-  if (!ids.length) { toast(leftLine!); return 0; }
+  if (!ids.length) return leftLine!;
   // a mod being fixed already (asked twice) is left to that run
   const asked = ids.length;
   ids = ids.filter((id) => !fixerBusy.has(`mod:${id}`));
-  if (!ids.length) { toast(asked === 1 ? t("That mod is being fixed already") : t("Those mods are being fixed already")); return 0; }
-  const needFixer = ids.filter((id) => health.get(id)?.status === "unfixable" && health.get(id)?.tool);
+  if (!ids.length) return asked === 1 ? t("That mod is being fixed already") : t("Those mods are being fixed already");
+  const toolFor = (id: string) => tool ?? (health.get(id)?.status === "unfixable" ? health.get(id)!.tool : null);
+  const needFixer = ids.filter(toolFor);
   const swap = ids.filter((id) => !needFixer.includes(id));
-  const out: FixOutcome = { pressed, changed: [], notes: [], errors: [], untouched: 0, declined: 0, skipped: [], also: [], putBack: 0, unsaved: 0 };
+  const names = new Map([...(lists.get(game) ?? []).map((r) => [r.modId, r.name] as const), ...all.map((m) => [m.id, m.name] as const)]);
+  const out: FixOutcome = { pressed, ask, names, changed: [], notes: [], errors: [], untouched: 0, declined: 0, skipped: [], also: [], after: [], putBack: 0, unsaved: 0 };
   // every mod in the run reads as being fixed (useFixerBusy's "mod:<id>") until the check after it, so its fix button
   // can't start it again meanwhile. `held` gains the mods a fixer's window goes through too
   const held = [...ids];
   setBusyMods(held, true);
   try {
     if (swap.length) await swapHashes(game, swap, out);
-    if (needFixer.length) await runFixers(game, needFixer.map((id) => ({ modId: id, tool: health.get(id)!.tool! })), out, held, excluded, hand);
+    if (needFixer.length) await runFixers(game, needFixer.map((id) => ({ modId: id, tool: toolFor(id)! })), out, held, excluded, hand);
     if (out.changed.length || out.also.length || out.putBack) emitApp({ type: "library-refresh", game });
     await reloadHealth(game, true);
+    // a fixer brings a mod up to the update it was written for. Hashes that changed since are gachamod's own to swap
+    const rest = out.changed.filter((c) => c.tool && ["broken", "partly"].includes(healthNow(game).get(c.b.modId)?.status ?? "")).map((c) => c.b.modId);
+    if (rest.length) {
+      const swapped: FixOutcome = { ...out, changed: [] };
+      await swapHashes(game, rest, swapped);
+      out.after = swapped.changed.map((c) => c.b);
+      if (out.after.length) emitApp({ type: "library-refresh", game });
+      await reloadHealth(game, true);
+    }
   } finally {
     setBusyMods(held, false);
   }
   const after = healthNow(game);
   // the check after the fix failed: the health is from before it, so nothing is known about the changed mods
   const checkError = checkFailed.has(game) ? errorText(checkFailed.get(game)) : null;
-  const still = (id: string) => ["broken", "unfixable"].includes(after.get(id)?.status ?? "");
-  const changed = out.changed.map((c) => c.b);
-  const took = ids.every((id) => onlyWrong(health.get(id)));
-  const fixedN = checkError ? 0 : out.changed.filter((c) => !still(c.b.modId)).length;
-  const stillN = (checkError ? 0 : out.changed.length - fixedN) + out.untouched;
-  const skippedN = out.skipped.length;
+  const broken = (id: string) => ["broken", "unfixable"].includes(after.get(id)?.status ?? "");
+  const touched = checkError ? [] : out.changed.map((c) => c.b.modId);
   // what a fixer's window did to mods outside the run, and the mods left out of it
   const alsoLine = out.also.length ? tn(out.also.length, "The fixer also changed {n} other mod", "The fixer also changed {n} other mods") : null;
   const extra = [
@@ -343,39 +383,67 @@ export async function fixMods(game: GameId, ids: string[], byHand = ids.length =
     out.declined ? tn(out.declined, "Left {n} mod as it was, because the fixer didn't run", "Left {n} mods as they were, because the fixer didn't run") : null,
     leftLine,
   ].filter((x): x is string => !!x);
-  // the same thing can go wrong on each mod (no Python): said once
-  const errors = [...new Set(out.errors)];
-  const undoable = [...changed, ...out.also];
+  return {
+    ids, before: health, out, checkError, extra, errors: [...new Set(out.errors)],
+    fixed: touched.filter((id) => !broken(id)), still: touched.filter(broken),
+    undoable: [...out.changed.map((c) => c.b), ...out.also, ...out.after],
+  };
+}
+
+/** Try to fix these mods: outdated hashes are swapped here, and a mod that needs more gets its fixer run on it.
+ *  Resolves to how many were changed. The whole run is one Undo step and one toast. A fixer that leaves a mod broken
+ *  is remembered (health's `tried`), and the mod can always be tried again. `byHand`: the player started this fix on
+ *  the one mod, so it runs even when the mod is excluded from automatic fixes. Any other run leaves those mods out. `ask`:
+ *  who answers for a fixer that never ran before, in place of the window's question (the command line, which takes the yes
+ *  with the command). `tool`: run this fixer on them, whatever the check says. */
+export async function fixMods(game: GameId, asked: string[], byHand = asked.length === 1, ask?: AskFixers, tool?: ToolLink): Promise<number> {
+  if (!asked.length) return 0;
+  // read first: the button loses focus as it goes busy
+  const pressed = globalThis.document?.activeElement ?? null;
+  let r: UpdateRun | string;
+  try { r = await runUpdates(game, asked, { byHand, ask, tool, pressed }); } catch (e) { toast(errorText(e), true); return 0; }
+  if (typeof r === "string") { toast(r); return 0; }
+  const { ids, before: health, out, checkError, extra, errors, undoable } = r;
+  const still = (id: string) => r.still.includes(id);
+  const changed = out.changed.map((c) => c.b);
+  const took = ids.every((id) => onlyWrong(health.get(id)));
+  const fixedN = r.fixed.length, stillN = r.still.length + out.untouched, skippedN = out.skipped.length;
+  const alsoLine = out.also.length ? extra[0]! : null;
   let entry: ReturnType<typeof recordFixes> | null = null;
   if (!changed.length && alsoLine) entry = recordFixes(game, alsoLine, alsoLine, undoable);
   else if (changed.length) {
     const one = out.changed.length === 1 ? out.changed[0]! : null;
     const label = one
       ? (one.tool
-        ? (checkError || still(one.b.modId) ? t("Ran {tool} on {name}", { tool: one.tool, name: one.b.name }) : t("Fixed {name} with {tool}", { tool: one.tool, name: one.b.name }))
+        ? (tool || checkError || still(one.b.modId) ? t("Ran {tool} on {name}", { tool: one.tool, name: one.b.name }) : t("Fixed {name} with {tool}", { tool: one.tool, name: one.b.name }))
         : took ? t("Took back the wrong fix in {name}", { name: one.b.name })
         : checkError ? t("Swapped the outdated hashes in {name}", { name: one.b.name }) : t("Fixed {name} for the game update", { name: one.b.name }))
       : took ? tn(changed.length, "Took back the wrong fix in {n} mod", "Took back the wrong fix in {n} mods")
       : !checkError && fixedN === changed.length
         ? tn(changed.length, "Fixed {n} mod for the game update", "Fixed {n} mods for the game update")
         : tn(changed.length, "Tried to fix {n} mod", "Tried to fix {n} mods");
-    const brief = one ? (one.tool && (checkError || still(one.b.modId)) ? t("Ran the fixer on the mod") : took ? t("Took back the wrong fix") : checkError ? t("Swapped the outdated hashes") : t("Fixed the mod")) : undefined;
+    const brief = one ? (one.tool && (tool || checkError || still(one.b.modId)) ? t("Ran the fixer on the mod") : took ? t("Took back the wrong fix") : checkError ? t("Swapped the outdated hashes") : t("Fixed the mod")) : undefined;
     entry = recordFixes(game, label, brief, undoable);
-    // a fix started on one mod keeps its Undo there (the drawer, its row under Fixes) once the mod reads as fixed
-    if (ids.length === 1 && out.changed.some((c) => c.b.modId === ids[0])) {
-      noteFix(game, ids[0]!, { key: "health", name: out.changed.find((c) => c.b.modId === ids[0])!.b.name, label, possible: health.get(ids[0]!)?.reviewed === false, entry });
+    // a fix started on one mod keeps its Undo in the mod's details once the mod reads as fixed
+    const only = ids.length === 1 ? ids[0]! : "", was = health.get(only);
+    if (out.changed.some((c) => c.b.modId === only)) {
+      noteFix(game, only, { key: "health", label, possible: !!tool || was?.reviewed === false, entry, tool: tool ?? (was?.status === "unfixable" ? was.tool ?? undefined : undefined) });
     }
   }
+  // (it goes by the health here, so it's read when it's needed)
+  const { leftIn, manyFixed, oneFixed, seeLeft } = await import("../screens/fixes/left");
   // one toast: a single mod gets its own story, several get a count and the way to the list
   const lines: string[] = [];
-  // no way to where the user is already: the Fixes list, or the details of the one mod
-  const r = currentRoute();
-  let view: { label: string; run: () => void } | undefined = r.view === "library" && r.tab === "problems" ? undefined : VIEW_FIXES;
+  // no way to where the user is already: Mods > Problems, or the details of the one mod
+  const at = currentRoute();
+  let view: { label: string; run: () => void } | undefined = at.view === "library" && at.tab === "problems" ? undefined : fixedN && !stillN ? VIEW_MADE : VIEW_FIXES;
   if (ids.length === 1) {
     const id = ids[0]!;
-    const c = out.changed.find((x) => x.b.modId === id);
+    const c = out.changed.find((x) => x.b.modId === id), left = leftIn(game, id);
     if (c && checkError) lines.push(t("Changed the mod's files, but couldn't check it after: {error}", { error: checkError }));
-    else if (c && !still(id)) lines.push(took ? t("Put the mod back as before the wrong fix") : t("Fixed the mod"));
+    // nothing was known to be wrong with it, so nothing says it's fixed
+    else if (c && tool) lines.push(tn(c.files ?? 1, "The fixer changed {n} file. See how the mod looks in game", "The fixer changed {n} files. See how the mod looks in game"));
+    else if (c && !still(id)) lines.push(took ? t("Put the mod back as before the wrong fix") : oneFixed(1, left));
     else if (c) {
       const did = c.tool
         ? tn(c.files ?? 1, "The fixer changed {n} file and the mod is still broken", "The fixer changed {n} files and the mod is still broken")
@@ -383,12 +451,12 @@ export async function fixMods(game: GameId, ids: string[], byHand = ids.length =
       lines.push(t("{note}. {needs}", { note: did, needs: NEEDS }));
     }
     lines.push(...out.notes, ...extra, ...errors);
-    view = viewMod(game, id);
+    view = (!tool && fixedN && seeLeft(id, left)) || viewMod(game, id);
   } else {
     if (checkError && changed.length) {
-      lines.push(tn(changed.length, "Changed {n} mod, but couldn't check it after: {error}", "Changed {n} mods, but couldn't check them after: {error}", { error: checkError }));
+      lines.push(t("Changed {mods}, but couldn't check them after: {error}", { mods: oxford(changed.map((c) => c.name), 4), error: checkError }));
     }
-    const fixedLine = took ? tn(fixedN, "Put {n} mod back as before", "Put {n} mods back the way they were") : tn(fixedN, "Fixed {n} mod", "Fixed {n} mods"), stillLine = tn(stillN, "{n} still broken", "{n} still broken");
+    const fixedLine = took ? tn(fixedN, "Put {n} mod back as before", "Put {n} mods back the way they were") : manyFixed(game, r.fixed), stillLine = stillBroken(r.still.flatMap((id) => out.changed.find((c) => c.b.modId === id)?.b.name ?? []), stillN);
     if (fixedN && stillN) lines.push(t("{fixed}, {still}", { fixed: fixedLine, still: stillLine }));
     else if (fixedN) lines.push(fixedLine);
     else if (stillN) lines.push(stillLine);
@@ -398,7 +466,7 @@ export async function fixMods(game: GameId, ids: string[], byHand = ids.length =
   if (!lines.length) { lines.push(t("Nothing there could be fixed automatically")); view = undefined; }
   // the toast's Undo is the entry's: undoing from anywhere turns this toast into Redo
   let tid = 0;
-  const undoRun = entry && { label: t("Undo"), run: () => undo(entry, tid).then(() => {}) };
+  const undoRun = entry && { label: t("Undo"), run: () => worked(undo(entry, tid)) };
   const bad = !fixedN && (stillN > 0 || skippedN > 0 || out.errors.length > 0 || !!checkError);
   // after taking a fix back, "Undo puts the files back" would read as the same thing twice: there only the button says Undo
   tid = toast(undoable.length && !took ? t("{text}. Undo puts the files back", { text: stops(lines) }) : stops(lines), bad,
@@ -407,10 +475,16 @@ export async function fixMods(game: GameId, ids: string[], byHand = ids.length =
   return changed.length;
 }
 
-/** What one Attempt fix did, gathered for its one Undo step and one toast. */
+/** Whether these fixers may run on these mods. */
+export type AskFixers = (fixers: NewFixer[], admin: boolean, on: FixerJob) => Promise<boolean>;
+
+/** What one run did, gathered for its one Undo step and one toast. */
 interface FixOutcome {
   /** The control the fix was started from, for the question before a new fixer runs. */
   pressed: Element | null;
+  ask?: AskFixers;
+  /** The mods' names, for that question. */
+  names: ReadonlyMap<string, string>;
   /** Mods that changed, with the fixer's name when one ran. */
   changed: Array<{ b: ModBackup; tool?: string; files?: number }>;
   /** Plain lines about mods left as they were, for a single mod's toast. */
@@ -425,6 +499,8 @@ interface FixOutcome {
   skipped: FixAll["skipped"];
   /** Other mods a fixer's window changed while it went through the whole Mods folder. Undo puts them back too. */
   also: ModBackup[];
+  /** The hash swaps gachamod made in mods of `changed` once their fixer was done. */
+  after: ModBackup[];
   /** Mods excluded from automatic fixes that a fixer's window changed, put back right after. */
   putBack: number;
   /** Files a fixer's window changed in other mods that gachamod had no copy of. */
@@ -438,8 +514,11 @@ async function swapHashes(game: GameId, ids: string[], out: FixOutcome) {
   if (r.skipped.length) { out.notes.push(skippedNote(r)); out.skipped.push(...r.skipped); }
 }
 
+/** The mods a run left broken, by name. `n` of them, when some have no name here. */
+export const stillBroken = (names: string[], n: number) => (names.length === n && n ? t("Still broken: {mods}", { mods: oxford(names, 4) }) : tn(n, "{n} still broken", "{n} still broken"));
+
 /** Several mods' toast: the skipped ones, up to three by name with why, then a count. */
-function skippedLine(skipped: FixAll["skipped"]): string {
+export function skippedLine(skipped: FixAll["skipped"]): string {
   const why = stops([...skipped.slice(0, 3).map((s) => t("{name}: {error}", { name: s.name, error: tb(s.reason) })),
     ...(skipped.length > 3 ? [tn(skipped.length - 3, "And {n} more", "And {n} more")] : [])]);
   return tn(skipped.length, "Skipped {n} mod. {why}", "Skipped {n} mods. {why}", { why });
@@ -523,14 +602,14 @@ export async function removeFixer(game: GameId, f: FixerFile): Promise<void> {
   }
 }
 
-/** Download a tool's newest file (the one-click Download in the Fixes panel). */
+/** Download a tool's newest file (the one-click Download under Tools in Mods > Problems). */
 export async function downloadNewestFixer(game: GameId, toolId: number): Promise<FixerFile | null> {
   const key = `tool:${toolId}`;
   if (fixerBusy.has(key)) return null;
   setBusy(key, true);
   try {
     const tool = await toolPage(toolId);
-    const file = tool && newestFile(tool);
+    const file = tool && fixerFile(tool);
     if (!tool || !file) { toast(tool ? t("{name} has no file to download on GameBanana", { name: tool.name }) : t("GameBanana didn't send this fixer's page"), true); return null; }
     return await downloadFixer(game, tool, file);
   } catch (e) {
@@ -544,9 +623,9 @@ export async function downloadNewestFixer(game: GameId, toolId: number): Promise
 // ── running a fixer on the mods that need it ──
 
 /** Who posted a fixer and where, for the question before it first runs. */
-type FixerOrigin = Pick<NewFixer, "by" | "site" | "url" | "page">;
+type FixerOrigin = Pick<NewFixer, "by" | "site" | "url" | "page" | "support">;
 
-/** The fixer a link names, ready to run: GameBanana's newest file for the tool (once GameBanana's virus check passed
+/** The fixer a link names, ready to run: the newest program on its GameBanana page (once GameBanana's virus check passed
  *  it), or the newest release of a GitHub project. A copy already downloaded is used when it's still the newest. */
 async function getFixer(game: GameId, tool: ToolLink): Promise<{ f: FixerFile; from: FixerOrigin }> {
   const id = gbToolId(tool.url);
@@ -555,16 +634,16 @@ async function getFixer(game: GameId, tool: ToolLink): Promise<{ f: FixerFile; f
   if (id === null) {
     f = await fixersApi.github(game, tool.url, tool.name);
     const [, owner = "", repo = ""] = new URL(tool.url).pathname.split("/");
-    from = { by: owner, site: "GitHub", url: tool.url, page: `github.com/${owner}/${repo}` };
+    from = { by: owner, site: "GitHub", url: tool.url, page: `github.com/${owner}/${repo}`, support: tool.support };
   } else {
     const page = await toolPage(id);
-    const file = page && newestFile(page);
+    const file = page && fixerFile(page);
     if (!page || !file) throw new Error(page ? t("GameBanana has no file for {name}", { name: tool.name }) : t("GameBanana didn't send {name}'s page", { name: tool.name }));
     if (file.analysis === "pending") throw new Error(t("GameBanana is still checking {name}'s newest file for viruses. Try again in a few minutes", { name: tool.name }));
     if (file.analysis && file.analysis !== "clean") throw new Error(t("GameBanana's virus check flagged {name}'s newest file, so gachamod won't run it", { name: tool.name }));
     const have = (fixerLists.get(game) ?? (await fixersApi.list(game))).find((x) => x.fileId === file.id);
     f = have ?? await fixersApi.download(game, { toolId: id, fileId: file.id, tool: page.name || tool.name, file: file.name, url: file.downloadUrl, md5: file.md5 });
-    from = { by: page.submitter?.name ?? null, site: "GameBanana", url: tool.url, page: `gamebanana.com/tools/${id}` };
+    from = { by: page.submitter?.name ?? null, site: "GameBanana", url: tool.url, page: `gamebanana.com/tools/${id}`, support: tool.support };
   }
   fixerLists.set(game, [...(fixerLists.get(game) ?? []).filter((x) => x.fileId !== f.fileId), f]);
   notify();
@@ -587,8 +666,10 @@ function allowFixers(game: GameId, got: Ready[], out: FixOutcome): Promise<Ready
       try { const q = await fixersApi.question(game, g.f.fileId); if (q) fresh.push({ g, q }); else ready.push(g); } catch (e) { lost(g, e); }
     }
     if (!fresh.length) return ready;
-    const { askFixers } = await import("../screens/tools/FixerConfirm");
-    const yes = await askFixers(fresh.map(({ g, q }) => ({ name: short(g.f.tool), ...g.from, changed: q.changed })), fresh.some(({ q }) => q.admin), out.pressed);
+    const news = fresh.map(({ g, q }) => ({ name: short(g.f.tool), ...g.from, changed: q.changed, votes: q.votes })), asAdmin = fresh.some(({ q }) => q.admin);
+    const ids = [...new Set(fresh.flatMap(({ g }) => g.ids))], since = new Set(ids.map((id) => healthNow(game).get(id)?.since ?? ""));
+    const on: FixerJob = { mods: ids.map((id) => out.names.get(id) ?? id), version: since.size === 1 ? [...since][0]! : "" };
+    const yes = out.ask ? await out.ask(news, asAdmin, on) : await (await import("../screens/tools/FixerConfirm")).askFixers(news, asAdmin, on, out.pressed);
     for (const { g, q } of fresh) {
       if (!yes) { out.declined += g.ids.length; continue; }
       try { await fixersApi.allow(game, g.f.fileId, q.print); ready.push(g); } catch (e) { lost(g, e); }
@@ -649,6 +730,7 @@ async function runFixers(game: GameId, rows: Array<{ modId: string; tool: ToolLi
     // notes show only in a single mod's toast, so they name neither the mod nor the fixer
     out.notes.push(r.stopped
       ? t("The fixer was still running after 2 minutes, so gachamod stopped it. It changed no files")
-      : t("{note}. {needs}", { note: t("The fixer changed no files in the mod"), needs: NEEDS }));
+      // a fixer the player picked for a mod nothing is known about says nothing about what the mod needs
+      : healthNow(game).has(r.modId) ? t("{note}. {needs}", { note: t("The fixer changed no files in the mod"), needs: NEEDS }) : t("The fixer changed no files in the mod"));
   }
 }

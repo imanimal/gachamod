@@ -1,0 +1,65 @@
+/* A controller's buttons (ui/padGlyphs.ts, ui/Pad.tsx). They're the keycaps' (kbd, kit.css) siblings: the same fill, ink
+   and height, and a theme that draws its keycaps its own way sets these in its own file:
+     --padb-fill, --padb-line, --padb-ink   the button, its edge, what's written on it
+     --padb-on, --padb-on-ink, --padb-lit-line   the pressed or meant part, what's written on that, its edge
+     --padb-edge, --padb-w                line weights, in 24ths of the height
+     --padb-trim                        a second line inside the edge of the round buttons (none unless set)
+     --padb-cap, --padb-join              the ends and corners of the lines
+   Owner: THEME area. */
+.padb { flex: none; width: calc(var(--padb-h, 1.6em) * var(--padb-ar, 1)); height: var(--padb-h, 1.6em); overflow: visible; }
+.padb :is(path, circle) { fill: none; stroke-linecap: var(--padb-cap, round); stroke-linejoin: var(--padb-join, round); }
+.padb .padb-cap { fill: var(--padb-fill, var(--surface-2)); stroke: var(--padb-line, var(--line-3, var(--text-3))); stroke-width: var(--padb-edge, 1.5); }
+.padb .padb-lit { fill: var(--padb-on, var(--accent)); stroke: var(--padb-lit-line, var(--padb-line, var(--line-3, var(--text-3)))); stroke-width: var(--padb-edge, 1.5); }
+.padb .padb-ink { stroke: var(--padb-ink, var(--text)); stroke-width: var(--padb-w, 2.1); }
+.padb .padb-lit-ink { stroke: var(--padb-on-ink, var(--on-accent)); stroke-width: var(--padb-w, 2.1); }
+.padb .padb-dot { fill: var(--padb-ink, var(--text)); }
+.padb .padb-lit-dot { fill: var(--padb-on-ink, var(--on-accent)); }
+/* the arrows round a stick lie on the page, not on the button */
+.padb .padb-out { fill: currentColor; }
+.padb .padb-trim { stroke: var(--padb-trim, none); stroke-width: .9; }
+.padb .padb-cut { display: var(--padb-cut, none); }
+.padb .padb-round { display: var(--padb-round, inline); }
+
+/* buttons in a line of words, a list or a tip: together with a plus, apart with a gap */
+.padk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .2em .5em; vertical-align: middle; }
+.padk-c { display: inline-flex; align-items: center; gap: .22em; flex: none; }
+.padk-plus { flex: none; width: .56em; height: .56em; overflow: hidden; text-indent: 2em; opacity: .8; background: linear-gradient(currentColor 0 0) center / 100% .13em no-repeat, linear-gradient(currentColor 0 0) center / .13em 100% no-repeat; }
+
+/* beside the control it presses, while a controller is in use: laid over its edge, never in its way or its layout. The
+   control's own CSS puts it where nothing is written */
+.padh { --padb-h: 1.25rem; position: absolute; z-index: 3; display: inline-flex; gap: .15rem; pointer-events: none; font-size: .8rem; font-style: normal; line-height: 1; color: var(--text);
+  animation: padHint .16s var(--ease-out) backwards; transition: opacity .2s var(--ease); }
+.padh.is-idle { opacity: 0; }
+@keyframes padHint { from { opacity: 0; transform: scale(.7); } }
+
+/* a picture of the controller with its used buttons lit and a word for each (ui/PadMap.tsx): the lit buttons, Xelu's lines
+   over them in the words' ink, and the lines to the words. The lit shapes reach under the lines (6 units wide) */
+.padm { margin: var(--s-3) 0 var(--s-2); display: grid; align-content: start; grid-template-columns: auto minmax(8rem, 17rem) auto; width: fit-content; max-width: 100%; color: var(--text); font-size: var(--t-small); font-weight: 600; transition: opacity var(--dur) var(--ease); }
+.padm.off { opacity: .45; }
+.padm > :is(.padm-l, .padm-r) { display: grid; }
+.padm-w { position: relative; grid-area: 1 / 1; align-self: start; translate: 0 -50%; display: inline-flex; align-items: center; gap: .4em; padding: 0 .4em; white-space: nowrap; --padb-h: 1.35rem; }
+.padm-l .padm-w { justify-self: end; flex-direction: row-reverse; }
+.padm-r .padm-w { justify-self: start; }
+.padm-p { position: relative; }
+.padm-s { display: block; width: 100%; height: auto; overflow: visible; }
+.padb.padm-s { height: auto; transform: none; }
+.padm-s .padm-lit { fill: var(--padb-on, var(--accent)); stroke: var(--padb-on, var(--accent)); stroke-width: 6; stroke-linejoin: round; }
+.padm-art { position: absolute; inset: 0; background: var(--text-2); -webkit-mask: var(--art) center / 100% 100% no-repeat; mask: var(--art) center / 100% 100% no-repeat; }
+.padm-over { position: absolute; inset: 0; }
+.padm-s .padm-in { fill: var(--padb-on-ink, var(--on-accent)); }
+.padm-s .padm-line { stroke: currentColor; stroke-width: 1.2px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+
+/* where a hint lies, control by control: on a corner, or where the control has nothing written */
+:is(.btn, .ibtn) > .padh { --padb-h: 1.15rem; top: -.5rem; right: -.6rem; }
+/* on a card only the focused one's button answers to X */
+[data-pad-x-target] > .padh { display: none; }
+html.pad [data-pad-x]:is(:focus, :focus-within) [data-pad-x-target] > .padh { display: inline-flex; }
+.ibtn[data-pad-x-target] > .padh { --padb-h: 1.1rem; top: -.3rem; right: -.3rem; }
+.gb-card-quick[data-pad-x-target] > .padh { --padb-h: 1.25rem; top: 50%; right: calc(100% + .25rem); translate: 0 -50%; }
+/* the search key's own place */
+.search-pad { flex: none; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; margin-right: var(--s-1); color: var(--text); --padb-h: 1.35rem; }
+/* only the window on top hears the controller */
+.overlay:has(~ .overlay) .padh, .titlebar:has(~ :is(.overlay, .popover, .ctx)) .padh { display: none; }
+/* over the newest message's edge, with no room of its own in the pile */
+.toast-pad { position: relative; height: 0; margin-top: calc(-1 * var(--s-2)); }
+.toast-pad > .padh { right: 1rem; top: calc(var(--s-2) - .65rem); z-index: 1; }

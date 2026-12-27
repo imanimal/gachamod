@@ -68,6 +68,8 @@ describe("i18n in Russian", () => {
     expect(i18n.tb(failed)).toBe(fill(outer, { mod: "Beach", error }));
     // a note after it stays a sentence of its own
     expect(i18n.tb(`${failed}. Installed Foo`)).toBe(`${fill(outer, { mod: "Beach", error })}. ${fill("Installed {name}", { name: "Foo" })}`);
+    // the full stop between two sentences is no part of a name at the end of the first
+    expect(i18n.tb("Installed Foo. Installed Bar.")).toBe(`${fill("Installed {name}", { name: "Foo" })}. ${fill("Installed {name}", { name: "Bar" })}.`);
     // Windows' own words stay as they are
     expect(i18n.tb("Couldn't move Beach: Access is denied. (os error 5)")).toBe(fill(outer, { mod: "Beach", error: "Access is denied. (os error 5)" }));
   });
@@ -76,7 +78,7 @@ describe("i18n in Russian", () => {
     const show = (key: string, values: Record<string, string>) => (cat[key] as string).replace(/\{(\w+)\}/g, (_, name: string) => values[name]!);
     const say = (key: string, values: Record<string, string>) => key.replace(/\{(\w+)\}/g, (_, name: string) => values[name]!);
     const gone = "{mod}'s folder is gone. Rescan to refresh the list", full = "The drive is full. Free some space, then try again";
-    const lost = "{path} isn't there anymore. It may have been moved or deleted", silent = "{site} didn't answer. Check your connection, then press Retry to pick up where it stopped";
+    const lost = "{path} isn't there anymore. It may have been moved or deleted", silent = "{site} is there, but the server with this file didn't answer. Press Retry in a few minutes, and the download goes on from where it stopped";
     // every message with another one in it, around ones that start with a name, are one sentence, and more than one
     const inside: Array<[string, Record<string, string>]> = [[gone, { mod: "Bunny" }], [lost, { path: "D:\\Mods" }], [silent, { site: "GameBanana" }], ["{mod} has no toggles", { mod: "Bunny" }], ["Cancelled", {}], [full, {}]];
     const shape = (k: string) => k.replace(/\{\w+\}/g, "{}");
@@ -132,7 +134,7 @@ describe("i18n in Russian", () => {
       ["Left 1 link in IMM's folder: it points outside IMM's store, so that mod still loads from there", show("Left 1 link in IMM's folder: it points outside IMM's store, so that mod still loads from there")],
       ["Left 3 links in IMM's folder: they point outside IMM's store, so those mods still load from there", show("Left {n} links in IMM's folder: they point outside IMM's store, so those mods still load from there", { n: "3" })],
       ["F6 also changes Bow. F6 also opens gachamod's menu", `${show("{label} also changes {mod}", { label: "F6", mod: "Bow" })}. ${show("{label} also opens gachamod's menu", { label: "F6" })}`],
-      ["The archive is damaged or incomplete (a file is bigger than the archive says). Download it again", show("The archive is damaged or incomplete ({error}). Download it again", { error: show("a file is bigger than the archive says")! })],
+      ["The archive is damaged or incomplete. Download it again (a file is bigger than the archive says)", `${show("The archive is damaged or incomplete. Download it again")} (${show("a file is bigger than the archive says")})`],
       ["Windows couldn't make the shortcut on the desktop (it stopped partway)", show("Windows couldn't make the shortcut on the desktop ({e})", { e: show("it stopped partway")! })],
       ["Couldn't unpack the installer: the installer inside setup is cut short", show("Couldn't unpack the installer: {error}", { error: show("the installer inside setup is cut short")! })],
       ["There isn't enough free space on the drive. Free some space, then try again (needs 1.2 GB, 300 MB free)",
@@ -146,9 +148,9 @@ describe("i18n in Russian", () => {
 
   it("joins the backend's lists the way the language does", () => {
     const fill = (key: string, values: Record<string, string>) => (cat[key] as string).replace(/\{(\w+)\}/g, (_, name: string) => values[name]!);
-    const needs = "{ini} needs {n} files that aren't in the mod folder: {files}", ran = "{sections} in {ini} have no key line, so they do nothing";
-    expect(i18n.tb("a.ini needs 3 files that aren't in the mod folder: a.dds, b.dds, and c.dds")).toBe(fill(needs, { ini: "a.ini", n: "3", files: "a.dds, b.dds и c.dds" }));
-    expect(i18n.tb("a.ini needs 5 files that aren't in the mod folder: a.dds, b.dds, and 3 more")).toBe(fill(needs, { ini: "a.ini", n: "5", files: `a.dds, b.dds и ${(cat["{n} more"] as Record<string, string>).few!.replace("{n}", "3")}` }));
+    const needs = "{ini} needs {n} files that aren't in the mod folder: {files}. Those parts can look wrong in game", ran = "{sections} in {ini} have no key line, so they do nothing";
+    expect(i18n.tb("a.ini needs 3 files that aren't in the mod folder: a.dds, b.dds, and c.dds. Those parts can look wrong in game")).toBe(fill(needs, { ini: "a.ini", n: "3", files: "a.dds, b.dds и c.dds" }));
+    expect(i18n.tb("a.ini needs 5 files that aren't in the mod folder: a.dds, b.dds, and 3 more. Those parts can look wrong in game")).toBe(fill(needs, { ini: "a.ini", n: "5", files: `a.dds, b.dds и ${(cat["{n} more"] as Record<string, string>).few!.replace("{n}", "3")}` }));
     expect(i18n.tb("[KeyA] and [KeyB] in a.ini have no key line, so they do nothing")).toBe(fill(ran, { ini: "a.ini", sections: "[KeyA] и [KeyB]" }));
     // two names or one name with the word in it: nobody can tell
     expect(i18n.tb("Installed Black and White")).toBe(fill("Installed {name}", { name: "Black and White" }));

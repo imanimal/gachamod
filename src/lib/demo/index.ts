@@ -4,6 +4,7 @@
 import { inTauri, registerDemo } from "../tauri";
 import { registerAccountDemo } from "./account";
 import { registerAiDemo } from "./ai";
+import { registerCodeDemo } from "./code";
 import { registerDragDemo } from "./drag";
 import { registerExtensionsDemo } from "./extensions";
 import { registerIngameDemo } from "./ingame";
@@ -28,7 +29,6 @@ export function installDemo() {
     startup_opened: () => [],
     app_show: () => undefined,
     app_close: () => undefined,
-    app_close_asked: () => undefined,
     app_tray_words: () => undefined,
     settings_get: ({ key }) => demoDb.settings.get(String(key)) ?? null,
     settings_set: ({ key, value }) => { demoDb.settings.set(String(key), String(value)); },
@@ -55,4 +55,5 @@ export function installDemo() {
   registerStorageDemo();
   registerAccountDemo();
   registerDragDemo();
+  registerCodeDemo();
 }

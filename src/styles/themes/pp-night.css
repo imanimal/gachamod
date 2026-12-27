@@ -50,7 +50,7 @@
   .side-p.on, .home-pchip.on { background: var(--cream); color: var(--cocoa); }
   .side-p.on .side-p-on, .home-pchip.on .home-pchip-on { color: var(--dk); }
   .side-deco::before { opacity: .7; }
-  .play.running .play-btn:disabled { color: var(--ok); background: color-mix(in srgb, var(--leaf) 16%, var(--paper-hi)); }
+  .play.running .play-btn.is-on { color: var(--bad); background: color-mix(in srgb, var(--bad) 6%, var(--paper-hi)); }
   .page-h { background: rgb(30 39 88 / .97); }
   .page-h::after { background: radial-gradient(circle 8px at 50% 0, rgb(30 39 88 / .97) 7.5px, transparent 8px) 0 0 / 16px 9px repeat-x; filter: drop-shadow(0 2px 1px rgb(4 6 24 / .35)); }
 

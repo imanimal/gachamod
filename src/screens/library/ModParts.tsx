@@ -6,6 +6,7 @@ import { errorText, library, type GameId, type ModEntry, type ModPart } from "..
 import { record } from "../../lib/history";
 import { Panel, Toggle, Waiting, formatBytes } from "../../ui/kit";
 import { t, tn } from "../../lib/i18n";
+import { loadsItself } from "../../lib/games";
 import { toast } from "../../ui/toast";
 import { publish } from "./data";
 
@@ -60,7 +61,7 @@ export function ModParts({ game, mod }: { game: GameId; mod: ModEntry }) {
       <div className="mod-parts-list">
         {parts.map((p) => (
           <Toggle key={p.name} checked={p.enabled} disabled={busy} onChange={(v) => void set(p, v)}
-            label={p.name} hint={tn(p.iniCount, "{n} ini, {size}", "{n} inis, {size}", { size: formatBytes(p.sizeBytes) })} />
+            label={p.name} hint={loadsItself(game) ? formatBytes(p.sizeBytes) : tn(p.iniCount, "{n} ini, {size}", "{n} inis, {size}", { size: formatBytes(p.sizeBytes) })} />
         ))}
       </div>
     </Panel>

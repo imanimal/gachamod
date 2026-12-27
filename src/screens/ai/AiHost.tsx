@@ -5,7 +5,7 @@
 // after setup. Under the answer, what the run did: the files it read (some at the same time), its thinking, the model
 // and the tokens it used. Hidden completely while AI is off, but for making an extension: then the window has no chatbot
 // in it, only the prompt to copy and the answer to paste (`byHand`). Owner: SETTINGS/AI area.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { dialogs, errorText, settings, shell } from "../../lib/api";
 import { CLI_NAME, KEYS, aiClaudeCodePref, aiCliPref, aiIntroPref, allowedClis, aiRunPref, aiShowPref, askCli, botOrder, botTool, chatbotLink, chatbotOf, chatbotPref, chatbotTip, cliProblem, cliSignIn, foundCli, foundClis, installedChatbots, isKeyTool, keyOf, keyUnreadable, pickBot, runOpts, runOptsText, useAiKeys, useAiShow, type AiTask, type AppTool, type ChatbotId, type CliId, type CliReply, type CliStatus, type CliUsage } from "../../lib/ai";
 import { seconds } from "../../lib/activity";
@@ -15,7 +15,7 @@ import { placeFor } from "../../lib/places";
 import { ApiKey } from "./ApiKey";
 import { onApp } from "../../lib/store";
 import { Badge, Button, Chip, Dialog, Spinner, TextField, Waiting, formatCount } from "../../ui/kit";
-import { toast } from "../../ui/toast";
+import { onToastShown, toast } from "../../ui/toast";
 import { Icon } from "../../ui/Icon";
 import { BY_HAND, CutOff, ReplyError, TASKS, parseReply, type Built, type Preview, type Round } from "./tasks";
 import { english, t, tn } from "../../lib/i18n";
@@ -573,7 +573,7 @@ function PreviewView({ p }: { p: Preview }) {
           ))}
         </div>
       )}
-      {p.asks && <div className="ext-ask ai-asks"><PermSections p={p.asks.p} had={p.asks.had} /></div>}
+      {p.asks && <div className="ext-ask ai-asks"><PermSections of={p.asks.of} had={p.asks.had} /></div>}
       {p.links.length > 0 && (
         <div className="ai-links">
           {p.links.map((l, i) => <Button key={i} size="sm" icon={english(l.label).startsWith("Open") ? "folder" : "browse"} onClick={l.run} title={l.hint}>{l.label}</Button>)}
@@ -590,7 +590,44 @@ function PreviewView({ p }: { p: Preview }) {
   );
 }
 
-// ── the one-time suggestion, from the start after setup ──
+// ── the one-time suggestion, once gachamod is no news any more ──
+
+const STARTS = "gm.ai.starts";
+/** It never comes in this many first starts: there are mods to find and a game to play then. */
+const FIRST_STARTS = 5;
+let start: number | null = null;
+/** Which start this is, counted once a session. */
+function thisStart(): number {
+  if (start !== null) return start;
+  try { start = Number(localStorage.getItem(STARTS) ?? 0) + 1; localStorage.setItem(STARTS, String(start)); } catch { start = 1; }
+  return start;
+}
+
+const PRESSED = "button, a[href], input, select, textarea, [role='button'], [role='link'], [role='switch'], [role='option'], [tabindex='0']";
+/** The corner is free: no message, no window or menu, and nothing to press where the card goes. */
+function hasRoom(card: HTMLElement): boolean {
+  if (document.querySelector(".toasts .toast, .overlay, .lightbox, .popover, .palette")) return false;
+  const c = card.getBoundingClientRect();
+  return ![...document.querySelectorAll(PRESSED)].some((el) => {
+    if (card.contains(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top;
+  });
+}
+/** Whether the card may show now. It gives way as soon as something else wants its place. */
+function useRoom(card: RefObject<HTMLElement | null>, on: boolean): boolean {
+  const [room, setRoom] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    let frame = 0;
+    const look = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { if (card.current) setRoom(hasRoom(card.current)); }); };
+    const timer = window.setInterval(() => { if (!document.hidden) look(); }, 1000), offToast = onToastShown(() => setRoom(false));
+    const heard = ["click", "keydown", "scroll", "resize"];
+    heard.forEach((e) => window.addEventListener(e, look, true));
+    return () => { cancelAnimationFrame(frame); window.clearInterval(timer); offToast(); heard.forEach((e) => window.removeEventListener(e, look, true)); };
+  }, [card, on]);
+  return room;
+}
 
 function AiIntro() {
   const intro = aiIntroPref.use();
@@ -601,14 +638,15 @@ function AiIntro() {
   useEffect(() => {
     let live = true;
     let timer = 0;
-    // 10 seconds after start, and not in the session that did the first setup (that one has Browse to find): setup
-    // was already done when this start began
+    const early = thisStart() <= FIRST_STARTS;
     void Promise.all([aiIntroPref.ready, chatbotPref.ready, settings.get("onboarded").catch(() => null)]).then(([, , ob]) => {
-      if (live && ob === "1") timer = window.setTimeout(() => { if (live) setReady(true); }, 10000);
+      if (live && !early && ob === "1") timer = window.setTimeout(() => { if (live) setReady(true); }, 10000);
     });
     return () => { live = false; window.clearTimeout(timer); };
   }, []);
-  if (!ready || intro === "done" || bot) return null;
+  const asks = ready && intro !== "done" && !bot;
+  const card = useRef<HTMLElement>(null), room = useRoom(card, asks);
+  if (!asks) return null;
 
   const pick = (id: ChatbotId) => {
     void chatbotPref.set(id);
@@ -619,7 +657,7 @@ function AiIntro() {
       : b && b.id !== "other" ? t("AI buttons now open {name} with the prompt ready", { name: b.name }) : t("AI buttons now open your chatbot with the prompt ready"));
   };
   return (
-    <aside className="ai-intro" aria-label={t("Use your chatbot with gachamod")}>
+    <aside ref={card} className="ai-intro" style={room ? undefined : { visibility: "hidden" }} aria-label={t("Use your chatbot with gachamod")}>
       <div className="ai-intro-h">
         <Icon name="ai" />
         <b>{t("Use a chatbot you already have")}</b>

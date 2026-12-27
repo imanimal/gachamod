@@ -4,7 +4,8 @@
 //! their bones, gives every part its numbers and its triangles, copies the mod's sections for a part it didn't know, and adds a
 //! piece to the part it belongs to now. The author's buffers stay as they are, and so do the draws with their conditions: an index
 //! buffer has the triangles that left emptied. When a triangle hangs on two parts or the files aren't what the data expects, nothing
-//! changes. Owner: FIXES area.
+//! changes. An update that only gave a part's bones other numbers (seven Genshin models, 3.6 and 4.4) takes the short way: `renumber`.
+//! Owner: FIXES area.
 
 use super::{hex8, own_line, takeback, MARK};
 use crate::keys::{header_name, kv, with_value, Doc};
@@ -67,12 +68,17 @@ struct From {
 pub(super) struct Split {
     /// What changed, as the player reads it.
     pub what: String,
+    /// The slot mods bind the blend in: "vb1" in Genshin. Empty: "vb2".
+    slot: String,
     parts: Vec<Part>,
     from: Vec<From>,
     #[serde(skip)] pub character: String,
     #[serde(skip)] pub version: String,
     #[serde(skip)] pub rank: usize,
     #[serde(skip)] pub reviewed: bool,
+    /// The fixer's page, and the source to name beside the fix by its place in the data's list.
+    #[serde(skip)] pub tool: String,
+    #[serde(skip)] pub credit: Option<usize>,
 }
 
 /// What `repair` found.
@@ -94,7 +100,7 @@ const COUNT: &str = "override_vertex_count";
 const BLEND: usize = 32;
 const POSITION: usize = 40;
 /// In the comment of an old hash: what hangs on the part came along.
-const BONES: &str = " with its bones, ";
+pub(super) const BONES: &str = " with its bones, ";
 /// A weight below this doesn't show, so a number nobody knows goes to the bone that holds the vertex.
 const STRAY: f32 = 0.01;
 
@@ -303,10 +309,8 @@ struct Files<'a> { dir: &'a Path, files: BTreeMap<String, Vec<u8>> }
 struct Copy { sec: usize, name: String, end: String }
 
 impl Files<'_> {
-    /// Put `bytes` beside `b`'s file, and say how the resource for it is called.
-    fn add(&mut self, doc: &Doc, secs: &[Sec], b: &Buffer, part: &str, bytes: Vec<u8>, copies: &mut Vec<Copy>) -> Option<String> {
-        let name = format!("{}_{part}", header_name(&doc.lines[secs[b.sec].head])?);
-        if secs.iter().any(|x| x.lower == name.to_lowercase()) || copies.iter().any(|c| c.name == name) { return None; }
+    /// Put `bytes` beside `b`'s file, and say what the new file's name ends with.
+    fn place(&mut self, b: &Buffer, part: &str, bytes: Vec<u8>) -> Option<String> {
         // a file of that name that says something else is somebody's
         let end = (1..20).map(|n| if n == 1 { part.to_string() } else { format!("{part}{n}") }).find(|end| {
             let rel = with_end(&b.rel, end);
@@ -314,6 +318,14 @@ impl Files<'_> {
             match self.files.get(&rel) { Some(f) => *f == bytes, None => !there.exists() || std::fs::read(&there).is_ok_and(|f| f == bytes) }
         })?;
         self.files.insert(with_end(&b.rel, &end), bytes);
+        Some(end)
+    }
+
+    /// Put `bytes` beside `b`'s file, and say how the resource for it is called.
+    fn add(&mut self, doc: &Doc, secs: &[Sec], b: &Buffer, part: &str, bytes: Vec<u8>, copies: &mut Vec<Copy>) -> Option<String> {
+        let name = format!("{}_{part}", header_name(&doc.lines[secs[b.sec].head])?);
+        if secs.iter().any(|x| x.lower == name.to_lowercase()) || copies.iter().any(|c| c.name == name) { return None; }
+        let end = self.place(b, part, bytes)?;
         copies.push(Copy { sec: b.sec, name: name.clone(), end });
         Some(name)
     }
@@ -337,6 +349,32 @@ impl Split {
         (!s.what.is_empty() && !s.from.is_empty() && s.from.iter().all(fits) && hashes().all(|h| hex8(h).as_ref() == Some(h)) && hashes().collect::<HashSet<_>>().len() == hashes().count()).then_some(s)
     }
 
+    /// Whether an entry from outside (rules.rs) fits together, says nothing the repair doesn't know, and stays within what a model can
+    /// have: its names end up in an ini and in file names, and its numbers in tables as long as the biggest of them.
+    pub fn fits_a_model(v: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        fn only(v: &Value, keys: &[&str], lists: &[(&str, &dyn Fn(&Value) -> bool)]) -> bool {
+            v.as_object().is_some_and(|m| m.keys().all(|k| keys.contains(&k.as_str())))
+                && lists.iter().all(|(k, f)| v.get(k).is_none_or(|l| l.as_array().is_some_and(|l| l.len() <= 32 && l.iter().all(f))))
+        }
+        let to = |v: &Value| only(v, &["part", "ranges", "bones", "guess", "rest"], &[]);
+        let stock = |v: &Value| only(v, &["count", "gone", "keep"], &[]);
+        let from = |v: &Value| only(v, &["old", "home", "to", "stock", "own"], &[("to", &to), ("stock", &stock)]) && v.get("own").is_none_or(|o| only(o, &["vertices", "indices"], &[]));
+        let part = |v: &Value| only(v, &["name", "hashes"], &[]);
+        if !only(v, &["what", "slot", "parts", "from"], &[("parts", &part), ("from", &from)]) { return false; }
+        let Some(s) = Split::read(v) else { return false };
+        const BONES: u32 = 4096;
+        const INDICES: u32 = 30_000_000;
+        let word = |s: &str| (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric());
+        let kinds = |k: &String| super::remote::KINDS.contains(&k.as_str());
+        let blend = |h: &String| h == "*" || hex8(h).as_ref() == Some(h);
+        let fits = |t: &To| t.ranges.len() <= 64 && t.ranges.iter().all(|r| r.0.max(r.1).max(r.2) < INDICES) && t.rest.is_none_or(|n| n < BONES)
+            && t.bones.iter().all(|(h, l)| blend(h) && l.len() <= BONES as usize && l.iter().all(|b| b.0.max(b.1) < BONES)) && t.guess.iter().all(|(h, l)| blend(h) && l.len() <= BONES as usize);
+        let whole = |s: &Stock| s.gone <= s.count && s.keep.0 <= s.keep.1 && s.keep.1 <= s.count && s.count < INDICES as usize;
+        crate::patches::name(&s.what, 160) && matches!(s.slot.as_str(), "" | "vb1") && s.parts.iter().all(|p| word(&p.name) && p.hashes.keys().all(kinds))
+            && s.from.iter().all(|f| f.old.values().all(kinds) && f.to.iter().all(fits) && f.stock.iter().all(whole))
+    }
+
     fn part(&self, name: &str) -> Option<&Part> { self.parts.iter().find(|p| p.name == name) }
 
     pub fn is_old(&self, hash: &str) -> bool { self.from.iter().any(|f| f.old.contains_key(hash)) }
@@ -350,9 +388,17 @@ impl Split {
     /// The part didn't exist before, so a mod from then can't have it.
     fn is_new(&self, part: &str) -> bool { !part.is_empty() && !self.from.iter().any(|f| f.home == part) }
 
+    /// The update only gave a part's bones other numbers: no triangle and no range went anywhere, and only the blend says so.
+    pub fn only_numbers(&self) -> bool {
+        matches!((&self.from[..], &self.parts[..]), ([f], [_]) if f.own.is_none() && f.stock.is_empty() && f.old.values().all(|k| k == "blend")
+            && matches!(&f.to[..], [t] if t.part == f.home && t.ranges.is_empty() && t.rest.is_none()))
+    }
+
     /// A mod with these hashes replaces one of the old parts, and none that is new. A draw hash alone says nothing: every buffer of
-    /// that size has it.
-    pub fn touches(&self, has: &HashSet<&str>) -> bool {
+    /// that size has it. `fixed`: gachamod changed hashes in it before.
+    pub fn touches(&self, has: &HashSet<&str>, fixed: bool) -> bool {
+        // the numbers are the same ones in another order, so with today's hash only an old one in a comment tells
+        if self.only_numbers() && !fixed { return has.iter().any(|h| self.is_old(h)); }
         has.iter().any(|h| self.whose(h).is_some_and(|(_, k)| k != "draw"))
             && !self.parts.iter().filter(|p| self.is_new(&p.name)).flat_map(|p| p.hashes.values()).any(|h| has.contains(h.as_str()))
     }
@@ -400,7 +446,8 @@ impl Split {
         let old: Vec<bool> = (0..self.from.len()).map(|f| self.from_before(f, dir, rels, docs, &secs, &hits)).collect();
         if !old.contains(&true) { return Outcome::Fine; }
         let moved = hits.iter().flatten().any(|h| old[h.from] && !h.live && h.was.is_some());
-        match self.bring_over(dir, rels, docs, &secs, &hits, &old) {
+        let done = if self.only_numbers() { self.renumber(dir, rels, docs, &secs, &hits).map(|(d, f)| (d, f, false)) } else { self.bring_over(dir, rels, docs, &secs, &hits, &old) };
+        match done {
             Some((new, files, guess)) => {
                 for (doc, new) in docs.iter_mut().zip(new) { *doc = new; }
                 Outcome::Done(Made { files, moved, guess })
@@ -412,18 +459,73 @@ impl Split {
     /// The mod replaces this part as it was before.
     fn from_before(&self, from: usize, dir: &Path, rels: &[&str], docs: &[Doc], secs: &[Vec<Sec>], hits: &[Vec<Hit>]) -> bool {
         let mine = || hits.iter().enumerate().flat_map(|(d, h)| h.iter().map(move |h| (d, h))).filter(|(_, h)| h.from == from && h.kind != "draw");
+        // a section of its own for today's hash: the mod was brought over by adding one, and the old one beside it does nothing
+        if self.only_numbers() { return mine().any(|(_, h)| h.was.is_some()) && !mine().any(|(_, h)| h.was.is_none()); }
         let ranges: &[(u32, u32, u32)] = self.home(from).map_or(&[], |t| &t.ranges);
         let moves = |s: u32| ranges.iter().any(|r| r.0 == s && r.0 != r.1) && !ranges.iter().any(|r| r.1 == s);
         if mine().any(|(_, h)| h.was.is_some() || h.start.is_some_and(|(_, s)| moves(s))) { return true; }
-        // its hashes are the ones of today. Bones the part doesn't have now say that only those were changed
+        // its hashes are the ones of today. Bones the part had and doesn't have now say that only those were changed
         let now: HashSet<u32> = self.from.iter().flat_map(|f| &f.to).filter(|t| t.part == self.from[from].home).flat_map(|t| t.bones.values().flatten().map(|b| b.1)).collect();
-        if self.home(from).is_none() || !(0..now.len() as u32).all(|b| now.contains(&b)) { return false; }
+        let gone: HashSet<u32> = self.from[from].to.iter().flat_map(|t| t.bones.values().flatten().map(|b| b.0)).filter(|b| !now.contains(b)).collect();
+        if self.home(from).is_none() || gone.is_empty() || !(0..now.len() as u32).all(|b| now.contains(&b)) { return false; }
         mine().filter(|(_, h)| h.kind != "ib").any(|(d, h)| {
             let mut f = Found::default();
             walk(&docs[d], &secs[d], h.sec, 0, &[], 0, &mut State::default(), &mut f).is_some() && f.bound.iter().filter(|b| b.1 == "vb2")
                 .filter_map(|(.., b)| buffer(dir, rels[d], &docs[d], &secs[d], &b.res)).filter(|b| b.size == BLEND)
-                .any(|b| (0..b.bytes.len() / BLEND).any(|v| held_by(&b.bytes, v).iter().any(|(w, bone)| *w > STRAY && !now.contains(bone))))
+                .any(|b| (0..b.bytes.len() / BLEND).any(|v| held_by(&b.bytes, v).iter().any(|(w, bone)| *w > STRAY && gone.contains(bone))))
         })
+    }
+
+    /// An update that only gave a part's bones other numbers. Each blend the mod has for it gets them in a file of its own beside the
+    /// author's, and the resource section loads that one. None: a blend this can't follow, or one with a bone the part never had.
+    #[allow(clippy::type_complexity)]
+    fn renumber(&self, dir: &Path, rels: &[&str], docs: &[Doc], secs: &[Vec<Sec>], hits: &[Vec<Hit>]) -> Option<(Vec<Doc>, BTreeMap<String, Vec<u8>>)> {
+        let part = self.parts.first()?;
+        let (hash, table) = (part.hashes.get("blend")?, self.home(0)?.table("*").iter().copied().collect::<HashMap<u32, u32>>());
+        // by its place: the check goes through every vertex of such a mod
+        let table: Vec<Option<u32>> = (0..=table.keys().max().copied()?).map(|b| table.get(&b).copied()).collect();
+        let slot = if self.slot.is_empty() { "vb2" } else { self.slot.as_str() };
+        let mut files = Files { dir, files: BTreeMap::new() };
+        let mut out = Vec::new();
+        for (d, doc) in docs.iter().enumerate() {
+            let (secs, hits) = (&secs[d], &hits[d]);
+            let pad = |l: &str| l.chars().take_while(|c| c.is_whitespace()).collect::<String>();
+            // line -> what stands there afterwards
+            let mut edits: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+            let mut found = Found::default();
+            for (by, h) in hits.iter().enumerate() {
+                walk(doc, secs, h.sec, by, &[], 0, &mut State::default(), &mut found)?;
+                let line = &doc.lines[h.hash_line];
+                if h.live { edits.insert(h.hash_line, vec![format!("{}; hash = {} (before {}{BONES}{MARK})", pad(line), hex8(kv(line)?.1)?, self.version), with_value(line, hash)]); }
+                for i in secs[h.sec].body() {
+                    let line = &doc.lines[i];
+                    if takeback::was(line).is_some_and(|o| self.is_old(&o)) && !line.contains(BONES) { edits.insert(i, vec![line.replace(&format!(", {MARK}"), &format!("{BONES}{MARK}"))]); }
+                }
+            }
+            let mine: HashSet<usize> = hits.iter().map(|h| h.sec).chain(found.lists.iter().copied()).collect();
+            let blends: BTreeSet<&str> = found.bound.iter().filter(|b| b.1 == slot).map(|(.., b)| b.res.as_str()).collect();
+            for res in blends {
+                let b = buffer(dir, rels[d], doc, secs, res)?;
+                // filled while the game runs, or used for something else too
+                for (n, sec) in secs.iter().enumerate() {
+                    if doc.lines[sec.body()].iter().filter_map(|l| kv(l)).any(|(k, v)| k == res || named(v) == res && !(mine.contains(&n) && k == slot)) { return None; }
+                }
+                if b.size != BLEND { return None; }
+                let new = renumbered(&b.bytes, &table)?;
+                if new == b.bytes { continue; }
+                let end = files.place(&b, &part.name, new)?;
+                let (i, line, v) = secs[b.sec].body().map(|i| (i, &doc.lines[i])).find_map(|(i, l)| kv(l).filter(|(k, _)| k == "filename").map(|(_, v)| (i, l, v)))?;
+                let name = with_end(v.trim_matches('"'), &end);
+                edits.insert(i, vec![format!("{}; {} ({MARK})", pad(line), line.trim()), with_value(line, &if v.starts_with('"') { format!("\"{name}\"") } else { name })]);
+            }
+            let mut new = doc.clone();
+            for (i, lines) in edits.iter().rev() {
+                new.lines[*i] = lines[0].clone();
+                for (n, l) in lines[1..].iter().enumerate() { new.insert(i + 1 + n, l.clone()); }
+            }
+            out.push(new);
+        }
+        Some((out, files.files))
     }
 
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -540,6 +642,9 @@ impl Split {
         let mut spare: HashMap<&str, HashSet<usize>> = HashMap::new();
         let mut meshes: BTreeMap<&str, &str> = BTreeMap::new();
         let mut pieces: Vec<Piece> = Vec::new();
+        // a mod with many keys draws one big index buffer a hundred times: read and sorted once
+        let mut read: HashMap<&str, Vec<u32>> = HashMap::new();
+        let mut sorted: HashSet<(&str, &str)> = HashSet::new();
         for draw in found.draws.iter().filter(|d| !d.index.is_empty() && !plan.stripped[hits[d.by].from]) {
             let hit = &hits[draw.by];
             let f = hit.from;
@@ -558,13 +663,14 @@ impl Split {
             if with.iter().any(|b| owner[*b] != from) { return None; }
             let start = hit.start.and_then(|(_, s)| self.before(f, s));
             for res in &draw.index {
-                let ib = indices(&bufs[res]);
+                let ib = &*read.entry(res).or_insert_with(|| indices(&bufs[res]));
                 for b in &with {
-                    let now = sort(&ib, &bufs[*b].bytes, &tables[b]);
+                    meshes.insert(res, b);
+                    if !sorted.insert((res, b)) { continue; }
+                    let now = sort(ib, &bufs[*b].bytes, &tables[b]);
                     // one index buffer over blends that differ
                     if sides.get(res.as_str()).is_some_and(|s| *s != now) { return None; }
                     sides.insert(res, now);
-                    meshes.insert(res, b);
                 }
                 let sides = &sides[res.as_str()];
                 let (first, end) = draw.range.map_or((0, ib.len()), |(a, b)| (a as usize, (b as usize).min(ib.len())));
@@ -873,6 +979,25 @@ fn numbered(blend: &[u8], table: &Table, part: usize, rest: Option<u32>) -> Vec<
         }
     }
     new
+}
+
+/// The same for a part that kept all of its bones, in one go. None: a vertex hangs on a bone the part never had.
+fn renumbered(blend: &[u8], table: &[Option<u32>]) -> Option<Vec<u8>> {
+    let mut new = blend.to_vec();
+    for vertex in new.chunks_exact_mut(BLEND) {
+        let held: [(f32, u32); 4] = std::array::from_fn(|i| (f32::from_bits(word(vertex, i * 4)), word(vertex, 16 + i * 4)));
+        for (i, (w, bone)) in held.into_iter().enumerate() {
+            // a slot nothing hangs on
+            if !(w > 0.0) && bone == 0 { continue; }
+            let number = match table.get(bone as usize).copied().flatten() {
+                None if w > STRAY => return None,
+                None if w > 0.0 => { let most = held.iter().fold(held[0], |a, b| if b.0 > a.0 { *b } else { a }).1; table.get(most as usize).copied().flatten() }
+                known => known,
+            };
+            if let Some(n) = number { vertex[16 + i * 4..20 + i * 4].copy_from_slice(&n.to_le_bytes()); }
+        }
+    }
+    Some(new)
 }
 
 /// A line that puts the mod's mesh in the game's place, or the line switching in game keeps of one.

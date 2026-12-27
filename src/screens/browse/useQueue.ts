@@ -2,8 +2,8 @@
 // every state change; between them a small "queue-progress" event patches just the rows that moved, so a running
 // download doesn't redraw the whole list eight times a second. Owner: ONLINE area.
 import { useSyncExternalStore } from "react";
-import { errorText, queue, type InstallProgress, type QueueItem, type QueueProgress, type QueueSnapshot, type QueueSummary } from "../../lib/api";
-import { held } from "../../lib/tauri";
+import { errorText, queue, type GameId, type InstallProgress, type QueueItem, type QueueProgress, type QueueSnapshot, type QueueSummary } from "../../lib/api";
+import { held as listening } from "../../lib/tauri";
 
 const EMPTY: QueueSnapshot = { items: [], summary: { running: 0, waiting: 0, needsChoice: 0, done: 0, failed: 0 } };
 
@@ -59,9 +59,43 @@ function reuse(old: QueueSnapshot, s: QueueSnapshot): QueueSnapshot {
   return { items, summary: s.summary };
 }
 
+// ── the end of an install ──
+// The core says "done" before the library here has the mod and before it is turned on. Until both are, its row stays as it was while it
+// installed (downloads/landing.ts), so no button or badge says something else in between.
+
+export type DoneItem = Extract<QueueItem, { state: "done" }>;
+/** `was`: the row while it installed. `now`: what the core says of it. `arrived`: its mods are the way they stay. */
+const landing = new Map<number, { was: QueueItem; now: QueueItem; arrived: boolean }>();
+type Land = (row: DoneItem, arrived: () => void) => Promise<void>;
+let land: Land | null = null;
+/** What the end of an install waits for. Without it a row is done when the core says so. */
+export function landWith(f: Land | null) { land = f; }
+
+function held(s: QueueSnapshot): QueueSnapshot {
+  if (!land) return s;
+  const wait = land, before = new Map(state.snap.items.map((i) => [i.id, i]));
+  return { ...s, items: s.items.map((i) => {
+    if (i.state !== "done") return i;
+    const mine = landing.get(i.id), was = before.get(i.id);
+    if (mine) { mine.now = i; return mine.was; }
+    if (was?.state !== "installing" || !i.modIds.length) return i;
+    const row = { was, now: i as QueueItem, arrived: false };
+    landing.set(i.id, row);
+    void wait(i, () => { row.arrived = true; }).finally(() => {
+      landing.delete(i.id);
+      set({ snap: { ...state.snap, items: state.snap.items.map((x) => (x.id === i.id ? row.now : x)) } });
+    });
+    return was;
+  }) };
+}
+
+/** The GameBanana mods that are going into a game's Mods folder for the first time. */
+export const comingIn = (game: GameId): Set<number> => new Set(state.snap.items
+  .filter((i) => i.state === "installing" && i.req.game === game && i.req.gbModId > 0 && !i.req.meta.replaces && !landing.get(i.id)?.arrived).map((i) => i.req.gbModId));
+
 function take(s: QueueSnapshot) {
   heard = true;
-  const snap = reuse(state.snap, s);
+  const snap = reuse(state.snap, held(s));
   if (snap === state.snap && !state.error && !state.loading) return;
   set({ snap, error: null, loading: false });
 }
@@ -69,7 +103,7 @@ function take(s: QueueSnapshot) {
 function load() {
   heard = false;
   set({ loading: true });
-  queue.get().then((s) => { if (!heard) set({ snap: reuse(state.snap, s), error: null, loading: false }); })
+  queue.get().then((s) => { if (!heard) set({ snap: reuse(state.snap, held(s)), error: null, loading: false }); })
     .catch((e) => { if (!heard) set({ error: errorText(e), loading: false }); });
 }
 
@@ -100,8 +134,8 @@ function patch(list: QueueProgress[]) {
 export function subscribeQueue(f: () => void): () => void {
   subs.add(f);
   if (!stop) {
-    const offChange = held(queue.onChange(take));
-    const offProgress = held(queue.onProgress(patch));
+    const offChange = listening(queue.onChange(take));
+    const offProgress = listening(queue.onProgress(patch));
     stop = () => { offChange(); offProgress(); };
     load();
   }

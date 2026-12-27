@@ -500,6 +500,11 @@ fn where_a_switch_spends_its_time() {
     ms("list", &mut || { crate::library::list(&d, "zzz").unwrap(); });
     ms("load_synced", &mut || { load_synced(&d, "zzz"); });
     ms("write_live_ini", &mut || { write_live_ini(&d, "zzz", &store).unwrap(); });
+    ms("options", &mut || { d.set_setting("x.timing", &crate::library::new_id()).unwrap(); options::missing(&d, "zzz", ids[1], Some(ids[0])); });
+    ms("options again", &mut || { options::missing(&d, "zzz", ids[1], Some(ids[0])); });
+    let imp = crate::games::importer_dir(&d, "zzz").unwrap();
+    ms("d3dx_user.ini", &mut || { crate::ini::user_values(&imp, ""); });
+    ms("values of one profile", &mut || { crate::profiles::options(&d, ids[0]); });
     ms("key_sheets", &mut || { key_sheets(&d, "zzz", &store); });
     ms("menu_sync", &mut || { menu_sync(&d, "zzz"); });
     let mods = crate::library::list(&d, "zzz").unwrap();

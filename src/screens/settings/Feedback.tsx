@@ -1,36 +1,31 @@
-// Settings, "Feedback and privacy": feedback to me, the usage counts and crash reports switches, testing the in-game
-// menu, and the log folder. Also the row for starting as administrator. The form opens from Settings, the search
+// Settings, "Feedback and privacy": feedback to me, the usage counts and crash reports switches, and the log folder
+// (TesterSection.tsx has the testing panel). Also the row for starting as administrator. The form opens from Settings, the search
 // ("Send feedback") and a screen that hit an error. It asks only for the person's words and an optional screenshot;
 // the rest of the report (gacha-core reports.rs) goes by itself, listed on one line that opens. Owner: SYSTEM area
 // (testing).
 import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
 import { Button, Dialog, Panel, TextField, Toggle } from "../../ui/kit";
 import { toast } from "../../ui/toast";
-import { admin, errorText, rendering, report, shell, type AdminState, type GameState, type RenderState, type ReportState } from "../../lib/api";
+import { admin, errorText, rendering, report, shell, type AdminState, type RenderState, type ReportState } from "../../lib/api";
 import { renderLogPref } from "../../lib/renderWatch";
 import { restartAsAdmin } from "../../lib/elevation";
-import { closeFeedback, installReportContext, openFeedback, openGameCheck, reportContext, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
-import { TestingHost } from "../testing/Testing";
-import { currentGame, currentRoute, useGame } from "../../lib/store";
+import { closeFeedback, installReportContext, openFeedback, reportContext, useFeedbackStart, type FeedbackStart as Start } from "../../lib/feedback";
+import { currentGame, currentRoute } from "../../lib/store";
 import { SetRow } from "./parts";
 import { onWindows } from "../../lib/platform";
-import { setTester, useMenuTestShown, useTester } from "../ingame/data";
 import { consolePref } from "../../dev/console/setting";
 import { t } from "../../lib/i18n";
-import { gameShort } from "../../lib/games";
+import { CAN_TEST, useTesting } from "../../lib/testing";
 
 // ── the form ──
 
 export { openFeedback };
 
-/** Where the form shows (once, in App), and the Testing page with it. Starts noting what reports carry. */
+/** Where the form shows (once, in App). Starts noting what reports carry. */
 export function FeedbackHost() {
   const s = useFeedbackStart();
   useEffect(() => installReportContext(), []);
-  return <>
-    {s && <FeedbackDialog start={s} onClose={closeFeedback} />}
-    <TestingHost />
-  </>;
+  return s ? <FeedbackDialog start={s} onClose={closeFeedback} /> : null;
 }
 
 /** What was typed into the form and the picture, kept for the rest of the session so closing it (Esc, Cancel) loses
@@ -133,34 +128,6 @@ export function FeedbackSection() {
   );
 }
 
-/** Testing the in-game menu: the tester options and, while they're on, the test for the game picked in the sidebar when
- *  its menu isn't confirmed yet. On Feedback and privacy with the ids (the backend's "Turn on Tester options in
- *  Settings, Feedback and privacy" leads there) and on In game as a `copy` without them. Both share one state. */
-export function TesterSection({ copy }: { copy?: boolean }) {
-  const game = useGame();
-  return (
-    <Panel title={t("Testing the in-game menu")} icon="check" id={copy ? undefined : "tester"}>
-      <div className="set-rows">
-        <TesterRow id={copy ? undefined : "set-tester"} />
-        {game && <MenuTestRow key={game.id} game={game} id={copy ? undefined : "set-gamecheck"} />}
-      </div>
-    </Panel>
-  );
-}
-
-/** Shows only with tester options on, in a game whose in-game menu isn't confirmed. */
-function MenuTestRow({ game, id }: { game: GameState; id?: string }) {
-  const shown = useMenuTestShown(game.id);
-  if (!shown) return null;
-  const name = gameShort(game);
-  return (
-    <SetRow id={id} label={t("Test the in-game menu")}
-      tip={t("I can't test every game myself. This walks you through trying the in-game menu in {game}, one step at a time, then sends me what worked and what didn't. About ten minutes with the game open", { game: name })}>
-      <Button size="sm" icon="check" onClick={openGameCheck} data-t="gamecheck-open" title={t("Opens the test for {game}, the game picked in the sidebar", { game: name })}>{t("Start test")}</Button>
-    </SetRow>
-  );
-}
-
 const TELEMETRY_DOC = "https://github.com/imanimal/gachamod/blob/main/docs/telemetry.md";
 
 /** Usage counts and crash reports: what gachamod sends by itself, each with a switch. */
@@ -186,7 +153,7 @@ export function PrivacySection() {
         </SetRow>
         <SetRow id="set-install-id" label={t("Install id")} tip={t("The random id every usage count and crash report carries. A new one means what is sent from now on can't be linked to what was sent before")}>
           <span className="set-admin">
-            <span className="set-path mono" title={t("Made once for this install. It isn't tied to you or your account")}>{st ? st.installId ?? t("None made yet") : ""}</span>
+            <span className="set-path mono" title={t("Helps tell when one install has several problems. Not tied to you or your account")}>{st ? st.installId ?? t("None made yet") : ""}</span>
             <Button size="sm" variant="ghost" icon="refresh" disabled={!st?.installId} onClick={resetId}
               title={t("Throws this id away. The next count gets a new one")}>{t("Reset id")}</Button>
           </span>
@@ -201,7 +168,7 @@ export function PrivacySection() {
 
 /** Log files: gachamod.log's folder and the rendering log. */
 export function LogsSection() {
-  const st = useReport();
+  const st = useReport(), testing = useTesting();
   return (
     <Panel title={t("Log files")} icon="file" id="logs">
       <div className="set-rows">
@@ -210,7 +177,7 @@ export function LogsSection() {
             onClick={() => { if (st?.logsDir) shell.openPath(st.logsDir).catch((e) => toast(errorText(e), true)); }}>{t("Open logs folder")}</Button>
         </SetRow>
         <RenderLogRow id="set-render-log" />
-        <ConsoleRow />
+        {CAN_TEST && testing && <ConsoleRow />}
       </div>
     </Panel>
   );
@@ -241,19 +208,6 @@ export function RenderLogRow({ id }: { id?: string }) {
           onClick={() => { if (st?.dir) shell.openPath(st.dir).catch((e) => toast(errorText(e), true)); }}>{t("Open folder")}</Button>
         <Toggle checked={on} ariaLabel={t("Rendering log")} onChange={(v) => void renderLogPref.set(v)} />
       </span>
-    </SetRow>
-  );
-}
-
-/** Tester options: the menu the game draws, in the games that don't have it already (live.rs drawn_menu_open), and the
- *  test that sends me how it went there. Switching in game with the menu over the game works in every game without
- *  them. */
-function TesterRow({ id }: { id?: string }) {
-  const on = useTester();
-  return (
-    <SetRow id={id} label={t("Tester options")}
-      tip={t("Adds the skin menu the game draws itself to Wuthering Waves, Endfield, and the other games, and a test that sends me how it went. Zenless Zone Zero, Genshin Impact, Star Rail, and Honkai Impact 3rd always have it. Unlike gachamod's menu over the game, it opens in exclusive fullscreen")}>
-      <Toggle checked={on} onChange={(v) => void setTester(v)} />
     </SetRow>
   );
 }

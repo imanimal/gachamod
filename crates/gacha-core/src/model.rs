@@ -40,17 +40,51 @@ pub struct GameState {
     pub via_xxmi: bool,
     pub importer_version: Option<String>,
     pub importer_latest: Option<String>,
+    /// Play installs that version first: it goes through XXMI Launcher, which updates the loader as it starts.
+    #[serde(default)]
+    pub importer_updates: bool,
     /// Shown in the game rail. Games with a Mods folder start shown; the rest can be added from Settings.
     pub shown: bool,
     pub running: bool,
+    /// Its process is there, shows no window and does nothing (launch/stop.rs).
+    #[serde(default)]
+    pub hung: bool,
+    /// While it runs: what it has of its mods and of the skin menu (launch/loaded.rs).
+    #[serde(default)]
+    pub now: Option<GameNow>,
     pub mod_count: u32,
     pub enabled_count: u32,
-    /// The key that reloads mods in the game (d3dx.ini `reload_config`), like "F10".
+    /// The key that reloads mods in the game (d3dx.ini `reload_config`), like "F10". Empty for a game that has none (`GameDef::paks`).
     pub reload_key: String,
     /// Where to get the game's community mod loader, from the remote game data (remote_games.rs). The UI's own table
     /// (src/lib/games.ts) has the rest.
     #[serde(default)]
     pub loader_url: Option<String>,
+    /// The mod loader seen in the game's folder, for a game with `.pak` mods that needs one (paks.rs).
+    #[serde(default)]
+    pub loader_seen: Option<String>,
+    /// That loader is the one gachamod sets up (paks/sigcheck.rs).
+    #[serde(default)]
+    pub loader_own: bool,
+}
+
+/// What a running game has of its mods and of gachamod's skin menu (launch/loaded.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameNow {
+    /// It runs without its mod loader, so no mod shows: "outside" (it wasn't started here), "loader" (it was, with mods), "old" (its loader
+    /// doesn't know this version of the game). None: the mods are in it, the player wanted none, or nobody can say (yet).
+    pub without: Option<String>,
+    /// The mods were seen in it. False while nobody can say (yet).
+    pub mods_in: bool,
+    /// The key that opens the skin menu in it. None where the menu does nothing.
+    pub menu: Option<String>,
+    /// The player has opened that menu before, in any game.
+    pub menu_known: bool,
+    /// The key can't open it, for the reason `admin` gives. The menu some games draw themselves still opens.
+    pub menu_blocked: bool,
+    /// The game runs as administrator and gachamod doesn't, so gachamod can't press keys in it.
+    pub admin: bool,
 }
 
 /// Where a mod came from online.
@@ -116,6 +150,32 @@ pub struct Sidecar {
     /// (Fix all, game update fixes, fixer tools). A fix started on this one mod still runs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_auto_fix: bool,
+    /// The player took its GameBanana page away, so none is found for it by itself again (library/pages.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_page: bool,
+    /// Of `.pak` sets that are versions of the same thing, the ones the player picked: their paths in the mod without an ending
+    /// (paks/checks.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<String>,
+    /// Its files belong somewhere else than Mods (placed.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goes: Option<Goes>,
+}
+
+/// Where a mod's files go that the game's loader doesn't read (placed.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Goes {
+    /// Over files in the game's own folder.
+    Files,
+    /// Into the game's sound packages.
+    Sounds,
+    /// Lines in the game's settings files.
+    Settings,
+    /// Endfield Framework's folder for mods.
+    Eff,
+    /// gachamod's ReShade presets and effects.
+    Reshade,
 }
 
 pub const SIDECAR_FILE: &str = ".gachamod.json";
@@ -149,6 +209,7 @@ pub struct ModEntry {
     pub installed_at: i64,
     pub size_bytes: u64,
     pub file_count: u32,
+    /// How many files the game's loader reads from it: `.ini` files, or the sets of a `.pak` mod (paks.rs).
     pub ini_count: u32,
     /// An image URL the webview can show: a local file through the asset protocol, or a remote URL.
     pub preview: Option<String>,
@@ -185,6 +246,18 @@ pub struct ModEntry {
     /// Left out of fixes that run on many mods at once or by themselves (Sidecar::no_auto_fix).
     #[serde(default)]
     pub no_auto_fix: bool,
+    /// Sidecar::no_page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_page: bool,
+    /// It brings a program or script the game runs (paks/code.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
+    /// And nothing else the game loads: no `.pak` set, which can need a mod loader of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code_only: bool,
+    /// Sidecar::goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes: Option<Goes>,
 }
 
 impl ModEntry {
@@ -293,6 +366,9 @@ pub struct Profile {
     pub updated_at: i64,
     /// In-game hotkey that switches to this profile, like "Ctrl+Alt+1" (hotkeys.rs).
     pub hotkey: Option<String>,
+    /// The user hid it: only the Profiles page lists it while it isn't in use.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// Fields of a profile the user can change. Missing fields stay as they are; `Some(None)` is not used, an empty
@@ -307,6 +383,7 @@ pub struct ProfilePatch {
     pub description: Option<String>,
     /// An in-game hotkey like "Ctrl+Alt+1"; an empty string clears it.
     pub hotkey: Option<String>,
+    pub hidden: Option<bool>,
 }
 
 /// Events the backend emits. Names are the Tauri event names.
@@ -321,6 +398,10 @@ pub mod events {
     pub const VARIANTS_NEEDED: &str = "variants-needed";
     /// `{ game, running }`
     pub const GAME_STATE: &str = "game-state";
+    /// `{ game, hung }`: a running game stopped doing anything without a window, or goes on after all.
+    pub const GAME_HUNG: &str = "game-hung";
+    /// `{ game, now }`: what a running game has of its mods changed (`GameNow`), null once it closed.
+    pub const GAME_NOW: &str = "game-now";
     /// `{ url }`: a gachamod:// or GameBanana 1-click link reached the app.
     pub const DEEP_LINK: &str = "deep-link";
     /// `{ path }`: a .gmod file was opened with the app.
@@ -329,6 +410,8 @@ pub mod events {
     pub const APP_LOG: &str = "app-log";
     /// `{ text, bad }`: a quiet note for a toast from background work.
     pub const TOAST: &str = "toast";
+    /// Mods with a program wait for a loader, or can't go into the game: {game}. The window reads `code_state`.
+    pub const CODE_MODS: &str = "code-mods";
     /// `{ game, waiting }`: a game's changes started or stopped waiting for it to load them (devtools::on_waiting).
     pub const RELOAD_WAITING: &str = "reload-waiting";
     /// `{ game, phase, names, seconds }`: what happens to a game's changes that need a reload, each step once: "soon" (it reloads

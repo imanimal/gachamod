@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultName, adultView, isAdult, noteRatings, unrated } from "./adult";
+import { adultName, adultView, clearFirst, isAdult, noteRatings, unrated, type AdultInfo } from "./adult";
 
 describe("adultView", () => {
   const plain = { nsfw: false, rated: "show" as const };
@@ -32,6 +32,13 @@ describe("adultView", () => {
     noteRatings(901, ["sa"]);
     expect(adultView({ id: 901, ...hidden }, "hide", { sa: "show" })).toBe("show");
     expect(adultView({ nsfw: true, rated: "hide", ratings: ["nu"] }, "show", { nu: "blur" })).toBe("blur");
+  });
+
+  it("puts the mods somebody can see before the blurred ones and leaves none out", () => {
+    const list = [{ id: 1, ...hidden }, { id: 2, ...plain }, { id: 3, ...warned }, { id: 4, ...plain }];
+    const ids = (main: "blur" | "show") => clearFirst(list, (m: AdultInfo) => adultView(m, main, {}, [])).map((m) => m.id);
+    expect(ids("blur")).toEqual([2, 4, 1, 3]);
+    expect(ids("show")).toEqual([1, 2, 3, 4]);
   });
 
   it("counts adult words in a name GameBanana didn't mark", () => {

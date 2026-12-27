@@ -3,6 +3,7 @@
 // Owner: BROWSE area.
 import { useMemo, useSyncExternalStore } from "react";
 import type { GameId, QueueItem } from "../../lib/api";
+import { choiceKind, type ChoiceKind } from "./choiceWords";
 import { getQueue, subscribeQueue } from "./useQueue";
 
 export const PICK_EVENT = "gm-pick-variants";
@@ -10,11 +11,19 @@ export const PICK_EVENT = "gm-pick-variants";
 /** Open the variant picker for a queue item that waits for a choice (Downloads' Pick button, a card's Pick badge). */
 export function openVariantPicker(id: number) { window.dispatchEvent(new CustomEvent(PICK_EVENT, { detail: id })); }
 
-/** The row waits for the mod its files go into, not for parts to install. */
-export function asksMod(id: number): boolean {
+/** Versions of the same thing inside a mod that is installed: their paths in it, the one for the game now first. */
+export interface Versions { game: GameId; modId: string; name: string; all: string[]; now: string }
+export const VERSIONS_EVENT = "gm-pick-version";
+/** Open the same picker for them. */
+export function openVersionPicker(v: Versions) { window.dispatchEvent(new CustomEvent(VERSIONS_EVENT, { detail: v })); }
+
+/** What the row waits for, null when it waits for no choice. */
+export function choiceNow(id: number): ChoiceKind | null {
   const i = getQueue().items.find((x) => x.id === id);
-  return i?.state === "needsChoice" && !!i.home;
+  return i?.state === "needsChoice" ? choiceKind(i) : null;
 }
+/** The row waits for the mod its files go into, not for parts to install. */
+export const asksMod = (id: number): boolean => choiceNow(id) === "mod";
 
 const RANK: Partial<Record<QueueItem["state"], number>> = { needsChoice: 4, installing: 3, downloading: 2, waiting: 1 };
 

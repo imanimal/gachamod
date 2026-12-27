@@ -2,7 +2,9 @@
 // under %TEMP%\gachamod-sandboxes with fake game installs, XXMI and Mods folders; gachamod started with
 // GACHAMOD_SANDBOX=<folder> keeps its data there and never sees the real ones.
 //
-//   node scripts/sandbox.mjs fresh [game ...]          a brand-new player (every XXMI game, or the ones named)
+//   node scripts/sandbox.mjs fresh [game ...]          a brand-new player (every game, or the ones named), with XXMI
+//   node scripts/sandbox.mjs fresh --has nothing       ... whose PC has no games, launchers or XXMI
+//   node scripts/sandbox.mjs fresh --has games [game]  ... whose PC has the games and their launchers, but no XXMI
 //   node scripts/sandbox.mjs from <manager> [game]     moving from another manager: its fake library
 //   node scripts/sandbox.mjs copy <folder> [game]      a copy of a real Mods folder (only read), as the game's Mods
 //   node scripts/sandbox.mjs open <name>               start gachamod again in a sandbox made before
@@ -25,6 +27,8 @@ const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v ?? ""; };
 const noStart = argv.includes("--no-start") ? (argv.splice(argv.indexOf("--no-start"), 1), true) : false;
 const exeArg = flag("--exe");
+const has = flag("--has") ?? "xxmi";
+if (!["nothing", "games", "xxmi"].includes(has)) fail("--has is nothing, games or xxmi");
 const [cmd, ...rest] = argv;
 const IMPORTERS = { GIMI: "gi", SRMI: "hsr", ZZMI: "zzz", WWMI: "ww", HIMI: "hi3", EFMI: "ef" };
 
@@ -90,12 +94,12 @@ async function start(root) {
 }
 
 function show(m) {
-  const what = m.kind === "from" ? `moving from ${m.manager}` : m.kind === "copy" ? `copy of ${m.from}` : "fresh";
-  console.log(`${m.root}\n  ${what}, games ${m.games.join(", ")}, ${m.mods} mods`);
+  const what = m.kind === "from" ? `moving from ${m.manager}` : m.kind === "copy" ? `copy of ${m.from}` : m.has === "games" ? "fresh, no XXMI" : "fresh";
+  console.log(`${m.root}\n  ${what}, games ${m.games.join(", ") || "none"}, ${m.mods} mods`);
 }
 
 switch (cmd) {
-  case "fresh": { const m = core("fresh", base, rest.join(",")); show(m); await start(m.root); break; }
+  case "fresh": { const m = core("fresh", base, rest.join(","), has); show(m); await start(m.root); break; }
   case "from": {
     if (!rest[0]) fail(`from needs a manager: ${core("managers").map((m) => m.key).join(", ") || "(none built yet)"}`);
     const m = core("from", base, rest[0], ...(rest[1] ? [rest[1]] : []));

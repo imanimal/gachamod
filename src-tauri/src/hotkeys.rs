@@ -14,7 +14,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 /// What a held combo does, worked out as it is registered: a press never waits for the database, which an install or a
 /// profile switch can keep for seconds.
 #[derive(Clone)]
-enum Job { KeyList(String), Menu(String), Profile(String) }
+enum Job { KeyList(Vec<String>), Menu(Vec<String>), Profile(String) }
 
 /// Shortcut id -> what it does, for the keys held now. Presses read it on the window's thread, and registering a key waits
 /// for that thread, so it is never kept locked while one is registered.
@@ -56,7 +56,8 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) -> Vec<Taken> {
         }
         Err(_) => return vec![],
     };
-    let game_of = |of: &[(String, String)], combo: &str| of.iter().find(|(_, k)| k == combo).map(|(g, _)| g.clone());
+    // every running game with this key: which one it is for shows at the press
+    let game_of = |of: &[(String, String)], combo: &str| Some(of.iter().filter(|(_, k)| k == combo).map(|(g, _)| g.clone()).collect::<Vec<_>>()).filter(|g| !g.is_empty());
     let held = app.state::<Held>();
     let map = || held.0.lock().unwrap_or_else(|e| e.into_inner());
     let gs = app.global_shortcut();
@@ -88,7 +89,7 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) -> Vec<Taken> {
 pub fn on_game_state<R: Runtime>(app: &AppHandle<R>, running: bool) {
     let taken = sync(app);
     if running {
-        for t in taken { let _ = app.emit(events::TOAST, serde_json::json!({ "text": t.reason, "bad": true })); }
+        for t in taken { crate::background::say(app, serde_json::json!({ "text": t.reason, "bad": true })); }
     }
 }
 
@@ -110,8 +111,8 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, sc: &Shortcut) {
     let Some(job) = app.state::<Held>().0.lock().ok().and_then(|m| m.get(&sc.id()).cloned()) else { return };
     let app = app.clone();
     let combo = match job {
-        Job::KeyList(game) => return crate::overlay::pressed(&app, &game, Some("keys"), went_down()),
-        Job::Menu(game) => return crate::overlay::pressed(&app, &game, None, went_down()),
+        Job::KeyList(games) => return crate::overlay::pressed(&app, games, Some("keys"), went_down()),
+        Job::Menu(games) => return crate::overlay::pressed(&app, games, None, went_down()),
         Job::Profile(combo) => combo,
     };
     // switching renames folders: keep it off the thread that delivers key events
@@ -132,9 +133,7 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, sc: &Shortcut) {
             match r {
                 Ok(r) => {
                     let _ = app.emit(events::LIBRARY_CHANGED, serde_json::json!({ "game": game }));
-                    let mut text = format!("Switched to {}", r.profile.name);
-                    if r.vars_pending { text.push_str(". Mod options apply after you close the game"); }
-                    toast(format!("{text}."), false);
+                    toast(format!("Switched to {}.", r.profile.name), false);
                     if gacha_core::devtools::reload_owed(game) { for n in r.change.notes { toast(n, false); } }
                     for m in missed { toast(m, false); }
                 }

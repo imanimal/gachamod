@@ -23,6 +23,7 @@ function store<T>(initial: T) {
 const gameList = store<GameState[]>([]);
 const LAST_GAME = "gm.game";
 const ONLY_GAME = "gm.onlyGame";
+const GAME_ORDER = "gm.gameOrder";
 const readKey = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 /** The menu over a running game is a window with pages of its own (screens/ingame/Overlay.tsx). Where it goes isn't
  *  kept: the app opens on the game and page its own window was on. */
@@ -33,8 +34,24 @@ const keep = (k: string, v: string) => { if (MENU) return; try { if (localStorag
 const only = store<GameId | null>(readKey(ONLY_GAME) as GameId | null);
 const current = store<GameId | null>((only.get() ?? readKey(LAST_GAME)) as GameId | null);
 
+/** The games in the order the player dragged them into, which the whole app follows: the sidebar, Ctrl+Tab, Settings, search. One it
+ *  doesn't name (a game that is new here) comes after them, where the backend lists it. */
+let gameOrder: GameId[] = (() => { try { const v = JSON.parse(readKey(GAME_ORDER) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((x): x is GameId => typeof x === "string") : []; } catch { return []; } })();
+function inOrder(list: GameState[]): GameState[] {
+  const at = new Map(gameOrder.map((id, i) => [id, i]));
+  return [...list].sort((a, b) => (at.get(a.id) ?? gameOrder.length) - (at.get(b.id) ?? gameOrder.length));
+}
+/** Put these games in this order among themselves. The others keep their places. */
+export function setGameOrder(ids: GameId[]) {
+  const moved = new Set(ids);
+  let i = 0;
+  gameOrder = gameList.get().map((g) => (moved.has(g.id) ? ids[i++]! : g.id));
+  keep(GAME_ORDER, JSON.stringify(gameOrder));
+  gameList.set(inOrder(gameList.get()));
+}
+
 export const useGames = () => useSyncExternalStore(gameList.sub, gameList.get);
-/** The shown games, in registry order. */
+/** The shown games, in the player's order. */
 export const useShownGames = () => useGames().filter((g) => g.shown);
 export const useGameId = () => useSyncExternalStore(current.sub, current.get);
 /** The current game, or null before the list loads or when no game is set up. */
@@ -50,8 +67,9 @@ export function whenGames(): Promise<GameState[]> {
   if (gameList.get().length) return Promise.resolve(gameList.get());
   return new Promise((done) => { const off = gameList.sub(() => { if (gameList.get().length) { off(); done(gameList.get()); } }); });
 }
-/** The key that reloads mods in a game (its d3dx.ini reload_config), F10 until the list loads. */
-export const reloadKeyOf = (id: GameId | string): string => gameList.get().find((g) => g.id === id)?.reloadKey || "F10";
+/** The key that reloads mods in a game (its d3dx.ini reload_config), F10 until the list loads. Empty for a game that has
+ *  none: Silver Palace and Neverness to Everness. */
+export const reloadKeyOf = (id: GameId | string): string => { const g = gameList.get().find((x) => x.id === id); return g ? g.reloadKey : "F10"; };
 
 // ── one-game mode ──
 
@@ -70,9 +88,12 @@ export function setOnlyGame(id: GameId | null) {
   try { if (id) localStorage.setItem(ONLY_GAME, id); else localStorage.removeItem(ONLY_GAME); } catch { /* storage unavailable */ }
 }
 /** The games the everyday UI offers (the sidebar's switcher, the game menus, Ctrl+Tab): every shown game, or in
- *  one-game mode that game plus the one open now when you went to another. */
+ *  one-game mode that game plus the one open now when you went to another. Before any game is set up it's the ones on this
+ *  PC, or without any all of them, so each one's mods can be looked at. */
 function daily(list: GameState[], onlyId: GameId | null, cur: GameId | null): GameState[] {
-  const shown = list.filter((g) => g.shown);
+  if (!list.some((g) => g.shown)) return list.some((g) => g.installed) ? list.filter((g) => g.installed || g.id === cur) : list;
+  // (the one whose mods are being looked at when the first game turned up stays reachable)
+  const shown = list.filter((g) => g.shown || g.id === cur);
   if (!onlyId || !shown.some((g) => g.id === onlyId)) return shown;
   return shown.filter((g) => g.id === onlyId || g.id === cur);
 }
@@ -100,12 +121,14 @@ export function setGame(id: GameId) {
   push({ game: id, route: keep });
 }
 
-/** Replace the game list (after detect, a path change ...). Picks a current game when none is valid. */
-export function setGames(list: GameState[]) {
-  const loading = !gameList.get().length;
+/** Replace the game list (after detect, a path change ...). Picks a current game when none is valid: at the start, and when
+ *  the open one was hidden. One that never showed stays open when the first games turn up. */
+export function setGames(given: GameState[]) {
+  const before = gameList.get(), loading = !before.length, list = inOrder(given);
   gameList.set(list);
   const id = current.get();
-  if (!id || !list.some((g) => g.id === id && g.shown)) {
+  const mayStay = !list.some((g) => g.shown) || (!loading && !before.find((g) => g.id === id)?.shown);
+  if (!id || !list.some((g) => g.id === id && (g.shown || mayStay))) {
     // one-game mode opens on its game even before detection marks it shown (the first start after setup picked one game)
     const first = list.find((g) => g.id === only.get() && g.shown) ?? list.find((g) => g.id === only.get())
       ?? list.find((g) => g.shown) ?? list[0];
@@ -179,8 +202,8 @@ export interface Route {
   search?: string;
   /** library, in All mods: only the mods of this list (library/only.ts), like the ones just brought in. */
   only?: string;
-  /** library: start with this filter chip on ("updates" or "favourites" in All mods, "hidden" on the roster). Read
-   *  once. */
+  /** library: start with this filter chip on ("favourites" in All mods, "hidden" on the roster; "updates" opens the
+   *  Updates tab). Read once. */
   flag?: string;
   /** browse: open Filters, "hidden" on the list of mods you hid. Read once. */
   filters?: string;
@@ -207,7 +230,7 @@ export interface Scroll { top: number; parts: Record<string, number> }
 /** `closed`: a page of Browse's (a mod, a tool) that was closed. It stays one step behind, so Back opens it again. */
 interface Entry { game: GameId | null; route: Route; scroll?: Scroll; keep?: Record<string, unknown>; closed?: boolean }
 
-/** The lists on Mods' Problems tab, which were Tools' Problems and Conflicts pages. */
+/** Parts of Mods' Problems tab that were Tools' Problems and Conflicts pages. */
 const PROBLEM_LISTS = ["problems", "fixes", "fixes-muted", "fixes-dismissed", "conflicts", "key-clashes"];
 
 /** Where a page that's gone lives now, for routes that can still come from outside the app's code: the last page

@@ -171,26 +171,44 @@ pub async fn install(http: &reqwest::Client, data_dir: &Path, custom: Option<&st
     r.map(|_| root)
 }
 
+/// How big the parts are, in MB: XXMI Launcher is nearly all of it.
+const LAUNCHER_MB: f64 = 61.0;
+const LIBS_MB: f64 = 4.0;
+const IMPORTER_MB: f64 = 1.0;
+/// What unpacking a part, and writing the settings at the end, counts for beside those.
+const UNPACK_MB: f64 = 1.0;
+
+/// One bar over the whole install: it goes by the megabytes and never moves back.
+struct Bar { all: f64, before: f64, shown: f64, sizes: Vec<f64> }
+impl Bar {
+    fn of(launcher: bool, libs: bool, importers: usize) -> Self {
+        let sizes: Vec<f64> = launcher.then_some(LAUNCHER_MB).into_iter().chain(libs.then_some(LIBS_MB)).chain(std::iter::repeat_n(IMPORTER_MB, importers)).rev().collect();
+        Bar { all: sizes.iter().map(|mb| mb + UNPACK_MB).sum::<f64>() + UNPACK_MB, before: 0.0, shown: 0.0, sizes }
+    }
+    /// `done` of `total` bytes of the part that comes now.
+    fn at(&mut self, done: u64, total: Option<u64>) -> f64 {
+        let part = total.filter(|&t| t > 0).map_or(0.0, |t| (done as f64 / t as f64).min(1.0)) * self.sizes.last().copied().unwrap_or(0.0);
+        self.shown = self.shown.max((self.before + part) / self.all).min(1.0);
+        self.shown
+    }
+    /// The part of `mb` is in place.
+    fn through(&mut self, mb: f64) { self.sizes.pop(); self.before += mb + UNPACK_MB; }
+}
+
 async fn run(http: &reqwest::Client, work: &Path, root: &Path, targets: &[Target], progress: &mut (dyn FnMut(SetupProgress) + Send)) -> Result<()> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    // one bar across every stage: a download fills most of its stage's share, and the bar never moves back
     let libs = root.join("Resources").join("Packages").join("XXMI");
     let launcher_missing = !root.join("Resources").join("Bin").join(EXE_NAME).is_file();
     let libs_there = || LIBS_PACKAGE.iter().all(|f| libs.join(f).is_file());
     let libs_missing = !targets.is_empty() && !libs_there();
     let importers = targets.iter().filter(|t| !importer_installed(root, &t.code.to_ascii_uppercase())).count();
-    let stages = (launcher_missing as usize + libs_missing as usize + importers + 1) as f64;
-    let stage = std::sync::Arc::new(AtomicUsize::new(0));
-    let at = stage.clone();
-    let mut last = 0.0_f64;
+    let bar = std::sync::Arc::new(std::sync::Mutex::new(Bar::of(launcher_missing, libs_missing, importers)));
+    let at = bar.clone();
     let mut tell = move |mut p: SetupProgress| {
-        let part = p.total.filter(|&t| t > 0).map_or(0.0, |t| (p.done as f64 / t as f64).min(1.0) * 0.8);
-        last = last.max((at.load(Ordering::Relaxed) as f64 + part) / stages).min(1.0);
-        p.overall = Some(last);
+        p.overall = at.lock().ok().map(|mut b| b.at(p.done, p.total));
         progress(p);
     };
     let progress: &mut (dyn FnMut(SetupProgress) + Send) = &mut tell;
-    let next = || { stage.fetch_add(1, Ordering::Relaxed); };
+    let next = |mb: f64| { if let Ok(mut b) = bar.lock() { b.through(mb); } };
 
     // the launcher
     if launcher_missing {
@@ -201,24 +219,25 @@ async fn run(http: &reqwest::Client, work: &Path, root: &Path, targets: &[Target
         let zip = fetch(http, work, a, "Downloading XXMI Launcher", progress).await?;
         progress(SetupProgress { step: "Unpacking XXMI Launcher".into(), done: 0, total: None, overall: None });
         unpack(zip, work.join("launcher"), root.to_path_buf(), false, Some(Path::new("Resources").join("Bin").join(EXE_NAME))).await?;
-        next();
+        next(LAUNCHER_MB);
     }
     if targets.is_empty() { return write_config(root, targets); }
 
     // the 3DMigoto libraries every importer uses (looked for again: the launcher's zip may have brought them)
     if !libs_there() {
-        progress(SetupProgress { step: "Asking GitHub for the 3DMigoto libraries".into(), done: 0, total: None, overall: None });
+        progress(SetupProgress { step: "Asking GitHub for the part that puts mods into the game".into(), done: 0, total: None, overall: None });
         let rel = latest(http, LIBS_REPO).await?;
         let a = pick(&rel, |n| n.ends_with(".zip"))
-            .ok_or_else(|| Error::Invalid("The 3DMigoto libraries' latest release has no zip. Try again later".into()))?;
-        let zip = fetch(http, work, a, "Downloading the 3DMigoto libraries", progress).await?;
+            .ok_or_else(|| Error::Invalid("The latest release of the part that puts mods into the game has no zip. Try again later".into()))?;
+        let zip = fetch(http, work, a, "Downloading the part that puts mods into the game", progress).await?;
         let manifest = match pick(&rel, |n| n == "manifest.json") {
-            Some(m) => Some(fetch(http, work, m, "Downloading the 3DMigoto libraries", progress).await?),
+            // half a KB, which nobody needs to see counted
+            Some(m) => Some(fetch(http, work, m, "Downloading the part that puts mods into the game", &mut |p| progress(SetupProgress { done: 0, total: None, ..p })).await?),
             None => None,
         };
         unpack(zip, work.join("libs"), libs.clone(), false, None).await?;
         if let Some(path) = manifest { copy_over(&path, &libs.join("Manifest.json"))?; }
-        next();
+        next(LIBS_MB);
     }
 
     // each game's importer
@@ -237,7 +256,7 @@ async fn run(http: &reqwest::Client, work: &Path, root: &Path, targets: &[Target
             let zip = fetch(http, work, a, &format!("Downloading {code} for {name}"), progress).await?;
             progress(SetupProgress { step: format!("Setting up {code} for {name}"), done: 0, total: None, overall: None });
             unpack(zip, work.join(&lc), dir.clone(), true, Some(core_ini(&code))).await?;
-            next();
+            next(IMPORTER_MB);
         }
         std::fs::create_dir_all(dir.join("Mods"))?;
         for f in LIBS {
@@ -256,6 +275,23 @@ fn gone(root: &Path, libs: &Path, targets: &[Target]) -> Option<PathBuf> {
     let exe = root.join("Resources").join("Bin").join(EXE_NAME);
     let dirs = std::iter::once(libs.to_path_buf()).chain(targets.iter().map(|t| importer_dir(root, &t.code.to_ascii_uppercase())));
     std::iter::once(exe).chain(dirs.flat_map(|d| LIBS.map(|f| d.join(f)))).find(|p| !p.is_file())
+}
+
+/// Before a start: the first of the loader's own files that is gone, as an antivirus takes them any time later. A game's copy of one that XXMI
+/// still has is put back. None too for an XXMI Launcher that keeps them another way.
+pub fn lost_file(custom: Option<&str>, code: &str) -> Option<PathBuf> {
+    let root = xxmi::find_root(custom)?;
+    let libs = root.join("Resources").join("Packages").join("XXMI");
+    // (one that is open may be replacing them right now)
+    if !LIBS_PACKAGE.iter().any(|f| libs.join(f).is_file()) || crate::launch::process_running(EXE_NAME) { return None; }
+    let dlls = LIBS_PACKAGE.iter().filter(|f| f.ends_with(".dll")).map(|f| libs.join(f));
+    if let Some(gone) = dlls.into_iter().find(|f| !f.is_file()) { return Some(gone); }
+    let cfg = xxmi::importer_config(custom, code).unwrap_or_default();
+    // the player loads another DLL than XXMI's
+    if cfg["Importer"]["xxmi_dll_inject_mode"] == "SKIP" { return None; }
+    let (dir, own) = (importer_dir(&root, code), cfg["Migoto"]["unsafe_mode"] == true);
+    if !dir.is_dir() { return None; }
+    LIBS.iter().map(|f| (libs.join(f), dir.join(f))).find(|(from, to)| !to.is_file() && (own || copy_over(from, to).is_err() || !to.is_file())).map(|(_, to)| to)
 }
 
 async fn fetch(http: &reqwest::Client, work: &Path, a: &Asset, step: &str, progress: &mut (dyn FnMut(SetupProgress) + Send)) -> Result<PathBuf> {
@@ -435,9 +471,9 @@ pub fn plan_removal(root: &Path, codes: &[String]) -> Removal {
 
 /// Shortcuts on the desktop and in the Start menu that start something in `root` (XXMI makes one per game).
 fn shortcuts_into(root: &Path) -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
+    let Some(home) = crate::sandbox::env_dir("USERPROFILE") else { return Vec::new() };
     let mut dirs = vec![home.join("Desktop"), home.join("OneDrive").join("Desktop")];
-    if let Some(a) = std::env::var_os("APPDATA") { dirs.push(PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs")); }
+    if let Some(a) = crate::sandbox::env_dir("APPDATA") { dirs.push(a.join(r"Microsoft\Windows\Start Menu\Programs")); }
     // with the backslash after it, so a shortcut into "XXMI Launcher 2" next to it doesn't count
     let inside = format!("{}\\", low(root));
     let want: Vec<u16> = inside.encode_utf16().collect();
@@ -532,6 +568,59 @@ mod tests {
         assert!(!all.recycle.iter().any(|p| p.ends_with("Mods") || p.ends_with("d3dx_user.ini") || p == &root.join("ZZMI")));
     }
 
+    /// 58 of the 65 MB were 20 % of the bar, which then jumped to 75 %.
+    #[test]
+    fn the_bar_goes_by_the_megabytes() {
+        const MB: u64 = 1_000_000;
+        let mut bar = Bar::of(true, true, 1);
+        let (mut seen, mut loaded) = (vec![0.0], 0.0);
+        for mb in [LAUNCHER_MB, LIBS_MB, IMPORTER_MB] {
+            seen.push(bar.at(0, None));
+            for n in 1..=(mb as u64 * 4) {
+                let at = bar.at(n * MB / 4, Some(mb as u64 * MB));
+                assert!((at - (loaded + n as f64 / 4.0) / 66.0).abs() < 0.06, "{at} at {} MB", loaded + n as f64 / 4.0);
+                seen.push(at);
+            }
+            // a small second file of the same part starts at nothing again
+            seen.push(bar.at(1, Some(567)));
+            bar.through(mb);
+            loaded += mb;
+        }
+        seen.push(bar.at(0, None));
+        assert!(seen.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.03), "{seen:?}");
+        assert!((0.95..1.0).contains(seen.last().unwrap()));
+        // nothing to load: only the settings are left
+        assert_eq!(Bar::of(false, false, 0).at(0, None), 0.0);
+    }
+
+    #[test]
+    fn a_file_an_antivirus_took_is_named_before_the_start() {
+        let root = tmp("lost");
+        let (at, libs, dir) = (root.to_string_lossy().into_owned(), root.join("Resources").join("Packages").join("XXMI"), root.join("ZZMI"));
+        write_config(&root, &[Target { code: "ZZMI".into(), game_dir: None }]).unwrap();
+        for d in [&libs, &dir] { std::fs::create_dir_all(d).unwrap(); }
+        let lost = || lost_file(Some(&at), "ZZMI");
+        assert_eq!(lost(), None, "an XXMI Launcher that keeps them another way");
+        for f in LIBS_PACKAGE { std::fs::write(libs.join(f), f).unwrap(); }
+        // the game's copies come back from XXMI's own
+        assert_eq!(lost(), None);
+        for f in LIBS { assert_eq!(std::fs::read_to_string(dir.join(f)).unwrap(), f); }
+        // a DLL the player put there for XXMI's Unsafe Mode isn't gachamod's to replace
+        let set = |key: [&str; 2], v: Value| xxmi::set_importer_config(Some(&at), "ZZMI", &json!({ key[0]: { key[1]: v } })).unwrap();
+        std::fs::remove_file(dir.join("d3d11.dll")).unwrap();
+        set(["Migoto", "unsafe_mode"], json!(true));
+        assert_eq!(lost(), Some(dir.join("d3d11.dll")));
+        set(["Importer", "xxmi_dll_inject_mode"], json!("SKIP"));
+        assert_eq!(lost(), None, "another DLL loads the mods");
+        for f in ["3dmloader.dll", "d3d11.dll"] {
+            std::fs::remove_file(libs.join(f)).unwrap();
+            assert_eq!(lost(), Some(libs.join(f)));
+            std::fs::write(libs.join(f), f).unwrap();
+        }
+        std::fs::remove_file(libs.join("Manifest.json")).unwrap();
+        assert_eq!(lost(), None, "no antivirus takes that one");
+    }
+
     #[test]
     fn a_removed_loader_leaves_the_config() {
         let root = tmp("forget");
@@ -553,6 +642,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Tmp(d)
+    }
+
+    /// XXMI goes into the sandbox and out again. Its files go to the sandbox's own bin with the shortcuts on the sandbox's
+    /// desktop, and a folder picked on the PC is never where it goes.
+    #[test]
+    fn a_sandbox_copy_keeps_xxmi_to_itself() {
+        let sandbox = tmp("sandbox");
+        crate::sandbox::make_fresh(&sandbox, &["zzz".into()], crate::sandbox::Has::Games).unwrap();
+        crate::sandbox::with_root(&sandbox, || {
+            let real = tmp("real-xxmi");
+            std::fs::write(real.join(CONFIG_FILE), "{}").unwrap();
+            let root = root_for(Some(&real.to_string_lossy())).unwrap();
+            assert_eq!(root, sandbox.join("XXMI Launcher"));
+            // what `run` leaves
+            let loader = root.join("ZZMI");
+            for f in [root.join("Resources").join("Bin").join(EXE_NAME), loader.join("d3dx.ini"), loader.join(core_ini("ZZMI")), loader.join("Mods").join("Ellen").join("mod.ini")] {
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, "x").unwrap();
+            }
+            let game = crate::games::discover(None).remove(0).game_dir;
+            write_config(&root, &[Target { code: "ZZMI".into(), game_dir: game.clone() }]).unwrap();
+            assert!(ready(None, &["ZZMI"]));
+            let found = crate::games::discover(None).remove(0);
+            assert_eq!((found.via_xxmi, found.importer_dir, found.game_dir), (true, Some(loader.clone()), game));
+            let lnk = crate::sandbox::env_dir("USERPROFILE").unwrap().join("Desktop").join("ZZZ.lnk");
+            std::fs::write(&lnk, root.join("Resources").to_string_lossy().as_bytes()).unwrap();
+            assert_eq!(shortcuts_into(&root), std::slice::from_ref(&lnk));
+            assert_eq!(uninstall(None, &[]).unwrap(), [loader.join("Mods")]);
+            assert!(!lnk.exists() && !root.join("Resources").exists() && loader.join("Mods").join("Ellen").join("mod.ini").is_file());
+            assert!(walkdir::WalkDir::new(sandbox.join("Recycle Bin")).into_iter().flatten().any(|e| e.file_name() == EXE_NAME));
+        });
     }
 
     #[test]

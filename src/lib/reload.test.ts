@@ -47,10 +47,10 @@ describe("automatic reload is on until it is turned off", () => {
 
 describe("the steady line", () => {
   it("asks for the game's own key when nothing presses it", () => {
-    expect(waitingLine(false, "F10")).toBe("Press F10 in game to load the change");
+    expect(waitingLine(false, "F10")).toBe("Press F10 in the game");
   });
 
   it("says nothing is needed when gachamod presses it", () => {
-    expect(waitingLine(true, "F10")).toBe("Changes load when you go back to the game");
+    expect(waitingLine(true, "F10")).toBe("Loads once you're back");
   });
 });

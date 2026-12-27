@@ -55,9 +55,11 @@ pub fn state(db: &Db) -> State {
 /// The install id when one was made, without making one.
 fn saved_id(db: &Db) -> Option<String> { db.setting(ID).ok().flatten().filter(|s| s.len() == 32) }
 
-/// Forget the install id. The next count gets a new random one, so it can't be tied to the ones sent before.
+/// Forget the install id, and the one of the player's answers about fixes (votes.rs). The next count gets a new random one, so it can't be
+/// tied to the ones sent before.
 pub fn reset_id(db: &Db) -> Result<State> {
     db.clear_setting(ID)?;
+    db.clear_setting(crate::votes::ID)?;
     Ok(state(db))
 }
 
@@ -79,7 +81,7 @@ fn install_id(db: &Db) -> String {
     id
 }
 
-fn random_id() -> String {
+pub(crate) fn random_id() -> String {
     let mut b = [0u8; 16];
     let _ = getrandom::fill(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -215,14 +217,27 @@ async fn post(http: &reqwest::Client, body: &Value) -> std::result::Result<(), U
     if r.status().is_success() { Ok(()) } else { Err(Unsent::Answered(r.status().as_u16())) }
 }
 
-/// Send the noted usage and any crash files not sent yet. The app calls this every few minutes and when it quits.
+/// The player's answers about fixes that didn't go yet (votes.rs). They go with usage counts on or off, and from no test copy.
+fn take_votes(db: &Db) -> Vec<crate::votes::Unsent> {
+    if !configured() || quiet_build() { return vec![]; }
+    crate::votes::unsent(db).unwrap_or_default()
+}
+
+/// Send the noted usage, the answers about fixes and any crash files not sent yet. The app calls this every few minutes and when it quits.
 pub async fn flush(http: &reqwest::Client, db: &Shared) {
-    let (usage, crashes) = {
+    let (usage, votes, crashes) = {
         let Ok(d) = db.lock() else { return };
-        (take_usage(&d), take_crashes(&d))
+        (take_usage(&d), take_votes(&d), take_crashes(&d))
     };
     if let Some(b) = usage {
         if let Err(e) = post(http, &b).await { logs::warn(format!("usage counts weren't sent: {e}")); }
+    }
+    if !votes.is_empty() {
+        let batch: Vec<&Value> = votes.iter().map(|v| &v.event).collect();
+        match post(http, &json!({ "api_key": KEY, "batch": batch })).await {
+            Ok(()) => { if let Ok(d) = db.lock() { let _ = crate::votes::mark_sent(&d, &votes); } }
+            Err(e) => logs::warn(format!("answers about fixes weren't sent: {e}")),
+        }
     }
     if let Some((b, files)) = crashes {
         match post(http, &b).await {
@@ -262,6 +277,14 @@ pub struct Feedback {
     /// A JPEG, base64, when the player added a picture.
     #[serde(default)]
     pub screenshot: Option<String>,
+    /// A fix that doesn't work, by its id in the history (fixlog.rs). The report then holds only that, the words and the
+    /// app's version.
+    #[serde(default)]
+    pub fix: Option<i64>,
+    /// What doesn't work in the menu over the game, as its form shows it (screens/ingame/OverlayReport.tsx). The report then
+    /// holds only that, the words and the app's version.
+    #[serde(default)]
+    pub facts: Option<Value>,
 }
 
 /// One event the player chose to send (feedback, a game check), ready to post. It goes with usage counts on or off;
@@ -294,14 +317,24 @@ pub(crate) fn plain(props: Map<String, Value>) -> Map<String, Value> {
 }
 
 /// The report feedback makes: the player's words untouched, with everything the window and the app know.
-fn feedback_report(db: &Db, f: &Feedback) -> crate::reports::Report {
+fn feedback_report(db: &Db, f: &Feedback) -> Result<crate::reports::Report> {
+    if let Some(id) = f.fix {
+        let fix = crate::fixlog::facts(db, f.game.as_deref().unwrap_or_default(), id)?;
+        let words = (!f.text.trim().is_empty()).then_some(f.text.as_str());
+        return Ok(crate::reports::bare("feedback", words, f.game.clone(), f.context.as_ref().and_then(|c| c.lang.clone()), json!({ "openedAs": "fix", "fix": fix })));
+    }
+    if let Some(facts) = &f.facts {
+        // without words, what doesn't work is what the list of reports shows
+        let words = Some(f.text.as_str()).filter(|w| !w.trim().is_empty()).or_else(|| facts["what"].as_str());
+        return Ok(crate::reports::bare("feedback", words, f.game.clone(), None, json!({ "openedAs": "f7", "facts": crate::reports::scrubbed_all(facts) })));
+    }
     let mut ctx = f.context.clone().unwrap_or_default();
     if ctx.game.is_none() { ctx.game = f.game.clone(); }
     if ctx.route.is_null() { if let Some(s) = &f.screen { ctx.route = json!({ "view": s }); } }
     let mut extra = Map::new();
     if !f.kind.is_empty() { extra.insert("openedAs".into(), json!(f.kind)); }
     if let Some(c) = f.contact.as_deref().map(str::trim).filter(|c| !c.is_empty()) { extra.insert("contact".into(), json!(cut(c, 200))); }
-    crate::reports::build(Some(db), "feedback", Some(&f.text), ctx, if extra.is_empty() { Value::Null } else { Value::Object(extra) })
+    Ok(crate::reports::build(Some(db), "feedback", Some(&f.text), ctx, if extra.is_empty() { Value::Null } else { Value::Object(extra) }))
 }
 
 /// The PostHog event for a feedback report: the whole report, and the picture when it is small enough to go.
@@ -317,12 +350,12 @@ pub struct FeedbackSent { pub report: std::path::PathBuf, pub summary: String }
 /// Send feedback now. Works with usage counts off; it's the player's own choice to send. The report is saved first,
 /// so it stays in `<data>/reports` when sending fails.
 pub async fn send_feedback(http: &reqwest::Client, db: &Shared, f: Feedback) -> Result<FeedbackSent> {
-    if f.text.trim().is_empty() && f.screenshot.is_none() { return Err(Error::Invalid("Write something first".into())); }
+    if f.text.trim().is_empty() && f.screenshot.is_none() && f.fix.is_none() && f.facts.is_none() { return Err(Error::Invalid("Write something first".into())); }
     use base64::Engine;
     let shot = f.screenshot.as_deref().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.trim_start_matches("data:image/jpeg;base64,")).ok());
     let (mut report, body) = {
         let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
-        let r = feedback_report(&d, &f);
+        let r = feedback_report(&d, &f)?;
         let body = feedback_body(&d, &r, f.screenshot.as_deref());
         (r, body)
     };
@@ -372,7 +405,7 @@ mod tests {
     fn feedback_sends_the_whole_report_and_the_install_id_only_with_usage_on() {
         let db = Db::memory().unwrap();
         let f = Feedback { kind: "idea".into(), text: "  Add a dark grid  ".into(), contact: Some("me@example.com".into()), screen: Some("library".into()), game: Some("zzz".into()), ..Default::default() };
-        let r = feedback_report(&db, &f);
+        let r = feedback_report(&db, &f).unwrap();
         assert_eq!(r.words.as_deref(), Some("  Add a dark grid  "));
         assert_eq!(r.place["game"], json!("zzz"));
         assert_eq!(r.extra["openedAs"], json!("idea"));
@@ -387,6 +420,40 @@ mod tests {
         set(&db, Some(false), None).unwrap();
         let b = feedback_body(&db, &r, None);
         assert_ne!(b["batch"][0]["properties"]["distinct_id"], json!(install_id(&db)));
+    }
+
+    /// "Doesn't work" on a fix sends the fix and nothing else, with or without words.
+    #[test]
+    fn a_report_about_a_fix_holds_only_the_fix() {
+        let db = Db::memory().unwrap();
+        crate::fixlog::note_nothing(&db, "zzz", "m1", "Private name", "ZZZ Mod Fixer", None).unwrap();
+        let id: i64 = db.conn.query_row("SELECT id FROM fix_log", [], |r| r.get(0)).unwrap();
+        db.set_setting("ui.nsfw", "hide").unwrap();
+        let f = Feedback { game: Some("zzz".into()), fix: Some(id), ..Default::default() };
+        let r = feedback_report(&db, &f).unwrap();
+        assert_eq!((&r.extra["openedAs"], &r.extra["fix"]["tool"], &r.extra["fix"]["fix"]), (&json!("fix"), &json!("ZZZ Mod Fixer"), &json!("Ran ZZZ Mod Fixer on the mod")));
+        assert!(r.logs.is_null() && r.settings.is_null() && r.library.is_null() && r.steps.is_empty() && r.errors.is_empty() && r.words.is_none());
+        let sent = feedback_body(&db, &r, None).to_string();
+        assert!(!sent.contains("Private name") && !sent.contains("ui.nsfw"), "{sent}");
+        assert!(feedback_report(&db, &Feedback { fix: Some(id + 1), ..f }).is_err());
+    }
+
+    /// "Doesn't work" in the menu over the game sends what its form showed and nothing else.
+    #[test]
+    fn a_report_from_the_menu_holds_only_its_facts() {
+        let db = Db::memory().unwrap();
+        db.set_setting("ui.nsfw", "hide").unwrap();
+        let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+        let facts = json!({ "what": "A toggle doesn't work", "mod": "Maid", "lastSwitch": [format!("zzz: couldn't write {home}/live.ini")] });
+        let context = Some(crate::reports::Context { steps: vec![json!({ "what": "click" })], ..Default::default() });
+        let f = Feedback { game: Some("zzz".into()), facts: Some(facts), context, ..Default::default() };
+        let r = feedback_report(&db, &f).unwrap();
+        assert_eq!((&r.extra["openedAs"], &r.extra["facts"]["mod"]), (&json!("f7"), &json!("Maid")));
+        assert!(r.logs.is_null() && r.settings.is_null() && r.library.is_null() && r.steps.is_empty() && r.errors.is_empty());
+        assert_eq!(r.words.as_deref(), Some("A toggle doesn't work"));
+        let sent = feedback_body(&db, &r, None).to_string();
+        assert!(sent.contains("%USERPROFILE%/live.ini") && !sent.contains(&home) && !sent.contains("ui.nsfw"), "{sent}");
+        assert_eq!(feedback_report(&db, &Feedback { text: "the jacket stays".into(), ..f }).unwrap().words.as_deref(), Some("the jacket stays"));
     }
 
     #[test]

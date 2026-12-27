@@ -21,7 +21,8 @@ export interface VarInfo { ini: string; var: string; persist: boolean; default: 
 export interface Problem {
   kind: "missing_file" | "bad_ini" | "no_ini" | "no_key" | "missing_section" | "overlap" | "global_trigger"
     | "duplicate_library" | "missing_library" | "missing_orfix" | "old_copy"
-    | "undeclared" | "open_if" | "second_section" | "bad_key" | "old_loader" | string;
+    | "undeclared" | "open_if" | "second_section" | "bad_key" | "old_loader"
+    | "cut_off" | "other_game" | "too_new" | "versions" | "old_scripts" | "harmful" | string;
   detail: string; ini: string | null;
   /** "bad": part of the mod won't show or shows wrong. "warn": may not work, or only in a corner case (a boss, another
    *  skin). "info": harmless, or gachamod couldn't check it. */
@@ -30,7 +31,12 @@ export interface Problem {
   fix: ProblemFix | null;
   /** "missing_file": the names of the missing files ("Body.dds"). */
   files?: string[];
+  /** How this kind of fix went for other players. */
+  votes?: FixVotes | null;
 }
+/** For how many players a fix worked (gacha-core votes.rs). Only there once 10 of them said so. `own`: all of them had it on this very mod.
+ *  `fails`: it didn't work for most of them, so it's never made by itself nor by Fix all. */
+export interface FixVotes { yes: number; no: number; own: boolean; fails: boolean }
 /** "point": in `ini`, the `filename = <from>` lines change to `<to>`, the same file found elsewhere in the mod.
  *  "keep": `ini` stays on and the other `inis` are renamed DISABLED_<name>. Set `ini` to the one to keep.
  *  "off": `ini` is renamed DISABLED_<name> (a copy of a library the loader already loads).
@@ -43,9 +49,12 @@ export interface Problem {
  *  "on": turn on the mod `modId`, a library the mod uses that is installed but off; `to` is the library's name.
  *  "find": search GameBanana for `to`, a library the mod uses that isn't installed.
  *  "page": open the mod's page (an add-on's ini installed without the mod it goes into; the page says which).
- *  "on", "find", "page" and "loader" change no files, so the app makes them itself (problems.ts), not modtools.fix. */
+ *  "version": pick one of `inis`, .pak sets of the mod that are versions of the same thing. `ini` is the one for the game now.
+ *  "allow": the question about the loader programs need (library/CodeAsk.tsx). "mine": the player knows this program. "first": this mod's file goes
+ *  into the game, not another's of the same name.
+ *  "on", "find", "page", "loader", "version", "allow", "mine" and "first" aren't made by modtools.fix: the app does them itself (problems.ts). */
 export interface ProblemFix {
-  kind: "point" | "keep" | "off" | "orfix" | "copies" | "declare" | "endif" | "rename" | "loader" | "on" | "find" | "page" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
+  kind: "point" | "keep" | "off" | "orfix" | "copies" | "declare" | "endif" | "rename" | "loader" | "on" | "find" | "page" | "version" | string; ini: string | null; from: string | null; to: string | null; inis: string[];
   modId?: string | null;
 }
 /** `parts`: the shared parts by their section names ("ZhuYuan.Body.IB (6619364f)"), at most 40. */
@@ -77,7 +86,8 @@ export interface SplitResult {
   notes: string[];
 }
 export interface ConflictGroup { mods: ConflictRef[]; hashes: string[]; character: string | null; ignored?: boolean }
-export interface ModProblems { modId: string; name: string; enabled: boolean; source: ModSource | null; problems: Problem[] }
+/** `votes`: how these fixes went for other players, by kind. `modtools.lint` gives each problem its own. */
+export interface ModProblems { modId: string; name: string; enabled: boolean; source: ModSource | null; problems: Problem[]; votes?: Record<string, FixVotes> }
 export interface HashHit { modId: string; name: string; ini: string; section: string; enabled: boolean }
 
 /** What goes in a .gmod file: "links" (GameBanana links and settings only, a few KB), "unlinked" (links, plus the
@@ -200,7 +210,7 @@ export const modtools = {
   ignoreConflicts: (game: GameId, groups: string[][], on: boolean) => call<void>("conflict_ignore_groups", { game, groups, on }),
   /** Take the shared parts out of one mod. The backup undoes it (backups.restore). */
   dropShared: (game: GameId, id: string, hashes: string[]) => call<Backup>("conflict_drop", { game, id, hashes }),
-  lint: (game: GameId) => call<ModProblems[]>("lint_scan", { game }),
+  lint: async (game: GameId) => (await call<ModProblems[]>("lint_scan", { game })).map(({ votes, ...m }) => (votes ? { ...m, problems: m.problems.map((p) => (p.fix && votes[p.fix.kind] ? { ...p, votes: votes[p.fix.kind] } : p)) } : m)),
   /** Make a fix lint offered. The backup undoes it (backups.restore). */
   fix: (game: GameId, id: string, fix: ProblemFix) => call<Backup>("lint_fix", { game, id, fix }),
   hashLookup: (game: GameId, hash: string) => call<HashHit[]>("hash_lookup", { game, hash }),
@@ -217,8 +227,14 @@ export interface FixSource {
   reviewed: string;
   /** When a run of this fixer was checked on a real broken mod; empty when never. */
   tested: string;
+  /** Where its author takes support; empty when unknown. */
+  support?: string;
 }
-export interface ToolLink { name: string; url: string }
+export interface ToolLink {
+  name: string; url: string;
+  /** Who made it, and the page where they take support. Empty when the fix data doesn't say. */
+  by?: string; support?: string;
+}
 /** What a game update did to one installed mod. */
 export interface ModHealthRow {
   modId: string; name: string; enabled: boolean;
@@ -239,20 +255,62 @@ export interface ModHealthRow {
   reviewed: boolean;
   /** The fix goes in by itself (tools/autoFix.ts, and at an install in gacha-core fixes.rs `at_install`). */
   auto?: boolean;
+  /** Whose hash tables the fix goes by, or went by for a fixed mod: those named beside it (screens/tools/FixCredits.tsx). */
+  credits?: ToolLink[];
+  /** The player said this fix doesn't work on this mod (lib/failedFixes.ts, never from the backend). */
+  failed?: boolean;
+  /** How the fix went for other players. */
+  votes?: FixVotes | null;
 }
 /** A fixer run that didn't fix a mod. `changed` is how many files it changed (0: it found nothing it knows). */
 export interface FixTried { tool: string; at: number; changed: number }
-export interface FixInfo { game: string; currentVersion: string; pairs: number; sources: FixSource[] }
+/** `credits`: the sources that are named beside every fix by their table. */
+export interface FixInfo { game: string; currentVersion: string; pairs: number; sources: FixSource[]; fixer: ToolLink | null; credits?: ToolLink[] }
 export interface FixAll { changed: ModBackup[]; skipped: ModSkip[] }
+/** A fix made or tried on a mod (gacha-core fixlog.rs), for History in Mods > Problems. */
+export interface FixMade {
+  id: number; modId: string;
+  /** The mod's name when it was noted. */
+  name: string;
+  at: number;
+  /** The backup's words ("Fixed Maid for the game update (3 hashes)"). */
+  what: string;
+  /** The fixer that ran; empty for gachamod's own fixes. */
+  tool: string;
+  files: number;
+  /** Restoring it undoes the fix. Null: nothing was changed. */
+  backup: string | null;
+  /** The backup isn't there any more. */
+  gone: boolean;
+  undone: boolean;
+  /** The mod's files moved since, so the backup doesn't fit them. */
+  moved: boolean;
+  /** Restoring this one makes an undone fix again. */
+  redo: string | null;
+  /** The files it touched. */
+  touched: string[];
+  /** Which fix it was, as the players' answers name it. Null for one from before gachamod wrote that down. */
+  fix?: string | null;
+  /** What the player said: it works, or it doesn't. */
+  vote?: boolean | null;
+  /** How it went for other players. */
+  votes?: FixVotes | null;
+}
 
 export const fixes = {
   info: (game: GameId) => call<FixInfo>("fixes_info", { game }),
   health: (game: GameId) => call<ModHealthRow[]>("fixes_health", { game }),
   /** Each changed mod's backup undoes it (backups.restore). */
   apply: (game: GameId, ids: string[]) => call<FixAll>("fixes_apply", { game, ids }),
-  /** Read the hashes that changed after this version came out (curated/fixes.json on GitHub). True: something new, so
-   *  mods are worth checking again. */
-  remoteRefresh: () => call<boolean>("fixes_remote_refresh"),
+  /** Every fix made or tried on the game's mods, newest first. */
+  history: (game: GameId) => call<FixMade[]>("fixes_history", { game }),
+  /** Whether a fix in the history works, as the player saw it in the game. Null takes the answer back. */
+  vote: (game: GameId, id: number, works: boolean | null) => call<void>("fixes_vote", { game, id, works }),
+  /** The mod's last fix, once the game ran and closed since it was made: its details then ask how it went, until it's answered or put away. */
+  question: (game: GameId, modId: string) => call<FixMade | null>("fixes_question", { game, id: modId }),
+  closeQuestion: (game: GameId, id: number) => call<void>("fixes_question_close", { game, id }),
+  /** What a report about a fix that doesn't work says about it (report.feedback with `fix`). */
+  facts: (game: GameId, id: number) => call<Record<string, unknown>>("fixes_facts", { game, id }),
 };
 
 /** A fixer file downloaded from GameBanana or GitHub into the app's fixers folder (crates/gacha-core/src/fixers.rs). */
@@ -279,6 +337,8 @@ export interface FixerQuestion {
   changed: boolean;
   /** gachamod runs as administrator, so the fixer would too. */
   admin: boolean;
+  /** How this version of it went for other players. */
+  votes?: FixVotes | null;
 }
 export interface FixerRequest { toolId: number; fileId: number; tool: string; file: string; url: string; md5?: string | null; source?: string }
 /** What running a fixer on one mod did. Restoring `backup` undoes it; null when it changed nothing. */
@@ -356,6 +416,8 @@ export interface ModKeys {
   modId: string; inis: string[]; keys: KeyEntry[]; onScreen: OnScreenState | string; onScreenNote: string | null;
   /** gachamod changed or turned off some of the author's keys. */
   changed: boolean;
+  /** With "own": the author forgot some keys, and those can be made to wait as well. */
+  left?: boolean;
 }
 export interface KeyTarget { ini: string; section: string; field: string; index: number }
 export interface DrawRef { ini: string; section: string }
@@ -372,7 +434,9 @@ export interface ClashKey {
   /** The automatic "only while on screen" fix can be made for this mod. */
   fixable: boolean;
 }
-export interface KeyClash { label: string; keys: ClashKey[] }
+/** `keys`: only the lines at fault, which work at any time or share the key with another mod of the same character. `others`: mods that
+ *  use the key too and wait until they're on screen, so nothing is wrong with them. */
+export interface KeyClash { label: string; keys: ClashKey[]; others: Array<{ modId: string; name: string }> }
 export interface SectionOutline { section: string; lines: string[] }
 export interface IniOutline { ini: string; namespace: string | null; keys: string[]; sections: SectionOutline[] }
 

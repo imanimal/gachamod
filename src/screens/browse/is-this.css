@@ -1,0 +1,10 @@
+.gb-is-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.gb-is { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); }
+.gb-is > span { flex: 1; min-width: 12rem; }
+.gb-is > .spin { flex: none; min-width: 0; }
+.gb-is-t { display: flex; flex-direction: column; min-width: 0; }
+.gb-is-t b { color: var(--text); font-weight: 650; overflow-wrap: anywhere; }
+.gb-is-t .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-is-pic { flex: none; display: grid; place-items: center; width: 6.4rem; aspect-ratio: 16 / 11; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-3); }
+.gb-is-pic img { width: 100%; height: 100%; object-fit: cover; }
+.gb-is-pic.is-blurred img { filter: blur(14px); }

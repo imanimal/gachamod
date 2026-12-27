@@ -11,6 +11,8 @@ import { LazyImg } from "./LazyImg";
 import { Popover } from "./Popover";
 import { openFeedback } from "../lib/feedback";
 import { t, tn } from "../lib/i18n";
+import type { PadButton } from "../lib/pad";
+import { PadHint, PadKeys, useSearchThere, useYGoesTo } from "./Pad";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -25,35 +27,43 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
    *  while the work a click on it started goes on (lib/clickWait.ts). Pass it for work something else started, or that
    *  starts no backend call or web request. It keeps the focus, and a click on it pulses the ring and starts nothing. */
   busy?: boolean;
+  /** Its work goes on and a press still counts (Cancel): the ring without the grey. */
+  works?: boolean;
   /** How far the busy job is (0..1): the ring fills with it, and a tint fills the button. From `useProgress`
    *  (lib/progress.ts). */
   progress?: number | null;
+  /** The controller's button that presses it, shown on its edge while a controller is in use. */
+  pad?: PadButton;
 };
 
-/** The loading ring on `ref` while it's busy, in its icon's place or over its words. */
-function useRing(ref: RefObject<HTMLElement | null>, busy: boolean, progress: number | null | undefined) {
+/** The loading ring on `ref` while it's busy, in its icon's place or over its words. `free`: it takes presses meanwhile. */
+function useRing(ref: RefObject<HTMLElement | null>, busy: boolean, progress: number | null | undefined, free = false) {
   const ring = useRef<Ring | null>(null);
   useLayoutEffect(() => {
     if (!busy || !ref.current) return;
+    // Cancel that turned into Stopping: the ring that went took the mark along
+    if (!free) ref.current.setAttribute("aria-busy", "true");
     const mine = drawRing(ref.current, null, null);
+    mine.free(free);
     ring.current = mine;
     return () => { ring.current = null; mine.end(false); };
-  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, free]); // eslint-disable-line react-hooks/exhaustive-deps
   // its words can change meanwhile, and the ring goes along
   useLayoutEffect(() => { ring.current?.progress(progress ?? null); });
 }
 
 /** A button with text. `primary` is for the one main action of a screen or dialog. */
-export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, progress, children, className, disabled, type = "button", onClick, ...rest }: BtnProps) {
+export function Button({ variant = "secondary", size = "md", icon, iconRight, busy, works, progress, pad, children, className, disabled, type = "button", onClick, ...rest }: BtnProps) {
   const ref = useRef<HTMLButtonElement>(null);
-  useRing(ref, !!busy, progress);
+  useRing(ref, !!(busy || works), progress, !!works);
   return (
     <button ref={ref} type={type} className={cx("btn", `btn-${variant}`, `btn-${size}`, busy && "busy", className)} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined}
       onClick={busy ? undefined : onClick} {...rest}>
       {icon && <Icon name={icon} />}
       {children !== undefined && <span className="btn-t">{children}</span>}
       {iconRight && <Icon name={iconRight} className="btn-ir" />}
-      {busy && <Fill value={progress} />}
+      {(busy || works) && <Fill value={progress} />}
+      {pad && <PadHint keys={[[pad]]} />}
     </button>
   );
 }
@@ -75,9 +85,9 @@ export function Fill({ value, tone }: { value: number | null | undefined; tone?:
   );
 }
 
-/** An icon-only button. `label` is its tooltip and accessible name. `busy` and `progress` are Button's. */
-export function IconButton({ icon, label, variant = "ghost", size = "md", on, busy, progress, className, disabled, type = "button", onClick, ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean; busy?: boolean; progress?: number | null }) {
+/** An icon-only button. `label` is its tooltip and accessible name. `busy`, `progress` and `pad` are Button's. */
+export function IconButton({ icon, label, variant = "ghost", size = "md", on, busy, progress, pad, className, disabled, type = "button", onClick, ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; variant?: ButtonVariant; size?: Size; on?: boolean; busy?: boolean; progress?: number | null; pad?: PadButton }) {
   const ref = useRef<HTMLButtonElement>(null);
   useRing(ref, !!busy, progress);
   return (
@@ -85,6 +95,7 @@ export function IconButton({ icon, label, variant = "ghost", size = "md", on, bu
       disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={busy ? undefined : onClick} {...rest}>
       <Icon name={icon} />
       <Fill value={progress} />
+      {pad && <PadHint keys={[[pad]]} />}
     </button>
   );
 }
@@ -163,13 +174,13 @@ export function Chip({ on, onClick, onContextMenu, icon, img, count, children, t
 }
 
 export function Segmented<T extends string>({ value, options, onChange, label, size = "md", disabled }:
-  { value: T; options: Array<{ value: T; label: ReactNode; icon?: IconName; title?: string }>; onChange: (v: T) => void; label?: string; size?: Size; disabled?: boolean }) {
+  { value: T; options: Array<{ value: T; label: ReactNode; icon?: IconName; title?: string; /** Drawn behind the words. */ fill?: ReactNode }>; onChange: (v: T) => void; label?: string; size?: Size; disabled?: boolean }) {
   return (
     <div className={cx("seg", `seg-${size}`)} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={cx("seg-o", value === o.value && "on")} disabled={disabled}
+        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={cx("seg-o", value === o.value && "on", !!o.fill && "has-fill")} disabled={disabled}
           onClick={() => onChange(o.value)} title={o.title ?? (typeof o.label === "string" ? o.label : undefined)}>
-          {o.icon && <Icon name={o.icon} />}{o.label !== "" && <span>{o.label}</span>}
+          {o.icon && <Icon name={o.icon} />}{o.label !== "" && <span>{o.label}</span>}{o.fill}
         </button>
       ))}
     </div>
@@ -188,20 +199,26 @@ export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; ta
   );
 }
 
-/** A search box. "/" and Ctrl+F focus it (lib/keys.ts). ArrowDown runs `onDown`, or `onEnter` when there is none,
- *  so it can move to the results. */
+
+/** A search box. "/", Ctrl+F and a controller's Y focus it (lib/keys.ts, lib/gamepad.ts). ArrowDown runs `onDown`, or
+ *  `onEnter` when there is none, so it can move to the results. */
 export function SearchField({ value, onChange, placeholder = t("Search"), onEnter, onDown, autoFocus, className, title }:
   { value: string; onChange: (v: string) => void; placeholder?: string; onEnter?: () => void; onDown?: () => void; autoFocus?: boolean; className?: string; title?: string }) {
+  const box = useRef<HTMLInputElement>(null);
+  useSearchThere();
+  // the key that jumps here, or the controller's while one is in use, in the same place
+  const y = useYGoesTo(box);
   return (
     <label className={cx("search", className)} title={title}>
       <Icon name="search" />
-      <input type="search" value={value} placeholder={placeholder} autoFocus={autoFocus} spellCheck={false}
+      <input ref={box} type="search" value={value} placeholder={placeholder} autoFocus={autoFocus} spellCheck={false}
         onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => {
           if (e.key === "Enter") onEnter?.();
           if (e.key === "ArrowDown" && (onDown ?? onEnter)) { e.preventDefault(); (onDown ?? onEnter)!(); }
           if (e.key === "Escape" && value) { e.stopPropagation(); onChange(""); }
         }} />
-      {value ? <button type="button" className="search-x" aria-label={t("Clear")} title={t("Clear (Esc)")} onClick={() => onChange("")}><Icon name="x" /></button> : <kbd className="search-k">/</kbd>}
+      {value ? <button type="button" className="search-x" aria-label={t("Clear")} title={t("Clear (Esc)")} onClick={() => onChange("")}><Icon name="x" /></button>
+        : y ? <span className="search-pad"><PadKeys keys={[["y"]]} quiet /></span> : <kbd className="search-k">/</kbd>}
     </label>
   );
 }
@@ -299,7 +316,7 @@ export function Select<T extends string>({ label, value, options, onChange, hint
 // ── layout ──
 
 /** The top of every screen: title, a line under it, actions on the right, and optional content below (filters). */
-export function PageHeader({ title, sub, icon, actions, children }: { title: ReactNode; sub?: ReactNode; icon?: IconName; actions?: ReactNode; children?: ReactNode }) {
+export function PageHeader({ title, sub, icon, actions, end, children }: { title: ReactNode; sub?: ReactNode; icon?: IconName; actions?: ReactNode; end?: ReactNode; children?: ReactNode }) {
   // once the page scrolls, a sticky header (the game themes have one) folds to its controls: is-stuck hides the
   // subtitle and keeps rows of chips on one line, so it takes a strip instead of a quarter of the window
   const ref = useRef<HTMLElement>(null);
@@ -314,15 +331,17 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
     let need = 60; // scroll needed before folding: 60 plus the height the fold takes, learned on each fold
     let moving: Animation[] = [];
     const parts = (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)];
+    // by the first control: a folded group may have no box of its own (library.css)
+    const place = (c: HTMLElement) => (c.firstElementChild ?? c).getBoundingClientRect();
     const set = (v: boolean) => {
       for (const a of moving) a.cancel();
       moving = [];
       const h = el.offsetHeight;
       const s = view.scrollTop;
       // where the controls were, so unfolding can carry them from there
-      const controls = parts(":scope > .page-h-row > .page-h-a, :scope > .page-h-more");
+      const controls = parts(":scope > .page-h-row > :is(.page-h-a, .page-h-end), :scope > .page-h-more");
       const top = el.getBoundingClientRect().top;
-      const was = controls.map((c) => c.getBoundingClientRect());
+      const was = controls.map(place);
       const anchor = view.style.overflowAnchor;
       view.style.overflowAnchor = "none";
       el.classList.toggle("is-stuck", v);
@@ -345,7 +364,7 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
       // a control that moved more than the header did (beside the title now) glides from where it was
       const at = el.getBoundingClientRect().top;
       controls.forEach((c, i) => {
-        const r = c.getBoundingClientRect(), w = was[i]!;
+        const r = place(c), w = was[i]!;
         const dx = w.left - r.left, dy = w.top - top - (r.top - at - grew);
         if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) moving.push(c.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], opts));
       });
@@ -371,6 +390,7 @@ export function PageHeader({ title, sub, icon, actions, children }: { title: Rea
           <h1>{icon && <Icon name={icon} />}<span>{title}</span></h1>
           {sub && <p className="page-h-sub">{sub}</p>}
         </div>
+        {end && <div className="page-h-end">{end}</div>}
         {actions && <div className="page-h-a">{actions}</div>}
       </div>
       {children && <div className="page-h-more">{children}</div>}
@@ -449,13 +469,13 @@ export function Waiting({ what, hold, className, children }: { what: string; hol
   const s = useElapsed(since);
   const running = useActivity()[0];
   const long = s * 1000 >= STUCK_MS;
-  const fault = !hold && !running;
-  const why = hold ?? (running ? t("It's waiting on this: {what}. {hold}", { what: running.what, hold: running.hold })
+  const fault = hold === undefined && !running;
+  const why = hold ?? (running ? running.hold
     : t("Nothing is running in the background, so this may be a fault in gachamod. Go to another page and back, or send feedback."));
   return (
     <div className={cx("waiting", className)} role="status" aria-live="polite" aria-busy="true">
       <p className="waiting-t"><Spinner /><span>{what}{s >= 3 ? ` (${seconds(s)})` : ""}</span></p>
-      {long && <p className="waiting-hold">{why}</p>}
+      {long && why && <p className="waiting-hold">{why}</p>}
       {long && fault && <Button size="sm" icon="help" onClick={() => openFeedback({ text: t("Stuck on \"{what}\" for {time}.", { what, time: seconds(s) }) })}>{t("Send feedback")}</Button>}
       {children}
     </div>
@@ -580,7 +600,7 @@ export function Dialog({ title, icon, onClose, children, footer, size = "md", lo
       <section ref={box} className={cx("dialog", `dialog-${size}`, className)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} style={{ outline: "none" }}>
         <header className="dialog-h">
           <h2 id={titleId}>{icon && <Icon name={icon} />}<span>{title}</span></h2>
-          <IconButton icon="x" label={locked ?? t("Close (Esc)")} onClick={close} disabled={!!locked} />
+          <IconButton icon="x" label={locked ?? t("Close (Esc)")} onClick={close} disabled={!!locked} pad={locked ? undefined : "b"} />
         </header>
         <div className="dialog-b">{children}</div>
         {footer && <footer className="dialog-f">{footer}</footer>}
@@ -641,7 +661,7 @@ function LayerDrawer({ title, onClose, children, footer, width = "min(46rem, 92v
         <header className="drawer-h">
           <h2 id={titleId}>{title}</h2>
           {actions}
-          <IconButton icon="x" label={t("Close (Esc)")} onClick={close} />
+          <IconButton icon="x" label={t("Close (Esc)")} onClick={close} pad="b" />
         </header>
         <div className="drawer-b">{children}</div>
         {footer && <footer className="drawer-f">{footer}</footer>}

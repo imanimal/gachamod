@@ -115,10 +115,16 @@ pub fn skip_key(key: &str) -> bool {
         || k.ends_with(".profilevarspending")
         || k.starts_with("app.updatecheckedat")
         || k == "onboarded"
-        || matches!(k.as_str(), "games.remote" | "fixes.remote")
+        // what gachamod read from GitHub (patches.rs): from there or not at all
+        || matches!(k.as_str(), "games.remote" | "fixes.remote") || k.starts_with("patches.") || k.starts_with("votes.")
         // the folders linked extensions run from, and the command that starts games on Linux: from someone else's file
-        // either one would run their code. The telemetry id belongs to one install
-        || matches!(k.as_str(), "extensions.state" | "linux.runner" | "telemetry.id")
+        // either one would run their code. The ids belong to one install: with another's, gachamod would take the other's mods
+        // in a game for its own (paks.rs)
+        || matches!(k.as_str(), "extensions.state" | "linux.runner" | "telemetry.id" | "paks.library")
+        // each of these is a yes to a warning about the player's account: only the player gives it, on this PC
+        || matches!(k.as_str(), "nte.loader" | "nte.anomaly" | "nte.anomalyunfit" | "sp.silverium" | "gi.fpscap") || k.ends_with(".programs") || k.ends_with(".programsfirst") || k.ends_with(".reshade") || k.ends_with(".optiscaler")
+        // who the player is (reports.rs `secret` leaves out the same)
+        || k.starts_with("account.") || k == "player"
 }
 
 /// The game id a key belongs to ("zzz.oneSkin" -> ("zzz", "oneSkin")).
@@ -311,7 +317,7 @@ fn plan(db: &Db, file: &SettingsFile) -> Result<Plan> {
         let mut next = cur.clone();
         let take = |v: &Option<String>, slot: &mut Option<String>, what: &str, s: &mut ImportSummary| -> bool {
             let Some(p) = v.as_ref().map(|p| p.trim()).filter(|p| !p.is_empty()) else { return false };
-            if network_path(p) || !Path::new(p).exists() { s.skipped_paths.push(format!("{} {what}: {p}", def.name)); return false; }
+            if network_path(p) || !Path::new(p).exists() || !crate::sandbox::allows(Path::new(p)) { s.skipped_paths.push(format!("{} {what}: {p}", def.name)); return false; }
             if slot.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(p)) { return false; }
             *slot = Some(p.to_string());
             true
@@ -624,6 +630,16 @@ mod tests {
         assert_eq!(read_file(&path).unwrap().games, f.games);
     }
 
+    const RISKS: [&str; 7] = ["nte.loader", "nte.anomaly", "nte.programs", "sp.silverium", "sp.reshade", "zzz.reshade", "nte.optiscaler"];
+    #[test]
+    fn a_file_to_share_says_nothing_about_its_player() {
+        let t = Tmp::new("who");
+        let db = setup(&t.0);
+        for k in RISKS.into_iter().chain(["account.gbUser", "player", "paks.library"]) { db.set_setting(k, "1").unwrap(); }
+        let f = serde_json::to_string(&export(&db, true, &BTreeMap::new()).unwrap()).unwrap();
+        for w in ["gbUser", "silverium", "anomaly", "reshade", "optiscaler", "\"player\"", "paks.library"] { assert!(!f.contains(w), "{w}"); }
+    }
+
     #[test]
     fn import_never_plants_commands_or_network_pictures() {
         let t = Tmp::new("launch");
@@ -643,9 +659,12 @@ mod tests {
         std::fs::write(&planted, b"MZ").unwrap();
         std::fs::create_dir_all(t.0.join("planted_Data")).unwrap();
         f.games.push(GameSetup { id: "pgr".into(), game_dir: Some(s(&planted)), ..Default::default() });
-        f.settings.insert("games.remote".into(), "{}".into());
+        for k in ["games.remote", "patches.rules", "patches.state"] { f.settings.insert(k.into(), "{}".into()); }
         f.settings.insert("extensions.state".into(), r#"{"notes":{"on":true,"path":"C:\\notes"}}"#.into());
         f.settings.insert("linux.runner".into(), "calc".into());
+        for k in RISKS { let (g, key) = k.split_once('.').unwrap(); f.settings.insert(k.into(), "1".into());
+            match f.games.iter_mut().find(|s| s.id == g) { Some(s) => { s.settings.insert(key.into(), "1".into()); } None => f.games.push(GameSetup { id: g.into(), settings: [(key.to_string(), "1".to_string())].into(), ..Default::default() }) } }
+        f.settings.insert("account.gbUser".into(), r#"{"id":1}"#.into());
         f.settings.insert("telemetry.usage".into(), "1".into());
         f.settings.insert("telemetry.crashes".into(), "0".into());
         f.settings.insert("xxmi.root".into(), "//203.0.113.5/s/XXMI".into());
@@ -667,7 +686,7 @@ mod tests {
         assert!(done.skipped_paths.contains(&"Zenless Zone Zero after-load command: calc".to_string()), "{:?}", done.skipped_paths);
         assert!(done.skipped_paths.contains(&"Icon of Summer: \\\\203.0.113.5\\s\\a.png".to_string()), "{:?}", done.skipped_paths);
         assert!(done.skipped_paths.contains(&"Banner of Summer: //203.0.113.5/s/b.png".to_string()), "{:?}", done.skipped_paths);
-        for k in ["games.remote", "extensions.state", "linux.runner", "telemetry.usage"] { assert_eq!(db.setting(k).unwrap(), None, "{k}"); }
+        for k in RISKS.into_iter().chain(["games.remote", "patches.rules", "patches.state", "extensions.state", "linux.runner", "telemetry.usage", "account.gbUser"]) { assert_eq!(db.setting(k).unwrap(), None, "{k}"); }
         assert_eq!(db.setting("telemetry.crashes").unwrap().as_deref(), Some("0"));
         assert_eq!((games::paths(&db, "zzz").unwrap().importer_dir, db.setting("xxmi.root").unwrap()), (loader, root), "no folder on another computer");
         assert_eq!(done.skipped_paths.iter().filter(|p| p.contains("203.0.113.5")).count(), 4, "{:?}", done.skipped_paths);
@@ -718,6 +737,8 @@ mod tests {
         let before = snapshot(&db, &BTreeMap::from([("gm.scheme".into(), "dark".into())])).unwrap();
         let pv = preview(&db, &f).unwrap();
         assert_eq!(db.setting("ui.nsfw").unwrap().as_deref(), Some("show"), "a preview changes nothing");
+        let in_sandbox = crate::sandbox::with_root(&t.0.join("sandbox"), || preview(&db, &f).unwrap());
+        assert!(in_sandbox.skipped_paths.contains(&format!("Zenless Zone Zero game folder: {}", s(&other_game))), "a sandbox copy leaves the PC's folders out: {:?}", in_sandbox.skipped_paths);
         assert_eq!(pv.missing_mods, 1);
         assert!(pv.skipped_paths.iter().any(|p| p.contains("Q:\\Nowhere\\GIMI")));
         assert!(pv.skipped_paths.iter().any(|p| p.contains("Q:\\Nowhere\\XXMI")));

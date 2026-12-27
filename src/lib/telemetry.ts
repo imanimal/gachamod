@@ -38,10 +38,10 @@ function noteCall(cmd: string, args: Record<string, unknown>) {
   }
 }
 
-/** A backend command failed: one line in the log. */
+/** A backend command failed: one line in the log. A game that isn't set up yet is no fault: the first start looks at every one of them. */
 function noteFailure(cmd: string, e: unknown) {
   if (UNCOUNTED.has(cmd)) return;
-  log("warn", `${cmd} failed: ${e instanceof Error ? e.message : `${errorKind(e)}: ${errorText(e)}`}`);
+  log(errorKind(e) === "not_set_up" ? "info" : "warn", `${cmd} failed: ${e instanceof Error ? e.message : `${errorKind(e)}: ${errorText(e)}`}`);
 }
 
 export function log(level: "info" | "warn" | "error", text: string) {

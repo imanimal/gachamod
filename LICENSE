@@ -16,6 +16,12 @@ Some files have their own licence and are not covered by this one:
   extensions-repo/LICENSE, so people can copy the examples into their own extensions.
 - Fix data credited in crates/gacha-core/data/fixes keeps the licence of its source,
   listed in each file's "sources".
+- The translator in src/lib/bergamot is Mozilla's, under the Mozilla Public License 2.0.
+- The plugin in third-party/anomaly is Anomaly's, with changes, under the GNU Affero
+  General Public License 3.0 (the LICENSE file in there).
+- The runtime in third-party/silverium is Silverium's, with changes, in the public domain
+  (CC0 1.0), and has MinHook in it, under the BSD 2-Clause licence (both files in there).
+- Everything else other people made is in THIRD-PARTY-NOTICES.md, with its licence.
 
 
 Attribution-NoDerivatives 4.0 International

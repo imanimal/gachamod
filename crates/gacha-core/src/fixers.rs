@@ -74,7 +74,7 @@ fn folder_name(name: &str, fallback: &str) -> String {
 /// The fixers downloaded for a game, oldest first. Ones whose files were deleted since are left out.
 pub fn list(data_dir: &Path, game: &str) -> Result<Vec<FixerFile>> {
     let path = root(data_dir, game)?.join(LIST);
-    let all: Vec<FixerFile> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let all: Vec<FixerFile> = crate::xxmi::read_own(&path)?;
     Ok(all.into_iter().filter(|f| Path::new(&f.main).exists()).map(|mut f| { f.window = is_window_exe(Path::new(&f.main)); f.size = dir_size(Path::new(&f.dir)); f }).collect())
 }
 
@@ -89,7 +89,7 @@ fn dir_size(dir: &Path) -> u64 {
 pub fn remove(data_dir: &Path, game: &str, file_id: u64) -> Result<()> {
     let base = root(data_dir, game)?;
     let path = base.join(LIST);
-    let mut all: Vec<FixerFile> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut all: Vec<FixerFile> = crate::xxmi::read_own(&path)?;
     let Some(at) = all.iter().position(|f| same_id(f.file_id, file_id)) else {
         return Err(Error::Invalid("That fixer isn't downloaded any more".into()));
     };
@@ -267,11 +267,18 @@ fn link_id(s: &str) -> u64 {
     u64::from_le_bytes(h[..8].try_into().unwrap_or_default())
 }
 
-/// The Windows program of a release: an .exe, else a zip that names Windows, else any zip.
-fn windows_asset(assets: &[Asset]) -> Option<&Asset> {
+/// Wuwa Mod Fixer. Beside the program with a window, its releases have one for the command line (`WUWA_CLI`), which takes the
+/// mod's folder as an argument and asks nothing. Without arguments it only prints an error.
+const WUWA: &str = "https://github.com/Moonholder/Wuwa_Mod_Fixer";
+const WUWA_CLI: &str = "wuwa-mod-cli";
+
+/// The Windows program of a release: an .exe, else a zip that names Windows, else any zip. One for the command line only for
+/// a fixer whose arguments gachamod knows (`arguments`): `cli`.
+fn windows_asset(assets: &[Asset], cli: bool) -> Option<&Asset> {
     let n = |a: &Asset| a.name.to_ascii_lowercase();
     let not_other = |a: &&Asset| !["linux", "mac", "darwin", "arm64"].iter().any(|o| n(a).contains(o));
-    assets.iter().filter(not_other).find(|a| n(a).ends_with(".exe"))
+    let exe = |want: bool| assets.iter().filter(not_other).find(|a| n(a).ends_with(".exe") && n(a).split(['-', '_', '.']).any(|w| w == "cli") == want);
+    exe(cli).or_else(|| exe(!cli))
         .or_else(|| assets.iter().filter(not_other).find(|a| n(a).ends_with(".zip") && n(a).contains("win")))
         .or_else(|| assets.iter().filter(not_other).find(|a| n(a).ends_with(".zip")))
 }
@@ -295,7 +302,7 @@ pub async fn fetch_github(http: &reqwest::Client, data_dir: &Path, game: &str, s
         }
         if !r.status().is_success() { return Err(Error::Site { site: "GitHub".into(), status: r.status().as_u16(), message: format!("{tool}'s newest release didn't come") }); }
         let rel: Release = r.json().await.map_err(|e| Error::Decode(e.to_string()))?;
-        let a = windows_asset(&rel.assets).ok_or_else(|| Error::Invalid(format!("{tool}'s newest release has no Windows program")))?;
+        let a = windows_asset(&rel.assets, source == WUWA).ok_or_else(|| Error::Invalid(format!("{tool}'s newest release has no Windows program")))?;
         (a.browser_download_url.clone(), a.name.clone(), a.id)
     };
     if let Some(f) = list(data_dir, game)?.into_iter().find(|f| f.file_id == id && f.source == source) { return Ok(f); }
@@ -407,8 +414,55 @@ fn answers_version(python: &Path) -> bool {
 
 struct Ran { window: bool, stopped: bool, output: String }
 
-/// Start a fixer in `cwd` and wait for it. A console program runs hidden: its questions get the folder and then Enter.
-fn launch(fixer: &mut Cleared, cwd: &Path, tool: &str) -> Result<Ran> {
+/// What a fixer is started with. Nearly all take nothing and work on the folder they run in. Wuwa Mod Fixer's command line
+/// takes that folder. Its newest kind of texture fix needs loader files 1.3.3 (its readme), so with older or unknown ones it
+/// gets the switch for the older kind.
+fn arguments(fixer: &FixerFile, dir: &Path, loader: Option<[u32; 3]>) -> Vec<std::ffi::OsString> {
+    let name = Path::new(&fixer.main).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if fixer.source != WUWA || !name.starts_with(WUWA_CLI) { return Vec::new(); }
+    let mut out = vec!["--path".into(), dir.into()];
+    if loader.is_none_or(|v| v < [1, 3, 3]) { out.push("--no-dhash".into()); }
+    out
+}
+
+/// A folder reached through a folder named Mods. Fix All Character Mods and others refuse to work anywhere else, and a player's
+/// Mods folder can have any name. The link goes when this is dropped; what it leads to stays.
+struct UnderMods { dir: PathBuf, link: Option<PathBuf> }
+
+impl UnderMods {
+    fn of(dir: &Path, data_dir: &Path) -> UnderMods {
+        let as_is = UnderMods { dir: dir.to_path_buf(), link: None };
+        if dir.to_string_lossy().contains("Mods") { return as_is; }
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let up = data_dir.join("fixers").join(format!(".run-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let link = up.join("Mods");
+        if std::fs::create_dir_all(&up).is_err() { return as_is; }
+        if link_to(&link, dir) { UnderMods { dir: link.clone(), link: Some(link) } } else { let _ = std::fs::remove_dir(&up); as_is }
+    }
+}
+
+impl Drop for UnderMods {
+    fn drop(&mut self) {
+        // remove_dir takes a link away, never what it points at
+        if let Some(l) = &self.link { let _ = std::fs::remove_dir(l); if let Some(up) = l.parent() { let _ = std::fs::remove_dir(up); } }
+    }
+}
+
+/// Make `link` lead to the folder `to`. A junction on Windows, which needs no administrator.
+#[cfg(windows)]
+fn link_to(link: &Path, to: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    let mut c = std::process::Command::new("cmd");
+    // the paths come from variables: a mod's folder can have an & or a % in its name
+    c.env("GACHAMOD_LINK", link).env("GACHAMOD_TO", to).raw_arg("/D /V:OFF /S /C \"mklink /J \"%GACHAMOD_LINK%\" \"%GACHAMOD_TO%\"\"");
+    c.creation_flags(0x0800_0000).output().is_ok_and(|o| o.status.success())
+}
+#[cfg(not(windows))]
+fn link_to(link: &Path, to: &Path) -> bool { std::os::unix::fs::symlink(to, link).is_ok() }
+
+/// Start a fixer in `cwd` with `args` and wait for it. A console program runs hidden: its questions get the folder and then
+/// Enter.
+fn launch(fixer: &mut Cleared, cwd: &Path, args: &[std::ffi::OsString], tool: &str) -> Result<Ran> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let main = &fixer.main.clone();
@@ -440,7 +494,10 @@ fn launch(fixer: &mut Cleared, cwd: &Path, tool: &str) -> Result<Ran> {
         }
         _ => return Err(no_start(main, tool)),
     };
-    cmd.current_dir(cwd);
+    cmd.args(args).current_dir(cwd);
+    // what it prints goes to a file, which Python writes in the PC's old code page: a mod's name in another script would
+    // stop it halfway
+    cmd.env("PYTHONUTF8", "1");
     // Python (a .bat can start it too) leaves no __pycache__ in the fixer's folder: new programs there ask the player again
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -511,6 +568,9 @@ fn fixer_of(data_dir: &Path, game: &str, file_id: u64) -> Result<FixerFile> {
     list(data_dir, game)?.into_iter().find(|f| same_id(f.file_id, file_id)).ok_or_else(gone)
 }
 
+/// The name of a fixer's file in what players say about it (votes.rs).
+fn name_of(game: &str, f: &FixerFile) -> Option<String> { Some(format!("{}@{}", crate::fixes::fixer_name(game, &f.source, f.tool_id)?, f.file_id)) }
+
 /// A mod with every file copied, ready for a fixer.
 struct Readied { m: crate::model::ModEntry, dir: PathBuf, before: Snapshot, backup: crate::backups::Backup }
 
@@ -529,15 +589,17 @@ fn ready(shared: &crate::db::Shared, game: &str, mod_id: &str, tool: &str) -> Re
 }
 
 /// Measure what the fixer did to a mod: the backup keeps only what changed, and the run is remembered.
-fn settle(shared: &crate::db::Shared, game: &str, r: Readied, after: &Snapshot, tool: &str, stopped: bool, output: &str) -> Result<FixerRun> {
+fn settle(shared: &crate::db::Shared, game: &str, r: Readied, after: &Snapshot, fixer: &FixerFile, stopped: bool, output: &str) -> Result<FixerRun> {
+    let (tool, name) = (fixer.tool.as_str(), name_of(game, fixer));
     let (touched, created) = diff(&r.before, after);
     // a fixer that saves every file again changes their times, not their bytes: keep copies of the ones it changed
     let copies = crate::backups::folder(&*lock(shared)?, &r.backup.id);
     let changed = crate::backups::differing(&copies, &r.dir, &touched);
     let n = changed.len() + created.len();
-    let backup = crate::backups::keep_only(&*lock(shared)?, r.backup, &changed, &created)?;
+    let backup = { let db = lock(shared)?; crate::backups::keep_only(&db, r.backup, &changed, &created)?.map(|b| crate::backups::known_as(&db, b, name.clone())) };
     if backup.is_some() && r.m.loaded() { crate::devtools::mark_changed(game); }
     let _ = crate::fixes::note_attempt(&*lock(shared)?, game, &r.m.id, tool, n);
+    if backup.is_none() { let _ = crate::fixlog::note_nothing(&*lock(shared)?, game, &r.m.id, &r.m.name, tool, name.as_deref()); }
     crate::logs::info(format!("Ran {tool} on {}: {n} files changed{}", r.m.name, if stopped { ", stopped at the time limit" } else { "" }));
     Ok(FixerRun { mod_id: r.m.id.clone(), name: r.m.name.clone(), backup, changed: n, stopped, output: output.into(), ..Default::default() })
 }
@@ -671,6 +733,7 @@ fn watch_changes(dir: &Path) -> Option<(notify::RecommendedWatcher, std::sync::m
 /// player hasn't said yes to is refused (`Error::AskFirst`) before anything is copied.
 pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_id: &str) -> Result<FixerRun> {
     let fixer = fixer_of(data_dir, game, file_id)?;
+    crate::fixes::may_run(game, &fixer.tool, fixer.tool_id, &fixer.source)?;
     if fixer.window {
         // started on this one mod, so it runs even when the mod is excluded from automatic fixes
         let runs = run_on_mods(shared, data_dir, game, file_id, &[mod_id.to_string()], Some(mod_id))?;
@@ -678,7 +741,10 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
     }
     let mut cleared = clear(data_dir, &fixer)?;
     let r = ready(shared, game, mod_id, &fixer.tool)?;
-    let mut ran = match launch(&mut cleared, &r.dir, &fixer.tool) {
+    let loader = { let root = lock(shared)?.setting("xxmi.root")?; crate::xxmi::loader_version(root.as_deref().filter(|s| !s.is_empty())) };
+    let place = UnderMods::of(&r.dir, data_dir);
+    let args = arguments(&fixer, &place.dir, loader);
+    let mut ran = match launch(&mut cleared, &place.dir, &args, &fixer.tool) {
         Ok(ran) => ran,
         Err(e) => { trim(shared, r.backup, &r.dir, &r.before); return Err(e); }
     };
@@ -686,18 +752,18 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
     let alone = walkdir::WalkDir::new(&fixer.dir).into_iter().flatten().filter(|e| e.file_type().is_file()).count() == 1;
     // a copy run from inside the mod would load the mod's own DLLs, Python modules or scripts, so a mod that ships
     // any of those only gets the normal run
-    if after == r.before && !ran.window && alone && !r.before.keys().any(|k| runnable(k)) {
+    if after == r.before && args.is_empty() && !ran.window && alone && !r.before.keys().any(|k| runnable(k)) {
         if let Some(name) = cleared.main.file_name() {
             let copy = r.dir.join(name);
             if !copy.exists() {
-                let again = cleared.copy_into(&r.dir).and_then(|mut c| launch(&mut c, &r.dir, &fixer.tool));
+                let again = cleared.copy_into(&r.dir).and_then(|mut c| launch(&mut c, &r.dir, &[], &fixer.tool));
                 remove_soon(&copy);
                 if let Ok(x) = again { ran = x; }
                 after = snapshot(&r.dir);
             }
         }
     }
-    settle(shared, game, r, &after, &fixer.tool, ran.stopped, &ran.output)
+    settle(shared, game, r, &after, &fixer, ran.stopped, &ran.output)
 }
 
 /// Run a fixer once for several mods. This is for a fixer with a window of its own: it works through the whole Mods
@@ -711,6 +777,7 @@ pub fn run_on_mod(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_
 /// back once the run is done. Refused like `run_on_mod` when the player hasn't said yes to the fixer.
 pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file_id: u64, mod_ids: &[String], by_hand: Option<&str>) -> Result<Vec<FixerRun>> {
     let fixer = fixer_of(data_dir, game, file_id)?;
+    crate::fixes::may_run(game, &fixer.tool, fixer.tool_id, &fixer.source)?;
     let all = crate::library::list(&*lock(shared)?, game)?;
     let excluded = |id: &str| by_hand != Some(id) && all.iter().any(|m| m.id == id && m.no_auto_fix);
     let wanted: Vec<&String> = mod_ids.iter().filter(|id| !excluded(id)).collect();
@@ -743,7 +810,7 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
         let watch = crate::games::mods_dir(&*lock(shared)?, game).unwrap_or_else(|_| first_dir.clone());
         launch_window(&mut cleared, &first_dir, &fixer.tool, &watch).map(|()| (false, String::new()))
     } else {
-        launch(&mut cleared, &first_dir, &fixer.tool).map(|ran| (ran.stopped, ran.output))
+        launch(&mut cleared, &first_dir, &[], &fixer.tool).map(|ran| (ran.stopped, ran.output))
     };
     let (stopped, output) = match started {
         Ok(x) => x,
@@ -758,7 +825,7 @@ pub fn run_on_mods(shared: &crate::db::Shared, data_dir: &Path, game: &str, file
     for r in readied {
         let after = snapshot(&r.dir);
         let (mod_id, name) = (r.m.id.clone(), r.m.name.clone());
-        match settle(shared, game, r, &after, &fixer.tool, stopped, &output) {
+        match settle(shared, game, r, &after, &fixer, stopped, &output) {
             Ok(run) => out.push(run),
             // one mod whose backup couldn't be finished doesn't hide what the fixer did to the others
             Err(e) if mod_ids.len() > 1 => out.push(FixerRun { mod_id, name, stopped, output: e.to_string(), ..Default::default() }),
@@ -818,7 +885,7 @@ mod tests {
         allow(d.path(), "zzz", 1, &question(d.path(), "zzz", 1).unwrap().unwrap().print).unwrap();
         let m = d.path().join("Ellen");
         std::fs::create_dir_all(&m).unwrap();
-        let r = launch(&mut clear(d.path(), &fixer).unwrap(), &m, "Fix").unwrap();
+        let r = launch(&mut clear(d.path(), &fixer).unwrap(), &m, &[], "Fix").unwrap();
         assert!(!r.stopped && !r.window);
         assert_eq!(std::fs::read_to_string(m.join("fixed.txt")).unwrap().trim(), "fixed");
         assert_eq!(std::fs::read_to_string(m.join("where.txt")).unwrap().trim(), m.display().to_string());
@@ -827,10 +894,45 @@ mod tests {
     #[test]
     fn release_programs_for_windows() {
         let a = |id, name: &str| Asset { id, name: name.into(), browser_download_url: String::new() };
-        assert_eq!(windows_asset(&[a(1, "fixer-linux.zip"), a(2, "fixer.exe")]).unwrap().id, 2);
-        assert_eq!(windows_asset(&[a(1, "src.zip"), a(2, "fixer-windows.zip")]).unwrap().id, 2);
-        assert!(windows_asset(&[a(1, "fixer-macos.zip")]).is_none());
+        let id = |l: &[Asset], cli| windows_asset(l, cli).map(|a| a.id);
+        assert_eq!(id(&[a(1, "fixer-linux.zip"), a(2, "fixer.exe")], false), Some(2));
+        assert_eq!(id(&[a(1, "src.zip"), a(2, "fixer-windows.zip")], false), Some(2));
+        assert_eq!(id(&[a(1, "fixer-macos.zip")], false), None);
+        // Wuwa Mod Fixer's release lists its command line first
+        let wuwa = [a(1, "update.json"), a(2, "wuwa-mod-cli_v4.0.1.exe"), a(3, "Wuwa_Mod_Fixer_v4.0.1.exe")];
+        assert_eq!((id(&wuwa, true), id(&wuwa, false)), (Some(2), Some(3)));
+        assert_eq!(id(&wuwa[2..], true), Some(3), "a release without it: the window");
         assert_eq!(link_id("https://github.com/a/b"), link_id("https://github.com/a/b"));
+    }
+
+    #[test]
+    fn only_wuwa_mod_fixer_gets_arguments() {
+        let f = |source: &str, main: &str| FixerFile { source: source.into(), main: main.into(), ..Default::default() };
+        let args = |f: &FixerFile, loader| arguments(f, Path::new("D:/Mods/Zani"), loader).iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let cli = f(WUWA, "C:/x/wuwa-mod-cli_v4.0.1.exe");
+        assert_eq!(args(&cli, Some([1, 4, 6])), ["--path", "D:/Mods/Zani"]);
+        for old in [Some([1, 3, 2]), None] { assert_eq!(args(&cli, old), ["--path", "D:/Mods/Zani", "--no-dhash"]); }
+        assert!(args(&f(WUWA, "C:/x/Wuwa_Mod_Fixer_v4.0.1.exe"), Some([1, 4, 6])).is_empty(), "the one with a window");
+        assert!(args(&f("", "C:/x/wuwa-mod-cli.exe"), None).is_empty(), "a file of that name from somewhere else");
+    }
+
+    #[test]
+    fn a_mod_outside_mods_is_reached_through_a_folder_named_mods() {
+        let d = tempfile::tempdir().unwrap();
+        let ellen = d.path().join("zzz skins").join("Ellen & 100%");
+        std::fs::create_dir_all(&ellen).unwrap();
+        std::fs::write(ellen.join("mod.ini"), "x").unwrap();
+        let at = UnderMods::of(&ellen, d.path());
+        assert!(at.dir != ellen && at.dir.ends_with("Mods"));
+        std::fs::write(at.dir.join("new.txt"), "from the fixer").unwrap();
+        let up = at.dir.parent().unwrap().to_path_buf();
+        drop(at);
+        assert!(!up.exists(), "the link goes");
+        assert_eq!(std::fs::read_to_string(ellen.join("new.txt")).unwrap(), "from the fixer");
+        assert!(ellen.join("mod.ini").is_file(), "the mod stays");
+        let inside = d.path().join("Mods").join("Ellen");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert_eq!(UnderMods::of(&inside, d.path()).dir, inside);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 // Put back restores them at once and Delete removes them for good. After that only a short record is left, and
 // Download again gets it from GameBanana; the backend brings back its name, character, tags, notes, options and
 // profile places when it installs. Forget drops the record. The route value stays "archive".
+// The copy an update replaced changes places with the new one when it's put back, so nothing is there twice.
 // A mod with files still here and no GameBanana link can't be downloaded again, so deleting it follows
 // "trash.unsourced": ask (Recycle Bin or delete for good, with Remember my choice), or do one without asking.
 // Several can be selected (Ctrl+click, Shift+click, Ctrl+A) and put back, downloaded or deleted together from the bar
@@ -9,7 +10,7 @@
 // removed, size) and sorts it (when removed, size, name), the header's search included. Owner: LIBRARY area.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorEnglish, errorText, library, shell, type ArchiveEntry, type GameId } from "../../lib/api";
-import { queueLatest } from "../../lib/gamebanana";
+import { isAbort, queueLatest } from "../../lib/gamebanana";
 import { record } from "../../lib/history";
 import { useAdult } from "../../lib/adult";
 import { pictureOf } from "./Preview";
@@ -33,6 +34,8 @@ import { FolderLine, ListBar, ageFits, ageOptions, sizeFits, sizeOptions, sortLi
 
 const FORGET_AFTER = 7000;
 
+/** "11/3/2026", or the time for files that go today. */
+const untilWhen = (secs: number) => (secs - Date.now() / 1000 < 86400 ? new Date(secs * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : new Date(secs * 1000).toLocaleDateString());
 /** Files still on the PC and no GameBanana link: nothing can download them again. */
 const unsourced = (e: ArchiveEntry) => e.trashId !== null && !e.source;
 
@@ -123,7 +126,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     if (!keys.length) return;
     setLeaving((s) => { const n = new Set(s); keys.forEach((k) => n.add(k)); return n; });
     for (const k of keys) pending.current.set(k, window.setTimeout(() => commit([k]), FORGET_AFTER));
-    toast(keys.length === 1 ? t("Forgot the mod") : tn(keys.length, "Forgot {n} mod", "Forgot {n} mods"), false, {
+    toast(keys.length === 1 ? t("Took the mod off the list") : tn(keys.length, "Took {n} mod off the list", "Took {n} mods off the list"), false, {
       label: t("Undo"),
       run: () => {
         for (const k of keys) { window.clearTimeout(pending.current.get(k)); pending.current.delete(k); }
@@ -165,30 +168,32 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     setBusy(e.key);
     try {
       if (e.trashId !== null) {
+        const swaps = e.reason === "replaced" && (await library.list(game)).some((m) => m.id === e.modId);
         const ch = await library.trashRestore(e.trashId);
         publish(game, ch);
         let ids = ch.changed.map((m) => m.id);
+        const fromTrash = async () => {
+          const tr = (await library.trash(game)).find((x) => ids.includes(x.modId));
+          if (!tr) throw new Error(t("The mod's files aren't in the trash anymore"));
+          const c = await library.trashRestore(tr.id);
+          publish(game, c);
+          ids = c.changed.map((m) => m.id);
+        };
         record({
           label: t("Put back {mod}", { mod: e.name }),
           brief: t("Put the mod back"),
-          undo: async () => { const c = await library.remove(game, ids); publish(game, c); },
-          redo: async () => {
-            const tr = (await library.trash(game)).find((x) => ids.includes(x.modId));
-            if (!tr) throw new Error(t("The mod's files aren't in the trash anymore"));
-            const c = await library.trashRestore(tr.id);
-            publish(game, c);
-            ids = c.changed.map((m) => m.id);
-          },
+          undo: swaps ? fromTrash : async () => { const c = await library.remove(game, ids); publish(game, c); },
+          redo: fromTrash,
         });
         void load();
       } else if (e.source) {
-        const item = await queueLatest(game, e.source.modId);
+        const item = await queueLatest(game, e.source.modId, undefined, e.source.fileName);
         if (item) toast(t("Downloading the mod. The settings come back when it installs"), false, showDownloads());
         else toast(t("The mod has no files left on GameBanana"), true);
       } else {
         toast(t("The mod's files are gone and it didn't come from GameBanana, so there's nothing to download"), true);
       }
-    } catch (err) { toast(errorText(err), true); }
+    } catch (err) { if (!isAbort(err)) toast(errorText(err), true); }
     finally { setBusy(null); }
   };
 
@@ -204,7 +209,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     "-",
     e.trashId !== null
       ? { label: t("Delete"), icon: "trash", danger: true, title: deleteTip(e), onClick: () => forget(e) }
-      : { label: t("Forget"), icon: "x", danger: true, title: t("Deletes this record and the saved settings"), onClick: () => forget(e) },
+      : { label: t("Remove from list"), icon: "x", danger: true, title: t("Takes the mod off this list and deletes the saved settings"), onClick: () => forget(e) },
   ];
 
   const words = ls.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -225,11 +230,11 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
     const files = e.trashId !== null;
     const queuedStep = stepOf(e);
     const step = queuedStep && updateInQueue(queuedStep);
-    // what the Files on PC or Record only tag means, also in the item's tip so keyboard and controller users see it
+    // what the Files on PC or Files deleted tag means, also in the item's tip so keyboard and controller users see it
     const kept = !files
       ? t("The mod's files were deleted from your PC. Only the name, settings, and GameBanana link are kept, so Download again gets it back with the settings")
       : e.filesUntil
-        ? t("The mod's files are still on your PC until {date}. Put back restores them as they were", { date: new Date(e.filesUntil * 1000).toLocaleDateString() })
+        ? t("The mod's files are still on your PC until {date}. Put back restores them as they were", { date: untilWhen(e.filesUntil) })
         : t("The mod's files are still on your PC. Put back restores them as they were");
     return {
       key: e.key,
@@ -243,7 +248,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       },
       menu: () => menu(e),
       picture: { ...pictureOf(e, adult), icon: "archive" },
-      badge: <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}><Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Record only")}</span>,
+      badge: <span className={`badge ${files ? "t-ok" : "t-muted"}`} title={kept}><Icon name={files ? "folder" : "archive"} />{files ? t("Files on PC") : t("Files deleted")}</span>,
       sub: <>
         {e.character ? <CharLink game={game} name={e.character} /> : t("No character")}
         {e.source?.submitter && <> · <CreatorLink name={e.source.submitter} modId={e.source.modId} /></>}
@@ -264,7 +269,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
               onClick={() => void reinstall(e)}>{busy === e.key && !files ? t("Finding file") : files ? t("Put back") : t("Download again")}</Button>}
         {files
           ? <Button size="sm" variant="ghost" onClick={() => forget(e)} title={deleteTip(e)}>{t("Delete")}</Button>
-          : <Button size="sm" variant="ghost" onClick={() => forget(e)} title={t("Deletes this record and the saved settings")}>{t("Forget")}</Button>}
+          : <Button size="sm" variant="ghost" onClick={() => forget(e)} title={t("Takes the mod off this list and deletes the saved settings")}>{t("Remove from list")}</Button>}
       </>,
     };
   };
@@ -289,8 +294,8 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       )}
       {!error && items !== null && items.length > 1 && (
         <ListBar q={ls.q} sort={ls.sort} onSort={ls.setSort} sorts={sortOptions(["date", "size", "name"])} filtered={ls.filtered} onClear={ls.clear} filters={[
-          { value: ls.f.kept, onChange: (v) => ls.setF("kept", v), title: t("Files on PC or record only"), options: [
-            { value: "all", label: t("Files and records") }, { value: "files", label: t("Files on PC") }, { value: "record", label: t("Record only") }] },
+          { value: ls.f.kept, onChange: (v) => ls.setF("kept", v), title: t("Files still on the PC or deleted"), options: [
+            { value: "all", label: t("All removed mods") }, { value: "files", label: t("Files on PC") }, { value: "record", label: t("Files deleted") }] },
           { value: ls.f.character, onChange: (v) => ls.setF("character", v), title: t("Character"),
             options: [{ value: "all", label: t("All characters") }, ...chars.map((c) => ({ value: c, label: c || t("No character") }))] },
           { value: ls.f.age, options: ageOptions(), onChange: (v) => ls.setF("age", v as AgePick), title: t("Removed") },
@@ -374,7 +379,7 @@ function RecycleChoice({ list, all, onChoose, onClose }:
   return (
     <Dialog title={title} size="sm" onClose={onClose} footer={<>
       <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
-      <Button variant="danger" onClick={() => pick(false)} title={t("Deletes the files now. Nothing can bring them back")}>{t("Delete for good")}</Button>
+      <Button variant="ghost" onClick={() => pick(false)} title={t("Deletes the files now. Nothing can bring them back")}>{t("Delete for good")}</Button>
       {/* the safe answer has the focus, so a stray Enter or A press keeps the files */}
       <Button variant="primary" autoFocus onClick={() => pick(true)} title={t("You can restore the files from the Recycle Bin until you empty it")}>{t("Move to Recycle Bin")}</Button>
     </>}>

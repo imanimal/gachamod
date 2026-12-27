@@ -13,6 +13,8 @@ import "../styles/themes/zzz-screens.css";
 import "../styles/themes/gi.css";
 import "../styles/themes/hsr.css";
 import "../styles/themes/ww.css";
+import "../styles/themes/sp.css";
+import "../styles/themes/nte.css";
 import "../styles/themes/ef.css";
 import "../styles/themes/pp.css";
 import "../styles/themes/hi3.css";

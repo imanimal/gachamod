@@ -2,7 +2,7 @@
 // both sticks of a controller. It has four tabs.
 // My mods: one narrow column on the left, away from the character in the game, with the characters, a search above them
 // and the toggles of what the picked one wears below them. The rest is that character's mods, all in one grid sized so
-// they fit (OverlayTiles.tsx), or one mod's details in its place. A click on a mod shows it alone, a click on the one
+// they fit (OverlayTiles.tsx), or one mod's details in its place (OverlayDetail.tsx). A click on a mod shows it alone, a click on the one
 // that is on turns it off, and Shift+click, Shift+Enter or its right-click menu puts it next to the others. The menu
 // closes or stays open by its "Close after picking" setting along the bottom. Everything has a right-click menu.
 // Keys: the toggle keys of the mods showing now, each one a button that rebinds it (OverlayKeys.tsx). The key list's
@@ -14,61 +14,77 @@
 // page is a route. A page only the app has (Settings) opens in gachamod's own window.
 // In a browser, #overlay shows it with the demo data. Owner: INGAME area.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { app as appApi, errorText, fileUrl, library, settings, skinMenu, type GameId, type GameState, type LiveGroup, type LiveInfo, type ModEntry, type ModKeyList } from "../../lib/api";
+import { app as appApi, errorText, games as gamesApi, hotkeys, library, queue, settings, skinMenu, switcher, type GameId, type GameState, type LiveInfo, type ModEntry, type ModKeyList } from "../../lib/api";
 import { installGamepad, moveFocus } from "../../lib/gamepad";
+import { padFresh, usePadHints, type PadKeys as PadButtons } from "../../lib/pad";
 import { installUndoKeys, record } from "../../lib/history";
-import { fixLabel, fixMods, useFixerBusy, useModHealth } from "../../lib/fixes";
-import { sentences, stops, t, tb, tn } from "../../lib/i18n";
+import { useModHealth } from "../../lib/fixes";
+import { useMarks, useToFix } from "../fixes/found";
+import type { Mark } from "../fixes/marks";
+import { ProblemsNow } from "../fixes/ProblemsNow";
+import { updateLine } from "../fixes/words";
+import { Problems } from "../library/Problems";
+import { CodeAskHost } from "../library/CodeAsk";
+import { FeedbackHost } from "../settings/Feedback";
+import { MOD_CARD, problemsRoute } from "../library/problemsPlace";
+import { stops, sentences, t, tb, tn } from "../../lib/i18n";
 import "../../lib/places";
 import { pref } from "../../lib/prefs";
 import { useAdult } from "../../lib/adult";
-import { installAction } from "../library/afterInstall";
-import { modAdult, pictureOf } from "../library/Preview";
-import { back, consumeRoute, currentGame, currentRoute, go, onApp, refreshGames, reloadKeyOf, replaceRoute, setGame, useBadges, useGameId, useGames, useRoute, type Route, type View } from "../../lib/store";
+import { sayInstall, sayOthers } from "../library/installSays";
+import { briefNotes } from "../library/data";
+import { modAdult } from "../library/Preview";
+import { loadsItself } from "../../lib/games";
+import { useGameSwitch } from "../../lib/gameSwitch";
+import { useProgress } from "../../lib/progress";
+import { back, consumeRoute, currentRoute, go, onApp, patchGame, refreshGames, reloadKeyOf, replaceRoute, setGame, useBadges, useGameId, useGames, useRoute, type Route } from "../../lib/store";
 import { held, listen } from "../../lib/tauri";
 import { applyGameTheme } from "../../lib/theme";
 import { background, opened as pageOpened, stillBusy } from "../../lib/clickWait";
 import { ContextMenuHost, menuForFocus, menuHandler, menuIsOpen, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { Icon } from "../../ui/Icon";
-import { Badge, Button, Checkbox, IconButton, SearchField, Confirm, Segmented, Spinner, Waiting, formatBytes, timeAgo } from "../../ui/kit";
-import { LazyImg } from "../../ui/LazyImg";
+import { Badge, Button, Checkbox, IconButton, SearchField, Confirm, Segmented, Spinner, Waiting } from "../../ui/kit";
+import { PadHint, PadKeys } from "../../ui/Pad";
 import { Portrait } from "../../ui/Portrait";
 import { installQuietBars } from "../../ui/quietBars";
-import { dismissToast, Toasts, toast } from "../../ui/toast";
-import { installLatest } from "../browse/actions";
+import { Toasts, toast } from "../../ui/toast";
 import { CreatorPage } from "../browse/CreatorPage";
 import { GbBrowser } from "../browse/GbBrowser";
 import { OnlineOverlays } from "../browse/OnlineOverlays";
 import { openGbMod, openWithFilters } from "../browse/state";
-import { putBack, withUndo } from "../downloads/nextStep";
 import { Downloads } from "../downloads/Downloads";
+import { ShareFill } from "../downloads/ShareBar";
 import { boundAction, isNewSkin, liveNow, markShown, newSkinTip, reloadLive, useLive } from "./data";
 import { useKeyList } from "./KeyListParts";
+import { ModDetail } from "./OverlayDetail";
 import { KeysTab } from "./OverlayKeys";
+import { ReportDialog } from "./OverlayReport";
 import { TogglePanel } from "./OverlayToggles";
-import { NoneTile, Tile, tileOutfit, useFit, useWishRing, type TileState } from "./OverlayTiles";
+import { NoneTile, Tile, tileOutfit, useFit, type TileState } from "./OverlayTiles";
+import { noneOf, NOBODY, onScreenNames, OTHER, pickedBefore, recent, touch, useMods, whoTip, type Seen, type Who } from "./overlayWho";
 import { wanted, Wishes, type Wish } from "./wishes";
 import { HotkeyAsk } from "../profiles/HotkeyAsk";
 import { fieldMenu } from "../../shell/globalInput";
 import { autoReloadPref, reloadInGame } from "../../lib/reload";
 import { useDescKeys } from "./keyDesc";
+import { lastSwitch, noted } from "./lastSwitch";
 import { useLookThrough } from "./lookThrough";
 import { moveToggles, offStart } from "./toggles";
 import { hereBefore, hereNow, keylessOf } from "./keyParts";
 import { follow } from "./followScreen";
 import { ProfilesTab } from "./OverlayProfiles";
 import { notLoadedTip, reloadLine, useModsReload } from "./reloadLine";
+import "../characters/characters.css";
+import "../library/library.css";
 import "./overlay.css";
 
 // Keys has no page of its own in the app: it shows over whatever page the menu is on, until another tab or page opens
-type Tab = "mine" | "keys" | "profiles" | "browse" | "downloads";
-const TABS: Tab[] = ["mine", "keys", "profiles", "browse", "downloads"];
-const VIEW_OF: Record<Exclude<Tab, "keys" | "profiles">, View> = { mine: "library", browse: "browse", downloads: "downloads" };
+type Tab = "mine" | "keys" | "profiles" | "problems" | "browse" | "downloads";
+const TABS: Tab[] = ["mine", "keys", "profiles", "problems", "browse", "downloads"];
+const ROUTE_OF: Record<Exclude<Tab, "keys" | "profiles">, Route> = { mine: { view: "library" }, problems: problemsRoute(), browse: { view: "browse" }, downloads: { view: "downloads" } };
 /** The tab a page shows in, or null for a page only the app's own window has. */
-const tabOf = (r: Route): Tab | null => (r.view === "library" ? "mine" : r.view === "browse" ? "browse" : r.view === "downloads" ? "downloads" : null);
-/** Mods with no character sit under this name, last in the list. */
-const OTHER = t("Other mods");
+const tabOf = (r: Route): Tab | null => (r.view === "library" ? (r.tab === "problems" ? "problems" : r.tab === "updates" || r.tab === "archive" ? null : "mine") : r.view === "browse" ? "browse" : r.view === "downloads" ? "downloads" : null);
 
 // the settings along the bottom of the menu
 /** A skin that shows at once closes the menu and leaves the game in front. */
@@ -85,13 +101,7 @@ const foldedPref = pref<boolean>("overlay.togglesFolded", false, (r) => r === "1
 /** From this many toggles on, there is a button for that. */
 const TALL_FROM = 7;
 
-const recentKey = (game: GameId) => `overlay.recent.${game}`;
-function recent(game: GameId): string[] {
-  try { return (JSON.parse(localStorage.getItem(recentKey(game)) ?? "[]") as unknown[]).filter((x): x is string => typeof x === "string"); } catch { return []; }
-}
-function touch(game: GameId, character: string) {
-  try { localStorage.setItem(recentKey(game), JSON.stringify([character, ...recent(game).filter((c) => c !== character)].slice(0, 40))); } catch { /* the order just isn't kept */ }
-}
+const NO_MODS: ModEntry[] = [];
 
 /** Tell the backend once the menu is on screen, after the frame that draws it. A window that gets no frames counts too. */
 function tellSeen() {
@@ -111,6 +121,9 @@ export function Overlay() {
   const games = useGames();
   const current = useGameId();
   const state = games.find((g) => g.id === game) ?? null;
+  /** The menu was open once. What is wrong with the mods is looked up from then on: before that the game is starting. */
+  const [seen, setSeen] = useState(() => document.hasFocus());
+  useEffect(() => { const f = () => setSeen(true); window.addEventListener("focus", f); return () => window.removeEventListener("focus", f); }, []);
 
   useEffect(() => {
     // the window is see-through (overlay.rs); in a browser the demo draws a plain backdrop where the game would be
@@ -122,21 +135,26 @@ export function Overlay() {
     void skinMenu.game().then((g) => { if (g) setMenuGame(g); });
     const offs = [
       held(listen<{ game: GameId; tab?: "keys"; covers?: boolean }>("overlay-open", (p) => {
+        // it may be a controller that opened it, and what the hands were on the last time is old
+        padFresh();
+        void refreshGames();
         setCovers(p.covers ?? true);
         setMenuGame(p.game); setOpenTab(p.tab === "keys" ? "keys" : null); void reloadLive(p.game); setOpened((n) => n + 1);
         tellSeen();
       })),
       // the game saved a change in who is on screen while the menu shows (overlay.rs on_screen_changed)
       held(listen<{ game: GameId }>("overlay-here", (p) => void reloadLive(p.game))),
-      // what the backend says ("Installed X for Y"). The app's own window turns a new mod on (library/afterInstall.ts);
-      // here the message shows with the way to the mod
+      // what the backend says. A mod downloaded here, or with gachamod's own window closed, is this window's: it goes on and into the
+      // game from here, with the message that window would show. What that window downloaded only shows
       held(appApi.onToast((p) => {
-        const o = p.open;
-        // it has done its job once the mod is open, and would lie over it
-        const open = o && p.installed?.length && installAction(p.text, o.game, p.installed) ? installAction(p.text, o.game, p.installed) : o && o.game === currentGame()?.id ? { label: t("Open"), run: () => { dismissToast(id); go({ view: "library", modId: o.modId }); } } : undefined;
-        const id = o && p.undo ? toast(withUndo(p.text), false, putBack(o.game, p.undo, t("Put the mod's own files back")), open) : toast(p.text, !!p.bad, open);
+        if (p.menu ? sayInstall(p) : p.open && !p.bad) { if (!p.menu) sayOthers(p); return; }
+        const f = p.failed;
+        toast(p.text, !!p.bad, f ? { label: t("Retry"), run: () => { queue.retry(f.item).catch((e) => toast(errorText(e), true)); } } : undefined);
       })),
       installUndoKeys(),
+      // which games run, and how: what an install still needs goes by it (lib/reload.ts)
+      held(gamesApi.onState((p) => patchGame(p.game, { running: p.running, hung: false, now: null }))),
+      held(gamesApi.onNow((p) => patchGame(p.game, { now: p.now }))),
     ];
     return () => offs.forEach((f) => f());
   }, []);
@@ -147,70 +165,52 @@ export function Overlay() {
   // the AI helper is in the app's own window
   useEffect(() => onApp((e) => { if (e.type === "ai" && game) skinMenu.openInApp(game, null, e.task).catch((err) => toast(errorText(err), true)); }), [game]);
 
-  if (!game) return <div className="ov"><div className="ov-wait"><Waiting what={t("Finding the game this menu is for")} /></div></div>;
   return (
     <>
+      {!game ? <div className="ov"><div className="ov-wait"><Waiting what={t("Finding the game this menu is for")} /></div></div> : <>
+      {seen && <ProblemsNow key={`wrong-${game}`} game={game} />}
       <Menu key={game} game={game} state={state} opened={opened} openTab={openTab} covers={covers} />
       {games.length > 0 && <ErrorBoundary where={t("Online")} quiet><OnlineOverlays /></ErrorBoundary>}
       <HotkeyAsk />
+      <CodeAskHost />
+      <ErrorBoundary where={t("Feedback")} quiet><FeedbackHost /></ErrorBoundary>
       <ContextMenuHost />
+      </>}
+      {/* also before the menu was ever open: an install that finishes then is said once it is */}
       <Toasts />
     </>
   );
 }
 
-/** One character in the list: the skins that switch in game (if any) and the rest of its mods. `here`: on screen in
- *  the game when the menu opened, as far as the game says it in time (LiveInfo.onScreenSure). */
-interface Who { name: string; group: LiveGroup | null; mods: ModEntry[]; showing: string | null; here: boolean;
-  /** The mods the player just asked for that aren't in yet (wishes.ts). */
-  way?: ReadonlySet<string> }
-const NOBODY: Who = { name: "", group: null, mods: [], showing: null, here: false };
-/** What the button that takes everything off a character is called among the controls (Wish.at). */
-const noneOf = (w: Who) => `none ${w.name}`;
-
-/** Who the game says is on screen. `here`: the characters on screen, the one that came on screen last first. `lead`:
- *  the characters the list starts with: those, or with nobody on screen (a menu or a loading screen in the game) the
- *  character seen last. */
-interface Seen { here: string[]; lead: string[] }
-function onScreenNames(info: LiveInfo | null): Seen {
-  if (!info?.running) return { here: [], lead: [] };
-  const name = (n: number) => info.groups.find((g) => g.group === n)?.character;
-  // the ones without a mod that switches in game come after the ones with skins to pick
-  const here = [...(info.onScreen ?? []).map(name).filter((c): c is string => !!c), ...(info.others ?? [])];
-  const last = info.lastSeen != null ? name(info.lastSeen) : undefined;
-  return { here, lead: here.length ? here : last ? [last] : [] };
-}
-
-/** The game's installed mods (null while reading), read again each time the menu opens and when the library changes.
- *  The third value is why the last read failed, or null. */
-function useMods(game: GameId, opened: number): [ModEntry[] | null, () => Promise<void>, string | null] {
-  const [mods, setMods] = useState<ModEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
-  // an answer that comes after a later question's is older than what shows
-  const asks = useRef({ last: 0, shown: 0 });
-  const load = useCallback(() => {
-    const ask = asks.current, mine = ++ask.last;
-    const counts = () => live.current && mine > ask.shown && !!(ask.shown = mine);
-    return library.list(game).then((l) => { if (counts()) { setMods(l); setError(null); } })
-      .catch((e) => { if (counts()) { setMods((m) => m ?? []); setError(errorText(e)); } });
-  }, [game]);
-  useEffect(() => {
-    live.current = true;
-    void load();
-    const off = held(library.onChanged((p) => { if (p.game === game) void load(); }));
-    return () => { live.current = false; off(); };
-  }, [game, opened, load]);
-  return [mods, load, error];
-}
-
 function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: GameState | null; opened: number; openTab: "keys" | null; covers: boolean }) {
   const info = useLive(game);
   const [mods, reloadMods, modsError] = useMods(game, opened);
-  const health = useModHealth(game);
+  const health = useModHealth(game), marks = useMarks(game);
+  const { left: toFix, fresh: newProblems } = useToFix(game);
   const adult = useAdult();
   const kl = useKeyList(game, opened);
-  const keysOn = kl.list?.settings.on ?? true;
+  // a game that loads its mods itself has no key list, and its switcher shows a change without a reload
+  const itself = loadsItself(game);
+  /** Its mods only change at its next start: nothing in the running game switches them. */
+  const [atStart, setAtStart] = useState(itself);
+  /** The mods that are on and that the running game won't take, and the ones it's still loading. */
+  const [notIn, setNotIn] = useState<ReadonlySet<string>>(new Set());
+  const [coming, setComing] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!itself) return;
+    // a change takes the game a moment, and the first mods of a run ten seconds or more: asked until none is on its way
+    let live = true, timer = 0;
+    const look = (n: number) => void switcher.status(game).then((s) => {
+      if (!live) return;
+      setAtStart(!s.live);
+      setNotIn(new Set(s.out.map((m) => m.id)));
+      if (n) setComing(new Set(s.coming.map((m) => m.id)));
+      if (n < 2 || s.coming.length) timer = window.setTimeout(() => look(n + 1), n < 2 ? 1500 : 2500);
+    }, () => {});
+    look(0);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [game, opened, itself, mods]);
+  const keysOn = !itself && (kl.list?.settings.on ?? true);
   const tabList = keysOn ? TABS : TABS.filter((x) => x !== "keys");
   const tabsRef = useRef(tabList);
   tabsRef.current = tabList;
@@ -238,6 +238,8 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   const wishes = useRef<Wishes>(null!);
   wishes.current ??= new Wishes();
   const wished = useSyncExternalStore(wishes.current.subscribe, () => wishes.current.version);
+  /** The running game loads a change, whoever made it. */
+  const going = useGameSwitch(game), goingPart = useProgress(!!going && "switcher_shown");
   const [note, setNote] = useState<{ text: string; bad?: boolean; waits?: boolean } | null>(null);
   const reload = useModsReload(game);
   // what was said about waiting for it is old once it is done
@@ -252,7 +254,10 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   const [hint, setHint] = useState<string | null>(null);
   const closeAfter = closePref.use();
   const cover = coverPref.use();
-  const [detail, setDetail] = useState<{ mod: ModEntry } | null>(null);
+  const onPad = usePadHints();
+  /** `back`: it was opened on Problems, which Back returns to. */
+  const [detail, setDetail] = useState<{ mod: ModEntry; back?: boolean } | null>(null);
+  const closeDetail = useCallback(() => { const b = detailRef.current?.back; setDetail(null); if (b) go(problemsRoute()); }, []);
   const root = useRef<HTMLDivElement>(null);
   // while a toggle changes, the side of the menu over the character clears: everything right of the toggles' column
   const look = useLookThrough(covers && (tab === "keys" || tab === "mine"));
@@ -268,8 +273,14 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   useEffect(() => { const f = () => wishes.current.hurry(); window.addEventListener("blur", f); return () => window.removeEventListener("blur", f); }, []);
   const detailRef = useRef(detail);
   detailRef.current = detail;
-  // another tab, creator or mod: what it loads is its own wait, not the press's
-  useLayoutEffect(pageOpened, [tab, route, detail?.mod.id]);
+  // a page opened over it (a message's button, Alt+Left) leaves it
+  useEffect(() => { if (tab !== "mine") setDetail(null); }, [tab]);
+  /** The profile that is open on Profiles. */
+  const [editing, setEditing] = useState<number | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = tab === "profiles" ? editing : null;
+  // another tab, character, creator or mod: what it loads is its own wait, not the press's
+  useLayoutEffect(pageOpened, [tab, route, sel, detail?.mod.id, editing]);
   /** The Keys tab's search when a mod's Toggles tag opened it. */
   const [keysQ, setKeysQ] = useState("");
   const setTab = useCallback((next: Tab) => {
@@ -279,13 +290,10 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     setKeysAt(null);
     if (next === "profiles") { setProfilesAt(currentRoute()); return; }
     setProfilesAt(null);
-    go({ view: VIEW_OF[next] });
+    go(ROUTE_OF[next]);
   }, []);
   const openKeySettings = useCallback(() => {
     skinMenu.openInApp(game, { view: "settings", section: "keylist" }).catch((e) => toast(errorText(e), true));
-  }, [game]);
-  const openProfiles = useCallback(() => {
-    skinMenu.openInApp(game, { view: "profiles" }).catch((e) => toast(errorText(e), true));
   }, [game]);
   /** A mod's Toggles tag: its keys on the Keys tab, or the key list's settings while the key list is off. */
   const keysOf = (m: ModEntry) => {
@@ -293,13 +301,19 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     setTab("keys");
     setKeysQ(m.name);
   };
-  /** Esc, B and the Back button: out of a mod's details, back from a creator's page to the mods, else close the menu. */
+  /** Esc, B and the Back button: out of a name being typed, a mod's details or a profile, back from a creator's page to the
+   *  mods, else close the menu. */
   const leave = useCallback(() => {
-    const r = currentRoute();
-    if (detailRef.current) setDetail(null);
+    const r = currentRoute(), a = document.activeElement;
+    // (Esc in the field itself never gets here)
+    if (a?.classList.contains("name-field")) a.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    else if (detailRef.current) closeDetail();
+    else if (editingRef.current !== null) setEditing(null);
+    // cards picked on Problems: first they are let go
+    else if (root.current?.querySelector(".ov-problems .pick-clear")) root.current.querySelector<HTMLElement>(".ov-problems .pick-clear")!.click();
     else if (r.view === "browse" && r.user) { if (!back()) go({ view: "browse" }); }
     else close();
-  }, [close]);
+  }, [close, closeDetail]);
 
   /** The tile the menu put the focus on by itself. While the focus is still there, the player hasn't moved in the menu. */
   const autoFocus = useRef<HTMLElement | null>(null);
@@ -357,6 +371,21 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   }, [opened, info]); // eslint-disable-line react-hooks/exhaustive-deps
   const { here, lead } = seenNow;
 
+  // a key without Ctrl or Alt that opens the menu or the key list is a letter while the player types one: Windows would close
+  // the menu with it, and the game would get the rest of the word
+  const letterKey = [info?.menu.key, kl.list?.settings.key].some((k) => k?.length === 1);
+  useEffect(() => {
+    if (!letterKey) return;
+    let paused = false;
+    const put = (on: boolean) => { if (on !== paused) { paused = on; void hotkeys.pause(on).catch(() => {}); } };
+    const look = () => put(document.hasFocus() && isTextField(document.activeElement));
+    const at = ["focus", "blur", "focusin", "focusout"] as const;
+    // (a field that loses the focus still has it during the event)
+    const later = () => window.setTimeout(look, 0);
+    at.forEach((e) => window.addEventListener(e, later));
+    return () => { at.forEach((e) => window.removeEventListener(e, later)); put(false); };
+  }, [letterKey]);
+
   const hereKey = `${here.join("\n")}|${lead.join("\n")}`;
 
   const known = useMemo<Who[]>(() => {
@@ -372,7 +401,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
       w.group = g;
       w.showing = g.mods.find((m) => m.slot === g.active)?.name ?? null;
     }
-    for (const m of mods) if (!live.has(m.id)) at(m.character ?? OTHER).mods.push(m);
+    for (const m of mods) if (!live.has(m.id)) at(m.character || OTHER).mods.push(m);
     // on screen without any mod
     for (const name of here) if (info.others?.includes(name)) at(name);
     for (const w of names.values()) {
@@ -431,7 +460,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   }, [game, info]);
   /** The mods the picked character wears that have toggles, for the list under the characters. A skin that switches in
    *  game counts from the pick on: the key list hears of it a moment later. */
-  const worn = !who || !keysOn ? [] : (kl.list?.mods ?? []).filter((m) => (m.character ?? OTHER).toLowerCase() === who.name.toLowerCase()).flatMap((m) => {
+  const worn = !who || !keysOn ? [] : (kl.list?.mods ?? []).filter((m) => (m.character || OTHER).toLowerCase() === who.name.toLowerCase()).flatMap((m) => {
     const slot = who.group?.mods.find((x) => x.modId === m.modId)?.slot;
     return slot === undefined ? (m.showing ? [m] : []) : slot === who.group!.active ? [{ ...m, showing: true }] : [];
   });
@@ -471,8 +500,9 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
       const id = route.modId;
       const m = mods.find((x) => x.id === id);
       const w = m && everyone.find((x) => x.mods.some((y) => y.id === id) || x.group?.mods.some((y) => y.modId === id));
-      if (m) { setQ(""); setSel(w?.name ?? null); setDetail({ mod: m }); }
-      consumeRoute(["modId", "character"]);
+      const back = route.tab === "problems";
+      if (m) { setQ(""); setSel(w?.name ?? null); setDetail({ mod: m, back }); }
+      if (back && m) replaceRoute({ view: "library" }); else consumeRoute(["modId", "character"]);
       return;
     }
     if (route.view === "library" && route.character) {
@@ -492,19 +522,19 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     const timer = window.setTimeout(() => {
       const a = document.activeElement;
       if (a && a !== document.body && root.current?.contains(a)) return;
-      putFocus(skinTile() ?? root.current?.querySelector<HTMLElement>(".ov-tile, .ov-who"));
+      putFocus(skinTile() ?? root.current?.querySelector<HTMLElement>(".ov-tile, .ov-who, .ov-empty .btn"));
     }, 80);
     return () => window.clearTimeout(timer);
   }, [opened, loading]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Browse and Downloads: the focus goes to the first card or row once one shows (the tile that had it is gone), unless
+  // Problems, Browse and Downloads: the focus goes to the first card or row once one shows (the tile that had it is gone), unless
   // the player put it somewhere meanwhile
   const pageKey = tab === "browse" ? `browse:${route.user ?? ""}` : tab;
   // the page's DOM changes say when a card arrives, however slow GameBanana is; loading skeletons can't take focus
   useEffect(() => {
-    if (tab !== "browse" && tab !== "downloads") return;
+    if (tab !== "browse" && tab !== "downloads" && tab !== "problems") return;
     const host = root.current;
     if (!host) return;
-    const sel = tab === "browse" ? ".ov-page .gb-card:not(.gb-card-skel)" : ".ov-page .dl-item button, .ov-page button";
+    const sel = tab === "browse" ? ".ov-page .gb-card:not(.gb-card-skel)" : tab === "problems" ? ".ov-page .fix-grid .mod-card-hit" : ".ov-page .dl-item button, .ov-page button";
     const tryFocus = () => {
       const a = document.activeElement;
       if (a && a !== document.body && host.contains(a)) return true;
@@ -564,7 +594,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
         else if (bound === "show") { if (!e.repeat) (document.activeElement as HTMLElement | null)?.click(); }
         else if (bound === "close") close();
         else if (bound === "keys") { if (tabsRef.current.includes("keys")) setTab("keys"); }
-        else if (detailRef.current || currentRoute().user) leave();
+        else if (detailRef.current || editingRef.current !== null || currentRoute().user) leave();
         else {
           // back to the characters: the picked one in the rail, on My mods
           const rail = () => root.current?.querySelector<HTMLElement>(".ov-rail .ov-who.on") ?? root.current?.querySelector<HTMLElement>(".ov-rail .ov-who");
@@ -590,7 +620,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
       if (e.button !== 3) return;
       e.preventDefault();
       if (layer()) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      else if (detailRef.current || currentRoute().user) leave();
+      else if (detailRef.current || editingRef.current !== null || currentRoute().user) leave();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
@@ -607,7 +637,8 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   /** How the last change ended: the menu has more to say, or closed already. */
   const end = useRef({ stays: false, closed: false });
   const closeRef = useRef(closeAfter);
-  closeRef.current = closeAfter;
+  // (changing a profile is many picks)
+  closeRef.current = closeAfter && tab !== "profiles";
   /** Nothing of a click is the press's own work: the tiles show it, no pill and no second ring do. */
   const ask = (wish: Wish, group = 0) => background(() => {
     if (wishes.current.any) void skinMenu.clicked(game, group).catch(() => {});
@@ -620,8 +651,8 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     // Ctrl+Z in the menu puts the skin before the first of these clicks back
     if (was !== undefined && g && g.active !== was) {
       const now = g.active, put = (s: number) => skinMenu.pick(game, g.group, s).then(() => reloadLive(game));
-      const what = now === 0 ? t("Vanilla {name}", { name: lane }) : g.mods.find((m) => m.slot === now)?.name ?? t("That skin");
-      record({ label: t("Switched to {what} in game", { what }), undo: () => put(was), redo: () => put(now) }, true);
+      const what = g.mods.find((m) => m.slot === now)?.name ?? t("That skin");
+      record({ named: now === 0, label: now === 0 ? t("{name} shows without a skin", { name: lane }) : t("Switched to {what} in game", { what }), undo: () => put(was), redo: () => put(now) }, true);
     }
     if (closeRef.current && ok && !wishes.current.any && !end.current.stays && !end.current.closed) close();
   };
@@ -639,18 +670,19 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
         // picking" the last click closes the menu, unless the keys didn't reach the game
         const closes = closeRef.current && is.last();
         try {
-          const p = await skinMenu.pick(game, group, slot, closes);
+          const p = await noted({ game, kind: "skin", modId: skin?.modId ?? null }, `${w.name} to ${skin?.name ?? "no skin"}`, () => skinMenu.pick(game, group, slot, closes), (x) => x.note ?? (x.reload ? "shows after a reload" : x.send ? "sent" : "the game doesn't run"));
           if (p.send && skin && is.counts()) markShown(game, skin.modId);
           touch(game, w.name);
           await reloadLive(game);
           if (!is.counts()) return;
           end.current = { stays: !!p.note || (p.reload && !reloadsItself), closed: closes };
-          const name = slot === 0 ? t("Vanilla {name}", { name: w.name }) : skin?.name ?? t("That skin");
+          const bare = slot === 0, name = bare ? w.name : skin?.name ?? t("That skin");
           // (picked while the game reads its mods: it goes in right after)
           const held = !!liveNow(game)?.groups.find((g) => g.group === group)?.coming;
           if (p.note) say(t("{note}.", { note: tb(p.note) }), true);
-          else if (p.reload || held) say(t("{name} shows after the game reloads.", { name }), false, true);
-          else say(!p.send ? t("{name} shows the next time the game starts.", { name })
+          else if (p.reload || held) say(bare ? t("{name} shows without a skin after the game reloads.", { name }) : t("{name} shows after the game reloads.", { name }), false, true);
+          else say(!p.send ? (bare ? t("{name} shows without a skin the next time the game starts.", { name }) : t("{name} shows the next time the game starts.", { name }))
+            : bare ? t("{name} shows without a skin.", { name })
             : fresh ? t("{name} is showing. {tip}", { name, tip: newSkinTip(w.name) }) : t("{name} is showing.", { name }));
         } catch (e) {
           await reloadLive(game);
@@ -663,15 +695,17 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
 
   /** A mod of a character on or off beside the skins its page switches: `does` it, then says how it went. */
   const change = (m: ModEntry, wish: Pick<Wish, "on" | "alone">, at: string, does: () => Promise<() => void>) => ask({
-    lane: m.character ?? OTHER, at, mod: m.id, ...wish,
+    lane: m.character || OTHER, at, mod: m.id, ...wish,
     send: async (is) => {
       try {
         const tell = await does();
-        touch(game, m.character ?? OTHER);
+        touch(game, m.character || OTHER);
         await Promise.all([reloadMods(), reloadLive(game)]);
+        // the click is done once the running game shows it
+        const why = itself && !atStart ? await wishes.current.unless(is, switcher.shown(game)) : null;
         if (!is.counts()) return;
-        end.current = { stays: false, closed: false };
-        tell();
+        end.current = { stays: !!why, closed: false };
+        if (why) say(t("{note}.", { note: tb(why) }), true); else tell();
       } catch (e) {
         await Promise.all([reloadMods(), reloadLive(game)]);
         if (is.counts()) say(errorText(e), true);
@@ -683,17 +717,23 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   /** Turn a mod that doesn't switch in game on or off. Turning one on turns the character's other mods off, unless
    *  `keep` (Shift) keeps them on. */
   const turn = (m: ModEntry, on: boolean, keep = false, at = m.id) => change(m, { on, alone: on && !!m.character && !keep }, at, async () => {
-    const ch = await library.setEnabled(game, [m.id], on, on && m.character ? !keep : undefined);
+    const ch = await noted({ game, kind: "skin", modId: m.id }, `${m.name} ${on ? "on" : "off"}`, () => library.setEnabled(game, [m.id], on, on && m.character ? !keep : undefined), (x) => [`${x.changed.length} mods changed`, ...x.notes].join(", "));
     const off = ch.changed.filter((x) => x.id !== m.id && !x.enabled).length;
     const p = { name: m.name, character: m.character ?? "" };
-    return () => say(!on ? t("{name} is off.", p) : keep && m.character ? t("{name} is on, next to {character}'s other mods.", p)
+    // what isn't on a character isn't drawn again by itself there (gacha-core paks/anomaly.rs)
+    const late = game === "nte" && on && !m.character;
+    // and textures that only the game's own materials use stay until then
+    const left = itself && !atStart && !late ? briefNotes(ch.notes).map((n) => t("{note}.", { note: tb(n) })) : [];
+    // something to read, so the menu stays
+    if (left.length) return () => { end.current.stays = true; say(sentences([on ? t("{name} is on.", p) : t("{name} is off.", p), ...left])); };
+    return () => atStart ? say(on ? t("{name} shows the next time the game starts.", p) : t("{name} goes the next time the game starts.", p)) : late ? say(sentences([t("{name} is on.", p), t("Mods for menus, sounds or texts can need a new start of the game to show.")])) : say(!on ? t("{name} is off.", p) : keep && m.character ? t("{name} is on, next to {character}'s other mods.", p)
       : off ? tn(off, "{name} is on, and another mod of {character} went off.", "{name} is on, and {n} other mods of {character} went off.", p)
-      : t("{name} is on.", p), false, true);
+      : t("{name} is on.", p), false, !itself);
   });
 
   /** Shift on a live skin that isn't showing: it leaves in-game switching and goes on next to the one showing. */
   const beside = (m: ModEntry, shown: string) => change(m, { on: true }, m.id, async () => {
-    const ch = await library.setEnabled(game, [m.id], true, false), key = reloadKeyOf(game);
+    const ch = await noted({ game, kind: "skin", modId: m.id }, `${m.name} next to ${shown}`, () => library.setEnabled(game, [m.id], true, false), (x) => [`${x.changed.length} mods changed`, ...x.notes].join(", ")), key = reloadKeyOf(game);
     return () => say(ch.notes[0] ? t("{note} ({key}).", { note: tb(ch.notes[0]), key })
       : t("{name} is on next to {shown}. The game shows it after it reloads mods ({key}).", { name: m.name, shown, key }));
   });
@@ -709,13 +749,22 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     ...moreOf(m),
   ];
 
+  /** A press on a mod of the profile in use, open on Profiles: what its tile on My mods does. */
+  const flip = (w: Who, m: ModEntry, keep: boolean) => {
+    const slot = w.group?.mods.find((x) => x.modId === m.id)?.slot;
+    if (slot === undefined) turn(m, !m.enabled, keep);
+    else if (w.group!.active === slot) pick(w, 0, m.id);
+    else if (keep && w.showing) beside(m, w.showing);
+    else pick(w, slot);
+  };
+
   const modOf = (id: string) => mods?.find((m) => m.id === id) ?? null;
   const inApp = (r: Route) => { skinMenu.openInApp(game, r).catch((e) => toast(errorText(e), true)); };
   const detailWho = detail && everyone.find((w) => w.mods.some((m) => m.id === detail.mod.id) || w.group?.mods.some((m) => m.modId === detail.mod.id));
   const detailMod = detail && (detailWho?.mods.find((m) => m.id === detail.mod.id) ?? modOf(detail.mod.id) ?? detail.mod);
   const detailActive = !!detail && !!detailWho?.group?.active && detailWho.group.mods.some((m) => m.modId === detail.mod.id && m.slot === detailWho.group!.active);
   const detailOn = !!detail && (detailActive || !!detailWho?.way?.has(detail.mod.id) || !!detailWho?.mods.some((m) => m.id === detail.mod.id && m.enabled));
-  const openPage = () => { if (tab === "keys") openKeySettings(); else if (tab === "profiles") openProfiles(); else inApp(route); };
+  const openPage = () => { if (tab === "keys") openKeySettings(); else if (tab === "profiles") inApp(editing === null ? { view: "profiles" } : { view: "profiles", profile: editing }); else inApp(route); };
   /** A mod's details, from any tab. */
   const details = (m: ModEntry) => { if (tabRef.current !== "mine") setTab("mine"); setDetail({ mod: m }); };
   /** Something of the character's is on. */
@@ -725,6 +774,11 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     if (w.group?.active) pick(w, 0, noneOf(w));
     for (const m of w.mods.filter((x) => x.enabled)) turn(m, false, false, noneOf(w));
   };
+  /** The form that says something doesn't work: about this mod, else the one switched last, else the one that shows. */
+  const [wrong, setWrong] = useState<{ mod: string | null } | null>(null);
+  const tellWrong = (id?: string) => setWrong({ mod: id ?? detail?.mod.id ?? lastSwitch(game)?.modId ?? who?.group?.mods.find((m) => m.slot === who.group!.active)?.modId ?? who?.mods.find((m) => m.enabled)?.id ?? null });
+  const wrongMods = !wrong ? [] : [...new Set([wrong.mod, ...everyone.flatMap((w) => [...(w.group?.mods.filter((m) => m.slot === w.group!.active).map((m) => m.modId) ?? []), ...w.mods.filter((m) => m.enabled).map((m) => m.id)])])]
+    .flatMap((id) => (id && mods?.find((m) => m.id === id)) || []);
   /** The toggles are being moved: a second reset waits for that, a click on a mod doesn't. */
   const moving = useRef(false);
   /** Ask before the toggles of these mods go back to how each mod starts. */
@@ -760,9 +814,12 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   };
   /** A mod's toggles when it is on: only then the game takes them. */
   const togglesOf = (id: string) => worn.find((m) => m.modId === id) ?? kl.list?.mods.find((m) => m.modId === id && m.showing);
+  /** A page, out of what stands over it. */
+  const goTo = (r: Route) => { setDetail(null); setKeysAt(null); setProfilesAt(null); go(r); };
   /** What every mod's menu ends with. */
   const moreOf = (m: ModEntry): MenuEntry[] => [
     { label: t("Details"), icon: "info", keys: "I", onClick: () => details(m) },
+    troubleOf(m.id) && { label: t("What's wrong"), icon: "warn", title: troubleOf(m.id)!.line, onClick: () => goTo(troubleOf(m.id)!.to) },
     m.hasKeys && { label: t("Show keys"), icon: "keyboard", onClick: () => keysOf(m) },
     !!togglesOf(m.id) && { label: t("Reset toggles"), icon: "undo", title: t("Every toggle back to how the mod starts"), onClick: () => void reset([togglesOf(m.id)!]) },
     "-",
@@ -776,7 +833,18 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     !on ? "off" : w.way?.has(id) || (active && w.group?.coming) ? "way" : info?.notYet?.includes(id) || (active && w.group?.waiting) ? "wait" : "on";
   const stillOn = (m: ModEntry) => !m.enabled && !!info?.stillOn?.includes(m.id);
   /** Whether a listed mod's picture shows, blurs or is left out as a mod for adults; one not read yet counts as marked. */
-  const isBroken = (id: string) => ["broken", "unfixable"].includes(health.get(id)?.status ?? "");
+  /** What is wrong with a mod, for its tile. Until every check has answered, only what a game update broke is known. */
+  const troubleOf = (id: string): Mark | null => {
+    if (marks) return marks.get(id) ?? null;
+    const h = health.get(id);
+    return h && ["broken", "unfixable"].includes(h.status) ? { tone: "bad", word: t("Broken"), line: updateLine(h), to: { ...problemsRoute(), section: MOD_CARD + id } } : null;
+  };
+  /** What is wrong with what a character has on, the worst first, with the mod's name. */
+  const badOn = (w: Who): { name: string; mark: Mark } | undefined => {
+    const on = [...(w.group?.mods.filter((m) => m.slot === w.group!.active).map((m) => ({ id: m.modId, name: m.name })) ?? []), ...w.mods.filter((m) => m.enabled)];
+    const all = on.flatMap((m) => { const mark = troubleOf(m.id); return mark && !mark.quiet ? [{ name: m.name, mark }] : []; });
+    return all.find((x) => x.mark.tone === "bad") ?? all[0];
+  };
   const viewOf = (id: string, name: string) => { const m = modOf(id); return adult(m ? modAdult(m) : { name, nsfw: true }); };
   /** Right-click menu of a live skin. */
   const skinMenuOf = (w: Who, slot: number, full: ModEntry | null): MenuEntry[] => [
@@ -793,8 +861,8 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
    *  doesn't also press the tile it lands on. */
   const toSkins = () => window.setTimeout(() =>
     (skinTile() ?? root.current?.querySelector<HTMLElement>(".ov-rail .ov-who"))?.focus(), 0);
-  const tipFor = (character: string, fresh: boolean, notLoaded: string | null) => (on: boolean) =>
-    setHint(!on ? null : notLoaded ? t("{note}.", { note: notLoaded }) : fresh ? newSkinTip(character) : null);
+  const tipFor = (character: string, fresh: boolean, notLoaded: string | null, trouble?: Mark | null) => (on: boolean) =>
+    setHint(!on ? null : trouble ? stops([trouble.line]) : notLoaded ? t("{note}.", { note: notLoaded }) : fresh ? newSkinTip(character) : null);
   const listKey = kl.list?.settings.key;
   /** Right-click menu of a character, and of the empty space beside their mods. */
   const whoMenu = (w: Who): MenuEntry[] => [
@@ -816,7 +884,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     if (e.defaultPrevented) return;
     e.preventDefault();
     openMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (e.target as Element), fieldMenu(e.target) ?? [
-      { label: t("Reload mods in game"), icon: "refresh", keys: reloadKeyOf(game), onClick: () => void reloadInGame(state) },
+      ...(itself ? [] : [{ label: t("Reload mods in game"), icon: "refresh" as const, keys: reloadKeyOf(game), onClick: () => void reloadInGame(state) }]),
       { label: t("Open in gachamod"), icon: "expand", onClick: openPage },
       { label: t("Close"), icon: "x", keys: "Esc", onClick: close },
     ]);
@@ -826,28 +894,34 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     window.addEventListener("contextmenu", f);
     return () => window.removeEventListener("contextmenu", f);
   }, []);
-  /** The keys for what has the focus, along the bottom: [keys, what they do, a longer tip]. */
-  const tabsChip: [string, string, string] = ["Tab", t("Tabs"), keysOn ? t("Tab or the bumpers switch between My mods, Keys, Profiles, Browse, and Downloads")
-    : t("Tab or the bumpers switch between My mods, Profiles, Browse, and Downloads")];
-  const escChip: [string, string, string] = ["Esc", tab === "browse" && route.user ? t("Back") : t("Close"),
-    tab === "browse" && route.user ? t("Esc or B goes back to the mods")
-      : tab === "keys" && listKey ? t("Esc, B, {key}, or {list} closes the menu", { key, list: listKey }) : t("Esc, B, or {key} closes the menu", { key })];
-  const menuChip: [string, string, string] = ["Menu", t("More"), t("Right-click, Shift+F10, the Menu key, or the controller's menu button shows more")];
-  const chips: Array<[string, string, string]> = tab === "keys" ? [["Enter", t("Change"), t("A click, Enter, or A changes a toggle, or the key beside it")], tabsChip, escChip]
-    : tab === "profiles" ? [["Enter", t("Switch"), t("A click, Enter, or A switches to the profile in focus")], tabsChip, escChip]
-    : tab === "mine" ? [["Enter", t("Pick"), t("Enter or A picks")],
-      ...(shiftOk ? [["Shift+Enter", t("With others"), t("Shift+click or Shift+Enter turns it on next to the others")] as [string, string, string]] : []),
+  /** The keys for what has the focus, along the bottom: [keys, what they do, a longer tip, the controller's buttons for
+   *  it]. While a controller is in use its buttons stand in the keys' place, and what it has no button for goes. */
+  type KeyChip = [keys: string, what: string, tip: string, pad?: PadButtons];
+  const tabsChip: KeyChip = ["Tab", t("Tabs"), t("Tab goes to the next of the tabs at the top"), [["lb"], ["rb"]]];
+  const inside = !!detail || (tab === "browse" && !!route.user) || (tab === "profiles" && editing !== null);
+  const escChip: KeyChip = ["Esc", inside ? t("Back") : t("Close"),
+    inside ? (tab === "profiles" ? t("Esc goes back to the profiles") : t("Esc goes back to the mods"))
+      : tab === "keys" && listKey ? t("Esc, {key}, or {list} closes the menu", { key, list: listKey }) : t("Esc or {key} closes the menu", { key }), [["b"]]];
+  const menuChip: KeyChip = ["Menu", t("More"), t("Right-click, Shift+F10, or the Menu key shows more"), [["menu"]]];
+  const chips: KeyChip[] = tab === "keys" ? [["Enter", t("Change"), t("A click or Enter changes a toggle, or the key beside it"), [["a"]]], tabsChip, escChip]
+    : tab === "profiles" && editing !== null ? [["Enter", t("Pick"), t("Enter puts the mod in the profile or takes it out"), [["a"]]],
+      ...(shiftOk ? [["Shift+Enter", t("With others"), t("Shift+click or Shift+Enter puts it in next to the others")] as KeyChip] : []), menuChip, tabsChip, escChip]
+    : tab === "profiles" ? [["Enter", t("Switch"), t("A click or Enter switches to the profile in focus"), [["a"]]], tabsChip, escChip]
+    : tab === "mine" && !loading && !all.length ? [tabsChip, escChip]
+    : tab === "mine" ? [["Enter", t("Pick"), t("Enter picks"), [["a"]]],
+      ...(shiftOk ? [["Shift+Enter", t("With others"), t("Shift+click or Shift+Enter turns it on next to the others")] as KeyChip] : []),
       ["I", t("Details"), t("I shows the details")], menuChip, tabsChip, escChip]
-    : tab === "browse" ? [["Enter", t("Open"), t("Enter or A opens a mod's page with the files")], ["I", t("Install"), t("I or X installs the mod in focus")], menuChip, tabsChip, escChip]
+    : tab === "problems" ? [...(toFix ? [["Enter", t("Details"), t("Enter shows what is wrong and what can be done"), [["a"]]] as KeyChip, menuChip] : []), tabsChip, escChip]
+    : tab === "browse" ? [["Enter", t("Open"), t("Enter opens a mod's page with the files"), [["a"]]], ["I", t("Install"), t("I installs the mod in focus"), [["x"]]], menuChip, tabsChip, escChip]
     : [tabsChip, escChip];
   const reloadText = note?.bad ? null : reloadLine(reload ?? (note?.waits && !reloadsItself && game ? { game, phase: "manual", names: [], seconds: 0 } : null), reloadKeyOf(game));
   const told = [note?.text, reloadText].filter((s): s is string => !!s);
   const said = hint ?? (told.length ? sentences(told) : null);
-  const keyChips = (
-    <span className="ov-kh-all">
-      {chips.map(([k, what, tip]) => (
+  const chipRow = (pads: boolean, room = false) => (
+    <span key={room ? "room" : pads ? "pad" : "keys"} className={`ov-kh-all${room ? " is-room" : ""}`} aria-hidden={room || undefined}>
+      {chips.filter(([, , , pad]) => !pads || pad).map(([k, what, tip, pad]) => (
         // a click does what the key does, for the thing in focus: the press leaves the focus where it is
-        <button key={k} type="button" className="ov-kh" title={tip} tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => pressChip(k)}><kbd>{k}</kbd>{what}</button>
+        <button key={k} type="button" className="ov-kh" title={tip} data-pad-tip={pad?.map((c) => c.join("+")).join(" ")} tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => pressChip(k)}>{pads && pad ? <PadKeys keys={pad} quiet /> : <kbd>{k}</kbd>}{what}</button>
       ))}
     </span>
   );
@@ -855,40 +929,51 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
   return (
     <div className={`ov${look.cls}`} ref={root} onFocus={(e) => setShiftOk(!!(e.target as HTMLElement).closest("[data-shift]"))} style={{ "--ov-cover": `${cover}%` } as React.CSSProperties}>
       <header className="ov-top">
-        <Segmented size="sm" label={t("What to show")} value={tab} onChange={setTab}
+        <span className="ov-tabs"><Segmented size="sm" label={t("What to show")} value={tab} onChange={setTab}
           options={[
             { value: "mine", label: t("My mods"), icon: "mods", title: t("Your characters, their skins, and their other mods (Tab switches)") },
             ...(keysOn ? [{ value: "keys" as const, label: t("Keys"), icon: "keyboard" as const,
               title: listKey ? t("The toggle keys of the mods showing now. {key} opens the menu on this tab (Tab switches)", { key: listKey })
                 : t("The toggle keys of the mods showing now (Tab switches)") }] : []),
             { value: "profiles", label: t("Profiles"), icon: "profiles", title: t("Switch to another set of mods without leaving the game (Tab switches)") },
+            { value: "problems", icon: "warn", label: <>{t("Problems")}{toFix > 0 && <Badge tone={newProblems ? "bad" : "muted"} className="lib-tab-n">{toFix}</Badge>}</>,
+              title: toFix ? tn(toFix, "{n} problem to fix (Tab switches)", "{n} problems to fix (Tab switches)") : t("What is wrong with your mods, and how to fix it (Tab switches)") },
             { value: "browse", label: t("Browse"), icon: "browse", title: t("Mods for this game on GameBanana (Tab switches)") },
-            { value: "downloads", label: downloading ? t("Downloads ({n})", { n: downloading }) : failed ? t("Downloads ({n} failed)", { n: failed }) : t("Downloads"), icon: "downloads",
+            { value: "downloads", label: downloading ? t("Downloads ({n})", { n: downloading }) : failed ? t("Downloads ({n} failed)", { n: failed }) : t("Downloads"), icon: "downloads", fill: <ShareFill />,
               title: downloading ? tn(downloading, "{n} download running or waiting (Tab switches)", "{n} downloads running or waiting (Tab switches)")
                 : failed ? tn(failed, "{n} download failed. Retry is on this tab (Tab switches)", "{n} downloads failed. Retry is on this tab (Tab switches)")
                 : t("What is downloading and what was installed (Tab switches)") },
-          ]} />
-        {tab === "browse" && route.user !== undefined && <Button size="sm" variant="ghost" icon="left" onClick={leave} title={t("Back to the mods (Esc)")}>{t("Back")}</Button>}
+          ]} /><PadHint keys={[["lb"]]} /><PadHint keys={[["rb"]]} className="ov-next" /></span>
+        {tab === "browse" && route.user !== undefined && <Button size="sm" variant="ghost" icon="left" pad="b" onClick={leave} title={t("Back to the mods (Esc)")}>{t("Back")}</Button>}
         <span className="grow" />
         <IconButton icon="expand" label={t("Open in gachamod")} title={t("Open this page in the main gachamod window. The menu closes")}
           onClick={openPage} />
-        <IconButton icon="x" label={t("Close")} title={t("Close (Esc or {key})", { key })} onClick={close} />
+        <IconButton icon="x" label={t("Close")} title={t("Close (Esc or {key})", { key })} onClick={close} pad={inside ? undefined : "b"} />
       </header>
 
       <div className="ov-body">
         {tab === "mine" ? (
           loading ? <div className="ov-wait"><Waiting what={t("Reading your mods")} /></div>
-          : (<>
+          : !everyone.length ? (
+            <main className="ov-pane ov-scroll">
+              {modsError ? (
+                <div className="ov-empty bad">
+                  <p>{t("Couldn't read your mods: {error}", { error: modsError })}</p>
+                  <Button size="sm" icon="refresh" onClick={() => void reloadMods()} title={t("Read the mods again")}>{t("Try again")}</Button>
+                </div>
+              ) : (
+                <div className="ov-empty">
+                  <p>{t("You have no mods for this game yet.")}</p>
+                  <Button size="sm" icon="browse" onClick={() => setTab("browse")} title={t("Mods for this game on GameBanana (Tab switches)")}>{t("Find mods")}</Button>
+                </div>
+              )}
+            </main>
+          ) : (<>
             <div className="ov-side ov-keep">
               {!tall && <SearchField className="ov-find" value={q} onChange={setQ} placeholder={t("Search")} title={t("Find a character or mod")} onEnter={toSkins} />}
-              {tall ? null : !shown.length ? (modsError && !mods?.length
-                ? <div className="ov-empty bad">
-                    <p>{t("Couldn't read your mods: {error}", { error: modsError })}</p>
-                    <Button size="sm" icon="refresh" onClick={() => void reloadMods()} title={t("Read the mods again")}>{t("Try again")}</Button>
-                  </div>
-                : <p className="muted ov-none">{words ? t("No character or skin has that name.") : t("No mods yet. Find some in Browse.")}</p>) : (
+              {tall ? null : !shown.length ? <p className="muted ov-none">{t("No character or skin has that name.")}</p> : (
             <nav className="ov-rail bar-quiet" aria-label={t("Characters")}>
-              {shown.map((w, i) => (
+              {shown.map((w, i) => { const bad = badOn(w); return (
                 <button key={w.name} type="button" className={`ov-who${w === who ? " on" : ""}`} style={{ "--i": Math.min(i, 14) } as React.CSSProperties}
                   aria-current={w === who} onClick={() => { setSel(w.name); setDetail(null); }} onFocus={() => { if (!byItself.current) setSel(w.name); }}
                   onContextMenu={menuHandler(() => whoMenu(w))} title={whoTip(w)}>
@@ -896,11 +981,12 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
                   <span className="ov-who-t">
                     <span className="ov-who-n">{w.name}</span>
                     <span className="ov-who-s">{w.here && <span className="ov-who-here">{t("On screen")}</span>}
-                      <span>{w.showing ?? (w.name === OTHER ? tn(w.mods.length, "{n} mod", "{n} mods") : t("Vanilla"))}</span></span>
+                      <span>{w.showing ?? (w.name === OTHER ? tn(w.mods.length, "{n} mod", "{n} mods") : t("No skin"))}</span></span>
                   </span>
+                  {bad && <span className={`ov-who-bad${bad.mark.tone === "bad" ? " is-bad" : ""}`} title={`${bad.name}: ${bad.mark.line}`}><Icon name="warn" /></span>}
                   <span className="ov-who-c">{(w.group?.mods.length ?? 0) + w.mods.length || null}</span>
                 </button>
-              ))}
+              ); })}
             </nav>
               )}
               {who && worn.length > 0 && (
@@ -922,15 +1008,15 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
             </div>
             {detail ? (
               <main className="ov-pane ov-scroll ov-one" key={`mod-${detail.mod.id}`}>
-                <ModDetail game={game} m={detailMod!} group={detailWho?.group?.mods.some((x) => x.modId === detail.mod.id) ? detailWho : null} state={stateOf(detailWho ?? NOBODY, detail.mod.id, detailOn, detailActive)} ring={ringAt === detail.mod.id} onBack={() => setDetail(null)}
-                  onShow={(w, slot) => pick(w, slot, detail.mod.id)} onTurn={(on) => turn(detailMod!, on)} onKeys={() => keysOf(detail.mod)} onApp={() => inApp({ view: "library", modId: detail.mod.id })}
+                <ModDetail game={game} m={detailMod!} group={detailWho?.group?.mods.some((x) => x.modId === detail.mod.id) ? detailWho : null} state={stateOf(detailWho ?? NOBODY, detail.mod.id, detailOn, detailActive)} ring={ringAt === detail.mod.id} onBack={closeDetail} trouble={troubleOf(detail.mod.id)} onTrouble={goTo}
+                  onShow={(w, slot) => pick(w, slot, detail.mod.id)} onTurn={(on) => turn(detailMod!, on)} onKeys={() => keysOf(detail.mod)} onWrong={() => tellWrong(detail.mod.id)} onApp={() => inApp({ view: "library", modId: detail.mod.id })}
                   onTag={(tag) => { setQ(tag); setDetail(null); }} />
               </main>
             ) : who && (
               <main className="ov-pane ov-scroll" key={who.name} ref={pane} onContextMenu={menuHandler(() => whoMenu(who))}>
                 <div className="ov-bar">
                   <h1>{who.name}</h1>
-                  {all.length > 0 && <span className="muted">{tn(all.length, "{n} mod", "{n} mods")}</span>}
+                  {all.length > 0 && <span className="muted">{who.name !== OTHER && !atStart && !pickedBefore() ? t("Pick a skin to put it on or take it off") : tn(all.length, "{n} mod", "{n} mods")}</span>}
                   {!words && who.name !== OTHER && all.length > 0 && (
                     <NoneTile state={isOn(who) ? "off" : who.way || who.group?.coming ? "way" : "on"} ring={ringAt === noneOf(who)} title={t("{name} without mods", { name: who.name })} onPick={() => bare(who)} />
                   )}
@@ -947,7 +1033,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
                       const m = x;
                       return (
                         <Tile key={m.id} i={i} state={stateOf(who, m.id, m.enabled)} ring={ringAt === m.id} check shift={!m.enabled && !!m.character} name={m.name} preview={m.preview} thumb={m.thumb} view={adult(modAdult(m))}
-                          still={stillOn(m)} broken={isBroken(m.id)} wait={stateOf(who, m.id, m.enabled) === "wait"} outfit={tileOutfit(m)} title={stillOn(m) ? t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) }) : m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
+                          still={stillOn(m)} trouble={troubleOf(m.id)} onHint={tipFor(who.name, false, null, troubleOf(m.id))} notIn={m.enabled && notIn.has(m.id)} coming={m.enabled && coming.has(m.id)} wait={stateOf(who, m.id, m.enabled) === "wait"} outfit={tileOutfit(m)} title={m.enabled && notIn.has(m.id) ? t("The game can't load {name} while it runs. It only works with switching skins turned off (Settings, In game)", { name: m.name }) : m.enabled && coming.has(m.id) ? t("The game is loading {name}", { name: m.name }) : stillOn(m) ? t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) }) : m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
                             : m.character ? t("Turn on {name} and {character}'s other mods off. Shift+click keeps them on", { name: m.name, character: m.character })
                             : t("{name} is off. Click to turn it on", { name: m.name })}
                           onPick={(shift) => void turn(m, !m.enabled, shift)} onMore={() => setDetail({ mod: m })} menu={() => modMenu(m)} />
@@ -961,7 +1047,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
                     const notLoaded = late && !on ? notLoadedTip(m.name, reloadKeyOf(game), reloadsItself) : null;
                     return (
                       <Tile key={m.modId} i={i} state={state} ring={ringAt === m.modId} name={m.name} preview={m.preview} thumb={full?.thumb ?? m.thumb} view={viewOf(m.modId, m.name)}
-                        broken={isBroken(m.modId)} wait={on ? state === "wait" : late} outfit={tileOutfit(full)} fresh={fresh} onHint={tipFor(who.name, fresh, notLoaded)} shift={!!full && !!who.showing && !on}
+                        trouble={troubleOf(m.modId)} wait={on ? state === "wait" : late} outfit={tileOutfit(full)} fresh={fresh} onHint={tipFor(who.name, fresh, notLoaded, troubleOf(m.modId))} shift={!!full && !!who.showing && !on}
                         title={on ? t("{name} is on. Click to turn it off", { name: m.name }) : !m.enabled ? t("{name} is off. Picking it turns it on, and it shows after the game reloads", { name: m.name })
                           : notLoaded ? notLoaded
                           : who.showing && full ? t("Show {name}. Shift+click or Shift+Enter shows it next to {showing} instead, after one reload", { name: m.name, showing: who.showing })
@@ -976,7 +1062,11 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
         ) : tab === "keys" ? (
           <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onScreen={before?.names ?? onNow} since={before?.at ?? null} keyless={keyless} opened={opened} look={look} modOf={modOf} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} viewOf={viewOf} menuOf={menuOfId} onReset={(m) => void reset([m])} />
         ) : tab === "profiles" ? (
-          <ProfilesTab game={game} onSay={say} onMake={openProfiles} onEdit={(id) => inApp({ view: "profiles", profile: id })} />
+          <ProfilesTab game={game} everyone={everyone} mods={mods} viewOf={viewOf} troubleOf={troubleOf} editing={editing} onEditing={setEditing} onSay={say} onApp={(id) => inApp({ view: "profiles", profile: id })}
+            inUse={{ ring: ringAt, press: flip, bare, state: (w, m) => { const active = !!w.group?.active && w.group.mods.some((x) => x.modId === m.id && x.slot === w.group!.active); return stateOf(w, m.id, active || !!w.way?.has(m.id) || w.mods.some((x) => x.id === m.id && x.enabled), active); } }} />
+        ) : tab === "problems" ? (
+          // the app's own page, without its header
+          <div className="ov-page ov-scroll ov-problems"><div className="page"><Problems game={game} mods={mods ?? NO_MODS} menu /></div></div>
         ) : tab === "browse" ? (
           // the app's own browser and creator pages, scrolling inside the menu
           <div className="ov-page ov-scroll" key={route.user ?? "mods"}>
@@ -992,6 +1082,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
       </div>
 
       {look.on && <div className="ov-shield" aria-hidden="true" onPointerMove={look.end} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); look.end(); }} />}
+      {wrong && <ReportDialog key={wrong.mod} game={game} mods={wrongMods} first={wrong.mod} keys={kl.list?.mods ?? []} menuKey={info?.menu.key ?? ""} onClose={() => setWrong(null)} />}
       {resetting && (
         <Confirm title={t("Reset the toggles of {name}?", { name: resetting.name })} yes={t("Reset")} onYes={() => { void resetNow(resetting); }} onClose={() => setResetting(null)}>
           <p>{tn(resetting.n, "{n} toggle goes back to how the mod starts. Undo brings back how it is now.", "{n} toggles go back to how the mod starts. Undo brings back how they are now.")}</p>
@@ -999,20 +1090,24 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
       )}
       <footer className="ov-foot">
         <span className={`ov-say${hint ? " said" : note?.bad ? " bad" : told.length ? " said" : ""}`} role="status">
-          {keyChips}
-          {said && <span className="ov-say-t" title={said}>{!hint && reloadText && reload?.phase === "loading" && <Spinner />}{said}</span>}
+          {chipRow(onPad)}
+          {/* the keys keep their room under a controller's buttons, so the list above stays as high as it was */}
+          {onPad && chipRow(false, true)}
+          {going ? <span className="ov-say-t"><Spinner value={goingPart} />{going.left ? t("The game is loading the change, about {n} s left", { n: going.left }) : t("The game is loading the change")}</span>
+            : said && <span className="ov-say-t" title={said}>{!hint && reloadText && reload?.phase === "loading" && <Spinner />}{said}</span>}
         </span>
         <div className="ov-quick">
           <Checkbox checked={closeAfter} onChange={(v) => void closePref.set(v)} label={t("Close after picking")}
             title={t("Picking a skin or turning a mod on or off closes the menu and puts you back in the game")} />
-          <Checkbox checked={autoOn} onChange={(v) => void auto.set(v)} label={t("Reload automatically")}
-            title={t("Mods that only show after a reload get one by themselves. Turn it off to press {key} yourself", { key: reloadKeyOf(game) })} />
+          {!itself && <Checkbox checked={autoOn} onChange={(v) => void auto.set(v)} label={t("Reload automatically")}
+            title={t("Mods that only show after a reload get one by themselves. Turn it off to press {key} yourself", { key: reloadKeyOf(game) })} />}
           <span className="ov-quick-l">{t("Background")}</span>
           <Segmented<Cover> size="sm" label={t("Background")} value={cover} onChange={(v) => void coverPref.set(v)} options={[
             { value: "100", label: t("Solid"), title: t("The game doesn't show through the menu") },
             { value: "85", label: t("{n}%", { n: 85 }), title: t("The game shows through the menu a little") },
             { value: "70", label: t("{n}%", { n: 70 }), title: t("The game shows through the menu more") },
           ]} />
+          <IconButton size="sm" icon="flag" label={t("Something doesn't work")} title={t("Something here doesn't work? Tell me. You see everything that's sent first")} onClick={() => tellWrong()} />
         </div>
       </footer>
     </div>
@@ -1031,69 +1126,4 @@ function pressChip(chip: string) {
   if (chip === "Enter") { at?.click(); return; }
   const key = CHIP_KEYS[chip];
   if (key) (at ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }));
-}
-
-/** A character's tip in the list: its mods, the one showing and whether it's on screen. */
-function whoTip(w: Who): string {
-  const n = (w.group?.mods.length ?? 0) + w.mods.length;
-  const count = tn(n, "{n} mod", "{n} mods");
-  const tip = w.showing ? t("{name}: {count}, {showing} is showing", { name: w.name, count, showing: w.showing }) : t("{name}: {count}", { name: w.name, count });
-  return w.here ? t("{tip}. On screen in the game now", { tip }) : tip;
-}
-
-/** One mod in full, in the place of its character's mods: what turns it on stands beside the name, above everything. */
-function ModDetail({ game, m, group, state, ring, onBack, onShow, onTurn, onKeys, onApp, onTag }: {
-  game: GameId; m: ModEntry; group: Who | null; state: TileState; ring: boolean; onBack: () => void; onShow: (w: Who, slot: number) => void; onTurn: (on: boolean) => void;
-  /** Its keys on the Keys tab. */
-  onKeys: () => void;
-  /** Its page in gachamod's own window. */
-  onApp: () => void;
-  /** A tag: the list shows every character with a mod that has it. */
-  onTag: (tag: string) => void;
-}) {
-  const adult = useAdult();
-  const health = useModHealth(game).get(m.id);
-  const fixing = useFixerBusy().has(`mod:${m.id}`);
-  const old = health && health.status !== "fixed" ? health : null;
-  const pic = pictureOf(m, adult);
-  const src = fileUrl(pic.src);
-  const slot = group?.group?.mods.find((x) => x.modId === m.id)?.slot ?? 0;
-  const on = state !== "off";
-  const facts = [m.source?.submitter && t("By {name}", { name: m.source.submitter }), m.version && t("Version {version}", { version: m.version }), formatBytes(m.sizeBytes),
-    m.installedAt ? t("Installed {when}", { when: timeAgo(m.installedAt) }) : null].filter(Boolean);
-  const head = useRef<HTMLDivElement>(null);
-  useEffect(() => { head.current?.querySelector<HTMLElement>(".ov-one-do")?.focus({ preventScroll: true }); }, []);
-  useWishRing(() => head.current?.querySelector<HTMLElement>(".ov-one-do"), ring);
-  return (
-    <>
-      <div className="ov-bar" ref={head}>
-        <IconButton icon="left" label={t("Back")} title={t("Back to the mods (Esc)")} onClick={onBack} />
-        {m.character && <Portrait game={game} name={m.character} size={36} />}
-        <div className="ov-bar-t">
-          <h1 title={m.name}>{m.name}</h1>
-          <span className="muted">{[m.character, state === "on" ? t("On") : state === "wait" ? t("Next reload") : on ? null : t("Off")].filter(Boolean).join(", ")}</span>
-        </div>
-        <Button className="ov-one-do" variant={on ? undefined : "primary"} icon="power" onClick={() => (group?.group ? onShow(group, on ? 0 : slot) : onTurn(!m.enabled))}>{on ? t("Turn off") : t("Turn on")}</Button>
-      </div>
-      {src && <div className={`ov-one-pic${pic.blur ? " blur" : ""}`}><img className="ov-one-back" src={src} alt="" draggable={false} aria-hidden="true" /><LazyImg src={src} alt="" draggable={false} wait={t("Loading the picture")} /></div>}
-      <p className="muted ov-one-facts">{facts.join(", ")}</p>
-      {old && <div className="ov-old"><Icon name="warn" /><span>{stops(old.reasons)}</span>
-        {(old.status === "broken" || old.status === "partly") && <Button size="sm" variant={old.reviewed === false ? "secondary" : "primary"} icon="wand" busy={fixing} onClick={() => void fixMods(game, [m.id], true)}>{fixLabel(old, fixing)}</Button>}
-      </div>}
-      {(m.updateAvailable || m.tags.length > 0) && <p className="ov-tags">
-        {m.updateAvailable && (m.source?.modId
-          ? <Badge tone="accent" icon="update" title={t("GameBanana has a newer file. Click to update. Options, tags, and on/off state stay")}
-              onClick={() => void installLatest(game, m.source!.modId, m.id)}>{t("Update")}</Badge>
-          : <Badge tone="accent">{t("Update")}</Badge>)}
-        {m.tags.map((tag) => <Badge key={tag} title={t("Show every character with a mod tagged \"{tag}\"", { tag })} onClick={() => onTag(tag)}>{tag}</Badge>)}
-      </p>}
-      {m.notes && <p className="ov-notes">{m.notes}</p>}
-      <div className="ov-detail-a">
-        {!!m.source?.modId && <Button size="sm" icon="browse" onClick={() => openGbMod(m.source!.modId)}
-          title={t("The mod's page on GameBanana: pictures, description, files, and comments")}>{t("GameBanana page")}</Button>}
-        {m.hasKeys && <Button size="sm" icon="keyboard" onClick={onKeys} title={t("It has keys that change parts of it while you play. Click to see them")}>{t("Show keys")}</Button>}
-        <Button size="sm" icon="expand" onClick={onApp} title={t("The mod's page in the main gachamod window: files, keys, and options")}>{t("Open in gachamod")}</Button>
-      </div>
-    </>
-  );
 }

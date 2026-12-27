@@ -9,11 +9,13 @@
 // it (browse/links.ts pageLink). Owner: LIBRARY area.
 import { Component, Fragment, Suspense, lazy, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { dialogs, errorKind, errorText, library, type GameId, type ModEntry, type Problem } from "../../lib/api";
-import { fixLabel, onlyWrong, possibleFixNote, stopWaiting, takeBackNote, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
+import { FixerCredit } from "../tools/FixerCredit";
+import { fixLabel, isDeadEnd, onlyWrong, possibleFixNote, stopWaiting, takeBackNote, triedNote, useFixerBusy, useModHealth } from "../../lib/fixes";
+import { FixCredits } from "../tools/FixCredits";
 import { MadeFixes } from "../tools/MadeFixes";
 import { holdMods, holdOn, releaseMods, useHolds } from "../../lib/holds";
 import { LIKE_NUDGE_AFTER_S } from "../../lib/account";
-import { unmute } from "../tools/deadEnds";
+import { muteDeadEnds, unmute } from "../tools/deadEnds";
 import { gbToolId, isAbort, modPage, type GbMod } from "../../lib/gamebanana";
 import { ModStats } from "../browse/ModStats";
 import { openGbMod } from "../browse/state";
@@ -21,6 +23,8 @@ import { copyModLink, copyModName, gbModUrl } from "../browse/links";
 import { openMenu } from "../../ui/ContextMenu";
 import { removeWords } from "../settings/automatic";
 import { sentences, stops, t, tn, tx } from "../../lib/i18n";
+import { loadsItself } from "../../lib/games";
+import { banLine } from "../../lib/banReports";
 import { useProgress } from "../../lib/progress";
 import { closeRoute, go, useRoute } from "../../lib/store";
 import { useModsFormat } from "../../lib/theme";
@@ -37,7 +41,14 @@ import { CharLink, CreatorLink, ModPageLink } from "../../ui/Links";
 import { toast, useToastFloor } from "../../ui/toast";
 import { record } from "../../lib/history";
 import { InGameOptions } from "../ingame/InGameOptions";
+import { mainOf } from "../fixes/cards";
+import { ActButton } from "../fixes/FixCard";
+import { FixQuestion } from "../fixes/FixQuestion";
+import { useCardOf } from "../fixes/found";
+import { REASONS, updateLine } from "../fixes/words";
+import { ModSettings } from "./modset/ModSettings";
 import { ModInsides, TopProblems } from "../modtools/ModInsides";
+import { downloadAgain, findOnline, problemKey } from "../modtools/problems";
 import { characterNames } from "../characters/roster";
 import {
   addTag, fixForUpdate, getUpdate, openDetails, openFolder, openOnGb, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
@@ -48,6 +59,7 @@ import { useQueueStep } from "../browse/cardQueue";
 import { publish } from "./data";
 import { askLib, libraryTags } from "./LibDialogs";
 import { ParentSuggestionLine } from "./SubmodPicker";
+import { goesTo } from "./goes";
 import { KindLink } from "./ModCard";
 import { ModParts } from "./ModParts";
 import { Preview, modAdult, pictureOf } from "./Preview";
@@ -119,11 +131,17 @@ class ViewerBoundary extends Component<{ children: () => ReactNode; onClose: () 
 }
 
 export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; mod: ModEntry; mods: ModEntry[]; onClose: () => void; docked?: boolean }) {
+  const ban = banLine({ gbId: mod.source?.modId, name: mod.name, program: !!mod.code });
   const adult = useAdult();
   const health = useModHealth(game).get(mod.id);
   const hold = holdOn(useHolds(game), mod);
   // the problems gachamod is sure of, read with the rest of the mod down in its insides and shown at the top
   const [sure, setSure] = useState<Problem[]>([]);
+  // what its card in Problems is about comes first here too, with the same button
+  const card = useCardOf(game, mod.id), first = card ? mainOf(card) : null;
+  const fileAct = card && first && (card.act === "download" || card.act === "search" || card.act === "update")
+    ? <ActButton game={game} card={card} onAct={() => (card.act === "update" ? getUpdate(game, mod) : card.act === "download" ? downloadAgain(game, card.lint!, card.lint!.problems) : findOnline(card.lint!))} /> : null;
+  const files = sure.length > 0 && <TopProblems mod={mod} problems={sure} act={fileAct} />;
   const [name, setName] = useState(mod.name);
   const [character, setChar] = useState(mod.character ?? "");
   const [notes, setNotes] = useState(mod.notes ?? "");
@@ -214,7 +232,9 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const blurred = picture.blur && !reveal;
   // nobody rated it: its picture hides or blurs with the ones for adults until the player says it's fine
   const mayBeFine = !!mod.preview && (picture.blur || !picture.src) && unrated(modAdult(mod));
-  const broken = health && (health.status === "broken" || health.status === "unfixable");
+  const broken = health && health.status !== "fixed" && health.status !== "ok";
+  // no fix here gets it to show: a new version from its author does
+  const dead = !!health && isDeadEnd(health);
   const fixerBusy = useFixerBusy();
   const fixFill = useProgress("fixes_apply");
   // opened away from its list in Mods (a profile, Updates, another character): a way to it
@@ -288,7 +308,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         onDragOver={pic.onDragOver} onDragLeave={() => pic.setOver(false)} onDrop={pic.onDrop}>
         <Preview key={mod.id} className="mod-drawer-img" src={picture.src} blur={blurred} icon="mods" alt={mod.name} wait={t("Loading the picture")} />
         <div className="mod-drawer-picact">
-          {!blurred && mod.iniCount > 0 && (
+          {!blurred && mod.iniCount > 0 && !loadsItself(game) && (
             <Button size="sm" className="on-img" icon="model" onClick={() => setModel(true)}
               title={t("Shows the model with the toggles as they are now")}>{t("View in 3D")}</Button>
           )}
@@ -323,7 +343,9 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
           <Fragment key={i}>{i > 0 && <CreatorLink name={mod.source!.submitter!} modId={mod.source!.modId} />}{part.trim() && <span className="hint">{part.trim()}</span>}</Fragment>
         ))}
         {mod.version && <span className="hint"> · v{mod.version.replace(/^v/i, "")}</span>}
+        {mod.code && <span className="hint" title={t("Brings a program or script that runs in the game")}> · {t("Program")}</span>}
       </p>
+      {ban && <p className="hint mod-drawer-ban">{ban}</p>}
       {mod.source?.site === "gamebanana" && mod.source.modId > 0 && <GbStats key={mod.source.modId} mod={mod} modId={mod.source.modId} />}
 
       {mod.parent && (
@@ -351,18 +373,29 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
       )}
       <ParentSuggestionLine game={game} mod={mod} mods={mods} />
 
+      {!hold && first && files}
       {broken && (
         <div className="note t-warn mod-drawer-health" role="status">
           <Icon name="warn" />
           <div className="mod-drawer-health-t">
-            <strong>{onlyWrong(health) ? t("gachamod can take back a wrong fix here")
-              : health.needsAuthor ? t("A game update broke this mod, and a fixer can't repair it")
-              : health.tried ? t("A game update broke this mod, and the fixer didn't repair it")
-              : health.status === "broken" || health.tool ? t("A game update broke this mod") : t("A game update broke this mod, and gachamod can't fix it by itself")}</strong>
-            {health.reasons.length > 0 && <span>{stops(health.reasons)}</span>}
+            <strong>{updateLine(health)}</strong>
+            {health.reasons.length > REASONS && <span>{stops(health.reasons)}</span>}
             {triedNote(health) && <span>{stops([triedNote(health)!], true)}</span>}
             <span className="mod-drawer-health-a">
-              {health.status === "broken" && (
+              {!dead && card?.act === "update" && <UpdateButton game={game} mod={mod} primary title={t("The author has a newer file, which most likely fixes this")} />}
+              {dead && (mod.source ? (<>
+                <UpdateButton game={game} mod={mod} primary={mod.updateAvailable} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
+                <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
+                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
+              </>) : (
+                <Button size="sm" icon="search" onClick={() => go({ view: "browse", search: mod.name })}
+                  title={t("Search GameBanana for a newer version of this mod")}>{t("Search GameBanana")}</Button>
+              ))}
+              {dead && (
+                <Button size="sm" icon="bell-off" onClick={() => void muteDeadEnds(game, [{ modId: mod.id, name: mod.name, enabled: mod.enabled }])}
+                  title={mod.enabled ? t("Turns the mod off and hides the warning until you install a newer version. Undo turns it back on") : t("Hide this warning until you install a newer version")}>{mod.enabled ? t("Turn off and wait") : t("Wait for an update")}</Button>
+              )}
+              {health.status !== "unfixable" && (
                 <Button size="sm" variant={health.reviewed === false ? "secondary" : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}
                   title={onlyWrong(health) ? takeBackNote() : t("Updates the mod's .ini for the game update. Undo puts the old one back")}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}
@@ -379,28 +412,22 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
                 <Button size="sm" variant="ghost" onClick={stopWaiting}
                   title={t("Carry on now with what the fixer changed so far")}>{t("Stop waiting")}</Button>
               )}
-              {(health.tried || health.needsAuthor) && mod.source && (<>
-                <UpdateButton game={game} mod={mod} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
-                <Button size="sm" variant="ghost" icon="link" onClick={() => openOnGb(mod)}
-                  title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open on GameBanana")}</Button>
-              </>)}
-              {(health.tried || health.needsAuthor) && !mod.source && (
-                <Button size="sm" icon="search" onClick={() => go({ view: "browse", search: mod.name })}
-                  title={t("Search GameBanana for a newer version of this mod")}>{t("Search GameBanana")}</Button>
-              )}
-              <Button size="sm" variant="ghost" icon="wand" onClick={() => openProblems("fixes")} title={t("Open Fixes in Mods › Problems")}>{t("Mod fixers")}</Button>
-              <Button size="sm" variant="ghost" icon="bell-off" onClick={() => void holdMods(game, [mod], "update")}
-                title={t("Hide this warning until you install a newer version")}>{t("Wait for an update")}</Button>
+              {(health.status !== "unfixable" || health.tool) && <Button size="sm" variant="ghost" icon="wand" onClick={() => openProblems("fixers")} title={t("Open the fixers in Mods › Problems")}>{t("Mod fixers")}</Button>}
+              {!dead && <Button size="sm" variant="ghost" icon="bell-off" onClick={() => void holdMods(game, [mod], "update")}
+                title={t("Hide this warning until you install a newer version")}>{t("Wait for an update")}</Button>}
               <Button size="sm" variant="ghost" icon="hide" onClick={() => void holdMods(game, [mod], "ignore")}
                 title={t("Hide every warning about this mod, conflicts included")}>{t("Ignore problems")}</Button>
             </span>
-            {health.reviewed === false && !health.tried && <span className="hint">{possibleFixNote()}</span>}
+            <FixCredits credits={health.credits} but={health.tool} />
+            {health.reviewed === false && !health.tried && (health.status !== "unfixable" || health.tool) && <span className="hint">{possibleFixNote(health.votes)}</span>}
+            {health.status === "unfixable" && health.tool && <FixerCredit tool={health.tool} />}
           </div>
         </div>
       )}
-      <MadeFixes game={game} modId={mod.id} as="span" />
+      <MadeFixes game={game} modId={mod.id} />
+      <FixQuestion key={`asks:${mod.id}`} game={game} mod={mod} />
 
-      {!hold && sure.length > 0 && <TopProblems mod={mod} problems={sure} />}
+      {!hold && !first && files}
 
       {hold && (
         <div className="note mod-drawer-health" role="status">
@@ -472,15 +499,16 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         <div className="mod-drawer-flags">
           <Toggle checked={mod.favorite} onChange={(v) => void setFavourite(game, [mod], v)} label={t("Favourite")} />
           <span title={t("Marks it for adults, so it's hidden, blurred or shown like every other mod for adults")}><Toggle checked={mod.nsfw || isAdult(modAdult(mod))} onChange={(v) => void setAdult(game, [mod], v)} label={t("For adults")} /></span>
-          <span title={noAutoFixTip()}><Toggle checked={!!mod.noAutoFix} onChange={(v) => void setNoAutoFix(game, [mod], v)} label={t("Exclude from automatic fixes")} /></span>
+          {!loadsItself(game) && !mod.goes && <span title={noAutoFixTip()}><Toggle checked={!!mod.noAutoFix} onChange={(v) => void setNoAutoFix(game, [mod], v)} label={t("Exclude from automatic fixes")} /></span>}
         </div>
       </div>
 
       <section id="mod-keys" className="mod-drawer-sec">
         <ModParts game={game} mod={mod} />
+        <ModSettings game={game} mod={mod} />
         <KeyEditor game={game} modId={mod.id} />
         <InGameOptions game={game} modId={mod.id} />
-        <ModInsides mod={mod} onCertain={setSure} />
+        <ModInsides mod={mod} onCertain={setSure} first={first ? problemKey(first) : undefined} />
       </section>
 
       <div className="mod-drawer-facts">
@@ -489,7 +517,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             <button type="button" className="link-btn" onClick={() => openOnGb(mod)} title={t("Open the GameBanana page")}>{t("Mod {id}", { id: String(mod.source.modId) })} <Icon name="external" /></button>
           </Row>
         )}
-        <Row label={t("Size")}>{t("{size}, {files}, {inis}", { size: formatBytes(mod.sizeBytes), files: tn(mod.fileCount, "{n} file", "{n} files"), inis: tn(mod.iniCount, "{n} ini", "{n} inis") })}</Row>
+        {mod.goes && <Row label={t("Goes into")}><span title={goesTo(mod.goes).title}>{goesTo(mod.goes).place}</span></Row>}
+        <Row label={t("Size")}>{loadsItself(game) || mod.goes ? t("{size}, {files}", { size: formatBytes(mod.sizeBytes), files: tn(mod.fileCount, "{n} file", "{n} files") }) : t("{size}, {files}, {inis}", { size: formatBytes(mod.sizeBytes), files: tn(mod.fileCount, "{n} file", "{n} files"), inis: tn(mod.iniCount, "{n} ini", "{n} inis") })}</Row>
         {mod.installedAt > 0 && <Row label={t("Added")}>{timeAgo(mod.installedAt)}</Row>}
         <Row label={t("Folder")}>
           <span className="mod-drawer-path mono selectable" title={mod.path}>{mod.relPath}</span>

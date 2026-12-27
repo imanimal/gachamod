@@ -124,22 +124,30 @@
   .chip-n { font-style: normal; font-weight: 800; background: #2c2c2c; color: #fff; padding: .12rem .42rem; margin-right: -.3rem; }
   .chip.on .chip-n { background: #0a0a0a; color: var(--acc-text, var(--acc)); }
 
-  /* ── segmented: one capsule. The picked part is a flat block that covers the bar and its ring exactly, leans 26.5
-     degrees and has corners of 29 % of its height; at the bar's ends it is round. Measured in the game (3.4). It is a
-     pseudo of its own, so the words neither move nor blur when it pulses. ── */
+  /* ── segmented: one capsule. The picked part comes in two looks (owner, 2026-12-24). A bar that stands still has a piece of the bar
+     itself: orange, a little lighter at the top, with the dots over it. A bar that pulses (below) has the game's own block: flat, covering the
+     bar and its ring exactly, leaning 26.5 degrees with corners of 29 % of its height; at the bar's ends it is round. Measured in the
+     game (3.4). That one is a pseudo of its own, so the words neither move nor blur when it pulses. ── */
   --pick-mid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='134' height='84'%3E%3Cpath d='M57 0L119.17 0.00C132.43 0.00 137.80 10.74 131.17 24.00L113.17 60.00C106.54 73.26 90.43 84.00 77.17 84.00L14.83 84.00C1.57 84.00 -3.80 73.26 2.83 60.00L20.83 24.00C27.46 10.74 43.57 0.00 56.83 0.00Z'/%3E%3C/svg%3E");
   --pick-first: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='119' height='84'%3E%3Cpath d='M42 0L104.17 0.00C117.43 0.00 122.80 10.74 116.17 24.00L98.17 60.00C91.54 73.26 75.43 84.00 62.17 84.00L42 84A42 42 0 0 1 42 0Z'/%3E%3C/svg%3E");
   --pick-last: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='119' height='84'%3E%3Cpath d='M57 0L77 0A42 42 0 0 1 77 84L14.83 84.00C1.57 84.00 -3.80 73.26 2.83 60.00L20.83 24.00C27.46 10.74 43.57 0.00 56.83 0.00Z'/%3E%3C/svg%3E");
   .seg { gap: 2px 0; padding: 3px; border-radius: var(--seg-r); background: var(--dots), #0c0c0c; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); }
   .seg-o { --part: 1.85rem; --pick-h: calc(var(--part) + 9px); height: var(--part); padding: 0 1rem; border-radius: 999px; color: #d4d4d4; font-weight: 800; font-style: italic; }
   .seg-o:hover { color: var(--acc-text, var(--acc)); }
-  .seg-o.on { z-index: 0; color: var(--on-accent); background: none; box-shadow: none; border-radius: 0; transition: none; }
+  .seg-o.on { --lean: .55rem; color: var(--on-accent); background: var(--dots-ink), linear-gradient(180deg, var(--acc-hi), var(--acc-lo)); box-shadow: none; border-radius: 0; transition: none; clip-path: polygon(var(--lean) 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%); }
+  .seg-o.on:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%); border-radius: 999px 0 0 999px; }
+  .seg-o.on:last-child { clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%); border-radius: 0 999px 999px 0; }
+  .seg-o.on:only-child { clip-path: none; border-radius: 999px; }
+  .seg-sm .seg-o.on { --lean: .42rem; }
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o, .zskin-l > .seg-o, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o).on { z-index: 0; background: none; border-radius: 0; clip-path: none; }
   /* 9 px taller than the part: the bar's 3 px of padding and its 1.5 px line on both sides. The leaning ends reach .14 of
      the height past the part, as the slant needs; the picture is cut in three, so only its middle stretches */
-  .seg-o.on::before { content: ""; position: absolute; z-index: -1; inset: -4.5px calc(var(--pick-h) * -.141); background: var(--acc); -webkit-mask-box-image: var(--pick-mid) 0 57 fill / 0 calc(var(--pick-h) * .679); }
-  .seg-o.on:first-child::before { left: -4.5px; -webkit-mask-box-image: var(--pick-first) 0 57 0 42 fill / 0 calc(var(--pick-h) * .679) 0 calc(var(--pick-h) * .5); }
-  .seg-o.on:last-child::before { right: -4.5px; -webkit-mask-box-image: var(--pick-last) 0 42 0 57 fill / 0 calc(var(--pick-h) * .5) 0 calc(var(--pick-h) * .679); }
-  .seg-o.on:only-child::before { -webkit-mask-box-image: none; border-radius: 999px; }
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o, .zskin-l > .seg-o, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o).on::before { content: ""; position: absolute; z-index: -1; inset: -4.5px calc(var(--pick-h) * -.141); background: var(--acc); -webkit-mask-box-image: var(--pick-mid) 0 57 fill / 0 calc(var(--pick-h) * .679); }
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o, .zskin-l > .seg-o, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o).on:first-child::before { left: -4.5px; -webkit-mask-box-image: var(--pick-first) 0 57 0 42 fill / 0 calc(var(--pick-h) * .679) 0 calc(var(--pick-h) * .5); }
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o, .zskin-l > .seg-o, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o).on:last-child::before { right: -4.5px; -webkit-mask-box-image: var(--pick-last) 0 42 0 57 fill / 0 calc(var(--pick-h) * .5) 0 calc(var(--pick-h) * .679); }
+  :is(.page-h .seg:has(.lib-tab-n, > .seg-o:nth-child(4)) > .seg-o, .zskin-l > .seg-o, .view:not(:has(.zskin)) .char-hero .mods-tools .seg:has(> .seg-o:nth-child(3)) > .seg-o).on:only-child::before { -webkit-mask-box-image: none; border-radius: 999px; }
+  /* the menu over the game: how far the downloads are. The capsule is black in both schemes */
+  .ov-top .seg { --dl-fill: var(--acc); }
   /* the page's main bar pulses: every edge goes out by 16 % of the height, .27 s out, .17 s back, .23 s still. A part
      picked just now has its first peak after .17 s. One bar in a window, no other, and only one that is switched often:
      Mods' tabs, on a character's page its outfits or, without any, All / On / Off (a profile's page has those too). The
@@ -163,7 +171,7 @@
   .seg-o.on:focus-visible::before, &.kbd .seg-o.on:focus::before { animation: none !important; }
   .seg-o.on .i { color: var(--on-accent); }
   .seg-sm .seg-o { --part: 1.55rem; padding: 0 .7rem; }
-  /* the slanted block's clip-path would cut its own focus ring, so the whole capsule takes it */
+  /* the leaning part's clip-path would cut its own focus ring, so the whole capsule takes it */
   .seg:has(> .seg-o.on:focus-visible), &.kbd .seg:has(> .seg-o.on:focus) { outline: 2px solid var(--ring); outline-offset: 2px; }
   &.pad .seg:has(> .seg-o.on:focus) { outline-width: 3px; outline-offset: 3px; }
   .seg-o.on:focus-visible, &.kbd .seg-o.on:focus { outline: none; }
@@ -184,6 +192,8 @@
   .search:hover { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px #999; }
   .search:focus-within { box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 2px var(--acc); color: var(--acc-text, var(--acc)); }
   .search-k, kbd, .kbd { padding-inline: .5em; border-radius: 999px; background: #050505; color: #fff; font-family: var(--font); font-weight: 800; box-shadow: 0 0 0 1.5px #3c3c3c; font-style: normal; }
+  /* a controller's buttons lean like the words, in a heavy line */
+  .padb { --padb-fill: #050505; --padb-line: #7a7a7a; --padb-ink: #fff; --padb-on: var(--acc); --padb-edge: 1.8; --padb-w: 2.5; --padb-lit-line: #050505; transform: skewX(-8deg); }
   .search-x { border-radius: 50%; }
   .field-l { font-weight: 800; font-style: italic; color: var(--text); font-size: .9em; }
   .field input, .field textarea, .select select { background: var(--dots), #0a0a0a; border-radius: 12px; box-shadow: inset 0 0 0 2.5px var(--ring-g), 0 0 0 1.5px var(--rim); font-weight: 600; padding: .55rem .9rem; }
@@ -274,6 +284,8 @@
   .dialog-f, .drawer-f { border-top: 0; padding: .6rem .3rem .1rem; background: none; }
   .dialog-b { margin: .9rem 1.2rem 0; background: var(--win-well); box-shadow: none; }
   .dialog-f { padding: .8rem 1.2rem 1rem; }
+  /* only the main button is filled: a second one is an outline */
+  .dialog-f .btn-secondary:not(:hover, :active, [data-press], :disabled) { color: var(--text); border-color: transparent; background: none; box-shadow: inset 0 0 0 1.5px var(--rim); }
   .overlay-side { padding: .5rem .5rem .5rem 0; }
   .drawer { height: 100%; border-radius: 20px; padding: 0 7px 7px; animation: zzSlide var(--dur-slow) var(--ease-out); }
   .drawer-h > .ibtn:last-child { margin-right: .1rem; }

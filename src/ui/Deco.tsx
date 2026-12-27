@@ -3,7 +3,9 @@
 // Everything here is aria-hidden and ignores the pointer.
 import { memo, useEffect } from "react";
 import type { GameState } from "../lib/api";
+import { hasMods } from "../lib/setup";
 import { showGameArt } from "../lib/gameArt";
+import { gameShort } from "../lib/games";
 
 /** A strip of made-up glyphs (a CSS mask in the theme draws them). `run` makes it scroll. */
 export function Glyphs({ run, className }: { run?: boolean; className?: string }) {
@@ -51,7 +53,7 @@ export function SideDeco({ game, version }: { game: GameState | null; version?: 
   return (
     <div className="side-deco" aria-hidden="true">
       <Glyphs run />
-      <span className="side-deco-m">{game ? `${game.importer} · ${game.modCount} MODS` : "NO GAME"}{version ? ` · VER ${version}` : ""}</span>
+      <span className="side-deco-m">{!game ? "NO GAME" : hasMods(game) ? `${game.importer} · ${game.modCount} ${game.modCount === 1 ? "MOD" : "MODS"}` : gameShort(game)}{version ? ` · VER ${version}` : ""}</span>
       <Glyphs run className="rev" />
     </div>
   );

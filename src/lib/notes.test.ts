@@ -4,10 +4,10 @@ import { groupNotes, oxford } from "./notes";
 describe("groupNotes", () => {
   it("folds notes that differ in one name", () => {
     expect(groupNotes([
-      "Options for Maid Ellen come back after you close the game",
-      "Options for Bunny come back after you close the game",
-      "Options for Coca Cola come back after you close the game",
-    ])).toEqual(["Options for Maid Ellen, Bunny, and Coca Cola come back after you close the game"]);
+      "Options for Maid Ellen come back the next time the game starts",
+      "Options for Bunny come back the next time the game starts",
+      "Options for Coca Cola come back the next time the game starts",
+    ])).toEqual(["Options for Maid Ellen, Bunny, and Coca Cola come back the next time the game starts"]);
   });
   it("keeps different notes apart and drops repeats", () => {
     expect(groupNotes(["Turned on Burnice too, since Hat is its sub-mod", "It shows after the game reloads", "It shows after the game reloads"]))

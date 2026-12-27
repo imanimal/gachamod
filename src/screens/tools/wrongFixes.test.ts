@@ -10,7 +10,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api", () => ({}));
 vi.mock("../../lib/fixes", () => ({
-  VIEW_FIXES: { label: "View in Fixes", run: () => {} }, onHealth: () => {}, fixWarningsPref: { ready: Promise.resolve(), get: () => fake.warn },
+  VIEW_FIXES: { label: "View problems", run: () => {} }, onHealth: () => {}, fixWarningsPref: { ready: Promise.resolve(), get: () => fake.warn },
   fixMods: async (_: string, ids: string[], byHand: boolean) => { fake.fixed.push(ids); return byHand ? 0 : ids.length; },
 }));
 vi.mock("../../lib/holds", () => ({ holdsPref: { ready: Promise.resolve() }, holdsNow: () => fake.held }));
@@ -31,7 +31,7 @@ describe("taking back a wrong fix", () => {
   it("offers it once, for all of them", async () => {
     await offerTakeBack("zzz", rows(["ben", 2], ["grace", 1], ["belle", 0]));
     await offerTakeBack("zzz", rows(["ben", 2], ["grace", 1], ["belle", 0]));
-    expect(fake.toasts.map((x) => [x.text, x.more])).toEqual([["An earlier gachamod fix went wrong in 2 mods. Take that fix back?", "View in Fixes"]]);
+    expect(fake.toasts.map((x) => [x.text, x.more])).toEqual([["An earlier gachamod fix went wrong in ben and grace. Take that fix back?", "View problems"]]);
     await fake.toasts[0]!.run();
     expect(fake.fixed).toEqual([["ben", "grace"]]);
     await offerTakeBack("zzz", rows(["ben", 2], ["grace", 1]));
@@ -44,7 +44,7 @@ describe("taking back a wrong fix", () => {
     await offerTakeBack("zzz", rows(["ben", 2]));
     expect(fake.toasts).toHaveLength(1);
     await offerTakeBack("zzz", rows(["ben", 2], ["lucy", 6]));
-    expect(fake.toasts[1]!.text).toBe("An earlier gachamod fix went wrong in 2 mods. Take that fix back?");
+    expect(fake.toasts[1]!.text).toBe("An earlier gachamod fix went wrong in ben and lucy. Take that fix back?");
   });
 
   it("says nothing without one, for mods whose problems are set aside, or with the warnings muted", async () => {

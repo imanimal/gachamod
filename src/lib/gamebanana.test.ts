@@ -1,6 +1,6 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, bestFile, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, passwordsIn, queueModFile, topMods, updateFile } from "./gamebanana";
+import { HQ_PASS, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
 import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
@@ -18,6 +18,15 @@ describe("nameClose", () => {
     expect(nameClose("ab", "ab")).toBe(false);
     expect(nameClose("blue", "Bluetooth Bob")).toBe(true);
     expect(nameClose("haezeker", "Heehee Haha")).toBe(false);
+  });
+});
+
+describe("wordsFirst", () => {
+  const card = (name: string, character: string | null = null, by = "Somebody") => ({ name, character, category: null, submitter: { id: 1, name: by } }) as unknown as Parameters<typeof wordsFirst>[0][number];
+  it("puts the mod named that way before the ones that lack a word, in GameBanana's order otherwise", () => {
+    const list = [card("Caesar Beach"), card("Biker outfit", "Caesar", "OriginalModder"), card("Original skirt"), card("Caesar Original (Old) Design Outfit"), card("Caesar's cape"), card("The original caesar")];
+    expect(wordsFirst(list, "caesar  Original").map((c) => c.name)).toEqual(["Caesar Original (Old) Design Outfit", "The original caesar", "Biker outfit", "Caesar Beach", "Original skirt", "Caesar's cape"]);
+    expect(wordsFirst(list, "nothing here").map((c) => c.name)).toEqual(list.map((c) => c.name));
   });
 });
 
@@ -161,6 +170,34 @@ describe("picking the file to install", () => {
   });
 });
 
+describe("a mod that is somewhere else", () => {
+  const file = (name: string, size: number, description = ""): GbFile =>
+    ({ id: size, name, description, added: 1, size, downloads: 0, md5: null, downloadUrl: "", analysis: "clean", archived: false });
+  const page = (sources: unknown, ...files: GbFile[]) => ({ files, sources: parseSources(sources) } as unknown as GbMod);
+  const there = [{ url: "https://github.com/a/b/releases", description: "github" }, { url: "https://sourceforge.net/projects/b/", description: "source forge" }];
+
+  it("lists the author's links, each once, by their words or the site's name", () => {
+    expect(parseSources(there)).toEqual([{ url: "https://github.com/a/b/releases", host: "github.com", label: "github" }, { url: "https://sourceforge.net/projects/b/", host: "sourceforge.net", label: "source forge" }]);
+    expect(parseSources([{ url: "https://www.mega.nz/file/x" }, { url: "https://www.mega.nz/file/x" }, { url: "https://example.org/x" }]).map((s) => s.label)).toEqual(["MEGA", "example.org"]);
+    // a link that names another site than it leads to, one that isn't a page, and none
+    expect(parseSources([{ url: "https://evil.example/x", description: "https://github.com/a/b" }, { url: "https://evil.example/y", description: "github.com" }]).map((s) => s.label)).toEqual(["evil.example", "evil.example"]);
+    expect(parseSources([{ url: "javascript:alert(1)" }, { url: "file:///c:/x" }, {}, null])).toEqual([]);
+    expect([parseSources(null), parseSources(undefined)]).toEqual([[], []]);
+  });
+
+  it("isn't the file that only says so", () => {
+    for (const n of ["please_use_alternate_file_sources.zip", "go_to_alt_file_link_to_download.zip", "download-link.rar", "dl_link.rar", "dontdownload_86d03.rar", "please_download_from_github.zip"]) {
+      expect(bestFile(page(there, file(n, 200))), n).toBeNull();
+      // without another place, or with a mod's size, it is what there is
+      expect(bestFile(page([], file(n, 200)))?.name, n).toBe(n);
+      expect(bestFile(page(there, file(n, 4_000_000)))?.name, n).toBe(n);
+    }
+    // small mods of a page with links stay what Install takes
+    for (const n of ["hide_on-screen_uid_1-4.zip", "sanhua-skill-hide-26.7z", "frover_-_alternative_outfit.zip"]) expect(bestFile(page(there, file(n, 300)))?.name, n).toBe(n);
+    expect(bestFile(page(there, file("dl_link.rar", 160), file("outfit.zip", 9_000_000)))?.name).toBe("outfit.zip");
+  });
+});
+
 // pages as they are on GameBanana, names changed
 describe("pages with several files", () => {
   const D = 86400;
@@ -183,6 +220,20 @@ describe("pages with several files", () => {
     expect(bestFile(page([f(1, "showcase.zip", "", 10 * D, 3e6, 3000), f(2, "v710.zip", "Main file", 400 * D, 9e3, 28000)]))?.id).toBe(2);
   });
 
+  it("passes over a file that goes over another one of the page, or needs it", () => {
+    const main = f(1, "tea_with_bottle.rar", "With bottle", 100 * D - 9, 15e6, 2193);
+    for (const says of ["You MUST OVERWRITE the other versions with this one", "Paste these over the main files", "put this on top of the original mod", "requires base mod to work",
+      "Requires the main files and RabbitFX 6.2+", "uses the updated version ORIGINAL MOD REQUIRED!!!", "You need the glasses, needs the other file"]) {
+      expect(bestFile(page([main, f(2, "tea_new_hat.rar", says, 100 * D, 10e6, 4080)]))?.id, says).toBe(1);
+    }
+    // a mod that needs something of another page, or says what it leaves alone, is one
+    for (const says of ["Requires XXMI Launcher", "Main Files - Required for alterations", "smaller, doesn't overwrite the head", "Put it in your Mods folder", "Fur over the coat", ""]) {
+      expect(bestFile(page([main, f(2, "tea_new_hat.rar", says, 100 * D, 10e6, 4080)]))?.id, says).toBe(2);
+    }
+    // nothing else there: the mod it goes over is on another page
+    expect(bestFile(page([f(1, "dds.rar", "requires base mod", 100 * D, 10e6, 9)]))?.id).toBe(1);
+  });
+
   it("puts a new .ini for the game's last update over the main file", async () => {
     const m = { ...page([f(1, "abs.zip", "", 10 * D, 38e6, 900), f(2, "patch_1-1_ini_files.zip", "for version 1.1", 40 * D, 9000, 300), f(3, "patch_1-2_ini_files.zip", "for version 1.2", 80 * D, 9000, 200), f(4, "golden_eyes.zip", "optional", 90 * D, 9000, 10)]), id: 9, name: "Abs", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
     const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
@@ -193,6 +244,63 @@ describe("pages with several files", () => {
     await queueModFile("ef", m, m.files[2]!);
     await queueModFile("ww", { ...m, files: [f(4, "hide_wings.zip", "", D, 4600), f(5, "hide_glide.zip", "", D, 1800)] }, f(5, "hide_glide.zip", "", D, 1800));
     expect(sent.mock.calls.map(([r]) => r.meta.others)).toEqual([true, false]);
+    sent.mockRestore();
+  });
+
+  it("queues a file of another site as one of the mod's page, by its link", async () => {
+    const m = { ...page([]), id: 9, name: "Coat", images: [], image: null, character: "Ellen Joe", category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
+    const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
+    await queueModFile("ss", m, f(3, "coat_red.zip", "", D, 9e6), "old", false, undefined, true);
+    await queueModFile("ss", m, f(3, "coat_red.zip", "", D, 9e6), "old", true);
+    expect(sent.mock.calls.map(([r]) => r.swap)).toEqual([true, false]);
+    sent.mockClear();
+    await queueDirectFile("ss", m, { name: "coat.zip", url: "https://github.com/a/coat/releases/download/v1/coat.zip", size: null, added: 500 }, "old");
+    expect(sent.mock.calls[0]![0]).toMatchObject({ gbModId: 9, fileId: 0, url: "https://github.com/a/coat/releases/download/v1/coat.zip", fileName: "coat.zip", size: 0, main: null, swap: true,
+      meta: { name: "Coat", character: "Ellen Joe", replaces: "old", source: { site: "gamebanana", modId: 9, fileId: null, fileName: "coat.zip", remoteUpdated: 500 } } });
+    sent.mockRestore();
+  });
+
+  it("tells the files that go together from the versions of one thing", async () => {
+    // what GameBanana lists inside each: folders are objects, their files arrays
+    const inside: Record<number, unknown> = {
+      11: { coat: ["CoatBody.ib", "CoatBodyBlend.buf", "CoatDiffuse.dds", "coat.ini"] },
+      12: { coat_red: ["CoatBody.ib", "CoatBodyBlend.buf", "RedDiffuse.dds", "coat.ini"] },
+      13: { sword: ["CoatSwordA.ib", "CoatSwordBlend.buf", "SwordDiffuse.dds", "sword.ini"] },
+      14: { "0": "coat.ini" },
+    };
+    vi.stubGlobal("fetch", async (url: string) => { const l = inside[Number(url.split("/").pop())]; return { ok: true, status: 200, json: async () => (l ? { _aArchiveFileTree: l } : {}) }; });
+    const m = page([f(11, "coat.zip", "Only works with XXMI", 10 * D, 12e6), f(12, "coat_red.zip", "", 10 * D, 12e6), f(13, "coat_swords.zip", "Only works with XXMI", 10 * D, 4e6), f(14, "toggle.zip", "", 10 * D, 3e3),
+      f(15, "coat_hat.zip", "Optional add-on", 10 * D, 2e6), f(16, "coat_blue.zip", "", 10 * D, 12e6), f(17, "coat_blend.zip", "Blend file", 10 * D, 40e6)]);
+    // the red one shares the model; the swords and the lone .ini go along. Two that GameBanana didn't look into go by their words
+    expect([...await versionsOf(m, [11])]).toEqual([[12, 11], [13, null], [14, null], [15, null], [16, 11]]);
+    // with both in, a file is a version of the one it is like
+    expect((await versionsOf(m, [13, 11])).get(12)).toBe(11);
+    expect((await versionsOf(m, [13])).get(12)).toBeNull();
+    expect((await versionsOf(m, [99])).size).toBe(0);
+  });
+
+  it("remembers out of how many files it picked one, once", async () => {
+    const m = { ...page([f(1, "coat.zip", "", 10 * D, 38e6, 900), f(2, "coat_red.zip", "", 10 * D, 38e6, 90), f(3, "coat_blend.zip", "Blend File", 10 * D, 90e6, 9)]), id: 9, name: "Coat", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
+    const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
+    expect(filesToPick(m)).toBe(2);
+    await queueModFile("ss", m, bestFile(m)!, undefined, true);
+    expect([takePickedOf(9), takePickedOf(9)]).toEqual([2, null]);
+    // one the player picked from the list needs no word about the others
+    await queueModFile("ss", m, bestFile(m)!, undefined, true);
+    await queueModFile("ss", m, m.files[1]!);
+    expect(takePickedOf(9)).toBeNull();
+    sent.mockRestore();
+  });
+
+  it("sends the main file along with one picked beside it, and nothing the virus scan flagged", async () => {
+    const m = { ...page([f(1, "coat.zip", "", 10 * D, 38e6, 900), f(2, "coat_red.zip", "red textures", 11 * D, 5e6, 90), f(3, "coat_new.zip", "", 12 * D, 38e6, 9000)]), id: 9, name: "Coat", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
+    m.files[2]!.flagged = true;
+    const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
+    await queueModFile("ss", m, m.files[1]!);
+    await queueModFile("ss", m, bestFile(m)!, undefined, true);
+    expect(sent.mock.calls.map(([r]) => [r.fileId, r.main?.fileId ?? null, r.alternates?.map((x) => x.fileId)])).toEqual([[2, 1, []], [1, null, [2]]]);
+    await expect(queueModFile("ss", m, m.files[2]!)).rejects.toThrow("virus scan found something in coat_new.zip");
+    expect(sent).toHaveBeenCalledTimes(2);
     sent.mockRestore();
   });
 

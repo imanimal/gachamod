@@ -25,8 +25,9 @@
 mod flow;
 pub mod hands;
 mod menu;
+pub(crate) mod options;
 pub mod presses;
-mod who;
+pub(crate) mod who;
 
 /// A list the app's threads share. Tests run side by side, so there each thread keeps its own.
 macro_rules! shared_list {
@@ -56,12 +57,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Games where the menu the game draws has been checked with the real game. Switching in game is on by default
-/// there (`on_start`).
+/// Games where the menu the game draws has been checked with the real game.
 pub const CHECKED: &[&str] = &["zzz", "gi"];
 
 /// Games that draw the way the checked ones do: miHoYo's Unity engine, loaded by an XXMI importer of GIMI's line in
-/// hook mode. The drawn menu is open there too; switching in game stays off until the player turns it on.
+/// hook mode. The drawn menu is open there too.
 pub const SIMILAR: &[&str] = &["hsr", "hi3"];
 
 /// The menu the game draws needs no tester options in this game. In the others it is a tester option (`TESTER`);
@@ -71,16 +71,25 @@ pub fn drawn_menu_open(game: &str) -> bool { CHECKED.contains(&game) || SIMILAR.
 /// Tester options are on: "1" only once the player turned them on and confirmed the risks the app showed. The older
 /// "ui.tester" switch was set without that question and isn't read any more.
 pub const TESTER: &str = "ui.testerOk";
+/// "0" while the testing tools are hidden (src/lib/testing.ts).
+const TESTING: &str = "ui.testing";
+/// The testing tools are only in a build from source, whatever an older version saved.
+const CAN_TEST: bool = cfg!(any(debug_assertions, test));
+pub(crate) fn tester(db: &Db, can_test: bool) -> bool {
+    let is = |key: &str, v: &str| db.setting(key).ok().flatten().as_deref() == Some(v);
+    can_test && is(TESTER, "1") && !is(TESTING, "0")
+}
 
 /// Whether the menu the game draws can be used in this game: one it is open in, or tester options are on.
 pub fn allowed(db: &Db, game: &str) -> bool {
-    drawn_menu_open(game) || db.setting(TESTER).ok().flatten().as_deref() == Some("1")
+    drawn_menu_open(game) || tester(db, CAN_TEST)
 }
 
 fn drawn_menu_allowed(db: &Db, game: &str) -> Result<()> {
     if allowed(db, game) { return Ok(()); }
     let name = crate::games::def(game).map_or("this game", |g| g.name);
-    Err(Error::Invalid(format!("The menu the game draws is a tester option in {name}. Turn on Tester options in Settings, Feedback and privacy to try it")))
+    Err(Error::Invalid(if CAN_TEST { format!("The menu the game draws is a tester option in {name}. Turn on Tester options in Settings, Feedback and privacy to try it") }
+        else { format!("The menu the game draws doesn't work in {name}. Use the menu over the game") }))
 }
 
 /// The folder under Mods that holds live.ini. The library scan skips it.
@@ -168,6 +177,11 @@ struct Store {
     /// still has picks made before the switch, which belong to no profile any more.
     #[serde(default)]
     switched: u64,
+    /// The stamp of gachamod's own option values in live.ini, and those the game takes with it (`options`).
+    #[serde(default)]
+    ostamp: u32,
+    #[serde(default)]
+    once: Vec<options::Once>,
 }
 
 /// The saved value that counts a character's picks in the menu the game draws, before the group's number. What the game
@@ -238,7 +252,7 @@ pub struct LiveReady { pub character: String, pub mods: Vec<LiveMod> }
 pub struct LiveInfo {
     pub groups: Vec<LiveGroup>, pub ready: Vec<LiveReady>, pub running: bool, pub menu: MenuSettings,
     /// The panel's one switch: every mod that has a character switches in game, and new ones join by themselves
-    /// ("<game>.liveAll"). On by default in the checked games (`on_start`).
+    /// ("<game>.liveAll"). On by default (`on_start`).
     pub all: bool,
     /// The game runs as administrator and gachamod doesn't, so gachamod's keys never reach it: the game's own menu
     /// is the one that opens, and the player presses F10 after a change.
@@ -349,7 +363,14 @@ fn hint_keys(set: &MenuSettings) -> menu::HintKeys {
         let b = set.binds_of(action);
         b.iter().find(|k| !is_pad(k)).or(b.first()).map(|k| menu::cap_name(k)).unwrap_or_default()
     };
-    menu::HintKeys { up: cap("up"), down: cap("down"), show: cap("show"), back: cap("back"), close: set.key.clone() }
+    // a controller's: the button on its face when there is one, since the D-pad's right is what moves in other menus
+    let button = |action: &str| {
+        let b: Vec<String> = set.binds_of(action).into_iter().filter(|k| is_pad(k)).map(|k| k.to_ascii_uppercase()).collect();
+        b.iter().find(|k| ["XB_A", "XB_B", "XB_X", "XB_Y"].contains(&k.as_str())).or(b.first()).cloned().unwrap_or_default()
+    };
+    let pad = menu::HintKeys { up: button("up"), down: button("down"), show: button("show"), back: button("back"), close: button("close"), pad: None };
+    let any = [&pad.up, &pad.down, &pad.show, &pad.back, &pad.close].iter().any(|b| !b.is_empty());
+    menu::HintKeys { up: cap("up"), down: cap("down"), show: cap("show"), back: cap("back"), close: set.key.clone(), pad: any.then(|| Box::new(pad)) }
 }
 
 /// F6 and F12 are the loaders' own keys, F10 reloads.
@@ -646,6 +667,8 @@ impl Gating {
         }
     }
 }
+
+pub(crate) fn forget_who() { who::forget(); }
 
 /// The characters whose models gachamod knows, by GameBanana's names.
 pub(crate) fn known_characters(game: &str) -> Vec<String> { who::table(game).looks.iter().map(|l| l.name.clone()).collect() }
@@ -1077,11 +1100,13 @@ fn draws_here() -> bool {
     }
 }
 
-/// gachamod started: switching in game is on in the checked games unless the player turned it off, and live.ini of
+/// gachamod started: switching in game is on in every game that can unless the player turned it off, and live.ini of
 /// every game says who holds the menu key for this run (gachamod may run with other rights than last time), before a
 /// game loads it. Every game gets its load counter.
 pub fn on_start(db: &Db) {
-    for g in CHECKED {
+    for g in crate::games::GAMES.iter().map(|g| g.id).filter(|g| can_switch(g).is_ok() && crate::games::mods_dir(db, g).is_ok()) {
+        // (until 2026-12-24 it was off by default outside the checked games: an "off" there is the player's own)
+        if !CHECKED.contains(&g) && db.setting(&format!("{g}.liveAll")).ok().flatten().is_some() { continue; }
         if let Err(e) = start_on(db, g) { crate::logs::warn(format!("Couldn't turn on switching skins in game for {g}: {e}")); }
     }
     for g in crate::games::GAMES {
@@ -1128,9 +1153,9 @@ struct InGame { game: String, loaded: HashSet<String>, stale: HashSet<String>, c
 
 /// What matters of a game's d3dx.ini. `every`: how often it saves its values (`save_interval`), None when that isn't
 /// known. `quiet`: it takes keys from the menu window (`title_set`).
-/// `lists`: the profiles live.ini had then, with what each shows (`menu::listed_profiles`).
+/// `lists`: the profiles live.ini had then, with what each shows (`menu::listed_profiles`). `options`: those it switches with them.
 #[derive(Debug, Clone, Default)]
-struct Config { importer: PathBuf, every: Option<u32>, quiet: bool, lists: menu::Lists }
+struct Config { importer: PathBuf, every: Option<u32>, quiet: bool, lists: menu::Lists, options: options::Loaded }
 
 impl PartialEq for Config {
     /// The same way to reach the game.
@@ -1139,8 +1164,9 @@ impl PartialEq for Config {
 
 /// d3dx.ini as it is now.
 fn config_now(db: &Db, game: &str) -> Config {
-    let lists = crate::games::mods_dir(db, game).ok().and_then(|m| std::fs::read_to_string(m.join(DIR).join("live.ini")).ok()).map(|t| menu::listed_profiles(&t)).unwrap_or_default();
-    crate::games::importer_dir(db, game).map_or_else(|_| Config::default(), |imp| Config { every: save_interval(&imp), quiet: title_set(&imp), importer: imp, lists })
+    let (lists, options) = crate::games::mods_dir(db, game).ok().and_then(|m| std::fs::read_to_string(m.join(DIR).join("live.ini")).ok())
+        .map(|t| (menu::listed_profiles(&t), options::listed(&t))).unwrap_or_default();
+    crate::games::importer_dir(db, game).map_or_else(|_| Config::default(), |imp| Config { every: save_interval(&imp), quiet: title_set(&imp), importer: imp, lists, options })
 }
 
 /// d3dx.ini as a game that started at `started` read it. A file written after that says nothing about the running game.
@@ -1152,6 +1178,7 @@ fn config_loaded(db: &Db, game: &str, started: Option<std::time::SystemTime>) ->
     if crate::games::mods_dir(db, game).is_ok_and(|m| since(m.join(DIR).join("live.ini"))) {
         // live.ini is written at every pick: which lists the game has, it says itself, once it saved in this run
         let said = saved_ms(&now.importer).filter(|at| *at > ms(started)).and_then(|_| list_saved(&now.importer));
+        now.options = if said.is_some() { options::said(&now.importer) } else { Default::default() };
         now.lists = said.and_then(|n| kept_list(db, game, n)).unwrap_or_default();
     }
     now
@@ -1216,6 +1243,8 @@ shared_list!(in_game_now, InGame);
 pub fn note_loaded(db: &Db, game: &str) { note_loaded_as(db, game, config_now(db, game)); }
 
 fn note_loaded_as(db: &Db, game: &str, config: Config) {
+    // what a game without a reload key has is in `paks.rs` (`SwitcherStatus::out`)
+    if crate::games::def(game).is_some_and(|g| g.paks()) { return; }
     let loaded: HashSet<String> = crate::library::list(db, game).unwrap_or_default().into_iter().filter(|m| m.loaded()).map(|m| m.id).collect();
     // a load forgets the app's last question (`$till`), so its answer says nothing any more
     asked_at(|l| l.retain(|(g, ..)| g != game));
@@ -1265,7 +1294,13 @@ fn still_drawn(game: &str, live: &HashSet<&str>, mods: &[ModEntry]) -> Vec<Strin
 }
 
 /// `hash` is known as a part of this character's model (`library::bodies`: not a body, then).
-pub(crate) fn knows_part(game: &str, character: &str, hash: &str) -> bool { who::table(game).count(character, hash) == who::Count::Sure }
+pub(crate) fn knows_part(game: &str, character: &str, hash: &str) -> bool { who::table(game).owns(character, hash) }
+
+/// `hash` is a part of a character's body: while the game draws it, that character is there (`keys::draw_sections`).
+pub(crate) fn watches(game: &str, hash: &str) -> bool { who::table(game).watches(hash) }
+
+/// The game draws `hash` without any one character too.
+pub(crate) fn says_nothing(game: &str, hash: &str) -> bool { who::table(game).says_nothing(hash) }
 
 /// The mods that are on or off here and weren't when the running game last loaded, or whose gates were written since, by
 /// name; and whether one that it loaded is gone. None when gachamod doesn't know what it loaded.
@@ -1313,6 +1348,13 @@ fn start_on(db: &Db, game: &str) -> Result<()> {
     Ok(())
 }
 
+/// Before a scan of a game that was set up after gachamod started: its mods switch in game from the first one on, as in the others.
+pub fn on_by_default(db: &Db, game: &str) {
+    let [done, all] = ["liveAllSet", "liveAll"].map(|k| format!("{game}.{k}"));
+    if can_switch(game).is_err() || [&done, &all].iter().any(|k| db.setting(k).ok().flatten().is_some()) { return; }
+    for k in [all, done] { let _ = db.set_setting(&k, "1"); }
+}
+
 /// The groups in the order the menu lists them: by character name. Groups of one mod (`solo`) have no page.
 fn by_name(store: &Store) -> Vec<&GroupRec> {
     let mut v: Vec<&GroupRec> = store.groups.iter().filter(|g| !g.solo).collect();
@@ -1322,10 +1364,10 @@ fn by_name(store: &Store) -> Vec<&GroupRec> {
 
 /// `key_list`: the key list the game draws, when it is on and a live skin has keys to show. `profiles`: the drawn
 /// menu's Profiles page (`drawn_profiles`), there with two or more.
-fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, key_list: Option<&menu::KeyListIni>, profiles: &[menu::IniProfile], looks: &[who::Look]) -> String {
+fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, key_list: Option<&menu::KeyListIni>, profiles: &[menu::IniProfile], looks: &[who::Look], opts: &options::Plan) -> String {
     let nl = "\r\n";
     let watch: Vec<menu::Watch> = looks.iter().filter(|l| !l.hashes.is_empty())
-        .map(|l| menu::Watch { page: page_of(store, &l.name), n: l.n, name: &l.name, hashes: &l.hashes }).collect();
+        .map(|l| menu::Watch { page: page_of(store, &l.name), n: l.n, name: &l.name, hashes: &l.hashes, counts: &l.counts }).collect();
     let on = set.style != "off";
     let key_list = key_list.filter(|k| on && !k.sheets.is_empty());
     let pages: Vec<menu::IniPage> = by_name(store).into_iter().map(|g| menu::IniPage { n: g.n, slots: g.slots.iter().map(|s| s.slot).collect() }).collect();
@@ -1339,6 +1381,7 @@ fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, 
     let constants = menu::constants(&pages, on, key_list.is_some(), profiles);
     s.push_str(&if on && set.style != "game" { menu::closed_at_load(&constants) } else { constants });
     s.push_str(&menu::watch_constants(&watch));
+    s.push_str(&opts.constants(!(on && menu::has_profiles(profiles))));
     s.push_str(&format!("{nl}; how the app talks to the game: while it holds Clear, the keys F13 to F22 it holds are the bits of a number,{nl}"));
     s.push_str(&format!("; a tap of F23 keeps that number as the group, and a tap of F24 shows that slot of the group{nl}"));
     for i in 0..BITS {
@@ -1358,11 +1401,12 @@ fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, 
 
     s.push_str(&format!("; with no group, {} asks who is on screen for the next {} seconds{nl}", menu::TELL, menu::TELL_SECS));
     s.push_str(&format!("if $cg == 0 && $cv == {}{nl}  $told = $told + 1{nl}  $till = time + {}{nl}endif{nl}", menu::TELL, menu::TELL_SECS));
-    if on && menu::has_profiles(profiles) {
-        s.push_str(&format!("; group {} marks the profile in use on the Profiles page{nl}", menu::PROFILE_MARK));
+    let drawn = on && menu::has_profiles(profiles);
+    if drawn || opts.swaps() {
+        s.push_str(&format!("; group {} marks the profile in use{nl}", menu::PROFILE_MARK));
         s.push_str(&format!("if $cg == {}{nl}  $prof = $cv{nl}endif{nl}", menu::PROFILE_MARK));
-        s.push_str(&menu::whole_profile(menu::PROFILE_ALL));
     }
+    if drawn { s.push_str(&menu::whole_profile(menu::PROFILE_ALL)); }
 
     s.push_str(&format!("$cg = 0{nl}"));
     // the game binds the key itself when it always draws the menu, and when the app's own key can't work with this
@@ -1382,6 +1426,15 @@ fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, 
     });
     let mut menu = menu::sections(&pages, lay, keys.as_ref(), key_list, profiles);
     menu.push_str(&menu::watch_sections(&watch));
+    s.push_str(&opts.section());
+    let every_frame = |menu: &mut String, list: &str| {
+        let run = format!("run = {list}{nl}");
+        match menu.find(&format!("[Present]{nl}")) {
+            Some(at) => menu.insert_str(at + "[Present]".len() + nl.len(), &run),
+            None => menu.push_str(&format!("{nl}[Present]{nl}{run}")),
+        }
+    };
+    every_frame(&mut menu, "CommandListGachamodOptions");
     let waiting: Vec<&GroupRec> = store.groups.iter().filter(|g| store.waiting.contains(&g.n)).collect();
     if !waiting.is_empty() {
         // a saved value wins over the defaults above at a load, so picks the app couldn't key in are asked for here:
@@ -1390,11 +1443,7 @@ fn live_ini(store: &Store, set: &MenuSettings, lay: &menu::Layout, reach: bool, 
         s.push_str(&format!("[CommandListGachamodAsked]{nl}if $asked != {}{nl}", store.ask));
         for g in waiting { s.push_str(&format!("  $g{} = {}{nl}", g.n, g.active)); }
         s.push_str(&format!("  $asked = {}{nl}endif{nl}", store.ask));
-        let run = format!("run = CommandListGachamodAsked{nl}");
-        match menu.find(&format!("[Present]{nl}")) {
-            Some(at) => menu.insert_str(at + "[Present]".len() + nl.len(), &run),
-            None => menu.push_str(&format!("{nl}[Present]{nl}{run}")),
-        }
+        every_frame(&mut menu, "CommandListGachamodAsked");
     }
     s.push_str(&menu);
     s
@@ -1429,6 +1478,7 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
     if !allowed(db, game) || by_name(store).is_empty() { set.style = "off".into(); }
     let mut lay = menu::Layout::for_game(screen_height(), game);
     lay.words = menu::Words::saved(db);
+    lay.ps = db.setting("menu.pad")?.as_deref() == Some("ps");
     let reach = reaches(db, game);
     let sheets = if set.style == "off" { Vec::new() } else { key_sheets(db, game, store) };
     let key_list = (!sheets.is_empty()).then(|| {
@@ -1441,8 +1491,12 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
             menu: set.binds_of("keys"),
         }
     });
-    let profiles = if set.style == "off" { Vec::new() } else { profile_lines(db, game) };
-    let text = number_lists(db, game, live_ini(store, &set, &lay, reach, key_list.as_ref(), &drawn_profiles(db, store, &profiles), &who::table(game).looks));
+    let lines = profile_lines(db, game);
+    let opts = options::plan(db, game, store, &lines);
+    let profiles = if set.style == "off" { Vec::new() } else { lines };
+    let drawn = drawn_profiles(db, store, &profiles);
+    opts.write(&dir)?;
+    let text = number_lists(db, game, live_ini(store, &set, &lay, reach, key_list.as_ref(), &drawn, &who::table(game).looks, &opts));
     let mut changed = false;
     let old = std::fs::read(&file).ok();
     if old.as_deref() != Some(text.as_bytes()) {
@@ -1450,7 +1504,7 @@ fn write_live_ini(db: &Db, game: &str, store: &Store) -> Result<bool> {
         // the picks' defaults only count when the game has none saved (a new group asks for its pick), so a change
         // to them alone (a pick read back from the game) needs no reload; nor does what follows the profiles
         let drawn = set.style == "game" || !reach;
-        let rest = |t: &str| menu::steady(t, drawn).lines().filter(|l| !l.starts_with("global persist $g")).collect::<Vec<_>>().join("\n");
+        let rest = |t: &str| options::steady(&menu::steady(t, drawn)).lines().filter(|l| !l.starts_with("global persist $g")).collect::<Vec<_>>().join("\n");
         changed = old.is_none_or(|o| rest(&String::from_utf8_lossy(&o)) != rest(&text));
     }
     if set.style == "off" {
@@ -1613,7 +1667,8 @@ fn sync_profile_mark(db: &Db, game: &str, store: &mut Store, running: bool) {
     // saved first: live.ini's pictures read the library, which comes back here
     if save(db, game, store).is_err() { return; }
     let _ = write_live_ini(db, game, store);
-    if running && allowed(db, game) && !by_name(store).is_empty() { queue_mark(game, now); }
+    // (also where the game draws no menu: it switches the options by it)
+    if running && !store.groups.is_empty() { queue_mark(game, now); }
 }
 
 /// The running game marks this profile on its Profiles page (a number under 1024 is all the keys can carry).
@@ -1794,8 +1849,20 @@ fn title_set(importer: &Path) -> bool {
 
 /// The games whose menu the app opens (style "window") with the key each one uses, for the app's hotkeys.
 pub fn menu_keys(db: &Db) -> Vec<(String, MenuSettings)> {
-    crate::games::GAMES.iter().filter(|g| !by_name(&load(db, g.id)).is_empty())
+    crate::games::GAMES.iter().filter(|g| has_menu(db, g.id))
         .map(|g| (g.id.to_string(), menu_settings(db, g.id))).filter(|(g, s)| s.style == "window" && reaches(db, g)).collect()
+}
+
+/// The game has something for the menu to show.
+pub(crate) fn has_menu(db: &Db, game: &str) -> bool {
+    // Silver Palace and Neverness have no live characters: the menu turns their mods on and off, which shows at once with a
+    // switcher in the game (`paks::switches`), else at its next start
+    if crate::games::def(game).is_some_and(|g| g.paks()) { db.conn.query_row("SELECT 1 FROM mods WHERE game = ?1 LIMIT 1", [game], |_| Ok(())).is_ok() } else { !by_name(&load(db, game)).is_empty() }
+}
+
+/// The player has been in the menu the game draws: it saves that it's open, or the page it was left on.
+pub(crate) fn drawn_menu_used(db: &Db, game: &str) -> bool {
+    crate::games::importer_dir(db, game).is_ok_and(|i| crate::ini::user_values(&i, "gachamod\\live\\").iter().any(|(k, v)| (k == "open" || k == "pg") && v.trim() != "0"))
 }
 
 /// Every game with live characters, and whether gachamod's keys reach it (the key list's keys hang on this).
@@ -2197,10 +2264,12 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
         Some(saved.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
     }).flatten();
     let others = if running { crate::games::importer_dir(db, game).map(|imp| others_on_screen(&imp, game, &store)).unwrap_or_default() } else { Vec::new() };
+    // a game with a switcher of its own says who is on screen (paks.rs)
+    let (others, on_screen_sure) = match crate::paks::plays(game).filter(|_| running) { Some(who) => (who, true), None => (others, on_screen_sure) };
     let still_on = still_drawn(game, &live, &mods);
     let not_yet = not_loaded(game, mods.iter().filter(|m| m.enabled && m.ini_count > 0).map(|m| m.id.as_str())).into_iter().collect();
     Ok(LiveInfo {
-        still_on, not_yet, groups, ready, running, menu: menu_settings(db, game), blocked: !reaches(db, game), all: all_on(db, game), allowed: allowed(db, game),
+        still_on, not_yet, groups, ready, running, menu: menu_settings(db, game), blocked: !reaches(db, game), all: all_on(db, game) || crate::paks::switches(db, game), allowed: allowed(db, game),
         checked: drawn_menu_open(game), on_screen, others, last_seen, on_screen_sure, on_screen_at,
     })
 }
@@ -2209,7 +2278,15 @@ pub fn info(db: &Db, game: &str) -> Result<LiveInfo> {
 /// character or is a sub-mod (`GroupRec::solo`). A character's mods that are off get turned on, since a mod has to be
 /// loaded to switch in (with "<game>.livePreload" at "soon" only the ones the player can switch to soon, `soon`; a
 /// mod of its own only then too); the one that was on stays the one showing. Takes a reload to start working.
-pub fn add(db: &Db, game: &str, ids: &[String]) -> Result<LiveChange> { noted(db, game, || add_some(db, game, ids, true, &HashMap::new(), &HashSet::new())) }
+pub fn add(db: &Db, game: &str, ids: &[String]) -> Result<LiveChange> { can_switch(game)?; noted(db, game, || add_some(db, game, ids, true, &HashMap::new(), &HashSet::new())) }
+
+/// Switching in the running game works through the loader's inis, which a game with `.pak` mods doesn't have.
+fn can_switch(game: &str) -> Result<()> {
+    match crate::games::def(game).filter(|g| g.paks()) {
+        Some(g) => Err(Error::Invalid(format!("{} only reads mods when it starts, so they can't switch while it runs", g.name))),
+        None => Ok(()),
+    }
+}
 
 /// The change with how every mod was before and after it, for its Undo and Redo.
 fn noted(db: &Db, game: &str, change: impl FnOnce() -> Result<LiveChange>) -> Result<LiveChange> {
@@ -2407,7 +2484,7 @@ fn candidates(db: &Db, game: &str, store: &Store) -> Vec<String> {
 /// Turn switching skins in game on or off for the whole game: the panel's one switch. On makes every mod with a
 /// character live now (also the ones taken out by hand before). Off takes every character out, and each keeps the
 /// skin it shows.
-pub fn set_all(db: &Db, game: &str, on: bool) -> Result<LiveChange> { noted(db, game, || all_or_none(db, game, on)) }
+pub fn set_all(db: &Db, game: &str, on: bool) -> Result<LiveChange> { can_switch(game)?; noted(db, game, || all_or_none(db, game, on)) }
 
 fn all_or_none(db: &Db, game: &str, on: bool) -> Result<LiveChange> {
     db.set_setting(&format!("{game}.liveAll"), if on { "1" } else { "0" })?;
@@ -2427,7 +2504,7 @@ fn all_or_none(db: &Db, game: &str, on: bool) -> Result<LiveChange> {
 
 /// After a scan: with "every character" on, new mods that have a character join their group. True when any did.
 pub(crate) fn auto_add(db: &Db, game: &str) -> bool {
-    if !all_on(db, game) { return false; }
+    if !all_on(db, game) || can_switch(game).is_err() { return false; }
     let back = bring_back_beside(db, game);
     let ids = candidates(db, game, &load(db, game));
     let joined = !ids.is_empty() && add_some(db, game, &ids, false, &HashMap::new(), &HashSet::new()).is_ok_and(|c| !c.changed.is_empty());
@@ -2779,12 +2856,22 @@ pub(crate) fn switch(db: &Db, game: &str, targets: &[(String, bool)]) -> Result<
 
 /// Mods about to go to the trash: a live one showing goes off by keys first, so the running game stops drawing it at
 /// once (it keeps what it loaded until a reload, also once the folder is gone). Its place in its group stays for when
-/// it comes back.
-pub(crate) fn before_remove(db: &Db, game: &str, ids: &[String]) {
+/// it comes back. The ones that went off, to show again when their folder can't go (`stays`).
+pub(crate) fn before_remove(db: &Db, game: &str, ids: &[String]) -> Vec<String> {
     let live = groups_by_mod(db, game);
     let offs: Vec<(String, bool)> = ids.iter().filter(|id| live.contains_key(*id)).map(|id| (id.clone(), false)).collect();
-    if offs.is_empty() { return; }
+    if offs.is_empty() { return Vec::new(); }
+    let store = load_synced(db, game);
+    let showing = ids.iter().filter(|id| store.groups.iter().any(|g| g.slots.iter().any(|s| s.mod_id == **id && s.slot == g.active))).cloned().collect();
     if let Err(e) = switch(db, game, &offs) { crate::logs::warn(format!("{game}: couldn't switch mods off before the trash: {e}")); }
+    showing
+}
+
+/// Of the ones `before_remove` switched off, the ones that are still here after all.
+pub(crate) fn stays(db: &Db, game: &str, ids: Vec<String>) {
+    if ids.is_empty() { return; }
+    let on: Vec<(String, bool)> = ids.into_iter().map(|id| (id, true)).collect();
+    if let Err(e) = switch(db, game, &on) { crate::logs::warn(format!("{game}: couldn't show mods again that didn't go to the trash: {e}")); }
 }
 
 /// "Coca Cola isn't showing. Ellen Joe wears Bunny in the game".
@@ -2792,7 +2879,7 @@ fn not_showing(db: &Db, game: &str, g: &GroupRec, id: &str) -> String {
     let name_of = |id: &str| crate::library::get(db, game, id).map(|m| m.name).unwrap_or_else(|_| "That mod".into());
     match g.slots.iter().find(|s| s.slot == g.active) {
         Some(s) => format!("{} isn't showing. {} wears {} in the game", name_of(id), g.character, name_of(&s.mod_id)),
-        None => format!("{} isn't showing. {} is vanilla in the game", name_of(id), g.character),
+        None => format!("{} isn't showing. {} shows without a skin in the game", name_of(id), g.character),
     }
 }
 
@@ -3107,6 +3194,7 @@ fn flush(db: &crate::db::Shared, only: Option<&str>, bring: bool) -> Vec<String>
         if !crate::launch::running(game) { continue; }
         // a reload would load the old live.ini, so don't promise the skin changes
         if let Some(e) = failed { notes.push(format!("Couldn't save the skin pick: {e}")); continue; }
+        if crate::launch::loaded::runs_bare(game) { continue; }
         // the first time in a run the longer line (with why), after that a short one each time
         match crate::devtools::f10_note(&d, game) {
             Some(n) => notes.push(n),
@@ -3371,6 +3459,8 @@ fn deliver(game: &str, steps: &[hands::Step], bring: bool, stop: &dyn Fn() -> bo
 #[cfg(test)]
 mod real_tests;
 #[cfg(test)]
+mod option_tests;
+#[cfg(test)]
 mod reload_tests;
 
 #[cfg(test)]
@@ -3478,12 +3568,15 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
         let s = Store { groups: vec![GroupRec { n: 24, character: "Sunna".into(), active: 0, next: 5, slots: vec![], solo: false },
             GroupRec { n: 52, character: "Ellen Joe".into(), active: 0, next: 5, slots: vec![], solo: true }], ..Default::default() };
         let looks = &who::table("zzz").looks;
-        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, None, &[], looks);
+        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, None, &[], looks, &Default::default());
         // hers go to her page
         assert!(t.contains("hash = 904ecd0f\r\nmatch_priority = 0\r\nrun = CommandListSeen24\r\n"));
         // Ellen has a group of its own but no page: her number
         let ellen = looks.iter().find(|l| l.name == "Ellen Joe").unwrap().n;
         assert!(t.contains(&format!("match_priority = 0\r\n$t{ellen} = time\r\n")) && t.contains(&format!("  if time - $t{ellen} < 0.5\r\n    $yn = {ellen}\r\n    run = CommandListWhoAdd\r\n")));
+        // Endfield's loader wants the number of indices beside the hash
+        let ef = live_ini(&Store::default(), &MenuSettings::default(), &menu::Layout::new(1080), true, None, &[], &who::table("ef").looks, &Default::default());
+        assert!(ef.contains("hash = ddc92b8b\r\nmatch_index_count = 54816\r\nmatch_priority = 0\r\n") && !t.contains("match_index_count"));
         // nothing that draws, and no name twice
         let who = &t[t.find("; every character's own model").unwrap()..];
         for word in ["handling", "ib =", "draw", "vb0", "ps-t"] { assert!(!who.lines().any(|l| l.starts_with(word)), "{word}"); }
@@ -3552,25 +3645,27 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
         assert_eq!(set.binds["show"], start.binds["show"]);
         assert_eq!(menu_settings(&db, "zzz"), set);
         // the hints name the first keyboard key, and with the controller off its buttons are gone
-        assert_eq!(hint_keys(&set), menu::HintKeys { up: "W".into(), down: "S".into(), show: "\u{2192}".into(), back: "\u{2190}".into(), close: "F7".into() });
+        assert_eq!(hint_keys(&set), menu::HintKeys { up: "W".into(), down: "S".into(), show: "\u{2192}".into(), back: "\u{2190}".into(), close: "F7".into(),
+            pad: Some(Box::new(menu::HintKeys { up: "XB_DPAD_UP".into(), down: String::new(), show: "XB_A".into(), back: "XB_DPAD_LEFT".into(), close: "XB_B".into(), pad: None })) });
+        assert_eq!(hint_keys(&MenuSettings { pad: false, ..set.clone() }).pad, None);
         let no_pad = MenuSettings { pad: false, ..set.clone() };
         assert_eq!(no_pad.binds_of("up"), ["W"]);
         assert!(no_pad.binds_of("close").is_empty() && no_pad.binds_of("open").is_empty());
         let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![], solo: false }], ..Default::default() };
-        let t = live_ini(&s, &MenuSettings { style: "game".into(), ..set.clone() }, &menu::Layout::new(1080), true, None, &[], &[]);
+        let t = live_ini(&s, &MenuSettings { style: "game".into(), ..set.clone() }, &menu::Layout::new(1080), true, None, &[], &[], &Default::default());
         assert!(t.contains("[KeyMenuUp]\r\ncondition = $open == 1\r\nkey = W\r\nkey = XB_DPAD_UP\r\nrun = CommandListMenuUp\r\n") && !t.contains("VK_UP"));
         // in the style the player picked for it the menu stays open across a reload, and Esc closes it
         assert!(t.contains("global persist $open = 0\r\n") && !t.contains("post $open") && t.contains("key = VK_ESCAPE\r\n"), "{t}");
         // with the menu over the game the drawn one is never kept open: one left open by an older version closes at
         // the next load, and Esc and the menu's own key close whatever is there
-        let over = live_ini(&s, &set, &menu::Layout::new(1080), true, None, &[], &[]);
+        let over = live_ini(&s, &set, &menu::Layout::new(1080), true, None, &[], &[], &Default::default());
         assert!(over.contains("global $open = 0\r\n") && !over.contains("persist $open") && over.contains("post $open = 0\r\n"), "{over}");
         let close: String = over.split("[KeyMenuClose").skip(1).collect();
         assert!(close.contains("key = VK_ESCAPE\r\n") && close.contains("key = no_modifiers VK_F7\r\n") && !over.contains("[KeyMenuOpen]"), "{over}");
         // Esc the player gave another job keeps it
         let mut esc = set.clone();
         esc.binds.insert("back".into(), vec![ESC.into()]);
-        assert_eq!(live_ini(&s, &esc, &menu::Layout::new(1080), true, None, &[], &[]).matches("VK_ESCAPE").count(), 0, "one character has no list to go back to");
+        assert_eq!(live_ini(&s, &esc, &menu::Layout::new(1080), true, None, &[], &[], &Default::default()).matches("VK_ESCAPE").count(), 0, "one character has no list to go back to");
         // a key can do one thing, the menu key included, and F10 stays the game's
         let two = |action: &str, key: &str| {
             let mut b = BTreeMap::new();
@@ -3592,17 +3687,17 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
     #[test]
     fn live_ini_reads_the_keys() {
         let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![], solo: false }], ..Default::default() };
-        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, None, &[], &[]);
+        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, None, &[], &[], &Default::default());
         // with the menu over the game nothing opens the drawn one: no key of its own, and no number the app sends
         assert!(!t.contains("[KeyMenuOpen]") && !t.contains("$cv == 1\r\n"));
         // the number 3 with no group asks who is on screen, and a message cut short leaves no group behind
         assert!(t.contains("if $cg == 0 && $cv == 3\r\n  $told = $told + 1\r\n  $till = time + 15\r\nendif\r\n$cg = 0\r\n"), "{t}");
         assert!(t.contains("[KeyGachamodHold]\r\nkey = VK_CLEAR\r\ntype = hold\r\n$chold = 1\r\n") && t.contains("if $chold == 0\r\n  $cg = 0\r\nendif\r\n"));
-        let direct = live_ini(&s, &MenuSettings { style: "game".into(), key: "Ctrl+Alt+M".into(), pad: false, ..Default::default() }, &menu::Layout::new(1080), true, None, &[], &[]);
+        let direct = live_ini(&s, &MenuSettings { style: "game".into(), key: "Ctrl+Alt+M".into(), pad: false, ..Default::default() }, &menu::Layout::new(1080), true, None, &[], &[], &Default::default());
         assert!(direct.contains("[KeyMenuOpen]\r\nkey = ctrl alt no_shift no_windows M\r\nrun = CommandListMenuToggle"));
-        let off = live_ini(&s, &MenuSettings { style: "off".into(), ..Default::default() }, &menu::Layout::new(1080), true, None, &[], &[]);
+        let off = live_ini(&s, &MenuSettings { style: "off".into(), ..Default::default() }, &menu::Layout::new(1080), true, None, &[], &[], &Default::default());
         // a game that runs as administrator while the app doesn't: the app's key can't work, so the game binds it
-        let alone = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), false, None, &[], &[]);
+        let alone = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), false, None, &[], &[], &Default::default());
         assert!(alone.contains("[KeyMenuOpen]\r\nkey = no_modifiers VK_F7\r\nkey = XB_LEFT_THUMB XB_RIGHT_THUMB\r\nrun = CommandListMenuToggle"));
         assert!(off.contains("[CommandListSeen2]") && !off.contains("CommandListMenuToggle"));
         assert!(t.contains("namespace = gachamod\\live\r\n"));
@@ -3619,14 +3714,14 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
     fn live_ini_has_the_key_list_when_a_sheet_exists() {
         let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![SlotRec { slot: 4, mod_id: "m".into() }], solo: false }], waiting: vec![2], ask: 3, ..Default::default() };
         let kl = menu::KeyListIni { sheets: vec![menu::IniSheet { n: 2, slot: 4, h: 150 }], key: None, menu: vec!["XB_Y".into()] };
-        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&kl), &[], &[]);
+        let t = live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&kl), &[], &[], &Default::default());
         assert!(t.contains("global $keys = 0\r\n") && !t.contains("global persist $keys"));
         // the waiting picks are still asked for first in [Present]
-        assert!(t.contains("[Present]\r\nrun = CommandListGachamodAsked\r\nif $keys == 1\r\n  run = CommandListKeysFrame\r\nendif\r\n"));
+        assert!(t.contains("[Present]\r\nrun = CommandListGachamodAsked\r\nrun = CommandListGachamodOptions\r\nif $keys == 1\r\n  run = CommandListKeysFrame\r\nendif\r\n"));
         // no sheet, or the menu off: none of it
         let none = menu::KeyListIni { sheets: vec![], key: None, menu: vec!["XB_Y".into()] };
-        assert!(!live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&none), &[], &[]).contains("Keys"));
-        assert!(!live_ini(&s, &MenuSettings { style: "off".into(), ..Default::default() }, &menu::Layout::new(1080), true, Some(&kl), &[], &[]).contains("Keys"));
+        assert!(!live_ini(&s, &MenuSettings::default(), &menu::Layout::new(1080), true, Some(&none), &[], &[], &Default::default()).contains("Keys"));
+        assert!(!live_ini(&s, &MenuSettings { style: "off".into(), ..Default::default() }, &menu::Layout::new(1080), true, Some(&kl), &[], &[], &Default::default()).contains("Keys"));
     }
 
     #[test]
@@ -3741,7 +3836,7 @@ if $swap == 1\r\n  drawindexed = auto\r\nendif\r\n\r\n[TextureOverrideHead]\r\nh
     fn live_ini_lists_what_each_profile_shows_and_shows_one_whole() {
         let s = Store { groups: vec![GroupRec { n: 2, character: "Ellen".into(), active: 4, next: 5, slots: vec![SlotRec { slot: 4, mod_id: "m".into() }], solo: false }], ..Default::default() };
         let profiles = [menu::IniProfile { id: 3, active: true, picks: vec![(2, 4), (11, 0)] }, menu::IniProfile { id: 12, active: false, picks: vec![(2, 0), (11, 7)] }];
-        let ini = |style: &str| live_ini(&s, &MenuSettings { style: style.into(), ..Default::default() }, &menu::Layout::new(1080), true, None, &profiles, &[]);
+        let ini = |style: &str| live_ini(&s, &MenuSettings { style: style.into(), ..Default::default() }, &menu::Layout::new(1080), true, None, &profiles, &[], &Default::default());
         let t = ini("window");
         assert!(t.contains("if $cg == 1022\r\n  $pp = $cv\r\n  run = CommandListMenuProfilePicks\r\n  $prof = $cv\r\nendif\r\n"), "{t}");
         let of = HashMap::from([(3, HashMap::from([(2, 4), (11, 0)])), (12, HashMap::from([(2, 0), (11, 7)]))]);

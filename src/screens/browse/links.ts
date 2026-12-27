@@ -1,14 +1,16 @@
 // GameBanana links in Browse: each page's link, copying one ("Link copied"), Ctrl+Shift+C for what's on screen, and
 // reading a pasted or typed link (a mod, a fixer, a member, a game's mods, a category or a character) to open it
 // here, and the right-click menu of a whole page (a mod's, a creator's). The mod page's name turns into a field that
-// takes a link (LinkTitle.tsx). Owner: BROWSE area.
+// takes a link (LinkTitle.tsx), and so do Browse's search and Ctrl+K (`linkInSearch`). Owner: BROWSE area.
 import { errorText, type GameState } from "../../lib/api";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { categoryInfo, characterList, gbLinkTarget, parseGbLink } from "../../lib/gamebanana";
+import { categoryInfo, characterList, fileIdFromLink, gbLinkTarget, parseGbLink, siteName } from "../../lib/gamebanana";
 import { toolIdFromLink } from "../../lib/gbLinks";
-import { allGames, currentGame, currentRoute, go, goIn } from "../../lib/store";
+import { allGames, currentGame, currentRoute, emitApp, go, goIn } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { menuHandler, type MenuEntry, type MenuItem } from "../../ui/ContextMenu";
+import type { IconName } from "../../ui/Icon";
+import { openExternal, wantFiles } from "./actions";
 import { gbModOfRoute, getFilters, libIndexNow, openBrowse, openGbTool, openWithFilters, type BrowseFilters } from "./state";
 import { t } from "../../lib/i18n";
 
@@ -114,6 +116,65 @@ export async function openBrowseLink(link: BrowseLink): Promise<string | null> {
     }
   }
 }
+
+// ── a link in a search ──
+
+/** GameBanana pages that gachamod doesn't show, by their part of the address. */
+const PAGES: Record<string, () => string> = {
+  wips: () => t("Work in progress"), sounds: () => t("Sound"), tuts: () => t("Tutorial"), questions: () => t("Question"), threads: () => t("Forum thread"),
+  requests: () => t("Request"), studios: () => t("Studio"),
+};
+/** What a link that gachamod can't open leads to ("Tutorial on GameBanana", "mega.nz"), and its address for a browser. */
+function linkAway(link: string): { what: string; url: string; gb: boolean } {
+  const s = link.replace(/^gachamod:(\/\/)?/i, ""), url = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  let host = "", path = "";
+  try { const u = new URL(url); host = u.hostname.replace(/^www\./, ""); path = u.pathname; } catch { /* no address */ }
+  const gb = host === "gamebanana.com";
+  const page = fileIdFromLink(url) ? t("File") : PAGES[path.split("/")[1]?.toLowerCase() ?? ""]?.() ?? t("Page");
+  return { what: gb ? t("{page} on GameBanana", { page }) : siteName(host), url, gb };
+}
+
+export const inBrowser = (url: string) => ({ label: t("Open in browser"), run: () => openExternal(url) });
+/** Say what a link that gachamod can't open is, with a button for the browser. */
+export function sayLinkAway(link: string) {
+  const { what, url, gb } = linkAway(link);
+  // one another program handed over
+  if (!gb && /^gachamod:/i.test(link)) { toast(t("That isn't a GameBanana mod link"), true); return; }
+  toast(fileIdFromLink(url) ? t("That link is only a file, without the mod. Paste the link of the mod's page instead")
+    : gb ? t("{what}. gachamod only opens mods, fixers and creators there", { what }) : t("That's a link to {site}. gachamod only opens links to GameBanana", { site: what }), true, inBrowser(url));
+}
+
+export interface SearchLink {
+  /** Its row in Ctrl+K. */
+  title: string; icon: IconName; run: () => void;
+  /** What a page is that only a browser can show ("Tutorial on GameBanana"). */
+  hint?: string;
+  /** Open it from Browse's search: a page only a browser can show says what it is first. */
+  open: () => void;
+}
+
+/** What a search holds when it is a link: a GameBanana mod, file, creator, fixer or section opens here, a 1-click link opens its
+ *  mod's page (it isn't installed from a search), and any other link goes to the browser. Null for words to search for. */
+export function linkInSearch(text: string): SearchLink | null {
+  const s = text.trim();
+  if (/\s/.test(s) || !/^(?:(?:https?:\/\/|www\.)[^/]+\.\w\w|gachamod:|gamebanana\.com\/)/i.test(s)) return null;
+  const link = readBrowseLink(s);
+  if (!link) {
+    if (/^gachamod:/i.test(s) && !/gamebanana\.com/i.test(s)) return null;
+    const { what, url } = linkAway(s);
+    return { title: t("Open in your browser"), hint: what, icon: "external", run: () => openExternal(url), open: () => sayLinkAway(s) };
+  }
+  const run = link.kind === "mod" ? () => {
+    if (parseGbLink(s)?.fileId) wantFiles();
+    // checks its game first (OnlineOverlays)
+    emitApp({ type: "open-gb-link", url: gbModUrl(link.id) });
+  } : () => { void openBrowseLink(link).then((why) => { if (why) toast(why, true, inBrowser(linkAway(s).url)); }); };
+  const title = link.kind === "mod" ? t("Open this mod") : link.kind === "tool" ? t("Open this fixer") : link.kind === "member" ? t("Open this creator") : t("Open this in Browse");
+  return { title, icon: link.kind === "member" ? "user" : "browse", run, open: run };
+}
+
+/** Whether a field's text changed by more than a key does: pasted or dropped in. */
+export const isPaste = (was: string, now: string) => Math.abs(now.length - was.length) !== 1;
 
 // ── the page on screen ──
 

@@ -111,7 +111,6 @@
   .side-prof-wait { border-radius: var(--cut-sm); background: #1c1c1f; }
   .side[data-collapsed] .side-p.on .pthumb { box-shadow: 0 0 0 2px #121215, 0 0 0 3.5px var(--p-color, var(--gold)); }
   .pthumb-mini { border-radius: 50%; }
-  .side-foot { margin-top: 0; }
 
   /* ── the Play key: the gold pill ── */
   .play { gap: 5px; }
@@ -124,11 +123,11 @@
   .play .play-more::before { display: none; }
   .play .play-more:hover:not(:disabled) { background: #fff; box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 4px #9d9da1, 0 0 0 2px rgb(255 255 255 / .35); transform: none; }
   .play .play-more.on { background: #fff; color: var(--ink); }
-  .play.running .play-btn:disabled { opacity: 1; color: var(--teal); background: rgb(97 251 221 / .08); box-shadow: inset 0 0 0 1px rgb(97 251 221 / .6); font-size: 1em; }
-  .play.running .play-btn > .i:first-child { background: transparent; color: var(--teal); --i-solid: 0; padding: 0; margin: 0; width: 1.1em; height: 1.1em; }
+  .play.running .play-btn.is-on { opacity: 1; color: #ff8b7e; background: rgb(255 139 126 / .08); box-shadow: inset 0 0 0 1px rgb(255 139 126 / .6); font-size: 1em; }
+  .home-quick .play.running .play-btn.btn.is-on { background: color-mix(in srgb, var(--bg) 95%, transparent); }
+  .play.running .play-btn > .i:first-child { background: transparent; color: #ff8b7e; --i-solid: 0; padding: 0; margin: 0; width: 1.1em; height: 1.1em; }
   .play.running .play-more { background: transparent; color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .3); }
   .play.starting .play-btn { opacity: 1; background: linear-gradient(180deg, var(--gold-hi), var(--gold) 60%); color: var(--ink); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .4); }
-  .play-btn.play-setup { font-size: 1em; }
   .play-big .play-btn.btn { height: 3rem; }
 
   /* ── the view: a menu page over the stars ── */
@@ -215,8 +214,8 @@
   .side[data-collapsed] .side-p.on { background: transparent; }
   .side[data-collapsed] .side-p.on .pthumb { box-shadow: 0 0 0 2px #e6e7eb, 0 0 0 3.5px var(--p-color, var(--gold-lo)); }
   .play .play-more { box-shadow: inset 0 0 0 3px #e2e2e2, inset 0 0 0 4px #9d9da1; }
-  .play.running .play-btn:disabled { color: #0f7a5f; background: rgb(15 122 95 / .1); box-shadow: inset 0 0 0 1px rgb(15 122 95 / .5); }
-  .play.running .play-btn > .i:first-child { color: #0f7a5f; }
+  .play.running .play-btn.is-on { color: #96322a; background: rgb(178 58 48 / .1); box-shadow: inset 0 0 0 1px rgb(178 58 48 / .5); }
+  .play.running .play-btn > .i:first-child { color: #b23a30; }
   .play.running .play-more { color: var(--ink); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .3); }
 
   .page-h { background: linear-gradient(180deg, rgb(240 241 245 / .9), rgb(236 237 242 / .78)); box-shadow: 0 8px 20px -10px rgb(30 34 60 / .25); }

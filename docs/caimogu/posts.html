@@ -78,7 +78,7 @@ const CREDITS = "https://github.com/imanimal/gachamod/blob/main/docs/brand/credi
 // The circle each post goes in (checked 2026-12-21). Star Rail and HI3 have no MOD circle that could be found.
 // live, fixTo, from, more and moves mean the same as in docs/gamebanana/posts.html: change them in both.
 const GAMES = {
-  gi: { name: "原神", live: true, fixTo: "5.4", from: "XXMM、JASM、IMM", more: 15, moves: "IMM 和 No Reload Mod Manager", circle: ["原神MOD", "https://www.caimogu.cc/circle/451.html"], tags: ["讨论"] },
+  gi: { name: "原神", live: true, fixTo: "7.2", from: "XXMM、JASM、IMM", more: 15, moves: "IMM 和 No Reload Mod Manager", circle: ["原神MOD", "https://www.caimogu.cc/circle/451.html"], tags: ["讨论"] },
   hsr: { name: "崩坏：星穹铁道", short: "星铁", fixTo: "3.4", from: "XXMM、JASM、IMM", more: 13, moves: "IMM 和 No Reload Mod Manager", circle: null, tags: [] },
   zzz: { name: "绝区零", live: true, fixTo: "3.3", from: "XXMM、JASM、IMM", more: 19, moves: "IMM 和 No Reload Mod Manager", circle: ["绝区零MOD", "https://www.caimogu.cc/circle/437.html"], tags: ["工具整合"] },
   ww: { name: "鸣潮", fixTo: "3.7", from: "XXMM、JASM、IMM", more: 12, moves: "IMM", circle: ["鸣潮MOD", "https://www.caimogu.cc/circle/440.html"], tags: ["工具整合"] },
@@ -136,7 +136,7 @@ function post(g) {
 
   if (g.fixTo) {
     h("修好失效的 Mod");
-    p(`找出被更新弄坏的 Mod，能修的直接修好。支持到${s} ${g.fixTo} 版本。${g.id === "gi" ? "更新的版本请用香蕉网上的 Fix All Character Mods。" : ""}`);
+    p(`找出被更新弄坏的 Mod，能修的直接修好。支持到${s} ${g.fixTo} 版本。${g.id === "gi" ? "数据来自香蕉网上 SilentNightSound 的 Fix All Character Mods。" : ""}`);
     pic("fix", "修好失效的 Mod");
   }
 

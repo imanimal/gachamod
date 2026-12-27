@@ -1,5 +1,5 @@
 // A GameBanana mod as a card: picture, name, character, creator, likes, views and what the library has of it.
-// Click opens its page; the button on the picture (or I, or X on a controller) installs the newest file, updates it,
+// Click opens its page; the button on the picture (or I, or X on a controller) installs the file most players take, updates it,
 // or opens it in Mods once installed; while the queue has it, the corner shows how far along it is (Pick opens the
 // variant picker). An installed mod has a heart on its picture that likes it on GameBanana (or L), and a pick
 // for you has Not interested there (or N). Right-click gives
@@ -9,6 +9,7 @@ import { memo, useEffect, useId, useState, type KeyboardEvent, type MouseEvent }
 import type { GameId } from "../../lib/api";
 import { imageAt, imageToCover, type GbCard } from "../../lib/gamebanana";
 import type { NsfwMode } from "../../lib/prefs";
+import { Tr } from "../../ui/Tr";
 import { isAdult } from "../../lib/adult";
 import { Badge, IconButton, behindLayer, formatBytes, formatCount, timeAgo } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -18,9 +19,12 @@ import { allGames, go, goIn } from "../../lib/store";
 import { hintClass } from "../../shell/hints";
 import { notInterested } from "./menus";
 import { quickAction } from "./quickAction";
+import { useSteady } from "./steady";
 import { openGbMod, type LibIndex } from "./state";
 import { LazyImg } from "../../ui/LazyImg";
 import { openVariantPicker, useQueueItem } from "./cardQueue";
+import { choiceKind } from "./choiceWords";
+import { sawPicture } from "./findPage";
 import { showInMods } from "../library/reveal";
 import { t, tn } from "../../lib/i18n";
 import { LIKE_NUDGE_AFTER_S, checkLiked, toggleLike, useAccount, useLiked } from "../../lib/account";
@@ -61,14 +65,15 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
   const likeable = !!inst && !(acc.user && mod.submitter?.id === acc.user.id);
 
   const quick = noInstall ? null : quickAction(game, mod.id, lib, q);
-  // the card drags like a file: onto a character, an outfit, a profile or Mods (installing the newest file first, as
-  // the button does), or out of the window as its archive, fetched first while the card shows how far (ui/dnd.ts)
+  const steady = useSteady(quick?.text ?? null);
+  // the card drags like a file: onto a character, an outfit, a profile or Mods (installing first, as the button
+  // does), or out of the window as its archive, fetched first while the card shows how far (ui/dnd.ts)
   const drag = useDragSource(() => (noInstall ? null : { kind: "gb", game, gbModId: mod.id, name: mod.name, picture: blurred ? undefined : imageAt(mod.image, 220) }));
   const out = useArchiveFetch(mod.id);
   const fetching = !!out && !out.path && !out.error;
   const runQuick = async () => {
     if (busy) { stillBusy(); return; }
-    if (!quick) return;
+    if (!quick || !steady.counts()) return;
     setBusy(true);
     try { await quick.run(); } finally { setBusy(false); }
   };
@@ -89,7 +94,7 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
       onClick={open} onKeyDown={onKey} onContextMenu={menuHandler(() => menuFor("gbmod", { game, card: mod }))}>
       <span className="gb-card-img">
         {src && !broken
-          ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onError={() => setBroken(true)} />
+          ? <LazyImg src={src} srcFor={(w) => imageToCover(mod.image, w, w * BOX_RATIO)} alt="" decoding="async" draggable={false} onLoad={(e) => noInstall || sawPicture(game, mod, e.currentTarget)} onError={() => setBroken(true)} />
           : <span className="gb-img-broken"><Icon name="image" /></span>}
         {likeable && <CardLike mod={mod} inUse={inst!.some((m) => m.enabled && m.installedAt > 0 && Date.now() / 1000 - m.installedAt > LIKE_NUDGE_AFTER_S)} />}
         {dismiss && !likeable && (
@@ -125,14 +130,14 @@ export const ModCard = memo(function ModCard({ game, mod, lib, nsfw, prio, noIns
         )}
         {quick && (
           <IconButton className={`gb-card-quick${hintClass(!!hint && !busy && quick.icon === "install")}`} variant="primary" size="sm" icon={busy ? "clock" : quick.icon} label={quick.label}
-            data-pad-x-target disabled={busy} tabIndex={-1}
+            data-pad-x-target data-pad-tip="x" pad="x" disabled={busy} tabIndex={-1} {...steady.over}
             onClick={(e: MouseEvent) => { e.stopPropagation(); void runQuick(); }} />
         )}
       </span>
       <span className="gb-card-b">
-        <span className="gb-card-t">{mod.name}</span>
+        <span className="gb-card-t"><Tr text={mod.name} /></span>
         {mod.character
-          ? <CharLink game={game} name={mod.character} className="gb-card-c" tabIndex={-1} />
+          ? <CharLink browse game={game} name={mod.character} className="gb-card-c" tabIndex={-1} />
           : mod.category && <CategoryLink game={game} category={mod.category} className="gb-card-c is-cat" tabIndex={-1} />}
         <span className="gb-card-meta">
           {mod.submitter && <CreatorLink id={mod.submitter.id} name={mod.submitter.name} avatar={mod.submitter.avatar} modId={mod.id} className="gb-card-by" tabIndex={-1}
@@ -179,7 +184,8 @@ function QueueBadge({ item }: { item: NonNullable<ReturnType<typeof useQueueItem
   const downloads = (e: MouseEvent) => { e.stopPropagation(); go("downloads"); };
   switch (item.state) {
     case "needsChoice":
-      return <Badge tone="accent" icon="layers" title={item.home ? t("This goes into one of your mods. Click to pick which one (I)") : t("This download has several parts. Click to pick the ones to install (I)")}
+      return <Badge tone="accent" icon="layers" title={{ mod: t("This goes into one of your mods. Click to pick which one (I)"), one: t("Only one of the versions in it can go in. Click to pick which one (I)"),
+        parts: t("This download has several parts. Click to pick the ones to install (I)") }[choiceKind(item)]}
         onClick={(e) => { e.stopPropagation(); openVariantPicker(item.id); }}>{t("Pick")}</Badge>;
     case "downloading": {
       const pct = item.total ? `${Math.floor((item.received / item.total) * 100)}%` : formatBytes(item.received);
@@ -188,6 +194,7 @@ function QueueBadge({ item }: { item: NonNullable<ReturnType<typeof useQueueItem
     case "installing":
       return <Badge tone="info" icon="clock" title={t("Installing. Click to see it in Downloads")} onClick={downloads}>{t("Installing")}</Badge>;
     default:
+      if (item.paused || item.offline) return <Badge tone="muted" icon={item.paused ? "pause" : "warn"} title={t("Click to see it in Downloads")} onClick={downloads}>{item.paused ? t("Paused") : t("No connection")}</Badge>;
       return <Badge tone="muted" icon="clock" title={t("Waiting for the downloads ahead of it. Click to see Downloads")} onClick={downloads}>{t("Waiting")}</Badge>;
   }
 }

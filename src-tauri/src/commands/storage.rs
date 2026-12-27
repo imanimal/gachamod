@@ -1,10 +1,11 @@
 //! Settings › Storage: measuring disk space and the cleanups it offers (gacha-core storage.rs). Owner: SYSTEM area.
+use crate::pace::Teller;
 use crate::state::{blocking, blocking_job, AppState};
 use gacha_core::model::ModChange;
 use gacha_core::storage::{self, cleanup, Options, Report};
 use gacha_core::{Error, Result};
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 #[track_caller]
 fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
@@ -17,7 +18,8 @@ fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
 pub async fn storage_measure(app: AppHandle, st: State<'_, AppState>, full: bool) -> Result<Report> {
     let db = st.db.clone();
     let data = st.data_dir.clone();
-    blocking(move || storage::measure(&db, &data, &Options { full, outside: full }, &|s| { let _ = app.emit(storage::PROGRESS_EVENT, s); })).await
+    let to = Teller::new(&app, storage::PROGRESS_EVENT);
+    blocking(move || storage::measure(&db, &data, &Options { full, outside: full }, &|s| to.tell(&format!("{} {:?}", s.step, s.game), s.done == s.total, s))).await
 }
 
 #[tauri::command]

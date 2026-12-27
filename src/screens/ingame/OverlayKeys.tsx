@@ -117,7 +117,7 @@ export function KeysTab({ game, list, error, order, onScreen, since, keyless, op
     <div className="ov-empty"><p>{t("The key list is turned off for this game.")}</p>
       <Button size="sm" icon="settings" onClick={onSettings} title={t("Opens Settings › In game in the main gachamod window")}>{t("Key list settings")}</Button></div>
   ) : !list.mods.length ? (
-    <p className="muted ov-empty">{t("None of the mods that are on has keys.")}</p>
+    <p className="muted ov-empty">{t("No keys yet. Some mods have keys that change a part of them, like a jacket.")}</p>
   ) : null;
   if (empty) return <div className="ov-page ov-scroll">{empty}</div>;
 

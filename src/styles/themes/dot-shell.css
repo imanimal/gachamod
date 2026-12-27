@@ -72,17 +72,15 @@
   .tb-act-s, .tb-act-n { color: var(--text-3); font-variant-numeric: tabular-nums; }
   .tb-act.is-long { color: var(--text); }
   .tb-act.is-long :is(.spin, .tb-act-s) { color: var(--warn); }
-  .act-head b { font-weight: 600; }
-  .act-s { font-family: var(--f-label); font-size: .72rem; }
   /* the window keys; close is the one red fill */
   .wk { width: 44px; color: var(--text-2); }
   .wk:hover { background: var(--k3); color: var(--text); }
   .wk-x:hover { background: #d71921; color: #fff; }
 
   /* light strips for the waits inside these parts: unlit segments, lit ones filling from the start */
-  :is(.tb-act, .act-row, .side-p) > .wait-fill { inset: auto .75rem 2px; height: 2px; border-radius: 0; background: var(--seg-off);
+  :is(.tb-act, .side-p) > .wait-fill { inset: auto .75rem 2px; height: 2px; border-radius: 0; background: var(--seg-off);
     -webkit-mask: var(--ds-seg) 0 0 / 6px 2px repeat-x; mask: var(--ds-seg) 0 0 / 6px 2px repeat-x; }
-  :is(.tb-act, .act-row, .side-p) > .wait-fill > .wait-fill-bar { background: var(--seg-on); }
+  :is(.tb-act, .side-p) > .wait-fill > .wait-fill-bar { background: var(--seg-on); }
   .side-p > .wait-fill { inset: auto .9rem 3px; }
 
   /* ── sidebar: slabs on the grid ── */
@@ -114,8 +112,6 @@
   .side-game-add { border-radius: var(--radius); color: var(--text-2); font-weight: 600; box-shadow: none; border: 1.5px dotted var(--line-3); }
   .side-game-add:hover { background: var(--k2); color: var(--text); box-shadow: none; border-color: var(--text-2); }
   /* other games: a hairline pill with a mono caps label */
-  .side-games { padding: .3rem .4rem .3rem .75rem; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
-  .side-games-h { font-family: var(--f-label); font-size: .6rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; }
   .side-g.running::after { background: var(--sig); border-color: var(--k0); }
   .side-g-more { border-radius: 50%; background: var(--k3); color: var(--text-2); font-family: var(--f-label); font-size: .62rem; font-weight: 700; }
   .side-g-more:hover { background: var(--k4); color: var(--text); }
@@ -183,6 +179,7 @@
   .side[data-collapsed] .side-nav { padding: 4px; border-radius: 1.4rem; background: var(--k2); }
   .side[data-collapsed] .nv { border-radius: 50%; }
   .side[data-collapsed] .nv.on::before { display: block; left: calc(50% - 2px); top: auto; bottom: 2px; width: 4px; height: 4px; }
+  .side[data-collapsed] .nv.on:has(> .dl-share)::before { display: none; } /* the download line is there */
   .side[data-collapsed] .nv-b:empty { min-width: 0; height: 7px; padding: 0; top: .4rem; right: .4rem; }
   .side[data-collapsed] .side-p.on .pthumb { box-shadow: 0 0 0 2px var(--k0), 0 0 0 3px var(--w1); }
   .side[data-collapsed] .side-p.on .side-p-on { display: block; position: absolute; top: 1px; right: 1px; margin: 0; box-shadow: 0 0 0 2px var(--k0); }
@@ -197,7 +194,6 @@
   .side-deco .glyphs.rev { display: none; }
   .side-deco-m { font-family: var(--f-label); font-size: .6rem; line-height: 1.2; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .side-deco + .side-foot { margin-top: 0; }
 
   /* ── Play: a white pill with its label in dot matrix; More is the other half of the same pill ── */
   .play { gap: 3px; }
@@ -208,11 +204,9 @@
   .play-btn.btn-primary { background: var(--inv); color: var(--inv-ink); box-shadow: none; }
   .play-btn.btn-primary:hover:not(:disabled) { background: var(--inv-hover); color: var(--inv-ink); }
   .play-btn.btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--inv-hover) 82%, var(--inv-ink)); }
-  .play-btn.btn-primary:not(.play-setup) > .i:first-child { width: 1rem; height: 1rem; margin: 0; background: currentColor;
+  .play-btn.btn-primary > .i:first-child { width: 1rem; height: 1rem; margin: 0; background: currentColor;
     -webkit-mask: var(--ds-tri) center / contain no-repeat; mask: var(--ds-tri) center / contain no-repeat; }
-  .play-btn.btn-primary:not(.play-setup) > .i:first-child > * { display: none; }
-  .play-btn.play-setup { padding: 0 1.2rem; }
-  .play-btn.play-setup .btn-t { font-size: 1.25rem; }
+  .play-btn.btn-primary > .i:first-child > * { display: none; }
   /* a wait with a known amount inside Play (setting up the loader): a strip in the pill's own ink */
   .play-btn > .wait-fill { inset: auto 1.3rem .45rem; height: 4px; border-radius: 0; background: color-mix(in srgb, currentColor 22%, transparent);
     -webkit-mask: var(--ds-seg-lg) 0 0 / 12px 4px repeat-x; mask: var(--ds-seg-lg) 0 0 / 12px 4px repeat-x; }
@@ -220,33 +214,35 @@
   .play .ibtn.play-more { width: 3.2rem; height: auto; aspect-ratio: auto; align-self: stretch; padding: 0; border-radius: .55rem 1.6rem 1.6rem .55rem;
     background: var(--inv); color: var(--inv-ink); box-shadow: none; }
   .play .ibtn.play-more:hover:not(:disabled), .play .ibtn.play-more.on { background: var(--inv-hover); color: var(--inv-ink); }
-  /* running: black, a blinking red recording dot at the start, the timer in dot matrix. A long timer gives up the
-     front of the label, never the time */
-  .play.running .play-btn.btn { padding: 0 .8rem 0 1.75rem; gap: 0; opacity: 1; filter: none; cursor: default; color: var(--text); background: var(--k0);
+  /* running: black, a blinking red recording dot at the start, the timer in dot matrix */
+  .play.running .play-btn.btn { padding: 0 .8rem 0 1.75rem; gap: 0; opacity: 1; filter: none; color: var(--text); background: var(--k0);
     box-shadow: inset 0 0 0 1px var(--line-2); }
   .play.running .play-btn.btn > .i:first-child { position: absolute; left: .85rem; top: calc(50% - .29rem); width: .58rem; height: .58rem; margin: 0; border-radius: 50%;
     background: var(--sig); -webkit-mask: none; mask: none; animation: dsBlink 1.6s step-end infinite; }
   .play.running .play-btn.btn > .i:first-child > * { display: none; }
-  .play.running .play-btn.btn .btn-t { font-size: 1.12rem; letter-spacing: 0; direction: rtl; }
+  .play.running .play-btn.btn .btn-t { font-size: 1.12rem; letter-spacing: 0; }
   /* starting: black, and a light strip along the bottom fills one segment at a time */
-  .play.starting .play-btn.btn { padding-bottom: .3rem; opacity: 1; filter: none; cursor: progress; color: var(--text); background: var(--k0);
+  .play.starting .play-btn.btn { padding-bottom: .8rem; opacity: 1; filter: none; color: var(--text); background: var(--k0);
     box-shadow: inset 0 0 0 1px var(--line-2); }
+  .play.starting .play-btn.btn .btn-t { font-size: 1rem; letter-spacing: 0; line-height: 1.1; }
   .play.starting .play-btn.btn::after { content: ""; position: absolute; left: 1.3rem; right: 1.3rem; top: auto; bottom: .5rem; width: auto; height: 4px;
     border: 0; border-radius: 0; box-shadow: none; opacity: 1; transform: none; transition: none;
     background: linear-gradient(var(--seg-on) 0 0) 0 0 / 50% 100% no-repeat var(--seg-off);
     -webkit-mask: var(--ds-seg-lg) 0 0 / calc(100% / 12) 100% round no-repeat; mask: var(--ds-seg-lg) 0 0 / calc(100% / 12) 100% round no-repeat;
     animation: dsFill 1.56s steps(13, jump-none) infinite; }
+  .play .ibtn.play-more.btn-secondary:not(:hover, .on) { color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
   .play:is(.running, .starting) .ibtn.play-more { color: var(--text); background: var(--k0); box-shadow: inset 0 0 0 1px var(--line-2); }
   .play:is(.running, .starting) .ibtn.play-more:hover:not(:disabled), .play:is(.running, .starting) .ibtn.play-more.on { color: var(--text); background: var(--k3); }
   /* Home's big Play */
   .play-big .play-btn.btn { height: 3.6rem; padding-inline: 1.4rem; }
   .play-big:has(.play-more) .play-btn.btn { border-radius: 1.8rem .55rem .55rem 1.8rem; }
   .play-big .play-btn.btn .btn-t { font-size: 1.8rem; }
-  .play-big .play-btn.btn-primary:not(.play-setup) > .i:first-child { width: 1.25rem; height: 1.25rem; }
+  .play-big .play-btn.btn-primary > .i:first-child { width: 1.25rem; height: 1.25rem; }
   .play-big .ibtn.play-more { width: 3.6rem; border-radius: .55rem 1.8rem 1.8rem .55rem; }
   .play-big.running .play-btn.btn { padding: 0 1.1rem 0 2.1rem; }
   .play-big.running .play-btn.btn > .i:first-child { left: 1.05rem; top: calc(50% - .33rem); width: .66rem; height: .66rem; }
   .play-big.running .play-btn.btn .btn-t { font-size: 1.4rem; }
+  .play-big.starting .play-btn.btn .btn-t { font-size: 1.15rem; }
   /* the rail: Play alone, a round pill; running is the dot, starting the strip across the middle */
   .side[data-collapsed] .play:has(.play-more) .play-btn.btn, .side[data-collapsed] .play .play-btn.btn { border-radius: 999px; }
   .side[data-collapsed] .play.running .play-btn.btn { padding: 0; }
@@ -281,6 +277,7 @@
 /* short windows: with the names hidden, the open view's dot sits under its icon */
 @container app (max-height: 40rem) {
   [data-theme="dot"] .side:not([data-collapsed]) .nv.on::before { display: block; left: calc(50% - 2px); top: auto; bottom: 2px; width: 4px; height: 4px; }
+  [data-theme="dot"] .side .nv.on:has(> .dl-share)::before { display: none; } /* the download line is there */
 }
 
 /* a narrow window shrinks the search box to its icon (shell.css); keep that icon in the middle */

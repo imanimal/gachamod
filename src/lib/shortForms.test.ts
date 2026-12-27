@@ -12,6 +12,7 @@ describe("short forms in a search", () => {
   it("reads a nickname in its own game only", () => {
     expect(spellings("mc", "ww")).toEqual(["rover", "mc"]);
     expect(spellings("mc", "gi")).toEqual(["traveler", "mc"]);
+    expect(spellings("mc", "nte")).toEqual(["zero", "mc"]);
     expect(spellings("mc", "zzz")).toEqual(["mc"]);
     expect(spellings("sw")).toEqual(["sw"]);
   });

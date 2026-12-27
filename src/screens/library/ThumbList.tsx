@@ -166,7 +166,7 @@ export function ThumbList({ items, view, label, className, page, reset, min, sel
         className={cx(grid ? "tiles tl-grid" : "tl-rows", className)} style={grid && min ? ({ "--tile-min": min } as React.CSSProperties) : undefined}>
         {list.map((x, i) => {
           const hasMenu = !!x.menu || !!select;
-          const more = hasMenu && <IconButton icon="more" size="sm" label={t("More actions (right-click or Shift+F10)")} data-pad-x-target
+          const more = hasMenu && <IconButton icon="more" size="sm" label={t("More actions (right-click or Shift+F10)")} data-pad-x-target data-pad-tip="x" pad="x"
             onClick={(e) => openMenu(e.currentTarget, menuOf(x))} />;
           const acts = (x.actions || more) && <span className="tl-acts">{x.actions}{more}</span>;
           const pic = <Preview className="tl-img" src={x.picture.src} thumb={x.picture.thumb} blur={x.picture.blur} icon={x.picture.icon ?? "mods"} />;

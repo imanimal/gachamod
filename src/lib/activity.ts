@@ -4,6 +4,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { clickWork, isCalledOff, type Work } from "./clickWait";
 import { t } from "./i18n";
+import { CAN_TEST } from "./testing";
 
 export interface Task {
   id: number;
@@ -80,22 +81,31 @@ function useTick(on: boolean) {
   }, [on]);
 }
 
+/** Past this, with several waits that all stand still, something in gachamod itself is stuck. */
+export const DEAD_MS = 60_000;
+/** gachamod's own work stands still: several of its commands wait at once, for over a minute. What waits for a person, a game, a
+ *  download or an answer from the internet says so in `hold`, and doesn't count. */
+export const standsStill = (list: readonly Task[], now: number) => list.filter((x) => x.cmd && x.hold === LONG && now - x.started >= DEAD_MS).length >= 3;
+
 export function seconds(s: number): string {
   return s < 60 ? t("{s}s", { s }) : t("{m}m {s}s", { m: Math.floor(s / 60), s: String(s % 60).padStart(2, "0") });
 }
 
 // ── what each backend command does, and what can hold it ──
 
+/** Nobody knows what holds it up, so nothing is said. */
+export const LONG = "";
+/** What holds a kind of work up, only where that is known. */
 export const HOLD = {
-  disk: t("A sleeping drive, an antivirus scan, or OneDrive still syncing can hold this up."),
-  db: t("Another task, like a mod scan or a big install, can hold this up."),
-  gb: t("A slow connection, a VPN, or GameBanana being down can hold this up. It gives up after 30 seconds."),
-  github: t("A slow connection or a VPN can hold this up. It gives up after 30 seconds."),
-  web: t("A slow connection or a VPN can hold this up. It gives up after 30 seconds."),
-  detect: t("A Steam library on a sleeping or unplugged drive can hold this up."),
+  disk: LONG,
+  db: LONG,
+  gb: t("GameBanana is slow to answer. This stops by itself after 30 seconds."),
+  github: t("GitHub is slow to answer. This stops by itself after 30 seconds."),
+  web: t("The answer is slow to come. This stops by itself after 30 seconds."),
+  detect: LONG,
   xxmi: t("An XXMI Launcher window may be waiting for an answer. Check the taskbar."),
   game: t("A launcher window may be waiting for an answer, like a login or an update. Check the taskbar."),
-  archive: t("Big archives take a while, more so on a slow drive or with an antivirus scanning each file."),
+  archive: t("Big files take a while."),
   dialog: t("A window is waiting for you. Look behind gachamod or on another screen."),
 } as const;
 
@@ -110,13 +120,15 @@ const EXACT: Record<string, Desc> = {
   dev_unwipe_user_config: [t("Putting back saved mod options"), HOLD.disk],
   game: [t("Reading this game's setup"), HOLD.db],
   game_launch: [t("Starting the game"), t("Steam games wait up to 90 seconds for Steam to sign in, and Steam may restart once. A launcher window may also be waiting for an answer. Check the taskbar.")],
+  game_stop: [t("Closing the game"), t("A game can take a few seconds to close, or ask you something first.")],
+  game_close: [t("Closing the game"), t("A game can take a few seconds to close, or ask you something first.")],
+  game_cancel: [t("Cancelling the start"), HOLD.game],
   game_kick_check: [t("Checking Genshin Impact's d3d11.dll"), HOLD.disk],
   launch_unsafe_off: [t("Turning off Unsafe Mode in XXMI's settings"), HOLD.disk],
-  game_kick_fix_done: [t("Saving that you did the fix"), HOLD.db],
   game_set_paths: [t("Saving the game's folders"), HOLD.disk],
   xxmi_status: [t("Reading XXMI Launcher's settings"), HOLD.xxmi],
   xxmi_open: [t("Opening XXMI Launcher"), HOLD.xxmi],
-  xxmi_install: [t("Installing XXMI Launcher and the mod loaders"), t("This downloads about 65 MB from GitHub. A slow connection, a VPN, or an antivirus scan can hold it up.")],
+  xxmi_install: [t("Installing XXMI Launcher and the mod loaders"), t("This downloads about 65 MB from GitHub.")],
   imm_detect: [t("Looking for Integrated Mod Manager"), HOLD.disk],
   imm_takeover: [t("Moving mods out of Integrated Mod Manager"), HOLD.disk],
   migrate_detect: [t("Looking for other mod managers"), HOLD.disk],
@@ -141,12 +153,14 @@ const EXACT: Record<string, Desc> = {
   mods_take_apart: [t("Taking the mods apart again"), HOLD.disk],
   mods_remove: [t("Moving mods to the trash"), HOLD.disk],
   mods_overlapping: [t("Checking which mods change the same parts"), HOLD.disk],
+  mods_together: [t("Checking which mods change the same parts"), HOLD.disk],
   mods_suggest_parents: [t("Looking for mods that go with another mod"), HOLD.disk],
   mods_dismiss_parent: [t("Saving that you said no"), HOLD.db],
   mod_mesh: [t("Reading the model"), HOLD.disk],
   mod_fetch_preview: [t("Downloading a preview"), HOLD.gb],
   hash_lookup: [t("Matching mods with GameBanana"), HOLD.gb],
   owned_fetch: [t("Reading your characters online"), HOLD.web],
+  direct_files: [t("Looking for the files behind the link"), HOLD.web],
   characters_sync: [t("Saving the character list"), HOLD.db],
   app_update_check: [t("Checking for a gachamod update"), HOLD.github],
   app_update_install: [t("Downloading the gachamod update"), HOLD.github],
@@ -160,29 +174,31 @@ const EXACT: Record<string, Desc> = {
   fixers_remove: [t("Deleting a fix tool"), HOLD.disk],
   fixers_run_all: [t("Watching what the fixer changes"), t("Run the fixer in the window it opened. gachamod carries on once the fixer stops changing files, or when you choose Stop waiting.")],
   fixers_run: [t("Running the fixer on the mod"), t("If the fixer opened a window, close it to carry on. A fixer waiting for a key press stops after 2 minutes.")],
-  xxmi_uninstall: [t("Uninstalling the mod loaders"), t("A running game or XXMI Launcher can hold this up.")],
+  game_disconnect: [t("Disconnecting the game"), LONG],
+  xxmi_uninstall: [t("Uninstalling the mod loaders"), LONG],
   app_reset: [t("Getting ready to start over"), HOLD.disk],
   app_relaunch: [t("Restarting gachamod"), HOLD.disk],
   setup_games: [t("Reading what setup left"), HOLD.disk],
   fixes_apply: [t("Updating mods for the new game version"), HOLD.disk],
+  fixes_history: [t("Reading which fixes were made"), HOLD.disk],
   settings_set: [t("Saving the setting"), HOLD.db],
   settings_import: [t("Bringing in settings"), HOLD.disk],
   settings_import_preview: [t("Reading the settings file"), HOLD.disk],
   settings_import_undo: [t("Putting your settings back"), HOLD.disk],
   settings_export: [t("Saving your settings to a file"), HOLD.disk],
   trash_purge: [t("Emptying the trash"), HOLD.disk],
-  archive_forget: [t("Deleting removed mods"), t("A program that has the files open can hold this up.")],
-  storage_measure: [t("Measuring disk space"), t("A big library on a slow or sleeping drive takes a while. It runs in the background, so the rest of gachamod works meanwhile.")],
+  archive_forget: [t("Deleting removed mods"), LONG],
+  storage_measure: [t("Measuring disk space"), t("A big library takes a while. The rest of gachamod works meanwhile.")],
   storage_cancel: [t("Pausing the measure"), HOLD.disk],
   storage_unused: [t("Saving the unused mods setting"), HOLD.db],
-  storage_cleanup_list: [t("Looking for mods to clean up"), t("Each mod's files are read to find copies and missing files, which takes a while on a big library.")],
+  storage_cleanup_list: [t("Looking for mods to clean up"), t("A big library takes a while. The rest of gachamod works meanwhile.")],
   storage_cleanup_auto: [t("Checking for unused mods"), HOLD.db],
   storage_remove_copies: [t("Moving copies to the trash"), HOLD.disk],
-  storage_recycle_archives: [t("Moving archives to the Recycle Bin"), t("A download or an antivirus scan using the files can hold this up.")],
-  storage_clear: [t("Clearing saved copies"), t("A game or an antivirus scan using the files can hold this up.")],
+  storage_recycle_archives: [t("Moving archives to the Recycle Bin"), LONG],
+  storage_clear: [t("Clearing saved copies"), LONG],
   backup_entries: [t("Reading backups"), HOLD.disk],
   backup_list: [t("Reading backups"), HOLD.disk],
-  backup_recycle: [t("Moving backups to the Recycle Bin"), t("An antivirus scan using the files can hold this up.")],
+  backup_recycle: [t("Moving backups to the Recycle Bin"), LONG],
   profile_activate: [t("Switching profile"), HOLD.disk],
   overlay_profile: [t("Switching profile"), HOLD.disk],
   profile_versions: [t("Reading earlier versions of the profile"), HOLD.db],
@@ -198,27 +214,41 @@ const EXACT: Record<string, Desc> = {
   ai_cli_sign_in: [t("Opening the sign-in window"), HOLD.disk],
   feedback_send: [t("Sending your feedback"), HOLD.web],
   report_save: [t("Saving the report"), HOLD.disk],
-  sandbox_start: [t("Making the sandbox and starting gachamod in it"), t("Copying a big Mods folder takes a while. A sleeping drive or an antivirus scan can hold it up too.")],
-  sandbox_open: [t("Starting gachamod in the sandbox"), HOLD.disk],
-  tests_set: [t("Saving the checklist"), HOLD.disk],
+  ...(CAN_TEST ? {
+    sandbox_start: [t("Making the sandbox and starting gachamod in it"), t("Copying a big Mods folder takes a while.")],
+    sandbox_open: [t("Starting gachamod in the sandbox"), HOLD.disk],
+    sandbox_close: [t("Closing the sandbox"), HOLD.db],
+    tests_set: [t("Saving the checklist"), HOLD.disk],
+    game_check_send: [t("Sending the check's results"), HOLD.web],
+  } satisfies Record<string, Desc> : {}),
   admin_set_always: [t("Changing how gachamod starts"), HOLD.disk],
   app_restart_admin: [t("Waiting for Windows to allow administrator"), HOLD.dialog],
+  graphics_set: [t("Setting up the filters"), HOLD.disk],
+  graphics_pack: [t("Loading the effects"), HOLD.disk],
+  switcher_shown: [t("The game is loading the change"), t("Each mod takes the game longer the first time after it starts, big ones most")],
+  switcher_set: [t("Setting up skin switching"), HOLD.disk],
+  pak_loader_set: [t("Setting up the mod loader"), HOLD.disk],
+  code_set: [t("Setting up the mod loader"), HOLD.disk],
+  code_mine: [t("Putting it into the game"), HOLD.disk],
+  code_prefer: [t("Putting it into the game"), HOLD.disk],
+  code_settings: [t("Reading the mod's settings"), HOLD.disk],
+  code_settings_set: [t("Saving the mod's settings"), HOLD.disk],
   shortcuts_create: [t("Making the shortcut"), HOLD.disk],
   shortcuts_remove: [t("Taking the shortcut off the desktop"), HOLD.disk],
   shortcuts_create_game: [t("Making the shortcut"), HOLD.disk],
   shortcuts_remove_game: [t("Taking the shortcut off the desktop"), HOLD.disk],
   shortcuts_follow: [t("Changing the quickstart icon"), HOLD.disk],
-  game_check_send: [t("Sending the check's results"), HOLD.web],
   open_path: [t("Opening the file or folder"), HOLD.disk],
   reveal_path: [t("Opening the file's folder"), HOLD.disk],
   open_url: [t("Opening your browser"), t("Your browser starting can take a moment.")],
   app_close: [t("Closing gachamod"), HOLD.db],
   hotkeys_sync: [t("Setting up the hotkeys"), HOLD.db],
   hotkeys_pause: [t("Setting up the hotkeys"), HOLD.db],
+  games_adopt: [t("Looking for your games"), HOLD.disk],
   game_set_shown: [t("Saving which games show"), HOLD.db],
   game_icon: [t("Reading the game's icon"), HOLD.disk],
-  games_remote_refresh: [t("Checking for newer game data"), HOLD.github],
-  fixes_remote_refresh: [t("Checking for newer game data"), HOLD.github],
+  patches_refresh: [t("Looking for new fixes"), HOLD.github],
+  patches_characters: [t("Reading the new characters"), HOLD.db],
   conflict_ignore: [t("Saving which conflicts to ignore"), HOLD.db],
   conflict_ignore_groups: [t("Saving which conflicts to ignore"), HOLD.db],
   conflict_drop: [t("Taking the shared parts out of a mod"), HOLD.disk],
@@ -259,6 +289,7 @@ const EXACT: Record<string, Desc> = {
   mod_update_meta: [t("Saving the mod's details"), HOLD.db],
   mods_set_enabled: [t("Toggling mods"), HOLD.disk],
   mods_mark_updates: [t("Saving which mods have an update"), HOLD.db],
+  mods_set_pages: [t("Saving the mod's details"), HOLD.db],
   integration_set: [t("Changing app links"), HOLD.db],
   owned_set: [t("Saving your characters"), HOLD.db],
   owned_import: [t("Bringing in your characters"), HOLD.db],
@@ -270,11 +301,12 @@ const EXACT: Record<string, Desc> = {
   profile_update: [t("Saving the profile"), HOLD.db],
   profile_capture: [t("Saving the profile"), HOLD.db],
   profile_restore: [t("Saving the profile"), HOLD.db],
+  profiles_deleted: [t("Reading your profiles"), HOLD.db],
+  profile_restore_deleted: [t("Restoring the profile"), HOLD.db],
   profile_set_mods: [t("Saving the profile"), HOLD.disk],
   profiles_reorder: [t("Saving the profile"), HOLD.db],
   profile_delete: [t("Deleting the profile"), HOLD.disk],
   report_set: [t("Saving what gachamod sends"), HOLD.db],
-  sandbox_close: [t("Closing the sandbox"), HOLD.db],
   trash_restore: [t("Putting back removed mods"), HOLD.disk],
   setup_available: [t("Looking for gachamod setup"), HOLD.disk],
   setup_open: [t("Opening gachamod setup"), HOLD.disk],
@@ -290,6 +322,7 @@ const PREFIX: Array<[string, Desc]> = [
   ["gb_remote_enroll", [t("Pairing with GameBanana"), HOLD.gb]],
   ["gb_", [t("Waiting on GameBanana"), HOLD.gb]],
   ["queue_", [t("Updating the download list"), HOLD.db]],
+
   ["extensions_", [t("Working on extensions"), HOLD.disk]],
   ["owned_", [t("Reading your characters"), HOLD.db]],
   ["characters", [t("Reading the character list"), HOLD.db]],
@@ -300,7 +333,7 @@ const PREFIX: Array<[string, Desc]> = [
   ["keylist_choose_many", [t("Saving which mods the key list shows"), HOLD.db]],
   ["keylist_", [t("Reading mod keys"), HOLD.disk]],
   ["otherkeys_move", [t("Changing gachamod's key"), HOLD.disk]],
-  ["otherkeys_change", [t("Changing the other app's key"), t("The other app still closing or an antivirus scan can hold this up.")]],
+  ["otherkeys_change", [t("Changing the other app's key"), LONG]],
   ["otherkeys_keep", [t("Saving which key stays"), HOLD.db]],
   ["otherkeys_", [t("Reading other apps' keys"), HOLD.disk]],
   ["live_", [t("Talking to the running game"), HOLD.disk]],
@@ -320,11 +353,9 @@ const PREFIX: Array<[string, Desc]> = [
   ["integration", [t("Reading app links"), HOLD.db]],
   ["report_", [t("Reading what gachamod sends"), HOLD.db]],
   ["reports_", [t("Reading reports"), HOLD.disk]],
-  ["sandbox_", [t("Reading sandboxes"), HOLD.disk]],
-  ["tests_", [t("Reading the checklist"), HOLD.disk]],
+  ...(CAN_TEST ? [["sandbox_", [t("Reading sandboxes"), HOLD.disk]], ["tests_", [t("Reading the checklist"), HOLD.disk]], ["game_check_", [t("Reading the game's setup"), HOLD.disk]]] satisfies Array<[string, Desc]> : []),
   ["render_", [t("Reading the rendering log"), HOLD.disk]],
   ["admin_", [t("Checking how gachamod runs"), HOLD.disk]],
-  ["game_check_", [t("Reading the game's setup"), HOLD.disk]],
 ];
 
 /** Commands that run in the background where nobody waits on them (usage counts, log lines): they show nowhere. */
@@ -340,5 +371,5 @@ export function describeCall(cmd: string, args?: Record<string, unknown>): Desc 
   if (WAITS_ON_PERSON.has(cmd) || NOBODY_WAITS.has(cmd)) return null;
   if (cmd === "mods_set_enabled" && (args?.ids as unknown[] | undefined)?.length === 1) return [t("Toggling mod"), HOLD.disk];
   const hit = EXACT[cmd] ?? PREFIX.find(([p]) => cmd.startsWith(p))?.[1];
-  return hit ?? [t("Working"), t("It may be waiting for another task, like a mod scan, to finish.")];
+  return hit ?? [t("Working"), LONG];
 }

@@ -15,6 +15,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod loaded;
+pub mod press;
+pub mod stop;
+
 /// Launch settings for one game, as Settings > Launch edits them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -44,6 +48,9 @@ pub struct LaunchConfig {
     pub locked: BTreeMap<String, String>,
     /// XXMI Launcher can start this game (it manages the importer and was found).
     pub xxmi_available: bool,
+    /// What can start this Epic copy: "epic", "heroic". Empty for every other copy. Read only; the pick is the setting
+    /// `<game>.epicVia`.
+    pub epic_ways: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -119,22 +126,18 @@ pub fn cap_fps(game: &str, extras: &mut BTreeMap<String, Value>) -> bool {
     }
 }
 
-/// Setting: the SHA-256 of GIMI's d3d11.dll when the player said they did the "Illegal tool detected" fix by hand.
-pub const GI_KICK_FIX: &str = "gi.kickFixDll";
+/// Setting: "0" once the player heard where the guide for the kick is, or had turned the warning older versions showed off.
+const KICK_TOLD: &str = "gi.kickWarn";
 
-/// Before Genshin Impact starts through XXMI: whether to warn that its anti-cheat may stop the game with "Illegal tool
-/// detected", since it flags XXMI's own d3d11.dll. gachamod only reads the DLLs here. The fix is a community guide the
-/// player follows by hand (docs/spec.md, "Launching"); nothing in gachamod swaps, repacks or patches a DLL.
+/// Whether Genshin Impact through XXMI may close with "Illegal tool detected", over XXMI's own d3d11.dll. gachamod only reads the DLLs
+/// here. The fix is a community guide the player follows by hand (docs/spec.md, "Launching"); nothing in gachamod swaps, repacks or
+/// patches a DLL.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KickCheck {
     pub warn: bool,
-    /// The player said they did the fix, and GIMI's d3d11.dll is XXMI's own again (an XXMI update puts it back).
-    pub undone: bool,
     /// GIMI's d3d11.dll isn't XXMI's own, so a fix looks done.
     pub fixed: bool,
-    /// The player said they did the fix (maybe before XXMI put its own DLL back).
-    pub said: bool,
 }
 
 fn sha_of(path: &Path) -> Option<String> {
@@ -151,30 +154,20 @@ fn gi_dlls(db: &Db) -> (Option<String>, Option<String>) {
     (ours, stock)
 }
 
-/// `dll`: GIMI's d3d11.dll, `stock`: XXMI's own, `done`: the dll saved when the player said they did the fix.
-pub fn kick_from(dll: Option<&str>, stock: Option<&str>, done: Option<&str>) -> KickCheck {
-    // a d3d11.dll that isn't XXMI's own: a fix looks done
+/// `dll`: GIMI's d3d11.dll, `stock`: XXMI's own. Another one than XXMI's own: a fix looks done.
+pub fn kick_from(dll: Option<&str>, stock: Option<&str>) -> KickCheck {
     let fixed = matches!((dll, stock), (Some(d), Some(s)) if d != s);
-    // or the player said so with this very DLL
-    let same = done.is_some() && done == dll;
-    KickCheck { warn: !fixed && !same, undone: !fixed && !same && done.is_some(), fixed, said: done.is_some() }
+    KickCheck { warn: !fixed, fixed }
 }
 
 /// For Genshin Impact: what the Launch page shows, and `warn` only for a start with mods through XXMI.
 pub fn kick_check(db: &Db, game: &str, vanilla: bool) -> Result<KickCheck> {
     if game != "gi" { return Ok(KickCheck::default()); }
     let (dll, stock) = gi_dlls(db);
-    let done = db.setting(GI_KICK_FIX)?.filter(|s| !s.is_empty());
-    let mut k = kick_from(dll.as_deref(), stock.as_deref(), done.as_deref());
+    let mut k = kick_from(dll.as_deref(), stock.as_deref());
     let cfg = config(db, game)?;
     if vanilla || !cfg.xxmi_available || cfg.via != "xxmi" { k.warn = false; }
     Ok(k)
-}
-
-/// The player says they did the fix (saves GIMI's d3d11.dll as it is now), or takes that back.
-pub fn set_kick_fix(db: &Db, done: bool) -> Result<()> {
-    let value = if done { gi_dlls(db).0.unwrap_or_else(|| "none".into()) } else { String::new() };
-    db.set_setting(GI_KICK_FIX, &value)
 }
 
 const XXMI_SIGNED: &str = "Only XXMI Launcher can set this";
@@ -205,6 +198,7 @@ pub fn config(db: &Db, game: &str) -> Result<LaunchConfig> {
             None => { c.locked.insert("migoto".into(), "No d3dx.ini found for this game yet. Set the loader folder in Settings".into()); }
         }
     }
+    c.epic_ways = paths.game_dir.as_deref().map(|d| epic_starts(g, Path::new(d)).into_iter().map(|(w, _, _)| w.to_string()).collect()).unwrap_or_default();
     Ok(c)
 }
 
@@ -233,6 +227,9 @@ pub fn ini_get(text: &str, section: &str, key: &str) -> Option<String> {
     }
     None
 }
+
+/// The player set this game to start without XXMI Launcher.
+pub(crate) fn starts_direct(db: &Db, game: &str) -> bool { db.setting_json::<LaunchConfig>(&own_key(game)).ok().flatten().is_some_and(|c| c.via == "direct") }
 
 fn close_on_launch(db: &Db, game: &str) -> bool { db.setting(&format!("{game}.closeOnLaunch")).ok().flatten().as_deref() == Some("1") }
 
@@ -313,6 +310,8 @@ pub fn xxmi_patch(cfg: &LaunchConfig, current: &Value) -> Value {
     if !cfg.process_priority.is_empty() { set(&mut imp, cur_i, "process_priority", json!(cfg.process_priority)); }
     if !cfg.window_mode.is_empty() { set(&mut imp, cur_i, "window_mode", json!(cfg.window_mode)); }
     for (k, v) in &cfg.extras {
+        // only the ones the form shows: the importer has others that start programs ("run_pre_launch")
+        if !EXTRA_KEYS.contains(&k.as_str()) { continue; }
         // only keys this importer has, with the same kind of value
         if let Some(old) = cur_i.get(k) {
             let same_kind = std::mem::discriminant(old) == std::mem::discriminant(v);
@@ -470,21 +469,18 @@ pub struct Started {
 }
 
 /// Games whose Steam copy refuses to start unless Steam starts it (it asks to be launched from Steam).
-const STEAM_ONLY: &[&str] = &["zzz"];
+const STEAM_ONLY: &[&str] = &["zzz", "nte"];
 
 /// The game's Steam app id when this copy is a Steam copy that only starts from Steam.
 fn steam_only(g: &GameDef, game_dir: &Path) -> Option<u32> {
     g.steam_app.filter(|_| STEAM_ONLY.contains(&g.id) && games::in_steam_library(game_dir))
 }
 
-/// Start the game. `vanilla`: start without mods (direct exe, no injection).
-pub fn launch(db: &Db, game: &str, vanilla: bool) -> Result<()> { start(plan(db, game, vanilla)?).map(|_| ()) }
-
 pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let g = games::require_def(game)?;
     note_other_exes(db);
-    if running(game) { return Err(Error::Conflict(format!("{} is already running", g.name))); }
+    if running(game) { return Err(Error::Conflict(format!("{} is already running. Close it, then press Play", g.name))); }
     let cfg = config(db, game)?;
     let paths = games::paths(db, game)?;
     if !vanilla && cfg.xxmi_available && cfg.via == "xxmi" {
@@ -520,7 +516,7 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     let pre_launch = (cfg.pre_launch.enabled && !cfg.pre_launch.command.trim().is_empty() && !cfg.locked.contains_key("preLaunch"))
         .then(|| (cfg.pre_launch.clone(), game_dir.clone()));
     // a community 3DMigoto loader waits for the game, so it starts first
-    let loader = if !vanilla && !g.xxmi {
+    let loader = if !vanilla && !g.xxmi && !g.paks() {
         games::importer_dir(db, game).ok().and_then(|i| find_loader(&i).map(|l| (l, i)))
     } else { None };
     // Endfield outside Steam only starts under its GRYPHLINK launcher (XXMI starts the launcher's Games.exe as its
@@ -529,10 +525,15 @@ pub fn plan(db: &Db, game: &str, vanilla: bool) -> Result<Plan> {
     let steam = exe.to_string_lossy().to_lowercase().contains("steamapps");
     let (exe, args) = match (game == "ef" && !custom && !steam).then(|| games::gryphlink_launcher(&game_dir)).flatten() {
         Some(l) => (l, String::new()),
-        None => (exe, cfg.args.trim().to_string()),
+        None => match (g.paks() && !custom).then(|| own_launcher(g, &game_dir, vanilla || crate::paks::switches(db, game), db.setting(&format!("{game}.epicVia")).ok().flatten().as_deref())).flatten() {
+            Some((l, args)) => (l, args),
+            // the launcher of Neverness to Everness starts the game by itself when asked to
+            None if game == "nte" && !custom => (exe, format!("/autoplay {}", cfg.args.trim()).trim_end().to_string()),
+            None => (exe, cfg.args.trim().to_string()),
+        },
     };
     // a Steam copy that only starts from Steam: Steam starts it, with the same arguments
-    let (exe, args, steam) = match (!custom).then(|| steam_only(g, &game_dir)).flatten().zip(games::steam_exe()) {
+    let (exe, args, steam) = match (!custom && !is_aurora(&exe)).then(|| steam_only(g, &game_dir)).flatten().zip(games::steam_exe()) {
         Some((app, steam_exe)) => (steam_exe, format!("-silent -applaunch {app} {args}").trim_end().to_string(), Some(app)),
         None => (exe, args, None),
     };
@@ -577,36 +578,66 @@ pub fn work_dir(g: &GameDef, exe: &Path) -> Option<PathBuf> {
     }
 }
 
-pub fn start(plan: Plan) -> Result<Started> {
+/// Go through with a plan. None when the player cancelled it on the way: it's asked before everything that starts something.
+pub fn start(plan: Plan, mine: &stop::Start) -> Result<Option<Started>> {
     crate::sandbox::refuse(crate::sandbox::NO_PLAY)?;
     let mut started = Started::default();
+    let owed = owed(&mine.game, &plan);
+    if mine.given_up() { return Ok(None); }
     match plan {
         Plan::Xxmi { root, importer, game, to_steam, steam, restart, cap, .. } => {
             let root = root.as_deref();
+            if let Some(file) = crate::xxmi_setup::lost_file(root, importer) {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                return Err(Error::detailed(Error::NotSetUp(format!("{}'s mod loader is missing {name}. An antivirus may have taken it", games::require_def(game)?.name)), file.display()));
+            }
             if game == "gi" && cap { started.fps_was = cap_xxmi_fps(root, importer); }
-            if to_steam { crate::xxmi::launch_through_steam(root, importer)?; }
-            let Some(app) = steam else { crate::xxmi::launch(root, importer)?; return Ok(started) };
+            if to_steam {
+                crate::xxmi::launch_through_steam(root, importer).map_err(|e| match e { Error::Conflict(_) => Error::Conflict("XXMI Launcher is open. Close it, then press Play again".into()), e => e })?;
+            }
+            let Some(app) = steam else {
+                if mine.given_up() { return Ok(None); }
+                crate::xxmi::launch(root, importer)?;
+                mine.handed(owed);
+                return Ok((!mine.given_up()).then_some(started));
+            };
             // XXMI sends its -applaunch once, right after restarting Steam when the launch options differ: settle both
             // first, so it finds the options in place and a signed-in Steam
             // with options None Steam only starts when it isn't running: it never closes or gets its config written
             let options = if restart { crate::xxmi::steam_launch_options(root, importer, app) } else { None };
-            started.steam_restarted = crate::steam::get_ready(app, options.as_deref());
+            started.steam_restarted = crate::steam::get_ready(app, options.as_deref(), &|| mine.given_up());
+            if mine.given_up() { return Ok(None); }
             crate::xxmi::launch(root, importer)?;
-            crate::steam::watch_restart(app, game);
+            crate::steam::watch_restart(app, game, mine.clone());
         }
         Plan::Direct { exe, args, dir, pre_launch, loader, steam } => {
             if let Some((hook, at)) = pre_launch { run_hook(&hook, &at)?; }
+            if mine.given_up() { return Ok(None); }
             if let Some((l, at)) = loader {
                 // one left open from the last run still waits for the game: a second copy would only get in its way
                 let name = l.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 if !processes().iter().any(|p| name_matches(&p.name, &name)) { shell_start(&l, "", &at)?; }
             }
             // a Steam that is still starting drops the -applaunch
-            if let Some(app) = steam.filter(|_| cfg!(windows)) { crate::steam::get_ready(app, None); }
+            if let Some(app) = steam.filter(|_| cfg!(windows)) { crate::steam::get_ready(app, None, &|| mine.given_up()); }
+            if mine.given_up() { return Ok(None); }
             shell_start(&exe, &args, &dir)?;
         }
     }
-    Ok(started)
+    mine.handed(owed);
+    Ok((!mine.given_up()).then_some(started))
+}
+
+/// What may still bring the game up when this start is cancelled after it went out. Nothing where the player presses Start in a launcher: a
+/// game that comes from there is meant.
+fn owed(game: &str, plan: &Plan) -> stop::Owed {
+    let secs = |s, by| stop::Owed { within: std::time::Duration::from_secs(s), by };
+    match plan {
+        // its own wait for a Steam copy is 90 s, and it closes when it's through
+        Plan::Xxmi { .. } => secs(120, Some(crate::xxmi::EXE_NAME)),
+        Plan::Direct { exe, .. } if is_aurora(exe) || (opens_launcher(game, plan) && !presses_launcher(game, plan)) => stop::Owed::default(),
+        Plan::Direct { .. } => secs(30, None),
+    }
 }
 
 /// Lower XXMI's FPS unlock for Genshin Impact to GI_FPS_CAP when it is on and set higher. The old value when it changed.
@@ -628,8 +659,77 @@ fn cap_xxmi_fps(root: Option<&str>, importer: &str) -> Option<f64> {
 }
 
 /// The plan opens the game's own launcher instead of the game (Endfield outside Steam).
+/// Epic's name for Silver Palace.
+const SP_EPIC: &str = "2a4ea9858dfc4c838604d7539c0f468a";
+
+/// What starts Silver Palace, with its arguments: Epic for an Epic copy, else the game's own launcher, which signs the
+/// player in and updates the game. It is in the folder around the game's, or where Windows says it was installed.
+/// `plain`: Aurora Launcher isn't needed, for a start without mods or with a switcher of gachamod's in the game.
+fn own_launcher(g: &GameDef, game_dir: &Path, plain: bool, epic_via: Option<&str>) -> Option<(PathBuf, String)> {
+    if g.id == "nte" {
+        // Aurora Launcher puts itself into the game only for a start of its own
+        if !plain && nte_loader(game_dir) == Some(crate::paks::Loader::Aurora) { if let Some(a) = aurora_exe() { return Some((a, String::new())); } }
+        return pick_epic(epic_starts(g, game_dir), epic_via);
+    }
+    if epic_copy(g, game_dir) { return pick_epic(epic_starts(g, game_dir), epic_via); }
+    let near = game_dir.parent().map(Path::to_path_buf);
+    near.into_iter().chain(games::uninstall_folders("Silver Palace", "SilverPalaceLauncher"))
+        .map(|d| d.join("Launcher.exe")).find(|p| p.is_file()).map(|l| (l, String::new()))
+}
+
+/// Epic's store signs the player in to its copies, which have its library beside the game's or the launcher's own programs.
+fn epic_copy(g: &GameDef, game_dir: &Path) -> bool {
+    const LIB: &str = "EOSSDK-Win64-Shipping.dll";
+    match g.id {
+        "nte" => std::fs::read_dir(game_dir).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("NTE") && e.path().join(LIB).is_file())),
+        "sp" => game_dir.join("SilverPalace").join("Binaries").join("Win64").join(LIB).is_file(),
+        _ => false,
+    }
+}
+/// The ways to start an Epic copy on this PC, as (name, program, link): Epic's own launcher, and Heroic for a copy on its list.
+fn epic_starts(g: &GameDef, game_dir: &Path) -> Vec<(&'static str, PathBuf, String)> {
+    if !epic_copy(g, game_dir) { return Vec::new(); }
+    let app = games::epic_app(game_dir).or_else(|| (g.id == "sp").then(|| SP_EPIC.to_string()));
+    let epic = epic_exe().zip(app).map(|(e, app)| ("epic", e, format!("com.epicgames.launcher://apps/{app}?action=launch&silent=true")));
+    let heroic = games::heroic_app(game_dir).and_then(|app| Some(("heroic", heroic_exe()?, format!("heroic://launch?appName={app}&runner=legendary"))));
+    epic.into_iter().chain(heroic).collect()
+}
+/// The player's pick when this PC still has it. Without one: Heroic when that is what installed this copy, else Epic.
+fn pick_epic(mut ways: Vec<(&'static str, PathBuf, String)>, via: Option<&str>) -> Option<(PathBuf, String)> {
+    let at = ways.iter().position(|(w, _, _)| Some(*w) == via).or_else(|| ways.iter().position(|(w, _, _)| *w == "heroic")).unwrap_or(0);
+    (at < ways.len()).then(|| ways.swap_remove(at)).map(|(_, exe, link)| (exe, link))
+}
+
+fn nte_loader(game_dir: &Path) -> Option<crate::paks::Loader> { crate::paks::loader(&games::def("nte")?.project_in(game_dir)?) }
+
+/// Aurora Launcher, where its installer put it.
+fn aurora_exe() -> Option<PathBuf> {
+    games::uninstall_folders("Aurora Launcher", "aurora").into_iter().map(|d| d.join("Aurora.exe")).find(|p| p.is_file())
+}
+fn is_aurora(exe: &Path) -> bool { exe.file_name().is_some_and(|f| f.eq_ignore_ascii_case("Aurora.exe")) }
+
+fn epic_exe() -> Option<PathBuf> { opener("com.epicgames.launcher") }
+/// Heroic Games Launcher. On Linux it may be a package, a Flatpak, or an AppImage, and the system knows which one takes its links.
+fn heroic_exe() -> Option<PathBuf> {
+    if cfg!(windows) { opener("heroic") } else { Some(PathBuf::from("/usr/bin/xdg-open")).filter(|p| p.is_file()) }
+}
+/// The program Windows opens links of this kind with.
+fn opener(scheme: &str) -> Option<PathBuf> {
+    let line = crate::registry::open(crate::registry::Hive::Classes, &format!(r"{scheme}\shell\open\command"))?.text("")?;
+    // "C:\...\EpicGamesLauncher.exe" %1
+    let exe = line.trim().strip_prefix('"').and_then(|l| l.split('"').next()).unwrap_or(line.trim());
+    Some(PathBuf::from(exe)).filter(|p| p.is_file())
+}
+
+/// This start goes through the game's own launcher, and gachamod can press the button there (press.rs): the launcher runs as
+/// administrator, so gachamod has to as well.
+pub fn presses_launcher(game: &str, plan: &Plan) -> bool {
+    game == "sp" && cfg!(windows) && crate::devtools::self_elevated()
+        && matches!(plan, Plan::Direct { exe, .. } if exe.file_name().is_some_and(|f| ["Launcher.exe", "EpicGamesLauncher.exe", "Heroic.exe"].iter().any(|n| f.eq_ignore_ascii_case(n))))
+}
+
 fn opens_launcher(game: &str, plan: &Plan) -> bool {
-    game == "ef" && matches!(plan, Plan::Direct { exe, .. } if exe.file_name().is_some_and(|f| f.eq_ignore_ascii_case("Launcher.exe")))
+    matches!(game, "ef" | "sp") && matches!(plan, Plan::Direct { exe, .. } if exe.file_name().is_some_and(|f| f.eq_ignore_ascii_case("Launcher.exe")))
 }
 
 /// What to tell the player as the game starts: a community game whose loader gachamod couldn't find starts alone,
@@ -639,6 +739,8 @@ fn opens_launcher(game: &str, plan: &Plan) -> bool {
 pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Started) -> Option<String> {
     let g = games::def(game)?;
     if opens_launcher(game, plan) {
+        if presses_launcher(game, plan) { return None; }
+        if g.paks() { return Some(format!("Opened {}'s launcher. Press Start there. When gachamod runs as administrator, it does that for you", g.name)); }
         return Some(format!("Opened the GRYPHLINK launcher. Press Start there to play {}", g.name));
     }
     if let Some(old) = started.fps_was {
@@ -656,6 +758,19 @@ pub fn plan_note(db: &Db, game: &str, plan: &Plan, vanilla: bool, started: Start
             (false, false) => {}
         }
     }
+    if game == "nte" {
+        let Plan::Direct { exe, .. } = plan else { return None };
+        if is_aurora(exe) { return Some(format!("Opened Aurora Launcher, which loads the mods. Start {} there", g.name)); }
+        let known = g.exe_names.iter().any(|e| exe.file_name().is_some_and(|f| f.eq_ignore_ascii_case(e))) || !matches!(plan, Plan::Direct { steam: None, .. });
+        let on = !vanilla && known && !crate::paks::switches(db, game) && crate::library::list(db, game).is_ok_and(|l| l.iter().any(|m| m.loaded()));
+        if !on { return None; }
+        return match games::game_dir(db, game).ok().and_then(|d| nte_loader(&d)) {
+            Some(crate::paks::Loader::InGame(_)) => None,
+            Some(crate::paks::Loader::Aurora) => Some(format!("Your mods only show when {} is started from Aurora Launcher, and gachamod can't find that on this PC", g.name)),
+            None => Some(format!("{} only loads mods with a mod loader, and there is none in the game's folder. gachamod can set one up in Settings, Games", g.name)),
+        };
+    }
+    if g.paks() { return None; }
     if vanilla && !g.xxmi {
         let loader = games::importer_dir(db, game).ok().and_then(|i| find_loader(&i))?;
         let name = loader.file_name()?.to_string_lossy().to_string();
@@ -693,7 +808,7 @@ fn run_hook(h: &Hook, dir: &Path) -> Result<()> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| Error::detailed(Error::Invalid("The pre-launch command didn't start".into()), e))?;
+    let mut child = cmd.spawn().map_err(|e| Error::detailed(Error::Invalid("The pre-launch command in Launch options didn't start".into()), e))?;
     if h.wait { let _ = child.wait(); }
     Ok(())
 }
@@ -722,7 +837,7 @@ pub fn shell_open(target: &str) -> Result<()> {
 /// Start an exe the way Explorer does, so one that needs admin shows the usual prompt instead of failing.
 pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if !file.is_file() { return Err(Error::detailed(Error::NotSetUp(format!("{name} isn't there anymore")), file.display())); }
+    if !file.is_file() { return Err(Error::detailed(Error::NotSetUp(format!("{name} isn't there anymore. An antivirus may have taken it")), file.display())); }
     #[cfg(windows)]
     {
         // in a job that ends everything in it when gachamod closes, Explorer starts it so the game outlives gachamod
@@ -736,10 +851,10 @@ pub fn shell_start(file: &Path, params: &str, dir: &Path) -> Result<()> {
         if r > 32 { return Ok(()); }
         let at = format!("{} (Windows error {r})", file.display());
         return Err(Error::detailed(match r {
-            2 | 3 => Error::NotSetUp(format!("Windows couldn't find {name}")),
+            2 | 3 => Error::NotSetUp(format!("Windows couldn't find {name}. An antivirus may have taken it")),
             5 => Error::Invalid(format!("Windows didn't start {name}. If an admin prompt came up, allow it and try again")),
             8 => Error::Invalid("Windows is out of memory. Close some programs, then try again".into()),
-            _ => Error::Invalid(format!("Windows couldn't start {name}")),
+            _ => Error::Invalid(format!("Windows couldn't start {name}. Try again, or restart the PC")),
         }, at));
     }
     #[cfg(not(windows))]
@@ -946,7 +1061,7 @@ fn runs_program(p: &Proc, exe: &Path) -> bool {
 
 /// Where a process's program is.
 #[cfg(windows)]
-fn program_of(pid: u32) -> Option<PathBuf> {
+pub(crate) fn program_of(pid: u32) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -965,7 +1080,12 @@ fn program_of(pid: u32) -> Option<PathBuf> {
 
 /// Under Wine a process only tells its path inside the prefix.
 #[cfg(not(windows))]
-fn program_of(_pid: u32) -> Option<PathBuf> { None }
+pub(crate) fn program_of(_pid: u32) -> Option<PathBuf> { None }
+
+/// Where a game that runs in a snapshot was started from: its programs' files.
+pub fn running_from(procs: &[Proc], game: &str) -> Vec<PathBuf> {
+    game_pids(procs, game).into_iter().filter_map(program_of).collect()
+}
 
 /// The ids of the game's processes in a snapshot.
 pub fn game_pids(procs: &[Proc], game: &str) -> Vec<u32> {
@@ -1016,6 +1136,24 @@ mod tests {
         assert_eq!(steam_only(zzz, steam), Some(4162040));
         assert_eq!(steam_only(zzz, Path::new(r"C:\Program Files\HoYoPlay\games\ZenlessZoneZero Game")), None);
         assert_eq!(steam_only(games::def("ww").unwrap(), Path::new(r"D:\SteamLibrary\steamapps\common\Wuthering Waves")), None);
+    }
+
+    #[test]
+    fn an_epic_copy_starts_the_way_the_player_picked() {
+        let way = |w: &'static str| (w, PathBuf::from(format!("{w}.exe")), format!("{w}://x"));
+        let exe = |ways: Vec<_>, via: Option<&str>| pick_epic(ways, via).map(|(e, _)| e.to_string_lossy().into_owned());
+        assert_eq!(exe(vec![way("epic"), way("heroic")], Some("epic")).as_deref(), Some("epic.exe"));
+        assert_eq!(exe(vec![way("epic"), way("heroic")], None).as_deref(), Some("heroic.exe"), "Heroic lists only what it installed");
+        assert_eq!(exe(vec![way("epic")], Some("heroic")).as_deref(), Some("epic.exe"), "a pick that's gone");
+        assert_eq!(exe(vec![], Some("epic")), None);
+        let d = std::env::temp_dir().join(format!("gachamod-epic-copy-{}", std::process::id()));
+        let win = d.join("SilverPalace").join("Binaries").join("Win64");
+        std::fs::create_dir_all(&win).unwrap();
+        let sp = games::def("sp").unwrap();
+        assert!(!epic_copy(sp, &d) && epic_starts(sp, &d).is_empty());
+        std::fs::write(win.join("EOSSDK-Win64-Shipping.dll"), b"").unwrap();
+        assert!(epic_copy(sp, &d) && !epic_copy(games::def("hsr").unwrap(), &d));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1096,7 +1234,7 @@ mod tests {
         // everything asks one of these two
         TEST_PROCS.with(|t| *t.borrow_mut() = Some(procs.clone()));
         assert!(running("pgr") && !running("gi") && running_games() == ["pgr"]);
-        assert_eq!(plan(&db, "pgr", false).unwrap_err().to_string(), "Punishing: Gray Raven is already running");
+        assert_eq!(plan(&db, "pgr", false).unwrap_err().to_string(), "Punishing: Gray Raven is already running. Close it, then press Play");
         TEST_PROCS.with(|t| *t.borrow_mut() = None);
 
         // the game's own exe is in the game folder: that one runs then, whatever starts it
@@ -1214,6 +1352,9 @@ mod tests {
         let mut want = c.clone();
         want.extras.insert("unlock_fps".into(), json!(true));
         want.extras.insert("made_up".into(), json!(1));
+        // XXMI's own, but not one of the form's: it would start a program
+        want.extras.insert("run_pre_launch".into(), json!("calc.exe"));
+        want.extras.insert("run_pre_launch_enabled".into(), json!(true));
         want.migoto.hunting = true;
         want.migoto.calls_logging = true;
         let patch = xxmi_patch(&want, &x);
@@ -1300,21 +1441,11 @@ mod tests {
     }
 
     #[test]
-    fn warns_about_the_genshin_kick_until_a_fix_shows() {
-        let warn = KickCheck { warn: true, ..Default::default() };
-        let fixed = KickCheck { fixed: true, ..Default::default() };
-        // XXMI's own DLL, never said done: warn
-        assert_eq!(kick_from(Some("a"), Some("a"), None), warn);
-        // can't read either: warn
-        assert_eq!(kick_from(None, None, None), warn);
-        // a different DLL: a fix looks done
-        assert_eq!(kick_from(Some("b"), Some("a"), None), fixed);
-        // said done with this DLL, even XXMI's own (a fix that doesn't touch it)
-        assert_eq!(kick_from(Some("a"), Some("a"), Some("a")), KickCheck { said: true, ..Default::default() });
-        // said done, then XXMI put its own back
-        assert_eq!(kick_from(Some("a"), Some("a"), Some("b")), KickCheck { warn: true, undone: true, fixed: false, said: true });
-        // said done, and the DLL changed again but still isn't XXMI's own
-        assert_eq!(kick_from(Some("c"), Some("a"), Some("b")), KickCheck { said: true, ..fixed });
+    fn knows_when_the_genshin_kick_may_come() {
+        let (warn, fixed) = (KickCheck { warn: true, fixed: false }, KickCheck { warn: false, fixed: true });
+        assert_eq!(kick_from(Some("a"), Some("a")), warn);
+        assert_eq!(kick_from(None, None), warn, "can't read either");
+        assert_eq!(kick_from(Some("b"), Some("a")), fixed);
     }
 
     #[test]

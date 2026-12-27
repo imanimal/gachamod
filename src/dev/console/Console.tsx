@@ -1,12 +1,13 @@
 // The developer console: drops down from the top on Shift+` (~, the key left of 1). Output shows everything the window and
 // backend log as it happens; the line at the bottom takes commands (help lists them, Tab completes, Up and Down go
 // through earlier ones). Flows has a button for each new user flow, and in the demo the switches for its dummy data.
-// boot.tsx mounts it in the app and the browser demo; Developer console in Settings, Feedback and privacy turns the key
-// and the recording of backend calls and gachamod.log on or off (./setting.ts: on at first in dev builds and the demo,
-// off in releases). Plain English: it's a tool, not app text.
+// boot.tsx mounts it where the testing tools can be used (lib/testing.ts: a gachamod run from source, and the browser demo);
+// Developer console in Settings, Feedback and privacy turns the key and the recording of backend calls and gachamod.log on
+// or off (./setting.ts). Plain English: it's a tool, not app text.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKey } from "react";
 import { createRoot } from "react-dom/client";
 import { inTauri } from "../../lib/tauri";
+import { testingOn, useTesting } from "../../lib/testing";
 import { COMMANDS, completions, exec, view } from "./commands";
 import { installCapture, setCapture, useLines, type Line } from "./log";
 import { consolePref } from "./setting";
@@ -34,8 +35,11 @@ const FLOWS: Array<{ title: string; demo?: boolean; items: Array<[label: string,
     ["Put the moved mods back", "reset"],
   ] },
   { title: "First start", demo: true, items: [
-    ["First start with games set up", "firststart"],
-    ["First start with no mod loaders (setup page)", "firststart fresh"],
+    ["One game, no XXMI Launcher", "firststart noxxmi"],
+    ["Four games, two of them ready", "firststart several"],
+    ["Other managers with mods", "firststart managers"],
+    ["A download that breaks off", "firststart fail"],
+    ["No game found", "firststart none"],
   ] },
   { title: "Merged mods", demo: true, items: [
     ["Open a merged mod in Zenless", "merged zzz"],
@@ -90,7 +94,7 @@ function Console() {
   const input = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
   const [scen, scenMod] = useScenario();
-  const enabled = consolePref.use();
+  const wanted = consolePref.use(), testing = useTesting(), enabled = wanted && testing;
   useEffect(() => { setCapture(enabled); if (!enabled) setOpen(false); }, [enabled]);
 
   // commands change the view through this
@@ -110,7 +114,7 @@ function Console() {
       const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
       if (typing && t !== input.current) return;
       // turned off in Settings: the key types as usual (an open console still closes)
-      if (!consolePref.get() && !input.current) return;
+      if (!(consolePref.get() && testingOn()) && !input.current) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       ours = true;
@@ -312,7 +316,7 @@ function Row({ l, open, onToggle }: { l: Line; open: boolean; onToggle: () => vo
 export function mountConsole() {
   installCapture();
   // record calls from the start; the effect in Console handles later changes
-  setCapture(consolePref.get());
+  setCapture(consolePref.get() && testingOn());
   const el = document.createElement("div");
   el.id = "gm-console";
   document.body.appendChild(el);

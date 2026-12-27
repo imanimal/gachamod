@@ -13,6 +13,7 @@ import { Icon } from "../../ui/Icon";
 import { Button, IconButton } from "../../ui/kit";
 import { Popover } from "../../ui/Popover";
 import { dismissForeign, forgetUnrecognised, importForeign, useForeign, useUnrecognised } from "../characters/owned";
+import { ByHandNote } from "./ByHand";
 import { LooseFixNote } from "./LooseFixes";
 import { SplitNote } from "./SplitMods";
 
@@ -23,6 +24,7 @@ export function ModsNotices({ game, ready }: { game: GameId; ready: boolean }) {
     {ready && <OtherManagers game={game} />}
     <SplitNote game={game} ready={ready} />
     <LooseFixNote game={game} ready={ready} />
+    <ByHandNote game={game} ready={ready} />
   </>;
 }
 

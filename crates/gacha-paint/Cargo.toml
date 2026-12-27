@@ -1,0 +1,10 @@
+[package]
+name = "gacha-paint"
+description = "What gachamod's first screen draws with, in software."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }

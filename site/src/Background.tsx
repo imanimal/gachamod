@@ -1,12 +1,14 @@
 import { memo, useEffect, useRef } from "react";
 import { toLch, toRgb, towards } from "./colour";
 import { compiled, watchLoss } from "./compiled";
+import { fronts } from "./dot";
 import { currentLook } from "./look";
 import { fineness, onFineness, pace } from "./pace";
 import { expect, ready } from "./ready";
 import { makeWaves, type Waves } from "./waves";
 
-/** The slow moving colour behind the page (waves.ts), which blends over to the look the page wears. It draws while the hero
+/** The slow moving colour behind the page (waves.ts), which blends over to the look the page wears. A look that comes with a drop comes
+ *  over it from where that landed, along with the metal's wave (dot.ts). It draws while the hero
  *  or the theme screen is in view. On the other screens it's dimmed and nearly covered, and stands still. */
 export default memo(function Background({ onFail }: { onFail: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -15,7 +17,8 @@ export default memo(function Background({ onFail }: { onFail: () => void }) {
     if (!gl) { onFail(); return; }
     expect("background");
     let waves: Waves | null = null, over = false, frame = 0, last = 0, time = 0;
-    const seen = new Set<Element>(), colours = currentLook().shader.map(toLch);
+    const seen = new Set<Element>(), wanted = () => currentLook().shader.map(toLch);
+    let looks = [{ id: 0, colours: wanted() }]; // the ones to be seen, each coming over the one before
     const draw = (now: number) => {
       frame = 0;
       if (!waves) return;
@@ -23,8 +26,16 @@ export default memo(function Background({ onFail }: { onFail: () => void }) {
       const dt = Math.min(0.05, Math.max(0, now - last) / 1000), k = 1 - Math.exp(-dt / 0.3);
       last = now;
       time += dt;
-      currentLook().shader.forEach((to, i) => { colours[i] = towards(colours[i], toLch(to), k); });
-      waves.draw(time, colours.flatMap(toRgb));
+      const on = fronts(), newest = on.at(-1);
+      if (newest && newest.id > looks.at(-1)!.id) looks = [...looks.slice(-2), { id: newest.id, colours: wanted() }];
+      const top = looks.at(-1)!, to = wanted();
+      top.colours = top.colours.map((c, i) => towards(c, to[i], k));
+      // one whose wave is gone has come all the way
+      const done = looks.reduce((n, l, i) => (on.some((f) => f.id === l.id) ? n : i), 0);
+      if (done > 0) looks = looks.slice(done);
+      const three = [looks[0], looks[1] ?? looks[0], looks[2] ?? looks[1] ?? looks[0]], wide = 0.3 * Math.min(innerWidth, innerHeight);
+      const edges = [1, 2].flatMap((i) => { const f = on.find((q) => q.id === looks[i]?.id); return f ? [f.x, f.run + wide * f.run / f.far, wide, 1] : looks[i] ? [0, 0, 1, 0] : [0, -10, 1, 1]; }); // (one that isn't there hasn't come at all)
+      waves.draw(time, three.flatMap((l) => l.colours.flatMap(toRgb)), edges, [el.clientWidth, el.clientHeight]);
       if (seen.size) frame = requestAnimationFrame(draw);
     };
     const wake = () => { if (!frame && waves) { last = performance.now(); frame = requestAnimationFrame(draw); } };

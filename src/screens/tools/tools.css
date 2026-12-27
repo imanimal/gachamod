@@ -33,14 +33,12 @@
    (the summary keeps its space over the steps when open) */
 .tools-kick > .tools-other, .tools-kick > .tools-other > :last-child, .tools-kick > .tools-other:not([open]) > summary { margin-bottom: 0; }
 
-/* Tools > Fixes: new fixers on GameBanana and where the data comes from */
+/* Tools in Mods > Problems (fixes/FixTools.tsx): new fixers on GameBanana and where the data comes from */
 .fx-new { margin-top: var(--s-4); padding: var(--s-3); border-radius: var(--radius); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
-.fx-dead { margin-top: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--line); display: grid; gap: var(--s-2); }
-.fx-dead .tp-ignored { margin-top: 0; }
-.fx-dead .tp-ignored-mod .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-new .tp-list { margin-top: var(--s-2); gap: var(--s-1); }
 .fx-new-item { gap: var(--s-2); }
 /* the question before a new fixer runs (FixerConfirm.tsx) */
+.fx-ask-what { margin-bottom: var(--s-2); }
 .fx-ask { list-style: none; margin: var(--s-3) 0; padding: 0; display: grid; gap: var(--s-2); }
 .fx-ask li { display: grid; gap: .15rem; padding: var(--s-3); border-radius: var(--radius); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); overflow-wrap: anywhere; }
 .fx-ask .row { gap: var(--s-2); }
@@ -57,8 +55,14 @@
 /* "Every step looks done" sits the steps' own gap under the last one */
 .kick-steps > .hint { margin-top: var(--s-3); }
 .kick-step-b .field, .kick-step-b label { justify-self: stretch; }
-/* a possible fix (nobody checked it) says so on a quiet line under its button, and a fix just made keeps its Undo where
-   the button was (MadeFixes.tsx) */
+/* a possible fix (nobody checked it) says so on a quiet line under its button, and a fix just made keeps its Undo in the
+   mod's details (MadeFixes.tsx) */
 .fx-possible { font-size: var(--t-meta); }
 .fx-made { align-items: center; }
+.fx-asks { flex-wrap: wrap; margin-bottom: var(--s-3); }
+.fx-asks > .grow { flex-basis: 12rem; }
 .fx-made-note { display: block; font-size: var(--t-meta); }
+/* who made a fixer, their page and where they take support (FixerCredit.tsx) */
+.fx-credit { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); font-size: var(--t-meta); }
+.fx-credit .link-btn { font-size: inherit; text-align: start; }
+.fx-own { display: grid; gap: .15rem; margin-top: var(--s-3); }

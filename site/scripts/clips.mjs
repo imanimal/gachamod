@@ -17,8 +17,8 @@
 // Look at the sheets before publishing: every mod in a frame has to be fully dressed.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { GAMES, SITE, js, launch, openApp, settle, sleep } from "./demo.mjs";
-import { CROPS } from "./pictures.mjs";
+import { GAMES, SITE, STILL, js, launch, openApp, settle, sleep } from "./demo.mjs";
+import { CROPS, sizeOf } from "./pictures.mjs";
 import { keep, look } from "../../docs/brand/shown.mjs";
 
 const OUT = join(SITE, "src/clips");
@@ -27,14 +27,15 @@ const args = process.argv.slice(2);
 const at = args.indexOf("--frames");
 const SHEETS = at >= 0 ? args.splice(at, 2)[1] : null;
 
+// the demo asks to pick among a mod's files on one download in four, at random: not here
+const oneFile = (c) => c.js("(() => { const r = Math.random; Math.random = () => 0.9 + r() * 0.1; })()");
+
 // Each clip: the card it's for, where the pointer rests (page pixels from the crop's corner; out of sight, under it), `prep` run before recording
-// and `run`, the recorded steps. In the steps a target is { sel, text, nth }: the nth visible element matching the
+// and `run`, the recorded steps (it gets the game). In the steps a target is { sel, text, nth }: the nth visible element matching the
 // selector whose text contains `text`.
 const CLIPS = [
   {
-    name: "install", from: [330, 430],
-    // the demo asks to pick among a mod's files on one install in four, at random: not here
-    prep: (c) => c.js("(() => { const r = Math.random; Math.random = () => 0.9 + r() * 0.1; })()"),
+    name: "install", from: [330, 430], prep: oneFile,
     async run(c) {
       await c.wait(500);
       await c.move({ sel: ".gb-card", nth: 1 });
@@ -45,42 +46,59 @@ const CLIPS = [
     },
   },
   {
-    name: "swap", from: [300, 330],
+    name: "swap", from: [300, 520],
     // stay open after a pick, so the clip shows the change instead of the menu closing
     prep: (c) => c.js(`(() => { const box = [...document.querySelectorAll("label")].find((l) => l.textContent.includes("Close after picking"));
       const input = box?.querySelector("input"); if (input?.checked) input.click(); })()`),
     async run(c) {
       await c.wait(500);
-      await c.click({ sel: ".ov-tile", nth: 1 });
+      const skin = ".ov-tile:not(.ov-off)";
+      await c.click({ sel: skin, nth: 1 });
       await c.wait(1100);
-      // the demo's HI3 character has two
-      if (await c.js("[...document.querySelectorAll('.ov-tile')].filter((e) => e.getBoundingClientRect().width).length > 2")) {
-        await c.click({ sel: ".ov-tile", nth: 2 });
-        await c.wait(1100);
-      }
-      await c.click({ sel: ".ov-tile", nth: 0 });
+      // the one under the first, since the third can be outside the crop
+      await c.click({ sel: skin, nth: await c.js(`(([a, ...more]) => 1 + more.findIndex((e) => e.getBoundingClientRect().y > a.getBoundingClientRect().bottom))([...document.querySelectorAll("${skin}")])`) });
+      await c.wait(1100);
+      await c.click({ sel: skin, nth: 0 });
       await c.wait(700);
     },
   },
   {
-    name: "fix", from: [300, 430],
-    // fixed from its own row, a mod stays there with its Undo. The list getting shorter must not move the page.
-    prep: (c) => c.js("(() => { let e = document.querySelector('main.view .panel-t'); while (e && !(e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; if (e) { e.style.overflowAnchor = 'none'; e.lastElementChild.style.marginBottom = '900px'; } })()"),
-    async run(c) {
-      await c.wait(500);
-      for (let n = 0; n < 2; n++) {
-        await c.click({ sel: "button", text: "Attempt fix", nth: 1 });
-        await c.watch(`document.querySelectorAll('.fx-made').length > ${n} && ![...document.querySelectorAll('main.view button')].some((b) => /Fixing/.test(b.textContent))`, 0.9);
-        await c.wait(700);
+    name: "fix", from: [430, 600], prep: oneFile,
+    async run(c, game) {
+      const cards = await c.js("document.querySelectorAll('.fix-card').length");
+      await c.wait(600);
+      if (STILL.includes(game)) {
+        // no game update to fix here: a file that is only partly there, then two mods of one character
+        await c.click({ sel: ".fix-card .btn", text: "Download again" });
+        await c.watch(`document.querySelectorAll('.fix-card').length < ${cards}`, 2.2);
+        await c.wait(500);
+        await c.click({ sel: ".fix-card .btn", text: "Choose one" });
+        await c.wait(1000);
+        await c.click({ sel: ".drawer .btn", text: "Keep this one" });
+        await c.watch(`!document.querySelector('.drawer') && document.querySelectorAll('.fix-card').length < ${cards - 1}`, 1.2);
+        await c.wait(1100);
+        return;
       }
-      await c.wait(700);
+      // one, then the rest, then what was done
+      await c.click({ sel: ".fix-card .btn", text: "Fix", nth: 1 });
+      await c.watch(`document.querySelectorAll('.fix-card').length < ${cards}`, 1.7);
+      await c.wait(450);
+      await c.click({ sel: "main.view button", text: "Fix all" });
+      await c.watch("!document.querySelector('.fix-card')", 2.2);
+      await c.wait(450);
+      await c.click({ sel: ".fix-tools button", text: "History" });
+      await c.watch(`document.querySelectorAll('.fix-card').length === ${cards}`, 0.5);
+      await c.wait(1900);
     },
   },
   {
     name: "move", from: [380, 300],
-    async run(c) {
+    // the row for all of them, over the crop, has less to say afterwards: the others stay where they are
+    prep: (c) => c.js("(() => { const e = document.querySelector('.tp-imm-game'); e.style.minHeight = e.getBoundingClientRect().height + 'px'; })()"),
+    async run(c, game) {
       await c.wait(600);
-      await c.click({ sel: "button", text: "Bring in", nth: 1 });
+      // Silver Palace's first one, Aurora Launcher, brings a zoom of 125% along, which would enlarge the picture
+      await c.click({ sel: "button", text: "Bring in", nth: game === "sp" ? 2 : 1 });
       await c.nudge(-150, 60);
       await c.watch("![...document.querySelectorAll('main.view button')].some((b) => /Bringing/.test(b.textContent) || b.getAttribute('aria-busy') === 'true')", 1.8);
       await c.wait(1500);
@@ -106,7 +124,7 @@ const CLIPS = [
 ];
 
 const wanted = (name, game) => {
-  const games = args.filter((w) => GAMES.some((g) => g.id === w)), names = args.filter((w) => CLIPS.some((c) => c.name === w));
+  const games = args.filter((w) => w === "default" || GAMES.some((g) => g.id === w)), names = args.filter((w) => CLIPS.some((c) => c.name === w));
   return !args.length || args.includes(`${name}-${game}`) || ((games.length || names.length) && (!games.length || games.includes(game)) && (!names.length || names.includes(name)));
 };
 
@@ -158,7 +176,8 @@ function steps(page, clip, corner, box, frames, seen) {
   const mouse = (type, extra = {}) => page.send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: held ? "left" : "none", buttons: held ? 1 : 0, ...extra });
   const frame = async () => {
     await page.js(`__clock.tick(${1000 / FPS})`);
-    for (const { id } of await look(page, { x: corner[0], y: corner[1], width: box[0], height: box[1] })) seen.add(id);
+    // six times a second: asking takes as long as the picture, and nothing comes by faster
+    if (frames.length % 5 === 0) for (const { id } of await look(page, { x: corner[0], y: corner[1], width: box[0], height: box[1] })) seen.add(id);
     const { data } = await page.send("Page.captureScreenshot", { format: "jpeg", quality: 94, clip: { x: corner[0], y: corner[1], width: box[0], height: box[1], scale: 1 } });
     frames.push([data, at[0] - corner[0], at[1] - corner[1], held]);
   };
@@ -189,7 +208,7 @@ function steps(page, clip, corner, box, frames, seen) {
     /** Waits for the app to get there. However long it takes, the clip shows it in `seconds` at most. */
     async watch(cond, seconds) {
       const from = frames.length;
-      while (!await page.js(`!!(${cond})`)) { if (frames.length - from > FPS * 40) throw new Error("it never got to " + cond); await frame(); }
+      while (!await page.js(`!!(${cond})`)) { if (frames.length - from > FPS * 15) throw new Error("it never got to " + cond); await frame(); }
       const long = frames.splice(from), n = Math.min(long.length, Math.round(seconds * FPS));
       for (let i = 0; i < n; i++) frames.push(long[Math.floor(i * long.length / n)]);
     },
@@ -293,12 +312,15 @@ if (SHEETS) mkdirSync(SHEETS, { recursive: true });
 const page = await launch(), failed = [], shows = {};
 await page.send("Page.addScriptToEvaluateOnNewDocument", { source: CLOCK });
 try {
-  for (const clip of CLIPS) for (const shot of CROPS.filter((c) => c.name === clip.name)) for (const id of shot.games.filter((g) => wanted(clip.name, g))) {
+  for (const clip of CLIPS) for (const shot of CROPS.filter((c) => c.name === clip.name)) for (const id of [...shot.games, ...(shot.games.includes("zzz") ? ["default"] : [])].filter((g) => wanted(clip.name, g))) {
     const name = `${clip.name}-${id}`;
     try {
-      await openApp(page, id, { size: shot.size, scale: SCALE, overlay: shot.overlay });
+      // gachamod's own theme, on ZZZ
+      const game = id === "default" ? "zzz" : id;
+      await openApp(page, game, { size: sizeOf(shot, id), scale: SCALE, overlay: shot.overlay, theme: id === "default" ? id : undefined });
+      if (shot.set) await page.js(shot.set(game));
       if (shot.go) { await page.js(js.go(shot.go)); await settle(page); }
-      if (shot.after) { page.held = await shot.after(page, id); if (!shot.held) await settle(page); }
+      if (shot.after) { page.held = await shot.after(page, game); if (!shot.held) await settle(page); }
       const corner = await page.js(`(() => ${shot.crop})()`), frames = [], seen = new Set();
       const c = steps(page, clip, corner, shot.box, frames, seen);
       await clip.prep?.(c, page);
@@ -307,7 +329,7 @@ try {
       await c.place();
       await sleep(900);
       await page.js("__clock.stop()");
-      await clip.run(c);
+      await clip.run(c, game);
       await c.home();
       await c.wait(FADE * 1000);
 
@@ -318,6 +340,7 @@ try {
       const mp4 = writeMp4(samples, config, out);
       writeFileSync(join(OUT, `${name}.mp4`), mp4);
       shows[`site/src/clips/${name}.mp4`] = [...seen];
+      keep(shows); // after each one, so a run that is cut off leaves the list right
       if (SHEETS) writeFileSync(join(SHEETS, `${name}.jpg`), Buffer.from(await page.js(`(${SHEET})(window.__frames, 15)`), "base64"));
       console.log(`${name}.mp4  ${out.join("x")}, ${(samples.length / FPS).toFixed(1)} s, ${Math.round(mp4.length / 1024)} KB`);
     } catch (e) {
@@ -325,5 +348,5 @@ try {
       console.log(failed.at(-1));
     }
   }
-} finally { await page.close(); keep(shows); }
+} finally { await page.close(); }
 if (failed.length) { console.log(`\nnot recorded:\n  ${failed.join("\n  ")}`); process.exitCode = 1; }

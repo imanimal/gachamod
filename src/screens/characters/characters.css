@@ -2,7 +2,16 @@
    .portraits, .pchips and .tabs patterns do the look. */
 
 /* roster */
-.roster { --portrait-min: 8.2rem; }
+/* `zoom` shrinks a tile as a whole, with every theme's frame, name strip and badges. Text shrinks less, so names stay
+   readable: --roster-text (RosterView.tsx) gives some of it back. */
+.roster { --portrait-min: 8.2rem; zoom: var(--roster-size, 1); }
+.roster > .portrait { font-size: calc(1em * var(--roster-text, 1)); }
+/* a name of three lines ends after two: its third doesn't show in the space under them */
+.roster .portrait-n { overflow: clip; overflow-clip-margin: content-box; }
+/* smaller, bigger: one control */
+.roster-sizes { display: inline-flex; align-items: center; color: var(--text-3); }
+.roster-sizes > .i { font-size: 1.05em; }
+.roster-sizes > .ibtn:disabled { background: none; box-shadow: none; }
 .roster-skel { aspect-ratio: 3 / 4; height: auto; border-radius: var(--radius); }
 .roster-tile { content-visibility: auto; contain-intrinsic-size: auto 11rem; }
 .roster-tile.is-hidden { opacity: .5; }
@@ -22,6 +31,10 @@
 .roster-owned { position: absolute; top: .45rem; left: .45rem; width: 1.45rem; height: 1.45rem; display: grid; place-items: center; border-radius: 99px;
   font-size: .74em; background: var(--surface); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--line-2), 0 2px 6px rgb(0 0 0 / .35); }
 .roster-owned svg { width: .95em; height: .95em; }
+/* a mod that is on there doesn't work: the triangle its card has, in the picture's lower right corner */
+.roster-broken { position: absolute; z-index: 1; right: .4rem; bottom: 1.85rem; width: 1.35rem; height: 1.35rem; display: grid; place-items: center; border-radius: 99px;
+  background: var(--bad); color: var(--on-bad); box-shadow: 0 2px 6px rgb(0 0 0 / .35); }
+.roster-broken svg { width: .85rem; height: .85rem; }
 
 /* quiet rows under the header (library/ModsNotices.tsx): names an import didn't match, details another mod manager saved, mods split
    into parts */

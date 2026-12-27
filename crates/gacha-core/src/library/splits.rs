@@ -192,7 +192,7 @@ fn leave_out(l: &mut Listing, gone: &Path) {
 /// other manager's name for it, or the folder's, unless the player named the lead. With the picture to copy up, when a
 /// part has one of its own.
 fn whole(dir: &Path, mods: &[ModEntry], chars: &Matcher) -> (Sidecar, Option<PathBuf>) {
-    let side: Vec<Sidecar> = mods.iter().map(|m| sidecar_of_entry(Path::new(&m.path), m)).collect();
+    let side: Vec<Sidecar> = mods.iter().map(|m| sidecar_of_entry(Path::new(&m.path), m).unwrap_or_else(|_| from_row(m))).collect();
     let lead = &side[0];
     let mut sc = Sidecar { variant: None, preview: None, custom_preview: None, preview_backups: Vec::new(), off_with_parent: false, ..lead.clone() };
     sc.source = side.iter().find_map(|s| s.source.clone());
@@ -312,7 +312,7 @@ pub fn put_together(db: &Shared, game: &str, folders: &[String]) -> Result<Split
 }
 
 /// How these mods are now, for `states::put`.
-fn states_of(db: &Db, game: &str, mods: &[ModEntry]) -> Vec<ModState> {
+pub(crate) fn states_of(db: &Db, game: &str, mods: &[ModEntry]) -> Vec<ModState> {
     let live = crate::live::places(db, game);
     mods.iter().map(|m| ModState {
         id: m.id.clone(), name: m.name.clone(), on: m.enabled, standby: m.standby, live: Some(live.get(&m.id).copied().unwrap_or_default()),
@@ -327,7 +327,7 @@ fn together(db: &Db, cx: &Ctx, p: &Plan, was: &[ModState]) -> Result<SplitBack> 
     let mine = |id: &String| ids.iter().any(|i| id == i || id.strip_prefix(i.as_str()).is_some_and(|r| r.starts_with('/')));
     let mut b = SplitBack {
         folder: p.split.folder.clone(), lead: ids[0].clone(), states: was.to_vec(),
-        mods: p.mods.iter().map(|m| SidecarBack { rel: m.rel_path.clone(), sidecar: sidecar_of_entry(Path::new(&m.path), m) }).collect(),
+        mods: p.mods.iter().map(|m| Ok(SidecarBack { rel: m.rel_path.clone(), sidecar: sidecar_of_entry(Path::new(&m.path), m)? })).collect::<Result<_>>()?,
         profiles: profile_rows(db, game)?.into_iter().filter(|(_, id, _)| mine(id)).collect(),
         profile_vars: profile_var_rows(db, game)?.into_iter().filter(|(_, id, _)| mine(id)).collect(),
         ..Default::default()

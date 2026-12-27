@@ -10,19 +10,26 @@ import type { Route } from "../store";
 
 /** A message for a toast from the backend. `open`: the mod it is about (an install), which the toast offers to open. */
 export interface ToastEvent {
-  text: string; bad?: boolean; open?: { game: GameId; modId: string } | null;
+  text: string; bad?: boolean; open?: { game: GameId; modId: string; /** Its GameBanana page. */ page?: number | null } | null;
   /** A new install (not an update): these mods are turned on next, by the "Turn on new mods" setting. */
   installed?: string[];
+  /** The menu over the game does what comes after it, not gachamod's own window. */
+  menu?: boolean;
   /** They came from a .gmod file: a profile turns them on, or the player. */
   asSent?: boolean;
-  /** A download that failed: its game and queue item, so the toast can offer a fix, and the file when it is kept. */
-  failed?: { game: GameId; item: number; file?: string | null };
+  /** A download that failed: its game and queue item, so the toast can offer a fix, and the file when it is kept. `page`: the site
+   *  refused gachamod, and this page has the file. */
+  failed?: { game: GameId; item: number; file?: string | null; page?: string | null };
   /** A folder the install put files in outside Mods (ShaderFixes), for a button that shows it. */
   reveal?: string | null;
   /** The files went into the mod in `open`: the backup that takes them out again. */
   undo?: string | null;
+  /** The player put `file` in the place of another one: the copy with that one is in the trash under this id. */
+  replaced?: { trash: number; file: string } | null;
   /** A download that isn't a mod for the game's loader: its row, the file, and what gachamod can do with it. */
   elsewhere?: { item: number; game: GameId; file?: string | null; next?: NextStep | null } | null;
+  /** About a game that runs or ran (gacha-core launch/loaded.rs): `about` says which buttons it gets (screens/home/gameNews.ts). */
+  news?: { game: GameId; about: "without" | "closed" | "kick" | "other-loader"; detail?: string | null } | null;
 }
 
 export const app = {
@@ -31,13 +38,9 @@ export const app = {
   startupOpened: () => call<Opened[]>("startup_opened"),
   /** Bring the main window up, as after a quickstart that started gachamod hidden (src-tauri background.rs). */
   showWindow: () => call<void>("app_show"),
-  /** Close the window as its close button does: to the background or quit, as "app.background" says. `ask` false
-   *  never asks first (Close gachamod when the game starts). */
-  close: (ask: boolean) => call<void>("app_close", { ask }),
-  /** The first close: the window asks whether to keep running. Say it's asking within two seconds (`closeAsked`),
-   *  or gachamod quits as a close did before. */
-  onCloseAsk: (cb: () => void) => listen<null>("app-close-ask", () => cb()),
-  closeAsked: () => call<void>("app_close_asked"),
+  /** Close the window: to the background or quit, as "app.background" says. `byGame`: because the game starts (Close gachamod when the
+   *  game starts), which goes to the background unless the player chose to quit. */
+  close: (byGame: boolean) => call<void>("app_close", { byGame }),
   /** The tray icon's words were saved (setting `tray.labels`): an icon that is up takes them. */
   trayWords: () => call<void>("app_tray_words"),
   onDeepLink: (cb: (p: { url: string }) => void) => listen<{ url: string }>(EVENTS.deepLink, cb),
@@ -51,9 +54,9 @@ export const app = {
 /** What the menu over a game hands to the app's own window: a page to show, or a job for the AI helper. */
 export interface GoEvent { game: GameId; route?: Route | null; ai?: AiTask | null }
 
-/** What the window was opened with: a link or file from a start, or a page the menu over a game handed over while
- *  the window was closed. */
-export type Opened = { kind: "link"; url: string } | { kind: "file"; path: string } | ({ kind: "go" } & GoEvent);
+/** What the window was opened with: a link or file from a start, a page the menu over a game handed over while the
+ *  window was closed, or what the player has to know about this start (and the file it is about). */
+export type Opened = { kind: "link"; url: string } | { kind: "file"; path: string } | ({ kind: "go" } & GoEvent) | { kind: "note"; text: string; file: string };
 
 /** Small string settings kept in the app's database. Keys are dotted: "ui.nsfw", "zzz.oneSkin". */
 export const settings = {

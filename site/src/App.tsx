@@ -4,7 +4,8 @@ import Background from "./Background";
 import { CapsuleShapes } from "./Capsule";
 import { End, Footer } from "./End";
 import { wears } from "./Features";
-import { prepareFlow } from "./flow";
+import { lookAgain, startDot } from "./dot";
+import { forget, wearLid, whenItLands } from "./landing";
 import { DEFAULT_LOOK, linkedLook, lookOf, type Look } from "./games";
 import Hero from "./Hero";
 import { wear } from "./look";
@@ -29,7 +30,7 @@ const hasWebGL = () => typeof WebGL2RenderingContext !== "undefined";
 
 // The screens with a card on them wear its game (Features.tsx); on one with two cards, the wider one's.
 const CARD_ON: Record<string, (typeof BIG_CARDS)[number]> = Object.fromEntries([
-  ...BIG_CARDS.map((c, i) => [i ? c.id : "features", c]), ["switching", BIG_CARDS[3]], ["more", SMALL_CARDS[0]], ["more-keys", SMALL_CARDS[3]],
+  ...BIG_CARDS.map((c, i) => [i ? c.id : "features", c]), ["more", SMALL_CARDS[0]], ["more-keys", SMALL_CARDS[3]],
 ]);
 
 export default function App() {
@@ -41,6 +42,7 @@ export default function App() {
   const intro = useMemo(() => live && !reduced && !location.hash && !opensBelow, []); // eslint-disable-line react-hooks/exhaustive-deps
   // ?game=zzz opens the page in that game's look, for links from its GameBanana page
   const [picked, setPicked] = useState<Look | null>(() => linkedLook(new URLSearchParams(location.search).get("game")));
+  const [worn, setWorn] = useState(picked); // the pick the page has put on: in the hero that waits for its drop to land (landing.ts)
   const [show, setShow] = useState(false); // the theme screen is in view
   const [downloading, setDownloading] = useState(false);
   const rel = useRelease();
@@ -52,10 +54,17 @@ export default function App() {
     const id = at.current, p = mine.current;
     if (id !== "themes") wear(CARD_ON[id] ? lookOf(wears(CARD_ON[id], p)) : p ?? shown.current);
     document.documentElement.classList.toggle("deep", id !== "top" && id !== "themes");
+    document.documentElement.classList.toggle("at-top", id === "top");
   }, []);
-  useEffect(() => { mine.current = picked; dress(); }, [picked, dress]);
+  useEffect(() => { mine.current = worn; dress(); }, [worn, dress]);
   const onShow = useCallback((l: Look) => { shown.current = l; wear(l); }, []);
-  const pick = useCallback((l: Look | null) => { shown.current = l ?? DEFAULT_LOOK; setPicked(l); }, []);
+  const pick = useCallback((l: Look | null) => {
+    const on = () => { shown.current = l ?? DEFAULT_LOOK; setWorn(l); };
+    setPicked(l);
+    wearLid((l ?? DEFAULT_LOOK).lid);
+    if (!l || l === DEFAULT_LOOK || !live || at.current !== "top") { forget(); on(); return; }
+    whenItLands(on);
+  }, [live]);
   // The screen that crosses the middle of the window is the one in view. Going from one to the next renders nothing but the
   // theme screen, when it comes and goes.
   useEffect(() => watch(document.querySelectorAll("[data-screen]"), (e) => {
@@ -83,8 +92,11 @@ export default function App() {
     const on = document.documentElement.classList;
     on.remove("opening");
     arrive(document.getElementById("top")!, 2600);
-    const id = setTimeout(() => { on.remove("arriving"); setSettled(true); }, 2600);
-    return () => clearTimeout(id);
+    // the drop comes out with the lid. Things still move in under a resting mouse, so it looks again until they're there
+    lookAgain();
+    const again = setInterval(lookAgain, 120);
+    const id = setTimeout(() => { clearInterval(again); on.remove("arriving"); setSettled(true); lookAgain(); }, 2600);
+    return () => { clearInterval(again); clearTimeout(id); };
   }, [opened]);
 
   // A refresh opens on the screen you were on (scroll.ts); a new visit opens at the top. A link from elsewhere to a part
@@ -107,10 +119,9 @@ export default function App() {
     document.addEventListener("click", onClick);
     return () => { document.removeEventListener("click", onClick); keep?.(); };
   }, []);
-  useEffect(() => { if (live && !reduced) prepareFlow(); }, [live, reduced]);
   // the sketches for the streaks: once the page has come in, and again after a pick
   useEffect(() => { if (reduced) return; prepareStreaks(); return keepSketches(); }, [reduced]);
-  useEffect(() => { if (!settled) return; const id = setTimeout(() => sketchAgain(), 1500); return () => clearTimeout(id); }, [settled, picked]);
+  useEffect(() => { if (!settled) return; const id = setTimeout(() => sketchAgain(), 1500); return () => clearTimeout(id); }, [settled, worn]);
   // where the page moves itself you can be anywhere in half a second, so every card's picture is fetched once the opening is over
   useEffect(() => { if (settled && document.documentElement.classList.contains("steered")) document.querySelectorAll<HTMLImageElement>(".crop img").forEach((i) => { i.loading = "eager"; }); }, [settled]);
   useEffect(rememberPlace, []);
@@ -118,6 +129,7 @@ export default function App() {
   useEffect(arriveOnSight, []);
   useEffect(startScroll, []);
   useEffect(watchSelection, []);
+  useEffect(() => (live && !reduced ? startDot() : undefined), [live, reduced]);
   // the floating layers are an effect the nav's switch turns off, like the background and the liquid metal
   useEffect(() => (fx ? startFloating() : undefined), [fx]);
 
@@ -132,7 +144,7 @@ export default function App() {
       {!opened && <div className="first" aria-hidden="true"><div className="compare" /><div className="fcard"><div className="crop"><img src={icons.gi} alt="" /></div></div><div className="crop"><img src={icons.gi} alt="" /></div></div>}
       <a className="skip" href="#features">Skip to the features</a>
 
-      <Nav live={live} fx={fx} onFx={canDraw ? toggleFx : undefined} onDownload={onDownload} />
+      <Nav fx={fx} onFx={canDraw ? toggleFx : undefined} onDownload={onDownload} />
 
       <main>
         <div className="run">
@@ -143,9 +155,9 @@ export default function App() {
           </div>
           <Hero sizeMb={rel.sizeMb} picked={picked} onPick={pick} live={live} intro={intro} onOpen={open} onFail={noBall} onDownload={onDownload} />
           <section className="screen" id="themes" data-screen data-reveal aria-labelledby="themes-title">
-            <Themes picked={picked} open={settled} here={show} still={reduced} onPick={pick} onShow={onShow} />
+            <Themes picked={worn} open={settled} here={show} still={reduced} onPick={pick} onShow={onShow} />
           </section>
-          <Story picked={picked} still={!fx} live={live} rel={rel} onDownload={onDownload} />
+          <Story picked={worn} still={!fx} rel={rel} onDownload={onDownload} />
         </div>
         <End />
       </main>

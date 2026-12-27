@@ -13,6 +13,7 @@ import { KeyChip, recordEdit } from "../../ui/KeyEditor";
 import { Button, IconButton, Toggle } from "../../ui/kit";
 import { rowTip } from "./KeyListParts";
 import { descName } from "./keyDesc";
+import { useTranslated } from "../../lib/translate";
 import type { LookThrough } from "./lookThrough";
 import { TilePic } from "./TilePic";
 import { kindOf, rowKey, useToggles, type Toggles } from "./toggles";
@@ -72,7 +73,7 @@ export function TogglePanel({ game, m, desc, opened, view, look, onSay, dock, na
 function ToggleRow({ r, m, toggles, dock, said, onBinding }: { r: KeyRow; m: ModKeyList; toggles: Toggles; dock?: boolean; said: string | null; onBinding: (l: KeyLine, binding: string) => void }) {
   const at = toggles.at(r);
   const kind = kindOf(r, at);
-  const what = said ?? r.what;
+  const what = useTranslated(said ?? r.what);
   const off = !m.showing;
   const tip = [dock && what, said && t("The mod's page says: {what}", { what: said }), said && r.what, dock && r.keys.length > 0 && r.keys.join(", "), rowTip(r, m.character)].filter(Boolean).join(". ") || undefined;
   return (

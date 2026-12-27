@@ -1,6 +1,6 @@
 // Games, XXMI, launching, dev tools, Windows integration. Owner: SYSTEM area. Rust: commands/system.rs.
 import { call, listen } from "../tauri";
-import { EVENTS, type GameId, type GameState } from "./types";
+import { EVENTS, type GameId, type GameNow, type GameState } from "./types";
 
 export interface GamePaths { gameDir?: string | null; importerDir?: string | null; modsDir?: string | null; viaXxmi?: boolean }
 
@@ -35,6 +35,8 @@ export interface LaunchConfig {
   locked: Record<string, string>;
   /** XXMI Launcher can start this game. */
   xxmiAvailable: boolean;
+  /** What can start this Epic copy ("epic", "heroic"); empty for any other copy. The pick is the setting `<game>.epicVia`. */
+  epicWays?: string[];
 }
 
 /** XXMI's own DLL settings (launch.rs DllConfig). `injectMode`: "HOOK", "DIRECT" or "SKIP". XXMI signs `libraries`
@@ -50,28 +52,140 @@ export interface DevStatus {
 
 export interface Integration { id: string; label: string; supported: boolean; ours: boolean; owner: string | null }
 
-/** launch.rs KickCheck. `undone`: the player did the fix but XXMI's own d3d11.dll is back. `fixed`: GIMI's d3d11.dll
- *  isn't XXMI's own, so a fix looks done. `said`: the player said they did the fix. */
-export interface KickCheck { warn: boolean; undone: boolean; fixed: boolean; said: boolean }
+/** launch.rs KickCheck. `warn`: Genshin Impact may close with "Illegal tool detected". `fixed`: GIMI's d3d11.dll isn't XXMI's own, so
+ *  a fix looks done. */
+export interface KickCheck { warn: boolean; fixed: boolean }
+
+/** How a start through the game's own launcher goes, while gachamod presses the button there (gacha-core launch/press.rs). */
+export interface LauncherStep { game: GameId; step: "opened" | "updating" | "needs-you" | "closed" | "started" | "stopped"; percent: number | null }
+
+export type GraphicsTool = "reshade" | "optiscaler";
+/** ReShade and OptiScaler for a game (gacha-core reshade.rs). `way`: into the game's folder, through XXMI's list, or not at all. `file`:
+ *  what XXMI's list needs; `listed`: it's there and on. */
+export interface GraphicsStatus {
+  way: "folder" | "xxmi" | null; reshade: boolean; optiscaler: boolean; scales: boolean; running: boolean; reshadeVersion: string; optiscalerVersion: string;
+  file: string | null; listed: boolean; /** ReShade came up in the running game; null: not known (yet). */ loaded: boolean | null; presets: Array<{ name: string; on: boolean }>; home: string;
+}
+/** A pack of effects from ReShade's own list. `standard`: its installer ticks it. */
+export interface EffectPack { id: string; name: string; about: string; page: string; effects: number; standard: boolean; have: boolean }
+export const graphics = {
+  status: (game: GameId) => call<GraphicsStatus>("graphics_status", { game }),
+  /** On loads its files first when they aren't here. */
+  set: (game: GameId, what: GraphicsTool, on: boolean) => call<GraphicsStatus>("graphics_set", { game, what, on }),
+  packs: () => call<EffectPack[]>("graphics_packs"),
+  pack: (id: string, on: boolean) => call<void>("graphics_pack", { id, on }),
+  /** Use a preset by name, or bring one in from a file and use it. Its name. */
+  preset: (game: GameId, p: { name: string } | { file: string }) => call<string>("graphics_preset", { game, name: null, file: null, ...p }),
+  onProgress: (cb: (p: { part: number | null }) => void) => listen<{ part: number | null }>(EVENTS.graphicsProgress, cb),
+};
+
+/** Switching mods in a running game that only reads them when it starts, through a program in the game: Silverium in Silver Palace, Anomaly
+ *  in Neverness to Everness (gacha-core paks.rs). `live`: its version in the running game, once it works there. `unfit`: the player turned
+ *  it on and it didn't work with this version of the game, so it is off for now. `other`: another mod loader in the game's folder. `out`: mods that are on and that
+ *  the running game doesn't have. */
+export interface SwitcherStatus { on: boolean; unfit: boolean; running: boolean; live: string | null; other: string | null;
+  /** On, and the running game won't take them. */
+  out: Array<{ id: string; name: string }>;
+  /** On, and the running game is still loading them. */
+  coming: Array<{ id: string; name: string }>;
+  /** Neverness gets the plugin that can draw every character again (gachamod's build of Anomaly's). */
+  drawsAll: boolean;
+  /** Silver Palace gets the runtime that says who is played (gachamod's build of Silverium's). */
+  tellsWho: boolean }
+
+export const switcher = {
+  status: (game: GameId) => call<SwitcherStatus>("switcher_status", { game }),
+  /** On loads its files first when they aren't here (Silverium 9 MB, Anomaly 31 MB). */
+  set: (game: GameId, on: boolean) => call<SwitcherStatus>("switcher_set", { game, on }),
+  onProgress: (cb: (p: { part: number }) => void) => listen<{ part: number }>(EVENTS.switcherProgress, cb),
+  /** Waits until the running game shows every change to its mods so far. What went wrong with them, in a line. Its progress comes as any
+   *  command's (lib/progress.ts). At once when the game doesn't switch while it runs. */
+  shown: (game: GameId) => call<string | null>("switcher_shown", { game }),
+  /** The running game begins to load a change (`ms`: what that takes, when it is known), or has it (`on` false). */
+  onSwitching: (cb: (p: { game: GameId; on: boolean; ms: number | null }) => void) => listen<{ game: GameId; on: boolean; ms: number | null }>(EVENTS.gameSwitching, cb),
+};
+
+/** The mod loader gachamod sets up for a game with .pak mods that needs one (gacha-core paks/sigcheck.rs). */
+export const pakLoader = {
+  /** On loads its two files first when they aren't here (1.2 MB). */
+  set: (game: GameId, on: boolean) => call<GameState[]>("pak_loader_set", { game, on }),
+  onProgress: (cb: (p: { part: number }) => void) => listen<{ part: number }>(EVENTS.pakLoaderProgress, cb),
+};
+
+/** How the mods of a game that bring a program or a Lua script stand (gacha-core paks/code.rs). */
+export interface CodeState {
+  /** On, and not in the game: they need a loader ("asi", "ue4ss") the player didn't say yes to yet. */
+  waiting: Array<{ id: string; name: string }>; needs: string[];
+  /** The player's yes to the loaders, or "Not now", and then the question only opens when it's asked for. */
+  yes: boolean; saidNo: boolean;
+  /** gachamod runs as administrator and didn't bring their program itself. */
+  strange: Array<{ id: string; name: string }>;
+  /** Can't go in: another mod has the file (`other`), the loader needs its name, another app's file is there, or Anomaly does its work. */
+  clashes: Array<{ id: string; name: string; file: string; why: "mod" | "loader" | "foreign" | "anomaly"; other: string | null }>;
+  missing: string[];
+}
+export interface IniValue { section: string; key: string; value: string }
+/** An ini of a mod's program: its place beside the game's exe, and its settings in their order. */
+export interface ModIni { file: string; values: IniValue[] }
+export const codeMods = {
+  state: (game: GameId) => call<CodeState>("code_state", { game }),
+  /** Set up the loaders, or take them out with what they load. On loads their files first when they aren't here (up to 10 MB); the progress comes
+   *  through `pakLoader.onProgress`. */
+  set: (game: GameId, on: boolean) => call<void>("code_set", { game, on }),
+  /** The player knows this mod's program, though gachamod didn't bring it. */
+  mine: (game: GameId, id: string) => call<void>("code_mine", { game, id }),
+  /** Of mods that bring the same file, this one's goes into the game. */
+  prefer: (game: GameId, id: string) => call<void>("code_prefer", { game, id }),
+  /** The settings of a mod's programs, from their inis (gacha-core paks/code/settings.rs). What they are called: screens/library/modset/known.ts. */
+  settings: (game: GameId, id: string) => call<ModIni[]>("code_settings", { game, id }),
+  /** Change some of them in one ini, all or none, and get them all back. The mod reads them when the game starts. */
+  setSettings: (game: GameId, id: string, file: string, values: IniValue[]) => call<ModIni[]>("code_settings_set", { game, id, file, values }),
+  onLook: (cb: (p: { game: GameId }) => void) => listen<{ game: GameId }>(EVENTS.codeMods, cb),
+};
+
+/** What a look at GitHub brought (gacha-core patches.rs `News`). `asked` false: the last look was a short while ago. `fixes`: mods are
+ *  worth checking again. `characters`: mods can be another character's now. `votes`: players said more
+ *  about the fixes. `offline`: a file didn't come. `at`: when GitHub last
+ *  answered (unix seconds). `list`: the games, when one of them changed. */
+export interface PatchNews { asked: boolean; fixes: boolean; characters: boolean; games: boolean; votes: boolean; offline: boolean; refused: string[]; at: number | null; list: GameState[] | null }
+/** Characters and outfits that came after this version, as in crates/gacha-core/data/characters. */
+export interface NewCharacters {
+  names: Array<{ name: string; ids: string[]; aka: string[] }>;
+  outfits: Array<{ character: string; outfits: Array<{ id: string; name: string; since: string | null; aka: string[] }> }>;
+}
+/** What game updates changed and games that came out, from GitHub instead of an update of gachamod (lib/patches.ts). */
+export const patches = {
+  refresh: (force: boolean) => call<PatchNews>("patches_refresh", { force }),
+  characters: () => call<Record<GameId, NewCharacters>>("patches_characters"),
+};
 
 export const games = {
   list: () => call<GameState[]>("games_list"),
   detect: () => call<GameState[]>("games_detect"),
-  /** Read the remote game data (curated/games.json on GitHub) and use it if it's newer: a game's GameBanana page and
-   *  mod loader can come from there before a release has them. */
-  remoteRefresh: () => call<GameState[]>("games_remote_refresh"),
   setPaths: (game: GameId, paths: GamePaths) => call<GameState[]>("game_set_paths", { game, paths }),
   setShown: (game: GameId, shown: boolean) => call<GameState[]>("game_set_shown", { game, shown }),
+  /** A game's shortcut, exe or folder dropped on gachamod: the games it leads to, and every game after. */
+  adopt: (path: string) => call<{ found: GameId[]; games: GameState[] }>("games_adopt", { path }),
   /** Resolves to a note when the player should know something (a community game started without its loader). */
   launch: (game: GameId, vanilla = false) => call<string | null>("game_launch", { game, vanilla }),
-  /** Before a start: whether to warn that Genshin Impact's anti-cheat may stop it ("Illegal tool detected"). */
+  /** End the game at once. Resolves when it is gone. */
+  stop: (game: GameId) => call<void>("game_stop", { game }),
+  /** Ask the game to close, as the X of its window does. False when it's still there about 8 s later. */
+  close: (game: GameId) => call<boolean>("game_close", { game }),
+  /** Give up a start: nothing starts the game after it, and one that came up already is closed. */
+  cancel: (game: GameId) => call<void>("game_cancel", { game }),
+  /** Take everything gachamod put into the game out again and forget where it is. Its mods stay. */
+  disconnect: (game: GameId) => call<GameState[]>("game_disconnect", { game }),
+  /** Whether Genshin Impact may close with "Illegal tool detected". */
   kickCheck: (game: GameId, vanilla = false) => call<KickCheck>("game_kick_check", { game, vanilla }),
-  /** The player did the fix from the community guide by hand (saves GIMI's d3d11.dll as it is), or takes it back. */
-  kickFixDone: (done: boolean) => call<void>("game_kick_fix_done", { done }),
   /** The game's own icon at 256 px, taken from its exe and kept as a PNG in the app's data folder; null when the game
    *  folder isn't known. */
   icon: (game: GameId) => call<string | null>("game_icon", { game }),
   onState: (cb: (p: { game: GameId; running: boolean }) => void) => listen<{ game: GameId; running: boolean }>(EVENTS.gameState, cb),
+  onHung: (cb: (p: { game: GameId; hung: boolean }) => void) => listen<{ game: GameId; hung: boolean }>(EVENTS.gameHung, cb),
+  /** What the running game has of its mods changed (GameState.now), null once it closed. */
+  onNow: (cb: (p: { game: GameId; now: GameNow | null }) => void) => listen<{ game: GameId; now: GameNow | null }>(EVENTS.gameNow, cb),
+  onLauncher: (cb: (p: LauncherStep) => void) => listen<LauncherStep>(EVENTS.gameLauncher, cb),
 };
 
 /** One step of installing XXMI and the mod loaders; `total` is the download's size when known. */

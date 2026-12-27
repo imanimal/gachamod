@@ -38,7 +38,6 @@ export function linkGame(mod: Pick<GbMod, "game">, games: GameState[], here: Gam
 /** What to do with a link once the mod's page is read:
  *  - page: a link to the mod without a file opens its page
  *  - gone: the linked file isn't on the page anymore
- *  - setup: the game has no Mods folder yet, so nothing is downloaded until it has one
  *  - installed: that exact file is already in Mods (a second click on the same 1-click link)
  *  - download: queue the file; `replaces` when it is the newest file and the copy in Mods has an update waiting, the
  *    same as the mod page's Update button. Another file of a mod already in Mods installs beside it (often a
@@ -46,16 +45,14 @@ export function linkGame(mod: Pick<GbMod, "game">, games: GameState[], here: Gam
 export type LinkPlan =
   | { kind: "page" }
   | { kind: "gone" }
-  | { kind: "setup" }
   | { kind: "installed"; mod: ModEntry }
   | { kind: "download"; file: GbFile; replaces?: ModEntry };
 
 /** `library`: the target game's mods (only read for a link with a file). */
-export function planLink(link: { modId: number; fileId?: number }, mod: GbMod, game: GameState, library: ModEntry[]): LinkPlan {
+export function planLink(link: { modId: number; fileId?: number }, mod: GbMod, library: ModEntry[]): LinkPlan {
   if (!link.fileId) return { kind: "page" };
   const file = mod.files.find((f) => f.id === link.fileId);
   if (!file) return { kind: "gone" };
-  if (!game.modsDir || game.modsMissing) return { kind: "setup" };
   const mine = library.filter((m) => m.source?.site === "gamebanana" && m.source.modId === mod.id);
   const same = mine.find((m) => m.source?.fileId === file.id);
   if (same) return { kind: "installed", mod: same };

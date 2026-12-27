@@ -1,14 +1,15 @@
-// Names that go somewhere: a character's name opens that character's page, a creator's or mod's name opens its page
+// Names that go somewhere: a character's name opens that character's page (on GameBanana's mods, their mods in Browse:
+// a name stays in the part of the app it's in), a creator's or mod's name opens its page
 // in Browse. Right-click gives the same menu the thing has everywhere (ui/ContextMenu.tsx registry). Use these wherever
 // the UI writes a character, creator or category name. They stop the click, so they work inside clickable cards; pass
 // tabIndex={-1} there so the card stays one Tab stop. Owner: skeleton.
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { GameId } from "../lib/api";
 import type { GbCategoryRef, GbNameStyle } from "../lib/gamebanana";
-import { getFilters, openBrowse } from "../screens/browse/state";
+import { browseFor } from "../screens/browse/state";
 import { openExternal } from "../screens/browse/actions";
 import { copyModLink, copyModName, gbModUrl } from "../screens/browse/links";
-import { currentGame, go, isHere, setGame, type Route } from "../lib/store";
+import { currentGame, currentRoute, go, isHere, setGame, type Route } from "../lib/store";
 import { refuse } from "../lib/keys";
 import { useCreatorStyles } from "../lib/prefs";
 import { useTheme } from "../lib/theme";
@@ -24,16 +25,23 @@ const stop = (e: MouseEvent | KeyboardEvent) => { e.stopPropagation(); };
 const stay = (e: MouseEvent | KeyboardEvent) => refuse(e.currentTarget as HTMLElement, t("This page is open already"));
 export const follow = (e: MouseEvent | KeyboardEvent, to: Route) => { if (isHere(to)) stay(e); else go(to); };
 
-/** A character's name: click opens their page in Mods (switching to their game first), right-click their menu. */
-export function CharLink({ game, name, icon, children, className, portrait, tabIndex = 0 }:
-  { game: GameId; name: string; icon?: string | null; children?: ReactNode; className?: string; portrait?: boolean; tabIndex?: number }) {
+/** A character's name: click opens their page in Mods (switching to their game first), right-click their menu. `browse`, on a mod
+ *  from GameBanana: click shows their mods in Browse instead. */
+export function CharLink({ game, name, icon, children, className, portrait, browse, tabIndex = 0 }:
+  { game: GameId; name: string; icon?: string | null; children?: ReactNode; className?: string; portrait?: boolean; browse?: boolean; tabIndex?: number }) {
   const open = (e: MouseEvent | KeyboardEvent) => {
     stop(e); e.preventDefault();
+    if (browse) {
+      // their Online tab in Mods lists the same mods
+      const r = currentRoute();
+      if ((r.view === "library" && r.tab === "online" && r.character?.toLowerCase() === name.toLowerCase()) || !browseFor(game, { character: name })) stay(e);
+      return;
+    }
     if (currentGame()?.id !== game) setGame(game);
     follow(e, { view: "library", character: name });
   };
   return (
-    <span role="link" tabIndex={tabIndex} className={`qlink qlink-char${className ? ` ${className}` : ""}`} title={t("Open {name}'s page", { name })}
+    <span role="link" tabIndex={tabIndex} className={`qlink qlink-char${className ? ` ${className}` : ""}`} title={browse ? t("Only mods for {name}", { name }) : t("Open {name}'s page", { name })}
       onClick={open} onKeyDown={(e) => { if (e.key === "Enter") open(e); }}
       onMouseDown={stop} onContextMenu={menuHandler(() => menuFor("character", { game, name }))}>
       {portrait && <Portrait game={game} name={name} icon={icon} size="1.2em" className="qlink-img" />}
@@ -94,10 +102,10 @@ export function ModPageLink({ modId, url, name, className, tabIndex = 0 }:
 /** A GameBanana category's name ("UI", "Weapons"): click shows its mods in Browse, right-click the same. */
 export function CategoryLink({ game, category, children, className, tabIndex = 0 }:
   { game: GameId; category: GbCategoryRef; children?: ReactNode; className?: string; tabIndex?: number }) {
-  const open = () => openBrowse(game, { category });
+  const open = () => browseFor(game, { category });
   const click = (e: MouseEvent | KeyboardEvent) => {
     stop(e); e.preventDefault();
-    if (isHere({ view: "browse" }) && currentGame()?.id === game && getFilters(game).category?.id === category.id) stay(e); else open();
+    if (!open()) stay(e);
   };
   return (
     <span role="link" tabIndex={tabIndex} className={`qlink qlink-cat${className ? ` ${className}` : ""}`} title={t("Browse {category} mods", { category: category.name })}

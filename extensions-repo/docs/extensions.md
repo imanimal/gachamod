@@ -105,7 +105,7 @@ gachamod.on("mods", draw);      // mods changed, by this page, Undo or anything 
 | `description` | Optional, up to 300 characters |
 | `icon` | Optional: a `.svg`, `.png`, `.jpg` or `.webp` in the package |
 | `homepage` | Optional: an `https://` link |
-| `games` | Optional: only for these games, any of `gi` (Genshin Impact), `hsr` (Honkai: Star Rail), `zzz` (Zenless Zone Zero), `ww` (Wuthering Waves), `ef` (Arknights: Endfield), `hi3` (Honkai Impact 3rd). Leave it out for every game |
+| `games` | Optional: only for these games, any of `gi` (Genshin Impact), `hsr` (Honkai: Star Rail), `zzz` (Zenless Zone Zero), `ww` (Wuthering Waves), `ef` (Arknights: Endfield), `hi3` (Honkai Impact 3rd), `sp` (Silver Palace), `nte` (Neverness to Everness). Leave it out for every game |
 | `page` | `{ "title", "entry", "icon" }`: a page of its own, listed in the sidebar |
 | `characterTab` | `{ "title", "entry" }`: a tab on every character's page |
 | `menus` | Entries in menus, see below. Needs `"menu"` in `permissions.manage` |
@@ -159,7 +159,8 @@ palette sliders filter search edit check info warn help user characters mods lay
 | `files` | read these folders. Each starts with `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%PROGRAMFILES%`, `%PROGRAMFILES(X86)%` or `%PUBLIC%` |
 
 The player sees each one in plain words before the extension runs and can take any of them away later. The call then
-fails with a message that says so. An update that asks for more stays off until they say yes.
+fails with a message that says so. An update that asks for more stays off until they say yes. An app in `needs` counts as
+one too, with what it starts.
 
 ## What a page can call
 
@@ -210,13 +211,13 @@ things with one call where there is one. The app's own rules stay: turning a ski
 |---|---|---|
 | `storage.get(key)`, `.set(key, value)`, `.remove(key)`, `.all()` | | Data the extension saves, any JSON, 1 MB in all. `get` gives `null` for a key that isn't there |
 | `toast(text, bad)` | | Shows a short message. `bad: true` for an error |
-| `go({ view, character, search, tab, modId })` | | Opens a page of the app. `view` is `home`, `library` (Mods), `browse`, `downloads`, `profiles` or `settings`: `go({ view: "library", character: "Furina" })`, `go({ view: "library", modId: mod.id })`, `go({ view: "browse", search: "hat" })` |
+| `go({ view, character, search, tab, modId })` | | Opens a page of the app. Only right after a click. `view` is `home`, `library` (Mods), `browse`, `downloads`, `profiles` or `settings`: `go({ view: "library", character: "Furina" })`, `go({ view: "library", modId: mod.id })`, `go({ view: "browse", search: "hat" })` |
 | `openUrl(url)` | | Opens an https link in the browser. Only right after a click |
 | `close()` | | Closes the panel a menu entry opened |
 | `fetch(url, { method, headers, body })` | `net` | `{ status, ok, contentType, body, text(), json() }`. `body` is text. `json()` and `text()` aren't promises. No redirects, no cookies, 8 MB at most |
 | `readFile(path)`, `readJson(path)` | `files` | A file's text, or its JSON. 8 MB at most |
 | `listDir(path)` | `files` | `[{ name, dir, size, modified }]` |
-| `apps()`, `openApp(name)` | `needs` | `[{ name, url, required, installed, path, running, canOpen }]`, and starting one of them |
+| `apps()`, `openApp(name)` | `needs` | `[{ name, url, required, installed, path, running, canOpen }]`, and starting one of them, only right after a click |
 
 ### When a call fails
 
@@ -259,7 +260,7 @@ Buttons, fields and lists have no look of their own: give them a background, a b
 
 ## What no extension can do
 
-Delete or uninstall mods, write or change files, run programs, download from any address but a GameBanana page's own files,
+Delete or uninstall mods, write or change files, run programs (but an app in `needs`, after a click), download from any address but a GameBanana page's own files,
 change settings, read sign-ins or keys, use the AI helper, see or change other extensions, change another game than the
 one on screen, change anything without a click or while its page isn't showing, run in the background, change how the app's
 own pages look or work (but for themes), or show the pictures of installed mods.
@@ -294,6 +295,10 @@ gachamod looks for it at `paths`, then by `uninstallName` in Windows' installed 
 page shows a note with a button to `url`. `running` is asked to tell whether the app runs, and its address has to be in
 `permissions.net`. `open` is a link the app registered. The page then talks to the app with `fetch`, or reads files the
 app writes.
+
+`openApp("Companion")` starts `open`, or without one the first of `paths` that is there, when it's an `.exe`. The player reads
+that link or file, and `url`, before the install. An update that changes `name`, `url`, `paths`, `uninstallName` or `open`
+stays off until they say yes again.
 
 ## Making one
 

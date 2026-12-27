@@ -246,6 +246,39 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Copy a file and have the drive write it through, for a move that deletes the original next: after a power cut the copy
+/// would otherwise be a file of zeros with nothing left to copy again.
+pub fn copy_through(from: &Path, to: &Path) -> std::io::Result<u64> {
+    let n = std::fs::copy(from, to)?;
+    let was = std::fs::metadata(to)?.permissions();
+    // a read-only file can't be flushed as one
+    #[cfg(windows)]
+    if was.readonly() {
+        let mut open = was.clone();
+        #[allow(clippy::permissions_set_readonly_false)]
+        open.set_readonly(false);
+        std::fs::set_permissions(to, open)?;
+    }
+    #[cfg(windows)]
+    let f = std::fs::OpenOptions::new().write(true).open(to)?;
+    #[cfg(not(windows))]
+    let f = std::fs::File::open(to)?;
+    f.sync_all()?;
+    if was.readonly() { std::fs::set_permissions(to, was)?; }
+    Ok(n)
+}
+
+/// Have the drive write a folder's own entries through (a rename in it). Some drives can't, which leaves it to them.
+pub fn flush_dir(dir: &Path) {
+    let mut o = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    // FILE_FLAG_BACKUP_SEMANTICS opens a folder
+    std::os::windows::fs::OpenOptionsExt::custom_flags(o.write(true), 0x0200_0000);
+    #[cfg(not(windows))]
+    o.read(true);
+    let _ = o.open(dir).and_then(|f| f.sync_all());
+}
+
 /// Free bytes on the drive that holds `path`, or would hold it (the nearest folder that exists is asked). None when
 /// Windows can't say.
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -253,6 +286,15 @@ pub fn free_space(path: &Path) -> Option<u64> {
     { fsx::free(path) }
     #[cfg(not(windows))]
     { let _ = path; None }
+}
+
+/// The roots of the disks built into this PC: no network drive, no stick or card, and nothing a program only shows as a
+/// drive (Google Drive).
+pub fn disks() -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    { fsx::disks() }
+    #[cfg(not(windows))]
+    { Vec::new() }
 }
 
 /// Kept free on top of what a job writes, so Windows and the game still have room.
@@ -283,6 +325,9 @@ mod fsx {
     extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
         fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+        fn GetLogicalDrives() -> u32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+        fn QueryDosDeviceW(name: *const u16, out: *mut u16, len: u32) -> u32;
     }
 
     /// A NUL-terminated wide path. Long ones get the `\\?\` prefix, the way std does it, so deep mod folders work.
@@ -306,6 +351,19 @@ mod fsx {
         // SAFETY: both are NUL-terminated wide strings that outlive the call
         if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { return Ok(()); }
         Err(std::io::Error::last_os_error())
+    }
+
+    pub fn disks() -> Vec<std::path::PathBuf> {
+        const DRIVE_FIXED: u32 = 3;
+        // SAFETY: takes nothing
+        let there = unsafe { GetLogicalDrives() };
+        (0..26u8).filter(|i| there >> i & 1 == 1).filter_map(|i| {
+            let letter = u16::from(b'A' + i);
+            let mut at = [0u16; 512];
+            // SAFETY: both names are NUL-terminated and the buffer's length in characters is passed along
+            let real = unsafe { GetDriveTypeW([letter, b':'.into(), b'\\'.into(), 0].as_ptr()) == DRIVE_FIXED && QueryDosDeviceW([letter, b':'.into(), 0].as_ptr(), at.as_mut_ptr(), at.len() as u32) > 0 };
+            (real && String::from_utf16_lossy(&at).starts_with(r"\Device\HarddiskVolume")).then(|| format!("{}:\\", char::from(b'A' + i)).into())
+        }).collect()
     }
 
     pub fn free(path: &Path) -> Option<u64> {
@@ -427,6 +485,50 @@ mod tests {
         assert_eq!(holder(Some(r#""Z:\gone\gachamod.exe" "%1""#), me), (false, None));
         assert_eq!(holder(Some(r#""D:\src\gachamod\target\debug\gachamod.exe" "%1""#), me), (false, None));
         assert_eq!(holder(None, me), (false, None));
+    }
+
+    #[test]
+    fn copy_through_copies_read_only_files_too() {
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("a.dds"), d.path().join("b.dds"));
+        std::fs::write(&from, "texture").unwrap();
+        let mut p = std::fs::metadata(&from).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&from, p).unwrap();
+        assert_eq!(copy_through(&from, &to).unwrap(), 7);
+        assert!(std::fs::metadata(&to).unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(&to).unwrap(), b"texture");
+        #[cfg(windows)]
+        for f in [&from, &to] { #[allow(clippy::permissions_set_readonly_false)] { let mut p = std::fs::metadata(f).unwrap().permissions(); p.set_readonly(false); std::fs::set_permissions(f, p).unwrap(); } }
+    }
+
+    /// `cargo test --release -p gacha-core speed_of_a_move_to_another_drive -- --ignored --nocapture`
+    #[test]
+    #[ignore = "writes 3 GB; run it to measure"]
+    fn speed_of_a_move_to_another_drive() {
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("mod");
+        std::fs::create_dir(&from).unwrap();
+        // 300 files, 500 MB, as mods are: a few big textures and buffers, many small files
+        let sizes: Vec<usize> = (0..300).map(|n| match n % 30 { 0 => 22_000_000, 1..=4 => 5_500_000, 5..=9 => 1_100_000, _ => 26_000 }).collect();
+        let mut x = 1u32;
+        for (n, len) in sizes.iter().enumerate() {
+            let b: Vec<u8> = (0..*len).map(|_| { x = x.wrapping_mul(1664525).wrapping_add(1013904223); (x >> 24) as u8 }).collect();
+            std::fs::write(from.join(format!("{n}.dds")), b).unwrap();
+        }
+        println!("{} files, {:.0} MB", sizes.len(), sizes.iter().sum::<usize>() as f64 / 1e6);
+        for round in 0..3 {
+            for (what, copy) in [("plain", (|a, b| std::fs::copy(a, b)) as fn(&Path, &Path) -> std::io::Result<u64>), ("written through", copy_through)] {
+                let to = d.path().join(format!("{what} {round}"));
+                std::fs::create_dir(&to).unwrap();
+                let t = std::time::Instant::now();
+                for n in 0..sizes.len() { copy(&from.join(format!("{n}.dds")), &to.join(format!("{n}.dds"))).unwrap(); }
+                let copied = t.elapsed();
+                flush_dir(&to);
+                println!("{what}: {copied:.2?}, the folder {:.2?}", t.elapsed() - copied);
+                std::fs::remove_dir_all(&to).unwrap();
+            }
+        }
     }
 
     #[test]

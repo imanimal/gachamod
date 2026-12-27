@@ -66,28 +66,13 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .set-pergame.one :is(.set-pergame-h, .set-pergame-r) { grid-template-columns: 1fr auto; }
 .set-pergame-h { font-size: var(--t-small); color: var(--text-3); }
 .set-pergame-r { padding: var(--s-1) 0; }
-/* the setup page (Onboarding.tsx): the main view while no game is ready */
-.setup-page { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-4); max-width: 44rem; padding: 3rem 2.5rem; }
-/* game themes drop .page's top padding for their sticky page bar; this page has no bar, so it keeps its own */
-:root .page.setup-page { padding: 3rem 2.5rem; }
-.setup-page h1 { margin: 0; font-family: var(--font-display); font-size: var(--t-title); font-weight: 800; line-height: 1.15; }
-.setup-page > p { margin: 0; color: var(--text-2); line-height: 1.5; }
-.setup-wait { align-items: center; justify-content: center; max-width: none; min-height: 60%; }
-.setup-games { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }
-.setup-game { display: inline-flex; align-items: center; gap: var(--s-2); }
-.setup-go { margin-top: var(--s-2); }
 .setup-err { display: flex; flex-direction: column; gap: var(--s-2); }
 .setup-err p { color: var(--bad); }
 /* a pre keeps the browser's 1em margins: the column's gap spaces it like everything else */
-.setup-err .crash-msg, .setup-page > .crash-msg { margin: 0; }
+.setup-err .crash-msg { margin: 0; }
 .set-note > .setup-err { margin-bottom: var(--s-2); }
-.setup-run { display: flex; flex-direction: column; gap: var(--s-2); width: min(100%, 30rem); }
+.setup-run { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; margin-bottom: var(--s-3); }
 .setup-run .waiting { align-items: flex-start; padding: 0; }
-/* in Settings, Games it takes the note's place over the lists, with the note's space under it */
-.setup-run.is-compact { width: 100%; margin-bottom: var(--s-3); }
-.setup-note { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
-.setup-note > span { flex: 1; color: var(--text-2); }
-.setup-more { margin: 0; }
 /* a short window scrolls the body; its cards never squash and cut off their buttons */
 
 /* buttons beside a control in a row (Play it beside the opening screen's list), centred on the tallest */
@@ -148,6 +133,7 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 /* the rows' label column rule would stack the avatar over the name */
 .set-row > span.acct-user { flex-direction: row; align-items: center; }
 .acct-av { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.acct-ph { display: grid; place-items: center; background: var(--surface-2); color: var(--text-3); }
 .acct-user .hint { display: block; }
 
 /* ── Settings, Fun extras: the year card ── */
@@ -180,7 +166,7 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .check-seen.ok > .i { color: var(--accent-ink); }
 .check-game .waiting { padding: 0; }
 
-/* the Mods layouts (FormatPicker.tsx): Settings, Appearance, the setup page and the first-start card. Each preview is
+/* the Mods layouts (FormatPicker.tsx): Settings, Appearance, and the first start. Each preview is
    a miniature drawn with boxes in the theme's colours; the accent marks what is picked in it */
 .set-format { display: flex; flex-direction: column; gap: var(--s-1); padding-bottom: var(--s-4); border-bottom: 1px solid var(--line); }
 .set-format .fmt-picker { margin-top: var(--s-2); }
@@ -212,22 +198,37 @@ button.set-folder-p:hover { color: var(--text); text-decoration: underline; }
 .fmt-picker.is-small { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .fmt-picker.is-small .fmt-prev { height: 4rem; }
 .fmt-picker.is-small .fmt-card-t { padding: var(--s-2) var(--s-3); font-size: var(--t-small); }
-/* the first-start card: bottom left of the view, since the toasts take the bottom right. It scrolls rather than run
-   under the title bar in a short window */
-.fmt-intro { position: fixed; left: calc(var(--side-w, 15.75rem) + 1.2rem); bottom: 1.2rem; z-index: 40; width: min(27rem, calc(100vw - var(--side-w, 15.75rem) - 2.4rem));
-  max-height: calc(100vh - var(--title-h, 3rem) - 2.4rem); overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-4); border-radius: var(--radius);
-  background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow-lg); }
-[data-sidebar="right"] .fmt-intro { left: 1.2rem; }
-.fmt-intro p { margin: 0; }
-.fmt-intro .fmt-picker { margin: var(--s-1) 0; }
-.fmt-intro-a { justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); }
-/* the first start's Mods for adults switch, on one line with its name */
-.first-adult { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2); }
-/* the language list at the first start: the card's first button, and the setup page's top right */
-.first-lang { display: flex; align-items: center; gap: var(--s-2); color: var(--text-3); }
-.first-lang .field { width: auto; }
-.fmt-intro-a .first-lang { margin-right: auto; }
-.first-lang-row { display: flex; justify-content: flex-end; width: 100%; }
-.setup-format { display: flex; flex-direction: column; gap: var(--s-3); width: 100%; margin-top: var(--s-4); }
-.setup-format h2 { margin: 0; font-family: var(--font-display); font-size: 1.15rem; font-weight: 750; }
+
+/* the question before the mod loader is set up (PakLoader.tsx) */
+.pak-ask .dialog-b > * + * { margin-top: .75rem; }
+.set-rows + .note { margin-top: .6rem; }
+
+/* ReShade (ReShade.tsx): the step in XXMI Launcher, and the packs of effects */
+.rs-step { display: grid; gap: var(--s-2); justify-items: start; margin-top: var(--s-3); padding: var(--s-3); border-radius: var(--radius); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.rs-step p, .rs-step ol { margin: 0; }
+.rs-step ol { display: grid; gap: var(--s-2); padding-left: 1.3rem; }
+.rs-path { margin-top: var(--s-1); flex-wrap: wrap; }
+.rs-path code { padding: .3rem .5rem; border-radius: var(--radius-xs); background: var(--bg-2); overflow-wrap: anywhere; font-size: var(--t-small); }
+.rs-effects { display: grid; gap: var(--s-1); margin-top: var(--s-3); justify-items: start; }
+.rs-effects > .sub-h, .rs-effects > .hint { margin: 0; }
+.rs-pack { display: flex; align-items: center; gap: var(--s-3); width: 100%; padding: var(--s-1) 0; }
+.rs-pack > .toggle { flex: 1; min-width: 0; }
+.rs-pack > .hint { white-space: nowrap; }
+#reshade .note, #optiscaler .note { margin-top: var(--s-3); }
+
+/* the licences (Licences.tsx): the search stays put and the list under it scrolls */
+.lic .dialog-b { display: flex; flex-direction: column; gap: var(--s-3); height: 44rem; overflow: hidden; scrollbar-gutter: auto; padding-right: var(--inset-dialog); }
+.lic .search { flex: none; }
+.lic-list { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.lic section > .hint { margin: 0 0 var(--s-2); }
+.lic ul { margin: 0; padding: 0; list-style: none; }
+.lic li { border-bottom: 1px solid var(--line); }
+.lic-row { display: flex; align-items: baseline; gap: var(--s-3); width: 100%; padding: var(--s-2) var(--s-1); text-align: start; cursor: pointer; border-radius: var(--radius-xs); }
+.lic-row:hover { background: var(--surface-2); }
+.lic-row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lic-row > .muted { font-size: var(--t-small); text-align: end; }
+.lic-row > .i { flex: none; align-self: center; transition: transform var(--dur-fast) var(--ease); }
+.lic-row.open > .i { transform: rotate(180deg); }
+.lic-more { display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-1) var(--s-1) var(--s-4); }
+.lic-more p { margin: 0; }
+.lic-more pre { width: 100%; margin: 0; padding: var(--s-3); border-radius: var(--radius-sm); background: var(--bg-2); font-size: .78rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

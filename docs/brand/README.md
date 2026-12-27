@@ -10,8 +10,8 @@ node docs/brand/render.mjs --keep zzz      renders from the captures already the
 node docs/brand/render.mjs --serve         the cards page, to work on one: http://localhost:1452/docs/brand/cards.html
 ```
 
-Run it before a release, then look at `out/sheet-en.jpg`, `out/sheet-zh.jpg` and `out/thumbs.jpg` (the covers at
-GameBanana's list size). It ends with an error and
+Run it before a release, then `node docs/brand/covers.mjs use g` for the covers. Look at `out/sheet-en.jpg`, `out/sheet-zh.jpg` and
+`covers/sheet.jpg` (the covers, also at GameBanana's list size). It ends with an error and
 a list when a capture failed or a card's title or line touches the app's picture. Cards that left the lists are deleted.
 
 | File | What it is |
@@ -19,6 +19,7 @@ a list when a capture failed or a card's title or line touches the app's picture
 | `cards.mjs` | every card: words, games and their card lists (`KINDS`), and which part of which capture each shows |
 | `cards.html`, `cards.css`, `cards.js` | the one template that draws them |
 | `render.mjs` | takes the pictures of the cards and makes the contact sheets |
+| `covers.mjs`, `covers.js`, `covers-app.mjs` | the covers, first picture of each GameBanana page, in several editions. `node docs/brand/covers.mjs use g` puts the one in use into the galleries. Again after `render.mjs`, which still draws older covers |
 | `capture.mjs` | takes the pictures of the app from the browser demo, into `captures/` (not in git) |
 | `mods.mjs`, `mods.json` | the GameBanana mods the pictures may show, picked by eye |
 | `shown.mjs` | asks the page whose mods are on screen when a picture is taken, and keeps the answer in `shown.json` next to the pictures. This folder's `shown.json` is for the banner here, `out/` and `site/public/og.png` |

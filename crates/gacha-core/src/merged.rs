@@ -403,10 +403,7 @@ fn split_with(db: &Db, game: &str, m: &crate::model::ModEntry, dir: &Path, curre
         if to.exists() { return Err(Error::Invalid(format!("{} is already there. Check the mod's folder", rel_of(&dir, to)))); }
     }
 
-    let base = library::read_sidecar(&dir).unwrap_or_else(|| crate::model::Sidecar {
-        id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), source: m.source.clone(),
-        version: m.version.clone(), installed_at: m.installed_at, tags: m.tags.clone(), nsfw: m.nsfw, ..Default::default()
-    });
+    let base = library::sidecar_of_entry(&dir, m)?;
     let mut sidecars: Vec<(PathBuf, crate::model::Sidecar)> = Vec::new();
     for (i, (f, v)) in p.found.iter().zip(&p.info.variants).enumerate() {
         let Some(folder) = &f.folder else { continue };

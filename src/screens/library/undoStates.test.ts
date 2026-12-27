@@ -73,7 +73,7 @@ describe("Undo and Redo of everything that turns mods on or off", () => {
       await thereAndBack(async () => keepBoth(GAME, await mod(ELLEN[2]!)));
     });
 
-    it("Wear, the default outfit and Shuffle outfits", async () => {
+    it("Wear, Turn all off and Shuffle outfits", async () => {
       const [a, b, c] = await Promise.all(ELLEN.map(mod));
       await thereAndBack(async () => changeStates(GAME, "x", [c!.id], [a!.id], await list()));
       await thereAndBack(async () => changeStates(GAME, "x", [], [a!.id, b!.id], await list()));
@@ -136,7 +136,6 @@ describe("Undo and Redo of everything that turns mods on or off", () => {
 
     it("a new mod that turned on by itself", async () => {
       const m = await mod(ELLEN[2]!);
-      await settings.set("mods.enableNew.asked", "1");
       await thereAndBack(() => afterInstall("Installed Ellen - Back to Black for Ellen Joe", GAME, [m.id]));
     });
 
@@ -210,19 +209,27 @@ describe("Undo and Redo of everything that turns mods on or off", () => {
     });
   });
 
-  it("a removed mod that has to download again comes back as it was, not as a new mod", async () => {
+  it("a removed mod is back at once for ten minutes, and later downloads again: as it was, not as a new mod", async () => {
     await live.setAll(GAME, false);
     await settings.set("trash.days", "0");
     const { demoDb } = await import("../../lib/demo/db");
-    vi.spyOn(await import("../../lib/gamebanana"), "queueLatest").mockResolvedValue({ id: 1 } as never);
+    const again = vi.spyOn(await import("../../lib/gamebanana"), "queueLatest").mockResolvedValue({ id: 1 } as never);
+    const now = Date.now;
+    let ahead = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
     const ids = await Promise.all(ELLEN.map(async (n) => (await mod(n)).id));
     await library.setEnabled(GAME, ids.slice(0, 2), true, false);
     await library.setEnabled(GAME, ids.slice(2), false);
     // one that was on next to another outfit, and one that was off
     for (const name of [ELLEN[0]!, ELLEN[2]!]) {
       const m = await mod(name), before = await picture();
+      await thereAndBack(() => removeMods(GAME, [m]));
+      expect(again).not.toHaveBeenCalled();
       await removeMods(GAME, [m]);
+      ahead += 601_000;
       await undo();
+      expect(again).toHaveBeenCalledTimes(1);
+      again.mockClear();
       expect(await mod(name)).toBeUndefined();
       // the installer puts a mod back turned off, under its old id
       demoDb.mods.get(GAME)!.unshift({ ...m, enabled: false });
@@ -232,10 +239,30 @@ describe("Undo and Redo of everything that turns mods on or off", () => {
     // the player stops that download and installs the mod again later: a new one, so it turns on
     const m = await mod(ELLEN[2]!), { queue } = await import("../../lib/api");
     await removeMods(GAME, [m]);
+    ahead += 601_000;
     await undo();
     vi.spyOn(queue, "get").mockResolvedValue({ items: [{ id: 1, state: "cancelled" }] } as never);
     demoDb.mods.get(GAME)!.unshift({ ...m, enabled: false });
     await afterInstall("Installed Ellen - Back to Black for Ellen Joe", GAME, [m.id]);
     expect((await mod(ELLEN[2]!)).enabled).toBe(true);
+  });
+});
+
+describe("a file put in the place of another one", () => {
+  it("changes places with it on Undo and Redo, on or off and with what the player set since", async () => {
+    const { demoDb } = await import("../../lib/demo/db"), { demoReplaced } = await import("../../lib/demo/library"), { sayNowUsing } = await import("./afterInstall");
+    const old = await mod(ELLEN[1]!), file = async () => (await mod(ELLEN[1]!)).source!.fileName;
+    const put = (m: ModEntry) => demoDb.mods.set(GAME, demoDb.mods.get(GAME)!.map((x) => (x.id === m.id ? m : x)));
+    put({ ...old, source: { ...old.source!, fileName: "outfit.zip" } });
+    const was = await mod(ELLEN[1]!);
+    put({ ...was, source: { ...was.source!, fileName: "weapon.zip" } });
+    await sayNowUsing("Now using weapon.zip", { game: GAME, modId: old.id }, { trash: demoReplaced(was), file: "weapon.zip" });
+    expect(entries()[0]!.label).toBe("Switched to weapon.zip");
+    expect(await undo()).toBe(true);
+    expect([await file(), (await mod(ELLEN[1]!)).enabled]).toEqual(["outfit.zip", was.enabled]);
+    expect(await redo()).toBe(true);
+    expect(await file()).toBe("weapon.zip");
+    expect(await undo()).toBe(true);
+    expect(await file()).toBe("outfit.zip");
   });
 });

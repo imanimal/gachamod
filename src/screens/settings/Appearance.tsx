@@ -43,10 +43,10 @@ const LIGHT_NATIVE = THEMES.filter((th) => th.native === "light" && !th.hidden).
 /** The light-native themes as a list in the user's language ("Wuthering Waves and Endfield"). */
 const lightNative = () => new Intl.ListFormat(lang, { type: "conjunction" }).format(LIGHT_NATIVE);
 const modeOptions = (): Array<{ value: SchemeMode; label: string; icon?: "moon" | "sun" | "controller"; title?: string }> => [
-  { value: "game", label: t("Match the game"), icon: "controller", title: t("Light or dark like each game's menus: {themes} light, the rest dark", { themes: lightNative() }) },
+  { value: "system", label: t("System"), title: t("Dark or light as Windows is set") },
   { value: "dark", label: t("Dark"), icon: "moon", title: t("Every theme dark") },
   { value: "light", label: t("Light"), icon: "sun", title: t("Every theme light") },
-  { value: "system", label: t("System"), title: t("Dark or light as Windows is set") },
+  { value: "game", label: t("Match the game"), icon: "controller", title: t("Light or dark like each game's menus: {themes} light, the rest dark", { themes: lightNative() }) },
 ];
 
 /** The theme for the current game, its accent, and light or dark. */

@@ -11,7 +11,7 @@ const addFor = (size: number) => Math.max(0, (size <= 14 ? 1.2 : size < 22 ? 1.3
 export function Icon({ name, size, className = "", title }: { name: IconName; size?: number; className?: string; title?: string }) {
   const solid = SOLID[name];
   return (
-    <svg className={`i${solid ? " has-solid" : ""} ${className}`.trim()} viewBox="0 0 256 256" aria-hidden={title ? undefined : true}
+    <svg className={`i${solid ? " has-solid" : ""} ${className}`.trim()} data-i={name} viewBox="0 0 256 256" aria-hidden={title ? undefined : true}
       role={title ? "img" : undefined}
       style={size ? ({ width: size, height: size, "--i-add": `${addFor(size).toFixed(2)}px` } as React.CSSProperties) : undefined}>
       {title && <title>{title}</title>}

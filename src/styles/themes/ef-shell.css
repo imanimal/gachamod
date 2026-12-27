@@ -69,7 +69,7 @@
     animation: efArrow var(--dur-slow) linear; }
   .nv.on .i, .nv.on .nv-t::before { color: var(--on-accent); }
   .nv-b { border-radius: 2px; background: #f4f4f4; color: #111; font-weight: 700; }
-  .nv.on .nv-b { background: #111; color: var(--acc-text, var(--acc)); }
+  .nv.on .nv-b:not(.t-bad) { background: #111; color: var(--acc-text, var(--acc)); }
   .nv-b.t-bad { background: #c8323a; color: #fff; }
   .nv-b.t-run { background: var(--lime); color: #111; }
   .nv-b.t-run:empty { border-radius: 1px; }
@@ -83,7 +83,6 @@
   .side-deco-m::before { content: "[ "; } .side-deco-m::after { content: " ]"; }
   .side-deco .glyphs { flex: none; position: relative; height: 8px; }
   .side-deco .glyphs.rev { display: none; }
-  .side-foot { margin-top: 0; }
 
   /* the game, the profiles and the folded rail */
   .side-game-cur { border-radius: 4px; background: #262626; box-shadow: 0 0 0 1px rgb(255 255 255 / .08), inset 3px 0 0 var(--g-accent, var(--acc)); }
@@ -149,14 +148,13 @@
   .play .ibtn.play-more::before { display: none; }
   .play .ibtn.play-more:hover:not(:disabled), .play .ibtn.play-more.on { background: var(--acc); color: var(--on-accent); box-shadow: none; outline-color: transparent; }
   .play .ibtn.play-more:focus-visible, &.kbd .play .ibtn.play-more:focus { outline: 2px solid var(--ring); }
-  .play.running .play-btn:disabled { color: #111; background: var(--stripes); background-size: 34px 34px; animation: efMarch 1.2s linear infinite; outline: 1px solid var(--lime); font-size: 1em; letter-spacing: .02em; text-transform: none; }
-  .play.running .play-btn .btn-t { background: var(--lime); padding: .15rem .5rem; border-radius: 2px; }
-  .play.running .play-btn > .i:first-child { background: #111; color: var(--lime); --i-solid: 0; }
-  .play.running .ibtn.play-more:not(:hover, .on) { background: #2b2b2b; color: var(--lime); }
+  .play.running .play-btn.is-on { color: #fff; background: repeating-linear-gradient(135deg, var(--ink) 0 6px, #d03a42 6px 12px); background-size: 34px 34px; animation: efMarch 1.2s linear infinite; outline: 1px solid #d03a42; font-size: 1em; letter-spacing: .02em; text-transform: none; }
+  .play.running .play-btn .btn-t { background: #c02f37; padding: .15rem .5rem; border-radius: 2px; }
+  .play.running .play-btn > .i:first-child { background: #111; color: #ff7a80; --i-solid: 0; }
+  .play.running .ibtn.play-more:not(:hover, .on) { background: #2b2b2b; color: #fff; }
   .play.starting .play-btn { background: var(--stripes); background-size: 34px 34px; animation: efMarch .8s linear infinite; font-size: 1em; letter-spacing: .02em; }
   .side .play:is(.starting, .running) .play-btn { padding-left: .8rem; }
   .play.starting .play-btn .btn-t { background: var(--acc); padding: .15rem .5rem; border-radius: 2px; }
-  .play-btn.play-setup { justify-content: center; font-size: .95em; text-transform: none; letter-spacing: 0; }
   .play-big .play-btn.btn { height: 3rem; }
   /* .ibtn: as specific as .play .ibtn.play-more above, so the disc matches the taller key */
   .play-big .ibtn.play-more { height: 3rem; width: 3rem; }
@@ -171,7 +169,7 @@
   .page-h::after { content: ""; position: absolute; left: .85rem; right: .85rem; bottom: 4px; height: 3px; color: rgb(255 255 255 / .22);
     background: linear-gradient(var(--acc) 0 0) 0 0 / 3.2rem 100% no-repeat, var(--ticks) 0 100% / auto 3px repeat-x; }
   .page-h-row { align-items: center; gap: .7rem; }
-  .page-h-t { display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
+  .page-h-t { display: flex; align-items: last baseline; gap: .9rem; flex-wrap: wrap; min-width: 10rem; }
   .page-h h1 { font-size: 1.3rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; gap: .55rem; line-height: 1; align-self: center; }
   .page-h h1 > span::before { content: "// "; color: #8d8d8d; letter-spacing: 0; }
   .page-h h1 .i { width: 1.8rem; height: 1.8rem; padding: .38rem; border-radius: 3px; background: var(--acc); color: var(--on-accent); box-shadow: none; --i-add: .15px; }

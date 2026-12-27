@@ -8,7 +8,10 @@
 
 .setup-view { display: grid; place-items: center; padding: var(--s-5) var(--s-6) var(--s-6); background: transparent; }
 .setup-card { width: min(100%, 42rem); }
+.setup-card.is-wide { width: min(100%, 52rem); }
 .setup-card > .panel-b { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-6) var(--s-7); }
+
+.setup-card.is-wide > .panel-b { gap: var(--s-3); padding-block: var(--s-5); }
 
 .setup-hero { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
 .setup-hero-t { min-width: 0; }
@@ -21,6 +24,7 @@
 .setup-h { margin: 0; font-family: var(--font-display); font-size: var(--t-title); font-weight: 800; line-height: 1.15; }
 .setup-sub { margin: var(--s-1) 0 0; color: var(--text-2); overflow-wrap: anywhere; }
 .setup-p { margin: 0; color: var(--text-2); max-width: 36rem; overflow-wrap: anywhere; }
+.setup-own { flex: 1; min-width: 0; max-width: none; }
 .setup-note.is-line { display: flex; align-items: center; gap: .4em; min-height: 2.1rem; }
 .setup-note { margin: 0; font-size: var(--t-small); color: var(--text-3); overflow-wrap: anywhere; }
 .setup-wait { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--text-2); }
@@ -51,7 +55,11 @@
 /* the games a fresh install asks about: plain tiles, the game's colour only as a small mark */
 .setup-games { display: grid; gap: var(--s-2); }
 .setup-games-h { justify-self: start; color: var(--text-2); }
-.setup-gms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+/* seven: four above, three wider ones below, so the rows end together */
+.setup-gms { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s-2); }
+/* three rows: 3, 3 and 2, wide enough for "Silver Palace" */
+.setup-gm { grid-column: span 4; }
+.setup-gm:nth-child(n + 7) { grid-column: span 6; }
 .setup-gm.card { flex-direction: row; align-items: center; gap: var(--s-2); min-width: 0; padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); }
 .setup-gm-mark { width: .6rem; height: .6rem; flex: none; border-radius: 50%; }
 .setup-gm-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

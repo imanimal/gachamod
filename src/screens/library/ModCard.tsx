@@ -5,9 +5,9 @@
 // both comes first among the badges (actions.ts, keepBoth). Owner: LIBRARY area.
 import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { GameId, ModEntry } from "../../lib/api";
-import type { ModHealth } from "../../lib/fixes";
 import type { HoldKind } from "../../lib/holds";
 import { reloadKeyOf } from "../../lib/store";
+import { goesTo } from "./goes";
 import { kindName, libKind } from "./kinds";
 import { Badge, IconButton, Toggle, formatBytes } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
@@ -17,8 +17,12 @@ import { keepBoth, openDetails, setFavourite, updateInQueue, useKeepBoth, useUpd
 import { useQueueStep } from "../browse/cardQueue";
 import { Preview, type NsfwMode, pictureOf } from "./Preview";
 import type { AdultInfo } from "../../lib/adult";
+import { useTrouble } from "../fixes/found";
+import { troubleLine } from "../fixes/words";
+import { openProblemOf } from "./problemsPlace";
 import { noteNameClick } from "./renaming";
 import { NameField, useRenameClick } from "../../ui/Rename";
+import { wordBreaks } from "../../ui/wordBreaks";
 import { stops, t, tn } from "../../lib/i18n";
 
 export interface ModCardProps {
@@ -31,7 +35,6 @@ export interface ModCardProps {
   adult: (m: AdultInfo) => NsfwMode;
   /** Show the character's name (off on a character's own page, where the creator shows instead). */
   showCharacter: boolean;
-  health?: ModHealth;
   /** The character's portrait, shown when the mod has no picture of its own. */
   portrait?: string | null;
   onOpen: (mod: ModEntry, e: MouseEvent) => void;
@@ -65,19 +68,11 @@ export function KindLink({ mod }: { mod: ModEntry }) {
   );
 }
 
-/** The broken-by-update mark's tip, with what the check found. */
-function brokenTip(health: ModHealth): string {
-  const text = health.needsAuthor ? t("Broken by a game update, and it needs an update from the author. Click for details")
-    : health.tried ? t("Broken by a game update, and the fixer didn't repair it. Click for details")
-    : health.status === "broken" || health.tool ? t("Broken by a game update. Click to see what can be tried")
-    : t("Broken by a game update, and gachamod can't fix it by itself. Click for details");
-  return health.reasons.length ? t("{text}: {reasons}", { text, reasons: stops(health.reasons) }) : text;
-}
-
-export const ModCard = memo(function ModCard({ game, mod, index, row, selected, adult, showCharacter, health, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held, open, renaming, onRename, onRenamed }: ModCardProps) {
+export const ModCard = memo(function ModCard({ game, mod, index, row, selected, adult, showCharacter, portrait, onOpen, onToggle, onMenu, onUpdate, tip, parentName, held, open, renaming, onRename, onRenamed }: ModCardProps) {
   const quiet = held === "ignore";
   const cls = ["card", "mod-card", row && "is-row", selected && "sel", !mod.enabled && "is-off"].filter(Boolean).join(" ");
-  const broken = health && (health.status === "broken" || health.status === "unfixable");
+  // it doesn't work in the game. A mod that is off only says so when a game update broke it
+  const trouble = useTrouble(game, mod.id), broken = trouble && (mod.enabled || trouble.health) ? trouble : null;
   const by = mod.source?.submitter;
   const live = useLiveCharacter(game, mod.id);
   const waiting = useLiveWaiting(game, mod.id);
@@ -100,7 +95,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         {renaming
           ? <NameField className="mod-card-name" value={mod.name} label={t("Mod name")} onDone={(n) => onRenamed?.(mod, n)} />
           : <span className="mod-card-name" title={t("{mod}. Double-click to rename (F2)", { mod: mod.name })} {...renameClick}
-              onClick={(e) => { renameClick.onClick(e); noteNameClick(mod.id); onOpen(mod, e); }}>{mod.name}</span>}
+              onClick={(e) => { renameClick.onClick(e); noteNameClick(mod.id); onOpen(mod, e); }}>{wordBreaks(mod.name)}</span>}
         <span className="mod-card-char">
           {showCharacter
             ? mod.character ? <CharLink game={game} name={mod.character} /> : <KindLink mod={mod} />
@@ -115,9 +110,9 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
             onClick={() => void keepBoth(game, mod)}><Icon name="layers" /><span className="badge-t">{t("Keep both")}</span></button>
         )}
         {broken && (
-          <button type="button" className={`mod-card-health mb-hp${health.status === "unfixable" ? " is-bad" : ""}`} aria-label={t("Broken by a game update")}
-            title={brokenTip(health)}
-            onClick={() => openDetails(mod)}>
+          <button type="button" className={`mod-card-health mb-hp${broken.health?.status === "broken" ? "" : " is-bad"}`} aria-label={t("Broken")}
+            title={stops([troubleLine(broken), t("Click to see what you can do")])}
+            onClick={() => openProblemOf(mod.id)}>
             <Icon name="warn" />
           </button>
         )}
@@ -145,15 +140,15 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
           <Badge tone="bad" icon="conflict" className="mb-cf" onClick={() => openDetails(mod, "conflicts")}
             title={mod.conflicts === 1 ? t("Changes the same parts as another mod that is on. Click to pick which one wins") : t("Changes the same parts as {n} other mods that are on. Click to pick which one wins", { n: mod.conflicts })}>{t("Conflict")}</Badge>
         )}
-        {mod.iniCount === 0 && !quiet && <Badge tone="warn" icon="warn" className="mb-ini" onClick={() => openDetails(mod, "files")} title={t("No .ini file found, so the game won't load it. Click to see the files")}>{t("No ini")}</Badge>}
+        {mod.goes && <Badge tone="muted" icon={goesTo(mod.goes).icon} className="mb-goes" onClick={() => openDetails(mod)} title={goesTo(mod.goes).title}>{goesTo(mod.goes).label}</Badge>}
+        {mod.iniCount === 0 && !mod.goes && !quiet && <Badge tone="warn" icon="warn" className="mb-ini" onClick={() => openDetails(mod, "files")} title={t("No .ini file found, so the game won't load it. Click to see the files")}>{t("No ini")}</Badge>}
+        {mod.code && <Badge tone="muted" icon="code" className="mb-ini" onClick={() => openDetails(mod, "files")} title={t("Brings a program or script that runs in the game. Click to see the files")}>{t("Program")}</Badge>}
         {(mod.parts ?? 0) > 0 && <Badge tone="muted" icon="layers" className="mb-parts" onClick={() => openDetails(mod, "parts")} title={t("Folders inside the mod that turn on and off separately. Click to switch them")}>{tn(mod.parts ?? 0, "{n} part", "{n} parts")}</Badge>}
         {mod.parent && parentName && <Badge tone="muted" icon="link" className="mb-sub" onClick={() => openDetails({ id: mod.parent! })}
           title={t("Turns on and off with {mod}. Click to open {mod}", { mod: parentName })}>{t("Sub-mod")}</Badge>}
         {mod.hasKeys && <Badge tone="muted" icon="key" className="mb-keys" onClick={() => openDetails(mod, "keys")} title={t("Has toggles or options. Click to see them")}>{t("Toggles")}</Badge>}
         {stillOn && <Badge tone="warn" icon="refresh" className="mb-live"
           title={t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) })}>{t("Still in game")}</Badge>}
-        {live && !waiting && !stillOn && <Badge tone="muted" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
-          title={t("Turning it on switches {name}'s skin in game without pressing {key}. Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Live")}</Badge>}
         {live && waiting && <Badge tone="warn" icon="swap" className="mb-live" onClick={() => openDetails(mod, "ingame")}
           title={t("gachamod couldn't switch {name}'s skin in game, so it changes after the game reloads mods ({key}). Click for the in-game options", { name: live, key: reloadKeyOf(game) })}>{t("Next reload")}</Badge>}
       </span>
@@ -161,7 +156,7 @@ export const ModCard = memo(function ModCard({ game, mod, index, row, selected, 
         <Toggle size="sm" checked={mod.enabled} onChange={(v, shift) => onToggle(mod, v, shift)} ariaLabel={mod.name}
           title={mod.enabled ? t("Turn off (Space)") : live ? t("Turn on (Space). Shift+click or Shift+Space shows it next to {name}'s skin instead of replacing it", { name: live })
             : mod.character ? t("Turn on (Space). Shift+click or Shift+Space turns it on next to {name}'s other mods without asking", { name: mod.character }) : t("Turn on (Space)")} />
-        <IconButton icon="more" size="sm" label={t("More actions (right-click or Shift+F10, X on a controller)")} className="mod-card-more" data-pad-x-target
+        <IconButton icon="more" size="sm" label={t("More actions (right-click or Shift+F10)")} className="mod-card-more" data-pad-x-target data-pad-tip="x" pad="x"
           onClick={(e) => onMenu(mod, e.currentTarget)} />
       </span>
     </div>

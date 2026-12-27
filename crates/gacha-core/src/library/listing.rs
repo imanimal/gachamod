@@ -16,9 +16,22 @@ pub(crate) struct Seen {
     /// A file's size and last write; 0 and 1970 for the rest.
     pub len: u64,
     pub time: SystemTime,
+    /// Online only: OneDrive (or another such program) downloads the file when something reads it.
+    pub away: bool,
     /// What a folder holds, once `deepen` has read it.
     pub inside: Listing,
 }
+
+/// FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN or _RECALL_ON_DATA_ACCESS.
+#[cfg(windows)]
+fn online_only(m: &fs::Metadata) -> bool { std::os::windows::fs::MetadataExt::file_attributes(m) & 0x44_1000 != 0 }
+#[cfg(not(windows))]
+fn online_only(_: &fs::Metadata) -> bool { false }
+
+/// A file that makes its folder a mod, or a part of one: an ini, live or turned off by name, or a set of a `.pak` mod.
+pub(super) fn is_mod_file(name: &str) -> bool { is_ini(name) || is_off_ini(name) || crate::paks::makes_mod(name) }
+/// A mod's folder for what goes beside the game's exe, with something in it (paks/code.rs).
+fn holds_code(d: &Seen) -> bool { d.name.eq_ignore_ascii_case(crate::paks::code::WIN) && d.inside.all.iter().any(|s| s.kind == Kind::Dir || crate::paks::code::guard::is_code(&s.name)) }
 
 #[derive(Debug, Default)]
 pub(crate) struct Listing { pub all: Vec<Seen>, whole: bool }
@@ -35,6 +48,7 @@ impl Listing {
                 name: e.file_name().to_string_lossy().into_owned(),
                 kind,
                 len: meta.as_ref().map_or(0, |m| m.len()),
+                away: meta.as_ref().is_some_and(online_only),
                 time: meta.and_then(|m| m.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH),
                 inside: Listing::default(),
             })
@@ -65,7 +79,7 @@ impl Listing {
     /// The folder as the walk over Mods needs it: whole when it looks like a mod, else only its own entries.
     pub fn for_walk(dir: &Path) -> Listing {
         let mut l = Listing::top(dir).unwrap_or_default();
-        if l.all.iter().any(|s| s.kind != Kind::Dir && (s.name == SIDECAR_FILE || is_ini(&s.name) || is_off_ini(&s.name))) { l.deepen(); }
+        if l.all.iter().any(|s| s.kind != Kind::Dir && (s.name == SIDECAR_FILE || is_ini(&s.name) || is_off_ini(&s.name) || crate::paks::makes_mod(&s.name))) { l.deepen(); }
         l
     }
 
@@ -111,7 +125,7 @@ impl Listing {
         fn walk(l: &Listing, f: &mut Facts, root: bool, off: bool) {
             for s in &l.all {
                 if s.kind == Kind::Dir { walk(&s.inside, f, false, off || is_disabled_name(&s.name)); }
-                if s.kind != Kind::File || s.name == SIDECAR_FILE || crate::shaders::is_compiled(&s.name) { continue; }
+                if s.kind != Kind::File || s.name.starts_with(SIDECAR_FILE) || s.name == PART_FILE || crate::shaders::is_compiled(&s.name) { continue; }
                 f.files += 1;
                 f.size += s.len;
                 if !off && is_ini(&s.name) && !is_disabled_name(&s.name) { f.inis += 1; }
@@ -134,7 +148,7 @@ impl Listing {
                     if depth == 0 && s.name.eq_ignore_ascii_case(HESTIA_OFF) { *off = true; continue; }
                     if !is_disabled_name(&s.name) && !skip_dir(&s.name) && !walk(&s.inside, off, depth + 1) { return false; }
                 } else if is_off_ini(&s.name) { *off = true; }
-                else if is_ini(&s.name) { return false; }
+                else if is_ini(&s.name) || crate::paks::makes_mod(&s.name) { return false; }
             }
             true
         }
@@ -142,19 +156,25 @@ impl Listing {
         walk(self, &mut off, 0) && off
     }
 
+    /// A mod's file is in the folder or below it.
+    pub fn holds_mod(&self) -> bool {
+        fn look(l: &Listing, depth: u32) -> bool {
+            depth <= 8 && l.all.iter().any(|s| match s.kind {
+                Kind::File => is_mod_file(&s.name),
+                Kind::Dir => !skip_dir(&s.name) && (look(&s.inside, depth + 1) || holds_code(s)),
+                Kind::Link | Kind::Other => false,
+            })
+        }
+        look(self, 0)
+    }
+
     /// The folders inside a mod that are parts of it (parts.rs): the ones with an ini (live or turned off by name) in
     /// them or below. With only one and no ini next to it, that folder is the whole mod, and the parts are the ones in
     /// it. None when there's nothing to choose between.
     pub fn part_folders(&self) -> Vec<&Seen> {
-        fn holds_ini(l: &Listing, depth: u32) -> bool {
-            depth <= 8 && l.all.iter().any(|s| match s.kind {
-                Kind::File => is_ini(&s.name) || is_off_ini(&s.name),
-                Kind::Dir => !skip_dir(&s.name) && holds_ini(&s.inside, depth + 1),
-                Kind::Link | Kind::Other => false,
-            })
-        }
-        let found: Vec<&Seen> = self.dirs().filter(|d| !skip_dir(&d.name) && holds_ini(&d.inside, 0)).collect();
-        let root_ini = self.all.iter().any(|s| s.kind == Kind::File && is_ini(&s.name) && !is_disabled_name(&s.name));
+        // a version of a mod with programs is a folder with its `Win64` in it (paks/code.rs)
+        let found: Vec<&Seen> = self.dirs().filter(|d| !skip_dir(&d.name) && !holds_code(d) && d.inside.holds_mod()).collect();
+        let root_ini = self.all.iter().any(|s| s.kind == Kind::File && (is_ini(&s.name) || crate::paks::makes_mod(&s.name)) && !is_disabled_name(&s.name));
         match found.as_slice() {
             [only] if !root_ini => if is_disabled_name(&only.name) { Vec::new() } else { only.inside.part_folders() },
             _ => found,

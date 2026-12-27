@@ -120,19 +120,20 @@ fn what_is_no_mod_stays_out_of_mods() {
         ("This mod is made for Endfield Framework (EFF)", &[("coat/mod.ini", "[Mod]\nformat=3\nid=coat\ncontrols=ini\n[Constants]\npersist $shape=0\n"), ("coat/state.ini", "[Values]\n$shape=0\n"), ("coat/materials/M_body.effres", "x"), ("coat/textures/body.dds", "x")]),
         ("This mod is made for Better Endfield", &[("coat.bem", "x")]),
         ("This mod is made for Timbre", &[("Coat/overtone.mod.toml", "x"), ("Coat/.overtone/built/main/blend.buf", "x"), ("Coat/Coat.dds", "x")]),
-        ("This mod is made for ZZAR", &[("Song/Song.zzar", "x"), ("Song/WEM/132106366.wem", "x")]),
-        ("This file is for ReShade", &[("Nice Colors.ini", "PreprocessorDefinitions=\nTechniques=Bloom@Bloom.fx\n[Bloom.fx]\nAmount=1\n")]),
-        ("This file is for ReShade", &[("Camera.addon64", "x"), ("CameraReShade.ini", "[Diagnostic]\nTrace=0\n")]),
+        ("This mod goes into the game's folder, and gachamod doesn't know where that is", &[("Song/Song.zzar", "x"), ("Song/WEM/132106366.wem", "x")]),
+        ("This is an add-on for ReShade, a program", &[("Camera.addon64", "x"), ("CameraReShade.ini", "[Diagnostic]\nTrace=0\n")]),
         ("This is a settings file for the game itself (Engine.ini)", &[("Engine.ini", "[/Script/Engine.RendererSettings]\nr.Shadow=1\n")]),
         ("This is a settings file for the game itself (DeviceProfiles.ini)", &[("DeviceProfiles.ini", "[Windows_Highest DeviceProfile]\nCVars=r.Streaming.PoolSize=0\n")]),
         ("It only has files for editing the mod", &[("Coat/Coat.blend", "x"), ("Coat/Body.dds", "x"), ("Coat/hash.json", "x")]),
         ("It only has files for editing the mod", &[("dump/000017-ib=1dc2e4a0-vs=4b25465daccfde2a-ps=863b0d5a66f6b97e.txt", "x"), ("dump/000017-ps-t0=16fe9344-vs=4b25465daccfde2a.dds", "x")]),
-        ("This is a program or script", &[("fix_all_21.exe", "x")]),
+        ("This program repairs mods after a game update", &[("fix_all_21.exe", "x")]),
         ("This is a program or script", &[("Patcher/start.py", "x"), ("Patcher/Lib/numpy/mlib.ini", "[meta]\nname=mlib\n"), ("Patcher/Lib/python3.dll", "x")]),
         ("This is a program or script", &[("Plugin/build.ps1", "x"), ("Plugin/config.ini", "[Buttons]\nmap = Y\n"), ("Plugin/src/main.cpp", "x")]),
         ("These files are for the game's own folder", &[("Emu_P.pak", "x"), ("howtomod.txt", "x")]),
         ("Inside is d3dx.ini", &[("d3dx.ini", "[Loader]\n")]),
         ("These textures are for Special K", &[("Angel/Uncompressed_86FC8B79.dds", "x"), ("Angel/20C51FF8.dds", "x")]),
+        ("This is a look for XXMI Launcher's own window", &[("Look/Themes/background-image-zzmi.webp", "x"), ("Look/custom-tkinter-theme.json", "{}")]),
+        ("Only a text file inside. The mod itself is on mega.nz.", &[("link.txt", "here: https://mega.nz/file/abc#def.\nthanks")]),
         ("Only pictures inside", &[("Icons/one.ico", "x"), ("readme.txt", "x")]),
         ("Only a text file inside", &[("Download here.txt", "x")]),
         ("This is a copy of the mod loader with the author's own shaders in it (030237590a8b4be7-vs_replace.txt), not a mod", &[("Glasses/d3dx.ini", "[Loader]\n"), ("Glasses/d3d11.dll", "x"),
@@ -141,7 +142,7 @@ fn what_is_no_mod_stays_out_of_mods() {
             ("MyMI/Devs/References.ini", "[TextureOverrideA]\nhash = 11112222\nthis = null\n"), ("MyMI/Mods/BufferValues/HealthBar.ini", "[Constants]\n$x = 1\n")]),
     ];
     for (line, files) in cases {
-        assert!(!holds_a_mod(&staged(&data, files)), "{line}");
+        assert!(!holds_a_mod("zzz", &staged(&data, files)), "{line}");
         let o = install(&db, &data, &page("Some Page", 8), files);
         assert!(o.installed.is_empty() && o.elsewhere.as_deref().is_some_and(|l| l.starts_with(line)), "{line}: {:?}", o.elsewhere);
         assert_eq!(o.notes.last(), o.elsewhere.as_ref());
@@ -205,7 +206,7 @@ fn textures_go_into_the_mod_they_are_for() {
     let before = fs::read_dir(&mods).unwrap().count();
     let add = InstallMeta { needs: vec![NeededMod { id: 30, name: "Some Coat".into(), ..Default::default() }], ..page("Coat in Red", 31) };
     let o = install(&db, &data, &add, &[("CoatBodyDiffuse.dds", "x")]);
-    assert_eq!(o.elsewhere.as_deref(), Some("These files go into Some Coat, a mod you don't have. Install that one first, then this one again"));
+    assert_eq!(o.elsewhere.as_deref(), Some("These files go into Some Coat, a mod you don't have. Once that one is in, this follows by itself"));
     assert_eq!(o.next, Some(NextStep::GetMod { id: 30, name: "Some Coat".into() }));
     assert_eq!(fs::read_dir(&mods).unwrap().count(), before);
     assert_eq!(backups_of(&db, &m.id).len(), 2);
@@ -223,34 +224,41 @@ fn textures_go_into_the_mod_they_are_for() {
     assert_eq!((o.replaced_in.map(|m| m.id), read("Eyes t=52c18227.dds").as_str()), (Some(m.id.clone()), "light"));
 }
 
-/// Sound files named after the game's own folder: only the button puts them there, and Undo takes them out again.
+/// Real pages of Genshin Impact, a folder for each with the main file's id lower than the other one's: that one waits for the main
+/// file and then goes into it.
 #[test]
-fn game_files_go_in_the_games_folder_when_asked() {
-    use std::io::Write as _;
-    let t = Tmp::new("treegame");
-    let (mods, game, data) = (t.0.join("Mods"), t.0.join("Games"), t.0.join("data"));
-    let db = test_db(&mods);
-    fs::create_dir_all(game.join("Rail_Data/Audio")).unwrap();
-    fs::write(game.join("Rail_Data/Audio/Music0.pck"), "old song").unwrap();
-    fs::write(game.join("ZenlessZoneZero.exe"), "x").unwrap();
-    let paths = crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into_owned()), game_dir: Some(game.to_string_lossy().into_owned()), ..Default::default() };
-    crate::games::save_paths(&db.lock().unwrap(), "zzz", &paths).unwrap();
-    let files = [("Song/Rail_Data/Audio/Music0.pck", "new song"), ("Song/Rail_Data/Audio/Music9.pck", "more"), ("Song/readme.txt", "x")];
-    let o = install(&db, &data, &page("New Song", 40), &files);
-    assert_eq!(o.next, Some(NextStep::GameFolder));
-    assert_eq!(fs::read_to_string(game.join("Rail_Data/Audio/Music0.pck")).unwrap(), "old song");
+#[ignore = "needs downloads: GACHAMOD_REAL_PAGES=<folder>"]
+fn real_pages_with_a_file_beside_the_main_one() {
+    let t = Tmp::new("treereal");
+    let mods = t.0.join("Mods");
+    let (db, data) = (test_db(&mods), t.0.join("data"));
+    crate::games::save_paths(&db.lock().unwrap(), "gi", &crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+    for p in entries(Path::new(&std::env::var_os("GACHAMOD_REAL_PAGES").expect("the folder"))) {
+        let (files, meta) = (entries(&p), InstallMeta { others: true, ..page("Real", name_of(&p).parse().unwrap()) });
+        let put = |f: &Path| { let s = stage_any(&data, f).unwrap(); (over_its_main(&db, "gi", &s, &meta), place_all(&db, &data, "gi", &s, &meta).unwrap()) };
+        let beside = stage_any(&data, &files[1]).unwrap();
+        assert!(over_its_main(&db, "gi", &beside, &meta), "{p:?}");
+        let (first, main) = put(&files[0]);
+        assert!(!first && main.installed.len() == 1, "{main:?}");
+        let (again, o) = put(&files[1]);
+        println!("{p:?}: {:?} {:?}", o.notes, o.needs_choice.as_ref().map(Vec::len));
+        assert!(!again && o.installed.is_empty() && o.replaced_in.is_some_and(|m| m.id == main.installed[0].id));
+    }
+}
 
-    let zip = t.0.join("song.zip");
-    let mut z = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
-    for (n, b) in files { z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(b.as_bytes()).unwrap(); }
-    z.finish().unwrap();
-    let (line, backup) = put_in_game(&db, &data, "zzz", &zip, "New Song").unwrap();
-    assert_eq!(line, "Put 2 files in the game's folder. Restart the game to load them");
-    assert_eq!(fs::read_to_string(game.join("Rail_Data/Audio/Music0.pck")).unwrap(), "new song");
-    assert!(game.join("Rail_Data/Audio/Music9.pck").is_file() && !game.join("readme.txt").exists());
-    crate::backups::restore(&db.lock().unwrap(), &backup).unwrap();
-    assert_eq!(fs::read_to_string(game.join("Rail_Data/Audio/Music0.pck")).unwrap(), "old song");
-    assert!(!game.join("Rail_Data/Audio/Music9.pck").exists());
+/// A file from anywhere, dropped on the wrong game: nothing goes in, and the button installs it in its own.
+#[test]
+fn a_mod_for_another_game() {
+    let t = Tmp::new("treeother");
+    let mods = t.0.join("Mods");
+    let (db, data) = (test_db(&mods), t.0.join("data"));
+    let of = |g: &str, n: usize| crate::live::who::table(g).looks.iter().flat_map(|l| l.hashes.first()).take(n).enumerate().map(|(i, h)| format!("[TextureOverrideA{i}]\nhash = {h}\nhandling = skip\n")).collect::<String>();
+    let dropped = InstallMeta { name: Some("Coat".into()), ..Default::default() };
+    let o = install(&db, &data, &dropped, &[("Coat/a.ini", &of("gi", 3))]);
+    assert_eq!((o.elsewhere.as_deref(), o.next), (Some("This mod is for Genshin Impact, so it does nothing in Zenless Zone Zero"), Some(NextStep::OtherGame { game: "gi".into() })));
+    assert!(fs::read_dir(&mods).unwrap().next().is_none());
+    // too few to tell, one that has both games, and one from a page of this game go in
+    for (meta, ini) in [(&dropped, of("gi", 2)), (&dropped, of("gi", 3) + &of("zzz", 1)), (&page("Coat", 5), of("gi", 3))] { assert_eq!(install(&db, &data, meta, &[("Coat/a.ini", &ini)]).installed.len(), 1); }
 }
 
 /// An update with only a new ini goes into the mod it updates, whatever its name, and the old ini makes room. Undo brings it
@@ -268,7 +276,7 @@ fn an_ini_on_its_own_goes_into_its_mod() {
     let s = staged(&data, &[("coat 4.6 fix/merged.ini", &new)]);
     assert_eq!(holds(&db, "zzz", &s, &update), Holds::AddOn);
     let o = place(&db, &data, "zzz", &s, &update, &[]).unwrap();
-    assert!(o.installed.is_empty() && o.elsewhere.as_deref().is_some_and(|l| l.contains("main file first")), "{:?}", o.elsewhere);
+    assert!(o.installed.is_empty() && o.elsewhere.as_deref().is_some_and(|l| l.contains("main file is in")), "{:?}", o.elsewhere);
     // for a mod of another page, it names that one
     let edit = InstallMeta { needs: vec![NeededMod { id: 50, name: "Coat".into(), required: true }], ..page("Longer Coat", 51) };
     let o = install(&db, &data, &edit, &[("merged.ini", &new)]);
@@ -525,7 +533,7 @@ fn a_fix_asks_when_it_could_be_for_another_mod() {
     // unless the file is called like one of the page's links
     let file = |ids: &[u64], file: &str| { let m = InstallMeta { others: true, ..needs(ids) }; InstallMeta { source: m.source.map(|s| crate::model::ModSource { file_name: Some(file.into()), ..s }), ..m } };
     let o = put_now(&db, &data, &file(&[90, 97], "toggles.zip"), &ini, &[]);
-    assert!(!o.home && o.replaced_in.is_none() && o.elsewhere.as_deref().is_some_and(|l| l.contains("main file first")), "{o:?}");
+    assert!(!o.home && o.replaced_in.is_none() && o.elsewhere.as_deref().is_some_and(|l| l.contains("main file is in")), "{o:?}");
     assert_eq!(asks(&file(&[90, 97], "ellen_night_dress_ini_4724c.zip"), &ini), ["Ellen Night Dress", "Ellen Sakura Dress v1.1(2.5fix)"]);
     // one link: that one, though another has all of the files too
     let o = put_now(&db, &data, &file(&[97], "ellen_night_dress_ini_4724c.zip"), &ini, &[]);

@@ -107,7 +107,7 @@ function preview(m: ExtManifest, files: number | null, make: () => Promise<Insta
     summary: `${m.name} ${m.version}`,
     text: m.description ? [m.description] : [],
     rows: [{ title: t("What it adds"), lines: adds }],
-    asks: { p: m.permissions, had: agreedKeys(before) },
+    asks: { of: m, had: agreedKeys(before) },
     skipped: [], links: [],
     applyLabel: before ? t("Change it") : t("Make it"),
     applyTip: before ? t("Puts the new version in place of the old one. Undo brings it back") : t("Keeps the extension on this PC. gachamod asks before it can do anything"),

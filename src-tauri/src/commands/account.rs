@@ -27,6 +27,12 @@ const UA_KEY: &str = "account.gbBrowser";
 /// The browser the session came from ("Firefox"), when it wasn't the sign-in window.
 const VIA_KEY: &str = "account.gbVia";
 
+fn lock(db: &gacha_core::db::Shared) -> Result<gacha_core::db::Guard<'_>> {
+    db.lock().map_err(|_| Error::Invalid("The app's database stopped responding. Restart gachamod".into()))
+}
+/// Who is signed in now.
+fn in_use(st: &AppState) -> Option<u64> { state_of(st).user.map(|u| u.id) }
+
 /// The default browser, when signing in can happen there: a Firefox-like one with a profile.
 fn browser_name() -> Option<String> {
     gb_browser::default_browser().filter(|b| !gb_browser::profiles_of(*b).is_empty()).map(|b| b.name.to_string())
@@ -38,11 +44,13 @@ fn state_of(st: &AppState) -> AccountState {
     let has_cookie = st.data_dir.join("gb-session.bin").is_file();
     let user = if has_cookie { db.as_ref().and_then(|d| d.setting_json::<GbUser>(USER_KEY).ok().flatten()) } else { None };
     let via = if user.is_some() { db.as_ref().and_then(|d| d.setting(VIA_KEY).ok().flatten()) } else { None };
-    AccountState { available, user, via, browser: browser_name() }
+    let accounts = db.as_ref().map(|d| acc::kept(d)).unwrap_or_default();
+    AccountState { available, user, via, browser: browser_name(), accounts }
 }
 
-/// Forget the session and tell the UI, so Settings shows Sign in.
+/// GameBanana doesn't take the session any more: forget it and tell the UI, so Settings shows Sign in. The member stays in the list.
 fn drop_session(app: &AppHandle, st: &AppState) {
+    if let (Some(u), Ok(d)) = (state_of(st).user, st.db.lock()) { acc::end_kept(&d, &st.data_dir, u.id); }
     acc::forget(&st.data_dir);
     if let Ok(d) = st.db.lock() { let _ = d.clear_setting(USER_KEY); let _ = d.clear_setting(VIA_KEY); }
     let _ = app.emit("gb-account", state_of(st));
@@ -53,15 +61,17 @@ fn drop_session(app: &AppHandle, st: &AppState) {
 fn save_session(app: &AppHandle, data_dir: &Path, db: &gacha_core::db::Shared, user: GbUser, header: &str, ua: &str, via: Option<&str>) -> std::result::Result<(), String> {
     acc::save_cookie(data_dir, header).map_err(|e| e.to_string())?;
     acc::set_user_agent(ua);
-    let available = if let Ok(d) = db.lock() {
+    let (available, accounts) = if let Ok(d) = db.lock() {
         let _ = d.set_setting_json(USER_KEY, &user);
+        let who = acc::Kept { user: user.clone(), ended: false, via: via.map(String::from), browser: ua.to_string() };
+        if let Err(e) = acc::keep(&d, data_dir, who, header) { gacha_core::logs::warn(format!("GameBanana sign-in: couldn't keep the account for switching: {e}")); }
         let _ = if ua.is_empty() { d.clear_setting(UA_KEY) } else { d.set_setting(UA_KEY, ua) };
         let _ = match via { Some(v) => d.set_setting(VIA_KEY, v), None => d.clear_setting(VIA_KEY) };
-        d.setting(ON_KEY).ok().flatten().as_deref() != Some("0")
-    } else { true };
+        (d.setting(ON_KEY).ok().flatten().as_deref() != Some("0"), acc::kept(&d))
+    } else { (true, vec![]) };
     let from = via.map(|v| format!(" with {v}'s session")).unwrap_or_default();
-    gacha_core::logs::info(format!("Signed in to GameBanana as member {}{from}", user.id));
-    let _ = app.emit("gb-account", AccountState { available, user: Some(user), via: via.map(String::from), browser: browser_name() });
+    gacha_core::logs::info(format!("Signed in to GameBanana{from}"));
+    let _ = app.emit("gb-account", AccountState { available, user: Some(user), via: via.map(String::from), browser: browser_name(), accounts });
     Ok(())
 }
 
@@ -83,7 +93,52 @@ fn check<T>(app: &AppHandle, st: &AppState, r: Result<T>) -> Result<T> {
 }
 
 #[tauri::command]
-pub async fn gb_account(st: State<'_, AppState>) -> Result<AccountState> { Ok(state_of(&st)) }
+pub async fn gb_account(st: State<'_, AppState>) -> Result<AccountState> {
+    let s = state_of(&st);
+    // someone who signed in before gachamod kept more than one
+    if let Some(u) = s.user.clone().filter(|u| !s.accounts.iter().any(|k| k.user.id == u.id)) {
+        if let (Some(header), Ok(d)) = (acc::load_cookie(&st.data_dir), st.db.lock()) {
+            let browser = d.setting(UA_KEY).ok().flatten().unwrap_or_default();
+            let _ = acc::keep(&d, &st.data_dir, acc::Kept { user: u, ended: false, via: s.via.clone(), browser }, &header);
+        }
+        return Ok(state_of(&st));
+    }
+    Ok(s)
+}
+
+/// Use another account that is signed in here. At once; whether GameBanana still takes its session is looked at after, and one it
+/// doesn't take shows as ended.
+#[tauri::command]
+pub async fn gb_switch(app: AppHandle, st: State<'_, AppState>, id: u64) -> Result<AccountState> {
+    let who = { let d = lock(&st.db)?; acc::kept(&d).into_iter().find(|k| k.user.id == id) }.ok_or_else(|| Error::Invalid(acc::SIGNED_OUT.into()))?;
+    let Some(header) = acc::kept_cookie(&st.data_dir, id) else {
+        if let Ok(d) = st.db.lock() { acc::end_kept(&d, &st.data_dir, id); }
+        return Err(Error::Invalid(acc::SIGNED_OUT.into()));
+    };
+    stop_wait();
+    save_session(&app, &st.data_dir, &st.db, who.user, &header, &who.browser, who.via.as_deref()).map_err(Error::Invalid)?;
+    let (app2, http, h) = (app.clone(), st.http.clone(), header.clone());
+    tauri::async_runtime::spawn(async move {
+        let st = app2.state::<AppState>();
+        match acc::whoami(&http, &h).await {
+            // a new name or picture
+            Ok(Some(u)) if u.id == id && in_use(&st) == Some(id) => { let _ = save_session(&app2, &st.data_dir, &st.db, u, &h, &who.browser, who.via.as_deref()); }
+            Ok(None) if in_use(&st) == Some(id) => drop_session(&app2, &st),
+            _ => {}
+        }
+    });
+    Ok(state_of(&st))
+}
+
+/// Sign one account out here, whether or not it is the one in use.
+#[tauri::command]
+pub async fn gb_forget_account(app: AppHandle, st: State<'_, AppState>, id: u64) -> Result<AccountState> {
+    if in_use(&st) == Some(id) { return gb_sign_out(app, st).await; }
+    { let d = lock(&st.db)?; acc::drop_kept(&d, &st.data_dir, id); }
+    let s = state_of(&st);
+    let _ = app.emit("gb-account", s.clone());
+    Ok(s)
+}
 
 /// Asked inside the sign-in page, so it goes with that window's own cookies and browser: is someone signed in, and
 /// who. Synchronous, since a script's promise doesn't come back through eval on Windows.
@@ -327,14 +382,14 @@ pub struct SignInRoute {
 
 /// Sign in to GameBanana: with a session a Firefox-like browser already has, else on GameBanana's page in the default
 /// browser when it's Firefox-like, else in the sign-in window. `here` goes straight to the window ("Sign in here
-/// instead", "Switch account"). The result arrives as the "gb-account" event, or "gb-login-closed" when the
+/// instead"), and `another` too, with nobody signed in there yet, for one more account beside the one in use. The result arrives as the "gb-account" event, or "gb-login-closed" when the
 /// window closes or the browser wait ends without one.
 #[tauri::command]
-pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>, here: Option<bool>) -> Result<SignInRoute> {
+pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>, here: Option<bool>, another: Option<bool>) -> Result<SignInRoute> {
     let window = SignInRoute { route: "window", browser: None };
-    if here == Some(true) {
+    if here == Some(true) || another == Some(true) {
         stop_wait();
-        open_window(&app, &st)?;
+        open_window(&app, &st, another == Some(true))?;
         return Ok(window);
     }
     if focus_open(&app) { return Ok(window); }
@@ -358,22 +413,22 @@ pub async fn gb_sign_in(app: AppHandle, st: State<'_, AppState>, here: Option<bo
             gacha_core::logs::warn(format!("GameBanana sign-in: couldn't watch {} for the sign-in", b.name));
         }
     }
-    open_window(&app, &st)?;
+    open_window(&app, &st, false)?;
     Ok(window)
 }
 
 /// Open GameBanana's login page in the sign-in window. Every GameBanana page the window finishes loading asks, inside
 /// the page, whether someone is signed in, and closing the window asks once more, so a sign-in that landed on any
 /// page counts.
-fn open_window(app: &AppHandle, st: &AppState) -> Result<()> {
+fn open_window(app: &AppHandle, st: &AppState, another: bool) -> Result<()> {
     if focus_open(app) { return Ok(()); }
     let app = app.clone();
     let url = acc::LOGIN_URL.parse().map_err(|_| Error::Invalid("Bad sign-in address".into()))?;
     let login = Login { data_dir: st.data_dir.clone(), db: st.db.clone(), http: st.http.clone(), done: Arc::new(AtomicBool::new(false)), app: app.clone() };
     let mut builder = crate::browser_flags(WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(url)), crate::Flags::of(&app))
-        .title("Sign in to GameBanana")
+        .title("Sign in to GameBanana").background_color(crate::UNDER_THE_PAGE)
         .inner_size(520.0, 760.0)
-        .data_directory(acc::login_data_dir(&login.data_dir));
+        .data_directory(if another { acc::fresh_login_dir(&login.data_dir) } else { acc::login_data_dir(&login.data_dir) });
     // a small window that belongs to gachamod's: it stays in front of it and over its middle
     if let Some(main) = app.get_webview_window("main") {
         builder = builder.parent(&main).map_err(|e| Error::Invalid(format!("Couldn't open the sign-in window: {e}")))?;
@@ -436,6 +491,7 @@ fn open_window(app: &AppHandle, st: &AppState) -> Result<()> {
 pub async fn gb_sign_out(app: AppHandle, st: State<'_, AppState>) -> Result<AccountState> {
     if let Some(w) = app.get_webview_window(LABEL) { let _ = w.destroy(); }
     stop_wait();
+    if let (Some(u), Ok(d)) = (state_of(&st).user, st.db.lock()) { acc::drop_kept(&d, &st.data_dir, u.id); }
     acc::forget(&st.data_dir);
     if let Ok(d) = st.db.lock() { let _ = d.clear_setting(USER_KEY); let _ = d.clear_setting(UA_KEY); let _ = d.clear_setting(VIA_KEY); }
     acc::set_user_agent("");

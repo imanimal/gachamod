@@ -7,25 +7,30 @@ import ef from "../../../crates/gacha-core/data/characters/ef.json";
 import gi from "../../../crates/gacha-core/data/characters/gi.json";
 import hi3 from "../../../crates/gacha-core/data/characters/hi3.json";
 import hsr from "../../../crates/gacha-core/data/characters/hsr.json";
+import nte from "../../../crates/gacha-core/data/characters/nte.json";
 import pgr from "../../../crates/gacha-core/data/characters/pgr.json";
+import sp from "../../../crates/gacha-core/data/characters/sp.json";
 import ww from "../../../crates/gacha-core/data/characters/ww.json";
 import zzz from "../../../crates/gacha-core/data/characters/zzz.json";
+import { newCharacters, newCharactersTurn } from "../../lib/newCharacters";
 
 interface NameFile { groups: Array<{ name: string; members: string[]; aka?: string[] }>; characters: Array<{ name: string; aka?: string[] }> }
-const FILES: Record<string, NameFile> = { at, ef, gi, hi3, hsr, pgr, ww, zzz } as unknown as Record<string, NameFile>;
+const FILES: Record<string, NameFile> = { at, ef, gi, hi3, hsr, nte, pgr, sp, ww, zzz } as unknown as Record<string, NameFile>;
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** Letters and digits only (aliases.rs `norm`), so spaces and punctuation never stop a match. */
 const bare = (s: string) => fold(s).replace(/[^\p{L}\p{N}]/gu, "");
 
 const byGame = new Map<string, Map<string, string[]>>();
+let made = 0;
 /** Every other name a game's characters go by, keyed by the bare name. */
 function names(game: string): Map<string, string[]> {
+  if (made !== newCharactersTurn()) { byGame.clear(); made = newCharactersTurn(); }
   let m = byGame.get(game);
   if (m) return m;
   m = new Map();
   const file = FILES[game];
-  for (const c of file?.characters ?? []) m.set(bare(c.name), [...(c.aka ?? [])]);
+  for (const c of [...(file?.characters ?? []), ...(newCharacters(game)?.names ?? [])]) m.set(bare(c.name), [...(c.aka ?? [])]);
   for (const g of file?.groups ?? []) {
     for (const who of g.members) {
       const k = bare(who);

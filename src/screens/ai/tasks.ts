@@ -4,10 +4,11 @@
 // have) are left out and listed. Nothing is applied until the user presses Apply, and every apply records Undo.
 // Owner: SETTINGS/AI area.
 import {
-  characters, errorText, library, modKeys, type Backup, type DrawRef, type ExtPermissions, type GameState, type IniOutline, type MetaPatch,
+  characters, errorText, library, modKeys, type Backup, type DrawRef, type GameState, type IniOutline, type MetaPatch,
   type ModEntry,
 } from "../../lib/api";
 import { hideFromAi, neutralName, nothingToSendNote, type AiTask, type JobFile } from "../../lib/ai";
+import type { Asks } from "../../lib/extensionPerms";
 import { modContext, type ModContext } from "./context";
 import { record } from "../../lib/history";
 import { allGames, currentGame, emitApp, go } from "../../lib/store";
@@ -40,8 +41,8 @@ export interface Preview {
   /** The Apply button's words and tip, when "Apply" says too little. */
   applyLabel?: string;
   applyTip?: string;
-  /** An extension's permissions, shown as in the window that asks for a yes. `had`: what was agreed to before. */
-  asks?: { p: ExtPermissions; had: string[] };
+  /** What an extension asks for, shown as in the window that asks for a yes. `had`: what was agreed to before. */
+  asks?: { of: Asks; had: string[] };
   /** Runs once it's applied, in place of the list of what changed: the window closes. */
   finish?: () => void;
 }

@@ -68,13 +68,14 @@ fn wait_until(limit: Duration, done: impl Fn() -> bool) -> bool {
 }
 
 /// Start Steam in the tray and wait for the sign-in, then a moment more.
-fn start_signed_in(exe: &Path, dir: &Path) {
+fn start_signed_in(exe: &Path, dir: &Path, given_up: &dyn Fn() -> bool) {
     if let Err(e) = shell_start(exe, "-silent", dir) { crate::logs::warn(format!("Steam didn't start: {e}")); return; }
-    wait_signed_in();
+    wait_signed_in(given_up);
 }
 
-fn wait_signed_in() {
-    if wait_until(SIGN_IN, signed_in) { std::thread::sleep(SETTLE); }
+/// Over at once when the player gives the start up.
+fn wait_signed_in(given_up: &dyn Fn() -> bool) {
+    if wait_until(SIGN_IN, || signed_in() || given_up()) { wait_until(SETTLE, given_up); }
     else { crate::logs::warn("Steam didn't sign in within 90 seconds. Starting the game anyway"); }
 }
 
@@ -95,14 +96,15 @@ fn close(exe: &Path) -> bool {
 /// `options` are the launch options XXMI Launcher will want for `app`: Steam only takes new ones while it is closed,
 /// so a running Steam closes and starts again. Every wait gives up after its timeout and the start carries on.
 /// True when Steam restarted for the options.
-pub fn get_ready(app: u32, options: Option<&str>) -> bool {
+pub fn get_ready(app: u32, options: Option<&str>, given_up: &dyn Fn() -> bool) -> bool {
     let Some((exe, dir)) = install() else { return false };
     if !running() {
         if let Some(o) = options { let _ = write_options(&dir, app, o); }
-        start_signed_in(&exe, &dir);
+        start_signed_in(&exe, &dir, given_up);
     } else if !signed_in() {
-        wait_signed_in();
+        wait_signed_in(given_up);
     }
+    if given_up() { return false; }
     // Steam ran all along, or another account signed in than the one written for
     let Some(o) = options.filter(|o| signed_in() && needs_options(&dir, app, o)) else { return false };
     crate::logs::info("Restarting Steam to set the game's launch options for XXMI Launcher");
@@ -111,14 +113,15 @@ pub fn get_ready(app: u32, options: Option<&str>) -> bool {
         return false;
     }
     if let Err(e) = write_options(&dir, app, o) { crate::logs::warn(format!("Couldn't write Steam's launch options: {e}")); }
-    start_signed_in(&exe, &dir);
+    // it was open before, so it comes back also when the start was given up meanwhile
+    start_signed_in(&exe, &dir, given_up);
     true
 }
 
 /// After the hand-off to XXMI Launcher: if XXMI restarts Steam anyway, it sends its `-applaunch` to a Steam that
 /// isn't signed in yet, which drops it. Once that Steam has signed in, while XXMI still waits and the game hasn't
-/// started, ask Steam again, once.
-pub fn watch_restart(app: u32, game: &'static str) {
+/// started, ask Steam again, once. Not for a start the player gave up.
+pub fn watch_restart(app: u32, game: &'static str, mine: crate::launch::stop::Start) {
     let before = active().0;
     std::thread::spawn(move || {
         let start = Instant::now();
@@ -127,7 +130,7 @@ pub fn watch_restart(app: u32, game: &'static str) {
         let mut ready: Option<Instant> = None;
         while start.elapsed() < WATCH {
             std::thread::sleep(Duration::from_secs(1));
-            if app_running(app) || crate::launch::running(game) { return; }
+            if mine.given_up() || app_running(app) || crate::launch::running(game) { return; }
             let xxmi = process_running(crate::xxmi::EXE_NAME);
             seen_xxmi |= xxmi;
             if !xxmi && (seen_xxmi || start.elapsed() > Duration::from_secs(15)) { return; }
@@ -377,6 +380,13 @@ mod tests {
         assert!(out.contains("\"Playtime\"\t\t\"12\"\r\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-x\"\r\n"));
 
         assert_eq!(with_launch_options("\"UserLocalConfigStore\"\n{\n}\n", 4162040, "-x"), None, "no apps block, no write");
+    }
+
+    #[test]
+    fn a_wait_for_the_sign_in_ends_when_the_start_is_given_up() {
+        let (t0, looks) = (Instant::now(), std::cell::Cell::new(0));
+        wait_signed_in(&|| { looks.set(looks.get() + 1); looks.get() > 1 });
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     }
 
     #[test]

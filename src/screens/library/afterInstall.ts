@@ -1,56 +1,45 @@
 // Right after a new mod installs (not an update): with "Turn on new mods" (default), it turns on, and its character's
-// other skin goes off unless "<game>.oneSkin" keeps both. One toast says what happened. The first time, the toast
-// offers to keep new mods off instead. It asks nothing else: with switching skins in game on, a new skin joins its
+// other skin goes off unless "<game>.oneSkin" keeps both. One toast says what happened. For a game's first mod it says how
+// to see it, with Play on it. It asks nothing: with switching skins in game on, a new skin joins its
 // character by itself, and with it off the player chose that. Installs that finish close together share one toast that
 // counts up ("Installed 7 of 12 mods"). A mod installed by a drop (a Browse mod dragged onto a character, an outfit tab
 // or a profile) says it in the drop's own toast instead (drops.ts takeInstallNote), so a drop gives one toast with
 // Undo. Owner: LIBRARY area.
-import { errorText, library, queue, settings, type GameId, type ModEntry, type ModStates } from "../../lib/api";
-import { record } from "../../lib/history";
-import { go } from "../../lib/store";
+import { errorText, library, queue, settings, type GameId, type ModEntry } from "../../lib/api";
+import { takePickedOf } from "../../lib/gamebanana";
+import { Gone, record, toastUndo } from "../../lib/history";
+import { lackOf } from "../../lib/needs";
+import { currentGame, currentRoute, goIn } from "../../lib/store";
 import { showDownloads, viewMod } from "../../lib/toastGo";
+import { place, type Place } from "../../lib/where";
 import { dismissToast, retoast, toast, type ToastAction } from "../../ui/toast";
+import { installLatest, wantFiles } from "../browse/actions";
+import { gbModOfRoute, openGbMod } from "../browse/state";
+import { firstPage } from "../first/state";
+import { canPlay, doingNow, press } from "../home/PlayButton";
+import { nextStep } from "../downloads/nextStep";
 import { enableNewPref } from "../settings/automatic";
 import { liveCharacterOf } from "../ingame/data";
 import { flips, publish, putStates, takeAwaited } from "./data";
 import { overlapping } from "./overlap";
+import { MOD_CARD, problemsRoute } from "./problemsPlace";
 import { fixMods } from "../../lib/fixes";
+import { leftIn } from "../fixes/left";
+import { stillNeeds } from "../../lib/reload";
 import { stops, t, tb, tn } from "../../lib/i18n";
 
-const ASKED_KEY = "mods.enableNew.asked";
 /** Two installs this close together share a toast. */
 const BURST_MS = 10000;
 
-// ── the one-time "Keep new mods off" offer ──
-// It shows once, newer toasts never push it out, and it counts as asked only once it has been used, dismissed or has
-// timed out. While it shows, every mod turned on by itself joins it, so its button turns them all back off.
-type Turned = { game: GameId; was: ModStates | undefined };
-let asked: boolean | null = null;
-let offer: { id: number; turned: Turned[] } | null = null;
-const openOffer = () => offer;
-async function wasAsked(): Promise<boolean> {
-  if (asked === null) { const v = (await settings.get(ASKED_KEY).catch(() => null)) === "1"; asked ??= v; }
-  return asked;
-}
-function showOffer(text: string, first: Turned) {
-  const turned = [first];
-  const id = toast(t("{text}. New mods turn on by themselves", { text }), false, {
-    label: t("Keep new mods off"),
-    run: async () => {
-      dismissToast(id);
-      await enableNewPref.set(false);
-      // every game is tried even after one fails; a failure is shown instead of the "went back off" message
-      let err: unknown = null;
-      for (const tu of turned) await putStates(tu.game, tu.was).catch((e: unknown) => { err ??= e; });
-      if (err) { toast(errorText(err), true); return; }
-      toast(turned.length > 1 ? tn(turned.length, "New mods stay off until you turn them on. {n} mod went back off", "New mods stay off until you turn them on. {n} mods went back off") : t("New mods stay off until you turn them on"),
-        false, { label: t("Open the setting"), run: () => go({ view: "settings", section: "set-enable-new" }) });
-    },
-  }, undefined, {
-    keep: true,
-    onEnd: () => { offer = null; asked = true; void settings.set(ASKED_KEY, "1").catch(() => {}); },
-  });
-  offer = { id, turned };
+/** What a game's first mod says once it is on, with the sidebar's Play: how to see it. Null when Play can't start the game now. */
+function firstMod(game: GameId, mod: ModEntry): { text: string; play: ToastAction } | null {
+  const g = currentGame();
+  if (g?.id !== game || lackOf(g) || !canPlay(g) || doingNow(g) !== "play") return null;
+  return {
+    text: mod.character ? t("Installed {mod}. It's on. Press Play, then switch to {character} in the game to see it", { mod: mod.name, character: mod.character })
+      : t("Installed {mod}. It's on. Press Play to see it", { mod: mod.name }),
+    play: { label: t("Play"), run: () => press(g, "play") },
+  };
 }
 
 // ── installs made by a drop: their words go into the drop's toast ──
@@ -106,53 +95,103 @@ export function takeInstallNote(modIds: string[], wait = 0): Promise<string | nu
   });
 }
 
+/** The player put another file in the place of the one a mod had. Undo lets the two change places again, with the files, the state and
+ *  the options each had. */
+export async function sayNowUsing(rawText: string, { game, modId, page }: { game: GameId; modId: string; page?: number | null }, replaced: { trash: number; file: string }) {
+  let other = replaced.trash;
+  const swap = async () => {
+    if (!(await library.trash(game)).some((x) => x.id === other)) throw new Gone(t("The other file isn't in the trash any more"));
+    publish(game, await library.trashRestore(other));
+    other = (await library.trash(game)).find((x) => x.modId === modId && x.reason === "replaced")?.id ?? 0;
+  };
+  const e = record({ label: t("Switched to {file}", { file: replaced.file }), undo: swap, redo: swap }, true);
+  const needs = await stillNeeds(game), text = tb(rawText);
+  toastUndo(e, needs ? needs.say(text) : text, needs?.act ?? viewMod(game, modId, page));
+}
+
 // ── one toast for a run of installs ──
-/** `old`: made for an older game version, and still broken. */
-type Result = { on: boolean; prefOff: boolean; off: number; old?: boolean };
+/** `off`: the skins that went off for it. `old`: made for an older game version, and still broken. `lacks`: another mod, or something else
+ *  that a button on its message gets. */
+type Result = { on: boolean; prefOff: boolean; off: string[]; old?: boolean; lacks?: boolean };
 let single: ({ id: number; at: number; mod?: string; text: string } & Result) | null = null;
-let burst: { id: number; n: number; on: number; prefOff: number; off: number; old: number } | null = null;
+let burst: { id: number; n: number; mods: Set<string>; on: number; prefOff: number; off: Set<string>; old: Set<string>; lacks: Set<string> } | null = null;
+
+/** The words and buttons of the shared toast: with a running game that hasn't loaded them, how they get in. */
+async function sayBurst(b: NonNullable<typeof burst>, game: GameId): Promise<boolean> {
+  const [text, needs] = await Promise.all([burstText(b), b.on ? stillNeeds(game, true) : null]);
+  const [first, second] = [seeIn(game, new Set([...b.old, ...b.lacks])), needs?.act, showDownloads()].filter((x) => !!x);
+  return retoast(b.id, needs ? needs.say(text) : text, first, false, second ?? null, undefined, needs?.tick);
+}
+
+/** What some mods of a run still need is on their cards in Problems. One that only its page asks for has no card there: the page shows it. */
+function seeIn(game: GameId, mods: Set<string>): ToastAction | undefined {
+  const [one] = mods;
+  if (!one) return undefined;
+  if (mods.size > 1) return { label: t("See them"), run: () => goIn(game, problemsRoute()) };
+  return { label: t("See it"), run: async () => {
+    const page = leftIn(game, one) ? undefined : (await library.list(game)).find((m) => m.id === one)?.source?.modId;
+    goIn(game, page ? { view: "browse", modId: page } : { view: "library", tab: "problems", section: MOD_CARD + one });
+  } };
+}
 
 async function burstText(b: NonNullable<typeof burst>): Promise<string> {
   const s = (await queue.get().catch(() => null))?.summary;
   const left = s ? s.running + s.waiting : 0;
   const p = { n: b.n, total: b.n + left, on: b.on };
-  let text = b.on === b.n
+  // one of these went off again for a later one of its character
+  const own = [...b.off].filter((id) => b.mods.has(id)).length, others = b.off.size - own;
+  let text = own ? (left ? t("Installed {n} of {total} mods. A character wears one skin, so the newest of each is on", p)
+      : tn(b.n, "Installed {n} mod. A character wears one skin, so the newest of each is on", "Installed {n} mods. A character wears one skin, so the newest of each is on"))
+    : b.on === b.n
     ? (left ? t("Installed {n} of {total} mods and turned them on", p) : tn(b.n, "Installed {n} mod and turned it on", "Installed {n} mods and turned them on"))
     : b.on
       ? (left ? t("Installed {n} of {total} mods, {on} turned on", p) : t("Installed {n} mods, {on} turned on", p))
       : (left ? t("Installed {n} of {total} mods", p) : tn(b.n, "Installed {n} mod", "Installed {n} mods"));
   if (b.on !== b.n && !b.on && b.prefOff === b.n) text = t("{text}. Turn them on in Mods", { text });
-  if (b.off) text = tn(b.off, "{text}. {n} other skin went off", "{text}. {n} other skins went off", { text });
-  if (b.old) text = tn(b.old, "{text}. {n} is for an older game version and can look broken", "{text}. {n} are for an older game version and can look broken", { text });
+  if (others) text = tn(others, "{text}. {n} other skin went off", "{text}. {n} other skins went off", { text });
+  if (b.lacks.size) text = tn(b.lacks.size, "{text}. {n} needs something else", "{text}. {n} need something else", { text });
+  if (b.old.size) text = tn(b.old.size, "{text}. {n} is for an older game version and can look broken", "{text}. {n} are for an older game version and can look broken", { text });
   return text;
+}
+
+/** "Other files", which opens the mod's page at them, when gachamod picked the one that went in. Not on that page: it shows them. */
+function ofFiles(mod: ModEntry | undefined): Place | undefined {
+  const page = mod?.source?.modId, n = page ? takePickedOf(page) : null;
+  if (!page || !n || gbModOfRoute(currentRoute()) === page) return undefined;
+  return place(t("Other files"), () => { wantFiles(); openGbMod(page); }, t("See the other files on the mod's page"));
 }
 
 /** Say one install finished: on its own toast, or counted into the toast of the installs just before it. An install
  *  a drop made (`drop`) gets its own toast, which the drop takes back, or none when the drop came first. */
-async function say(text: string, open: ToastAction | undefined, r: Result, mod: ModEntry | undefined, drop: boolean) {
+async function say(game: GameId, text: string, open: ToastAction | undefined, r: Result, mod: ModEntry | undefined, drop: boolean, second?: ToastAction) {
+  const files = ofFiles(mod), needs = r.on ? await stillNeeds(game) : null, act = needs?.act ?? open, more = needs?.act ? open : second;
+  if (needs) text = needs.say(text);
   const waiter = mod && waiting.get(mod.id);
   if (waiter) { waiter(text); return; }
   if (mod && (drop || dropped.has(mod.id))) {
     if (dropped.delete(mod.id)) return;
-    notes.set(mod.id, { text, toast: toast(text, false, open) });
+    notes.set(mod.id, { text, toast: toast(text, false, act, more, { tick: needs?.tick }) });
     window.setTimeout(() => notes.delete(mod.id), 60_000);
     return;
   }
   const now = Date.now();
   if (burst) {
     const b = burst;
-    b.n++; b.on += +r.on; b.prefOff += +r.prefOff; b.off += r.off; b.old += +!!r.old;
-    if (retoast(b.id, await burstText(b), showDownloads())) return;
+    b.n++; b.on += +r.on; b.prefOff += +r.prefOff;
+    if (mod) { b.mods.add(mod.id); if (r.old) b.old.add(mod.id); if (r.lacks) b.lacks.add(mod.id); }
+    for (const id of r.off) b.off.add(id);
+    if (await sayBurst(b, game)) return;
     if (burst === b) burst = null;
   } else if (single && now - single.at < BURST_MS) {
     const s = single;
     single = null;
-    const b = { id: s.id, n: 2, on: +s.on + +r.on, prefOff: +s.prefOff + +r.prefOff, off: s.off + r.off, old: +!!s.old + +!!r.old };
+    const which = (what: "old" | "lacks") => new Set([s[what] && s.mod, r[what] && mod?.id].filter((x): x is string => !!x));
+    const b = { id: s.id, n: 2, mods: new Set([s.mod, mod?.id].filter((x) => x !== undefined)), on: +s.on + +r.on, prefOff: +s.prefOff + +r.prefOff, off: new Set([...s.off, ...r.off]), old: which("old"), lacks: which("lacks") };
     burst = b;
-    if (retoast(b.id, await burstText(b), showDownloads())) return;
+    if (await sayBurst(b, game)) return;
     if (burst === b) burst = null;
   }
-  single = { id: toast(text, false, open), at: now, mod: mod?.id, text, ...r };
+  single = { id: toast(files ? stops([text], true) : text, false, act, more, { place: files, tick: needs?.tick }), at: now, mod: mod?.id, text, ...r };
 }
 
 /** One mod, a bundle of mods, or variants of one mod (only one of them belongs on). */
@@ -186,15 +225,15 @@ function plainNotes(tail: string): string[] {
 }
 
 /** The backend's "Installed X for Y. Notes" in the user's language, without the names toasts never list: "Installed
- *  the mod. Notes", or "Installed 3 mods" for a bundle or several variants. */
-function plainText(raw: string): { text: string; kind: Kind } {
+ *  the mod", or "Installed 3 mods" for a bundle or several variants, and the notes. */
+function plainText(raw: string): { lead: string; kind: Kind; notes: string[] } {
   const dot = raw.indexOf(". ");
   const head = dot < 0 ? raw : raw.slice(0, dot), tail = dot < 0 ? "" : raw.slice(dot + 2);
   const m = /^Installed (\d+) (variants|mods) /.exec(head);
   const n = m ? Number(m[1]) : 1;
   const kind: Kind = !m ? "one" : m[2] === "variants" ? "variants" : "mods";
   const lead = kind === "one" ? t("Installed the mod") : kind === "variants" ? tn(n, "Installed {n} variant", "Installed {n} variants") : tn(n, "Installed {n} mod", "Installed {n} mods");
-  return { text: tail ? stops([lead, ...plainNotes(tail)]) : lead, kind };
+  return { lead, kind, notes: tail ? plainNotes(tail) : [] };
 }
 
 /** "Installed the mod. Turn it on in Mods": them for a bundle, one for variants. */
@@ -215,31 +254,68 @@ const OLD = /Made for an older game version/;
 export const installAction = (rawText: string, game: GameId, modIds: string[]): ToastAction | undefined =>
   /until you try the fix/.test(rawText) ? { label: t("Try the fix"), run: () => void fixMods(game, modIds, modIds.length === 1) } : undefined;
 
+/** What the mod still needs (install.rs `next`, from its row in the queue), as the button that gets it. */
+async function stepOf(game: GameId, modIds: string[]): Promise<ToastAction | undefined> {
+  const row = (await queue.get().catch(() => null))?.items.find((i) => i.state === "done" && i.modIds.includes(modIds[0] ?? ""));
+  const next = row?.next;
+  // this one is in already, so the other one is just a download
+  if (next?.do === "getMod") return { label: t("Get that mod"), run: () => installLatest(game, next.id) };
+  const step = row && nextStep(row.id, game, next, true);
+  return step ? { label: step.label, run: () => void step.run() } : undefined;
+}
+
+/** New mods this window turns on, by their first mod, for what waits until that is done (downloads/landing.ts). */
+const turning = new Map<string, { over: Promise<void>; end: () => void }>();
+function turn(id: string) {
+  const was = turning.get(id);
+  if (was) return was;
+  let end = () => {};
+  const now = { over: new Promise<void>((done) => { end = done; }), end: () => end() };
+  turning.set(id, now);
+  return now;
+}
+/** Once `afterInstall` is done with this mod, also when it hasn't begun yet. */
+export const turnedOn = (id: string): Promise<void> => turn(id).over;
+
 /** `text` is the backend's "Installed X for Y". `modIds[0]` is the mod to turn on (the first of several variants).
- *  `asSent`: they came from a .gmod file, and only a profile or the player turns those on. */
-export async function afterInstall(rawText: string, game: GameId, modIds: string[], asSent = false) {
+ *  `asSent`: they came from a .gmod file, and only a profile or the player turns those on. `page`: the mod's on GameBanana. */
+export async function afterInstall(rawText: string, game: GameId, modIds: string[], asSent = false, page?: number | null) {
+  const id = modIds[0];
+  try { await turnOnNew(rawText, game, modIds, asSent, page); }
+  finally {
+    if (id) { turn(id).end(); setTimeout(() => turning.delete(id), 2000); }
+  }
+}
+
+async function turnOnNew(rawText: string, game: GameId, modIds: string[], asSent: boolean, page: number | null | undefined) {
   const old = OLD.test(rawText);
-  const open = modIds[0] ? installAction(rawText, game, modIds) ?? viewMod(game, modIds[0]) : undefined;
+  const fix = installAction(rawText, game, modIds), view = modIds[0] ? viewMod(game, modIds[0], page) : undefined, open = modIds[0] ? fix ?? view : undefined;
   // the backend's text in the user's language, without names
-  const { text, kind } = plainText(rawText);
+  const { lead, kind, notes: rest } = plainText(rawText);
+  let text = lead;
+  const whole = (head: string) => (rest.length ? stops([head, ...rest]) : head);
   const several = kind !== "one";
   try {
     await enableNewPref.ready;
     const all = await library.list(game);
     const mod = all.find((m) => m.id === modIds[0]);
+    const step = fix ? undefined : await stepOf(game, modIds);
     // made by a drop (quietInstall): said in the drop's toast
     const drop = !!mod?.source && dropping.delete(mod.source.modId);
     const forDrop = drop || (!!mod && (waiting.has(mod.id) || dropped.has(mod.id)));
+    // one that still lacks something is named, with the button for it. In a run the shared message counts it
+    if (step && mod && !several && !forDrop) text = t("Installed {name}", { name: mod.name });
+    const tell = (head: string, r: Result) => (!step || forDrop ? say(game, whole(head), open, r, mod, drop) : say(game, whole(head), step, { ...r, lacks: true }, mod, drop, view));
     // a removed mod that an Undo downloaded again: on or off as it was, and the character's other skins stay
     const was = await takeAwaited(modIds);
     if (was) {
       await putStates(game, was);
-      await say(was.mods.some((m) => m.on) ? onText(text, []) : text, open, { on: false, prefOff: false, off: 0, old }, mod, drop);
+      await tell(was.mods.some((m) => m.on) ? onText(text, []) : text, { on: false, prefOff: false, off: [], old });
       return;
     }
-    if (asSent) { await say(mod?.enabled ? text : turnOnText(text, kind), open, { on: !!mod?.enabled, prefOff: !mod?.enabled, off: 0, old }, mod, drop); return; }
-    if (!enableNewPref.get() || !modIds.length) { await say(turnOnText(text, kind), open, { on: false, prefOff: true, off: 0, old }, mod, drop); return; }
-    if (!mod || mod.enabled) { await say(text, open, { on: false, prefOff: false, off: 0, old }, mod, drop); return; }
+    if (asSent) { await tell(mod?.enabled ? text : turnOnText(text, kind), { on: !!mod?.enabled, prefOff: !mod?.enabled, off: [], old }); return; }
+    if (!enableNewPref.get() || !modIds.length) { await tell(turnOnText(text, kind), { on: false, prefOff: true, off: [], old }); return; }
+    if (!mod || mod.enabled) { await tell(text, { on: false, prefOff: false, off: [], old }); return; }
     const others = liveCharacterOf(game, mod.id) ? [] : overlapping(mod, all);
     const keepBoth = others.length > 0 && (await settings.get(`${game}.oneSkin`).catch(() => null)) === "0";
     const change = await library.setEnabled(game, [mod.id], true, others.length ? !keepBoth : undefined);
@@ -252,13 +328,14 @@ export async function afterInstall(rawText: string, game: GameId, modIds: string
       ...flips(game, change),
     }, true);
 
-    // the first time: say it happens by itself, with the way out. Mods turned on while it shows join it
-    const turned: Turned = { game, was: change.states?.was };
-    if (!forDrop && !openOffer() && !(await wasAsked()) && !openOffer()) { showOffer(onText(text, off, several), turned); return; }
-    openOffer()?.turned.push(turned);
-    await say(onText(text, off, several), open, { on: true, prefOff: false, off: off.length, old }, mod, drop);
+    // on the first start the mod's card says it's on
+    if (firstPage() && !forDrop && !several && !off.length && !rest.length) return;
+    // the first mod in the game, whole and alone in it
+    const first = !step && !forDrop && !several && !rest.length && all.length === 1 ? firstMod(game, mod) : null;
+    if (first) { await say(game, first.text, first.play, { on: true, prefOff: false, off: [] }, mod, drop, view); return; }
+    await tell(onText(text, off, several), { on: true, prefOff: false, off: off.map((m) => m.id), old });
   } catch (e) {
-    if (!enableNewPref.get()) toast(turnOnText(text, kind), false, open);
-    else toast(t("{text}, but it couldn't be turned on: {error}", { text, error: errorText(e) }), true, open);
+    if (!enableNewPref.get()) toast(whole(turnOnText(text, kind)), false, open);
+    else toast(whole(t("{text}, but it couldn't be turned on: {error}", { text, error: errorText(e) })), true, open);
   }
 }

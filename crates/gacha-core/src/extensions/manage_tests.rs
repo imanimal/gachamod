@@ -26,7 +26,7 @@ fn write(dir: &Path, m: &serde_json::Value) {
 
 fn hat(v: &str) -> BTreeMap<String, String> { BTreeMap::from([("mod.ini:hat".to_string(), v.to_string())]) }
 
-fn all_keys(m: &serde_json::Value) -> Vec<String> { keys(&serde_json::from_value::<Manifest>(m.clone()).unwrap().permissions) }
+fn all_keys(m: &serde_json::Value) -> Vec<String> { keys(&serde_json::from_value::<Manifest>(m.clone()).unwrap().permissions, &[]) }
 
 /// A game with mods on disk, an app data folder beside it, and the ids by name.
 struct Bed { tmp: tempfile::TempDir, db: crate::db::Shared }
@@ -489,7 +489,7 @@ fn answers_check_out() {
         struct Reply { files: BTreeMap<String, String> }
         let tmp = tempfile::tempdir().unwrap();
         let said = match serde_json::from_str::<Reply>(&fs::read_to_string(e.path()).unwrap()) {
-            Ok(r) => look(tmp.path(), &Answer::Files(&r.files)).map_or_else(|e| format!("NO  {e}"), |m| format!("ok  {} {} {:?}", m.id, m.version, keys(&m.permissions))),
+            Ok(r) => look(tmp.path(), &Answer::Files(&r.files)).map_or_else(|e| format!("NO  {e}"), |m| format!("ok  {} {} {:?}", m.id, m.version, keys(&m.permissions, &m.needs))),
             Err(e) => format!("NO  not the JSON asked for: {e}"),
         };
         println!("{}: {said}", e.file_name().to_string_lossy());

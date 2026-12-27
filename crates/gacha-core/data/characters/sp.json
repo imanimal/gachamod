@@ -1,0 +1,30 @@
+{
+  "about": "Other names for Silver Palace characters. name: GameBanana's category name. aka: other spellings, and the game's own file names (Content/ArtRes/CharRes/Hero/<name>). See docs/spec.md, Characters.",
+  "groups": [
+    { "name": "Detective", "members": ["Hugin", "Munin"], "aka": ["The Detective", "MC", "Main Character", "Protagonist", "侦探", "偵探", "探偵", "탐정"] }
+  ],
+  "skip": [],
+  "characters": [
+    { "name": "Alf", "aka": ["阿芙", "알프"] },
+    { "name": "Argos", "aka": ["尔阁", "爾閣", "アーガス", "아르고스"] },
+    { "name": "Bentham", "aka": ["边沁", "邊沁", "ベリンダ", "벤담"] },
+    { "name": "Captain Kaboom", "aka": ["Kaboom", "Lisa", "咯噔队长", "咯噔隊長", "クランク隊長", "덜커덩 팀장"] },
+    { "name": "Cinderella", "aka": ["Ashley", "灰姑娘", "厄什栗", "シンデレラ", "アシュリー", "신데렐라", "애슐리"] },
+    { "name": "Cordelia", "aka": ["考狄莱", "考狄萊", "コーディリア", "코델리아"] },
+    { "name": "Cynthia II", "aka": ["Cynthia", "馨西亚", "馨西亞", "シンシア", "신시아"] },
+    { "name": "Feys", "aka": ["Faessy", "菲斯", "페시"] },
+    { "name": "Firtho", "aka": ["法索", "퍼소"] },
+    { "name": "Gratia", "aka": ["库拉蒂", "庫拉蒂", "クラティ", "그라티아"] },
+    { "name": "Grimm", "aka": ["格林", "グリム"] },
+    { "name": "Gucia", "aka": ["Guna", "古科", "グシア", "구시아"] },
+    { "name": "Hugin", "aka": ["Male MC", "MC Male", "MMC", "MC Boy", "Male Detective", "Detective Male", "Huginn", "福金", "후긴"] },
+    { "name": "Lorin", "aka": ["劳伦", "勞倫", "ローレン", "로른"] },
+    { "name": "Morgane", "aka": ["摩戈", "モルガーヌ", "모르가네"] },
+    { "name": "Munin", "aka": ["Female MC", "MC Female", "FMC", "MC Girl", "Female Detective", "Detective Female", "Muninn", "雾宁", "穆宁", "무닌"] },
+    { "name": "Red Rose", "aka": ["Rosy", "红蔷薇", "紅薔薇", "レッドローズ", "붉은 장미"] },
+    { "name": "Rex", "aka": ["RexHero", "雷可司", "レックス", "렉스"] },
+    { "name": "Skink", "aka": ["蓝舌", "藍舌", "ブルータング", "블루텅"] },
+    { "name": "Susan", "aka": ["梭闪", "梭閃", "スーザン", "수잔"] },
+    { "name": "Tinsley", "aka": ["汀思黎", "ティンズリー", "틴슬리"] }
+  ]
+}

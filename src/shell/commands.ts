@@ -7,16 +7,16 @@ import { english, t, tn } from "../lib/i18n";
 import { entries as historySteps, canRedo, canUndo, record, redo, undo } from "../lib/history";
 import { settingPlace } from "../lib/where";
 import { adultPresetOf, setAdultPreset, type AdultPreset } from "../lib/prefs";
-import { goIndex, recentPages, allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGames, setOnlyGame, type Route } from "../lib/store";
+import { goIndex, recentPages, allGames, back, currentGame, emitApp, forward, go, onlyGame, setGame, setGameOrder, setGames, setOnlyGame, type Route } from "../lib/store";
 import { registerCommands, type Command } from "../lib/search";
 import { openKofi } from "../lib/support";
 import { registerMenu, type MenuEntry } from "../ui/ContextMenu";
 import { showsPage } from "../lib/here";
 import { retoast, toast, type ToastAction } from "../ui/toast";
-import { play } from "../screens/home/PlayButton";
+import { doingNow, play, press } from "../screens/home/PlayButton";
+import { ICON, wordOf } from "../screens/home/playState";
 import { refreshGameIcon } from "../ui/GameBadge";
 import { sideCollapsed, toggleHelp, toggleSide } from "./state";
-import { openActivity } from "./Activity";
 import { pageName, VIEW_INFO } from "./names";
 import { timeAgo } from "../ui/kit";
 import { shuffleOutfits } from "../screens/library/shuffle";
@@ -73,6 +73,23 @@ export function focusGame(id: GameId | null, say = false) {
     undo: async () => setOnlyGame(before), redo: async () => setOnlyGame(id), place: g ? settingPlace("set-only-game") : undefined }, !(g && say));
 }
 
+/** The games in a new order (setGameOrder), with Undo. */
+export function orderGames(ids: GameId[], moved: GameId) {
+  const before = allGames().map((g) => g.id), g = allGames().find((x) => x.id === moved);
+  setGameOrder(ids);
+  const after = allGames().map((x) => x.id);
+  record({ label: t("Moved {game}", { game: g ? gameName(g) : moved }), undo: async () => setGameOrder(before), redo: async () => setGameOrder(after) }, true);
+}
+
+/** Show a game again that was hidden, at the end of the others. */
+export async function showGame(id: GameId) {
+  try {
+    const shown = allGames().filter((g) => g.shown).map((g) => g.id);
+    setGames(await gamesApi.setShown(id, true));
+    setGameOrder([...shown, id]);
+  } catch (e) { toast(errorText(e), true); }
+}
+
 /** Hide a game from the sidebar (with Undo). Its mods and settings stay. */
 export async function hideGame(id: GameId) {
   const g = allGames().find((x) => x.id === id);
@@ -91,11 +108,13 @@ registerMenu("game", ({ id }) => {
   if (!g) return [];
   const cur = currentGame()?.id === id;
   const shownCount = allGames().filter((x) => x.shown).length;
+  const doing = doingNow(g);
   const items: MenuEntry[] = [
     { header: gameName(g) },
     !cur && { label: t("Switch to {game}", { game: gameShort(g) }), icon: "swap", onClick: () => setGame(id) },
-    { label: g.running ? t("Running") : t("Play"), icon: "play", disabled: g.running || (!g.viaXxmi && !g.gameDir), onClick: () => void play(g) },
-    { label: t("Play without mods"), icon: "play", title: t("Starts the game with no mods"), disabled: g.running || !g.gameDir, onClick: () => void play(g, true) },
+    // the same as the Play button is for this game now
+    { label: wordOf(doing), icon: ICON[doing], disabled: doing === "stopping" || (doing === "play" && !g.viaXxmi && !g.gameDir), onClick: () => press(g, doing) },
+    { label: t("Play without mods"), icon: "play", title: t("Starts the game with no mods"), disabled: doing !== "play" || !g.gameDir, onClick: () => void play(g, true) },
     "-",
     { label: t("Open Mods folder"), icon: "folder", disabled: !g.modsDir, title: g.modsDir ?? undefined, onClick: () => openModsFolder(g) },
     scanningMods(id)
@@ -110,7 +129,7 @@ registerMenu("game", ({ id }) => {
     shownCount > 1 && { label: t("Only show {game}", { game: gameShort(g) }), icon: "focus", more: true, checked: onlyGame()?.id === id,
       title: t("One-game mode: the sidebar and menus offer only this game. The others stay set up and search still finds them"),
       onClick: () => focusGame(onlyGame()?.id === id ? null : id, true) },
-    { label: t("Hide game"), icon: "hide", more: true, disabled: shownCount <= 1, title: shownCount <= 1 ? t("It's the only game shown") : t("Hidden games come back from Settings, Games"), onClick: () => void hideGame(id) },
+    { label: t("Hide game"), icon: "hide", more: true, disabled: shownCount <= 1, title: shownCount <= 1 ? t("It's the only game shown") : t("Mods and settings stay. The list of games has it to add again"), onClick: () => void hideGame(id) },
   ];
   return items;
 });
@@ -123,7 +142,7 @@ const findable = (title: string, keywords: string) => (english(title) === title 
 const PAGES: Array<{ route: Route; title: (g: GameId | null) => string; keywords: string; icon: Command["icon"]; hint?: string; where?: string }> = [
   { route: { view: "home" }, title: () => t("Home"), keywords: "start main dashboard overview front", icon: "home", hint: "Ctrl+1" },
   { route: { view: "library" }, title: () => t("Mods"), keywords: "library installed my mods list manage enable disable toggle", icon: "mods", hint: "Ctrl+3" },
-  { route: { view: "library", tab: "roster" }, title: (g) => charNoun(g), keywords: "characters agents resonators roster heroes cast skins", icon: "characters", where: t("Mods") },
+  { route: { view: "library", tab: "roster" }, title: (g) => charNoun(g), keywords: "characters agents resonators roster heroes cast skins grid tile size density smaller bigger", icon: "characters", where: t("Mods") },
   { route: { view: "library", tab: "all" }, title: () => t("All mods"), keywords: "all mods list every installed flat", icon: "mods", where: t("Mods") },
   { route: { view: "browse" }, title: () => t("Browse GameBanana"), keywords: "browse gamebanana online find new mods download discover store shop", icon: "browse", hint: "Ctrl+2" },
   { route: { view: "browse", tab: "foryou" }, title: () => t("For you"), keywords: "for you picks recommended recommendations suggestions suggested discover ideas", icon: "sparkle", where: t("Browse › For you") },
@@ -131,7 +150,7 @@ const PAGES: Array<{ route: Route; title: (g: GameId | null) => string; keywords
   { route: { view: "profiles" }, title: () => t("Profiles"), keywords: "all presets loadouts sets outfits teams switch save manage", icon: "profiles", hint: "Ctrl+5" },
   { route: { view: "settings" }, title: () => t("Settings"), keywords: "options preferences config configuration setup tools utilities", icon: "settings", hint: "Ctrl+6" },
   { route: { view: "library", tab: "updates" }, title: () => t("Mod updates"), keywords: "updates update new version newer outdated update all selected gamebanana", icon: "update", where: t("Mods › Updates") },
-  { route: { view: "library", tab: "problems" }, title: () => t("Problems"), keywords: "problems broken conflicts conflicting missing files no ini errors not showing game update fix", icon: "warn", where: t("Mods › Problems") },
+  { route: { view: "library", tab: "problems" }, title: () => t("Problems"), keywords: "problems broken conflicts conflicting missing files no ini errors not showing game update fix crash crashes crashing", icon: "warn", where: t("Mods › Problems") },
   { route: { view: "library", tab: "archive" }, title: () => t("Trash"), keywords: "removed deleted trash bin recycle restore redownload archive history", icon: "trash", where: t("Mods › Trash") },
   { route: { view: "settings", section: "games" }, title: () => t("Game folders"), keywords: "paths folders setup add game xxmi location directory", icon: "folder", where: t("Settings › Games") },
   { route: { view: "settings", section: "appearance" }, title: () => t("Appearance"), keywords: "theme dark light mode colours colors accent look skin", icon: "palette", where: t("Settings › Appearance") },
@@ -164,7 +183,6 @@ registerCommands("shell.actions", () => {
     { id: "act:forward", title: t("Forward"), section: "Actions", icon: "right", keywords: "next page", hint: "Alt+Right", run: () => forward() },
     { id: "act:sidebar", title: sideCollapsed() ? t("Expand the sidebar") : t("Collapse the sidebar"), section: "Actions", icon: "sidebar", keywords: "sidebar minimise minimize collapse expand hide menu rail compact", hint: "Ctrl+B", run: toggleSide },
     { id: "act:shortcuts", title: t("Keyboard shortcuts"), section: "Actions", icon: "keyboard", keywords: "keys hotkeys help controller gamepad bindings", hint: "F1", run: toggleHelp },
-    { id: "act:activity", title: t("Show what's running"), section: "Actions", icon: "clock", keywords: "loading waiting stuck hung frozen slow busy spinner progress background tasks", run: openActivity },
     { id: "act:kofi", title: t("Tip on Ko-fi"), section: "Actions", icon: "coffee", keywords: "kofi ko-fi tip donate support coffee money thanks developer", run: openKofi },
     ...NSFW.map(([v, title, keywords]) => ({ id: `act:nsfw:${v}`, title, section: "Actions", icon: (v === "show" ? "eye" : "hide") as Command["icon"], keywords,
       hint: nsfw === v ? t("On now") : undefined, run: () => setAdultPreset(v, true) })),
@@ -182,8 +200,9 @@ registerCommands("shell.actions", () => {
     );
   }
   // what can't do anything now stays out: nothing to undo or redo (the title bar greys those out), or Play while the
-  // game runs
-  const idle = new Set([!canUndo() && "act:undo", !canRedo() && "act:redo", g?.running && "act:play", g?.running && "act:vanilla"]);
+  // game starts or runs
+  const busy = !!g && doingNow(g) !== "play";
+  const idle = new Set([!canUndo() && "act:undo", !canRedo() && "act:redo", busy && "act:play", busy && "act:vanilla"]);
   return list.filter((c) => !idle.has(c.id)).map((c) => ({ ...c, keywords: findable(c.title, c.keywords ?? "") }));
 });
 

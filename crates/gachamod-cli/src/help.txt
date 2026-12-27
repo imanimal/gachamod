@@ -1,0 +1,27 @@
+gachamod-cli does what gachamod's window does, from a terminal or a chatbot.
+
+  status                          your games, mods that are on, what needs you
+  mods [words]                    list mods. Also: show, on, off, remove, move, rename
+  search <words>                  find mods on GameBanana. page <id> shows one
+  install <link, id, or file>     install mods. downloads shows how it's going
+  updates                         list, check, get
+  toggles <mod>                   a mod's toggles. toggles set <mod> <toggle> <value>
+  profiles                        list, show, switch, save, rename, remove
+  problems                        what's broken. fix <mod> or fix --all
+  import                          mods from other managers. import bring <manager>
+  play [game]                     start a game. --without-mods leaves them out
+  reload                          load your changes in the running game
+  undo, redo                      take back the last change, or make it again
+  settings [words]                list, get, set
+  games                           list, use
+  commands, call                  everything else inside gachamod
+  guide                           instructions to give a chatbot
+  path on, path off               make gachamod-cli work in every terminal
+
+  --game <name>    the game to use. Without it, the one gachamod is on
+  --json           answers for programs
+  --no-start       don't start gachamod if it's closed
+
+Mods go by id or name. A name that fits several lists them and changes nothing.
+When gachamod runs as administrator, start this terminal as administrator too.
+More on one: gachamod-cli help mods

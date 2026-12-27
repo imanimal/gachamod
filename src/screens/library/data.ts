@@ -8,7 +8,7 @@ import { errorKind, errorText, library, queue, type GameId, type ModChange, type
 import { writtenOut } from "../../lib/shortForms";
 import { held } from "../../lib/tauri";
 import { UPDATE_CHECK, lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
-import { noteMods, onApp, recountMods } from "../../lib/store";
+import { allGames, noteMods, onApp, recountMods } from "../../lib/store";
 import { learnRatings } from "../../lib/adult";
 import { modAdult } from "./Preview";
 import { background } from "../../lib/clickWait";
@@ -145,6 +145,10 @@ export interface ModsError { kind: string; text: string }
 /** The last list of each game, so coming back to a screen shows it at once while the folder is read again. */
 const lastList = new Map<GameId, ModEntry[]>();
 
+const listSubs = new Set<(game: GameId, mods: ModEntry[]) => void>();
+/** Hear the list of a game each time a screen that shows it has another one. */
+export function onList(f: (game: GameId, mods: ModEntry[]) => void) { listSubs.add(f); return () => { listSubs.delete(f); }; }
+
 /** `showsErrors`: the screen draws `error` itself, so a failure is toasted only while a list stays on screen. */
 export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: boolean } = {}) {
   const [mods, setMods] = useState<ModEntry[]>(() => lastList.get(game) ?? []);
@@ -171,7 +175,7 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
 
   // a list read here is the truth for the game's counts (the game card, the corner, the Mods badge)
   const counts = owner === game && loaded && !error && readHere;
-  useEffect(() => { if (counts) { lastList.set(game, mods); noteMods(game, mods); learnRatings(mods.map(modAdult)); } }, [counts, game, mods]);
+  useEffect(() => { if (counts) { lastList.set(game, mods); listSubs.forEach((f) => f(game, mods)); noteMods(game, mods); learnRatings(mods.map(modAdult)); } }, [counts, game, mods]);
   useEffect(() => {
     if (!counts) return;
     counting.set(game, (counting.get(game) ?? 0) + 1);
@@ -180,11 +184,13 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
 
   const fail = useCallback((e: unknown) => {
     const err = { kind: errorKind(e), text: errorText(e) };
+    // a game that was never set up has no mods, which is no error: Mods and Play offer to set it up (lib/needs.ts)
+    if (err.kind === "not_set_up" && !allGames().find((g) => g.id === game)?.modsDir) { setError(null); setLoaded(true); return; }
     setError(err);
     setLoaded(true);
     // a missing Mods folder is drawn by the screen in place of the list, even when an old list was showing
     if (!showsErrors || (err.kind !== "not_set_up" && listRef.current.length > 0)) toast(err.text, true);
-  }, [showsErrors]);
+  }, [showsErrors, game]);
 
   // events that come together (an install sends library-changed and library-refresh) read the list twice at most
   const relist = useMemo(() => oneAtATime(async () => {
@@ -279,7 +285,7 @@ export function summarize(change: ModChange, names = true): string {
 
 // backend notes that name the mods a switch reached through sub-mod links: the count of other mods says it
 const FAMILY_NOTE = /^Turned (on .+ too, since .+ is a sub-mod|the sub-mod .+ back on|off the sub-mod .+ too)\.?$/;
-const OPTIONS_NOTE = /^Options for .+ come back after you close the game\.?$/;
+const OPTIONS_NOTE = /^Options for .+ come back the next time the game starts\.?$/;
 // live switching: a skin turned off that the game wasn't showing, and a mod left on beside the skin it shows
 const NOT_SHOWING_NOTE = /^.+ isn't showing\. .+ (wears .+|is vanilla) in the game\.?$/;
 const NEXT_TO_NOTE = /^.+ is on next to .+\. It doesn't switch in game any more, so the game shows it after it reloads mods\.?$/;
@@ -293,7 +299,7 @@ export function briefNotes(notes: string[]): string[] {
   const beside = notes.filter((n) => NEXT_TO_NOTE.test(n)).length;
   const rest = notes.filter((n) => !FAMILY_NOTE.test(n) && !OPTIONS_NOTE.test(n) && !NOT_SHOWING_NOTE.test(n) && !NEXT_TO_NOTE.test(n));
   return [
-    ...(options ? [tn(options, "The mod's options come back after you close the game", "Options for {n} mods come back after you close the game")] : []),
+    ...(options ? [tn(options, "The mod's options come back the next time the game starts", "Options for {n} mods come back the next time the game starts")] : []),
     ...(hidden ? [t("That skin isn't the one showing in the game")] : []),
     ...(beside ? [tn(beside, "The mod is on next to the skin showing. It doesn't switch in game any more, so the game shows it after it reloads mods",
       "{n} mods are on next to the skins showing. They don't switch in game any more, so the game shows them after it reloads mods")] : []),
@@ -365,7 +371,7 @@ export function bothStates(a: StateChange | undefined, b: StateChange | undefine
 
 /** Turn mods on or off with an Undo step. `prior` is every mod's state before. A switch shows its own new state, so
  *  only several mods at once, mods it changed besides the ones asked for, and notes get a toast.
- *  `turnOffOthers`: the user's answer about the character's other mods (overlap.ts). `sayOffs` false: the cards of the
+ *  `turnOffOthers`: the user's answer about the character's other mods (overlap.ts). `sayOffs` false, for one mod: the cards of the
  *  mods a swap turned off offer Keep both (actions.ts noteSwap), so the toast doesn't count them. Throws on failure
  *  (the caller shows it and undoes its optimistic change). */
 export async function toggleMods(game: GameId, ids: string[], on: boolean, prior: ModEntry[], turnOffOthers?: boolean, sayOffs = true): Promise<ModChange> {
@@ -390,7 +396,7 @@ export async function toggleMods(game: GameId, ids: string[], on: boolean, prior
   return change;
 }
 
-/** Turn some mods off and others on as one action with one Undo ("Wear", "Default outfit"). `label` is for the undo
+/** Turn some mods off and others on as one action with one Undo ("Wear", "Turn all off"). `label` is for the undo
  *  list; the toast says `brief` (no names), or the label when it's left out, plus what changed besides and notes.
  *  `brief` null keeps it quiet unless something else changed. `asked`: the mods the user picked, when that's not every
  *  mod in `ons` and `offs` (Wear picks one; the others it turns off are counted as other mods). */
@@ -444,15 +450,16 @@ export async function takeAwaited(ids: string[]): Promise<ModStates | undefined>
   return mods.length ? { mods } : undefined;
 }
 
-/** Send mods to the trash with Undo (restores them from the trash, or downloads them again, each on or off and in its
- *  place in game as it was). When the trash keeps no files, the files of mods with no GameBanana link wait 10 minutes
- *  for Undo and then go to the Recycle Bin. With "trash.unsourced" at "delete" they're deleted for good, so that is
- *  asked first: Undo covers the others, and the toast says how many stay gone. */
-export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModChange> {
+/** Send mods to the trash with Undo (restores them from the trash, or downloads them again once their files are gone, each
+ *  on or off and in its place in game as it was). When the trash keeps no files, they still wait 10 minutes for Undo; then the
+ *  ones with no GameBanana link go to the Recycle Bin. With "trash.unsourced" at "delete" those are deleted for good at once, so that is
+ *  asked first: Undo covers the others, and the toast says how many stay gone. `asked`: that question was answered already
+ *  (the command line says what goes for good and takes a yes with the command). */
+export async function removeMods(game: GameId, list: ModEntry[], asked = false): Promise<ModChange> {
   await unsourcedPref.ready;
   const keeps = trashDaysPref.get() > 0, binned = unsourcedPref.get() !== "delete";
   const lost = keeps || binned ? [] : list.filter((m) => !m.source);
-  if (lost.length && !(await confirmDelete(lost, list.length))) return { changed: [], removed: [], notes: [] };
+  if (lost.length && !asked && !(await confirmDelete(lost, list.length))) return { changed: [], removed: [], notes: [] };
   const change = await library.remove(game, list.map((m) => m.id));
   publish(game, change);
   if (change.notes.length) toast(notesText(change.notes), true);
@@ -493,7 +500,7 @@ export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModCha
           if (ch.changed[0]) ids.set(m.id, ch.changed[0].id);
           here(m);
         }
-        // its files were deleted (Keep removed mods' files is off): download it again, its settings come back
+        // its files are gone by now (Keep removed mods' files is off): download it again, its settings come back
         else if (m.source) fetch.push(m);
         else stuck.push(m.name);
       }
@@ -506,7 +513,7 @@ export async function removeMods(game: GameId, list: ModEntry[]): Promise<ModCha
       const noFile: string[] = [];
       for (const m of fetch) {
         try {
-          const row = await queueLatest(game, m.source!.modId);
+          const row = await queueLatest(game, m.source!.modId, undefined, m.source!.fileName);
           if (!row) { noFile.push(m.name); continue; }
           rows.push(row.id);
           if (was.has(m.id)) awaited.set(m.id, { row: row.id, was: was.get(m.id)! });

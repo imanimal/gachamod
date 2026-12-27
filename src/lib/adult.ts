@@ -254,6 +254,10 @@ export function adultView(m: AdultInfo, main?: NsfwMode, choices?: Choices, fine
   return view;
 }
 
+/** The mods that show clearly, then the blurred ones, both in the order they were. */
+export const clearFirst = <T extends AdultInfo>(mods: readonly T[], view: (m: T) => NsfwMode = adultView): T[] =>
+  [...mods.filter((m) => view(m) === "show"), ...mods.filter((m) => view(m) !== "show")];
+
 /** Whether a mod is for adults at all, whatever the settings: a rating for adults, GameBanana's mark, or its name. For
  *  picks that should never be one (the mod of the day). */
 export function isAdult(m: AdultInfo): boolean {

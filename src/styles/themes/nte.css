@@ -1,0 +1,24 @@
+/* themes/nte.css: "Hethereau", the Neverness to Everness menu look. Rules it follows are in docs/theme-nte.md.
+   Dark is the game's own look; light (data-scheme="light") is the white of its city map and boards.
+   Part 1 (nte-kit.css): tokens, shapes and every kit class. Part 2 (nte-shell.css): the window. Part 3 (nte-screens.css):
+   screen classes. This file pulls them in, in that order, and adds the fonts, the scrollbars and the keyframes. No game
+   art, icons or fonts: shapes are CSS and inline SVG.
+
+   The look in one paragraph: near-black pages with the game's name pressed into them and a crimson tape running across.
+   Everything is a capsule: a light grey pill goes on, a black one with a grey line does the rest. The picked tab is a hot
+   pink pill, the picked entry of a list turns wine red with a pink edge, and a row under the pointer gets a white one. */
+@import "/src/styles/themes/nte-kit.css";
+@import "/src/styles/themes/nte-shell.css";
+@import "/src/styles/themes/nte-screens.css";
+
+/* scrollbars: a pale thread */
+[data-theme="nte"] { --scroll: rgb(255 255 255 / .34); --scroll-on: #c9c9cc; --scroll-press: var(--pink); }
+[data-theme="nte"] ::selection { background: var(--pink); color: #1a070f; }
+[data-theme="nte"][data-scheme="light"] { --scroll: rgb(0 0 0 / .34); --scroll-on: #4a4a4e; }
+
+@keyframes nteRise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes nteOpen { from { opacity: 0; transform: scale(.97); } }
+@keyframes nteSlide { from { opacity: 0; transform: translateX(28px); } }
+@keyframes nteView { from { opacity: 0; } }
+/* the picked mark turns in, as beside the character page's list */
+@keyframes nteTurn { from { opacity: 0; transform: rotate(-45deg) scale(.5); } }

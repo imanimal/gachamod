@@ -204,17 +204,19 @@ export const onlinePicturesPref = boolPref("online.pictures", true);
 /** The daily refresh of each game's character list from GameBanana, when a game is opened (lib/warmup.ts). */
 /** Fetching the extension lists when Settings or Extensions opens (lib/extensions.ts useRepos). */
 export const onlineExtensionsPref = boolPref("online.extensions", true);
-/** Reading the remote game data from GitHub every 6 hours at most (lib/remoteGames.ts). */
+/** Reading what game updates changed from GitHub, by itself (lib/patches.ts). */
 export const onlineGameDataPref = boolPref("online.gameData", true);
 /** Reading the supporters list from GitHub once a day for Settings, About (lib/supporters.ts). */
 export const onlineSupportersPref = boolPref("online.supporters", true);
 
 /** The quickstart shortcut opens gachamod's window too. Off, only the game comes up (src-tauri background.rs reads
  *  "quickstart.open"). */
+/** The sign-in card at the top of the sidebar while nobody is signed in. Signed in, the account always shows. */
+export const signInCardPref = boolPref("sidebar.signIn", true);
 export const quickstartOpensPref = boolPref("quickstart.open", false);
 /** Closing the window keeps gachamod running in the background, with a tray icon (src-tauri background.rs reads
- *  "app.background"). Unset shows as on: the first close asks (shell/CloseAsk.tsx), and quickstart stays. */
-export const backgroundPref = boolPref("app.background", true);
+ *  "app.background"). Unset, a close quits, and the next start says once that it could stay (shell/trayTip.ts). */
+export const backgroundPref = boolPref("app.background", false);
 
 // ── reloading mods in a running game (lib/reload.ts) ──
 
@@ -222,6 +224,9 @@ export const backgroundPref = boolPref("app.background", true);
  *  Off, changes wait until the player goes back to the game or presses the reload shortcut (gacha-core devtools.rs
  *  reads "reload.afterChange"). */
 export const reloadAfterChangePref = boolPref("reload.afterChange", false);
+/** "Always load" on the message after an install, and "Load installed mods right away" in Settings: mods that were installed while the game
+ *  runs are loaded there without a press, once all downloads are done (lib/reload.ts `loadOnceDone`). */
+export const loadInstallsPref = boolPref("reload.installs", false);
 /** The app's "Reload mods in game" shortcut, like "F10" or "Ctrl+Alt+R". Empty: no shortcut. */
 export const reloadShortcutPref = pref<string>("keys.reloadInGame", "F10", (r) => r, (v) => v);
 

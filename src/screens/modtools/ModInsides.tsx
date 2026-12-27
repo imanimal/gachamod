@@ -1,16 +1,21 @@
 // The "Keys and options" part of a mod's drawer: options with pickers, problems, conflicts, readmes. The keys themselves are
 // edited by ui/KeyEditor.tsx above it. Owner: MODTOOLS area. LIBRARY's mod drawer renders it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { emitApp, go, useGame } from "../../lib/store";
 import { backups, errorKind, errorText, modtools, type MergedInfo, type ModEntry, type ModInspect, type Problem, type VarInfo } from "../../lib/api";
+import { loadsItself } from "../../lib/games";
 import { record } from "../../lib/history";
 import { useProgress } from "../../lib/progress";
 import { Badge, Button, IconButton, Panel, Segmented, Select, Skeleton, Toggle, Waiting, formatBytes, type Tone } from "../../ui/kit";
 import { t, tb, tn } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { saved } from "../../ui/motion";
+import { partName } from "../fixes/cards";
 import { dropShared, ignoreConflict, ignoreConflicts, turnOff } from "./toolsBadge";
+import { versionLine } from "../browse/versions";
 import { FixButton } from "./FixButton";
+import { KeepRows } from "./PickRows";
+import { problemKey } from "./problems";
 import { keysChanged, onKeysChanged } from "../../ui/KeyEditor";
 import { Icon } from "../../ui/Icon";
 import { ModChanges } from "../library/ModChanges";
@@ -29,8 +34,9 @@ export const severityHint = (s: string) => (s === "bad"
  *  colors in game. The mod's details show these at the top, not down in Problems. */
 export const certain = (p: Problem) => p.severity === "bad" || p.kind === "missing_orfix";
 
-/** `onCertain` gets the problems gachamod is sure of each time the mod is read, and Problems leaves them out. */
-export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (problems: Problem[]) => void }) {
+/** `onCertain` gets the problems gachamod is sure of each time the mod is read, and Problems leaves them out. `first` is the
+ *  one its card in Mods > Problems is about (its problemKey), which goes with them, before the others. */
+export function ModInsides({ mod, onCertain, first }: { mod: ModEntry; onCertain?: (problems: Problem[]) => void; first?: string }) {
   const game = useGame();
   const running = !!game?.running;
   const [data, setData] = useState<ModInspect | null>(null);
@@ -52,7 +58,8 @@ export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (pro
   useEffect(() => onKeysChanged((g, id) => { if (g === mod.game && id === mod.id) setReload((n) => n + 1); }), [mod.game, mod.id]);
 
   const shown = data && data.modId === mod.id ? data : null;
-  useEffect(() => { onCertain?.(shown?.problems.filter(certain) ?? []); }, [shown, onCertain]);
+  const isFirst = useCallback((p: Problem) => problemKey(p) === first, [first]);
+  useEffect(() => { onCertain?.((shown?.problems ?? []).filter((p) => certain(p) || isFirst(p)).sort((a, b) => Number(isFirst(b)) - Number(isFirst(a)))); }, [shown, onCertain, isFirst]);
   // the backups don't need the mod read, so they show while it loads or when reading it failed
   const changes = <ModChanges mod={mod} tick={reload} onChanged={() => setReload((n) => n + 1)} />;
   if (failed) {
@@ -78,7 +85,7 @@ export function ModInsides({ mod, onCertain }: { mod: ModEntry; onCertain?: (pro
   }
 
   const options = shown.vars.filter((v) => v.persist);
-  const rest = onCertain ? shown.problems.filter((p) => !certain(p)) : shown.problems;
+  const rest = onCertain ? shown.problems.filter((p) => !certain(p) && !isFirst(p)) : shown.problems;
   return (
     <div className="mi">
       {shown.keys.length === 0 && options.length === 0 && (
@@ -221,7 +228,7 @@ function Problems({ mod, problems, onFixed }: { mod: ModEntry; problems: Problem
           <li key={`${p.kind}-${i}`} className={`mi-prob mi-prob-${p.severity}`}>
             <Badge tone={severityTone(p.severity)} title={severityHint(p.severity)}>{severityLabel(p.severity)}</Badge>
             <span className="mi-prob-t">{tb(p.detail)}</span>
-            {p.fix && <FixButton game={mod.game} m={m} fix={p.fix} busyKey={`f${i}`} busy={busy} run={run} onDone={onFixed} />}
+            {p.fix && <FixButton game={mod.game} m={m} fix={p.fix} votes={p.votes} busyKey={`f${i}`} busy={busy} run={run} onDone={onFixed} />}
           </li>
         ))}
       </ul>
@@ -229,8 +236,9 @@ function Problems({ mod, problems, onFixed }: { mod: ModEntry; problems: Problem
   );
 }
 
-/** The problems gachamod is sure of, at the top of a mod's details, each with its fix. */
-export function TopProblems({ mod, problems }: { mod: ModEntry; problems: Problem[] }) {
+/** The problems gachamod is sure of, at the top of a mod's details, each with its fix. `act`: what the card in Mods > Problems
+ *  offers for the first one, when that isn't a fix of the files. */
+export function TopProblems({ mod, problems, act }: { mod: ModEntry; problems: Problem[]; act?: ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -246,8 +254,10 @@ export function TopProblems({ mod, problems }: { mod: ModEntry; problems: Proble
         <strong>{tn(problems.length, "This mod has a problem", "This mod has {n} problems")}</strong>
         {problems.map((p, i) => (
           <span key={`${p.kind}-${i}`} className="mod-drawer-problem">
-            <span>{tb(p.detail)}</span>
-            {p.fix && <FixButton game={mod.game} m={m} fix={p.fix} busyKey={`top${i}`} busy={busy} run={run} onDone={() => keysChanged(mod.game, mod.id)} />}
+            <span>{p.fix?.kind === "version" ? versionLine(p.fix, true) : tb(p.detail)}</span>
+            {i === 0 && act}
+            {p.fix?.kind === "keep" ? <KeepRows game={mod.game} m={m} p={p} />
+              : p.fix && <FixButton game={mod.game} m={m} fix={p.fix} votes={p.votes} busyKey={`top${i}`} busy={busy} run={run} onDone={() => keysChanged(mod.game, mod.id)} />}
           </span>
         ))}
       </div>
@@ -258,17 +268,23 @@ export function TopProblems({ mod, problems }: { mod: ModEntry; problems: Proble
 /** "14 shared parts", which opens to the list of them by the names the mod gives them. A few names usually say it
  *  all: "ZhuYuan.Body.IB" on an Anby mod means both mods also change Zhu Yuan. */
 export function SharedParts({ n, parts }: { n: number; parts?: string[] }) {
-  if (!parts?.length) return <span className="mi-conf-n hint">{tn(n, "{n} shared part", "{n} shared parts")}</span>;
+  const [all, setAll] = useState(false);
+  const count = <span className="hint">{tn(n, "{n} shared part", "{n} shared parts")}</span>;
+  if (!parts?.length) return <span className="mi-conf-n">{count}</span>;
+  // the names stand there; a long list shows its first ones, never a button for a single one more
+  const shown = all || parts.length <= PARTS_SHOWN + 1 ? parts : parts.slice(0, PARTS_SHOWN), more = n - shown.length;
   return (
-    <details className="mi-parts">
-      <summary className="hint" title={t("Show which parts these mods change")}>{tn(n, "{n} shared part", "{n} shared parts")}</summary>
-      <ul className="mi-parts-l mono">
-        {parts.map((p) => <li key={p}>{p}</li>)}
-        {n > parts.length && <li className="muted">{t("and {n} more", { n: n - parts.length })}</li>}
+    <div className="mi-parts">
+      {count}
+      <ul className="mi-parts-l">
+        {shown.map((p) => { const name = partName(p); return <li key={p} title={name ? /\(([0-9a-f]{8})\)$/i.exec(p)?.[1] : undefined} className={name ? undefined : "mono"}>{name ?? p}</li>; })}
+        {more > 0 && <li className="is-more">{shown.length < parts.length ? <button type="button" className="link-btn" onClick={() => setAll(true)}>{t("and {n} more", { n: more })}</button> : t("and {n} more", { n: more })}</li>}
       </ul>
-    </details>
+    </div>
   );
 }
+/** How many shared parts stand there before the rest is one press away. */
+const PARTS_SHOWN = 6;
 
 function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -287,7 +303,7 @@ function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onD
       actions={<>
         {data.conflicts.length > 1 && (
           <Button size="sm" variant="ghost" icon="hide" busy={busy === "i:all"} disabled={!!busy}
-            title={t("Ignore the conflicts with all these mods. Mods › Problems lists ignored ones under Conflicts")}
+            title={t("Ignore the conflicts with all these mods. Mods › Problems lists ignored ones under Ignored")}
             onClick={() => act("i:all", () => ignoreConflicts(mod.game, data.conflicts.map((c) => [mod.id, c.modId])))}>{t("Ignore all")}</Button>
         )}
         <Button size="sm" busy={busy === "all"} disabled={!!busy || !mod.enabled} icon="check"
@@ -299,13 +315,13 @@ function Conflicts({ mod, data, onDone }: { mod: ModEntry; data: ModInspect; onD
           <li key={c.modId} className="mi-conf">
             <div className="mi-conf-row">
               <button type="button" className="tp-link mi-conf-name" title={t("Open in Mods")} onClick={() => go({ view: "library", modId: c.modId })}>{c.name}</button>
-              {(c.hashes?.length ?? 0) > 0 && (
+              {(c.hashes?.length ?? 0) > 0 && !loadsItself(mod.game) && (
                 <Button size="sm" variant="ghost" busy={busy === `d:${c.modId}`} disabled={!!busy}
                   title={tn(c.shared, "Take the {n} shared part out of {mod}, so {other} shows it and {mod} keeps the rest. Undo puts it back",
                     "Take the {n} shared parts out of {mod}, so {other} shows them and {mod} keeps the rest. Undo puts them back", { mod: mod.name, other: c.name })}
                   onClick={() => act(`d:${c.modId}`, () => dropShared(mod.game, mod.id, c.hashes!))}>{t("Remove from this mod")}</Button>
               )}
-              <IconButton icon="hide" size="sm" label={t("Ignore the conflict with {name}. Mods › Problems lists ignored ones under Conflicts", { name: c.name })} disabled={!!busy}
+              <IconButton icon="hide" size="sm" label={t("Ignore the conflict with {name}. Mods › Problems lists ignored ones under Ignored", { name: c.name })} disabled={!!busy}
                 onClick={() => act(`i:${c.modId}`, () => ignoreConflict(mod.game, [mod.id, c.modId], [mod.name, c.name]))} />
               <IconButton icon="power" size="sm" label={t("Turn off {name}", { name: c.name })} disabled={!!busy} onClick={() => off([c.modId], [c.name], c.modId)} />
             </div>

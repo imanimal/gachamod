@@ -13,8 +13,10 @@ import { charNoun } from "../lib/games";
 import { openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/kit";
+import { PadHint, PadKeys } from "../ui/Pad";
 import { LazyImg } from "../ui/LazyImg";
 import { t, tx } from "../lib/i18n";
+import { usePadHints } from "../lib/pad";
 import { opened } from "../lib/clickWait";
 
 const ORDER = ["Recent", "Pages", "Actions", "Characters", "Mods", "Profiles", "Settings", "Creators", "Games", "Shortcuts", "Online"];
@@ -37,7 +39,8 @@ interface Group { section: string; items: Command[] }
  *  One state, so a render never sees "all answered" without the answers. */
 interface Answers { parts: ReadonlyMap<string, Command[]>; asked: number; askedText: string; answered: number }
 
-function rank(query: string, list: Command[]): Group[] {
+/** What the list shows for a query, best first. */
+export function rank(query: string, list: Command[]): Group[] {
   if (!query.trim()) {
     const byId = new Map(list.map((c) => [c.id, c]));
     const recent = recentIds().map((id) => byId.get(id)).filter((c): c is Command => !!c).slice(0, 6);
@@ -247,6 +250,7 @@ export function CommandPalette() {
     }
   };
 
+  const onPad = usePadHints();
   if (!open) return null;
   let i = 0;
   return createPortal(
@@ -259,7 +263,7 @@ export function CommandPalette() {
             spellCheck={false} autoComplete="off"
             // the controller's menu button: the highlighted result's menu
             onContextMenu={(e) => { if (!e.nativeEvent.isTrusted && showMenu(flat[sel], null)) { e.preventDefault(); e.stopPropagation(); } }} />
-          <kbd className="kbd" title={t("Close (Escape)")}>Esc</kbd>
+          <span className="palette-x"><kbd className="kbd" title={t("Close (Escape)")}>Esc</kbd><PadHint keys={[["b"]]} /></span>
         </div>
         <div className="palette-list" id="palette-list" ref={listRef} role="listbox">
           {!flat.length && <div className="palette-none">{!text ? t("Type to search.") : ready ? t("Nothing called \"{text}\". Try another word, like \"mods\" or \"update\".", { text }) : t("Looking for \"{text}\"", { text: text.trim() })}</div>}
@@ -285,9 +289,9 @@ export function CommandPalette() {
           ))}
         </div>
         <div className="palette-foot">
-          <span aria-hidden="true">{tx("{keys} move", { keys: <><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd></> })}</span>
-          <span aria-hidden="true">{tx("{key} open", { key: <kbd className="kbd">Enter</kbd> })}</span>
-          <span aria-hidden="true">{tx("{key} next section", { key: <kbd className="kbd">Tab</kbd> })}</span>
+          <span aria-hidden="true">{tx("{keys} move", { keys: onPad ? <PadKeys keys={[["dpad"]]} quiet /> : <><kbd className="kbd">↑</kbd><kbd className="kbd">↓</kbd></> })}</span>
+          <span aria-hidden="true">{tx("{key} open", { key: onPad ? <PadKeys keys={[["a"]]} quiet /> : <kbd className="kbd">Enter</kbd> })}</span>
+          {!onPad && <span aria-hidden="true">{tx("{key} next section", { key: <kbd className="kbd">Tab</kbd> })}</span>}
           {pending ? <span className="palette-wait" role="status"><Spinner /><span className="palette-wait-t">{t("Looking for \"{text}\"", { text: text.trim() })}</span></span>
             : slow && !ready ? <span className="palette-slow" role="status">{t("Still loading some results. Enter opens the highlighted one.")}</span>
             : null}

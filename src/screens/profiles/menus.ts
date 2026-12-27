@@ -6,7 +6,7 @@ import { t } from "../../lib/i18n";
 import { registerCommands, type Command } from "../../lib/search";
 import { currentGame, currentRoute, go } from "../../lib/store";
 import { menuFor, rare, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
-import { deleteProfile, duplicateProfile, exportProfile, openVersions, quickNewProfile, requestEdit, saveInto, startNewProfile, switchTo } from "./actions";
+import { deleteProfile, duplicateProfile, exportProfile, openVersions, quickNewProfile, requestEdit, saveInto, setHidden, startNewProfile, switchTo } from "./actions";
 import { askHotkey } from "./HotkeyAsk";
 import { hotkeysOn, knownProfiles, loadProfiles, switchingNow } from "./data";
 
@@ -15,11 +15,11 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
   const p = list?.find((x) => x.id === id);
   if (!list || !p) return [{ label: t("Loading profiles"), disabled: true }];
   const only = list.length <= 1;
-  const sw = switchingNow();
+  const sw = switchingNow(game);
   return [
     { header: p.name },
-    { label: sw?.id === p.id ? t("Switching to {name}", { name: p.name }) : p.active ? t("On now") : t("Switch to {name}", { name: p.name }), icon: p.active ? "check" : "swap", disabled: p.active || !!sw,
-      title: sw && sw.id !== p.id ? t("Switching to {name} first", { name: sw.name }) : p.active ? t("This profile is on already") : undefined, onClick: () => void switchTo(game, p, list) },
+    { label: sw?.id === p.id ? t("Switching to {name}", { name: p.name }) : p.active && !sw ? t("On now") : t("Switch to {name}", { name: p.name }), icon: p.active && !sw ? "check" : "swap", disabled: sw ? sw.id === p.id : p.active,
+      title: p.active && !sw ? t("This profile is on already") : undefined, onClick: () => void switchTo(game, p, list) },
     // on the profile's page already: the list of every profile
     currentRoute().view === "profiles" && currentRoute().profile === p.id
       ? { label: t("All profiles"), icon: "profiles", keys: "Ctrl+5", onClick: () => go("profiles") }
@@ -30,6 +30,9 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
     { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),
       onClick: () => askHotkey(game, p) },
     { label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) },
+    p.hidden ? { label: t("Unhide"), icon: "eye", title: t("Shows it in the sidebar, on Home, and in the menu over the game again"), onClick: () => void setHidden(game, [p], false) }
+      : { label: t("Hide"), icon: "hide", disabled: p.active, title: p.active ? t("This profile is on now. Switch to another one first") : t("Takes it off the sidebar, Home, and the menu over the game. The Profiles page keeps it"),
+        onClick: () => void setHidden(game, [p], true) },
     { label: t("Replace with the mods on now"), icon: "pin", disabled: p.active,
       title: p.active ? t("It's on now, so it follows your changes already") : t("Replaces {name}'s mods with the ones on now", { name: p.name }), onClick: () => void saveInto(game, p) },
     ...rare(
@@ -58,7 +61,7 @@ registerCommands("profiles", async () => {
   const list = knownProfiles(g.id) ?? await loadProfiles(g.id).catch(() => []);
   const out: Command[] = list.map((p) => ({
     id: `profile:${p.id}`,
-    title: switchingNow()?.id === p.id ? t("Switching to {name}", { name: p.name }) : p.active ? t("{name} (on now)", { name: p.name }) : t("Switch to {name}", { name: p.name }),
+    title: switchingNow(g.id)?.id === p.id ? t("Switching to {name}", { name: p.name }) : p.active ? t("{name} (on now)", { name: p.name }) : t("Switch to {name}", { name: p.name }),
     section: "Profiles",
     icon: p.active ? "check" : "profiles",
     keywords: `profile loadout preset set outfit switch load use ${p.description ?? ""}`,

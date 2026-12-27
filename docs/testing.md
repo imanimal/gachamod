@@ -3,11 +3,14 @@
 Switching skins while playing (docs/ingame.md) has been tried in Zenless Zone Zero and Genshin Impact. Honkai: Star
 Rail and Honkai Impact 3rd have the drawn menu without a check, since they draw the way those two do. They, Wuthering
 Waves and Arknights: Endfield use the same kind of loader, but each could differ in whether it
-runs as administrator, whether its loader reads keys when the game isn't in front, and how it handles reloads. Players
-who have those games turn on Tester options (Settings, Feedback and privacy) and run Help, Test the in-game menu,
-and the results come to me in PostHog. The entry shows only for games whose menu isn't confirmed.
+runs as administrator, whether its loader reads keys when the game isn't in front, and how it handles reloads. Help, Test
+the in-game menu goes through it with Tester options on (Settings, Feedback and privacy), and the results come to me in
+PostHog. The entry shows only for games whose menu isn't confirmed.
 
-## For players
+Both are testing tools (`src/lib/testing.ts`): only a gachamod run from source has them, never a release. Ctrl+Alt+T hides
+and shows all of them there, so hidden is what players see.
+
+## The test
 
 1. Pick the game in the sidebar and start it with mods.
 2. Turn on Tester options (Settings, Feedback and privacy, Testing the in-game menu), then open Help (the ? in the
@@ -65,14 +68,6 @@ to read it).
 
 docs/telemetry.md lists every value. Feedback lands as `feedback` events, crashes under Error tracking.
 
-### Finding players
-
-Something to post on the GameBanana pages, the README or a Discord:
-
-> Play Star Rail, Wuthering Waves or Endfield? gachamod's skin switching while you play has only been checked in
-> Zenless Zone Zero and Genshin Impact. If you have ten minutes, start your game, turn on Tester options in gachamod's Settings, open Help, Test the in-game menu, and
-> go through the steps. It sends the answers straight to me, no account needed.
-
 ### When a game passes
 
 Move what was learned into docs/ingame.md (the game's loader, whether it runs as administrator, anything that needed a
@@ -80,11 +75,20 @@ fix) and take it off the list there.
 
 ### Still to check: fixers, uninstalling and reset
 
-These have only run against the demo and unit tests (a stand-in .bat fixer).
+Checked 2026-12-24 without a game: the scripts behind Fix All Character Mods 7.2, Another v3.3 HSR Fix and EFMI 1.1 Fix ran
+through gachamod's own code on copies of old mods (their real .ini files with small stand-in buffers): question, run,
+backup, Undo, and what the check says after. Not run: the .exe files players get (all three are console programs that hold
+the same scripts, compared piece by piece), ZZZ Mod Fixer's window and Wuwa Mod Fixer. Nobody has looked at a repaired mod in
+a game.
 
 - Fix on a mod that needs a fixer, for each game with one (GI Fix All Character Mods, HSR 3.3 fix, ZZZ fixers, EFMI
   1.1 fix): the fixer downloads, runs without a window it waits on, changes the mod, and the mod stops showing as
   broken. Note any fixer that wants arguments, a different working folder, or keys pressed, and teach `launch` that.
+- An old Genshin mod of Amber, Barbara, Diluc, Mona, Ningguang, Venti or Xiao after Fix All Character Mods: arms, legs and
+  hair move the right way (their bones got new numbers). The same with one that gachamod itself had updated before.
+- Wuthering Waves: Wuwa Mod Fixer works without a window now (its command line). The mod shows right after, with XXMI's
+  loader files 1.3.3 or later.
+- A mod's menu, Show more › Run <fixer> on a mod gachamod finds nothing wrong with.
 - The question before a fixer's first run (docs/fixers.md, "Asking first"), with a real fixer of each kind (own window,
   console .exe, .py): the maker and page are right, Run it starts it, the next Attempt fix doesn't ask, also after a
   restart and after the fixer wrote its own logs. Once with gachamod as administrator.
@@ -97,14 +101,18 @@ These have only run against the demo and unit tests (a stand-in .bat fixer).
 - A fixer with its own window (ZZZ Mod Fixer): it opens once for every mod that needs it, gachamod carries on about
   6 seconds after the fixer stops changing files without the window being closed, "Stop waiting" works, and each
   mod gets its own result and backup.
-- A mod the fixer leaves broken shows what the fixer did and "Try again" in its details and in Tools > Fixes, and
-  still does after a restart.
+- A mod the fixer leaves broken shows what the fixer did and "Try again" in its details and under No fix in Mods ›
+  Problems, and still does after a restart.
+- Mods › Problems, on a real library: Fix all and Try all, each undone from the message and, after a restart, from the run's
+  heading in History; an Undo of a fixer's run that rewrote buffers; "Doesn't work" with "Tell me about it" arriving in
+  PostHog with only the fix; "Works" on a fix arriving there as `fix vote` within 5 minutes, and "Did the fix work in the game?" in the mod's
+  details after the game ran and closed; the page with a few hundred mods in it; a controller through cards, box, menu and details.
 - The menu over the game: picking a skin keeps the menu open and the keyboard comes back to it once the keys have
   gone to the game. Clicking into the game still closes it. Browse installs a mod while the game runs.
 - Settings, Games and mod loaders, Uninstall mod loader for one game, then Install again: the Mods folder and d3dx_user.ini are where
   they were and XXMI Launcher shows the loader as not installed in between.
 - Uninstall XXMI Launcher: the launcher, loaders and shortcuts are in the Recycle Bin, the Mods folders are still in
-  the XXMI folder, and the setup page offers to install again.
+  the XXMI folder, and Play and Install offer to set the game up again.
 - Reset gachamod: the app restarts on the first-start page, the old database is in `backups/before-reset-<time>/`,
   and logs and older backups are still there.
 
@@ -115,6 +123,10 @@ has been looked at in a game. For each: note how the mod looks before, press the
 
 - A hash swap that comes from the survey (docs/fixers.md, "The mod survey"): a Star Rail mod for Stelle or Sparxie, a Genshin weapon
   from before 4.3, a ZZZ mod for Belle from before 3.0.
+- A Genshin mod for Amber, Mona, Ningguang, Diluc, Xiao or Venti from before 4.4, or for Barbara from before 3.6 (a possible fix). Before: the
+  game's own outfit shows. After: the mod's, with hair, skirt and arms that move with the body and nothing stretched to a point. When
+  one is right, put `"reviewed":"Seen right in the game on a real mod (<day>)"` in place of `"unseen":true` in that rule of `gi.json`
+  and in SEEN of `scripts/gi-fix-table.py`, so the fix goes in by itself from then on. Also a merged mod with several skins, and one that an older gachamod changed the hashes of only.
 - An old texture in Wuthering Waves from before 3.5. It keeps its section and gets a second one, so the mod should look right with every
   texture quality setting.
 - An Endfield mod from before 1.1 (new hashes and index counts), and one from before 1.5 or 1.6 (its texture slots move, a possible fix).
@@ -150,7 +162,7 @@ second and after each focus change (docs/spec.md). Check, on such a PC:
 
 ### Still to check: installing XXMI from the app
 
-The setup page's "Install mod loaders" (gacha-core `xxmi_setup.rs`) has only run against the demo and unit tests. On a
+The first start's "Set up" (gacha-core `xxmi_setup.rs`) has only run against the demo and unit tests. On a
 PC without XXMI, check:
 
 - A full run for each game on the PC: XXMI Launcher opens afterwards, shows the importers as installed, and starts
@@ -174,8 +186,8 @@ Built with `cargo check`, `tsc` and the demo only. With an installer from `npm r
 - A window that comes back from the tray (click, Open gachamod, the desktop shortcut, a GameBanana link, the menu
   over the game's Settings) has its normal size (maximized on a small screen), draws, not black, and the link or page
   it was opened for shows.
-- The first close of a fresh install asks once; Esc keeps the window and asks again next close; Keep running and Quit
-  are remembered. The tray menu's words are in the app's language. Play time on the year card counts a session
+- Closing a fresh install closes it, without a question. The next start says once that it can wait in the tray; Turn on is
+  remembered, and the start after that says nothing. The tray menu's words are in the app's language. Play time on the year card counts a session
   played with the window closed.
 - In the background with an update downloaded: it installs with no window and gachamod comes back in the tray on the
   new version.
@@ -243,12 +255,17 @@ Claude Code was run with the helper's flags and streamed an answer. The rest wer
 - Arknights: Endfield outside Steam, Play without mods (or Play with XXMI turned off): gachamod opens the GRYPHLINK
   launcher instead of `Endfield.exe`, and pressing Start there plays the game. Check the launcher is found from the
   game folder, the registry and `C:\Program Files\GRYPHLINK`.
-- Zenless Zone Zero from Steam: Play, with XXMI Launcher closed, switches XXMI's Game Launch to Steam, the toast says
-  so, and the game starts with mods (XXMI may restart Steam once to set the launch options). Play without mods starts
+- Zenless Zone Zero from Steam: Play, with XXMI Launcher closed, switches XXMI's Game Launch to Steam, a toast says
+  so after playing, and the game starts with mods (XXMI may restart Steam once to set the launch options). Play without mods starts
   it through Steam with no "launch from Steam" message. Detection finds the Steam folder, including when the game sits
   a folder below `steamapps\common\<app folder>`.
-- A community game, Play without mods while its 3DMigoto loader is still open from the last run: the toast says the
+- A community game, Play without mods while its 3DMigoto loader is still open from the last run: the line under the run button says the
   loader is running and to close it.
+- A game started from HoYoPlay or Steam with mods on: "Running without mods" under Stop after about 40 s, and one message once gachamod is in
+  front again. Restart with mods closes it and starts it with mods. Nothing of that after Play, or after Play without mods.
+- What each game's exit code is: `gachamod.log` has "closed after N s, code ..." after every game. Closing it by its X, its own menu and Alt+F4 has to
+  give 0, or a quick close would say "A mod may be the cause". Genshin Impact's "Illegal tool detected" must not give 0, or the guide is never offered.
+- Close gachamod's window while a game with the F7 menu runs: F7 still opens it, the tray icon's tip says why, and gachamod is gone 15 s after the game.
 - A game whose d3dx.ini binds `reload_config` to something other than F10 (try `ctrl VK_F5`): Reload in Tools,
   the automatic reload after a change and every message name and press that key.
 - A Mods folder with another name inside the loader folder (`Mods_Custom`, included from d3dx.ini): a mod's saved
@@ -351,18 +368,21 @@ gets are the right ones, but no drop into another app has been tried. In the rea
 A sandbox copy is gachamod started with `GACHAMOD_SANDBOX=<folder>` (or `--sandbox=<folder>`). It keeps its data,
 logs, reports and window profile in `<folder>\data` and sees only the fake installs fixtures.rs makes in the folder:
 `Games\` (fake game folders), `XXMI Launcher\` (an XXMI config and one importer folder per game, each with Mods),
-`Loaders\<game>\` (community loaders) and `AppData\Roaming`, `AppData\Local`, `Home` (where other managers keep their
-files). It never reads launchers, the registry or real profile folders for games, and refuses Play, Open XXMI
-Launcher, desktop shortcuts, file links and starting as administrator with a line saying so. It runs beside the real
+`Loaders\<game>\` (community loaders), `AppData\Roaming`, `AppData\Local`, `Home` (where other managers keep their
+files), and what each game's launcher leaves behind (files under `AppData` and `ProgramData`, and `registry.json`). It
+never reads the real launchers, registry or profile folders for games, only uses folders inside its own, and refuses Play,
+Open XXMI Launcher, desktop shortcuts, file links, updating, gachamod setup and starting as administrator with a line
+saying so. What it deletes goes to its own `Recycle Bin` folder. It runs beside the real
 gachamod (no single-instance check either way), sends no usage counts or crashes, doesn't update itself, and shows an
-orange bar across the top with its folder and Close sandbox. Sandboxes live in `%TEMP%\gachamod-sandboxes`.
+orange bar along the bottom with its folder and Close sandbox. Sandboxes live in `%TEMP%\gachamod-sandboxes`.
 
 ### For the owner: Help > Testing
 
 Open the ? in the title bar, then Testing (also in the command palette, and `testing` in the console).
 
-1. Start fresh: another gachamod opens as a brand-new player (XXMI with empty Mods folders for every XXMI game, or one).
-2. Start as if moving from: pick a manager and a game; the copy holds that manager's fake library (20 to 60 mods,
+1. Start fresh: another gachamod opens as a brand-new player. The PC has no games and no XXMI, the games with their
+   launchers but no XXMI, or both; with every game, or one. Installing XXMI there really downloads it, into the sandbox.
+2. Start as if moving from: pick a manager and a game; the copy holds that manager's fake library (6 to 60 mods,
    some off, some with links and pictures) and its own files, so the first-start page and Settings find it.
 3. Test with a copy of my real folder: pick another manager's Mods folder (or a loader folder). It's copied into a
    sandbox as that game's Mods folder and only read.
@@ -375,7 +395,8 @@ Open the ? in the title bar, then Testing (also in the command palette, and `tes
 ### For agents: scripts/sandbox.mjs
 
 ```
-node scripts/sandbox.mjs fresh [game ...]        brand-new player (every XXMI game, or the ones named)
+node scripts/sandbox.mjs fresh [game ...]        brand-new player (every game, or the ones named), with XXMI
+                          --has nothing|games    ... on a PC with nothing, or with the games but no XXMI
 node scripts/sandbox.mjs from <manager> [game]   moving from a manager (list shows the keys)
 node scripts/sandbox.mjs copy <folder> [game]    a copy of a real Mods folder, only read
 node scripts/sandbox.mjs open [name]             start a copy in a sandbox again (newest when no name)

@@ -16,9 +16,8 @@
 //! Unsure means nothing: most mods are for the usual look, and a wrong outfit is worse than none.
 
 use crate::aliases::{norm, tokens};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
 const OUTFITS: &str = include_str!("../data/characters/outfits.json");
 const HASHES: &str = include_str!("../data/characters/outfit-hashes.json");
@@ -27,7 +26,7 @@ const HASHES: &str = include_str!("../data/characters/outfit-hashes.json");
 pub const DEFAULT: &str = "default";
 
 /// One official outfit.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Outfit {
     pub id: String,
@@ -37,7 +36,7 @@ pub struct Outfit {
 }
 
 /// A character's outfits.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Wardrobe {
     pub character: String,
@@ -58,40 +57,49 @@ struct Game {
     hashes: HashMap<String, Owner>,
 }
 
-fn games() -> &'static HashMap<String, Game> {
-    static ALL: OnceLock<HashMap<String, Game>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let file: File = serde_json::from_str(OUTFITS).unwrap_or_default();
+static TABLES: crate::patches::Tables<Game> = crate::patches::Tables::new();
+
+/// The hashes of a character's looks, by look.
+type Looks = Vec<(String, Vec<String>)>;
+
+/// A game's outfits, with the ones that came after this version (remote_characters.rs).
+fn data(game: &str) -> &'static Game {
+    TABLES.get(game, || {
+        let mut file: File = serde_json::from_str(OUTFITS).unwrap_or_default();
         let hashes: HashMap<String, serde_json::Value> = serde_json::from_str(HASHES).unwrap_or_default();
-        file.games.into_iter().map(|(g, list)| {
-            let mut by_name = HashMap::new();
-            let table = crate::aliases::table(&g);
-            for (i, w) in list.iter().enumerate() {
-                by_name.insert(norm(&w.character), i);
-                // the alias table's other names for the character ("Lucy" for Luciana de Montefio)
-                if let Some(e) = table.characters.iter().find(|e| norm(&e.name) == norm(&w.character)) {
-                    for a in &e.aka { by_name.entry(norm(a)).or_insert(i); }
-                }
+        let mut list = file.games.remove(game).unwrap_or_default();
+        let mut of: Vec<(String, Looks)> = hashes.get(game).and_then(|v| v.as_object()).into_iter().flatten().filter_map(|(ch, looks)| {
+            Some((ch.clone(), looks.as_object()?.iter().map(|(look, l)| (look.clone(), l.as_array().into_iter().flatten().filter_map(|h| Some(h.as_str()?.to_ascii_lowercase())).collect())).collect()))
+        }).collect();
+        if let Some(g) = crate::remote_characters::newer(game) {
+            g.add_outfits(&mut list);
+            of.retain(|(ch, _)| !g.outfit_hashes.keys().any(|n| norm(n) == norm(ch)));
+            of.extend(g.outfit_hashes.into_iter().map(|(ch, looks)| (ch, looks.into_iter().map(|(look, l)| (look, l.split_whitespace().map(String::from).collect())).collect())));
+        }
+        let mut by_name = HashMap::new();
+        let table = crate::aliases::table(game);
+        for (i, w) in list.iter().enumerate() {
+            by_name.insert(norm(&w.character), i);
+            // the alias table's other names for the character ("Lucy" for Luciana de Montefio)
+            if let Some(e) = table.characters.iter().find(|e| norm(&e.name) == norm(&w.character)) {
+                for a in &e.aka { by_name.entry(norm(a)).or_insert(i); }
             }
-            let mut index: HashMap<String, Owner> = HashMap::new();
-            if let Some(chars) = hashes.get(&g).and_then(|v| v.as_object()) {
-                for (ch, looks) in chars {
-                    let Some(&ci) = by_name.get(&norm(ch)) else { continue };
-                    let Some(looks) = looks.as_object() else { continue };
-                    for (look, list_v) in looks {
-                        let oi = if look == DEFAULT { None } else {
-                            match list[ci].outfits.iter().position(|o| &o.id == look) { Some(i) => Some(i), None => continue }
-                        };
-                        for h in list_v.as_array().into_iter().flatten().filter_map(|h| h.as_str()) {
-                            index.insert(h.to_ascii_lowercase(), (ci, oi));
-                        }
-                    }
-                }
+        }
+        let mut index: HashMap<String, Owner> = HashMap::new();
+        for (ch, looks) in of {
+            let Some(&ci) = by_name.get(&norm(&ch)) else { continue };
+            for (look, hashes) in looks {
+                let oi = if look == DEFAULT { None } else {
+                    match list[ci].outfits.iter().position(|o| o.id == look) { Some(i) => Some(i), None => continue }
+                };
+                index.extend(hashes.into_iter().map(|h| (h, (ci, oi))));
             }
-            (g, Game { list, by_name, hashes: index })
-        }).collect()
+        }
+        Game { list, by_name, hashes: index }
     })
 }
+
+pub(crate) fn forget() { TABLES.forget(); }
 
 /// The outfits of a character (empty when the game or the character has none). Any name the alias table knows
 /// works ("Lucy", "Luciana de Montefio").
@@ -101,14 +109,14 @@ pub fn of(game: &str, character: &str) -> &'static [Outfit] {
 
 /// The game's data and the character's place in its list.
 fn wardrobe(game: &str, character: &str) -> Option<(&'static Game, usize)> {
-    let g = games().get(game)?;
+    let g = data(game);
     let i = *g.by_name.get(&norm(character))?;
     Some((g, i))
 }
 
 /// Every game's outfit lists, for the UI.
 pub fn all() -> HashMap<String, Vec<Wardrobe>> {
-    games().iter().map(|(g, d)| (g.clone(), d.list.clone())).collect()
+    serde_json::from_str::<File>(OUTFITS).unwrap_or_default().games.into_keys().map(|g| { let list = data(&g).list.clone(); (g, list) }).collect()
 }
 
 /// What a mod's hashes say.

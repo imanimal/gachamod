@@ -17,7 +17,7 @@ import type { RosterChar } from "../characters/roster";
 import { LIB_KINDS, type LibKind } from "./kinds";
 import { ModGrid } from "./ModGrid";
 import { charPick, typePick, useModsView, useVisible, type ModsView, type Pick } from "./modFilters";
-import { ModTools, NoMatch } from "./ModTools";
+import { ModTools, ModToolsEnd, NoMatch } from "./ModTools";
 import { placeMatcher, searchNames } from "./charSearch";
 import { ModsNotices } from "./ModsNotices";
 
@@ -47,7 +47,7 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
   const empty = !visible.length ? <>
     <Empty icon="mods" title={t("No mods yet")}
       actions={<>
-        <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse GameBanana")}</Button>
+        <Button variant="primary" icon="browse" onClick={() => go("browse")}>{t("Browse mods")}</Button>
         <Button icon="refresh" busy={scanning} progress={scanFill} onClick={() => void rescan()} title={scanning ? undefined : t("Reads the Mods folder again, for mods put there outside gachamod")}>{scanning ? t("Reading the Mods folder") : t("Rescan")}</Button>
       </>}>
       {t("Get mods from Browse, or drop a .zip, .7z, or .rar anywhere on this window. If {game}'s Mods folder already has mods, Rescan picks them up.", { game: gameName(game) })}
@@ -62,10 +62,10 @@ export function AllMods({ game, roster, mods, setMods, loaded, failure, scanning
   return (
     <>
       <PageHeader title={t("Mods")} icon="mods" sub={sub}
+        end={<ModToolsEnd v={v} scanning={scanning} rescan={rescan} />}
         actions={<>
           {tabs}
-          <ModTools v={v} placeholder={t("Search mods")} scanning={scanning} rescan={rescan}
-            after={<PickFilter game={gid} roster={roster} visible={visible} kinds={kinds} v={v} />} />
+          <ModTools v={v} placeholder={t("Search mods")} after={<PickFilter game={gid} roster={roster} visible={visible} kinds={kinds} v={v} />} />
         </>} />
       {docked ? <div className="lib-main" data-keep-scroll="mods">{content}</div> : content}
     </>

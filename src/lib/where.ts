@@ -16,7 +16,7 @@ export interface Place {
   tip: string;
 }
 
-/** A place that isn't a settings row: "Home › Customise Home", "Mods › Problems › Muted". */
+/** A place that isn't a settings row: "Home › Customise Home", "Mods › Problems › Ignored". */
 export const place = (text: string, open: () => void, tip = t("Open it")): Place => ({ text, open, tip });
 
 /** "Settings › GameBanana › Browse". */

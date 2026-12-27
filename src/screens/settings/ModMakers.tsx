@@ -15,7 +15,7 @@ import { ReloadAfterChangeSwitch } from "./Sections";
 import { MigotoSection } from "./Launch";
 import { settingsWhere } from "./settingsSearch";
 import { t, tn } from "../../lib/i18n";
-import { gameName, gameShort } from "../../lib/games";
+import { gameName, gameShort, loadsItself } from "../../lib/games";
 import "../tools/tools.css";
 
 async function clearShaderCache(g: GameState) {
@@ -35,13 +35,13 @@ registerCommands("settings.makers", () => {
 /** Files and logs, for the game picked in the sidebar. */
 export function FilesAndLogsSection() {
   const game = useGame();
-  return game ? <DevSection key={game.id} game={game} /> : null;
+  return game && !loadsItself(game) ? <DevSection key={game.id} game={game} /> : null;
 }
 
 /** Mod maker switches, for the game picked in the sidebar. */
 export function MakerSwitchesSection() {
   const game = useGame();
-  return game ? <MigotoSection game={game} /> : null;
+  return game && !loadsItself(game) ? <MigotoSection game={game} /> : null;
 }
 
 /** "Reload automatically": the same setting as Settings, Mods (a per-game row there). */

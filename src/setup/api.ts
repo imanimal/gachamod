@@ -1,6 +1,7 @@
 // The setup window's calls to src-setup (src-setup/src/main.rs). In a browser (npm run dev, then /setup.html) they
 // are faked so every screen can be seen: ?mode=install|maintain|uninstall|repair|apply, ?theme=zzz, ?scheme=light,
-// ?installed=0.1.0 (a version, or "none"), ?latest=0.1.2 (GitHub's Latest) with ?kind=revert, ?found=zzz,gi (games on
+// ?installed=0.1.0 (a version, or "none"), ?mods=sp,nte (games whose mods lie in gachamod's data, or "none") and ?ingame=sp,nte
+// (the ones with mods in the game), ?latest=0.1.2 (GitHub's Latest) with ?kind=revert, ?found=zzz,gi (games on
 // this PC, or "none"), ?offline=1, ?running=1, ?fail=1,
 // ?open=0 (an update installing as gachamod quits), ?quiet=1 and ?background=1 (an update from the background), ?slow=ms
 // (every call takes that much longer).
@@ -19,6 +20,12 @@ export interface SetupInfo {
   running: boolean;
   defaultDir: string;
   dataDirs: string[];
+  /** The Mods folders in there, by the game's name. Deleting the data never takes them. */
+  ownMods: { game: string; path: string }[];
+  /** ReShade in the data stays too: XXMI loads it. */
+  reshadeStays: boolean;
+  /** The games (ids) with mods in them that gachamod can take out again. */
+  inGames: string[];
   admin: boolean;
   desktop: boolean;
   /** The quickstart shortcut: starts the game gachamod last had open, with mods. */
@@ -65,11 +72,13 @@ export const api = {
   /** Install the update gachamod handed over. */
   apply: () => call<string>("apply"),
   latest: () => call<LatestRelease>("latest"),
-  uninstall: (deleteData: boolean) => call<void>("uninstall", { deleteData }),
+  /** Where gachamod goes when this folder is picked: into a folder of its own in it, unless it's empty or gachamod's already. */
+  installDir: (picked: string) => call<string>("install_dir", { picked }),
+  uninstall: (deleteData: boolean, takeMods: boolean) => call<void>("uninstall", { deleteData, takeMods }),
   stop: () => call<void>("stop"),
   openApp: (dir?: string) => call<void>("open_app", { dir: dir ?? null }),
   openPage: (url: string) => (inTauri() ? call<void>("open_page", { url }) : Promise.resolve(void window.open(url, "_blank"))),
-  /** Show one of the folders in `dataDirs` in Explorer. */
+  /** Show one of the folders in `dataDirs` or `ownMods` in Explorer. */
   openFolder: (path: string) => call<void>("open_folder", { path }),
   openRecycleBin: () => call<void>("open_recycle_bin"),
   /** Leave the language picked here for gachamod's next start. */
@@ -117,22 +126,28 @@ async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknow
   await sleep(Number(p.get("slow") ?? 0));
   const mode = (p.get("mode") as Mode) ?? "install";
   const inst = p.get("installed") ?? (mode === "install" ? "none" : "0.1.1");
+  const list = (name: string) => (p.get(name) ?? "sp,nte").split(",").filter((g) => g === "sp" || g === "nte");
   switch (cmd) {
     case "info": return {
       mode, version: "0.1.1", payload: mode === "install" || mode === "repair",
       installed: inst === "none" ? null : { dir: "C:\\Users\\you\\AppData\\Local\\gachamod", version: inst, ok: true },
       running: p.get("running") === "1" || mode === "apply", defaultDir: "C:\\Users\\you\\AppData\\Local\\gachamod",
       dataDirs: ["C:\\Users\\you\\AppData\\Roaming\\app.gachamod.desktop", "C:\\Users\\you\\AppData\\Local\\app.gachamod.desktop"],
+      ownMods: list("mods").map((g) => (g === "sp" ? "Silver Palace" : "Neverness to Everness")).map((game) => ({ game, path: `C:\\Users\\you\\AppData\\Roaming\\app.gachamod.desktop\\${game}\\Mods` })),
+      inGames: list("ingame"), reshadeStays: p.get("reshade") === "1",
       admin: true, desktop: true, quickstart: inst === "none", homepage: "https://github.com/imanimal/gachamod",
       apply: mode === "apply" ? { version: p.get("latest") ?? "0.1.2", open: p.get("open") !== "0" && p.get("background") !== "1", quiet: p.get("quiet") === "1", background: p.get("background") === "1" } : null,
       games: [
         { id: "gi", name: "Genshin Impact", short: "Genshin", accent: "#d3bc8e" }, { id: "hsr", name: "Honkai: Star Rail", short: "Star Rail", accent: "#a596f5" },
         { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", accent: "#ff7a1c" }, { id: "ww", name: "Wuthering Waves", short: "WuWa", accent: "#e9d58a" },
         { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", accent: "#59c3f5" }, { id: "ef", name: "Arknights: Endfield", short: "Endfield", accent: "#f2e33a" },
+        { id: "nte", name: "Neverness to Everness", short: "NTE", accent: "#fe478f" }, { id: "sp", name: "Silver Palace", short: "Silver Palace", accent: "#d9b765" },
       ],
       look: { theme: p.get("theme") ?? "default", scheme: p.get("scheme") === "light" ? "light" : p.get("scheme") === "dark" ? "dark" : null, source: p.get("theme") ? "link" : "default",
         game: p.get("theme") === "zzz" ? { id: "zzz", name: "Zenless Zone Zero", short: "ZZZ", importer: "ZZMI", accent: "#ff7a1c" }
-          : p.get("theme") === "hi3" ? { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", accent: "#59c3f5" } : null },
+          : p.get("theme") === "hi3" ? { id: "hi3", name: "Honkai Impact 3rd", short: "HI3", importer: "HIMI", accent: "#59c3f5" }
+          : p.get("theme") === "nte" ? { id: "nte", name: "Neverness to Everness", short: "NTE", importer: "Unreal", accent: "#fe478f" }
+          : p.get("theme") === "sp" ? { id: "sp", name: "Silver Palace", short: "Silver Palace", importer: "Unreal", accent: "#d9b765" } : null },
     } satisfies SetupInfo;
     case "data_size": await sleep(700); return 2_576_980_378;
     case "found_games": { await sleep(300); const f = p.get("found") ?? "zzz,gi"; return f === "none" ? [] : f.split(","); }
@@ -141,7 +156,9 @@ async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknow
     case "update": await steps([["download", `Downloading gachamod ${p.get("latest") ?? "0.1.2"}`, 1800], ["verify", "Checking the download", 500], ["copy", "Updating gachamod", 1200]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "apply": await steps([["verify", "Checking the download", 500], ["close", "Waiting for gachamod to close", 700], ["copy", "Updating gachamod", 1600]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "repair": await steps([["download", "Downloading gachamod 0.1.1", 1800], ["verify", "Checking the download", 500], ["copy", "Putting back gachamod", 1200]]); return "";
-    case "uninstall": await steps([["remove", "Removing gachamod", 900], ...(args?.deleteData ? [["data", "Moving gachamod's data to the Recycle Bin", 900] as [string, string, number]] : [])]); return;
+    // like src-setup files.rs, where an empty folder, one called gachamod and one with gachamod in it are used as they are
+    case "install_dir": return /\\(gachamod|empty)$/i.test(String(args?.picked)) ? args?.picked : `${String(args?.picked).replace(/\\$/, "")}\\gachamod`;
+    case "uninstall": await steps([["remove", "Removing gachamod", 900], ...(args?.takeMods ? [["mods", "Taking the mods out of the games", 500] as [string, string, number]] : []), ...(args?.deleteData ? [["data", "Moving gachamod's data to the Recycle Bin", 900] as [string, string, number]] : [])]); return;
     default: return;
   }
 }

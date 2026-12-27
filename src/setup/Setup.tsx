@@ -17,6 +17,7 @@ import { api, type SetupInfo, type Step } from "./api";
 import { applyLook, schemeOf } from "./look";
 import { pickedLang, t, tb } from "../lib/i18n";
 import { gameName, gameShort } from "../lib/games";
+import { oxford } from "../lib/notes";
 import { LanguagePicker } from "../ui/LanguagePicker";
 
 /** apply: an update gachamod downloaded and handed over. */
@@ -25,14 +26,14 @@ type View =
   | { k: "start" }
   | { k: "uninstall" }
   | { k: "work"; job: Job }
-  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; version?: string; word?: Word }
+  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; modsOut?: boolean; version?: string; word?: Word }
   | { k: "error"; job: Job; message: string };
 
 const JOB_TITLE: Record<Job, string> = { install: t("Installing gachamod"), update: t("Updating gachamod"), apply: t("Updating gachamod"), repair: t("Repairing gachamod"), uninstall: t("Uninstalling gachamod") };
 const JOB_FAILED: Record<Job, string> = { install: t("Couldn't install gachamod"), update: t("Couldn't update gachamod"), apply: t("Couldn't update gachamod"), repair: t("Couldn't repair gachamod"), uninstall: t("Couldn't uninstall gachamod") };
 const STEP_LABEL: Record<string, string> = {
   unpack: t("Unpack the installer"), download: t("Download gachamod"), verify: t("Check the download"), close: t("Close gachamod"),
-  copy: t("Copy gachamod"), remove: t("Remove gachamod"), data: t("Move the data to the Recycle Bin"),
+  copy: t("Copy gachamod"), remove: t("Remove gachamod"), mods: t("Take the mods out of the games"), data: t("Move the data to the Recycle Bin"),
 };
 
 /** -1, 0 or 1 for "1.2.3" style versions. */
@@ -109,6 +110,7 @@ export function Setup() {
   const [admin, setAdmin] = useState(true);
   const [openAfter, setOpenAfter] = useState(true);
   const [deleteData, setDeleteData] = useState(false);
+  const [takeMods, setTakeMods] = useState(false);
   const [dataSize, setDataSize] = useState<number | null>(null);
   const [pick, setPick] = useState<{ theme?: string; scheme?: Scheme }>({});
   const [latest, setLatest] = useState<Latest>({ k: "off" });
@@ -177,11 +179,11 @@ export function Setup() {
       else if (online) out = await api.update();
       else if (job === "install" || job === "update") out = await api.install({ dir, desktop, quickstart, admin, games: job === "install" ? games : [] });
       else if (job === "repair") out = await api.repair();
-      else await api.uninstall(deleteData);
+      else await api.uninstall(deleteData, takeMods);
       if (job !== "uninstall") await keepLang();
       const offer = job === "update" ? updateOffer(info, latest) : null;
       const version = job === "apply" ? info.apply?.version ?? undefined : offer?.version || undefined;
-      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, version, word: offer?.word });
+      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, modsOut: job === "uninstall" && takeMods, version, word: offer?.word });
       if (opensAfter(job, info, openAfter)) {
         // a quiet update has src-setup open it (main.rs apply). When it won't open, setup stays and says why
         if (!(job === "apply" && info.apply?.quiet) && !(await api.openApp(out).then(() => true, (e) => { toast(String(e), true); return false; }))) return;
@@ -193,7 +195,7 @@ export function Setup() {
     } catch (e) {
       setView({ k: "error", job, message: String(e) });
     }
-  }, [info, dir, desktop, quickstart, admin, deleteData, openAfter, latest, games]);
+  }, [info, dir, desktop, quickstart, admin, deleteData, takeMods, openAfter, latest, games]);
 
   // a repair started from Windows (--repair) and an update from gachamod (--apply) begin at once
   const started = useRef(false);
@@ -243,13 +245,13 @@ export function Setup() {
         ) : !info ? (
           <Panel><p className="setup-wait"><Spinner /> {t("Looking for gachamod on this PC")}</p></Panel>
         ) : view.k === "work" ? (
-          <Working job={view.job} step={step} done={done} since={since} info={info} word={view.job === "update" ? updateOffer(info, latest).word : undefined} />
+          <Working job={view.job} takeMods={takeMods} step={step} done={done} since={since} info={info} word={view.job === "update" ? updateOffer(info, latest).word : undefined} />
         ) : view.k === "done" ? (
-          <Done view={view} opening={opensAfter(view.job, info, openAfter)} background={!!info.apply?.background} close={close} />
+          <Done view={view} info={info} opening={opensAfter(view.job, info, openAfter)} background={!!info.apply?.background} close={close} />
         ) : view.k === "error" ? (
           <Failed view={view} info={info} retry={() => void run(view.job)} close={close} />
         ) : view.k === "uninstall" ? (
-          <Uninstall info={info} deleteData={deleteData} setDeleteData={setDeleteData} dataSize={dataSize}
+          <Uninstall info={info} deleteData={deleteData} setDeleteData={setDeleteData} takeMods={takeMods} setTakeMods={setTakeMods} dataSize={dataSize}
             go={() => void run("uninstall")} repair={() => void run("repair")} cancel={info.mode === "uninstall" ? close : () => setView({ k: "start" })} />
         ) : info.mode === "install" ? (
           <Install info={info} latest={latest} checkLatest={checkLatest} skipLatest={skipLatest} open={open} setOpen={setOpen} go={(job) => void run(job)} uninstall={() => setView({ k: "uninstall" })}
@@ -266,8 +268,9 @@ export function Setup() {
 
 // ── pieces ──
 
-function Panel({ children }: { children: ReactNode }) {
-  return <section className="panel setup-card"><div className="panel-b">{children}</div></section>;
+/** `wide`: more to say than the usual card holds without scrolling. */
+function Panel({ children, wide }: { children: ReactNode; wide?: boolean }) {
+  return <section className={`panel setup-card${wide ? " is-wide" : ""}`}><div className="panel-b">{children}</div></section>;
 }
 
 function Hero({ title, sub, icon }: { title: string; sub?: ReactNode; icon?: IconName }) {
@@ -284,6 +287,27 @@ function Hero({ title, sub, icon }: { title: string; sub?: ReactNode; icon?: Ico
 
 const QUICKSTART_TIP = t("A desktop icon that starts the game you played last, with mods.");
 const ADMIN_TIP = t("Needed for the in-game menu, profile hotkeys, and reloads in games that run as administrator, like Zenless Zone Zero. Windows asks for permission each time gachamod starts.");
+
+/** Games by their names in gachamod's list ("Silver Palace") or their ids, as one text. */
+const gamesText = (info: SetupInfo, games: string[]) => oxford(games.map((n) => gameName(info.games.find((g) => g.id === n || g.name === n) ?? { name: n })));
+/** Where the mods gachamod keeps itself are: the game's Mods folder, or the data folder when there are several. */
+const ownModsFolder = (info: SetupInfo) => (info.ownMods.length > 1 && info.dataDirs.find((d) => info.ownMods.every((m) => m.path.startsWith(d)))) || info.ownMods[0]!.path;
+
+/** The mods that lie in gachamod's own data, and a button that shows them. Nothing when there are none. */
+function OwnMods({ info }: { info: SetupInfo }) {
+  const [problem, setProblem] = useState("");
+  if (!info.ownMods.length) return null;
+  const folder = ownModsFolder(info);
+  return (
+    <div className="setup-check">
+      <div className="setup-row">
+        <p className="setup-p setup-own">{t("Your mods for {games} stay in {folder}.", { games: gamesText(info, info.ownMods.map((m) => m.game)), folder })}</p>
+        <Button size="sm" icon="folder" title={t("Open {path}", { path: folder })} onClick={() => { api.openFolder(folder).then(() => setProblem(""), (e) => setProblem(tb(String(e)))); }}>{t("Show folder")}</Button>
+      </div>
+      {problem && <span className="hint" role="alert">{problem}</span>}
+    </div>
+  );
+}
 
 /** A language picked here goes to gachamod too, for its next start. */
 const keepLang = () => { const l = pickedLang(); return l ? api.keepLang(l).catch(() => undefined) : Promise.resolve(); };
@@ -356,7 +380,7 @@ function Install(p: {
           {!update && (
             <div className="setup-row">
               <span className="setup-path" title={where}>{where}</span>
-              <Button size="sm" icon="folder" onClick={() => void api.pickFolder(where).then((d) => { if (d) p.setDir(d); })}>{t("Change")}</Button>
+              <Button size="sm" icon="folder" onClick={() => void api.pickFolder(where).then((d) => (d ? api.installDir(d) : null)).then((d) => { if (d) p.setDir(d); })}>{t("Change")}</Button>
             </div>
           )}
           <Toggle checked={p.desktop} onChange={p.setDesktop} label={t("Desktop shortcut")} />
@@ -378,6 +402,7 @@ function Install(p: {
           title={p.open ? t("Back (Esc)") : t("Folder, shortcuts, administrator, and theme")}>{p.open ? t("Hide options") : t("Options")}</Button>
         <SetupLang />
       </div>
+      {!p.open && !update && p.dir && <p className="setup-note">{t("gachamod goes into {folder}.", { folder: p.dir })}</p>}
       {((!p.open && update) || info.running) && (
         <p className="setup-note">
           {!p.open && update && t("Your mods, profiles, and settings stay.")}
@@ -487,8 +512,8 @@ function LatestNote({ latest, retry, skip }: { latest: Latest; retry: () => void
   return shown.current ? <p className="setup-note is-line" aria-hidden="true" /> : null;
 }
 
-function Uninstall({ info, deleteData, setDeleteData, dataSize, go, repair, cancel }: {
-  info: SetupInfo; deleteData: boolean; setDeleteData: (v: boolean) => void; dataSize: number | null; go: () => void; repair: () => void; cancel: () => void;
+function Uninstall({ info, deleteData, setDeleteData, takeMods, setTakeMods, dataSize, go, repair, cancel }: {
+  info: SetupInfo; deleteData: boolean; setDeleteData: (v: boolean) => void; takeMods: boolean; setTakeMods: (v: boolean) => void; dataSize: number | null; go: () => void; repair: () => void; cancel: () => void;
 }) {
   const inst = info.installed;
   const [problem, setProblem] = useState("");
@@ -503,12 +528,21 @@ function Uninstall({ info, deleteData, setDeleteData, dataSize, go, repair, canc
   // -1: the folders couldn't be measured, so the label leaves the size out rather than say 0 B
   const size = dataSize === null ? t("counting") : dataSize < 0 ? null : formatBytes(dataSize);
   return (
-    <Panel>
+    <Panel wide={info.ownMods.length + info.inGames.length > 0}>
       <Hero title={t("Uninstall gachamod?")} sub={inst.version ? t("Version {version}, in {folder}", { version: inst.version, folder: inst.dir }) : inst.dir} />
       <p className="setup-p">{t("Your mods stay in their game folders and keep working with XXMI.")}</p>
+      <OwnMods info={info} />
+      {info.inGames.length > 0 && (
+        <div className="setup-check">
+          <Checkbox checked={takeMods} onChange={setTakeMods} label={t("Also take the mods that are on out of {games}", { games: gamesText(info, info.inGames) })} />
+          <span className="hint">{t("Your copies stay. Mods that are only in the game stay too.")}</span>
+        </div>
+      )}
       <div className="setup-check" title={info.dataDirs.join("\n")}>
         <Checkbox checked={deleteData} onChange={setDeleteData} label={size === null ? t("Also delete gachamod's data") : t("Also delete gachamod's data ({size})", { size })} />
-        <span className="hint">{t("Settings, profiles, downloads, backups, and removed mods. They go to the Recycle Bin.")}</span>
+        <span className="hint">{info.reshadeStays
+          ? t("Settings, profiles, downloads, removed mods, backups, and the original files of mods gachamod changed. They go to the Recycle Bin. ReShade stays, because XXMI loads it from there.")
+          : t("Settings, profiles, downloads, removed mods, backups, ReShade presets, and the original files of mods gachamod changed. They go to the Recycle Bin.")}</span>
         <span className="hint">
           {info.dataDirs.map((d) => (
             <Button key={d} size="sm" variant="ghost" icon="folder" title={t("Open {path}", { path: d })}
@@ -545,10 +579,10 @@ function plan(job: Job, info: SetupInfo): string[] {
 }
 
 /** `word`: how the update job reads (a lower version isn't called an update). */
-function Working({ job, step, done, since, info, word }: { job: Job; step: Step | null; done: string[]; since: number; info: SetupInfo; word?: Word }) {
+function Working({ job, takeMods, step, done, since, info, word }: { job: Job; takeMods: boolean; step: Step | null; done: string[]; since: number; info: SetupInfo; word?: Word }) {
   const updating = job === "apply" || (job === "update" && word === "update");
   const s = useElapsed(since);
-  const [steps] = useState(() => plan(job, info));
+  const [steps] = useState(() => [...plan(job, info), ...(job === "uninstall" && takeMods ? ["mods"] : [])]);
   // a step that wasn't planned (gachamod opened meanwhile) goes in before the ones still to come
   const list = useMemo(() => {
     const out = [...steps];
@@ -562,7 +596,7 @@ function Working({ job, step, done, since, info, word }: { job: Job; step: Step 
   const label = (id: string) => (id === "copy" ? (job === "repair" ? t("Put back gachamod's files") : updating ? t("Update gachamod") : t("Copy gachamod")) : STEP_LABEL[id] ?? id);
   return (
     <Panel>
-      <Hero title={job === "update" && !updating ? JOB_TITLE.install : JOB_TITLE[job]} sub={job === "uninstall" ? t("Your mods stay where they are.") : t("Your mods and settings stay where they are.")} />
+      <Hero title={job === "update" && !updating ? JOB_TITLE.install : JOB_TITLE[job]} sub={job === "uninstall" ? (takeMods ? t("Your copies of the mods stay.") : t("Your mods stay where they are.")) : t("Your mods and settings stay where they are.")} />
       <Steps items={list.map((id): StepItem => {
         const now = step?.step === id;
         return {
@@ -582,12 +616,13 @@ function Working({ job, step, done, since, info, word }: { job: Job; step: Step 
 }
 
 /** `background`: gachamod went back to the background with the new version, so there's nothing to open. */
-function Done({ view, opening, background, close }: { view: Extract<View, { k: "done" }>; opening: boolean; background: boolean; close: () => void }) {
+function Done({ view, info, opening, background, close }: { view: Extract<View, { k: "done" }>; info: SetupInfo; opening: boolean; background: boolean; close: () => void }) {
   const { job } = view;
   if (job === "uninstall") {
     return (
       <Panel>
-        <Hero title={t("gachamod is uninstalled")} icon="check" sub={t("Your mods are still in their game folders.")} />
+        <Hero title={t("gachamod is uninstalled")} icon="check" sub={view.modsOut ? t("The mods that were on are out of {games}.", { games: gamesText(info, info.inGames) }) : t("Your mods are still in their game folders.")} />
+        <OwnMods info={info} />
         {view.dataGone && <p className="setup-p">{t("gachamod's data is in the Recycle Bin if you want it back.")}</p>}
         <div className="setup-actions">
           <Button variant="primary" autoFocus onClick={close}>{t("Close")}</Button>

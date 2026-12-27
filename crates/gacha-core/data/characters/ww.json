@@ -1,12 +1,12 @@
 {
   "about": "Other names for Wuthering Waves resonators. name: GameBanana's category name. ids: in-game resonator ids (trackers and scanners use them). aka: nicknames, in-game code names (Jinxi), other spellings and other languages. Names that only differ in spaces, case or punctuation match without being listed. See docs/spec.md, Characters.",
   "groups": [
-    { "name": "Rover", "members": ["Rover Female", "Rover Male"], "aka": ["漂泊者"] }
+    { "name": "Rover", "members": ["Rover Female", "Rover Male"], "aka": ["MC", "Main Character", "Protagonist", "漂泊者"] }
   ],
   "skip": ["NPCs & Entities"],
   "characters": [
-    { "name": "Rover Female", "ids": ["1408", "1502", "1604"], "aka": ["Rover (Female)", "Female Rover", "FRover", "Rover F", "Nvzhu", "女漂"] },
-    { "name": "Rover Male", "ids": ["1406", "1501", "1605"], "aka": ["Rover (Male)", "Male Rover", "MRover", "Rover M", "Nanzhu", "男漂"] },
+    { "name": "Rover Female", "ids": ["1408", "1502", "1604"], "aka": ["Female MC", "MC Female", "FMC", "Rover (Female)", "Female Rover", "FRover", "Rover F", "Nvzhu", "女漂"] },
+    { "name": "Rover Male", "ids": ["1406", "1501", "1605"], "aka": ["Male MC", "MC Male", "MMC", "Rover (Male)", "Male Rover", "MRover", "Rover M", "Nanzhu", "男漂"] },
     { "name": "Aalto", "ids": ["1403"], "aka": ["Qiushui", "秋水"] },
     { "name": "Aemeath", "ids": ["1210"], "aka": ["Aimisi", "爱弥斯"] },
     { "name": "Augusta", "ids": ["1306"], "aka": ["Aogusita", "奥古斯塔"] },

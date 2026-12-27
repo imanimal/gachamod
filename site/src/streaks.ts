@@ -139,7 +139,8 @@ function sketch(el: HTMLElement): HTMLCanvasElement {
       x.restore();
     } else if (e.matches(".stage, .fcard")) stage(r, of);
     else if (e.matches(".compare")) stage(new DOMRect(r.left + r.width * 0.54, r.top, r.width * 0.46, r.height), of);
-    else if (e.matches(".mbtn, .ring")) { x.strokeStyle = of.getPropertyValue("--lid") || "#aaa"; x.lineWidth = Math.max(3, 1.2 / ky); x.strokeRect(r.left, r.top, r.width, r.height); }
+    else if (e.matches(".mbtn")) { x.fillStyle = "#dfe2ea"; x.fillRect(r.left, r.top, r.width, r.height); }
+    else if (e.matches(".ring")) { x.strokeStyle = of.getPropertyValue("--lid") || "#aaa"; x.lineWidth = Math.max(3, 1.2 / ky); x.strokeRect(r.left, r.top, r.width, r.height); }
     else if (e instanceof SVGElement) { if (e.tagName === "svg") { x.fillStyle = of.getPropertyValue("--lid") || of.color; x.fillRect(r.left + r.width * 0.15, r.top + r.height * 0.1, r.width * 0.7, r.height * 0.4); x.fillStyle = "#dfe2ea"; x.fillRect(r.left + r.width * 0.15, r.top + r.height * 0.5, r.width * 0.7, r.height * 0.4); } }
     else if (!/, 0\)$|transparent/.test(of.backgroundColor)) { x.fillStyle = of.backgroundColor; x.fillRect(r.left, r.top, r.width, r.height); }
   }

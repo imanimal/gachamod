@@ -141,10 +141,7 @@ pub async fn extensions_themes(st: State<'_, AppState>, id: String) -> Result<Ve
 #[tauri::command]
 pub async fn extensions_needs(st: State<'_, AppState>, id: String) -> Result<Vec<AppStatus>> {
     let (db, data) = (st.db.clone(), st.data_dir.clone());
-    let m = blocking(move || {
-        let e = ext::get(&*lock(&db)?, &data, &id)?;
-        e.manifest.ok_or_else(|| Error::Invalid(e.problem.unwrap_or_default()))
-    }).await?;
+    let m = blocking(move || Ok(ext::active(&*lock(&db)?, &data, &id)?.0)).await?;
     let m2 = m.clone();
     let mut apps = blocking(move || Ok(ext::find_apps(&m2))).await?;
     ext::check_running(&m, &mut apps).await;
@@ -207,7 +204,7 @@ pub async fn extensions_save_profile(st: State<'_, AppState>, id: String, game: 
 #[tauri::command]
 pub async fn extensions_queue(app: tauri::AppHandle, st: State<'_, AppState>, id: String, game: String, req: QueueRequest) -> Result<QueueItem> {
     let req = manage::download(&*lock(&st.db)?, &st.data_dir, &id, &game, req)?;
-    super::online::queue_add(app, st, req).await
+    super::online::add(app, st, req).await
 }
 
 // ── extensions made in the app (gacha_core::extensions::made) ──

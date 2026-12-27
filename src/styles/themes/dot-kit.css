@@ -79,6 +79,9 @@
   .search-k, kbd, .kbd:not(html) { min-width: 1.75em; height: 1.7em; padding: 0 .5em; border-radius: var(--radius-xs);
     font-family: var(--f-label); font-size: .72em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
     background: var(--surface-2); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 -1.5px 0 var(--line-2); }
+  /* a controller's buttons in a dotted edge */
+  .padb { --padb-line: var(--text-2); --padb-on: var(--inv); --padb-on-ink: var(--inv-ink); }
+  .padb .padb-cap { stroke-dasharray: .01 2.75; stroke-width: 1.7; }
 
   /* ── buttons: monochrome pills. Primary is white, secondary a dark pill with a hairline, ghost only text ── */
   .btn, .ibtn { border-radius: 999px; font-weight: 500; letter-spacing: 0;

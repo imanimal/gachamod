@@ -27,10 +27,11 @@ fn wrongly(idx: &Index, from: &str, to: &str) -> bool { !leads(idx, from, to, fa
 /// What a comment of the fix says it replaced ("match_index_count = 300").
 fn said(line: &str) -> Option<&str> { line.trim().strip_prefix("; ")?.strip_suffix(')')?.strip_suffix(MARK) }
 
-/// The old hash in the comment a swap leaves: `; hash = <old> (before <version>, changed by gachamod)`.
+/// The old hash in the comment a swap leaves: `; hash = <old> (before <version>, changed by gachamod)`. It stands in two halves
+/// where another fixer would look for it (`fix_dir`).
 pub(super) fn was(line: &str) -> Option<String> {
     let (old, _) = said(line)?.strip_prefix("hash = ")?.split_once(" (before ")?;
-    hex8(old)
+    hex8(&old.replace(' ', ""))
 }
 
 fn section_end(doc: &Doc, head: usize) -> usize { (head + 1..doc.lines.len()).find(|&n| header_name(&doc.lines[n]).is_some()).unwrap_or(doc.lines.len()) }
@@ -104,7 +105,7 @@ fn swapped_hash(idx: &Index, doc: &mut Doc, head: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{plan_of, swap_doc, Hop, Index, RawFile};
+    use super::super::{plan_of, swap_doc, Hop, Index, Newer, RawFile};
     use super::*;
     use std::collections::HashMap;
 
@@ -116,10 +117,10 @@ mod tests {
         blocks.extend(more.iter().enumerate().map(|(i, p)| block(i + 1, vec![pair(p, false)])));
         let text = format!(r#"{{"current_version":"9.9","sources":[],"versions":[{}]}}"#, blocks.join(","));
         serde_json::from_str::<RawFile>(&text).unwrap();
-        Index::build(&text, None)
+        Index::build(&text, Newer::default())
     }
 
-    fn hop(new: &str, kind: &str) -> Hop { Hop { new: new.into(), version: "9.0".into(), rank: 0, character: "Ellen".into(), part: "Body".into(), kind: kind.into(), reviewed: true, sure: true } }
+    fn hop(new: &str, kind: &str) -> Hop { Hop { new: new.into(), version: "9.0".into(), rank: 0, character: "Ellen".into(), part: "Body".into(), kind: kind.into(), reviewed: true, sure: true, ..Default::default() } }
 
     fn swapped(ini: &str, plan: &[(&str, Hop)], counts: &[(&str, u32)]) -> Doc {
         let mut doc = Doc::from_bytes(ini.as_bytes());

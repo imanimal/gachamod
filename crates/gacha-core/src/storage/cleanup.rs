@@ -231,7 +231,7 @@ fn older_versions(mods: &[ModEntry], variant: &dyn Fn(&ModEntry) -> Option<Strin
 /// What makes a mod broken for the cleanup: no ini at all, or files its inis need that aren't there. None for a mod
 /// that works.
 fn broken_detail(problems: &[crate::ini::Problem]) -> Option<String> {
-    let bad: Vec<&crate::ini::Problem> = problems.iter().filter(|p| (p.kind == "missing_file" || p.kind == "no_ini") && p.severity == "bad").collect();
+    let bad: Vec<&crate::ini::Problem> = problems.iter().filter(|p| matches!(p.kind.as_str(), "missing_file" | "no_ini" | "cut_off") && p.severity == "bad").collect();
     bad.first().map(|p| p.detail.clone())
 }
 

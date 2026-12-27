@@ -14,7 +14,7 @@ import { saved } from "../../ui/motion";
 import { errorKind, errorText, launchConfig, type GameId, type GameState, type Hook, type LaunchConfig, type MigotoConfig } from "../../lib/api";
 import { currentGame, go, useGame, useGames } from "../../lib/store";
 import { registerCommands, type Command } from "../../lib/search";
-import { GI_KICK_GUIDE, KICK_WARN, openKickGuide, setKickFixDone, useKick } from "../../lib/kickFix";
+import { GI_KICK_GUIDE, openKickGuide } from "../../lib/kickFix";
 import { useSetting } from "./parts";
 import { XxmiDll, lockNote } from "../tools/XxmiDll";
 import { KickSteps } from "../tools/KickSteps";
@@ -77,7 +77,7 @@ registerCommands("settings.launch", () => {
   if (!g) return [];
   const list: Command[] = [];
   if (g.id === "gi") list.push({ id: "launch:gi-kick", title: t("Illegal tool detected"), section: "Pages", icon: "warn", where: WHERE,
-    keywords: "genshin kicked anti cheat 10612 4001 10310 disconnect banned d3d11 gimi", run: () => go({ view: "settings", section: "launch" }) });
+    keywords: "genshin kicked illegal tool 10612 4001 10310 disconnect d3d11 gimi", run: () => go({ view: "settings", section: "launch" }) });
   if (g.viaXxmi) list.push({ id: "launch:xxmi-dll", title: t("How XXMI loads mods"), section: "Pages", icon: "play", where: WHERE,
     keywords: "unsafe mode injection inject mode hook direct skip inject libraries extra dll reshade d3d11", run: () => go({ view: "settings", section: "launch" }) });
   return list;
@@ -285,6 +285,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
   const { cfg, update } = l;
   const background = backgroundPref.use();
   const [steamPrep, setSteamPrep] = useSetting(STEAM_PREP, "1");
+  const [epicVia, setEpicVia] = useSetting(`${game.id}.epicVia`, "");
   const [fpsCap, setFpsCap] = useSetting(GI_FPS_CAP, "1");
   if (l.loadError) return <Panel title={t("Launch options")} icon="play" id="launch" actions={picker}><LoadError text={l.loadError} /></Panel>;
   if (!cfg) return <Panel title={t("Launch options")} icon="play" id="launch" actions={picker}><Waiting what={t("Reading launch options")} /></Panel>;
@@ -308,6 +309,9 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
         {game.xxmi && <Field label={t("Start with")} hint={lock("via") ?? (viaXxmi ? undefined : t("gachamod starts the game's exe. Mods need another loader"))}>
           <Segmented value={cfg.via} onChange={(v) => update({ via: v })} label={t("Start with")} disabled={!!cfg.locked.via}
             options={[{ value: "xxmi", label: "XXMI" }, { value: "direct", label: t("Game exe") }]} />
+        </Field>}
+        {(cfg.epicWays?.length ?? 0) > 1 && <Field label={t("Start with")} hint={t("This copy is from the Epic Games Store")}>
+          <Segmented value={epicVia || "heroic"} onChange={setEpicVia} label={t("Start with")} options={[{ value: "epic", label: "Epic" }, { value: "heroic", label: "Heroic" }]} />
         </Field>}
         <TextField label={t("Arguments")} mono value={cfg.args} placeholder="-popupwindow -screen-width 1920" onChange={(v) => update({ args: v })}
           hint={t("Added to the game's command line")} />
@@ -360,27 +364,17 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
   );
 }
 
-/** Genshin Impact's "Illegal tool detected" kick: the community guide, and the switch that stops the warning before
- *  each start (lib/kickFix.ts). gachamod only links the guide and reads the DLLs; it never changes them. */
-function KickFix({ name, children }: { name: string; children?: ReactNode }) {
-  const k = useKick();
-  const [warn, setWarn] = useSetting(KICK_WARN, "1");
-  const on = !!k?.said && !k.undone;
-  const hint = k?.undone ? t("XXMI has put the stock d3d11.dll back since, most likely in an update. Do the fix again, then turn this on")
-    : k?.fixed && !on ? t("GIMI's d3d11.dll isn't XXMI's stock one, so the fix looks done and gachamod doesn't warn")
-    : t("Until this is on, gachamod warns before each start with mods. It warns again if XXMI puts the stock d3d11.dll back");
-  return (
-    <div className="tools-kick">
-      <p className="hint row">
-        <span>{t("If {game} stops with \"Illegal tool detected\" even with the FPS limit at 120, the usual cause is the game's anti-cheat flagging XXMI's d3d11.dll. A GameBanana guide shows a way around it by hand. It goes against the game's terms and can get your account banned.", { game: name })}</span>
-        <Button size="sm" variant="ghost" icon="external" title={t("Open {url} in your browser", { url: GI_KICK_GUIDE })} onClick={openKickGuide}>{t("Open the guide")}</Button>
-      </p>
-      {children}
-      <Toggle checked={on} onChange={(v) => void setKickFixDone(v)} label={t("I did this fix")} hint={hint} />
-      <Toggle checked={warn !== "0"} onChange={(v) => setWarn(v ? "1" : "0")} label={t("Warn before starting with mods")} />
-    </div>
-  );
-}
+/** Genshin Impact's "Illegal tool detected" kick: the community guide (lib/kickFix.ts). gachamod only links it and reads the DLLs;
+ *  it never changes them. */
+const KickFix = ({ name, children }: { name: string; children?: ReactNode }) => (
+  <div className="tools-kick">
+    <p className="hint row">
+      <span>{t("If {game} closes with \"Illegal tool detected\" even with the FPS limit at 120, it's usually over XXMI's d3d11.dll. A GameBanana guide shows a way around it by hand.", { game: name })}</span>
+      <Button size="sm" variant="ghost" icon="external" title={t("Open {url} in your browser", { url: GI_KICK_GUIDE })} onClick={openKickGuide}>{t("Open the guide")}</Button>
+    </p>
+    {children}
+  </div>
+);
 
 /** 3DMigoto's switches for making mods: hunting mode, dumping shaders, warnings and logging. The shader cache, the log
  *  itself and looking up a hash are next to it on Settings › For mod makers. */

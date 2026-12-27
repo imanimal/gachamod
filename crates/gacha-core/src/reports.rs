@@ -11,6 +11,7 @@
 
 use crate::db::Db;
 use crate::error::{Error, Result};
+use crate::gb_account::GbUser;
 use crate::logs;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -114,7 +115,7 @@ fn os() -> String {
 fn secret(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     // who the player is: the GameBanana account, the old player card, and the id usage counts carry
-    ["token", "secret", "password", "apikey", "api_key", "cookie", "session", "contact", "email", "account.gb", "telemetry.id"].iter().any(|w| k.contains(w))
+    ["token", "secret", "password", "apikey", "api_key", "cookie", "session", "contact", "email", "account.gb", "telemetry.id", "votes.id"].iter().any(|w| k.contains(w))
         || k == "player"
 }
 
@@ -167,13 +168,41 @@ fn scrubbed(mut v: Value) -> Value {
     v
 }
 
+/// `logs::scrub` on every text in it.
+pub(crate) fn scrubbed_all(v: &Value) -> Value {
+    match v {
+        Value::String(s) => json!(logs::scrub(s)),
+        Value::Array(a) => a.iter().map(scrubbed_all).collect(),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), scrubbed_all(x))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The player's own GameBanana name and member id taken out: a click on the account card has the name, their page's route
+/// the id. Not a name of one or two letters or a very short id, which every other text holds.
+fn without_me(v: &mut Value, me: &GbUser) {
+    match v {
+        Value::String(s) => {
+            if me.id >= 10_000 { *s = s.replace(&me.id.to_string(), "<member>"); }
+            if me.name.chars().count() >= 3 { *s = s.replace(&me.name, "<member>"); }
+        }
+        Value::Number(n) if n.as_u64() == Some(me.id) => *v = json!("<member>"),
+        Value::Array(a) => a.iter_mut().for_each(|x| without_me(x, me)),
+        Value::Object(o) => o.values_mut().for_each(|x| without_me(x, me)),
+        _ => {}
+    }
+}
+
 /// A report. `db` is None where it can't be had (a panic). The words are kept as typed.
 pub fn build(db: Option<&Db>, kind: &str, words: Option<&str>, ctx: Context, extra: Value) -> Report {
     let now = chrono::Utc::now();
     let game = ctx.game.clone().filter(|g| !g.is_empty());
-    let mut errors: Vec<Value> = ctx.errors.into_iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().map(scrubbed).collect();
+    // every account that is signed in here
+    let me: Vec<GbUser> = db.map(|d| d.setting_json::<GbUser>("account.gbUser").ok().flatten().into_iter().chain(crate::gb_account::kept(d).into_iter().map(|k| k.user)).collect()).unwrap_or_default();
+    let clean = |v: Value| { let mut v = scrubbed(v); for me in &me { without_me(&mut v, me); } v };
+    let mut errors: Vec<Value> = ctx.errors.into_iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().map(clean).collect();
     errors.extend(crash_errors());
-    let steps: Vec<Value> = ctx.steps.iter().skip(ctx.steps.len().saturating_sub(STEPS)).cloned().map(scrubbed).collect();
+    let steps: Vec<Value> = ctx.steps.iter().skip(ctx.steps.len().saturating_sub(STEPS)).cloned().map(clean).collect();
     let mut logs_part = Map::new();
     logs_part.insert("gachamod".into(), json!(logs::scrub(&last_lines(&logs::tail(400_000), LOG_LINES))));
     if let (Some(db), Some(g)) = (db, game.as_deref()) {
@@ -194,17 +223,25 @@ pub fn build(db: Option<&Db>, kind: &str, words: Option<&str>, ctx: Context, ext
         app: json!({
             "version": VERSION, "build": if cfg!(debug_assertions) { "debug" } else { "release" }, "os": os(), "arch": std::env::consts::ARCH,
             "elevated": crate::devtools::self_elevated(), "sandbox": crate::sandbox::root().map(|p| logs::scrub(&p.to_string_lossy())),
-            "lang": ctx.lang, "window": ctx.window,
+            "lang": ctx.lang, "window": clean(ctx.window),
         }),
-        place: json!({ "game": game, "route": ctx.route }),
+        place: json!({ "game": game, "route": clean(ctx.route) }),
         steps,
         errors,
         settings: db.map(settings).unwrap_or(Value::Null),
         library: db.map(library).unwrap_or(Value::Null),
-        logs: Value::Object(logs_part),
+        logs: clean(Value::Object(logs_part)),
         extra,
         screenshot: None,
     }
+}
+
+/// A report with only what the person chose to send in `extra` and their words: no steps, logs, settings or library.
+pub fn bare(kind: &str, words: Option<&str>, game: Option<String>, lang: Option<String>, extra: Value) -> Report {
+    let mut r = build(None, kind, words, Context { game, lang, ..Default::default() }, extra);
+    (r.steps, r.errors, r.logs) = (vec![], vec![], Value::Null);
+    r.summary = summary(kind, r.place["game"].as_str().unwrap_or("no game"), r.words.as_deref(), &[]);
+    r
 }
 
 /// Write the report (and the screenshot, JPEG or PNG bytes) to `<data>/reports/`. Returns the report's file.
@@ -322,6 +359,18 @@ mod tests {
         let r = build(None, "feedback", None, c, Value::Null);
         assert_eq!(r.steps[0]["what"], json!("call install_local {\"path\":\"%USERPROFILE%/a.zip\"} ok 12ms"));
         assert_eq!((&r.errors[0]["message"], &r.errors[0]["stack"]), (&json!("%USERPROFILE% is gone"), &json!("at %USERPROFILE%")));
+    }
+
+    #[test]
+    fn a_report_doesnt_say_who_the_player_is_on_gamebanana() {
+        let db = Db::memory().unwrap();
+        db.set_setting_json("account.gbUser", &GbUser { id: 1234567, name: "Alexis".into(), avatar: None }).unwrap();
+        let c = Context { route: json!({ "view": "browse", "user": 1234567, "search": "gachamod://rdl/7654321/s3cret" }), window: json!({ "width": 1280, "dialog": "Signed in as Alexis" }),
+            steps: vec![json!({ "at": "12:00:00", "what": "click button \"Alexis\"" }), json!({ "at": "12:00:01", "what": "page {\"view\":\"browse\",\"user\":1234567}" })],
+            errors: vec![json!({ "at": "12:00:02", "source": "window", "message": "no page for 1234567" })], ..Context::default() };
+        let r = serde_json::to_string(&build(Some(&db), "feedback", Some("words"), c, Value::Null)).unwrap();
+        for no in ["1234567", "Alexis", "7654321", "s3cret"] { assert!(!r.contains(no), "{no} in {r}"); }
+        assert!(r.contains("\"width\":1280") && r.contains("no page for <member>"), "{r}");
     }
 
     #[test]

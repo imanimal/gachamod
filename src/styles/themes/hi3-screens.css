@@ -46,15 +46,14 @@
   .library-bulk { border-radius: 0; background: var(--weave), rgb(12 13 28 / .96); box-shadow: inset 0 1px 0 var(--type), inset 0 0 0 1px var(--line-2), var(--shadow-lg); }
   .library-bulk-n { font-weight: 700; }
   :is(.trash-list, .gb-file-list, .pack-mods, .mi-opts, .mi-key-list) { gap: 4px; }
-  :is(.trash-item, .gb-file, .gb-post, .dl-item, .pack-mod, .mi-opt, .mi-key-row, .tp-conflict, .tp-problem) { border: 0; border-radius: 0; background: var(--row); box-shadow: inset 0 0 0 1px var(--line-2); }
+  :is(.trash-item, .gb-file, .gb-post, .dl-item, .pack-mod, .mi-opt, .mi-key-row) { border: 0; border-radius: 0; background: var(--row); box-shadow: inset 0 0 0 1px var(--line-2); }
   .trash-item { padding: .45rem .6rem .45rem .9rem; }
   .gb-file, .gb-post { padding: .6rem .8rem; }
   .mi-opt, .mi-key-row { padding: .4rem .6rem .4rem .9rem; }
   .pack-mod { padding: .3rem .6rem; }
-  .tp-conflict, .tp-problem { padding: .6rem .9rem; }
   .dl-item { padding: .45rem .75rem .45rem .5rem; }
   .dl-item.is-done { background: rgb(168 170 200 / .07); }
-  :is(.dl-t, .dl-name, .gb-file-name, .tp-conflict-char, .mi-opt-l) { font-weight: 700; }
+  :is(.dl-t, .dl-name, .gb-file-name, .mi-opt-l) { font-weight: 700; }
   .dl-thumb, .pack-mod-img { border-radius: 0; }
   .mod-drawer-img { border-radius: 0; }
   .mod-drawer-facts { border-top: 0; padding-top: 0; }
@@ -254,3 +253,5 @@
   .ov-tile:not(.ov-off).on { box-shadow: 0 0 0 1px rgb(150 116 0 / .6), 0 0 14px rgb(255 206 20 / .8); }
   .ov-kt.on, .ov-prof.on { border-color: #b38a00; box-shadow: inset 4px 0 0 var(--yellow), inset 5px 0 0 #b38a00; }
 }
+/* "Broken" on a mod in the menu over the game (ingame/overlay.css): dark words on the pale red */
+[data-theme="hi3"]:not([data-scheme="light"]) .ov-new.is-bad { color: #2e0d14; }

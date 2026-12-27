@@ -4,6 +4,10 @@
 ; while the installer builds; a plain `tauri build` leaves it out and keeps NSIS's own uninstall entry. Defined at the
 ; top: inside a macro, __FILEDIR__ is the folder of the generated installer.nsi.
 !define GACHAMOD_SETUP_EXE "${__FILEDIR__}\..\..\target\gachamod-setup\setup.exe"
+!include "${__FILEDIR__}\files.nsh"
+; Set while the data goes too ("Delete the application data"). Tauri's template would take the whole folder, the mods in it
+; included, so the hooks do its part and the template finds the box unticked.
+Var GachamodDeleteData
 ; The quickstart shortcut's icon (gacha-core shortcuts.rs writes the same file when it's missing).
 !define GACHAMOD_QUICKSTART_ICO "${__FILEDIR__}\..\icons\quickstart.ico"
 
@@ -45,6 +49,64 @@
   Push $3
 !macroend
 
+; gachamod-cli.exe, the command line, is a second program of the app, so Tauri packs it in and takes it out by itself. One
+; that still waits for an answer (a chatbot's download) would keep the file from being replaced or deleted, so it closes.
+; Nothing is lost: gachamod does the work.
+!macro CloseCommandLine
+  Push $R0
+  Push $0
+  !insertmacro RestartManager_StartSession $R0
+  ${If} $R0 != ""
+    !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\gachamod-cli.exe"
+    ${If} $0 = 0
+      System::Call 'RSTRTMGR::RmShutdown(p R0, i ${RmForceShutdown}, p 0) i .r0'
+    ${EndIf}
+    !insertmacro RestartManager_EndSession $R0
+  ${EndIf}
+  Pop $0
+  Pop $R0
+!macroend
+
+; A picked folder with other things in it gets a gachamod folder in it. The copy that's there stays where it is, also in a
+; folder it shares with a game: an uninstall.exe the game put back in there since is kept under another name.
+!macro NSIS_HOOK_PREINSTALL
+  Push $R0
+  ReadRegStr $R0 SHCTX "${UNINSTKEY}" "InstallLocation"
+  ${If} $R0 != '"$INSTDIR"'
+    !insertmacro OwnFolder
+    SetOutPath $INSTDIR
+  ${ElseIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    !insertmacro IsOurs "$INSTDIR\uninstall.exe"
+    Pop $R0
+    ${If} $R0 = 0
+      Rename "$INSTDIR\uninstall.exe" "$INSTDIR\uninstall (not gachamod).exe"
+    ${EndIf}
+  ${EndIf}
+  Pop $R0
+  ${If} ${FileExists} "$INSTDIR\gachamod-cli.exe"
+    !insertmacro CloseCommandLine
+  ${EndIf}
+!macroend
+
+; Settings, AI helper can put this folder on the player's PATH. gachamod-cli takes it off again, and only that: NSIS would cut
+; a long PATH short. An update leaves it there.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    StrCpy $GachamodDeleteData 1
+    StrCpy $DeleteAppDataCheckboxState 0
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\gachamod-cli.exe"
+    !insertmacro CloseCommandLine
+    ${If} $UpdateMode <> 1
+      Push $R0
+      nsExec::Exec /TIMEOUT=10000 '"$INSTDIR\gachamod-cli.exe" path off'
+      Pop $R0
+      Pop $R0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; Zenless Zone Zero and some other games run as administrator, and Windows keeps keys from a program that doesn't
 ; away from them. The player chooses whether gachamod starts as administrator: asked once, on a fresh install with the
 ; full installer, Yes by default. HKCU\Software\gachamod keeps the answer (`admin`, which Settings also writes), so an
@@ -72,12 +134,20 @@
   ${EndIf}
 
   ; gachamod setup next to gachamod, and Windows' uninstall entry pointed at it
+  ; (in a folder shared with a game, a setup.exe can be the game's: that one stays, and NSIS's own uninstaller is used)
+  !insertmacro IsOurs "$INSTDIR\setup.exe"
+  Pop $R0
   !if /FileExists "${GACHAMOD_SETUP_EXE}"
-    SetOverwrite try
-    File "/oname=setup.exe" "${GACHAMOD_SETUP_EXE}"
-    SetOverwrite on
+    ${If} $R0 = 1
+    ${OrIfNot} ${FileExists} "$INSTDIR\setup.exe"
+      SetOverwrite try
+      File "/oname=setup.exe" "${GACHAMOD_SETUP_EXE}"
+      SetOverwrite on
+      !insertmacro IsOurs "$INSTDIR\setup.exe"
+      Pop $R0
+    ${EndIf}
   !endif
-  ${If} ${FileExists} "$INSTDIR\setup.exe"
+  ${If} $R0 = 1
     WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" '"$INSTDIR\setup.exe" --uninstall'
     WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
     WriteRegStr SHCTX "${UNINSTKEY}" "ModifyPath" '"$INSTDIR\setup.exe"'
@@ -120,13 +190,29 @@
 !macroend
 
 ; The exe is gone, so its flag goes too (a reinstall puts it back from `admin`). The answer itself stays unless the
-; player ticked "Delete the application data".
+; player ticked "Delete the application data", which takes gachamod's data but never the mods in it. Otherwise a note in the
+; data says that gachamod was uninstalled since (gacha-core paks.rs `library`; src-setup leave.rs leaves the same).
 !macro NSIS_HOOK_POSTUNINSTALL
   Push $R0
   DeleteRegValue HKCU "Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers" "$INSTDIR\${MAINBINARYNAME}.exe"
-  ${If} $DeleteAppDataCheckboxState = 1
-  ${AndIf} $UpdateMode <> 1
+  ${If} $GachamodDeleteData = 1
     DeleteRegKey HKCU "Software\gachamod"
+    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+    SetShellVarContext current
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    !insertmacro DeleteData "$APPDATA\${BUNDLEID}"
+    Pop $R0
+    ${If} $R0 != ""
+      DetailPrint "Your mods stay in:$R0"
+      ${If} $PassiveMode <> 1
+        MessageBox MB_OK|MB_ICONINFORMATION "Your mods stay in:$R0" /SD IDOK
+      ${EndIf}
+    ${EndIf}
+  ${ElseIf} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
+    FileOpen $R0 "$APPDATA\${BUNDLEID}\uninstalled" w
+    FileClose $R0
   ${EndIf}
   ; The gachamod: link handler and .gmod files gachamod registers itself at start (platform.rs), while they still
   ; open this copy. Another copy's, or another program's, stay. An upgrade's next start registers them again.
@@ -176,9 +262,19 @@
     ${If} $R0 == '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
       DeleteRegKey HKCU "Software\Classes\quickstart.gachamod"
     ${EndIf}
-    Delete "$INSTDIR\quickstart.ico"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\quickstart.ico" "${GACHAMOD_QUICKSTART_ICO}"
+    nsExec::Exec '"$SYSDIR\fc.exe" /b "$PLUGINSDIR\quickstart.ico" "$INSTDIR\quickstart.ico"'
+    Pop $R0
+    ${If} $R0 == "0"
+      Delete "$INSTDIR\quickstart.ico"
+    ${EndIf}
     ; gachamod setup, when this uninstaller ran on its own (setup runs from a copy in %TEMP%)
-    Delete "$INSTDIR\setup.exe"
+    !insertmacro IsOurs "$INSTDIR\setup.exe"
+    Pop $R0
+    ${If} $R0 = 1
+      Delete "$INSTDIR\setup.exe"
+    ${EndIf}
     RMDir "$INSTDIR"
   ${EndIf}
   Pop $R0
