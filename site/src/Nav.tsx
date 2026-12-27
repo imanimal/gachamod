@@ -22,7 +22,7 @@ export default function Nav({ fx, onFx, onDownload }: { fx: boolean; onFx?: () =
           <span className="sr">gachamod on GitHub</span>
         </Out>
         {onFx && <button type="button" className="icon-btn" data-metal="button" onClick={onFx} aria-pressed={fx} aria-label="Moving background and liquid logo"
-          title={fx ? "Turn off FX" : "Turn on the moving background and the liquid logo"}>
+          title={fx ? "Turn off FX" : "Turn on FX"}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" opacity={fx ? 1 : 0.45} /></svg>
         </button>}
         <MetalButton href={DOWNLOAD} onClick={onDownload} small>Download</MetalButton>

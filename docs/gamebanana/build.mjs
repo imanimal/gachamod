@@ -28,7 +28,7 @@ const ALONE = ["br", "hr", "img"];
 /** Bytes. The longest body seen there is 26 KB. The real limit isn't known; 64 KB is the usual size of such a field. */
 const LONGEST = 60000;
 /** Words outside the folded parts. Aim for 250; Genshin's fixes need a few more. */
-const WORDS = 270;
+const WORDS = 275;
 
 /** Each text for the translators: [how long it may be in letters, what to know]. Chinese, Japanese and Korean get 60 %. */
 const ONE = [56, "a point's title: one line"], TWO = [118, "under a title: two lines at most"], ITEM = [60, "feature list: a few words, no period"], GROUP = [32, "a group in the feature list"];
@@ -38,7 +38,7 @@ const NOTES = {
   moveTitle: [66, "the owner's lines, the biggest point of the page"], lastTitle: [56, "community games: nothing to import there, so only this line"],
   moveMany: TWO, moveFew: TWO, movePak: TWO, lastText: TWO,
   f7Title: ONE, keyTitle: ONE, easyTitle: [56, "three things to press, by the app's own words"], lookTitle: [56, "the owner's line"], cliTitle: ONE, newTitle: ONE,
-  f7Text: TWO, f7Silverium: [150, "Silver Palace. Silverium is somebody else's program that switches skins while the game runs"],
+  f7Text: TWO, f7Silverium: [160, "Silver Palace and NTE. {switcher} (Silverium, Anomaly) is somebody else's program that switches skins while the game runs"],
   keyText: TWO, easyXxmi: TWO, easyNte: TWO, easySp: TWO, easyLoader: TWO, loaderAny: [50, "stands where {loader} is, when I know of no loader page"], lookText: TWO, cliText: [130, "never say a chatbot on a website can do this: only one with a terminal"], newText: TWO,
   listTitle: [40, "opens the feature list"], listMore: [40],
   fixTitle: [40], fixText: [100], fixAll: [60], fixSome: [90], fixNew: [150, "honest: nobody has seen these fixes in the game"], fixTool: [170, "Genshin. {fixer} is a link to SilentNightSound's page"], fixNone: [130],

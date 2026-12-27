@@ -188,21 +188,21 @@ const MODS = {
 
 // ── What's true for each game ──
 // build.mjs checks these against the code and the docs, and fails when they moved on.
-// live: F7 works out of the box, in every XXMI game (live.rs on_start). f7: "silverium" (gachamod asks the first time, since it puts a
-//   program into the game). None: F7 only changes what the next start shows.
+// live: F7 works out of the box, in every XXMI game (live.rs on_start). f7: the program it puts into the game for that (gachamod asks the
+//   first time). None: F7 only changes what the next start shows.
 // fix: every patch up to this one is in crates/gacha-core/data/fixes/<game>.json. fixSome: so far for a few characters.
 // from, more: managers it brings mods over from in that game, and how many others (docs/managers.md, Imported, Games
 //   column). moves: the ones whose mods move, so Undo can't bring them back.
 // pak: the game reads .pak mods when it starts (no toggles, no reload, nothing changes while it runs).
 const GAMES = {
-  sp: { name: "Silver Palace", short: "Silver Palace", chars: true, pak: true, f7: "silverium", look: true,
+  sp: { name: "Silver Palace", short: "Silver Palace", chars: true, pak: true, f7: "Silverium", look: true,
     from: ["Aurora", "Silverium", "Silver Palace Mod Manager"], more: 0, moves: [] },
   gi: { name: "Genshin Impact", short: "Genshin", chars: true, live: true, look: true, fix: "7.2",
     from: ["JASM", "XXMM", "IMM"], more: 15, moves: ["IMM", "No Reload Mod Manager"],
     fixer: { name: "Fix All Character Mods", by: "SilentNightSound", url: "https://gamebanana.com/tools/16433" } },
   zzz: { name: "Zenless Zone Zero", short: "ZZZ", chars: true, live: true, look: true, fix: "3.4",
     from: ["JASM", "XXMM", "IMM"], more: 19, moves: ["IMM", "No Reload Mod Manager"] },
-  nte: { name: "Neverness to Everness", short: "NTE", chars: true, pak: true, look: true,
+  nte: { name: "Neverness to Everness", short: "NTE", chars: true, pak: true, f7: "Anomaly", look: true,
     from: ["Aurora"], more: 0, moves: [] },
   hsr: { name: "Honkai: Star Rail", short: "Star Rail", chars: true, live: true, look: true, fix: "3.4", fixSome: "4.6",
     from: ["JASM", "XXMM", "IMM"], more: 13, moves: ["IMM", "No Reload Mod Manager"] },
@@ -248,11 +248,11 @@ const EN = {
   lastText: "Pick your Mods folder, and everything in there shows up. Same app for all your other gacha games.",
   f7Title: "F7 menu in the game",
   f7Text: "Install mods, change toggles, switch skins and profiles mid-game. Profiles get their own keys.",
-  f7Silverium: "Install mods, switch skins and profiles mid-game. Off until you turn it on, since that puts Silverium into the game.",
+  f7Silverium: "Install mods, switch skins and profiles mid-game. gachamod will ask you the first time, since that puts {switcher} into the game.",
   keyTitle: "Switch all your mods with one key",
   keyText: "Save what you've got on as a profile, give it a key, and switch.",
   easyTitle: "Pick your game, press Install, press Play",
-  easyXxmi: "gachamod sets up XXMI and the rest.",
+  easyXxmi: "gachamod will set up XXMI and the rest for you.",
   easyNte: "gachamod sets up the mod loader too, once you say yes.",
   easySp: "No mod loader, no folders to find.",
   easyLoader: "You need {loader} first. The steps are below.",
@@ -318,20 +318,20 @@ const EN = {
   fixText: "See which mods a patch broke, and fix what can be fixed.",
   fixAll: "Covers {short} up to {fix}.",
   fixSome: "Covers {short} up to {fix}, and some characters up to {fixSome}.",
-  fixNew: "Covers {short} up to {fix}, but nobody's tried that in the game yet. Tell me how it goes.",
+  fixNew: "Covers {short} up to {fix}. Your mileage may vary, so tell me how it goes.",
   fixTool: "Covers {short} up to {fix}, with the data from {fixer} by {fixerBy}.",
   fixNone: "No fixes for {short} mods yet. When a patch breaks one, that's up to the author.",
 
   startTitle: "How to start",
   start1: "Run the installer (Windows 10 or 11).",
-  start2Xxmi: "Pick {short}. gachamod gets XXMI if you don't have it.",
+  start2Xxmi: "Pick {short}. No XXMI yet? gachamod will install it for you.",
   start2Sp: "Pick {short}.",
   start2Nte: "Pick {short}. Your first Play asks about the mod loader, then sets it up.",
   start2Loader: "Get {loader}, then pick the folder with d3dx.ini in gachamod.",
   start3: "Press Install on a mod, then Play.",
 
   knowTitle: "Before you download",
-  unsigned: "The installer isn't signed yet, so Windows warns you. Click More info, then Run anyway.",
+  unsigned: "Windows might give you a warning, since the installer isn't signed. Click More info, then Run anyway.",
   antiXxmi: "Antivirus may flag d3d11.dll, the file XXMI loads mods with.",
   antiLoader: "Antivirus may flag d3d11.dll, the file the loader loads mods with.",
   antiSp: "Antivirus may block the two files the F7 menu needs.",
@@ -340,10 +340,10 @@ const EN = {
   later: "{short} reads mods when it starts, so a new skin shows the next time you play.",
   laterSp: "With the F7 menu off, a new skin shows the next time you play.",
   noUndo: "You can undo an import, except from {moves}. Those mods move instead of being copied.",
-  sends: "gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings.",
+  sends: "Crash reports and which features you use get sent to me, never your mods. You can turn both off in Settings.",
 
   helpTitle: "Something broken?",
-  helpText: "gachamod is huge and my first proper app, so I can't test all of it alone. I'll see what you sent, and fix it when I can. Comment here or {issues}. Pull requests are welcome too.",
+  helpText: "gachamod is huge, so I can't test all of it by myself. Comment here or {issues}, and I'll fix it as soon as I see it. Want to fix it yourself, or have your chatbot do it? Send a pull request.",
   issues: "open an issue on GitHub",
 };
 
@@ -412,7 +412,7 @@ function blocks(g, L) {
     p(fold("Mods in the pictures, and who made them", ul(MODS[g.id].map(([id, name, by]) => `${L.url(`https://gamebanana.com/mods/${id}`, esc(name))} by ${esc(list(by, T))}`))
       + `${L.url(CREDITS, "Everyone who worked on them")}. If one is yours and you want it out, leave a comment here.<br><br>`));
   }
-  p(`Help I'm poor: ${L.url(KOFI, "Ko-fi")}`);
+  p(`Help, I'm poor: ${L.url(KOFI, "Ko-fi")}`);
   return out;
 }
 
@@ -436,7 +436,7 @@ function points(T, g, L) {
   const t = say(T, g, L);
   return ul([
     g.community ? ["lastTitle", "lastText"] : ["moveTitle", g.pak ? "movePak" : g.more ? "moveMany" : "moveFew"],
-    g.f7 === "silverium" ? ["f7Title", "f7Silverium"] : g.live ? ["f7Title", "f7Text"] : ["keyTitle", "keyText"],
+    g.f7 ? ["f7Title", "f7Silverium"] : g.live ? ["f7Title", "f7Text"] : ["keyTitle", "keyText"],
     ["easyTitle", g.community ? "easyLoader" : g.id === "sp" ? "easySp" : g.id === "nte" ? "easyNte" : "easyXxmi"],
     g.look && ["lookTitle", "lookText"],
     ["cliTitle", "cliText"],
@@ -469,7 +469,7 @@ function steps(T, g, L) {
 function know(T, g, L) {
   const t = say(T, g, L), keys = (...k) => ul(k.filter(Boolean).map(t));
   return keys("unsigned", g.community ? "antiLoader" : g.id === "sp" ? "antiSp" : g.id === "nte" ? "antiNte" : "antiXxmi")
-    + fold(t("smallTitle"), keys(g.pak && (g.f7 || g.short === "NTE" ? "laterSp" : "later"), g.moves?.length && "noUndo", "sends"));
+    + fold(t("smallTitle"), keys(g.pak && (g.f7 ? "laterSp" : "later"), g.moves?.length && "noUndo", "sends"));
 }
 
 /** Gives a text of T by key, with the {words} filled in for the game. */
@@ -479,7 +479,7 @@ function say(T, g, L) {
   const put = (text, words) => esc(text).replace(/\{(\w+)\}/g, (m, k) => words[k] ?? m);
   const words = { game: esc(game), short: esc(short), site: L.url(SITE, "imanimal.github.io/gachamod"), all: ALL_MANAGERS, more: g.more, fix: g.fix, fixSome: g.fixSome,
     from: g.from && esc(g.more ? g.from.join(T.comma) : list(g.from, T)), moves: g.moves && esc(list(g.moves, T)), issues: L.url(ISSUES, esc(own("issues"))),
-    fixer: g.fixer && L.url(g.fixer.url, esc(g.fixer.name)), fixerBy: g.fixer && esc(g.fixer.by) };
+    switcher: g.f7, fixer: g.fixer && L.url(g.fixer.url, esc(g.fixer.name)), fixerBy: g.fixer && esc(g.fixer.by) };
   words.loader = g.loader ? L.url(g.loader.url, esc(g.loader.name)) : put(own("loaderAny"), words);
   return (key) => gone(g, key) ? "" : put(own(key), words);
 }

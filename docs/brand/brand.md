@@ -43,11 +43,20 @@ readout in the center, big, and then a blurred background related to the game." 
 
 ## Voice
 
-Short, blunt, how a player would say it to a friend. Sentence case, contractions. Say what it does, then stop. No
-marketing words (seamless, powerful, ultimate, elevate, effortless, supercharge), no exclamation marks, no em dashes, no
-"not just X but Y", no rule-of-three slogans, no questions as headlines except in the FAQ. Honest about risk: the
-unsigned installer, antivirus. Bans get one plain line in the README and one in the website's questions, and are named nowhere
-else: not in the app, the posts or the command line (the owner, 2026-12-24). Never "safe" or "no risk" either.
+How the owner writes, from their own edits of the site, README and notes (2026-12-27):
+- "I" for promises, opinions and thanks, "you" for the reader. gachamod by name, and it "will ... for you".
+- Words go to what a reader worries about (warnings, data, bugs). Feature lists, changelogs and test status get cut.
+- One long, easygoing sentence, then a very short one. Caveats and jokes in parentheses, right where they come up.
+- Hedges a person would use (might, technically, though). At most one dry joke a text, where nothing is at stake.
+- A worry gets the reader's own question as its heading ("What happens to my data?"). Other headings name the thing.
+- Names again instead of "that" or "these seven". Say where: "on GameBanana".
+
+Labels and buttons stay short and blunt. Sentence case, contractions, US spelling (favorite, license). No marketing words
+(seamless, powerful, ultimate, elevate, effortless, supercharge), no em dashes, no "not just X but Y", no rule-of-three
+slogans. Exclamation marks only for Ko-fi and thanks. Every number and every "all", "never" and "immediately" is looked up
+first. Not "open source": the license allows no changed versions. Honest about risk: the unsigned installer, antivirus. Bans get one plain line in the README and one in the website's questions, and are named nowhere
+else: not in the app, the posts or the command line (the owner, 2026-12-24). Never "safe" or "no risk" either, except in
+the owner's own words.
 
 The owner's own lines (2026-12-24, "GameBanana's lines" below) are headings as they are and exempt from all this.
 
@@ -83,7 +92,7 @@ By hand / with gachamod (one table, site and README):
 | Change skins | Rename folders, press F10 | Press F7 and pick one |
 | Toggles | Set them again every time you switch | Stay how you left them |
 | Keys | Look them up on each mod's page | Press F8 and see all of them |
-| A patch breaks a mod | Dig through the comments for a fix | See what broke, and fix what can be fixed |
+| A patch breaks a mod | Dig through GameBanana for a fix | See what broke, and fix what can be fixed |
 
 ## Words
 
@@ -108,12 +117,12 @@ The website's are in `site/src/words.tsx`. The same words go everywhere else, sh
 | Card | Title | Line | Shows |
 | --- | --- | --- | --- |
 | cover | gachamod | (none) | "Covers" above |
-| install | Installing mods | GameBanana is in the app. Press Install and the mod's on. | Browse: a few mod cards, one installing |
+| install | Installing mods | GameBanana is in-app. Press Install and gachamod will turn the mod on for you. | Browse: a few mod cards, one installing |
 | swap | Changing skins | F7 opens a menu over the game. Pick a skin and your character's wearing it. (Silver Palace and NTE ask the first time.) | the F7 menu, a character's skins |
 | fix | After a patch | Patches break mods. gachamod shows you which ones, and fixes the ones that can be fixed. | Problems: broken mods, one just fixed |
 | move | Switching managers | From JASM, XXMM, IMM and 28 more, in one click. (That is all games: a game's own card and page say its own count, Genshin 15 more, Star Rail 13, ZZZ 19, WuWa 12. Endfield: From JASM, IMM, Hestia and 6 more, in one click. HI3: From FlairX and Nahida Desktop, in one click. Silver Palace: From Aurora, Silverium and Silver Palace Mod Manager, in one click. NTE: From Aurora, in one click.) | Mods from other managers |
 | profiles | Profiles | Save what you've got on, and switch between setups with a hotkey. | Profiles with hotkeys |
-| themes | Themes | The mod manager is designed to look like your favorite game. Try out these seven: (the owner's words, on the site as they are; a game's own card: The app looks like Silver Palace's own menus, in dark or light.) | the same screen in several themes; on a game's own card in dark and light |
+| themes | Themes | gachamod is designed to look like your favorite game. Try out the themes: (the owner's words, on the site as they are; a game's own card: The app looks like Silver Palace's own menus, in dark or light.) | the same screen in several themes; on a game's own card in dark and light |
 | keys | Keys | F8 lists every key of every mod you've got on. You can change them there, too. | the key list |
 | toggles | Toggles | Set a mod up once, and everything's still like that next time you play. | a mod's Toggles, a few set |
 | 3d | 3D preview | Turn a mod around before you put it on. | no card: text only (the demo has no real model to show) |
@@ -134,7 +143,7 @@ The owner's list for the store pages (2026-12-24), in this order of weight. `doc
 4. Pick your game, press Install, press Play
 5. Looks just like your game
 6. You don't even have to touch your mods: there's a command line for chatbots
-7. Constant updates, from GitHub and the comments. "Something broken? I'll see what you sent, and fix it when I can."
+7. Constant updates, from GitHub and the comments. "I'll fix it as soon as I see it."
 
 ## True things to keep true
 

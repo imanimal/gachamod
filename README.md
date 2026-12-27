@@ -11,7 +11,7 @@ don't need to know anything about modding.
 **[Download for Windows](https://github.com/imanimal/gachamod/releases/latest/download/gachamod-setup.exe)** or see
 [every release](https://github.com/imanimal/gachamod/releases)
 
-Free, for Windows 10 and 11 (linux soon). Runs on XXMI, which gets installed for you.
+Free, for Windows 10 and 11 (Linux soon). Runs on XXMI, which gets installed for you.
 
 ## By hand, or with gachamod
 
@@ -83,22 +83,22 @@ other managers. The managers gachamod knows are in [docs/managers.md](docs/manag
 
 ## Is it safe?
 
-- **The Windows warning.** The installer isn't signed yet. Click More info, then Run anyway. Updates after that are signed.
+- **The Windows warning.** The installer isn't signed. Click More info, then Run anyway. Updates after that are signed.
 - **Antivirus.** Yours may flag d3d11.dll, the file XXMI loads mods with. Some malware gets into a game's graphics the same
   way.
-- **What gachamod sends.** Crash reports, and which features get used. You can turn both off in Settings, Feedback and
-  privacy. Your mods never get uploaded.
+- **What happens to my data?** Anonymous crash reports and which features you use get sent to me. You can turn both off in
+  Settings, Feedback and privacy. I won't ever see what mods you have installed, unless you send me feedback about one.
 - **Your files.** Removing a mod deletes the files, but gachamod remembers the name, your settings and the link, so you can
   download the mod again. Mods that aren't on GameBanana go to the Recycle Bin. If you'd rather keep removed mods, there's
   a setting for that, for as long as you like. Uninstalling gachamod leaves your mods where they are.
-- **The rules.** Mods are against these games' rules, whichever manager you use. Players have used skins for years, and we
-  don't know of a ban wave over them.
+- **The rules.** Mods are *technically* against these games' rules, whichever manager you use. Players have used skins for
+  years, though, and I don't know of any ban wave happening over them.
 
-## Found a bug?
+## Found an issue?
 
-gachamod is my first proper app, and a big one. I can't test every corner of it by myself, so tell me when something breaks:
-press ? at the top of the app, then Send feedback, or [open an issue](https://github.com/imanimal/gachamod/issues). Want to
-fix it yourself, or have your chatbot do it? Send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) is written for chatbots.
+gachamod is huge, so I can't test all of it by myself. If something breaks, press ? at the top of the app, then Send feedback,
+or [open an issue](https://github.com/imanimal/gachamod/issues), and I'll fix it as soon as I see it. Want to fix it yourself,
+or have your chatbot do it? Send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) will tell your chatbot what to do.
 
 ## Build it yourself
 
@@ -111,7 +111,7 @@ npm run app
 
 The rest is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Licence
+## License
 
 Share gachamod all you want, as long as you don't change anything ([CC BY-ND 4.0](LICENSE)). Changes go in as pull
 requests. gachamod isn't affiliated
@@ -121,4 +121,4 @@ with any game company. The people behind XXMI, 3DMigoto and the fix data are in 
 Everyone whose mods are in the pictures is in [docs/brand/credits.md](docs/brand/credits.md). If yours is in there and you
 want it out, [open an issue](https://github.com/imanimal/gachamod/issues).
 
-Help I'm poor: [Ko-fi](https://ko-fi.com/aanimal)
+Help, I'm poor: [Ko-fi](https://ko-fi.com/aanimal)

@@ -14,7 +14,7 @@ export default function Credits() {
     <section className="wrap split credits" id="credits" aria-labelledby="credits-title">
       <div>
         <h2 id="credits-title" className="display title">Mods in the pictures</h2>
-        <p>The app&apos;s pictures on this page are full of other people&apos;s mods. If you&apos;re interested in one, it&apos;ll be listed here. If one is yours and you want it out, <Out href={`${REPO}/issues`}>open an&nbsp;issue</Out> or contact me on discord: aanimal</p>
+        <p>The app&apos;s pictures on this page are full of other people&apos;s mods. If you&apos;re interested in one, it&apos;ll be listed here. If one is yours and you want it out, <Out href={`${REPO}/issues`}>open an&nbsp;issue</Out> or contact me on Discord: aanimal</p>
       </div>
       <div className="faq">
         {SHOWN.games.map((g) => (

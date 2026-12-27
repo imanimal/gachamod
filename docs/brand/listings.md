@@ -31,9 +31,9 @@ gh repo edit imanimal/gachamod --description "Free mod manager for gacha games, 
 Cover: `out/kofi-cover.png`.
 
 ```
-Help I'm poor. I make gachamod on my own, a mod manager for gacha games. Name a feature, we have it, and if we don't, tell me.
+Help, I'm poor! I make gachamod on my own, a mod manager for gacha games. Name a feature, we have it, and if we don't, tell me.
 
-gachamod is staying free. No ads, and nothing's locked.
+gachamod will be free until the heat death of the universe!
 
 Website: https://imanimal.github.io/gachamod/
 Download: https://github.com/imanimal/gachamod/releases/latest
@@ -60,9 +60,9 @@ Name a feature, we have it. gachamod is a free mod manager for gacha games, on W
 
 Patch broke your mods? gachamod shows you which ones and fixes what can be fixed: ZZZ up to 3.4, WuWa up to 3.8, Star Rail up to 3.4, Genshin up to 7.2, with the data from Fix All Character Mods by SilentNightSound (https://gamebanana.com/tools/16433).
 
-Before you download: the installer isn't signed yet: click More info, then Run anyway. gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings.
+Before you download: Windows might give you a warning, since the installer isn't signed. Click More info, then Run anyway. Crash reports and which features you use get sent to me, never your mods. You can turn both off in Settings.
 
-gachamod is huge, and my first proper app, so I can't test all of it alone. Something broken? I'll see what you sent, and fix it when I can. Or fix it yourself and send a pull request.
+gachamod is huge, so I can't test all of it by myself. Something broken? Tell me, and I'll fix it as soon as I see it. Want to fix it yourself, or have your chatbot do it? Send a pull request.
 
 Whose mods are in the pictures: https://github.com/imanimal/gachamod/blob/main/docs/brand/credits.md
 If one is yours and you want it out, tell me here.

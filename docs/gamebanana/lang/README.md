@@ -55,11 +55,11 @@ When you're done: `node docs/gamebanana/build.mjs` lists what's missing, too lon
 | lastText | Pick your Mods folder, and everything in there shows up. Same app for all your other gacha games. | 118 / 71 | under a title: two lines at most |
 | f7Title | F7 menu in the game | 56 / 34 | a point's title: one line |
 | f7Text | Install mods, change toggles, switch skins and profiles mid-game. Profiles get their own keys. | 118 / 71 | under a title: two lines at most |
-| f7Silverium | Install mods, switch skins and profiles mid-game. Off until you turn it on, since that puts Silverium into the game. | 150 / 90 | Silver Palace. Silverium is somebody else's program that switches skins while the game runs |
+| f7Silverium | Install mods, switch skins and profiles mid-game. gachamod will ask you the first time, since that puts {switcher} into the game. | 160 / 96 | Silver Palace and NTE. {switcher} (Silverium, Anomaly) is somebody else's program that switches skins while the game runs |
 | keyTitle | Switch all your mods with one key | 56 / 34 | a point's title: one line |
 | keyText | Save what you've got on as a profile, give it a key, and switch. | 118 / 71 | under a title: two lines at most |
 | easyTitle | Pick your game, press Install, press Play | 56 / 34 | three things to press, by the app's own words |
-| easyXxmi | gachamod sets up XXMI and the rest. | 118 / 71 | under a title: two lines at most |
+| easyXxmi | gachamod will set up XXMI and the rest for you. | 118 / 71 | under a title: two lines at most |
 | easyNte | gachamod sets up the mod loader too, once you say yes. | 118 / 71 | under a title: two lines at most |
 | easySp | No mod loader, no folders to find. | 118 / 71 | under a title: two lines at most |
 | easyLoader | You need {loader} first. The steps are below. | 118 / 71 | under a title: two lines at most |
@@ -123,18 +123,18 @@ When you're done: `node docs/gamebanana/build.mjs` lists what's missing, too lon
 | fixText | See which mods a patch broke, and fix what can be fixed. | 100 / 60 |  |
 | fixAll | Covers {short} up to {fix}. | 60 / 36 |  |
 | fixSome | Covers {short} up to {fix}, and some characters up to {fixSome}. | 90 / 54 |  |
-| fixNew | Covers {short} up to {fix}, but nobody's tried that in the game yet. Tell me how it goes. | 150 / 90 | honest: nobody has seen these fixes in the game |
+| fixNew | Covers {short} up to {fix}. Your mileage may vary, so tell me how it goes. | 150 / 90 | honest: nobody has seen these fixes in the game |
 | fixTool | Covers {short} up to {fix}, with the data from {fixer} by {fixerBy}. | 170 / 102 | Genshin. {fixer} is a link to SilentNightSound's page |
 | fixNone | No fixes for {short} mods yet. When a patch breaks one, that's up to the author. | 130 / 78 |  |
 | startTitle | How to start | 30 / 18 |  |
 | start1 | Run the installer (Windows 10 or 11). | 90 / 54 |  |
-| start2Xxmi | Pick {short}. gachamod gets XXMI if you don't have it. | 80 / 48 |  |
+| start2Xxmi | Pick {short}. No XXMI yet? gachamod will install it for you. | 80 / 48 |  |
 | start2Sp | Pick {short}. | 40 / 24 |  |
 | start2Nte | Pick {short}. Your first Play asks about the mod loader, then sets it up. | 110 / 66 |  |
 | start2Loader | Get {loader}, then pick the folder with d3dx.ini in gachamod. | 110 / 66 |  |
 | start3 | Press Install on a mod, then Play. | 60 / 36 | Install and Play by the app's own words |
 | knowTitle | Before you download | 40 / 24 |  |
-| unsigned | The installer isn't signed yet, so Windows warns you. Click More info, then Run anyway. | 130 / 78 | More info and Run anyway: the words on Windows' own message in that language |
+| unsigned | Windows might give you a warning, since the installer isn't signed. Click More info, then Run anyway. | 130 / 78 | More info and Run anyway: the words on Windows' own message in that language |
 | antiXxmi | Antivirus may flag d3d11.dll, the file XXMI loads mods with. | 110 / 66 |  |
 | antiLoader | Antivirus may flag d3d11.dll, the file the loader loads mods with. | 110 / 66 |  |
 | antiSp | Antivirus may block the two files the F7 menu needs. | 90 / 54 |  |
@@ -143,8 +143,8 @@ When you're done: `node docs/gamebanana/build.mjs` lists what's missing, too lon
 | later | {short} reads mods when it starts, so a new skin shows the next time you play. | 120 / 72 |  |
 | laterSp | With the F7 menu off, a new skin shows the next time you play. | 100 / 60 | Silver Palace |
 | noUndo | You can undo an import, except from {moves}. Those mods move instead of being copied. | 130 / 78 |  |
-| sends | gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings. | 150 / 90 | Settings by the app's own word |
+| sends | Crash reports and which features you use get sent to me, never your mods. You can turn both off in Settings. | 150 / 90 | Settings by the app's own word |
 | helpTitle | Something broken? | 40 / 24 | the owner's line |
-| helpText | gachamod is huge and my first proper app, so I can't test all of it alone. I'll see what you sent, and fix it when I can. Comment here or {issues}. Pull requests are welcome too. | 240 / 144 | the owner's line. Say they can write in their own language. {issues} is the link below |
+| helpText | gachamod is huge, so I can't test all of it by myself. Comment here or {issues}, and I'll fix it as soon as I see it. Want to fix it yourself, or have your chatbot do it? Send a pull request. | 240 / 144 | the owner's line. Say they can write in their own language. {issues} is the link below |
 | issues | open an issue on GitHub | 40 / 24 | the link's words, as they stand inside helpText |
 <!-- /texts -->

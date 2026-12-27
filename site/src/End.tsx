@@ -20,7 +20,7 @@ export const End = memo(function End() {
       <section className="wrap support" id="support" aria-labelledby="support-title">
         <h2 id="support-title">Support</h2>
         <div>
-          <p>Help, I&apos;m poor! I make gachamod on my own for free, so if you want to throw something my way, there&apos;s a Ko-fi. If you want to be credited somewhere (anywhere, I dont care), just put it in your donation message!</p>
+          <p>Help, I&apos;m poor! I make gachamod on my own for free, so if you want to throw something my way, there&apos;s a Ko-fi. If you want to be credited somewhere (anywhere, I don&apos;t care), just put it in your donation message!</p>
           {supporters.length > 0 && <ul className="supporters">{supporters.map((s) => <li key={s.name}>{s.link ? <Out href={s.link}>{s.name}</Out> : s.name}</li>)}</ul>}
         </div>
         <Out className="btn" href={KOFI}>Leave a tip on Ko-fi</Out>
@@ -57,7 +57,7 @@ export const Footer = memo(function Footer({ onDownload }: { onDownload: () => v
         <Out href={REPO}>GitHub</Out>
         <Out href={`${REPO}/issues`}>Report a problem</Out>
         <Out href={KOFI}>Ko-fi</Out>
-        <Out href={`${REPO}/blob/main/LICENSE`}>Licence (CC BY-ND 4.0)</Out>
+        <Out href={`${REPO}/blob/main/LICENSE`}>License (CC BY-ND 4.0)</Out>
         <a href="#credits">Credits</a>
       </nav>
       <p className="footer-small" id="managers">* gachamod brings mods over from basically any manager: {MANAGERS.join(", ")}. Mods from {MOVES.join(" and ")} move out of those instead of being copied, and that can&apos;t be&nbsp;undone.</p>

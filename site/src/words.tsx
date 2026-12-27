@@ -15,7 +15,7 @@ export const COMPARE: { what: string; hand: string; here: string }[] = [
   { what: "Set up", hand: "Find a loader, then the Mods folder", here: "Pick your game" },
   { what: "Get a skin", hand: "Download, unzip, drag", here: "Press Install" },
   { what: "Change skins", hand: "Rename folders, press F10", here: "Press F7 and pick one" },
-  { what: "A patch breaks a mod", hand: "Search for a fix on Gamebanana", here: "See what broke, press Fix all" },
+  { what: "A patch breaks a mod", hand: "Search for a fix on GameBanana", here: "See what broke, press Fix all" },
 ];
 
 interface Says { title: string; line: string; alt: string; note?: ReactNode }
@@ -27,7 +27,7 @@ const PAKS: Says = { title: "Broken mods", line: "See which mods are broken or g
   alt: "The list of mods with problems: one that's only partly there and two for the same character, each with a button" };
 
 export const BIG_CARDS: CardWords[] = [
-  { id: "install", title: "Installing mods", line: "GameBanana is in-app. Press Install and the mod loads immediately.",
+  { id: "install", title: "Installing mods", line: "GameBanana is in-app. Press Install and gachamod will turn the mod on for you.",
     alt: "Mods from GameBanana in the app, one of them installing", game: "hsr" },
   { id: "swap", title: "Changing skins", line: "Press F7 in the game and pick a skin.",
     alt: "The menu over the game: tabs for mods, keys, profiles, browsing and downloads, and one character's skins, one being picked", game: "gi",
@@ -98,11 +98,11 @@ export const FIXED_BY: { game: string; people: [name: string, link: string, kofi
 
 export const RISKS: { id: string; title: string; text: ReactNode }[] = [
   { id: "installer", title: "The Windows warning",
-    text: "The installer isn't signed, and you might've encountered this with other open source apps. Click More info, then Run anyway. I promise no harm will come to you." },
+    text: "The installer isn't signed, and you might've encountered this with other free apps. Click More info, then Run anyway. I promise no harm will come to you." },
   { id: "antivirus", title: "Antivirus may delete d3d11.dll",
     text: <>XXMI needs d3d11.dll, and Defender flags it now and then. <Out href="https://github.com/SpectrumQT/XXMI-Launcher">XXMI&apos;s GitHub page</Out> has more on&nbsp;that.</> },
   { id: "sends", title: "What happens to my data?",
-    text: "Anonymous crash reports, and which features get used get sent to me. You can turn both off. gachamod can use your mods to generate \"For you\" suggestions on-device. I won't ever see what mods you have installed. Trust me. I don't want to know." },
+    text: "Anonymous crash reports and which features you use get sent to me. You can turn both off. gachamod can use your mods to generate \"For you\" suggestions on-device. I won't ever see what mods you have installed, unless you send me feedback about one. Trust me. I don't want to know." },
 ];
 
 export const FAQ: { id: string; q: string; a: ReactNode }[] = [
@@ -115,7 +115,7 @@ export const FAQ: { id: string; q: string; a: ReactNode }[] = [
   { id: "faq-fixes", q: "Which patches can it fix?",
     a: <>ZZZ up to 3.4, WuWa up to 3.8, Star Rail up to 3.4 (some characters 4.6) and Genshin up to 7.2. Endfield up to 1.6. Your mileage may vary. Genshin&apos;s fixes are {bySilent}.</> },
   { id: "faq-rules", q: "Are mods allowed?",
-    a: "Mods are *technically* against these games' rules, whichever manager you use. Players have used skins for years, though, and I don't know of any ban wave happening over them." },
+    a: <>Mods are <em>technically</em> against these games&apos; rules, whichever manager you use. Players have used skins for years, though, and I don&apos;t know of any ban wave happening over&nbsp;them.</> },
   { id: "faq-broken", q: "Something broke?",
     a: <>gachamod is huge, so I can&apos;t test all of it by myself. Tell me what broke on gachamod&apos;s GameBanana page or <Out href={`${REPO}/issues`}>open an issue</Out>. I&apos;ll fix it as soon as I&nbsp;see your issue. Want to fix it yourself, or have your chatbot do it? Send a pull&nbsp;request.</> },
   { id: "faq-free", q: "Is gachamod free?",
@@ -123,7 +123,7 @@ export const FAQ: { id: string; q: string; a: ReactNode }[] = [
   { id: "faq-updates", q: "How do updates work?",
     a: "New versions download in the background and install when you close gachamod. If you'd rather just hear about them, or not at all, you can change that." },
   { id: "faq-os", q: "Mac or Linux?",
-    a: "Just Windows 10 and 11 for now." },
+    a: "Just Windows 10 and 11 for now. Linux soon." },
   { id: "faq-source", q: "Where's the source?",
     a: <>On <Out href={REPO}>GitHub</Out>. Share gachamod all you want, as long as you don&apos;t change anything (CC BY-ND 4.0). Changes go in as pull&nbsp;requests.</> },
 ];
